@@ -55,7 +55,8 @@ def validate_native_elf(data, start, size, link_address):
 def profile_constants(profile):
     """Validate firmware memory and platform readiness, not a board default."""
     expected = {"schema", "firmware", "ram_start", "ram_size", "entry", "reserved", "sd_input_clock_hz", "usb_phy_clock_hz", "uart_index", "network", "display", "fpga_probe", "sd_control", "handoff"}
-    if not isinstance(profile, dict) or set(profile) != expected or type(profile["schema"]) is not int or profile["schema"] != 8:
+    optional = {"hdmi_i2c"}
+    if not isinstance(profile, dict) or not (expected <= set(profile) <= expected | optional) or type(profile["schema"]) is not int or profile["schema"] != 8:
         raise ValueError("expected exact schema-8 handoff fields")
     if not isinstance(profile["firmware"], str) or not profile["firmware"].strip():
         raise ValueError("firmware identity is required")
@@ -187,6 +188,13 @@ def profile_constants(profile):
             raise ValueError("FPGA probe overlaps Ethernet DMA")
         if display is not None and base < display["base"] + display["size"] and display["base"] < base + amount:
             raise ValueError("FPGA probe overlaps display window")
+    hdmi_i2c = profile.get("hdmi_i2c")
+    if hdmi_i2c is not None:
+        hdmi_fields = {"owner", "bus", "fpga_i2c_excluded"}
+        if (not isinstance(hdmi_i2c, dict) or set(hdmi_i2c) != hdmi_fields or
+                hdmi_i2c["owner"] != "hps-i2c" or type(hdmi_i2c["bus"]) is not int or
+                not 0 <= hdmi_i2c["bus"] <= 4 or hdmi_i2c["fpga_i2c_excluded"] is not True):
+            raise ValueError("invalid hdmi_i2c profile fields")
     return start, size, entry, frequency, usb_frequency, network, display, fpga, uart_index
 
 

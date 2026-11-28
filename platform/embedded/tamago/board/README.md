@@ -33,7 +33,8 @@ validates all ELF segments against owned RAM:
 - `sd_input_clock_hz` (`200000000` or `0`) and `sd_control`
   (`fes-owned-sd-pio-v1` in `sd-profile.json`, `fes-owned-sd-dma-v1` in `sd-dma-profile.json` required for `--sd-adma2` / `FES_NANO_SD_DMA=1`, or `null`).
 - `usb_phy_clock_hz` (`60000000` or `0`), `network`, `display`, and
-  `fpga_probe` (each explicit or `null`).
+  `fpga_probe` (each explicit or `null`), plus optional `hdmi_i2c`
+  (`null` or `{owner: "hps-i2c", bus: 0..4, fpga_i2c_excluded: true}`).
 - `handoff`: `el1`, `single_cpu`, `counter_access`, `exclusive_devices`,
   `uart_configured`, `mmu_off_caches_clean` all `true`; `sd_platform_ready:
   false` (granted later via EL3 SD lease); `usb_platform_ready`,
