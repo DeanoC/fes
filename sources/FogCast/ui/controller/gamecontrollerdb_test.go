@@ -227,7 +227,7 @@ func TestSwitch2ProBluetoothMapping(t *testing.T) {
 	pad := Device{
 		Name: "Nintendo Switch 2 Pro Controller", Bus: busBluetooth,
 		Vendor: 0x057e, Product: 0x2069, Version: 0x0100,
-		Keys: bits(96, 304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318, 544, 545, 546, 547),
+		Keys: bits(96, 167, 304, 305, 307, 308, 310, 311, 312, 313, 314, 315, 316, 317, 318, 544, 545, 546, 547),
 		Abs:  bits(8, 0, 1, 3, 4),
 		Axes: map[uint16]Range{
 			0: {Min: -32767, Max: 32767},
@@ -242,6 +242,14 @@ func TestSwitch2ProBluetoothMapping(t *testing.T) {
 	m := NewMapper(pad)
 	if m.Mapping() != "Nintendo Switch 2 Pro Controller" {
 		t.Fatalf("mapping = %q", m.Mapping())
+	}
+	entry, ok := lookupSDL(pad)
+	if !ok || entry.bindings["misc1"] != "b17" {
+		t.Fatalf("expected misc1:b17 binding for Capture button, got ok=%v bindings=%v", ok, entry.bindings)
+	}
+	buttons, _, _ := sdlControls(pad.Keys, pad.Abs)
+	if len(buttons) <= 17 || buttons[17] != 167 {
+		t.Fatalf("expected SDL button index 17 = KEY_RECORD (167), got %v", buttons)
 	}
 	if !m.HasGuide() || !m.Guide(316) {
 		t.Fatalf("expected Guide on BTN_MODE (316): HasGuide=%v Guide(316)=%v", m.HasGuide(), m.Guide(316))

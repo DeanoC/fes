@@ -55,22 +55,34 @@ func TestSwitch2UInputGamepadDescriptorAndEvents(t *testing.T) {
 	// Capture written event records cleanly via custom writer.
 	var records bytes.Buffer
 	pad.write = records.Write
-	if err := pad.Update(switch2InputReport{Buttons: sw2BtnB | sw2BtnHome}, -32767, 0, 0, 0); err != nil {
+	if err := pad.Update(switch2InputReport{Buttons: sw2BtnB | sw2BtnHome | sw2BtnCapture}, -32767, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	recLen := sw2TimevalSize + 8
-	// 2 keys + 1 axis + 1 SYN_REPORT = 4 records
-	if records.Len() != 4*recLen {
-		t.Fatalf("event batch bytes = %d, want %d", records.Len(), 4*recLen)
+	// 3 keys + 1 axis + 1 SYN_REPORT = 5 records
+	if records.Len() != 5*recLen {
+		t.Fatalf("event batch bytes = %d, want %d", records.Len(), 5*recLen)
+	}
+	sawCapture := false
+	for off := 0; off+recLen <= records.Len(); off += recLen {
+		evType := binary.LittleEndian.Uint16(records.Bytes()[off+sw2TimevalSize:])
+		evCode := binary.LittleEndian.Uint16(records.Bytes()[off+sw2TimevalSize+2:])
+		evVal := int32(binary.LittleEndian.Uint32(records.Bytes()[off+sw2TimevalSize+4:]))
+		if evType == sw2EvKey && evCode == 167 && evVal == 1 {
+			sawCapture = true
+		}
+	}
+	if !sawCapture {
+		t.Fatal("expected KEY_RECORD (167) key-down event for sw2BtnCapture")
 	}
 
 	records.Reset()
 	if err := pad.ReleaseAll(); err != nil {
 		t.Fatal(err)
 	}
-	// Release of 2 keys + 1 axis + SYN_REPORT = 4 records
-	if records.Len() != 4*recLen {
-		t.Fatalf("release batch bytes = %d, want %d", records.Len(), 4*recLen)
+	// Release of 3 keys + 1 axis + SYN_REPORT = 5 records
+	if records.Len() != 5*recLen {
+		t.Fatalf("release batch bytes = %d, want %d", records.Len(), 5*recLen)
 	}
 
 	if err := pad.Close(); err != nil {

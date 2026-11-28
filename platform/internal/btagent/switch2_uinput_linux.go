@@ -39,23 +39,24 @@ var switch2KeyBindings = []struct {
 	mask uint32
 	code uint16
 }{
-	{sw2BtnB, 304},      // BTN_SOUTH
-	{sw2BtnA, 305},      // BTN_EAST
-	{sw2BtnX, 307},      // BTN_NORTH
-	{sw2BtnY, 308},      // BTN_WEST
-	{sw2BtnL, 310},      // BTN_TL
-	{sw2BtnR, 311},      // BTN_TR
-	{sw2BtnZL, 312},     // BTN_TL2
-	{sw2BtnZR, 313},     // BTN_TR2
-	{sw2BtnMinus, 314},  // BTN_SELECT
-	{sw2BtnPlus, 315},   // BTN_START
-	{sw2BtnHome, 316},   // BTN_MODE
-	{sw2BtnLStick, 317}, // BTN_THUMBL
-	{sw2BtnRStick, 318}, // BTN_THUMBR
-	{sw2BtnUp, 544},     // BTN_DPAD_UP
-	{sw2BtnDown, 545},   // BTN_DPAD_DOWN
-	{sw2BtnLeft, 546},   // BTN_DPAD_LEFT
-	{sw2BtnRight, 547},  // BTN_DPAD_RIGHT
+	{sw2BtnB, 304},       // BTN_SOUTH
+	{sw2BtnA, 305},       // BTN_EAST
+	{sw2BtnX, 307},       // BTN_NORTH
+	{sw2BtnY, 308},       // BTN_WEST
+	{sw2BtnL, 310},       // BTN_TL
+	{sw2BtnR, 311},       // BTN_TR
+	{sw2BtnZL, 312},      // BTN_TL2
+	{sw2BtnZR, 313},      // BTN_TR2
+	{sw2BtnMinus, 314},   // BTN_SELECT
+	{sw2BtnPlus, 315},    // BTN_START
+	{sw2BtnHome, 316},    // BTN_MODE
+	{sw2BtnCapture, 167}, // KEY_RECORD
+	{sw2BtnLStick, 317},  // BTN_THUMBL
+	{sw2BtnRStick, 318},  // BTN_THUMBR
+	{sw2BtnUp, 544},      // BTN_DPAD_UP
+	{sw2BtnDown, 545},    // BTN_DPAD_DOWN
+	{sw2BtnLeft, 546},    // BTN_DPAD_LEFT
+	{sw2BtnRight, 547},   // BTN_DPAD_RIGHT
 }
 
 var switch2Axes = []uint16{sw2AbsX, sw2AbsY, sw2AbsRX, sw2AbsRY}
