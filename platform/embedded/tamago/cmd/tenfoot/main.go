@@ -441,7 +441,16 @@ func run() (result error) {
 		fmt.Printf("FES_HDMI_READY bus=%d chip_rev=0x%02x hpd=%t sense=%t pll=%t vic=%d edid=%t monitor=%q preferred=%q audio=%t\n",
 			spec.Bus, summary.ChipRevision, summary.Status.HPD, summary.Status.MonitorSense,
 			summary.Status.PLLLocked, summary.VIC, summary.EDIDValid, summary.MonitorName, summary.PreferredMode, summary.AudioEnabled)
+		stopHDMIPoll := hdmiCtrl.StartPolling(ctx, 500*time.Millisecond, func(s adv7513.DisplaySummary, pollErr error) {
+			if pollErr != nil {
+				fmt.Printf("FES_HDMI_ERROR err=%q\n", pollErr)
+				return
+			}
+			fmt.Printf("FES_HDMI_HOTPLUG hpd=%t sense=%t pll=%t edid=%t monitor=%q preferred=%q audio=%t\n",
+				s.Status.HPD, s.Status.MonitorSense, s.Status.PLLLocked, s.EDIDValid, s.MonitorName, s.PreferredMode, s.AudioEnabled)
+		})
 		defer func() {
+			stopHDMIPoll()
 			qCtx, qCancel := context.WithTimeout(context.Background(), time.Second)
 			defer qCancel()
 			_ = hdmiCtrl.Quiesce(qCtx)

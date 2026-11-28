@@ -5,7 +5,9 @@ package adv7513_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
 	"github.com/DeanoC/fes/platform/embedded/tamago/i2c"
@@ -258,4 +260,70 @@ func TestHDMIControllerHotplugAndQuiesce(t *testing.T) {
 		t.Fatalf("expected cleared Connected and PoweredUp after Quiesce, got %+v", q)
 	}
 	_ = i2c.ErrNACK
+}
+
+func TestHDMIControllerMonitorSenseHotplugAndPolling(t *testing.T) {
+	ctx := context.Background()
+	edidMem := &edidMemSlave{}
+	copy(edidMem.mem[:], makeSample256EDID())
+	adv := newADVSimSlave(1, edidMem)
+	// With Power2HpdAlwaysHigh, HPD + PLL lock can read true while MonitorSense is false.
+	adv.regs[adv7513.RegStatus] = adv7513.StatusHPD
+	adv.regs[adv7513.RegPllStatus] = adv7513.PllLocked
+
+	bus, err := newLocalDWBus(adv, edidMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := adv7513.New(bus, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl, err := adv7513.NewHDMIController(dev, adv7513.BringUpConfig{EnableAudio48k: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := ctrl.BringUp(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.Connected || !initial.Status.HPD || initial.Status.MonitorSense {
+		t.Fatalf("unexpected initial forced-HPD disconnected state: %+v", initial)
+	}
+
+	var mu sync.Mutex
+	var events []adv7513.DisplaySummary
+	notified := make(chan struct{}, 1)
+	stop := ctrl.StartPolling(ctx, 5*time.Millisecond, func(s adv7513.DisplaySummary, err error) {
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		events = append(events, s)
+		mu.Unlock()
+		select {
+		case notified <- struct{}{}:
+		default:
+		}
+	})
+	defer stop()
+
+	// Plugging a monitor raises MonitorSense while HPD was already forced high.
+	adv.mu.Lock()
+	adv.regs[adv7513.RegStatus] = adv7513.StatusLinkReady
+	adv.mu.Unlock()
+
+	select {
+	case <-notified:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for StartPolling MonitorSense hotplug callback")
+	}
+	stop()
+	stop() // idempotent
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) == 0 || !events[0].Connected || !events[0].Status.MonitorSense || !events[0].EDIDValid {
+		t.Fatalf("expected MonitorSense hotplug reinit event, got %+v", events)
+	}
 }

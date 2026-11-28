@@ -248,6 +248,39 @@ def watchdog_option(program, selected, tenfoot, timeout_sec, clock_hz):
     return timeout_sec, clock_hz
 
 
+def hdmi_option(program, selected, tenfoot, bus, clock_hz=0, addr='', audio=False):
+    if clock_hz is None:
+        clock_hz = 0
+    if addr is None:
+        addr = ''
+    if audio is None:
+        audio = False
+    if bus is None and not clock_hz and not addr and not audio:
+        return None, 0, '', False
+    if type(clock_hz) is not int or type(audio) is not bool or not isinstance(addr, str):
+        raise ValueError('HDMI options have invalid types')
+    if bus is None:
+        raise ValueError('--hdmi-bus is required when any --hdmi-* option is set')
+    if type(bus) is not int:
+        raise ValueError('--hdmi-bus must be an integer in [0, 4]')
+    if program != 'display' and (program != 'fpgaload' or selected is not True or tenfoot is not True):
+        raise ValueError('--hdmi-bus requires Nano display or fpgaload with --selected-programs and --tenfoot-serial')
+    if not 0 <= bus <= 4:
+        raise ValueError('--hdmi-bus must be integer index in [0, 4]')
+    if clock_hz != 0 and not 2_000_000 <= clock_hz <= 400_000_000:
+        raise ValueError('--hdmi-clock-hz must be Hz in [2000000, 400000000]')
+    norm_addr = ''
+    if addr != '':
+        try:
+            parsed_addr = int(addr, 0)
+        except ValueError as error:
+            raise ValueError(f'--hdmi-addr invalid: {addr}') from error
+        if parsed_addr not in (0x39, 0x3d):
+            raise ValueError('--hdmi-addr must be 0x39 or 0x3d')
+        norm_addr = f'0x{parsed_addr:02x}'
+    return bus, clock_hz, norm_addr, audio
+
+
 def network_runtime_options(
     program,
     profile,
@@ -616,6 +649,11 @@ def build(args):
         args.program, selected_programs, tenfoot_serial,
         getattr(args, 'watchdog_timeout', 0), getattr(args, 'watchdog_clock_hz', 0),
     )
+    hdmi_bus, hdmi_clock_hz, hdmi_addr, hdmi_audio = hdmi_option(
+        args.program, selected_programs, tenfoot_serial,
+        getattr(args, 'hdmi_bus', None), getattr(args, 'hdmi_clock_hz', 0),
+        getattr(args, 'hdmi_addr', ''), getattr(args, 'hdmi_audio', False),
+    )
     network_dhcp, network_dhcp_hostname, network_sntp_server, network_sntp_port, network_allow_100m, network_recover_link_flap = network_runtime_options(
         args.program, profile, selected_programs, tenfoot_serial,
         getattr(args, 'network_dhcp', False), getattr(args, 'network_dhcp_hostname', ''),
@@ -923,6 +961,14 @@ def build(args):
     if lifecycle_trace:link_flags+=' -X main.expectedLifecycleTrace=1'
     if watchdog_timeout:
         link_flags += f' -X main.expectedWatchdogTimeout={watchdog_timeout} -X main.expectedWatchdogClockHz={watchdog_clock_hz}'
+    if hdmi_bus is not None:
+        link_flags += f' -X main.expectedHDMIBus={hdmi_bus}'
+        if hdmi_clock_hz:
+            link_flags += f' -X main.expectedHDMIClockHz={hdmi_clock_hz}'
+        if hdmi_addr:
+            link_flags += f' -X main.expectedHDMIAddr={hdmi_addr}'
+        if hdmi_audio:
+            link_flags += ' -X main.expectedHDMIAudio=1'
     if network_dhcp:
         link_flags += ' -X main.expectedNetworkDHCP=1'
         if network_dhcp_hostname:
@@ -1000,6 +1046,15 @@ def build(args):
         raise ValueError('selected SD multi-block/CMD23/ADMA2 setting was not linked')
     if watchdog_timeout and (str(watchdog_timeout).encode() not in data or str(watchdog_clock_hz).encode() not in data):
         raise ValueError('selected watchdog settings were not linked')
+    if hdmi_bus is not None:
+        if str(hdmi_bus).encode() not in data:
+            raise ValueError('selected HDMI I2C bus was not linked')
+        if hdmi_clock_hz and str(hdmi_clock_hz).encode() not in data:
+            raise ValueError('selected HDMI I2C clock was not linked')
+        if hdmi_addr and hdmi_addr.encode() not in data:
+            raise ValueError('selected HDMI I2C address was not linked')
+        if hdmi_audio and b'1' not in data:
+            raise ValueError('selected HDMI audio setting was not linked')
     if network_dhcp and b'1' not in data:
         raise ValueError('selected network DHCP setting was not linked')
     if network_dhcp_hostname and network_dhcp_hostname.encode() not in data:
@@ -1021,6 +1076,7 @@ def build(args):
               "sd_adma2":sd_adma2,"sd_dma_base":sd_dma_base,"sd_dma_bytes":sd_dma_bytes,
               "lifecycle_trace":lifecycle_trace,
               "watchdog_timeout_seconds":watchdog_timeout,"watchdog_clock_hz":watchdog_clock_hz,
+              "hdmi_bus":hdmi_bus,"hdmi_clock_hz":hdmi_clock_hz,"hdmi_addr":hdmi_addr,"hdmi_audio":hdmi_audio,
               "network_dhcp":network_dhcp,"network_dhcp_hostname":network_dhcp_hostname,
               "network_sntp_server":network_sntp_server,"network_sntp_port":network_sntp_port,
               "network_allow_100m":network_allow_100m,"network_recover_link_flap":network_recover_link_flap,

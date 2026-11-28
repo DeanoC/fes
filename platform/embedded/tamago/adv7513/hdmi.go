@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"time"
 )
 
 const (
-	defaultI2CInputClockHz uint64 = 100_000_000
-	minI2CInputClockHz     uint64 = 2_000_000
-	maxAgilex5I2CBus       int    = 4
+	defaultI2CInputClockHz  uint64 = 100_000_000
+	minI2CInputClockHz      uint64 = 2_000_000
+	maxAgilex5I2CBus        int    = 4
+	defaultHotplugInterval         = 500 * time.Millisecond
 )
 
 // HDMISpec configures opt-in ADV7513 HDMI TX initialization on an I2C controller.
@@ -220,8 +222,8 @@ func (c *HDMIController) Summary() DisplaySummary {
 	return c.summary
 }
 
-// PollHotplug samples live ADV7513 link status and re-runs BringUpMenu720p60 on a
-// hotplug rising edge or unlocked PLL while HPD is asserted.
+// PollHotplug samples live ADV7513 link status and re-runs BringUpMenu720p60 on
+// an HPD or MonitorSense rising edge, or when the PLL loses lock while a sink is present.
 func (c *HDMIController) PollHotplug(ctx context.Context) (DisplaySummary, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -229,7 +231,11 @@ func (c *HDMIController) PollHotplug(ctx context.Context) (DisplaySummary, bool,
 	if err != nil {
 		return c.summary, false, err
 	}
-	needReinit := (!c.summary.Status.HPD && st.HPD) || (st.HPD && !st.PLLLocked)
+	// InitMenu720p60 writes Power2HpdAlwaysHigh, so HPD may already read true
+	// before a sink connects; also treat MonitorSense rising edge as hotplug.
+	needReinit := (!c.summary.Status.HPD && st.HPD) ||
+		(!c.summary.Status.MonitorSense && st.MonitorSense) ||
+		((st.HPD || st.MonitorSense) && !st.PLLLocked)
 	if needReinit {
 		summary, err := c.dev.BringUpMenu720p60(ctx, c.cfg)
 		if err != nil {
@@ -243,6 +249,48 @@ func (c *HDMIController) PollHotplug(ctx context.Context) (DisplaySummary, bool,
 	c.summary.Status = st
 	c.summary.Connected = st.HPD && st.MonitorSense
 	return c.summary, false, nil
+}
+
+// StartPolling launches a bounded background goroutine polling PollHotplug every
+// interval (defaulting to 500ms if <= 0) until stop is called or ctx is canceled.
+// When a hotplug re-initialization or poll error occurs, onChange is invoked if non-nil.
+func (c *HDMIController) StartPolling(ctx context.Context, interval time.Duration, onChange func(DisplaySummary, error)) (stop func()) {
+	if c == nil || ctx == nil || ctx.Err() != nil {
+		return func() {}
+	}
+	if interval <= 0 {
+		interval = defaultHotplugInterval
+	}
+	pollCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-pollCtx.Done():
+				return
+			case <-ticker.C:
+				attemptCtx, attemptCancel := context.WithTimeout(pollCtx, interval)
+				summary, reinit, err := c.PollHotplug(attemptCtx)
+				attemptCancel()
+				if pollCtx.Err() != nil {
+					return
+				}
+				if (reinit || err != nil) && onChange != nil {
+					onChange(summary, err)
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			<-done
+		})
+	}
 }
 
 // Quiesce powers down TMDS outputs and clears live connected/powered flags in the snapshot.
