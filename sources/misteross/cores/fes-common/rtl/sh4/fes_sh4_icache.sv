@@ -11,7 +11,6 @@ module fes_sh4_icache (
     input  logic [31:0] lookup_pc,
     input  logic [7:0]  lookup_index,
     input  logic        array_request,
-    input  logic        array_block,
     input  logic        array_data,
     input  logic        array_assoc,
     input  logic        array_write,
@@ -50,7 +49,7 @@ module fes_sh4_icache (
     logic start_lookup, start_ram_read, fill, last_fill;
 
     assign start_lookup = state == LOOKUP && !array_request && lookup && !lookup_pc[0] && !flush;
-    assign array_ready = state == LOOKUP && !array_block;
+    assign array_ready = state == LOOKUP && !flush;
     assign array_complete = state == ARRAY_DONE;
     assign start_array = array_request && array_ready;
     assign array_update = state == ARRAY_ACCESS && array_write;
