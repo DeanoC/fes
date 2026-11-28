@@ -8,7 +8,7 @@ RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test fit bios-model bios
+.PHONY: test fit bios-model bios bios-gdrom-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
@@ -24,7 +24,12 @@ bios: bios-model
 	else set --; fi; \
 	cd "$(BUILD)/bios" && ./V$(TOP) "$$rom" "$(BIOS_CYCLES)" "$$@"
 
-test:
+bios-gdrom-test:
+	mkdir -p "$(BUILD)"
+	$(CXX) $(CXXFLAGS) -std=c++17 -UNDEBUG bios_gdrom_test.cpp -o "$(BUILD)/bios_gdrom_test"
+	"$(BUILD)/bios_gdrom_test"
+
+test: bios-gdrom-test
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) --binary --timing --assert -Wall --top-module fes_sh4_tb \
 		--Mdir "$(BUILD)/sim" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv

@@ -17,7 +17,7 @@ class BiosGdrom {
     Phase phase_ = Phase::idle;
     uint64_t deadline_ = 0;
     uint8_t status_ = ready, error_ = 1, reason_ = 1, device_ = 0xa0;
-    uint8_t command_ = 0, features_ = 0, control_ = 0, sense_ = 0;
+    uint8_t command_ = 0, control_ = 0, sense_ = 0;
     uint16_t count_ = 0xeb14;
     bool irq_ = false, unsupported_ = false;
     std::array<uint8_t, 12> packet_{};
@@ -39,7 +39,7 @@ class BiosGdrom {
         reason_ = 1;
         device_ = 0xa0;
         count_ = 0xeb14;
-        features_ = sense_ = 0;
+        sense_ = 0;
         irq_ = false;
         phase_ = Phase::idle;
     }
@@ -64,6 +64,7 @@ class BiosGdrom {
         case 0x14: // GET TOC
         case 0x15: // REQUEST SESSION
         case 0x30: // READ
+        case 0x31: // READ2
             complete(not_ready);
             break;
         case 0x10: { // REQUEST STATUS
@@ -156,9 +157,7 @@ public:
             }
             read = status_;
             return true;
-        case base + 0x84:
-            if (write)
-                features_ = value;
+        case base + 0x84: // Features writes select how a read payload is transferred.
             read = error_;
             return true;
         case base + 0x88:
@@ -186,11 +185,7 @@ public:
             if (!write)
                 irq_ = false;
             else if (phase_ == Phase::idle) {
-                if (value == 0xa0 && (features_ & 1)) {
-                    std::puts("Unmodeled GD-ROM DMA packet");
-                    unsupported_ = true;
-                    return true;
-                }
+                // The command packet is always written through the data register.
                 irq_ = false;
                 command_ = value;
                 deadline_ = cycle + command_delay;
