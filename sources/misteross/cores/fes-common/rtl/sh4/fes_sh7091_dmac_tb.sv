@@ -179,6 +179,13 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         write_reg('h0c, 'h5444);
         assert (!irq[0]);
 
+        channel(0, 'h58, 'ha8, 1, 'h5405);
+        wait (irq[0]);
+        assert (memory['ha8 >> 2] == 32'h1234_0106 && memory['hac >> 2] == 32'h1234_0107)
+            else $fatal(1, "Eight-byte DMA did not retain its offset within a 32-byte block");
+        check_reg('h0c, 'h5407);
+        write_reg('h0c, 'h5404);
+
         memory['h40] = 'h4433_2211;
         memory['h48] = 'hffcc_aa99;
         cpu_sq = 1;

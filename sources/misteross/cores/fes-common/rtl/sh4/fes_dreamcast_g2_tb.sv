@@ -61,14 +61,15 @@ module fes_dreamcast_g2_tb (input logic clk, output logic finished = 0);
             @(negedge clk);
             assert (ddt_command == {3'd4, 1'b0, 2'b00, 2'b11, 8'd1, 16'b0, 32'h0c00_0100})
                 else $fatal(1, "Unexpected G2 DDT command %h", ddt_command);
-            ddt_ready = accepted != 0;
             reg_address = 27'h017de05;
             reg_valid = 1;
             reg_wstrb = 4'hf;
             reg_wdata = 0;
             @(negedge clk);
-            ddt_ready = 0;
             reg_valid = 0;
+            ddt_ready = accepted != 0;
+            @(negedge clk);
+            ddt_ready = 0;
             assert (!ddt_valid && (device_ready == (accepted != 0)))
                 else $fatal(1, "G2 stop did not preserve DDT acceptance %d", accepted);
 

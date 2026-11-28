@@ -46,7 +46,10 @@ module fes_dreamcast_g2 (
     logic [1:0] next_channel, channel, register_channel, counter_channel;
     logic [2:0] register_slot;
     logic [5:0] register_word;
-    logic bank_selected, channel_register, counter_register, write_long;
+    logic bank_selected, channel_register, counter_register, write_pending;
+    logic [5:0] write_word;
+    logic [31:0] write_data;
+    logic [2:0] write_slot;
     logic [3:0] stop_channel, paused, trigger_level;
     logic direction_read, root_valid, target_valid, protection_valid, retire_unit, endpoint_fault;
     logic check_address, cancel_unit, root_accepted;
@@ -62,7 +65,18 @@ module fes_dreamcast_g2 (
     // BIOS startup writes zero to these reserved slots.
     assign reg_selected = bank_selected && (channel_register || counter_register ||
                           register_word inside {G2ID, DSTO, TRTO, MDMTO, MDMW, APRO, [6'd40:6'd46]});
-    assign write_long = reg_valid && reg_selected && reg_wstrb == 4'hf;
+    assign write_slot = write_word[2:0];
+
+    // The root-bus arbiter separates consecutive transactions. Latch the
+    // store here so its address decode does not drive the channel counters
+    // directly from the shared DMA address adder.
+    always_ff @(posedge clk) begin
+        write_pending <= !reset && reg_valid && bank_selected && reg_wstrb == 4'hf;
+        if (reg_valid && reg_wstrb == 4'hf) begin
+            write_word <= register_word;
+            write_data <= reg_wdata;
+        end
+    end
 
     assign root_address = root_current[channel];
     assign target_address = g2_current[channel];
@@ -128,25 +142,25 @@ module fes_dreamcast_g2 (
             tr_timeout <= 0;
             modem_timeout <= 0;
             modem_wait <= 0;
-        end else if (write_long && !channel_register) case (register_word)
-            DSTO: ds_timeout <= reg_wdata;
-            TRTO: tr_timeout <= reg_wdata;
-            MDMTO: modem_timeout <= reg_wdata[7:0];
-            MDMW: modem_wait <= reg_wdata[7:0];
-            APRO: if (reg_wdata[31:16] == 16'h4659)
-                {protection_first, protection_last} <= {reg_wdata[14:8], reg_wdata[6:0]};
+        end else if (write_pending && write_word[5]) case (write_word)
+            DSTO: ds_timeout <= write_data;
+            TRTO: tr_timeout <= write_data;
+            MDMTO: modem_timeout <= write_data[7:0];
+            MDMW: modem_wait <= write_data[7:0];
+            APRO: if (write_data[31:16] == 16'h4659)
+                {protection_first, protection_last} <= {write_data[14:8], write_data[6:0]};
             default: ;
         endcase
     end
 
     for (genvar i = 0; i < 4; i++) begin : channels
         logic write_channel, software_start, start, active_unit;
-        assign write_channel = write_long && channel_register && register_channel == 2'(i);
-        assign software_start = write_channel && register_slot == START && reg_wdata[0] && trigger[i][1:0] == 0;
+        assign write_channel = write_pending && !write_word[5] && write_word[4:3] == 2'(i);
+        assign software_start = write_channel && write_slot == START && write_data[0] && trigger[i][1:0] == 0;
         assign trigger_level[i] = (trigger[i][0] && hardware_trigger[i]) ||
                                   (trigger[i][1] && interrupt_trigger);
         assign start = enabled[i] && !busy[i] && !stop_channel[i] && (software_start || (trigger_level[i] && !trigger_seen[i]));
-        assign stop_channel[i] = write_channel && register_slot == EN && !reg_wdata[0];
+        assign stop_channel[i] = write_channel && write_slot == EN && !write_data[0];
         assign paused[i] = trigger[i][2] && suspend[i];
         assign active_unit = state != PICK && channel == 2'(i);
 
@@ -170,14 +184,14 @@ module fes_dreamcast_g2 (
                 transferred[i] <= 0;
             end else begin
                 trigger_seen[i] <= trigger_level[i] && enabled[i];
-                if (write_channel) case (register_slot)
-                    STAG: if (!busy[i]) stag[i] <= reg_wdata[28:5];
-                    STAR: if (!busy[i]) star[i] <= reg_wdata[28:5];
-                    LEN: if (!busy[i]) {disable_at_end[i], length[i]} <= {reg_wdata[31], reg_wdata[24:5]};
-                    DIR: if (!busy[i]) direction[i] <= reg_wdata[0];
-                    TSEL: trigger[i] <= reg_wdata[2:0];
-                    EN: enabled[i] <= reg_wdata[0];
-                    SUSP: suspend[i] <= reg_wdata[0];
+                if (write_channel) case (write_slot)
+                    STAG: if (!busy[i]) stag[i] <= write_data[28:5];
+                    STAR: if (!busy[i]) star[i] <= write_data[28:5];
+                    LEN: if (!busy[i]) {disable_at_end[i], length[i]} <= {write_data[31], write_data[24:5]};
+                    DIR: if (!busy[i]) direction[i] <= write_data[0];
+                    TSEL: trigger[i] <= write_data[2:0];
+                    EN: enabled[i] <= write_data[0];
+                    SUSP: suspend[i] <= write_data[0];
                     default: ;
                 endcase
 

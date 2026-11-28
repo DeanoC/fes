@@ -59,6 +59,7 @@ module fes_sh7091_dmac (
     logic [1:0] source_lane, dest_lane;
     logic [31:0] next_source, next_destination;
     logic [28:0] serial_tx_addr, serial_rx_addr;
+    logic [28:2] memory_word;
     logic [2:0] ddt_queued [1:3];
     logic [1:0] ddt_channel, ddt_prior_channel, ddt_mode;
     logic [2:0] dtr_size, dtr_chcr_size;
@@ -192,7 +193,10 @@ module fes_sh7091_dmac (
     assign mem_serial = (state == READ_REQUEST && serial_rx) || (state == WRITE_REQUEST && serial_tx) ?
                         (resource_mode[1] ? 2'b10 : 2'b01) : 2'b00;
     assign mem_burst = transfer_burst && !serial_tx && !serial_rx && state inside {READ_REQUEST, READ_REPLY, WRITE_REQUEST};
-    assign mem_addr = {3'b0, (state == WRITE_REQUEST ? destination[28:2] : source[28:2]) + {24'b0, beat}, 2'b00};
+    assign memory_word = state == WRITE_REQUEST ? destination[28:2] : source[28:2];
+    // CHECK enforces unit alignment. For multiword units the beat occupies
+    // bits that are zero in the unit base, and a single-word unit uses beat 0.
+    assign mem_addr = {3'b0, memory_word[28:5], memory_word[4:2] | beat, 2'b00};
     assign mem_wstrb = state == WRITE_REQUEST ? dest_mask : 4'b0;
     assign mem_rmask = source_mask;
     assign mem_wdata = buffer[beat] << {dest_lane, 3'b0};
