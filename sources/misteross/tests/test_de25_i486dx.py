@@ -63,7 +63,7 @@ class I486dxDeriveTest(unittest.TestCase):
         text = data.decode()
         self.assertEqual(re.findall(r'^module (\w+)', text, re.M), ['fes_i486dx_cpu'])
         self.assertIn('    fes_i486dx_l1i l1i (\n', text)
-        self.assertIn('    fes_i486dx_l1d l1d (\n', text)
+        self.assertIn('    fes_i386_l1d l1d (\n', text)
         self.assertNotIn('fes_i386_l1i l1i', text)
         self.assertIn("d_out.ldfwd = 1'b0;", text)
         self.assertEqual(len(record['changes']), len(dx.CPU_EDITS))
@@ -88,10 +88,10 @@ class I486dxDeriveTest(unittest.TestCase):
             self.assertEqual(re.findall(r'^module (\w+)', text, re.M), [name])
             self.assertIn(upstream, text)  # the header names its upstream
 
-    def test_the_source_list_replaces_only_the_cpu_and_the_l1s(self):
+    def test_the_source_list_replaces_only_the_cpu_and_l1i(self):
         swapped = dx.cpu_sources(yosys_netlist.CPU_SOURCES, '/derived/fes_i486dx_cpu.sv')
         changed = {old: new for old, new in zip(yosys_netlist.CPU_SOURCES, swapped) if old != new}
-        self.assertEqual(set(changed), {dx.CPU_UPSTREAM, *dx.FORKS})
+        self.assertEqual(set(changed), {dx.CPU_UPSTREAM, dx.I386 + 'fes_i386_l1i.sv'})
         self.assertEqual(changed[dx.CPU_UPSTREAM], '/derived/fes_i486dx_cpu.sv')
 
     def test_the_de10_cpu_closure_names_no_dx_file(self):
