@@ -5,6 +5,7 @@ package adv7513_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -440,5 +441,89 @@ func TestHDMIControllerUnpluggedForcedHPDAndTransientRetry(t *testing.T) {
 	adv.mu.Unlock()
 	if s, reinit, err := ctrl.PollHotplug(ctx); err != nil || reinit || s.Connected {
 		t.Fatalf("expected unplug to cancel pending retry, got summary=%+v reinit=%v err=%v", s, reinit, err)
+	}
+}
+
+type slowUnreadyEDIDBus struct{ i2c.Bus }
+
+func (b slowUnreadyEDIDBus) ReadRegByte(ctx context.Context, addr, reg uint8) (uint8, error) {
+	if reg == adv7513.RegInt0 {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+	return b.Bus.ReadRegByte(ctx, addr, reg)
+}
+
+func TestBringUpAndPollHotplugSurviveSlowUnreadyEDIDTimeout(t *testing.T) {
+	adv := newADVSimSlave(100_000, nil)
+	adv.regs[adv7513.RegStatus] = adv7513.StatusHPD
+	adv.regs[adv7513.RegPllStatus] = adv7513.PllLocked
+	rawBus, err := newLocalDWBus(adv, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := slowUnreadyEDIDBus{Bus: rawBus}
+	dev, err := adv7513.New(bus, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dev.BringUpMenu720p60(context.Background(), adv7513.BringUpConfig{EDIDTimeout: -time.Millisecond}); !errors.Is(err, adv7513.ErrInvalidConfig) {
+		t.Fatalf("negative EDIDTimeout BringUp err=%v, want %v", err, adv7513.ErrInvalidConfig)
+	}
+	if _, err := adv7513.NewHDMIController(dev, adv7513.BringUpConfig{EDIDTimeout: -time.Millisecond}); !errors.Is(err, adv7513.ErrInvalidConfig) {
+		t.Fatalf("negative EDIDTimeout NewHDMIController err=%v, want %v", err, adv7513.ErrInvalidConfig)
+	}
+
+	ctrl, err := adv7513.NewHDMIController(dev, adv7513.BringUpConfig{EnableAudio48k: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// BringUp has a 250ms parent deadline while unready RegInt0 polls take ~20s without a cap.
+	bringUpCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	summary, err := ctrl.BringUp(bringUpCtx)
+	if err != nil {
+		t.Fatalf("BringUp failed on bounded EDID timeout: %v (ctx err=%v)", err, bringUpCtx.Err())
+	}
+	if bringUpCtx.Err() != nil {
+		t.Fatalf("parent bring-up context expired unexpectedly: %v", bringUpCtx.Err())
+	}
+	if summary.EDIDValid || !strings.Contains(summary.EDIDError, context.DeadlineExceeded.Error()) {
+		t.Fatalf("expected non-fatal deadline EDIDError, got %+v", summary)
+	}
+	if !summary.AudioEnabled || summary.ChipRevision != adv7513.ExpectedChipRevision {
+		t.Fatalf("expected audio + chip rev after bounded EDID probe, got %+v", summary)
+	}
+
+	// MonitorSense rising edge should succeed once and NOT leave pendingReinit retrying.
+	adv.mu.Lock()
+	adv.regs[adv7513.RegStatus] = adv7513.StatusLinkReady
+	adv.regs[adv7513.RegPllStatus] = adv7513.PllLocked
+	adv.mu.Unlock()
+
+	pollCtx, pollCancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer pollCancel()
+	s, reinit, err := ctrl.PollHotplug(pollCtx)
+	if err != nil || !reinit || !s.Connected || pollCtx.Err() != nil {
+		t.Fatalf("hotplug reinit got summary=%+v reinit=%v err=%v ctxErr=%v", s, reinit, err, pollCtx.Err())
+	}
+	if !strings.Contains(s.EDIDError, context.DeadlineExceeded.Error()) {
+		t.Fatalf("expected EDIDError recorded on hotplug reinit, got %+v", s)
+	}
+
+	if _, reinit, err := ctrl.PollHotplug(pollCtx); err != nil || reinit {
+		t.Fatalf("expected pendingReinit cleared after successful reinit, got reinit=%v err=%v", reinit, err)
+	}
+
+	// Explicit parent cancellation during EDID probing must still fail promptly.
+	parentCtx, parentCancel := context.WithCancel(context.Background())
+	timer := time.AfterFunc(30*time.Millisecond, parentCancel)
+	defer timer.Stop()
+	if _, err := dev.BringUpMenu720p60(parentCtx, adv7513.BringUpConfig{EDIDTimeout: 500 * time.Millisecond}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected parent context.Canceled, got %v", err)
 	}
 }

@@ -16,6 +16,7 @@ const (
 	maxI2CInputClockHz      uint64 = 400_000_000
 	maxAgilex5I2CBus        int    = 4
 	defaultHotplugInterval         = 500 * time.Millisecond
+	defaultEDIDProbeTimeout        = 150 * time.Millisecond
 )
 
 // HDMISpec configures opt-in ADV7513 HDMI TX initialization on an I2C controller.
@@ -91,6 +92,7 @@ func ParseHDMISpec(busStr, clockHzStr, addrStr, audioStr string) (HDMISpec, bool
 type BringUpConfig struct {
 	EnableAudio48k bool
 	SkipEDID       bool
+	EDIDTimeout    time.Duration // <= 0 defaults to 150ms, capped at half the remaining ctx deadline
 }
 
 // DisplaySummary captures the latest ADV7513 HDMI TX state and optional parsed monitor EDID.
@@ -111,12 +113,37 @@ type DisplaySummary struct {
 	SupportsAudio48k bool       `json:"supports_audio_48k"`
 }
 
+func edidProbeContext(ctx context.Context, requested time.Duration) (context.Context, context.CancelFunc) {
+	timeout := requested
+	if timeout <= 0 {
+		timeout = defaultEDIDProbeTimeout
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return context.WithDeadline(ctx, deadline)
+		}
+		capBudget := remaining / 2
+		if capBudget < time.Millisecond && remaining > time.Millisecond {
+			capBudget = time.Millisecond
+		}
+		if timeout > capBudget {
+			timeout = capBudget
+		}
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 // BringUpMenu720p60 verifies chip revision 0x13, initializes 720p60 RGB444 output,
-// probes monitor EDID (non-fatal if absent/NACK), programs 48 kHz LPCM audio
-// packets when requested and supported, and samples live link status.
+// probes monitor EDID (non-fatal if absent/NACK under a bounded sub-context),
+// programs 48 kHz LPCM audio packets when requested and supported, and samples
+// live link status.
 func (d *Device) BringUpMenu720p60(ctx context.Context, cfg BringUpConfig) (DisplaySummary, error) {
 	if ctx == nil {
 		return DisplaySummary{}, fmt.Errorf("%w: context required", ErrInvalidConfig)
+	}
+	if cfg.EDIDTimeout < 0 {
+		return DisplaySummary{}, fmt.Errorf("%w: negative EDID timeout %v", ErrInvalidConfig, cfg.EDIDTimeout)
 	}
 	rev, err := d.ChipRevision(ctx)
 	if err != nil {
@@ -137,8 +164,16 @@ func (d *Device) BringUpMenu720p60(ctx context.Context, cfg BringUpConfig) (Disp
 
 	var parsedEDID *EDID
 	if !cfg.SkipEDID {
-		edid, _, edidErr := d.ReadEDID(ctx)
+		if err := ctx.Err(); err != nil {
+			return DisplaySummary{}, err
+		}
+		edidCtx, edidCancel := edidProbeContext(ctx, cfg.EDIDTimeout)
+		edid, _, edidErr := d.ReadEDID(edidCtx)
+		edidCancel()
 		if edidErr != nil {
+			if err := ctx.Err(); err != nil {
+				return DisplaySummary{}, err
+			}
 			summary.EDIDError = edidErr.Error()
 		} else {
 			parsedEDID = edid
@@ -201,6 +236,9 @@ type HDMIController struct {
 func NewHDMIController(dev *Device, cfg BringUpConfig) (*HDMIController, error) {
 	if dev == nil {
 		return nil, fmt.Errorf("%w: nil ADV7513 device", ErrInvalidConfig)
+	}
+	if cfg.EDIDTimeout < 0 {
+		return nil, fmt.Errorf("%w: negative EDID timeout %v", ErrInvalidConfig, cfg.EDIDTimeout)
 	}
 	return &HDMIController{dev: dev, cfg: cfg}, nil
 }
