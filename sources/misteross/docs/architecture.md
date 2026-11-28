@@ -380,6 +380,11 @@ it does not change the physical-DDR, firmware or package-admission boundaries.
 
 ## DE25-Nano board diagnostic
 
+The [Dreamcast Holly tile diagnostic](../cores/fes-common/rtl/holly/README.md)
+uses M20K for a 32×32 RGB565 and reciprocal-depth tile. The depth-plane
+datapath uses registered DSP products. The diagnostic accepts covered
+fragments and exposes a ready/valid read port for the stored pixels.
+
 The standalone [DE25 x87 arithmetic backend](../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,
 with registered shared operand normalization, an iterative divide/square-root
