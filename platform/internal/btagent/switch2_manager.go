@@ -45,6 +45,11 @@ type switch2ActiveSession struct {
 	player int
 }
 
+type switch2Connecting struct {
+	cancel      context.CancelFunc
+	adapterPath string
+}
+
 type switch2Manager struct {
 	store      *switch2Store
 	uinputPath string
@@ -57,7 +62,7 @@ type switch2Manager struct {
 	storeMu    sync.Mutex
 	bonded     map[string]switch2BondRecord
 	sessions   map[string]*switch2ActiveSession
-	connecting map[string]context.CancelFunc
+	connecting map[string]switch2Connecting
 	rrIndex    int
 	closed     bool
 }
@@ -77,7 +82,7 @@ func newSwitch2Manager(store *switch2Store, events chan switch2Event) *switch2Ma
 		events:     events,
 		bonded:     bonded,
 		sessions:   map[string]*switch2ActiveSession{},
-		connecting: map[string]context.CancelFunc{},
+		connecting: map[string]switch2Connecting{},
 	}
 }
 
@@ -121,6 +126,21 @@ func (m *switch2Manager) ConnectingCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.connecting)
+}
+
+func (m *switch2Manager) ConnectingCountForAdapter(adapterPath string) int {
+	if m == nil || adapterPath == "" {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, c := range m.connecting {
+		if c.adapterPath == adapterPath {
+			n++
+		}
+	}
+	return n
 }
 
 func (m *switch2Manager) Devices() []DeviceStatus {
@@ -226,7 +246,7 @@ func (m *switch2Manager) StartConnect(ctx context.Context, target switch2Connect
 		return false
 	}
 	sessCtx, cancel := context.WithCancel(ctx)
-	m.connecting[addr] = cancel
+	m.connecting[addr] = switch2Connecting{cancel: cancel, adapterPath: target.AdapterPath}
 	if target.AddressType == "" {
 		if rec, ok := m.bonded[addr]; ok {
 			target.AddressType = rec.AddressType
@@ -389,30 +409,43 @@ func (m *switch2Manager) saveBond(sessCtx context.Context, rec switch2BondRecord
 	return true
 }
 
-func (m *switch2Manager) Forget(addr string) {
+func (m *switch2Manager) Forget(addr string) error {
 	if m == nil {
-		return
+		return nil
 	}
 	addr = strings.ToUpper(strings.TrimSpace(addr))
 	m.storeMu.Lock()
 	defer m.storeMu.Unlock()
 	m.mu.Lock()
+	prev, wasBonded := m.bonded[addr]
+	var list []switch2BondRecord
+	if wasBonded {
+		delete(m.bonded, addr)
+		list = m.bondedSliceLocked()
+	}
+	m.mu.Unlock()
+	if wasBonded {
+		if err := m.store.save(list); err != nil {
+			m.mu.Lock()
+			m.bonded[addr] = prev
+			m.mu.Unlock()
+			return err
+		}
+	}
+	m.mu.Lock()
 	sess := m.sessions[addr]
-	connCancel := m.connecting[addr]
+	connEntry := m.connecting[addr]
 	delete(m.sessions, addr)
 	delete(m.connecting, addr)
 	delete(m.bonded, addr)
-	list := m.bondedSliceLocked()
 	m.mu.Unlock()
-	if connCancel != nil {
-		connCancel()
+	if connEntry.cancel != nil {
+		connEntry.cancel()
 	}
 	if sess != nil {
 		sess.cancel()
 	}
-	if err := m.store.save(list); err != nil {
-		log.Printf("bluetooth: save switch2 state after forget %s: %v", addr, err)
-	}
+	return nil
 }
 
 func (m *switch2Manager) CancelConnecting() {
@@ -421,9 +454,9 @@ func (m *switch2Manager) CancelConnecting() {
 	}
 	m.mu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(m.connecting))
-	for _, cancel := range m.connecting {
-		if cancel != nil {
-			cancels = append(cancels, cancel)
+	for _, entry := range m.connecting {
+		if entry.cancel != nil {
+			cancels = append(cancels, entry.cancel)
 		}
 	}
 	m.mu.Unlock()
@@ -439,9 +472,9 @@ func (m *switch2Manager) CloseAll() {
 	m.mu.Lock()
 	m.closed = true
 	cancels := make([]context.CancelFunc, 0, len(m.sessions)+len(m.connecting))
-	for _, cancel := range m.connecting {
-		if cancel != nil {
-			cancels = append(cancels, cancel)
+	for _, entry := range m.connecting {
+		if entry.cancel != nil {
+			cancels = append(cancels, entry.cancel)
 		}
 	}
 	for _, sess := range m.sessions {

@@ -799,14 +799,14 @@ func (a *agent) connectedClassicGamepadCount() int {
 	return n
 }
 
-func (a *agent) pauseDiscoveryForSwitch2(ctx context.Context, adapterPath string) {
+func (a *agent) pauseDiscoveryForSwitch2(ctx context.Context, adapterPath string) bool {
 	info, ok := a.adapters[adapterPath]
 	if !ok || !info.Discovering || a.bluezOwner == "" {
-		return
+		return true
 	}
 	if err := a.callVoid(ctx, a.bluezOwner, adapterPath, adapterIface, "StopDiscovery", "", nil, 10*time.Second); err != nil && !isStopDiscoveryBenign(err) {
 		a.logf("sw2-stop-disc:"+adapterPath, "bluetooth: pause discovery for switch2 %s: %v", adapterPath, err)
-		return
+		return false
 	}
 	info.Discovering = false
 	a.adapters[adapterPath] = info
@@ -815,6 +815,7 @@ func (a *agent) pauseDiscoveryForSwitch2(ctx context.Context, adapterPath string
 	}
 	a.switch2PausedDiscovery[adapterPath] = true
 	delete(a.configuredAdapters, adapterPath)
+	return true
 }
 
 func (a *agent) actSwitch2(ctx context.Context, dev devInfo, adv switch2Adv) {
@@ -843,7 +844,9 @@ func (a *agent) actSwitch2(ctx context.Context, dev devInfo, adv switch2Adv) {
 			return
 		}
 	}
-	a.pauseDiscoveryForSwitch2(ctx, adapterPath)
+	if !a.pauseDiscoveryForSwitch2(ctx, adapterPath) {
+		return
+	}
 	workerCtx := a.reconnectCtx
 	if workerCtx == nil {
 		workerCtx = ctx
@@ -861,8 +864,12 @@ func (a *agent) actSwitch2(ctx context.Context, dev devInfo, adv switch2Adv) {
 		DialTimeout: 5 * time.Second,
 		PairCtx:     pairCtx,
 	}, a.connectedClassicGamepadCount())
-	if !started {
+	if !started && a.switch2PausedDiscovery[adapterPath] {
 		delete(a.switch2PausedDiscovery, adapterPath)
+		if a.pairingActive(a.clock()) {
+			delete(a.configuredAdapters, adapterPath)
+			a.configure(ctx, adapterPath)
+		}
 	}
 }
 
@@ -870,7 +877,7 @@ func (a *agent) handleSwitch2Event(ctx context.Context, ev switch2Event) {
 	if ev.Kind == switch2EventAttemptFailed && ev.Err != nil && !errors.Is(ev.Err, context.Canceled) && !errors.Is(ev.Err, context.DeadlineExceeded) {
 		a.logf("sw2:"+ev.Address, "bluetooth: switch2 %s: %v", ev.Address, ev.Err)
 	}
-	if ev.AdapterPath != "" && a.switch2PausedDiscovery[ev.AdapterPath] && a.switch2.ConnectingCount() == 0 {
+	if ev.AdapterPath != "" && a.switch2PausedDiscovery[ev.AdapterPath] && a.switch2.ConnectingCountForAdapter(ev.AdapterPath) == 0 {
 		delete(a.switch2PausedDiscovery, ev.AdapterPath)
 		if a.pairingActive(a.clock()) {
 			delete(a.configuredAdapters, ev.AdapterPath)

@@ -172,10 +172,16 @@ func (a *agent) forgetDevice(ctx context.Context, address string) (Status, error
 	if target == nil && !sw2Known {
 		return a.snapshot(), &controlError{code: http.StatusNotFound, err: fmt.Errorf("bluetooth device %s not found", addr)}
 	}
-	if target != nil {
-		if a.bluezOwner == "" {
-			return a.snapshot(), &controlError{code: http.StatusServiceUnavailable, err: errors.New("bluetooth service unavailable")}
+	if target != nil && a.bluezOwner == "" {
+		return a.snapshot(), &controlError{code: http.StatusServiceUnavailable, err: errors.New("bluetooth service unavailable")}
+	}
+	if sw2Known {
+		if err := a.switch2.Forget(addr); err != nil {
+			a.logf("forget:sw2:"+addr, "bluetooth: forget switch2 %s: %v", addr, err)
+			return a.snapshot(), &controlError{code: http.StatusInternalServerError, err: fmt.Errorf("forget switch2 device %s: %w", addr, err)}
 		}
+	}
+	if target != nil {
 		err := a.callVoid(ctx, a.bluezOwner, path.Dir(target.Path), adapterIface, "RemoveDevice", "o", bodyPath(target.Path), 10*time.Second)
 		if err != nil && !isName(err, "org.bluez.Error.DoesNotExist") {
 			a.logf("forget:"+target.Path, "bluetooth: remove forgotten device %s: %v", target.Path, err)
@@ -185,9 +191,6 @@ func (a *agent) forgetDevice(ctx context.Context, address string) (Status, error
 		delete(a.devices, target.Path)
 		a.attempts.AllowPairAfterBondRemoval(target.Path)
 		a.resetStaleBondRemoval(target.Path)
-	}
-	if sw2Known {
-		a.switch2.Forget(addr)
 	}
 	if a.forgotten == nil {
 		a.forgotten = map[string]struct{}{}

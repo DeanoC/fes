@@ -440,7 +440,7 @@ func TestAgentSwitch2PairingPauseStatusAndForget(t *testing.T) {
 			events:     ctrlEvents,
 			bonded:     map[string]switch2BondRecord{},
 			sessions:   map[string]*switch2ActiveSession{},
-			connecting: map[string]context.CancelFunc{},
+			connecting: map[string]switch2Connecting{},
 			dial: func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error) {
 				mu.Lock()
 				dialCalls++
@@ -602,7 +602,7 @@ func TestSwitch2AgentStopPairingCancelsInFlightBond(t *testing.T) {
 			events:     ctrlEvents,
 			bonded:     map[string]switch2BondRecord{},
 			sessions:   map[string]*switch2ActiveSession{},
-			connecting: map[string]context.CancelFunc{},
+			connecting: map[string]switch2Connecting{},
 			dial: func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error) {
 				return mockConn, "public", nil
 			},
@@ -690,7 +690,7 @@ func TestSwitch2ManagerSerializeSaveAndForget(t *testing.T) {
 		store:      newSwitch2Store(storePath),
 		bonded:     map[string]switch2BondRecord{},
 		sessions:   map[string]*switch2ActiveSession{},
-		connecting: map[string]context.CancelFunc{},
+		connecting: map[string]switch2Connecting{},
 	}
 
 	const addr1 = "AA:BB:CC:DD:EE:01"
@@ -729,7 +729,9 @@ func TestSwitch2ManagerSerializeSaveAndForget(t *testing.T) {
 		go func(iter int) {
 			defer wg.Done()
 			if iter%2 == 0 {
-				mgr.Forget(addr1)
+				if err := mgr.Forget(addr1); err != nil {
+					t.Errorf("iter %d Forget(%s): %v", iter, addr1, err)
+				}
 			}
 		}(i)
 		wg.Wait()
@@ -757,7 +759,9 @@ func TestSwitch2ManagerSerializeSaveAndForget(t *testing.T) {
 	}
 
 	// Late saveBond for a forgotten/canceled session must not resurrect the bond on disk.
-	mgr.Forget(addr2)
+	if err := mgr.Forget(addr2); err != nil {
+		t.Fatalf("Forget(%s): %v", addr2, err)
+	}
 	canceledCtx, cancelFn := context.WithCancel(context.Background())
 	cancelFn()
 	if saved := mgr.saveBond(canceledCtx, switch2BondRecord{Address: addr2}); saved {
@@ -792,7 +796,7 @@ func TestSwitch2AgentRebondAndReconnectAdapterGuards(t *testing.T) {
 				},
 			},
 			sessions:   map[string]*switch2ActiveSession{},
-			connecting: map[string]context.CancelFunc{},
+			connecting: map[string]switch2Connecting{},
 			dial: func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error) {
 				mu.Lock()
 				dials++
@@ -865,6 +869,201 @@ func TestSwitch2AgentRebondAndReconnectAdapterGuards(t *testing.T) {
 			t.Fatal("expected wake reconnect dial when ReconnectMAC and stored AdapterAddress match local adapter")
 		}
 		a.switch2.CancelConnecting()
+	})
+}
+
+func TestSwitch2PauseDiscoveryFailurePerAdapterRestoreAndForgetError(t *testing.T) {
+	t.Run("non-benign StopDiscovery error aborts Switch 2 dial", func(t *testing.T) {
+		server, client := net.Pipe()
+		defer server.Close()
+		defer client.Close()
+
+		go func() {
+			defer server.Close()
+			r := bufio.NewReader(server)
+			if line, err := r.ReadString('\n'); err != nil || !strings.Contains(line, "AUTH EXTERNAL") {
+				return
+			}
+			if _, err := server.Write([]byte("OK 00112233445566778899aabbccddeeff\r\n")); err != nil {
+				return
+			}
+			if begin, err := r.ReadString('\n'); err != nil || begin != "BEGIN\r\n" {
+				return
+			}
+			var serial uint32
+			next := func() uint32 { serial++; return serial }
+			for {
+				msg, err := readMessage(server)
+				if err != nil {
+					return
+				}
+				switch msg.Member {
+				case "StopDiscovery":
+					_ = writeMessage(server, &Message{Type: msgError, Serial: next(), ReplySerial: msg.Serial, ErrorName: "org.bluez.Error.Failed", Signature: "s"}, bodyString("busy"))
+				default:
+					_ = writeMessage(server, &Message{Type: msgMethodReturn, Serial: next(), ReplySerial: msg.Serial}, nil)
+				}
+			}
+		}()
+
+		b, err := handshake(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go b.readLoop()
+
+		dials := 0
+		a := &agent{
+			bus:        b,
+			bluezOwner: ":1.1",
+			adapters: map[string]adapterInfo{
+				"/org/bluez/hci0": {Path: "/org/bluez/hci0", Address: "00:1A:7D:DA:71:13", Powered: true, Discovering: true},
+			},
+			pairingUntil:           time.Now().Add(30 * time.Second),
+			pairingCtx:             context.Background(),
+			reconnectCtx:           context.Background(),
+			configuredAdapters:     map[string]struct{}{},
+			logged:                 map[string]time.Time{},
+			switch2PausedDiscovery: map[string]bool{},
+			switch2: &switch2Manager{
+				store:      newSwitch2Store(filepath.Join(t.TempDir(), "switch2.json")),
+				bonded:     map[string]switch2BondRecord{},
+				sessions:   map[string]*switch2ActiveSession{},
+				connecting: map[string]switch2Connecting{},
+				dial: func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error) {
+					dials++
+					return nil, "", errors.New("unexpected dial")
+				},
+			},
+		}
+
+		a.actSwitch2(context.Background(), devInfo{
+			Path:        "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01",
+			Address:     "AA:BB:CC:DD:EE:01",
+			AddressType: "public",
+		}, switch2Adv{VendorID: nintendoVendorID, ProductID: switch2ProProductID, PairingMode: true})
+		if dials != 0 || a.switch2.ConnectingCount() != 0 || a.switch2PausedDiscovery["/org/bluez/hci0"] {
+			t.Fatalf("expected failed StopDiscovery to abort dial cleanly (dials=%d connecting=%d paused=%v)", dials, a.switch2.ConnectingCount(), a.switch2PausedDiscovery["/org/bluez/hci0"])
+		}
+	})
+
+	t.Run("discovery restores per adapter when another adapter is still connecting", func(t *testing.T) {
+		server, client := net.Pipe()
+		defer server.Close()
+		defer client.Close()
+
+		var mu sync.Mutex
+		var startedPaths []string
+		go func() {
+			defer server.Close()
+			r := bufio.NewReader(server)
+			if line, err := r.ReadString('\n'); err != nil || !strings.Contains(line, "AUTH EXTERNAL") {
+				return
+			}
+			if _, err := server.Write([]byte("OK 00112233445566778899aabbccddeeff\r\n")); err != nil {
+				return
+			}
+			if begin, err := r.ReadString('\n'); err != nil || begin != "BEGIN\r\n" {
+				return
+			}
+			var serial uint32
+			next := func() uint32 { serial++; return serial }
+			for {
+				msg, err := readMessage(server)
+				if err != nil {
+					return
+				}
+				if msg.Member == "StartDiscovery" {
+					mu.Lock()
+					startedPaths = append(startedPaths, msg.Path)
+					mu.Unlock()
+				}
+				_ = writeMessage(server, &Message{Type: msgMethodReturn, Serial: next(), ReplySerial: msg.Serial}, nil)
+			}
+		}()
+
+		b, err := handshake(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go b.readLoop()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		mgr := &switch2Manager{
+			store:    newSwitch2Store(filepath.Join(t.TempDir(), "switch2.json")),
+			bonded:   map[string]switch2BondRecord{},
+			sessions: map[string]*switch2ActiveSession{},
+			connecting: map[string]switch2Connecting{
+				"AA:BB:CC:DD:EE:01": {cancel: func() {}, adapterPath: "/org/bluez/hci1"},
+			},
+		}
+		if got := mgr.ConnectingCountForAdapter("/org/bluez/hci0"); got != 0 {
+			t.Fatalf("ConnectingCountForAdapter(hci0) = %d, want 0", got)
+		}
+		if got := mgr.ConnectingCountForAdapter("/org/bluez/hci1"); got != 1 {
+			t.Fatalf("ConnectingCountForAdapter(hci1) = %d, want 1", got)
+		}
+		a := &agent{
+			bus:        b,
+			bluezOwner: ":1.1",
+			adapters: map[string]adapterInfo{
+				"/org/bluez/hci0": {Path: "/org/bluez/hci0", Powered: true},
+				"/org/bluez/hci1": {Path: "/org/bluez/hci1", Powered: true},
+			},
+			pairingUntil:           time.Now().Add(30 * time.Second),
+			configuredAdapters:     map[string]struct{}{},
+			logged:                 map[string]time.Time{},
+			switch2PausedDiscovery: map[string]bool{"/org/bluez/hci0": true, "/org/bluez/hci1": true},
+			switch2:                mgr,
+		}
+		a.handleSwitch2Event(ctx, switch2Event{Kind: switch2EventAttemptFailed, Address: "AA:BB:CC:DD:EE:02", AdapterPath: "/org/bluez/hci0", Err: errors.New("timeout")})
+		if a.switch2PausedDiscovery["/org/bluez/hci0"] {
+			t.Fatal("expected hci0 paused flag to clear independently while hci1 is still connecting")
+		}
+		if !a.switch2PausedDiscovery["/org/bluez/hci1"] {
+			t.Fatal("expected hci1 paused flag to stay set while hci1 attempt is active")
+		}
+		mu.Lock()
+		gotPaths := append([]string(nil), startedPaths...)
+		mu.Unlock()
+		if len(gotPaths) != 1 || gotPaths[0] != "/org/bluez/hci0" {
+			t.Fatalf("StartDiscovery restored on %v, want [/org/bluez/hci0]", gotPaths)
+		}
+	})
+
+	t.Run("forgetDevice returns 500 and retains bond when store save fails", func(t *testing.T) {
+		const sw2Addr = "AA:BB:CC:DD:EE:01"
+		badPath := t.TempDir() // directory path makes os.Rename fail deterministically
+		mgr := &switch2Manager{
+			store: newSwitch2Store(badPath),
+			bonded: map[string]switch2BondRecord{
+				sw2Addr: {Address: sw2Addr, Name: switch2ProName, ProductID: switch2ProProductID},
+			},
+			sessions:   map[string]*switch2ActiveSession{},
+			connecting: map[string]switch2Connecting{},
+		}
+		a := &agent{
+			adapters:  map[string]adapterInfo{},
+			devices:   map[string]devInfo{},
+			forgotten: map[string]struct{}{},
+			logged:    map[string]time.Time{},
+			switch2:   mgr,
+		}
+		_, err := a.forgetDevice(context.Background(), sw2Addr)
+		if err == nil {
+			t.Fatal("expected forgetDevice to fail when bond store cannot be persisted")
+		}
+		var ce *controlError
+		if !errors.As(err, &ce) || ce.code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 controlError, got %v", err)
+		}
+		if _, bonded := mgr.BondedRecord(sw2Addr); !bonded {
+			t.Fatal("expected bond to remain in memory after failed Forget persistence")
+		}
+		if _, marked := a.forgotten[sw2Addr]; marked {
+			t.Fatal("expected forgotten map to remain unset after failed Forget")
+		}
 	})
 }
 
