@@ -938,6 +938,8 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			if (!item.required || item.major != 1 || item.minor != 0 || !observed.insert(item.id).second)
 				return CompatibilityError(ErrorCode::unsupported_interface, "invalid Mega Drive interface");
 		}
+		// The original package declares only the legacy blob endpoint.
+		observed.erase("fes.media.blob-stream");
 		if (observed != expected)
 			return CompatibilityError(ErrorCode::unsupported_interface, "incomplete Mega Drive contract");
 		return {};

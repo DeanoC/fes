@@ -102,8 +102,8 @@ Error MegaDriveDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::ui
 	if (!identified_) return Unidentified();
 	if (transfer_failed_) return {ErrorCode::io_failed, "cartridge transfer requires a new session"};
 	if (cartridge_loaded_) return {ErrorCode::invalid_request, "cartridge already loaded"};
-	if (bytes.empty() || bytes.size() > 16384)
-		return {ErrorCode::invalid_request, "expected a 1 to 16384 byte trial cartridge"};
+	if (bytes.empty())
+		return {ErrorCode::invalid_request, "empty Mega Drive cartridge"};
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, 1}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	for (std::size_t offset = 0; error.ok() && offset < bytes.size();) {

@@ -8,6 +8,8 @@ func MediaStreamInterface() RuntimeContract {
 	return RuntimeContract{ID: generated.FesSimpleComputerInterfaceMediaBlobStreamID, Major: generated.FesSimpleComputerInterfaceMediaBlobStreamMajor, Minor: generated.FesSimpleComputerInterfaceMediaBlobStreamMinor}
 }
 
+const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMaxBytes)
+
 type MediaStreamCapability struct {
 	Interface  RuntimeContract `json:"interface"`
 	MinBytes   uint32          `json:"min_bytes"`
@@ -30,7 +32,7 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 		return size <= MaxDevelopmentMediaBytes
 	}
 	c := s.CorePackage.MediaStream
-	return size <= MaxDeclaredMediaStreamBytes && size >= int64(c.MinBytes) && size <= int64(c.MaxBytes)
+	return size >= int64(c.MinBytes) && size <= int64(c.MaxBytes)
 }
 
 func MediaStreamCapable(p *CorePackageStatus) bool {

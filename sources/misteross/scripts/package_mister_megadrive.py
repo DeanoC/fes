@@ -26,7 +26,7 @@ def package(rbf: Path, output: Path) -> str:
         "abi": {"id": "fes.application", "major": 1, "minor": 0},
         "interfaces": [{"id": interface, "major": 1, "minor": 0, "required": True}
                        for interface in ("fes.audio.pcm-s16-stereo-48k", "fes.gamepad",
-                                         "fes.media.blob", "fes.video.fixed-720p60")],
+                                         "fes.media.blob", "fes.media.blob-stream", "fes.video.fixed-720p60")],
         "build": {"id": DIGEST[:32], "repository": "https://github.com/MiSTer-devel/MegaDrive_MiSTer",
                   "revision": REVISION, "recipe_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   "toolchain": "upstream published RBF 20260603"},

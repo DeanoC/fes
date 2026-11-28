@@ -239,6 +239,9 @@ Error CoreIoError(Error error, const char* phase = "transport")
 	return WithPhase(std::move(error), phase);
 }
 
+// Standard linear 68000 cartridge address window, without bank switching.
+constexpr std::uint32_t kMegaDriveCartridgeBytes = 4u << 20;
+
 InputRecipe GamepadRecipe(bool megadrive)
 {
 	InputRecipe recipe;
@@ -997,7 +1000,17 @@ Capabilities NativeHardware::capabilities() const
    // the computer first; the application belongs before it on the wire.
    result.abis.insert(result.abis.begin(), std::move(application));
   }
-  if (active_driver_) result.media_units = active_driver_->media_units();
+  if (megadrive_driver_ && active_driver_ == megadrive_driver_ && active_package_) {
+			for (const auto& item : active_package_->info().descriptor.interfaces) {
+				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
+					result.media_stream.interface = {item.id, 1, 0};
+					result.media_stream.min_bytes = 1;
+					result.media_stream.max_bytes = kMegaDriveCartridgeBytes;
+					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
+				}
+			}
+		}
+		if (active_driver_) result.media_units = active_driver_->media_units();
   // A DE25 machine's ATA disk and bound library disk report as on the DE10.
   if (active_driver_ && active_driver_ == fes_gp_driver_) {
    ReportAtaDisk(&result.media_units);
@@ -1294,11 +1307,18 @@ Error NativeHardware::ClearComputerMedia()
 
 Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size)
 {
-	if (active_driver_ != fes_gp_driver_ || fes_gp_driver_ == nullptr)
-		return {ErrorCode::unsupported_interface, "FES computer stream is not active", "request"};
-	auto& driver = *static_cast<FesGpCoreDriver*>(fes_gp_driver_);
-	MediaStreamInfo info;
-	Error error = driver.StreamInfo(&info);
+	const bool megadrive = megadrive_driver_ && active_driver_ == megadrive_driver_;
+	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
+	if (!megadrive && !driver)
+		return {ErrorCode::unsupported_interface, "computer stream is not active", "request"};
+	MediaStreamInfo info{};
+	Error error;
+	if (megadrive) {
+		info.minimum = 1;
+		info.maximum = kMegaDriveCartridgeBytes;
+	} else {
+		error = driver->StreamInfo(&info);
+	}
 	if (!error.ok()) return error;
 	if (size < info.minimum || size > info.maximum)
 		return {ErrorCode::invalid_request, "size exceeds observed media stream capacity", "request"};
@@ -1309,10 +1329,16 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	if (!error.ok()) return WithPhase(error, "request");
 	if (snapshot.size() != size)
 		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	error = driver.LoadMediaStream(snapshot, clock_, deadline);
+	if (megadrive) {
+		std::vector<std::uint8_t> bytes(size);
+		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+		return active_driver_->LoadMedia(bytes, deadline);
+	}
+	error = driver->LoadMediaStream(snapshot, clock_, deadline);
 	if (!error.ok()) {
 		// Cleanup is independently bounded; a poisoned mailbox performs no writes.
-		const auto cleanup = driver.AbortMediaStream(Deadline(clock_, timeouts_.core_io_ms));
+		const auto cleanup = driver->AbortMediaStream(Deadline(clock_, timeouts_.core_io_ms));
 		if (!cleanup.ok()) {
 			error.message += "; media stream cleanup failed: " + cleanup.message;
 			error.phase = "recovery";
