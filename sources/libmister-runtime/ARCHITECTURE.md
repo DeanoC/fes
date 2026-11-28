@@ -1459,3 +1459,14 @@ The DE25 `fes.ramtest` descriptor uses the ordinary computer shell and its
 existing allocation and lifecycle. It adds no HPS memory or window authority;
 its scoped SDRAM result is displayed by the package rather than a new runtime
 ABI. A descriptor match does not establish hardware acceptance.
+
+### DE10-Nano MiSTer Mega Drive cartridge trial
+
+The explicit `mister-megadrive-v1` profile selects one SHA-256-pinned upstream
+RBF and presents an application driver to protocol 2. After programming, the
+driver checks the single-SDRAM MiSTer signature and configuration name, holds
+the guest in reset and sends the scaler timing. Port release still requires
+the boot-latched layout and matching live SDR controller mirrors. Package
+status reports the descriptor and observed core name. The upstream core has
+no FES ABI or build-ID registers. The driver serializes controller and
+cartridge transactions and releases reset after the slot-1 file transfer ends.

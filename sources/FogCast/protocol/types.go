@@ -169,18 +169,19 @@ type CorePackageStatus struct {
 	// optional rear expansion socket and this load staged and echoed no
 	// composition for it. It is omitted otherwise, including by agents that predate it, so
 	// a reader without it must treat the running setup as unknown.
-	ExpansionSocket  string                 `json:"expansion_socket,omitempty"`
-	MediaStream      *MediaStreamCapability `json:"media_stream,omitempty"`
-	MediaUnits       []MediaUnitStatus      `json:"media_units,omitempty"`
-	PersistenceMode  string                 `json:"persistence_mode,omitempty"`
-	PackageID        string                 `json:"package_id"`
-	CoreID           string                 `json:"core_id,omitempty"`
-	ImageSHA256      string                 `json:"image_sha256,omitempty"`
-	Generation       uint64                 `json:"generation"`
-	ABI              RuntimeContract        `json:"abi"`
-	BuildID          string                 `json:"build_id"`
-	ActiveInterfaces []RuntimeInterface     `json:"active_interfaces"`
-	Gamepad          bool                   `json:"gamepad"`
+	ExpansionSocket    string                 `json:"expansion_socket,omitempty"`
+	MediaStream        *MediaStreamCapability `json:"media_stream,omitempty"`
+	MediaUnits         []MediaUnitStatus      `json:"media_units,omitempty"`
+	PersistenceMode    string                 `json:"persistence_mode,omitempty"`
+	PackageID          string                 `json:"package_id"`
+	CoreID             string                 `json:"core_id,omitempty"`
+	ProgrammingProfile string                 `json:"programming_profile,omitempty"`
+	ImageSHA256        string                 `json:"image_sha256,omitempty"`
+	Generation         uint64                 `json:"generation"`
+	ABI                RuntimeContract        `json:"abi"`
+	BuildID            string                 `json:"build_id"`
+	ActiveInterfaces   []RuntimeInterface     `json:"active_interfaces"`
+	Gamepad            bool                   `json:"gamepad"`
 }
 
 type Status struct {

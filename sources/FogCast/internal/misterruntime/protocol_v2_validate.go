@@ -333,6 +333,10 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		return false
 	}
 	switch active.Descriptor.Target.ProgrammingProfile {
+	case "mister-megadrive-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.megadrive" &&
+			active.Descriptor.Payload.SHA256 == "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839"
 	case "fes-gp-v1":
 		if active.Observed.ABI == nil {
 			return false

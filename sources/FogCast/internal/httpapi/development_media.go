@@ -18,7 +18,7 @@ func developmentMediaHandler(controller DevelopmentController) http.Handler {
 		limit := protocol.MaxDevelopmentMediaBytes
 		binding.Stream = r.URL.Path == "/v1/development/media-stream"
 		if binding.Stream {
-			limit = protocol.MaxDeclaredMediaStreamBytes
+			limit = protocol.MaxMediaStreamBytes
 		}
 		if !valid || !exactContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > limit {
 			writeBadRequest(w, r, protocol.DevelopmentMediaRequestError().Message)
