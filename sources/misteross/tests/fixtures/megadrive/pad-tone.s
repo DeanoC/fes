@@ -34,7 +34,8 @@ regs:   move.w (%a2)+,(%a0)
         dbra %d0,regs
         move.l #0x40000000,(%a0)
         move.w #32767,%d0
-clear:  clr.w (%a1)
+        moveq #0,%d1
+clear:  move.w %d1,(%a1)
         dbra %d0,clear
         move.w #0x8144,(%a0)
         move.b #0x40,0xa10009
