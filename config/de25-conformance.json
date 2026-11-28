@@ -60,6 +60,13 @@
           }
         },
         {
+          "name": "saves_before",
+          "api": "/api/v1/library/zx81-tapes?game_id={game}",
+          "expect": {
+            "saved_tapes_now": true
+          }
+        },
+        {
           "keys": [
             "1",
             "0",

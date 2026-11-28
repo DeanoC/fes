@@ -256,6 +256,7 @@ def load_spec(path: Path = SPEC) -> dict:
             if not interface.startswith(COVERED_PREFIXES) or not isinstance(reason, str) or len(reason) < 20:
                 raise ValueError(f"{core}: not_applicable needs a covered interface and a stated reason")
         names = set()
+        tapes_read = False
         for step in entry["steps"]:
             name = step.get("name")
             if name:
@@ -277,14 +278,19 @@ def load_spec(path: Path = SPEC) -> dict:
             if media and len(media) > 1 and media[1] not in FIXTURES:
                 raise ValueError(f"{core}: unknown fixture {media[1]}")
             expect = step.get("expect", {})
-            if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape"}:
+            if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape",
+                               "saved_tapes_now"}:
                 raise ValueError(f"{core}: unknown expectation in {name}")
             audio = expect.get("audio")
             if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms"} or "min_rms" not in audio):
                 raise ValueError(f"{core}: audio expectation in {name} needs min_rms, and only tone_hz/tolerance besides")
-            if "saved_tape" in expect and "api" not in step:
-                raise ValueError(f"{core}: saved_tape reads a tape list from an api step")
-            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape"} and not name:
+            if {"saved_tape", "saved_tapes_now"} & set(expect) and "api" not in step:
+                raise ValueError(f"{core}: saved_tape and saved_tapes_now read a tape list from an api step")
+            if expect.get("saved_tapes_now"):
+                tapes_read = True
+            if "saved_tape" in expect and not tapes_read:
+                raise ValueError(f"{core}: saved_tape needs an earlier saved_tapes_now step")
+            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
 
@@ -540,6 +546,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
 
     variables = {"core_id": core, "package_id": package_id, "stamp": time.strftime("%H%M%S")}
     session_id = ""
+    known_saves: set[str] = set()
     if any("keys" in s for s in steps):
         session_id = host.input_session()
         check("input_attached", bool(session_id), session_id or "no attached input session")
@@ -616,14 +623,20 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     for var, field in step.get("bind", {}).items():
                         variables[var] = str(value.get(field, "")) if ok else ""
                         ok = ok and bool(variables[var])
+                    # A program captured by SAVE is listed as "saved-<media ID>",
+                    # oldest first. The shelf is durable, so saved_tape binds the
+                    # newest save that the last saved_tapes_now read did not list:
+                    # an earlier run's save of the same program never passes.
+                    saved = [t.get("media_id", "") for t in value.get("tapes", [])
+                             if isinstance(t, dict) and str(t.get("id", "")).startswith("saved-")] if ok else []
+                    if expect.get("saved_tapes_now"):
+                        known_saves = set(saved)
+                        detail.append(f"saved tapes before {len(saved)}")
                     if "saved_tape" in expect:
-                        # A program captured by SAVE is listed as "saved-<media ID>",
-                        # oldest first; bind the newest for later steps.
-                        saved = [t.get("media_id", "") for t in value.get("tapes", [])
-                                 if isinstance(t, dict) and str(t.get("id", "")).startswith("saved-")] if ok else []
-                        variables[expect["saved_tape"]] = saved[-1] if saved else ""
-                        ok = ok and bool(saved and saved[-1])
-                        detail.append(f"saved tapes {len(saved)}")
+                        new = [m for m in saved if m and m not in known_saves]
+                        variables[expect["saved_tape"]] = new[-1] if new else ""
+                        ok = ok and bool(new)
+                        detail.append(f"saved tapes {len(saved)}, new {len(new)}")
                     detail.append(f"GET {path} {json.dumps(value)[:160]}")
                 else:
                     args = [a.format(**variables) for a in step["cli"]]

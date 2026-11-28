@@ -167,7 +167,8 @@ class Spec(unittest.TestCase):
     def test_api_step_shape(self):
         for step in ({"name": "a", "api": "http://x/api/v1/session"},
                      {"name": "a", "keys": ["p"], "expect": {"saved_tape": "saved"}},
-                     {"name": "a", "keys": ["p"], "bind": {"game": "game_id"}}):
+                     {"name": "a", "keys": ["p"], "bind": {"game": "game_id"}},
+                     {"name": "a", "api": "/api/v1/x", "expect": {"saved_tape": "saved"}}):
             path = self.write({"fes.x": {"steps": [step]}})
             with self.subTest(step=step), self.assertRaises(ValueError):
                 conf.load_spec(path)
@@ -380,11 +381,21 @@ class Run(unittest.TestCase):
         tapes = {"tapes": [{"id": "starter-1", "media_id": "a" * 64},
                            {"id": "saved-" + "b" * 64, "media_id": "b" * 64},
                            {"id": "saved-" + "c" * 64, "media_id": "c" * 64}]}
-        host.req = lambda path: (host.calls.append(("GET", path)), tapes)[1]
         host.replies = {"status": {"game_id": "g1"}}
         sessions = iter(["s1", "s2"])
         host.input_session = lambda: next(sessions)
+        before = {"tapes": [{"id": "starter-1", "media_id": "a" * 64},
+                            {"id": "saved-" + "b" * 64, "media_id": "b" * 64}]}
+        reads = []
+
+        def req(path):
+            host.calls.append(("GET", path))
+            reads.append(path)
+            return before if len(reads) == 1 else tapes
+        host.req = req
         steps = [{"name": "game", "cli": ["status"], "bind": {"game": "game_id"}},
+                 {"name": "known", "api": "/api/v1/library/zx81-tapes?game_id={game}",
+                  "expect": {"saved_tapes_now": True}},
                  {"name": "saves", "keys": ["s", "enter"]},
                  {"name": "listed", "api": "/api/v1/library/zx81-tapes?game_id={game}",
                   "expect": {"saved_tape": "saved"}},
@@ -396,9 +407,16 @@ class Run(unittest.TestCase):
         self.assertIn(("GET", "/api/v1/library/zx81-tapes?game_id=g1"), host.calls)
         self.assertIn(("launch", "g1"), host.calls)
         self.assertIn(("change-tape", "c" * 64), host.calls, "the newest saved program")
+        reads.clear()
+        tapes["tapes"] = list(before["tapes"])
+        sessions = iter(["s1", "s2"])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["listed"]["ok"],
+                         "an earlier run's save is not this run's")
+        reads.clear()
         tapes["tapes"] = tapes["tapes"][:1]
         sessions = iter(["s1", "s2"])
         self.assertFalse(self.run_steps(steps, host, [])["checks"]["listed"]["ok"], "nothing saved")
+        reads.clear()
         tapes["tapes"] = [{"id": "saved-x", "media_id": "x"}]
         sessions = iter(["s1", ""])
         self.assertFalse(self.run_steps(steps, host, [])["checks"]["again"]["ok"], "relaunch without input")
