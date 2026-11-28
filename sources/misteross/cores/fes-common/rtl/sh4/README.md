@@ -453,6 +453,13 @@ uses the exported timeout settings for physical G2 timing.
 The reserved startup slots at 0x005f78a0–0x005f78b8 acknowledge accesses
 without keeping register state.
 
+PVR DMA moves 32-byte units between main RAM and palette RAM or VRAM.
+SB_PDST or the masked Holly interrupt triggers a transfer. The engine checks
+the keyed RAM window in SB_PDAPRO, reports invalid addresses and overruns,
+and advances its counters after each SH7091 DMA unit retires. The memory
+endpoint acknowledges aligned words and supplies read data on acceptance.
+The channel-2 and Sort-DMA TA stream has its own interface.
+
 Holly's root-bus registers include bus request masking, BAVL wait count,
 channel-2 priority and burst limits, root-bus split, and the bus revision.
 The Area-0 mirror reaches the same registers. The two reserved startup
@@ -462,8 +469,8 @@ The diagnostic exports the wait, priority, burst and split fields for a
 physical bus bridge. It uses a fixed-width ready/valid transport.
 The shared interrupt block latches normal and error events, observes
 external interrupt levels, and encodes the highest enabled Holly interrupt
-level for the SH7091. The G2 DMA engine consumes its trigger mask output.
-The PVR DMA trigger and physical MPX timing remain board integration work.
+level for the SH7091. G2 and PVR DMA consume their trigger mask outputs.
+Physical MPX timing remains board integration work.
 
 ## Memory contract
 
@@ -575,6 +582,8 @@ mirror, the post-transfer counters, and Holly's address and overrun errors.
 G2 guests cover all four channels, three trigger modes, data in both
 directions, suspend and resume, counters, and errors from either bus.
 A focused test checks stopping before and during SH7091 DMA acceptance.
+PVR DMA guests cover palette writes, VRAM reads, backpressure, interrupt
+triggers, the Area-0 mirror, counters, and address protection.
 The root-bus regression checks register widths, interrupt priority, external
 level handling, concurrent acknowledgment and event arrival, and DMA trigger
 masks. A channel-2 guest confirms that DBREQ masking holds a pending request

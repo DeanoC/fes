@@ -65,6 +65,8 @@ int main(int argc, char** argv) {
     cpu.device_ready = 0;
     cpu.device_rdata = 0;
     cpu.pvr_ready = 0;
+    cpu.pvr_mem_ready = 0;
+    cpu.pvr_mem_rdata = 0;
     cpu.maple_tx_ready = 1; // Leave all four ports disconnected.
     cpu.maple_rx_valid = 0;
     cpu.maple_rx_last = 0;
@@ -158,6 +160,12 @@ int main(int argc, char** argv) {
         if (cpu.pvr_valid) {
             std::printf("First unmodeled PVR write at %08" PRIx32 ", data %08" PRIx32 "\n",
                         cpu.pvr_address, cpu.pvr_data);
+            report(cycle);
+            return 3;
+        }
+        if (cpu.pvr_mem_valid) {
+            std::printf("First unmodeled PVR DMA %s at %08" PRIx32 "\n",
+                        cpu.pvr_mem_write ? "write" : "read", cpu.pvr_mem_address);
             report(cycle);
             return 3;
         }

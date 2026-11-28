@@ -31,6 +31,9 @@ module fes_sh4_tb;
     logic [3:0] unused_c2_priority;
     logic [1:0] unused_c2_max_burst;
     logic pvr_valid, pvr_last, pvr_lmmode, pvr_ready = 0;
+    logic pvr_mem_valid, pvr_mem_write, pvr_mem_ready = 0;
+    logic [28:0] pvr_mem_address;
+    logic [31:0] pvr_mem_wdata, pvr_mem_rdata = 0;
     logic [28:0] pvr_address;
     logic [31:0] pvr_data;
     logic clk = 0;
@@ -118,6 +121,7 @@ module fes_sh4_tb;
         .device_channel(unused_device_channel), .device_mask(unused_device_mask),
         .device_wdata(unused_device_wdata), .device_ready(1'b0), .device_rdata(32'b0),
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
+        .pvr_mem_valid, .pvr_mem_write, .pvr_mem_address, .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata,
         .holly_normal_event, .holly_external_level, .holly_error_event('0),
         .dbreq_mask(unused_dbreq_mask), .root_bus_split(unused_root_bus_split),
         .bavl_wait(unused_bavl_wait), .c2_priority(unused_c2_priority), .c2_max_burst(unused_c2_max_burst),
@@ -3400,6 +3404,113 @@ module fes_sh4_tb;
             bram_reset = 1;
         end
 
+        // PVR DMA uses root-bus channel 0, including transfers to palette
+        // RAM and from VRAM. The TA stream stays independent.
+        for (int kind = 0; kind < 6; kind++) begin
+            logic [31:0] pvr_start_addr, root_start_addr, expected_interrupt;
+            int endpoint_words;
+            pvr_start_addr = kind == 0 ? 'h005f_9000 : kind == 4 ? 'h0080_0000 : 'h04ff_0000;
+            root_start_addr = kind == 3 ? 'h0c0f_ffe0 : 'h0c00_0100;
+            endpoint_words = kind == 0 ? 16 : kind == 1 || kind == 3 ? 8 : 0;
+            expected_interrupt = kind == 0 ? 'h800 : kind == 1 ? 'h808 : kind == 3 ? 'h80 : 'h40;
+            image = '{default:32'hfffd_fffd};
+            literal('h00, 1, 'h90); // DMAOR
+            literal('h02, 0, 'h94);
+            emit('h04, 'h2102);
+            literal('h06, 1, 'h98); // PVR DMA protection
+            literal('h08, 0, 'h9c);
+            emit('h0a, 'h2102);
+            literal('h0c, 8, 'ha0); // PVR DMA register base
+            literal('h0e, 0, 'ha4);
+            emit('h10, 'h1800);     // PDSTAP
+            literal('h12, 0, 'ha8);
+            emit('h14, 'h1801);     // PDSTAR
+            emit('h16, kind == 1 ? 16'he020 : 16'he040);
+            emit('h18, 'h1802);     // PDLEN
+            emit('h1a, kind == 0 ? 16'he000 : 16'he001);
+            emit('h1c, 'h1803);     // PDDIR
+            emit('h1e, kind == 1 ? 16'he001 : 16'he000);
+            emit('h20, 'h1804);     // PDTSEL
+            literal('h22, 1, 'hac);
+            emit('h24, 'he008);
+            emit('h26, 'h2102);     // Route VBlank-in to the PVR DMA trigger.
+            emit('h28, 'he001);
+            emit('h2a, 'h1805);     // PDEN
+            emit('h2c, kind == 1 ? 16'h0009 : 16'h1806);
+            emit('h2e, 'h5986);
+            emit('h30, 'h2998);
+            emit('h32, 'h8bfc);     // BF 0x2e
+            literal('h34, 1, 'hb0); // Counters
+            emit('h36, 'h6a12);
+            emit('h38, 'h5b11);
+            emit('h3a, 'h5712);
+            literal('h3c, 4, 'hb4);
+            emit('h3e, 'h6c42);
+            emit('h40, 'h24c2);
+            emit('h42, 'h6d42);
+            literal('h44, 1, 'hb8);
+            emit('h46, 'h6e12);
+            emit('h48, 'h5685);     // PDEN stays set.
+            emit('h4a, 'haffe);
+            emit('h4c, 'h0009);
+            image['h90 >> 2] = 'hffa0_0040;
+            image['h94 >> 2] = 'h8201;
+            image['h98 >> 2] = 'ha05f_7c80;
+            image['h9c >> 2] = kind == 2 ? 'h6702_4141 : kind == 5 ? 'h6703_4040 : 'h6702_4040;
+            image['ha0 >> 2] = kind == 1 ? 'ha25f_7c00 : 'ha05f_7c00;
+            image['ha4 >> 2] = pvr_start_addr;
+            image['ha8 >> 2] = root_start_addr;
+            image['hac >> 2] = 'ha05f_6940;
+            image['hb0 >> 2] = 'ha05f_7cf0;
+            image['hb4 >> 2] = kind >= 2 ? 'ha05f_6908 : 'ha05f_6900;
+            image['hb8 >> 2] = 'hac00_0100;
+            for (int word = 0; word < 16; word++)
+                image[('h100 >> 2) + word] = 32'h1357_0000 + 32'(word);
+            for (int word = 0; word < 'h140 >> 2; word++) begin
+                @(negedge clk);
+                load_we = 1;
+                load_word_addr = 9'(word);
+                load_data = image[word];
+            end
+            @(negedge clk);
+            load_we = 0;
+            bram_reset = 0;
+            if (kind == 1) begin
+                wait (bram_retired && bram_retired_pc == 'h2c);
+                @(negedge clk);
+                holly_normal_event[3] = 1;
+                @(negedge clk);
+                holly_normal_event = 0;
+            end
+            for (int word = 0; word < endpoint_words; word++) begin
+                wait (pvr_mem_valid);
+                repeat (2) @(negedge clk);
+                assert (pvr_mem_valid && !pvr_valid && pvr_mem_write == (kind == 0) &&
+                        pvr_mem_address == 29'(pvr_start_addr + 4*word) &&
+                        (kind != 0 || pvr_mem_wdata == 32'h1357_0000 + 32'(word)))
+                    else $fatal(1, "PVR DMA case %d word %0d got address %h data %h",
+                                kind, word, pvr_mem_address, pvr_mem_wdata);
+                pvr_mem_rdata = 32'h2468_0000 + 32'(word);
+                pvr_mem_ready = 1;
+                @(negedge clk);
+                pvr_mem_ready = 0;
+            end
+            wait (bram_retired && bram_retired_pc == 'h4a);
+            assert (!pvr_mem_valid &&
+                    bram.system_cpu.cpu.gpr[10] == pvr_start_addr + 4*endpoint_words &&
+                    bram.system_cpu.cpu.gpr[11] == root_start_addr + 4*endpoint_words &&
+                    bram.system_cpu.cpu.gpr[7] == 4*endpoint_words &&
+                    bram.system_cpu.cpu.gpr[12] == expected_interrupt &&
+                    bram.system_cpu.cpu.gpr[13] == 0 &&
+                    bram.system_cpu.cpu.gpr[14] == (kind == 1 ? 'h2468_0000 : 'h1357_0000) &&
+                    bram.system_cpu.cpu.gpr[6] == 1)
+                else $fatal(1, "PVR DMA guest %d counts %h %h %h interrupt %h ack %h memory %h EN %h",
+                            kind, bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11],
+                            bram.system_cpu.cpu.gpr[7], bram.system_cpu.cpu.gpr[12], bram.system_cpu.cpu.gpr[13],
+                            bram.system_cpu.cpu.gpr[14], bram.system_cpu.cpu.gpr[6]);
+            bram_reset = 1;
+        end
+
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (g2_finished) else $fatal(1, "Holly G2 DMA stop tests did not finish");
@@ -3414,7 +3525,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM and G2 DMA, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM, G2 and PVR DMA, and bus and interrupt arbitration");
         $finish;
     end
 

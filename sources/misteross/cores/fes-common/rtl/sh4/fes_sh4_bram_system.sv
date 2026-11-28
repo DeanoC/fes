@@ -31,6 +31,11 @@ module fes_sh4_bram_system #(
     input  logic        pvr_ready,
     output logic [28:0] pvr_address,
     output logic [31:0] pvr_data,
+    output logic        pvr_mem_valid, pvr_mem_write,
+    output logic [28:0] pvr_mem_address,
+    output logic [31:0] pvr_mem_wdata,
+    input  logic        pvr_mem_ready,
+    input  logic [31:0] pvr_mem_rdata,
     input  logic [21:0] holly_normal_event,
     input  logic [3:0]  holly_external_level,
     input  logic [31:0] holly_error_event,
@@ -101,7 +106,10 @@ module fes_sh4_bram_system #(
     logic root_selected, root_rvalid, c2_complete, grant_sort, grant_c2, grant_maple;
     logic maple_selected, maple_rvalid, maple_complete, maple_address_error, maple_overrun, maple_command_error;
     logic maple_ddt_valid, maple_device_ready, maple_device, channel0_done;
-    logic [63:0] maple_ddt_command, g1_ddt_command, g2_ddt_command, internal_ddt_command;
+    logic [63:0] maple_ddt_command, g1_ddt_command, g2_ddt_command, pvr_ddt_command, internal_ddt_command;
+    logic pvr_dma_selected, pvr_dma_rvalid, grant_pvr, pvr_ddt_valid, pvr_device, pvr_device_ready;
+    logic pvr_complete, pvr_illegal, pvr_overrun, internal_device, routed_device_ready;
+    logic [31:0] pvr_register_data, pvr_device_rdata, routed_device_rdata;
     logic g2_selected, g2_rvalid, grant_g2, g2_ddt_valid, g2_device, g2_device_ready;
     logic [31:0] g2_register_data, g2_device_rdata;
     logic [3:0] g2_complete, g2_illegal, g2_overrun;
@@ -113,7 +121,7 @@ module fes_sh4_bram_system #(
     logic [31:0] internal_error_event;
     logic holly_ddt_valid;
     logic [31:0] maple_rdata, maple_device_rdata;
-    typedef enum logic [2:0] {EXTERNAL_DEVICE, SORT_DEVICE, MAPLE_DEVICE, GD_DEVICE, G2_DEVICE} channel0_owner_t;
+    typedef enum logic [2:0] {EXTERNAL_DEVICE, SORT_DEVICE, MAPLE_DEVICE, GD_DEVICE, G2_DEVICE, PVR_DEVICE} channel0_owner_t;
     channel0_owner_t channel0_owner;
     logic [31:0] root_rdata;
     logic sort_selected, sort_rvalid, sort_ddt_valid, unused_sort_busy, sort_device_ready;
@@ -129,12 +137,15 @@ module fes_sh4_bram_system #(
 
     always_comb begin
         internal_normal_event = '0;
+        internal_normal_event[11] = pvr_complete;
         internal_normal_event[12] = maple_complete;
         internal_normal_event[14] = g1_complete;
         internal_normal_event[18:15] = g2_complete;
         internal_normal_event[19] = c2_complete;
         internal_normal_event[20] = sort_complete;
         internal_error_event = '0;
+        internal_error_event[6] = pvr_illegal;
+        internal_error_event[7] = pvr_overrun;
         internal_error_event[8] = maple_address_error;
         internal_error_event[9] = maple_overrun;
         internal_error_event[11] = maple_command_error;
@@ -211,6 +222,17 @@ module fes_sh4_bram_system #(
         .modem_timeout(g2_modem_timeout), .modem_wait(g2_modem_wait)
     );
 
+    fes_dreamcast_pvr_dma pvr_dma (
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(pvr_dma_selected), .reg_rvalid(pvr_dma_rvalid), .reg_rdata(pvr_register_data),
+        .interrupt_trigger(pvr_dma_trigger), .complete(pvr_complete), .illegal_address(pvr_illegal), .overrun(pvr_overrun),
+        .ddt_valid(pvr_ddt_valid), .ddt_ready(sys_ddt_ready && grant_pvr), .ddt_command(pvr_ddt_command),
+        .device_valid(sys_device_valid && pvr_device), .device_write(sys_device_write),
+        .device_done(channel0_done && pvr_device), .device_ready(pvr_device_ready), .device_data(device_wdata),
+        .device_rdata(pvr_device_rdata), .pvr_mem_valid, .pvr_mem_write, .pvr_mem_address, .pvr_mem_wdata,
+        .pvr_mem_ready, .pvr_mem_rdata
+    );
+
     fes_dreamcast_c2dma c2dma (
         .clk, .reset,
         .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
@@ -227,6 +249,7 @@ module fes_sh4_bram_system #(
     assign maple_device = channel0_owner == MAPLE_DEVICE && sys_device_channel == 0;
     assign g1_device = channel0_owner == GD_DEVICE && sys_device_channel == 0;
     assign g2_device = channel0_owner == G2_DEVICE && sys_device_channel == 0;
+    assign pvr_device = channel0_owner == PVR_DEVICE && sys_device_channel == 0;
     assign channel0_done = sys_device_unit_done && sys_device_channel == 0;
     // The same channel services the internal devices. Keep the selected
     // endpoint until its read or write has retired, including during a stop.
@@ -234,20 +257,31 @@ module fes_sh4_bram_system #(
         if (reset || channel0_done)
             channel0_owner <= EXTERNAL_DEVICE;
         else if (sys_ddt_ready && holly_ddt_valid)
-            channel0_owner <= grant_sort ? SORT_DEVICE : grant_maple ? MAPLE_DEVICE : grant_g1 ? GD_DEVICE : G2_DEVICE;
+            channel0_owner <= grant_sort ? SORT_DEVICE : grant_maple ? MAPLE_DEVICE : grant_g1 ? GD_DEVICE : grant_g2 ? G2_DEVICE : PVR_DEVICE;
 
     assign grant_sort = !dbreq_mask && sort_ddt_valid;
     assign grant_maple = !dbreq_mask && maple_ddt_valid && !sort_ddt_valid;
     assign grant_g1 = !dbreq_mask && g1_ddt_valid && !sort_ddt_valid && !maple_ddt_valid;
     assign grant_g2 = !dbreq_mask && g2_ddt_valid && !(sort_ddt_valid || maple_ddt_valid || g1_ddt_valid);
-    assign holly_ddt_valid = grant_sort || grant_maple || grant_g1 || grant_g2;
+    assign grant_pvr = !dbreq_mask && pvr_ddt_valid && !(sort_ddt_valid || maple_ddt_valid || g1_ddt_valid || g2_ddt_valid);
+    assign holly_ddt_valid = grant_sort || grant_maple || grant_g1 || grant_g2 || grant_pvr;
     assign grant_c2 = !dbreq_mask && c2_ddt_valid && !holly_ddt_valid;
     assign ddt_ready = sys_ddt_ready && !(grant_c2 || holly_ddt_valid);
     assign internal_ddt_command = ({64{grant_sort}} & sort_ddt_command) |
                                   ({64{grant_maple}} & maple_ddt_command) |
-                                  ({64{grant_g1}} & g1_ddt_command) | ({64{grant_g2}} & g2_ddt_command);
-    assign device_valid = sys_device_valid && !(c2_device || sort_device || maple_device || g1_device || g2_device);
-    assign holly_selected = root_selected || c2_selected || sort_selected || maple_selected || g1_selected || g2_selected;
+                                  ({64{grant_g1}} & g1_ddt_command) | ({64{grant_g2}} & g2_ddt_command) |
+                                  ({64{grant_pvr}} & pvr_ddt_command);
+    assign internal_device = c2_device || sort_device || maple_device || g1_device || g2_device || pvr_device;
+    assign device_valid = sys_device_valid && !internal_device;
+    assign routed_device_ready = (sort_device && sort_device_ready) || (c2_device && c2_device_ready) ||
+                                 (maple_device && maple_device_ready) || (g1_device && g1_device_ready) ||
+                                 (g2_device && g2_device_ready) || (pvr_device && pvr_device_ready) ||
+                                 (!internal_device && device_ready);
+    assign routed_device_rdata = ({32{maple_device}} & maple_device_rdata) | ({32{g1_device}} & g1_device_rdata) |
+                                 ({32{g2_device}} & g2_device_rdata) | ({32{pvr_device}} & pvr_device_rdata) |
+                                 ({32{!internal_device}} & device_rdata);
+    assign holly_selected = root_selected || c2_selected || sort_selected || maple_selected ||
+                            g1_selected || g2_selected || pvr_dma_selected;
 
     // Hold the selected source through stalls and to the end of its TA unit.
     assign pvr_select_sort = pvr_owned ? pvr_owner_sort : sort_pvr_valid;
@@ -290,12 +324,11 @@ module fes_sh4_bram_system #(
         .ddt_command(holly_ddt_valid ? internal_ddt_command : ddt_command),
         .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
         .device_last(sys_device_last), .device_unit_done(sys_device_unit_done), .device_channel(sys_device_channel), .device_mask,
-        .device_wdata, .device_ready(sort_device ? sort_device_ready : c2_device ? c2_device_ready :
-                                      maple_device ? maple_device_ready : g1_device ? g1_device_ready : g2_device ? g2_device_ready : device_ready),
-        .device_rdata(maple_device ? maple_device_rdata : g1_device ? g1_device_rdata : g2_device ? g2_device_rdata : device_rdata),
+        .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
         .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid), .mem_rdata(rdata),
+        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid || pvr_dma_rvalid),
+        .mem_rdata(rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
         .retired, .retired_pc, .fault, .fault_pc
@@ -309,7 +342,8 @@ module fes_sh4_bram_system #(
     assign ready = holly_selected || !EXTERNAL_MEMORY || ext_mem_ready;
     assign rdata = ({32{root_rvalid}} & root_rdata) | ({32{sort_rvalid}} & sort_rdata) |
                    ({32{c2_rvalid}} & c2_rdata) | ({32{maple_rvalid}} & maple_rdata) |
-                   ({32{g1_rvalid}} & g1_rdata) | ({32{g2_rvalid}} & g2_register_data) | ({32{rvalid}} & memory_rdata);
+                   ({32{g1_rvalid}} & g1_rdata) | ({32{g2_rvalid}} & g2_register_data) |
+                   ({32{pvr_dma_rvalid}} & pvr_register_data) | ({32{rvalid}} & memory_rdata);
 
     if (EXTERNAL_MEMORY) begin : external_memory
         logic [41:0] unused_loader;
