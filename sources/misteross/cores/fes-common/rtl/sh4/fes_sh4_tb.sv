@@ -5,6 +5,8 @@ module fes_sh4_tb;
     logic [31:0] unused_device_wdata, unused_ext_mem_addr, unused_ext_mem_wdata;
     logic unused_ext_mem_valid, unused_dbreq_mask, unused_root_bus_split;
     logic unused_pvr_dma_trigger, unused_g2_dma_trigger;
+    logic [3:0] holly_external_level = 0;
+    logic holly_irq_guest = 0;
     logic [4:0] unused_bavl_wait;
     logic [3:0] unused_c2_priority;
     logic [1:0] unused_c2_max_burst;
@@ -94,7 +96,7 @@ module fes_sh4_tb;
         .device_channel(unused_device_channel), .device_mask(unused_device_mask),
         .device_wdata(unused_device_wdata), .device_ready(1'b0), .device_rdata(32'b0),
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
-        .holly_normal_event('0), .holly_external_level('0), .holly_error_event('0),
+        .holly_normal_event('0), .holly_external_level, .holly_error_event('0),
         .dbreq_mask(unused_dbreq_mask), .root_bus_split(unused_root_bus_split),
         .bavl_wait(unused_bavl_wait), .c2_priority(unused_c2_priority), .c2_max_burst(unused_c2_max_burst),
         .pvr_dma_trigger(unused_pvr_dma_trigger), .g2_dma_trigger(unused_g2_dma_trigger),
@@ -119,7 +121,7 @@ module fes_sh4_tb;
     assign ready = cycle % 5 == 4;
     always @(posedge clk)
         if (!bram_reset)
-            assert (!bram_irq_ack) else $fatal(1, "Unexpected diagnostic interrupt acknowledge");
+            assert (!bram_irq_ack || holly_irq_guest) else $fatal(1, "Unexpected diagnostic interrupt acknowledge");
 
     always @(posedge clk) begin
         rvalid <= 0;
@@ -2996,6 +2998,47 @@ module fes_sh4_tb;
                             bram.system_cpu.cpu.gpr[11]);
             bram_reset = 1;
         end
+
+        // An external Holly device wakes the SH-4, which reads INTEVT and returns.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);    // Holly level-4 external mask
+        emit('h02, 'he002);
+        emit('h04, 'h2102);
+        literal('h06, 0, 'h84);    // Supervisor, interrupts enabled
+        emit('h08, 'h400e);        // LDC R0,SR
+        emit('h0a, 'h001b);        // SLEEP
+        emit('h0c, 'hea59);        // Resumed instruction
+        emit('h0e, 'haffe);
+        emit('h10, 'h0009);
+        image['h80 >> 2] = 'ha05f_6924;
+        image['h84 >> 2] = 'h4000_0000;
+        literal('h600, 1, 'h610);  // INTEVT
+        emit('h602, 'h6c12);
+        emit('h604, 'h002b);       // RTE
+        emit('h606, 'h0009);
+        image['h610 >> 2] = 'hff00_0028;
+        for (int word = 0; word <= 'h610 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        holly_irq_guest = 1;
+        wait (bram.system_cpu.sleeping);
+        @(negedge clk);
+        holly_external_level = 2;
+        wait (bram_irq_ack);
+        @(negedge clk);
+        holly_external_level = 0;
+        wait (bram_retired && bram_retired_pc == 'h0c);
+        @(negedge clk);
+        assert (bram_fault == 0 && bram.system_cpu.cpu.gpr[10] == 'h59 &&
+                bram.system_cpu.cpu.gpr[12] == 'h280);
+        bram_reset = 1;
+        holly_irq_guest = 0;
 
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
