@@ -3629,7 +3629,7 @@ module fes_sh4_tb;
         bram_reset = 1;
 
         // Texture-memory configuration is retained across Area-0 mirrors.
-        // Programmed VRAM and palette traffic uses the shared memory port.
+        // Programmed VRAM, palette and fog traffic uses the shared memory port.
         image = '{default:32'hfffd_fffd};
         literal('h00, 8, 'h70); // PVR SDRAM registers through the mirror
         emit('h02, 'h5a82);     // Read SDRAM_CFG reset value
@@ -3664,8 +3664,12 @@ module fes_sh4_tb;
         literal('h3c, 0, 'h94);
         emit('h3e, 'h2802);
         emit('h40, 'h6f82);
-        emit('h42, 'haffe);
-        emit('h44, 'h0009);
+        literal('h42, 8, 'h98); // First fog entry through the Area-0 mirror.
+        emit('h44, 'h2802);
+        literal('h46, 8, 'h9c); // Last fog entry through the primary aperture.
+        emit('h48, 'h6682);
+        emit('h4a, 'haffe);
+        emit('h4c, 'h0009);
         image['h70 >> 2] = 'ha25f_80a0;
         image['h74 >> 2] = 'h15d1_c951;
         image['h78 >> 2] = 'ha05f_80a0;
@@ -3676,7 +3680,9 @@ module fes_sh4_tb;
         image['h8c >> 2] = 'ha05f_8108;
         image['h90 >> 2] = 'ha05f_8060;
         image['h94 >> 2] = 'hffff_ffff;
-        for (int word = 0; word <= 'h94 >> 2; word++) begin
+        image['h98 >> 2] = 'ha25f_8200;
+        image['h9c >> 2] = 'ha05f_83fc;
+        for (int word = 0; word <= 'h9c >> 2; word++) begin
             @(negedge clk);
             load_we = 1;
             load_word_addr = 9'(word);
@@ -3712,9 +3718,25 @@ module fes_sh4_tb;
         @(posedge pvr_render_update);
         assert (pvr_render_word == 7'h18 && pvr_render_data == 32'h01ff_fffc)
             else $fatal(1, "PVR framebuffer address update %h %h", pvr_render_word, pvr_render_data);
-        wait (bram_retired && bram_retired_pc == 'h42);
+        for (int access = 0; access < 2; access++) begin
+            wait (pvr_mem_valid);
+            repeat (3) begin
+                @(negedge clk);
+                assert (pvr_mem_valid && pvr_mem_pio && pvr_mem_last && pvr_mem_mask == 4'hf &&
+                        pvr_mem_write == (access == 0) &&
+                        pvr_mem_address == (access == 0 ? 29'h005f_8200 : 29'h005f_83fc) &&
+                        (access != 0 || pvr_mem_wdata == 32'hffff_ffff))
+                    else $fatal(1, "PVR fog access %d at %h mask %h data %h",
+                                access, pvr_mem_address, pvr_mem_mask, pvr_mem_wdata);
+            end
+            pvr_mem_rdata = 'h7f80;
+            pvr_mem_ready = 1;
+            @(negedge clk);
+            pvr_mem_ready = 0;
+        end
+        wait (bram_retired && bram_retired_pc == 'h4a);
         assert (bram.system_cpu.cpu.gpr[9] == 'h1f && bram.system_cpu.cpu.gpr[7] == 'h3 &&
-                bram.system_cpu.cpu.gpr[15] == 'h01ff_fffc)
+                bram.system_cpu.cpu.gpr[15] == 'h01ff_fffc && bram.system_cpu.cpu.gpr[6] == 'h7f80)
             else $fatal(1, "PVR renderer register masks or readback failed");
         assert (!pvr_mem_valid && pvr_sdram_config == 'h15d1_c951 &&
                 pvr_sdram_refresh == 'h55 && pvr_sdram_arb_config == 'h33 &&

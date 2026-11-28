@@ -280,7 +280,8 @@ module fes_sh4_bram_system #(
     );
 
     assign pvr_pio_selected = holly_reg_address[28:26] == 1 ||
-                              (holly_reg_address[28:12] == 17'h005f9);
+                              holly_reg_address[28:12] == 17'h005f9 ||
+                              holly_reg_address[28:9] == 20'h02fc1;
     fes_dreamcast_peripheral_bus pvr_bus (
         .clk, .reset, .mem_valid(valid), .mem_selected(pvr_pio_selected),
         .mem_address(holly_reg_address[28:26] == 1 ? addr[28:2] : holly_reg_address),

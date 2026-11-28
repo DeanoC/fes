@@ -46,12 +46,18 @@ class PvrMemory {
     static constexpr uint32_t bank_size = 4 * 1024 * 1024;
     std::vector<uint8_t> vram_ = std::vector<uint8_t>(2 * bank_size);
     std::array<uint8_t, 4096> palette_{};
+    std::array<std::array<uint8_t, 2>, 128> fog_{};
 
 public:
     uint32_t access(uint32_t address, bool write, uint8_t mask, uint32_t wdata) {
         uint8_t* word;
+        unsigned lanes = 4;
         if (address >= 0x005f9000 && address < 0x005fa000) {
             word = &palette_[address - 0x005f9000];
+        } else if (address >= 0x005f8200 && address < 0x005f8400) {
+            auto& entry = fog_[(address - 0x005f8200) >> 2];
+            word = entry.data();
+            lanes = entry.size();
         } else {
             // Each 16 MiB aperture has 8 MiB populated on a retail Dreamcast.
             if (address & (2 * bank_size))
@@ -65,7 +71,7 @@ public:
         }
 
         uint32_t rdata = 0;
-        for (unsigned lane = 0; lane < 4; ++lane) {
+        for (unsigned lane = 0; lane < lanes; ++lane) {
             if (write && (mask & (1u << lane)))
                 word[lane] = static_cast<uint8_t>(wdata >> (8 * lane));
             rdata |= uint32_t(word[lane]) << (8 * lane);

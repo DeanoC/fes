@@ -468,7 +468,9 @@ the keyed RAM window in SB_PDAPRO, reports invalid addresses and overruns,
 and advances its counters after each SH7091 DMA unit retires. The memory
 endpoint acknowledges aligned words and supplies read data on acceptance.
 The channel-2 and Sort-DMA TA stream has its own interface.
-Programmed VRAM and palette accesses share the memory endpoint with PVR DMA.
+Programmed VRAM, fog-table and palette accesses share the memory endpoint
+with PVR DMA. The 128 fog entries each occupy the low half of a word in
+`0x005f8200–0x005f83fc` and use the same address through the Area-0 mirror.
 They carry a byte-lane mask and retain the VRAM aperture address so the
 backend can distinguish the 32-bit and 64-bit address layouts and mirrors.
 PVR identification and revision are readable, and the SDRAM_CFG,
@@ -664,7 +666,7 @@ make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.
 ```
 
 The probe uses fixed memory wait states. Its PVR memory endpoint models
-the 8 MiB VRAM, both address layouts, and palette RAM. Its G2 endpoint supplies modem
+the 8 MiB VRAM, both address layouts, the fog table and palette RAM. Its G2 endpoint supplies modem
 identification, reset, and power-on self-test registers for a disconnected
 line. The AICA endpoint provides wave RAM, master and video control, ARM
 reset, voice and DSP register storage, and sample-clocked timers and IRQs.
