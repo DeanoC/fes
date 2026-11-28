@@ -145,14 +145,24 @@ module fes_holly_texture_tb;
         assert (pixels[31][31] == 0);
         cold_reads = reads;
 
-        // Modify one cached 32-bit word and replay the same scene. Only
+        // Collide a write with the first hot lookup for this word. Only
         // that word should miss, and its two now-transparent taps expose blue.
-        overwrite_word = 1;
-        texture_write_word = CHANGED_WORD[22:2];
-        texture_write = 1;
-        @(negedge clk);
-        texture_write = 0;
-        render_frame();
+        fork
+            begin
+                render_frame();
+            end
+            begin
+                do @(negedge clk); while (!(dut.raster.texture_raster.sampler.cache.lookup_complete &&
+                    dut.raster.texture_raster.sampler.cache.active_address[22:2] == CHANGED_WORD[22:2]));
+                overwrite_word = 1;
+                texture_write_word = CHANGED_WORD[22:2];
+                texture_write = 1;
+                @(negedge clk);
+                assert (!dut.raster.texture_raster.sampler.cache.response_valid)
+                    else $fatal(1, "Cache returned a stale texel on a concurrent write");
+                texture_write = 0;
+            end
+        join
         assert (reads == cold_reads + 1 && written == 2048 && pixels[1][1] == 16'h001f);
 
         // Raw uploads use a whole-cache invalidation.

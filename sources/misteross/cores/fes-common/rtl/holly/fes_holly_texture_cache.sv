@@ -23,7 +23,7 @@ module fes_holly_texture_cache (
     logic [22:1] active_address;
     logic [INDEX_BITS-1:0] index, request_index, write_index;
     logic [31:0] fetched_word, response_word;
-    logic hit, invalidated, fill, request;
+    logic hit, invalidated, fill, request, lookup_complete;
 
     assign request_index = request_address[INDEX_BITS+1:2];
     assign write_index = write_word[INDEX_BITS+1:2];
@@ -34,9 +34,8 @@ module fes_holly_texture_cache (
                  cache_line[TAG_BITS+31:32] == active_address[22:INDEX_BITS+2];
     assign request_ready = !reset && (state == IDLE || (state == LOOKUP && hit));
     assign request = request_valid && request_ready;
-    assign response_valid = !reset && ((state == LOOKUP && hit) || state == REFILL);
+    assign lookup_complete = (state == LOOKUP && hit) || state == REFILL;
     assign response_word = state == REFILL ? fetched_word : cache_line[31:0];
-    assign response_data = active_address[1] ? response_word[31:16] : response_word[15:0];
     assign read_valid = !reset && state == MISS;
     assign read_address = {6'h08, active_address[22:2], 2'b0};
     assign fill = read_valid && read_ready;
@@ -46,6 +45,15 @@ module fes_holly_texture_cache (
             cache_line <= lines[request_index];
         if (fill)
             lines[index] <= {active_address[22:INDEX_BITS+2], read_data};
+    end
+
+    // Check concurrent VRAM writes before capturing the response. The
+    // sampler consumes the registered texel independently of arbitration,
+    // while the cache can still finish one hit and accept another per clock.
+    always_ff @(posedge clk) begin
+        response_valid <= !reset && lookup_complete;
+        if (lookup_complete)
+            response_data <= active_address[1] ? response_word[31:16] : response_word[15:0];
     end
 
     always_ff @(posedge clk) begin
