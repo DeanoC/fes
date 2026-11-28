@@ -1204,12 +1204,21 @@ SPECTRUM_PLANE_RTL := cores/fes-common/rtl/fes_display_cdc.v cores/fes-common/rt
 	cores/fes-common/sim/hps_ddr_media_model.v
 
 .PHONY: spectrum-diagnostic sim-fes-spectrum sim-fes-spectrum-machine sim-fes-spectrum-board sim-fes-spectrum-tape
-.PHONY: sim-fes-spectrum-contention sim-fes-spectrum-rom
+.PHONY: sim-fes-spectrum-contention sim-fes-spectrum-rom sim-fes-spectrum-keyboard
 spectrum-diagnostic:
 	@mkdir -p $(SPECTRUM_DIAGNOSTIC)
 	$(PYTHON) cores/fes-spectrum/diagnostic/firmware.py --output-dir $(SPECTRUM_DIAGNOSTIC)
 
-sim-fes-spectrum: sim-fes-spectrum-machine sim-fes-spectrum-board sim-fes-spectrum-tape
+sim-fes-spectrum: sim-fes-spectrum-machine sim-fes-spectrum-board sim-fes-spectrum-tape sim-fes-spectrum-keyboard
+
+# HID keys, Shift and the punctuation keys' SYMBOL SHIFT chords to the matrix.
+sim-fes-spectrum-keyboard:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-spectrum-keyboard
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module spectrum_keyboard $(SPECTRUM_VERILATOR_FLAGS) \
+		-GSTABLE_CYCLES=20 --Mdir "$(CURDIR)/build/sim/fes-spectrum-keyboard" \
+		cores/fes-spectrum/rtl/spectrum_keyboard.v "$(CURDIR)/cores/fes-spectrum/sim/keyboard_tb.cpp"
+	@build/sim/fes-spectrum-keyboard/Vspectrum_keyboard
 
 sim-fes-spectrum-rom:
 	$(require_local_sim)
@@ -3065,7 +3074,7 @@ sim-fes-c64-smoke: c64-diagnostic sim-fes-c64-paln-timing sim-fes-c64-paln-displ
 
 sim-fes-atari-st-smoke: sim-fes-atari-st-machine
 
-sim-fes-spectrum-smoke:
+sim-fes-spectrum-smoke: sim-fes-spectrum-keyboard
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_spectrum.py --verilator "$(VERILATOR)" --model 48 --smoke
 
