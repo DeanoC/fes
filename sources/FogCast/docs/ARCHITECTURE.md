@@ -330,6 +330,12 @@ observed package, generation, core and input capabilities. It does not rotate
 that stream or accept an old binding after a package change. The host resolves installed package entries and explicitly binds library
 persistence. The runtime validates the package and declared interfaces before
 programming. Bare legacy game records remain browseable but unlaunchable.
+For a Tenfoot Mega Drive library launch, the host sends the library game ID
+and the cartridge digest with the stream. The target agent forwards both to
+the runtime, which verifies the uploaded bytes and binds matching parallel SRAM
+to that library entry and cartridge. A new launch restores the bound SRAM.
+Stop captures and publishes it before the core returns to MENU. Anonymous
+development uploads omit the library binding.
 Installed FPGA `core_package` rows, and any row on the `fpga` catalog
 platform, stay `launchable` even when a cartridge platform such as Coleco
 has no host-emulator mapping. Rooms treat those titles as Ready once

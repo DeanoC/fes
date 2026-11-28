@@ -1631,8 +1631,9 @@ public:
 				core = status_.core;
 				// A persistent fes.computer record (the pc386 machine) is
 				// captured too; Pong progress keeps its Stop-only boundary.
-				durable_state = status_.core_data.mode == "persistent" &&
-					status_.active_package.descriptor.abi.id == native::generated::FesComputerABIID;
+				durable_state = hardware_.HasPersistentCartridge() ||
+					(status_.core_data.mode == "persistent" &&
+					 status_.active_package.descriptor.abi.id == native::generated::FesComputerABIID);
 				for (const auto& media : status_.capabilities.media_units)
 					if (media.persistence_mode == "persistent") durable_state = true;
 				if (durable_state) retained = status_;

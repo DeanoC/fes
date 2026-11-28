@@ -640,6 +640,7 @@ public:
  virtual Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }
+	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.
 	virtual Error FlushFaultSave() { return FlushSave(); }

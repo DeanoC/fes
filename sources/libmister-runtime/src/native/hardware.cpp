@@ -419,8 +419,20 @@ Error NativeHardware::FlushSave()
 	if (cartridge_backup_) {
 		MediaDiskRecord snapshot = cartridge_record_;
 		Error error = active_driver_->ReadBackup(&snapshot.bytes, Deadline(clock_, timeouts_.media_io_ms));
-		if (error.ok() && snapshot.bytes != cartridge_record_.bytes)
+		if (error.ok() && (cartridge_sync_pending_ || snapshot.bytes != cartridge_record_.bytes)) {
 			error = cartridge_backup_->Persist(snapshot, cartridge_record_.revision, &cartridge_record_);
+			if (error.ok()) {
+				cartridge_sync_pending_ = false;
+			} else if (error.code == ErrorCode::save_failed) {
+				// A successful rename followed by a failed directory sync leaves
+				// this record visible. Retry publication against that revision.
+				MediaDiskRecord visible;
+				if (cartridge_backup_->Read(&visible).ok() && visible.bytes == snapshot.bytes) {
+					cartridge_record_ = std::move(visible);
+					cartridge_sync_pending_ = true;
+				}
+			}
+		}
 		if (!error.ok()) return WithPhase(error, "media_data");
 	}
 	auto* driver = active_driver_ == fes_gp_driver_ ?
@@ -1715,7 +1727,9 @@ void NativeHardware::ReportDurableMedia(std::vector<MediaUnitCapability>* units)
 
 void NativeHardware::ForgetMediaData()
 {
-    cartridge_backup_.reset(); cartridge_record_ = {};
+    cartridge_backup_.reset();
+    cartridge_record_ = {};
+    cartridge_sync_pending_ = false;
     media_data_file_.reset(); media_snapshot_.clear(); durable_media_={}; media_base_size_=0; media_data_flushed_=false;
     media_image_uncertain_=false;
 }

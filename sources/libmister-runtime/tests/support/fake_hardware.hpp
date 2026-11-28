@@ -112,6 +112,8 @@ public:
  }
  unsigned keyboard_calls=0;
  std::uint64_t keyboard_matrix=0;
+	bool persistent_cartridge = false;
+	bool HasPersistentCartridge() const override { return persistent_cartridge; }
 	mister::Error FlushSave() override { ++flush_calls; if (on_flush) on_flush(); return flush_result; }
 	mister::Error RestoreInput(std::uint64_t generation) override
 	{

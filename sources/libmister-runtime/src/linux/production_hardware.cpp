@@ -214,6 +214,7 @@ public:
  Error PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlot(slot,draw,info);}
 	Error FlushSave() override { return hardware_->FlushSave(); }
 	Error FlushFaultSave() override { return hardware_->FlushFaultSave(); }
+	bool HasPersistentCartridge() const override { return hardware_->HasPersistentCartridge(); }
 	Error RestoreInput(std::uint64_t generation) override
 	{
 		return hardware_->RestoreInput(generation);

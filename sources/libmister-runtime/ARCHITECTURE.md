@@ -1478,4 +1478,7 @@ under that game, ROM digest and core. During upload the driver mounts the
 core's virtual backup disk and services 128 sector requests before CPU release.
 An absent record starts with erased RAM. Stop reads the same 64 KiB bank
 through the core's save command before replacement with MENU. Publication uses
-the media store's revision check and atomic rename.
+the media store's revision check and atomic rename. Input-fault cleanup also
+captures a bound cartridge before returning to MENU. If a directory sync fails
+after rename, Stop reports the error and remembers the matching published
+revision so a retry can make the save durable.

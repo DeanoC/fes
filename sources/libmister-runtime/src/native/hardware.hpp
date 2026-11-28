@@ -125,6 +125,7 @@ public:
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
+	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }
 	Error RestoreInput(std::uint64_t generation) override;
 	Error AdmitCorePackage(const std::string&, const std::string&,
 		std::unique_ptr<AdmittedCorePackage>*) override;
@@ -275,6 +276,7 @@ private:
     std::unique_ptr<MediaDataFile> media_data_file_;
     std::unique_ptr<MediaDataFile> cartridge_backup_;
     MediaDiskRecord cartridge_record_;
+    bool cartridge_sync_pending_ = false;
     MediaDiskRecord durable_media_;
     std::vector<unsigned char> media_snapshot_;
     std::uint32_t media_base_size_ = 0;

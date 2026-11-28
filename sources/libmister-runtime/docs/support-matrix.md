@@ -175,6 +175,10 @@ video, stereo audio and remote gamepad input were observed on physical hardware.
 no durable SRAM record on this core. Its matching header alone does not establish
 mapper compatibility. EEPROM and other cartridge save protocols remain unqualified.
 
+Runtime recovery also attempts to save bound cartridge SRAM after an input
+fault. A save visible after a directory sync failure can be retried. The
+hardware run below exercised ordinary Stop and relaunch.
+
 Kit A evidence includes the [run receipt](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/receipt.json),
 [Save confirmation](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/game-saved.jpg),
 [loaded position](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/game-loaded.jpg)
