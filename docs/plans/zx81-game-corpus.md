@@ -52,8 +52,18 @@ All titles are author-provided free downloads in Deano's library on Powerboat
 (`/mnt/emuhd/Games/ZX81`, `ZX80`, `Timex`), retrieved 24–25 October 2026 with
 their source pages and `PROVENANCE.json`. A free download is not a grant to
 redistribute, so nothing is committed: no media, no ROM, no frame. The run
-record pins each file by SHA-256, as the Spectrum and C64 records do. It
-never records a ROM hash.
+record pins each media file by SHA-256, as the Spectrum and C64 records do.
+
+Each run also binds the board and EightyOne to one ROM by digest:
+
+- **DE25.** The open ROM is built from GPL source in this repository, so its
+  SHA-256 goes in `kit-runs.json`. It is the `rom_sha256` of the package's
+  `firmware.json`, and the image EightyOne loads must hash the same.
+- **DE10.** The user's ROM is not committed and its hash is not published.
+  The private evidence on Powerboat keeps the DE10 launch's ROM-link receipt
+  digest and the digest of the file EightyOne loaded. `kit-runs.json`
+  records only that the two were equal, and where that evidence is. A run
+  where they differ is invalid.
 
 | Title | Author | File | Size | RAM |
 | --- | --- | --- | --- | --- |
@@ -201,6 +211,9 @@ verified restore. Never substitute a DE10 kit for D25 or the other way round.
 
 ## Open items before the matrix freezes
 
+- The DE25 ZX80, TS1000 and TS1500 packages: the DE25 producer builds only
+  `fes.zx81` on main until [#2433](https://github.com/DeanoC/fes/pull/2433)
+  lands, and each needs its Kit D25 smoke before its cases can run.
 - The EightyOne feasibility gate above.
 - A second TS1500 and a second ZX80 title, if the library gets one.
 - Objective wording and keys for Z5 (Quack!) after reading its front end in
