@@ -5,6 +5,7 @@ module fes_holly_frame #(
     parameter int TILES_Y = 15
 ) (
     input  logic clk, reset, list_init, start,
+    input  logic [3:0] list_context, render_context,
     input  logic ta_valid, ta_last,
     output logic ta_ready,
     input  logic [31:0] ta_data,
@@ -32,7 +33,16 @@ module fes_holly_frame #(
     logic [184:0] triangle, stored;
     logic [63:0] material, stored_material;
     logic signed [2:0][17:0] triangle_u, triangle_v, stored_u, stored_v;
-    (* ramstyle = "M20K, no_rw_check" *) logic [356:0] scene [512];
+    // TA_ISP_BASE and PARAM_BASE independently select the two outstanding
+    // parameter regions. Reinitializing the next region must preserve the
+    // completed lists waiting for STARTRENDER in the other region.
+    (* ramstyle = "M20K, no_rw_check" *) logic [356:0] scene [1024];
+    logic [1:0] context_valid, init_matches, render_matches;
+    logic [3:0] context_tags [2];
+    logic [3:0] pending_list_context, pending_render_context, init_context;
+    logic init_bank, submit_bank, render_bank;
+    logic [9:0] counts [2];
+    logic [9:0] submit_count, selected_count, render_count;
     logic [9:0] cursor;
     logic [4:0] tile_x, pixel_x, pixel_y;
     logic [3:0] tile_y;
@@ -44,6 +54,15 @@ module fes_holly_frame #(
     logic [1:0] tile_cmd;
     logic [23:0] unused_pixel_depth;
 
+    assign init_context = list_init ? list_context : pending_list_context;
+    for (genvar bank = 0; bank < 2; ++bank) begin : contexts
+        assign init_matches[bank] = context_valid[bank] && context_tags[bank] == init_context;
+        assign render_matches[bank] = context_valid[bank] && context_tags[bank] == pending_render_context;
+    end
+    assign init_bank = |init_matches ? init_matches[1] : !submit_bank;
+    assign submit_count = counts[submit_bank];
+    assign selected_count = |render_matches ? counts[render_matches[1]] : 10'd0;
+    assign primitive_count = frame_begin ? selected_count : render_count;
     assign reset_lists = state == COLLECT && (list_init || init_pending);
     assign decoder_valid = ta_valid && state == COLLECT && !reset_lists &&
                            !(start_pending && ta_idle);
@@ -61,10 +80,10 @@ module fes_holly_frame #(
     );
 
     always_ff @(posedge clk) begin
-        if (triangle_valid && triangle_ready && !primitive_count[9])
-            scene[primitive_count[8:0]] <= {material, triangle_u, triangle_v, triangle};
+        if (triangle_valid && triangle_ready && !submit_count[9])
+            scene[{submit_bank, submit_count[8:0]}] <= {material, triangle_u, triangle_v, triangle};
         if (state == FETCH_TRIANGLE)
-            {stored_material, stored_u, stored_v, stored} <= scene[cursor[8:0]];
+            {stored_material, stored_u, stored_v, stored} <= scene[{render_bank, cursor[8:0]}];
     end
 
     for (genvar i = 0; i < 3; ++i) begin : vertex
@@ -107,20 +126,34 @@ module fes_holly_frame #(
             state <= COLLECT;
             start_pending <= 0;
             init_pending <= 0;
-            primitive_count <= 0;
+            submit_bank <= 0;
+            render_bank <= 0;
+            render_count <= 0;
+            counts[0] <= 0;
+            counts[1] <= 0;
+            context_valid <= 2'b01;
+            context_tags[0] <= 0;
+            context_tags[1] <= 0;
             frame_fault <= 0;
         end else begin
-            if (start)
+            if (start) begin
                 start_pending <= 1;
-            if (list_init && state != COLLECT)
+                pending_render_context <= render_context;
+            end
+            if (list_init && state != COLLECT) begin
                 init_pending <= 1;
+                pending_list_context <= list_context;
+            end
             if (reset_lists) begin
                 init_pending <= 0;
-                primitive_count <= 0;
+                submit_bank <= init_bank;
+                counts[init_bank] <= 0;
+                context_valid[init_bank] <= 1;
+                context_tags[init_bank] <= init_context;
                 frame_fault <= 0;
             end else if (triangle_valid && triangle_ready) begin
-                if (!primitive_count[9])
-                    primitive_count <= primitive_count + 1'b1;
+                if (!submit_count[9])
+                    counts[submit_bank] <= submit_count + 1'b1;
                 else
                     frame_fault <= 1;
             end
@@ -128,6 +161,8 @@ module fes_holly_frame #(
             case (state)
                 COLLECT: if (frame_begin) begin
                     start_pending <= start;
+                    render_bank <= render_matches[1];
+                    render_count <= selected_count;
                     tile_x <= 0;
                     tile_y <= 0;
                     state <= CLEAR_TILE;
@@ -136,7 +171,7 @@ module fes_holly_frame #(
                     cursor <= 0;
                     pixel_x <= 0;
                     pixel_y <= 0;
-                    state <= primitive_count == 0 ? READ_PIXEL : FETCH_TRIANGLE;
+                    state <= render_count == 0 ? READ_PIXEL : FETCH_TRIANGLE;
                 end
                 FETCH_TRIANGLE: state <= POSITION;
                 POSITION: state <= BOUNDS;
@@ -146,11 +181,11 @@ module fes_holly_frame #(
                     if (!outside_tile)
                         frame_fault <= 1;
                     cursor <= cursor + 1'b1;
-                    state <= cursor + 10'd1 == primitive_count ? READ_PIXEL : FETCH_TRIANGLE;
+                    state <= cursor + 10'd1 == render_count ? READ_PIXEL : FETCH_TRIANGLE;
                 end
                 ISSUE: if (tile_cmd_ready) begin
                     cursor <= cursor + 1'b1;
-                    state <= cursor + 10'd1 == primitive_count ? READ_PIXEL : FETCH_TRIANGLE;
+                    state <= cursor + 10'd1 == render_count ? READ_PIXEL : FETCH_TRIANGLE;
                 end
                 READ_PIXEL: if (tile_cmd_ready)
                     state <= OUTPUT_PIXEL;

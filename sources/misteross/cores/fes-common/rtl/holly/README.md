@@ -28,7 +28,9 @@ The setup is a fixed-point subset. The PowerVR's edge and depth setup
 precision, additional depth modes and tile lists require further work. Native FP32 DSPs are suitable
 for setup operations where their result matches the PowerVR behavior.
 The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
-the channel-2 and Sort-DMA streams. Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
+the channel-2 and Sort-DMA streams. Two M20K parameter buffers retain
+the scenes for the TA's ISP write context and the core's independently
+selected render context. Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
 flat intensity polygons with floating-point UVs in the translucent list,
 twiddled ARGB4444 textures, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs

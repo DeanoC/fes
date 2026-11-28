@@ -3,6 +3,7 @@ module fes_holly_texture_tb;
     always #5 clk <= !clk;
 
     logic list_init = 0, start = 0, ta_valid = 0, ta_last = 0;
+    logic [3:0] list_context = 0, render_context = 0;
     logic ta_ready;
     logic [31:0] ta_data = 0;
     logic [4:0] list_done;
@@ -105,6 +106,16 @@ module fes_holly_texture_tb;
         packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h3f000000, 0});
         packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f800000, 0, 32'h3f000000, 0});
         packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f800000, 32'h3f000000, 0});
+        packet('{default:0});
+
+        // The next ISP parameter region may be initialized before the core
+        // renders the still-selected first region.
+        @(negedge clk);
+        list_context = 4'd3;
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        packet('{32'h80000000, 0, 0, 0, 0, 0, 0, 0});
         packet('{default:0});
         @(negedge clk);
         start = 1;

@@ -418,6 +418,7 @@ module fes_sh4_bram_system #(
         logic [4:0] completed_lists;
         logic [9:0] submitted_primitives;
         logic [31:0] isp_base, opb_init, parameter_bytes;
+        logic [3:0] render_context;
         assign ta_selected = pvr_address[28:23] inside {6'h20, 6'h24};
         assign pvr_target_ready = ta_selected ? renderer_ready : pvr_ready;
         assign render_events = {completed_lists[4], 10'b0, completed_lists[3:0], 4'b0,
@@ -466,12 +467,15 @@ module fes_sh4_bram_system #(
         always_ff @(posedge clk) begin
             if (reset) begin
                 isp_base <= 0;
+                render_context <= 0;
                 opb_init <= 0;
                 holly_primitive_count <= 0;
             end else begin
                 if (frame_begin)
                     holly_primitive_count <= submitted_primitives;
                 if (pvr_render_update) begin
+                    if (pvr_render_word == 7'h08)
+                        render_context <= pvr_render_data[23:20];
                     if (pvr_render_word == 7'h4a)
                         isp_base <= pvr_render_data;
                     if (pvr_render_word == 7'h59)
@@ -483,6 +487,7 @@ module fes_sh4_bram_system #(
         fes_holly_frame frame (
             .clk, .reset(reset || pvr_soft_reset[0]),
             .list_init(pvr_render_update && pvr_render_word == 7'h51),
+            .list_context(isp_base[23:20]), .render_context,
             .start(pvr_render_update && pvr_render_word == 7'h05),
             .ta_valid(pvr_valid && ta_selected), .ta_last(pvr_last),
             .ta_ready(renderer_ready), .ta_data(pvr_data), .list_done(completed_lists),
