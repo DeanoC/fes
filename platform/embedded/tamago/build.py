@@ -882,6 +882,18 @@ def build(args):
                GOTOOLCHAIN="local", GOENV="off", GOWORK="off", GOPROXY="off", GOSUMDB="off",
                GOMODCACHE=str(args.module_cache.resolve()), GOCACHE=str(ROOT / "out/embedded-base-tools/tamago/cache"))
     compiler = args.compiler.resolve()
+    # IRQ relay may wake a sleeping goroutine after its timer left the heap.
+    # Bound the pinned runtime's reverse scan by the backing slice base.
+    goroot = Path(subprocess.check_output([str(compiler), "env", "GOROOT"], env=env, text=True).strip())
+    timer_source = goroot / "src/runtime/sys_tamago_arm64.s"
+    timer_bytes = timer_source.read_bytes()
+    if hashlib.sha256(timer_bytes).hexdigest() != "af9b4bd13957be13af569cb72cd31f2ce55c1e3c10d304b49169c2bb3eaccace":
+        raise ValueError("review ARM64 timer lookup against the selected TamaGo runtime")
+    timer_overlay = output / "sys_tamago_arm64.s"
+    timer_overlay.write_bytes(timer_bytes.replace(
+        b"ADD\tR2, R0, R0\n\tB\tcheck\nprev:\n\tSUB\t$(timerWhen__size), R0\n\tCMP\t$0, R0\n\tBEQ\tfail",
+        b"ADD\tR2, R0, R0\n\tB\tcheck\nprev:\n\tCBZ\tR2, fail\n\tSUB\t$(timerWhen__size), R2\n\tSUB\t$(timerWhen__size), R0"))
+    replacements[str(timer_source)] = str(timer_overlay)
     cpu_feature_overlay = None
     feature_sources = {}
     if arm64_features:
@@ -1085,7 +1097,7 @@ def build(args):
               "classification": "host-only cross-build; not boot or hardware acceptance",
               "firmware_profile_sha256": hashlib.sha256(raw).hexdigest(), "source_sha256": sources,
               "generated_profile_sha256": sha(generated), "generated_serial_profile_sha256": sha(serial_generated), "environment": {k: env[k] for k in ("GOOS", "GOARCH", "GOOSPKG", "GOTOOLCHAIN", "GOMODCACHE", "GOCACHE")},
-              "compiler_sha256": sha(compiler), "elf_sha256": sha(elf), "command": command,
+              "timer_runtime_overlay_sha256": sha(timer_overlay), "compiler_sha256": sha(compiler), "elf_sha256": sha(elf), "command": command,
               "imports": [p["ImportPath"] for p in packages],
               "limitations": ["firmware must supply SD/USB PHY and input clocks plus verified resource reservations",
                               "native installer writes only on the trusted card/partition; hardware installation and power-loss acceptance pending" if writable_storage_plan else ("FAT create/update only with explicit card/file plan; no appliance install or power-loss qualification" if args.program=='sdfile' else "SD scratch writes only with the explicit card plan; no FAT or appliance write qualification") if sd_write_plan else "SD cold card initialization, read-only PIO; SoC PHY setup remains firmware-owned", "USB direct low/full-speed boot keyboard only; Ethernet XGMAC 2.10 static IPv4/1000-full prototype; display is boot-firmware scanout only, no drain or FPGA replacement; physical activation unavailable", "SDM probe is read-only TF-A mailbox v1; no programming, live package identity or containment; SMC bounded return is a firmware obligation"]}

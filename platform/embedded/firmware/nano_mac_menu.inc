@@ -265,11 +265,20 @@ int fes_nano_c64_mac_scope(uint64_t generation,uint64_t owner,uint64_t bridge)
 {
     struct fes_nano_mac *m=&fes_nano_owned_mac;
     if(!generation){
-        return owner && m->initialized && !m->failed && !m->confirmed && !m->active && !m->reservation &&
-            m->binding.owner==owner && m->generation && bridge==fabric_generation && c64_platform() &&
-            mac_window_owner(WINDOW_RUNNING) && c64_gp() && c64_containment(bridge,1) &&
-            mac_handoff_view(&source_retirement) && fes_nano_menu_mac_source_safe() &&
-            mac_window.completed==16;
+        unsigned stage;
+        if(!owner || !m->initialized || m->failed || m->confirmed || m->active || m->reservation ||
+           m->binding.owner!=owner || !m->generation || bridge!=fabric_generation)stage=0;
+        else if(!c64_platform())stage=1;
+        else if(!mac_window_owner(WINDOW_RUNNING))stage=2;
+        else if(!c64_gp())stage=3;
+        else if(!c64_containment(bridge,1))stage=4;
+        else if(!mac_handoff_view(&source_retirement))stage=5;
+        else if(!fes_nano_menu_mac_source_safe() || mac_window.completed!=16)stage=6;
+        else return 1;
+        NOTICE("FES_NANO_C64_MAC_UNAVAILABLE stage=%u selected=%u stop=%u id_stage=%u reader=%u handoff=%llu fabric=%llu window=%u\n",
+            stage,(unsigned)c64_selected(),fabric_stop.qualified,identity_probe.stage,identity_probe.reader,
+            (unsigned long long)mac_handoff.generation,(unsigned long long)fabric_generation,mac_window.completed);
+        return 0;
     }
     if(!m->initialized || m->failed || !m->confirmed || !m->active || !m->reservation ||
        !generation || generation!=m->generation || owner!=m->binding.owner ||
