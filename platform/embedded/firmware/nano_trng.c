@@ -15,6 +15,10 @@
 #error "SDM boot entropy requires payload logging disabled"
 #endif
 
+#ifdef FES_NANO_TRNG_AFTER_MENU
+int fes_nano_sdm_entropy_begin(unsigned capacity);
+int fes_nano_sdm_entropy_finish(unsigned submitted);
+#endif
 int fes_nano_sdm_control_mailbox_idle(void);
 
 DEFINE_SVC_UUID2(fes_sdm_rng_uuid, 0x335209fc, 0x3df8, 0x4090, 0x89, 0x3a,
@@ -45,6 +49,12 @@ static int entropy_command(unsigned cmd, uint32_t *args, unsigned nargs,
     unsigned capacity = *words;
     uint32_t cin = mmio_read_32(MBOX_OFFSET + MBOX_CIN);
     uint32_t rout = mmio_read_32(MBOX_OFFSET + MBOX_ROUT);
+#ifdef FES_NANO_TRNG_AFTER_MENU
+    if (fes_nano_sdm_entropy_begin(capacity)) {
+        NOTICE("FES_NANO_TRNG_DIAG admission cmd=%x\n", cmd);
+        panic();
+    }
+#endif
     int status = mailbox_send_cmd(ENTROPY_JOB, cmd, args, nargs, CMD_CASUAL, reply, words);
     int idle = fes_nano_sdm_control_mailbox_idle();
     uint32_t next_cin = mmio_read_32(MBOX_OFFSET + MBOX_CIN);
@@ -65,6 +75,12 @@ static int entropy_command(unsigned cmd, uint32_t *args, unsigned nargs,
                cmd, status, nargs, *words, capacity, cin, next_cin, rout, next_rout);
         panic();
     }
+#ifdef FES_NANO_TRNG_AFTER_MENU
+    if (fes_nano_sdm_entropy_finish(next_cin != cin)) {
+        NOTICE("FES_NANO_TRNG_DIAG completion cmd=%x status=%d\n", cmd, status);
+        panic();
+    }
+#endif
     if (status != MBOX_RET_OK)
         NOTICE("FES_NANO_TRNG command=%x status=%d words=%u\n", cmd, status, *words);
     return status;

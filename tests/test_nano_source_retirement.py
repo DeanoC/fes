@@ -213,6 +213,10 @@ class SourceRetirementTests(unittest.TestCase):
         self.assertGreater(report["wraps"], 0)
         self.assertEqual(report["negative_cases"], 146)
 
+    def test_entropy_reply_belongs_to_one_completed_menu_transaction(self):
+        report = self.run_model("entropy_header_test", joined=True)
+        self.assertEqual(report["cases"], 9)
+
     def test_real_source_release_supplier_requires_returned_owned_source(self):
         report = self.run_model("source_release_test", joined=True)
         self.assertEqual(report["cases"], 66)

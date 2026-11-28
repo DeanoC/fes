@@ -46,7 +46,7 @@ def install_pool(source):
 #define trng_pool_lock fes_nano_trng_pool.lock""" + implementation[end:])
 
 
-AFTER_MENU_FLAGS = '\n$(BUILD_PLAT)/bl31/nano_mac.o $(BUILD_PLAT)/bl31/nano_trng.o: override CFLAGS += -DFES_NANO_TRNG_AFTER_MENU=1\n'
+AFTER_MENU_FLAGS = '\n$(BUILD_PLAT)/bl31/input_transfer_service.o $(BUILD_PLAT)/bl31/nano_mac.o $(BUILD_PLAT)/bl31/nano_trng.o: override CFLAGS += -DFES_NANO_TRNG_AFTER_MENU=1\n'
 
 
 def install(source, *, after_menu=False):
@@ -71,7 +71,7 @@ def verify(image, source, installed, *, after_menu=False):
         str(BACKEND): digest(SOURCE),
     }
     if after_menu:
-        expected[str(MAKEFILE)] = "258f7af897624ac1ba96bb951dab63731425ff5fb1941cd8941eab92c6982e0b"
+        expected[str(MAKEFILE)] = "e4510981902a091a847e3057072092bbb84ba07ede8f1a50ccd24a6d2c9f6e29"
     if installed != expected:
         raise ValueError("unexpected SDM boot entropy source selection")
     if any(digest(source / path) != expected for path, expected in installed.items()):

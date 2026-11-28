@@ -18,6 +18,10 @@ int fes_nano_sdm_transfer_begin(uint32_t,uint32_t,uint32_t);
 int fes_nano_sdm_transfer_accept(uint64_t,uint64_t);
 int fes_nano_sdm_transfer_before(uint32_t,uint32_t,uint32_t,uint32_t);
 int fes_nano_sdm_transfer_posted(int,uint32_t);
+#ifdef FES_NANO_TRNG_AFTER_MENU
+int fes_nano_sdm_entropy_begin(unsigned capacity);
+int fes_nano_sdm_entropy_finish(unsigned submitted);
+#endif
 int fes_nano_sdm_transfer_peek_header(uint32_t);
 /* A distinct synchronous CONFIG_STATUS transaction after native completion.
  * These entry points never reopen DATA, release storage or reset the transfer.

@@ -49,6 +49,21 @@ static bool session_open, mailbox_idle;
 static uint32_t contexts[4];
 static jmp_buf trapped;
 
+#ifdef FES_NANO_TRNG_AFTER_MENU
+static unsigned submitted_cin;
+int fes_nano_sdm_entropy_begin(unsigned capacity)
+{
+    submitted_cin = cin;
+    assert(mailbox_idle && (capacity == 0 || capacity == 1 || capacity == 11));
+    return 0;
+}
+int fes_nano_sdm_entropy_finish(unsigned submitted)
+{
+    assert(submitted == (cin != submitted_cin));
+    return 0;
+}
+#endif
+
 void test_panic(void) { longjmp(trapped, 1); }
 
 int fes_nano_sdm_control_mailbox_idle(void)
