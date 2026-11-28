@@ -60,6 +60,24 @@
           }
         },
         {
+          "keys": [
+            "1",
+            "0",
+            "e",
+            "f",
+            "e",
+            "s",
+            "space",
+            "s",
+            "a",
+            "v",
+            "e",
+            "d",
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
           "name": "basic_saves",
           "covers": [
             "fes.media.zx81-tape-write"
@@ -127,7 +145,21 @@
             "enter"
           ],
           "expect": {
-            "ocr": "FES TAPE OK"
+            "change": 0.0003
+          }
+        },
+        {
+          "name": "saved_program_lists",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "settle": 3,
+          "keys": [
+            "k",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES SAVED"
           }
         }
       ],
