@@ -46,15 +46,23 @@ static int entropy_command(unsigned cmd, uint32_t *args, unsigned nargs,
     uint32_t cin = mmio_read_32(MBOX_OFFSET + MBOX_CIN);
     uint32_t rout = mmio_read_32(MBOX_OFFSET + MBOX_ROUT);
     int status = mailbox_send_cmd(ENTROPY_JOB, cmd, args, nargs, CMD_CASUAL, reply, words);
-    if (!fes_nano_sdm_control_mailbox_idle())
-        panic();
+    int idle = fes_nano_sdm_control_mailbox_idle();
     uint32_t next_cin = mmio_read_32(MBOX_OFFSET + MBOX_CIN);
     uint32_t next_rout = mmio_read_32(MBOX_OFFSET + MBOX_ROUT);
+    if (!idle) {
+        NOTICE("FES_NANO_TRNG_DIAG busy cmd=%x status=%d words=%u cap=%u cin=%u/%u cout=%u rout=%u/%u rin=%u bell=%u\n",
+               cmd, status, *words, capacity, cin, next_cin, mmio_read_32(MBOX_OFFSET + MBOX_COUT),
+               rout, next_rout, mmio_read_32(MBOX_OFFSET + MBOX_RIN),
+               mmio_read_32(MBOX_OFFSET + MBOX_DOORBELL_FROM_SDM));
+        panic();
+    }
     if (status && next_cin == cin && next_rout == rout) {
         *words = 0; /* The command was never submitted. */
     } else if (*words > capacity ||
                next_cin != (cin + 1U + nargs) % MBOX_CMD_BUFFER_SIZE ||
                next_rout != (rout + 1U + *words) % MBOX_RESP_BUFFER_SIZE) {
+        NOTICE("FES_NANO_TRNG_DIAG retirement cmd=%x status=%d nargs=%u words=%u cap=%u cin=%u/%u rout=%u/%u\n",
+               cmd, status, nargs, *words, capacity, cin, next_cin, rout, next_rout);
         panic();
     }
     if (status != MBOX_RET_OK)
@@ -125,8 +133,10 @@ void plat_entropy_setup(void)
     unsigned words = 1;
     if (entropy_command(MBOX_FCS_OPEN_CS_SESSION, NULL, 0U, &session, &words) != MBOX_RET_OK)
         return;
-    if (words != 1U)
+    if (words != 1U) {
+        NOTICE("FES_NANO_TRNG_DIAG open-length words=%u\n", words);
         panic(); /* An opened session cannot be closed without its ID. */
+    }
 
     unsigned block = 0;
     while (block < BOOT_BLOCKS && entropy_block(session, block))

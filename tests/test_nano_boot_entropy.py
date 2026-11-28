@@ -28,6 +28,9 @@ typedef struct { uint8_t time_low[4], rest[12]; } uuid_t;
                 "socfpga_mailbox.h": '''#define MBOX_OFFSET 0
 #define MBOX_CIN 0
 #define MBOX_ROUT 4
+#define MBOX_COUT 8
+#define MBOX_RIN 12
+#define MBOX_DOORBELL_FROM_SDM 16
 #define MBOX_MAX_IND_JOB_ID 14
 #define MBOX_JOB_ID 15
 #define MBOX_FCS_RANDOM_GEN 0x80
@@ -50,4 +53,7 @@ int mailbox_send_cmd(uint32_t,uint32_t,uint32_t *,unsigned,uint32_t,uint32_t *,u
                 output = tmp / "boot-entropy"
                 subprocess.run(["cc", *flags, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(tmp),
                                 str(FW / "tests" / source), "-o", str(output)], check=True)
-                subprocess.run([output], check=True)
+                run = subprocess.run([output], check=True, capture_output=True, text=True)
+                if source == "nano_trng_test.c":
+                    for marker in ("busy cmd=a0", "retirement cmd=80", "open-length words=0"):
+                        self.assertIn("FES_NANO_TRNG_DIAG " + marker, run.stdout)

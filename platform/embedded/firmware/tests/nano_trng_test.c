@@ -60,6 +60,10 @@ int fes_nano_sdm_control_mailbox_idle(void)
 uint32_t mmio_read_32(uintptr_t reg)
 {
     ++observations;
+    if (reg == MBOX_COUT || reg == MBOX_RIN || reg == MBOX_DOORBELL_FROM_SDM) {
+        assert(!mailbox_idle);
+        return 0;
+    }
     assert(reg == MBOX_CIN || reg == MBOX_ROUT);
     return reg == MBOX_CIN ? cin : rout;
 }
