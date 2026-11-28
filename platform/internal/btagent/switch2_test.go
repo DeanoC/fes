@@ -118,6 +118,9 @@ type mockSwitch2Conn struct {
 	closeDo sync.Once
 	closed  chan struct{}
 
+	stallPair bool
+	pairSeen  chan struct{}
+
 	mu       sync.Mutex
 	commands [][]byte
 	bonded   [][2]byte // (cmd, subcmd) for 0x15 pair commands
@@ -128,8 +131,9 @@ type mockSwitch2Conn struct {
 
 func newMockSwitch2Conn() *mockSwitch2Conn {
 	return &mockSwitch2Conn{
-		inCh:   make(chan []byte, 32),
-		closed: make(chan struct{}),
+		inCh:     make(chan []byte, 32),
+		closed:   make(chan struct{}),
+		pairSeen: make(chan struct{}, 4),
 	}
 }
 
@@ -212,6 +216,14 @@ func (c *mockSwitch2Conn) WritePacket(pdu []byte) error {
 		switch cmd[0] {
 		case switch2CmdPair:
 			c.bonded = append(c.bonded, [2]byte{cmd[0], cmd[3]})
+			select {
+			case c.pairSeen <- struct{}{}:
+			default:
+			}
+			if c.stallPair {
+				c.mu.Unlock()
+				return nil
+			}
 		case switch2CmdLEDs:
 			if len(cmd) > 8 {
 				c.ledVal = cmd[8]
@@ -521,6 +533,17 @@ func TestAgentSwitch2PairingPauseStatusAndForget(t *testing.T) {
 		t.Fatalf("expected bonded Switch 2 address %s in store, got %v", sw2Addr, reloaded)
 	}
 
+	// Closing the pairing window after bond completion keeps the live session connected.
+	reqStop := httptest.NewRequest(http.MethodPost, "/pairing/stop", nil)
+	recStop := httptest.NewRecorder()
+	cs.handleStopPairing(recStop, reqStop)
+	if recStop.Code != http.StatusOK {
+		t.Fatalf("POST /pairing/stop = %d %s", recStop.Code, recStop.Body.String())
+	}
+	if st := a.snapshot(); st.PairingActive || st.ConnectedCount != 1 {
+		t.Fatalf("expected Switch 2 to stay connected after /pairing/stop, got %+v", st)
+	}
+
 	// Forget removes Switch 2 bond, closes session, and clears status.
 	reqForget := httptest.NewRequest(http.MethodPost, "/devices/forget", strings.NewReader(`{"address":"`+sw2Addr+`"}`))
 	recForget := httptest.NewRecorder()
@@ -535,6 +558,129 @@ func TestAgentSwitch2PairingPauseStatusAndForget(t *testing.T) {
 	reloadedAfterForget, err := newSwitch2Store(storePath).load()
 	if err != nil || len(reloadedAfterForget) != 0 {
 		t.Fatalf("expected empty switch2 store after forget, got (%v, %v)", reloadedAfterForget, err)
+	}
+}
+
+func TestSwitch2AgentStopPairingCancelsInFlightBond(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "switch2.json")
+	t.Setenv("FES_BLUETOOTH_SWITCH2_STATE", storePath)
+
+	sw2Addr := "AA:BB:CC:DD:EE:01"
+	sw2Path := "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01"
+	sw2Payload := []byte{0x01, 0x00, 0x03, 0x7e, 0x05, 0x69, 0x20, 0x00, 0x01, 0x00, 0, 0, 0, 0, 0, 0}
+
+	var mu sync.Mutex
+	var pairCalls, startDisc, stopDisc, removeCalls int
+	mockConn := newMockSwitch2Conn()
+	mockConn.stallPair = true
+	mockPad := newMockSwitch2Gamepad()
+
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	ctrlEvents := make(chan switch2Event, 8)
+	a := &agent{
+		attempts:                 newAttempts(),
+		devices:                  map[string]devInfo{},
+		adapters:                 map[string]adapterInfo{},
+		configuredAdapters:       map[string]struct{}{},
+		pendingPairingCancel:     map[string]struct{}{},
+		logged:                   map[string]time.Time{},
+		staleBondRemoved:         map[string]struct{}{},
+		staleBondRemovalAttempts: map[string]int{},
+		reconnectDone:            make(chan reconnectResult, maxReconnects),
+		pairDone:                 make(chan pairResult, maxPairs),
+		activePairAdapters:       map[string]struct{}{},
+		deviceGeneration:         map[string]uint64{},
+		forgotten:                map[string]struct{}{},
+		controlCh:                make(chan controlRequest, 8),
+		switch2Events:            ctrlEvents,
+		switch2PausedDiscovery:   map[string]bool{},
+		switch2: &switch2Manager{
+			store:      newSwitch2Store(storePath),
+			events:     ctrlEvents,
+			bonded:     map[string]switch2BondRecord{},
+			sessions:   map[string]*switch2ActiveSession{},
+			connecting: map[string]context.CancelFunc{},
+			dial: func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error) {
+				return mockConn, "public", nil
+			},
+			newGamepad: func(path string) (switch2Gamepad, error) {
+				return mockPad, nil
+			},
+		},
+	}
+
+	discAdded := make(chan struct{}, 1)
+	doneBus := make(chan error, 1)
+	go func() {
+		doneBus <- serveSwitch2BlueZFixture(server, sw2Path, sw2Payload, discAdded, &mu, &pairCalls, &startDisc, &stopDisc, &removeCalls)
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	b, err := handshake(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.bus = b
+	b.onCall = a.handleCall
+	go b.readLoop()
+
+	cs := &ControlServer{agent: a}
+	agentDone := make(chan error, 1)
+	go func() {
+		agentDone <- a.run(ctx)
+	}()
+	defer func() {
+		cancel()
+		select {
+		case <-agentDone:
+		case <-time.After(2 * time.Second):
+		}
+	}()
+
+	waitCond(t, "adapter ready", func() bool {
+		return cs.currentAgent().snapshot().AdapterConnected
+	})
+
+	reqStart := httptest.NewRequest(http.MethodPost, "/pairing/start", strings.NewReader(`{"duration_ms":30000}`))
+	recStart := httptest.NewRecorder()
+	cs.handleStartPairing(recStart, reqStart)
+	if recStart.Code != http.StatusOK {
+		t.Fatalf("POST /pairing/start = %d %s", recStart.Code, recStart.Body.String())
+	}
+
+	discAdded <- struct{}{}
+	select {
+	case <-mockConn.pairSeen:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for in-flight Switch 2 ATT pair command")
+	}
+
+	reqStop := httptest.NewRequest(http.MethodPost, "/pairing/stop", nil)
+	recStop := httptest.NewRecorder()
+	cs.handleStopPairing(recStop, reqStop)
+	if recStop.Code != http.StatusOK {
+		t.Fatalf("POST /pairing/stop = %d %s", recStop.Code, recStop.Body.String())
+	}
+
+	select {
+	case <-mockConn.closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected /pairing/stop to close in-flight Switch 2 ATT connection")
+	}
+	waitCond(t, "in-flight switch2 bond aborted", func() bool {
+		return !a.switch2.IsConnected(sw2Addr) && a.switch2.ConnectingCount() == 0
+	})
+	if a.switch2.IsBonded(sw2Addr) || len(a.snapshot().Devices) != 0 {
+		t.Fatalf("expected no Switch 2 bond or status entry after aborted pairing, got bonded=%v devices=%+v", a.switch2.IsBonded(sw2Addr), a.snapshot().Devices)
+	}
+	reloaded, err := newSwitch2Store(storePath).load()
+	if err != nil || len(reloaded) != 0 {
+		t.Fatalf("expected empty switch2 store after aborted pairing, got (%v, %v)", reloaded, err)
 	}
 }
 

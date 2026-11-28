@@ -32,6 +32,9 @@ type switch2ConnectTarget struct {
 	AdapterPath string
 	Bond        bool
 	DialTimeout time.Duration
+	// PairCtx bounds in-flight dial/ATT bonding to the active pairing window
+	// while letting an already-completed session outlive /pairing/stop.
+	PairCtx context.Context
 }
 
 type switch2DialFunc func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error)
@@ -199,6 +202,9 @@ func (m *switch2Manager) StartConnect(ctx context.Context, target switch2Connect
 	if m == nil {
 		return false
 	}
+	if target.Bond && target.PairCtx != nil && target.PairCtx.Err() != nil {
+		return false
+	}
 	addr := strings.ToUpper(strings.TrimSpace(target.Address))
 	if addr == "" || target.AdapterMAC == "" {
 		return false
@@ -232,7 +238,23 @@ func (m *switch2Manager) StartConnect(ctx context.Context, target switch2Connect
 }
 
 func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.CancelFunc, target switch2ConnectTarget, basePlayer int) {
-	// Serialize LE connection initiation; single-radio adapters fail concurrent dials.
+	var (
+		readyMu       sync.Mutex
+		ready         bool
+		stopPairWatch func() bool
+	)
+	if target.Bond && target.PairCtx != nil {
+		stopPairWatch = context.AfterFunc(target.PairCtx, func() {
+			readyMu.Lock()
+			alreadyReady := ready
+			readyMu.Unlock()
+			if !alreadyReady {
+				cancel()
+			}
+		})
+		defer stopPairWatch()
+	}
+
 	m.dialMu.Lock()
 	// Give BlueZ StopDiscovery a moment to settle at HCI level before raw L2CAP connect.
 	settle := time.NewTimer(80 * time.Millisecond)
@@ -280,14 +302,23 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 	m.sessions[target.Address] = &switch2ActiveSession{cancel: cancel, player: player}
 	m.mu.Unlock()
 
-	ready := false
 	err = runSwitch2Session(sessCtx, conn, gamepad, switch2SessionOptions{
 		Address:    target.Address,
 		AdapterMAC: target.AdapterMAC,
 		Player:     player,
 		Bond:       target.Bond,
 	}, func() {
+		readyMu.Lock()
+		if target.Bond && target.PairCtx != nil && target.PairCtx.Err() != nil {
+			readyMu.Unlock()
+			cancel()
+			return
+		}
 		ready = true
+		readyMu.Unlock()
+		if stopPairWatch != nil {
+			stopPairWatch()
+		}
 		m.saveBond(switch2BondRecord{
 			Address:        target.Address,
 			AdapterAddress: strings.ToUpper(target.AdapterMAC),
@@ -299,12 +330,18 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 		m.emit(switch2Event{Kind: switch2EventConnected, Address: target.Address, AdapterPath: target.AdapterPath})
 	})
 
+	if stopPairWatch != nil {
+		stopPairWatch()
+	}
 	cancel()
 	m.mu.Lock()
 	delete(m.sessions, target.Address)
 	m.mu.Unlock()
 
-	if !ready {
+	readyMu.Lock()
+	isReady := ready
+	readyMu.Unlock()
+	if !isReady {
 		m.emit(switch2Event{Kind: switch2EventAttemptFailed, Address: target.Address, AdapterPath: target.AdapterPath, Err: err})
 		return
 	}

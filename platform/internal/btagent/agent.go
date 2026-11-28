@@ -839,13 +839,19 @@ func (a *agent) actSwitch2(ctx context.Context, dev devInfo, adv switch2Adv) {
 	if workerCtx == nil {
 		workerCtx = ctx
 	}
+	wantBond := adv.PairingMode || !bonded
+	var pairCtx context.Context
+	if wantBond {
+		pairCtx = a.pairingCtx
+	}
 	started := a.switch2.StartConnect(workerCtx, switch2ConnectTarget{
 		Address:     addr,
 		AddressType: dev.AddressType,
 		AdapterMAC:  adapter.Address,
 		AdapterPath: adapterPath,
-		Bond:        adv.PairingMode || !bonded,
+		Bond:        wantBond,
 		DialTimeout: 5 * time.Second,
+		PairCtx:     pairCtx,
 	}, a.connectedClassicGamepadCount())
 	if !started {
 		delete(a.switch2PausedDiscovery, adapterPath)
