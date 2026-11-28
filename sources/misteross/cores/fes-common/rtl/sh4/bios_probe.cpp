@@ -6,7 +6,9 @@
 #include <charconv>
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
+#include <iomanip>
 #include <string_view>
 #include <vector>
 
@@ -22,6 +24,8 @@ constexpr uint32_t cpu_hz = 200000000;
 constexpr uint32_t rtc_hz = 32768;
 constexpr uint32_t aica_sample_hz = 44100;
 constexpr uint32_t pvr_reference_mhz = 27;
+constexpr bool internal_holly = FES_BIOS_INTERNAL_HOLLY != 0;
+constexpr unsigned frame_width = 640, frame_height = 480;
 
 std::vector<uint8_t> japanese_flash_settings() {
     constexpr std::string_view factory_record = "00000Dreamcast  ";
@@ -77,6 +81,55 @@ public:
             rdata |= uint32_t(word[lane]) << (8 * lane);
         }
         return rdata;
+    }
+};
+
+class HollyOutput {
+    std::vector<uint16_t> pixels_ = std::vector<uint16_t>(frame_width * frame_height);
+    uint32_t base_ = 0, stride_ = 0, clip_x_ = (frame_width - 1) << 16;
+    uint32_t clip_y_ = (frame_height - 1) << 16;
+    unsigned count_ = 0;
+
+    static bool within(unsigned value, uint32_t clip) {
+        return value >= (clip & 0x3ff) && value <= ((clip >> 16) & 0x3ff);
+    }
+
+public:
+    void reg(unsigned word, uint32_t data) {
+        switch (word) {
+        case 0x4c / 4: stride_ = data * 8; break;
+        case 0x60 / 4: base_ = data & 0x7ffffc; break;
+        case 0x68 / 4: clip_x_ = data; break;
+        case 0x6c / 4: clip_y_ = data; break;
+        }
+    }
+
+    void pixel(unsigned x, unsigned y, uint16_t color, PvrMemory& vram) {
+        pixels_[y * frame_width + x] = color;
+        ++count_;
+        if (stride_ && within(x, clip_x_) && within(y, clip_y_)) {
+            const uint32_t address = 0x05000000 | ((base_ + stride_ * y + 2 * x) & 0x7fffff);
+            const unsigned lane = address & 2;
+            vram.access(address & ~3u, true, 3u << lane, uint32_t(color) << (8 * lane));
+        }
+    }
+
+    bool finish(unsigned triangles) const {
+        const auto colored = std::count_if(pixels_.begin(), pixels_.end(), [](auto p) { return p != 0; });
+        std::printf("RTL Holly frame: %u triangles, %u pixels, %zu colored\n",
+                    triangles, count_, static_cast<size_t>(colored));
+        if (const char* path = std::getenv("BIOS_FRAME_OUT")) {
+            std::ofstream frame(path, std::ios::binary);
+            for (const auto pixel : pixels_) {
+                frame.put(static_cast<char>(pixel));
+                frame.put(static_cast<char>(pixel >> 8));
+            }
+            if (!frame) {
+                std::fputs("Could not write BIOS_FRAME_OUT\n", stderr);
+                return false;
+            }
+        }
+        return count_ == frame_width * frame_height;
     }
 };
 
@@ -352,7 +405,8 @@ int main(int argc, char** argv) {
     cpu.ddt_command = 0;
     cpu.device_ready = 0;
     cpu.device_rdata = 0;
-    cpu.pvr_ready = 0;
+    cpu.pvr_ready = internal_holly;
+    cpu.holly_frame_ready = internal_holly;
     cpu.pvr_ta_progress = 0;
     cpu.pvr_ta_next_opb = 0;
     cpu.pvr_ta_itp_current = 0;
@@ -402,6 +456,18 @@ int main(int argc, char** argv) {
     OfflineModem modem;
     AicaStartup aica;
     PvrMemory pvr_memory;
+    HollyOutput holly_output;
+    std::ofstream ta_capture;
+    if (internal_holly) {
+        if (const char* path = std::getenv("BIOS_TA_OUT")) {
+            ta_capture.open(path);
+            if (!ta_capture) {
+                std::fputs("Could not open BIOS_TA_OUT\n", stderr);
+                return 2;
+            }
+            ta_capture << std::hex << std::setfill('0');
+        }
+    }
     const auto report = [&](uint64_t cycle) {
         std::printf("Cycle %" PRIu64 ", retired %" PRIu64 ", last PC %08" PRIx32
                     ", ROM reads %" PRIu64 " through %08" PRIx32 ", RAM writes %" PRIu64 "\n",
@@ -481,16 +547,50 @@ int main(int argc, char** argv) {
             }
         }
 
-        if (cpu.pvr_render_update && cpu.pvr_render_word == 0x14 / 4) {
-            std::puts("First unmodeled PVR render command");
-            report(cycle);
-            return 3;
-        }
-        if (cpu.pvr_valid) {
-            std::printf("First unmodeled PVR write at %08" PRIx32 ", data %08" PRIx32 "\n",
-                        cpu.pvr_address, cpu.pvr_data);
-            report(cycle);
-            return 3;
+        if (internal_holly) {
+            if (cpu.holly_scene_fault) {
+                std::puts("Unsupported parameter or overflow in the RTL Holly scene");
+                report(cycle);
+                return 3;
+            }
+            if (cpu.holly_frame_valid)
+                holly_output.pixel(cpu.holly_frame_x, cpu.holly_frame_y, cpu.holly_frame_color, pvr_memory);
+            if (cpu.holly_frame_done) {
+                const bool complete = holly_output.finish(cpu.holly_primitive_count);
+                report(cycle);
+                return complete ? 0 : 3;
+            }
+            if (cpu.pvr_render_update) {
+                holly_output.reg(cpu.pvr_render_word, cpu.pvr_render_data);
+                if (cpu.pvr_render_word == 0x14 / 4)
+                    std::printf("RTL Holly STARTRENDER at cycle %" PRIu64 "\n", cycle);
+            }
+            if (cpu.pvr_accept) {
+                const unsigned window = cpu.pvr_address >> 23;
+                if (window == 0x20 || window == 0x24) {
+                    if (ta_capture.is_open())
+                        ta_capture << std::setw(8) << cpu.pvr_data << (cpu.pvr_last ? '\n' : ' ');
+                } else if (window == 0x22 || window == 0x23 || window == 0x26 || window == 0x27) {
+                    const uint32_t base = cpu.pvr_lmmode ? 0x05000000 : 0x04000000;
+                    pvr_memory.access(base | (cpu.pvr_address & 0xffffff), true, 15, cpu.pvr_data);
+                } else {
+                    std::printf("First unmodeled PVR write at %08" PRIx32 "\n", cpu.pvr_address);
+                    report(cycle);
+                    return 3;
+                }
+            }
+        } else {
+            if (cpu.pvr_render_update && cpu.pvr_render_word == 0x14 / 4) {
+                std::puts("First unmodeled PVR render command");
+                report(cycle);
+                return 3;
+            }
+            if (cpu.pvr_valid) {
+                std::printf("First unmodeled PVR write at %08" PRIx32 ", data %08" PRIx32 "\n",
+                            cpu.pvr_address, cpu.pvr_data);
+                report(cycle);
+                return 3;
+            }
         }
         if (cpu.pvr_mem_valid) {
             cpu.pvr_mem_rdata = pvr_memory.access(cpu.pvr_mem_address, cpu.pvr_mem_write,

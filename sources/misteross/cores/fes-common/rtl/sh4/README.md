@@ -700,3 +700,32 @@ The Quartus Pro build uses the shared builder lease and leaves reports under
 the DE25-Nano part at 200 MHz. The clock is the only physical port in the
 virtual-pin project. The fit and timing reports cover internal logic and RAM.
 Pinout, programming and on-board behavior require a board-level design.
+
+### Combined SH-4 and Holly diagnostic
+
+`fit-holly` elaborates the external-memory SH-4 and the RTL Holly frame
+renderer in one project at 200 MHz. Its reports are in
+`out/sh4/fit-holly/output_files`. The channel-2 and Sort-DMA TA aperture
+streams enter the Holly packet decoder over the existing ready/valid
+interface. Non-TA aperture writes still go to the external VRAM endpoint.
+List completion and frame completion assert the corresponding Holly normal
+interrupts. STARTRENDER starts the scan of the stored primitives.
+
+```sh
+make -C sources/misteross/cores/fes-common/rtl/sh4 fit-holly
+make -C sources/misteross/cores/fes-common/rtl/sh4 bios-model BIOS_HOLLY=1
+```
+
+The combined BIOS probe stops after the first full RTL frame. Set
+`BIOS_FRAME_OUT` to save a 640×480 little-endian RGB565 image and
+`BIOS_TA_OUT` to save accepted TA packets as eight hex words per line.
+The simulation supplies BIOS ROM, RAM and VRAM. It writes accepted frame
+pixels into the programmed framebuffer window. The standalone RTL capture
+replay can consume the packet log independently.
+
+The fixed-size renderer implements a flat opaque subset and a single
+512-triangle store. Its internal parameter pointer counts reconstructed
+opaque parameters. The external PVR memory interface can still supply
+hardware object-list pointers for experiments that model the whole VRAM
+layout. Region arrays, texturing, blending, and board scanout remain
+outside this diagnostic.

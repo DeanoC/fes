@@ -4,16 +4,19 @@ BUILD_DIR ?= ../../../../../../out/sh4
 BUILD := $(abspath $(BUILD_DIR))
 BIOS_CYCLES ?= 82000000
 TOP := fes_sh4_bram_system
+BIOS_HOLLY ?= 0
+HOLLY_RTL := $(addprefix ../holly/fes_holly_,tile.sv triangle.sv opaque.sv ta.sv frame.sv)
 RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv fes_dreamcast_root_bus.sv fes_dreamcast_sort_dma.sv fes_dreamcast_maple.sv fes_dreamcast_g1.sv fes_dreamcast_g2.sv fes_dreamcast_peripheral_bus.sv fes_dreamcast_pvr_dma.sv fes_dreamcast_pvr_config.sv fes_dreamcast_pvr_display.sv $(TOP).sv
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test fit bios-model bios bios-gdrom-test
+.PHONY: test fit fit-holly bios-model bios bios-gdrom-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
-	$(VERILATOR) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" \
-		--Mdir "$(BUILD)/bios" $(RTL) "$(abspath bios_probe.cpp)"
+	$(VERILATOR) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY)" \
+		--Mdir "$(BUILD)/bios" $(RTL) $(HOLLY_RTL) "$(abspath bios_probe.cpp)"
 
 bios: bios-model
 	rom="$(BIOS_ROM)"; flash="$(BIOS_FLASH)"; \
@@ -32,12 +35,16 @@ bios-gdrom-test:
 test: bios-gdrom-test
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) --binary --timing --assert -Wall --top-module fes_sh4_tb \
-		--Mdir "$(BUILD)/sim" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv
+		--Mdir "$(BUILD)/sim" $(RTL) $(HOLLY_RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv
 	"$(BUILD)/sim/Vfes_sh4_tb"
 
-fit:
-	mkdir -p "$(BUILD)/fit"
-	cp $(RTL) $(PROJECT) "$(BUILD)/fit"
-	cd "$(BUILD)/fit" && FES_QUARTUS_RUN_DIR="$(BUILD)/fit" \
-		python3 "$(QUARTUS_JOBS)" run --edition pro --label agilex5-sh4 --cap-minutes 20 -- \
+fit: FIT_DIR = $(BUILD)/fit
+fit-holly: FIT_DIR = $(BUILD)/fit-holly
+fit-holly: FIT_PARAMETERS = set_parameter -name EXTERNAL_MEMORY 1\nset_parameter -name INTERNAL_HOLLY 1\n
+fit fit-holly:
+	mkdir -p "$(FIT_DIR)"
+	cp $(RTL) $(HOLLY_RTL) $(PROJECT) "$(FIT_DIR)"
+	printf '%b' '$(FIT_PARAMETERS)' >> "$(FIT_DIR)/$(TOP).qsf"
+	cd "$(FIT_DIR)" && FES_QUARTUS_RUN_DIR="$(FIT_DIR)" \
+		python3 "$(QUARTUS_JOBS)" run --edition pro --label agilex5-sh4-$@ --cap-minutes 25 -- \
 		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)

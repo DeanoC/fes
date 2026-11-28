@@ -6,7 +6,7 @@ TOP ?= fes_holly_opaque
 RTL := fes_holly_tile.sv fes_holly_triangle.sv fes_holly_opaque.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test test-tile test-opaque ta-replay-model fit
+.PHONY: test test-tile test-opaque ta-replay-model frame-replay-model fit
 test: test-tile test-opaque
 
 test-tile test-opaque: test-%:
@@ -19,6 +19,11 @@ ta-replay-model:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_holly_opaque \
 		--Mdir "$(BUILD)/ta-replay" -CFLAGS -std=c++20 $(RTL) "$(abspath ta_tile_replay.cpp)"
+
+frame-replay-model:
+	mkdir -p "$(BUILD)"
+	$(VERILATOR) --cc --exe --build -Wall --top-module fes_holly_frame \
+		--Mdir "$(BUILD)/frame-replay" $(RTL) fes_holly_ta.sv fes_holly_frame.sv "$(abspath frame_replay.cpp)"
 
 fit:
 	mkdir -p "$(BUILD)/fit"

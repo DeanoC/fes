@@ -388,14 +388,16 @@ and four-entry ITLB. Exception vectors and the RTE delay slot let the guest
 populate the TLB and retry faulting accesses. The SH7091 wrapper adds
 interrupt arbitration, timers, RTC, bus-state and DMA registers, and bus
 ownership for CPU and DMA traffic. The DE25 virtual-pin diagnostic uses
-a 2 KiB unified M20K memory. The core has no console or package consumer
-yet.
+a 2 KiB unified M20K memory. The combined build selects the external-memory
+interface and attaches the Holly frame renderer.
 
 The [Dreamcast Holly tile diagnostic](../cores/fes-common/rtl/holly/README.md)
 uses M20K for a 32×32 RGB565 and reciprocal-depth tile. The opaque renderer
 uses DSP products to set up edge and depth planes, and walks the tile with
-incremental coverage and depth. The host-only TA replay feeds the supported
-flat opaque polygon packets to the renderer.
+incremental coverage and depth. The combined diagnostic takes TA words
+from channel-2 and Sort-DMA, decodes flat opaque triangles into M20K,
+and streams a 640×480 RGB565 frame at STARTRENDER. The simulator supplies
+ROM, RAM and VRAM.
 
 The standalone [DE25 x87 arithmetic backend](../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,

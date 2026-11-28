@@ -28,7 +28,8 @@ The setup is a fixed-point subset. The PowerVR's edge and depth setup
 precision, additional depth modes, texture sampling, blending, tile lists,
 and framebuffer writes require further work. Native FP32 DSPs are suitable
 for setup operations where their result matches the PowerVR behavior.
-The opaque top has no Dreamcast bus consumer.
+The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
+the channel-2 and Sort-DMA streams. The opaque top supplies its tile store.
 
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/holly test
@@ -44,6 +45,11 @@ the tile's screen-space origin and the small-triangle cull threshold.
 The diagnostic uses the decoded fixed-point vertices for culling. A capture
 may end at STARTRENDER with an incomplete strip. The tool reports those
 vertices and rasterizes the completed strips.
+
+`frame-replay-model` builds a separate capture replay. It feeds raw 32-bit
+TA words and packet boundaries to the RTL ingress and captures the native
+frame stream as RGB565. No decoded triangle attributes travel across its
+host interface.
 
 The fit uses the shared Quartus Pro lease and targets 200 MHz on
 `A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See

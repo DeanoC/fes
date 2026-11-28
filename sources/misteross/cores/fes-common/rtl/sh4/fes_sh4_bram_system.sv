@@ -2,7 +2,8 @@
 // the loader can write any word. The CPU owns the port after reset.
 module fes_sh4_bram_system #(
     parameter bit STOP_ON_RESET_EXCEPTION = 0,
-    parameter bit EXTERNAL_MEMORY = 0
+    parameter bit EXTERNAL_MEMORY = 0,
+    parameter bit INTERNAL_HOLLY = 0
 ) (
     input  logic        clk,
     input  logic        reset, rtc_tick,
@@ -31,6 +32,12 @@ module fes_sh4_bram_system #(
     input  logic        pvr_ready,
     output logic [28:0] pvr_address,
     output logic [31:0] pvr_data,
+    output logic        pvr_accept,
+    output logic        holly_frame_valid, holly_frame_done, holly_scene_fault,
+    input  logic        holly_frame_ready,
+    output logic [9:0]  holly_frame_x, holly_primitive_count,
+    output logic [8:0]  holly_frame_y,
+    output logic [15:0] holly_frame_color,
     output logic        pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last,
     output logic [28:0] pvr_mem_address,
     output logic [3:0]  pvr_mem_mask,
@@ -149,6 +156,9 @@ module fes_sh4_bram_system #(
     logic grant_g1, g1_ddt_valid, g1_device, g1_device_ready;
     logic [31:0] g1_rdata, g1_device_rdata;
     logic [21:0] internal_normal_event;
+    logic [21:0] render_events;
+    logic pvr_target_ready, ta_progress;
+    logic [31:0] ta_next_opb, ta_itp_current;
     logic [31:0] internal_error_event;
     logic holly_ddt_valid;
     logic [31:0] maple_rdata, maple_device_rdata;
@@ -195,7 +205,7 @@ module fes_sh4_bram_system #(
     fes_dreamcast_root_bus root_bus (
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(root_selected), .reg_rvalid(root_rvalid), .reg_rdata(root_rdata),
-        .g2_fifo_status, .normal_event(holly_normal_event | internal_normal_event),
+        .g2_fifo_status, .normal_event(holly_normal_event | internal_normal_event | render_events),
         .external_level(holly_external_level), .error_event(holly_error_event | internal_error_event),
         .irq_level(holly_irq_level), .irq_event(holly_irq_event),
         .dbreq_mask, .bavl_wait, .c2_priority, .c2_max_burst, .root_bus_split, .pvr_dma_trigger, .g2_dma_trigger
@@ -208,7 +218,7 @@ module fes_sh4_bram_system #(
         .ddt_valid(sort_ddt_valid), .ddt_ready(sys_ddt_ready && grant_sort),
         .ddt_command(sort_ddt_command), .device_valid(sys_device_valid && sys_device_write && sort_device),
         .device_last(sys_device_last), .device_ready(sort_device_ready), .device_data(device_wdata),
-        .pvr_valid(sort_pvr_valid), .pvr_last(sort_pvr_last), .pvr_ready(pvr_select_sort && pvr_ready),
+        .pvr_valid(sort_pvr_valid), .pvr_last(sort_pvr_last), .pvr_ready(pvr_select_sort && pvr_target_ready),
         .pvr_data(sort_pvr_data)
     );
 
@@ -304,7 +314,7 @@ module fes_sh4_bram_system #(
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(pvr_config_selected), .reg_rvalid(pvr_config_rvalid), .reg_rdata(pvr_config_rdata),
         .sdram_config(pvr_sdram_config), .sdram_refresh(pvr_sdram_refresh), .sdram_arb_config(pvr_sdram_arb_config),
-        .ta_progress(pvr_ta_progress), .ta_next_opb_in(pvr_ta_next_opb), .ta_itp_current_in(pvr_ta_itp_current),
+        .ta_progress, .ta_next_opb_in(ta_next_opb), .ta_itp_current_in(ta_itp_current),
         .render_update(pvr_render_update), .render_word(pvr_render_word), .render_data(pvr_render_data)
     );
 
@@ -339,7 +349,7 @@ module fes_sh4_bram_system #(
         .device_valid(sys_device_valid && sys_device_write && c2_device),
         .device_last(sys_device_last), .device_ready(c2_device_ready), .device_wdata,
         .busy(c2_busy), .pvr_valid(c2_pvr_valid), .pvr_last(c2_pvr_last), .pvr_lmmode(c2_pvr_lmmode),
-        .pvr_ready(!pvr_select_sort && pvr_ready), .pvr_address(c2_pvr_address), .pvr_data(c2_pvr_data),
+        .pvr_ready(!pvr_select_sort && pvr_target_ready), .pvr_address(c2_pvr_address), .pvr_data(c2_pvr_data),
         .complete(c2_complete)
     );
 
@@ -389,13 +399,64 @@ module fes_sh4_bram_system #(
     assign pvr_data = pvr_select_sort ? sort_pvr_data : c2_pvr_data;
     assign pvr_address = pvr_select_sort ? 29'h1000_0000 : c2_pvr_address;
     assign pvr_lmmode = !pvr_select_sort && c2_pvr_lmmode;
+    assign pvr_accept = pvr_valid && pvr_target_ready;
+
+    if (INTERNAL_HOLLY) begin : renderer
+        logic ta_selected, renderer_ready, renderer_progress;
+        logic [4:0] completed_lists;
+        logic [31:0] isp_base, opb_init, parameter_bytes;
+        assign ta_selected = pvr_address[28:23] inside {6'h20, 6'h24};
+        assign pvr_target_ready = ta_selected ? renderer_ready : pvr_ready;
+        assign render_events = {completed_lists[4], 10'b0, completed_lists[3:0], 4'b0,
+                                {3{holly_frame_done}}};
+        // OPB lists live outside the opaque geometry store. An external
+        // memory model can supply full list pointers while the RTL rasterizes.
+        assign ta_progress = pvr_ta_progress || renderer_progress;
+        assign ta_next_opb = pvr_ta_progress ? pvr_ta_next_opb : opb_init;
+        assign ta_itp_current = pvr_ta_progress ? pvr_ta_itp_current : isp_base + parameter_bytes;
+
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                isp_base <= 0;
+                opb_init <= 0;
+            end else if (pvr_render_update) begin
+                if (pvr_render_word == 7'h4a)
+                    isp_base <= pvr_render_data;
+                if (pvr_render_word == 7'h59)
+                    opb_init <= pvr_render_data;
+            end
+        end
+
+        fes_holly_frame frame (
+            .clk, .reset(reset || pvr_soft_reset[0]),
+            .list_init(pvr_render_update && pvr_render_word == 7'h51),
+            .start(pvr_render_update && pvr_render_word == 7'h05),
+            .ta_valid(pvr_valid && ta_selected), .ta_last(pvr_last),
+            .ta_ready(renderer_ready), .ta_data(pvr_data), .list_done(completed_lists),
+            .parameter_progress(renderer_progress), .parameter_bytes,
+            .primitive_count(holly_primitive_count), .fault(holly_scene_fault),
+            .frame_valid(holly_frame_valid), .frame_done(holly_frame_done),
+            .frame_ready(holly_frame_ready), .frame_x(holly_frame_x),
+            .frame_y(holly_frame_y), .frame_color(holly_frame_color)
+        );
+    end else begin : external_renderer
+        logic unused_frame_ready;
+        assign unused_frame_ready = holly_frame_ready;
+        assign pvr_target_ready = pvr_ready;
+        assign render_events = 0;
+        assign ta_progress = pvr_ta_progress;
+        assign ta_next_opb = pvr_ta_next_opb;
+        assign ta_itp_current = pvr_ta_itp_current;
+        assign {holly_frame_valid, holly_frame_done, holly_scene_fault, holly_frame_x,
+                holly_primitive_count, holly_frame_y, holly_frame_color} = '0;
+    end
 
     always_ff @(posedge clk)
         if (reset) begin
             pvr_owned <= 0;
             pvr_owner_sort <= 0;
         end else if (pvr_valid) begin
-            pvr_owned <= !(pvr_ready && pvr_last);
+            pvr_owned <= !(pvr_target_ready && pvr_last);
             pvr_owner_sort <= pvr_select_sort;
         end
     assign device_channel = sys_device_channel;

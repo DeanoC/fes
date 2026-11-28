@@ -37,6 +37,11 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_peripheral_bus.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_pvr_dma.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_pvr_config.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_pvr_display.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_tile.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_triangle.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_opaque.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_ta.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_frame.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_bram_system.sv
 set_global_assignment -name SDC_FILE fes_sh4_bram_system.sdc
 set_instance_assignment -name VIRTUAL_PIN ON -to *
