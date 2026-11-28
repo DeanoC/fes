@@ -7,6 +7,7 @@ module fes_holly_tile_tb;
     logic [4:0] cmd_x, cmd_y;
     logic [15:0] cmd_color, pixel_color;
     logic [23:0] cmd_depth, pixel_depth;
+    logic cmd_depth_equal = 0;
     logic signed [23:0] cmd_dx, cmd_dy;
     logic [39:0] expected [0:1023];
 

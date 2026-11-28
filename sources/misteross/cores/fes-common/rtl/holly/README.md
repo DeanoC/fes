@@ -6,7 +6,8 @@ RGB565 color and 24-bit unsigned reciprocal depth per pixel. Two registered
 DSP multipliers evaluate the depth plane at a covered pixel. Coordinates
 are tile-local integers from 0 through 31. The calculation is
 `clamp(depth + x * dx + y * dy, 0, 0xffffff)` with signed 24-bit gradients.
-A strictly greater depth replaces the stored pixel.
+A greater depth replaces the stored pixel. The command can also select
+greater-or-equal depth testing.
 
 Commands use a ready/valid handshake. Operation 0 clears all pixels to the
 given color and depth in 1,024 clocks. Issue a clear after reset before
@@ -35,12 +36,14 @@ make -C sources/misteross/cores/fes-common/rtl/holly fit
 ```
 
 The default fit covers the opaque top. Set `TOP=fes_holly_tile` to
-measure only the tile store. The host-only `ta-replay-model` target accepts
-captures of opaque, flat, untextured, packed-color polygons with strict
-greater-depth testing and depth writes. It reads eight hex words per packet
+measure only the tile store. The host-only `ta-replay-model` builds a
+diagnostic for captured, opaque, flat, untextured polygons with packed or
+floating-point color and depth writes. It reads eight hex words per packet
 on standard input and prints the 32×32 RGB565 tile. Optional arguments select
-the tile's screen-space origin. The tool rejects unsupported parameter modes
-and does not decode a complete Dreamcast scene.
+the tile's screen-space origin and the small-triangle cull threshold.
+The diagnostic uses the decoded fixed-point vertices for culling. A capture
+may end at STARTRENDER with an incomplete strip. The tool reports those
+vertices and rasterizes the completed strips.
 
 The fit uses the shared Quartus Pro lease and targets 200 MHz on
 `A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See

@@ -7,6 +7,7 @@ module fes_holly_opaque_tb;
     logic [4:0] cmd_x, cmd_y;
     logic [15:0] cmd_color, pixel_color;
     logic [23:0] clear_depth, pixel_depth;
+    logic cmd_depth_equal = 0;
     logic signed [2:0][15:0] tri_x, tri_y;
     logic [2:0][23:0] tri_depth;
     logic [39:0] reference_tile [32][32];
@@ -86,7 +87,8 @@ module fes_holly_opaque_tb;
                         inside_edge(c.x, c.y, a.x, a.y, 16*x + 64'd8, 16*y + 64'd8)) begin
                         depth = (origin + x * dx + y * dy) >>> 12;
                         z = depth < 0 ? 0 : depth > 96'hffffff ? 24'hffffff : 24'(depth);
-                        if (z > reference_tile[y][x][39:16])
+                        if (z > reference_tile[y][x][39:16] ||
+                            (cmd_depth_equal && z == reference_tile[y][x][39:16]))
                             reference_tile[y][x] = {z, color};
                     end
                 end
@@ -134,6 +136,10 @@ module fes_holly_opaque_tb;
         // Two adjacent flat-depth triangles share an edge through pixel centers.
         submit('{0, 0, 500}, '{512, 0, 500}, '{0, 512, 500}, 16'hf800);
         submit('{512, 0, 500}, '{512, 512, 500}, '{0, 512, 500}, 16'h07e0);
+        verify_tile();
+        cmd_depth_equal = 1;
+        submit('{0, 0, 500}, '{512, 0, 500}, '{0, 512, 500}, 16'h07ff);
+        cmd_depth_equal = 0;
         verify_tile();
 
         // Reverse winding, varying reciprocal depth, and clipping at tile edges.

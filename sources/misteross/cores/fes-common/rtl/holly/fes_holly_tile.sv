@@ -7,6 +7,7 @@ module fes_holly_tile (
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
     input  logic [23:0]        cmd_depth,
+    input  logic               cmd_depth_equal,
     input  logic signed [23:0] cmd_dx, cmd_dy,
     output logic               pixel_valid,
     input  logic               pixel_ready,
@@ -22,6 +23,7 @@ module fes_holly_tile (
     logic [9:0] address;
     logic [15:0] color;
     logic [23:0] base_depth;
+    logic depth_equal;
     logic signed [23:0] dx, dy;
     (* multstyle = "dsp" *) logic signed [29:0] x_offset, y_offset;
     logic signed [30:0] depth_sum;
@@ -36,7 +38,9 @@ module fes_holly_tile (
 
     assign read_enable = accepted && (cmd_op == WRITE_FRAGMENT || cmd_op == READ_PIXEL);
     assign write_enable = !reset && (state == CLEAR ||
-                                    (state == DEPTH_TEST && fragment_depth > pixel_depth));
+                                    (state == DEPTH_TEST &&
+                                     (fragment_depth > pixel_depth ||
+                                      (depth_equal && fragment_depth == pixel_depth))));
     assign write_data = {(state == CLEAR ? base_depth : fragment_depth), color};
 
     always_ff @(posedge clk) begin
@@ -68,6 +72,7 @@ module fes_holly_tile (
                     address <= cmd_op == CLEAR_TILE ? 10'b0 : {cmd_y, cmd_x};
                     color <= cmd_color;
                     base_depth <= cmd_depth;
+                    depth_equal <= cmd_depth_equal;
                     dx <= cmd_dx;
                     dy <= cmd_dy;
                     case (cmd_op)
