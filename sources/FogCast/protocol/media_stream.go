@@ -10,6 +10,8 @@ func MediaStreamInterface() RuntimeContract {
 
 const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMaxBytes)
 
+const maxMegaDriveMediaStreamBytes int64 = 4 << 20
+
 type MediaStreamCapability struct {
 	Interface  RuntimeContract `json:"interface"`
 	MinBytes   uint32          `json:"min_bytes"`
@@ -32,7 +34,11 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 		return size <= MaxDevelopmentMediaBytes
 	}
 	c := s.CorePackage.MediaStream
-	return size >= int64(c.MinBytes) && size <= int64(c.MaxBytes)
+	maxBytes := int64(c.MaxBytes)
+	if declaredMax := mediaStreamProfileMaximum(s.CorePackage.ProgrammingProfile); maxBytes > declaredMax {
+		maxBytes = declaredMax
+	}
+	return size >= int64(c.MinBytes) && size <= maxBytes
 }
 
 func MediaStreamCapable(p *CorePackageStatus) bool {
@@ -45,4 +51,11 @@ func MediaStreamCapable(p *CorePackageStatus) bool {
 		}
 	}
 	return false
+}
+
+func mediaStreamProfileMaximum(profile string) int64 {
+	if profile == "mister-megadrive-v1" {
+		return maxMegaDriveMediaStreamBytes
+	}
+	return MaxDeclaredMediaStreamBytes
 }
