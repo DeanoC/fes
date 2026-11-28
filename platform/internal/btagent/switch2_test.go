@@ -708,23 +708,27 @@ func TestSwitch2ManagerSerializeSaveAndForget(t *testing.T) {
 		wg.Add(3)
 		go func() {
 			defer wg.Done()
-			mgr.saveBond(ctx1, switch2BondRecord{
+			if err := mgr.saveBond(ctx1, switch2BondRecord{
 				Address:        addr1,
 				AdapterAddress: "00:1A:7D:DA:71:13",
 				AddressType:    "public",
 				Name:           switch2ProName,
 				ProductID:      switch2ProProductID,
-			})
+			}); err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("saveBond(addr1): %v", err)
+			}
 		}()
 		go func() {
 			defer wg.Done()
-			mgr.saveBond(ctx2, switch2BondRecord{
+			if err := mgr.saveBond(ctx2, switch2BondRecord{
 				Address:        addr2,
 				AdapterAddress: "00:1A:7D:DA:71:13",
 				AddressType:    "public",
 				Name:           switch2ProName,
 				ProductID:      switch2ProProductID,
-			})
+			}); err != nil {
+				t.Errorf("saveBond(addr2): %v", err)
+			}
 		}()
 		go func(iter int) {
 			defer wg.Done()
@@ -764,7 +768,7 @@ func TestSwitch2ManagerSerializeSaveAndForget(t *testing.T) {
 	}
 	canceledCtx, cancelFn := context.WithCancel(context.Background())
 	cancelFn()
-	if saved := mgr.saveBond(canceledCtx, switch2BondRecord{Address: addr2}); saved {
+	if err := mgr.saveBond(canceledCtx, switch2BondRecord{Address: addr2}); err == nil {
 		t.Fatal("saveBond succeeded for canceled/forgotten session")
 	}
 	finalLoaded, err := mgr.store.load()
@@ -1063,6 +1067,54 @@ func TestSwitch2PauseDiscoveryFailurePerAdapterRestoreAndForgetError(t *testing.
 		}
 		if _, marked := a.forgotten[sw2Addr]; marked {
 			t.Fatal("expected forgotten map to remain unset after failed Forget")
+		}
+	})
+
+	t.Run("saveBond rolls back memory and aborts ready when store save fails", func(t *testing.T) {
+		const sw2Addr = "AA:BB:CC:DD:EE:01"
+		badPath := t.TempDir()
+		events := make(chan switch2Event, 8)
+		mockConn := newMockSwitch2Conn()
+		mockPad := newMockSwitch2Gamepad()
+
+		mgr := &switch2Manager{
+			store:      newSwitch2Store(badPath),
+			events:     events,
+			bonded:     map[string]switch2BondRecord{},
+			sessions:   map[string]*switch2ActiveSession{},
+			connecting: map[string]switch2Connecting{},
+			dial: func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error) {
+				return mockConn, "public", nil
+			},
+			newGamepad: func(path string) (switch2Gamepad, error) {
+				return mockPad, nil
+			},
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if !mgr.StartConnect(ctx, switch2ConnectTarget{
+			Address:     sw2Addr,
+			AddressType: "public",
+			AdapterMAC:  "00:1A:7D:DA:71:13",
+			AdapterPath: "/org/bluez/hci0",
+			Bond:        true,
+			DialTimeout: 2 * time.Second,
+		}, 0) {
+			t.Fatal("expected StartConnect to start")
+		}
+
+		var ev switch2Event
+		select {
+		case ev = <-events:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for switch2 event")
+		}
+		if ev.Kind != switch2EventAttemptFailed || ev.Err == nil {
+			t.Fatalf("expected switch2EventAttemptFailed with error, got %+v", ev)
+		}
+		if _, bonded := mgr.BondedRecord(sw2Addr); bonded || mgr.IsConnected(sw2Addr) {
+			t.Fatalf("expected failed store save to leave bonded=%v connected=%v false", bonded, mgr.IsConnected(sw2Addr))
 		}
 	})
 }

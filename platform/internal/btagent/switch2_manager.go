@@ -323,6 +323,7 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 	m.sessions[target.Address] = &switch2ActiveSession{cancel: cancel, player: player}
 	m.mu.Unlock()
 
+	var saveErr error
 	err = runSwitch2Session(sessCtx, conn, gamepad, switch2SessionOptions{
 		Address:    target.Address,
 		AdapterMAC: target.AdapterMAC,
@@ -337,19 +338,25 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 		}
 		ready = true
 		readyMu.Unlock()
-		if stopPairWatch != nil {
-			stopPairWatch()
-		}
-		if saved := m.saveBond(sessCtx, switch2BondRecord{
+		if err := m.saveBond(sessCtx, switch2BondRecord{
 			Address:        target.Address,
 			AdapterAddress: strings.ToUpper(target.AdapterMAC),
 			AddressType:    resolvedType,
 			Name:           switch2ProName,
 			ProductID:      switch2ProProductID,
-		}); saved {
-			log.Printf("bluetooth: switch2 %s (%s) ready as player %d", switch2ProName, target.Address, player)
-			m.emit(switch2Event{Kind: switch2EventConnected, Address: target.Address, AdapterPath: target.AdapterPath})
+		}); err != nil {
+			readyMu.Lock()
+			ready = false
+			saveErr = err
+			readyMu.Unlock()
+			cancel()
+			return
 		}
+		if stopPairWatch != nil {
+			stopPairWatch()
+		}
+		log.Printf("bluetooth: switch2 %s (%s) ready as player %d", switch2ProName, target.Address, player)
+		m.emit(switch2Event{Kind: switch2EventConnected, Address: target.Address, AdapterPath: target.AdapterPath})
 	})
 
 	if stopPairWatch != nil {
@@ -362,8 +369,12 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 
 	readyMu.Lock()
 	isReady := ready
+	persistErr := saveErr
 	readyMu.Unlock()
 	if !isReady {
+		if persistErr != nil {
+			err = persistErr
+		}
 		m.emit(switch2Event{Kind: switch2EventAttemptFailed, Address: target.Address, AdapterPath: target.AdapterPath, Err: err})
 		return
 	}
@@ -392,21 +403,37 @@ func (m *switch2Manager) nextPlayer(base int) int {
 	return 1
 }
 
-func (m *switch2Manager) saveBond(sessCtx context.Context, rec switch2BondRecord) bool {
+func (m *switch2Manager) saveBond(sessCtx context.Context, rec switch2BondRecord) error {
 	m.storeMu.Lock()
 	defer m.storeMu.Unlock()
 	m.mu.Lock()
 	if m.closed || sessCtx.Err() != nil || m.sessions[rec.Address] == nil {
 		m.mu.Unlock()
-		return false
+		if err := sessCtx.Err(); err != nil {
+			return err
+		}
+		return context.Canceled
+	}
+	prev, hadPrev := m.bonded[rec.Address]
+	if hadPrev && prev == rec {
+		m.mu.Unlock()
+		return nil
 	}
 	m.bonded[rec.Address] = rec
 	list := m.bondedSliceLocked()
 	m.mu.Unlock()
 	if err := m.store.save(list); err != nil {
+		m.mu.Lock()
+		if hadPrev {
+			m.bonded[rec.Address] = prev
+		} else {
+			delete(m.bonded, rec.Address)
+		}
+		m.mu.Unlock()
 		log.Printf("bluetooth: save switch2 bond %s: %v", rec.Address, err)
+		return err
 	}
-	return true
+	return nil
 }
 
 func (m *switch2Manager) Forget(addr string) error {
