@@ -39,6 +39,23 @@ Both arms used the board DX cache configuration, `I486=1`, x87 enabled, a level-
 
 To reproduce, apply the prototype patch in a second C28 checkout. Run `board_quake.py --source CHECKOUT --output NEW_DIRECTORY --drives CENSUS_DISKS --cache-root LOCKED_TOOLS` once per checkout. Extract `demo1.dem` from the bench disk's Quake PAK0 and run `board_quake_result.py demo1.dem C28_OUTPUT PROTOTYPE_OUTPUT` to verify messages and endpoints and report the equal-frame result.
 
+### Restoring the C28 integer path
+
+**Restore the 16 KiB four-way L1 data cache first.** It improved Quake throughput by 2.644% and the full machine passed its C28 seed-1 fit without a transcendental-engine change. These are independent restorations to C28 with its original x87. Each row measures the same 108 intervals from demo frame boundary 1 to 109 at 111.905 MHz. [Benchmark receipt](c28-restorations.json)
+
+| Single change | Machine clocks | Frames/s | Throughput gain |
+| --- | ---: | ---: | ---: |
+| C28 control | 1,136,779,294 | 10.632 | — |
+| Load forwarding | 1,133,057,818 | 10.666 | 0.328% |
+| 16 KiB L1D | 1,107,496,078 | 10.913 | 2.644% |
+| 16 KiB L1I | 1,133,935,979 | 10.658 | 0.251% |
+
+All arms consumed the original demo payloads in order and ran with zero oracle fallback steps after handover. The L1D and L1I runs matched both C28 endpoint images. The forwarding run differed at boundary 109. Across boundaries 1–97, where all four arms matched both endpoint images, the gains were 2.511% for L1D, 0.325% for forwarding and 0.221% for L1I. The ordering holds on both intervals.
+
+The L1D winner used 45,634 of 46,800 ALMs (1,166 free) in Quartus Pro 26.3. This is one whole-machine seed. Multi-seed timing and physical Quake throughput remain open. [Fit receipt](l1d-seed1.json)
+
+For each arm, run `restore_c28.py CHECKOUT forwarding|l1d|l1i` in a separate clean checkout of the historical source and commit its single change. Run the board benchmark above, then `compare_c28_restorations.py demo1.dem C28_OUTPUT FORWARDING_OUTPUT L1D_OUTPUT L1I_OUTPUT`.
+
 ## Renderer loops
 
 | Work examined | Result | Scope |
