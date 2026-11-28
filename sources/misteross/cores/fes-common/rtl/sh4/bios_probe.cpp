@@ -70,6 +70,9 @@ int main(int argc, char** argv) {
     cpu.device_ready = 0;
     cpu.device_rdata = 0;
     cpu.pvr_ready = 0;
+    cpu.holly_normal_event = 0;
+    cpu.holly_external_level = 0;
+    cpu.holly_error_event = 0;
     cpu.load_we = 0;
     cpu.load_word_addr = 0;
     cpu.load_data = 0;

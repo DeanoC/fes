@@ -422,8 +422,18 @@ through SH7091 channel 0 and streams them to the TA input. The engine
 recognizes end-of-list and end-of-DMA markers, tracks the table entries read
 in SB_SDDIV, and reports completion and malformed parameters through
 Holly's normal and error interrupt registers. A stop drains the accepted
-transfer unit. The PVR backend and other Holly devices remain external to
-this design.
+transfer unit.
+
+Holly's root-bus registers include bus request masking, BAVL wait count,
+channel-2 priority and burst limits, root-bus split, and the bus revision.
+SB_DBREQM defers new Holly DMA requests while an accepted unit drains.
+The diagnostic exports the wait, priority, burst and split fields for a
+physical bus bridge. It uses a fixed-width ready/valid transport.
+The shared interrupt block latches normal and error events, observes
+external interrupt levels, and encodes the highest enabled Holly interrupt
+level for the SH7091. The PVR and G2 DMA trigger masks are also available to
+the corresponding backends. Those backends and physical MPX timing remain
+board integration work.
 
 ## Memory contract
 
@@ -527,7 +537,10 @@ units through the PVR port and acknowledges Holly's completion interrupt.
 A focused test covers stop and resume with backpressure and interrupt
 priority. Sort-DMA guests cover both link widths, shifted links, control and
 global parameters, interrupt acknowledgment, and malformed parameter data.
-The shared-bus tests check that DMA
+The root-bus regression checks register widths, interrupt priority, external
+level handling, concurrent acknowledgment and event arrival, and DMA trigger
+masks. A channel-2 guest confirms that DBREQ masking holds a pending request
+until it is unmasked. The shared-bus tests check that DMA
 respects TAS and store-queue ownership. A guest configures a DMA copy,
 wakes on the completion interrupt, and reads the destination after RTE.
 ICR regressions cover both NMI edges, masking and independent IRL input.

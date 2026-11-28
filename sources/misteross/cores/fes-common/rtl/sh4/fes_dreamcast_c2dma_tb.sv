@@ -9,9 +9,8 @@ module fes_dreamcast_c2dma_tb (input logic clk, output logic finished);
     logic busy, pvr_valid, pvr_last, pvr_lmmode, pvr_ready = 0;
     logic [28:0] pvr_address;
     logic [31:0] pvr_data;
-    logic [3:0] irq_level;
-    logic [11:0] irq_event;
-    fes_dreamcast_c2dma dut (.sort_complete(1'b0), .sort_parameter_error(1'b0), .*);
+    logic complete;
+    fes_dreamcast_c2dma dut (.*);
 
     task automatic access(input logic [28:0] address, input logic write, input logic [31:0] value,
                           input logic accept_request = 0);
@@ -61,34 +60,26 @@ module fes_dreamcast_c2dma_tb (input logic clk, output logic finished);
         access('h5f6800, 1, 'h1340_0100);
         access('h5f6804, 1, 64);
         access('h5f6888, 1, 1);
-        access('h5f6910, 1, 'h8_0000);
-        access('h5f6920, 1, 'h8_0000);
         access('h5f6808, 1, 1);
         assert (busy && ddt_valid);
         access('h5f6808, 1, 0);
-        assert (!busy && !ddt_valid && irq_level == 0);
+        assert (!busy && !ddt_valid && !complete);
         access('h5f6804, 0, 64);
 
         access('h5f6808, 1, 1);
         access('h5f6808, 1, 0, 1);
         access('h5f6808, 0, 1);
         send_unit('h1340_0100);
-        assert (!busy && !ddt_valid && irq_level == 0);
+        assert (!busy && !ddt_valid && !complete);
         access('h5f6804, 0, 32);
         access('h5f6800, 0, 'h1340_0120);
-        access('h5f6900, 0, 0);
 
         access('h5f6808, 1, 1);
         unit_request();
         send_unit('h1340_0120);
-        assert (!busy && !ddt_valid && irq_level == 11 && irq_event == 'h280);
+        assert (!busy && !ddt_valid && complete);
         access('h5f6804, 0, 0);
         access('h5f6800, 0, 'h1340_0140);
-        access('h5f6900, 0, 'h8_0000);
-        access('h5f6920, 1, 0);
-        assert (irq_level == 13 && irq_event == 'h240);
-        access('h5f6900, 1, 'h8_0000);
-        assert (irq_level == 0);
         finished = 1;
     end
 endmodule

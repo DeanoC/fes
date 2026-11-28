@@ -3,7 +3,11 @@ module fes_sh4_tb;
     logic [1:0] unused_device_channel;
     logic [3:0] unused_device_mask, unused_ext_mem_rmask, unused_ext_mem_wstrb;
     logic [31:0] unused_device_wdata, unused_ext_mem_addr, unused_ext_mem_wdata;
-    logic unused_ext_mem_valid;
+    logic unused_ext_mem_valid, unused_dbreq_mask, unused_root_bus_split;
+    logic unused_pvr_dma_trigger, unused_g2_dma_trigger;
+    logic [4:0] unused_bavl_wait;
+    logic [3:0] unused_c2_priority;
+    logic [1:0] unused_c2_max_burst;
     logic pvr_valid, pvr_last, pvr_lmmode, pvr_ready = 0;
     logic [28:0] pvr_address;
     logic [31:0] pvr_data;
@@ -46,7 +50,8 @@ module fes_sh4_tb;
     int qacr_area_writes, queue_zero_writes, mapped_queue_writes;
     logic cache_cancel_done, mmu_done, fp_arith_finished, bsc_finished, tmu_finished;
     logic dma_finished, rtc_finished, scif_finished, sci_finished, gpio_finished, cpg_finished;
-    logic ubc_finished, c2_finished, restart_waited_for_dma;
+    logic ubc_finished, c2_finished, root_finished, restart_waited_for_dma;
+    fes_dreamcast_root_bus_tb root_test (.clk, .finished(root_finished));
     fes_dreamcast_c2dma_tb c2_test (.clk, .finished(c2_finished));
     always_ff @(posedge clk)
         if (bram_reset)
@@ -89,6 +94,10 @@ module fes_sh4_tb;
         .device_channel(unused_device_channel), .device_mask(unused_device_mask),
         .device_wdata(unused_device_wdata), .device_ready(1'b0), .device_rdata(32'b0),
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
+        .holly_normal_event('0), .holly_external_level('0), .holly_error_event('0),
+        .dbreq_mask(unused_dbreq_mask), .root_bus_split(unused_root_bus_split),
+        .bavl_wait(unused_bavl_wait), .c2_priority(unused_c2_priority), .c2_max_burst(unused_c2_max_burst),
+        .pvr_dma_trigger(unused_pvr_dma_trigger), .g2_dma_trigger(unused_g2_dma_trigger),
         .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
         .ext_mem_valid(unused_ext_mem_valid), .ext_mem_ready(1'b0), .ext_mem_rvalid(1'b0),
         .ext_mem_rmask(unused_ext_mem_rmask), .ext_mem_wstrb(unused_ext_mem_wstrb),
@@ -2825,18 +2834,23 @@ module fes_sh4_tb;
         emit('h24, 'h2402);
         emit('h26, 'he001);
         emit('h28, 'h2302);     // LMMODE0 = 32-bit path
-        emit('h2a, 'h1202);     // SB_C2DST = start
-        emit('h2c, 'h5822);     // Poll busy
-        emit('h2e, 'h2888);     // TST R8,R8
-        emit('h30, 'h8bfc);     // BF 0x2c
-        emit('h32, 'h5920);     // Destination after completion
-        emit('h34, 'h5a21);     // Residue after completion
-        literal('h36, 4, 'ha8); // SB_ISTNRM
-        emit('h38, 'h6b42);
-        emit('h3a, 'h24b2);     // Acknowledge completion
-        emit('h3c, 'h6c42);
-        emit('h3e, 'haffe);
-        emit('h40, 'h0009);
+        literal('h2a, 5, 'hac); // SB_DBREQM
+        emit('h2c, 'h2502);     // Mask Holly requests before starting the transfer.
+        emit('h2e, 'h1202);     // SB_C2DST = start
+        emit('h30, 'he000);
+        emit('h32, 'h0009);
+        emit('h34, 'h2502);     // Unmask the pending request.
+        emit('h36, 'h5822);     // Poll busy
+        emit('h38, 'h2888);     // TST R8,R8
+        emit('h3a, 'h8bfc);     // BF 0x36
+        emit('h3c, 'h5920);     // Destination after completion
+        emit('h3e, 'h5a21);     // Residue after completion
+        literal('h40, 4, 'ha8); // SB_ISTNRM
+        emit('h42, 'h6b42);
+        emit('h44, 'h24b2);     // Acknowledge completion
+        emit('h46, 'h6c42);
+        emit('h48, 'haffe);
+        emit('h4a, 'h0009);
         image['h80 >> 2] = 'hffa0_0000;
         image['h84 >> 2] = 'h8201;
         image['h88 >> 2] = 'h100;
@@ -2848,6 +2862,7 @@ module fes_sh4_tb;
         image['ha0 >> 2] = 'ha05f_6930;
         image['ha4 >> 2] = 'h8_0000;
         image['ha8 >> 2] = 'ha05f_6900;
+        image['hac >> 2] = 'ha05f_6840;
         for (int i = 0; i < 16; i++)
             image[('h100 >> 2) + i] = 32'hcafe_0000 + 32'(i);
         for (int word = 0; word < 'h140 >> 2; word++) begin
@@ -2859,6 +2874,9 @@ module fes_sh4_tb;
         @(negedge clk);
         load_we = 0;
         bram_reset = 0;
+        wait (bram_retired && bram_retired_pc == 'h32);
+        @(negedge clk);
+        assert (bram.dbreq_mask && bram.c2_busy && !pvr_valid && bram.system_cpu.dmac.count[2] == 2);
         for (int i = 0; i < 16; i++) begin
             wait (pvr_valid);
             repeat (2) begin
@@ -2871,14 +2889,15 @@ module fes_sh4_tb;
             @(negedge clk);
             pvr_ready = 0;
         end
-        assert (bram.c2_irq_level == 9 && bram.c2_irq_event == 'h2c0);
-        wait (bram_retired && bram_retired_pc == 'h3c);
+        repeat (2) @(negedge clk);
+        assert (bram.holly_irq_level == 9 && bram.holly_irq_event == 'h2c0);
+        wait (bram_retired && bram_retired_pc == 'h46);
         @(negedge clk);
         assert (bram.system_cpu.dmac.count[2] == 0 && bram.system_cpu.dmac.chcr[2][1] &&
                 bram.system_cpu.dmac.sar[2] == 'h140 && bram_fault == 0 &&
                 bram.system_cpu.cpu.gpr[9] == 'h1140_0040 && bram.system_cpu.cpu.gpr[10] == 0 &&
                 bram.system_cpu.cpu.gpr[11] == 'h8_0000 && bram.system_cpu.cpu.gpr[12] == 0 &&
-                bram.c2_irq_level == 0);
+                bram.holly_irq_level == 0);
         bram_reset = 1;
 
         // Sort DMA reads its link table and polygons through SH7091 channel 0.
@@ -2964,10 +2983,10 @@ module fes_sh4_tb;
                 end
             wait (bram_retired && bram_retired_pc == 'h2e);
             @(negedge clk);
-            assert (!pvr_valid && bram.c2_irq_level == 11 && bram.c2_irq_event == 'h280);
+            assert (!pvr_valid && bram.holly_irq_level == 11 && bram.holly_irq_event == 'h280);
             wait (bram_retired && bram_retired_pc == 'h32);
             @(negedge clk);
-            assert (bram_fault == 0 && bram.c2_irq_level == 0 &&
+            assert (bram_fault == 0 && bram.holly_irq_level == 0 &&
                     bram.system_cpu.cpu.gpr[9] == (expect_error ? 'h180 : 'h1a0) &&
                     bram.system_cpu.cpu.gpr[10] == (expect_error ? 1 : 3) &&
                     bram.system_cpu.cpu.gpr[11] == (expect_error ? 'h1000_0000 : 'h10_0000) &&
@@ -2978,6 +2997,7 @@ module fes_sh4_tb;
             bram_reset = 1;
         end
 
+        assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (ubc_finished) else $fatal(1, "UBC test did not finish");
         assert (cpg_finished) else $fatal(1, "CPG test did not finish");
@@ -2990,7 +3010,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly channel-2 DMA and Sort-DMA, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA and Sort-DMA, and bus and interrupt arbitration");
         $finish;
     end
 
