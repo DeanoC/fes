@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
         tile.cmd_color = 0;
         command(tile, 0);
 
-        bool header = false;
+        bool header = false, supported = false;
         unsigned strip_length = 0;
         unsigned drawn = 0;
         std::array<Vertex, 3> vertices{};
@@ -112,15 +112,19 @@ int main(int argc, char** argv) {
                 header = false;
                 break;
             case 4: // Opaque, flat, untextured, packed-color polygon header.
-                if (strip_length != 0 || (words[0] & 0x078300ffu) != 0 ||
-                    (words[1] & 0xfc000000u) != 0x80000000u ||
-                    (words[2] & 0xfff00000u) != 0x20800000u)
-                    throw std::runtime_error("unsupported polygon header");
+                if (strip_length != 0)
+                    throw std::runtime_error("header inside a strip");
+                // Firmware can submit a dummy header and end a list without vertices.
+                supported = (words[0] & 0x078300ffu) == 0 &&
+                            (words[1] & 0xfc000000u) == 0x80000000u &&
+                            (words[2] & 0xfff00000u) == 0x20800000u;
                 header = true;
                 break;
             case 7: { // Non-textured packed-color vertex, type 0.
                 if (!header)
-                    throw std::runtime_error("vertex outside a supported polygon");
+                    throw std::runtime_error("vertex outside a polygon");
+                if (!supported)
+                    throw std::runtime_error("vertex uses an unsupported polygon header");
                 const Vertex vertex = decode_vertex(words, tile_x, tile_y);
                 const bool emitted = strip_length == 2;
                 if (emitted) {
