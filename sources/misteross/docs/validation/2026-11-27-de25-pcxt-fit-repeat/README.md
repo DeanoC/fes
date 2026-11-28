@@ -1,8 +1,9 @@
-# DE25 PC/XT: why one compile doesn't repeat (#2182)
+# DE25 PC/XT: where one compile first diverges (#2182)
 
 Main's DE25 PC/XT (`fes.pcxt-dos`) compile gives a different RBF from run to
-run, even at one `BUILD_ID` and one output path. This record finds where that
-starts and how D12 should handle it.
+run, even at one `BUILD_ID` and one output path. This record locates the first
+observed divergence at placement and records how D12 should handle it; it does
+not identify the fitter's remaining source of nondeterminism.
 
 **Finding.** The Quartus Prime Pro 26.3.0 Build 114 fitter places and routes
 one synthesized PC/XT project differently from run to run. It does so even
