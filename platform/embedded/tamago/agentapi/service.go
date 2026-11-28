@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
+	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
 	"github.com/google/uuid"
 )
 
@@ -192,8 +194,9 @@ type ServiceConfig struct {
 	Launcher             targethttp.Launcher
 	Diagnostics          targethttp.DiagnosticsProvider
 	KitLease             targethttp.KitLeaseProvider
-	ReadOnly             bool
+	ReadOnly             bool // Limit target routes to observations. OTA is independently opt-in.
 	MaxUploadBytes       int64
+	OTA                  *ota.Manager
 
 	AdvertiseMDNS bool
 	MDNSInstance  string
@@ -209,6 +212,7 @@ type DiagnosticsSnapshot struct {
 	HTTP     HTTPDiagnosticsSnapshot `json:"http"`
 	Agent    targethttp.AgentStats   `json:"agent"`
 	MDNS     MDNSDiagnosticsSnapshot `json:"mdns"`
+	OTA      *ota.State              `json:"ota,omitempty"`
 }
 
 // HTTPDiagnosticsSnapshot reports lneto HTTPServer listener state.
@@ -315,9 +319,14 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	svc.handler = handler
 
+	var rootHandler http.Handler = handler
+	if cfg.OTA != nil {
+		rootHandler = newOTAMux(handler, cfg.OTA, cfg.Token, cfg.AllowUnauthenticated, cfg.MaxUploadBytes)
+	}
+
 	httpSrv, err := cfg.Endpoint.NewHTTPServer(network.ServerConfig{
 		Port:      cfg.Port,
-		Handler:   handler,
+		Handler:   rootHandler,
 		TLSConfig: cfg.TLSConfig,
 	})
 	if err != nil {
@@ -485,6 +494,11 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 	if targetID == "" {
 		targetID = s.cfg.MDNSInfo.TargetID
 	}
+	var otaState *ota.State
+	if s.cfg.OTA != nil {
+		cp := s.cfg.OTA.Status()
+		otaState = &cp
+	}
 	return DiagnosticsSnapshot{
 		TargetID: targetID,
 		Addr:     st.Addr.String(),
@@ -504,5 +518,6 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 			QueriesReceived: st.MDNS.QueriesReceived,
 			ResponsesSent:   st.MDNS.ResponsesSent,
 		},
+		OTA: otaState,
 	}
 }

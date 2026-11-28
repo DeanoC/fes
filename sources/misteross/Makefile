@@ -241,6 +241,11 @@ sim-fes-ramtest:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_ramtest.py
 
+.PHONY: sim-fes-de25-ramtest
+sim-fes-de25-ramtest:
+	$(require_local_sim)
+	$(PYTHON) boards/de25nano/ramtest_managed/sim.py
+
 build-fes-ramtest-100:
 	$(FES_SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_ramtest.py $(if $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE),--cache-root "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)",)$(if $(strip $(GPU_ROUTER)), --gpu-router "$(GPU_ROUTER)",)
 
@@ -540,7 +545,7 @@ sim-fes-zx81-variants:
 
 .PHONY: zx81-openrom sim-fes-zx81-openrom
 zx81-openrom:
-	@python3 scripts/build_zx81_openrom.py
+	@$(PYTHON) scripts/build_zx81_openrom.py
 
 # The open ROM on the real machine RTL. Machines (name:EXTERNAL_RAM:define):
 # 1, the 1 KiB fes.zx81; 0, with 16 KiB; ts1000, the 2 KiB NTSC TS1000. Each
@@ -559,13 +564,16 @@ sim-fes-zx81-openrom: zx81-openrom
 			-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
 			-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
 			-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-			-GEXTERNAL_RAM=$$ram '-GFIRMWARE_INIT="build/zx81-openrom/zx81-openrom.hex"' $$define \
+			-GEXTERNAL_RAM=$$ram '-GFIRMWARE_INIT="$(CURDIR)/build/zx81-openrom/zx81-openrom.hex"' $$define \
 			-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
 			--Mdir "$(CURDIR)/$$dir" \
 			cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
 			$(FES_Z80_NMOS_RTL) \
 			cores/fes-zx81/rtl/zx81_dpram.v \
 			"$(CURDIR)/cores/fes-zx81/sim/openrom_tb.cpp" || exit 1; \
+	done
+	@for spec in 1 0 ts1000; do \
+		$(ZX81_OPENROM_SIM_DIR)-$$spec/Vzx81_machine new-boundary "$(CURDIR)/build/zx81-openrom/zx81-openrom.sym" || exit 1; \
 	done
 	@$(ZX81_OPENROM_SIM_DIR)-1/Vzx81_machine check & one=$$!; \
 		$(ZX81_OPENROM_SIM_DIR)-ts1000/Vzx81_machine check & ntsc=$$!; \
@@ -2915,7 +2923,7 @@ sim-fes-pcxt-machine:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_pcxt.py --suite machine --verilator "$(VERILATOR)"
 
-.PHONY: sim-fes-pcxt-fdc sim-fes-pcxt-write sim-fes-pcxt-media sim-fes-pcxt-mailbox sim-fes-pcxt-dos sim-fes-pcxt-dos-write sim-fes-pcxt-com sim-fes-pcxt-game
+.PHONY: sim-fes-pcxt-fdc sim-fes-pcxt-write sim-fes-pcxt-media sim-fes-pcxt-mailbox sim-fes-pcxt-dos sim-fes-pcxt-dos-write sim-fes-pcxt-com sim-fes-pcxt-game sim-fes-pcxt-video
 sim-fes-pcxt-fdc:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_pcxt_fdc.py --verilator "$(VERILATOR)"
@@ -2949,6 +2957,10 @@ sim-fes-pcxt-game:
 	$(require_local_sim)
 	@test -n "$(PCXT_DIGGER_EXE)" || { echo "Set PCXT_DIGGER_EXE to the separately acquired pinned executable" >&2; exit 1; }
 	$(PYTHON) scripts/sim_fes_pcxt_dos.py --scenario game --download --digger-exe "$(PCXT_DIGGER_EXE)" --verilator "$(VERILATOR)"
+
+sim-fes-pcxt-video:
+	$(require_local_sim)
+	$(PYTHON) scripts/sim_fes_pcxt_video_dos.py --verilator "$(VERILATOR)"
 
 .PHONY: sim-fes-pc386 sim-fes-pc386-boot sim-fes-pc386-fesenv sim-fes-pc386-mem sim-fes-pc386-a20 sim-fes-pc386-c2xx sim-fes-pc386-wait sim-fes-pc386-scroll sim-fes-pc386-speaker sim-fes-pc386-cpu-profile sim-fes-pc386-sound sim-fes-pc386-vga sim-fes-pc386-system synth-fes-pc386
 sim-fes-pc386:

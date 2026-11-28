@@ -259,7 +259,8 @@ class SimulationMatrixTests(unittest.TestCase):
         full = [row['target'] for row in simulation_matrix(['pcxt'], 'full')['include']]
         smoke = [row['target'] for row in simulation_matrix(['pcxt'], 'smoke')['include']]
         self.assertEqual(full, ['sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
-                                'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos'])
+                                'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',
+                                'sim-fes-pcxt-video'])
         self.assertEqual(smoke, ['sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
                                  'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'])
         self.assertNotIn('sim-fes-pcxt-dos', smoke)
@@ -296,8 +297,12 @@ class ObservationTests(unittest.TestCase):
             results = results_for(('parent', 'host'), tier='smoke')
             checks = observation_checks(results)
             self.assertEqual({check['name'] for check in checks},
-                             {'plan', 'parent-tests', 'consistency', 'host'})
+                             {'plan', 'parent-tests', 'consistency', 'host', 'host-sdl3'})
             self.assertTrue(all(check['result'] == 'success' for check in checks))
+            results['host-sdl3']['result'] = 'failure'
+            self.assertIn({'name': 'integration-gate', 'result': 'failure'},
+                          observation_checks(results))
+            results['host-sdl3']['result'] = 'success'
             results['host']['result'] = 'skipped'
             checks = observation_checks(results)
             self.assertIn({'name': 'host', 'result': 'skipped'}, checks)

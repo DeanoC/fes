@@ -1,5 +1,57 @@
 # FogCast architecture
 
+## Overview and delegation
+
+FogCast owns the user interfaces, game library, launch composition, network
+APIs, and target agent on Linux kits (and supplies the portable `ui/tenfoot`
+and `corepackage` packages reused by the Linux-free TamaGo base under
+`platform/embedded/`). Physical FPGA transitions stay in `libmister-runtime`.
+
+```mermaid
+flowchart LR
+  subgraph Clients["Clients (Loopback on Kit or LAN Desktop)"]
+    TF["fogcast-tenfoot\n(ui/tenfoot + ui/gfx)"]
+    Web["Browser UI / CLI\n(cmd/fogcast)"]
+  end
+
+  subgraph Host["FogCast Host (fogcast-api / fogcast-kit host)"]
+    HAPI["internal/hostapi\n(loopback API + authenticated\nLAN launcher listener)"]
+    Svc["fogcast\n(service, catalog, launch\ncomposition, media & leases)"]
+    Pkg["corepackage +\nbundledfirmware"]
+  end
+
+  subgraph Target["Kit Target (mister-agent)"]
+    TAPI["internal/httpapi\n(0.0.0.0:8182 — LAN target\nor 127.0.0.1 from kit host)"]
+    Agent["internal/agent\n(leases, staging, recovery)"]
+    Input["internal/input\n(TargetController,\nlocal-input.sock)"]
+    RClient["internal/misterruntime\n(protocol 2 client)"]
+  end
+
+  RT["mister-runtime\n(local Unix socket -> FPGA)"]
+  Source["Read-only LAN Library Source\n(/api/v1/library/core-entries,\n/api/v1/mesh/content/*)"]
+
+  TF <-->|"HTTP"| HAPI
+  TF -->|"ui/localfeed\n(/run/fogcast/local-input.sock)"| Input
+  Web <-->|"HTTP"| HAPI
+  HAPI --> Svc
+  Svc --> Pkg
+  Svc -->|"Index & fetch"| Source
+  Svc <-->|"HTTP (LAN or kit loopback)"| TAPI
+  TAPI --> Agent --> RClient
+  RClient <-->|"Protocol 2"| RT
+```
+
+| Area | Primary packages | Responsibility |
+| --- | --- | --- |
+| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, appliance/software update tools, and bundle packer. |
+| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
+| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `protocol`, `targethttp` | HTTP/launcher/source listeners, catalog/library indexing, launch composition, remote library sources, and session coordination. |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, and live media conversion/delivery. |
+| Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
+| Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
+
+## Core package formats and static composition
+
 The corepackage reader also recognizes format5's three closed members:
 `manifest.toml`, the full `core.rbf` base and default empty `persona.rbf`.
 Archive, directory, streamed listing and private staging paths bind both images
@@ -141,12 +193,16 @@ remain unqualified.
 
 `App.SetBluetooth` attaches an optional local `BluetoothController` before
 startup, surfacing a Settings › Bluetooth section only on platforms that provide
-one (for example the bare-metal DE25-Nano multi-input USB/Bluetooth hub).
+one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
+talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair controller` requires confirmation before opening a bounded 30-second SSP
-pairing window. The bare-metal adapter connects only to Peripheral-class
-joystick and gamepad candidates; paired controllers use a two-press Forget
-confirmation with bond-save state surfaced in the Settings footer.
+`Pair controller` requires confirmation before opening a bounded 30-second
+pairing window (SSP on DE25-Nano; BlueZ discovery and gamepad-policy pairing in
+`fes-bluetooth` on Linux kits, where bonded pads still auto-reconnect when idle).
+Both adapters admit only controller/gamepad candidates, and paired controllers
+use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
+during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
+bond-save state surfaced in the Settings footer on DE25-Nano).
 
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
@@ -757,6 +813,11 @@ A/B/C/X/Y/L/R/Select/Start, signed X/Y axes, and synchronized event reports cons
 native runtime. Authenticated input leases only gate delivery to that retained
 device: detach releases held state without destroying it, and agent shutdown
 destroys it once. Package interface and generation checks gate delivery.
+When the runtime observer is configured, a remote input attachment also
+requires an active core; if the runtime identifies its core, that identity
+must match the requested one. A failed load therefore cannot create or confirm
+an input attachment while the runtime is idle. Lease cleanup still neutralizes
+input and reports any failure instead of assuming it is safe.
 Exact-artifact hardware acceptance remains a separate integration gate.
 
 Remote input retains Select wire code 107 and MD C code 108; X/Y/L/R append
@@ -1250,17 +1311,21 @@ household disk, and `…/live-media/clear` ejects the unit-0 medium the active
 generation declares (Apple II floppy, C64 disk, Atari ST floppy, Spectrum tape, or ZX81 tape). `.p` names
 insert `fes.media.zx81-tape` when that unit is active, and otherwise keep the
 legacy ZX81 blob path. A `.tzx`, `.tap`, `.pzx`, `.csw`, `.z80`, `.sna` or
-`.szx` name, or no name, inserts the Spectrum cassette on unit 0, and a `.trd`
-or `.scl` name the TR-DOS disk on unit 1. Clear does not eject the TR-DOS
-disk, and the CLI's disk commands do not handle it; a live insert replaces it.
+`.szx` name, or no name, inserts the Spectrum cassette on unit 0. A `.trd`
+or `.scl` name inserts the TR-DOS disk on unit 1, and a `.dsk` name the +3
+disk there when the package has a +3 drive. Clear does not eject the Spectrum
+disk, and neither does `fogcast eject-disk`; a live insert replaces it.
 Library disk inserts retain the confirmed session filename on failures before
 target dispatch. After dispatch, the target's `no_change` result determines
 whether the host can retain that filename.
 The CLI equivalents are `fogcast change-disk MEDIA_ID_OR_DISK_PATH` and
 `fogcast eject-disk` for a disk, and `fogcast change-cassette` and
-`fogcast eject-cassette` for a Spectrum tape. A stored
-media ID is named `disk.dsk`, `disk.d64` or `disk.st` from the active unit,
-so the host checks the declared disk size or discrete ST geometry against that generation. A path is imported
+`fogcast eject-cassette` for a Spectrum tape. `fogcast change-disk` also
+inserts a Spectrum `.trd`, `.scl` or `.dsk` image of up to 1 MiB into the
+unit-1 disk, which the host converts for the package's drive. A stored
+media ID is named `disk.dsk`, `disk.d64`, `disk.st` or `disk.img` from the active unit,
+so the host checks the declared disk size or discrete ST geometry against that generation;
+on a Spectrum it is `disk.dsk` for a +3 drive and `disk.trd` for a TR-DOS drive. A path is imported
 through `POST /api/v1/core-media` and keeps its basename.
 
 `fogcast/media_units.go` binds each request to the package, generation, target
@@ -1485,7 +1550,9 @@ still fail the refresh. Optional rear-socket bus 1.0 and
 2.0 are supported; expansion readiness uses the same exact-package/version
 admission as library selection and launch. The projection validates each
 expansion against its exact installed shell, and includes ordinary session
-status separately. `expansion_selection` on that response says whether this
+status separately. The empty expansion shelf and import action follow the
+selected package's socket support; a package without a socket shows expansions
+as unavailable. `expansion_selection` on that response says whether this
 listener accepts the single-entry next-start PUT. Fit/remove use the existing
 compare-and-swap expansion selection API, including from a paired kit when
 the flag is true. An older paired host omits the flag and the kit stays
@@ -1665,7 +1732,16 @@ paths restore their Lua stack after errors and return-valued callbacks also
 restore it after success or soft overrun.
 
 `cmd/fogcast-tenfoot` is a host-side 10-foot launcher with SDL3 and explicit Linux framebuffer shells (cover grid, shelf,
-and list). It is another client of the public host API, not a second launch
+and list). Both input shells share **Settings › Controllers** (`tenfoot.json`
+`swap-ab` presets and per-button remapping, family button glyphs, live button
+highlights, and player LEDs): Linux evdev assigns the two local controller
+ports (`P1..P2`, menu-only above two) and syncs sysfs LED nodes on port
+attach/detach/yield while supporting step-by-step raw mapping, and desktop SDL3
+tracks open `SDL_Gamepad` handles (`P1..P4`) with SDL player index/LED updates
+and release-gated profile reloads (hiding raw step-by-step learning); both
+expose a per-pad **Settings** (`Select+Start` / `Guide`) option in **Settings ›
+Controllers** that defaults to `Select+Start` in menus on pads with no Guide
+button (`SELECT+START settings` footer hints). It is another client of the public host API, not a second launch
 path:
 
 ```text
@@ -3839,6 +3915,9 @@ bits are Up, Down, Left, Right, A, B, Select, Start; keypad bits are 0–9, `*`,
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.
+The agent serializes its local socket binds when temporarily changing the
+process umask, so concurrent input, control and software socket startup cannot
+restore another listener's temporary mask as the agent's permanent mask.
 For observed `fes.coleco`, `fes.sms` and `fes.sg1000` with active `fes.keyboard`
 1.0, the agent maps kit-local pad directions, left stick and A (plus Coleco B)
 onto that keyboard matrix. Each physical pad retains its own buttons and axes;
@@ -3990,9 +4069,12 @@ reconnect, a new launcher input POST or event POST returns 503
 `INPUT_UNAVAILABLE` (`no live input stream`). A host whose configuration does
 not enable `[remote_input]` has no input bridge for the session: attach,
 detach, tap and event return 503 `INPUT_UNAVAILABLE` (`remote input is not
-enabled in this host's configuration`). That check comes before the kit-lease
-and connection checks, so a disconnected or foreign-leased target gives the
-same answer. An already-open launcher stream
+enabled in this host's configuration`). When `[remote_input]` is enabled but
+the per-target bridge for that target could not be built, the same routes
+instead return 503 `INPUT_BRIDGE_FAILED`, naming the target and the build
+error, so a bridge failure never reads as a configuration problem. Both checks
+come before the kit-lease and connection checks, so a disconnected or
+foreign-leased target gives the same answer. An already-open launcher stream
 ends when a subsequent event encounters the loss or its read timeout expires;
 its initial ready response does not acknowledge individual events. Launcher
 clients can request sequenced event receipts; the original stream has no
@@ -4416,6 +4498,26 @@ Machine settings are a per-game record on the kit, read and written with the
 library game ([package library](core-package-library.md#pc386-hard-disk-entries)).
 The fixed disk takes no live media operations; Stop saves its delta.
 
+## PC/XT per-game machine record
+
+A `fes.pcxt-dos` package declaring `fes.computer` 1.1 with required
+`fes.persistence.words` and `fes.pcxt.machine` uses a per-game machine settings
+record on the kit (`video_card`: `0` CGA, `1` MDA, `2` Hercules; `mono_tint`:
+`0` white, `1` green, `2` amber), keyed by the library entry's `game_id` under
+`core-data/games/`. `GET` and `PUT /api/v1/library/core-entries/{game_id}/settings`
+inspect and update `pcxt_machine` for those entries (the host binds the record to
+`{game_id}` and rejects invalid values or conflicting setting shapes). To the
+target agent, inspect sends `X-FogCast-Library-Game` and update sends
+`X-FogCast-Library-Game` with `X-FogCast-PCXT-Machine-Settings`
+(`video_card,mono_tint`). Launching a library entry declaring `fes.pcxt.machine`
+attaches its `LibraryMachineBinding` for format-2 DE10 packages, format-2 DE10
+wrapped initial-media envelopes (`LoadLibraryMachineCore`), and format-3 DE25
+firmware-upload ROM loads, passing `X-FogCast-Library-Game` so the agent sends
+`game_id` on `load_library_core` or `load_rom_library_core` (requiring any
+`initial_media.game_id` to match `game_id`). The runtime restores the settings
+words before CPU release and captures the record on `Stop`
+([package library](core-package-library.md)).
+
 For a pc386 package that declares `fes.media.pc-floppy`, a library entry with
 the `floppy` role selects disk 1 as its boot image. Catalog selection and Home
 readiness require an image readable by drive A:. Launch checks again before
@@ -4831,8 +4933,10 @@ snapshot. Capture keeps the FPGA snapshot frozen and dirty until that
 generation-bound acknowledgement succeeds. Capture, import, catalog, or
 acknowledgement failure returns `save_failed` and leaves the play active so Stop
 can be retried; the runtime independently refuses Stop while an unacknowledged
-SAVE remains. The selected core ID is retained with the launched play, so a
-known non-ZX81 library core skips this bookkeeping without another catalog read.
+SAVE remains. The capture directory is set to owner-only mode 0700 before it is
+passed to the runtime, even under a restrictive process umask. The selected core
+ID is retained with the launched play, so a known non-ZX81 library core skips
+this bookkeeping without another catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write
 capability mismatches return `save_failed` with structured expected and observed
 values in the host log. An empty capture means no SAVE is pending. When the
