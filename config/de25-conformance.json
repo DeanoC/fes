@@ -786,6 +786,123 @@
           }
         }
       ]
+    },
+    "fes.pc386": {
+      "steps": [
+        {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "freedos_disk_imported",
+          "cli": [
+            "core-hard-disk-install",
+            "fixture:pc386-freedos.img"
+          ],
+          "bind": {
+            "disk": "media_id"
+          }
+        },
+        {
+          "name": "freedos_disk_selected",
+          "cli": [
+            "core-media-select",
+            "{game}",
+            "{package_id}",
+            "none",
+            "{disk}",
+            "hard-disk"
+          ]
+        },
+        {
+          "name": "bare_stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "freedos_boots",
+          "covers": [
+            "fes.media.ata-disk"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 45,
+          "expect": {
+            "ocr": "FreeDOS"
+          }
+        },
+        {
+          "name": "speaker_tone",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:fesbeep",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.03,
+              "min_rms": 300
+            }
+          }
+        },
+        {
+          "name": "dos_writes",
+          "settle": 3,
+          "keys": [
+            "text:md fesf3",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.0003
+          }
+        },
+        {
+          "name": "stop_keeps_write",
+          "covers": [
+            "fes.media.ata-disk"
+          ],
+          "cli": [
+            "stop"
+          ],
+          "settle": 8
+        },
+        {
+          "name": "relaunch",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 45
+        },
+        {
+          "name": "write_kept",
+          "covers": [
+            "fes.media.ata-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:cd fesf3",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "C:\\FESF3>"
+          }
+        }
+      ]
     }
   }
 }

@@ -5,7 +5,8 @@ hil-de25-core.sh calls this after the core's boot frames, while the session
 is still active.  The steps are data (config/de25-conformance.json): HID key
 taps through the host's confirmed tap, a relative mouse move, media
 changes through the FogCast CLI with fixtures this tool generates, other
-FogCast CLI commands, and reads from the host API.  A step
+FogCast CLI commands (a fixture:<name> argument is that fixture's path),
+and reads from the host API.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, or sound on the kit's HDMI audio capture
@@ -26,10 +27,12 @@ import argparse
 import json
 import random
 import re
+import shutil
 import struct
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 import urllib.error
@@ -41,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pcxt_game_audio_capture import AudioError, AudioRecorder  # noqa: E402
 
 SPEC = Path(__file__).resolve().parent.parent / "config" / "de25-conformance.json"
+MISTEROSS = SPEC.parent.parent / "sources" / "misteross"
 HID_BASE = 0x1000
 COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.")
 
@@ -237,6 +241,46 @@ def trdos_blank_trd(label: str = "FES TEST") -> bytes:
     return bytes(image)
 
 
+class FixtureError(RuntimeError):
+    """A fixture could not be made, so its step fails."""
+
+
+def fesbeep_com(hz: int = 440, ticks: int = 40) -> bytes:
+    """A DOS program that sounds the PC speaker at hz for ticks BIOS timer
+    ticks (55 ms each), then exits."""
+    divisor = round(1193182 / hz)
+    return bytes([
+        0xB0, 0xB6, 0xE6, 0x43,                  # mov al,0B6h; out 43h,al: PIT channel 2, square wave
+        0xB8, divisor & 0xFF, divisor >> 8,      # mov ax,divisor
+        0xE6, 0x42, 0x88, 0xE0, 0xE6, 0x42,      # out 42h,al; mov al,ah; out 42h,al
+        0xE4, 0x61, 0x0C, 0x03, 0xE6, 0x61,      # in al,61h; or al,3; out 61h,al: speaker on
+        0xB8, 0x40, 0x00, 0x8E, 0xC0,            # mov ax,40h; mov es,ax: the BIOS data area
+        0x26, 0x8B, 0x1E, 0x6C, 0x00,            # mov bx,[es:6Ch]: the tick count now
+        0x26, 0xA1, 0x6C, 0x00, 0x29, 0xD8,      # wait: mov ax,[es:6Ch]; sub ax,bx
+        0x3D, ticks & 0xFF, ticks >> 8, 0x72, 0xF5,  # cmp ax,ticks; jb wait
+        0xE4, 0x61, 0x24, 0xFC, 0xE6, 0x61,      # in al,61h; and al,0FCh; out 61h,al: speaker off
+        0xB8, 0x00, 0x4C, 0xCD, 0x21,            # mov ax,4C00h; int 21h
+    ])
+
+
+def pc386_freedos() -> bytes:
+    """pc386's FreeDOS boot disk, built by build_pc386_freedos_image.py from
+    its pinned sources (the kernel, FreeCOM and AUTOEXEC.BAT's VER), with
+    FESBEEP.COM added in C:\\ at the builder's fixed file time."""
+    subprocess.run([sys.executable, "scripts/build_pc386_freedos_image.py", "--profile", "boot", "--download"],
+                   cwd=MISTEROSS, check=True, capture_output=True, timeout=1800)
+    with tempfile.TemporaryDirectory() as tmp:
+        disk, beep = Path(tmp) / "freedos.img", Path(tmp) / "FESBEEP.COM"
+        shutil.copyfile(MISTEROSS / "build/sim/fes-pc386/freedos.img", disk)
+        beep.write_bytes(fesbeep_com())
+        # The FAT16 partition starts at cylinder 0, head 1: sector 63.
+        subprocess.run(["mcopy", "-i", f"{disk}@@{63 * 512}", str(beep), "::FESBEEP.COM"], check=True,
+                       capture_output=True, timeout=60,
+                       env={"MTOOLS_SKIP_CHECK": "1", "MTOOLSRC": "/dev/null", "PATH": "/usr/bin:/bin",
+                            "SOURCE_DATE_EPOCH": "1793016000", "TZ": "UTC"})
+        return disk.read_bytes()
+
+
 FIXTURES = {
     "zx81-fes-tape-ok.p": lambda: zx81_p("FES TAPE OK"),
     "spectrum-fes-tape-ok.tap": lambda: spectrum_tap("FES TAPE OK"),
@@ -244,6 +288,7 @@ FIXTURES = {
     "atari-st-fes-blank.st": atari_st_blank,
     "plus3-fes-blank.dsk": plus3_blank_dsk,
     "trdos-fes-blank.trd": trdos_blank_trd,
+    "pc386-freedos.img": pc386_freedos,
 }
 
 
@@ -281,6 +326,9 @@ def load_spec(path: Path = SPEC) -> dict:
             media = step.get("media")
             if media and len(media) > 1 and media[1] not in FIXTURES:
                 raise ValueError(f"{core}: unknown fixture {media[1]}")
+            for arg in step.get("cli", []):
+                if arg.startswith("fixture:") and arg[len("fixture:"):] not in FIXTURES:
+                    raise ValueError(f"{core}: unknown fixture {arg}")
             expect = step.get("expect", {})
             if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape",
                                "saved_tapes_now"}:
@@ -569,7 +617,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
             grab(video, idle)
             idle_delta = frame_delta(rgb(before), rgb(idle))
             before = idle
-        detail, ok = [], True
+        detail, ok, grabbed = [], True, False
         rec = None
         recorder_started = False
         cleanup_incomplete = False
@@ -646,7 +694,20 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         detail.append(f"saved tapes {len(saved)}, new {len(new)}")
                     detail.append(f"GET {path} {json.dumps(value)[:160]}")
                 else:
-                    args = [a.format(**variables) for a in step["cli"]]
+                    args = []
+                    for arg in step["cli"]:
+                        # A fixture:<name> argument is that fixture, written here.
+                        if arg.startswith("fixture:"):
+                            fixture = fixtures / arg[len("fixture:"):]
+                            try:
+                                fixture.write_bytes(FIXTURES[fixture.name]())
+                            except (OSError, subprocess.SubprocessError) as exc:
+                                stderr = getattr(exc, "stderr", b"") or b""
+                                text = stderr.decode(errors="replace") if isinstance(stderr, bytes) else str(stderr)
+                                raise FixtureError(f"fixture {fixture.name} not built: {exc} {text[-300:]}") from exc
+                            args.append(str(fixture))
+                        else:
+                            args.append(arg.format(**variables))
                     rc, value, text = host.cli(*args)
                     ok = rc == 0
                     if ok and args[0] == "launch":
@@ -687,6 +748,11 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     found = normalise(expect["ocr"]) in normalise(text)
                     ok = ok and found
                     detail.append(f"ocr {expect['ocr']!r} {'found' if found else 'missing'}")
+            except FixtureError as exc:
+                ok = False
+                detail.append(str(exc))
+                for var in step.get("bind", {}):
+                    variables[var] = ""
             finally:
                 if recorder_started:
                     try:
