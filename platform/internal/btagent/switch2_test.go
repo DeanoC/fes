@@ -1117,6 +1117,89 @@ func TestSwitch2PauseDiscoveryFailurePerAdapterRestoreAndForgetError(t *testing.
 			t.Fatalf("expected failed store save to leave bonded=%v connected=%v false", bonded, mgr.IsConnected(sw2Addr))
 		}
 	})
+
+	t.Run("forgetDevice commits Switch 2 forget even when BlueZ RemoveDevice fails", func(t *testing.T) {
+		const sw2Addr = "AA:BB:CC:DD:EE:01"
+		const sw2Path = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01"
+		server, client := net.Pipe()
+		defer server.Close()
+		defer client.Close()
+
+		go func() {
+			defer server.Close()
+			r := bufio.NewReader(server)
+			if line, err := r.ReadString('\n'); err != nil || !strings.Contains(line, "AUTH EXTERNAL") {
+				return
+			}
+			if _, err := server.Write([]byte("OK 00112233445566778899aabbccddeeff\r\n")); err != nil {
+				return
+			}
+			if begin, err := r.ReadString('\n'); err != nil || begin != "BEGIN\r\n" {
+				return
+			}
+			var serial uint32
+			next := func() uint32 { serial++; return serial }
+			for {
+				msg, err := readMessage(server)
+				if err != nil {
+					return
+				}
+				if msg.Member == "RemoveDevice" {
+					_ = writeMessage(server, &Message{Type: msgError, Serial: next(), ReplySerial: msg.Serial, ErrorName: "org.bluez.Error.Failed", Signature: "s"}, bodyString("busy"))
+				} else {
+					_ = writeMessage(server, &Message{Type: msgMethodReturn, Serial: next(), ReplySerial: msg.Serial}, nil)
+				}
+			}
+		}()
+
+		b, err := handshake(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go b.readLoop()
+
+		storePath := filepath.Join(t.TempDir(), "switch2.json")
+		store := newSwitch2Store(storePath)
+		rec := switch2BondRecord{Address: sw2Addr, Name: switch2ProName, ProductID: switch2ProProductID}
+		if err := store.save([]switch2BondRecord{rec}); err != nil {
+			t.Fatal(err)
+		}
+		mgr := newSwitch2Manager(store, nil)
+		a := &agent{
+			bus:        b,
+			bluezOwner: ":1.1",
+			adapters:   map[string]adapterInfo{"/org/bluez/hci0": {Path: "/org/bluez/hci0", Powered: true}},
+			devices: map[string]devInfo{
+				sw2Path: {
+					Path:             sw2Path,
+					Address:          sw2Addr,
+					AddressType:      "public",
+					Name:             switch2ProName,
+					ManufacturerData: map[uint16][]byte{switch2CompanyID: {0x01, 0x00, 0x03, 0x7e, 0x05, 0x69, 0x20, 0, 0x01, 0}},
+				},
+			},
+			forgotten: map[string]struct{}{},
+			logged:    map[string]time.Time{},
+			switch2:   mgr,
+		}
+		st, err := a.forgetDevice(context.Background(), sw2Addr)
+		if err != nil {
+			t.Fatalf("expected Switch 2 forgetDevice to succeed despite RemoveDevice error, got %v", err)
+		}
+		if len(st.Devices) != 0 {
+			t.Fatalf("expected 0 devices in snapshot after Switch 2 forget, got %+v", st.Devices)
+		}
+		if _, bonded := mgr.BondedRecord(sw2Addr); bonded {
+			t.Fatal("expected Switch 2 bond cleared in memory")
+		}
+		if _, marked := a.forgotten[sw2Addr]; !marked {
+			t.Fatal("expected forgotten guard recorded after committed Switch 2 forget")
+		}
+		reloaded, err := store.load()
+		if err != nil || len(reloaded) != 0 {
+			t.Fatalf("expected empty switch2 store on disk, got (%v, %v)", reloaded, err)
+		}
+	})
 }
 
 func waitCond(t *testing.T, label string, cond func() bool) {
