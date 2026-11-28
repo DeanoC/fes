@@ -160,6 +160,7 @@ namespace {
 // Applications and simple computers share the boot-latched DDR port layout.
 bool RequiresHpsDdr(const CoreDescriptor& descriptor)
 {
+	if (descriptor.target.programming_profile == "mister-megadrive-v1") return true;
 	if (descriptor.abi.id != generated::FesApplicationABIID &&
 		descriptor.abi.id != generated::FesSimpleComputerABIID &&
 		descriptor.abi.id != generated::FesComputerABIID) return false;
@@ -238,7 +239,10 @@ Error CoreIoError(Error error, const char* phase = "transport")
 	return WithPhase(std::move(error), phase);
 }
 
-InputRecipe FesGpInputRecipe()
+// Standard linear 68000 cartridge address window, without bank switching.
+constexpr std::uint32_t kMegaDriveCartridgeBytes = 4u << 20;
+
+InputRecipe GamepadRecipe(bool megadrive)
 {
 	InputRecipe recipe;
 	recipe.player_count = 1;
@@ -252,6 +256,11 @@ InputRecipe FesGpInputRecipe()
 	recipe.b = generated::FesGpButtonB;
 	recipe.select = generated::FesGpButtonSelect;
 	recipe.start = generated::FesGpButtonStart;
+	if (megadrive) {
+		recipe.player_command = 2;
+		recipe.up = 8; recipe.down = 4; recipe.left = 2; recipe.right = 1;
+		recipe.c = 0x40; recipe.select = 0;
+	}
 	return recipe;
 }
 
@@ -301,15 +310,15 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
 	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
 	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
-	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver)
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver)
 	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
 	  game_video_(game_video), input_(input), input_identity_(input_identity),
 	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
 	  idle_recipe_(std::move(idle_recipe)),
 	  timeouts_(timeouts),
 	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
-	  fes_gp_driver_(fes_gp_driver), contained_driver_(),
-	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_),
+	  megadrive_driver_(megadrive_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_),
 	  package_roots_(std::move(package_roots)),
 	  active_driver_(nullptr), active_context_(), active_package_(),
 	  fault_sink_mutex_(), fault_sink_(nullptr),
@@ -1004,6 +1013,8 @@ Capabilities NativeHardware::capabilities() const
  }
 	result.rom_linking = 1;
 	result.programming_profiles = {"development-contained-v1"};
+	if (megadrive_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-megadrive-v1");
 	if (fes_gp_driver_ != nullptr) {
 		result.programming_profiles.insert(result.programming_profiles.begin() + 1,
 			"fes-gp-v1");
@@ -1174,6 +1185,16 @@ Capabilities NativeHardware::capabilities() const
 				if (a.id != b.id) return a.id < b.id;
 				if (a.major != b.major) return a.major < b.major;
 				return a.minor < b.minor; });
+		if (megadrive_driver_ && active_driver_ == megadrive_driver_ && active_package_) {
+			for (const auto& item : active_package_->info().descriptor.interfaces) {
+				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
+					result.media_stream.interface = {item.id, 1, 0};
+					result.media_stream.min_bytes = 1;
+					result.media_stream.max_bytes = kMegaDriveCartridgeBytes;
+					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
+				}
+			}
+		}
 		if (active_driver_) result.media_units = active_driver_->media_units();
 		if (active_driver_ == fes_gp_driver_) {
 			MediaStreamInfo info;
@@ -1286,11 +1307,18 @@ Error NativeHardware::ClearComputerMedia()
 
 Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size)
 {
-	if (active_driver_ != fes_gp_driver_ || fes_gp_driver_ == nullptr)
-		return {ErrorCode::unsupported_interface, "FES computer stream is not active", "request"};
-	auto& driver = *static_cast<FesGpCoreDriver*>(fes_gp_driver_);
-	MediaStreamInfo info;
-	Error error = driver.StreamInfo(&info);
+	const bool megadrive = megadrive_driver_ && active_driver_ == megadrive_driver_;
+	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
+	if (!megadrive && !driver)
+		return {ErrorCode::unsupported_interface, "computer stream is not active", "request"};
+	MediaStreamInfo info{};
+	Error error;
+	if (megadrive) {
+		info.minimum = 1;
+		info.maximum = kMegaDriveCartridgeBytes;
+	} else {
+		error = driver->StreamInfo(&info);
+	}
 	if (!error.ok()) return error;
 	if (size < info.minimum || size > info.maximum)
 		return {ErrorCode::invalid_request, "size exceeds observed media stream capacity", "request"};
@@ -1301,10 +1329,16 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	if (!error.ok()) return WithPhase(error, "request");
 	if (snapshot.size() != size)
 		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	error = driver.LoadMediaStream(snapshot, clock_, deadline);
+	if (megadrive) {
+		std::vector<std::uint8_t> bytes(size);
+		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+		return active_driver_->LoadMedia(bytes, deadline);
+	}
+	error = driver->LoadMediaStream(snapshot, clock_, deadline);
 	if (!error.ok()) {
 		// Cleanup is independently bounded; a poisoned mailbox performs no writes.
-		const auto cleanup = driver.AbortMediaStream(Deadline(clock_, timeouts_.core_io_ms));
+		const auto cleanup = driver->AbortMediaStream(Deadline(clock_, timeouts_.core_io_ms));
 		if (!cleanup.ok()) {
 			error.message += "; media stream cleanup failed: " + cleanup.message;
 			error.phase = "recovery";
@@ -2328,9 +2362,10 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	if (!error.ok()) return {error, false, ""};
 	const bool fes_gp = admitted->profile_ == ProgrammingProfile::fes_gp_v1 ||
   admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 || static_load;
-	const bool managed = fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
+	const bool megadrive = admitted->profile_ == ProgrammingProfile::megadrive_mister;
+	const bool managed = megadrive || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1;
-	const bool fes_gamepad = fes_gp &&
+	const bool fes_gamepad = (fes_gp || megadrive) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	log_.Write({"load_core", admitted->opened_.descriptor.core.system,
@@ -2344,7 +2379,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		CoreDriver* const input_driver = admitted->driver_;
 		CoreDriverContext input_context;
 		input_context.generation = generation;
-		error = input_.Open(input_identity_, FesGpInputRecipe(),
+		error = input_.Open(input_identity_, GamepadRecipe(megadrive),
 			Deadline(clock_, timeouts_.core_io_ms),
 			[input_driver, input_context, identity_verified, input_delivery_enabled](std::uint16_t map,
 				std::uint64_t deadline) {
@@ -2637,7 +2672,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		}
 	}
 	if (fes_gamepad) {
-		active_input_recipe_ = FesGpInputRecipe();
+		active_input_recipe_ = GamepadRecipe(megadrive);
 		has_active_input_recipe_ = true;
 	} else {
 		has_active_input_recipe_ = false;

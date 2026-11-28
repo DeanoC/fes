@@ -1,17 +1,13 @@
 package btagent
 
 import (
-	"bufio"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
-	"os"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +33,7 @@ const (
 	pairCallTimeout     = 35 * time.Second
 	pairCleanupTimeout  = 10 * time.Second
 	maxReconnects       = 4
+	maxPairs            = 4
 )
 
 type dbusError struct {
@@ -61,6 +58,7 @@ func isName(err error, name string) bool {
 
 type devInfo struct {
 	Path       string
+	Address    string
 	Name       string
 	UUIDs      []string
 	Class      uint32
@@ -71,182 +69,29 @@ type devInfo struct {
 	Trusted    bool
 }
 
-type bus struct {
-	r      *bufio.Reader
-	w      io.Writer
-	wmu    sync.Mutex
-	mu     sync.Mutex
-	next   uint32
-	wait   map[uint32]chan *Message
-	queue  []*Message
-	kick   chan struct{}
-	done   chan struct{}
-	err    error
-	once   sync.Once
-	onCall func(*Message)
+type adapterInfo struct {
+	Path        string
+	Name        string
+	Alias       string
+	Address     string
+	Powered     bool
+	Discovering bool
 }
 
-func newBus(r *bufio.Reader, w io.Writer) *bus {
-	return &bus{
-		r:    r,
-		w:    w,
-		wait: map[uint32]chan *Message{},
-		kick: make(chan struct{}, 1),
-		done: make(chan struct{}),
-	}
-}
-
-func (b *bus) fail(err error) {
-	b.once.Do(func() {
-		b.mu.Lock()
-		b.err = err
-		b.mu.Unlock()
-		close(b.done)
-	})
-}
-
-func (b *bus) readLoop() {
-	for {
-		msg, err := readMessage(b.r)
-		if err != nil {
-			b.fail(err)
-			return
-		}
-		switch msg.Type {
-		case msgMethodReturn, msgError:
-			b.mu.Lock()
-			ch := b.wait[msg.ReplySerial]
-			delete(b.wait, msg.ReplySerial)
-			b.mu.Unlock()
-			if ch != nil {
-				ch <- msg
-			}
-		case msgSignal:
-			b.mu.Lock()
-			b.queue = append(b.queue, msg)
-			b.mu.Unlock()
-			select {
-			case b.kick <- struct{}{}:
-			default:
-			}
-		case msgMethodCall:
-			if b.onCall != nil {
-				b.onCall(msg)
-			}
-		}
-	}
-}
-
-func (b *bus) call(ctx context.Context, msg *Message, body []byte) (*Message, error) {
-	ch := make(chan *Message, 1)
-	b.mu.Lock()
-	b.next++
-	if b.next == 0 {
-		b.next = 1
-	}
-	msg.Serial = b.next
-	b.wait[msg.Serial] = ch
-	serial := msg.Serial
-	b.mu.Unlock()
-	b.wmu.Lock()
-	err := writeMessage(b.w, msg, body)
-	b.wmu.Unlock()
-	if err != nil {
-		b.fail(err)
-		return nil, err
-	}
-	select {
-	case reply := <-ch:
-		return reply, nil
-	case <-ctx.Done():
-		b.mu.Lock()
-		delete(b.wait, serial)
-		b.mu.Unlock()
-		return nil, ctx.Err()
-	case <-b.done:
-		// readLoop may deliver the final reply and then observe EOF. In that
-		// case both ch and done are ready, and select can choose done even
-		// though the reply was already received.
-		select {
-		case reply := <-ch:
-			return reply, nil
-		default:
-		}
-		b.mu.Lock()
-		err = b.err
-		b.mu.Unlock()
-		if err == nil {
-			err = io.ErrClosedPipe
-		}
-		return nil, err
-	}
-}
-
-func (b *bus) send(msg *Message, body []byte) error {
-	b.mu.Lock()
-	b.next++
-	if b.next == 0 {
-		b.next = 1
-	}
-	msg.Serial = b.next
-	b.mu.Unlock()
-	b.wmu.Lock()
-	defer b.wmu.Unlock()
-	return writeMessage(b.w, msg, body)
-}
-
-func (b *bus) drain() []*Message {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	out := b.queue
-	b.queue = nil
-	return out
-}
-
-func handshake(raw io.ReadWriteCloser) (*bus, error) {
-	if d, ok := raw.(interface{ SetDeadline(time.Time) error }); ok {
-		_ = d.SetDeadline(time.Now().Add(10 * time.Second))
-		defer func() { _ = d.SetDeadline(time.Time{}) }()
-	}
-	r := bufio.NewReader(raw)
-	token := hex.EncodeToString([]byte(strconv.Itoa(os.Getuid())))
-	if _, err := io.WriteString(raw, "\x00AUTH EXTERNAL "+token+"\r\n"); err != nil {
-		return nil, err
-	}
-	line, err := readLine(r)
-	if err != nil {
-		return nil, err
-	}
-	if !strings.HasPrefix(line, "OK") {
-		return nil, fmt.Errorf("dbus auth: %s", line)
-	}
-	if _, err := io.WriteString(raw, "BEGIN\r\n"); err != nil {
-		return nil, err
-	}
-	return newBus(r, raw), nil
-}
-
-func readLine(r *bufio.Reader) (string, error) {
-	line, err := r.ReadString('\n')
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimRight(line, "\r\n"), nil
-}
-
-// Serve dials the system bus and pairs controllers until ctx is cancelled
-// or the connection fails.
-func Serve(ctx context.Context) error {
+// ServeWithControl dials the system bus and pairs/reconnects controllers
+// until ctx is cancelled or the bus connection fails. If ctrl is non-nil, it
+// also handles pairing-window and device-removal commands from the local UI.
+func ServeWithControl(ctx context.Context, ctrl *ControlServer) error {
 	conn, err := net.DialTimeout("unix", systemSocket, 2*time.Second)
 	if err != nil {
 		return err
 	}
-	return Run(ctx, conn)
+	return RunWithControl(ctx, conn, ctrl)
 }
 
-// Run pairs and reconnects Bluetooth controllers until ctx is cancelled or
-// the bus connection fails. The caller redials.
-func Run(ctx context.Context, raw io.ReadWriteCloser) error {
+// RunWithControl pairs and reconnects Bluetooth controllers until ctx is
+// cancelled or the bus connection fails. The caller redials.
+func RunWithControl(ctx context.Context, raw io.ReadWriteCloser, ctrl *ControlServer) error {
 	defer raw.Close()
 	stop := make(chan struct{})
 	defer close(stop)
@@ -265,17 +110,25 @@ func Run(ctx context.Context, raw io.ReadWriteCloser) error {
 		bus:                      bus,
 		attempts:                 newAttempts(),
 		devices:                  map[string]devInfo{},
-		adapters:                 map[string]struct{}{},
+		adapters:                 map[string]adapterInfo{},
 		configuredAdapters:       map[string]struct{}{},
 		pendingPairingCancel:     map[string]struct{}{},
 		logged:                   map[string]time.Time{},
 		staleBondRemoved:         map[string]struct{}{},
 		staleBondRemovalAttempts: map[string]int{},
 		reconnectDone:            make(chan reconnectResult, maxReconnects),
+		pairDone:                 make(chan pairResult, maxPairs),
+		activePairAdapters:       map[string]struct{}{},
 		deviceGeneration:         map[string]uint64{},
+		forgotten:                map[string]struct{}{},
+		controlCh:                make(chan controlRequest, 8),
 	}
 	bus.onCall = a.handleCall
 	go bus.readLoop()
+	if ctrl != nil {
+		ctrl.attach(a)
+		defer ctrl.detach(a)
+	}
 	if err := a.run(ctx); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -289,7 +142,7 @@ type agent struct {
 	bus                      *bus
 	attempts                 *attempts
 	devices                  map[string]devInfo
-	adapters                 map[string]struct{}
+	adapters                 map[string]adapterInfo
 	logged                   map[string]time.Time
 	bluezOwner               string
 	registeredOwner          string
@@ -302,7 +155,22 @@ type agent struct {
 	reconnects               int
 	reconnectCtx             context.Context
 	reconnectCancel          context.CancelFunc
+	pairDone                 chan pairResult
+	pairs                    int
+	activePairAdapters       map[string]struct{}
+	pairingCtx               context.Context
+	pairingCancel            context.CancelFunc
 	deviceGeneration         map[string]uint64
+
+	pairingUntil time.Time
+	pairingTimer *time.Timer
+	forgotten    map[string]struct{}
+	controlCh    chan controlRequest
+	now          func() time.Time
+
+	statusMu           sync.RWMutex
+	cachedStatus       Status
+	cachedPairingUntil time.Time
 }
 
 type reconnectResult struct {
@@ -313,9 +181,70 @@ type reconnectResult struct {
 	generation uint64
 }
 
+type pairResult struct {
+	dev                    devInfo
+	owner                  string
+	generation             uint64
+	pairErr                error
+	pendingCancel          bool
+	restoreFailedAfterPair bool
+	restoreErr             error
+	trustErr               error
+	connectErr             error
+}
+
+func (a *agent) clock() time.Time {
+	if a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+func (a *agent) pairingActive(now time.Time) bool {
+	return !a.pairingUntil.IsZero() && now.Before(a.pairingUntil)
+}
+
+func (a *agent) resetPairingTimer(d time.Duration) {
+	if a.pairingTimer == nil {
+		a.pairingTimer = time.NewTimer(d)
+		return
+	}
+	if !a.pairingTimer.Stop() {
+		select {
+		case <-a.pairingTimer.C:
+		default:
+		}
+	}
+	a.pairingTimer.Reset(d)
+}
+
+func (a *agent) stopPairingTimer() {
+	if a.pairingTimer == nil {
+		return
+	}
+	if !a.pairingTimer.Stop() {
+		select {
+		case <-a.pairingTimer.C:
+		default:
+		}
+	}
+}
+
+func (a *agent) pairingTimerChan() <-chan time.Time {
+	if a.pairingTimer == nil {
+		return nil
+	}
+	return a.pairingTimer.C
+}
+
 func (a *agent) run(ctx context.Context) error {
 	a.resetReconnectContext(ctx)
-	defer func() { a.reconnectCancel() }()
+	a.resetPairingContext(ctx)
+	defer func() {
+		a.reconnectCancel()
+		a.pairingCancel()
+		a.stopPairingTimer()
+	}()
 	if _, err := a.call(ctx, dbusDest, dbusPath, dbusIface, "Hello", "", nil, 10*time.Second); err != nil {
 		return err
 	}
@@ -335,6 +264,7 @@ func (a *agent) run(ctx context.Context) error {
 			log.Printf("bluetooth: setup failed for org.bluez owner %s: %v", owner, err)
 		}
 	}
+	a.publishSnapshot()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -356,6 +286,19 @@ func (a *agent) run(ctx context.Context) error {
 		case result := <-a.reconnectDone:
 			if err := a.handleReconnectResult(ctx, result); err != nil {
 				return err
+			}
+		case result := <-a.pairDone:
+			if err := a.handlePairResult(ctx, result); err != nil {
+				return err
+			}
+		case req := <-a.controlCh:
+			a.handleControl(ctx, req)
+		case <-a.pairingTimerChan():
+			if !a.pairingUntil.IsZero() && !a.clock().Before(a.pairingUntil) {
+				a.pairingUntil = time.Time{}
+				a.resetPairingContext(ctx)
+				a.stopDiscoveryAll(ctx)
+				a.publishSnapshot()
 			}
 		case <-ticker.C:
 			if a.bluezOwner == "" {
@@ -450,18 +393,16 @@ func (a *agent) refresh(ctx context.Context) error {
 	}
 	a.devices = devices
 	a.retryPendingPairingCleanup()
-	a.adapters = make(map[string]struct{}, len(adapters))
-	for _, path := range adapters {
-		a.adapters[path] = struct{}{}
-	}
+	a.adapters = adapters
 	for path := range a.configuredAdapters {
 		if _, ok := a.adapters[path]; !ok {
 			delete(a.configuredAdapters, path)
 		}
 	}
-	for _, path := range adapters {
+	for path := range adapters {
 		a.configure(ctx, path)
 	}
+	a.publishSnapshot()
 	for _, dev := range devices {
 		a.act(ctx, dev)
 	}
@@ -496,13 +437,17 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 		}
 		previousOwner := a.bluezOwner
 		a.resetReconnectContext(ctx)
+		a.resetPairingContext(ctx)
 		a.bluezOwner = newOwner
 		a.registeredOwner = ""
-		a.adapters = map[string]struct{}{}
+		a.adapters = map[string]adapterInfo{}
 		a.devices = map[string]devInfo{}
 		a.configuredAdapters = map[string]struct{}{}
 		a.pendingPairingCancel = map[string]struct{}{}
+		a.stopPairingTimer()
+		a.pairingUntil = time.Time{}
 		a.resetStaleBondRemovalClaims()
+		a.publishSnapshot()
 		if newOwner == "" {
 			log.Printf("bluetooth: org.bluez owner disappeared from %s", previousOwner)
 			return nil
@@ -517,15 +462,17 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 			a.logf("added", "bluetooth: InterfacesAdded: %v", err)
 			return nil
 		}
-		if _, ok := ifaces[adapterIface]; ok {
-			a.adapters[path] = struct{}{}
+		if props, ok := ifaces[adapterIface]; ok {
+			a.mergeAdapter(path, props)
 			a.configure(ctx, path)
+			a.publishSnapshot()
 		}
 		if props, ok := ifaces[deviceIface]; ok {
 			if _, exists := a.devices[path]; !exists {
 				a.invalidateDevice(path)
 			}
 			a.merge(path, props)
+			a.publishSnapshot()
 			a.act(ctx, a.devices[path])
 		}
 	case "InterfacesRemoved":
@@ -543,6 +490,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 				delete(a.configuredAdapters, path)
 			}
 		}
+		a.publishSnapshot()
 	case "PropertiesChanged":
 		iface, props, err := decodeChanged(msg.Body)
 		if err != nil {
@@ -554,13 +502,16 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 				a.invalidateDevice(msg.Path)
 			}
 			a.merge(msg.Path, props)
+			a.publishSnapshot()
 			a.act(ctx, a.devices[msg.Path])
 		}
 		if iface == adapterIface && msg.Path != "" {
-			if adapterNeedsSetup(props) {
+			a.mergeAdapter(msg.Path, props)
+			if adapterNeedsSetup(props, a.pairingActive(a.clock())) {
 				delete(a.configuredAdapters, msg.Path)
 			}
 			a.configure(ctx, msg.Path)
+			a.publishSnapshot()
 		}
 	}
 	return nil
@@ -594,27 +545,75 @@ func (a *agent) configure(ctx context.Context, path string) {
 	}{"Discoverable", bodyProp(adapterIface, "Discoverable", "b", false, 0)})
 	configured := true
 	for _, set := range sets {
+		if ctx.Err() != nil {
+			return
+		}
 		if err := a.callVoid(ctx, bluezDest, path, propsIface, "Set", "ssv", set.body, 10*time.Second); err != nil {
 			configured = false
 			log.Printf("bluetooth: adapter setup failed %s set %s: %v", path, set.name, err)
+			if ctx.Err() != nil {
+				return
+			}
 		}
 	}
-	err := a.callVoid(ctx, bluezDest, path, adapterIface, "StartDiscovery", "", nil, 10*time.Second)
-	if err != nil && !isName(err, "org.bluez.Error.InProgress") {
-		configured = false
-		log.Printf("bluetooth: adapter setup failed %s start discovery: %v", path, err)
+	wantDiscovery := a.pairingActive(a.clock())
+	info := a.adapters[path]
+	if wantDiscovery {
+		err := a.callVoid(ctx, bluezDest, path, adapterIface, "StartDiscovery", "", nil, 10*time.Second)
+		if err != nil && !isName(err, "org.bluez.Error.InProgress") {
+			configured = false
+			log.Printf("bluetooth: adapter setup failed %s start discovery: %v", path, err)
+			if ctx.Err() != nil {
+				// The request may have reached BlueZ before cancellation interrupted
+				// waiting for its reply. Keep the state conservative so the caller's
+				// cancellation cleanup attempts StopDiscovery.
+				info.Discovering = true
+				a.adapters[path] = info
+				return
+			}
+		} else {
+			info.Discovering = true
+			a.adapters[path] = info
+		}
+	} else if info.Discovering {
+		err := a.callVoid(ctx, bluezDest, path, adapterIface, "StopDiscovery", "", nil, 10*time.Second)
+		if err != nil && !isStopDiscoveryBenign(err) {
+			configured = false
+			log.Printf("bluetooth: adapter setup failed %s stop discovery: %v", path, err)
+		} else {
+			info.Discovering = false
+			a.adapters[path] = info
+		}
 	}
 	if configured {
 		a.configuredAdapters[path] = struct{}{}
+		stateDesc := "discovery idle"
+		if wantDiscovery {
+			stateDesc = "discovery active"
+		}
 		if pairingPending {
-			log.Printf("bluetooth: adapter setup succeeded %s (Pairable restoration pending, discovery active)", path)
+			log.Printf("bluetooth: adapter setup succeeded %s (Pairable restoration pending, %s)", path, stateDesc)
 		} else {
-			log.Printf("bluetooth: adapter setup succeeded %s (Powered=true Pairable=false Discoverable=false, discovery active)", path)
+			log.Printf("bluetooth: adapter setup succeeded %s (Powered=true Pairable=false Discoverable=false, %s)", path, stateDesc)
 		}
 	}
 }
 
+func isStopDiscoveryBenign(err error) bool {
+	var de *dbusError
+	if !errors.As(err, &de) {
+		return false
+	}
+	if de.Name == "org.bluez.Error.NotReady" || de.Name == "org.bluez.Error.DoesNotExist" {
+		return true
+	}
+	return de.Name == "org.bluez.Error.Failed" && strings.Contains(strings.ToLower(de.Message), "no discovery")
+}
+
 func (a *agent) adapterHasPendingPairing(adapterPath string) bool {
+	if _, active := a.activePairAdapters[adapterPath]; active {
+		return true
+	}
 	for devicePath := range a.pendingPairingCancel {
 		if path.Dir(devicePath) == adapterPath {
 			return true
@@ -639,7 +638,7 @@ func (a *agent) retryPendingPairingCleanup() {
 	}
 }
 
-func adapterNeedsSetup(props map[string]any) bool {
+func adapterNeedsSetup(props map[string]any, pairingActive bool) bool {
 	if powered, ok := props["Powered"].(bool); ok && !powered {
 		return true
 	}
@@ -649,7 +648,7 @@ func adapterNeedsSetup(props map[string]any) bool {
 	if discoverable, ok := props["Discoverable"].(bool); ok && discoverable {
 		return true
 	}
-	if discovering, ok := props["Discovering"].(bool); ok && !discovering {
+	if discovering, ok := props["Discovering"].(bool); ok && discovering != pairingActive {
 		return true
 	}
 	return false
@@ -660,7 +659,7 @@ func (a *agent) act(ctx context.Context, dev devInfo) {
 	if what == actionIgnore {
 		return
 	}
-	if what == actionPair && a.adapterHasPendingPairing(path.Dir(dev.Path)) {
+	if what == actionPair && (!a.pairingActive(a.clock()) || a.isForgotten(dev) || a.adapterHasPendingPairing(path.Dir(dev.Path)) || a.pairs >= maxPairs || a.bluezOwner == "") {
 		return
 	}
 	if what == actionConnect && (a.reconnects >= maxReconnects || a.bluezOwner == "") {
@@ -681,289 +680,51 @@ func (a *agent) act(ctx context.Context, dev devInfo) {
 		go a.reconnect(workerCtx, dev, a.bluezOwner, a.deviceGeneration[dev.Path])
 		return
 	}
-	pairSucceeded := what != actionPair
-	defer func() { a.attempts.Finish(dev.Path, pairSucceeded, time.Now()) }()
-	if what == actionPair {
-		log.Printf("bluetooth: pairing %s %s", dev.Path, dev.Name)
-		if err := a.pairDevice(ctx, dev); err != nil {
-			a.logf("pair:"+dev.Path, "bluetooth: pair %s: %v", dev.Path, err)
-			return
-		}
-		pairSucceeded = true
-		a.resetStaleBondRemoval(dev.Path)
+	// Keep the event loop free to serve control requests (including
+	// POST /pairing/stop) and timer expiry while BlueZ waits on Pair.
+	a.pairs++
+	if a.activePairAdapters == nil {
+		a.activePairAdapters = map[string]struct{}{}
 	}
-	if err := a.callVoid(ctx, bluezDest, dev.Path, propsIface, "Set", "ssv", bodyProp(deviceIface, "Trusted", "b", true, 0), 10*time.Second); err != nil {
-		a.logf("trust:"+dev.Path, "bluetooth: trust %s: %v", dev.Path, err)
+	a.activePairAdapters[path.Dir(dev.Path)] = struct{}{}
+	workerCtx := a.pairingCtx
+	if workerCtx == nil {
+		workerCtx = ctx
 	}
-	log.Printf("bluetooth: connecting %s %s", dev.Path, dev.Name)
-	if err := a.callVoid(ctx, bluezDest, dev.Path, deviceIface, "Connect", "", nil, 35*time.Second); err != nil && !isName(err, "org.bluez.Error.AlreadyConnected") {
-		a.logf("connect:"+dev.Path, "bluetooth: connect %s: %v", dev.Path, err)
-		return
-	}
-}
-
-// An outstanding operation belongs to one BlueZ owner. Cancellation frees a
-// slot promptly on daemon restart; the unique destination also prevents an
-// old call from being delivered to the new daemon before the signal arrives.
-func (a *agent) resetReconnectContext(ctx context.Context) {
-	if a.reconnectCancel != nil {
-		a.reconnectCancel()
-	}
-	a.reconnectCtx, a.reconnectCancel = context.WithCancel(ctx)
-}
-
-func (a *agent) invalidateDevice(devicePath string) {
-	if a.deviceGeneration == nil {
-		a.deviceGeneration = map[string]uint64{}
-	}
-	a.deviceGeneration[devicePath]++
-}
-
-func (a *agent) reconnect(ctx context.Context, dev devInfo, owner string, generation uint64) {
-	trustErr := a.callVoid(ctx, owner, dev.Path, propsIface, "Set", "ssv", bodyProp(deviceIface, "Trusted", "b", true, 0), 10*time.Second)
-	var err error
-	if ctx.Err() == nil {
-		err = a.callVoid(ctx, owner, dev.Path, deviceIface, "Connect", "", nil, 35*time.Second)
-	} else {
-		err = ctx.Err()
-	}
-	// At most maxReconnects workers exist, and the channel has that many
-	// slots, so shutdown does not leave a worker blocked on result delivery.
-	a.reconnectDone <- reconnectResult{dev: dev, owner: owner, generation: generation, trustErr: trustErr, err: err}
-}
-
-func (a *agent) handleReconnectResult(ctx context.Context, result reconnectResult) error {
-	// A reply and earlier BlueZ signals can both be queued when select wakes.
-	// Process those signals first so a removed/replaced device or BlueZ owner
-	// invalidates an old missing-key result before it can remove a bond.
-	if err := a.handleSignals(ctx); err != nil {
-		return err
-	}
-	a.finishReconnect(ctx, result)
-	return nil
-}
-
-func (a *agent) finishReconnect(ctx context.Context, result reconnectResult) {
-	a.reconnects--
-	a.attempts.Finish(result.dev.Path, false, time.Now())
-	// The response belongs to the BlueZ owner captured at dispatch. In
-	// particular, never remove a bond from a newly restarted daemon.
-	if result.owner != a.bluezOwner || result.generation != a.deviceGeneration[result.dev.Path] {
-		a.attempts.ForgetConnect(result.dev.Path)
-		return
-	}
-	if device, exists := a.devices[result.dev.Path]; !exists || !device.Paired || device.Connected {
-		return
-	}
-	if result.trustErr != nil {
-		a.logf("trust:"+result.dev.Path, "bluetooth: trust %s: %v", result.dev.Path, result.trustErr)
-	}
-	if result.err == nil || isName(result.err, "org.bluez.Error.AlreadyConnected") {
-		return
-	}
-	if result.dev.Paired && isGamepad(result.dev) && isStaleBondError(result.err) && a.claimStaleBondRemoval(result.dev.Path) {
-		adapterPath := path.Dir(result.dev.Path)
-		log.Printf("bluetooth: removing stale bond for %s after missing-key error: %v", result.dev.Path, result.err)
-		if err := a.callVoid(ctx, result.owner, adapterPath, adapterIface, "RemoveDevice", "o", bodyPath(result.dev.Path), 10*time.Second); err != nil {
-			a.releaseStaleBondRemoval(result.dev.Path)
-			a.logf("remove-stale-bond:"+result.dev.Path, "bluetooth: remove stale bond %s: %v", result.dev.Path, err)
-		} else {
-			a.attempts.AllowPairAfterBondRemoval(result.dev.Path)
-		}
-		return
-	}
-	a.logf("connect:"+result.dev.Path, "bluetooth: connect %s: %v", result.dev.Path, result.err)
-}
-
-// pairDevice enables the adapter's bondable state only while pairing an
-// unpaired, policy-approved controller. BlueZ otherwise can complete a
-// temporary pairing without persisting its link key. Restore the idle state
-// even if Pair fails or the caller is cancelled.
-func (a *agent) pairDevice(ctx context.Context, dev devInfo) error {
-	return a.pairDeviceWithTimeout(ctx, dev, pairCallTimeout)
-}
-
-func (a *agent) pairDeviceWithTimeout(ctx context.Context, dev devInfo, timeout time.Duration) error {
-	adapterPath := path.Dir(dev.Path)
-	if err := a.setAdapterPairable(ctx, adapterPath, true); err != nil {
-		enableErr := fmt.Errorf("enable adapter bondability: %w", err)
-		if restoreErr := a.restoreAdapterPairable(adapterPath); restoreErr != nil {
-			return errors.Join(enableErr, fmt.Errorf("restore adapter pairability: %w", restoreErr))
-		}
-		return enableErr
-	}
-	pairErr := a.callVoid(ctx, bluezDest, dev.Path, deviceIface, "Pair", "", nil, timeout)
-	if pairErr != nil {
-		var bluezErr *dbusError
-		if !errors.As(pairErr, &bluezErr) {
-			if cancelErr := a.cancelPairing(dev.Path); cancelErr != nil {
-				if a.pendingPairingCancel == nil {
-					a.pendingPairingCancel = map[string]struct{}{}
-				}
-				a.pendingPairingCancel[dev.Path] = struct{}{}
-				delete(a.configuredAdapters, adapterPath)
-				return errors.Join(pairErr, fmt.Errorf("cancel pairing before restoring adapter bondability: %w", cancelErr))
-			}
-		}
-	}
-	restoreErr := a.restoreAdapterPairable(adapterPath)
-	if pairErr != nil {
-		if restoreErr != nil {
-			return errors.Join(pairErr, fmt.Errorf("restore adapter pairability: %w", restoreErr))
-		}
-		return pairErr
-	}
-	if restoreErr != nil {
-		// Pair has already created the bond. Retry transient restoration errors,
-		// but keep the successful pairing path moving even if BlueZ still refuses
-		// to restore its idle state. The next adapter refresh will configure it
-		// again because this entry is no longer marked configured.
-		if retryErr := a.restoreAdapterPairable(adapterPath); retryErr != nil {
-			restoreErr = errors.Join(restoreErr, retryErr)
-		} else {
-			return nil
-		}
-		delete(a.configuredAdapters, adapterPath)
-		a.logf("restore-pairable:"+adapterPath, "bluetooth: restore adapter pairability %s after successful pairing: %v", adapterPath, restoreErr)
-	}
-	return nil
-}
-
-func (a *agent) restoreAdapterPairable(adapterPath string) error {
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), pairCleanupTimeout)
-	defer cancel()
-	return a.setAdapterPairable(cleanupCtx, adapterPath, false)
-}
-
-func (a *agent) cancelPairing(devicePath string) error {
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), pairCleanupTimeout)
-	defer cancel()
-	err := a.callVoid(cleanupCtx, bluezDest, devicePath, deviceIface, "CancelPairing", "", nil, pairCleanupTimeout)
-	if isName(err, "org.bluez.Error.DoesNotExist") {
-		return nil
-	}
-	return err
-}
-
-func (a *agent) setAdapterPairable(ctx context.Context, adapterPath string, pairable bool) error {
-	return a.callVoid(ctx, bluezDest, adapterPath, propsIface, "Set", "ssv",
-		bodyProp(adapterIface, "Pairable", "b", pairable, 0), 10*time.Second)
-}
-
-func (a *agent) claimStaleBondRemoval(devicePath string) bool {
-	a.staleBondMu.Lock()
-	defer a.staleBondMu.Unlock()
-	if a.staleBondRemoved == nil {
-		a.staleBondRemoved = map[string]struct{}{}
-	}
-	if a.staleBondRemovalAttempts == nil {
-		a.staleBondRemovalAttempts = map[string]int{}
-	}
-	if _, exists := a.staleBondRemoved[devicePath]; exists {
-		return false
-	}
-	if a.staleBondRemovalAttempts[devicePath] >= staleBondRemovalMax {
-		return false
-	}
-	a.staleBondRemovalAttempts[devicePath]++
-	a.staleBondRemoved[devicePath] = struct{}{}
-	return true
-}
-
-func (a *agent) releaseStaleBondRemoval(devicePath string) {
-	a.staleBondMu.Lock()
-	defer a.staleBondMu.Unlock()
-	delete(a.staleBondRemoved, devicePath)
-}
-
-// A successful pairing creates a fresh bond. Clear the current-bond claim,
-// while retaining the cumulative cap to prevent an unbounded remove/pair loop.
-func (a *agent) resetStaleBondRemoval(devicePath string) {
-	a.releaseStaleBondRemoval(devicePath)
-}
-
-// BlueZ owner changes invalidate in-flight claims but preserve the attempt cap.
-func (a *agent) resetStaleBondRemovalClaims() {
-	a.staleBondMu.Lock()
-	defer a.staleBondMu.Unlock()
-	a.staleBondRemoved = map[string]struct{}{}
-}
-
-func isStaleBondError(err error) bool {
-	if err == nil {
-		return false
-	}
-	var bluezErr *dbusError
-	if !errors.As(err, &bluezErr) {
-		return false
-	}
-	message := strings.ToLower(bluezErr.Message)
-	return strings.Contains(message, "key missing") || strings.Contains(message, "missing key") ||
-		strings.Contains(message, "key-missing") || strings.Contains(message, "key_missing")
+	log.Printf("bluetooth: pairing %s %s", dev.Path, dev.Name)
+	go a.pairAndConnect(workerCtx, dev, a.bluezOwner, a.deviceGeneration[dev.Path])
 }
 
 func (a *agent) merge(path string, props map[string]any) {
 	dev := a.devices[path]
 	dev.Path = path
-	if s, ok := props["Alias"].(string); ok && s != "" {
-		dev.Name = s
-	} else if s, ok := props["Name"].(string); ok && s != "" {
-		dev.Name = s
-	}
-	if u, ok := props["Class"].(uint32); ok {
-		dev.Class = u
-	}
-	if u, ok := props["Appearance"].(uint16); ok {
-		dev.Appearance = u
-	}
-	if s, ok := props["Modalias"].(string); ok {
-		dev.Modalias = s
-	}
-	if b, ok := props["Paired"].(bool); ok {
-		dev.Paired = b
-	}
-	if b, ok := props["Connected"].(bool); ok {
-		dev.Connected = b
-	}
-	if b, ok := props["Trusted"].(bool); ok {
-		dev.Trusted = b
-	}
-	if list, ok := props["UUIDs"].([]any); ok {
-		dev.UUIDs = dev.UUIDs[:0]
-		for _, item := range list {
-			if s, ok := item.(string); ok {
-				dev.UUIDs = append(dev.UUIDs, s)
-			}
-		}
-	}
+	applyProps(&dev, props)
 	a.devices[path] = dev
 }
 
-func (a *agent) call(ctx context.Context, dest, path, iface, member, sig string, body []byte, timeout time.Duration) (*Message, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	msg := &Message{Type: msgMethodCall, Dest: dest, Path: path, Iface: iface, Member: member, Signature: sig}
-	reply, err := a.bus.call(ctx, msg, body)
-	if err != nil {
-		return nil, err
-	}
-	if reply.Type == msgError {
-		message := ""
-		d := &decoder{b: reply.Body}
-		if value, rest, decodeErr := d.readComplete("s"); decodeErr == nil && rest == "" {
-			message, _ = value.(string)
-		}
-		return nil, &dbusError{Name: reply.ErrorName, Message: message}
-	}
-	if reply.Type != msgMethodReturn {
-		return nil, fmt.Errorf("dbus %s: unexpected reply type %d", member, reply.Type)
-	}
-	return reply, nil
+func (a *agent) mergeAdapter(adapterPath string, props map[string]any) {
+	info := a.adapters[adapterPath]
+	info.Path = adapterPath
+	applyAdapterProps(&info, props)
+	a.adapters[adapterPath] = info
 }
 
-func (a *agent) callVoid(ctx context.Context, dest, path, iface, member, sig string, body []byte, timeout time.Duration) error {
-	_, err := a.call(ctx, dest, path, iface, member, sig, body, timeout)
-	return err
+func applyAdapterProps(info *adapterInfo, props map[string]any) {
+	if s, ok := props["Name"].(string); ok {
+		info.Name = s
+	}
+	if s, ok := props["Alias"].(string); ok && s != "" {
+		info.Alias = s
+	}
+	if s, ok := props["Address"].(string); ok && s != "" {
+		info.Address = strings.ToUpper(s)
+	}
+	if b, ok := props["Powered"].(bool); ok {
+		info.Powered = b
+	}
+	if b, ok := props["Discovering"].(bool); ok {
+		info.Discovering = b
+	}
 }
 
 func (a *agent) logf(key, format string, args ...any) {
@@ -973,329 +734,4 @@ func (a *agent) logf(key, format string, args ...any) {
 	}
 	a.logged[key] = now
 	log.Printf(format, args...)
-}
-
-func (a *agent) handleCall(call *Message) {
-	if call.Flags&flagNoReply != 0 {
-		return
-	}
-	sig, body, errName := a.dispatch(call)
-	reply := &Message{Type: msgMethodReturn, ReplySerial: call.Serial, Dest: call.Sender, Signature: sig}
-	if errName != "" {
-		reply.Type = msgError
-		reply.ErrorName = errName
-		reply.Signature = "s"
-		e := &encoder{}
-		e.str("rejected")
-		body = e.buf
-	}
-	if err := a.bus.send(reply, body); err != nil {
-		a.bus.fail(err)
-	}
-}
-
-func (a *agent) dispatch(call *Message) (string, []byte, string) {
-	switch call.Member {
-	case "Release", "Cancel":
-		return "", nil, ""
-	case "DisplayPinCode", "DisplayPasskey":
-		path, err := bodyObject(call.Body)
-		if err != nil || !a.attempts.Has(path) {
-			return "", nil, "org.bluez.Error.Rejected"
-		}
-		// NoInputNoOutput agents cannot display passkeys or PINs.
-		return "", nil, "org.bluez.Error.Rejected"
-	case "RequestPinCode":
-		path, err := bodyObject(call.Body)
-		if err != nil || !a.attempts.Has(path) {
-			return "", nil, "org.bluez.Error.Rejected"
-		}
-		// Legacy gamepads commonly use this fixed PIN. The callback is only
-		// reachable during an in-flight gamepad pairing attempt.
-		return "s", bodyString("0000"), ""
-	case "RequestPasskey":
-		path, err := bodyObject(call.Body)
-		if err != nil || !a.attempts.Has(path) {
-			return "", nil, "org.bluez.Error.Rejected"
-		}
-		// NoInputNoOutput agents cannot enter an arbitrary passkey.
-		return "", nil, "org.bluez.Error.Rejected"
-	case "RequestConfirmation":
-		// A NoInputNoOutput agent cannot compare or confirm a passkey. Just
-		// Works pairing does not require this callback.
-		log.Printf("bluetooth: rejecting passkey confirmation; NoInputNoOutput cannot verify passkeys")
-		return "", nil, "org.bluez.Error.Rejected"
-	case "RequestAuthorization":
-		path, err := bodyObject(call.Body)
-		if err != nil || !a.attempts.Has(path) {
-			return "", nil, "org.bluez.Error.Rejected"
-		}
-		// attempts.Start admits only policy-approved gamepads, and Has requires
-		// an in-flight Pair attempt. This is the Just Works authorization path.
-		return "", nil, ""
-	case "AuthorizeService":
-		path, uuid, err := bodyPathUUID(call.Body)
-		if err != nil || !a.attempts.HasServiceAuthorization(path) || !oneControllerUUID(uuid) {
-			return "", nil, "org.bluez.Error.Rejected"
-		}
-		return "", nil, ""
-	default:
-		return "", nil, "org.freedesktop.DBus.Error.UnknownMethod"
-	}
-}
-
-func bodyPath(path string) []byte {
-	e := &encoder{}
-	e.str(path)
-	return e.buf
-}
-
-func bodyPathString(path, value string) []byte {
-	e := &encoder{}
-	e.str(path)
-	e.str(value)
-	return e.buf
-}
-
-func bodyString(value string) []byte {
-	e := &encoder{}
-	e.str(value)
-	return e.buf
-}
-
-func bodyProp(iface, name, kind string, flag bool, n uint32) []byte {
-	e := &encoder{}
-	e.str(iface)
-	e.str(name)
-	e.sig(kind)
-	switch kind {
-	case "b":
-		e.boolean(flag)
-	case "u":
-		e.u32(n)
-	}
-	return e.buf
-}
-
-func bodyObject(body []byte) (string, error) {
-	d := &decoder{b: body}
-	v, rest, err := d.readComplete("o")
-	if err != nil || rest != "" {
-		return "", errors.New("missing object path")
-	}
-	s, _ := v.(string)
-	if s == "" {
-		return "", errors.New("missing object path")
-	}
-	return s, nil
-}
-
-func bodyPathUUID(body []byte) (string, string, error) {
-	d := &decoder{b: body}
-	vals, err := d.readSig("os")
-	if err != nil || len(vals) != 2 {
-		return "", "", errors.New("missing service uuid")
-	}
-	path, _ := vals[0].(string)
-	uuid, _ := vals[1].(string)
-	if path == "" || uuid == "" {
-		return "", "", errors.New("missing service uuid")
-	}
-	return path, uuid, nil
-}
-
-func decodeObjects(body []byte) (map[string]devInfo, []string, error) {
-	d := &decoder{b: body}
-	v, rest, err := d.readComplete("a{oa{sa{sv}}}")
-	if err != nil || rest != "" {
-		if err == nil {
-			err = errors.New("trailing managed objects")
-		}
-		return nil, nil, err
-	}
-	entries, ok := v.([]any)
-	if !ok {
-		return nil, nil, errors.New("managed objects")
-	}
-	devices := map[string]devInfo{}
-	var adapters []string
-	for _, ent := range entries {
-		pair, ok := ent.([]any)
-		if !ok || len(pair) != 2 {
-			return nil, nil, errors.New("managed object entry")
-		}
-		path, ok := pair[0].(string)
-		if !ok {
-			return nil, nil, errors.New("managed object path")
-		}
-		ifaces, err := ifaceMap(pair[1])
-		if err != nil {
-			return nil, nil, err
-		}
-		if _, ok := ifaces[adapterIface]; ok {
-			adapters = append(adapters, path)
-		}
-		if props, ok := ifaces[deviceIface]; ok {
-			dev := devInfo{Path: path}
-			applyProps(&dev, props)
-			devices[path] = dev
-		}
-	}
-	return devices, adapters, nil
-}
-
-func decodeAdded(body []byte) (string, map[string]map[string]any, error) {
-	d := &decoder{b: body}
-	vals, err := d.readSig("oa{sa{sv}}")
-	if err != nil || len(vals) != 2 {
-		if err == nil {
-			err = errors.New("InterfacesAdded")
-		}
-		return "", nil, err
-	}
-	path, ok := vals[0].(string)
-	if !ok {
-		return "", nil, errors.New("InterfacesAdded path")
-	}
-	ifaces, err := ifaceMap(vals[1])
-	if err != nil {
-		return "", nil, err
-	}
-	return path, ifaces, nil
-}
-
-func decodeRemoved(body []byte) (string, []string, error) {
-	d := &decoder{b: body}
-	vals, err := d.readSig("oas")
-	if err != nil || len(vals) != 2 {
-		return "", nil, errors.New("InterfacesRemoved")
-	}
-	path, ok := vals[0].(string)
-	if !ok {
-		return "", nil, errors.New("InterfacesRemoved path")
-	}
-	list, ok := vals[1].([]any)
-	if !ok {
-		return "", nil, errors.New("InterfacesRemoved interfaces")
-	}
-	var names []string
-	for _, item := range list {
-		s, ok := item.(string)
-		if !ok {
-			return "", nil, errors.New("InterfacesRemoved name")
-		}
-		names = append(names, s)
-	}
-	return path, names, nil
-}
-
-func decodeChanged(body []byte) (string, map[string]any, error) {
-	d := &decoder{b: body}
-	vals, err := d.readSig("sa{sv}as")
-	if err != nil || len(vals) < 2 {
-		return "", nil, errors.New("PropertiesChanged")
-	}
-	iface, ok := vals[0].(string)
-	if !ok {
-		return "", nil, errors.New("PropertiesChanged interface")
-	}
-	props, err := propMap(vals[1])
-	if err != nil {
-		return "", nil, err
-	}
-	return iface, props, nil
-}
-
-func decodeNameOwnerChanged(body []byte) (string, string, string, error) {
-	d := &decoder{b: body}
-	values, err := d.readSig("sss")
-	if err != nil || len(values) != 3 {
-		return "", "", "", errors.New("NameOwnerChanged")
-	}
-	name, nameOK := values[0].(string)
-	oldOwner, oldOK := values[1].(string)
-	newOwner, newOK := values[2].(string)
-	if !nameOK || !oldOK || !newOK || name == "" {
-		return "", "", "", errors.New("NameOwnerChanged fields")
-	}
-	return name, oldOwner, newOwner, nil
-}
-
-func ifaceMap(v any) (map[string]map[string]any, error) {
-	entries, ok := v.([]any)
-	if !ok {
-		return nil, errors.New("dbus interfaces")
-	}
-	out := map[string]map[string]any{}
-	for _, ent := range entries {
-		pair, ok := ent.([]any)
-		if !ok || len(pair) != 2 {
-			return nil, errors.New("dbus interface entry")
-		}
-		name, ok := pair[0].(string)
-		if !ok {
-			return nil, errors.New("dbus interface name")
-		}
-		props, err := propMap(pair[1])
-		if err != nil {
-			return nil, err
-		}
-		out[name] = props
-	}
-	return out, nil
-}
-
-func propMap(v any) (map[string]any, error) {
-	entries, ok := v.([]any)
-	if !ok {
-		return nil, errors.New("dbus properties")
-	}
-	out := map[string]any{}
-	for _, ent := range entries {
-		pair, ok := ent.([]any)
-		if !ok || len(pair) != 2 {
-			return nil, errors.New("dbus property entry")
-		}
-		name, ok := pair[0].(string)
-		if !ok {
-			return nil, errors.New("dbus property name")
-		}
-		out[name] = pair[1]
-	}
-	return out, nil
-}
-
-func applyProps(dev *devInfo, props map[string]any) {
-	if s, ok := props["Name"].(string); ok {
-		dev.Name = s
-	}
-	if s, ok := props["Alias"].(string); ok && s != "" {
-		dev.Name = s
-	}
-	if u, ok := props["Class"].(uint32); ok {
-		dev.Class = u
-	}
-	if u, ok := props["Appearance"].(uint16); ok {
-		dev.Appearance = u
-	}
-	if s, ok := props["Modalias"].(string); ok {
-		dev.Modalias = s
-	}
-	if b, ok := props["Paired"].(bool); ok {
-		dev.Paired = b
-	}
-	if b, ok := props["Connected"].(bool); ok {
-		dev.Connected = b
-	}
-	if b, ok := props["Trusted"].(bool); ok {
-		dev.Trusted = b
-	}
-	if list, ok := props["UUIDs"].([]any); ok {
-		dev.UUIDs = nil
-		for _, item := range list {
-			if s, ok := item.(string); ok {
-				dev.UUIDs = append(dev.UUIDs, s)
-			}
-		}
-	}
 }

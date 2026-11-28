@@ -43,7 +43,7 @@ type protocol2MediaStreamControl interface {
 }
 
 func (c *Client) LoadMediaStream(ctx context.Context, path, packageID string, generation uint64, size uint32) (Protocol2Response, error) {
-	if !validRuntimePath(path) || protocol.ValidateDigest(packageID) != nil || generation == 0 || size < 1 || int64(size) > protocol.MaxDeclaredMediaStreamBytes {
+	if !validRuntimePath(path) || protocol.ValidateDigest(packageID) != nil || generation == 0 || size < 1 || int64(size) > protocol.MaxMediaStreamBytes {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	line, _, err := c.callRawTracked(ctx, struct {
@@ -84,7 +84,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		return protocol.DevelopmentMediaRequestError()
 	}
 	if b.Stream {
-		if size < 1 || size > protocol.MaxDeclaredMediaStreamBytes || body == nil {
+		if size < 1 || size > protocol.MaxMediaStreamBytes || body == nil {
 			return protocol.DevelopmentMediaRequestError()
 		}
 	} else {

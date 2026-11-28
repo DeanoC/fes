@@ -157,8 +157,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   bounded storage up to the host's 32 MiB policy; package capability queries
   report the separately enforced declared core limit: 16 KiB for legacy blob
   1.0, or a safe 32 KiB guarantee for required `fes.media.blob-stream` 1.0
-  alongside required blob 1.0. Stream launch also validates the runtime's
-  observed endpoint limits and package generation. Importing a larger asset
+  alongside required blob 1.0. The `mister-megadrive-v1` profile allows up to
+  4 MiB. Stream launch caps each upload at the smaller of that profile limit
+  and the runtime's observed endpoint maximum, and binds it to the package
+  generation. Importing a larger asset
   does not make it runnable; these software paths do not establish SMS hardware
   or mapper compatibility.
   Library FES Pong packages with the
@@ -291,8 +293,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   local core while the menu is suppressed. Automatic gamepad discovery requires
   a readable physical bus and device name; it rejects unknown and virtual
   gamepad identities. A paired Bluetooth HID or HoG pad is an evdev node on
-  that bus: hold the controller pair button and the kit initiates pairing,
-  while its adapter stays non-pairable and non-discoverable to nearby devices.
+  that bus: the base-image `fes-bluetooth` daemon auto-reconnects bonded pads and
+  serves `/run/fes-bluetooth.sock` so `fogcast-tenfoot` Settings › Bluetooth can
+  open a bounded 30-second discovery/pairing window and forget paired devices
+  while the adapter stays non-pairable and non-discoverable when idle.
   BlueZ link keys live on the FESDATA3 ext4 partition at
   `/run/fogcast/fesdata3/bluetooth`, not on FAT. Build using
   `CGO_ENABLED=0 go build ./cmd/fogcast-tenfoot`; see the
