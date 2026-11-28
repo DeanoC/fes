@@ -57,16 +57,18 @@ func isName(err error, name string) bool {
 }
 
 type devInfo struct {
-	Path       string
-	Address    string
-	Name       string
-	UUIDs      []string
-	Class      uint32
-	Appearance uint16
-	Modalias   string
-	Paired     bool
-	Connected  bool
-	Trusted    bool
+	Path             string
+	Address          string
+	AddressType      string
+	Name             string
+	UUIDs            []string
+	Class            uint32
+	Appearance       uint16
+	Modalias         string
+	ManufacturerData map[uint16][]byte
+	Paired           bool
+	Connected        bool
+	Trusted          bool
 }
 
 type adapterInfo struct {
@@ -123,6 +125,7 @@ func RunWithControl(ctx context.Context, raw io.ReadWriteCloser, ctrl *ControlSe
 		forgotten:                map[string]struct{}{},
 		controlCh:                make(chan controlRequest, 8),
 	}
+	a.initSwitch2()
 	bus.onCall = a.handleCall
 	go bus.readLoop()
 	if ctrl != nil {
@@ -162,15 +165,30 @@ type agent struct {
 	pairingCancel            context.CancelFunc
 	deviceGeneration         map[string]uint64
 
-	pairingUntil time.Time
-	pairingTimer *time.Timer
-	forgotten    map[string]struct{}
-	controlCh    chan controlRequest
-	now          func() time.Time
+	pairingUntil           time.Time
+	pairingTimer           *time.Timer
+	forgotten              map[string]struct{}
+	controlCh              chan controlRequest
+	now                    func() time.Time
+	switch2                *switch2Manager
+	switch2Events          chan switch2Event
+	switch2PausedDiscovery map[string]bool
 
 	statusMu           sync.RWMutex
 	cachedStatus       Status
 	cachedPairingUntil time.Time
+}
+
+func (a *agent) initSwitch2() {
+	if a.switch2Events == nil {
+		a.switch2Events = make(chan switch2Event, 16)
+	}
+	if a.switch2PausedDiscovery == nil {
+		a.switch2PausedDiscovery = map[string]bool{}
+	}
+	if a.switch2 == nil {
+		a.switch2 = newSwitch2Manager(newSwitch2Store(""), a.switch2Events)
+	}
 }
 
 type reconnectResult struct {
@@ -244,6 +262,7 @@ func (a *agent) run(ctx context.Context) error {
 		a.reconnectCancel()
 		a.pairingCancel()
 		a.stopPairingTimer()
+		a.switch2.CloseAll()
 	}()
 	if _, err := a.call(ctx, dbusDest, dbusPath, dbusIface, "Hello", "", nil, 10*time.Second); err != nil {
 		return err
@@ -267,6 +286,8 @@ func (a *agent) run(ctx context.Context) error {
 	a.publishSnapshot()
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	switch2Ticker := time.NewTicker(4 * time.Second)
+	defer switch2Ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -291,15 +312,20 @@ func (a *agent) run(ctx context.Context) error {
 			if err := a.handlePairResult(ctx, result); err != nil {
 				return err
 			}
+		case ev := <-a.switch2Events:
+			a.handleSwitch2Event(ctx, ev)
 		case req := <-a.controlCh:
 			a.handleControl(ctx, req)
 		case <-a.pairingTimerChan():
 			if !a.pairingUntil.IsZero() && !a.clock().Before(a.pairingUntil) {
 				a.pairingUntil = time.Time{}
+				clear(a.switch2PausedDiscovery)
 				a.resetPairingContext(ctx)
 				a.stopDiscoveryAll(ctx)
 				a.publishSnapshot()
 			}
+		case <-switch2Ticker.C:
+			a.trySwitch2Reconnect(ctx)
 		case <-ticker.C:
 			if a.bluezOwner == "" {
 				continue
@@ -444,6 +470,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 		a.devices = map[string]devInfo{}
 		a.configuredAdapters = map[string]struct{}{}
 		a.pendingPairingCancel = map[string]struct{}{}
+		a.switch2PausedDiscovery = map[string]bool{}
 		a.stopPairingTimer()
 		a.pairingUntil = time.Time{}
 		a.resetStaleBondRemovalClaims()
@@ -507,7 +534,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 		}
 		if iface == adapterIface && msg.Path != "" {
 			a.mergeAdapter(msg.Path, props)
-			if adapterNeedsSetup(props, a.pairingActive(a.clock())) {
+			if adapterNeedsSetup(props, a.wantAdapterDiscovery(msg.Path)) {
 				delete(a.configuredAdapters, msg.Path)
 			}
 			a.configure(ctx, msg.Path)
@@ -556,7 +583,7 @@ func (a *agent) configure(ctx context.Context, path string) {
 			}
 		}
 	}
-	wantDiscovery := a.pairingActive(a.clock())
+	wantDiscovery := a.wantAdapterDiscovery(path)
 	info := a.adapters[path]
 	if wantDiscovery {
 		err := a.callVoid(ctx, bluezDest, path, adapterIface, "StartDiscovery", "", nil, 10*time.Second)
@@ -655,6 +682,10 @@ func adapterNeedsSetup(props map[string]any, pairingActive bool) bool {
 }
 
 func (a *agent) act(ctx context.Context, dev devInfo) {
+	if adv, isSwitch2 := parseSwitch2Adv(dev.ManufacturerData); isSwitch2 {
+		a.actSwitch2(ctx, dev, adv)
+		return
+	}
 	what := decide(dev)
 	if what == actionIgnore {
 		return
@@ -734,4 +765,144 @@ func (a *agent) logf(key, format string, args ...any) {
 	}
 	a.logged[key] = now
 	log.Printf(format, args...)
+}
+
+func (a *agent) wantAdapterDiscovery(adapterPath string) bool {
+	if !a.pairingActive(a.clock()) {
+		return false
+	}
+	return !a.switch2PausedDiscovery[adapterPath]
+}
+
+func (a *agent) anyAdapterDiscoveringOrPairing() bool {
+	if a.pairs > 0 || len(a.pendingPairingCancel) > 0 {
+		return true
+	}
+	for _, info := range a.adapters {
+		if info.Discovering {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *agent) connectedClassicGamepadCount() int {
+	n := 0
+	for _, dev := range a.devices {
+		if _, isSw2 := parseSwitch2Adv(dev.ManufacturerData); isSw2 {
+			continue
+		}
+		if dev.Connected && isGamepad(dev) {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *agent) pauseDiscoveryForSwitch2(ctx context.Context, adapterPath string) {
+	info, ok := a.adapters[adapterPath]
+	if !ok || !info.Discovering || a.bluezOwner == "" {
+		return
+	}
+	if err := a.callVoid(ctx, a.bluezOwner, adapterPath, adapterIface, "StopDiscovery", "", nil, 10*time.Second); err != nil && !isStopDiscoveryBenign(err) {
+		a.logf("sw2-stop-disc:"+adapterPath, "bluetooth: pause discovery for switch2 %s: %v", adapterPath, err)
+		return
+	}
+	info.Discovering = false
+	a.adapters[adapterPath] = info
+	if a.switch2PausedDiscovery == nil {
+		a.switch2PausedDiscovery = map[string]bool{}
+	}
+	a.switch2PausedDiscovery[adapterPath] = true
+	delete(a.configuredAdapters, adapterPath)
+}
+
+func (a *agent) actSwitch2(ctx context.Context, dev devInfo, adv switch2Adv) {
+	if a.switch2 == nil || a.isForgotten(dev) {
+		return
+	}
+	addr := deviceAddress(dev)
+	if addr == "" || a.switch2.IsConnected(addr) || a.switch2.IsConnecting(addr) {
+		return
+	}
+	bonded := a.switch2.IsBonded(addr)
+	if !bonded && (!a.pairingActive(a.clock()) || !adv.PairingMode) {
+		return
+	}
+	adapterPath := path.Dir(dev.Path)
+	adapter, ok := a.adapters[adapterPath]
+	if !ok || adapter.Address == "" {
+		return
+	}
+	a.pauseDiscoveryForSwitch2(ctx, adapterPath)
+	workerCtx := a.reconnectCtx
+	if workerCtx == nil {
+		workerCtx = ctx
+	}
+	started := a.switch2.StartConnect(workerCtx, switch2ConnectTarget{
+		Address:     addr,
+		AddressType: dev.AddressType,
+		AdapterMAC:  adapter.Address,
+		AdapterPath: adapterPath,
+		Bond:        adv.PairingMode || !bonded,
+		DialTimeout: 5 * time.Second,
+	}, a.connectedClassicGamepadCount())
+	if !started {
+		delete(a.switch2PausedDiscovery, adapterPath)
+	}
+}
+
+func (a *agent) handleSwitch2Event(ctx context.Context, ev switch2Event) {
+	if ev.Kind == switch2EventAttemptFailed && ev.Err != nil && !errors.Is(ev.Err, context.Canceled) && !errors.Is(ev.Err, context.DeadlineExceeded) {
+		a.logf("sw2:"+ev.Address, "bluetooth: switch2 %s: %v", ev.Address, ev.Err)
+	}
+	if ev.AdapterPath != "" && a.switch2PausedDiscovery[ev.AdapterPath] && a.switch2.ConnectingCount() == 0 {
+		delete(a.switch2PausedDiscovery, ev.AdapterPath)
+		if a.pairingActive(a.clock()) {
+			delete(a.configuredAdapters, ev.AdapterPath)
+			a.configure(ctx, ev.AdapterPath)
+		}
+	}
+	a.publishSnapshot()
+}
+
+func (a *agent) trySwitch2Reconnect(ctx context.Context) {
+	if a.switch2 == nil || a.bluezOwner == "" || a.pairingActive(a.clock()) || a.anyAdapterDiscoveringOrPairing() || a.switch2.ConnectingCount() > 0 {
+		return
+	}
+	rec, ok := a.switch2.NextReconnectTarget()
+	if !ok {
+		return
+	}
+	var chosen adapterInfo
+	found := false
+	for _, info := range a.adapters {
+		if info.Address == "" || !info.Powered {
+			continue
+		}
+		if rec.AdapterAddress != "" && strings.EqualFold(info.Address, rec.AdapterAddress) {
+			chosen = info
+			found = true
+			break
+		}
+		if !found {
+			chosen = info
+			found = true
+		}
+	}
+	if !found {
+		return
+	}
+	workerCtx := a.reconnectCtx
+	if workerCtx == nil {
+		workerCtx = ctx
+	}
+	a.switch2.StartConnect(workerCtx, switch2ConnectTarget{
+		Address:     rec.Address,
+		AddressType: rec.AddressType,
+		AdapterMAC:  chosen.Address,
+		AdapterPath: chosen.Path,
+		Bond:        false,
+		DialTimeout: 2500 * time.Millisecond,
+	}, a.connectedClassicGamepadCount())
 }

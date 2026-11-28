@@ -1,0 +1,427 @@
+package btagent
+
+import (
+	"cmp"
+	"context"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+type switch2EventKind uint8
+
+const (
+	switch2EventConnected switch2EventKind = iota + 1
+	switch2EventDisconnected
+	switch2EventAttemptFailed
+)
+
+type switch2Event struct {
+	Kind        switch2EventKind
+	Address     string
+	AdapterPath string
+	Err         error
+}
+
+type switch2ConnectTarget struct {
+	Address     string
+	AddressType string
+	AdapterMAC  string
+	AdapterPath string
+	Bond        bool
+	DialTimeout time.Duration
+}
+
+type switch2DialFunc func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error)
+type switch2GamepadFunc func(path string) (switch2Gamepad, error)
+
+type switch2ActiveSession struct {
+	cancel context.CancelFunc
+	player int
+}
+
+type switch2Manager struct {
+	store      *switch2Store
+	uinputPath string
+	dial       switch2DialFunc
+	newGamepad switch2GamepadFunc
+	events     chan switch2Event
+
+	mu         sync.Mutex
+	dialMu     sync.Mutex
+	bonded     map[string]switch2BondRecord
+	sessions   map[string]*switch2ActiveSession
+	connecting map[string]context.CancelFunc
+	rrIndex    int
+	closed     bool
+}
+
+func newSwitch2Manager(store *switch2Store, events chan switch2Event) *switch2Manager {
+	if store == nil {
+		store = newSwitch2Store("")
+	}
+	bonded, err := store.load()
+	if err != nil {
+		log.Printf("bluetooth: switch2 state load %s: %v", store.path, err)
+	}
+	return &switch2Manager{
+		store:      store,
+		dial:       dialSwitch2L2CAP,
+		newGamepad: openSwitch2UInputGamepad,
+		events:     events,
+		bonded:     bonded,
+		sessions:   map[string]*switch2ActiveSession{},
+		connecting: map[string]context.CancelFunc{},
+	}
+}
+
+func (m *switch2Manager) IsBonded(addr string) bool {
+	if m == nil {
+		return false
+	}
+	addr = strings.ToUpper(strings.TrimSpace(addr))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.bonded[addr]
+	return ok
+}
+
+func (m *switch2Manager) IsConnected(addr string) bool {
+	if m == nil {
+		return false
+	}
+	addr = strings.ToUpper(strings.TrimSpace(addr))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.sessions[addr]
+	return ok
+}
+
+func (m *switch2Manager) IsConnecting(addr string) bool {
+	if m == nil {
+		return false
+	}
+	addr = strings.ToUpper(strings.TrimSpace(addr))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.connecting[addr]
+	return ok
+}
+
+func (m *switch2Manager) ConnectingCount() int {
+	if m == nil {
+		return 0
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.connecting)
+}
+
+func (m *switch2Manager) Devices() []DeviceStatus {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := map[string]DeviceStatus{}
+	for addr, rec := range m.bonded {
+		name := rec.Name
+		if name == "" {
+			name = switch2ProName
+		}
+		_, connected := m.sessions[addr]
+		seen[addr] = DeviceStatus{
+			Address:   addr,
+			Name:      name,
+			Kind:      "Gamepad",
+			Connected: connected,
+		}
+	}
+	for addr := range m.sessions {
+		if _, exists := seen[addr]; !exists {
+			seen[addr] = DeviceStatus{
+				Address:   addr,
+				Name:      switch2ProName,
+				Kind:      "Gamepad",
+				Connected: true,
+			}
+		}
+	}
+	out := make([]DeviceStatus, 0, len(seen))
+	for _, d := range seen {
+		out = append(out, d)
+	}
+	return out
+}
+
+func (m *switch2Manager) HasAddress(addr string) bool {
+	if m == nil {
+		return false
+	}
+	addr = strings.ToUpper(strings.TrimSpace(addr))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.bonded[addr]; ok {
+		return true
+	}
+	_, ok := m.sessions[addr]
+	return ok
+}
+
+func (m *switch2Manager) NextReconnectTarget() (switch2BondRecord, bool) {
+	if m == nil {
+		return switch2BondRecord{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || len(m.bonded) == 0 || len(m.connecting) > 0 {
+		return switch2BondRecord{}, false
+	}
+	var addrs []string
+	for addr := range m.bonded {
+		if _, up := m.sessions[addr]; up {
+			continue
+		}
+		addrs = append(addrs, addr)
+	}
+	if len(addrs) == 0 {
+		return switch2BondRecord{}, false
+	}
+	slices.SortFunc(addrs, cmp.Compare[string])
+	idx := m.rrIndex % len(addrs)
+	m.rrIndex = (idx + 1) % len(addrs)
+	return m.bonded[addrs[idx]], true
+}
+
+func (m *switch2Manager) StartConnect(ctx context.Context, target switch2ConnectTarget, basePlayer int) bool {
+	if m == nil {
+		return false
+	}
+	addr := strings.ToUpper(strings.TrimSpace(target.Address))
+	if addr == "" || target.AdapterMAC == "" {
+		return false
+	}
+	target.Address = addr
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false
+	}
+	if _, up := m.sessions[addr]; up {
+		m.mu.Unlock()
+		return false
+	}
+	if _, busy := m.connecting[addr]; busy {
+		m.mu.Unlock()
+		return false
+	}
+	sessCtx, cancel := context.WithCancel(ctx)
+	m.connecting[addr] = cancel
+	if target.AddressType == "" {
+		if rec, ok := m.bonded[addr]; ok {
+			target.AddressType = rec.AddressType
+		}
+	}
+	m.mu.Unlock()
+
+	go m.runConnect(sessCtx, cancel, target, basePlayer)
+	return true
+}
+
+func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.CancelFunc, target switch2ConnectTarget, basePlayer int) {
+	// Serialize LE connection initiation; single-radio adapters fail concurrent dials.
+	m.dialMu.Lock()
+	// Give BlueZ StopDiscovery a moment to settle at HCI level before raw L2CAP connect.
+	settle := time.NewTimer(80 * time.Millisecond)
+	select {
+	case <-sessCtx.Done():
+		settle.Stop()
+		m.dialMu.Unlock()
+		cancel()
+		m.finishConnecting(target.Address)
+		m.emit(switch2Event{Kind: switch2EventAttemptFailed, Address: target.Address, AdapterPath: target.AdapterPath, Err: sessCtx.Err()})
+		return
+	case <-settle.C:
+	}
+
+	conn, resolvedType, err := m.dial(sessCtx, target.AdapterMAC, target.Address, target.AddressType, target.DialTimeout)
+	m.dialMu.Unlock()
+	if err != nil {
+		cancel()
+		m.finishConnecting(target.Address)
+		m.emit(switch2Event{Kind: switch2EventAttemptFailed, Address: target.Address, AdapterPath: target.AdapterPath, Err: err})
+		return
+	}
+
+	gamepad, err := m.newGamepad(m.uinputPath)
+	if err != nil {
+		_ = conn.Close()
+		cancel()
+		m.finishConnecting(target.Address)
+		m.emit(switch2Event{Kind: switch2EventAttemptFailed, Address: target.Address, AdapterPath: target.AdapterPath, Err: err})
+		return
+	}
+
+	player := m.nextPlayer(basePlayer)
+	m.mu.Lock()
+	if m.closed || sessCtx.Err() != nil {
+		m.mu.Unlock()
+		cancel()
+		_ = conn.Close()
+		_ = gamepad.Close()
+		m.finishConnecting(target.Address)
+		m.emit(switch2Event{Kind: switch2EventAttemptFailed, Address: target.Address, AdapterPath: target.AdapterPath, Err: sessCtx.Err()})
+		return
+	}
+	delete(m.connecting, target.Address)
+	m.sessions[target.Address] = &switch2ActiveSession{cancel: cancel, player: player}
+	m.mu.Unlock()
+
+	ready := false
+	err = runSwitch2Session(sessCtx, conn, gamepad, switch2SessionOptions{
+		Address:    target.Address,
+		AdapterMAC: target.AdapterMAC,
+		Player:     player,
+		Bond:       target.Bond,
+	}, func() {
+		ready = true
+		m.saveBond(switch2BondRecord{
+			Address:        target.Address,
+			AdapterAddress: strings.ToUpper(target.AdapterMAC),
+			AddressType:    resolvedType,
+			Name:           switch2ProName,
+			ProductID:      switch2ProProductID,
+		})
+		log.Printf("bluetooth: switch2 %s (%s) ready as player %d", switch2ProName, target.Address, player)
+		m.emit(switch2Event{Kind: switch2EventConnected, Address: target.Address, AdapterPath: target.AdapterPath})
+	})
+
+	cancel()
+	m.mu.Lock()
+	delete(m.sessions, target.Address)
+	m.mu.Unlock()
+
+	if !ready {
+		m.emit(switch2Event{Kind: switch2EventAttemptFailed, Address: target.Address, AdapterPath: target.AdapterPath, Err: err})
+		return
+	}
+	log.Printf("bluetooth: switch2 %s disconnected (%v)", target.Address, err)
+	m.emit(switch2Event{Kind: switch2EventDisconnected, Address: target.Address, AdapterPath: target.AdapterPath, Err: err})
+}
+
+func (m *switch2Manager) finishConnecting(addr string) {
+	m.mu.Lock()
+	delete(m.connecting, addr)
+	m.mu.Unlock()
+}
+
+func (m *switch2Manager) nextPlayer(base int) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	used := map[int]bool{}
+	for _, s := range m.sessions {
+		used[s.player] = true
+	}
+	for p := max(base+1, 1); p <= 4; p++ {
+		if !used[p] {
+			return p
+		}
+	}
+	return 1
+}
+
+func (m *switch2Manager) saveBond(rec switch2BondRecord) {
+	m.mu.Lock()
+	m.bonded[rec.Address] = rec
+	list := m.bondedSliceLocked()
+	m.mu.Unlock()
+	if err := m.store.save(list); err != nil {
+		log.Printf("bluetooth: save switch2 bond %s: %v", rec.Address, err)
+	}
+}
+
+func (m *switch2Manager) Forget(addr string) {
+	if m == nil {
+		return
+	}
+	addr = strings.ToUpper(strings.TrimSpace(addr))
+	m.mu.Lock()
+	sess := m.sessions[addr]
+	connCancel := m.connecting[addr]
+	delete(m.sessions, addr)
+	delete(m.connecting, addr)
+	delete(m.bonded, addr)
+	list := m.bondedSliceLocked()
+	m.mu.Unlock()
+	if connCancel != nil {
+		connCancel()
+	}
+	if sess != nil {
+		sess.cancel()
+	}
+	if err := m.store.save(list); err != nil {
+		log.Printf("bluetooth: save switch2 state after forget %s: %v", addr, err)
+	}
+}
+
+func (m *switch2Manager) CancelConnecting() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(m.connecting))
+	for _, cancel := range m.connecting {
+		if cancel != nil {
+			cancels = append(cancels, cancel)
+		}
+	}
+	m.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+func (m *switch2Manager) CloseAll() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.closed = true
+	cancels := make([]context.CancelFunc, 0, len(m.sessions)+len(m.connecting))
+	for _, cancel := range m.connecting {
+		if cancel != nil {
+			cancels = append(cancels, cancel)
+		}
+	}
+	for _, sess := range m.sessions {
+		cancels = append(cancels, sess.cancel)
+	}
+	m.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+func (m *switch2Manager) bondedSliceLocked() []switch2BondRecord {
+	out := make([]switch2BondRecord, 0, len(m.bonded))
+	for _, rec := range m.bonded {
+		out = append(out, rec)
+	}
+	slices.SortFunc(out, func(a, b switch2BondRecord) int {
+		return cmp.Compare(a.Address, b.Address)
+	})
+	return out
+}
+
+func (m *switch2Manager) emit(ev switch2Event) {
+	if m.events == nil {
+		return
+	}
+	select {
+	case m.events <- ev:
+	default:
+	}
+}
