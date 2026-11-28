@@ -40,6 +40,11 @@ CoreDriverResult MegaDriveDriver::Identify(const CoreDriverContext&, std::uint64
 	identified_ = true;
 	error = Status(true, deadline);
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, Menu720p60Recipe().timing_words, nullptr, deadline);
+	// sys_top clears cfg_set during SET_VIDEOMODE. SET_CONFIG latches the
+	// PLL settings and enables scaler output. Audio powers up attenuated.
+	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x01, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x26, 0}, nullptr, deadline);
+	if (!error.ok()) identified_ = false;
 	return {error, true, "MegaDrive", true};
 }
 

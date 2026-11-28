@@ -39,6 +39,9 @@ int main()
 	wire.match = true;
 	driver.BeginSession();
 	assert(driver.Identify(context, 100).error.ok());
+	assert(wire.requests[wire.requests.size() - 3].front() == 0x20);
+	assert((wire.requests[wire.requests.size() - 2] == std::vector<std::uint16_t>{1, 0}));
+	assert((wire.requests.back() == std::vector<std::uint16_t>{0x26, 0}));
 	assert(driver.Start(context, 100).error.ok());
 	wire.fail_data = true;
 	assert(!driver.LoadMedia({0, 1}, 100).ok());
