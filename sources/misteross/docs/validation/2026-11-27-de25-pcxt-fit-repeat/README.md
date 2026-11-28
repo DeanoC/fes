@@ -39,6 +39,7 @@ lease (`scripts/quartus_jobs.py run --edition pro`).
 | 8 | off (`setarch -R`) | host | 4 | **1 kind** | 2 kinds (2 + 2) |
 | 1 | off | host | 4 | 2 kinds (2 + 2) | follow placement |
 | 1 | off | fixed: Quartus is PID 1 | 4 | 3 kinds (2 + 1 + 1) | follow placement |
+| 1 | off | fixed, and every input mtime pinned | 4 | 2 kinds (3 + 1) | follow placement |
 
 The fixed-PID fits ran under
 `unshare -U -c -p -f --mount-proc setarch x86_64 -R quartus_fit …`. The `-f`
@@ -74,9 +75,12 @@ are enough to change the result.
 - **Seed.** The QSF seed is fixed, and the fitter reads no other seed setting.
 - **Input file timestamps.** Each fit's project is copied with `cp -a`, which
   keeps every file's contents and modification time from the one synthesized
-  source. Every fit therefore read the same bytes with the same mtimes, and the
-  fits still differ. Only change times (ctime) and access times differ between
-  copies. FES couldn't pin ctime even if Quartus read it.
+  source. Only `golden_top.qsf` is rewritten to set the processor count. The
+  last table row also resets that file's mtime to the source's
+  (`touch -r`), so every input file had the same bytes and the same mtime in
+  every fit. Those four fits still gave two placements. Only change times
+  (ctime) and access times differ between copies, and FES couldn't pin ctime
+  even if Quartus read it.
 - **8 parallel processors (#2249).** One processor varies too, so going back to
   one wouldn't make PC/XT repeat. It would also move every DE25 `BUILD_ID`.
 - **ASLR and PID.** Fixing either, or both, still gives differing fits.
