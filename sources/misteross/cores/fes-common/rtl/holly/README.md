@@ -25,11 +25,14 @@ The walker adds the edge and depth increments per sample and waits for
 the tile buffer before issuing another covered fragment.
 
 The setup is a fixed-point subset. The PowerVR's edge and depth setup
-precision, additional depth modes, texture sampling, blending, tile lists,
-and framebuffer writes require further work. Native FP32 DSPs are suitable
+precision, additional depth modes, texture sampling, blending and tile lists
+require further work. Native FP32 DSPs are suitable
 for setup operations where their result matches the PowerVR behavior.
 The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
 the channel-2 and Sort-DMA streams. The opaque top supplies its tile store.
+The framebuffer writer snapshots the programmed window at STARTRENDER,
+applies its clipping and stride, and shares the external PVR memory port
+with CPU and DMA traffic.
 
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/holly test

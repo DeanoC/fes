@@ -396,8 +396,9 @@ uses M20K for a 32×32 RGB565 and reciprocal-depth tile. The opaque renderer
 uses DSP products to set up edge and depth planes, and walks the tile with
 incremental coverage and depth. The combined diagnostic takes TA words
 from channel-2 and Sort-DMA, decodes flat opaque triangles into M20K,
-and streams a 640×480 RGB565 frame at STARTRENDER. The simulator supplies
-ROM, RAM and VRAM.
+and writes a 640×480 RGB565 framebuffer through the shared external PVR
+memory port. The frame-complete interrupt follows the last accepted write.
+The simulator supplies ROM, RAM and an 8 MiB shared VRAM pool.
 
 The standalone [DE25 x87 arithmetic backend](../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,

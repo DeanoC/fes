@@ -12,7 +12,7 @@ module fes_holly_frame #(
     output logic parameter_progress,
     output logic [31:0] parameter_bytes,
     output logic [9:0] primitive_count,
-    output logic frame_valid, frame_done, fault,
+    output logic frame_begin, frame_valid, frame_done, fault,
     input  logic frame_ready,
     output logic [9:0] frame_x,
     output logic [8:0] frame_y,
@@ -46,6 +46,7 @@ module fes_holly_frame #(
                       !(start_pending && ta_idle);
     assign triangle_ready = state == COLLECT && !reset_lists;
     assign fault = ta_fault || frame_fault;
+    assign frame_begin = !reset && state == COLLECT && start_pending && ta_idle && !reset_lists;
 
     fes_holly_ta decoder (
         .clk, .reset(reset || reset_lists), .valid(decoder_valid), .last(ta_last),
@@ -118,8 +119,8 @@ module fes_holly_frame #(
             end
 
             case (state)
-                COLLECT: if (start_pending && ta_idle && !reset_lists) begin
-                    start_pending <= 0;
+                COLLECT: if (frame_begin) begin
+                    start_pending <= start;
                     tile_x <= 0;
                     tile_y <= 0;
                     state <= CLEAR_TILE;

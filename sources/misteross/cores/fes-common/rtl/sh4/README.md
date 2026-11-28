@@ -709,23 +709,29 @@ renderer in one project at 200 MHz. Its reports are in
 streams enter the Holly packet decoder over the existing ready/valid
 interface. Non-TA aperture writes still go to the external VRAM endpoint.
 List completion and frame completion assert the corresponding Holly normal
-interrupts. STARTRENDER starts the scan of the stored primitives.
+interrupts. STARTRENDER starts the scan of the stored primitives and snapshots
+the framebuffer base, stride and clipping registers. The RTL writer sends
+masked RGB565 writes to the 32-bit VRAM aperture through the same memory
+port used for CPU and DMA accesses. Frame completion waits for the last
+write to be accepted.
 
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/sh4 fit-holly
 make -C sources/misteross/cores/fes-common/rtl/sh4 bios-model BIOS_HOLLY=1
 ```
 
-The combined BIOS probe stops after the first full RTL frame. Set
-`BIOS_FRAME_OUT` to save a 640×480 little-endian RGB565 image and
-`BIOS_TA_OUT` to save accepted TA packets as eight hex words per line.
-The simulation supplies BIOS ROM, RAM and VRAM. It writes accepted frame
-pixels into the programmed framebuffer window. The standalone RTL capture
-replay can consume the packet log independently.
+The combined BIOS probe stops after the first full RTL frame by default.
+Set `BIOS_FRAMES` to capture more frames, or set it to zero to keep running
+through the probe's cycle limit. `BIOS_FRAME_OUT` saves a 640×480
+little-endian RGB565 image per frame. `BIOS_TA_OUT` saves accepted TA packets
+as eight hex words per line. The probe supplies separate ROM, main RAM and
+an 8 MiB VRAM pool shared across both VRAM apertures. It checks the RTL
+writes against the rendered pixels without populating the framebuffer
+itself. The internal fit leaves VRAM on the external memory interface.
 
 The fixed-size renderer implements a flat opaque subset and a single
 512-triangle store. Its internal parameter pointer counts reconstructed
 opaque parameters. The external PVR memory interface can still supply
 hardware object-list pointers for experiments that model the whole VRAM
-layout. Region arrays, texturing, blending, and board scanout remain
-outside this diagnostic.
+layout. Region arrays, other pixel formats, texturing, blending and board
+scanout remain outside this diagnostic.

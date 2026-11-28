@@ -131,7 +131,7 @@ module fes_sh4_tb;
         .retired, .retired_pc, .fault, .fault_pc
     );
 
-    logic [48:0] unused_holly_outputs;
+    logic [49:0] unused_holly_outputs;
     fes_sh4_bram_system bram (
         .ddt_valid(1'b0), .ddt_kind(2'b0), .ddt_command(64'b0), .ddt_ready(unused_ddt_ready),
         .device_valid(unused_device_valid), .device_write(unused_device_write), .device_last(unused_device_last),
@@ -139,6 +139,7 @@ module fes_sh4_tb;
         .device_wdata(unused_device_wdata), .device_ready(1'b0), .device_rdata(32'b0),
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
         .pvr_accept(unused_holly_outputs[48]), .holly_frame_valid(unused_holly_outputs[47]),
+        .holly_frame_accept(unused_holly_outputs[49]),
         .holly_frame_done(unused_holly_outputs[46]), .holly_scene_fault(unused_holly_outputs[45]),
         .holly_frame_ready(1'b0), .holly_frame_x(unused_holly_outputs[44:35]),
         .holly_primitive_count(unused_holly_outputs[34:25]), .holly_frame_y(unused_holly_outputs[24:16]),

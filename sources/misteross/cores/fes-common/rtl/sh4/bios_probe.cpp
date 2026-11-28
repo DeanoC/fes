@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -85,9 +86,12 @@ public:
 };
 
 class HollyOutput {
+    struct Framebuffer {
+        uint32_t base = 0, stride = 0, clip_x = (frame_width - 1) << 16;
+        uint32_t clip_y = (frame_height - 1) << 16;
+    };
     std::vector<uint16_t> pixels_ = std::vector<uint16_t>(frame_width * frame_height);
-    uint32_t base_ = 0, stride_ = 0, clip_x_ = (frame_width - 1) << 16;
-    uint32_t clip_y_ = (frame_height - 1) << 16;
+    Framebuffer programmed_, active_;
     unsigned count_ = 0;
 
     static bool within(unsigned value, uint32_t clip) {
@@ -97,28 +101,50 @@ class HollyOutput {
 public:
     void reg(unsigned word, uint32_t data) {
         switch (word) {
-        case 0x4c / 4: stride_ = data * 8; break;
-        case 0x60 / 4: base_ = data & 0x7ffffc; break;
-        case 0x68 / 4: clip_x_ = data; break;
-        case 0x6c / 4: clip_y_ = data; break;
+        case 0x4c / 4: programmed_.stride = data * 8; break;
+        case 0x60 / 4: programmed_.base = data & 0x7ffffc; break;
+        case 0x68 / 4: programmed_.clip_x = data; break;
+        case 0x6c / 4: programmed_.clip_y = data; break;
+        case 0x14 / 4: active_ = programmed_; break;
         }
     }
 
-    void pixel(unsigned x, unsigned y, uint16_t color, PvrMemory& vram) {
+    void pixel(unsigned x, unsigned y, uint16_t color) {
         pixels_[y * frame_width + x] = color;
         ++count_;
-        if (stride_ && within(x, clip_x_) && within(y, clip_y_)) {
-            const uint32_t address = 0x05000000 | ((base_ + stride_ * y + 2 * x) & 0x7fffff);
-            const unsigned lane = address & 2;
-            vram.access(address & ~3u, true, 3u << lane, uint32_t(color) << (8 * lane));
-        }
     }
 
-    bool finish(unsigned triangles) const {
+    bool finish(unsigned frame_number, unsigned triangles, PvrMemory& vram) {
+        unsigned verified = 0;
+        for (unsigned y = 0; active_.stride && y < frame_height; ++y) {
+            if (!within(y, active_.clip_y))
+                continue;
+            for (unsigned x = 0; x < frame_width; ++x) {
+                if (!within(x, active_.clip_x))
+                    continue;
+                const uint32_t address = 0x05000000 |
+                    ((active_.base + active_.stride * y + 2 * x) & 0x7fffff);
+                const unsigned lane = address & 2;
+                const auto value = uint16_t(vram.access(address & ~3u, false, 0, 0) >> (8 * lane));
+                if (value != pixels_[y * frame_width + x]) {
+                    std::fprintf(stderr, "VRAM readback mismatch at (%u, %u), address %08" PRIx32 "\n",
+                                 x, y, address);
+                    return false;
+                }
+                ++verified;
+            }
+        }
         const auto colored = std::count_if(pixels_.begin(), pixels_.end(), [](auto p) { return p != 0; });
-        std::printf("RTL Holly frame: %u triangles, %u pixels, %zu colored\n",
-                    triangles, count_, static_cast<size_t>(colored));
-        if (const char* path = std::getenv("BIOS_FRAME_OUT")) {
+        uint32_t hash = 2166136261u;
+        for (const auto pixel : pixels_)
+            hash = (hash ^ pixel) * 16777619u;
+        std::printf("RTL Holly frame %u: %u triangles, %u pixels, %zu colored, "
+                    "%u VRAM pixels verified, checksum %08" PRIx32 "\n",
+                    frame_number, triangles, count_, static_cast<size_t>(colored), verified, hash);
+        if (const char* output = std::getenv("BIOS_FRAME_OUT")) {
+            std::string path(output);
+            if (frame_number > 1)
+                path += "." + std::to_string(frame_number);
             std::ofstream frame(path, std::ios::binary);
             for (const auto pixel : pixels_) {
                 frame.put(static_cast<char>(pixel));
@@ -129,7 +155,9 @@ public:
                 return false;
             }
         }
-        return count_ == frame_width * frame_height;
+        const bool complete = count_ == frame_width * frame_height;
+        count_ = 0;
+        return complete;
     }
 };
 
@@ -458,7 +486,16 @@ int main(int argc, char** argv) {
     PvrMemory pvr_memory;
     HollyOutput holly_output;
     std::ofstream ta_capture;
+    unsigned frames = 0, frame_limit = 1;
     if (internal_holly) {
+        if (const char* setting = std::getenv("BIOS_FRAMES")) {
+            const std::string_view value(setting);
+            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), frame_limit);
+            if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) {
+                std::fputs("Expected a nonnegative integer for BIOS_FRAMES\n", stderr);
+                return 2;
+            }
+        }
         if (const char* path = std::getenv("BIOS_TA_OUT")) {
             ta_capture.open(path);
             if (!ta_capture) {
@@ -553,12 +590,15 @@ int main(int argc, char** argv) {
                 report(cycle);
                 return 3;
             }
-            if (cpu.holly_frame_valid)
-                holly_output.pixel(cpu.holly_frame_x, cpu.holly_frame_y, cpu.holly_frame_color, pvr_memory);
+            if (cpu.holly_frame_accept)
+                holly_output.pixel(cpu.holly_frame_x, cpu.holly_frame_y, cpu.holly_frame_color);
             if (cpu.holly_frame_done) {
-                const bool complete = holly_output.finish(cpu.holly_primitive_count);
+                const bool complete = holly_output.finish(++frames, cpu.holly_primitive_count, pvr_memory);
                 report(cycle);
-                return complete ? 0 : 3;
+                if (!complete)
+                    return 3;
+                if (frames == frame_limit)
+                    return 0;
             }
             if (cpu.pvr_render_update) {
                 holly_output.reg(cpu.pvr_render_word, cpu.pvr_render_data);

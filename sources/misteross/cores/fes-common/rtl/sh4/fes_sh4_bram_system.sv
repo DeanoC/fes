@@ -33,7 +33,7 @@ module fes_sh4_bram_system #(
     output logic [28:0] pvr_address,
     output logic [31:0] pvr_data,
     output logic        pvr_accept,
-    output logic        holly_frame_valid, holly_frame_done, holly_scene_fault,
+    output logic        holly_frame_valid, holly_frame_accept, holly_frame_done, holly_scene_fault,
     input  logic        holly_frame_ready,
     output logic [9:0]  holly_frame_x, holly_primitive_count,
     output logic [8:0]  holly_frame_y,
@@ -135,6 +135,10 @@ module fes_sh4_bram_system #(
     logic pvr_pio_selected, pvr_pio_ready, pvr_pio_rvalid, pvr_config_selected, pvr_config_rvalid;
     logic pvr_dma_mem_valid, pvr_dma_mem_write, pvr_dma_mem_last, pvr_dma_mem_ready, peripheral_selected;
     logic [28:0] pvr_dma_mem_address;
+    logic pvr_port_valid, pvr_port_write, pvr_port_pio, pvr_port_last, pvr_port_ready;
+    logic [28:0] pvr_port_address;
+    logic [3:0] pvr_port_mask;
+    logic [31:0] pvr_port_wdata;
     logic [31:0] pvr_pio_rdata, pvr_config_rdata, pvr_dma_mem_wdata, pvr_display_rdata;
     logic pvr_display_selected, pvr_display_rvalid, pvr_irq_vblank_in, pvr_irq_vblank_out, pvr_irq_hblank;
     logic [1:0] unused_pvr_channel;
@@ -304,9 +308,9 @@ module fes_sh4_bram_system #(
         .mem_rvalid(pvr_pio_rvalid), .mem_rdata(pvr_pio_rdata), .pio_timeout(unused_pvr_pio_timeout),
         .dma_valid(pvr_dma_mem_valid), .dma_write(pvr_dma_mem_write), .dma_last(pvr_dma_mem_last),
         .dma_channel(2'b0), .dma_address(pvr_dma_mem_address), .dma_wdata(pvr_dma_mem_wdata),
-        .dma_ready(pvr_dma_mem_ready), .dma_timeout(unused_pvr_dma_timeout), .port_valid(pvr_mem_valid),
-        .port_write(pvr_mem_write), .port_pio(pvr_mem_pio), .port_last(pvr_mem_last), .port_channel(unused_pvr_channel),
-        .port_address(pvr_mem_address), .port_mask(pvr_mem_mask), .port_wdata(pvr_mem_wdata), .port_ready(pvr_mem_ready),
+        .dma_ready(pvr_dma_mem_ready), .dma_timeout(unused_pvr_dma_timeout), .port_valid(pvr_port_valid),
+        .port_write(pvr_port_write), .port_pio(pvr_port_pio), .port_last(pvr_port_last), .port_channel(unused_pvr_channel),
+        .port_address(pvr_port_address), .port_mask(pvr_port_mask), .port_wdata(pvr_port_wdata), .port_ready(pvr_port_ready),
         .port_rdata(pvr_mem_rdata), .port_timeout(5'b0)
     );
 
@@ -403,7 +407,13 @@ module fes_sh4_bram_system #(
 
     if (INTERNAL_HOLLY) begin : renderer
         logic ta_selected, renderer_ready, renderer_progress;
+        logic frame_begin, frame_end, pixel_ready;
+        logic writer_valid, writer_ready, select_writer, port_held, held_writer;
+        logic [28:0] writer_address;
+        logic [3:0] writer_mask;
+        logic [31:0] writer_data;
         logic [4:0] completed_lists;
+        logic [9:0] submitted_primitives;
         logic [31:0] isp_base, opb_init, parameter_bytes;
         assign ta_selected = pvr_address[28:23] inside {6'h20, 6'h24};
         assign pvr_target_ready = ta_selected ? renderer_ready : pvr_ready;
@@ -414,16 +424,45 @@ module fes_sh4_bram_system #(
         assign ta_progress = pvr_ta_progress || renderer_progress;
         assign ta_next_opb = pvr_ta_progress ? pvr_ta_next_opb : opb_init;
         assign ta_itp_current = pvr_ta_progress ? pvr_ta_itp_current : isp_base + parameter_bytes;
+        assign holly_frame_accept = holly_frame_valid && pixel_ready && holly_frame_ready;
+
+        // CPU and DMA accesses share the VRAM endpoint with writeback.
+        // A stalled beat retains its owner and the associated byte lanes.
+        assign select_writer = port_held ? held_writer : writer_valid && !pvr_port_valid;
+        assign pvr_mem_valid = select_writer ? writer_valid : pvr_port_valid;
+        assign pvr_mem_write = select_writer || pvr_port_write;
+        assign pvr_mem_pio = !select_writer && pvr_port_pio;
+        assign pvr_mem_last = select_writer || pvr_port_last;
+        assign pvr_mem_address = select_writer ? writer_address : pvr_port_address;
+        assign pvr_mem_mask = select_writer ? writer_mask : pvr_port_mask;
+        assign pvr_mem_wdata = select_writer ? writer_data : pvr_port_wdata;
+        assign writer_ready = select_writer && pvr_mem_ready;
+        assign pvr_port_ready = !select_writer && pvr_mem_ready;
+
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                port_held <= 0;
+                held_writer <= 0;
+            end else begin
+                port_held <= pvr_mem_valid && !pvr_mem_ready;
+                held_writer <= select_writer;
+            end
+        end
 
         always_ff @(posedge clk) begin
             if (reset) begin
                 isp_base <= 0;
                 opb_init <= 0;
-            end else if (pvr_render_update) begin
-                if (pvr_render_word == 7'h4a)
-                    isp_base <= pvr_render_data;
-                if (pvr_render_word == 7'h59)
-                    opb_init <= pvr_render_data;
+                holly_primitive_count <= 0;
+            end else begin
+                if (frame_begin)
+                    holly_primitive_count <= submitted_primitives;
+                if (pvr_render_update) begin
+                    if (pvr_render_word == 7'h4a)
+                        isp_base <= pvr_render_data;
+                    if (pvr_render_word == 7'h59)
+                        opb_init <= pvr_render_data;
+                end
             end
         end
 
@@ -434,10 +473,20 @@ module fes_sh4_bram_system #(
             .ta_valid(pvr_valid && ta_selected), .ta_last(pvr_last),
             .ta_ready(renderer_ready), .ta_data(pvr_data), .list_done(completed_lists),
             .parameter_progress(renderer_progress), .parameter_bytes,
-            .primitive_count(holly_primitive_count), .fault(holly_scene_fault),
-            .frame_valid(holly_frame_valid), .frame_done(holly_frame_done),
-            .frame_ready(holly_frame_ready), .frame_x(holly_frame_x),
+            .primitive_count(submitted_primitives), .fault(holly_scene_fault),
+            .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
+            .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
             .frame_y(holly_frame_y), .frame_color(holly_frame_color)
+        );
+
+        fes_holly_framebuffer framebuffer (
+            .clk, .reset,
+            .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data[25:0]),
+            .frame_begin, .frame_end, .frame_done(holly_frame_done),
+            .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,
+            .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color),
+            .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
+            .write_mask(writer_mask), .write_data(writer_data)
         );
     end else begin : external_renderer
         logic unused_frame_ready;
@@ -447,7 +496,12 @@ module fes_sh4_bram_system #(
         assign ta_progress = pvr_ta_progress;
         assign ta_next_opb = pvr_ta_next_opb;
         assign ta_itp_current = pvr_ta_itp_current;
-        assign {holly_frame_valid, holly_frame_done, holly_scene_fault, holly_frame_x,
+        assign {pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last,
+                pvr_mem_address, pvr_mem_mask, pvr_mem_wdata} =
+               {pvr_port_valid, pvr_port_write, pvr_port_pio, pvr_port_last,
+                pvr_port_address, pvr_port_mask, pvr_port_wdata};
+        assign pvr_port_ready = pvr_mem_ready;
+        assign {holly_frame_valid, holly_frame_accept, holly_frame_done, holly_scene_fault, holly_frame_x,
                 holly_primitive_count, holly_frame_y, holly_frame_color} = '0;
     end
 
