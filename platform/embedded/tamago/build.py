@@ -248,7 +248,14 @@ def watchdog_option(program, selected, tenfoot, timeout_sec, clock_hz):
     return timeout_sec, clock_hz
 
 
-def hdmi_option(program, selected, tenfoot, bus, clock_hz=0, addr='', audio=False):
+def hdmi_option(program, profile, selected, tenfoot, bus, clock_hz=0, addr='', audio=False):
+    """Validate opt-in DE25-Nano HDMI TX / HPS I2C flags; dormant without a routed profile.
+
+    Requires the firmware/profile metadata to explicitly declare an `hdmi_i2c`
+    capability binding the selected bus (`owner: "hps-i2c"`, matching `bus`,
+    and `fpga_i2c_excluded: True`) so an unrouted controller cannot probe pins
+    still driven by the FPGA HDMI_I2C_SCL/HDMI_I2C_SDA initializer.
+    """
     if clock_hz is None:
         clock_hz = 0
     if addr is None:
@@ -278,6 +285,12 @@ def hdmi_option(program, selected, tenfoot, bus, clock_hz=0, addr='', audio=Fals
         if parsed_addr not in (0x39, 0x3d):
             raise ValueError('--hdmi-addr must be 0x39 or 0x3d')
         norm_addr = f'0x{parsed_addr:02x}'
+    hdmi_profile = profile.get('hdmi_i2c') if isinstance(profile, dict) else None
+    if not isinstance(hdmi_profile, dict) or hdmi_profile.get('owner') != 'hps-i2c' or hdmi_profile.get('bus') != bus or hdmi_profile.get('fpga_i2c_excluded') is not True:
+        raise ValueError(
+            '--hdmi-* opt-in flags are dormant: the firmware profile must declare '
+            'hdmi_i2c with owner="hps-i2c", matching bus, and fpga_i2c_excluded=true'
+        )
     return bus, clock_hz, norm_addr, audio
 
 
@@ -650,7 +663,7 @@ def build(args):
         getattr(args, 'watchdog_timeout', 0), getattr(args, 'watchdog_clock_hz', 0),
     )
     hdmi_bus, hdmi_clock_hz, hdmi_addr, hdmi_audio = hdmi_option(
-        args.program, selected_programs, tenfoot_serial,
+        args.program, profile, selected_programs, tenfoot_serial,
         getattr(args, 'hdmi_bus', None), getattr(args, 'hdmi_clock_hz', 0),
         getattr(args, 'hdmi_addr', ''), getattr(args, 'hdmi_audio', False),
     )

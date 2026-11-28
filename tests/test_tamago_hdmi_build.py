@@ -14,29 +14,53 @@ def _load_build():
     return module
 
 
+def _routed_profile(bus=0):
+    return {'hdmi_i2c': {'owner': 'hps-i2c', 'bus': bus, 'fpga_i2c_excluded': True}}
+
+
 class TamagoHDMIBuildOptionTests(unittest.TestCase):
     def test_hdmi_option_validation(self):
         build = _load_build()
-        self.assertEqual(build.hdmi_option('probe', False, False, None, 0, '', False), (None, 0, '', False))
-        self.assertEqual(build.hdmi_option('display', False, False, 0, 0, '', False), (0, 0, '', False))
-        self.assertEqual(build.hdmi_option('fpgaload', True, True, 4, 100_000_000, '0X3D', True), (4, 100_000_000, '0x3d', True))
+        # Default (no --hdmi-* flags) succeeds with any/absent profile.
+        self.assertEqual(build.hdmi_option('probe', None, False, False, None, 0, '', False), (None, 0, '', False))
+        self.assertEqual(build.hdmi_option('display', {}, False, False, None, 0, '', False), (None, 0, '', False))
 
+        # Valid opt-in with routed HPS-I2C profile and FPGA I2C owner excluded.
+        self.assertEqual(
+            build.hdmi_option('display', _routed_profile(0), False, False, 0, 0, '', False),
+            (0, 0, '', False),
+        )
+        self.assertEqual(
+            build.hdmi_option('fpgaload', _routed_profile(4), True, True, 4, 100_000_000, '0X3D', True),
+            (4, 100_000_000, '0x3d', True),
+        )
+
+        # Reject invalid programs, partial/out-of-range flags, or unrouted/FPGA-owned profiles.
+        routed0 = _routed_profile(0)
         bad_cases = [
-            ('probe', True, True, 0, 0, '', False),
-            ('fpgaload', False, True, 0, 0, '', False),
-            ('fpgaload', True, False, 0, 0, '', False),
-            ('display', False, False, None, 100_000_000, '', False),
-            ('display', False, False, None, 0, '0x39', False),
-            ('display', False, False, None, 0, '', True),
-            ('display', False, False, -1, 0, '', False),
-            ('display', False, False, 5, 0, '', False),
-            ('display', False, False, True, 0, '', False),
-            ('display', False, False, 0, 1_000_000, '', False),
-            ('display', False, False, 0, 400_000_001, '', False),
-            ('display', False, False, 0, True, '', False),
-            ('display', False, False, 0, 0, '0x38', False),
-            ('display', False, False, 0, 0, 'nothex', False),
-            ('display', False, False, 0, 0, '', 'yes'),
+            ('probe', routed0, True, True, 0, 0, '', False),
+            ('fpgaload', routed0, False, True, 0, 0, '', False),
+            ('fpgaload', routed0, True, False, 0, 0, '', False),
+            ('display', routed0, False, False, None, 100_000_000, '', False),
+            ('display', routed0, False, False, None, 0, '0x39', False),
+            ('display', routed0, False, False, None, 0, '', True),
+            ('display', _routed_profile(-1), False, False, -1, 0, '', False),
+            ('display', _routed_profile(5), False, False, 5, 0, '', False),
+            ('display', routed0, False, False, True, 0, '', False),
+            ('display', routed0, False, False, 0, 1_000_000, '', False),
+            ('display', routed0, False, False, 0, 400_000_001, '', False),
+            ('display', routed0, False, False, 0, True, '', False),
+            ('display', routed0, False, False, 0, 0, '0x38', False),
+            ('display', routed0, False, False, 0, 0, 'nothex', False),
+            ('display', routed0, False, False, 0, 0, '', 'yes'),
+            # Profile capability enforcement:
+            ('display', None, False, False, 0, 0, '', False),
+            ('display', {}, False, False, 0, 0, '', False),
+            ('display', {'hdmi_i2c': None}, False, False, 0, 0, '', False),
+            ('display', {'hdmi_i2c': {'owner': 'fpga-i2c', 'bus': 0, 'fpga_i2c_excluded': True}}, False, False, 0, 0, '', False),
+            ('display', {'hdmi_i2c': {'owner': 'hps-i2c', 'bus': 1, 'fpga_i2c_excluded': True}}, False, False, 0, 0, '', False),
+            ('display', {'hdmi_i2c': {'owner': 'hps-i2c', 'bus': 0, 'fpga_i2c_excluded': False}}, False, False, 0, 0, '', False),
+            ('display', {'hdmi_i2c': {'owner': 'hps-i2c', 'bus': 0}}, False, False, 0, 0, '', False),
         ]
         for args in bad_cases:
             with self.subTest(args=args):

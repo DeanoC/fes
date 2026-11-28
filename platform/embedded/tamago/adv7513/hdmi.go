@@ -13,6 +13,7 @@ import (
 const (
 	defaultI2CInputClockHz  uint64 = 100_000_000
 	minI2CInputClockHz      uint64 = 2_000_000
+	maxI2CInputClockHz      uint64 = 400_000_000
 	maxAgilex5I2CBus        int    = 4
 	defaultHotplugInterval         = 500 * time.Millisecond
 )
@@ -32,8 +33,8 @@ func ValidateHDMISpec(spec HDMISpec) (HDMISpec, error) {
 	}
 	if spec.ClockHz == 0 {
 		spec.ClockHz = defaultI2CInputClockHz
-	} else if spec.ClockHz < minI2CInputClockHz {
-		return HDMISpec{}, fmt.Errorf("%w: I2C clock %d Hz below %d Hz", ErrInvalidConfig, spec.ClockHz, minI2CInputClockHz)
+	} else if spec.ClockHz < minI2CInputClockHz || spec.ClockHz > maxI2CInputClockHz {
+		return HDMISpec{}, fmt.Errorf("%w: I2C clock %d Hz outside [%d,%d] Hz", ErrInvalidConfig, spec.ClockHz, minI2CInputClockHz, maxI2CInputClockHz)
 	}
 	if spec.MainAddr == 0 {
 		spec.MainAddr = MainMapAddr7Bit

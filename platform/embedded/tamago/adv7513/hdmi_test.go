@@ -55,8 +55,12 @@ func TestParseAndValidateHDMISpec(t *testing.T) {
 		t.Fatalf("unexpected explicit spec: %+v", spec)
 	}
 
-	if spec, enabled, err = adv7513.ParseHDMISpec("4", "", "", "0"); err != nil || !enabled || spec.Bus != 4 || spec.EnableAudio48k {
-		t.Fatalf("bus 4 audio=0 got (%+v, %v, %v)", spec, enabled, err)
+	if spec, enabled, err = adv7513.ParseHDMISpec("4", "400000000", "", "0"); err != nil || !enabled || spec.Bus != 4 || spec.ClockHz != 400_000_000 || spec.EnableAudio48k {
+		t.Fatalf("bus 4 400MHz audio=0 got (%+v, %v, %v)", spec, enabled, err)
+	}
+
+	if _, err := adv7513.ValidateHDMISpec(adv7513.HDMISpec{Bus: 0, ClockHz: 500_000_000}); !errors.Is(err, adv7513.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig above 400MHz, got %v", err)
 	}
 
 	invalidCases := [][4]string{
@@ -67,6 +71,7 @@ func TestParseAndValidateHDMISpec(t *testing.T) {
 		{"5", "", "", ""},
 		{"abc", "", "", ""},
 		{"0", "1000000", "", ""},
+		{"0", "400000001", "", ""},
 		{"0", "notanumber", "", ""},
 		{"0", "", "0", ""},
 		{"0", "", "0x38", ""},
