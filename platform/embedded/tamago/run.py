@@ -127,7 +127,7 @@ def main():
     parser.add_argument("--watchdog-clock-hz", type=int, default=0,
                         help="explicit Agilex 5 L4 watchdog clock frequency in Hz [1000000, 400000000] (requires --watchdog-timeout)")
     parser.add_argument("--hdmi-bus", type=int, default=None,
-                        help="opt-in Agilex 5 DW_apb_i2c bus index [0, 4] for ADV7513 HDMI TX (Nano display or fpgaload --tenfoot-serial)")
+                        help="opt-in Agilex 5 DW_apb_i2c bus index [0, 4] for ADV7513 HDMI TX (Nano display with hdmi_i2c profile; dormant on shipped fpgaload SD profiles)")
     parser.add_argument("--hdmi-clock-hz", type=int, default=0,
                         help="optional Agilex 5 I2C input clock frequency in Hz [2000000, 400000000] (requires --hdmi-bus)")
     parser.add_argument("--hdmi-addr", default="",

@@ -20,3 +20,21 @@ EDID 1.4 / CEA-861 parser over [i2c](../i2c/README.md).
   name, detailed timing descriptors (`PreferredTiming`), CEA VICs
   (`SupportsVIC`), HDMI VSDB physical address, and LPCM audio formats
   (`SupportsAudio48kLPCM`).
+
+## DE25-Nano status (dormant on shipped `fpgaload` SD profiles)
+
+- **`display --hdmi-*`:** Accepts any schema-8 firmware profile explicitly
+  declaring `hdmi_i2c` (`owner: "hps-i2c"`, `bus: 0..4`,
+  `fpga_i2c_excluded: true`).
+- **`fpgaload --hdmi-*` (intentionally dormant):** `fpgaload` builds only from
+  the byte-pinned [sd-profile.json](../../nano/sd-profile.json) or
+  [sd-dma-profile.json](../../nano/sd-dma-profile.json). Neither declares
+  `hdmi_i2c` because matched scanout designs still drive FPGA
+  `HDMI_I2C_SCL`/`HDMI_I2C_SDA`, so every `fpgaload --hdmi-*` opt-in is refused
+  by `hdmi_option` or the byte-exact profile pin in `build.py`
+  (`tests/test_tamago_hdmi_build.py` enforces this refusal).
+- **Fail-closed runtime gate:** Even a hand-linked binary or `FES/BOOT.JSON`
+  override fails closed at runtime in `de25nano.OpenHDMI` (`authorizeHDMII2C`)
+  against the compiled `profileHDMII2C*` constants. Enabling Nano `fpgaload`
+  HDMI requires shipping a source-derived HPS-I2C routed SD profile excluding
+  the FPGA I2C owner.

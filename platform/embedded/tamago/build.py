@@ -280,12 +280,20 @@ def hdmi_profile_constants(profile):
 
 
 def hdmi_option(program, profile, selected, tenfoot, bus, clock_hz=0, addr='', audio=False):
-    """Validate opt-in DE25-Nano HDMI TX / HPS I2C flags; dormant without a routed profile.
+    """Validate opt-in DE25-Nano HDMI TX / HPS I2C flags; dormant on shipped fpgaload SD profiles.
 
     Requires the firmware/profile metadata to explicitly declare an `hdmi_i2c`
     capability binding the selected bus (`owner: "hps-i2c"`, matching `bus`,
     and `fpga_i2c_excluded: True`) so an unrouted controller cannot probe pins
     still driven by the FPGA HDMI_I2C_SCL/HDMI_I2C_SDA initializer.
+
+    `fpgaload` builds only from the byte-exact shipped `nano/sd-profile.json` or
+    `nano/sd-dma-profile.json` (both omit `hdmi_i2c`), so every `fpgaload
+    --hdmi-*` opt-in is intentionally dormant and refused here or by that
+    byte-exact profile pin in `build()` until a source-derived HPS-I2C routed SD
+    profile ships (matching `network_runtime_options`). `display --hdmi-*`
+    accepts any schema-8 profile declaring `hdmi_i2c`. `tests/test_tamago_hdmi_build.py`
+    pins this dormancy; see `adv7513/README.md`.
     """
     if clock_hz is None:
         clock_hz = 0

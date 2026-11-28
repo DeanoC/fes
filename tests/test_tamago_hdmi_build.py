@@ -1,9 +1,13 @@
 """Tests for opt-in DE25-Nano HDMI TX / I2C schema-8 profile & build option validation."""
+import argparse
 import copy
 import importlib.util
 import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -162,6 +166,51 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
                 p = copy.deepcopy(shipped)
                 p['hdmi_i2c'] = cfg
                 self.assertEqual(build.hdmi_profile_constants(p), disabled)
+
+    def test_fpgaload_hdmi_opt_in_is_dormant_on_shipped_sd_profiles(self):
+        build = _load_build()
+        disabled = {
+            'profileHDMII2CEnabled': False,
+            'profileHDMII2COwner': '',
+            'profileHDMII2CBus': -1,
+            'profileHDMII2CFPGAExcluded': False,
+        }
+        profile_paths = [
+            (False, ROOT / 'platform/embedded/nano/sd-profile.json'),
+            (True, ROOT / 'platform/embedded/nano/sd-dma-profile.json'),
+        ]
+        for sd_adma2, profile_file in profile_paths:
+            shipped = json.loads(profile_file.read_text())
+            with self.subTest(sd_adma2=sd_adma2, route='shipped'):
+                build.profile_constants(shipped)
+                self.assertEqual(build.hdmi_profile_constants(shipped), disabled)
+                with self.assertRaisesRegex(ValueError, 'dormant'):
+                    build.hdmi_option('fpgaload', shipped, True, True, 0, 0, '', False)
+
+            routed = _routed(shipped, bus=0)
+            build.profile_constants(routed)
+            self.assertEqual(
+                build.hdmi_option('fpgaload', routed, True, True, 0, 100_000_000, '0x39', False),
+                (0, 100_000_000, '0x39', False),
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                profile_path = Path(tmp) / 'routed-sd-profile.json'
+                profile_path.write_text(json.dumps(routed))
+                output = Path(tmp) / 'never-built'
+                args = argparse.Namespace(
+                    interactive=False, disk=None, qemu=None, display=None,
+                    program='fpgaload', profile=profile_path, package_id=None,
+                    computer_control=True, computer_reload=True, computer_storage_return=True,
+                    selected_programs=True, tenfoot_serial=True,
+                    sd_adma2=sd_adma2,
+                    hdmi_bus=0, hdmi_clock_hz=100_000_000, hdmi_addr='0x39', hdmi_audio=False,
+                    hps_first_project=Path(tmp), output=output,
+                )
+                with self.subTest(sd_adma2=sd_adma2, route='build pin'):
+                    with mock.patch.dict(os.environ, {'FES_EXPERIMENTAL_DE25_EMBEDDED': '1'}):
+                        with self.assertRaisesRegex(ValueError, 'source-derived serial/SD profile'):
+                            build.build(args)
+                    self.assertFalse(output.exists())
 
 
 if __name__ == '__main__':
