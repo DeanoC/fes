@@ -44,6 +44,8 @@ module fes_sh4_icache (
     logic start_array, array_update, array_word_write, array_tag_write;
     logic [31:0] word_q, requested_word;
     logic [18:0] tag_q;
+    logic [15:0] valid_bank_bits;
+    logic [3:0] valid_bank_select;
     logic line_valid_q, use_cache;
     logic [2:0] fill_word;
     logic start_lookup, start_ram_read, fill, last_fill;
@@ -60,6 +62,7 @@ module fes_sh4_icache (
     assign ram_write_addr = array_word_write ? array_address : {index, fill_word};
     assign tag_read_addr = ram_read_addr[10:3];
     assign tag_write_addr = array_tag_write ? array_address[12:5] : index;
+    assign line_valid_q = valid_bank_bits[valid_bank_select];
     assign array_rdata = array_data ? word_q : {3'b0, tag_q, 9'b0, line_valid_q};
     assign fill = state == REPLY && response_valid && use_cache && !flush;
     assign last_fill = fill && fill_word == 3'd7;
@@ -72,12 +75,22 @@ module fes_sh4_icache (
         if (start_ram_read) begin
             word_q <= words[ram_read_addr];
             tag_q <= tags[tag_read_addr];
-            line_valid_q <= valid_lines[tag_read_addr];
+            valid_bank_select <= tag_read_addr[7:4];
         end
         if (fill || array_word_write)
             words[ram_write_addr] <= array_word_write ? array_wdata : response_data;
         if (last_fill || array_tag_write)
             tags[tag_write_addr] <= array_tag_write ? array_wdata[28:10] : pc[28:10];
+    end
+
+    // Read one bit from each bank alongside the M20K lookup. Select the
+    // bank in the tag-check or array-access cycle, without another fetch cycle.
+    for (genvar bank = 0; bank < 16; ++bank) begin : valid_banks
+        wire [15:0] bank_lines = valid_lines[16*bank+:16];
+        always_ff @(posedge clk) begin
+            if (start_ram_read)
+                valid_bank_bits[bank] <= bank_lines[tag_read_addr[3:0]];
+        end
     end
 
     always_ff @(posedge clk) begin

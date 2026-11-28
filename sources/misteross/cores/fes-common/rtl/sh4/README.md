@@ -8,7 +8,9 @@ halfword while the current instruction executes. Sequential register instruction
 with warm cache hits and direct addressing retire every three clocks.
 
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
-and tags use synchronous M20K RAM. A miss fills one line with eight ordered
+and tags use synchronous M20K RAM. The lookup reads a valid bit from each
+of 16 banks alongside the tag and selects the bank during the tag check.
+A miss fills one line with eight ordered
 32-bit reads. Data accesses take priority between refill beats. Fetch redirects
 discard the prefetched instruction and drain any abandoned response. External
 writes accepted from the CPU, including copy-back write-backs, discard the
