@@ -64,6 +64,7 @@ func TestDevelopmentMediaClientRequiresExistingLeaseAndSendsBinding(t *testing.T
 	wantPath, payload = "/v1/development/media-stream", strings.Repeat("x", 512<<10)
 	b.Stream = true
 	status.CorePackage.ActiveInterfaces = append(status.CorePackage.ActiveInterfaces, protocol.RuntimeInterface{ID: protocol.MediaStreamInterface().ID, Major: 1})
+	status.CorePackage.ProgrammingProfile = "mister-megadrive-v1"
 	status.CorePackage.MediaStream = &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: 4 << 20, ChunkBytes: 512}
 	got, err = client.LoadDevelopmentMedia(context.Background(), int64(len(payload)), strings.NewReader(payload), b)
 	if err != nil || !b.Matches(got) || calls != 2 {

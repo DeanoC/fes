@@ -157,8 +157,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   bounded storage up to the host's 32 MiB policy; package capability queries
   report the separately enforced declared core limit: 16 KiB for legacy blob
   1.0, or a safe 32 KiB guarantee for required `fes.media.blob-stream` 1.0
-  alongside required blob 1.0. Stream launch also validates the runtime's
-  observed endpoint limits and package generation. Importing a larger asset
+  alongside required blob 1.0. The `mister-megadrive-v1` profile allows up to
+  4 MiB. Stream launch caps each upload at the smaller of that profile limit
+  and the runtime's observed endpoint maximum, and binds it to the package
+  generation. Importing a larger asset
   does not make it runnable; these software paths do not establish SMS hardware
   or mapper compatibility.
   Library FES Pong packages with the
