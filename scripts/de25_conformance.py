@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import struct
 import subprocess
@@ -547,7 +548,10 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
     def check(name, ok, detail):
         checks[name] = {"ok": bool(ok), "detail": detail}
 
-    variables = {"core_id": core, "package_id": package_id, "stamp": time.strftime("%H%M%S")}
+    # nonce is unique to the run (date, time and random digits) for content
+    # that must never repeat, such as a program saved to a content-addressed shelf.
+    variables = {"core_id": core, "package_id": package_id, "stamp": time.strftime("%H%M%S"),
+                 "nonce": time.strftime("%Y%m%d%H%M%S") + f"{random.randrange(10**6):06d}"}
     session_id = ""
     known_saves: set[str] = set()
     if any("keys" in s for s in steps):

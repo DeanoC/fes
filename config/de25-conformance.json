@@ -71,7 +71,7 @@
             "1",
             "0",
             "e",
-            "text:fes saved {stamp}",
+            "text:fes saved {nonce}",
             "enter"
           ],
           "settle": 2
