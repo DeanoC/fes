@@ -41,8 +41,10 @@ type switch2DialFunc func(ctx context.Context, adapterMAC, deviceMAC, addrType s
 type switch2GamepadFunc func(path string) (switch2Gamepad, error)
 
 type switch2ActiveSession struct {
-	cancel context.CancelFunc
-	player int
+	cancel      context.CancelFunc
+	player      int
+	adapterPath string
+	handshaking bool
 }
 
 type switch2Connecting struct {
@@ -104,8 +106,8 @@ func (m *switch2Manager) IsConnected(addr string) bool {
 	addr = strings.ToUpper(strings.TrimSpace(addr))
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, ok := m.sessions[addr]
-	return ok
+	s, ok := m.sessions[addr]
+	return ok && !s.handshaking
 }
 
 func (m *switch2Manager) IsConnecting(addr string) bool {
@@ -115,8 +117,21 @@ func (m *switch2Manager) IsConnecting(addr string) bool {
 	addr = strings.ToUpper(strings.TrimSpace(addr))
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, ok := m.connecting[addr]
-	return ok
+	if _, ok := m.connecting[addr]; ok {
+		return true
+	}
+	s, ok := m.sessions[addr]
+	return ok && s.handshaking
+}
+
+func (m *switch2Manager) connectingCountLocked() int {
+	n := len(m.connecting)
+	for _, s := range m.sessions {
+		if s.handshaking {
+			n++
+		}
+	}
+	return n
 }
 
 func (m *switch2Manager) ConnectingCount() int {
@@ -125,7 +140,7 @@ func (m *switch2Manager) ConnectingCount() int {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.connecting)
+	return m.connectingCountLocked()
 }
 
 func (m *switch2Manager) ConnectingCountForAdapter(adapterPath string) int {
@@ -137,6 +152,11 @@ func (m *switch2Manager) ConnectingCountForAdapter(adapterPath string) int {
 	n := 0
 	for _, c := range m.connecting {
 		if c.adapterPath == adapterPath {
+			n++
+		}
+	}
+	for _, s := range m.sessions {
+		if s.handshaking && s.adapterPath == adapterPath {
 			n++
 		}
 	}
@@ -155,15 +175,18 @@ func (m *switch2Manager) Devices() []DeviceStatus {
 		if name == "" {
 			name = switch2ProName
 		}
-		_, connected := m.sessions[addr]
+		s := m.sessions[addr]
 		seen[addr] = DeviceStatus{
 			Address:   addr,
 			Name:      name,
 			Kind:      "Gamepad",
-			Connected: connected,
+			Connected: s != nil && !s.handshaking,
 		}
 	}
-	for addr := range m.sessions {
+	for addr, s := range m.sessions {
+		if s.handshaking {
+			continue
+		}
 		if _, exists := seen[addr]; !exists {
 			seen[addr] = DeviceStatus{
 				Address:   addr,
@@ -200,7 +223,7 @@ func (m *switch2Manager) NextReconnectTarget() (switch2BondRecord, bool) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || len(m.bonded) == 0 || len(m.connecting) > 0 {
+	if m.closed || len(m.bonded) == 0 || m.connectingCountLocked() > 0 {
 		return switch2BondRecord{}, false
 	}
 	var addrs []string
@@ -320,7 +343,7 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 		return
 	}
 	delete(m.connecting, target.Address)
-	m.sessions[target.Address] = &switch2ActiveSession{cancel: cancel, player: player}
+	m.sessions[target.Address] = &switch2ActiveSession{cancel: cancel, player: player, adapterPath: target.AdapterPath, handshaking: true}
 	m.mu.Unlock()
 
 	var saveErr error
@@ -352,6 +375,11 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 			cancel()
 			return
 		}
+		m.mu.Lock()
+		if s := m.sessions[target.Address]; s != nil {
+			s.handshaking = false
+		}
+		m.mu.Unlock()
 		if stopPairWatch != nil {
 			stopPairWatch()
 		}
@@ -484,6 +512,11 @@ func (m *switch2Manager) CancelConnecting() {
 	for _, entry := range m.connecting {
 		if entry.cancel != nil {
 			cancels = append(cancels, entry.cancel)
+		}
+	}
+	for _, sess := range m.sessions {
+		if sess.handshaking && sess.cancel != nil {
+			cancels = append(cancels, sess.cancel)
 		}
 	}
 	m.mu.Unlock()

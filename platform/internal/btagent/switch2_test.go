@@ -1200,6 +1200,110 @@ func TestSwitch2PauseDiscoveryFailurePerAdapterRestoreAndForgetError(t *testing.
 			t.Fatalf("expected empty switch2 store on disk, got (%v, %v)", reloaded, err)
 		}
 	})
+
+	t.Run("same-adapter handshaking session keeps discovery paused until ready", func(t *testing.T) {
+		const addrA = "AA:BB:CC:DD:EE:01"
+		const addrB = "AA:BB:CC:DD:EE:02"
+		server, client := net.Pipe()
+		defer server.Close()
+		defer client.Close()
+
+		var mu sync.Mutex
+		var startedPaths []string
+		go func() {
+			defer server.Close()
+			r := bufio.NewReader(server)
+			if line, err := r.ReadString('\n'); err != nil || !strings.Contains(line, "AUTH EXTERNAL") {
+				return
+			}
+			if _, err := server.Write([]byte("OK 00112233445566778899aabbccddeeff\r\n")); err != nil {
+				return
+			}
+			if begin, err := r.ReadString('\n'); err != nil || begin != "BEGIN\r\n" {
+				return
+			}
+			var serial uint32
+			next := func() uint32 { serial++; return serial }
+			for {
+				msg, err := readMessage(server)
+				if err != nil {
+					return
+				}
+				if msg.Member == "StartDiscovery" {
+					mu.Lock()
+					startedPaths = append(startedPaths, msg.Path)
+					mu.Unlock()
+				}
+				_ = writeMessage(server, &Message{Type: msgMethodReturn, Serial: next(), ReplySerial: msg.Serial}, nil)
+			}
+		}()
+
+		b, err := handshake(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go b.readLoop()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		mgr := &switch2Manager{
+			store:      newSwitch2Store(filepath.Join(t.TempDir(), "switch2.json")),
+			bonded:     map[string]switch2BondRecord{},
+			connecting: map[string]switch2Connecting{},
+			sessions: map[string]*switch2ActiveSession{
+				addrA: {cancel: func() {}, player: 1, adapterPath: "/org/bluez/hci0", handshaking: true},
+			},
+		}
+		if !mgr.IsConnecting(addrA) || mgr.IsConnected(addrA) {
+			t.Fatalf("expected handshaking session A IsConnecting=true IsConnected=false (connecting=%v connected=%v)", mgr.IsConnecting(addrA), mgr.IsConnected(addrA))
+		}
+		if got := mgr.ConnectingCountForAdapter("/org/bluez/hci0"); got != 1 {
+			t.Fatalf("ConnectingCountForAdapter(hci0) = %d, want 1", got)
+		}
+		if devs := mgr.Devices(); len(devs) != 0 {
+			t.Fatalf("expected pre-ready handshaking session excluded from Devices(), got %+v", devs)
+		}
+
+		a := &agent{
+			bus:        b,
+			bluezOwner: ":1.1",
+			adapters: map[string]adapterInfo{
+				"/org/bluez/hci0": {Path: "/org/bluez/hci0", Powered: true},
+			},
+			pairingUntil:           time.Now().Add(30 * time.Second),
+			configuredAdapters:     map[string]struct{}{},
+			logged:                 map[string]time.Time{},
+			switch2PausedDiscovery: map[string]bool{"/org/bluez/hci0": true},
+			switch2:                mgr,
+		}
+
+		// Second controller on the same adapter fails while A is still handshaking: must keep discovery paused.
+		a.handleSwitch2Event(ctx, switch2Event{Kind: switch2EventAttemptFailed, Address: addrB, AdapterPath: "/org/bluez/hci0", Err: errors.New("timeout")})
+		if !a.switch2PausedDiscovery["/org/bluez/hci0"] {
+			t.Fatal("expected hci0 discovery to stay paused while session A is handshaking")
+		}
+		mu.Lock()
+		beforeCount := len(startedPaths)
+		mu.Unlock()
+		if beforeCount != 0 {
+			t.Fatalf("expected no StartDiscovery before session A finishes handshaking, got %v", startedPaths)
+		}
+
+		// Session A finishes handshaking -> ConnectingCountForAdapter drops to 0 and discovery resumes.
+		mgr.mu.Lock()
+		mgr.sessions[addrA].handshaking = false
+		mgr.mu.Unlock()
+		a.handleSwitch2Event(ctx, switch2Event{Kind: switch2EventConnected, Address: addrA, AdapterPath: "/org/bluez/hci0"})
+		if a.switch2PausedDiscovery["/org/bluez/hci0"] {
+			t.Fatal("expected hci0 paused flag cleared once session A completed handshake")
+		}
+		mu.Lock()
+		afterPaths := append([]string(nil), startedPaths...)
+		mu.Unlock()
+		if len(afterPaths) != 1 || afterPaths[0] != "/org/bluez/hci0" {
+			t.Fatalf("StartDiscovery restored on %v, want [/org/bluez/hci0]", afterPaths)
+		}
+	})
 }
 
 func waitCond(t *testing.T, label string, cond func() bool) {
