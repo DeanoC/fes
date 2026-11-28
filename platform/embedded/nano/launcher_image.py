@@ -21,6 +21,7 @@ CONTROL = {'FES/CORESEL.JSN', 'FES/UI.JSON', 'FES/INSTALL.JSN',
            'FES/MENU.FCP', 'FES/MENU.JSN', 'FES/MENUSEL.JSN', 'FES/PREFS.JSON'}
 PROTECTED = {'u-boot.itb', 'FES/RECOVERY.JSON', EXPERIMENTAL_FILE, 'FES/BOOTCHAIN.JSON'}
 AGENT_CONFIG = 'FES/AGENT.JSN'
+BOOT_SEED = 'FES/BOOTSEED.BIN'
 
 
 def regular(path, limit):
@@ -97,11 +98,15 @@ def staging(directory):
                 not isinstance(cfg['token'], str) or not re.fullmatch(r'[a-zA-Z0-9._~+/-]+=*', cfg['token'])):
             raise ValueError('invalid FogCast agent provisioning')
         required.add(AGENT_CONFIG)
+        if BOOT_SEED in payload:
+            if len(payload[BOOT_SEED]) != 32 or not any(payload[BOOT_SEED]):
+                raise ValueError('invalid boot seed')
+            required.add(BOOT_SEED)
     for program in catalog['programs']:
         if not isinstance(program, dict) or not isinstance(program.get('files'), dict):
             raise ValueError('complete install source file inventory required')
         for name, expected in program['files'].items():
-            if (name not in payload or name in CONTROL or name.casefold() == AGENT_CONFIG.casefold() or
+            if (name not in payload or name in CONTROL or name.casefold() in (AGENT_CONFIG.casefold(), BOOT_SEED.casefold()) or
                     hashlib.sha256(payload[name]).hexdigest() != expected):
                 raise ValueError('staged install input differs')
             required.add(name)

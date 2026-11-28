@@ -36,6 +36,7 @@ var (
 // This owner is captured under the original accepted cold context, before USB,
 // SD or menu ownership. A source/catalogue cannot select or replace it.
 var programNetworkBootOwner uint64
+var programCardBootID string
 var programWallClock *rtc.Clock
 
 func parseProgramNetworkSpec() (network.StartupSpec, error) {
@@ -104,10 +105,12 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 			return func() {}, nil
 		}
 	}
-	var bootID string
+	bootID := programCardBootID
 	if provision != nil {
-		if id := de25nano.BootID(); id != ([16]byte{}) {
-			bootID = uuid.UUID(id).String()
+		if bootID == "" {
+			if id := de25nano.BootID(); id != ([16]byte{}) {
+				bootID = uuid.UUID(id).String()
+			}
 		}
 		if bootID == "" {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=boot-entropy-unavailable")

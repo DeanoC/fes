@@ -46,8 +46,15 @@ menu export. Keep the resulting staging directory and SD image private.
 The image assembler reserves `FES/AGENT.JSN` for this per-board record.
 Omit the option for a local-only launcher.
 
-The matched Agilex 5 boot firmware opens an SDM crypto session to obtain a
-fresh boot ID. The serial marker `FES_NANO_TRNG ready bytes=128` confirms
+For paired writable cards, staging generates a fresh 32-byte seed in
+`FES/BOOTSEED.BIN`. On startup the launcher rotates the seed and verifies its
+readback before publishing the boot UUID. Stage each card separately. When
+restoring a backup, provision a new seed before booting to avoid replaying a
+previous UUID. The bearer in `FES/AGENT.JSN` still authenticates lease reads.
+
+A board provisioned for Agilex 5 crypto services can also obtain a boot ID
+from the optional SDM entropy provider. The serial marker
+`FES_NANO_TRNG ready bytes=128` confirms
 the boot entropy pool is ready. If the launcher reports
 `boot-entropy-unavailable`, MENU remains usable locally and FogCast discovery
 is disabled for that boot.
@@ -56,8 +63,9 @@ On an Ethernet-enabled launcher, FogCast browses `_fogcast._tcp.local.`
 when a bound target's address changes. It authenticates health, matches the
 target UUID, then reads `/v1/kit/lease` and `/v1/status`. The local launcher
 reports owner `native-tenfoot`. On the matched C64 PIO build, select
-`--paired-ethernet --network-dhcp` in the SDK and `--nano-sdm-trng` and
-`--nano-mac-menu-supplier` in the matched boot chain for discovery in MENU.
+`--paired-ethernet --network-dhcp` in the SDK and `--nano-mac-menu-supplier` in the matched
+boot chain for discovery in MENU. Use the writable storage plan for a saved
+seed, or select `--nano-sdm-trng` on boards with SDM crypto access.
 For reads during play, also select `--c64-network-scope` in the SDK and
 `--nano-mac-c64-scope-supplier` in the boot chain. This binds access to the
 fitted C64 package and an advancing CPU fetch counter. A host can then observe

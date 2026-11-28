@@ -126,7 +126,7 @@ func decodeProgramSelectionMode(ctx context.Context, data []byte, allowEmpty boo
 
 // Boot choices and installed entries use the same request decoder.
 func validProgramFile(name string) bool {
-	return name != "." && fs.ValidPath(name) && !strings.EqualFold(name, agentapi.ProvisioningPath)
+	return name != "." && fs.ValidPath(name) && !strings.EqualFold(name, agentapi.ProvisioningPath) && !strings.EqualFold(name, packagestore.BootSeedPath)
 }
 
 func requestForProgramChoice(p programChoice) (packagestore.Request, error) {

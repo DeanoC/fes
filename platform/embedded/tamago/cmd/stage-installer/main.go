@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
+	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
 )
 
 type selections []string
@@ -69,6 +71,11 @@ func run() error {
 		if _, err := agentapi.ParseProvisioning(raw); err != nil {
 			return fmt.Errorf("invalid FogCast agent provisioning")
 		}
+		seed := make([]byte, packagestore.BootSeedBytes)
+		if _, err := rand.Read(seed); err != nil {
+			return err
+		}
+		files[packagestore.BootSeedPath] = seed
 		files[agentapi.ProvisioningPath] = raw
 	}
 	if err = os.Mkdir(*output, 0700); err != nil {

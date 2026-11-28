@@ -78,6 +78,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	paired := expectedCompiledMenuProgram != ""
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	startup, err := nativefabric.ReadProgramStartup(ctx, store, programWritableStorageSelected, paired)
+	if err == nil && startup.Agent != nil && programWritableStorageSelected && de25nano.NetworkEnabled() {
+		id, seedErr := store.RotateBootID(ctx)
+		if seedErr == nil {
+			programCardBootID = id.String()
+			fmt.Println("FES_NATIVE_BOOT_ID_SOURCE saved-card-seed")
+		} else if _, leaseErr := store.ActiveReceipt(); leaseErr != nil {
+			err = leaseErr
+		}
+	}
 	var disks *nativefabric.ProgramC64DiskSet
 	if err == nil && expectedC64DiskSwap == "1" {
 		disks, err = nativefabric.ReadProgramC64DiskSet(ctx, store, startup.Entries)
