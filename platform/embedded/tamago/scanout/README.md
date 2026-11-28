@@ -1,7 +1,7 @@
 # Scanout presenters and owned menu display
 
 `scanout` provides the bounded CPU pixel copier (RGBA to little-endian
-XRGB8888, 4-row cooperative yield chunks) shared by QEMU `ramfb` and the
+XRGB8888, 4-row writes with timed cooperative yields) shared by QEMU `ramfb` and the
 DE25-Nano display paths, plus the owned double-buffered menu presenter and
 legacy diagnostic window reader.
 

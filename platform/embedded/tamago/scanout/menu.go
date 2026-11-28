@@ -100,11 +100,12 @@ type MenuPresenter struct {
 }
 
 type menuOperation struct {
-	m           *MenuPresenter
-	ctx         context.Context
-	start, last time.Time
-	timeout     time.Duration
-	failure     MenuFailure
+	m                  *MenuPresenter
+	ctx                context.Context
+	start, last        time.Time
+	timeout            time.Duration
+	copyTime, ownsTime time.Duration
+	failure            MenuFailure
 }
 type menuMemory struct {
 	m    *MenuPresenter
@@ -134,6 +135,7 @@ func (v menuMemory) Publish() error {
 	if err := o.check(); err != nil {
 		return err
 	}
+	o.copyTime = o.last.Sub(o.start)
 	o.failure.Stage = "publish"
 	if err := v.m.hooks.Memory.Publish(); err != nil {
 		return err
@@ -230,6 +232,7 @@ func (o *menuOperation) check() error {
 	if o.m.hooks.Memory.Size() != MenuArenaBytes {
 		return ErrReaderIdentity
 	}
+	before := o.last
 	if err := o.m.hooks.Owns(); err != nil {
 		return err
 	}
@@ -240,7 +243,9 @@ func (o *menuOperation) check() error {
 	if err := o.m.context.Err(); err != nil {
 		return err
 	}
-	return o.checkTime()
+	err := o.checkTime()
+	o.ownsTime += o.last.Sub(before)
+	return err
 }
 
 func (o *menuOperation) checkTime() error {
@@ -249,7 +254,7 @@ func (o *menuOperation) checkTime() error {
 		return fmt.Errorf("%w: clock moved backwards by %s", ErrReaderLimit, o.last.Sub(now))
 	}
 	if elapsed := now.Sub(o.start); elapsed >= o.timeout {
-		return fmt.Errorf("%w: %s deadline %s, elapsed %s, copied %d bytes, polls %d", ErrReaderLimit, o.failure.Stage, o.timeout, elapsed, o.failure.CopiedBytes, o.failure.Polls)
+		return fmt.Errorf("%w: %s deadline %s, elapsed %s, copy %s, ownership %s, copied %d bytes, polls %d", ErrReaderLimit, o.failure.Stage, o.timeout, elapsed, o.copyTime, o.ownsTime, o.failure.CopiedBytes, o.failure.Polls)
 	}
 	o.last = now
 	return nil
@@ -262,6 +267,7 @@ func (o *menuOperation) phase(timeout time.Duration) error {
 		return err
 	}
 	o.start, o.timeout = o.last, timeout
+	o.ownsTime = 0
 	return nil
 }
 func (o *menuOperation) Read32(offset uint32) (uint32, error) {

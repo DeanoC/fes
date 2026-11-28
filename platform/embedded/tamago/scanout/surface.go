@@ -13,6 +13,7 @@ import (
 	"math/bits"
 	"runtime"
 	"sync"
+	"time"
 )
 
 // Memory must be dedicated, pinned, CPU-writable Normal noncacheable memory
@@ -126,8 +127,14 @@ func (s *Surface) presentRegionLocked(frame *image.RGBA, rect image.Rectangle) e
 	w := rect.Dx()
 	rowBytes := w * 4
 	contiguous := w == s.width && s.stride == s.width*4
+	// Four rows bound every write. Schedule other runnable workers by
+	// elapsed time so an idle network poller cannot take a turn per write.
+	nextYield := time.Now()
 	for y := rect.Min.Y; y < rect.Max.Y; y += 4 {
-		runtime.Gosched()
+		if !time.Now().Before(nextYield) {
+			runtime.Gosched()
+			nextYield = time.Now().Add(time.Millisecond * 8)
+		}
 		rows := min(4, rect.Max.Y-y)
 		for row := 0; row < rows; row++ {
 			src := frame.Pix[(y+row)*frame.Stride+rect.Min.X*4:]
