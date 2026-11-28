@@ -51,6 +51,7 @@ module fes_sh4_fp_arithmetic (
     logic [10:0] a_exponent, b_exponent, max_exponent;
     logic [52:0] a_sig, b_sig;
     logic a_sign, b_sign;
+    logic b_exponent_greater, exponents_equal, b_fraction_greater;
     logic b_larger, negative, subtract_magnitude;
     logic [5:0] distance;
     logic [10:0] exp_result;
@@ -107,8 +108,6 @@ module fes_sh4_fp_arithmetic (
         return result_wide ? {sign_bit, exponent, fraction} : {32'b0, sign_bit, exponent[7:0], fraction[51:29]};
     endfunction
 
-    assign input_wide = wide && transfer != TO_DOUBLE;
-    assign result_wide = wide && transfer != TO_SINGLE;
     assign input_max_exponent = input_wide ? 11'd2047 : 11'd255;
     assign max_exponent = result_wide ? 11'd2047 : 11'd255;
     assign a_exponent = input_wide ? a_bits[62:52] : {3'b0, a_bits[30:23]};
@@ -130,7 +129,7 @@ module fes_sh4_fp_arithmetic (
     assign compare_greater = compare_a_sign != compare_b_sign ? !compare_a_sign :
                              compare_a_sign ? compare_a < compare_b : compare_a > compare_b;
 
-    assign b_larger = {b_exponent, b_sig} > {a_exponent, a_sig};
+    assign b_larger = b_exponent_greater || (exponents_equal && b_fraction_greater);
     assign exp_distance = b_larger ? b_exponent - a_exponent : a_exponent - b_exponent;
     assign fine_shifted = distance == 0 || transfer == TO_INT ? small_sig >> distance[2:0] : (small_sig >> distance[2:0]) |
                           {55'b0, |(small_sig[7:0] & (8'hff >> (4'd8 - {1'b0, distance[2:0]})))};
@@ -154,7 +153,7 @@ module fes_sh4_fp_arithmetic (
     assign bias = wide ? 11'd1023 : 11'd127;
     assign root_biased_exponent = {1'b0, a_exponent[10:1]} + {1'b0, bias[10:1]} + {10'b0, a_exponent[0]};
     assign quotient_exponent = $signed({2'b0, a_exponent}) - $signed({2'b0, b_exponent}) +
-                               $signed({2'b0, bias}) - $signed({12'b0, a_sig < b_sig});
+                               $signed({2'b0, bias}) - $signed({12'b0, b_fraction_greater});
 
     // A restoring quotient or square-root digit uses a registered
     // trial subtraction. The following cycle accepts or restores it.
@@ -208,11 +207,18 @@ module fes_sh4_fp_arithmetic (
             IDLE: if (start) begin
                 a_bits <= lhs;
                 b_bits <= rhs;
+                input_wide <= wide && transfer != TO_DOUBLE;
+                result_wide <= wide && transfer != TO_SINGLE;
                 causes <= 0;
                 digit_root <= square_root || reciprocal_root;
                 state <= CLASSIFY;
             end
             CLASSIFY: begin
+                // Register the independent magnitude comparisons before
+                // selecting the operand and exponent for alignment.
+                b_exponent_greater <= b_exponent > a_exponent;
+                exponents_equal <= b_exponent == a_exponent;
+                b_fraction_greater <= b_sig[51:0] > a_sig[51:0];
                 normal_operands <= digit_root ? a_class == NORMAL && !a_sign :
                                    transfer == FROM_INT || (transfer == TO_SINGLE && a_class == NORMAL) ||
                                    (transfer == ARITHMETIC && a_class == NORMAL && b_class == NORMAL);
@@ -487,7 +493,7 @@ module fes_sh4_fp_arithmetic (
                 negative <= a_sign ^ b_sign;
                 product_exponent <= quotient_exponent;
                 divisor <= b_sig;
-                remainder <= a_sig < b_sig ? {3'b0, a_sig, 1'b0} : {4'b0, a_sig};
+                remainder <= b_fraction_greater ? {3'b0, a_sig, 1'b0} : {4'b0, a_sig};
                 digit_value <= 0;
                 digits_left <= wide ? 6'd55 : 6'd26;
                 state <= DIGIT_TEST;

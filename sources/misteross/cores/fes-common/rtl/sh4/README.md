@@ -135,7 +135,10 @@ from a delay-slot FPU-disable exception (0x820). The handler may clear FD
 in SSR and use RTE to retry.
 
 FADD, FSUB, FMUL, FDIV, and FSQRT share classification, rounding, and
-result packing for single and double precision. FMUL uses registered
+result packing for single and double precision. Classification registers
+the exponent and significand comparisons before selecting the add/subtract
+alignment operands. Division reuses the significand comparison for its
+initial quotient scaling. FMUL uses registered
 18-bit DSP partial products and carry propagation between their columns.
 FDIV and FSQRT use a restoring digit step with a registered trial
 subtraction. Single precision generates 26 quotient or root bits, and
