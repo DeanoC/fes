@@ -26,6 +26,11 @@ const (
 
 	IRQUSB0       uint32 = 125 // SPI 93  (DWC2 USB0)
 	IRQSDMMC      uint32 = 128 // SPI 96  (Cadence SDHCI)
+	IRQI2C0       uint32 = 135 // SPI 103 (DW APB I2C0)
+	IRQI2C1       uint32 = 136 // SPI 104 (DW APB I2C1)
+	IRQI2C2       uint32 = 137 // SPI 105 (DW APB I2C2)
+	IRQI2C3       uint32 = 138 // SPI 106 (DW APB I2C3)
+	IRQI2C4       uint32 = 139 // SPI 107 (DW APB I2C4)
 	IRQUART0      uint32 = 140 // SPI 108 (UART0)
 	IRQUART1      uint32 = 141 // SPI 109 (UART1)
 	IRQTimerL4SP0 uint32 = 145 // SPI 113 (DW APB timer 0)

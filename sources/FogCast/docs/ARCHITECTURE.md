@@ -193,12 +193,16 @@ remain unqualified.
 
 `App.SetBluetooth` attaches an optional local `BluetoothController` before
 startup, surfacing a Settings › Bluetooth section only on platforms that provide
-one (for example the bare-metal DE25-Nano multi-input USB/Bluetooth hub).
+one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
+talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair controller` requires confirmation before opening a bounded 30-second SSP
-pairing window. The bare-metal adapter connects only to Peripheral-class
-joystick and gamepad candidates; paired controllers use a two-press Forget
-confirmation with bond-save state surfaced in the Settings footer.
+`Pair controller` requires confirmation before opening a bounded 30-second
+pairing window (SSP on DE25-Nano; BlueZ discovery and gamepad-policy pairing in
+`fes-bluetooth` on Linux kits, where bonded pads still auto-reconnect when idle).
+Both adapters admit only controller/gamepad candidates, and paired controllers
+use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
+during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
+bond-save state surfaced in the Settings footer on DE25-Nano).
 
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
@@ -1539,7 +1543,9 @@ still fail the refresh. Optional rear-socket bus 1.0 and
 2.0 are supported; expansion readiness uses the same exact-package/version
 admission as library selection and launch. The projection validates each
 expansion against its exact installed shell, and includes ordinary session
-status separately. `expansion_selection` on that response says whether this
+status separately. The empty expansion shelf and import action follow the
+selected package's socket support; a package without a socket shows expansions
+as unavailable. `expansion_selection` on that response says whether this
 listener accepts the single-entry next-start PUT. Fit/remove use the existing
 compare-and-swap expansion selection API, including from a paired kit when
 the flag is true. An older paired host omits the flag and the kit stays
@@ -3902,6 +3908,9 @@ bits are Up, Down, Left, Right, A, B, Select, Start; keypad bits are 0–9, `*`,
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.
+The agent serializes its local socket binds when temporarily changing the
+process umask, so concurrent input, control and software socket startup cannot
+restore another listener's temporary mask as the agent's permanent mask.
 For observed `fes.coleco`, `fes.sms` and `fes.sg1000` with active `fes.keyboard`
 1.0, the agent maps kit-local pad directions, left stick and A (plus Coleco B)
 onto that keyboard matrix. Each physical pad retains its own buttons and axes;
@@ -3969,7 +3978,12 @@ lifecycle lock, and holds the admission until the write ends. The owning host
 requests keyboard admission against the attached input session and its exact
 runtime instance, package and core generation using the execution lease token.
 The instance is carried from the attachment offer; a later runtime cannot
-inherit an admission even if its package and generation match. The host retries
+inherit an admission even if its package and generation match. For a kit-local
+host lease (which has no remote input attachment), v2 `BEGIN` admits the local
+lease directly and binds the observed HID generation on the target unless an
+uncertain local HID contribution is still awaiting retirement; non-local hosts
+still require `/v1/input/attach` and `/v1/input/local-keyboard` to bind and
+admit the HID sink. The host retries
 that idempotent request within a bounded interval and reports `local_keyboard`
 as `ready` or `unavailable` in input status. Admission survives remote input
 disconnect or detach for the same execution lease and core; Stop, replacement
@@ -4160,8 +4174,11 @@ media transport; they do not change the selected transport or its size limit.
 A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
 uses the explicit stream transport. Its offline declared safe range is
-1..32768 bytes (32 KiB), not the host's 32 MiB import capacity. No core-ID
-allowlist selects this behavior. Unknown stream versions do not widen legacy
+1..32768 bytes (32 KiB), not the host's 32 MiB import capacity. The one
+exception is the pinned `mister-megadrive-v1` programming profile, whose
+declared range is 1..4194304 bytes (4 MiB) for linear cartridges. The limit
+follows the package's programming profile, never its core ID; every other
+profile keeps the 32 KiB guarantee. No core-ID allowlist selects this behavior. Unknown stream versions do not widen legacy
 delivery. The raw `core-media PATH` CLI and its host development endpoint
 retain their original 16 KiB limit.
 
@@ -4183,7 +4200,10 @@ activation. Status snapshots deep-copy it so callers cannot mutate retained
 media admission through a returned capability pointer. Admission
 requires min=1, max=32768..33554432, chunk=512 and both active interfaces;
 missing or invalid observation fails closed. FogCast still caps selection and
-delivery at the declared 32768-byte guarantee even if an endpoint reports more.
+delivery at the declared guarantee even if an endpoint reports more: 32768
+bytes by default, or 4194304 bytes (4 MiB) for the pinned `mister-megadrive-v1`
+profile. The effective limit is the smaller of that profile guarantee and the
+endpoint's observed maximum.
 The runtime owns the actual endpoint query and physical transaction. Generated
 constants live in `protocol/internal/generated/fes_simple_computer.go`, retaining
 the shared emitter's `generated` package. The runtime serializer fixture at
@@ -4917,8 +4937,10 @@ snapshot. Capture keeps the FPGA snapshot frozen and dirty until that
 generation-bound acknowledgement succeeds. Capture, import, catalog, or
 acknowledgement failure returns `save_failed` and leaves the play active so Stop
 can be retried; the runtime independently refuses Stop while an unacknowledged
-SAVE remains. The selected core ID is retained with the launched play, so a
-known non-ZX81 library core skips this bookkeeping without another catalog read.
+SAVE remains. The capture directory is set to owner-only mode 0700 before it is
+passed to the runtime, even under a restrictive process umask. The selected core
+ID is retained with the launched play, so a known non-ZX81 library core skips
+this bookkeeping without another catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write
 capability mismatches return `save_failed` with structured expected and observed
 values in the host log. An empty capture means no SAVE is pending. When the

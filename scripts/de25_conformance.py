@@ -3,8 +3,9 @@
 
 hil-de25-core.sh calls this after the core's boot frames, while the session
 is still active.  The steps are data (config/de25-conformance.json): HID key
-taps through the host's confirmed tap, a relative mouse move, and media
-changes through the FogCast CLI with fixtures this tool generates.  A step
+taps through the host's confirmed tap, a relative mouse move, media
+changes through the FogCast CLI with fixtures this tool generates, other
+FogCast CLI commands, and reads from the host API.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, or sound on the kit's HDMI audio capture
@@ -23,6 +24,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
+import re
 import struct
 import subprocess
 import sys
@@ -255,6 +258,7 @@ def load_spec(path: Path = SPEC) -> dict:
             if not interface.startswith(COVERED_PREFIXES) or not isinstance(reason, str) or len(reason) < 20:
                 raise ValueError(f"{core}: not_applicable needs a covered interface and a stated reason")
         names = set()
+        tapes_read = False
         for step in entry["steps"]:
             name = step.get("name")
             if name:
@@ -263,23 +267,34 @@ def load_spec(path: Path = SPEC) -> dict:
                 names.add(name)
             elif "expect" in step:
                 raise ValueError(f"{core}: a step with an expectation needs a name")
-            actions = [k for k in ("keys", "mouse", "media", "cli") if k in step]
+            actions = [k for k in ("keys", "mouse", "media", "cli", "api") if k in step]
             if len(actions) != 1:
-                raise ValueError(f"{core}: each step does exactly one of keys, mouse, media or cli")
-            for token in expand_keys(step.get("keys", [])):
+                raise ValueError(f"{core}: each step does exactly one of keys, mouse, media, cli or api")
+            if "api" in step and not (isinstance(step["api"], str) and step["api"].startswith("/api/v1/")):
+                raise ValueError(f"{core}: an api step reads one /api/v1/ path")
+            # A text: token may name a run variable ({stamp}); check it spelled
+            # with a digit in each variable's place.
+            for token in expand_keys([re.sub(r"\{[a-z_]+\}", "0", t) for t in step.get("keys", [])]):
                 key_tap(token)
-            if "bind" in step and "cli" not in step:
-                raise ValueError(f"{core}: only a cli step binds values")
+            if "bind" in step and "cli" not in step and "api" not in step:
+                raise ValueError(f"{core}: only a cli or api step binds values")
             media = step.get("media")
             if media and len(media) > 1 and media[1] not in FIXTURES:
                 raise ValueError(f"{core}: unknown fixture {media[1]}")
             expect = step.get("expect", {})
-            if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept"}:
+            if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape",
+                               "saved_tapes_now"}:
                 raise ValueError(f"{core}: unknown expectation in {name}")
             audio = expect.get("audio")
             if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms"} or "min_rms" not in audio):
                 raise ValueError(f"{core}: audio expectation in {name} needs min_rms, and only tone_hz/tolerance besides")
-            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept"} and not name:
+            if {"saved_tape", "saved_tapes_now"} & set(expect) and "api" not in step:
+                raise ValueError(f"{core}: saved_tape and saved_tapes_now read a tape list from an api step")
+            if expect.get("saved_tapes_now"):
+                tapes_read = True
+            if "saved_tape" in expect and not tapes_read:
+                raise ValueError(f"{core}: saved_tape needs an earlier saved_tapes_now step")
+            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
 
@@ -533,8 +548,12 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
     def check(name, ok, detail):
         checks[name] = {"ok": bool(ok), "detail": detail}
 
-    variables = {"core_id": core, "package_id": package_id, "stamp": time.strftime("%H%M%S")}
+    # nonce is unique to the run (date, time and random digits) for content
+    # that must never repeat, such as a program saved to a content-addressed shelf.
+    variables = {"core_id": core, "package_id": package_id, "stamp": time.strftime("%H%M%S"),
+                 "nonce": time.strftime("%Y%m%d%H%M%S") + f"{random.randrange(10**6):06d}"}
     session_id = ""
+    known_saves: set[str] = set()
     if any("keys" in s for s in steps):
         session_id = host.input_session()
         check("input_attached", bool(session_id), session_id or "no attached input session")
@@ -573,7 +592,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         if not cleanup_incomplete:
             try:
                 if "keys" in step:
-                    for token in expand_keys(step["keys"]):
+                    for token in expand_keys([t.format(**variables) for t in step["keys"]]):
                         if not session_id:
                             ok = False
                             detail.append("no input session")
@@ -604,10 +623,37 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         ok = good
                         detail.append(note)
                     detail.append(f"{' '.join(args[:1] + [Path(a).name for a in args[1:]])} rc={rc} {text[:160]}")
+                elif "api" in step:
+                    path = step["api"].format(**variables)
+                    value = host.req(path)
+                    ok = isinstance(value, dict) and "error" not in value
+                    for var, field in step.get("bind", {}).items():
+                        variables[var] = str(value.get(field, "")) if ok else ""
+                        ok = ok and bool(variables[var])
+                    # A program captured by SAVE is listed as "saved-<media ID>",
+                    # oldest first. The shelf is durable, so saved_tape binds the
+                    # newest save that the last saved_tapes_now read did not list:
+                    # an earlier run's save of the same program never passes.
+                    saved = [t.get("media_id", "") for t in value.get("tapes", [])
+                             if isinstance(t, dict) and str(t.get("id", "")).startswith("saved-")] if ok else []
+                    if expect.get("saved_tapes_now"):
+                        known_saves = set(saved)
+                        detail.append(f"saved tapes before {len(saved)}")
+                    if "saved_tape" in expect:
+                        new = [m for m in saved if m and m not in known_saves]
+                        variables[expect["saved_tape"]] = new[-1] if new else ""
+                        ok = ok and bool(new)
+                        detail.append(f"saved tapes {len(saved)}, new {len(new)}")
+                    detail.append(f"GET {path} {json.dumps(value)[:160]}")
                 else:
                     args = [a.format(**variables) for a in step["cli"]]
                     rc, value, text = host.cli(*args)
                     ok = rc == 0
+                    if ok and args[0] == "launch":
+                        # A relaunched machine has a new input session.
+                        session_id = host.input_session()
+                        ok = bool(session_id)
+                        detail.append(f"input {session_id or 'not attached'}")
                     for var, field in step.get("bind", {}).items():
                         variables[var] = str(value.get(field, ""))
                         ok = ok and bool(variables[var])
@@ -618,9 +664,12 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     if "shelf_kept" in expect:
                         game = expect["shelf_kept"].format(**variables)
                         disks = {d.get("game_id"): d for d in value.get("disks", []) if isinstance(d, dict)}
-                        kept = (disks.get(game) or {}).get("kept_revision", "")
-                        ok = ok and bool(kept)
-                        detail.append(f"shelf {game} kept_revision={kept or 'none'}")
+                        # The shelf marks a disk "changes" only when the saved
+                        # image differs from the one inserted: the core wrote.
+                        disk = disks.get(game) or {}
+                        kept, revision = disk.get("kept", ""), disk.get("kept_revision", "")
+                        ok = ok and kept == "changes" and bool(revision)
+                        detail.append(f"shelf {game} kept={kept or 'none'} kept_revision={revision or 'none'}")
                     detail.append(f"{' '.join(args)} rc={rc} {text[:160]}")
                 time.sleep(step.get("settle", 1))
                 after = out / f"f{index:02d}-{name}.png"

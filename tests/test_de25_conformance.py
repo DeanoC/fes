@@ -155,8 +155,6 @@ class Spec(unittest.TestCase):
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {
-            "fes.zx81": ["fes.media.zx81-tape-write"],
-            "fes.atari-st": ["fes.media.atari-st-floppy-write"],
         }
         spec = conf.load_spec()["cores"]
         self.assertEqual(set(spec), set(declared))
@@ -165,6 +163,16 @@ class Spec(unittest.TestCase):
                                                      spec[core].get("not_applicable")),
                              pending.get(core, []), core)
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
+
+    def test_api_step_shape(self):
+        for step in ({"name": "a", "api": "http://x/api/v1/session"},
+                     {"name": "a", "keys": ["p"], "expect": {"saved_tape": "saved"}},
+                     {"name": "a", "keys": ["p"], "bind": {"game": "game_id"}},
+                     {"name": "a", "api": "/api/v1/x", "expect": {"saved_tape": "saved"}}):
+            path = self.write({"fes.x": {"steps": [step]}})
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                conf.load_spec(path)
+        conf.load_spec(self.write({"fes.x": {"steps": [{"name": "a", "api": "/api/v1/session", "bind": {"g": "game_id"}}]}}))
 
     def test_not_applicable_needs_a_reason(self):
         for na in ({"fes.audio.x": "short"}, {"fes.keyboard.hid": "a reason that is long enough here"}):
@@ -350,7 +358,7 @@ class Run(unittest.TestCase):
     def test_cli_binds_values_for_later_steps(self):
         host = FakeHost()
         host.replies = {"shelf-new": {"game_id": "g1", "media_id": "m1"},
-                        "shelf": {"disks": [{"game_id": "g1", "kept_revision": "r1"}]}}
+                        "shelf": {"disks": [{"game_id": "g1", "kept": "changes", "kept_revision": "r1"}]}}
         steps = [{"name": "made", "cli": ["shelf-new", "{core_id}", "T {stamp}", "{package_id}", "freedos"],
                   "bind": {"game": "game_id", "media": "media_id"}},
                  {"name": "in", "cli": ["insert-library-disk", "{game}", "{media}"],
@@ -361,10 +369,63 @@ class Run(unittest.TestCase):
         self.assertEqual(host.calls[0][1], "fes.x")
         self.assertEqual(host.calls[0][3], "p" * 64)
         self.assertEqual(host.calls[1], ("insert-library-disk", "g1", "m1"))
+        host.replies["shelf"] = {"disks": [{"game_id": "g1", "kept": "none", "kept_revision": "r1"}]}
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["kept"]["ok"], "saved but never written")
         host.replies["shelf"] = {"disks": [{"game_id": "g1"}]}
         self.assertFalse(self.run_steps(steps, host, [])["checks"]["kept"]["ok"], "nothing kept")
         host.replies["shelf-new"] = {}
         self.assertFalse(self.run_steps(steps, host, [])["checks"]["made"]["ok"], "nothing to bind")
+
+    def test_saved_tape_round_trip(self):
+        host = FakeHost()
+        tapes = {"tapes": [{"id": "starter-1", "media_id": "a" * 64},
+                           {"id": "saved-" + "b" * 64, "media_id": "b" * 64},
+                           {"id": "saved-" + "c" * 64, "media_id": "c" * 64}]}
+        host.replies = {"status": {"game_id": "g1"}}
+        sessions = iter(["s1", "s2"])
+        host.input_session = lambda: next(sessions)
+        before = {"tapes": [{"id": "starter-1", "media_id": "a" * 64},
+                            {"id": "saved-" + "b" * 64, "media_id": "b" * 64}]}
+        reads = []
+
+        def req(path):
+            host.calls.append(("GET", path))
+            reads.append(path)
+            return before if len(reads) == 1 else tapes
+        host.req = req
+        steps = [{"name": "game", "cli": ["status"], "bind": {"game": "game_id"}},
+                 {"name": "known", "api": "/api/v1/library/zx81-tapes?game_id={game}",
+                  "expect": {"saved_tapes_now": True}},
+                 {"name": "line", "keys": ["text:rem {nonce}"]},
+                 {"name": "saves", "keys": ["s", "enter"]},
+                 {"name": "listed", "api": "/api/v1/library/zx81-tapes?game_id={game}",
+                  "expect": {"saved_tape": "saved"}},
+                 {"name": "again", "cli": ["launch", "{game}"]},
+                 {"name": "mounts", "cli": ["change-tape", "{saved}"]},
+                 {"name": "loads", "keys": ["j", "enter"]}]
+        report = self.run_steps(steps, host, [])
+        self.assertEqual(report["verdict"], "PASS", report)
+        self.assertEqual(host.taps[:4], ["r", "e", "m", "space"])
+        self.assertTrue(len(host.taps) > 4 and all(t.isdigit() for t in host.taps[4:24]), host.taps)
+        self.assertIn(("GET", "/api/v1/library/zx81-tapes?game_id=g1"), host.calls)
+        self.assertIn(("launch", "g1"), host.calls)
+        self.assertIn(("change-tape", "c" * 64), host.calls, "the newest saved program")
+        reads.clear()
+        tapes["tapes"] = list(before["tapes"])
+        sessions = iter(["s1", "s2"])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["listed"]["ok"],
+                         "an earlier run's save is not this run's")
+        reads.clear()
+        tapes["tapes"] = tapes["tapes"][:1]
+        sessions = iter(["s1", "s2"])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["listed"]["ok"], "nothing saved")
+        reads.clear()
+        tapes["tapes"] = [{"id": "saved-x", "media_id": "x"}]
+        sessions = iter(["s1", ""])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["again"]["ok"], "relaunch without input")
+        host.req = lambda path: {"error": 500, "body": ""}
+        sessions = iter(["s1", "s2"])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["listed"]["ok"], "API error")
 
     def test_audio_expectation_records_the_step(self):
         steps = [{"name": "t", "keys": ["enter"], "expect": {"audio": {"tone_hz": 440, "min_rms": 500}}}]
