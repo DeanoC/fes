@@ -587,6 +587,6 @@ $(BUILD_DIR)/tests/unit/spi_test: tests/unit/spi_test.cpp tests/support/fake_mmi
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
-$(BUILD_DIR)/tests/unit/megadrive_test: tests/unit/megadrive_test.cpp src/native/megadrive.cpp src/native/video_recipe.cpp
+$(BUILD_DIR)/tests/unit/megadrive_test: tests/unit/megadrive_test.cpp src/native/megadrive.cpp src/native/video_recipe.cpp src/native/diagnostic.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"

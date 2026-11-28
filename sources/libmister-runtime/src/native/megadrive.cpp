@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/megadrive.hpp"
 #include "native/video_recipe.hpp"
+#include "native/diagnostic.hpp"
 #include <algorithm>
 
 namespace mister {
@@ -10,6 +11,23 @@ Error Unidentified()
 {
 	return {ErrorCode::core_mismatch, "Mega Drive identity has not been verified"};
 }
+// Capture the upstream video_calc counters at lifecycle boundaries.
+void ObserveVideo(Spi& spi, const char* phase, std::uint64_t deadline)
+{
+	std::vector<std::uint16_t> request(19), timing, frame;
+	request.front() = 0x23;
+	if (!spi.Exchange(kUserIoTarget, request, &timing, deadline).ok() ||
+		timing.size() != request.size() ||
+		!spi.Exchange(kUserIoTarget, {0x42}, &frame, deadline).ok() || frame.size() != 1)
+		return;
+	auto pair = [&](unsigned i) { return timing[i] | (std::uint32_t(timing[i+1]) << 16); };
+	EmitDiagnostic(kDiagnosticLayerFpga, "megadrive.video", "info",
+		{DiagnosticString("phase", phase), DiagnosticInt("frame_word", frame[0]),
+		DiagnosticInt("width", pair(2)), DiagnosticInt("height", pair(4)),
+		DiagnosticInt("line_ticks", pair(6)), DiagnosticInt("frame_ticks", pair(8)),
+		DiagnosticInt("hdmi_ticks", pair(12))});
+}
+
 }
 
 void MegaDriveDriver::BeginSession()
@@ -51,6 +69,7 @@ CoreDriverResult MegaDriveDriver::Identify(const CoreDriverContext&, std::uint64
 CoreDriverResult MegaDriveDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	if (cartridge_loaded_) ObserveVideo(spi_, "stop", deadline);
 	cartridge_loaded_ = false;
 	if (!identified_) return {Unidentified(), false, {}};
 	return {Status(true, deadline), true, {}};
@@ -95,6 +114,7 @@ Error MegaDriveDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::ui
 		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (error.ok()) ObserveVideo(spi_, "before_release", deadline);
 	if (error.ok()) error = Status(false, deadline);
 	cartridge_loaded_ = error.ok();
 	transfer_failed_ = !error.ok();
