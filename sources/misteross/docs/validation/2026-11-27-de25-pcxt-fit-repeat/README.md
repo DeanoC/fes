@@ -21,7 +21,7 @@ lease (`scripts/quartus_jobs.py run --edition pro`).
    same naming difference, and their RBFs still repeat. The runs first part at
    the place stage.
 2. Every fit below starts from A6-pcxt's synthesized project
-   (`signoff/combined/hps/project`), copied fresh to one fixed directory each
+   (`signoff/combined/hps/project`), copied fresh with `cp -a` to one fixed directory each
    time. Each run is
    `quartus_fit --read_settings_files=on --write_settings_files=off golden_top -c golden_top`,
    and only `NUM_PARALLEL_PROCESSORS` is changed.
@@ -72,8 +72,11 @@ are enough to change the result.
 
 - **Project path.** It is fixed here and the runs still differ.
 - **Seed.** The QSF seed is fixed, and the fitter reads no other seed setting.
-- **Timestamps in inputs.** #2036 found every input file byte-identical between
-  differing runs.
+- **Input file timestamps.** Each fit's project is copied with `cp -a`, which
+  keeps every file's contents and modification time from the one synthesized
+  source. Every fit therefore read the same bytes with the same mtimes, and the
+  fits still differ. Only change times (ctime) and access times differ between
+  copies. FES couldn't pin ctime even if Quartus read it.
 - **8 parallel processors (#2249).** One processor varies too, so going back to
   one wouldn't make PC/XT repeat. It would also move every DE25 `BUILD_ID`.
 - **ASLR and PID.** Fixing either, or both, still gives differing fits.
