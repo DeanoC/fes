@@ -16,7 +16,13 @@ bios-model:
 		--Mdir "$(BUILD)/bios" $(RTL) "$(abspath bios_probe.cpp)"
 
 bios: bios-model
-	cd "$(BUILD)/bios" && ./V$(TOP) "$(abspath $(BIOS_ROM))" "$(BIOS_CYCLES)" $(if $(BIOS_FLASH),"$(abspath $(BIOS_FLASH))")
+	rom="$(BIOS_ROM)"; flash="$(BIOS_FLASH)"; \
+	case "$$rom" in /*) ;; *) rom="$$(pwd)/$$rom";; esac; \
+	if [ -n "$$flash" ]; then \
+		case "$$flash" in /*) ;; *) flash="$$(pwd)/$$flash";; esac; \
+		set -- "$$flash"; \
+	else set --; fi; \
+	cd "$(BUILD)/bios" && ./V$(TOP) "$$rom" "$(BIOS_CYCLES)" "$$@"
 
 test:
 	mkdir -p "$(BUILD)"
