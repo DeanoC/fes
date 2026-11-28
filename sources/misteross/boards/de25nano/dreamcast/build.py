@@ -198,8 +198,16 @@ def prepare(directory, archive):
             continue
         output = directory / name
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(vendor_bytes[name].replace(b"A5EB013BB23BE4SR1", b"A5EB013BB23BE4SCS")
-                           if name.endswith((".ip", ".qsys")) else vendor_bytes[name])
+        data = vendor_bytes[name]
+        if name.endswith((".ip", ".qsys")):
+            data = data.replace(b"A5EB013BB23BE4SR1", b"A5EB013BB23BE4SCS")
+        if name == "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip":
+            # The IP's clock metadata must match the replacement fabric clock.
+            if data.count(b">310000000<") != 1 or data.count(b"&gt;310000000&lt;") != 1:
+                raise ValueError("Vendor reset clock metadata changed")
+            data = data.replace(b">310000000<", b">200000000<")
+            data = data.replace(b"&gt;310000000&lt;", b"&gt;200000000&lt;")
+        output.write_bytes(data)
     script = (HERE.parent / "ramtest/emif-b.tcl").read_text()
     script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
     script = script.replace("fabric100", "fabric200").replace("100000000", "200000000")
