@@ -25,10 +25,12 @@ module fes_dreamcast_pvr_config (
                            FOG_COL_RAM = 7'h2c, FOG_COL_VERT = 7'h2d, FOG_DENSITY = 7'h2e,
                            FOG_CLAMP_MAX = 7'h2f, FOG_CLAMP_MIN = 7'h30,
                            TEXT_CONTROL = 7'h39, PAL_RAM_CTRL = 7'h42, Y_COEFF = 7'h46, PT_ALPHA_REF = 7'h47;
-    logic write_pending, render_pending;
+    logic write_pending, render_pending, render_selected;
+    logic render_response, render_initialized, render_forward;
+    logic [127:0] render_valid;
     logic [6:0] reg_slot, write_slot;
-    logic [31:0] write_data;
-    logic [31:0] render_register [128];
+    logic [31:0] write_data, base_rdata, render_rdata, render_default, render_forward_data;
+    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] render_register [128];
 
     function automatic logic [31:0] render_mask(input logic [6:0] slot);
         case (slot)
@@ -59,39 +61,48 @@ module fes_dreamcast_pvr_config (
     endfunction
 
     assign reg_slot = reg_address[8:2];
+    assign render_selected = render_mask(reg_slot) != 0;
     assign reg_selected = reg_address[28:9] == BANK &&
-                          (reg_slot inside {ID, REVISION, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG} ||
-                           render_mask(reg_slot) != 0);
+                          (reg_slot inside {ID, REVISION, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG} || render_selected);
     assign render_update = render_pending && !reset;
     assign render_word = write_slot;
     assign render_data = write_data & render_mask(write_slot);
 
-    for (genvar i = 0; i < 128; i++) begin : renderer_settings
-        if (render_mask(7'(i)) != 0) begin : implemented
-            always_ff @(posedge clk) begin
-                if (reset)
-                    render_register[i] <= render_reset_value(7'(i));
-                else if (render_update && render_word == 7'(i))
-                    render_register[i] <= write_data & render_mask(7'(i));
-            end
-        end else begin : undefined
-            assign render_register[i] = 0;
-        end
+    // Reset the written-word map rather than the RAM. A just-accepted
+    // write forwards to a read of that same word.
+    assign reg_rdata = render_response ?
+                       (render_forward ? render_forward_data :
+                        render_initialized ? render_rdata : render_default) : base_rdata;
+
+    always_ff @(posedge clk) begin
+        render_rdata <= render_register[reg_slot];
+        render_response <= render_selected;
+        render_initialized <= render_valid[reg_slot];
+        render_default <= render_reset_value(reg_slot);
+        render_forward <= render_update && render_word == reg_slot;
+        render_forward_data <= render_data;
+        if (render_update)
+            render_register[render_word] <= render_data;
+
+        if (reset)
+            render_valid <= 0;
+        else if (render_update)
+            render_valid[render_word] <= 1;
     end
 
     always_ff @(posedge clk) begin
         reg_rvalid <= !reset && reg_valid && reg_selected && reg_wstrb == 0;
         case (reg_slot)
-            ID: reg_rdata <= 32'h17fd_11db;
-            REVISION: reg_rdata <= 32'h0000_0011;
-            SDRAM_REFRESH: reg_rdata <= sdram_refresh;
-            SDRAM_ARB_CFG: reg_rdata <= sdram_arb_config;
-            SDRAM_CFG: reg_rdata <= sdram_config;
-            default: reg_rdata <= render_register[reg_slot];
+            ID: base_rdata <= 32'h17fd_11db;
+            REVISION: base_rdata <= 32'h0000_0011;
+            SDRAM_REFRESH: base_rdata <= sdram_refresh;
+            SDRAM_ARB_CFG: base_rdata <= sdram_arb_config;
+            SDRAM_CFG: base_rdata <= sdram_config;
+            default: base_rdata <= 0;
         endcase
 
         write_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf;
-        render_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf && render_mask(reg_slot) != 0;
+        render_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf && render_selected;
         if (reg_valid && reg_wstrb == 4'hf) begin
             write_slot <= reg_slot;
             write_data <= reg_wdata;
