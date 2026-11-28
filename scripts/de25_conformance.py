@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import struct
 import subprocess
 import sys
@@ -270,7 +271,9 @@ def load_spec(path: Path = SPEC) -> dict:
                 raise ValueError(f"{core}: each step does exactly one of keys, mouse, media, cli or api")
             if "api" in step and not (isinstance(step["api"], str) and step["api"].startswith("/api/v1/")):
                 raise ValueError(f"{core}: an api step reads one /api/v1/ path")
-            for token in expand_keys(step.get("keys", [])):
+            # A text: token may name a run variable ({stamp}); check it spelled
+            # with a digit in each variable's place.
+            for token in expand_keys([re.sub(r"\{[a-z_]+\}", "0", t) for t in step.get("keys", [])]):
                 key_tap(token)
             if "bind" in step and "cli" not in step and "api" not in step:
                 raise ValueError(f"{core}: only a cli or api step binds values")
@@ -585,7 +588,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         if not cleanup_incomplete:
             try:
                 if "keys" in step:
-                    for token in expand_keys(step["keys"]):
+                    for token in expand_keys([t.format(**variables) for t in step["keys"]]):
                         if not session_id:
                             ok = False
                             detail.append("no input session")

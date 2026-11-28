@@ -396,6 +396,7 @@ class Run(unittest.TestCase):
         steps = [{"name": "game", "cli": ["status"], "bind": {"game": "game_id"}},
                  {"name": "known", "api": "/api/v1/library/zx81-tapes?game_id={game}",
                   "expect": {"saved_tapes_now": True}},
+                 {"name": "line", "keys": ["text:rem {stamp}"]},
                  {"name": "saves", "keys": ["s", "enter"]},
                  {"name": "listed", "api": "/api/v1/library/zx81-tapes?game_id={game}",
                   "expect": {"saved_tape": "saved"}},
@@ -404,6 +405,8 @@ class Run(unittest.TestCase):
                  {"name": "loads", "keys": ["j", "enter"]}]
         report = self.run_steps(steps, host, [])
         self.assertEqual(report["verdict"], "PASS", report)
+        self.assertEqual(host.taps[:4], ["r", "e", "m", "space"])
+        self.assertTrue(len(host.taps) > 4 and all(t.isdigit() for t in host.taps[4:10]), host.taps)
         self.assertIn(("GET", "/api/v1/library/zx81-tapes?game_id=g1"), host.calls)
         self.assertIn(("launch", "g1"), host.calls)
         self.assertIn(("change-tape", "c" * 64), host.calls, "the newest saved program")
