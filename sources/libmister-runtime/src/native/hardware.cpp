@@ -1000,17 +1000,7 @@ Capabilities NativeHardware::capabilities() const
    // the computer first; the application belongs before it on the wire.
    result.abis.insert(result.abis.begin(), std::move(application));
   }
-  if (megadrive_driver_ && active_driver_ == megadrive_driver_ && active_package_) {
-			for (const auto& item : active_package_->info().descriptor.interfaces) {
-				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
-					result.media_stream.interface = {item.id, 1, 0};
-					result.media_stream.min_bytes = 1;
-					result.media_stream.max_bytes = kMegaDriveCartridgeBytes;
-					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
-				}
-			}
-		}
-		if (active_driver_) result.media_units = active_driver_->media_units();
+  if (active_driver_) result.media_units = active_driver_->media_units();
   // A DE25 machine's ATA disk and bound library disk report as on the DE10.
   if (active_driver_ && active_driver_ == fes_gp_driver_) {
    ReportAtaDisk(&result.media_units);
@@ -1195,6 +1185,16 @@ Capabilities NativeHardware::capabilities() const
 				if (a.id != b.id) return a.id < b.id;
 				if (a.major != b.major) return a.major < b.major;
 				return a.minor < b.minor; });
+		if (megadrive_driver_ && active_driver_ == megadrive_driver_ && active_package_) {
+			for (const auto& item : active_package_->info().descriptor.interfaces) {
+				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
+					result.media_stream.interface = {item.id, 1, 0};
+					result.media_stream.min_bytes = 1;
+					result.media_stream.max_bytes = kMegaDriveCartridgeBytes;
+					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
+				}
+			}
+		}
 		if (active_driver_) result.media_units = active_driver_->media_units();
 		if (active_driver_ == fes_gp_driver_) {
 			MediaStreamInfo info;
