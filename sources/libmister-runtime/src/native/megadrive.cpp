@@ -14,18 +14,20 @@ Error Unidentified()
 // Capture the upstream video_calc counters at lifecycle boundaries.
 void ObserveVideo(Spi& spi, const char* phase, std::uint64_t deadline)
 {
-	std::vector<std::uint16_t> request(19), timing, frame;
+	std::vector<std::uint16_t> request(19), timing, frame, guest;
 	request.front() = 0x23;
 	if (!spi.Exchange(kUserIoTarget, request, &timing, deadline).ok() ||
 		timing.size() != request.size() ||
 		!spi.Exchange(kUserIoTarget, {0x42}, &frame, deadline).ok() || frame.size() != 1)
 		return;
+	if (!spi.Exchange(kUserIoTarget, {0x60, 0}, &guest, deadline).ok() || guest.size() != 2) return;
 	auto pair = [&](unsigned i) { return timing[i] | (std::uint32_t(timing[i+1]) << 16); };
 	EmitDiagnostic(kDiagnosticLayerFpga, "megadrive.video", "info",
 		{DiagnosticString("phase", phase), DiagnosticInt("frame_word", frame[0]),
 		DiagnosticInt("width", pair(2)), DiagnosticInt("height", pair(4)),
 		DiagnosticInt("line_ticks", pair(6)), DiagnosticInt("frame_ticks", pair(8)),
-		DiagnosticInt("hdmi_ticks", pair(12))});
+		DiagnosticInt("hdmi_ticks", pair(12)), DiagnosticInt("mdplus_status", guest[0]),
+		DiagnosticInt("mdplus_volume", guest[1])});
 }
 
 }

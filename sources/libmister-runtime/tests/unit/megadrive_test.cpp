@@ -15,7 +15,7 @@ public:
 		std::vector<std::uint16_t>* response, std::uint64_t) override
 	{
 		requests.push_back(words);
-		assert(target == (words[0] >= 0x53 ? kFileIoTarget : kUserIoTarget));
+		assert(target == (words[0] >= 0x53 && words[0] <= 0x55 ? kFileIoTarget : kUserIoTarget));
 		if (response && words[0] != 0x14) {
 			response->assign(words.size(), 0);
 		} else if (response) {
@@ -56,12 +56,13 @@ int main()
 	assert(driver.Identify(context, 100).error.ok());
 	wire.requests.clear();
 	assert(driver.LoadMedia({0x12, 0x34, 0xab}, 100).ok());
-	assert(wire.requests.size() == 7);
+	assert(wire.requests.size() == 8);
 	assert((wire.requests[0] == std::vector<std::uint16_t>{0x55, 1}));
 	assert((wire.requests[2] == std::vector<std::uint16_t>{0x54, 0x3412, 0xab}));
 	assert((wire.requests[3] == std::vector<std::uint16_t>{0x53, 0}));
 	assert(wire.requests[4].front() == 0x23 && wire.requests[5].front() == 0x42);
-	assert(wire.requests[6][0] == 0x1e && wire.requests[6][1] == 0);
+	assert(wire.requests[6][0] == 0x60);
+	assert(wire.requests[7][0] == 0x1e && wire.requests[7][1] == 0);
 	assert(driver.SetButtons(context, 1, 100).error.ok());
 	assert((wire.requests.back() == std::vector<std::uint16_t>{2, 1}));
 	assert(!driver.LoadMedia({1, 2}, 100).ok());
