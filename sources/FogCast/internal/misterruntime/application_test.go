@@ -3,8 +3,19 @@ package misterruntime
 import (
 	"testing"
 
+	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/protocol"
 )
+
+func TestCorePackageStatusCarriesProgrammingProfile(t *testing.T) {
+	const profile = "mister-megadrive-v1"
+	status := corePackageStatus(CoreActivation{Descriptor: corepackage.Descriptor{
+		Target: corepackage.Target{ProgrammingProfile: profile},
+	}})
+	if status.ProgrammingProfile != profile {
+		t.Fatalf("programming profile = %q, want %q", status.ProgrammingProfile, profile)
+	}
+}
 
 func TestApplicationDecoderConsumesRuntimeSerializerFixtures(t *testing.T) {
 	lines := fixtureLines(t, "protocol-v2-application-responses.jsonl")

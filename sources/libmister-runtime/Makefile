@@ -46,7 +46,7 @@ else
 DAEMON_ARCHIVE_LINK = -Wl,-force_load,$(ARCHIVE)
 endif
 
-LIB_SOURCES := \
+LIB_SOURCES := src/native/megadrive.cpp src/native/linux/spi.cpp \
 	src/runtime.cpp \
 	src/daemon/json.cpp \
 	src/native/artifacts.cpp \
@@ -108,6 +108,8 @@ TEST_BINS := \
 	$(BUILD_DIR)/tests/unit/de25_computer_test \
 	$(BUILD_DIR)/tests/unit/de25_pr_control_test \
 	$(BUILD_DIR)/tests/unit/native_hardware_test \
+	$(BUILD_DIR)/tests/unit/megadrive_test \
+	$(BUILD_DIR)/tests/unit/spi_test \
 	$(BUILD_DIR)/tests/unit/fpga_manager_test \
 	$(BUILD_DIR)/tests/unit/mmio_test \
 	$(BUILD_DIR)/tests/unit/window_driver_test \
@@ -331,7 +333,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		src/native/fes_gp.cpp src/native/menu_display.cpp src/native/diagnostic.cpp \
 		src/native/video_recipe.cpp src/native/video.cpp \
 		src/native/hardware.cpp  src/native/de25_hps_window.cpp src/runtime.cpp src/native/linux/menu_window.cpp \
-		src/linux/production_hardware.cpp src/native/de25_core_driver.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
+		src/linux/production_hardware.cpp src/native/megadrive.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
 		src/native/linux/mmio.cpp src/native/linux/fpga_manager.cpp \
 		src/native/linux/i2c.cpp src/native/linux/input.cpp src/native/linux/window_driver.cpp \
 		src/daemon/json.cpp src/daemon/protocol.cpp
@@ -346,7 +348,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		src/native/fes_gp.cpp src/native/menu_display.cpp src/native/diagnostic.cpp \
 		src/native/video_recipe.cpp src/native/video.cpp \
 		src/native/hardware.cpp  src/native/de25_hps_window.cpp src/runtime.cpp src/native/linux/menu_window.cpp \
-		src/linux/production_hardware.cpp src/native/de25_core_driver.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
+		src/linux/production_hardware.cpp src/native/megadrive.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
 		src/native/linux/mmio.cpp src/native/linux/fpga_manager.cpp \
 		src/native/linux/i2c.cpp src/native/linux/input.cpp src/native/linux/window_driver.cpp \
 		src/daemon/json.cpp src/daemon/protocol.cpp \
@@ -481,7 +483,7 @@ archive-audit: $(ARCHIVE)
 		else source="$${relative_object%.o}.cpp"; fi; \
 		[[ -f "$$source" ]] || { echo "object has no production source: $$relative_object" >&2; exit 1; }; \
 		case "$$source" in \
-			src/runtime.cpp|src/daemon/json.cpp|src/native/artifacts.cpp|src/native/core_package.cpp|src/native/core_composition.cpp|src/native/core_data.cpp|src/native/media_data.cpp|src/native/ata_disk.cpp|src/native/core_driver.cpp|src/native/fes_gp.cpp|src/native/de25_computer.cpp|src/native/de25_hps_window.cpp|src/native/de25_core_driver.cpp|src/native/de25_pr_control.cpp|src/native/menu_display.cpp|src/native/linux/menu_window.cpp|src/native/linux/de25_menu.cpp|src/native/diagnostic.cpp|src/native/sha256.cpp|src/native/input.cpp|src/native/video_recipe.cpp|src/native/video.cpp|src/native/hardware.cpp|src/native/linux/de25_fpga_manager.cpp|src/native/linux/fpga_manager.cpp|src/native/linux/i2c.cpp|src/native/linux/input.cpp|src/native/linux/mmio.cpp|src/native/linux/window_driver.cpp|src/linux/production_hardware.cpp) ;; \
+			src/runtime.cpp|src/daemon/json.cpp|src/native/artifacts.cpp|src/native/core_package.cpp|src/native/core_composition.cpp|src/native/core_data.cpp|src/native/media_data.cpp|src/native/ata_disk.cpp|src/native/megadrive.cpp|src/native/linux/spi.cpp|src/native/core_driver.cpp|src/native/fes_gp.cpp|src/native/de25_computer.cpp|src/native/de25_hps_window.cpp|src/native/de25_core_driver.cpp|src/native/de25_pr_control.cpp|src/native/menu_display.cpp|src/native/linux/menu_window.cpp|src/native/linux/de25_menu.cpp|src/native/diagnostic.cpp|src/native/sha256.cpp|src/native/input.cpp|src/native/video_recipe.cpp|src/native/video.cpp|src/native/hardware.cpp|src/native/linux/de25_fpga_manager.cpp|src/native/linux/fpga_manager.cpp|src/native/linux/i2c.cpp|src/native/linux/input.cpp|src/native/linux/mmio.cpp|src/native/linux/window_driver.cpp|src/linux/production_hardware.cpp) ;; \
 			*) echo "archive contains non-production source: $$source" >&2; exit 1 ;; \
 		esac; \
 		compiled_sources+="$$source"$$'\n'; \
@@ -580,3 +582,11 @@ $(BUILD_DIR)/tests/unit/de25_fpga_manager_test: tests/unit/de25_fpga_manager_tes
 # Matching flags have no phony prerequisite, so incremental `make -q` works.
 # Concurrent configurations must use separate BUILD_DIRs.
 $(LIB_OBJECTS) $(DAEMON_OBJECTS) $(TEST_BINS): $(FEATURE_INPUT)
+
+$(BUILD_DIR)/tests/unit/spi_test: tests/unit/spi_test.cpp tests/support/fake_mmio.cpp src/native/linux/spi.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
+
+$(BUILD_DIR)/tests/unit/megadrive_test: tests/unit/megadrive_test.cpp src/native/megadrive.cpp src/native/video_recipe.cpp src/native/diagnostic.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"

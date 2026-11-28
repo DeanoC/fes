@@ -15,6 +15,7 @@ import (
 
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/targethttp"
+	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
 	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
 	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
@@ -197,6 +198,7 @@ type ServiceConfig struct {
 	ReadOnly             bool // Limit target routes to observations. OTA is independently opt-in.
 	MaxUploadBytes       int64
 	OTA                  *ota.Manager
+	HDMI                 *adv7513.HDMIController
 
 	AdvertiseMDNS bool
 	MDNSInstance  string
@@ -213,6 +215,7 @@ type DiagnosticsSnapshot struct {
 	Agent    targethttp.AgentStats   `json:"agent"`
 	MDNS     MDNSDiagnosticsSnapshot `json:"mdns"`
 	OTA      *ota.State              `json:"ota,omitempty"`
+	HDMI     *adv7513.DisplaySummary `json:"hdmi,omitempty"`
 }
 
 // HTTPDiagnosticsSnapshot reports lneto HTTPServer listener state.
@@ -499,6 +502,11 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 		cp := s.cfg.OTA.Status()
 		otaState = &cp
 	}
+	var hdmiState *adv7513.DisplaySummary
+	if s.cfg.HDMI != nil {
+		cp := s.cfg.HDMI.Summary()
+		hdmiState = &cp
+	}
 	return DiagnosticsSnapshot{
 		TargetID: targetID,
 		Addr:     st.Addr.String(),
@@ -519,5 +527,6 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 			ResponsesSent:   st.MDNS.ResponsesSent,
 		},
 		OTA: otaState,
+		HDMI: hdmiState,
 	}
 }

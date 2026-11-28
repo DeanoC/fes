@@ -1487,6 +1487,24 @@ void TestStaticPackageSharedStructuralCorpus()
 
 int main()
 {
+	{
+		mister::CoreDescriptor trial;
+		trial.format = 2;
+		trial.core.id = "mister.megadrive";
+		trial.target = {"de10_nano", "5CSEBA6U23I7", "mister-megadrive-v1"};
+		trial.abi = {"fes.application", 1, 0};
+		trial.payload.size = 4296864;
+		trial.payload.sha256 = "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839";
+		for (const auto* id : {"fes.audio.pcm-s16-stereo-48k", "fes.gamepad", "fes.media.blob", "fes.video.fixed-720p60"})
+			trial.interfaces.push_back({id, 1, 0, true});
+		assert(mister::native::CheckCoreCompatibility(trial).ok());
+		trial.interfaces.push_back({"fes.media.blob-stream", 1, 0, true});
+		assert(mister::native::CheckCoreCompatibility(trial).ok());
+		assert(!mister::native::CheckCoreCompatibility(trial, mister::native::NativePlatform::de25_nano).ok());
+		trial.payload.sha256[0] = '1';
+		assert(!mister::native::CheckCoreCompatibility(trial).ok());
+	}
+
  TestStaticPackageSharedStructuralCorpus();
 	TestExplicitDe25ProfileAndDriverBinding();
  TestDe25StandardProfileBindsSharedDriverAndRejectsOtherMemory();

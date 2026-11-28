@@ -39,6 +39,46 @@ func TestMediaStreamCapabilityFrozenBounds(t *testing.T) {
 	}
 }
 
+func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
+	for _, tc := range []struct {
+		name, profile string
+		max           uint32
+		size          int64
+		want          bool
+	}{
+		{name: "standard declared maximum", profile: "fes-gp-v1", max: 32768, size: 32768, want: true},
+		{name: "standard clamps larger runtime maximum", profile: "fes-gp-v1", max: 4 << 20, size: 32768, want: true},
+		{name: "standard rejects beyond declared maximum", profile: "fes-gp-v1", max: 32 << 20, size: 32769, want: false},
+		{name: "missing profile stays bounded", max: 4 << 20, size: 32769, want: false},
+		{name: "Mega Drive exception", profile: "mister-megadrive-v1", max: 32 << 20, size: 4 << 20, want: true},
+		{name: "Mega Drive above exception", profile: "mister-megadrive-v1", max: 32 << 20, size: (4 << 20) + 1, want: false},
+		{name: "Mega Drive respects smaller runtime maximum", profile: "mister-megadrive-v1", max: 32768, size: 32769, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const packageID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			p := &CorePackageStatus{
+				PackageID:          packageID,
+				Generation:         1,
+				ProgrammingProfile: tc.profile,
+				ABI:                RuntimeContract{ID: "fes.simple-computer", Major: 1},
+				ActiveInterfaces: []RuntimeInterface{
+					{ID: "fes.media.blob", Major: 1},
+					{ID: MediaStreamInterface().ID, Major: 1},
+				},
+				MediaStream: &MediaStreamCapability{Interface: MediaStreamInterface(), MinBytes: 1, MaxBytes: tc.max, ChunkBytes: 512},
+			}
+			status := Status{State: StateActive, Development: true, CorePackage: p}
+			binding := DevelopmentMediaBinding{Stream: true, PackageID: packageID, Generation: 1}
+			if !MediaStreamCapable(p) {
+				t.Fatal("valid runtime stream capability rejected")
+			}
+			if got := binding.AcceptsSize(status, tc.size); got != tc.want {
+				t.Fatalf("AcceptsSize(%d) with profile %q = %v, want %v", tc.size, tc.profile, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDeclaredStreamRequiresBothExactRequiredInterfaces(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -54,7 +94,7 @@ func TestDeclaredStreamRequiresBothExactRequiredInterfaces(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := corepackage.Descriptor{Core: corepackage.Core{ID: "example.not-sms"}, ABI: corepackage.Contract{ID: "fes.simple-computer", Major: 1}, Interfaces: []corepackage.Interface{
 				{ID: "fes.media.blob", Major: 1, Required: tc.legacy},
-					{ID: MediaStreamInterface().ID, Major: int64(tc.major), Required: tc.stream},
+				{ID: MediaStreamInterface().ID, Major: int64(tc.major), Required: tc.stream},
 			}}
 			got := DeclaredCoreMediaCapabilities(d)
 			if len(got) != 1 || got[0].MaxBytes != tc.want {

@@ -132,6 +132,14 @@ def main():
                         help="pair the MAC client with one source-verified C64 control endpoint")
     parser.add_argument("--paired-ethernet", action="store_true",
                         help="build the matched C64 PIO launcher MAC0 client; requires --network-dhcp")
+    parser.add_argument("--hdmi-bus", type=int, default=None,
+                        help="opt-in Agilex 5 DW_apb_i2c bus index [0, 4] for ADV7513 HDMI TX (Nano display with hdmi_i2c profile; dormant on shipped fpgaload SD profiles)")
+    parser.add_argument("--hdmi-clock-hz", type=int, default=0,
+                        help="optional Agilex 5 I2C input clock frequency in Hz [2000000, 400000000] (requires --hdmi-bus)")
+    parser.add_argument("--hdmi-addr", default="",
+                        help="optional ADV7513 7-bit I2C address 0x39 or 0x3d (requires --hdmi-bus; default 0x39)")
+    parser.add_argument("--hdmi-audio", action="store_true",
+                        help="opt in to 48 kHz LPCM HDMI audio packets when supported by EDID (requires --hdmi-bus)")
     parser.add_argument("--network-dhcp", action="store_true",
                         help="opt in to DHCPv4 + T1/T2 lease renewal on network-enabled Nano fpgaload --tenfoot-serial")
     parser.add_argument("--network-dhcp-hostname", default="",
@@ -189,7 +197,7 @@ def main():
         parser.error('SD write diagnostics require --board de25-nano')
     if args.sd_bus_width != 1 or args.sd_multi_block or args.sd_cmd23 or args.sd_adma2:
         parser.error('SD transport options require --board de25-nano')
-    if args.menu_project is not None or args.firmware_rom is not None or args.rom_host_go is not None or args.shared_usb_input is not None or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace or args.watchdog_timeout or args.watchdog_clock_hz or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port or args.network_allow_100m or args.network_recover_link_flap:
+    if args.menu_project is not None or args.firmware_rom is not None or args.rom_host_go is not None or args.shared_usb_input is not None or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port or args.network_allow_100m or args.network_recover_link_flap:
         parser.error("--profile, --package-id and --hps-first-project require --board de25-nano")
     if args.program in ("fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"):
         parser.error("this diagnostic requires the Nano firmware service; QEMU does not emulate it")
