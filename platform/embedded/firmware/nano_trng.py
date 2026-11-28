@@ -84,7 +84,8 @@ def verify(image, source, installed, *, after_menu=False):
     placement = verify_storage(image, table, (("fes_nano_boot_entropy", 136),
                                               ("fes_nano_trng_pool", 48), ("plat_trng_uuid", 16)))
     return {"source": "SDM FCS_RANDOM_GEN", "protocol": "agilex5-fcs-session",
-            "collection_phase": "configured-menu" if after_menu else "cold-entry", "cold_bytes": 128, "runtime_mailbox_calls": 0,
+            "collection_phase": "configured-menu" if after_menu else "cold-entry", "cold_bytes": 128,
+            "runtime_mailbox_calls": 6 if after_menu else 0, "pool_read_mailbox_calls": 0,
             "placement": placement, "installed": installed}
 
 

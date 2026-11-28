@@ -78,7 +78,8 @@ def checked_bl31(bl31_build, cold_profile=None, *, require_sdm_trng=False, jitte
         import nano_trng
         binding = receipt.get("boot_entropy")
         if (not isinstance(binding, dict) or not cold_profile or not cold_profile.get("sdm_input_transfer")
-                or binding != nano_trng.verify(image_elf, bl31_build / "source", binding.get("installed"))):
+                or binding != nano_trng.verify(image_elf, bl31_build / "source", binding.get("installed"),
+                                           after_menu=bool(cold_profile and cold_profile.get("mac_c64_scope_supplier")))):
             raise ValueError("matched SDM entropy component required")
     ram = build_terasic.nano_firmware_ram.checked(cold_profile)
     entry, segments = build_terasic.bl31_load_segments(image_elf,firmware_ram=ram,
