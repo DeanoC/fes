@@ -75,6 +75,8 @@ module fes_sh4_tb;
     logic ubc_finished, c2_finished, root_finished, restart_waited_for_dma;
     fes_dreamcast_root_bus_tb root_test (.clk, .finished(root_finished));
     fes_dreamcast_c2dma_tb c2_test (.clk, .finished(c2_finished));
+    logic g2_finished;
+    fes_dreamcast_g2_tb g2_test (.clk, .finished(g2_finished));
     always_ff @(posedge clk)
         if (bram_reset)
             restart_waited_for_dma <= 0;
@@ -3323,8 +3325,12 @@ module fes_sh4_tb;
             literal('h4c, 1, 'hbc);
             emit('h4e, 'h6e12);
             emit('h50, 'h5685);     // Read EN after the transfer.
-            emit('h52, 'haffe);
-            emit('h54, 'h0009);
+            literal('h52, 1, 'hc0);
+            emit('h54, 'he000);
+            emit('h56, 'h2102);     // Acknowledge reserved startup writes.
+            emit('h58, 'h6512);     // Reserved slots return zero.
+            emit('h5a, 'haffe);
+            emit('h5c, 'h0009);
             image['h90 >> 2] = 'hffa0_0040;
             image['h94 >> 2] = 'h8201;
             image['h98 >> 2] = 'ha05f_78bc;
@@ -3337,6 +3343,7 @@ module fes_sh4_tb;
             image['hb4 >> 2] = 'ha05f_78c0 + (32'(channel_number) << 4);
             image['hb8 >> 2] = kind >= 3 ? 'ha05f_6908 : 'ha05f_6900;
             image['hbc >> 2] = 'hac00_0100;
+            image['hc0 >> 2] = 'ha05f_78a0 + 4*kind;
             for (int word = 0; word < 16; word++)
                 image[('h100 >> 2) + word] = 32'h7654_0000 + 32'(word);
             for (int word = 0; word < 'h140 >> 2; word++) begin
@@ -3376,8 +3383,8 @@ module fes_sh4_tb;
                 @(negedge clk);
                 g2_timeout = 0;
             end
-            wait (bram_retired && bram_retired_pc == 'h52);
-            assert (!g2_valid &&
+            wait (bram_retired && bram_retired_pc == 'h5a);
+            assert (!g2_valid && bram.system_cpu.cpu.gpr[5] == 0 &&
                     bram.system_cpu.cpu.gpr[10] == target_start + 4*endpoint_words &&
                     bram.system_cpu.cpu.gpr[11] == root_start + 4*endpoint_words &&
                     bram.system_cpu.cpu.gpr[7] == 4*endpoint_words &&
@@ -3395,6 +3402,7 @@ module fes_sh4_tb;
 
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
+        assert (g2_finished) else $fatal(1, "Holly G2 DMA stop tests did not finish");
         assert (ubc_finished) else $fatal(1, "UBC test did not finish");
         assert (cpg_finished) else $fatal(1, "CPG test did not finish");
         assert (gpio_finished) else $fatal(1, "GPIO test did not finish");

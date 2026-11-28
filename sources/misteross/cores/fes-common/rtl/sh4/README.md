@@ -450,6 +450,8 @@ supports suspension between units, advances both addresses on retirement,
 and reports completion, protected addresses, overruns and endpoint timeouts.
 The board receives a word address, channel and direction with each beat and
 uses the exported timeout settings for physical G2 timing.
+The reserved startup slots at 0x005f78a0–0x005f78b8 acknowledge accesses
+without keeping register state.
 
 Holly's root-bus registers include bus request masking, BAVL wait count,
 channel-2 priority and burst limits, root-bus split, and the bus revision.
@@ -572,6 +574,7 @@ G1 guests check both DMA directions with a stalled endpoint, the Area-0
 mirror, the post-transfer counters, and Holly's address and overrun errors.
 G2 guests cover all four channels, three trigger modes, data in both
 directions, suspend and resume, counters, and errors from either bus.
+A focused test checks stopping before and during SH7091 DMA acceptance.
 The root-bus regression checks register widths, interrupt priority, external
 level handling, concurrent acknowledgment and event arrival, and DMA trigger
 masks. A channel-2 guest confirms that DBREQ masking holds a pending request

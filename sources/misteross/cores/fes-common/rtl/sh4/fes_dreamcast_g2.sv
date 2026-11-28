@@ -49,7 +49,7 @@ module fes_dreamcast_g2 (
     logic bank_selected, channel_register, counter_register, write_long;
     logic [3:0] stop_channel, paused, trigger_level;
     logic direction_read, root_valid, target_valid, protection_valid, retire_unit, endpoint_fault;
-    logic check_address, cancel_unit;
+    logic check_address, cancel_unit, root_accepted;
     logic [23:0] root_address, target_address;
 
     assign bank_selected = reg_address[28:8] == BASE[28:8];
@@ -59,8 +59,9 @@ module fes_dreamcast_g2 (
     assign register_channel = register_word[4:3];
     assign register_slot = register_word[2:0];
     assign counter_channel = register_word[3:2];
+    // BIOS startup writes zero to these reserved slots.
     assign reg_selected = bank_selected && (channel_register || counter_register ||
-                          register_word inside {G2ID, DSTO, TRTO, MDMTO, MDMW, APRO});
+                          register_word inside {G2ID, DSTO, TRTO, MDMTO, MDMW, APRO, [6'd40:6'd46]});
     assign write_long = reg_valid && reg_selected && reg_wstrb == 4'hf;
 
     assign root_address = root_current[channel];
@@ -73,7 +74,10 @@ module fes_dreamcast_g2 (
                               (root_address[21:15] >= protection_first && root_address[21:15] <= protection_last);
     assign check_address = root_valid && target_valid && protection_valid;
     assign cancel_unit = !enabled[channel] || stop_channel[channel];
-    assign ddt_valid = state == ROOT_REQUEST && !cancel_unit;
+    // A stop concurrent with acceptance drains that unit. Do not put the
+    // MMIO address decode on the path into the SH7091 command registers.
+    assign ddt_valid = state == ROOT_REQUEST && enabled[channel];
+    assign root_accepted = ddt_valid && ddt_ready;
     assign ddt_command = {3'd4, direction_read, 2'b00, 2'b11, 8'd1, 16'b0, 3'b0, root_address, 5'b0};
     assign device_ready = state == ROOT_DATA;
     assign device_rdata = buffer[beat];
@@ -212,7 +216,8 @@ module fes_dreamcast_g2 (
                     enabled[i] <= 0;
                     busy[i] <= 0;
                 end else if ((stop_channel[i] && !active_unit) ||
-                             (active_unit && cancel_unit && state inside {CHECK, ROOT_REQUEST}))
+                             (active_unit && cancel_unit && (state == CHECK ||
+                              (state == ROOT_REQUEST && !root_accepted))))
                     busy[i] <= 0;
             end
         end
@@ -241,12 +246,11 @@ module fes_dreamcast_g2 (
                 beat <= 0;
                 state <= direction_read ? G2_DATA : ROOT_REQUEST;
             end
-            ROOT_REQUEST: if (cancel_unit)
-                state <= PICK;
-            else if (ddt_ready) begin
+            ROOT_REQUEST: if (root_accepted) begin
                 beat <= 0;
                 state <= ROOT_DATA;
-            end
+            end else if (cancel_unit)
+                state <= PICK;
             ROOT_DATA: begin
                 if (device_done) begin
                     beat <= 0;
