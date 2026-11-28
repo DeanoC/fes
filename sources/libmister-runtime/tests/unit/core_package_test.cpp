@@ -1498,6 +1498,8 @@ int main()
 		for (const auto* id : {"fes.audio.pcm-s16-stereo-48k", "fes.gamepad", "fes.media.blob", "fes.video.fixed-720p60"})
 			trial.interfaces.push_back({id, 1, 0, true});
 		assert(mister::native::CheckCoreCompatibility(trial).ok());
+		trial.interfaces.push_back({"fes.media.blob-stream", 1, 0, true});
+		assert(mister::native::CheckCoreCompatibility(trial).ok());
 		assert(!mister::native::CheckCoreCompatibility(trial, mister::native::NativePlatform::de25_nano).ok());
 		trial.payload.sha256[0] = '1';
 		assert(!mister::native::CheckCoreCompatibility(trial).ok());
