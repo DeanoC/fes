@@ -134,7 +134,7 @@ module fes_sh4 #(
     logic [31:0] fetch_pc, fetch_read_addr;
     logic [15:0] fetch_instruction;
     logic fetch_valid, fetch_consume, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
-    logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, store_accepted;
+    logic fetch_lookup, fetch_cacheable, fetch_flush, array_block, redirect, store_accepted;
     logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response;
     logic [31:0] data_read_word, data_bus_addr, data_bus_wdata;
     logic [3:0] data_bus_wstrb;
@@ -858,6 +858,9 @@ module fes_sh4 #(
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
                          privilege_write || exception_cause != 0 || take_interrupt || ubc_trap ||
                          (stage == COMMIT && op == SLEEP) || stage == EXCEPTION || stage == STOP;
+    // Cache array commands issue from DATA_REQ. At that stage only a
+    // completed store or a before-execution breakpoint can flush the cache.
+    assign array_block = store_accepted || (!sr[28] && ubc_before);
     assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((stage == ISSUE && fetch_issue_cause == 0 && !interrupt_pending) ||
                                            (stage == COMMIT && !ubc_enabled && !redirect && !serialize_fetch &&
                                             !irq_ready && !nmi_ready));
@@ -908,7 +911,7 @@ module fes_sh4 #(
         .clk, .reset(core_reset), .flush(fetch_flush), .invalidate_all(ccr_write && data_wdata[11]),
         .invalidate(store_accepted), .invalidate_index(bus_ic_index),
         .lookup(fetch_lookup), .lookup_pc(fetch_mapped ? physical_fetch_pc : fetch_pc), .lookup_index({ic_index_mode ? fetch_pc[25] : fetch_pc[12], fetch_pc[11:5]}),
-        .array_request(stage == DATA_REQ && ic_array), .array_data(cache_data_array),
+        .array_request(stage == DATA_REQ && ic_array), .array_block, .array_data(cache_data_array),
         .array_assoc(cache_assoc), .array_write(is_store), .array_address(data_index[12:2]),
         .array_wdata(data_wdata), .array_ready(ic_array_ready), .array_complete(ic_array_complete),
         .array_rdata(ic_array_rdata), .cacheable(fetch_cacheable),
