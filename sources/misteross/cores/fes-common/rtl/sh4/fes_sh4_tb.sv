@@ -8,6 +8,14 @@ module fes_sh4_tb;
     logic [3:0] holly_external_level = 0;
     logic holly_irq_guest = 0;
     logic [21:0] holly_normal_event = 0;
+    logic g2_valid, g2_write, g2_ready = 0;
+    logic [1:0] g2_channel;
+    logic [28:0] g2_address;
+    logic [31:0] g2_wdata, g2_rdata = 0;
+    logic [3:0] g2_hardware_trigger = 0;
+    logic [4:0] g2_timeout = 0;
+    logic [31:0] unused_g2_ds_timeout, unused_g2_tr_timeout;
+    logic [7:0] unused_g2_modem_timeout, unused_g2_modem_wait;
     logic gd_dma_active, gd_dma_read, gd_rx_ready, gd_tx_valid;
     logic gd_rx_valid = 0, gd_tx_ready = 0;
     logic [31:0] gd_rx_data = 0, gd_tx_data;
@@ -117,6 +125,9 @@ module fes_sh4_tb;
         .maple_rx_valid, .maple_rx_last, .maple_rx_ready, .maple_rx_data,
         .gd_dma_active, .gd_dma_read, .gd_rx_valid, .gd_tx_ready, .gd_rx_ready, .gd_tx_valid, .gd_rx_data, .gd_tx_data,
         .g1_config_write(unused_g1_config_write), .g1_config_word(unused_g1_config_word), .g1_config_data(unused_g1_config_data),
+        .g2_hardware_trigger, .g2_valid, .g2_write, .g2_channel, .g2_address, .g2_wdata,
+        .g2_ready, .g2_rdata, .g2_timeout, .g2_ds_timeout(unused_g2_ds_timeout), .g2_tr_timeout(unused_g2_tr_timeout),
+        .g2_modem_timeout(unused_g2_modem_timeout), .g2_modem_wait(unused_g2_modem_wait),
         .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
         .ext_mem_valid(unused_ext_mem_valid), .ext_mem_ready(1'b0), .ext_mem_rvalid(1'b0),
         .ext_mem_rmask(unused_ext_mem_rmask), .ext_mem_wstrb(unused_ext_mem_wstrb),
@@ -3258,6 +3269,130 @@ module fes_sh4_tb;
             bram_reset = 1;
         end
 
+        // G2 covers all four channel register banks, trigger modes, both
+        // transfer directions, suspend and errors from either bus.
+        for (int kind = 0; kind < 6; kind++) begin
+            int channel_number, byte_count, endpoint_words;
+            logic [31:0] target_start, root_start, expected_interrupt;
+            channel_number = kind < 4 ? kind : 0;
+            target_start = 32'h0081_0000 + (32'(channel_number) << 16);
+            root_start = kind == 5 ? 'h0c0f_ffe0 : 'h0c00_0100;
+            byte_count = kind == 0 || kind == 5 ? 64 : 32;
+            endpoint_words = kind == 0 ? 16 : kind == 1 || kind == 2 || kind == 5 ? 8 : 0;
+            expected_interrupt = kind == 3 ? 'h800000 : kind == 4 ? 'h8000 :
+                                 kind == 5 ? 'h10000 : (32'h8000 << channel_number) | (kind == 2 ? 32'h8 : 32'h0);
+            image = '{default:32'hfffd_fffd};
+            literal('h00, 1, 'h90); // DMAOR
+            literal('h02, 0, 'h94);
+            emit('h04, 'h2102);
+            literal('h06, 1, 'h98); // G2 protection
+            literal('h08, 0, 'h9c);
+            emit('h0a, 'h2102);
+            literal('h0c, 8, 'ha0); // Channel register base
+            literal('h0e, 0, 'ha4);
+            emit('h10, 'h1800);     // STAG
+            literal('h12, 0, 'ha8);
+            emit('h14, 'h1801);     // STAR
+            literal('h16, 0, 'hac);
+            emit('h18, 'h1802);     // LEN
+            emit('h1a, 16'he000 | 16'(kind == 1 || kind == 2 || kind == 5));
+            emit('h1c, 'h1803);     // DIR
+            emit('h1e, 16'he000 | (kind == 0 ? 16'd4 : kind == 1 ? 16'd1 : kind == 2 ? 16'd2 : 16'd0));
+            emit('h20, 'h1804);     // TSEL
+            literal('h22, 1, 'hb0);
+            emit('h24, 'he008);
+            emit('h26, 'h2102);     // Route VBlank-in to the G2 trigger.
+            emit('h28, 'he001);
+            emit('h2a, 'h1805);     // EN
+            emit('h2c, kind == 0 ? 16'h1807 : 16'h0009);
+            emit('h2e, kind == 1 || kind == 2 ? 16'h0009 : 16'h1806);
+            emit('h30, 'h5f87);     // Read suspend status before resuming.
+            emit('h32, 'he000);
+            emit('h34, 'h1807);
+            emit('h36, 'h5986);
+            emit('h38, 'h2998);
+            emit('h3a, 'h8bfc);     // BF 0x36
+            literal('h3c, 1, 'hb4); // Counter register base
+            emit('h3e, 'h6a12);
+            emit('h40, 'h5b11);
+            emit('h42, 'h5712);
+            literal('h44, 4, 'hb8);
+            emit('h46, 'h6c42);
+            emit('h48, 'h24c2);
+            emit('h4a, 'h6d42);
+            literal('h4c, 1, 'hbc);
+            emit('h4e, 'h6e12);
+            emit('h50, 'h5685);     // Read EN after the transfer.
+            emit('h52, 'haffe);
+            emit('h54, 'h0009);
+            image['h90 >> 2] = 'hffa0_0040;
+            image['h94 >> 2] = 'h8201;
+            image['h98 >> 2] = 'ha05f_78bc;
+            image['h9c >> 2] = kind == 4 ? 'h4659_4141 : 'h4659_4040;
+            image['ha0 >> 2] = (kind == 1 ? 'ha25f_7800 : 'ha05f_7800) + (32'(channel_number) << 5);
+            image['ha4 >> 2] = target_start;
+            image['ha8 >> 2] = root_start;
+            image['hac >> 2] = 32'(byte_count) | (kind == 0 ? 32'h8000_0000 : 32'b0);
+            image['hb0 >> 2] = 'ha05f_6950;
+            image['hb4 >> 2] = 'ha05f_78c0 + (32'(channel_number) << 4);
+            image['hb8 >> 2] = kind >= 3 ? 'ha05f_6908 : 'ha05f_6900;
+            image['hbc >> 2] = 'hac00_0100;
+            for (int word = 0; word < 16; word++)
+                image[('h100 >> 2) + word] = 32'h7654_0000 + 32'(word);
+            for (int word = 0; word < 'h140 >> 2; word++) begin
+                @(negedge clk);
+                load_we = 1;
+                load_word_addr = 9'(word);
+                load_data = image[word];
+            end
+            @(negedge clk);
+            load_we = 0;
+            bram_reset = 0;
+            if (kind == 1 || kind == 2) begin
+                wait (bram_retired && bram_retired_pc == 'h2e);
+                @(negedge clk);
+                g2_hardware_trigger[1] = kind == 1;
+                holly_normal_event[3] = kind == 2;
+                @(negedge clk);
+                g2_hardware_trigger = 0;
+                holly_normal_event = 0;
+            end
+            for (int word = 0; word < endpoint_words; word++) begin
+                wait (g2_valid);
+                repeat (2) @(negedge clk);
+                assert (g2_valid && g2_channel == 2'(channel_number) && g2_write == (kind == 0) &&
+                        g2_address == 29'(target_start + 4*word) &&
+                        (kind != 0 || g2_wdata == 32'h7654_0000 + 32'(word)))
+                    else $fatal(1, "G2 channel %d word %0d got address %h data %h", kind, word, g2_address, g2_wdata);
+                g2_rdata = 32'hbeef_0000 + 32'(word);
+                g2_ready = 1;
+                @(negedge clk);
+                g2_ready = 0;
+            end
+            if (kind == 3) begin
+                wait (g2_valid);
+                @(negedge clk);
+                g2_timeout = 1;
+                @(negedge clk);
+                g2_timeout = 0;
+            end
+            wait (bram_retired && bram_retired_pc == 'h52);
+            assert (!g2_valid &&
+                    bram.system_cpu.cpu.gpr[10] == target_start + 4*endpoint_words &&
+                    bram.system_cpu.cpu.gpr[11] == root_start + 4*endpoint_words &&
+                    bram.system_cpu.cpu.gpr[7] == 4*endpoint_words &&
+                    bram.system_cpu.cpu.gpr[12] == expected_interrupt &&
+                    bram.system_cpu.cpu.gpr[13] == 0 &&
+                    bram.system_cpu.cpu.gpr[14] == (kind == 1 || kind == 2 ? 'hbeef_0000 : 'h7654_0000) &&
+                    bram.system_cpu.cpu.gpr[6] == (kind == 1 || kind == 2 ? 1 : 0) &&
+                    (kind != 0 || bram.system_cpu.cpu.gpr[15] == 'h11))
+                else $fatal(1, "G2 guest %d counts %h %h %h interrupt %h ack %h memory %h EN %h SUSP %h",
+                            kind, bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11],
+                            bram.system_cpu.cpu.gpr[7], bram.system_cpu.cpu.gpr[12], bram.system_cpu.cpu.gpr[13],
+                            bram.system_cpu.cpu.gpr[14], bram.system_cpu.cpu.gpr[6], bram.system_cpu.cpu.gpr[15]);
+            bram_reset = 1;
+        end
+
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (ubc_finished) else $fatal(1, "UBC test did not finish");
@@ -3271,7 +3406,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple and GD-ROM DMA, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM and G2 DMA, and bus and interrupt arbitration");
         $finish;
     end
 

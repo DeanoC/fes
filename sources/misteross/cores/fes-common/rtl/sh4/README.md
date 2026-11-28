@@ -442,6 +442,15 @@ carries 32-bit data and receives setup and reset writes with their byte
 strobes. The board implements physical G1 wait states and the GD-ROM
 command and media interface.
 
+G2 implements four independently programmed DMA channels for AICA, the two
+external devices, and the development device. A shared 32-byte buffer keeps
+root-bus transfers separate from endpoint stalls. Software, hardware, and
+masked Holly events can start DMA. The engine schedules one unit at a time,
+supports suspension between units, advances both addresses on retirement,
+and reports completion, protected addresses, overruns and endpoint timeouts.
+The board receives a word address, channel and direction with each beat and
+uses the exported timeout settings for physical G2 timing.
+
 Holly's root-bus registers include bus request masking, BAVL wait count,
 channel-2 priority and burst limits, root-bus split, and the bus revision.
 The Area-0 mirror reaches the same registers. The two reserved startup
@@ -451,9 +460,8 @@ The diagnostic exports the wait, priority, burst and split fields for a
 physical bus bridge. It uses a fixed-width ready/valid transport.
 The shared interrupt block latches normal and error events, observes
 external interrupt levels, and encodes the highest enabled Holly interrupt
-level for the SH7091. The PVR and G2 DMA trigger masks are also available to
-the corresponding backends. Those backends and physical MPX timing remain
-board integration work.
+level for the SH7091. The G2 DMA engine consumes its trigger mask output.
+The PVR DMA trigger and physical MPX timing remain board integration work.
 
 ## Memory contract
 
@@ -562,6 +570,8 @@ a VBlank-started timeout with swapped byte order, response visibility at
 completion and rejection of a command table outside the protected range.
 G1 guests check both DMA directions with a stalled endpoint, the Area-0
 mirror, the post-transfer counters, and Holly's address and overrun errors.
+G2 guests cover all four channels, three trigger modes, data in both
+directions, suspend and resume, counters, and errors from either bus.
 The root-bus regression checks register widths, interrupt priority, external
 level handling, concurrent acknowledgment and event arrival, and DMA trigger
 masks. A channel-2 guest confirms that DBREQ masking holds a pending request
@@ -601,7 +611,7 @@ unmodeled device and reports the retirement count and memory traffic.
 make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.bin"
 ```
 
-The probe uses fixed memory wait states and leaves the GD-ROM endpoint
+The probe uses fixed memory wait states and leaves the GD-ROM and G2 endpoints
 disconnected. `BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator
 with `bios-model` when running it on a host that already holds the ROM.

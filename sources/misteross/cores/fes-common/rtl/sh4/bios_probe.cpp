@@ -72,6 +72,10 @@ int main(int argc, char** argv) {
     cpu.gd_rx_valid = 0;
     cpu.gd_rx_data = 0;
     cpu.gd_tx_ready = 0;
+    cpu.g2_hardware_trigger = 0;
+    cpu.g2_ready = 0;
+    cpu.g2_rdata = 0;
+    cpu.g2_timeout = 0;
     cpu.holly_normal_event = 0;
     cpu.holly_external_level = 0;
     cpu.holly_error_event = 0;
