@@ -472,6 +472,14 @@ backend can distinguish the 32-bit and 64-bit address layouts and mirrors.
 PVR identification and revision are readable, and the SDRAM_CFG,
 SDRAM_REFRESH, and SDRAM_ARB_CFG words are retained and exposed to the backend.
 
+PVR SOFTRESET exposes the three reset controls to the backend. The scan
+generator advances on a 27 MHz reference enable and uses FB_R_CTRL to select
+the full or divided pixel rate. Programmable line and field totals, wrapped
+blanking windows, and sync widths drive SPG_STATUS and the scan outputs.
+The generator raises Holly's three blanking events and supplies VBlank-in to
+Maple. Framebuffer and video-output settings are available for a scanout
+backend. External genlock and pixel rendering remain board integration work.
+
 Holly's root-bus registers include bus request masking, BAVL wait count,
 channel-2 priority and burst limits, root-bus split, and the bus revision.
 The Area-0 mirror reaches the same registers. The two reserved startup
@@ -600,6 +608,8 @@ PVR DMA guests cover palette writes, VRAM reads, backpressure, interrupt
 triggers, the Area-0 mirror, counters, and address protection.
 Programmed PVR guests check core identification, SDRAM register reset and
 readback, mirrored addresses, byte lanes and endpoint backpressure.
+A guest programs a short scan mode, releases reset, and polls Holly for all
+three blanking interrupts while the test checks the coordinates and windows.
 The root-bus regression checks register widths, interrupt priority, external
 level handling, concurrent acknowledgment and event arrival, and DMA trigger
 masks. A channel-2 guest confirms that DBREQ masking holds a pending request

@@ -38,6 +38,12 @@ module fes_sh4_bram_system #(
     input  logic        pvr_mem_ready,
     input  logic [31:0] pvr_mem_rdata,
     output logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config,
+    input  logic        pvr_reference_tick,
+    output logic [2:0]  pvr_soft_reset,
+    output logic        pvr_pixel_tick, pvr_hblank, pvr_vblank, pvr_hsync, pvr_vsync, pvr_field_number,
+    output logic [9:0]  pvr_raster_x, pvr_raster_y, pvr_video_start_x, pvr_video_start_y,
+    output logic [31:0] pvr_fb_read_control, pvr_fb_read_size, pvr_video_control, pvr_scaler_control,
+    output logic [23:0] pvr_fb_read_address, pvr_border_color,
     input  logic [21:0] holly_normal_event,
     input  logic [3:0]  holly_external_level,
     input  logic [31:0] holly_error_event,
@@ -114,7 +120,8 @@ module fes_sh4_bram_system #(
     logic pvr_pio_selected, pvr_pio_ready, pvr_pio_rvalid, pvr_config_selected, pvr_config_rvalid;
     logic pvr_dma_mem_valid, pvr_dma_mem_write, pvr_dma_mem_last, pvr_dma_mem_ready, peripheral_selected;
     logic [28:0] pvr_dma_mem_address;
-    logic [31:0] pvr_pio_rdata, pvr_config_rdata, pvr_dma_mem_wdata;
+    logic [31:0] pvr_pio_rdata, pvr_config_rdata, pvr_dma_mem_wdata, pvr_display_rdata;
+    logic pvr_display_selected, pvr_display_rvalid, pvr_irq_vblank_in, pvr_irq_vblank_out, pvr_irq_hblank;
     logic [1:0] unused_pvr_channel;
     logic [4:0] unused_pvr_pio_timeout, unused_pvr_dma_timeout;
     logic pvr_complete, pvr_illegal, pvr_overrun, internal_device, routed_device_ready;
@@ -151,6 +158,7 @@ module fes_sh4_bram_system #(
 
     always_comb begin
         internal_normal_event = '0;
+        internal_normal_event[5:3] = {pvr_irq_hblank, pvr_irq_vblank_out, pvr_irq_vblank_in};
         internal_normal_event[11] = pvr_complete;
         internal_normal_event[12] = maple_complete;
         internal_normal_event[14] = g1_complete;
@@ -195,7 +203,7 @@ module fes_sh4_bram_system #(
     );
 
     fes_dreamcast_maple maple (
-        .clk, .reset, .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .vblank(holly_normal_event[3]),
+        .clk, .reset, .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .vblank(holly_normal_event[3] || pvr_irq_vblank_in),
         .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(maple_selected), .reg_rvalid(maple_rvalid), .reg_rdata(maple_rdata),
         .complete(maple_complete), .address_error(maple_address_error), .overrun(maple_overrun),
@@ -275,6 +283,18 @@ module fes_sh4_bram_system #(
         .sdram_config(pvr_sdram_config), .sdram_refresh(pvr_sdram_refresh), .sdram_arb_config(pvr_sdram_arb_config)
     );
 
+    fes_dreamcast_pvr_display pvr_display (
+        .clk, .reset, .reference_tick(pvr_reference_tick), .reg_valid(valid), .reg_address(holly_reg_address),
+        .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(pvr_display_selected), .reg_rvalid(pvr_display_rvalid),
+        .reg_rdata(pvr_display_rdata), .soft_reset(pvr_soft_reset), .pixel_tick(pvr_pixel_tick),
+        .hblank(pvr_hblank), .vblank(pvr_vblank), .hsync(pvr_hsync), .vsync(pvr_vsync), .field_number(pvr_field_number),
+        .raster_x(pvr_raster_x), .raster_y(pvr_raster_y), .irq_vblank_in(pvr_irq_vblank_in),
+        .irq_vblank_out(pvr_irq_vblank_out), .irq_hblank(pvr_irq_hblank),
+        .fb_read_control(pvr_fb_read_control), .fb_read_size(pvr_fb_read_size), .video_control(pvr_video_control),
+        .scaler_control(pvr_scaler_control), .fb_read_address(pvr_fb_read_address), .border_color(pvr_border_color),
+        .video_start_x(pvr_video_start_x), .video_start_y(pvr_video_start_y)
+    );
+
     fes_dreamcast_pvr_dma pvr_dma (
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(pvr_dma_selected), .reg_rvalid(pvr_dma_rvalid), .reg_rdata(pvr_register_data),
@@ -335,7 +355,7 @@ module fes_sh4_bram_system #(
                                  ({32{g2_device}} & g2_device_rdata) | ({32{pvr_device}} & pvr_device_rdata) |
                                  ({32{!internal_device}} & device_rdata);
     assign holly_selected = root_selected || c2_selected || sort_selected || maple_selected ||
-                            g1_selected || g2_selected || pvr_dma_selected || pvr_config_selected;
+                            g1_selected || g2_selected || pvr_dma_selected || pvr_config_selected || pvr_display_selected;
 
     // Hold the selected source through stalls and to the end of its TA unit.
     assign pvr_select_sort = pvr_owned ? pvr_owner_sort : sort_pvr_valid;
@@ -381,7 +401,7 @@ module fes_sh4_bram_system #(
         .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
         .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid || pvr_pio_rvalid || pvr_config_rvalid),
+        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid || pvr_pio_rvalid || pvr_config_rvalid || pvr_display_rvalid),
         .mem_rdata(rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
@@ -401,6 +421,7 @@ module fes_sh4_bram_system #(
                    ({32{g1_rvalid}} & g1_rdata) | ({32{g2_rvalid}} & g2_register_data) |
                    ({32{pvr_dma_rvalid}} & pvr_register_data) | ({32{g2_pio_rvalid}} & g2_pio_rdata) |
                    ({32{pvr_pio_rvalid}} & pvr_pio_rdata) | ({32{pvr_config_rvalid}} & pvr_config_rdata) |
+                   ({32{pvr_display_rvalid}} & pvr_display_rdata) |
                    ({32{rvalid}} & memory_rdata);
 
     if (EXTERNAL_MEMORY) begin : external_memory

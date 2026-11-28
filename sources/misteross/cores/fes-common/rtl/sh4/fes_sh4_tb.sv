@@ -35,6 +35,12 @@ module fes_sh4_tb;
     logic pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last, pvr_mem_ready = 0;
     logic [3:0] pvr_mem_mask;
     logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config;
+    logic pvr_reference_tick = 0;
+    logic [2:0] pvr_soft_reset;
+    logic pvr_pixel_tick, pvr_hblank, pvr_vblank, unused_pvr_hsync, unused_pvr_vsync, pvr_field_number;
+    logic [9:0] pvr_raster_x, pvr_raster_y, unused_pvr_video_start_x, unused_pvr_video_start_y;
+    logic [31:0] unused_pvr_fb_read_control, unused_pvr_fb_read_size, unused_pvr_video_control, unused_pvr_scaler_control;
+    logic [23:0] pvr_fb_read_address, unused_pvr_border_color;
     logic [28:0] pvr_mem_address;
     logic [31:0] pvr_mem_wdata, pvr_mem_rdata = 0;
     logic [28:0] pvr_address;
@@ -128,6 +134,12 @@ module fes_sh4_tb;
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
         .pvr_mem_valid, .pvr_mem_write, .pvr_mem_pio, .pvr_mem_last, .pvr_mem_address, .pvr_mem_mask,
         .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
+        .pvr_reference_tick, .pvr_soft_reset, .pvr_pixel_tick, .pvr_hblank, .pvr_vblank, .pvr_hsync(unused_pvr_hsync),
+        .pvr_vsync(unused_pvr_vsync), .pvr_field_number, .pvr_raster_x, .pvr_raster_y,
+        .pvr_video_start_x(unused_pvr_video_start_x), .pvr_video_start_y(unused_pvr_video_start_y),
+        .pvr_fb_read_control(unused_pvr_fb_read_control), .pvr_fb_read_size(unused_pvr_fb_read_size),
+        .pvr_video_control(unused_pvr_video_control), .pvr_scaler_control(unused_pvr_scaler_control),
+        .pvr_fb_read_address, .pvr_border_color(unused_pvr_border_color),
         .holly_normal_event, .holly_external_level, .holly_error_event('0),
         .dbreq_mask(unused_dbreq_mask), .root_bus_split(unused_root_bus_split),
         .bavl_wait(unused_bavl_wait), .c2_priority(unused_c2_priority), .c2_max_burst(unused_c2_max_burst),
@@ -3640,6 +3652,91 @@ module fes_sh4_tb;
             else $fatal(1, "PVR configuration or memory readback failed");
         bram_reset = 1;
 
+        // Program an eight-pixel by four-line mode, then wait in the guest
+        // for independently generated horizontal and vertical interrupts.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 8, 'h80); // SOFTRESET
+        emit('h02, 'h6982);
+        literal('h04, 8, 'h84); // FB_R_CTRL
+        literal('h06, 0, 'h88);
+        emit('h08, 'h2802);
+        literal('h0a, 8, 'h8c); // SPG_HBLANK_INT base
+        literal('h0c, 0, 'h90);
+        emit('h0e, 'h1800);
+        emit('h10, 'he002);
+        emit('h12, 'h1801);     // VBlank-in line 2, out line 0
+        emit('h14, 'he000);
+        emit('h16, 'h1802);     // Progressive
+        literal('h18, 0, 'h94);
+        emit('h1a, 'h1803);     // HBlank from 6 to 1 (wrapped)
+        literal('h1c, 0, 'h98);
+        emit('h1e, 'h1804);     // Inclusive totals 7, 3
+        emit('h20, 'he002);
+        emit('h22, 'h1805);     // VBlank from line 2 to line 0
+        literal('h24, 0, 'h9c);
+        emit('h26, 'h1806);
+        literal('h28, 8, 'ha0);
+        literal('h2a, 0, 'ha4);
+        emit('h2c, 'h1800);     // Framebuffer 1
+        literal('h2e, 0, 'ha8);
+        emit('h30, 'h1801);
+        literal('h32, 8, 'h80);
+        emit('h34, 'he000);
+        emit('h36, 'h2802);     // Release PVR reset
+        literal('h38, 4, 'hac);
+        emit('h3a, 'he038);
+        emit('h3c, 'h6c42);
+        emit('h3e, 'h2c09);
+        emit('h40, 'h3c00);
+        emit('h42, 'h8bfb);     // Poll until all three blanking IRQs latched
+        literal('h44, 1, 'hb0);
+        emit('h46, 'h6d12);
+        literal('h48, 1, 'hb4);
+        emit('h4a, 'h6e12);
+        emit('h4c, 'haffe);
+        emit('h4e, 'h0009);
+        image['h80 >> 2] = 'ha25f_8008;
+        image['h84 >> 2] = 'ha05f_8044;
+        image['h88 >> 2] = 'h0080_0001;
+        image['h8c >> 2] = 'ha05f_80c8;
+        image['h90 >> 2] = 'h0005_2000;
+        image['h94 >> 2] = 'h0001_0006;
+        image['h98 >> 2] = 'h0003_0007;
+        image['h9c >> 2] = 'h0000_0202;
+        image['ha0 >> 2] = 'ha05f_8050;
+        image['ha4 >> 2] = 'h0012_3454;
+        image['ha8 >> 2] = 'h0023_4568;
+        image['hac >> 2] = 'ha05f_6900;
+        image['hb0 >> 2] = 'ha05f_810c;
+        image['hb4 >> 2] = 'ha05f_8114;
+        for (int word = 0; word <= 'hb4 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        wait (pvr_soft_reset == 0);
+        @(negedge clk);
+        pvr_reference_tick = 1;
+        for (int tick = 1; tick <= 32; tick++) begin
+            @(negedge clk);
+            assert (pvr_pixel_tick && !pvr_field_number &&
+                    pvr_raster_x == 10'(tick % 8) && pvr_raster_y == 10'((tick / 8) % 4) &&
+                    pvr_hblank == (tick % 8 >= 6 || tick % 8 == 0) && pvr_vblank == ((tick / 8) % 4 >= 2))
+                else $fatal(1, "PVR raster tick %0d gave x=%d y=%d blank=%b%b", tick,
+                            pvr_raster_x, pvr_raster_y, pvr_hblank, pvr_vblank);
+        end
+        wait (bram_retired && bram_retired_pc == 'h4c);
+        assert (bram.system_cpu.cpu.gpr[9] == 7 && bram.system_cpu.cpu.gpr[12] == 'h38 &&
+                bram.system_cpu.cpu.gpr[13][9:0] <= 3 && bram.system_cpu.cpu.gpr[14] == 'h0012_3454 &&
+                pvr_fb_read_address == 24'h123454)
+            else $fatal(1, "PVR status or framebuffer readback failed");
+        pvr_reference_tick = 0;
+        bram_reset = 1;
+
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (g2_finished) else $fatal(1, "Holly G2 DMA stop tests did not finish");
@@ -3655,7 +3752,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM, G2 and PVR DMA, G2 and PVR programmed I/O, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM, G2 and PVR DMA, G2 and PVR programmed I/O, PVR scan timing, and bus and interrupt arbitration");
         $finish;
     end
 

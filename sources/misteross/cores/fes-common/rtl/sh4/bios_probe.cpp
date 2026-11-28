@@ -17,6 +17,7 @@ constexpr uint32_t ram_capacity = 16 * 1024 * 1024;
 constexpr uint32_t physical_mask = 0x1fffffff;
 constexpr uint32_t cpu_hz = 200000000;
 constexpr uint32_t rtc_hz = 32768;
+constexpr uint32_t pvr_reference_mhz = 27;
 
 class PvrMemory {
     static constexpr uint32_t bank_size = 4 * 1024 * 1024;
@@ -172,6 +173,7 @@ int main(int argc, char** argv) {
     cpu.device_rdata = 0;
     cpu.pvr_ready = 0;
     cpu.pvr_mem_ready = 0;
+    cpu.pvr_reference_tick = 0;
     cpu.pvr_mem_rdata = 0;
     cpu.maple_tx_ready = 1; // Leave all four ports disconnected.
     cpu.maple_rx_valid = 0;
@@ -205,6 +207,7 @@ int main(int argc, char** argv) {
     bool read_pending = false;
     uint32_t read_word = 0;
     uint32_t rtc_phase = 0;
+    uint32_t pvr_phase = 0;
     uint32_t last_retired = 0xa0000000;
     uint32_t highest_rom_word = 0;
     uint64_t retired = 0;
@@ -225,6 +228,10 @@ int main(int argc, char** argv) {
         cpu.bus_tick = cycle % 2 == 0;
         cpu.peripheral_tick = cycle % 4 == 0;
         cpu.watchdog_tick = cpu.peripheral_tick;
+        pvr_phase += pvr_reference_mhz;
+        cpu.pvr_reference_tick = pvr_phase >= cpu_hz / 1000000;
+        if (cpu.pvr_reference_tick)
+            pvr_phase -= cpu_hz / 1000000;
         rtc_phase += rtc_hz;
         cpu.rtc_tick = rtc_phase >= cpu_hz;
         if (cpu.rtc_tick)
