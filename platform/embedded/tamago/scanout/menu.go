@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	MenuWriteRows          = 16
 	MenuControlABI  uint32 = 0x10203043
 	MenuArenaBytes  uint64 = 8 << 20
 	menuSlotBytes   uint64 = 4 << 20
@@ -156,7 +157,7 @@ func NewMenuPresenter(ctx context.Context, hooks MenuHooks, want embeddedcontrol
 	m := &MenuPresenter{hooks: hooks, want: want, generation: generation, limits: limits, context: ctx}
 	m.self = m
 	for slot := range m.surfaces {
-		surface, err := New(1280, 720, 5120, menuMemory{m, uint32(slot)})
+		surface, err := newSurface(1280, 720, 5120, menuMemory{m, uint32(slot)}, MenuWriteRows)
 		if err != nil {
 			return nil, err
 		}
@@ -289,34 +290,52 @@ func (o *menuOperation) Write32(offset, value uint32) error {
 	}
 	return o.check()
 }
-func (o *menuOperation) owner() error {
-	o.failure.Stage = "owner"
-	values := []uint32{g.FesEmbeddedMagic, g.FesEmbeddedVersion, o.m.want.ABI}
-	values = append(values, o.m.want.Build[:]...)
-	for i, w := range values {
-		v, err := o.Read32(uint32(i) * 4)
+
+// readGroup obtains one bounded read-only observation. A live platform may
+// bracket the whole group with its ownership check. All command writes still
+// use Write32 and have separate before/after checks.
+func (o *menuOperation) readGroup(offsets, values []uint32) error {
+	if batch, ok := o.m.hooks.IO.(interface {
+		Read32Batch([]uint32, []uint32) error
+	}); ok {
+		if err := o.check(); err != nil {
+			return err
+		}
+		if err := batch.Read32Batch(offsets, values); err != nil {
+			return err
+		}
+		return o.check()
+	}
+	for i, off := range offsets {
+		v, err := o.Read32(off)
 		if err != nil {
 			return err
 		}
-		if v != w {
+		values[i] = v
+	}
+	return nil
+}
+
+func (o *menuOperation) owner() error {
+	o.failure.Stage = "owner"
+	want := [...]uint32{g.FesEmbeddedMagic, g.FesEmbeddedVersion, o.m.want.ABI,
+		o.m.want.Build[0], o.m.want.Build[1], o.m.want.Build[2], o.m.want.Build[3]}
+	offsets := [...]uint32{0, 4, 8, 12, 16, 20, 24,
+		g.FesEmbeddedRegGenerationLo, g.FesEmbeddedRegGenerationHi, g.FesEmbeddedRegStatus,
+		g.FesEmbeddedRegGenerationLo, g.FesEmbeddedRegGenerationHi, g.FesEmbeddedRegStatus}
+	var values [len(offsets)]uint32
+	if err := o.readGroup(offsets[:], values[:]); err != nil {
+		return err
+	}
+	for i, w := range want {
+		if values[i] != w {
 			return ErrReaderIdentity
 		}
 	}
 	// Pending traffic normally changes while scanning. Verify stable ownership,
 	// not a whole-endpoint double snapshot which would reject normal progress.
-	for i := 0; i < 2; i++ {
-		lo, err := o.Read32(g.FesEmbeddedRegGenerationLo)
-		if err != nil {
-			return err
-		}
-		hi, err := o.Read32(g.FesEmbeddedRegGenerationHi)
-		if err != nil {
-			return err
-		}
-		flags, err := o.Read32(g.FesEmbeddedRegStatus)
-		if err != nil {
-			return err
-		}
+	for i := len(want); i < len(values); i += 3 {
+		lo, hi, flags := values[i], values[i+1], values[i+2]
 		if uint64(hi)<<32|uint64(lo) != o.m.generation {
 			return ErrReaderIdentity
 		}
@@ -328,18 +347,14 @@ func (o *menuOperation) owner() error {
 }
 func (o *menuOperation) snapshot() (s MenuFrame, flags uint32, err error) {
 	o.failure.Stage = "snapshot"
-	flags, err = o.Read32(menuStatus)
-	o.failure.Flags = flags
-	if err != nil {
+	offsets := [...]uint32{menuStatus, menuResultLo, menuResultLo + 4, menuResultLo + 8, menuResultLo + 12, menuResultLo + 16, menuResultLo + 20}
+	var raw [len(offsets)]uint32
+	if err = o.readGroup(offsets[:], raw[:]); err != nil {
 		return
 	}
-	var values [6]uint32
-	for i := range values {
-		values[i], err = o.Read32(menuResultLo + uint32(i)*4)
-		if err != nil {
-			return
-		}
-	}
+	flags = raw[0]
+	o.failure.Flags = flags
+	values := raw[1:]
 	s = MenuFrame{Generation: uint64(values[1])<<32 | uint64(values[0]), Sequence: values[3], Submitted: values[2], Slot: values[5], Underflows: values[4]}
 	o.failure.Last = s
 	if flags&^uint32(63) != 0 || flags&(menuFault|menuDisabled) != 0 || values[5] > 1 || values[3] > values[2] ||

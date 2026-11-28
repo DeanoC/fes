@@ -21,7 +21,7 @@ type menuInputClockCPU struct {
 }
 
 func (c *menuInputClockCPU) Invoke(a [7]uint64) ([4]uint64, error) {
-	*c.now = c.now.Add(2 * time.Millisecond)
+	*c.now = c.now.Add(12 * time.Millisecond)
 	return c.programMenuCPU.Invoke(a)
 }
 
