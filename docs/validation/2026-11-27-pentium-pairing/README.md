@@ -29,7 +29,15 @@ A second full Quake replay counted the older and waiting opcodes when the prior-
 
 On the C28 whole machine, the prototype issues a normalized multiply to the backend in `A_OP`, one clock earlier when the backend is ready. Backpressure still uses the existing `B_ISSUE` handshake. Apply the diagnostic patch to replay revision `35b061f58b`. The host x87 unit suite passed all 18,337 cases. [Prototype patch](c28-early-fmul.patch)
 
-Quartus Pro 26.3 seed 1 passed the board producer at 111.905 MHz using 45,116 of 46,800 ALMs (1,684 free). All 165 timing summary rows passed. The next performance measurement is elapsed time for equal rendered work with the board CPU settings. The single seed establishes fit feasibility. Multi-seed qualification, game throughput and kit acceptance remain open. [Fit receipt](early-fmul-seed1.json)
+Quartus Pro 26.3 seed 1 passed the board producer at 111.905 MHz using 45,116 of 46,800 ALMs (1,684 free). All 165 timing summary rows passed. The single seed establishes fit feasibility. Multi-seed qualification and kit acceptance remain open. [Fit receipt](early-fmul-seed1.json)
+
+### Quake throughput with the board CPU settings
+
+The early multiply prototype ran **0.651% faster** across 108 matched `demo1` timedemo frame intervals in whole-machine RTL simulation. At 111.905 MHz, C28 took **1,136,779,294 clocks (10.632 fps)** and the prototype took **1,129,428,328 clocks (10.701 fps)**. That saves 7,350,966 clocks. This measures the combined effect on gameplay throughput, including other machine stalls. [Frame cycles, capture hashes and build identities](board-quake-result.json)
+
+Both arms used the board DX cache configuration, `I486=1`, x87 enabled, a level-4 Bochs boot oracle and the same clock, firmware and hash-checked census disk. Both ran entirely in RTL after the same prompt handover. The host probe observes the unmodified DOS executable at its timedemo frame gate (EIP 0x3ab3, immediately after Quake stores the host frame number in `td_lastframe`) and its successful demo-message read (EIP 0x3ba7). Both complete 20-second windows read the same first 114 message payloads from the pinned 975-message demo. Timing starts at frame boundary 1, omitting the first interval, and ends at 109, the last common boundary. The displayed images matched byte for byte at both endpoints and at 95 of the 109 measured boundaries. The capture samples the most recently published display buffer. The result covers this demo segment in the board-configured model. Physical board throughput remains unmeasured.
+
+To reproduce, apply the prototype patch in a second C28 checkout. Run `board_quake.py --source CHECKOUT --output NEW_DIRECTORY --drives CENSUS_DISKS --cache-root LOCKED_TOOLS` once per checkout. Extract `demo1.dem` from the bench disk's Quake PAK0 and run `board_quake_result.py demo1.dem C28_OUTPUT PROTOTYPE_OUTPUT` to verify messages and endpoints and report the equal-frame result.
 
 ## Renderer loops
 
