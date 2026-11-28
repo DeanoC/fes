@@ -54,6 +54,7 @@ type switch2Manager struct {
 
 	mu         sync.Mutex
 	dialMu     sync.Mutex
+	storeMu    sync.Mutex
 	bonded     map[string]switch2BondRecord
 	sessions   map[string]*switch2ActiveSession
 	connecting map[string]context.CancelFunc
@@ -319,15 +320,16 @@ func (m *switch2Manager) runConnect(sessCtx context.Context, cancel context.Canc
 		if stopPairWatch != nil {
 			stopPairWatch()
 		}
-		m.saveBond(switch2BondRecord{
+		if saved := m.saveBond(sessCtx, switch2BondRecord{
 			Address:        target.Address,
 			AdapterAddress: strings.ToUpper(target.AdapterMAC),
 			AddressType:    resolvedType,
 			Name:           switch2ProName,
 			ProductID:      switch2ProProductID,
-		})
-		log.Printf("bluetooth: switch2 %s (%s) ready as player %d", switch2ProName, target.Address, player)
-		m.emit(switch2Event{Kind: switch2EventConnected, Address: target.Address, AdapterPath: target.AdapterPath})
+		}); saved {
+			log.Printf("bluetooth: switch2 %s (%s) ready as player %d", switch2ProName, target.Address, player)
+			m.emit(switch2Event{Kind: switch2EventConnected, Address: target.Address, AdapterPath: target.AdapterPath})
+		}
 	})
 
 	if stopPairWatch != nil {
@@ -370,14 +372,21 @@ func (m *switch2Manager) nextPlayer(base int) int {
 	return 1
 }
 
-func (m *switch2Manager) saveBond(rec switch2BondRecord) {
+func (m *switch2Manager) saveBond(sessCtx context.Context, rec switch2BondRecord) bool {
+	m.storeMu.Lock()
+	defer m.storeMu.Unlock()
 	m.mu.Lock()
+	if m.closed || sessCtx.Err() != nil || m.sessions[rec.Address] == nil {
+		m.mu.Unlock()
+		return false
+	}
 	m.bonded[rec.Address] = rec
 	list := m.bondedSliceLocked()
 	m.mu.Unlock()
 	if err := m.store.save(list); err != nil {
 		log.Printf("bluetooth: save switch2 bond %s: %v", rec.Address, err)
 	}
+	return true
 }
 
 func (m *switch2Manager) Forget(addr string) {
@@ -385,6 +394,8 @@ func (m *switch2Manager) Forget(addr string) {
 		return
 	}
 	addr = strings.ToUpper(strings.TrimSpace(addr))
+	m.storeMu.Lock()
+	defer m.storeMu.Unlock()
 	m.mu.Lock()
 	sess := m.sessions[addr]
 	connCancel := m.connecting[addr]

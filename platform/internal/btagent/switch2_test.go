@@ -684,6 +684,91 @@ func TestSwitch2AgentStopPairingCancelsInFlightBond(t *testing.T) {
 	}
 }
 
+func TestSwitch2ManagerSerializeSaveAndForget(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "switch2.json")
+	mgr := &switch2Manager{
+		store:      newSwitch2Store(storePath),
+		bonded:     map[string]switch2BondRecord{},
+		sessions:   map[string]*switch2ActiveSession{},
+		connecting: map[string]context.CancelFunc{},
+	}
+
+	const addr1 = "AA:BB:CC:DD:EE:01"
+	const addr2 = "AA:BB:CC:DD:EE:02"
+
+	for i := range 25 {
+		ctx1, cancel1 := context.WithCancel(context.Background())
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		mgr.mu.Lock()
+		mgr.sessions[addr1] = &switch2ActiveSession{cancel: cancel1, player: 1}
+		mgr.sessions[addr2] = &switch2ActiveSession{cancel: cancel2, player: 2}
+		mgr.mu.Unlock()
+
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			mgr.saveBond(ctx1, switch2BondRecord{
+				Address:        addr1,
+				AdapterAddress: "00:1A:7D:DA:71:13",
+				AddressType:    "public",
+				Name:           switch2ProName,
+				ProductID:      switch2ProProductID,
+			})
+		}()
+		go func() {
+			defer wg.Done()
+			mgr.saveBond(ctx2, switch2BondRecord{
+				Address:        addr2,
+				AdapterAddress: "00:1A:7D:DA:71:13",
+				AddressType:    "public",
+				Name:           switch2ProName,
+				ProductID:      switch2ProProductID,
+			})
+		}()
+		go func(iter int) {
+			defer wg.Done()
+			if iter%2 == 0 {
+				mgr.Forget(addr1)
+			}
+		}(i)
+		wg.Wait()
+		cancel1()
+		cancel2()
+
+		loaded, err := mgr.store.load()
+		if err != nil {
+			t.Fatalf("iter %d store load: %v", i, err)
+		}
+		mgr.mu.Lock()
+		wantLen := len(mgr.bonded)
+		_, want1 := mgr.bonded[addr1]
+		_, want2 := mgr.bonded[addr2]
+		mgr.mu.Unlock()
+		if len(loaded) != wantLen {
+			t.Fatalf("iter %d: disk len=%d, memory len=%d (disk=%v)", i, len(loaded), wantLen, loaded)
+		}
+		if _, ok := loaded[addr1]; ok != want1 {
+			t.Fatalf("iter %d: addr1 disk=%v memory=%v", i, ok, want1)
+		}
+		if _, ok := loaded[addr2]; ok != want2 || !want2 {
+			t.Fatalf("iter %d: addr2 disk=%v memory=%v", i, ok, want2)
+		}
+	}
+
+	// Late saveBond for a forgotten/canceled session must not resurrect the bond on disk.
+	mgr.Forget(addr2)
+	canceledCtx, cancelFn := context.WithCancel(context.Background())
+	cancelFn()
+	if saved := mgr.saveBond(canceledCtx, switch2BondRecord{Address: addr2}); saved {
+		t.Fatal("saveBond succeeded for canceled/forgotten session")
+	}
+	finalLoaded, err := mgr.store.load()
+	if err != nil || len(finalLoaded) != 0 {
+		t.Fatalf("expected empty store after forget, got (%v, %v)", finalLoaded, err)
+	}
+}
+
 func waitCond(t *testing.T, label string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
