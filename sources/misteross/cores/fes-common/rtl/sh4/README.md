@@ -661,7 +661,9 @@ identification, reset, and power-on self-test registers for a disconnected
 line. The AICA endpoint provides wave RAM, master and video control, ARM
 reset, voice and DSP register storage, and sample-clocked timers and IRQs.
 Audio playback, DSP execution, and ARM execution require a sound engine.
-The GD-ROM endpoint and other G2 devices require their own models.
+The GD-ROM model supplies the closed, empty drive's task file and PIO packet
+replies for boot-time drive tests. Disc media and GD-ROM DMA require a drive
+backend. Other G2 devices require their own models.
 `BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator
 with `bios-model` when running it on a host that already holds the ROM.

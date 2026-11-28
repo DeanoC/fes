@@ -1,4 +1,5 @@
 #include "Vfes_sh4_bram_system.h"
+#include "bios_gdrom.h"
 
 #include <algorithm>
 #include <array>
@@ -388,6 +389,7 @@ int main(int argc, char** argv) {
     uint64_t retired = 0;
     uint64_t rom_reads = 0;
     uint64_t ram_writes = 0;
+    BiosGdrom gdrom;
     OfflineModem modem;
     AicaStartup aica;
     PvrMemory pvr_memory;
@@ -421,7 +423,12 @@ int main(int argc, char** argv) {
             aica_phase -= cpu_hz;
             aica.tick();
         }
-        cpu.holly_external_level = aica.interrupt() ? 2 : 0;
+        gdrom.tick(cycle);
+        if (gdrom.unsupported()) {
+            report(cycle);
+            return 3;
+        }
+        cpu.holly_external_level = (aica.interrupt() ? 2 : 0) | gdrom.interrupt();
         cpu.ext_mem_rvalid = read_pending;
         cpu.ext_mem_rdata = read_word;
         cpu.g2_ready = 0;
@@ -436,7 +443,10 @@ int main(int argc, char** argv) {
             const bool flash_read = !write && address >= flash_base && address < flash_base + flash_size;
             const bool main_ram = address >= ram_base && address < ram_end;
             const bool aligned = (address & 3) == 0;
-            if (aligned && write && main_ram) {
+            if (aligned && gdrom.access(address, cycle, write ? cpu.ext_mem_wstrb : cpu.ext_mem_rmask,
+                                        write, cpu.ext_mem_wdata, read_word)) {
+                read_pending = !write;
+            } else if (aligned && write && main_ram) {
                 const auto offset = address & (ram_capacity - 1);
                 for (unsigned lane = 0; lane < 4; ++lane)
                     if (cpu.ext_mem_wstrb & (1u << lane))
