@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/protocol"
+	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
@@ -590,5 +591,78 @@ func TestServiceOTAHTTPLifecycleOverLneto(t *testing.T) {
 		if err := json.Unmarshal(body, &rb); err != nil || rb.ActiveSlot != ota.SlotA {
 			t.Fatalf("unexpected rollback state: %s (%v)", body, err)
 		}
+	}
+}
+
+type fakeHDMIBus struct{}
+
+func (fakeHDMIBus) WriteReg(context.Context, uint8, uint8, []byte) error { return nil }
+func (fakeHDMIBus) ReadReg(context.Context, uint8, uint8, []byte) error  { return nil }
+func (fakeHDMIBus) WriteRegByte(context.Context, uint8, uint8, uint8) error {
+	return nil
+}
+func (fakeHDMIBus) ReadRegByte(_ context.Context, _ uint8, reg uint8) (uint8, error) {
+	switch reg {
+	case adv7513.RegChipRevision:
+		return adv7513.ExpectedChipRevision, nil
+	case adv7513.RegStatus:
+		return adv7513.StatusLinkReady, nil
+	case adv7513.RegPllStatus:
+		return adv7513.PllLocked, nil
+	case adv7513.RegVicDetected:
+		return adv7513.Vic720p60 << adv7513.VicShift, nil
+	default:
+		return 0, nil
+	}
+}
+func (fakeHDMIBus) Probe(context.Context, uint8) error { return nil }
+
+func TestServiceDiagnosticsOmitsAndReportsHDMI(t *testing.T) {
+	linkSrv, _, macSrv, _, cleanup := setupTestLinkPair(t)
+	defer cleanup()
+
+	baseSvc, err := agentapi.NewService(agentapi.ServiceConfig{
+		Endpoint:             agentapi.NewLinkEndpoint(linkSrv, macSrv),
+		Port:                 19092,
+		AllowUnauthenticated: true,
+		Controller:           agentapi.NewStateController(agentapi.StateControllerConfig{Board: "de25-nano"}),
+	})
+	if err != nil {
+		t.Fatalf("NewService without HDMI: %v", err)
+	}
+	rawNoHDMI, err := json.Marshal(baseSvc.DiagnosticsSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(rawNoHDMI, []byte(`"hdmi"`)) {
+		t.Fatalf("expected diagnostics to omit hdmi when unset: %s", rawNoHDMI)
+	}
+
+	dev, err := adv7513.New(fakeHDMIBus{}, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl, err := adv7513.NewHDMIController(dev, adv7513.BringUpConfig{SkipEDID: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.BringUp(context.Background()); err != nil {
+		t.Fatalf("BringUp: %v", err)
+	}
+
+	hdmiSvc, err := agentapi.NewService(agentapi.ServiceConfig{
+		Endpoint:             agentapi.NewLinkEndpoint(linkSrv, macSrv),
+		Port:                 19093,
+		AllowUnauthenticated: true,
+		Controller:           agentapi.NewStateController(agentapi.StateControllerConfig{Board: "de25-nano"}),
+		HDMI:                 ctrl,
+	})
+	if err != nil {
+		t.Fatalf("NewService with HDMI: %v", err)
+	}
+	snap := hdmiSvc.DiagnosticsSnapshot()
+	if snap.HDMI == nil || !snap.HDMI.Connected || snap.HDMI.ChipRevision != adv7513.ExpectedChipRevision ||
+		snap.HDMI.Mode != "720p60" || snap.HDMI.VIC != adv7513.Vic720p60 {
+		t.Fatalf("unexpected HDMI diagnostics snapshot: %+v", snap.HDMI)
 	}
 }
