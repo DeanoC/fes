@@ -29,7 +29,7 @@ module fes_dreamcast_maple (
                             MDST = 27'h017db06, MSYS = 27'h017db20, MST = 27'h017db21, MSHTCL = 27'h017db22,
                             MDAPRO = 27'h017db23, MMSEL = 27'h017db3a, MTXDAD = 27'h017db3d,
                             MRXDAD = 27'h017db3e, MRXDBD = 27'h017db3f;
-    typedef enum logic [2:0] {IDLE, MEMORY_REQUEST, MEMORY_READ, MEMORY_WRITE,
+    typedef enum logic [3:0] {IDLE, MEMORY_CHECK, MEMORY_REQUEST, MEMORY_READ, MEMORY_WRITE,
                               WRITE_DRAIN, PORT_CONTROL, RESPONSE, NEXT_DESCRIPTOR} state_t;
     typedef enum logic [1:0] {DESCRIPTOR, DESTINATION, REQUEST_WORD, RESPONSE_WORD} access_t;
     state_t state;
@@ -58,7 +58,7 @@ module fes_dreamcast_maple (
     assign dma_address = access_kind == RESPONSE_WORD ? rx_address : tx_address;
     assign address_ok = dma_address[28:26] == 3 && dma_address[26:20] >= protection_first &&
                         dma_address[26:20] <= protection_last;
-    assign ddt_valid = state == MEMORY_REQUEST && enabled && address_ok;
+    assign ddt_valid = state == MEMORY_REQUEST && enabled;
     assign ddt_command = {3'd2, access_kind == RESPONSE_WORD, 2'b00, 2'b11, 8'd1,
                           16'b0, 3'b0, dma_address, 2'b0};
     assign receive_word = device_valid && device_write && device_ready;
@@ -136,18 +136,22 @@ module fes_dreamcast_maple (
                     access_kind <= DESCRIPTOR;
                     if (hardware_start && system_control[12])
                         trigger_pending <= 1;
-                    state <= MEMORY_REQUEST;
+                    state <= MEMORY_CHECK;
                 end
-                MEMORY_REQUEST: if (ddt_valid && ddt_ready)
-                    state <= access_kind == RESPONSE_WORD ? MEMORY_WRITE : MEMORY_READ;
-                else if (!active)
+                // Check the selected word before exposing its DMA request.
+                MEMORY_CHECK: if (!active)
                     state <= IDLE;
                 else if (!address_ok) begin
                     address_error <= access_kind != RESPONSE_WORD || rx_count == 1;
                     overrun <= access_kind == RESPONSE_WORD && rx_count != 1;
                     cancel <= 1;
                     state <= IDLE;
-                end
+                end else
+                    state <= MEMORY_REQUEST;
+                MEMORY_REQUEST: if (ddt_valid && ddt_ready)
+                    state <= access_kind == RESPONSE_WORD ? MEMORY_WRITE : MEMORY_READ;
+                else if (!active)
+                    state <= IDLE;
                 MEMORY_READ: if (receive_word) begin
                     tx_address <= tx_address + 27'd1;
                     if (!active)
@@ -161,7 +165,7 @@ module fes_dreamcast_maple (
                             case (descriptor_operation)
                                 0: begin
                                     access_kind <= DESTINATION;
-                                    state <= MEMORY_REQUEST;
+                                    state <= MEMORY_CHECK;
                                 end
                                 2, 3, 4: state <= PORT_CONTROL;
                                 7: state <= NEXT_DESCRIPTOR;
@@ -175,7 +179,7 @@ module fes_dreamcast_maple (
                             response_base <= device_data[28:5];
                             rx_address <= {device_data[28:5], 3'b0};
                             access_kind <= REQUEST_WORD;
-                            state <= MEMORY_REQUEST;
+                            state <= MEMORY_CHECK;
                         end
                         REQUEST_WORD: begin
                             tx_remaining <= tx_remaining - 9'd1;
@@ -184,7 +188,7 @@ module fes_dreamcast_maple (
                                 response_ticks <= 0;
                                 state <= RESPONSE;
                             end else
-                                state <= MEMORY_REQUEST;
+                                state <= MEMORY_CHECK;
                         end
                         default: state <= IDLE;
                     endcase
@@ -206,7 +210,7 @@ module fes_dreamcast_maple (
                         last_response <= rx_last;
                         response_ticks <= 0;
                         access_kind <= RESPONSE_WORD;
-                        state <= MEMORY_REQUEST;
+                        state <= MEMORY_CHECK;
                     end
                 end else if (timeout) begin
                     response_word <= rx_count == 0 ? 32'hffff_ffff : 32'hffff_ff00;
@@ -215,7 +219,7 @@ module fes_dreamcast_maple (
                     last_response <= 1;
                     access_kind <= RESPONSE_WORD;
                     cancel <= 1;
-                    state <= MEMORY_REQUEST;
+                    state <= MEMORY_CHECK;
                 end else if (peripheral_tick)
                     response_ticks <= response_ticks + 16'd1;
                 MEMORY_WRITE: if (device_valid && !device_write)
@@ -231,7 +235,7 @@ module fes_dreamcast_maple (
                     state <= IDLE;
                 end else begin
                     access_kind <= DESCRIPTOR;
-                    state <= MEMORY_REQUEST;
+                    state <= MEMORY_CHECK;
                 end
                 default: state <= IDLE;
             endcase

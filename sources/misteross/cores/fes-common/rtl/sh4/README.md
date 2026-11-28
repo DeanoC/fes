@@ -429,6 +429,7 @@ transfer unit.
 Maple DMA reads command descriptors from main RAM and returns replies through
 SH7091 channel 0. It can start through SB_MDST or at VBlank-in, honors the
 keyed main RAM protection range and supports both SB_MMSEL byte orders.
+Each word address passes a protection check before the DMA request is issued.
 The board endpoint exchanges framed 32-bit words with ready/valid handshakes,
 port selection, control operations, frame boundaries and cancellation. The
 DMA writes a timeout marker if no complete response arrives and raises the
