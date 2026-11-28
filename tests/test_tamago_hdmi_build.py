@@ -124,6 +124,45 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build.hdmi_option(*args)
 
+    def test_hdmi_profile_constants_fail_closed_unless_routed(self):
+        build = _load_build()
+        shipped = _shipped_sd_profile()
+        disabled = {
+            'profileHDMII2CEnabled': False,
+            'profileHDMII2COwner': '',
+            'profileHDMII2CBus': -1,
+            'profileHDMII2CFPGAExcluded': False,
+        }
+        self.assertEqual(build.hdmi_profile_constants(shipped), disabled)
+
+        with_none = copy.deepcopy(shipped)
+        with_none['hdmi_i2c'] = None
+        self.assertEqual(build.hdmi_profile_constants(with_none), disabled)
+
+        routed = _routed(shipped, bus=2)
+        self.assertEqual(
+            build.hdmi_profile_constants(routed),
+            {
+                'profileHDMII2CEnabled': True,
+                'profileHDMII2COwner': 'hps-i2c',
+                'profileHDMII2CBus': 2,
+                'profileHDMII2CFPGAExcluded': True,
+            },
+        )
+
+        malformed_cases = [
+            {'owner': 'fpga-i2c', 'bus': 0, 'fpga_i2c_excluded': True},
+            {'owner': 'hps-i2c', 'bus': 0, 'fpga_i2c_excluded': False},
+            {'owner': 'hps-i2c', 'bus': 5, 'fpga_i2c_excluded': True},
+            {'owner': 'hps-i2c', 'bus': -1, 'fpga_i2c_excluded': True},
+            {'owner': 'hps-i2c', 'bus': 0, 'fpga_i2c_excluded': True, 'extra': 1},
+        ]
+        for cfg in malformed_cases:
+            with self.subTest(hdmi_i2c=cfg):
+                p = copy.deepcopy(shipped)
+                p['hdmi_i2c'] = cfg
+                self.assertEqual(build.hdmi_profile_constants(p), disabled)
+
 
 if __name__ == '__main__':
     unittest.main()

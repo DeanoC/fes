@@ -256,6 +256,29 @@ def watchdog_option(program, selected, tenfoot, timeout_sec, clock_hz):
     return timeout_sec, clock_hz
 
 
+def hdmi_profile_constants(profile):
+    """Return generated profile.go constants encoding firmware hdmi_i2c routing."""
+    hdmi_i2c = profile.get("hdmi_i2c") if isinstance(profile, dict) else None
+    if (isinstance(hdmi_i2c, dict) and
+            set(hdmi_i2c) == {"owner", "bus", "fpga_i2c_excluded"} and
+            hdmi_i2c.get("owner") == "hps-i2c" and
+            type(hdmi_i2c.get("bus")) is int and
+            0 <= hdmi_i2c["bus"] <= 4 and
+            hdmi_i2c.get("fpga_i2c_excluded") is True):
+        return {
+            "profileHDMII2CEnabled": True,
+            "profileHDMII2COwner": "hps-i2c",
+            "profileHDMII2CBus": hdmi_i2c["bus"],
+            "profileHDMII2CFPGAExcluded": True,
+        }
+    return {
+        "profileHDMII2CEnabled": False,
+        "profileHDMII2COwner": "",
+        "profileHDMII2CBus": -1,
+        "profileHDMII2CFPGAExcluded": False,
+    }
+
+
 def hdmi_option(program, profile, selected, tenfoot, bus, clock_hz=0, addr='', audio=False):
     """Validate opt-in DE25-Nano HDMI TX / HPS I2C flags; dormant without a routed profile.
 
@@ -907,6 +930,9 @@ def build(args):
                          "profileDisplayArtifact": display["firmware_artifact_sha256"] if display else ""}
     with generated.open("a") as stream:
         stream.write("const (\n" + "".join(key + " = " + json.dumps(value) + "\n" for key, value in display_constants.items()) + ")\n")
+    hdmi_constants = hdmi_profile_constants(profile)
+    with generated.open("a") as stream:
+        stream.write("const (\n" + "".join(key + " = " + json.dumps(value) + "\n" for key, value in hdmi_constants.items()) + ")\n")
     serial_generated = output / "serial-profile.go"
     serial_generated.write_text("//go:build tamago && arm64 && de25nano\n\npackage serial\n" +
                                 f"const profileConsoleUARTBase = {uart_base}\n")

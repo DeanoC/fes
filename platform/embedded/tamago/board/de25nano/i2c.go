@@ -35,9 +35,14 @@ func OpenI2C(index int, cfg i2c.Config) (*i2c.Controller, uint32, error) {
 	return ctrl, irq, nil
 }
 
-// OpenHDMI opens Agilex 5 I2C controller index in standard (100 kHz) mode and
-// returns an ADV7513 HDMI TX handle bound to that bus.
+// OpenHDMI enforces the compiled firmware profile's hdmi_i2c routing
+// (owner == "hps-i2c", matching bus, fpga_i2c_excluded == true) before releasing
+// reset or touching controller registers, protecting both runtime FES/BOOT.JSON
+// and linker-configured callers, then opens the ADV7513 TX handle at 100 kHz.
 func OpenHDMI(index int, clockHz uint64, cfg adv7513.Config) (*adv7513.Device, error) {
+	if err := authorizeHDMII2C(profileHDMII2CEnabled, profileHDMII2COwner, profileHDMII2CBus, profileHDMII2CFPGAExcluded, index); err != nil {
+		return nil, err
+	}
 	bus, _, err := OpenI2C(index, i2c.Config{
 		InputClockHz: clockHz,
 		Speed:        i2c.SpeedStandard,

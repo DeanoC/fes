@@ -3,6 +3,7 @@
 package de25nano
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/DeanoC/fes/platform/embedded/tamago/i2c"
@@ -64,5 +65,36 @@ func TestReleaseI2CResetRejectsInvalidInputsWithoutMMIO(t *testing.T) {
 	}
 	if releaseI2CReset(0, nil, func(uintptr, uint32) {}) || releaseI2CReset(0, func(uintptr) uint32 { return 0 }, nil) {
 		t.Fatal("nil MMIO callbacks accepted")
+	}
+}
+
+func TestAuthorizeHDMII2C(t *testing.T) {
+	badCases := []struct {
+		name         string
+		enabled      bool
+		owner        string
+		profileBus   int
+		fpgaExcluded bool
+		requestedBus int
+	}{
+		{name: "disabled", enabled: false, owner: "hps-i2c", profileBus: 0, fpgaExcluded: true, requestedBus: 0},
+		{name: "empty-owner", enabled: true, owner: "", profileBus: 0, fpgaExcluded: true, requestedBus: 0},
+		{name: "fpga-owner", enabled: true, owner: "fpga-i2c", profileBus: 0, fpgaExcluded: true, requestedBus: 0},
+		{name: "fpga-not-excluded", enabled: true, owner: "hps-i2c", profileBus: 0, fpgaExcluded: false, requestedBus: 0},
+		{name: "bus-mismatch-low", enabled: true, owner: "hps-i2c", profileBus: 2, fpgaExcluded: true, requestedBus: 0},
+		{name: "bus-mismatch-high", enabled: true, owner: "hps-i2c", profileBus: 2, fpgaExcluded: true, requestedBus: 3},
+		{name: "bus-negative", enabled: true, owner: "hps-i2c", profileBus: -1, fpgaExcluded: true, requestedBus: -1},
+		{name: "bus-out-of-range", enabled: true, owner: "hps-i2c", profileBus: 5, fpgaExcluded: true, requestedBus: 5},
+	}
+	for _, tc := range badCases {
+		err := authorizeHDMII2C(tc.enabled, tc.owner, tc.profileBus, tc.fpgaExcluded, tc.requestedBus)
+		if !errors.Is(err, i2c.ErrInvalidConfig) {
+			t.Fatalf("%s: err=%v, want %v", tc.name, err, i2c.ErrInvalidConfig)
+		}
+	}
+	for bus := range agilex5I2CCount {
+		if err := authorizeHDMII2C(true, "hps-i2c", bus, true, bus); err != nil {
+			t.Fatalf("routed bus %d rejected: %v", bus, err)
+		}
 	}
 }
