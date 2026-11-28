@@ -453,6 +453,13 @@ uses the exported timeout settings for physical G2 timing.
 The reserved startup slots at 0x005f78a0–0x005f78b8 acknowledge accesses
 without keeping register state.
 
+Programmed accesses to the modem, AICA registers and RTC, wave RAM, and the
+G2 expansion aperture share that endpoint. The bridge forwards the aligned
+address, read or write byte lanes, and data. It holds an access until the
+endpoint acknowledges or reports a timeout. DMA retains the endpoint through
+the end of its 32-byte unit. A timed-out programmed read returns all ones
+and records the endpoint's timeout event in Holly.
+
 PVR DMA moves 32-byte units between main RAM and palette RAM or VRAM.
 SB_PDST or the masked Holly interrupt triggers a transfer. The engine checks
 the keyed RAM window in SB_PDAPRO, reports invalid addresses and overruns,
@@ -582,6 +589,8 @@ mirror, the post-transfer counters, and Holly's address and overrun errors.
 G2 guests cover all four channels, three trigger modes, data in both
 directions, suspend and resume, counters, and errors from either bus.
 A focused test checks stopping before and during SH7091 DMA acceptance.
+G2 bus tests cover byte and halfword lanes, Area-0 mirrors, reads under
+backpressure, open-bus replies on timeout, and DMA/PIO arbitration.
 PVR DMA guests cover palette writes, VRAM reads, backpressure, interrupt
 triggers, the Area-0 mirror, counters, and address protection.
 The root-bus regression checks register widths, interrupt priority, external
@@ -623,8 +632,10 @@ unmodeled device and reports the retirement count and memory traffic.
 make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.bin"
 ```
 
-The probe uses fixed memory wait states and leaves the GD-ROM and G2 endpoints
-disconnected. `BIOS_CYCLES` sets the cycle limit. The probe returns 3
+The probe uses fixed memory wait states. Its G2 endpoint supplies modem
+identification, reset, and power-on self-test registers for a disconnected
+line. The GD-ROM endpoint and other G2 devices require their own models.
+`BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator
 with `bios-model` when running it on a host that already holds the ROM.
 Run the executable from a directory containing `fes_sh4_fsca.hex`.

@@ -8,7 +8,8 @@ module fes_sh4_tb;
     logic [3:0] holly_external_level = 0;
     logic holly_irq_guest = 0;
     logic [21:0] holly_normal_event = 0;
-    logic g2_valid, g2_write, g2_ready = 0;
+    logic g2_valid, g2_write, g2_pio, g2_last, g2_ready = 0;
+    logic [3:0] g2_mask;
     logic [1:0] g2_channel;
     logic [28:0] g2_address;
     logic [31:0] g2_wdata, g2_rdata = 0;
@@ -80,6 +81,8 @@ module fes_sh4_tb;
     fes_dreamcast_c2dma_tb c2_test (.clk, .finished(c2_finished));
     logic g2_finished;
     fes_dreamcast_g2_tb g2_test (.clk, .finished(g2_finished));
+    logic g2_bus_finished;
+    fes_dreamcast_g2_bus_tb g2_bus_test (.clk, .finished(g2_bus_finished));
     always_ff @(posedge clk)
         if (bram_reset)
             restart_waited_for_dma <= 0;
@@ -131,7 +134,8 @@ module fes_sh4_tb;
         .maple_rx_valid, .maple_rx_last, .maple_rx_ready, .maple_rx_data,
         .gd_dma_active, .gd_dma_read, .gd_rx_valid, .gd_tx_ready, .gd_rx_ready, .gd_tx_valid, .gd_rx_data, .gd_tx_data,
         .g1_config_write(unused_g1_config_write), .g1_config_word(unused_g1_config_word), .g1_config_data(unused_g1_config_data),
-        .g2_hardware_trigger, .g2_valid, .g2_write, .g2_channel, .g2_address, .g2_wdata,
+        .g2_hardware_trigger, .g2_valid, .g2_write, .g2_pio, .g2_last, .g2_mask,
+        .g2_channel, .g2_address, .g2_wdata,
         .g2_ready, .g2_rdata, .g2_timeout, .g2_ds_timeout(unused_g2_ds_timeout), .g2_tr_timeout(unused_g2_tr_timeout),
         .g2_modem_timeout(unused_g2_modem_timeout), .g2_modem_wait(unused_g2_modem_wait),
         .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
@@ -3371,7 +3375,8 @@ module fes_sh4_tb;
             for (int word = 0; word < endpoint_words; word++) begin
                 wait (g2_valid);
                 repeat (2) @(negedge clk);
-                assert (g2_valid && g2_channel == 2'(channel_number) && g2_write == (kind == 0) &&
+                assert (g2_valid && !g2_pio && g2_mask == 4'hf && g2_last == (word % 8 == 7) &&
+                        g2_channel == 2'(channel_number) && g2_write == (kind == 0) &&
                         g2_address == 29'(target_start + 4*word) &&
                         (kind != 0 || g2_wdata == 32'h7654_0000 + 32'(word)))
                     else $fatal(1, "G2 channel %d word %0d got address %h data %h", kind, word, g2_address, g2_wdata);
@@ -3511,9 +3516,65 @@ module fes_sh4_tb;
             bram_reset = 1;
         end
 
+        // Programmed byte and halfword accesses retain their lanes through
+        // a shared G2 endpoint. A timed-out expansion read reports open bus.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 8, 'h50);
+        emit('h02, 'h6a80);      // MOV.B @R8,R10, low lane
+        emit('h04, 'h7802);
+        emit('h06, 'h6b81);      // MOV.W @R8,R11, high halfword
+        emit('h08, 'h7801);
+        emit('h0a, 'he05a);
+        emit('h0c, 'h2800);      // MOV.B R0,@R8, high lane
+        literal('h0e, 8, 'h54);
+        emit('h10, 'h6c82);      // MOV.L @R8,R12, expansion timeout
+        literal('h12, 8, 'h58);
+        emit('h14, 'h6d82);      // Read Holly error status
+        emit('h16, 'haffe);
+        emit('h18, 'h0009);
+        image['h50 >> 2] = 'ha260_0004;
+        image['h54 >> 2] = 'ha300_0080;
+        image['h58 >> 2] = 'ha05f_6908;
+        for (int word = 0; word <= 'h58 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        for (int access = 0; access < 4; access++) begin
+            wait (g2_valid);
+            repeat (3) begin
+                @(negedge clk);
+                assert (g2_valid && g2_pio && g2_last && g2_write == (access == 2) &&
+                        g2_mask == (access == 0 ? 4'h1 : access == 1 ? 4'hc : access == 2 ? 4'h8 : 4'hf) &&
+                        g2_address == (access == 3 ? 29'h0100_0080 : 29'h0060_0004) &&
+                        (access != 2 || g2_wdata[31:24] == 8'h5a))
+                    else $fatal(1, "G2 programmed access %d at %h mask %h data %h",
+                                access, g2_address, g2_mask, g2_wdata);
+            end
+            g2_rdata = 'hcafe_3410;
+            g2_ready = access != 3;
+            g2_timeout = access == 3 ? 1 : 0;
+            @(negedge clk);
+            g2_ready = 0;
+            g2_timeout = 0;
+        end
+        wait (bram_retired && bram_retired_pc == 'h16);
+        assert (!g2_valid && bram.system_cpu.cpu.gpr[10] == 'h10 &&
+                bram.system_cpu.cpu.gpr[11] == 'hffff_cafe && bram.system_cpu.cpu.gpr[12] == 'hffff_ffff &&
+                bram.system_cpu.cpu.gpr[13] == 'h0080_0000)
+            else $fatal(1, "G2 programmed read results %h %h %h status %h",
+                        bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11],
+                        bram.system_cpu.cpu.gpr[12], bram.system_cpu.cpu.gpr[13]);
+        bram_reset = 1;
+
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (g2_finished) else $fatal(1, "Holly G2 DMA stop tests did not finish");
+        assert (g2_bus_finished) else $fatal(1, "Holly G2 bus tests did not finish");
         assert (ubc_finished) else $fatal(1, "UBC test did not finish");
         assert (cpg_finished) else $fatal(1, "CPG test did not finish");
         assert (gpio_finished) else $fatal(1, "GPIO test did not finish");
@@ -3525,7 +3586,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM, G2 and PVR DMA, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM, G2 and PVR DMA, G2 programmed I/O, and bus and interrupt arbitration");
         $finish;
     end
 

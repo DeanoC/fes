@@ -3,7 +3,7 @@ module fes_dreamcast_g2_tb (input logic clk, output logic finished = 0);
     logic [28:2] reg_address = 0;
     logic [3:0] reg_wstrb = 0;
     logic [31:0] reg_wdata = 0, reg_rdata;
-    logic unused_selected, reg_rvalid, ddt_valid, device_ready, g2_valid, g2_write;
+    logic unused_selected, reg_rvalid, ddt_valid, device_ready, g2_valid, g2_write, unused_g2_last;
     logic device_valid = 0, device_done = 0, g2_ready = 0;
     logic [31:0] device_data = 0, unused_device_rdata, g2_wdata;
     logic [63:0] ddt_command;
@@ -21,7 +21,7 @@ module fes_dreamcast_g2_tb (input logic clk, output logic finished = 0);
         .complete, .illegal_address, .overrun, .timeout_event,
         .ddt_valid, .ddt_ready, .ddt_command, .device_valid, .device_write(1'b1), .device_done,
         .device_ready, .device_data, .device_rdata(unused_device_rdata),
-        .g2_valid, .g2_write, .g2_channel, .g2_address, .g2_wdata, .g2_ready,
+        .g2_valid, .g2_write, .g2_last(unused_g2_last), .g2_channel, .g2_address, .g2_wdata, .g2_ready,
         .g2_rdata(32'b0), .g2_timeout(5'b0), .ds_timeout(unused_ds_timeout),
         .tr_timeout(unused_tr_timeout), .modem_timeout(unused_modem_timeout), .modem_wait(unused_modem_wait)
     );

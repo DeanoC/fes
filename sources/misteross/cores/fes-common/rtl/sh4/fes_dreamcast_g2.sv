@@ -20,7 +20,7 @@ module fes_dreamcast_g2 (
     output logic        device_ready,
     input  logic [31:0] device_data,
     output logic [31:0] device_rdata,
-    output logic        g2_valid, g2_write,
+    output logic        g2_valid, g2_write, g2_last,
     output logic [1:0]  g2_channel,
     output logic [28:0] g2_address,
     output logic [31:0] g2_wdata,
@@ -98,6 +98,7 @@ module fes_dreamcast_g2 (
 
     assign g2_valid = state == G2_DATA;
     assign g2_write = !direction_read;
+    assign g2_last = beat == 7;
     assign g2_channel = channel;
     assign g2_address = {target_address, beat, 2'b00};
     assign g2_wdata = buffer[beat];

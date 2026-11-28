@@ -1,6 +1,7 @@
 #include "Vfes_sh4_bram_system.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cinttypes>
 #include <cstdio>
@@ -16,6 +17,79 @@ constexpr uint32_t ram_capacity = 16 * 1024 * 1024;
 constexpr uint32_t physical_mask = 0x1fffffff;
 constexpr uint32_t cpu_hz = 200000000;
 constexpr uint32_t rtc_hz = 32768;
+
+// G2 endpoint for the Japanese Rockwell modem during a disconnected boot.
+// Each modem register occupies the low byte of a 32-bit G2 word.
+class OfflineModem {
+    enum class Stage { power_off, reset, controller_test, dsp_test, idle };
+    static constexpr uint64_t test_cycles = cpu_hz / 20;
+    Stage stage_ = Stage::power_off;
+    std::array<uint8_t, 33> registers_{};
+    uint64_t deadline_ = 0;
+
+    void set_test_word(unsigned low, unsigned high, uint16_t value) {
+        registers_[low] = static_cast<uint8_t>(value);
+        registers_[high] = static_cast<uint8_t>(value >> 8);
+    }
+
+    void advance(uint64_t cycle) {
+        if (stage_ == Stage::controller_test && cycle >= deadline_) {
+            stage_ = Stage::dsp_test;
+            deadline_ += test_cycles;
+            set_test_word(0x1a, 0x1b, 0xf083);
+            set_test_word(0x18, 0x19, 0x46ee);
+            set_test_word(0x16, 0x17, 0x00fa);
+            set_test_word(0x14, 0x15, 0x0a09);
+            set_test_word(0x12, 0x13, 0x3730);
+            set_test_word(0x00, 0x11, 0x2041);
+        }
+        if (stage_ == Stage::dsp_test && cycle >= deadline_) {
+            stage_ = Stage::idle;
+            registers_.fill(0);
+            registers_[0x1e] = 0x08; // Transmit buffer is empty.
+        }
+    }
+
+public:
+    bool access(uint64_t cycle, uint32_t address, bool write, uint8_t mask, uint32_t wdata, uint32_t& rdata) {
+        constexpr uint32_t modem_base = 0x00600000;
+        if (address < modem_base || address >= modem_base + 0x800)
+            return false;
+        const unsigned word = (address - modem_base) / 4;
+        if (word < 0x100) {
+            rdata = word & 1 ? 0x10 : 0x01;
+            return true;
+        }
+        const unsigned reg = word - 0x100;
+        if (reg >= registers_.size())
+            return false;
+
+        advance(cycle);
+        rdata = registers_[reg];
+        if (!write || (mask & 1) == 0)
+            return true;
+        const auto value = static_cast<uint8_t>(wdata);
+        if (reg == 0x20 && value == 0) {
+            stage_ = Stage::reset;
+            registers_.fill(0);
+        } else if (reg == 0x20 && stage_ == Stage::reset) {
+            stage_ = Stage::controller_test;
+            deadline_ = cycle + test_cycles;
+            registers_[0x20] = value;
+            registers_[0x1e] = 0x08;
+            set_test_word(0x1c, 0x1d, 0xea3c);
+            set_test_word(0x1a, 0x1b, 0x5536);
+            set_test_word(0x18, 0x19, 0x5f4c);
+            set_test_word(0x16, 0x17, 0x3835);
+            set_test_word(0x14, 0x15, 0x0801);
+            set_test_word(0x12, 0x13, 0x3730);
+            set_test_word(0x00, 0x11, 0x4241);
+        } else if (stage_ == Stage::idle) {
+            registers_[reg] = value;
+        }
+        return true;
+    }
+};
 }
 
 int main(int argc, char** argv) {
@@ -104,6 +178,7 @@ int main(int argc, char** argv) {
     uint64_t retired = 0;
     uint64_t rom_reads = 0;
     uint64_t ram_writes = 0;
+    OfflineModem modem;
     const auto report = [&](uint64_t cycle) {
         std::printf("Cycle %" PRIu64 ", retired %" PRIu64 ", last PC %08" PRIx32
                     ", ROM reads %" PRIu64 " through %08" PRIx32 ", RAM writes %" PRIu64 "\n",
@@ -123,6 +198,7 @@ int main(int argc, char** argv) {
             rtc_phase -= cpu_hz;
         cpu.ext_mem_rvalid = read_pending;
         cpu.ext_mem_rdata = read_word;
+        cpu.g2_ready = 0;
         cpu.eval();
         read_pending = false;
 
@@ -168,6 +244,18 @@ int main(int argc, char** argv) {
                         cpu.pvr_mem_write ? "write" : "read", cpu.pvr_mem_address);
             report(cycle);
             return 3;
+        }
+        if (cpu.g2_valid) {
+            uint32_t data = 0;
+            if (!cpu.g2_pio || !modem.access(cycle, cpu.g2_address, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data)) {
+                std::printf("First unmodeled G2 %s at %08" PRIx32 ", mask %x\n",
+                            cpu.g2_write ? "write" : "read", cpu.g2_address, unsigned(cpu.g2_mask));
+                report(cycle);
+                return 3;
+            }
+            cpu.g2_rdata = data;
+            cpu.g2_ready = 1;
+            cpu.eval();
         }
         cpu.clk = 1;
         cpu.eval();

@@ -61,9 +61,10 @@ module fes_sh4_bram_system #(
     output logic [5:0]  g1_config_word,
     output logic [31:0] g1_config_data,
     input  logic [3:0]  g2_hardware_trigger,
-    output logic        g2_valid, g2_write,
+    output logic        g2_valid, g2_write, g2_pio, g2_last,
     output logic [1:0]  g2_channel,
     output logic [28:0] g2_address,
+    output logic [3:0]  g2_mask,
     output logic [31:0] g2_wdata,
     input  logic        g2_ready,
     input  logic [31:0] g2_rdata,
@@ -113,7 +114,12 @@ module fes_sh4_bram_system #(
     logic g2_selected, g2_rvalid, grant_g2, g2_ddt_valid, g2_device, g2_device_ready;
     logic [31:0] g2_register_data, g2_device_rdata;
     logic [3:0] g2_complete, g2_illegal, g2_overrun;
-    logic [4:0] g2_timeout_event;
+    logic [4:0] g2_timeout_event, g2_pio_timeout, g2_dma_timeout;
+    logic g2_dma_valid, g2_dma_write, g2_dma_last, g2_dma_ready;
+    logic [1:0] g2_dma_channel;
+    logic [28:0] g2_dma_address;
+    logic [31:0] g2_dma_wdata, g2_pio_rdata;
+    logic g2_pio_selected, g2_pio_ready, g2_pio_rvalid;
     logic g1_selected, g1_rvalid, g1_complete, g1_address_error, g1_overrun, g1_rom_error;
     logic grant_g1, g1_ddt_valid, g1_device, g1_device_ready;
     logic [31:0] g1_rdata, g1_device_rdata;
@@ -156,7 +162,7 @@ module fes_sh4_bram_system #(
             internal_error_event[15 + 2*i] = g2_illegal[i];
             internal_error_event[16 + 2*i] = g2_overrun[i];
         end
-        internal_error_event[27:23] = g2_timeout_event;
+        internal_error_event[27:23] = g2_timeout_event | g2_pio_timeout;
         internal_error_event[28] = sort_parameter_error;
     end
 
@@ -217,9 +223,20 @@ module fes_sh4_bram_system #(
         .ddt_valid(g2_ddt_valid), .ddt_ready(sys_ddt_ready && grant_g2), .ddt_command(g2_ddt_command),
         .device_valid(sys_device_valid && g2_device), .device_write(sys_device_write),
         .device_done(channel0_done && g2_device), .device_ready(g2_device_ready), .device_data(device_wdata),
-        .device_rdata(g2_device_rdata), .g2_valid, .g2_write, .g2_channel, .g2_address, .g2_wdata,
-        .g2_ready, .g2_rdata, .g2_timeout, .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
+        .device_rdata(g2_device_rdata), .g2_valid(g2_dma_valid), .g2_write(g2_dma_write), .g2_last(g2_dma_last),
+        .g2_channel(g2_dma_channel), .g2_address(g2_dma_address), .g2_wdata(g2_dma_wdata),
+        .g2_ready(g2_dma_ready), .g2_rdata, .g2_timeout(g2_dma_timeout), .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
         .modem_timeout(g2_modem_timeout), .modem_wait(g2_modem_wait)
+    );
+
+    fes_dreamcast_g2_bus g2_bus (
+        .clk, .reset, .mem_valid(valid), .mem_address(holly_reg_address), .mem_rmask(unused_mem_rmask),
+        .mem_wstrb(wstrb), .mem_wdata(wdata), .selected(g2_pio_selected), .mem_ready(g2_pio_ready),
+        .mem_rvalid(g2_pio_rvalid), .mem_rdata(g2_pio_rdata), .pio_timeout(g2_pio_timeout),
+        .dma_valid(g2_dma_valid), .dma_write(g2_dma_write), .dma_last(g2_dma_last),
+        .dma_channel(g2_dma_channel), .dma_address(g2_dma_address), .dma_wdata(g2_dma_wdata),
+        .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .g2_valid, .g2_write, .g2_pio, .g2_last,
+        .g2_channel, .g2_address, .g2_mask, .g2_wdata, .g2_ready, .g2_rdata, .g2_timeout
     );
 
     fes_dreamcast_pvr_dma pvr_dma (
@@ -327,23 +344,24 @@ module fes_sh4_bram_system #(
         .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
         .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid || pvr_dma_rvalid),
+        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid),
         .mem_rdata(rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
         .retired, .retired_pc, .fault, .fault_pc
     );
 
-    assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected;
+    assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected && !g2_pio_selected;
     assign ext_mem_addr = EXTERNAL_MEMORY ? addr : 0;
     assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;
     assign ext_mem_wstrb = EXTERNAL_MEMORY ? wstrb : 0;
     assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
-    assign ready = holly_selected || !EXTERNAL_MEMORY || ext_mem_ready;
+    assign ready = g2_pio_selected ? g2_pio_ready : holly_selected || !EXTERNAL_MEMORY || ext_mem_ready;
     assign rdata = ({32{root_rvalid}} & root_rdata) | ({32{sort_rvalid}} & sort_rdata) |
                    ({32{c2_rvalid}} & c2_rdata) | ({32{maple_rvalid}} & maple_rdata) |
                    ({32{g1_rvalid}} & g1_rdata) | ({32{g2_rvalid}} & g2_register_data) |
-                   ({32{pvr_dma_rvalid}} & pvr_register_data) | ({32{rvalid}} & memory_rdata);
+                   ({32{pvr_dma_rvalid}} & pvr_register_data) | ({32{g2_pio_rvalid}} & g2_pio_rdata) |
+                   ({32{rvalid}} & memory_rdata);
 
     if (EXTERNAL_MEMORY) begin : external_memory
         logic [41:0] unused_loader;
@@ -365,7 +383,7 @@ module fes_sh4_bram_system #(
         assign ram_addr = reset ? load_word_addr : addr[10:2];
         assign ram_wdata = reset ? load_data : wdata;
         assign ram_wstrb = reset ? {4{load_we}} : valid && in_range ? wstrb : 4'b0;
-        assign ram_read = valid && wstrb == 0 && !holly_selected;
+        assign ram_read = valid && wstrb == 0 && !holly_selected && !g2_pio_selected;
 
         always_ff @(posedge clk) begin
             rvalid <= ram_read;

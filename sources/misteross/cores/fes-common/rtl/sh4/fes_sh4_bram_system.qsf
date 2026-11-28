@@ -33,6 +33,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_root_bus.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_maple.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_g1.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_g2.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_g2_bus.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_pvr_dma.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_bram_system.sv
 set_global_assignment -name SDC_FILE fes_sh4_bram_system.sdc
