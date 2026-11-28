@@ -3978,7 +3978,12 @@ lifecycle lock, and holds the admission until the write ends. The owning host
 requests keyboard admission against the attached input session and its exact
 runtime instance, package and core generation using the execution lease token.
 The instance is carried from the attachment offer; a later runtime cannot
-inherit an admission even if its package and generation match. The host retries
+inherit an admission even if its package and generation match. For a kit-local
+host lease (which has no remote input attachment), v2 `BEGIN` admits the local
+lease directly and binds the observed HID generation on the target unless an
+uncertain local HID contribution is still awaiting retirement; non-local hosts
+still require `/v1/input/attach` and `/v1/input/local-keyboard` to bind and
+admit the HID sink. The host retries
 that idempotent request within a bounded interval and reports `local_keyboard`
 as `ready` or `unavailable` in input status. Admission survives remote input
 disconnect or detach for the same execution lease and core; Stop, replacement

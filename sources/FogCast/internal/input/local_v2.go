@@ -146,7 +146,23 @@ func (b delegatedV2Backend) Open(ctx context.Context, req localhid.Request) (any
 			return errNoCore
 		}
 		// An old/ambiguous local contribution cannot be adopted by a new token.
+		// A kit-local host session never attaches a remote input bridge, so bind
+		// the observed HID generation here unless an uncertain local contribution
+		// is still awaiting retirement.
 		hid := b.controller.ports.hid
+		if b.controller.localLeases.LocalHostGeneration(id.LeaseGeneration) {
+			if err := hid.lockTap(ctx); err != nil {
+				return err
+			}
+			uncertain := hid.localV2Uncertain != nil
+			hid.mu.Unlock()
+			if uncertain {
+				return errNoCore
+			}
+			if err := b.controller.ports.setObservationContext(ctx, obs); err != nil {
+				return err
+			}
+		}
 		if err := hid.lockTap(ctx); err != nil {
 			return err
 		}
