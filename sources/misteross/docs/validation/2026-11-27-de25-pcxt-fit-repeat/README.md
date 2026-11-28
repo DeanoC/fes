@@ -4,11 +4,14 @@ Main's DE25 PC/XT (`fes.pcxt-dos`) compile gives a different RBF from run to
 run, even at one `BUILD_ID` and one output path. This record finds where that
 starts and how D12 should handle it.
 
-**Finding.** The variation comes from inside the Quartus Prime Pro 26.3.0
-Build 114 fitter. A fixed path, a fixed PID, disabled ASLR and a single
-processor don't remove it. Each of those was tested on its own below. No input
-FES controls makes the fit repeat, so FES can't make two PC/XT compiles give
-the same RBF.
+**Finding.** The Quartus Prime Pro 26.3.0 Build 114 fitter places and routes
+one synthesized PC/XT project differently from run to run. It does so even
+with every input file's bytes and mtime fixed, one path, one seed, a fixed PID,
+ASLR off and one processor. Each control was tested below. None of the inputs
+FES sets or records today makes the fit repeat, so FES has no setting that
+makes two PC/XT compiles give the same RBF. This record doesn't establish which
+remaining source the fitter uses: it may be thread timing, the clock or the
+random reads listed below. Those weren't controlled.
 
 ## Method
 
@@ -65,9 +68,14 @@ An `strace -f` of one fit shows what else the fitter reads from the host:
   can't see;
 - about 30 threads, even with one parallel processor.
 
-None of these is a setting that FES passes or records. Even at
-`NUM_PARALLEL_PROCESSORS 1`, the fitter's own threads and time-dependent work
-are enough to change the result.
+None of these is a setting that FES passes or records. Nor were they
+controlled or replayed here. The random reads may only be C library and SQLite
+start-up, and the clock reads may only feed reports. So this list says where a
+remaining cause could be, not which one it is. Pinning them would need
+shimming the C library, SQLite and the clock under Quartus, or a fixed-time
+wrapper (libfaketime isn't installed on this host). That would be a toolchain
+change in its own right, and is left as a follow-up if PC/XT needs a
+repeatable RBF.
 
 ## What this rules out
 
