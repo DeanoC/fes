@@ -70,6 +70,10 @@ int main(int argc, char** argv) {
     cpu.device_ready = 0;
     cpu.device_rdata = 0;
     cpu.pvr_ready = 0;
+    cpu.maple_tx_ready = 1; // Leave all four ports disconnected.
+    cpu.maple_rx_valid = 0;
+    cpu.maple_rx_last = 0;
+    cpu.maple_rx_data = 0;
     cpu.holly_normal_event = 0;
     cpu.holly_external_level = 0;
     cpu.holly_error_event = 0;

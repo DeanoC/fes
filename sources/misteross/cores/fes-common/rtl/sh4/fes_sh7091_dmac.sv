@@ -20,7 +20,7 @@ module fes_sh7091_dmac (
     input  logic [1:0]  ddt_kind,
     input  logic [63:0] ddt_command,
     output logic        ddt_ready,
-    output logic        device_valid, device_write, device_last,
+    output logic        device_valid, device_write, device_last, device_unit_done,
     output logic [1:0]  device_channel,
     output logic [3:0]  device_mask,
     output logic [31:0] device_wdata,
@@ -174,6 +174,7 @@ module fes_sh7091_dmac (
     assign start_unit = state == CHECK && !stop_unit && !address_error;
     assign device_valid = state inside {DEVICE_READ, DEVICE_WRITE};
     assign device_write = state == DEVICE_WRITE;
+    assign device_unit_done = state == RETIRE && (single_read || single_write);
     assign device_last = beat == last_beat;
     assign device_channel = channel;
     assign device_mask = size_code == 1 ? 4'b0001 : size_code == 2 ? 4'b0011 : 4'b1111;

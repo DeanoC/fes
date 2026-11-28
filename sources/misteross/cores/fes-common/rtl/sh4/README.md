@@ -424,6 +424,15 @@ in SB_SDDIV, and reports completion and malformed parameters through
 Holly's normal and error interrupt registers. A stop drains the accepted
 transfer unit.
 
+Maple DMA reads command descriptors from main RAM and returns replies through
+SH7091 channel 0. It can start through SB_MDST or at VBlank-in, honors the
+keyed main RAM protection range and supports both SB_MMSEL byte orders.
+The board endpoint exchanges framed 32-bit words with ready/valid handshakes,
+port selection, control operations, frame boundaries and cancellation. The
+DMA writes a timeout marker if no complete response arrives and raises the
+completion interrupt after the final RAM write. A physical Maple link or a
+controller model must provide the endpoint.
+
 Holly's root-bus registers include bus request masking, BAVL wait count,
 channel-2 priority and burst limits, root-bus split, and the bus revision.
 The Area-0 mirror reaches the same registers. The two reserved startup
@@ -539,6 +548,9 @@ units through the PVR port and acknowledges Holly's completion interrupt.
 A focused test covers stop and resume with backpressure and interrupt
 priority. Sort-DMA guests cover both link widths, shifted links, control and
 global parameters, interrupt acknowledgment, and malformed parameter data.
+Maple guests cover a software-started exchange with transmit backpressure,
+a VBlank-started timeout with swapped byte order, response visibility at
+completion and rejection of a command table outside the protected range.
 The root-bus regression checks register widths, interrupt priority, external
 level handling, concurrent acknowledgment and event arrival, and DMA trigger
 masks. A channel-2 guest confirms that DBREQ masking holds a pending request
@@ -570,7 +582,8 @@ and discarding a post-execution match when the instruction is abandoned.
 
 The probe runs the same SH7091 and Holly DMA bridge with an external memory
 model and the architectural reset PC. It accepts a local, read-only ROM file
-and models 16 MiB of mirrored main RAM. It stops at the first access to an
+and models 16 MiB of mirrored main RAM and four disconnected Maple ports.
+It stops at the first access to an
 unmodeled device and reports the retirement count and memory traffic.
 
 ```sh

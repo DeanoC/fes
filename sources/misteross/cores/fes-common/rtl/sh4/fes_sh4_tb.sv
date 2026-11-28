@@ -7,6 +7,12 @@ module fes_sh4_tb;
     logic unused_pvr_dma_trigger, unused_g2_dma_trigger;
     logic [3:0] holly_external_level = 0;
     logic holly_irq_guest = 0;
+    logic [21:0] holly_normal_event = 0;
+    logic maple_tx_valid, maple_tx_last, maple_cancel, maple_tx_ready = 0;
+    logic maple_rx_valid = 0, maple_rx_last = 0, maple_rx_ready;
+    logic [1:0] maple_port;
+    logic [2:0] maple_tx_operation;
+    logic [31:0] maple_tx_data, unused_maple_system_control, maple_rx_data = 0;
     logic [4:0] unused_bavl_wait;
     logic [3:0] unused_c2_priority;
     logic [1:0] unused_c2_max_burst;
@@ -96,10 +102,13 @@ module fes_sh4_tb;
         .device_channel(unused_device_channel), .device_mask(unused_device_mask),
         .device_wdata(unused_device_wdata), .device_ready(1'b0), .device_rdata(32'b0),
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
-        .holly_normal_event('0), .holly_external_level, .holly_error_event('0),
+        .holly_normal_event, .holly_external_level, .holly_error_event('0),
         .dbreq_mask(unused_dbreq_mask), .root_bus_split(unused_root_bus_split),
         .bavl_wait(unused_bavl_wait), .c2_priority(unused_c2_priority), .c2_max_burst(unused_c2_max_burst),
         .pvr_dma_trigger(unused_pvr_dma_trigger), .g2_dma_trigger(unused_g2_dma_trigger),
+        .maple_tx_valid, .maple_tx_last, .maple_cancel, .maple_tx_ready, .maple_port, .maple_tx_operation,
+        .maple_tx_data, .maple_system_control(unused_maple_system_control),
+        .maple_rx_valid, .maple_rx_last, .maple_rx_ready, .maple_rx_data,
         .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
         .ext_mem_valid(unused_ext_mem_valid), .ext_mem_ready(1'b0), .ext_mem_rvalid(1'b0),
         .ext_mem_rmask(unused_ext_mem_rmask), .ext_mem_wstrb(unused_ext_mem_wstrb),
@@ -3040,6 +3049,116 @@ module fes_sh4_tb;
         bram_reset = 1;
         holly_irq_guest = 0;
 
+        // Maple is a Holly client of DMA channel 0 in both directions.
+        // Check software launch, VBlank launch, no reply, and RAM protection.
+        for (int kind = 0; kind < 3; kind++) begin
+            image = '{default:32'hfffd_fffd};
+            literal('h00, 1, 'h80); // DMAOR
+            literal('h02, 0, 'h84);
+            emit('h04, 'h2102);
+            literal('h06, 8, 'h88); // Maple register base
+            literal('h08, 0, 'h8c); // Table physical address
+            emit('h0a, 'h1801);     // SB_MDSTAR
+            literal('h0c, 1, 'h90); // Protection register
+            literal('h0e, 0, 'h94); // Key and address range
+            emit('h10, 'h2102);
+            literal('h12, 1, 'h98); // System control
+            literal('h14, 0, 'h9c); // 64 peripheral clocks to receive each word
+            emit('h16, 'h2102);
+            literal('h18, 1, 'ha0); // SB_MMSEL
+            emit('h1a, kind == 1 ? 16'he000 : 16'he001);
+            emit('h1c, 'h2102);
+            emit('h1e, kind == 1 ? 16'he001 : 16'he000);
+            emit('h20, 'h1804);     // SB_MDTSEL
+            emit('h22, 'he001);
+            emit('h24, 'h1805);     // SB_MDEN
+            emit('h26, kind == 1 ? 16'h0009 : 16'h1806); // SB_MDST or VBlank
+            emit('h28, 'h5986);     // Poll SB_MDST
+            emit('h2a, 'h2998);
+            emit('h2c, 'h8bfc);     // BF 0x28
+            literal('h2e, 1, 'ha4); // Response buffer
+            emit('h30, 'h6a12);
+            emit('h32, 'h5b11);
+            literal('h34, 4, 'ha8); // Holly IRQ status
+            emit('h36, 'h6c42);
+            emit('h38, 'h24c2);     // Acknowledge
+            emit('h3a, 'h6d42);
+            emit('h3c, 'haffe);
+            emit('h3e, 'h0009);
+            image['h80 >> 2] = 'hffa0_0040;
+            image['h84 >> 2] = 'h8201;
+            image['h88 >> 2] = 'ha05f_6c00;
+            image['h8c >> 2] = 'h0c00_0100;
+            image['h90 >> 2] = 'ha05f_6c8c;
+            image['h94 >> 2] = kind == 2 ? 'h6155_4141 : 'h6155_4040;
+            image['h98 >> 2] = 'ha05f_6c80;
+            image['h9c >> 2] = 'h0040_1000; // Test manual rearm for the VBlank launch.
+            image['ha0 >> 2] = 'ha05f_6ce8;
+            image['ha4 >> 2] = 'hac00_0180;
+            image['ha8 >> 2] = kind == 2 ? 'ha05f_6908 : 'ha05f_6900;
+            image['h100 >> 2] = 'h0001_0001; // Two words, port 1.
+            image['h104 >> 2] = 'h0c00_0180;
+            image['h108 >> 2] = 'h0121_2009;
+            image['h10c >> 2] = 'h1122_3344;
+            image['h110 >> 2] = 'h8002_0700; // Last descriptor: NOP.
+            image['h180 >> 2] = 'h0020_8000;
+            image['h184 >> 2] = 'h0020_8001;
+            for (int word = 0; word <= 'h184 >> 2; word++) begin
+                @(negedge clk);
+                load_we = 1;
+                load_word_addr = 9'(word);
+                load_data = image[word];
+            end
+            @(negedge clk);
+            load_we = 0;
+            bram_reset = 0;
+            if (kind == 1) begin
+                wait (bram_retired && bram_retired_pc == 'h26);
+                @(negedge clk);
+                holly_normal_event[3] = 1;
+                @(negedge clk);
+                holly_normal_event = 0;
+            end
+            if (kind < 2) begin
+                for (int word = 0; word < 2; word++) begin
+                    wait (maple_tx_valid);
+                    repeat (3) begin
+                        @(negedge clk);
+                        assert (maple_tx_valid && maple_port == 1 && maple_tx_operation == 0 &&
+                                maple_tx_last == (word == 1) &&
+                                maple_tx_data == (word == 0 ? (kind == 0 ? 'h0121_2009 : 'h0920_2101) :
+                                                            (kind == 0 ? 'h1122_3344 : 'h4433_2211)))
+                            else $fatal(1, "Maple guest %d frame word %0d gave %h", kind, word, maple_tx_data);
+                    end
+                    maple_tx_ready = 1;
+                    @(negedge clk);
+                    maple_tx_ready = 0;
+                end
+                if (kind == 0)
+                    for (int word = 0; word < 2; word++) begin
+                        wait (maple_rx_ready);
+                        @(negedge clk);
+                        maple_rx_last = word == 1;
+                        maple_rx_data = 32'h8765_4321 + 32'(word);
+                        maple_rx_valid = 1;
+                        @(negedge clk);
+                        maple_rx_valid = 0;
+                    end
+                else
+                    wait (maple_cancel);
+            end
+            wait (bram_retired && bram_retired_pc == 'h3a);
+            @(negedge clk);
+            assert (bram_fault == 0 && !maple_tx_valid &&
+                    bram.system_cpu.cpu.gpr[10] == (kind == 0 ? 'h8765_4321 : kind == 1 ? '1 : 'h0020_8000) &&
+                    bram.system_cpu.cpu.gpr[11] == (kind == 0 ? 'h8765_4322 : 'h0020_8001) &&
+                    bram.system_cpu.cpu.gpr[12] == (kind == 0 ? 'h1000 : kind == 1 ? 'h1008 : 'h100) &&
+                    bram.system_cpu.cpu.gpr[13] == 0)
+                else $fatal(1, "Maple guest %d response %h %h interrupt %h", kind,
+                            bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11], bram.system_cpu.cpu.gpr[12]);
+            bram_reset = 1;
+        end
+
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (ubc_finished) else $fatal(1, "UBC test did not finish");
@@ -3053,7 +3172,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA and Sort-DMA, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA and Maple DMA, and bus and interrupt arbitration");
         $finish;
     end
 

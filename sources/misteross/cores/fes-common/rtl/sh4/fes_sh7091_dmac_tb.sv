@@ -5,6 +5,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
     logic [63:0] ddt_command = 0;
     logic device_valid, device_write, device_last, device_ready = 0;
     logic [3:0] device_mask;
+    logic unused_device_unit_done;
     logic [31:0] device_wdata, device_rdata = 0;
     logic reset = 1, nmi = 0;
     logic reg_request = 0;
@@ -31,7 +32,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
     logic unused_idle;
     fes_sh7091_dmac dma (
         .ddt_valid, .ddt_kind, .ddt_command, .ddt_ready,
-        .device_valid, .device_write, .device_last, .device_channel, .device_mask,
+        .device_valid, .device_write, .device_last, .device_unit_done(unused_device_unit_done), .device_channel, .device_mask,
         .device_wdata, .device_ready, .device_rdata,
         .idle(unused_idle),
         .clk, .reset, .nmi, .pause, .stopped, .reg_request, .reg_addr, .reg_rmask, .reg_wstrb,
