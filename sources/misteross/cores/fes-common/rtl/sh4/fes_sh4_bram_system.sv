@@ -408,7 +408,10 @@ module fes_sh4_bram_system #(
     if (INTERNAL_HOLLY) begin : renderer
         logic ta_selected, renderer_ready, renderer_progress;
         logic frame_begin, frame_end, pixel_ready;
-        logic writer_valid, writer_ready, select_writer, port_held, held_writer;
+        logic writer_valid, writer_ready, select_writer, select_texture, port_held;
+        logic held_writer, held_texture;
+        logic texture_valid, texture_ready, texture_half_offset;
+        logic [28:0] texture_address;
         logic [28:0] writer_address;
         logic [3:0] writer_mask;
         logic [31:0] writer_data;
@@ -426,26 +429,37 @@ module fes_sh4_bram_system #(
         assign ta_itp_current = pvr_ta_progress ? pvr_ta_itp_current : isp_base + parameter_bytes;
         assign holly_frame_accept = holly_frame_valid && pixel_ready && holly_frame_ready;
 
-        // CPU and DMA accesses share the VRAM endpoint with writeback.
-        // A stalled beat retains its owner and the associated byte lanes.
+        // The sampler and framebuffer writer share the CPU/DMA VRAM port.
+        // Hold the selected owner until the current beat is accepted.
         assign select_writer = port_held ? held_writer : writer_valid && !pvr_port_valid;
-        assign pvr_mem_valid = select_writer ? writer_valid : pvr_port_valid;
-        assign pvr_mem_write = select_writer || pvr_port_write;
-        assign pvr_mem_pio = !select_writer && pvr_port_pio;
-        assign pvr_mem_last = select_writer || pvr_port_last;
-        assign pvr_mem_address = select_writer ? writer_address : pvr_port_address;
-        assign pvr_mem_mask = select_writer ? writer_mask : pvr_port_mask;
+        assign select_texture = port_held ? held_texture :
+                                texture_valid && !writer_valid && !pvr_port_valid;
+        assign pvr_mem_valid = (select_writer && writer_valid) ||
+                               (select_texture && texture_valid) ||
+                               (!select_writer && !select_texture && pvr_port_valid);
+        assign pvr_mem_write = select_writer || (!select_texture && pvr_port_write);
+        assign pvr_mem_pio = !select_writer && !select_texture && pvr_port_pio;
+        assign pvr_mem_last = select_writer || select_texture || pvr_port_last;
+        assign pvr_mem_address = select_writer ? writer_address :
+                                 select_texture ? texture_address : pvr_port_address;
+        assign pvr_mem_mask = select_writer ? writer_mask : select_texture ? 4'hf : pvr_port_mask;
         assign pvr_mem_wdata = select_writer ? writer_data : pvr_port_wdata;
         assign writer_ready = select_writer && pvr_mem_ready;
-        assign pvr_port_ready = !select_writer && pvr_mem_ready;
+        assign texture_ready = select_texture && pvr_mem_ready;
+        assign pvr_port_ready = !select_writer && !select_texture && pvr_mem_ready;
 
         always_ff @(posedge clk) begin
             if (reset) begin
                 port_held <= 0;
                 held_writer <= 0;
+                held_texture <= 0;
+                texture_half_offset <= 1;
             end else begin
                 port_held <= pvr_mem_valid && !pvr_mem_ready;
                 held_writer <= select_writer;
+                held_texture <= select_texture;
+                if (pvr_render_update && pvr_render_word == 7'h20)
+                    texture_half_offset <= pvr_render_data[2];
             end
         end
 
@@ -475,6 +489,7 @@ module fes_sh4_bram_system #(
             .parameter_progress(renderer_progress), .parameter_bytes,
             .primitive_count(submitted_primitives), .fault(holly_scene_fault),
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
+            .texture_half_offset, .texture_valid, .texture_ready, .texture_address, .texture_data(pvr_mem_rdata),
             .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
             .frame_y(holly_frame_y), .frame_color(holly_frame_color)
         );

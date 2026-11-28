@@ -3,13 +3,15 @@ QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 BUILD_DIR ?= ../../../../../../out/holly
 BUILD := $(abspath $(BUILD_DIR))
 TOP ?= fes_holly_opaque
-RTL := fes_holly_tile.sv fes_holly_triangle.sv fes_holly_opaque.sv fes_holly_framebuffer.sv
+RTL := fes_holly_tile.sv fes_holly_triangle.sv fes_holly_opaque.sv fes_holly_texture.sv fes_holly_framebuffer.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test test-tile test-opaque test-framebuffer ta-replay-model frame-replay-model fit
-test: test-tile test-opaque test-framebuffer
+.PHONY: test test-tile test-opaque test-framebuffer test-texture ta-replay-model frame-replay-model fit
+test: test-tile test-opaque test-framebuffer test-texture
 
-test-tile test-opaque test-framebuffer: test-%:
+test-texture: RTL += fes_holly_ta.sv fes_holly_frame.sv
+
+test-tile test-opaque test-framebuffer test-texture: test-%:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv

@@ -1,5 +1,5 @@
-// One 32x32 tile of opaque RGB565 pixels and unsigned reciprocal depth.
-module fes_holly_tile (
+// One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
+module fes_holly_tile #(parameter bit BLENDING = 0) (
     input  logic               clk, reset,
     input  logic               cmd_valid,
     output logic               cmd_ready,
@@ -7,7 +7,8 @@ module fes_holly_tile (
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
     input  logic [23:0]        cmd_depth,
-    input  logic               cmd_depth_equal,
+    input  logic               cmd_depth_equal, cmd_blend,
+    input  logic [31:0]        cmd_argb,
     input  logic signed [23:0] cmd_dx, cmd_dy,
     output logic               pixel_valid,
     input  logic               pixel_ready,
@@ -15,11 +16,13 @@ module fes_holly_tile (
     output logic [23:0]        pixel_depth
 );
     localparam logic [1:0] CLEAR_TILE = 0, WRITE_FRAGMENT = 1, READ_PIXEL = 2;
-    typedef enum logic [2:0] {IDLE, CLEAR, MULTIPLY, INTERPOLATE, DEPTH_TEST, READOUT} state_t;
+    typedef enum logic [3:0] {IDLE, CLEAR, MULTIPLY, INTERPOLATE, DEPTH_TEST, READOUT, BLEND_PRODUCTS, BLEND_WRITE} state_t;
     state_t state;
 
-    (* ramstyle = "M20K, no_rw_check" *) logic [39:0] tile [0:1023];
-    logic [39:0] tile_read;
+    localparam int COLOR_WIDTH = BLENDING ? 32 : 16;
+    localparam int WIDTH = 24 + COLOR_WIDTH;
+    (* ramstyle = "M20K, no_rw_check" *) logic [WIDTH-1:0] tile [0:1023];
+    logic [WIDTH-1:0] tile_read;
     logic [9:0] address;
     logic [15:0] color;
     logic [23:0] base_depth;
@@ -29,19 +32,52 @@ module fes_holly_tile (
     logic signed [30:0] depth_sum;
     logic [23:0] fragment_depth;
     logic accepted, read_enable, write_enable;
-    logic [39:0] write_data;
+    logic [WIDTH-1:0] write_data;
+    logic depth_pass, blend;
+    logic [COLOR_WIDTH-1:0] write_color;
 
     assign cmd_ready = state == IDLE && !reset;
     assign accepted = cmd_valid && cmd_ready;
     assign pixel_valid = state == READOUT && !reset;
-    assign {pixel_depth, pixel_color} = tile_read;
+    assign pixel_depth = tile_read[WIDTH-1:COLOR_WIDTH];
 
     assign read_enable = accepted && (cmd_op == WRITE_FRAGMENT || cmd_op == READ_PIXEL);
-    assign write_enable = !reset && (state == CLEAR ||
-                                    (state == DEPTH_TEST &&
-                                     (fragment_depth > pixel_depth ||
-                                      (depth_equal && fragment_depth == pixel_depth))));
-    assign write_data = {(state == CLEAR ? base_depth : fragment_depth), color};
+    assign depth_pass = fragment_depth > pixel_depth ||
+                        (depth_equal && fragment_depth == pixel_depth);
+    assign write_enable = !reset && (state == CLEAR || state == BLEND_WRITE ||
+                                     (state == DEPTH_TEST && depth_pass && !blend));
+    assign write_data = {(state == CLEAR ? base_depth : fragment_depth), write_color};
+
+    if (BLENDING) begin : alpha_blending
+        logic [31:0] source_argb, blended;
+        logic [8:0] source_factor, destination_factor;
+        assign pixel_color = {tile_read[23:19], tile_read[15:10], tile_read[7:3]};
+        assign write_color = state == BLEND_WRITE ? blended :
+                             {8'hff, color[15:11], color[15:13],
+                              color[10:5], color[10:9], color[4:0], color[4:2]};
+        assign source_factor = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
+        assign destination_factor = 9'd256 - source_factor;
+
+        always_ff @(posedge clk) if (accepted) begin
+            blend <= cmd_blend;
+            source_argb <= cmd_argb;
+        end
+        for (genvar i = 0; i < 4; ++i) begin : channels
+            // Each product truncates before the two terms are added.
+            (* multstyle = "dsp" *) logic [16:0] source_product, destination_product;
+            assign blended[i*8+:8] = 8'(source_product >> 8) + 8'(destination_product >> 8);
+            always_ff @(posedge clk) if (state == BLEND_PRODUCTS) begin
+                source_product <= source_argb[i*8+:8] * source_factor;
+                destination_product <= tile_read[i*8+:8] * destination_factor;
+            end
+        end
+    end else begin : opaque_only
+        logic unused;
+        assign unused = &{1'b0, cmd_blend, cmd_argb};
+        assign pixel_color = tile_read[15:0];
+        assign write_color = color;
+        assign blend = 0;
+    end
 
     always_ff @(posedge clk) begin
         if (read_enable)
@@ -89,7 +125,9 @@ module fes_holly_tile (
                 end
                 MULTIPLY: state <= INTERPOLATE;
                 INTERPOLATE: state <= DEPTH_TEST;
-                DEPTH_TEST: state <= IDLE;
+                DEPTH_TEST: state <= blend && depth_pass ? BLEND_PRODUCTS : IDLE;
+                BLEND_PRODUCTS: state <= BLEND_WRITE;
+                BLEND_WRITE: state <= IDLE;
                 READOUT: if (pixel_ready)
                     state <= IDLE;
                 default: state <= IDLE;

@@ -1,4 +1,4 @@
-// Collect little-endian 32-byte TA parameters and emit an opaque triangle stream.
+// Collect little-endian 32-byte TA parameters and emit a triangle stream.
 module fes_holly_ta (
     input  logic clk, reset,
     input  logic valid, last,
@@ -7,6 +7,8 @@ module fes_holly_ta (
     output logic triangle_valid,
     input  logic triangle_ready,
     output logic [184:0] triangle,
+    output logic [63:0] material,
+    output logic signed [2:0][17:0] triangle_u, triangle_v,
     output logic [4:0] list_done,
     output logic fault,
     output logic parameter_progress,
@@ -16,6 +18,8 @@ module fes_holly_ta (
         logic signed [15:0] x, y;
         logic [23:0] z;
         logic [15:0] color;
+        logic signed [17:0] u, v;
+        logic [7:0] intensity;
     } vertex_t;
     typedef enum logic [2:0] {RECEIVE, INTERPRET, CONVERT, VERTEX, PREPARE, EMIT, RETAIN} state_t;
     state_t state;
@@ -26,7 +30,23 @@ module fes_holly_ta (
     vertex_t vertices [8], decoded;
     logic signed [25:0] scaled_x, scaled_y, scaled_z;
     logic [15:0] decoded_color;
-    logic position_valid, valid_mode;
+    logic position_valid, opaque_mode, texture_mode, textured;
+    logic signed [17:0] decoded_u, decoded_v;
+    logic [7:0] decoded_intensity;
+    logic [30:0] texture_mode_bits;
+    logic [31:0] face_color;
+    logic [2:0] vertex_index [3];
+    logic [31:0] flat_color;
+
+    function automatic logic signed [17:0] uv_fixed(input logic [31:0] bits);
+        logic signed [25:0] value;
+        value = scaled(bits, 14);
+        if (value > 26'sd131071)
+            return 18'sd131071;
+        if (value < -26'sd131072)
+            return -18'sd131072;
+        return value[17:0];
+    endfunction
 
     // Values above the output range return an overflow sentinel. Truncate
     // finite fractions toward zero. The source significand is at most 24 bits.
@@ -75,14 +95,32 @@ module fes_holly_ta (
     assign idle = ready && beat == 0;
     assign triangle_valid = state == EMIT && !reset;
     assign next_strip_limit = strip_length(words[0][19:18]);
-    assign valid_mode = (words[0] & 32'h0703_00ef) == 0 && list == 0 &&
+    assign opaque_mode = (words[0] & 32'h0703_00ef) == 0 && list == 0 &&
                         (words[1][31:29] inside {3'd4, 3'd6}) &&
                         words[1][28:27] <= 1 && !words[1][26] &&
                         (words[2] & 32'hfff0_0000) == 32'h2080_0000;
+    // 32-bit UV intensity polygons, ARGB4444 twiddled, modulate alpha,
+    // source-alpha / inverse-source-alpha into the primary tile buffer.
+    assign texture_mode = list == 2 && (words[0] & 32'h0003_00ff) == 32'h28 &&
+                          (words[1][31:29] inside {3'd4, 3'd6}) &&
+                          words[1][28:27] <= 1 && !words[1][26] &&
+                          (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
+                          words[2][14:13] <= 1 && words[2][7:6] == 3 &&
+                          (words[3] & 32'hffe0_0000) == 32'h1000_0000;
+    assign vertex_index[0] = 3'(emit_index-2);
+    assign vertex_index[1] = 3'(emit_index-1);
+    assign vertex_index[2] = emit_index[2:0];
+    assign flat_color[31:24] = face_color[31:24];
+    for (genvar lane = 0; lane < 3; ++lane) begin : intensity
+        logic [15:0] intensity_product;
+        assign intensity_product = face_color[lane*8+:8] * vertices[vertex_index[2]].intensity;
+        assign flat_color[lane*8+:8] = vertices[vertex_index[2]].intensity == 8'hff ?
+                                      face_color[lane*8+:8] : 8'(intensity_product >> 8);
+    end
     assign position_valid = scaled_x == 26'($signed(scaled_x[15:0])) &&
                             scaled_y == 26'($signed(scaled_y[15:0])) &&
                             scaled_z[25:24] == 0;
-    assign decoded = {scaled_x[15:0], scaled_y[15:0], scaled_z[23:0], decoded_color};
+    assign decoded = {scaled_x[15:0], scaled_y[15:0], scaled_z[23:0], decoded_color, decoded_u, decoded_v, decoded_intensity};
 
     always_ff @(posedge clk) begin
         list_done <= 0;
@@ -140,7 +178,10 @@ module fes_holly_ta (
                 end
                 CONVERT: if (words[0][31:29] == 4) begin
                     // Dummy headers in empty lists do not need renderable modes.
-                    submit_mode <= valid_mode;
+                    submit_mode <= opaque_mode || texture_mode;
+                    textured <= texture_mode;
+                    texture_mode_bits <= {words[2][13], words[2][18:15], words[2][5:0], words[3][19:0]};
+                    face_color <= {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
                     depth_equal <= words[1][31:29] == 6;
                     float_color_mode <= words[0][4];
                     state <= RECEIVE;
@@ -148,6 +189,9 @@ module fes_holly_ta (
                     scaled_x <= scaled(words[1], 4);
                     scaled_y <= scaled(words[2], 4);
                     scaled_z <= scaled(words[3], 16);
+                    decoded_u <= uv_fixed(words[4]);
+                    decoded_v <= uv_fixed(words[5]);
+                    decoded_intensity <= channel(words[6]);
                     decoded_color <= float_color_mode ?
                         pack_rgb(channel(words[5]), channel(words[6]), channel(words[7])) :
                         pack_rgb(words[6][23:16], words[6][15:8], words[6][7:0]);
@@ -161,7 +205,7 @@ module fes_holly_ta (
                     vertices[strip_size[2:0]] <= decoded;
                     strip_size <= strip_size + 1'b1;
                     if ((strip_end || strip_size + 4'd1 == strip_limit) && strip_size >= 2) begin
-                        parameter_bytes <= parameter_bytes + 32'd28 + (32'(strip_size) << 4);
+                        parameter_bytes <= parameter_bytes + (textured ? 32'd36 + (32'(strip_size) * 32'd24) : 32'd28 + (32'(strip_size) << 4));
                         parameter_progress <= 1;
                         emit_index <= 2;
                         state <= PREPARE;
@@ -179,9 +223,14 @@ module fes_holly_ta (
                                  vertices[3'(emit_index-2)].y,
                                  vertices[emit_index[2:0]].x, vertices[3'(emit_index-1)].x,
                                  vertices[3'(emit_index-2)].x};
-                    // This first renderer supports a constant color per strip.
-                    if (vertices[emit_index[2:0]].color != vertices[3'(emit_index-1)].color ||
-                        vertices[emit_index[2:0]].color != vertices[3'(emit_index-2)].color)
+                    material <= {textured, texture_mode_bits[30:20], flat_color, texture_mode_bits[19:0]};
+                    for (int i = 0; i < 3; ++i) begin
+                        triangle_u[i] <= vertices[vertex_index[i]].u;
+                        triangle_v[i] <= vertices[vertex_index[i]].v;
+                    end
+                    // Untextured polygons still use the constant-color path.
+                    if (!textured && (vertices[vertex_index[2]].color != vertices[vertex_index[1]].color ||
+                                      vertices[vertex_index[2]].color != vertices[vertex_index[0]].color))
                         fault <= 1;
                     state <= EMIT;
                 end

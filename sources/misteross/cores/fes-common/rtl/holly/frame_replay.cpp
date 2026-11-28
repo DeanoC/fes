@@ -9,6 +9,7 @@
 
 namespace {
 constexpr unsigned width = 640, height = 480;
+constexpr uint32_t vram_base = 0x04000000, vram_size = 8 * 1024 * 1024;
 
 void tick(Vfes_holly_frame& renderer) {
     renderer.clk = 1;
@@ -19,12 +20,20 @@ void tick(Vfes_holly_frame& renderer) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::cerr << "Usage: frame_replay frame.rgb565 < packets.hex\n";
+    if (argc != 2 && argc != 3) {
+        std::cerr << "Usage: frame_replay frame.rgb565 [vram64.bin] < packets.hex\n";
         return 1;
     }
 
     try {
+        std::vector<uint8_t> vram;
+        if (argc == 3) {
+            std::ifstream input(argv[2], std::ios::binary);
+            vram.resize(vram_size);
+            if (!input.read(reinterpret_cast<char*>(vram.data()), vram.size()) ||
+                input.peek() != std::char_traits<char>::eof())
+                throw std::runtime_error("Expected an 8 MiB VRAM image in 64-bit aperture order");
+        }
         Vfes_holly_frame renderer;
         renderer.clk = 0;
         renderer.reset = 1;
@@ -32,6 +41,9 @@ int main(int argc, char** argv) {
         renderer.start = 0;
         renderer.ta_valid = 0;
         renderer.frame_ready = 0;
+        renderer.texture_half_offset = 1;
+        renderer.texture_ready = 0;
+        renderer.texture_data = 0;
         renderer.eval();
         tick(renderer);
         renderer.reset = 0;
@@ -61,9 +73,21 @@ int main(int argc, char** argv) {
         std::vector<bool> seen(frame.size(), false);
         unsigned received = 0, elapsed = 0;
         for (; !renderer.frame_done; ++elapsed) {
-            if (renderer.fault || elapsed == 10000000)
+            if (renderer.fault || elapsed == 100000000)
                 throw std::runtime_error("RTL renderer fault or frame timeout");
             renderer.frame_ready = elapsed % 7 != 0;
+            renderer.texture_ready = elapsed % 4 != 0;
+            if (renderer.texture_valid && renderer.texture_ready) {
+                const uint32_t address = renderer.texture_address;
+                if (vram.empty())
+                    throw std::runtime_error("Textured replay requires a VRAM image");
+                if (address < vram_base || address > vram_base + vram_size - 4 || address % 4)
+                    throw std::runtime_error("Invalid texture read address");
+                const uint32_t offset = address - vram_base;
+                renderer.texture_data = uint32_t(vram[offset]) | (uint32_t(vram[offset + 1]) << 8) |
+                                        (uint32_t(vram[offset + 2]) << 16) | (uint32_t(vram[offset + 3]) << 24);
+            }
+            renderer.eval();
             if (renderer.frame_valid && renderer.frame_ready) {
                 const unsigned x = renderer.frame_x, y = renderer.frame_y;
                 if (x >= width || y >= height || seen[y * width + x])

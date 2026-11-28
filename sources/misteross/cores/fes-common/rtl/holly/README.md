@@ -25,14 +25,19 @@ The walker adds the edge and depth increments per sample and waits for
 the tile buffer before issuing another covered fragment.
 
 The setup is a fixed-point subset. The PowerVR's edge and depth setup
-precision, additional depth modes, texture sampling, blending and tile lists
-require further work. Native FP32 DSPs are suitable
+precision, additional depth modes and tile lists require further work. Native FP32 DSPs are suitable
 for setup operations where their result matches the PowerVR behavior.
 The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
-the channel-2 and Sort-DMA streams. The opaque top supplies its tile store.
+the channel-2 and Sort-DMA streams. Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
+flat intensity polygons with floating-point UVs in the translucent list,
+twiddled ARGB4444 textures, point or bilinear filtering, modulate-alpha
+shading and source-alpha blending. The sampler computes perspective UVs
+from raster edge weights and reciprocal depth, and reads the 64-bit VRAM
+aperture. The translucent path processes triangles in submission order.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port
-with CPU and DMA traffic.
+with texture reads and CPU and DMA traffic. The host diagnostic backs
+the shared port with 8 MiB of VRAM.
 
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/holly test
@@ -52,7 +57,9 @@ vertices and rasterizes the completed strips.
 `frame-replay-model` builds a separate capture replay. It feeds raw 32-bit
 TA words and packet boundaries to the RTL ingress and captures the native
 frame stream as RGB565. No decoded triangle attributes travel across its
-host interface.
+host interface. For textured captures, pass a second argument containing
+the 8 MiB VRAM image in 64-bit aperture order. The replay uses the reset
+setting for the bilinear half-texel offset.
 
 The fit uses the shared Quartus Pro lease and targets 200 MHz on
 `A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See

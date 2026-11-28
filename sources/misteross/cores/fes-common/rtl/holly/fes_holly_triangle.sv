@@ -9,7 +9,8 @@ module fes_holly_triangle (
     output logic fragment_valid,
     input  logic fragment_ready,
     output logic [4:0] fragment_x, fragment_y,
-    output logic [23:0] fragment_depth
+    output logic [23:0] fragment_depth,
+    output logic [2:0][34:0] fragment_weights
 );
     typedef logic signed [34:0] edge_t;
     typedef logic signed [60:0] numerator_t;
@@ -58,6 +59,7 @@ module fes_holly_triangle (
     for (genvar i = 0; i < 3; ++i) begin : edges
         localparam int NEXT = (i + 1) % 3;
         localparam int OPPOSITE = (i + 2) % 3;
+        assign fragment_weights[OPPOSITE] = edge_value[i];
         assign covered[i] = !edge_value[i][34] && (edge_value[i] != 0 || top_left[i]);
         assign weight[i] = coefficient == 0 ? edge_origin[i] :
                            coefficient == 1 ? edge_dx[i] : edge_dy[i];

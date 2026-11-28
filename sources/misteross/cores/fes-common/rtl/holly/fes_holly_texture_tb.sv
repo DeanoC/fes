@@ -1,0 +1,128 @@
+module fes_holly_texture_tb;
+    logic clk = 0, reset = 1;
+    always #5 clk <= !clk;
+
+    logic list_init = 0, start = 0, ta_valid = 0, ta_last = 0;
+    logic ta_ready;
+    logic [31:0] ta_data = 0;
+    logic [4:0] list_done;
+    logic parameter_progress;
+    logic [31:0] parameter_bytes;
+    logic [9:0] primitive_count;
+    logic frame_begin, frame_valid, frame_done, fault;
+    logic frame_ready = 1, texture_half_offset = 1, texture_valid, texture_ready;
+    logic [28:0] texture_address;
+    logic [31:0] texture_data;
+    logic [9:0] frame_x;
+    logic [8:0] frame_y;
+    logic [15:0] frame_color;
+    logic [15:0] pixels[32][32];
+    int cycles = 0, reads = 0, written = 0;
+    logic stalled = 0;
+    logic [28:0] stalled_address;
+    logic unused;
+    assign unused = &{1'b0, list_done, parameter_progress, parameter_bytes, frame_begin};
+
+    fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.*);
+
+    // Twiddled 8x8 texture: alpha 8, red follows X, green follows Y.
+    // Adjacent halfwords are adjacent in Y in each Morton pair.
+    always_comb begin
+        logic [5:0] index;
+        logic [2:0] x, y;
+        index = {texture_address[6:2], 1'b0};
+        x = {index[5], index[3], index[1]};
+        y = {index[4], index[2], index[0]};
+        texture_data = {4'h8, 1'b0, x, 1'b0, (y + 3'd1), 4'h0,
+                        4'h8, 1'b0, x, 1'b0, y, 4'h0};
+    end
+    assign texture_ready = cycles % 4 == 0;
+
+    always_ff @(posedge clk) begin
+        cycles <= cycles + 1;
+        if (!reset) begin
+            assert (!fault);
+            if (stalled)
+                assert (texture_valid && texture_address == stalled_address);
+            stalled <= texture_valid && !texture_ready;
+            stalled_address <= texture_address;
+            if (texture_valid && texture_ready) begin
+                assert (texture_address >= 29'h0400_0100 && texture_address < 29'h0400_0180);
+                assert (texture_address[1:0] == 0);
+                reads <= reads + 1;
+            end
+            if (frame_valid && frame_ready) begin
+                assert (frame_x < 32 && frame_y < 32);
+                pixels[frame_y[4:0]][frame_x[4:0]] <= frame_color;
+                written <= written + 1;
+            end
+        end
+    end
+
+    task automatic packet(input logic [31:0] words[8]);
+        for (int i = 0; i < 8; ++i) begin
+            @(negedge clk);
+            ta_valid = 1;
+            ta_last = i == 7;
+            ta_data = words[i];
+            do @(posedge clk); while (!ta_ready);
+        end
+        @(negedge clk);
+        ta_valid = 0;
+        ta_last = 0;
+    endtask
+
+    function automatic logic [15:0] expected(input int x, y);
+        real w, u, v;
+        int tx, ty, fu, fv, red, green;
+        // Vertices (0,0), (8,0), (0,8) have reciprocal depths 1, 2, 1.
+        w = 1.0 + (real'(x) + 0.5) / 8.0;
+        u = ((real'(x) + 0.5) * 2.0 / w) - 0.5;
+        v = ((real'(y) + 0.5) / w) - 0.5;
+        tx = int'($floor(u));
+        ty = int'($floor(v));
+        fu = int'($floor((u - real'(tx)) * 32.0));
+        fv = int'($floor((v - real'(ty)) * 32.0));
+        red = (17 * (tx * (32-fu) + (tx+1) * fu)) / 32;
+        green = (17 * ((ty & 7) * (32-fv) + ((ty+1) & 7) * fv)) / 32;
+        // 4444 alpha replicated to 136. Each blend term truncates independently.
+        red = ((red * 255 / 256) * 136) / 256;
+        green = ((green * 255 / 256) * 136) / 256;
+        return {5'(red >> 3), 6'(green >> 2), 5'(255 * 120 / 256 >> 3)};
+    endfunction
+
+    initial begin
+        repeat (3) @(negedge clk);
+        reset = 0;
+        packet('{32'h80800000, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{default:0});
+        packet('{32'h82800028, 32'hc8800000, 32'h949120c0, 32'h10000020,
+                 32'h3f800000, 32'h3f800000, 32'h3f800000, 32'h3f800000});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h3f800000, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f800000, 0, 32'h3f800000, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f800000, 32'h3f800000, 0});
+        packet('{default:0});
+        @(negedge clk);
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        wait (frame_done);
+        @(negedge clk);
+        assert (primitive_count == 2 && written == 1024 && reads == 112);
+        assert (pixels[1][1] == expected(1, 1))
+            else $fatal(1, "perspective/filter/blend mismatch: %h expected %h", pixels[1][1], expected(1, 1));
+        assert (pixels[0][0] == expected(0, 0))
+            else $fatal(1, "wrap/filter/blend mismatch: %h expected %h", pixels[0][0], expected(0, 0));
+        assert (pixels[31][31] == 0);
+        $display("Holly textured translucent frame PASS");
+        $finish;
+    end
+
+    initial begin
+        repeat (20000) @(posedge clk);
+        $fatal(1, "textured frame timed out");
+    end
+endmodule

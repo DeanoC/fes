@@ -1,4 +1,4 @@
-// First-frame renderer. Store complete TA triangles, then visit each tile
+// Tile frame renderer. Store complete TA triangles, then visit each tile
 // and stream its RGB565 pixels with explicit screen-space coordinates.
 module fes_holly_frame #(
     parameter int TILES_X = 20,
@@ -13,7 +13,11 @@ module fes_holly_frame #(
     output logic [31:0] parameter_bytes,
     output logic [9:0] primitive_count,
     output logic frame_begin, frame_valid, frame_done, fault,
-    input  logic frame_ready,
+    input  logic frame_ready, texture_half_offset,
+    output logic texture_valid,
+    input  logic texture_ready,
+    output logic [28:0] texture_address,
+    input  logic [31:0] texture_data,
     output logic [9:0] frame_x,
     output logic [8:0] frame_y,
     output logic [15:0] frame_color
@@ -26,8 +30,9 @@ module fes_holly_frame #(
     logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
     logic ta_idle, decoder_ready, decoder_valid, triangle_valid, triangle_ready;
     logic [184:0] triangle, stored;
-    // Keep only fixed-point geometry needed by the opaque renderer.
-    (* ramstyle = "M20K, no_rw_check" *) logic [184:0] scene [512];
+    logic [63:0] material, stored_material;
+    logic signed [2:0][17:0] triangle_u, triangle_v, stored_u, stored_v;
+    (* ramstyle = "M20K, no_rw_check" *) logic [356:0] scene [512];
     logic [9:0] cursor;
     logic [4:0] tile_x, pixel_x, pixel_y;
     logic [3:0] tile_y;
@@ -51,15 +56,15 @@ module fes_holly_frame #(
     fes_holly_ta decoder (
         .clk, .reset(reset || reset_lists), .valid(decoder_valid), .last(ta_last),
         .ready(decoder_ready), .idle(ta_idle), .data(ta_data),
-        .triangle_valid, .triangle_ready, .triangle, .list_done,
+        .triangle_valid, .triangle_ready, .triangle, .material, .triangle_u, .triangle_v, .list_done,
         .fault(ta_fault), .parameter_progress, .parameter_bytes
     );
 
     always_ff @(posedge clk) begin
         if (triangle_valid && triangle_ready && !primitive_count[9])
-            scene[primitive_count[8:0]] <= triangle;
+            scene[primitive_count[8:0]] <= {material, triangle_u, triangle_v, triangle};
         if (state == FETCH_TRIANGLE)
-            stored <= scene[cursor[8:0]];
+            {stored_material, stored_u, stored_v, stored} <= scene[cursor[8:0]];
     end
 
     for (genvar i = 0; i < 3; ++i) begin : vertex
@@ -85,11 +90,13 @@ module fes_holly_frame #(
     assign frame_valid = state == OUTPUT_PIXEL && tile_pixel_valid;
     assign tile_pixel_ready = state == OUTPUT_PIXEL && frame_ready;
 
-    fes_holly_opaque opaque (
+    fes_holly_opaque #(.TEXTURES(1)) raster (
         .clk, .reset, .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[183:168] : 16'd0),
         .clear_depth(24'd0), .cmd_depth_equal(stored[184]),
         .tri_x(local_x16), .tri_y(local_y16), .tri_depth(stored[167:96]),
+        .tri_u(stored_u), .tri_v(stored_v), .material(stored_material),
+        .texture_half_offset, .texture_valid, .texture_ready, .texture_address, .texture_data,
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
         .pixel_color(frame_color), .pixel_depth(unused_pixel_depth)
     );

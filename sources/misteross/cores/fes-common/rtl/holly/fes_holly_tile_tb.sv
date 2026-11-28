@@ -11,6 +11,8 @@ module fes_holly_tile_tb;
     logic signed [23:0] cmd_dx, cmd_dy;
     logic [39:0] expected [0:1023];
 
+    logic cmd_blend = 0;
+    logic [31:0] cmd_argb = '0;
     fes_holly_tile dut (.*);
 
     task automatic command(

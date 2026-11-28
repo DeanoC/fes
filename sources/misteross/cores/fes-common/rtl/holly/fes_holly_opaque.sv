@@ -1,5 +1,5 @@
-// Tile commands and one opaque triangle at a time.
-module fes_holly_opaque (
+// Tile commands and one triangle at a time.
+module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic clk, reset,
     input  logic cmd_valid,
     output logic cmd_ready,
@@ -10,6 +10,13 @@ module fes_holly_opaque (
     input  logic cmd_depth_equal,
     input  logic signed [2:0][15:0] tri_x, tri_y,
     input  logic [2:0][23:0] tri_depth,
+    input  logic signed [2:0][17:0] tri_u, tri_v,
+    input  logic [63:0] material,
+    input  logic texture_half_offset,
+    output logic texture_valid,
+    input  logic texture_ready,
+    output logic [28:0] texture_address,
+    input  logic [31:0] texture_data,
     output logic pixel_valid,
     input  logic pixel_ready,
     output logic [15:0] pixel_color,
@@ -21,11 +28,17 @@ module fes_holly_opaque (
     logic [23:0] fragment_depth;
     logic [15:0] triangle_color;
     logic triangle_depth_equal;
+    logic [2:0][34:0] fragment_weights;
+    logic [31:0] shaded_color;
+    logic fragment_ready, shaded_valid, textured;
 
     assign draw = !tri_ready && !reset;
     assign cmd_ready = !draw && tile_ready;
     assign submit_triangle = cmd_valid && cmd_ready && cmd_op == TRIANGLE;
-    assign tile_valid = draw ? fragment_valid : cmd_valid && cmd_op != TRIANGLE;
+    assign tile_valid = draw ? (textured ? shaded_valid : fragment_valid) : cmd_valid && cmd_op != TRIANGLE;
+    // The rasterizer holds the coordinates and weights while a texture read
+    // or a tile write is pending. Advance once the shaded fragment is accepted.
+    assign fragment_ready = tile_ready && (!textured || shaded_valid);
 
     always_ff @(posedge clk)
         if (submit_triangle) begin
@@ -35,16 +48,45 @@ module fes_holly_opaque (
 
     fes_holly_triangle triangle (
         .clk, .reset, .tri_valid(submit_triangle), .tri_ready, .tri_x, .tri_y, .tri_depth,
-        .fragment_valid, .fragment_ready(tile_ready),
-        .fragment_x, .fragment_y, .fragment_depth
+        .fragment_valid, .fragment_ready,
+        .fragment_x, .fragment_y, .fragment_depth, .fragment_weights
     );
 
-    fes_holly_tile tile_buffer (
+    if (TEXTURES) begin : texture_raster
+        logic [63:0] active_material;
+        logic signed [2:0][17:0] u, v;
+        logic [2:0][23:0] depth;
+        logic half_offset, unused_fragment_ready;
+        always_ff @(posedge clk) if (submit_triangle) begin
+            active_material <= material;
+            u <= tri_u;
+            v <= tri_v;
+            depth <= tri_depth;
+            half_offset <= texture_half_offset;
+        end
+        assign textured = active_material[63];
+        fes_holly_texture sampler (
+            .clk, .reset, .fragment_valid(fragment_valid && textured),
+            .fragment_ready(unused_fragment_ready), .weights(fragment_weights),
+            .depth, .u, .v, .material(active_material[62:0]), .half_offset,
+            .read_valid(texture_valid), .read_ready(texture_ready),
+            .read_address(texture_address), .read_data(texture_data),
+            .color_valid(shaded_valid), .color_ready(draw && tile_ready), .color(shaded_color)
+        );
+    end else begin : opaque_only
+        logic unused;
+        assign unused = &{1'b0, fragment_weights, tri_u, tri_v, material, texture_half_offset,
+                          texture_ready, texture_data};
+        assign {textured, shaded_valid, shaded_color, texture_valid, texture_address} = '0;
+    end
+
+    fes_holly_tile #(.BLENDING(TEXTURES)) tile_buffer (
         .clk, .reset, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? TRIANGLE : cmd_op),
         .cmd_x(draw ? fragment_x : cmd_x), .cmd_y(draw ? fragment_y : cmd_y),
         .cmd_color(draw ? triangle_color : cmd_color),
         .cmd_depth_equal(draw && triangle_depth_equal),
+        .cmd_blend(draw && textured), .cmd_argb(shaded_color),
         .cmd_depth(draw ? fragment_depth : clear_depth), .cmd_dx(24'sd0), .cmd_dy(24'sd0),
         .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth
     );

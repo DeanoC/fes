@@ -15,6 +15,14 @@ module fes_holly_opaque_tb;
 
     always @(posedge clk) cycles <= cycles + 1;
 
+    logic signed [2:0][17:0] tri_u = '0, tri_v = '0;
+    logic [63:0] material = '0;
+    logic texture_half_offset = 0, texture_ready = 0;
+    logic [31:0] texture_data = '0;
+    logic texture_valid;
+    logic [28:0] texture_address;
+    logic unused_texture;
+    assign unused_texture = &{1'b0, texture_valid, texture_address};
     fes_holly_opaque dut (.*);
 
     typedef struct packed {
