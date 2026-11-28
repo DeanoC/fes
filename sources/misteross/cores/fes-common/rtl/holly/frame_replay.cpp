@@ -37,6 +37,7 @@ int main(int argc, char** argv) {
         Vfes_holly_frame renderer;
         renderer.clk = 0;
         renderer.reset = 1;
+        renderer.ta_reset = 0;
         renderer.list_init = 0;
         renderer.list_context = 0;
         renderer.render_context = 0;

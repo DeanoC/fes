@@ -485,7 +485,7 @@ module fes_sh4_bram_system #(
         end
 
         fes_holly_frame frame (
-            .clk, .reset(reset || pvr_soft_reset[0]),
+            .clk, .reset, .ta_reset(pvr_soft_reset[0]),
             .list_init(pvr_render_update && pvr_render_word == 7'h51),
             .list_context(isp_base[23:20]), .render_context,
             .start(pvr_render_update && pvr_render_word == 7'h05),

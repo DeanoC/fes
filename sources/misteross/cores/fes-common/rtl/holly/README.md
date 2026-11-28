@@ -30,7 +30,8 @@ for setup operations where their result matches the PowerVR behavior.
 The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
 the channel-2 and Sort-DMA streams. Two M20K parameter buffers retain
 the scenes for the TA's ISP write context and the core's independently
-selected render context. Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
+selected render context. TA soft reset clears the parser while the
+completed parameter buffers remain available to the rasterizer. Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
 flat intensity polygons with floating-point UVs in the translucent list,
 twiddled ARGB4444 textures, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs
