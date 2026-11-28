@@ -250,6 +250,11 @@ func testTenfootNativeC64DiskSwap(t *testing.T, failSwap, scoped bool) {
 	status := f.s.Status()
 	if scoped {
 		before := scopeCPU.checks
+		observed, rejected, err := f.s.pollDMAReject(ctx)
+		if err != nil || rejected || observed != status.Generation || scopeCPU.checks != before+2 {
+			t.Fatalf("C64 scanout poll lost its active MAC scope: generation=%d rejected=%v err=%v", observed, rejected, err)
+		}
+		before = scopeCPU.checks
 		got, err := authenticated.KitLeaseStatus(ctx)
 		if err != nil || got.State != "held" || !got.TargetReady || got.Owner != "native-tenfoot" || scopeCPU.checks != before+1 {
 			t.Fatal("authenticated lease did not require a fresh C64 proof", got, err, scopeCPU.checks, before)
