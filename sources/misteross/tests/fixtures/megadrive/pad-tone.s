@@ -32,21 +32,12 @@ setup:  lea 0xc00004,%a0
         moveq #23,%d0
 regs:   move.w (%a2)+,(%a0)
         dbra %d0,regs
-        move.l #0x40000000,(%a0)
-        move.w #32767,%d0
-        moveq #0,%d1
-clear:  move.w %d1,(%a1)
-        dbra %d0,clear
+        | Set all palette entries when the button changes. Every tile and
+        | sprite then uses the same color, regardless of power-on VRAM.
         move.w #0x8144,(%a0)
         move.b #0x40,0xa10009
         move.b #0x40,0xa10003
         lea 0xc00011,%a2
-        move.b #0x9f,(%a2)
-        move.b #0xbf,(%a2)
-        move.b #0xdf,(%a2)
-        move.b #0xff,(%a2)
-        move.b #0x8e,(%a2)
-        move.b #0x0f,(%a2)
         moveq #-1,%d2
 poll:   moveq #0,%d0
         move.b 0xa10003,%d0
@@ -54,14 +45,20 @@ poll:   moveq #0,%d0
         cmp.b %d2,%d0
         beq.s poll
         move.b %d0,%d2
-        move.l #0xc0000000,(%a0)
+        move.w #0xe00,%d1
+        moveq #0x1f,%d3
         tst.b %d0
-        beq.s held
-        move.w #0xe00,(%a1)
-        move.b #0x9f,(%a2)
-        bra.s poll
-held:   move.w #0x00e,(%a1)
-        move.b #0x94,(%a2)
+        bne.s paint
+        move.w #0x00e,%d1
+        moveq #0x14,%d3
+paint:  move.l #0xc0000000,(%a0)
+        moveq #63,%d0
+color:  move.w %d1,(%a1)
+        dbra %d0,color
+        move.b #0x8e,(%a2)
+        move.b #0x0f,(%a2)
+        ori.b #0x80,%d3
+        move.b %d3,(%a2)
         bra.s poll
 halt:   bra.s halt
 vdp_regs:

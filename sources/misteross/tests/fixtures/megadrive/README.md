@@ -8,7 +8,7 @@ m68k-linux-gnu-ld -Ttext=0 -e 0 --oformat binary -o pad.bin pad.o
 ```
 
 SHA-256 of the 16384-byte ROM is
-`a888a34ed16592dc05a30e741485fa08c4e6fbcaac55718dd23c5c896e29319c`.
+`68fea2c2ceed61554fee81c0c58bff360b1963b6a10eafea8d8638bdd442b408`.
 The screen starts blue and silent. Holding Right turns it red and enables a
 PSG tone. Releasing Right restores blue and silence.
 
