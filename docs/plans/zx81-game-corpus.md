@@ -57,8 +57,9 @@ record pins each media file by SHA-256, as the Spectrum and C64 records do.
 Each run also binds the board and EightyOne to one ROM by digest:
 
 - **DE25.** The open ROM is built from GPL source in this repository, so its
-  SHA-256 goes in `kit-runs.json`. It is the `rom_sha256` of the package's
-  `firmware.json`, and the image EightyOne loads must hash the same.
+  SHA-256 goes in `kit-runs.json`. It is the `rom_sha256` the package's
+  build writes to its `firmware.json` (`boards/de25nano/zx81/firmware.py`),
+  and the image EightyOne loads must hash the same.
 - **DE10.** The user's ROM is not committed and its hash is not published.
   The private evidence on Powerboat keeps the DE10 launch's ROM-link receipt
   digest and the digest of the file EightyOne loaded. `kit-runs.json`
