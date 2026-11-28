@@ -8,6 +8,9 @@
 // so a key and its modifiers from one host update are seen together.
 // Left/right Shift are CAPS SHIFT. Left/right Control are SYMBOL SHIFT.
 // Backspace is CAPS+0, the arrows are CAPS+5/6/7/8, Escape is CAPS+SPACE.
+// The US-layout punctuation keys - = ; ' , . / type the character on the key
+// cap as a SYMBOL SHIFT chord; with Shift held they type _ + : " < > ? and
+// CAPS SHIFT is left up, so Shift+, is "<" rather than extended mode.
 module spectrum_keyboard #(
     parameter integer STABLE_CYCLES = 52224
 ) (
@@ -67,17 +70,43 @@ module spectrum_keyboard #(
         end
     endfunction
 
+    // SYMBOL SHIFT partner for a punctuation key, unshifted or shifted.
+    function [5:0] symbol_index;
+        input [6:0] usage;
+        input       shifted;
+        begin
+            case (usage)
+                7'h2d: symbol_index = shifted ? 6'd20 : 6'd33; // _ 0  / - J
+                7'h2e: symbol_index = shifted ? 6'd32 : 6'd31; // + K  / = L
+                7'h33: symbol_index = shifted ? 6'd1  : 6'd26; // : Z  / ; O
+                7'h34: symbol_index = shifted ? 6'd25 : 6'd23; // " P  / ' 7
+                7'h36: symbol_index = shifted ? 6'd13 : 6'd38; // < R  / , N
+                7'h37: symbol_index = shifted ? 6'd14 : 6'd37; // > T  / . M
+                7'h38: symbol_index = shifted ? 6'd3  : 6'd4;  // ? C  / / V
+                default: symbol_index = 6'd63;
+            endcase
+        end
+    endfunction
+
+    wire shift_down = rows[8*16+1] || rows[8*16+5];
+    reg symbol_typed;
     reg [39:0] decoded;
     integer usage;
     reg [6:0] usage_code;
 
     always @* begin
         decoded = 40'hffffffffff;
+        symbol_typed = 1'b0;
         for (usage = 4; usage < 128; usage = usage + 1) begin
             usage_code = usage[6:0];
             if (rows[{usage_code[6:4], 4'b0000} + {7'b0, usage_code[3:0]}]) begin
                 if (key_index(usage_code) < 6'd40)
                     decoded[key_index(usage_code)] = 1'b0;
+                if (symbol_index(usage_code, shift_down) < 6'd40) begin
+                    decoded[symbol_index(usage_code, shift_down)] = 1'b0;
+                    decoded[36] = 1'b0;
+                    symbol_typed = 1'b1;
+                end
                 // CAPS chords: backspace, arrows and Escape.
                 if (usage_code == 7'h2a || usage_code == 7'h29 ||
                     usage_code == 7'h4f || usage_code == 7'h50 ||
@@ -91,7 +120,7 @@ module spectrum_keyboard #(
                 if (usage_code == 7'h29) decoded[35] = 1'b0; // CAPS+SPACE
             end
         end
-        if (rows[8*16+1] || rows[8*16+5]) decoded[0] = 1'b0;
+        if (shift_down && !symbol_typed) decoded[0] = 1'b0;
         if (rows[8*16+0] || rows[8*16+4]) decoded[36] = 1'b0;
     end
 
