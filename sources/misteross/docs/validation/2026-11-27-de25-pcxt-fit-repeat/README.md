@@ -79,20 +79,24 @@ codebase drops code that fixes nothing.
 
 ## D12 handling for PC/XT
 
-- PC/XT's D12 RBF comparison is **not measurable**, as #2036 recorded and
-  Deano accepted. It doesn't count as a pass or a failure. The other DE25
-  machines (ZX81, Spectrum 48/128, Atari ST, C64) still need an exact RBF
-  match.
-- A PC/XT rebuild whose `BUILD_ID` moved only through its closure is checked
-  by its own timing signoff. The record states that its RBF can't be compared
-  with main's, and why, pointing to this README. The timing and seal checks
-  stay as strict as for any other machine.
+- PC/XT keeps the full D12 rule. Every round still builds main at main's
+  `BUILD_ID` twice and makes the A-against-C RBF comparison. The variation is
+  chance, so some baselines do repeat: in
+  `docs/validation/2026-11-25-de25-486sx-9216/summary.md`, PC/XT reproduced.
+  When the baseline repeats, the comparison is measured and must match byte for
+  byte, as for every other DE25 machine.
+- Only when main's own baseline fails to repeat in that round is PC/XT's RBF
+  comparison **not measurable**. The record says so, gives both baseline
+  digests, and points to this README. Not measurable isn't a pass. The D12
+  exception isn't shown for that round, so PC/XT owes its normal reseal and
+  HIL unless Deano accepts the round as he did for #2036. The netlist
+  comparison and the timing and seal gates always apply.
 - Hardware acceptance follows exact bytes. The PC/XT RBF that gets sealed is
   the one that passes HIL, so a reseal (for example, after the DQ capture/hold
   fix in `2026-11-22-de25-pcxt-compile`) must HIL-test those exact bytes. It
   can't reuse an earlier RBF's acceptance.
-- If a later Quartus Pro release repeats this fit, re-run this check and
-  restore the RBF comparison for PC/XT.
+- If a later Quartus Pro release repeats this fit every time, re-run this
+  check and drop the not-measurable case.
 
 The scripts and kept reports are on chip-30x0-ai-dev under
 `/data/projects/fes-2182/`.
