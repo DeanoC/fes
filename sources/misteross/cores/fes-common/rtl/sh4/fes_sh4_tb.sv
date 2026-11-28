@@ -2881,6 +2881,103 @@ module fes_sh4_tb;
                 bram.c2_irq_level == 0);
         bram_reset = 1;
 
+        // Sort DMA reads its link table and polygons through SH7091 channel 0.
+        // Exercise a control unit before the global parameters, a next link,
+        // and both table sentinels. Check both link widths and a malformed header.
+        for (int kind = 0; kind < 3; kind++) begin
+            bit expect_error;
+            expect_error = kind == 1;
+            image = '{default:32'hfffd_fffd};
+            literal('h00, 1, 'h80); // DMAOR
+            literal('h02, 0, 'h84);
+            emit('h04, 'h2102);
+            literal('h06, 2, 'h88); // SB_SDSTAW
+            literal('h08, 0, 'h8c); // Table address
+            emit('h0a, 'h2202);
+            literal('h0c, 0, 'h90); // Link base
+            emit('h0e, 'h1201);
+            emit('h10, kind == 0 ? 16'he001 : 16'he000);
+            emit('h12, 'h1202);     // Link width
+            emit('h14, 'h1203);     // Link shift
+            literal('h16, 3, 'h94); // Interrupt mask
+            literal('h18, 0, 'h98);
+            emit('h1a, 'h2302);
+            emit('h1c, 'he001);
+            emit('h1e, 'h1204);     // SB_SDST
+            emit('h20, 'h5824);     // Poll SB_SDST
+            emit('h22, 'h2888);
+            emit('h24, 'h8bfc);
+            emit('h26, 'h5920);     // SB_SDSTAW
+            literal('h28, 3, 'h9c); // SB_SDDIV
+            emit('h2a, 'h6a32);
+            literal('h2c, 4, 'ha0); // Interrupt status
+            emit('h2e, 'h6b42);
+            emit('h30, 'h24b2);
+            emit('h32, 'h6c42);
+            emit('h34, 'haffe);
+            emit('h36, 'h0009);
+            image['h80 >> 2] = 'hffa0_0040;
+            image['h84 >> 2] = 'h8201;
+            image['h88 >> 2] = 'ha05f_6810;
+            image['h8c >> 2] = 'h180;
+            image['h90 >> 2] = 'h200;
+            image['h94 >> 2] = expect_error ? 'ha05f_6928 : 'ha05f_6920;
+            image['h98 >> 2] = expect_error ? 'h1000_0000 : 'h10_0000;
+            image['h9c >> 2] = 'ha05f_6860;
+            image['ha0 >> 2] = expect_error ? 'ha05f_6908 : 'ha05f_6900;
+            image['h180 >> 2] = expect_error ? 0 : 1;
+            image['h184 >> 2] = kind == 2 ? 2 : 0;
+            image['h188 >> 2] = 2;
+            for (int i = 0; i < 40; i++)
+                image[('h200 >> 2) + i] = 32'h1357_0000 + 32'(i);
+            image['h200 >> 2] = expect_error ? 'he000_0000 : 'h2000_0000; // Clip or invalid vertex.
+            image['h220 >> 2] = 'h8200_0000; // Translucent polygon global parameters.
+            image['h238 >> 2] = 5;
+            image['h23c >> 2] = kind == 0 ? 8 : 'h100; // Link to 0x300.
+            for (int i = 0; i < 32; i++)
+                image[('h300 >> 2) + i] = 32'h2468_0000 + 32'(i);
+            image['h300 >> 2] = 'ha200_0000;
+            image['h318 >> 2] = 4;
+            image['h31c >> 2] = 1;         // Fetch the next table entry.
+            for (int word = 0; word < 'h380 >> 2; word++) begin
+                @(negedge clk);
+                load_we = 1;
+                load_word_addr = 9'(word);
+                load_data = image[word];
+            end
+            @(negedge clk);
+            load_we = 0;
+            bram_reset = 0;
+            if (!expect_error)
+                for (int i = 0; i < 72; i++) begin
+                    wait (pvr_valid);
+                    repeat (2) begin
+                        @(negedge clk);
+                        assert (pvr_valid && !pvr_lmmode && pvr_address == 29'h1000_0000 &&
+                                pvr_data == image[i < 40 ? ('h200 >> 2) + i : ('h300 >> 2) + i - 40] &&
+                                pvr_last == (i % 8 == 7))
+                            else $fatal(1, "Sort-DMA beat %0d at PVR port: %h", i, pvr_data);
+                    end
+                    pvr_ready = 1;
+                    @(negedge clk);
+                    pvr_ready = 0;
+                end
+            wait (bram_retired && bram_retired_pc == 'h2e);
+            @(negedge clk);
+            assert (!pvr_valid && bram.c2_irq_level == 11 && bram.c2_irq_event == 'h280);
+            wait (bram_retired && bram_retired_pc == 'h32);
+            @(negedge clk);
+            assert (bram_fault == 0 && bram.c2_irq_level == 0 &&
+                    bram.system_cpu.cpu.gpr[9] == (expect_error ? 'h180 : 'h1a0) &&
+                    bram.system_cpu.cpu.gpr[10] == (expect_error ? 1 : 3) &&
+                    bram.system_cpu.cpu.gpr[11] == (expect_error ? 'h1000_0000 : 'h10_0000) &&
+                    bram.system_cpu.cpu.gpr[12] == 0)
+                else $fatal(1, "Sort-DMA status %d base %h index %h irq %h", kind,
+                            bram.system_cpu.cpu.gpr[9], bram.system_cpu.cpu.gpr[10],
+                            bram.system_cpu.cpu.gpr[11]);
+            bram_reset = 1;
+        end
+
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (ubc_finished) else $fatal(1, "UBC test did not finish");
         assert (cpg_finished) else $fatal(1, "CPG test did not finish");
@@ -2893,7 +2990,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly channel-2 DMA, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly channel-2 DMA and Sort-DMA, and bus and interrupt arbitration");
         $finish;
     end
 

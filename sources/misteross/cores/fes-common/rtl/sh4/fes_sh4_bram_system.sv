@@ -63,20 +63,58 @@ module fes_sh4_bram_system #(
     logic [11:0] c2_irq_event;
     logic [31:0] c2_rdata;
     logic use_c2_irq;
+    logic sort_selected, sort_rvalid, sort_ddt_valid, sort_busy, sort_device_ready;
+    logic sort_device, sort_complete, sort_parameter_error, holly_selected;
+    logic [31:0] sort_rdata, sort_pvr_data, c2_pvr_data;
+    logic [63:0] sort_ddt_command;
+    logic sort_pvr_valid, sort_pvr_last, c2_pvr_valid, c2_pvr_last, c2_pvr_lmmode;
+    logic [28:0] c2_pvr_address;
+    logic pvr_owned, pvr_owner_sort, pvr_select_sort;
+
+    fes_dreamcast_sort_dma sort_dma (
+        .clk, .reset, .reg_valid(valid), .reg_address(addr[28:2]), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(sort_selected), .reg_rvalid(sort_rvalid), .reg_rdata(sort_rdata),
+        .busy(sort_busy), .complete(sort_complete), .parameter_error(sort_parameter_error),
+        .ddt_valid(sort_ddt_valid), .ddt_ready(sys_ddt_ready),
+        .ddt_command(sort_ddt_command), .device_valid(sys_device_valid && sys_device_write && sort_device),
+        .device_last(sys_device_last), .device_ready(sort_device_ready), .device_data(device_wdata),
+        .pvr_valid(sort_pvr_valid), .pvr_last(sort_pvr_last), .pvr_ready(pvr_select_sort && pvr_ready),
+        .pvr_data(sort_pvr_data)
+    );
 
     fes_dreamcast_c2dma c2dma (
-        .clk, .reset, .reg_valid(valid), .reg_address(addr[28:2]), .reg_wstrb(wstrb),
-        .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
-        .ddt_valid(c2_ddt_valid), .ddt_ready(sys_ddt_ready),
+        .clk, .reset, .sort_complete, .sort_parameter_error,
+        .reg_valid(valid), .reg_address(addr[28:2]), .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
+        .ddt_valid(c2_ddt_valid), .ddt_ready(sys_ddt_ready && !sort_ddt_valid),
         .device_valid(sys_device_valid && sys_device_write && c2_device),
         .device_last(sys_device_last), .device_ready(c2_device_ready), .device_wdata,
-        .busy(c2_busy), .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
+        .busy(c2_busy), .pvr_valid(c2_pvr_valid), .pvr_last(c2_pvr_last), .pvr_lmmode(c2_pvr_lmmode),
+        .pvr_ready(!pvr_select_sort && pvr_ready), .pvr_address(c2_pvr_address), .pvr_data(c2_pvr_data),
         .irq_level(c2_irq_level), .irq_event(c2_irq_event)
     );
 
     assign c2_device = c2_busy && sys_device_channel == 2;
-    assign ddt_ready = sys_ddt_ready && !c2_ddt_valid;
-    assign device_valid = sys_device_valid && !c2_device;
+    assign sort_device = sort_busy && sys_device_channel == 0;
+    assign ddt_ready = sys_ddt_ready && !c2_ddt_valid && !sort_ddt_valid;
+    assign device_valid = sys_device_valid && !c2_device && !sort_device;
+    assign holly_selected = c2_selected || sort_selected;
+
+    // Hold the selected source through stalls and to the end of its TA unit.
+    assign pvr_select_sort = pvr_owned ? pvr_owner_sort : sort_pvr_valid;
+    assign pvr_valid = pvr_select_sort ? sort_pvr_valid : c2_pvr_valid;
+    assign pvr_last = pvr_select_sort ? sort_pvr_last : c2_pvr_last;
+    assign pvr_data = pvr_select_sort ? sort_pvr_data : c2_pvr_data;
+    assign pvr_address = pvr_select_sort ? 29'h1000_0000 : c2_pvr_address;
+    assign pvr_lmmode = !pvr_select_sort && c2_pvr_lmmode;
+
+    always_ff @(posedge clk)
+        if (reset) begin
+            pvr_owned <= 0;
+            pvr_owner_sort <= 0;
+        end else if (pvr_valid) begin
+            pvr_owned <= !(pvr_ready && pvr_last);
+            pvr_owner_sort <= pvr_select_sort;
+        end
     assign device_channel = sys_device_channel;
     assign device_write = sys_device_write;
     assign device_last = sys_device_last;
@@ -97,25 +135,28 @@ module fes_sh4_bram_system #(
         .gpio_in, .gpio_out, .gpio_oe, .gpio_pullup,
         .capture_ack(1'b0), .dreq_n(2'b11), .dreq_ack(unused_dreq_ack), .tclk_output_enable(unused_tclk_enable), .tclk_output(unused_tclk_output), .capture_dma(unused_capture_dma),
         .irq_level(use_c2_irq ? c2_irq_level : irq_level), .irq_event(use_c2_irq ? c2_irq_event : irq_event), .nmi, .nmi_while_blocked, .irq_ack,
-        .ddt_valid(c2_ddt_valid || ddt_valid), .ddt_kind(c2_ddt_valid ? 2'd2 : ddt_kind), .ddt_command,
+        .ddt_valid(sort_ddt_valid || c2_ddt_valid || ddt_valid),
+        .ddt_kind(sort_ddt_valid ? 2'd0 : c2_ddt_valid ? 2'd2 : ddt_kind),
+        .ddt_command(sort_ddt_valid ? sort_ddt_command : ddt_command),
         .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
         .device_last(sys_device_last), .device_channel(sys_device_channel), .device_mask,
-        .device_wdata, .device_ready(c2_device ? c2_device_ready : device_ready), .device_rdata,
+        .device_wdata, .device_ready(sort_device ? sort_device_ready : c2_device ? c2_device_ready : device_ready),
+        .device_rdata,
         .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid || c2_rvalid), .mem_rdata(rdata),
+        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid), .mem_rdata(rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
         .retired, .retired_pc, .fault, .fault_pc
     );
 
-    assign ext_mem_valid = EXTERNAL_MEMORY && valid && !c2_selected;
+    assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected;
     assign ext_mem_addr = EXTERNAL_MEMORY ? addr : 0;
     assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;
     assign ext_mem_wstrb = EXTERNAL_MEMORY ? wstrb : 0;
     assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
-    assign ready = c2_selected || !EXTERNAL_MEMORY || ext_mem_ready;
-    assign rdata = c2_rvalid ? c2_rdata : memory_rdata;
+    assign ready = holly_selected || !EXTERNAL_MEMORY || ext_mem_ready;
+    assign rdata = sort_rvalid ? sort_rdata : c2_rvalid ? c2_rdata : memory_rdata;
 
     if (EXTERNAL_MEMORY) begin : external_memory
         logic [41:0] unused_loader;
@@ -135,7 +176,7 @@ module fes_sh4_bram_system #(
         assign ram_addr = reset ? load_word_addr : addr[10:2];
         assign ram_wdata = reset ? load_data : wdata;
         assign ram_wstrb = reset ? {4{load_we}} : valid && in_range ? wstrb : 4'b0;
-        assign ram_read = valid && wstrb == 0 && !c2_selected;
+        assign ram_read = valid && wstrb == 0 && !holly_selected;
 
         always_ff @(posedge clk) begin
             rvalid <= ram_read;

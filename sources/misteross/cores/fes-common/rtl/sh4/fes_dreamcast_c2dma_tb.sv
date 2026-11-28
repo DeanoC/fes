@@ -11,7 +11,7 @@ module fes_dreamcast_c2dma_tb (input logic clk, output logic finished);
     logic [31:0] pvr_data;
     logic [3:0] irq_level;
     logic [11:0] irq_event;
-    fes_dreamcast_c2dma dut (.*);
+    fes_dreamcast_c2dma dut (.sort_complete(1'b0), .sort_parameter_error(1'b0), .*);
 
     task automatic access(input logic [28:0] address, input logic write, input logic [31:0] value,
                           input logic accept_request = 0);

@@ -414,8 +414,16 @@ advances the destination for direct texture DMA and keeps the programmed
 address for TA and YUV FIFO transfers. The PVR port carries the target
 address, word, unit boundary and selected LMMODE through a ready/valid
 handshake. Completion sets SB_ISTNRM bit 19 and uses the highest enabled
-Holly interrupt mask. The PVR backend and other Holly devices remain
-external to this design.
+Holly interrupt mask.
+
+Sort-DMA reads the 16- or 32-bit start link table and follows polygon links
+with byte or 32-byte offsets. It fetches table entries and polygon units
+through SH7091 channel 0 and streams them to the TA input. The engine
+recognizes end-of-list and end-of-DMA markers, tracks the table entries read
+in SB_SDDIV, and reports completion and malformed parameters through
+Holly's normal and error interrupt registers. A stop drains the accepted
+transfer unit. The PVR backend and other Holly devices remain external to
+this design.
 
 ## Memory contract
 
@@ -517,7 +525,9 @@ repeat and halt commands, queued requests and device backpressure. A guest
 programs both sides of a Dreamcast channel-2 transfer, sends two 32-byte
 units through the PVR port and acknowledges Holly's completion interrupt.
 A focused test covers stop and resume with backpressure and interrupt
-priority. The shared-bus tests check that DMA
+priority. Sort-DMA guests cover both link widths, shifted links, control and
+global parameters, interrupt acknowledgment, and malformed parameter data.
+The shared-bus tests check that DMA
 respects TAS and store-queue ownership. A guest configures a DMA copy,
 wakes on the completion interrupt, and reads the destination after RTE.
 ICR regressions cover both NMI edges, masking and independent IRL input.
