@@ -71,6 +71,7 @@ module fes_sh4_bram_system #(
     logic [11:0] holly_irq_event;
     logic [31:0] c2_rdata;
     logic use_holly_irq;
+    logic [28:2] holly_reg_address;
     logic root_selected, root_rvalid, c2_complete, grant_sort, grant_c2;
     logic [31:0] root_rdata;
     logic sort_selected, sort_rvalid, sort_ddt_valid, sort_busy, sort_device_ready;
@@ -81,8 +82,11 @@ module fes_sh4_bram_system #(
     logic [28:0] c2_pvr_address;
     logic pvr_owned, pvr_owner_sort, pvr_select_sort;
 
+    // Area 0 mirrors Holly's registers in its upper 32 MiB.
+    assign holly_reg_address = {addr[28:26], 1'b0, addr[24:2]};
+
     fes_dreamcast_root_bus root_bus (
-        .clk, .reset, .reg_valid(valid), .reg_address(addr[28:2]), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(root_selected), .reg_rvalid(root_rvalid), .reg_rdata(root_rdata),
         .normal_event(holly_normal_event | {1'b0, sort_complete, c2_complete, 19'b0}),
         .external_level(holly_external_level), .error_event(holly_error_event | {3'b0, sort_parameter_error, 28'b0}),
@@ -91,7 +95,7 @@ module fes_sh4_bram_system #(
     );
 
     fes_dreamcast_sort_dma sort_dma (
-        .clk, .reset, .reg_valid(valid), .reg_address(addr[28:2]), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(sort_selected), .reg_rvalid(sort_rvalid), .reg_rdata(sort_rdata),
         .busy(sort_busy), .complete(sort_complete), .parameter_error(sort_parameter_error),
         .ddt_valid(sort_ddt_valid), .ddt_ready(sys_ddt_ready && grant_sort),
@@ -103,7 +107,7 @@ module fes_sh4_bram_system #(
 
     fes_dreamcast_c2dma c2dma (
         .clk, .reset,
-        .reg_valid(valid), .reg_address(addr[28:2]), .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
+        .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
         .ddt_valid(c2_ddt_valid), .ddt_ready(sys_ddt_ready && grant_c2),
         .device_valid(sys_device_valid && sys_device_write && c2_device),
         .device_last(sys_device_last), .device_ready(c2_device_ready), .device_wdata,

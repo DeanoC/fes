@@ -33,6 +33,8 @@ module fes_dreamcast_root_bus_tb (input logic clk, output logic finished);
         repeat (2) @(negedge clk);
         reset = 0;
         access('h5f689c, 0, 'hb);
+        access('h5f68a4, 4'hf, 0);
+        access('h5f68ac, 4'hf, 0);
         access('h5f6840, 4'h1, '1); // The system bus only accepts longword writes.
         access('h5f6840, 0, 0);
         access('h5f6840, 4'hf, '1);

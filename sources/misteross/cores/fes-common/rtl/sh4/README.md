@@ -426,6 +426,8 @@ transfer unit.
 
 Holly's root-bus registers include bus request masking, BAVL wait count,
 channel-2 priority and burst limits, root-bus split, and the bus revision.
+The Area-0 mirror reaches the same registers. The two reserved startup
+slots at 0x005f68a4 and 0x005f68ac acknowledge writes without state.
 SB_DBREQM defers new Holly DMA requests while an accepted unit drains.
 The diagnostic exports the wait, priority, burst and split fields for a
 physical bus bridge. It uses a fixed-width ready/valid transport.

@@ -3010,7 +3010,7 @@ module fes_sh4_tb;
         emit('h0c, 'hea59);        // Resumed instruction
         emit('h0e, 'haffe);
         emit('h10, 'h0009);
-        image['h80 >> 2] = 'ha05f_6924;
+        image['h80 >> 2] = 'ha25f_6924; // Area-0 mirror of the Holly mask.
         image['h84 >> 2] = 'h4000_0000;
         literal('h600, 1, 'h610);  // INTEVT
         emit('h602, 'h6c12);

@@ -20,6 +20,7 @@ module fes_dreamcast_root_bus (
 );
     localparam logic [28:2] DBREQM = 27'h017da10, BAVLWC = 27'h017da11, C2DPRYC = 27'h017da12,
                             C2DMAXL = 27'h017da13, SBREV = 27'h017da27, RBSPLT = 27'h017da28,
+                            RESERVED_ZERO_A4 = 27'h017da29, RESERVED_ZERO_AC = 27'h017da2b,
                             ISTNRM = 27'h017da40, ISTEXT = 27'h017da41, ISTERR = 27'h017da42,
                             IML2NRM = 27'h017da44, IML2EXT = 27'h017da45, IML2ERR = 27'h017da46,
                             IML4NRM = 27'h017da48, IML4EXT = 27'h017da49, IML4ERR = 27'h017da4a,
@@ -32,8 +33,9 @@ module fes_dreamcast_root_bus (
     logic [2:0] irq_pending;
     logic write_reg, clear_normal, clear_error;
 
+    // The reserved initialization slots acknowledge accesses without state.
     assign reg_selected = reg_address inside {DBREQM, BAVLWC, C2DPRYC, C2DMAXL, SBREV, RBSPLT,
-                                              ISTNRM, ISTEXT, ISTERR, IML2NRM, IML2EXT, IML2ERR,
+                                              RESERVED_ZERO_A4, RESERVED_ZERO_AC, ISTNRM, ISTEXT, ISTERR, IML2NRM, IML2EXT, IML2ERR,
                                               IML4NRM, IML4EXT, IML4ERR, IML6NRM, IML6EXT, IML6ERR,
                                               PDTNRM, PDTEXT, G2DTNRM, G2DTEXT};
     assign write_reg = reg_valid && reg_wstrb == 4'hf;
