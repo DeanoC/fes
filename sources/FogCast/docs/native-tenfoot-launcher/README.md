@@ -49,7 +49,7 @@ Cover grid, labels, attract, now-playing, and session preview draw through
 - letterbox logical size and VSync are backend concerns
 - GPU park destroys textures individually (preview is the parked exception)
 
-UI helpers in `ui/tenfoot/draw.go` do not call `SDL_Render*` or
+UI helpers in `ui/tenfoot/draw.go`, `ui/tenfoot/draw_detail.go`, and `ui/tenfoot/draw_overlays.go` do not call `SDL_Render*` or
 `SDL_CreateTexture`. Window creation lives in `ui/tenfoot/sdl.go`, while events,
 gamepad, mouse, key mapping, and smoke helpers live in `ui/tenfoot/sdl_events.go`,
 `ui/tenfoot/sdl_keys.go`, and `ui/tenfoot/sdl_smoke.go` (with shared C declarations
