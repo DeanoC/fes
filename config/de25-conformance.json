@@ -360,6 +360,64 @@
             "enter"
           ],
           "settle": 1
+        },
+        {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "screen_blacked",
+          "settle": 2,
+          "keys": [
+            "text:poke53280,0",
+            "enter",
+            "text:poke53281,0",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.2
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "relaunch_resets",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "keyboard_after_relaunch",
+          "covers": [
+            "fes.keyboard.hid"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:print",
+            "shift+2",
+            "text:fes again",
+            "shift+2",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES AGAIN"
+          }
         }
       ]
     },

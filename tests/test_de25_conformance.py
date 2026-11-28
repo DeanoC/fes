@@ -226,6 +226,14 @@ class Spec(unittest.TestCase):
             with self.subTest(audio=audio), self.assertRaises(ValueError):
                 conf.load_spec(path)
 
+    def test_boot_screen_needs_a_known_core(self):
+        step = {"name": "a", "cli": ["launch", "g"], "expect": {"boot_screen": True}}
+        conf.load_spec(self.write({"fes.c64": {"steps": [step]}}))
+        for core, expect in (("fes.x", {"boot_screen": True}), ("fes.c64", {"boot_screen": "yes"})):
+            path = self.write({core: {"steps": [dict(step, expect=expect)]}})
+            with self.subTest(core=core, expect=expect), self.assertRaises(ValueError):
+                conf.load_spec(path)
+
 
 class Audio(unittest.TestCase):
     def wav(self, seconds, tone=None, amplitude=8000):
@@ -550,6 +558,20 @@ class Run(unittest.TestCase):
         steps = [{"name": "o", "keys": ["enter"], "expect": {"ocr": "BLOCKS FREE"}}]
         self.assertTrue(self.run_steps(steps, FakeHost(), [], "664 blocks free.")["checks"]["o"]["ok"])
         self.assertFalse(self.run_steps(steps, FakeHost(), [], "?FILE NOT FOUND")["checks"]["o"]["ok"])
+
+    def test_boot_screen_expectation(self):
+        steps = [{"name": "r", "cli": ["launch", "g"], "expect": {"boot_screen": True}}]
+        for seen, decoded in ((True, b"frame"), (False, b"frame"), (True, OSError("unreadable"))):
+            def decode(path):
+                if isinstance(decoded, Exception):
+                    raise decoded
+                return decoded
+            with self.subTest(seen=seen, decoded=decoded), \
+                 mock.patch.dict(conf.de25_boot_screen.CHECKS, {"fes.x": lambda raw: (seen, "READY")}), \
+                 mock.patch.object(conf.de25_boot_screen, "decode", decode):
+                check = self.run_steps(steps, FakeHost(), [])["checks"]["r"]
+            self.assertEqual(check["ok"], seen and not isinstance(decoded, Exception), check)
+            self.assertIn("boot screen", check["detail"])
 
     def test_unnamed_step_failure_is_reported(self):
         steps = [{"keys": ["enter"]}, {"name": "o", "keys": ["p"]}]
