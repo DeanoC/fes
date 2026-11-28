@@ -34,6 +34,15 @@ CORE_FILES = ("zx81_machine.sv", "zx81_machine_clock.v", "zx81_dpram.v",
               "zx81_tape_store.v", "fes_zx81_core.v", "top.v")
 SHARED_CORE_FILES = frozenset(("zx81_machine.sv", "zx81_machine_clock.v",
                                "fes_zx81_core.v", "top.v"))
+# The standard machine's model and the zx81_model.vh define that selects it.
+# The Sinclair ZX81 is the machine with no define.
+MODEL_DEFINES = {"zx81": None, "zx80": "ZX81_MODEL_ZX80",
+                 "ts1000": "ZX81_MODEL_TS1000", "ts1500": "ZX81_MODEL_TS1500"}
+
+
+def model_macros(qsf):
+    """The ZX81-family model defines a QSF selects, in order."""
+    return re.findall(r"(?m)^set_global_assignment -name VERILOG_MACRO (ZX81_MODEL_[A-Z0-9]+)=1$", qsf)
 
 
 def core_source_path(name):
@@ -126,8 +135,10 @@ def capture_standard(revision=None):
     return sources
 
 
-def prepare_standard_component(output, revision=None):
+def prepare_standard_component(output, revision=None, *, model="zx81"):
     """Stage a captured Qsys component; no generation, synthesis or admission."""
+    if model not in MODEL_DEFINES:
+        raise ValueError("unknown standard ZX81-family model: " + str(model))
     sources = capture_standard(revision)
     observed = identity() if revision is None else {}
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else {
@@ -159,7 +170,7 @@ def prepare_standard_component(output, revision=None):
             sources[core + "zx8x.mif"], core_data("zx81_machine.sv"))
     else:
         firmware = load(snapshot / BOARD / "zx81/firmware.py", "standard_selected_firmware")
-        generated, repairs["zx8x.mif"] = firmware.generate(sources, output / "firmware")
+        generated, repairs["zx8x.mif"] = firmware.generate(sources, output / "firmware", model)
         files.update(generated)
     for source, target, derive in (
         ("zx81_dpram.v", "zx81_dpram_de25.v", retained.retarget_ram),
@@ -183,7 +194,7 @@ def prepare_standard_component(output, revision=None):
     component = output / "component"
     for name, data in files.items():
         path = component / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(data)
-    record = {**selected, "scope": "standard-Qsys-component-only", "hardware_acceptance": False,
+    record = {**selected, "model": model, "scope": "standard-Qsys-component-only", "hardware_acceptance": False,
         "sources": {name: sha(data) for name, data in sorted(sources.items())},
         "files": {name: sha(data) for name, data in sorted(files.items())}, "derivations": repairs}
     (output / "component-inputs.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
@@ -217,14 +228,20 @@ def standard_staged_sources(project):
             if path.is_file() and path.suffix in (".v", ".sv", ".vh", ".py", ".sdc", ".tcl", ".mif")}
 
 
-def prepare_standard_board(archive, output, revision=None, *, package_build_id=None, expansion_socket=False):
+def prepare_standard_board(archive, output, revision=None, *, package_build_id=None, expansion_socket=False,
+                           model="zx81"):
     """Select the standard machine in the managed GHRD; never deploy it.
 
     The canonical package selects internal 16K. The explicit standard PR
     profile selects the socket and separately supplies its registered boundary.
+    `model` selects the ZX81-family machine; the static PR profile is ZX81 only.
     """
     if type(expansion_socket) is not bool:
         raise ValueError("standard expansion selection must be boolean")
+    if model not in MODEL_DEFINES:
+        raise ValueError("unknown standard ZX81-family model: " + str(model))
+    if expansion_socket and model != "zx81":
+        raise ValueError("the standard PR expansion profile is ZX81 only")
     if expansion_socket and (not revision or not package_build_id):
         raise ValueError("standard PR board requires committed canonical identity")
     sources = capture_standard_board(revision)
@@ -239,7 +256,7 @@ def prepare_standard_board(archive, output, revision=None, *, package_build_id=N
             not re.fullmatch(r"[0-9a-f]{32}",package_build_id) or package_build_id=="0"*32):
         raise ValueError("standard package identity requires committed source and a nonzero 128-bit ID")
     build_id = package_build_id or sha(json.dumps({"sources": {name: sha(data) for name, data in sorted(sources.items())},
-                                                 "expansion_socket": expansion_socket},
+                                                 "expansion_socket": expansion_socket, "model": model},
                              sort_keys=True).encode())[:32]
     scanout.capture = lambda revision=None: sources.copy()
     # Managed fabric removes the unused JTAG/F2H masters and uses the exact
@@ -252,7 +269,7 @@ def prepare_standard_board(archive, output, revision=None, *, package_build_id=N
     directory = output / "combined/hps"
     project = directory / "project"
     local = project / "fes_mailbox"
-    component = prepare_standard_component(output / "standard-component", revision)
+    component = prepare_standard_component(output / "standard-component", revision, model=model)
     for path in component.rglob("*"):
         if path.is_file():
             target = local / path.relative_to(component)
@@ -343,6 +360,10 @@ qsys_top soc_inst (
     # The portable machine selects altsyncram/MIF in Quartus and a readmemh
     # model otherwise. Use the existing board's guarded Agilex/M20K repairs.
     qsf += "set_global_assignment -name VERILOG_MACRO QUARTUS=1\n"
+    if model_macros(qsf):
+        raise ValueError("upstream already selects a ZX81-family model; review before overriding")
+    if MODEL_DEFINES[model]:
+        qsf += f"set_global_assignment -name VERILOG_MACRO {MODEL_DEFINES[model]}=1\n"
     (project / "zx8x.mif").write_bytes((component / "zx8x.mif").read_bytes())
     for name in paths:
         qsf += "set_global_assignment -name VERILOG_FILE fes_mailbox/" + Path(name).name + "\n"
@@ -356,7 +377,7 @@ qsys_top soc_inst (
     if revision is None:
         inputs.pop("fes_revision", None)
         inputs.update(base_revision=selected_revision, source_classification="working-copy-diagnostic")
-    inputs["standard_zx81"] = {"build_id": build_id, "expansion_socket": expansion_socket,
+    inputs["standard_zx81"] = {"build_id": build_id, "expansion_socket": expansion_socket, "model": model,
         "computer_offset": 0x10300, "scope": "standard-core-board-integration", "runtime_admission": "not-qualified",
         "standard_sdc_sha256": sha((local / "standard-clocks.sdc").read_bytes()),
         "audio_pll": {"vendor_sha256": sha(original), "derived_sha256": sha(audio_pll),
@@ -410,6 +431,9 @@ def verify_standard_board(output, scanout, hps, display, *, expected_expansion_s
             type(selected.get("expansion_socket")) is not bool or
             selected["expansion_socket"] != expected_expansion_socket):
         raise ValueError("standard core expansion selection differs from the selected recipe")
+    define = MODEL_DEFINES.get(selected.get("model"), False)
+    if define is False or model_macros((project / "golden_top.qsf").read_text()) != ([define] if define else []):
+        raise ValueError("standard core model selection differs from the selected recipe")
     if (inputs["scanout"]["build_id"] != selected["build_id"] or
             sha((project / "golden_top.v").read_bytes()) != inputs["scanout"]["compiled_top_sha256"] or
             sha((project / "integrate-mailbox.tcl").read_bytes()) != inputs["scanout"]["rendered_integration_sha256"] or

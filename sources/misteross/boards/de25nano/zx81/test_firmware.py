@@ -39,6 +39,23 @@ class FirmwareTests(unittest.TestCase):
             self.assertNotEqual(other_record["rom_sha256"], record["rom_sha256"])
         self.assertEqual(sources[font], (F.ROOT / font).read_bytes())
 
+    def test_models_select_their_open_rom(self):
+        sources = {name: (F.ROOT / name).read_bytes() for name in F.INPUTS}
+        with tempfile.TemporaryDirectory() as tmp:
+            zx80, record = F.generate(sources, Path(tmp) / "zx80", "zx80")
+            rom = (Path(tmp) / "zx80/assembled/zx80-openrom.bin").read_bytes()
+            self.assertEqual(len(rom), 4096)
+            self.assertEqual(bytes(int(word, 16) for word in zx80["zx8x.hex"].split()), rom + b"\xff" * 12288)
+            self.assertEqual((record["kind"], record["model"]), ("zx80-openrom", "zx80"))
+            self.assertIn(b"Zx81Newline", F.simulation_header(record))
+            zx81, _ = F.generate(sources, Path(tmp) / "zx81")
+            for model in ("ts1000", "ts1500"):
+                files, record = F.generate(sources, Path(tmp) / model, model)
+                self.assertEqual(files, zx81)
+                self.assertEqual(record["model"], model)
+            with self.assertRaisesRegex(ValueError, "unknown"):
+                F.generate(sources, Path(tmp) / "other", "zx82")
+
     def test_current_capture_excludes_removed_rom_and_historical_capture_keeps_it(self):
         current = {path.relative_to(F.ROOT).as_posix() for path in F.source_paths()}
         self.assertEqual(current, set(F.INPUTS))

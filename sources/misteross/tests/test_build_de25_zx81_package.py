@@ -88,6 +88,39 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertEqual(next(i['minor'] for i in manifest['interfaces'] if i['id']=='fes.fabric.de25-scanout'),3)
         self.assertNotIn('roms',manifest)
 
+    def test_each_model_is_its_own_package_identity_and_contract(self):
+        self.assertEqual(producer.MODELS,('zx81','zx80','ts1000','ts1500'))
+        payload=self.root/'core.rbf';payload.write_bytes(b'unqualified payload fixture')
+        ids=set()
+        for key in producer.MODELS:
+            with self.subTest(model=key):
+                raw=producer.create_build_record(self.root,'https://github.com/DeanoC/fes',self.revision,
+                                                 self.tools,self.execution,self.captured,model=key)
+                fields=verify_record_source_at_revision(self.root,raw)
+                machine=producer.MACHINES[key]
+                self.assertEqual((fields['parameters']['core_id'],fields['parameters']['model']),(machine.core_id,key))
+                ids.add(build_identity(raw))
+                manifest=tomllib.loads(producer.manifest(raw,payload).decode())
+                self.assertEqual((manifest['core']['id'],manifest['core']['name']),(machine.core_id,machine.name))
+                media=[i['id'] for i in manifest['interfaces'] if i['id'].startswith('fes.media.')]
+                self.assertEqual(media,['fes.media.zx81-tape']+(['fes.media.zx81-tape-write'] if key!='zx80' else []))
+                changed=json.loads(raw);changed['parameters']['core_id']='fes.zx81' if key!='zx81' else 'fes.zx80'
+                with self.assertRaisesRegex(producer.BuildError,'does not match'):
+                    producer.manifest(json.dumps(changed).encode(),payload)
+        self.assertEqual(len(ids),4)
+        with self.assertRaisesRegex(producer.BuildError,'must be one of'):
+            producer.create_build_record(self.root,'https://github.com/DeanoC/fes',self.revision,
+                                         self.tools,self.execution,self.captured,model='zx82')
+
+    def test_model_selection_refuses_before_any_build(self):
+        with mock.patch.object(producer,'computer',side_effect=AssertionError('builder ran')):
+            with self.assertRaisesRegex(producer.BuildError,'must be one of'):
+                producer.build(quartus_root='',vendor_archive=None,model='spectrum')
+            with self.assertRaisesRegex(producer.BuildError,'ZX81 only'):
+                producer.build(quartus_root='',vendor_archive=Path('unopened.zip'),static_expansion=True,model='zx80')
+        with self.assertRaises(SystemExit):
+            producer.main(['--model','zx82'])
+
     def test_cli_and_wrong_pinned_inputs_refuse_before_any_build(self):
         with mock.patch.object(producer,'computer',side_effect=AssertionError('builder ran')):
             with self.assertRaisesRegex(producer.BuildError,'requires --vendor-archive'):

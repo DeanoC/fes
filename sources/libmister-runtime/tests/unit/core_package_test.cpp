@@ -1243,6 +1243,26 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
  assert(!CheckCoreCompatibility(with_upload,NativePlatform::de25_nano).ok());
  auto format3=zx81;format3.format=3;format3.rom=with_upload.rom;
  assert(!CheckCoreCompatibility(format3,NativePlatform::de25_nano).ok());
+ // Its models share the shell and cassette; only the ZX81 has the static bus,
+ // and the ZX80 has no tape write.
+ for(const char* id:{"fes.zx80","fes.ts1000","fes.ts1500"}) {
+  const bool zx80=std::string(id)=="fes.zx80";
+  auto model=mister_test::De25StandardDescriptor(id);
+  assert(model.interfaces.size()==(zx80?8u:9u));
+  assert(CheckDe25StandardComputerContract(model).ok());
+  assert(CheckCoreCompatibility(model,NativePlatform::de25_nano).ok());
+  ProgrammingProfile profile;CoreDriver* driver=nullptr;
+  assert(registry.Resolve(model,&profile,&driver).ok()&&
+   profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
+  auto other=mister_test::De25StandardDescriptor(zx80?"fes.zx81":"fes.zx80");other.core.id=id;
+  assert(!CheckDe25StandardComputerContract(other).ok());
+  auto upload=model;mister_test::De25FirmwareRequirement(&upload,zx80?4096:8192);
+  assert(!CheckDe25StandardComputerContract(upload).ok());
+  auto static_model=model;static_model.format=5;
+  static_model.target.programming_profile="de25-linux-static-computer-v1";
+  static_model.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
+  assert(!CheckDe25StandardComputerContract(static_model).ok());
+ }
 }
 
 std::string MapDigest(const std::string& bytes)
