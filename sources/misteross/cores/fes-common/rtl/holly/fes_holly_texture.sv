@@ -19,8 +19,9 @@ module fes_holly_texture (
     input  logic color_ready,
     output logic [31:0] color
 );
-    typedef enum logic [2:0] {
-        IDLE, NORMALIZE, PRODUCTS, PARTIAL_SUM, SUM, DIVIDE_LOAD, DIVIDE, COORDINATES
+    typedef enum logic [3:0] {
+        IDLE, WEIGHT_GROUPS, GROUP_SELECT, GROUP_SHIFT, BIT_SELECT, BIT_SHIFT,
+        PRODUCTS, PARTIAL_SUM, SUM, DIVIDE_LOAD, DIVIDE, COORDINATES
     } perspective_state_t;
     typedef enum logic [2:0] {
         WAIT_UV, FETCH, FILTER_PRODUCTS, FILTER_SUM, MODULATE, SHADE, OUTPUT_COLOR
@@ -30,9 +31,9 @@ module fes_holly_texture (
     typedef logic signed [38:0] uv_sum_t;
     logic [2:0][58:0] weighted;
     logic [58:0] combined_weights;
-    logic [2:0] norm_stage;
-    logic [5:0] norm_step;
-    logic take_shift;
+    logic [63:0] grouped_weights;
+    logic [7:0] occupied_groups;
+    logic [2:0] group_shift, bit_shift;
     (* multstyle = "dsp" *) logic signed [36:0] u_product [3], v_product [3];
     uv_sum_t u_pair, v_pair, u_sum, v_sum;
     logic [19:0] denominator, weight_pair;
@@ -76,6 +77,19 @@ module fes_holly_texture (
         return flip && coordinate[size_log] ? wrapped ^ mask : wrapped;
     endfunction
 
+    function automatic logic [2:0] leading_empty(input logic [7:0] bits);
+        casez (bits)
+            8'b1???????: return 0;
+            8'b01??????: return 1;
+            8'b001?????: return 2;
+            8'b0001????: return 3;
+            8'b00001???: return 4;
+            8'b000001??: return 5;
+            8'b0000001?: return 6;
+            default: return 7;
+        endcase
+    endfunction
+
     assign {bilinear, flip_u, flip_v, clamp_u, clamp_v} = material[62:58];
     assign width_log = 4'd3 + {1'b0, material[57:55]};
     assign height_log = 4'd3 + {1'b0, material[54:52]};
@@ -88,9 +102,13 @@ module fes_holly_texture (
     assign color_valid = sample_state == OUTPUT_COLOR && !reset;
 
     assign combined_weights = weighted[0] | weighted[1] | weighted[2];
-    // Normalize all three weights together before narrowing the divider.
-    assign norm_step = 6'd32 >> norm_stage;
-    assign take_shift = (combined_weights >> (6'd59 - norm_step)) == 0;
+    // Align groups to the highest weight bit. Register the coarse and
+    // fine shifts independently so their detection and muxes use separate cycles.
+    assign grouped_weights = {combined_weights, 5'b0};
+    for (genvar group = 0; group < 8; ++group) begin : weight_groups
+        always_ff @(posedge clk) if (perspective_state == WEIGHT_GROUPS)
+            occupied_groups[group] <= |grouped_weights[8*group+:8];
+    end
     // The weighted average fits in signed Q14. The high dividend bits
     // are the initial remainder, so only the 18 result bits need iteration.
     for (genvar axis = 0; axis < 2; ++axis) begin : divide_uv
@@ -166,8 +184,10 @@ module fes_holly_texture (
         always_ff @(posedge clk) begin
             if (fragment_valid && fragment_ready)
                 weighted[i] <= initial_weight;
-            else if (perspective_state == NORMALIZE && take_shift)
-                weighted[i] <= weighted[i] << norm_step;
+            else if (perspective_state == GROUP_SHIFT)
+                weighted[i] <= weighted[i] << {group_shift, 3'b0};
+            else if (perspective_state == BIT_SHIFT)
+                weighted[i] <= weighted[i] << bit_shift;
             if (perspective_state == PRODUCTS) begin
                 u_product[i] <= $signed({1'b0, weighted[i][58:41]}) * $signed(u[i]);
                 v_product[i] <= $signed({1'b0, weighted[i][58:41]}) * $signed(v[i]);
@@ -180,15 +200,19 @@ module fes_holly_texture (
             perspective_state <= IDLE;
         end else begin
             case (perspective_state)
-                IDLE: if (fragment_valid) begin
-                    norm_stage <= 0;
-                    perspective_state <= NORMALIZE;
+                IDLE: if (fragment_valid)
+                    perspective_state <= WEIGHT_GROUPS;
+                WEIGHT_GROUPS: perspective_state <= GROUP_SELECT;
+                GROUP_SELECT: begin
+                    group_shift <= leading_empty(occupied_groups);
+                    perspective_state <= GROUP_SHIFT;
                 end
-                NORMALIZE: begin
-                    norm_stage <= norm_stage + 1'b1;
-                    if (norm_stage == 5)
-                        perspective_state <= PRODUCTS;
+                GROUP_SHIFT: perspective_state <= BIT_SELECT;
+                BIT_SELECT: begin
+                    bit_shift <= leading_empty(combined_weights[58:51]);
+                    perspective_state <= BIT_SHIFT;
                 end
+                BIT_SHIFT: perspective_state <= PRODUCTS;
                 PRODUCTS: perspective_state <= PARTIAL_SUM;
                 PARTIAL_SUM: begin
                     u_pair <= uv_sum_t'(u_product[0]) + uv_sum_t'(u_product[1]);
