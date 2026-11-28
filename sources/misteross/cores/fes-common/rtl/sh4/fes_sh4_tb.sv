@@ -1,10 +1,12 @@
 module fes_sh4_tb;
-    logic ddt_valid = 0, ddt_ready;
-    logic [1:0] ddt_kind = 0, device_channel;
-    logic [63:0] ddt_command = 0;
-    logic device_valid, device_write, device_last, device_ready = 0;
-    logic [3:0] device_mask;
-    logic [31:0] device_wdata, device_rdata = 0;
+    logic unused_ddt_ready, unused_device_valid, unused_device_write, unused_device_last;
+    logic [1:0] unused_device_channel;
+    logic [3:0] unused_device_mask, unused_ext_mem_rmask, unused_ext_mem_wstrb;
+    logic [31:0] unused_device_wdata, unused_ext_mem_addr, unused_ext_mem_wdata;
+    logic unused_ext_mem_valid;
+    logic pvr_valid, pvr_last, pvr_lmmode, pvr_ready = 0;
+    logic [28:0] pvr_address;
+    logic [31:0] pvr_data;
     logic clk = 0;
     always #5 clk <= ~clk;
 
@@ -44,7 +46,8 @@ module fes_sh4_tb;
     int qacr_area_writes, queue_zero_writes, mapped_queue_writes;
     logic cache_cancel_done, mmu_done, fp_arith_finished, bsc_finished, tmu_finished;
     logic dma_finished, rtc_finished, scif_finished, sci_finished, gpio_finished, cpg_finished;
-    logic ubc_finished, restart_waited_for_dma;
+    logic ubc_finished, c2_finished, restart_waited_for_dma;
+    fes_dreamcast_c2dma_tb c2_test (.clk, .finished(c2_finished));
     always_ff @(posedge clk)
         if (bram_reset)
             restart_waited_for_dma <= 0;
@@ -81,9 +84,15 @@ module fes_sh4_tb;
     );
 
     fes_sh4_bram_system bram (
-        .ddt_valid, .ddt_kind, .ddt_command, .ddt_ready,
-        .device_valid, .device_write, .device_last, .device_channel, .device_mask,
-        .device_wdata, .device_ready, .device_rdata,
+        .ddt_valid(1'b0), .ddt_kind(2'b0), .ddt_command(64'b0), .ddt_ready(unused_ddt_ready),
+        .device_valid(unused_device_valid), .device_write(unused_device_write), .device_last(unused_device_last),
+        .device_channel(unused_device_channel), .device_mask(unused_device_mask),
+        .device_wdata(unused_device_wdata), .device_ready(1'b0), .device_rdata(32'b0),
+        .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
+        .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
+        .ext_mem_valid(unused_ext_mem_valid), .ext_mem_ready(1'b0), .ext_mem_rvalid(1'b0),
+        .ext_mem_rmask(unused_ext_mem_rmask), .ext_mem_wstrb(unused_ext_mem_wstrb),
+        .ext_mem_addr(unused_ext_mem_addr), .ext_mem_wdata(unused_ext_mem_wdata), .ext_mem_rdata(32'b0),
         .clk, .reset(bram_reset), .rtc_tick(bram_rtc_tick), .irq_level(4'b0), .irq_event(12'b0),
         .sci_rxd(bram_sci_txd), .sci_sck(1'b1), .sci_txd(bram_sci_txd), .sci_txd_enable(unused_sci_txd_enable),
         .sci_sck_out(unused_sci_sck_out), .sci_sck_enable(unused_sci_sck_enable),
@@ -2793,12 +2802,11 @@ module fes_sh4_tb;
             bram_reset = 1;
         end
 
-        // Program the SH7091 registers exactly as a Dreamcast ch2-DMA
-        // client does. The external request and streamed data cross the SoC boundary.
+        // Program both the SH7091 and Holly sides of a Dreamcast texture transfer.
         image = '{default:32'hfffd_fffd};
         literal('h00, 1, 'h80); // DMAC base
-        literal('h02, 0, 'h84); // DMAOR
-        literal('h04, 2, 'h90); // DMAOR address is beyond MOV.L @(disp,Rn)
+        literal('h02, 0, 'h84); // DMAOR value
+        literal('h04, 2, 'h90); // DMAOR address
         emit('h06, 'h2202);
         literal('h08, 0, 'h88); // SAR2
         emit('h0a, 'h1108);
@@ -2806,13 +2814,40 @@ module fes_sh4_tb;
         emit('h0e, 'h110a);
         literal('h10, 0, 'h8c); // CHCR2
         emit('h12, 'h110b);
-        emit('h14, 'haffe);     // Spin with the DMA request channels enabled
-        emit('h16, 'h0009);
+        literal('h14, 2, 'h94); // Holly SB_C2DSTAT
+        literal('h16, 0, 'h98); // Texture destination
+        emit('h18, 'h2202);
+        emit('h1a, 'he040);     // SB_C2DLEN = 64 bytes
+        emit('h1c, 'h1201);
+        literal('h1e, 3, 'h9c); // SB_LMMODE0
+        literal('h20, 4, 'ha0); // SB_IML6NRM
+        literal('h22, 0, 'ha4); // Install the completion interrupt mask
+        emit('h24, 'h2402);
+        emit('h26, 'he001);
+        emit('h28, 'h2302);     // LMMODE0 = 32-bit path
+        emit('h2a, 'h1202);     // SB_C2DST = start
+        emit('h2c, 'h5822);     // Poll busy
+        emit('h2e, 'h2888);     // TST R8,R8
+        emit('h30, 'h8bfc);     // BF 0x2c
+        emit('h32, 'h5920);     // Destination after completion
+        emit('h34, 'h5a21);     // Residue after completion
+        literal('h36, 4, 'ha8); // SB_ISTNRM
+        emit('h38, 'h6b42);
+        emit('h3a, 'h24b2);     // Acknowledge completion
+        emit('h3c, 'h6c42);
+        emit('h3e, 'haffe);
+        emit('h40, 'h0009);
         image['h80 >> 2] = 'hffa0_0000;
         image['h84 >> 2] = 'h8201;
         image['h88 >> 2] = 'h100;
         image['h8c >> 2] = 'h12c1;
         image['h90 >> 2] = 'hffa0_0040;
+        image['h94 >> 2] = 'ha05f_6800;
+        image['h98 >> 2] = 'h1140_0000;
+        image['h9c >> 2] = 'ha05f_6884;
+        image['ha0 >> 2] = 'ha05f_6930;
+        image['ha4 >> 2] = 'h8_0000;
+        image['ha8 >> 2] = 'ha05f_6900;
         for (int i = 0; i < 16; i++)
             image[('h100 >> 2) + i] = 32'hcafe_0000 + 32'(i);
         for (int word = 0; word < 'h140 >> 2; word++) begin
@@ -2824,33 +2859,29 @@ module fes_sh4_tb;
         @(negedge clk);
         load_we = 0;
         bram_reset = 0;
-        wait (bram_retired && bram_retired_pc == 'h16);
-        @(negedge clk);
-        ddt_kind = 2;
-        ddt_valid = 1;
-        repeat (2) begin
-            #1;
-            assert (ddt_ready);
-            @(negedge clk);
-        end
-        ddt_valid = 0;
         for (int i = 0; i < 16; i++) begin
-            wait (device_valid);
+            wait (pvr_valid);
             repeat (2) begin
                 @(negedge clk);
-                assert (device_valid && device_write && device_channel == 2 && device_mask == 'hf &&
-                        device_wdata == 32'hcafe_0000 + 32'(i) && device_last == (i % 8 == 7))
-                    else $fatal(1, "Dreamcast DMA beat %0d at the external port: %h", i, device_wdata);
+                assert (pvr_valid && pvr_lmmode && pvr_address == 29'h1140_0000 + (29'(i) << 2) &&
+                        pvr_data == 32'hcafe_0000 + 32'(i) && pvr_last == (i % 8 == 7))
+                    else $fatal(1, "Dreamcast DMA beat %0d at the PVR port: %h %h", i, pvr_address, pvr_data);
             end
-            device_ready = 1;
+            pvr_ready = 1;
             @(negedge clk);
-            device_ready = 0;
+            pvr_ready = 0;
         end
-        wait (bram.system_cpu.dma_idle);
+        assert (bram.c2_irq_level == 9 && bram.c2_irq_event == 'h2c0);
+        wait (bram_retired && bram_retired_pc == 'h3c);
+        @(negedge clk);
         assert (bram.system_cpu.dmac.count[2] == 0 && bram.system_cpu.dmac.chcr[2][1] &&
-                bram.system_cpu.dmac.sar[2] == 'h140 && bram_fault == 0);
+                bram.system_cpu.dmac.sar[2] == 'h140 && bram_fault == 0 &&
+                bram.system_cpu.cpu.gpr[9] == 'h1140_0040 && bram.system_cpu.cpu.gpr[10] == 0 &&
+                bram.system_cpu.cpu.gpr[11] == 'h8_0000 && bram.system_cpu.cpu.gpr[12] == 0 &&
+                bram.c2_irq_level == 0);
         bram_reset = 1;
 
+        assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (ubc_finished) else $fatal(1, "UBC test did not finish");
         assert (cpg_finished) else $fatal(1, "CPG test did not finish");
         assert (gpio_finished) else $fatal(1, "GPIO test did not finish");
@@ -2862,7 +2893,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly channel-2 DMA, and bus and interrupt arbitration");
         $finish;
     end
 

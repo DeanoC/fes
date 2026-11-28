@@ -405,8 +405,17 @@ Single-address transfers use a separate device port. A beat transfers on
 `device_write` selects the memory-to-device direction. `device_channel`
 identifies the active DMA channel, `device_mask` marks the bytes in the beat,
 and `device_last` marks the end of the transfer unit. The board bridge
-supplies physical DBREQ/BAVL/TR/TDACK and DREQ pin timing. The Holly register
-block that generates Dreamcast DMA requests remains to be integrated.
+supplies physical DBREQ/BAVL/TR/TDACK and DREQ pin timing.
+
+The diagnostic system connects Holly's channel-2 registers to the SH7091
+direct DMA request port. SB_C2DST starts the transfer and can stop it after
+the current 32-byte unit. SB_C2DLEN reports the remaining bytes. The bridge
+advances the destination for direct texture DMA and keeps the programmed
+address for TA and YUV FIFO transfers. The PVR port carries the target
+address, word, unit boundary and selected LMMODE through a ready/valid
+handshake. Completion sets SB_ISTNRM bit 19 and uses the highest enabled
+Holly interrupt mask. The PVR backend and other Holly devices remain
+external to this design.
 
 ## Memory contract
 
@@ -505,8 +514,10 @@ DMA checks cover a stalled read, a 32-byte unit, byte lane steering, register
 writeback, sticky flag acknowledgement, an alignment error, a capture
 transfer and an external request. Demand DMA tests check DTR setup,
 repeat and halt commands, queued requests and device backpressure. A guest
-programs the Dreamcast channel-2 register values and sends two 32-byte units
-to the device port. The shared-bus tests check that DMA
+programs both sides of a Dreamcast channel-2 transfer, sends two 32-byte
+units through the PVR port and acknowledges Holly's completion interrupt.
+A focused test covers stop and resume with backpressure and interrupt
+priority. The shared-bus tests check that DMA
 respects TAS and store-queue ownership. A guest configures a DMA copy,
 wakes on the completion interrupt, and reads the destination after RTE.
 ICR regressions cover both NMI edges, masking and independent IRL input.
@@ -529,6 +540,26 @@ Guest UBC tests check before and after instruction breaks, delayed
 branches, a DBR vector, and a store watched by address and data.
 Focused tests check address and ASID masks, sequential A/B conditions
 and discarding a post-execution match when the instruction is abandoned.
+
+### Dreamcast BIOS probe
+
+The probe runs the same SH7091 and Holly DMA bridge with an external memory
+model and the architectural reset PC. It accepts a local, read-only ROM file
+and models 16 MiB of mirrored main RAM. It stops at the first access to an
+unmodeled device and reports the retirement count and memory traffic.
+
+```sh
+make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.bin"
+```
+
+The default probe stops at the first external G1 setup write. Use
+`BIOS_ARGS=--accept-g1-config` to record the early G1 timing and protection
+writes in the fixed-wait-state simulation and proceed through RAM
+initialization. This option does not model the G1 protection check or the
+GD-ROM interface. `BIOS_CYCLES` sets the cycle limit. The probe returns 3
+for an unmodeled device and 5 for the cycle limit. Build only the simulator
+with `bios-model` when running it on a host that already holds the ROM.
+Run the executable from a directory containing `fes_sh4_fsca.hex`.
 
 The Quartus Pro build uses the shared builder lease and leaves reports under
 `out/sh4/fit/output_files`. It targets

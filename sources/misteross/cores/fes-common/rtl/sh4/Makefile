@@ -2,16 +2,27 @@ VERILATOR ?= verilator
 QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 BUILD_DIR ?= ../../../../../../out/sh4
 BUILD := $(abspath $(BUILD_DIR))
+BIOS_CYCLES ?= 82000000
+BIOS_ARGS ?=
 TOP := fes_sh4_bram_system
-RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv $(TOP).sv
+RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv $(TOP).sv
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test fit
+.PHONY: test fit bios-model bios
+bios-model:
+	mkdir -p "$(BUILD)/bios"
+	cp fes_sh4_fsca.hex "$(BUILD)/bios"
+	$(VERILATOR) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" \
+		--Mdir "$(BUILD)/bios" $(RTL) "$(abspath bios_probe.cpp)"
+
+bios: bios-model
+	cd "$(BUILD)/bios" && ./V$(TOP) "$(abspath $(BIOS_ROM))" "$(BIOS_CYCLES)" $(BIOS_ARGS)
+
 test:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) --binary --timing --assert -Wall --top-module fes_sh4_tb \
-		--Mdir "$(BUILD)/sim" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_sh4_tb.sv
+		--Mdir "$(BUILD)/sim" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_sh4_tb.sv
 	"$(BUILD)/sim/Vfes_sh4_tb"
 
 fit:

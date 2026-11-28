@@ -1,10 +1,17 @@
 // Standalone diagnostic with a 2 KiB unified memory. While reset is asserted,
 // the loader can write any word. The CPU owns the port after reset.
 module fes_sh4_bram_system #(
-    parameter bit STOP_ON_RESET_EXCEPTION = 0
+    parameter bit STOP_ON_RESET_EXCEPTION = 0,
+    parameter bit EXTERNAL_MEMORY = 0
 ) (
     input  logic        clk,
     input  logic        reset, rtc_tick,
+    input  logic        bus_tick, watchdog_tick, peripheral_tick,
+    output logic        ext_mem_valid,
+    input  logic        ext_mem_ready, ext_mem_rvalid,
+    output logic [3:0]  ext_mem_rmask, ext_mem_wstrb,
+    output logic [31:0] ext_mem_addr, ext_mem_wdata,
+    input  logic [31:0] ext_mem_rdata,
     input  logic        sci_rxd, sci_sck, scif_rxd, scif_cts_n, scif_tick,
     output logic        sci_txd, sci_txd_enable, sci_sck_out, sci_sck_enable,
     output logic        scif_txd, scif_txd_enable, scif_rts_n,
@@ -20,6 +27,10 @@ module fes_sh4_bram_system #(
     output logic [31:0] device_wdata,
     input  logic        device_ready,
     input  logic [31:0] device_rdata,
+    output logic        pvr_valid, pvr_last, pvr_lmmode,
+    input  logic        pvr_ready,
+    output logic [28:0] pvr_address,
+    output logic [31:0] pvr_data,
     input  logic [3:0]  irq_level,
     input  logic [11:0] irq_event,
     input  logic        nmi,
@@ -38,56 +49,109 @@ module fes_sh4_bram_system #(
     output logic [31:0] fault_pc
 );
     // The private RAM has no competing master or read side effects.
-    logic valid, rvalid, unused_mem_lock, unused_mem_sq;
+    logic valid, ready, rvalid, unused_mem_lock, unused_mem_sq;
     logic [3:0] unused_mem_rmask;
     logic [1:0] unused_refresh_irq, unused_sdram_command, unused_dreq_ack, unused_watchdog_reset;
     logic unused_sdram_mode_set, unused_tclk_enable, unused_tclk_output, unused_capture_dma;
     logic [11:0] unused_sdram_mode_address;
-    logic [31:0] addr, wdata, rdata, ram_wdata, ram_rdata;
-    logic [3:0] wstrb, ram_wstrb;
-    logic [8:0] ram_addr;
-    logic ram_read, in_range, read_in_range;
+    logic [31:0] addr, wdata, rdata, memory_rdata;
+    logic [3:0] wstrb;
+    logic c2_selected, c2_rvalid, c2_ddt_valid, c2_busy, c2_device_ready;
+    logic sys_ddt_ready, sys_device_valid, sys_device_write, sys_device_last, c2_device;
+    logic [1:0] sys_device_channel;
+    logic [3:0] c2_irq_level;
+    logic [11:0] c2_irq_event;
+    logic [31:0] c2_rdata;
+    logic use_c2_irq;
 
-    fes_sh7091 #(.RESET_PC(32'b0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION)) system_cpu (
-        .clk, .reset, .bus_tick(1'b1), .watchdog_tick(1'b1), .watchdog_reset(unused_watchdog_reset), .peripheral_tick(1'b1), .rtc_tick, .tclk(1'b0),
+    fes_dreamcast_c2dma c2dma (
+        .clk, .reset, .reg_valid(valid), .reg_address(addr[28:2]), .reg_wstrb(wstrb),
+        .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
+        .ddt_valid(c2_ddt_valid), .ddt_ready(sys_ddt_ready),
+        .device_valid(sys_device_valid && sys_device_write && c2_device),
+        .device_last(sys_device_last), .device_ready(c2_device_ready), .device_wdata,
+        .busy(c2_busy), .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
+        .irq_level(c2_irq_level), .irq_event(c2_irq_event)
+    );
+
+    assign c2_device = c2_busy && sys_device_channel == 2;
+    assign ddt_ready = sys_ddt_ready && !c2_ddt_valid;
+    assign device_valid = sys_device_valid && !c2_device;
+    assign device_channel = sys_device_channel;
+    assign device_write = sys_device_write;
+    assign device_last = sys_device_last;
+    assign use_c2_irq = c2_irq_level > irq_level;
+
+    fes_sh7091 #(
+        .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
+        .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
+        .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION)
+    ) system_cpu (
+        .clk, .reset, .bus_tick(EXTERNAL_MEMORY ? bus_tick : 1'b1),
+        .watchdog_tick(EXTERNAL_MEMORY ? watchdog_tick : 1'b1), .watchdog_reset(unused_watchdog_reset),
+        .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .rtc_tick, .tclk(1'b0),
         .sci_rxd, .sci_sck, .sci_txd, .sci_txd_enable, .sci_sck_out, .sci_sck_enable,
         .scif_rxd, .scif_cts_n, .scif_tick, .scif_txd, .scif_txd_enable, .scif_rts_n,
         .frequency_control, .frequency_change, .processor_status,
         .standby, .deep_sleep, .peripheral_high_z, .peripheral_pullup,
         .gpio_in, .gpio_out, .gpio_oe, .gpio_pullup,
-        .capture_ack(1'b0), .dreq_n(2'b11), .dreq_ack(unused_dreq_ack), .tclk_output_enable(unused_tclk_enable), .tclk_output(unused_tclk_output), .capture_dma(unused_capture_dma), .irq_level, .irq_event, .nmi, .nmi_while_blocked, .irq_ack,
-        .ddt_valid, .ddt_kind, .ddt_command, .ddt_ready,
-        .device_valid, .device_write, .device_last, .device_channel, .device_mask,
-        .device_wdata, .device_ready, .device_rdata,
-        .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(1'b1),
+        .capture_ack(1'b0), .dreq_n(2'b11), .dreq_ack(unused_dreq_ack), .tclk_output_enable(unused_tclk_enable), .tclk_output(unused_tclk_output), .capture_dma(unused_capture_dma),
+        .irq_level(use_c2_irq ? c2_irq_level : irq_level), .irq_event(use_c2_irq ? c2_irq_event : irq_event), .nmi, .nmi_while_blocked, .irq_ack,
+        .ddt_valid(c2_ddt_valid || ddt_valid), .ddt_kind(c2_ddt_valid ? 2'd2 : ddt_kind), .ddt_command,
+        .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
+        .device_last(sys_device_last), .device_channel(sys_device_channel), .device_mask,
+        .device_wdata, .device_ready(c2_device ? c2_device_ready : device_ready), .device_rdata,
+        .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid), .mem_rdata(rdata),
+        .mem_rvalid(rvalid || c2_rvalid), .mem_rdata(rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
         .retired, .retired_pc, .fault, .fault_pc
     );
 
-    assign in_range = addr[31:11] == 0 && addr[1:0] == 0;
-    assign ram_addr = reset ? load_word_addr : addr[10:2];
-    assign ram_wdata = reset ? load_data : wdata;
-    assign ram_wstrb = reset ? {4{load_we}} : valid && in_range ? wstrb : 4'b0;
-    assign ram_read = valid && wstrb == 0;
-    assign rdata = read_in_range ? ram_rdata : 32'b0;
+    assign ext_mem_valid = EXTERNAL_MEMORY && valid && !c2_selected;
+    assign ext_mem_addr = EXTERNAL_MEMORY ? addr : 0;
+    assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;
+    assign ext_mem_wstrb = EXTERNAL_MEMORY ? wstrb : 0;
+    assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
+    assign ready = c2_selected || !EXTERNAL_MEMORY || ext_mem_ready;
+    assign rdata = c2_rvalid ? c2_rdata : memory_rdata;
 
-    always_ff @(posedge clk) begin
-        rvalid <= ram_read;
-        if (ram_read)
-            read_in_range <= in_range;
-    end
+    if (EXTERNAL_MEMORY) begin : external_memory
+        logic [41:0] unused_loader;
+        assign unused_loader = {load_we, load_word_addr, load_data};
+        assign rvalid = ext_mem_rvalid;
+        assign memory_rdata = ext_mem_rdata;
+    end else begin : diagnostic_memory
+        logic [32:0] unused_ext_response;
+        logic [31:0] ram_wdata, ram_rdata;
+        logic [3:0] ram_wstrb;
+        logic [8:0] ram_addr;
+        logic ram_read, in_range, read_in_range;
 
-    for (genvar lane = 0; lane < 4; lane++) begin : bytes
-        (* ramstyle = "M20K" *) logic [7:0] bank [0:511];
+        assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata};
+        assign memory_rdata = read_in_range ? ram_rdata : 32'b0;
+        assign in_range = addr[31:11] == 0 && addr[1:0] == 0;
+        assign ram_addr = reset ? load_word_addr : addr[10:2];
+        assign ram_wdata = reset ? load_data : wdata;
+        assign ram_wstrb = reset ? {4{load_we}} : valid && in_range ? wstrb : 4'b0;
+        assign ram_read = valid && wstrb == 0 && !c2_selected;
 
         always_ff @(posedge clk) begin
-            if (ram_wstrb[lane])
-                bank[ram_addr] <= ram_wdata[8*lane +: 8];
+            rvalid <= ram_read;
             if (ram_read)
-                ram_rdata[8*lane +: 8] <= bank[ram_addr];
+                read_in_range <= in_range;
+        end
+
+        for (genvar lane = 0; lane < 4; lane++) begin : bytes
+            (* ramstyle = "M20K" *) logic [7:0] bank [0:511];
+
+            always_ff @(posedge clk) begin
+                if (ram_wstrb[lane])
+                    bank[ram_addr] <= ram_wdata[8*lane +: 8];
+                if (ram_read)
+                    ram_rdata[8*lane +: 8] <= bank[ram_addr];
+            end
         end
     end
 endmodule
