@@ -142,7 +142,7 @@ module fes_sh4 #(
     logic mmu_ready, mmu_response, mmu_enabled, mmu_cacheable, mmu_request;
     logic [31:0] mmu_va, mmu_pa, mmu_reg_rdata, mmu_array_rdata;
     logic [3:0] mmu_fault, mmu_register_index;
-    logic mmu_array, mmu_array_write, mmu_register, event_register, mmu_reg_write, mmu_ldtlb, privilege_write;
+    logic mmu_array, mmu_array_write, mmu_register, ccn_status_register, mmu_reg_write, mmu_ldtlb, privilege_write;
     logic ccr_register, ccr_write, mmu_write_through, data_copyback, data_bus_writeback;
     logic ic_enable, oc_enable, p1_copyback, direct_write_through;
     logic ic_index_mode, oc_index_mode, oc_ram_mode;
@@ -695,7 +695,7 @@ module fes_sh4 #(
                 fault_address = mac_second_addr;
             end
             DATA_TRANSLATE: if (!plain_prefetch && (bad_data_region ||
-                ((mmu_register || event_register || ccr_register || qacr_register || mmu_array || cache_array) && size != LONGWORD) ||
+                ((mmu_register || ccn_status_register || ccr_register || qacr_register || mmu_array || cache_array) && size != LONGWORD) ||
                 (sq_region && (!sq_store && op != PREF || (!mmu_enabled && !supervisor && sqmd))))) begin
                 exception_cause = ADDRESS_ERROR;
                 address_exception = 1'b1;
@@ -879,8 +879,8 @@ module fes_sh4 #(
     assign ccr_register = data_addr == 30'h3fc0_0007;
     assign ccr_write = stage == DATA_TRANSLATE && !bad_data_region && ccr_register &&
                        size == LONGWORD && is_store;
-    assign event_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
-                            (mmu_register_index inside {4'd8, 4'd9, 4'd10});
+    assign ccn_status_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
+                            (mmu_register_index inside {4'd8, 4'd9, 4'd10, 4'd12});
     assign mmu_reg_write = stage == DATA_TRANSLATE && !bad_data_region && mmu_register &&
                            size == LONGWORD && is_store;
     assign mmu_request = (stage == DATA_TRANSLATE && !bad_data_region &&
@@ -942,9 +942,10 @@ module fes_sh4 #(
             8: local_read_value = {22'b0, tra, 2'b00};
             9: local_read_value = {20'b0, expevt};
             10: local_read_value = {20'b0, intevt};
+            12: local_read_value = 32'h0402_05c1; // SH7091 processor version (PVR).
             default: local_read_value = mmu_reg_rdata;
         endcase
-        if (!event_register)
+        if (!ccn_status_register)
             local_read_value = mmu_reg_rdata;
     end
 
@@ -1326,12 +1327,12 @@ module fes_sh4 #(
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= {27'b0, qacr[data_addr[2]], 2'b0};
                         stage <= COMMIT;
-                    end else if (mmu_register || event_register || ccr_register) begin
+                    end else if (mmu_register || ccn_status_register || ccr_register) begin
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= ccr_register ? {16'b0, ic_index_mode, 6'b0, ic_enable, oc_index_mode,
                                                      1'b0, oc_ram_mode, 2'b0, p1_copyback,
                                                      direct_write_through, oc_enable} : local_read_value;
-                        if (event_register && is_store) begin
+                        if (ccn_status_register && is_store) begin
                             case (mmu_register_index)
                                 8: tra <= data_wdata[9:2];
                                 9: expevt <= data_wdata[11:0];

@@ -1442,6 +1442,19 @@ module fes_sh4_tb;
                 dut.fpu_regs.fr_odd[1] == 'h1122_5a44)
             else $fatal(1, "Operand RAM bank selection, byte mask, paired data or MMU bypass failed");
 
+        // The processor version register is read-only in the P4 window.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        emit('h02, 'h6812); // MOV.L @R1,R8.
+        emit('h04, 'he2ff);
+        emit('h06, 'h2122); // A write must leave the version unchanged.
+        emit('h08, 'h6912);
+        image['h80 >> 2] = 'hff00_0030;
+        start_bus();
+        expect_stop(1, 'h0a);
+        assert (dut.gpr[8] == 'h0402_05c1 && dut.gpr[9] == 'h0402_05c1)
+            else $fatal(1, "SH7091 PVR readback changed after a store");
+
         // Area 7 register aliases use the UTLB's permissions and preserve
         // the original virtual address on an invalid access.
         image = '{default:32'hfffd_fffd};
@@ -1486,7 +1499,9 @@ module fes_sh4_tb;
         literal('h98, 1, 'hcc);
         emit('h9a, 'h2012); // Access TTB from user mode via its mapping.
         emit('h9c, 'h6202);
-        emit('h9e, 'h6780); // Byte access to CCR must report an address error.
+        emit('h9e, 'h7028); // Select the processor version register through U0.
+        emit('ha0, 'h6302);
+        emit('ha2, 'h6780); // Byte access to CCR must report an address error.
         image['hc0 >> 2] = 'h0000_0183;
         image['hc4 >> 2] = 'h1000_0000;
         image['hc8 >> 2] = 'h1008;
@@ -1502,10 +1517,10 @@ module fes_sh4_tb;
         image['h320 >> 2] = 'hff00_001c;
         image['h324 >> 2] = 'h80;
         start_bus();
-        expect_stop(9, 'h9e);
+        expect_stop(9, 'ha2);
         assert (dut.gpr[13] == 'h0103 && dut.gpr[14] == 'h0183 && dut.gpr[15] == 'h10 &&
                 dut.gpr[5] == 'h0183 && dut.gpr[6] == 'h10 && dut.gpr[2] == 'h1234_0000 &&
-                dut.mmu.tea == 'h101c)
+                dut.gpr[3] == 'h0402_05c1 && dut.mmu.tea == 'h101c)
             else $fatal(1, "Area 7 aliases, U0 privilege or virtual TEA failed");
 
         // Write executable data to the instruction cache. The first

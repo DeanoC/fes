@@ -200,7 +200,9 @@ the queue contents before publishing them.
 ## On-chip register aliases
 
 Uncached TLB mappings into physical addresses `0x1f000000–0x1fffffff`
-reach the corresponding control register addresses in P4. The TLB
+reach the corresponding control register addresses in P4. The read-only SH7091
+processor version register at `0xff000030` returns `0x040205c1` through either
+path. The TLB
 controls access to the mapped page, including user-mode access.
 The alias and direct P4 paths share the CCR, QACR, event and MMU
 registers. Other mapped control-register requests reach the bus at
