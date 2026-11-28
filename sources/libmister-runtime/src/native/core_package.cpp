@@ -926,6 +926,22 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
   return descriptor.abi.id == FesApplicationABIID ?
    CheckDe25MenuContract(descriptor) : CheckDe25ComputerContract(descriptor);
  }
+	if (descriptor.target.programming_profile == "mister-megadrive-v1") {
+		if (descriptor.format != 2 || descriptor.core.id != "mister.megadrive" ||
+			descriptor.payload.sha256 != "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839" ||
+			descriptor.payload.size != 4296864 || descriptor.abi.minor != 0)
+			return CompatibilityError(ErrorCode::unsupported_abi, "unsupported Mega Drive release");
+		const std::set<std::string> expected = {"fes.audio.pcm-s16-stereo-48k", "fes.gamepad",
+			"fes.media.blob", "fes.video.fixed-720p60"};
+		std::set<std::string> observed;
+		for (const auto& item : descriptor.interfaces) {
+			if (!item.required || item.major != 1 || item.minor != 0 || !observed.insert(item.id).second)
+				return CompatibilityError(ErrorCode::unsupported_interface, "invalid Mega Drive interface");
+		}
+		if (observed != expected)
+			return CompatibilityError(ErrorCode::unsupported_interface, "incomplete Mega Drive contract");
+		return {};
+	}
 	unsigned video_socket_count = 0;
 	bool native_pixels_socket = false;
 	for (const auto& interface : descriptor.interfaces) {

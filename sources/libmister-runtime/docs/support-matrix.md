@@ -151,3 +151,7 @@ before restore. Legacy 737280-byte behavior and minor-0 bytes are unchanged.
 This extension has software coverage; no new hardware acceptance is claimed.
 
 The selected DE25 MENU profile and CoreDriver use the shared NativeHardware start/stop lifecycle. A sealed startup MENU is the first programmed idle image. MENU/computer overlay changes verify the outgoing configuration; a retained peer mapping prevents replacement. The later managed ABI3 diagnostic deploys these paths and passes the named catalog, BASIC/media, software replacement and ordinary reboot checks. Current stock-tuple runtime-loss checks above pass verified inherited-configuration retirement and fresh MENU/ZX81. Arbitrary failed-upload recovery, broader unexpected-death cases and full normal-kit acceptance remain open.
+
+The experimental DE10-Nano profile `mister-megadrive-v1` accepts the pinned
+20260603 Mega Drive release. Its cartridge trial uses a single gamepad and a
+raw blob up to 16 KiB. Hardware acceptance is tracked in FES #2403.

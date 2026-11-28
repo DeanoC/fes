@@ -24,8 +24,8 @@ CoreDriverResult ContainedCoreDriver::Start(const CoreDriverContext&,
 	std::uint64_t) { return {}; }
 
 CoreDriverRegistry::CoreDriverRegistry(CoreDriver* fes_gp, CoreDriver& contained,
-	CoreDriver* de25, NativePlatform platform, CoreDriver* de25_menu)
-	: platform_(platform), de25_(de25), de25_menu_(de25_menu), fes_gp_(fes_gp), contained_(contained) {}
+	CoreDriver* de25, NativePlatform platform, CoreDriver* de25_menu, CoreDriver* megadrive)
+	: platform_(platform), de25_(de25), de25_menu_(de25_menu), megadrive_(megadrive), fes_gp_(fes_gp), contained_(contained) {}
 
 CoreDriver* CoreDriverRegistry::Resolve(ProgrammingProfile profile) const
 {
@@ -37,6 +37,7 @@ CoreDriver* CoreDriverRegistry::Resolve(ProgrammingProfile profile) const
 		return nullptr;
 	}
 	if (platform_ != NativePlatform::de10_nano) return nullptr;
+	if (profile == ProgrammingProfile::megadrive_mister) return megadrive_;
 	if (profile == ProgrammingProfile::fes_gp_v1) return fes_gp_;
 	if (profile == ProgrammingProfile::development_contained_v1)
 		return &contained_;
@@ -67,6 +68,7 @@ Error ParseProgrammingProfile(const std::string& value,
 	if (output == nullptr)
 		return {ErrorCode::invalid_request, "missing programming-profile output"};
 	if (value == "fes-gp-v1") *output = ProgrammingProfile::fes_gp_v1;
+	else if (value == "mister-megadrive-v1") *output = ProgrammingProfile::megadrive_mister;
 	else if (value == "development-contained-v1")
 		*output = ProgrammingProfile::development_contained_v1;
 	else if (value == "de25-hps-first-v1") *output = ProgrammingProfile::de25_hps_first_v1;

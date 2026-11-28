@@ -696,10 +696,11 @@ public:
 			activated.active_package.static_composition = admitted_static_composition;
 			if (rom_link) activated.active_package.rom_link = *rom_link;
 			if (rom_links) activated.active_package.rom_links = *rom_links;
-			if (info.descriptor.abi.id == "fes.simple-game" ||
+			if (info.descriptor.target.programming_profile != "mister-megadrive-v1" &&
+				(info.descriptor.abi.id == "fes.simple-game" ||
 				info.descriptor.abi.id == "fes.simple-computer" ||
 				info.descriptor.abi.id == "fes.application" ||
-				info.descriptor.abi.id == native::generated::FesComputerABIID) {
+				info.descriptor.abi.id == native::generated::FesComputerABIID)) {
 				activated.active_package.observed.abi = info.descriptor.abi;
 				activated.active_package.observed.build_id = info.descriptor.build.id;
 			}
