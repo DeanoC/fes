@@ -4160,8 +4160,11 @@ media transport; they do not change the selected transport or its size limit.
 A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
 uses the explicit stream transport. Its offline declared safe range is
-1..32768 bytes (32 KiB), not the host's 32 MiB import capacity. No core-ID
-allowlist selects this behavior. Unknown stream versions do not widen legacy
+1..32768 bytes (32 KiB), not the host's 32 MiB import capacity. The one
+exception is the pinned `mister-megadrive-v1` programming profile, whose
+declared range is 1..4194304 bytes (4 MiB) for linear cartridges. The limit
+follows the package's programming profile, never its core ID; every other
+profile keeps the 32 KiB guarantee. No core-ID allowlist selects this behavior. Unknown stream versions do not widen legacy
 delivery. The raw `core-media PATH` CLI and its host development endpoint
 retain their original 16 KiB limit.
 
@@ -4183,7 +4186,10 @@ activation. Status snapshots deep-copy it so callers cannot mutate retained
 media admission through a returned capability pointer. Admission
 requires min=1, max=32768..33554432, chunk=512 and both active interfaces;
 missing or invalid observation fails closed. FogCast still caps selection and
-delivery at the declared 32768-byte guarantee even if an endpoint reports more.
+delivery at the declared guarantee even if an endpoint reports more: 32768
+bytes by default, or 4194304 bytes (4 MiB) for the pinned `mister-megadrive-v1`
+profile. The effective limit is the smaller of that profile guarantee and the
+endpoint's observed maximum.
 The runtime owns the actual endpoint query and physical transaction. Generated
 constants live in `protocol/internal/generated/fes_simple_computer.go`, retaining
 the shared emitter's `generated` package. The runtime serializer fixture at
