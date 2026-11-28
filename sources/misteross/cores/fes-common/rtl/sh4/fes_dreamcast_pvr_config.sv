@@ -8,12 +8,14 @@ module fes_dreamcast_pvr_config (
     output logic        reg_selected, reg_rvalid,
     output logic [31:0] reg_rdata,
     output logic [31:0] sdram_config, sdram_refresh, sdram_arb_config,
+    input  logic        ta_progress,
+    input  logic [31:0] ta_next_opb_in, ta_itp_current_in,
     output logic        render_update,
     output logic [6:0]  render_word,
     output logic [31:0] render_data
 );
     localparam logic [28:9] BANK = 20'h02fc0;
-    localparam logic [6:0] ID = 7'h00, REVISION = 7'h01,
+    localparam logic [6:0] ID = 7'h00, REVISION = 7'h01, STARTRENDER = 7'h05,
                            PARAM_BASE = 7'h08, REGION_BASE = 7'h0b, SPAN_SORT_CFG = 7'h0c,
                            FB_W_CTRL = 7'h12, FB_W_LINESTRIDE = 7'h13,
                            FB_W_SOF1 = 7'h18, FB_W_SOF2 = 7'h19,
@@ -31,7 +33,7 @@ module fes_dreamcast_pvr_config (
                            TA_LIST_CONT = 7'h58, TA_NEXT_OPB_INIT = 7'h59;
     logic write_pending, render_pending, render_selected;
     logic render_response, render_initialized, render_forward;
-    logic render_write, ta_init;
+    logic render_write, start_render, ta_init;
     logic [127:0] render_valid;
     logic [6:0] reg_slot, write_slot;
     logic [31:0] write_data, base_rdata, render_rdata, render_default, render_forward_data;
@@ -71,13 +73,15 @@ module fes_dreamcast_pvr_config (
     assign reg_slot = reg_address[8:2];
     assign render_selected = render_mask(reg_slot) != 0;
     assign reg_selected = reg_address[28:9] == BANK &&
-                          (reg_slot inside {ID, REVISION, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG,
+                          (reg_slot inside {ID, REVISION, STARTRENDER, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG,
                                             TA_NEXT_OPB, TA_ITP_CURRENT, TA_LIST_INIT} || render_selected);
     assign render_write = render_pending && !reset;
+    assign start_render = write_pending && write_slot == STARTRENDER && !reset;
     assign ta_init = write_pending && write_slot == TA_LIST_INIT && write_data[31] && !reset;
-    assign render_update = render_write || ta_init;
+    assign render_update = render_write || start_render || ta_init;
     assign render_word = write_slot;
-    assign render_data = write_data & (ta_init ? 32'h8000_0000 : render_mask(write_slot));
+    assign render_data = write_data & (start_render ? 32'hffff_ffff :
+                                       ta_init ? 32'h8000_0000 : render_mask(write_slot));
 
     // Reset the written-word map rather than the RAM. A just-accepted
     // write forwards to a read of that same word.
@@ -109,8 +113,10 @@ module fes_dreamcast_pvr_config (
             SDRAM_REFRESH: base_rdata <= sdram_refresh;
             SDRAM_ARB_CFG: base_rdata <= sdram_arb_config;
             SDRAM_CFG: base_rdata <= sdram_config;
-            TA_ITP_CURRENT: base_rdata <= ta_init ? ta_isp_base : ta_itp_current;
-            TA_NEXT_OPB: base_rdata <= ta_init ? ta_next_opb_init : ta_next_opb;
+            TA_ITP_CURRENT: base_rdata <= ta_init ? ta_isp_base :
+                                         ta_progress ? ta_itp_current_in : ta_itp_current;
+            TA_NEXT_OPB: base_rdata <= ta_init ? ta_next_opb_init :
+                                     ta_progress ? ta_next_opb_in : ta_next_opb;
             default: base_rdata <= 0;
         endcase
 
@@ -128,17 +134,22 @@ module fes_dreamcast_pvr_config (
             ta_next_opb_init <= 0;
             ta_itp_current <= 0;
             ta_next_opb <= 0;
-        end else if (write_pending) case (write_slot)
-            SDRAM_REFRESH: sdram_refresh <= write_data;
-            SDRAM_ARB_CFG: sdram_arb_config <= write_data;
-            SDRAM_CFG: sdram_config <= write_data;
-            TA_ISP_BASE: ta_isp_base <= write_data;
-            TA_NEXT_OPB_INIT: ta_next_opb_init <= write_data;
-            TA_LIST_INIT: if (ta_init) begin
+        end else begin
+            if (write_pending) case (write_slot)
+                SDRAM_REFRESH: sdram_refresh <= write_data;
+                SDRAM_ARB_CFG: sdram_arb_config <= write_data;
+                SDRAM_CFG: sdram_config <= write_data;
+                TA_ISP_BASE: ta_isp_base <= write_data;
+                TA_NEXT_OPB_INIT: ta_next_opb_init <= write_data;
+                default: ;
+            endcase
+            if (ta_init) begin
                 ta_itp_current <= ta_isp_base;
                 ta_next_opb <= ta_next_opb_init;
+            end else if (ta_progress) begin
+                ta_itp_current <= ta_itp_current_in;
+                ta_next_opb <= ta_next_opb_in;
             end
-            default: ;
-        endcase
+        end
     end
 endmodule

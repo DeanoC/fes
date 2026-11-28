@@ -36,6 +36,8 @@ module fes_sh4_tb;
     logic [3:0] pvr_mem_mask;
     logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config;
     logic pvr_render_update;
+    logic pvr_ta_progress = 0;
+    logic [31:0] pvr_ta_next_opb = 0, pvr_ta_itp_current = 0;
     logic [6:0] pvr_render_word;
     logic [31:0] pvr_render_data;
     logic pvr_reference_tick = 0;
@@ -137,7 +139,7 @@ module fes_sh4_tb;
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
         .pvr_mem_valid, .pvr_mem_write, .pvr_mem_pio, .pvr_mem_last, .pvr_mem_address, .pvr_mem_mask,
         .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
-        .pvr_render_update, .pvr_render_word, .pvr_render_data,
+        .pvr_render_update, .pvr_render_word, .pvr_render_data, .pvr_ta_progress, .pvr_ta_next_opb, .pvr_ta_itp_current,
         .pvr_reference_tick, .pvr_soft_reset, .pvr_pixel_tick, .pvr_hblank, .pvr_vblank, .pvr_hsync(unused_pvr_hsync),
         .pvr_vsync(unused_pvr_vsync), .pvr_field_number, .pvr_raster_x, .pvr_raster_y,
         .pvr_video_start_x(unused_pvr_video_start_x), .pvr_video_start_y(unused_pvr_video_start_y),
@@ -3769,15 +3771,21 @@ module fes_sh4_tb;
         emit('h24, 'h5d84);
         emit('h26, 'h5e85);
         emit('h28, 'h5f80);
-        emit('h2a, 'haffe);
-        emit('h2c, 'h0009);
+        emit('h2a, 'h5484);     // Read the pointers updated by the backend.
+        emit('h2c, 'h5585);
+        literal('h2e, 8, 'h68); // STARTRENDER through the Area-0 mirror.
+        emit('h30, 'h2802);
+        emit('h32, 'h6682);     // Command reads as zero.
+        emit('h34, 'haffe);
+        emit('h36, 'h0009);
         image['h50 >> 2] = 'ha25f_8124;
         image['h54 >> 2] = 'ha05f_8160;
         image['h58 >> 2] = 'h004c_0000;
         image['h5c >> 2] = 'h0018_0000;
         image['h60 >> 2] = 'h004c_1000;
         image['h64 >> 2] = 'h8000_00ff;
-        for (int word = 0; word <= 'h64 >> 2; word++) begin
+        image['h68 >> 2] = 'ha25f_8014;
+        for (int word = 0; word <= 'h68 >> 2; word++) begin
             @(negedge clk);
             load_we = 1;
             load_word_addr = 9'(word);
@@ -3798,11 +3806,25 @@ module fes_sh4_tb;
                 default: $fatal(1, "Unexpected TA update index");
             endcase
         end
-        wait (bram_retired && bram_retired_pc == 'h2a);
+        wait (bram_retired && bram_retired_pc == 'h28);
         assert (bram.system_cpu.cpu.gpr[10] == 0 && bram.system_cpu.cpu.gpr[11] == 0 &&
                 bram.system_cpu.cpu.gpr[12] == 0 && bram.system_cpu.cpu.gpr[13] == 'h004c_1000 &&
                 bram.system_cpu.cpu.gpr[14] == 'h0018_0000 && bram.system_cpu.cpu.gpr[15] == 'h004c_0000)
             else $fatal(1, "PowerVR TA setup and pointer readback failed");
+        @(negedge clk);
+        pvr_ta_next_opb = 'h004c_1080;
+        pvr_ta_itp_current = 'h0018_0040;
+        pvr_ta_progress = 1;
+        @(negedge clk);
+        pvr_ta_progress = 0;
+        @(posedge pvr_render_update);
+        @(negedge clk);
+        assert ({pvr_render_word, pvr_render_data} == {7'h05, 32'h8000_00ff})
+            else $fatal(1, "PowerVR STARTRENDER command was not forwarded");
+        wait (bram_retired && bram_retired_pc == 'h34);
+        assert (bram.system_cpu.cpu.gpr[4] == 'h004c_1080 && bram.system_cpu.cpu.gpr[5] == 'h0018_0040 &&
+                bram.system_cpu.cpu.gpr[6] == 0)
+            else $fatal(1, "PowerVR backend pointer or render command readback failed");
         bram_reset = 1;
 
         // Program an eight-pixel by four-line mode, then wait in the guest

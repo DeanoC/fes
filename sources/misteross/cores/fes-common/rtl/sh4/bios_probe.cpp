@@ -353,6 +353,9 @@ int main(int argc, char** argv) {
     cpu.device_ready = 0;
     cpu.device_rdata = 0;
     cpu.pvr_ready = 0;
+    cpu.pvr_ta_progress = 0;
+    cpu.pvr_ta_next_opb = 0;
+    cpu.pvr_ta_itp_current = 0;
     cpu.pvr_mem_ready = 0;
     cpu.pvr_reference_tick = 0;
     cpu.pvr_mem_rdata = 0;
@@ -478,6 +481,11 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (cpu.pvr_render_update && cpu.pvr_render_word == 0x14 / 4) {
+            std::puts("First unmodeled PVR render command");
+            report(cycle);
+            return 3;
+        }
         if (cpu.pvr_valid) {
             std::printf("First unmodeled PVR write at %08" PRIx32 ", data %08" PRIx32 "\n",
                         cpu.pvr_address, cpu.pvr_data);

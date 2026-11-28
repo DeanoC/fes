@@ -38,6 +38,8 @@ module fes_sh4_bram_system #(
     input  logic        pvr_mem_ready,
     input  logic [31:0] pvr_mem_rdata,
     output logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config,
+    input  logic        pvr_ta_progress,
+    input  logic [31:0] pvr_ta_next_opb, pvr_ta_itp_current,
     output logic        pvr_render_update,
     output logic [6:0]  pvr_render_word,
     output logic [31:0] pvr_render_data,
@@ -299,6 +301,7 @@ module fes_sh4_bram_system #(
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(pvr_config_selected), .reg_rvalid(pvr_config_rvalid), .reg_rdata(pvr_config_rdata),
         .sdram_config(pvr_sdram_config), .sdram_refresh(pvr_sdram_refresh), .sdram_arb_config(pvr_sdram_arb_config),
+        .ta_progress(pvr_ta_progress), .ta_next_opb_in(pvr_ta_next_opb), .ta_itp_current_in(pvr_ta_itp_current),
         .render_update(pvr_render_update), .render_word(pvr_render_word), .render_data(pvr_render_data)
     );
 

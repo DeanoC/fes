@@ -487,7 +487,10 @@ The Tile Accelerator setup registers use the same bank and update port.
 A longword TA_LIST_INIT command with bit 31 set loads TA_NEXT_OPB and
 TA_ITP_CURRENT from their programmed starting addresses. The command reads
 as zero. TA_LIST_CONT reaches the backend and preserves both pointers.
-Pointer advancement remains part of the display-list processing work.
+`pvr_ta_progress` samples both current pointers from the backend on the
+same edge. A longword STARTRENDER write forwards the command on the update
+port and reads as zero. The renderer supplies its actual completion events
+through the existing Holly interrupt inputs.
 
 PVR SOFTRESET exposes the three reset controls to the backend. The scan
 generator advances on a 27 MHz reference enable and uses FB_R_CTRL to select
