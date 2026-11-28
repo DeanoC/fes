@@ -129,7 +129,9 @@ module fes_sh4_bram_system #(
     logic g2_selected, g2_rvalid, grant_g2, g2_ddt_valid, g2_device, g2_device_ready;
     logic [31:0] g2_register_data, g2_device_rdata;
     logic [3:0] g2_complete, g2_illegal, g2_overrun;
-    logic [4:0] g2_timeout_event, g2_pio_timeout, g2_dma_timeout;
+    logic [4:0] g2_timeout_event, g2_pio_timeout, g2_dma_timeout, g2_fifo_status;
+    logic g2_pio_write_pending, g2_dma_write_pending;
+    logic [3:0] g2_dma_fifo_status;
     logic g2_dma_valid, g2_dma_write, g2_dma_last, g2_dma_ready;
     logic [1:0] g2_dma_channel;
     logic [28:0] g2_dma_address;
@@ -185,7 +187,7 @@ module fes_sh4_bram_system #(
     fes_dreamcast_root_bus root_bus (
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(root_selected), .reg_rvalid(root_rvalid), .reg_rdata(root_rdata),
-        .normal_event(holly_normal_event | internal_normal_event),
+        .g2_fifo_status, .normal_event(holly_normal_event | internal_normal_event),
         .external_level(holly_external_level), .error_event(holly_error_event | internal_error_event),
         .irq_level(holly_irq_level), .irq_event(holly_irq_event),
         .dbreq_mask, .bavl_wait, .c2_priority, .c2_max_burst, .root_bus_split, .pvr_dma_trigger, .g2_dma_trigger
@@ -245,12 +247,24 @@ module fes_sh4_bram_system #(
         .modem_timeout(g2_modem_timeout), .modem_wait(g2_modem_wait)
     );
 
+    function automatic logic aica_address(input logic [24:3] address);
+        return address[24:15] == 10'h0e0 ||  // AICA registers
+               address == 22'h0e2000 ||     // AICA RTC
+               address[24:21] == 4'h4;      // Wave RAM
+    endfunction
+
     assign g2_pio_selected = holly_reg_address[28:26] == 0 &&
-                             (holly_reg_address[24:11] == 14'h0c00 || // Modem
-                              holly_reg_address[24:15] == 10'h0e0 ||  // AICA registers
-                              holly_reg_address[24:3] == 22'h0e2000 || // AICA RTC
-                              holly_reg_address[24:21] == 4'h4 ||     // Wave RAM
-                              holly_reg_address[24]);                // Expansion
+                             (holly_reg_address[24:11] == 14'h0c00 ||
+                              aica_address(holly_reg_address[24:3]) ||
+                              holly_reg_address[24]); // Modem or expansion
+
+    // Programmed writes complete at the endpoint. A DMA unit also counts
+    // as pending while it holds buffered writes and awaits a G2 grant.
+    assign g2_pio_write_pending = g2_pio && g2_valid && g2_write;
+    assign g2_dma_write_pending = g2_dma_valid && g2_dma_write;
+    assign g2_dma_fifo_status = g2_dma_write_pending ? 4'b0001 << g2_dma_channel : 4'b0;
+    assign g2_fifo_status = {g2_pio_write_pending || g2_dma_write_pending,
+                             g2_dma_fifo_status | {3'b0, g2_pio_write_pending && aica_address(g2_address[24:3])}};
     fes_dreamcast_peripheral_bus g2_bus (
         .clk, .reset, .mem_valid(valid), .mem_selected(g2_pio_selected), .mem_address(holly_reg_address),
         .mem_rmask(unused_mem_rmask), .mem_wstrb(wstrb), .mem_wdata(wdata), .mem_ready(g2_pio_ready),

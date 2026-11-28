@@ -19,6 +19,7 @@ constexpr uint32_t ram_capacity = 16 * 1024 * 1024;
 constexpr uint32_t physical_mask = 0x1fffffff;
 constexpr uint32_t cpu_hz = 200000000;
 constexpr uint32_t rtc_hz = 32768;
+constexpr uint32_t aica_sample_hz = 44100;
 constexpr uint32_t pvr_reference_mhz = 27;
 
 std::vector<uint8_t> japanese_flash_settings() {
@@ -79,8 +80,34 @@ class AicaStartup {
     std::vector<uint8_t> wave_ram_ = std::vector<uint8_t>(wave_size);
     uint32_t master_control_ = 0;
     uint32_t arm_video_control_ = 0;
+    std::array<uint32_t, 3> timers_{};
+    std::array<unsigned, 3> dividers_{};
+    std::array<uint32_t, 2> irq_enable_{};
+    std::array<uint32_t, 2> irq_pending_{};
+    std::array<uint32_t, 128> coefficients_{};
+    std::array<uint32_t, 64> addresses_{};
+    std::array<uint32_t, 512> program_{};
 
 public:
+    void tick() {
+        uint32_t events = 1u << 10; // A sample period elapsed.
+        for (unsigned i = 0; i < timers_.size(); ++i) {
+            if (++dividers_[i] == (1u << (timers_[i] >> 8))) {
+                dividers_[i] = 0;
+                const uint32_t count = (timers_[i] + 1) & 0xff;
+                timers_[i] = (timers_[i] & 0x700) | count;
+                if (count == 0)
+                    events |= 1u << (6 + i);
+            }
+        }
+        for (auto& pending : irq_pending_)
+            pending |= events;
+    }
+
+    bool interrupt() const {
+        return (irq_pending_[1] & irq_enable_[1]) != 0;
+    }
+
     bool access(uint32_t address, bool pio, bool write, uint8_t mask, uint32_t wdata, uint32_t& rdata) {
         if (address >= wave_base && address < wave_base + wave_size) {
             auto* word = &wave_ram_[address - wave_base];
@@ -95,22 +122,63 @@ public:
 
         if (!pio)
             return false;
+        const uint32_t lanes = ((mask & 1) ? 0xffu : 0u) | ((mask & 2) ? 0xff00u : 0u);
+        const unsigned offset = address - 0x00700000;
+        const unsigned irq = offset >= 0x28b4 ? 1 : 0;
         uint32_t* reg;
         uint32_t writable;
-        switch (address) {
-        case 0x00702800: // Master volume, DAC width, memory size and mono.
+        switch (offset) {
+        case 0x2800: // Master volume, DAC width, memory size and mono.
             reg = &master_control_;
             writable = 0x830f;
             break;
-        case 0x00702c00: // ARM reset and video mode.
+        case 0x2890:
+        case 0x2894:
+        case 0x2898: {
+            const unsigned index = (offset - 0x2890) / 4;
+            reg = &timers_[index];
+            writable = 0x7ff;
+            if (write && ((*reg ^ wdata) & lanes & 0x700))
+                dividers_[index] = 0;
+            break;
+        }
+        case 0x289c:
+        case 0x28b4:
+            reg = &irq_enable_[irq];
+            writable = 0x7ff;
+            break;
+        case 0x28a0:
+        case 0x28b8:
+            if (write)
+                irq_pending_[irq] |= wdata & lanes & (1u << 5);
+            rdata = irq_pending_[irq];
+            return true;
+        case 0x28a4:
+        case 0x28bc:
+            if (write)
+                irq_pending_[irq] &= ~(wdata & lanes & 0x7ff);
+            rdata = 0;
+            return true;
+        case 0x2c00: // ARM reset and video mode.
             reg = &arm_video_control_;
             writable = 0xff01;
             break;
         default:
-            return false;
+            if (offset >= 0x3000 && offset < 0x3200) {
+                reg = &coefficients_[(offset - 0x3000) / 4];
+                writable = 0xfff8;
+            } else if (offset >= 0x3200 && offset < 0x3300) {
+                reg = &addresses_[(offset - 0x3200) / 4];
+                writable = 0xffff;
+            } else if (offset >= 0x3400 && offset < 0x3c00) {
+                reg = &program_[(offset - 0x3400) / 4];
+                writable = 0xffff;
+            } else {
+                return false;
+            }
+            break;
         }
         if (write) {
-            const uint32_t lanes = ((mask & 1) ? 0xffu : 0u) | ((mask & 2) ? 0xff00u : 0u);
             const uint32_t selected = lanes & writable;
             *reg = (*reg & ~selected) | (wdata & selected);
         }
@@ -288,6 +356,7 @@ int main(int argc, char** argv) {
     bool read_pending = false;
     uint32_t read_word = 0;
     uint32_t rtc_phase = 0;
+    uint32_t aica_phase = 0;
     uint32_t pvr_phase = 0;
     uint32_t last_retired = 0xa0000000;
     uint32_t highest_rom_word = 0;
@@ -322,6 +391,12 @@ int main(int argc, char** argv) {
         cpu.rtc_tick = rtc_phase >= cpu_hz;
         if (cpu.rtc_tick)
             rtc_phase -= cpu_hz;
+        aica_phase += aica_sample_hz;
+        if (aica_phase >= cpu_hz) {
+            aica_phase -= cpu_hz;
+            aica.tick();
+        }
+        cpu.holly_external_level = aica.interrupt() ? 2 : 0;
         cpu.ext_mem_rvalid = read_pending;
         cpu.ext_mem_rdata = read_word;
         cpu.g2_ready = 0;

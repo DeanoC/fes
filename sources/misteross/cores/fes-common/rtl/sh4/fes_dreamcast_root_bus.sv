@@ -7,6 +7,7 @@ module fes_dreamcast_root_bus (
     input  logic [31:0] reg_wdata,
     output logic        reg_selected, reg_rvalid,
     output logic [31:0] reg_rdata,
+    input  logic [4:0]  g2_fifo_status,
     input  logic [21:0] normal_event,
     input  logic [3:0]  external_level,
     input  logic [31:0] error_event,
@@ -19,7 +20,7 @@ module fes_dreamcast_root_bus (
     output logic        pvr_dma_trigger, g2_dma_trigger
 );
     localparam logic [28:2] DBREQM = 27'h017da10, BAVLWC = 27'h017da11, C2DPRYC = 27'h017da12,
-                            C2DMAXL = 27'h017da13, SBREV = 27'h017da27, RBSPLT = 27'h017da28,
+                            C2DMAXL = 27'h017da13, FFST = 27'h017da23, SBREV = 27'h017da27, RBSPLT = 27'h017da28,
                             RESERVED_ZERO_A4 = 27'h017da29, RESERVED_ZERO_AC = 27'h017da2b,
                             ISTNRM = 27'h017da40, ISTEXT = 27'h017da41, ISTERR = 27'h017da42,
                             IML2NRM = 27'h017da44, IML2EXT = 27'h017da45, IML2ERR = 27'h017da46,
@@ -34,7 +35,7 @@ module fes_dreamcast_root_bus (
     logic write_reg, clear_normal, clear_error;
 
     // The reserved initialization slots acknowledge accesses without state.
-    assign reg_selected = reg_address inside {DBREQM, BAVLWC, C2DPRYC, C2DMAXL, SBREV, RBSPLT,
+    assign reg_selected = reg_address inside {DBREQM, BAVLWC, C2DPRYC, C2DMAXL, FFST, SBREV, RBSPLT,
                                               RESERVED_ZERO_A4, RESERVED_ZERO_AC, ISTNRM, ISTEXT, ISTERR, IML2NRM, IML2EXT, IML2ERR,
                                               IML4NRM, IML4EXT, IML4ERR, IML6NRM, IML6EXT, IML6ERR,
                                               PDTNRM, PDTEXT, G2DTNRM, G2DTEXT};
@@ -58,6 +59,7 @@ module fes_dreamcast_root_bus (
             BAVLWC: reg_rdata <= {27'b0, bavl_wait};
             C2DPRYC: reg_rdata <= {28'b0, c2_priority};
             C2DMAXL: reg_rdata <= {30'b0, c2_max_burst};
+            FFST: reg_rdata <= {27'b0, g2_fifo_status};
             SBREV: reg_rdata <= 32'hb;
             RBSPLT: reg_rdata <= {root_bus_split, 31'b0};
             ISTNRM: reg_rdata <= {|error_status, |external_level, 8'b0, normal_status};

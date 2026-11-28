@@ -487,6 +487,8 @@ slots at 0x005f68a4 and 0x005f68ac acknowledge writes without state.
 SB_DBREQM defers new Holly DMA requests while an accepted unit drains.
 The diagnostic exports the wait, priority, burst and split fields for a
 physical bus bridge. It uses a fixed-width ready/valid transport.
+Holly's SB_FFST reports pending G2 writes and the destination DMA channel.
+Programmed AICA writes also assert the AICA bit until the endpoint accepts them.
 The shared interrupt block latches normal and error events, observes
 external interrupt levels, and encodes the highest enabled Holly interrupt
 level for the SH7091. G2 and PVR DMA consume their trigger mask outputs.
@@ -656,8 +658,9 @@ make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.
 The probe uses fixed memory wait states. Its PVR memory endpoint models
 the 8 MiB VRAM, both address layouts, and palette RAM. Its G2 endpoint supplies modem
 identification, reset, and power-on self-test registers for a disconnected
-line. The AICA endpoint provides wave RAM and the master, ARM reset and video
-control registers. Audio playback and ARM execution require a sound engine.
+line. The AICA endpoint provides wave RAM, master and video control, ARM
+reset, DSP configuration storage, and sample-clocked timers and IRQs.
+Audio playback, DSP execution, and ARM execution require a sound engine.
 The GD-ROM endpoint and other G2 devices require their own models.
 `BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator
