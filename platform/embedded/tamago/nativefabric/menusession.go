@@ -424,13 +424,12 @@ func (m *menuFrameMemory) Write(offset uint64, data []byte) error {
 	if !m.ready || len(data) == 0 || len(data) > 4*5120 || offset != base+m.written || m.written+uint64(len(data)) > 3686400 {
 		return errors.New("native menu: write outside sequential spare slot")
 	}
-	if err := s.check(s.operationContext); err != nil {
-		return err
-	}
+	// The presenter's menuMemory.Write brackets this bounded copy with
+	// the session's live ownership check on both sides.
 	copy(s.verifier.menuExpected[offset:offset+uint64(len(data))], data)
 	copy(s.bytes[offset:offset+uint64(len(data))], data)
 	m.written += uint64(len(data))
-	return s.check(s.operationContext)
+	return nil
 }
 func (m *menuFrameMemory) Publish() error {
 	s := m.session

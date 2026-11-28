@@ -75,6 +75,7 @@ func TestProgramMenuServicesPendingUSBThroughSlowFrame(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Unix(100, 0)
+			f.s.state.menu.limits.Now = func() time.Time { return now }
 			cpu := &menuInputClockCPU{f.cpu, &now}
 			session := f.s.state.menu.session
 			session.bridges.cpu, session.port.cpu = cpu, cpu

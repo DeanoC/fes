@@ -224,11 +224,9 @@ func (o *menuOperation) check() error {
 	if err := o.m.context.Err(); err != nil {
 		return err
 	}
-	now := o.m.limits.Now()
-	if now.Before(o.last) || now.Sub(o.start) >= o.timeout {
-		return ErrReaderLimit
+	if err := o.checkTime(); err != nil {
+		return err
 	}
-	o.last = now
 	if o.m.hooks.Memory.Size() != MenuArenaBytes {
 		return ErrReaderIdentity
 	}
@@ -242,9 +240,16 @@ func (o *menuOperation) check() error {
 	if err := o.m.context.Err(); err != nil {
 		return err
 	}
-	now = o.m.limits.Now()
-	if now.Before(o.last) || now.Sub(o.start) >= o.timeout {
-		return ErrReaderLimit
+	return o.checkTime()
+}
+
+func (o *menuOperation) checkTime() error {
+	now := o.m.limits.Now()
+	if now.Before(o.last) {
+		return fmt.Errorf("%w: clock moved backwards by %s", ErrReaderLimit, o.last.Sub(now))
+	}
+	if elapsed := now.Sub(o.start); elapsed >= o.timeout {
+		return fmt.Errorf("%w: %s deadline %s, elapsed %s, copied %d bytes, polls %d", ErrReaderLimit, o.failure.Stage, o.timeout, elapsed, o.failure.CopiedBytes, o.failure.Polls)
 	}
 	o.last = now
 	return nil
