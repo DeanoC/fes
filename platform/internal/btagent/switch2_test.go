@@ -675,8 +675,8 @@ func TestSwitch2AgentStopPairingCancelsInFlightBond(t *testing.T) {
 	waitCond(t, "in-flight switch2 bond aborted", func() bool {
 		return !a.switch2.IsConnected(sw2Addr) && a.switch2.ConnectingCount() == 0
 	})
-	if a.switch2.IsBonded(sw2Addr) || len(a.snapshot().Devices) != 0 {
-		t.Fatalf("expected no Switch 2 bond or status entry after aborted pairing, got bonded=%v devices=%+v", a.switch2.IsBonded(sw2Addr), a.snapshot().Devices)
+	if _, bonded := a.switch2.BondedRecord(sw2Addr); bonded || len(a.snapshot().Devices) != 0 {
+		t.Fatalf("expected no Switch 2 bond or status entry after aborted pairing, got bonded=%v devices=%+v", bonded, a.snapshot().Devices)
 	}
 	reloaded, err := newSwitch2Store(storePath).load()
 	if err != nil || len(reloaded) != 0 {
@@ -767,6 +767,105 @@ func TestSwitch2ManagerSerializeSaveAndForget(t *testing.T) {
 	if err != nil || len(finalLoaded) != 0 {
 		t.Fatalf("expected empty store after forget, got (%v, %v)", finalLoaded, err)
 	}
+}
+
+func TestSwitch2AgentRebondAndReconnectAdapterGuards(t *testing.T) {
+	const sw2Addr = "AA:BB:CC:DD:EE:01"
+	const localAdapterMAC = "00:1A:7D:DA:71:13"
+	const otherHostMAC = "11:22:33:44:55:66"
+	const adapterPath = "/org/bluez/hci0"
+	const devPath = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01"
+
+	newAgent := func(storedAdapter string) (*agent, func() int, chan struct{}) {
+		var mu sync.Mutex
+		dials := 0
+		dialed := make(chan struct{}, 4)
+		mgr := &switch2Manager{
+			store: newSwitch2Store(filepath.Join(t.TempDir(), "switch2.json")),
+			bonded: map[string]switch2BondRecord{
+				sw2Addr: {
+					Address:        sw2Addr,
+					AdapterAddress: storedAdapter,
+					AddressType:    "public",
+					Name:           switch2ProName,
+					ProductID:      switch2ProProductID,
+				},
+			},
+			sessions:   map[string]*switch2ActiveSession{},
+			connecting: map[string]context.CancelFunc{},
+			dial: func(ctx context.Context, adapterMAC, deviceMAC, addrType string, timeout time.Duration) (switch2Conn, string, error) {
+				mu.Lock()
+				dials++
+				mu.Unlock()
+				dialed <- struct{}{}
+				<-ctx.Done()
+				return nil, "", ctx.Err()
+			},
+			newGamepad: func(path string) (switch2Gamepad, error) {
+				return newMockSwitch2Gamepad(), nil
+			},
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		a := &agent{
+			bluezOwner:             ":1.1",
+			reconnectCtx:           ctx,
+			pairingCtx:             ctx,
+			adapters:               map[string]adapterInfo{adapterPath: {Path: adapterPath, Address: localAdapterMAC, Powered: true}},
+			switch2PausedDiscovery: map[string]bool{},
+			switch2:                mgr,
+		}
+		dialCount := func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return dials
+		}
+		return a, dialCount, dialed
+	}
+
+	pairingAdv := switch2Adv{VendorID: nintendoVendorID, ProductID: switch2ProProductID, PairingMode: true}
+	otherWakeAdv := switch2Adv{VendorID: nintendoVendorID, ProductID: switch2ProProductID, Wake: true, ReconnectMAC: otherHostMAC}
+	ourWakeAdv := switch2Adv{VendorID: nintendoVendorID, ProductID: switch2ProProductID, Wake: true, ReconnectMAC: localAdapterMAC}
+	dev := devInfo{Path: devPath, Address: sw2Addr, AddressType: "public", Name: switch2ProName}
+
+	t.Run("stored pad advertising PairingMode outside pairing window is ignored", func(t *testing.T) {
+		a, dialCount, _ := newAgent(localAdapterMAC)
+		a.actSwitch2(context.Background(), dev, pairingAdv)
+		if n := dialCount(); n != 0 || a.switch2.ConnectingCount() != 0 {
+			t.Fatalf("expected no re-bond dial outside pairing window (dials=%d connecting=%d)", n, a.switch2.ConnectingCount())
+		}
+	})
+
+	t.Run("wake advertisement for another host MAC is ignored", func(t *testing.T) {
+		a, dialCount, _ := newAgent(localAdapterMAC)
+		a.actSwitch2(context.Background(), dev, otherWakeAdv)
+		if n := dialCount(); n != 0 || a.switch2.ConnectingCount() != 0 {
+			t.Fatalf("expected no dial for other host wake MAC (dials=%d connecting=%d)", n, a.switch2.ConnectingCount())
+		}
+	})
+
+	t.Run("wake advertisement on mismatched stored adapter MAC is ignored", func(t *testing.T) {
+		a, dialCount, _ := newAgent(otherHostMAC)
+		a.actSwitch2(context.Background(), dev, ourWakeAdv)
+		if n := dialCount(); n != 0 || a.switch2.ConnectingCount() != 0 {
+			t.Fatalf("expected no dial when stored adapter mismatches (dials=%d connecting=%d)", n, a.switch2.ConnectingCount())
+		}
+		a.trySwitch2Reconnect(context.Background())
+		if n := dialCount(); n != 0 || a.switch2.ConnectingCount() != 0 {
+			t.Fatalf("expected trySwitch2Reconnect to skip mismatched adapter (dials=%d connecting=%d)", n, a.switch2.ConnectingCount())
+		}
+	})
+
+	t.Run("wake advertisement matching local and stored adapter dials without pairing window", func(t *testing.T) {
+		a, _, dialed := newAgent(localAdapterMAC)
+		a.actSwitch2(context.Background(), dev, ourWakeAdv)
+		select {
+		case <-dialed:
+		case <-time.After(time.Second):
+			t.Fatal("expected wake reconnect dial when ReconnectMAC and stored AdapterAddress match local adapter")
+		}
+		a.switch2.CancelConnecting()
+	})
 }
 
 func waitCond(t *testing.T, label string, cond func() bool) {

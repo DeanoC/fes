@@ -825,8 +825,9 @@ func (a *agent) actSwitch2(ctx context.Context, dev devInfo, adv switch2Adv) {
 	if addr == "" || a.switch2.IsConnected(addr) || a.switch2.IsConnecting(addr) {
 		return
 	}
-	bonded := a.switch2.IsBonded(addr)
-	if !bonded && (!a.pairingActive(a.clock()) || !adv.PairingMode) {
+	rec, bonded := a.switch2.BondedRecord(addr)
+	wantBond := adv.PairingMode || !bonded
+	if wantBond && (!adv.PairingMode || !a.pairingActive(a.clock())) {
 		return
 	}
 	adapterPath := path.Dir(dev.Path)
@@ -834,12 +835,19 @@ func (a *agent) actSwitch2(ctx context.Context, dev devInfo, adv switch2Adv) {
 	if !ok || adapter.Address == "" {
 		return
 	}
+	if !wantBond {
+		if !strings.EqualFold(adv.ReconnectMAC, adapter.Address) {
+			return
+		}
+		if rec.AdapterAddress != "" && !strings.EqualFold(rec.AdapterAddress, adapter.Address) {
+			return
+		}
+	}
 	a.pauseDiscoveryForSwitch2(ctx, adapterPath)
 	workerCtx := a.reconnectCtx
 	if workerCtx == nil {
 		workerCtx = ctx
 	}
-	wantBond := adv.PairingMode || !bonded
 	var pairCtx context.Context
 	if wantBond {
 		pairCtx = a.pairingCtx
@@ -886,15 +894,12 @@ func (a *agent) trySwitch2Reconnect(ctx context.Context) {
 		if info.Address == "" || !info.Powered {
 			continue
 		}
-		if rec.AdapterAddress != "" && strings.EqualFold(info.Address, rec.AdapterAddress) {
-			chosen = info
-			found = true
-			break
+		if rec.AdapterAddress != "" && !strings.EqualFold(info.Address, rec.AdapterAddress) {
+			continue
 		}
-		if !found {
-			chosen = info
-			found = true
-		}
+		chosen = info
+		found = true
+		break
 	}
 	if !found {
 		return

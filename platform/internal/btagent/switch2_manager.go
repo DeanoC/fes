@@ -81,15 +81,15 @@ func newSwitch2Manager(store *switch2Store, events chan switch2Event) *switch2Ma
 	}
 }
 
-func (m *switch2Manager) IsBonded(addr string) bool {
+func (m *switch2Manager) BondedRecord(addr string) (switch2BondRecord, bool) {
 	if m == nil {
-		return false
+		return switch2BondRecord{}, false
 	}
 	addr = strings.ToUpper(strings.TrimSpace(addr))
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, ok := m.bonded[addr]
-	return ok
+	rec, ok := m.bonded[addr]
+	return rec, ok
 }
 
 func (m *switch2Manager) IsConnected(addr string) bool {
