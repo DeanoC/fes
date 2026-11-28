@@ -185,6 +185,49 @@ def c64_blank_d64(name: str = "FES TEST", disk_id: bytes = b"FE") -> bytes:
     return bytes(image)
 
 
+def c64_basic(lines: list[tuple[int, bytes]]) -> bytes:
+    """A tokenised BASIC program as a PRG file, loaded at $0801."""
+    out, address = bytearray(), 0x0801
+    for number, body in lines:
+        address += 4 + len(body) + 1
+        out += struct.pack("<HH", address, number) + body + b"\x00"
+    return struct.pack("<H", 0x0801) + bytes(out) + b"\x00\x00"
+
+
+C64_PROGRAM_SECTORS = (0, 10, 20, 9)  # track 17, the 1541's interleave of 10
+
+
+def c64_program_d64(message: str = "FES DISK OK") -> bytes:
+    """A formatted D64, "FES PROGRAM" with its own disk ID, holding one
+    four-block PRG, "FES": thirteen 60-character
+    REM lines, then a line that prints `message`. RUN reaches the print only
+    when every block of the file was read in order, and the directory shows
+    660 blocks free (664 on the blank disk). The ID differs from the blank
+    disk's, as two real disks' would, so the drive sees a new disk."""
+    lines = [(n, b"\x8F" + b"X" * 60) for n in range(1, 14)]  # REM
+    lines.append((100, b'\x99"' + message.encode("ascii") + b'"'))  # PRINT
+    prg = c64_basic(lines)
+    blocks = [prg[i:i + 254] for i in range(0, len(prg), 254)]
+    assert len(blocks) == len(C64_PROGRAM_SECTORS), len(blocks)
+    image = bytearray(c64_blank_d64("FES PROGRAM", b"PR"))
+
+    def offset(track: int, sector: int) -> int:
+        return 256 * (sum(C64_TRACK_SECTORS[:track - 1]) + sector)
+    for n, (sector, data) in enumerate(zip(C64_PROGRAM_SECTORS, blocks)):
+        link = bytes([17, C64_PROGRAM_SECTORS[n + 1]]) if n + 1 < len(blocks) else bytes([0, len(data) + 1])
+        image[offset(17, sector):offset(17, sector) + 256] = (link + data).ljust(256, b"\x00")
+    bam = offset(18, 0)
+    free = int.from_bytes(image[bam + 4 * 17 + 1:bam + 4 * 17 + 4], "little")
+    for sector in C64_PROGRAM_SECTORS:
+        free &= ~(1 << sector)
+    image[bam + 4 * 17:bam + 4 * 17 + 4] = bytes([bin(free).count("1")]) + free.to_bytes(3, "little")
+    entry = bytes([0x82, 17, C64_PROGRAM_SECTORS[0]]) + b"FES".ljust(16, b"\xA0") + bytes(9)
+    entry += struct.pack("<H", len(blocks))
+    directory = offset(18, 1)
+    image[directory + 2:directory + 2 + len(entry)] = entry
+    return bytes(image)
+
+
 def atari_st_blank(label: str = "FES TEST") -> bytes:
     """A 720 KiB data disk laid out as FogCast's own blank ST disk."""
     image = bytearray(737280)
@@ -285,6 +328,7 @@ FIXTURES = {
     "zx81-fes-tape-ok.p": lambda: zx81_p("FES TAPE OK"),
     "spectrum-fes-tape-ok.tap": lambda: spectrum_tap("FES TAPE OK"),
     "c64-fes-blank.d64": c64_blank_d64,
+    "c64-fes-program.d64": c64_program_d64,
     "atari-st-fes-blank.st": atari_st_blank,
     "plus3-fes-blank.dsk": plus3_blank_dsk,
     "trdos-fes-blank.trd": trdos_blank_trd,
