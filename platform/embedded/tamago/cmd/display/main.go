@@ -42,6 +42,10 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	screen, err := board.OpenDisplay(1280, 720, memory)
+	if err != nil {
+		panic(err)
+	}
 	if spec, enabled, err := adv7513.ParseHDMISpec(expectedHDMIBus, expectedHDMIClockHz, expectedHDMIAddr, expectedHDMIAudio); err != nil {
 		panic(err)
 	} else if enabled {
@@ -63,10 +67,6 @@ func main() {
 			defer qCancel()
 			_ = dev.Quiesce(qCtx)
 		}()
-	}
-	screen, err := board.OpenDisplay(1280, 720, memory)
-	if err != nil {
-		panic(err)
 	}
 	frame := image.NewRGBA(image.Rect(0, 0, 1280, 720))
 	pattern(frame, false)

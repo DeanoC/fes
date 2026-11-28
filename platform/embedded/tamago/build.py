@@ -106,6 +106,7 @@ def profile_constants(profile):
             raise ValueError("SD requires the explicit owned PIO/DMA service and qualified 200 MHz input")
         if (profile["usb_phy_clock_hz"] != 0 or profile["network"] is not None or
                 profile["display"] is not None or profile["fpga_probe"] is not None or
+                profile.get("hdmi_i2c") is not None or
                 any(handoff[k] for k in ("usb_platform_ready", "ethernet_platform_ready", "display_platform_ready"))):
             raise ValueError("initial closed-bridge SD ownership excludes other active device profiles")
     usb_frequency = number("usb_phy_clock_hz")
@@ -288,12 +289,13 @@ def hdmi_option(program, profile, selected, tenfoot, bus, clock_hz=0, addr='', a
     still driven by the FPGA HDMI_I2C_SCL/HDMI_I2C_SDA initializer.
 
     `fpgaload` builds only from the byte-exact shipped `nano/sd-profile.json` or
-    `nano/sd-dma-profile.json` (both omit `hdmi_i2c`), so every `fpgaload
-    --hdmi-*` opt-in is intentionally dormant and refused here or by that
-    byte-exact profile pin in `build()` until a source-derived HPS-I2C routed SD
-    profile ships (matching `network_runtime_options`). `display --hdmi-*`
-    accepts any schema-8 profile declaring `hdmi_i2c`. `tests/test_tamago_hdmi_build.py`
-    pins this dormancy; see `adv7513/README.md`.
+    `nano/sd-dma-profile.json` (both omit `hdmi_i2c`), and `profile_constants`
+    excludes `hdmi_i2c` alongside closed-bridge `sd_control` (matching
+    `network_runtime_options`), so every `fpgaload --hdmi-*` opt-in is
+    intentionally dormant and refused until a source-derived HPS-I2C routed SD
+    profile ships. `display --hdmi-*` requires a display-enabled schema-8
+    profile declaring `hdmi_i2c`. `tests/test_tamago_hdmi_build.py` pins this
+    dormancy; see `adv7513/README.md`.
     """
     if clock_hz is None:
         clock_hz = 0
@@ -311,6 +313,8 @@ def hdmi_option(program, profile, selected, tenfoot, bus, clock_hz=0, addr='', a
         raise ValueError('--hdmi-bus must be an integer in [0, 4]')
     if program != 'display' and (program != 'fpgaload' or selected is not True or tenfoot is not True):
         raise ValueError('--hdmi-bus requires Nano display or fpgaload with --selected-programs and --tenfoot-serial')
+    if program == 'display' and (not isinstance(profile, dict) or not isinstance(profile.get('display'), dict)):
+        raise ValueError('--hdmi-bus with display requires a display-enabled firmware profile')
     if not 0 <= bus <= 4:
         raise ValueError('--hdmi-bus must be integer index in [0, 4]')
     if clock_hz != 0 and not 2_000_000 <= clock_hz <= 400_000_000:

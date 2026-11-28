@@ -42,6 +42,13 @@ def _display_profile():
     return p
 
 
+def _no_sd_profile():
+    p = _shipped_sd_profile()
+    p['sd_control'] = None
+    p['sd_input_clock_hz'] = 0
+    return p
+
+
 def _routed(profile, bus=0):
     p = copy.deepcopy(profile)
     p['hdmi_i2c'] = {'owner': 'hps-i2c', 'bus': bus, 'fpga_i2c_excluded': True}
@@ -65,13 +72,21 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.hdmi_option('fpgaload', with_none, True, True, 0, 0, '', False)
 
-        # Full schema-8 routed profiles succeed end-to-end through BOTH profile_constants and hdmi_option.
+        # Closed-bridge SD ownership excludes hdmi_i2c alongside sd_control.
         routed_sd = _routed(shipped, bus=4)
-        self.assertEqual(len(build.profile_constants(routed_sd)), 9)
+        with self.assertRaisesRegex(ValueError, 'closed-bridge SD ownership'):
+            build.profile_constants(routed_sd)
+
+        # Without exclusive sd_control, full schema-8 routed profiles pass profile_constants.
+        routed_no_sd = _routed(_no_sd_profile(), bus=4)
+        self.assertEqual(len(build.profile_constants(routed_no_sd)), 9)
         self.assertEqual(
-            build.hdmi_option('fpgaload', routed_sd, True, True, 4, 100_000_000, '0X3D', True),
+            build.hdmi_option('fpgaload', routed_no_sd, True, True, 4, 100_000_000, '0X3D', True),
             (4, 100_000_000, '0x3d', True),
         )
+        # display --hdmi-* rejects routed profiles lacking an active display block.
+        with self.assertRaisesRegex(ValueError, 'display-enabled'):
+            build.hdmi_option('display', routed_no_sd, False, False, 4, 0, '', False)
 
         routed_disp = _routed(_display_profile(), bus=0)
         self.assertEqual(len(build.profile_constants(routed_disp)), 9)
@@ -90,25 +105,27 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
             {'owner': 'hps-i2c', 'bus': True, 'fpga_i2c_excluded': True},
             {'owner': 'hps-i2c', 'bus': 0, 'fpga_i2c_excluded': False},
         ]
+        disp_base = _display_profile()
         for hdmi_cfg in bad_profiles:
             with self.subTest(hdmi_i2c=hdmi_cfg):
-                p = copy.deepcopy(shipped)
+                p = copy.deepcopy(disp_base)
                 p['hdmi_i2c'] = hdmi_cfg
                 with self.assertRaises(ValueError):
                     build.profile_constants(p)
 
-        unknown_key = copy.deepcopy(shipped)
+        unknown_key = copy.deepcopy(disp_base)
         unknown_key['unexpected_extra'] = True
         with self.assertRaises(ValueError):
             build.profile_constants(unknown_key)
 
     def test_hdmi_option_rejects_bad_programs_flags_and_mismatches(self):
         build = _load_build()
-        routed0 = _routed(_shipped_sd_profile(), bus=0)
+        routed0 = _routed(_display_profile(), bus=0)
         bad_cases = [
             ('probe', routed0, True, True, 0, 0, '', False),
             ('fpgaload', routed0, False, True, 0, 0, '', False),
             ('fpgaload', routed0, True, False, 0, 0, '', False),
+            ('display', _routed(_no_sd_profile(), bus=0), False, False, 0, 0, '', False),
             ('display', routed0, False, False, None, 100_000_000, '', False),
             ('display', routed0, False, False, None, 0, '0x39', False),
             ('display', routed0, False, False, None, 0, '', True),
@@ -121,7 +138,7 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
             ('display', routed0, False, False, 0, 0, '0x38', False),
             ('display', routed0, False, False, 0, 0, 'nothex', False),
             ('display', routed0, False, False, 0, 0, '', 'yes'),
-            ('fpgaload', _routed(_shipped_sd_profile(), bus=1), True, True, 0, 0, '', False),
+            ('fpgaload', _routed(_display_profile(), bus=1), True, True, 0, 0, '', False),
         ]
         for args in bad_cases:
             with self.subTest(args=args):
@@ -143,7 +160,7 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
         with_none['hdmi_i2c'] = None
         self.assertEqual(build.hdmi_profile_constants(with_none), disabled)
 
-        routed = _routed(shipped, bus=2)
+        routed = _routed(_display_profile(), bus=2)
         self.assertEqual(
             build.hdmi_profile_constants(routed),
             {
@@ -181,21 +198,30 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
         ]
         for sd_adma2, profile_file in profile_paths:
             shipped = json.loads(profile_file.read_text())
+            # Route 1: shipped SD profiles omit hdmi_i2c, so --hdmi-* fails closed.
             with self.subTest(sd_adma2=sd_adma2, route='shipped'):
                 build.profile_constants(shipped)
                 self.assertEqual(build.hdmi_profile_constants(shipped), disabled)
                 with self.assertRaisesRegex(ValueError, 'dormant'):
                     build.hdmi_option('fpgaload', shipped, True, True, 0, 0, '', False)
 
-            routed = _routed(shipped, bus=0)
-            build.profile_constants(routed)
+            # Route 2: adding hdmi_i2c beside sd_control violates closed-bridge SD ownership.
+            with self.subTest(sd_adma2=sd_adma2, route='sd exclusion'):
+                with self.assertRaisesRegex(ValueError, 'closed-bridge SD ownership'):
+                    build.profile_constants(_routed(shipped, bus=0))
+
+            # Route 3: clearing sd_control passes schema & option checks, then fails build().
+            routed_no_sd = _routed(shipped, bus=0)
+            routed_no_sd['sd_control'] = None
+            routed_no_sd['sd_input_clock_hz'] = 0
+            build.profile_constants(routed_no_sd)
             self.assertEqual(
-                build.hdmi_option('fpgaload', routed, True, True, 0, 100_000_000, '0x39', False),
+                build.hdmi_option('fpgaload', routed_no_sd, True, True, 0, 100_000_000, '0x39', False),
                 (0, 100_000_000, '0x39', False),
             )
             with tempfile.TemporaryDirectory() as tmp:
-                profile_path = Path(tmp) / 'routed-sd-profile.json'
-                profile_path.write_text(json.dumps(routed))
+                profile_path = Path(tmp) / 'routed-no-sd-profile.json'
+                profile_path.write_text(json.dumps(routed_no_sd))
                 output = Path(tmp) / 'never-built'
                 args = argparse.Namespace(
                     interactive=False, disk=None, qemu=None, display=None,
@@ -207,8 +233,9 @@ class TamagoHDMIBuildOptionTests(unittest.TestCase):
                     hps_first_project=Path(tmp), output=output,
                 )
                 with self.subTest(sd_adma2=sd_adma2, route='build pin'):
+                    expected_err = 'sd-adma2' if sd_adma2 else 'source-derived serial/SD profile'
                     with mock.patch.dict(os.environ, {'FES_EXPERIMENTAL_DE25_EMBEDDED': '1'}):
-                        with self.assertRaisesRegex(ValueError, 'source-derived serial/SD profile'):
+                        with self.assertRaisesRegex(ValueError, expected_err):
                             build.build(args)
                     self.assertFalse(output.exists())
 
