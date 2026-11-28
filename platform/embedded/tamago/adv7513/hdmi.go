@@ -191,8 +191,9 @@ type HDMIController struct {
 	dev *Device
 	cfg BringUpConfig
 
-	mu      sync.Mutex
-	summary DisplaySummary
+	mu            sync.Mutex
+	summary       DisplaySummary
+	pendingReinit bool
 }
 
 // NewHDMIController wraps dev for thread-safe bring-up and hotplug supervision.
@@ -212,6 +213,7 @@ func (c *HDMIController) BringUp(ctx context.Context) (DisplaySummary, error) {
 		return DisplaySummary{}, err
 	}
 	c.summary = summary
+	c.pendingReinit = false
 	return summary, nil
 }
 
@@ -223,7 +225,8 @@ func (c *HDMIController) Summary() DisplaySummary {
 }
 
 // PollHotplug samples live ADV7513 link status and re-runs BringUpMenu720p60 on
-// an HPD or MonitorSense rising edge, or when the PLL loses lock while a sink is present.
+// an HPD or MonitorSense rising edge, a preserved failed reinit, or when the
+// PLL loses lock while MonitorSense is present.
 func (c *HDMIController) PollHotplug(ctx context.Context) (DisplaySummary, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -231,11 +234,17 @@ func (c *HDMIController) PollHotplug(ctx context.Context) (DisplaySummary, bool,
 	if err != nil {
 		return c.summary, false, err
 	}
+	hpdRise := !c.summary.Status.HPD && st.HPD
+	senseRise := !c.summary.Status.MonitorSense && st.MonitorSense
+	if (!st.HPD && !st.MonitorSense) || (c.summary.Status.MonitorSense && !st.MonitorSense) {
+		c.pendingReinit = false
+	}
+	if hpdRise || senseRise {
+		c.pendingReinit = true
+	}
 	// InitMenu720p60 writes Power2HpdAlwaysHigh, so HPD may already read true
-	// before a sink connects; also treat MonitorSense rising edge as hotplug.
-	needReinit := (!c.summary.Status.HPD && st.HPD) ||
-		(!c.summary.Status.MonitorSense && st.MonitorSense) ||
-		((st.HPD || st.MonitorSense) && !st.PLLLocked)
+	// before a sink connects; gate PLL-loss retry strictly on MonitorSense.
+	needReinit := c.pendingReinit || (st.MonitorSense && !st.PLLLocked)
 	if needReinit {
 		summary, err := c.dev.BringUpMenu720p60(ctx, c.cfg)
 		if err != nil {
@@ -244,6 +253,7 @@ func (c *HDMIController) PollHotplug(ctx context.Context) (DisplaySummary, bool,
 			return c.summary, false, err
 		}
 		c.summary = summary
+		c.pendingReinit = false
 		return summary, true, nil
 	}
 	c.summary.Status = st
@@ -261,6 +271,10 @@ func (c *HDMIController) StartPolling(ctx context.Context, interval time.Duratio
 	if interval <= 0 {
 		interval = defaultHotplugInterval
 	}
+	attemptTimeout := interval
+	if attemptTimeout < defaultHotplugInterval {
+		attemptTimeout = defaultHotplugInterval
+	}
 	pollCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -272,7 +286,7 @@ func (c *HDMIController) StartPolling(ctx context.Context, interval time.Duratio
 			case <-pollCtx.Done():
 				return
 			case <-ticker.C:
-				attemptCtx, attemptCancel := context.WithTimeout(pollCtx, interval)
+				attemptCtx, attemptCancel := context.WithTimeout(pollCtx, attemptTimeout)
 				summary, reinit, err := c.PollHotplug(attemptCtx)
 				attemptCancel()
 				if pollCtx.Err() != nil {
@@ -300,6 +314,7 @@ func (c *HDMIController) Quiesce(ctx context.Context) error {
 	if err := c.dev.Quiesce(ctx); err != nil {
 		return err
 	}
+	c.pendingReinit = false
 	c.summary.Connected = false
 	c.summary.Status.PoweredUp = false
 	return nil

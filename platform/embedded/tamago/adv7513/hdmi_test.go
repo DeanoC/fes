@@ -327,3 +327,113 @@ func TestHDMIControllerMonitorSenseHotplugAndPolling(t *testing.T) {
 		t.Fatalf("expected MonitorSense hotplug reinit event, got %+v", events)
 	}
 }
+
+type transientWriteFaultBus struct {
+	i2c.Bus
+	mu       sync.Mutex
+	failNext bool
+}
+
+func (b *transientWriteFaultBus) WriteRegByte(ctx context.Context, addr, reg, val uint8) error {
+	b.mu.Lock()
+	fail := b.failNext
+	b.failNext = false
+	b.mu.Unlock()
+	if fail {
+		return i2c.ErrNACK
+	}
+	return b.Bus.WriteRegByte(ctx, addr, reg, val)
+}
+
+func TestHDMIControllerUnpluggedForcedHPDAndTransientRetry(t *testing.T) {
+	ctx := context.Background()
+	edidMem := &edidMemSlave{}
+	copy(edidMem.mem[:], makeSample256EDID())
+	adv := newADVSimSlave(1, edidMem)
+	// Forced HPD high while MonitorSense and PLLLocked are false (no monitor plugged in).
+	adv.regs[adv7513.RegStatus] = adv7513.StatusHPD
+	adv.regs[adv7513.RegPllStatus] = 0
+
+	rawBus, err := newLocalDWBus(adv, edidMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := &transientWriteFaultBus{Bus: rawBus}
+	dev, err := adv7513.New(bus, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl, err := adv7513.NewHDMIController(dev, adv7513.BringUpConfig{EnableAudio48k: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ctrl.BringUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unplugged polls with forced HPD and unlocked PLL must perform zero I2C writes.
+	adv.mu.Lock()
+	adv.history = nil
+	adv.mu.Unlock()
+	for range 3 {
+		s, reinit, err := ctrl.PollHotplug(ctx)
+		if err != nil || reinit || s.Connected {
+			t.Fatalf("unexpected reinit while unplugged: summary=%+v reinit=%v err=%v", s, reinit, err)
+		}
+	}
+	adv.mu.Lock()
+	writes := len(adv.history)
+	adv.mu.Unlock()
+	if writes != 0 {
+		t.Fatalf("expected 0 I2C writes when polling unplugged forced-HPD sink, got %d", writes)
+	}
+
+	// Sink connects with PLL already locked, but first reinit hits a transient I2C NACK.
+	adv.mu.Lock()
+	adv.regs[adv7513.RegStatus] = adv7513.StatusLinkReady
+	adv.regs[adv7513.RegPllStatus] = adv7513.PllLocked
+	adv.mu.Unlock()
+	bus.mu.Lock()
+	bus.failNext = true
+	bus.mu.Unlock()
+
+	if _, reinit, err := ctrl.PollHotplug(ctx); !errors.Is(err, i2c.ErrNACK) || reinit {
+		t.Fatalf("expected transient NACK error without reinit success, got reinit=%v err=%v", reinit, err)
+	}
+
+	// Next poll must still retry because pendingReinit preserved the hotplug edge.
+	s, reinit, err := ctrl.PollHotplug(ctx)
+	if err != nil || !reinit || !s.Connected || !s.EDIDValid {
+		t.Fatalf("expected preserved edge retry to succeed, got summary=%+v reinit=%v err=%v", s, reinit, err)
+	}
+
+	// Steady connected poll should not reinit again.
+	if _, reinit, err := ctrl.PollHotplug(ctx); err != nil || reinit {
+		t.Fatalf("expected steady state after retry, got reinit=%v err=%v", reinit, err)
+	}
+
+	// A failed edge followed by unplugging clears pendingReinit cleanly.
+	adv.mu.Lock()
+	adv.regs[adv7513.RegStatus] = adv7513.StatusHPD
+	adv.mu.Unlock()
+	if _, reinit, err := ctrl.PollHotplug(ctx); err != nil || reinit {
+		t.Fatalf("unplug poll got reinit=%v err=%v", reinit, err)
+	}
+	adv.mu.Lock()
+	adv.regs[adv7513.RegStatus] = adv7513.StatusLinkReady
+	adv.mu.Unlock()
+	bus.mu.Lock()
+	bus.failNext = true
+	bus.mu.Unlock()
+	if _, _, err := ctrl.PollHotplug(ctx); err == nil {
+		t.Fatal("expected injected NACK")
+	}
+	adv.mu.Lock()
+	adv.regs[adv7513.RegStatus] = adv7513.StatusHPD
+	adv.regs[adv7513.RegPllStatus] = 0
+	adv.history = nil
+	adv.mu.Unlock()
+	if s, reinit, err := ctrl.PollHotplug(ctx); err != nil || reinit || s.Connected {
+		t.Fatalf("expected unplug to cancel pending retry, got summary=%+v reinit=%v err=%v", s, reinit, err)
+	}
+}
