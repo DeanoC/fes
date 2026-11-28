@@ -111,13 +111,15 @@ class Fixtures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(conf, "MISTEROSS", Path(tmp)), \
                 mock.patch.object(conf.subprocess, "run", run):
             self.assertEqual(conf.pc386_freedos(), b"disk")
-        (build, build_kw), (mcopy, mcopy_kw) = commands
+        (build, build_kw), *copies = commands
         self.assertEqual(build[1:], ["scripts/build_pc386_freedos_image.py", "--profile", "boot", "--download"])
         self.assertTrue(build_kw["check"])
-        self.assertEqual(mcopy[:2], ["mcopy", "-i"])
-        self.assertTrue(mcopy[2].endswith("@@32256"), "the FAT16 partition at sector 63")
-        self.assertEqual(mcopy[-1], "::FESBEEP.COM")
-        self.assertEqual(mcopy_kw["env"]["SOURCE_DATE_EPOCH"], "1793016000", "the builder's file time")
+        self.assertEqual([mcopy[-1] for mcopy, _ in copies], ["::FESBEEP.COM", "::FESMOUSE.COM"])
+        for mcopy, mcopy_kw in copies:
+            self.assertEqual(mcopy[:2], ["mcopy", "-i"])
+            self.assertTrue(mcopy[2].endswith("@@32256"), "the FAT16 partition at sector 63")
+            self.assertTrue(mcopy_kw["check"])
+            self.assertEqual(mcopy_kw["env"]["SOURCE_DATE_EPOCH"], "1793016000", "the builder's file time")
 
 
 class Spec(unittest.TestCase):
@@ -179,9 +181,7 @@ class Spec(unittest.TestCase):
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
         }
         # Checks not written yet must show as pending, never as covered.
-        pending = {
-            "fes.pc386": ["fes.mouse.relative"],
-        }
+        pending = {}
         spec = conf.load_spec()["cores"]
         self.assertEqual(set(spec), set(declared))
         for core, interfaces in declared.items():
@@ -484,6 +484,48 @@ class Run(unittest.TestCase):
         self.assertEqual(jb + 2 + int.from_bytes(com[jb + 1:jb + 2], "little", signed=True), loop)
         self.assertEqual(int.from_bytes(com[jb - 2:jb], "little"), 40)
         self.assertEqual(com[-5:], bytes([0xB8, 0x00, 0x4C, 0xCD, 0x21]), "exit to DOS")
+
+    def test_fesmouse_com_waits_for_right_and_down_then_exits(self):
+        com = conf.fesmouse_com()
+        org = 0x100
+
+        def at(offset, code):
+            self.assertEqual(com[offset - org:offset - org + len(code)], bytes(code), hex(offset))
+
+        def rel8(offset):
+            return offset + 2 + int.from_bytes(com[offset - org + 1:offset - org + 2], "little", signed=True)
+
+        def word(offset):
+            return int.from_bytes(com[offset - org:offset - org + 2], "little")
+
+        def text(offset):
+            return com[offset - org:com.index(b"$", offset - org)]
+
+        # INT 15h C205 (3-byte packets), C207 (the handler), C200 BH=1 (on), each jc fail.
+        at(0x100, [0xB8, 0x05, 0xC2, 0xB7, 0x03, 0xCD, 0x15])
+        at(0x10B, [0xBB])
+        self.assertEqual(word(0x10C), 0x170, "the handler's offset")
+        at(0x10E, [0xB8, 0x07, 0xC2, 0xCD, 0x15])
+        at(0x115, [0xB8, 0x00, 0xC2, 0xB7, 0x01, 0xCD, 0x15])
+        fail = 0x152
+        self.assertEqual({rel8(o) for o in (0x107, 0x113, 0x11C)}, {fail})
+        self.assertEqual(text(word(fail + 1)), b"MOUSE FAIL\r\n")
+        self.assertEqual(text(word(0x11F)), b"FESMOUSE READY\r\n")
+        # Done when sumx >= 32 (jl) and sumy <= -32 (jg), else until the tick count runs out.
+        sumx, sumy = word(0x131), word(0x138)
+        self.assertEqual((com[0x133 - org], com[0x13A - org]), (0x20, 0xE0))
+        self.assertEqual((com[0x134 - org], com[0x13B - org]), (0x7C, 0x7F))
+        self.assertEqual(text(word(0x13E)), b"MOUSE RIGHT DOWN\r\n")
+        self.assertEqual(word(0x149), 364, "20 s of timer ticks")
+        self.assertEqual(rel8(0x14B), 0x12F, "jb wait")
+        self.assertEqual(text(word(0x14E)), b"MOUSE NONE\r\n")
+        # The handler adds sign-extended X and Y to the two sums, then returns far.
+        self.assertEqual((word(0x184), word(0x196)), (sumx, sumy))
+        self.assertEqual((com[0x17C - org], com[0x18E - org]), (0x10, 0x20), "status X and Y sign bits")
+        self.assertEqual(com[0x19A - org], 0xCB, "retf")
+        self.assertEqual((sumx, sumy), (0x19B, 0x19D))
+        self.assertEqual(com[0x166 - org:0x170 - org], bytes([0x5A, 0xB4, 0x09, 0xCD, 0x21, 0xB8, 0x00, 0x4C,
+                                                                0xCD, 0x21]), "print, exit to DOS")
 
     def test_audio_expectation_records_the_step(self):
         steps = [{"name": "t", "keys": ["enter"], "expect": {"audio": {"tone_hz": 440, "min_rms": 500}}}]
