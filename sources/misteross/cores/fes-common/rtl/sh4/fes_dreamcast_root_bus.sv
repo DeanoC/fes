@@ -49,8 +49,9 @@ module fes_dreamcast_root_bus (
     end
     assign pvr_dma_trigger = |(normal_status & pvr_normal_mask) || |(external_level & pvr_external_mask);
     assign g2_dma_trigger = |(normal_status & g2_normal_mask) || |(external_level & g2_external_mask);
-    assign irq_event = irq_level == 9 ? 12'h2c0 : irq_level == 11 ? 12'h280 :
-                       irq_level == 13 ? 12'h240 : 12'b0;
+    // Holly levels 6, 4 and 2 drive active-low IRL codes 9, 11 and 13.
+    assign irq_event = irq_level == 6 ? 12'h320 : irq_level == 4 ? 12'h360 :
+                       irq_level == 2 ? 12'h3a0 : 12'b0;
 
     always_ff @(posedge clk) begin
         reg_rvalid <= !reset && reg_valid && reg_selected && reg_wstrb == 0;
@@ -100,7 +101,7 @@ module fes_dreamcast_root_bus (
         end else begin
             normal_status <= (normal_status & ~({22{clear_normal}} & reg_wdata[21:0])) | normal_event;
             error_status <= (error_status & ~({32{clear_error}} & reg_wdata)) | error_event;
-            irq_level <= irq_pending[2] ? 4'd9 : irq_pending[1] ? 4'd11 : irq_pending[0] ? 4'd13 : 4'd0;
+            irq_level <= irq_pending[2] ? 4'd6 : irq_pending[1] ? 4'd4 : irq_pending[0] ? 4'd2 : 4'd0;
             if (write_reg) case (reg_address)
                 DBREQM: dbreq_mask <= reg_wdata[0];
                 BAVLWC: bavl_wait <= reg_wdata[4:0];

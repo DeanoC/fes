@@ -507,8 +507,9 @@ physical bus bridge. It uses a fixed-width ready/valid transport.
 Holly's SB_FFST reports pending G2 writes and the destination DMA channel.
 Programmed AICA writes also assert the AICA bit until the endpoint accepts them.
 The shared interrupt block latches normal and error events, observes
-external interrupt levels, and encodes the highest enabled Holly interrupt
-level for the SH7091. G2 and PVR DMA consume their trigger mask outputs.
+external interrupt levels, and selects the highest enabled Holly interrupt
+level for the SH7091. Levels 6, 4 and 2 present INTEVT `0x320`, `0x360`
+and `0x3a0`, respectively. G2 and PVR DMA consume their trigger mask outputs.
 Physical MPX timing remains board integration work.
 
 ## Memory contract

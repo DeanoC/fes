@@ -71,16 +71,16 @@ module fes_dreamcast_root_bus_tb (input logic clk, output logic finished);
         access('h5f6938, 4'hf, 'h1000_0000);
         access('h5f6940, 4'hf, 'h0008_0000);
         access('h5f6954, 4'hf, 2);
-        assert (irq_level == 9 && irq_event == 'h2c0 && pvr_dma_trigger && g2_dma_trigger);
+        assert (irq_level == 6 && irq_event == 'h320 && pvr_dma_trigger && g2_dma_trigger);
         access('h5f6908, 4'hf, 'h1000_0000);
         access('h5f6908, 0, 0);
-        assert (irq_level == 11 && irq_event == 'h280);
+        assert (irq_level == 4 && irq_event == 'h360);
         access('h5f6904, 4'hf, '1);
         access('h5f6904, 0, 2);
-        assert (irq_level == 11 && g2_dma_trigger);
+        assert (irq_level == 4 && g2_dma_trigger);
         external_level = 0;
         access('h5f6900, 0, 'h0008_0000);
-        assert (irq_level == 13 && irq_event == 'h240 && !g2_dma_trigger);
+        assert (irq_level == 2 && irq_event == 'h3a0 && !g2_dma_trigger);
 
         // A simultaneous new event survives acknowledgement of the old one.
         @(negedge clk);

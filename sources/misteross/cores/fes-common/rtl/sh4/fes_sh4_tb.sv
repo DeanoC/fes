@@ -2984,7 +2984,7 @@ module fes_sh4_tb;
             pvr_ready = 0;
         end
         repeat (2) @(negedge clk);
-        assert (bram.holly_irq_level == 9 && bram.holly_irq_event == 'h2c0);
+        assert (bram.holly_irq_level == 6 && bram.holly_irq_event == 'h320);
         wait (bram_retired && bram_retired_pc == 'h46);
         @(negedge clk);
         assert (bram.system_cpu.dmac.count[2] == 0 && bram.system_cpu.dmac.chcr[2][1] &&
@@ -3077,7 +3077,7 @@ module fes_sh4_tb;
                 end
             wait (bram_retired && bram_retired_pc == 'h2e);
             @(negedge clk);
-            assert (!pvr_valid && bram.holly_irq_level == 11 && bram.holly_irq_event == 'h280);
+            assert (!pvr_valid && bram.holly_irq_level == 4 && bram.holly_irq_event == 'h360);
             wait (bram_retired && bram_retired_pc == 'h32);
             @(negedge clk);
             assert (bram_fault == 0 && bram.holly_irq_level == 0 &&
@@ -3096,14 +3096,14 @@ module fes_sh4_tb;
         literal('h00, 1, 'h80);    // Holly level-4 external mask
         emit('h02, 'he002);
         emit('h04, 'h2102);
-        literal('h06, 0, 'h84);    // Supervisor, interrupts enabled
+        literal('h06, 0, 'h84);    // Supervisor, IMASK below Holly level 4
         emit('h08, 'h400e);        // LDC R0,SR
         emit('h0a, 'h001b);        // SLEEP
         emit('h0c, 'hea59);        // Resumed instruction
         emit('h0e, 'haffe);
         emit('h10, 'h0009);
         image['h80 >> 2] = 'ha25f_6924; // Area-0 mirror of the Holly mask.
-        image['h84 >> 2] = 'h4000_0000;
+        image['h84 >> 2] = 'h4000_0030;
         literal('h600, 1, 'h610);  // INTEVT
         emit('h602, 'h6c12);
         emit('h604, 'h002b);       // RTE
@@ -3128,7 +3128,7 @@ module fes_sh4_tb;
         wait (bram_retired && bram_retired_pc == 'h0c);
         @(negedge clk);
         assert (bram_fault == 0 && bram.system_cpu.cpu.gpr[10] == 'h59 &&
-                bram.system_cpu.cpu.gpr[12] == 'h280);
+                bram.system_cpu.cpu.gpr[12] == 'h360 && bram.system_cpu.cpu.sr[7:4] == 3);
         bram_reset = 1;
         holly_irq_guest = 0;
 
