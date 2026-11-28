@@ -412,6 +412,8 @@ module fes_sh4_bram_system #(
         logic held_writer, held_texture;
         logic texture_valid, texture_ready, texture_half_offset;
         logic [28:0] texture_address;
+        logic texture_write, texture_invalidate;
+        logic [22:2] texture_write_word;
         logic [28:0] writer_address;
         logic [3:0] writer_mask;
         logic [31:0] writer_data;
@@ -448,6 +450,15 @@ module fes_sh4_bram_system #(
         assign writer_ready = select_writer && pvr_mem_ready;
         assign texture_ready = select_texture && pvr_mem_ready;
         assign pvr_port_ready = !select_writer && !select_texture && pvr_mem_ready;
+
+        // The linear and interleaved apertures alias the same words. Raw TA
+        // direct writes bypass this port and invalidate the cache on acceptance.
+        assign texture_write = pvr_mem_valid && pvr_mem_ready && pvr_mem_write &&
+                               (pvr_mem_address[28:23] inside {6'h08, 6'h0a});
+        assign texture_write_word = pvr_mem_address[24] ?
+                                    {pvr_mem_address[21:2], pvr_mem_address[22]} :
+                                    pvr_mem_address[22:2];
+        assign texture_invalidate = pvr_accept && !ta_selected;
 
         always_ff @(posedge clk) begin
             if (reset) begin
@@ -494,7 +505,8 @@ module fes_sh4_bram_system #(
             .parameter_progress(renderer_progress), .parameter_bytes,
             .primitive_count(submitted_primitives), .fault(holly_scene_fault),
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
-            .texture_half_offset, .texture_valid, .texture_ready, .texture_address, .texture_data(pvr_mem_rdata),
+            .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
+            .texture_valid, .texture_ready, .texture_address, .texture_data(pvr_mem_rdata),
             .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
             .frame_y(holly_frame_y), .frame_color(holly_frame_color)
         );

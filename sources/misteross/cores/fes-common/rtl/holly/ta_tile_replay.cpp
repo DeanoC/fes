@@ -108,6 +108,9 @@ int main(int argc, char** argv) {
         if (!std::isfinite(cull_size))
             throw std::runtime_error("nonfinite cull size");
         Vfes_holly_opaque tile;
+        tile.texture_invalidate = 0;
+        tile.texture_write = 0;
+        tile.texture_write_word = 0;
         tile.clk = 0;
         tile.reset = 1;
         tile.cmd_valid = 0;

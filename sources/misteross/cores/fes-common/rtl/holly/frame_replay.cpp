@@ -45,6 +45,9 @@ int main(int argc, char** argv) {
         renderer.ta_valid = 0;
         renderer.frame_ready = 0;
         renderer.texture_half_offset = 1;
+        renderer.texture_invalidate = 0;
+        renderer.texture_write = 0;
+        renderer.texture_write_word = 0;
         renderer.texture_ready = 0;
         renderer.texture_data = 0;
         renderer.eval();
@@ -74,13 +77,14 @@ int main(int argc, char** argv) {
 
         std::vector<uint16_t> frame(width * height);
         std::vector<bool> seen(frame.size(), false);
-        unsigned received = 0, elapsed = 0;
+        unsigned received = 0, elapsed = 0, texture_reads = 0;
         for (; !renderer.frame_done; ++elapsed) {
             if (renderer.fault || elapsed == 100000000)
                 throw std::runtime_error("RTL renderer fault or frame timeout");
             renderer.frame_ready = elapsed % 7 != 0;
             renderer.texture_ready = elapsed % 4 != 0;
             if (renderer.texture_valid && renderer.texture_ready) {
+                ++texture_reads;
                 const uint32_t address = renderer.texture_address;
                 if (vram.empty())
                     throw std::runtime_error("Textured replay requires a VRAM image");
@@ -113,7 +117,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("Could not write frame");
 
         std::cout << "Rendered " << renderer.primitive_count << " triangles from " << words / 8
-                  << " packets, " << received << " pixels in " << elapsed << " cycles\n";
+                  << " packets, " << received << " pixels in " << elapsed << " cycles, " << texture_reads << " texture reads\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 2;

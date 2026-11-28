@@ -12,6 +12,8 @@ module fes_holly_texture_tb;
     logic [9:0] primitive_count;
     logic frame_begin, frame_valid, frame_done, fault;
     logic frame_ready = 1, texture_half_offset = 1, texture_valid, texture_ready;
+    logic texture_invalidate = 0, texture_write = 0;
+    logic [22:2] texture_write_word = '0;
     logic [28:0] texture_address;
     logic [31:0] texture_data;
     logic [9:0] frame_x;
@@ -19,6 +21,9 @@ module fes_holly_texture_tb;
     logic [15:0] frame_color;
     logic [15:0] pixels[32][32];
     int cycles = 0, reads = 0, written = 0;
+    int cold_reads;
+    logic overwrite_word = 0;
+    localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
     logic stalled = 0;
     logic [28:0] stalled_address;
     logic unused;
@@ -36,6 +41,8 @@ module fes_holly_texture_tb;
         y = {index[4], index[2], index[0]};
         texture_data = {4'h8, 1'b0, x, 1'b0, (y + 3'd1), 4'h0,
                         4'h8, 1'b0, x, 1'b0, y, 4'h0};
+        if (overwrite_word && texture_address == CHANGED_WORD)
+            texture_data = 0;
     end
     assign texture_ready = cycles % 4 == 0;
 
@@ -71,6 +78,15 @@ module fes_holly_texture_tb;
         @(negedge clk);
         ta_valid = 0;
         ta_last = 0;
+    endtask
+
+    task automatic render_frame();
+        @(negedge clk);
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        wait (frame_done);
+        @(negedge clk);
     endtask
 
     function automatic logic [15:0] expected(input int x, y);
@@ -120,24 +136,38 @@ module fes_holly_texture_tb;
         list_init = 0;
         packet('{32'h80000000, 0, 0, 0, 0, 0, 0, 0});
         packet('{default:0});
-        @(negedge clk);
-        start = 1;
-        @(negedge clk);
-        start = 0;
-        wait (frame_done);
-        @(negedge clk);
-        assert (primitive_count == 2 && written == 1024 && reads == 112);
+        render_frame();
+        assert (primitive_count == 2 && written == 1024 && reads > 0 && reads < 32);
         assert (pixels[1][1] == expected(1, 1))
             else $fatal(1, "perspective/filter/blend mismatch: %h expected %h", pixels[1][1], expected(1, 1));
         assert (pixels[0][0] == expected(0, 0))
             else $fatal(1, "wrap/filter/blend mismatch: %h expected %h", pixels[0][0], expected(0, 0));
         assert (pixels[31][31] == 0);
-        $display("Holly textured translucent frame PASS");
+        cold_reads = reads;
+
+        // Modify one cached 32-bit word and replay the same scene. Only
+        // that word should miss, and its two now-transparent taps expose blue.
+        overwrite_word = 1;
+        texture_write_word = CHANGED_WORD[22:2];
+        texture_write = 1;
+        @(negedge clk);
+        texture_write = 0;
+        render_frame();
+        assert (reads == cold_reads + 1 && written == 2048 && pixels[1][1] == 16'h001f);
+
+        // Raw uploads use a whole-cache invalidation.
+        texture_invalidate = 1;
+        overwrite_word = 0;
+        @(negedge clk);
+        texture_invalidate = 0;
+        render_frame();
+        assert (reads == 2*cold_reads + 1 && written == 3072 && pixels[1][1] == expected(1, 1));
+        $display("Holly textured translucent frame and cache invalidation PASS");
         $finish;
     end
 
     initial begin
-        repeat (20000) @(posedge clk);
+        repeat (30000) @(posedge clk);
         $fatal(1, "textured frame timed out");
     end
 endmodule

@@ -12,7 +12,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [2:0][23:0] tri_depth,
     input  logic signed [2:0][17:0] tri_u, tri_v,
     input  logic [63:0] material,
-    input  logic texture_half_offset,
+    input  logic texture_half_offset, texture_invalidate, texture_write,
+    input  logic [22:2] texture_write_word,
     output logic texture_valid,
     input  logic texture_ready,
     output logic [28:0] texture_address,
@@ -30,15 +31,15 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic triangle_depth_equal;
     logic [2:0][34:0] fragment_weights;
     logic [31:0] shaded_color;
-    logic fragment_ready, shaded_valid, textured;
+    logic fragment_ready, shaded_valid, textured, texture_busy, texture_input_ready;
+    logic [4:0] shaded_x, shaded_y;
+    logic [23:0] shaded_depth;
 
-    assign draw = !tri_ready && !reset;
+    assign draw = (!tri_ready || texture_busy) && !reset;
     assign cmd_ready = !draw && tile_ready;
     assign submit_triangle = cmd_valid && cmd_ready && cmd_op == TRIANGLE;
     assign tile_valid = draw ? (textured ? shaded_valid : fragment_valid) : cmd_valid && cmd_op != TRIANGLE;
-    // The rasterizer holds the coordinates and weights while a texture read
-    // or a tile write is pending. Advance once the shaded fragment is accepted.
-    assign fragment_ready = tile_ready && (!textured || shaded_valid);
+    assign fragment_ready = textured ? texture_input_ready : tile_ready;
 
     always_ff @(posedge clk)
         if (submit_triangle) begin
@@ -56,7 +57,37 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic [63:0] active_material;
         logic signed [2:0][17:0] u, v;
         logic [2:0][23:0] depth;
-        logic half_offset, unused_fragment_ready;
+        logic half_offset, sampler_ready, enqueue, dequeue;
+        logic [1:0] pending;
+        logic read_slot, write_slot;
+        logic [33:0] positions [2];
+
+        // Keep coordinates in raster order while two sampler stages overlap.
+        assign texture_busy = pending != 0;
+        assign texture_input_ready = sampler_ready && !pending[1];
+        assign enqueue = fragment_valid && textured && texture_input_ready;
+        assign dequeue = shaded_valid && tile_ready;
+        assign {shaded_x, shaded_y, shaded_depth} = positions[read_slot];
+
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                pending <= 0;
+                read_slot <= 0;
+                write_slot <= 0;
+            end else begin
+                if (enqueue) begin
+                    positions[write_slot] <= {fragment_x, fragment_y, fragment_depth};
+                    write_slot <= !write_slot;
+                end
+                if (dequeue)
+                    read_slot <= !read_slot;
+                case ({enqueue, dequeue})
+                    2'b10: pending <= pending + 1'b1;
+                    2'b01: pending <= pending - 1'b1;
+                    default: ;
+                endcase
+            end
+        end
         always_ff @(posedge clk) if (submit_triangle) begin
             active_material <= material;
             u <= tri_u;
@@ -66,8 +97,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         end
         assign textured = active_material[63];
         fes_holly_texture sampler (
-            .clk, .reset, .fragment_valid(fragment_valid && textured),
-            .fragment_ready(unused_fragment_ready), .weights(fragment_weights),
+            .clk, .reset, .invalidate_all(texture_invalidate),
+            .write_valid(texture_write), .write_word(texture_write_word),
+            .fragment_valid(fragment_valid && textured && !pending[1]),
+            .fragment_ready(sampler_ready), .weights(fragment_weights),
             .depth, .u, .v, .material(active_material[62:0]), .half_offset,
             .read_valid(texture_valid), .read_ready(texture_ready),
             .read_address(texture_address), .read_data(texture_data),
@@ -76,18 +109,20 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     end else begin : opaque_only
         logic unused;
         assign unused = &{1'b0, fragment_weights, tri_u, tri_v, material, texture_half_offset,
-                          texture_ready, texture_data};
-        assign {textured, shaded_valid, shaded_color, texture_valid, texture_address} = '0;
+                          texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word};
+        assign {textured, shaded_valid, shaded_color, texture_valid, texture_address,
+                texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
     end
 
     fes_holly_tile #(.BLENDING(TEXTURES)) tile_buffer (
         .clk, .reset, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? TRIANGLE : cmd_op),
-        .cmd_x(draw ? fragment_x : cmd_x), .cmd_y(draw ? fragment_y : cmd_y),
+        .cmd_x(draw ? (textured ? shaded_x : fragment_x) : cmd_x),
+        .cmd_y(draw ? (textured ? shaded_y : fragment_y) : cmd_y),
         .cmd_color(draw ? triangle_color : cmd_color),
         .cmd_depth_equal(draw && triangle_depth_equal),
         .cmd_blend(draw && textured), .cmd_argb(shaded_color),
-        .cmd_depth(draw ? fragment_depth : clear_depth), .cmd_dx(24'sd0), .cmd_dy(24'sd0),
+        .cmd_depth(draw ? (textured ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(24'sd0), .cmd_dy(24'sd0),
         .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth
     );
 endmodule

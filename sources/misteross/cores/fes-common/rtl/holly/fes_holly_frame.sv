@@ -14,7 +14,8 @@ module fes_holly_frame #(
     output logic [31:0] parameter_bytes,
     output logic [9:0] primitive_count,
     output logic frame_begin, frame_valid, frame_done, fault,
-    input  logic frame_ready, texture_half_offset,
+    input  logic frame_ready, texture_half_offset, texture_invalidate, texture_write,
+    input  logic [22:2] texture_write_word,
     output logic texture_valid,
     input  logic texture_ready,
     output logic [28:0] texture_address,
@@ -115,7 +116,8 @@ module fes_holly_frame #(
         .clear_depth(24'd0), .cmd_depth_equal(stored[184]),
         .tri_x(local_x16), .tri_y(local_y16), .tri_depth(stored[167:96]),
         .tri_u(stored_u), .tri_v(stored_v), .material(stored_material),
-        .texture_half_offset, .texture_valid, .texture_ready, .texture_address, .texture_data,
+        .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
+        .texture_valid, .texture_ready, .texture_address, .texture_data,
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
         .pixel_color(frame_color), .pixel_depth(unused_pixel_depth)
     );

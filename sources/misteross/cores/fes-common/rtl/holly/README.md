@@ -35,8 +35,11 @@ completed parameter buffers remain available to the rasterizer. Its tile store a
 flat intensity polygons with floating-point UVs in the translucent list,
 twiddled ARGB4444 textures, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs
-from raster edge weights and reciprocal depth, and reads the 64-bit VRAM
-aperture. The translucent path processes triangles in submission order.
+from raster edge weights and reciprocal depth. Parallel U/V dividers
+feed texture addressing, filtering, and shading while the next fragment's
+perspective calculation runs. A 256-word M20K cache holds 32-bit words
+from the 64-bit VRAM aperture. Accepted VRAM writes invalidate their cache
+set through either aperture. Raw TA uploads invalidate all lines. The translucent path processes triangles in submission order.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port
 with texture reads and CPU and DMA traffic. The host diagnostic backs
@@ -61,8 +64,9 @@ vertices and rasterizes the completed strips.
 TA words and packet boundaries to the RTL ingress and captures the native
 frame stream as RGB565. No decoded triangle attributes travel across its
 host interface. For textured captures, pass a second argument containing
-the 8 MiB VRAM image in 64-bit aperture order. The replay uses the reset
-setting for the bilinear half-texel offset.
+the 8 MiB VRAM image in 64-bit aperture order. The replay reports render
+cycles and accepted external texture read beats. It uses the reset setting
+for the bilinear half-texel offset.
 
 The fit uses the shared Quartus Pro lease and targets 200 MHz on
 `A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See

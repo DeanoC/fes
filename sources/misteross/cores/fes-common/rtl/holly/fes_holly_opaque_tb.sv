@@ -19,6 +19,8 @@ module fes_holly_opaque_tb;
     logic [63:0] material = '0;
     logic texture_half_offset = 0, texture_ready = 0;
     logic [31:0] texture_data = '0;
+    logic texture_invalidate = 0, texture_write = 0;
+    logic [22:2] texture_write_word = '0;
     logic texture_valid;
     logic [28:0] texture_address;
     logic unused_texture;
