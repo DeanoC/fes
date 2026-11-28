@@ -16,7 +16,7 @@ bios-model:
 		--Mdir "$(BUILD)/bios" $(RTL) "$(abspath bios_probe.cpp)"
 
 bios: bios-model
-	cd "$(BUILD)/bios" && ./V$(TOP) "$(abspath $(BIOS_ROM))" "$(BIOS_CYCLES)"
+	cd "$(BUILD)/bios" && ./V$(TOP) "$(abspath $(BIOS_ROM))" "$(BIOS_CYCLES)" $(if $(BIOS_FLASH),"$(abspath $(BIOS_FLASH))")
 
 test:
 	mkdir -p "$(BUILD)"

@@ -645,6 +645,9 @@ and models 16 MiB of mirrored main RAM and four disconnected Maple ports.
 The GPIO model includes the VA0 board's shared A0/A1 pull-up, which the boot
 ROM tests using PORT0 and PORT1. The probe stops at the first access to an
 unmodeled device and reports the retirement count and memory traffic.
+By default it reads generated Japanese factory settings from the flash
+window. Set `BIOS_FLASH` to a 128 KiB image to supply console settings.
+The input file is opened read-only.
 
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.bin"
@@ -653,7 +656,9 @@ make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.
 The probe uses fixed memory wait states. Its PVR memory endpoint models
 the 8 MiB VRAM, both address layouts, and palette RAM. Its G2 endpoint supplies modem
 identification, reset, and power-on self-test registers for a disconnected
-line. The GD-ROM endpoint and other G2 devices require their own models.
+line. The AICA endpoint provides wave RAM and the master, ARM reset and video
+control registers. Audio playback and ARM execution require a sound engine.
+The GD-ROM endpoint and other G2 devices require their own models.
 `BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator
 with `bios-model` when running it on a host that already holds the ROM.

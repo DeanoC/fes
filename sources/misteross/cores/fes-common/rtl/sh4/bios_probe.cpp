@@ -11,6 +11,8 @@
 
 namespace {
 constexpr uint32_t rom_capacity = 2 * 1024 * 1024;
+constexpr uint32_t flash_base = 0x00200000;
+constexpr uint32_t flash_size = 128 * 1024;
 constexpr uint32_t ram_base = 0x0c000000;
 constexpr uint32_t ram_end = 0x10000000;
 constexpr uint32_t ram_capacity = 16 * 1024 * 1024;
@@ -18,6 +20,25 @@ constexpr uint32_t physical_mask = 0x1fffffff;
 constexpr uint32_t cpu_hz = 200000000;
 constexpr uint32_t rtc_hz = 32768;
 constexpr uint32_t pvr_reference_mhz = 27;
+
+std::vector<uint8_t> japanese_flash_settings() {
+    constexpr std::string_view factory_record = "00000Dreamcast  ";
+    constexpr std::string_view partition_signature = "KATANA_FLASH____";
+    std::vector<uint8_t> flash(flash_size, 0xff);
+
+    // The factory record has a second copy within the protected sector.
+    for (const auto offset : {0x1a000u, 0x1a0a0u})
+        std::copy(factory_record.begin(), factory_record.end(), flash.begin() + offset);
+
+    constexpr std::array<uint32_t, 3> partition_offsets{0x1c000, 0x10000, 0x00000};
+    for (unsigned i = 0; i < partition_offsets.size(); ++i) {
+        const auto offset = partition_offsets[i];
+        std::copy(partition_signature.begin(), partition_signature.end(), flash.begin() + offset);
+        flash[offset + 16] = 2 + i;
+        flash[offset + 17] = 0;
+    }
+    return flash;
+}
 
 class PvrMemory {
     static constexpr uint32_t bank_size = 4 * 1024 * 1024;
@@ -48,6 +69,53 @@ public:
             rdata |= uint32_t(word[lane]) << (8 * lane);
         }
         return rdata;
+    }
+};
+
+// Storage and control registers used before AICA starts executing sound code.
+class AicaStartup {
+    static constexpr uint32_t wave_base = 0x00800000;
+    static constexpr uint32_t wave_size = 2 * 1024 * 1024;
+    std::vector<uint8_t> wave_ram_ = std::vector<uint8_t>(wave_size);
+    uint32_t master_control_ = 0;
+    uint32_t arm_video_control_ = 0;
+
+public:
+    bool access(uint32_t address, bool pio, bool write, uint8_t mask, uint32_t wdata, uint32_t& rdata) {
+        if (address >= wave_base && address < wave_base + wave_size) {
+            auto* word = &wave_ram_[address - wave_base];
+            rdata = 0;
+            for (unsigned lane = 0; lane < 4; ++lane) {
+                if (write && (mask & (1u << lane)))
+                    word[lane] = static_cast<uint8_t>(wdata >> (8 * lane));
+                rdata |= uint32_t(word[lane]) << (8 * lane);
+            }
+            return true;
+        }
+
+        if (!pio)
+            return false;
+        uint32_t* reg;
+        uint32_t writable;
+        switch (address) {
+        case 0x00702800: // Master volume, DAC width, memory size and mono.
+            reg = &master_control_;
+            writable = 0x830f;
+            break;
+        case 0x00702c00: // ARM reset and video mode.
+            reg = &arm_video_control_;
+            writable = 0xff01;
+            break;
+        default:
+            return false;
+        }
+        if (write) {
+            const uint32_t lanes = ((mask & 1) ? 0xffu : 0u) | ((mask & 2) ? 0xff00u : 0u);
+            const uint32_t selected = lanes & writable;
+            *reg = (*reg & ~selected) | (wdata & selected);
+        }
+        rdata = *reg;
+        return true;
     }
 };
 
@@ -126,8 +194,8 @@ public:
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::fprintf(stderr, "Usage: %s bios.bin cycle-limit\n", argv[0]);
+    if (argc != 3 && argc != 4) {
+        std::fprintf(stderr, "Usage: %s bios.bin cycle-limit [flash.bin]\n", argv[0]);
         return 2;
     }
     const std::string_view cycles(argv[2]);
@@ -149,6 +217,19 @@ int main(int argc, char** argv) {
     if (!input.read(reinterpret_cast<char*>(rom.data()), size)) {
         std::fputs("Could not read the ROM image\n", stderr);
         return 2;
+    }
+    std::vector<uint8_t> flash = japanese_flash_settings();
+    if (argc == 4) {
+        std::ifstream flash_input(argv[3], std::ios::binary | std::ios::ate);
+        if (!flash_input || flash_input.tellg() != flash_size) {
+            std::fputs("Expected a readable 128 KiB Dreamcast flash image\n", stderr);
+            return 2;
+        }
+        flash_input.seekg(0);
+        if (!flash_input.read(reinterpret_cast<char*>(flash.data()), flash.size())) {
+            std::fputs("Could not read the flash image\n", stderr);
+            return 2;
+        }
     }
     std::vector<unsigned char> ram(ram_capacity);
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -214,6 +295,7 @@ int main(int argc, char** argv) {
     uint64_t rom_reads = 0;
     uint64_t ram_writes = 0;
     OfflineModem modem;
+    AicaStartup aica;
     PvrMemory pvr_memory;
     const auto report = [&](uint64_t cycle) {
         std::printf("Cycle %" PRIu64 ", retired %" PRIu64 ", last PC %08" PRIx32
@@ -251,6 +333,7 @@ int main(int argc, char** argv) {
             const uint32_t address = cpu.ext_mem_addr & physical_mask;
             const bool write = cpu.ext_mem_wstrb != 0;
             const bool rom_read = !write && address < rom.size();
+            const bool flash_read = !write && address >= flash_base && address < flash_base + flash_size;
             const bool main_ram = address >= ram_base && address < ram_end;
             const bool aligned = (address & 3) == 0;
             if (aligned && write && main_ram) {
@@ -259,8 +342,9 @@ int main(int argc, char** argv) {
                     if (cpu.ext_mem_wstrb & (1u << lane))
                         ram[offset + lane] = cpu.ext_mem_wdata >> (8 * lane);
                 ++ram_writes;
-            } else if (aligned && (rom_read || (!write && main_ram))) {
-                const auto* word = rom_read ? &rom[address] : &ram[address & (ram_capacity - 1)];
+            } else if (aligned && (rom_read || flash_read || (!write && main_ram))) {
+                const auto* word = rom_read ? &rom[address] : flash_read ? &flash[address - flash_base] :
+                                               &ram[address & (ram_capacity - 1)];
                 read_pending = true;
                 read_word = 0;
                 for (unsigned lane = 0; lane < 4; ++lane)
@@ -292,7 +376,8 @@ int main(int argc, char** argv) {
         }
         if (cpu.g2_valid) {
             uint32_t data = 0;
-            if (!cpu.g2_pio || !modem.access(cycle, cpu.g2_address, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data)) {
+            if (!aica.access(cpu.g2_address, cpu.g2_pio, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data) &&
+                (!cpu.g2_pio || !modem.access(cycle, cpu.g2_address, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data))) {
                 std::printf("First unmodeled G2 %s at %08" PRIx32 ", mask %x\n",
                             cpu.g2_write ? "write" : "read", cpu.g2_address, unsigned(cpu.g2_mask));
                 report(cycle);
