@@ -35,6 +35,9 @@ module fes_sh4_tb;
     logic pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last, pvr_mem_ready = 0;
     logic [3:0] pvr_mem_mask;
     logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config;
+    logic pvr_render_update;
+    logic [6:0] pvr_render_word;
+    logic [31:0] pvr_render_data;
     logic pvr_reference_tick = 0;
     logic [2:0] pvr_soft_reset;
     logic pvr_pixel_tick, pvr_hblank, pvr_vblank, unused_pvr_hsync, unused_pvr_vsync, pvr_field_number;
@@ -134,6 +137,7 @@ module fes_sh4_tb;
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
         .pvr_mem_valid, .pvr_mem_write, .pvr_mem_pio, .pvr_mem_last, .pvr_mem_address, .pvr_mem_mask,
         .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
+        .pvr_render_update, .pvr_render_word, .pvr_render_data,
         .pvr_reference_tick, .pvr_soft_reset, .pvr_pixel_tick, .pvr_hblank, .pvr_vblank, .pvr_hsync(unused_pvr_hsync),
         .pvr_vsync(unused_pvr_vsync), .pvr_field_number, .pvr_raster_x, .pvr_raster_y,
         .pvr_video_start_x(unused_pvr_video_start_x), .pvr_video_start_y(unused_pvr_video_start_y),
@@ -3646,15 +3650,33 @@ module fes_sh4_tb;
         emit('h20, 'h2800);     // byte store in lane 1
         literal('h22, 8, 'h84); // Palette aperture through its Area-0 mirror
         emit('h24, 'h6d82);
-        emit('h26, 'haffe);
-        emit('h28, 'h0009);
+        literal('h26, 8, 'h88); // Texture stride through the mirror.
+        emit('h28, 'he0ff);
+        emit('h2a, 'h2802);
+        emit('h2c, 'he000);
+        emit('h2e, 'h2800);     // Byte writes must not affect the renderer.
+        emit('h30, 'h6982);
+        literal('h32, 8, 'h8c); // Palette format.
+        emit('h34, 'he007);
+        emit('h36, 'h2802);
+        emit('h38, 'h6782);
+        literal('h3a, 8, 'h90); // Render target address.
+        literal('h3c, 0, 'h94);
+        emit('h3e, 'h2802);
+        emit('h40, 'h6f82);
+        emit('h42, 'haffe);
+        emit('h44, 'h0009);
         image['h70 >> 2] = 'ha25f_80a0;
         image['h74 >> 2] = 'h15d1_c951;
         image['h78 >> 2] = 'ha05f_80a0;
         image['h7c >> 2] = 'ha05f_8000;
         image['h80 >> 2] = 'ha600_0006;
         image['h84 >> 2] = 'ha25f_9000;
-        for (int word = 0; word <= 'h84 >> 2; word++) begin
+        image['h88 >> 2] = 'ha25f_80e4;
+        image['h8c >> 2] = 'ha05f_8108;
+        image['h90 >> 2] = 'ha05f_8060;
+        image['h94 >> 2] = 'hffff_ffff;
+        for (int word = 0; word <= 'h94 >> 2; word++) begin
             @(negedge clk);
             load_we = 1;
             load_word_addr = 9'(word);
@@ -3680,7 +3702,20 @@ module fes_sh4_tb;
             @(negedge clk);
             pvr_mem_ready = 0;
         end
-        wait (bram_retired && bram_retired_pc == 'h26);
+        @(negedge clk);
+        wait (pvr_render_update);
+        assert (pvr_render_word == 7'h39 && pvr_render_data == 32'h1f)
+            else $fatal(1, "PVR texture stride update %h %h", pvr_render_word, pvr_render_data);
+        @(posedge pvr_render_update);
+        assert (pvr_render_word == 7'h42 && pvr_render_data == 32'h3)
+            else $fatal(1, "PVR palette format update %h %h", pvr_render_word, pvr_render_data);
+        @(posedge pvr_render_update);
+        assert (pvr_render_word == 7'h18 && pvr_render_data == 32'h01ff_fffc)
+            else $fatal(1, "PVR framebuffer address update %h %h", pvr_render_word, pvr_render_data);
+        wait (bram_retired && bram_retired_pc == 'h42);
+        assert (bram.system_cpu.cpu.gpr[9] == 'h1f && bram.system_cpu.cpu.gpr[7] == 'h3 &&
+                bram.system_cpu.cpu.gpr[15] == 'h01ff_fffc)
+            else $fatal(1, "PVR renderer register masks or readback failed");
         assert (!pvr_mem_valid && pvr_sdram_config == 'h15d1_c951 &&
                 pvr_sdram_refresh == 'h55 && pvr_sdram_arb_config == 'h33 &&
                 bram.system_cpu.cpu.gpr[10] == 'h15f2_8997 && bram.system_cpu.cpu.gpr[11] == 'h15d1_c951 &&

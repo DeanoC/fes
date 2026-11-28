@@ -474,6 +474,11 @@ backend can distinguish the 32-bit and 64-bit address layouts and mirrors.
 PVR identification and revision are readable, and the SDRAM_CFG,
 SDRAM_REFRESH, and SDRAM_ARB_CFG words are retained and exposed to the backend.
 
+The PowerVR configuration bank retains the ISP/TSP parameter, framebuffer
+write, texture and fog control registers. Its renderer update port presents
+the longword register index and effective data together on each accepted
+write. The renderer can use the same reset defaults as the configuration bank.
+
 PVR SOFTRESET exposes the three reset controls to the backend. The scan
 generator advances on a 27 MHz reference enable and uses FB_R_CTRL to select
 the full or divided pixel rate. Programmable line and field totals, wrapped

@@ -1,5 +1,4 @@
-// PVR identification and texture-memory control. The memory backend
-// consumes the three retained SDRAM configuration words.
+// PVR identification, SDRAM setup, and ISP/TSP configuration.
 module fes_dreamcast_pvr_config (
     input  logic        clk, reset,
     input  logic        reg_valid,
@@ -8,31 +7,93 @@ module fes_dreamcast_pvr_config (
     input  logic [31:0] reg_wdata,
     output logic        reg_selected, reg_rvalid,
     output logic [31:0] reg_rdata,
-    output logic [31:0] sdram_config, sdram_refresh, sdram_arb_config
+    output logic [31:0] sdram_config, sdram_refresh, sdram_arb_config,
+    output logic        render_update,
+    output logic [6:0]  render_word,
+    output logic [31:0] render_data
 );
-    localparam logic [28:2] ID = 27'h017e000, REVISION = 27'h017e001,
-                            SDRAM_REFRESH = 27'h017e028, SDRAM_ARB_CFG = 27'h017e029,
-                            SDRAM_CFG = 27'h017e02a;
-    logic write_pending;
-    logic [5:0] write_slot;
+    localparam logic [28:9] BANK = 20'h02fc0;
+    localparam logic [6:0] ID = 7'h00, REVISION = 7'h01,
+                           PARAM_BASE = 7'h08, REGION_BASE = 7'h0b, SPAN_SORT_CFG = 7'h0c,
+                           FB_W_CTRL = 7'h12, FB_W_LINESTRIDE = 7'h13,
+                           FB_W_SOF1 = 7'h18, FB_W_SOF2 = 7'h19,
+                           FB_X_CLIP = 7'h1a, FB_Y_CLIP = 7'h1b,
+                           FPU_SHAD_SCALE = 7'h1d, FPU_CULL_VAL = 7'h1e, FPU_PARAM_CFG = 7'h1f,
+                           HALF_OFFSET = 7'h20, FPU_PERP_VAL = 7'h21, ISP_BACKGND_D = 7'h22,
+                           ISP_BACKGND_T = 7'h23, ISP_FEED_CFG = 7'h26,
+                           SDRAM_REFRESH = 7'h28, SDRAM_ARB_CFG = 7'h29, SDRAM_CFG = 7'h2a,
+                           FOG_COL_RAM = 7'h2c, FOG_COL_VERT = 7'h2d, FOG_DENSITY = 7'h2e,
+                           FOG_CLAMP_MAX = 7'h2f, FOG_CLAMP_MIN = 7'h30,
+                           TEXT_CONTROL = 7'h39, PAL_RAM_CTRL = 7'h42, Y_COEFF = 7'h46, PT_ALPHA_REF = 7'h47;
+    logic write_pending, render_pending;
+    logic [6:0] reg_slot, write_slot;
     logic [31:0] write_data;
+    logic [31:0] render_register [128];
 
-    assign reg_selected = reg_address inside {ID, REVISION, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG};
+    function automatic logic [31:0] render_mask(input logic [6:0] slot);
+        case (slot)
+            PARAM_BASE, REGION_BASE, SPAN_SORT_CFG, FPU_CULL_VAL, FPU_PARAM_CFG, HALF_OFFSET, FPU_PERP_VAL,
+            ISP_BACKGND_D, ISP_FEED_CFG, FOG_CLAMP_MAX, FOG_CLAMP_MIN, Y_COEFF: return 32'hffff_ffff;
+            FB_W_CTRL: return 32'h00ff_ff0f;
+            FB_W_LINESTRIDE, FPU_SHAD_SCALE: return 32'h0000_01ff;
+            FB_W_SOF1, FB_W_SOF2: return 32'h01ff_fffc;
+            FB_X_CLIP, FB_Y_CLIP: return 32'h03ff_03ff;
+            ISP_BACKGND_T: return 32'h1fff_ffff;
+            FOG_COL_RAM, FOG_COL_VERT: return 32'h00ff_ffff;
+            FOG_DENSITY: return 32'h0000_ffff;
+            TEXT_CONTROL: return 32'h0000_001f;
+            PAL_RAM_CTRL: return 32'h0000_0003;
+            PT_ALPHA_REF: return 32'h0000_00ff;
+            default: return 0;
+        endcase
+    endfunction
+
+    function automatic logic [31:0] render_reset_value(input logic [6:0] slot);
+        case (slot)
+            FPU_PARAM_CFG: return 32'h0007_df77;
+            HALF_OFFSET: return 32'h0000_0007;
+            ISP_FEED_CFG: return 32'h0040_2000;
+            PT_ALPHA_REF: return 32'h0000_00ff;
+            default: return 0;
+        endcase
+    endfunction
+
+    assign reg_slot = reg_address[8:2];
+    assign reg_selected = reg_address[28:9] == BANK &&
+                          (reg_slot inside {ID, REVISION, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG} ||
+                           render_mask(reg_slot) != 0);
+    assign render_update = render_pending && !reset;
+    assign render_word = write_slot;
+    assign render_data = write_data & render_mask(write_slot);
+
+    for (genvar i = 0; i < 128; i++) begin : renderer_settings
+        if (render_mask(7'(i)) != 0) begin : implemented
+            always_ff @(posedge clk) begin
+                if (reset)
+                    render_register[i] <= render_reset_value(7'(i));
+                else if (render_update && render_word == 7'(i))
+                    render_register[i] <= write_data & render_mask(7'(i));
+            end
+        end else begin : undefined
+            assign render_register[i] = 0;
+        end
+    end
 
     always_ff @(posedge clk) begin
         reg_rvalid <= !reset && reg_valid && reg_selected && reg_wstrb == 0;
-        case (reg_address[7:2])
-            ID[7:2]: reg_rdata <= 32'h17fd_11db;
-            REVISION[7:2]: reg_rdata <= 32'h0000_0011;
-            SDRAM_REFRESH[7:2]: reg_rdata <= sdram_refresh;
-            SDRAM_ARB_CFG[7:2]: reg_rdata <= sdram_arb_config;
-            SDRAM_CFG[7:2]: reg_rdata <= sdram_config;
-            default: reg_rdata <= 0;
+        case (reg_slot)
+            ID: reg_rdata <= 32'h17fd_11db;
+            REVISION: reg_rdata <= 32'h0000_0011;
+            SDRAM_REFRESH: reg_rdata <= sdram_refresh;
+            SDRAM_ARB_CFG: reg_rdata <= sdram_arb_config;
+            SDRAM_CFG: reg_rdata <= sdram_config;
+            default: reg_rdata <= render_register[reg_slot];
         endcase
 
         write_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf;
+        render_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf && render_mask(reg_slot) != 0;
         if (reg_valid && reg_wstrb == 4'hf) begin
-            write_slot <= reg_address[7:2];
+            write_slot <= reg_slot;
             write_data <= reg_wdata;
         end
         if (reset) begin
@@ -40,9 +101,9 @@ module fes_dreamcast_pvr_config (
             sdram_arb_config <= 32'h0000_001f;
             sdram_config <= 32'h15f2_8997;
         end else if (write_pending) case (write_slot)
-            SDRAM_REFRESH[7:2]: sdram_refresh <= write_data;
-            SDRAM_ARB_CFG[7:2]: sdram_arb_config <= write_data;
-            SDRAM_CFG[7:2]: sdram_config <= write_data;
+            SDRAM_REFRESH: sdram_refresh <= write_data;
+            SDRAM_ARB_CFG: sdram_arb_config <= write_data;
+            SDRAM_CFG: sdram_config <= write_data;
             default: ;
         endcase
     end
