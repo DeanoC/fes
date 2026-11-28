@@ -2162,6 +2162,26 @@ module fes_sh4_tb;
         assert (dut.gpr[11] == 'h1c0 && dut.gpr_storage[2] == 17)
             else $fatal(1, "NMI did not wake SLEEP and return");
 
+        // BL still blocks normal execution, but SLEEP can accept an IRQ
+        // above IMASK and saves the original BL bit for RTE.
+        image['h80 >> 2] = 32'h5000_0050;
+        irq_level = 6;
+        irq_event = 'h320;
+        start_bus();
+        wait (retired && retired_pc == 'h1a);
+        assert (!irq_ack && dut.intevt == 0)
+            else $fatal(1, "IRQ escaped BL before SLEEP");
+        wait (irq_ack);
+        assert (dut.spc == 'h1c && dut.ssr == 'h5000_0050 && dut.intevt == 'h320)
+            else $fatal(1, "IRQ did not wake SLEEP with BL set");
+        @(negedge clk);
+        irq_level = 0;
+        wait (retired && retired_pc == 'h1c);
+        assert (dut.sr == 'h5000_0050 && dut.gpr_storage[2] == 17)
+            else $fatal(1, "RTE did not restore the blocked state and resume after SLEEP");
+        expect_stop(1, 'h1e);
+        image['h80 >> 2] = 32'h4000_0050;
+
         // An NMI edge captured with BL set takes priority over a pending IRQ
         // when BL clears. Holding the NMI input high must yield a single entry.
         emit('h08, 'h0009);

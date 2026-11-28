@@ -744,7 +744,8 @@ module fes_sh4 #(
     assign standby_wake = standby && interrupt_pending;
     assign nmi_edge = nmi && !nmi_previous;
     assign nmi_ready = (nmi_pending || nmi_edge) && (!sr[28] || nmi_while_blocked || stage == ASLEEP);
-    assign irq_ready = (!sr[28] || standby) && irq_level > sr[7:4];
+    // Sleep accepts a wake interrupt with BL set, while still applying IMASK.
+    assign irq_ready = (!sr[28] || sleeping || standby) && irq_level > sr[7:4];
     assign interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_ready);
     assign fetch_issue_cause = pc[0] ? FETCH_ALIGN : bad_fetch_region ? ADDRESS_ERROR :
                                fetch_tlb_pending && mmu_response ? mmu_fault : 4'b0;
