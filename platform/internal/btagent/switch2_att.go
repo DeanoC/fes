@@ -523,6 +523,8 @@ func runSwitch2Session(
 	opts switch2SessionOptions,
 	onReady func(),
 ) error {
+	sessCtx, sessCancel := context.WithCancel(ctx)
+	uinputErrCh := make(chan error, 1)
 	client := newSwitch2ATTClient(conn)
 	leftCal := defaultSwitch2StickCalib()
 	rightCal := defaultSwitch2StickCalib()
@@ -541,58 +543,71 @@ func runSwitch2Session(
 			rx, ry := rightCal.apply(rep.RightX, rep.RightY)
 			if err := gamepad.Update(rep, lx, ly, rx, ry); err != nil {
 				log.Printf("bluetooth: switch2 %s uinput write: %v", opts.Address, err)
+				select {
+				case uinputErrCh <- err:
+				default:
+				}
+				sessCancel()
 			}
 		}
 	}
 
-	client.start(ctx)
+	client.start(sessCtx)
 	defer func() {
+		sessCancel()
+		_ = client.close()
+		<-client.doneCh
 		_ = gamepad.ReleaseAll()
 		_ = gamepad.Close()
-		_ = client.close()
 	}()
 
-	_ = client.exchangeMTU(ctx, sw2ClientMTU)
-	handles = client.discoverHandles(ctx)
+	_ = client.exchangeMTU(sessCtx, sw2ClientMTU)
+	handles = client.discoverHandles(sessCtx)
 
-	if err := runWithSwitch2Retry(ctx, func() error {
-		return client.subscribe(ctx, handles.cmdRespCCCD)
+	if err := runWithSwitch2Retry(sessCtx, func() error {
+		return client.subscribe(sessCtx, handles.cmdRespCCCD)
 	}); err != nil {
 		return fmt.Errorf("enable command responses: %w", err)
 	}
 
-	_, _ = runReadInfo(ctx, client, handles.cmdWrite)
-	leftCal, rightCal = readSwitch2Sticks(ctx, client, handles.cmdWrite)
+	_, _ = runReadInfo(sessCtx, client, handles.cmdWrite)
+	leftCal, rightCal = readSwitch2Sticks(sessCtx, client, handles.cmdWrite)
 
 	if opts.Bond && opts.AdapterMAC != "" {
-		if err := bondSwitch2(ctx, client, handles.cmdWrite, opts.AdapterMAC); err != nil {
+		if err := bondSwitch2(sessCtx, client, handles.cmdWrite, opts.AdapterMAC); err != nil {
 			return fmt.Errorf("switch2 OOB bond: %w", err)
 		}
 	}
 
 	ledPayload := [4]byte{switch2PlayerLEDPattern(opts.Player)}
-	if err := runWithSwitch2Retry(ctx, func() error {
-		_, err := client.writeCommand(ctx, handles.cmdWrite, switch2CmdLEDs, switch2SubLEDsSetPlayer, ledPayload[:])
+	if err := runWithSwitch2Retry(sessCtx, func() error {
+		_, err := client.writeCommand(sessCtx, handles.cmdWrite, switch2CmdLEDs, switch2SubLEDsSetPlayer, ledPayload[:])
 		return err
 	}); err != nil {
 		return fmt.Errorf("set switch2 player LEDs: %w", err)
 	}
 
 	featPayload := [4]byte{0x03}
-	if err := runWithSwitch2Retry(ctx, func() error {
-		if _, err := client.writeCommand(ctx, handles.cmdWrite, switch2CmdFeature, switch2SubFeatureInit, featPayload[:]); err != nil {
+	if err := runWithSwitch2Retry(sessCtx, func() error {
+		if _, err := client.writeCommand(sessCtx, handles.cmdWrite, switch2CmdFeature, switch2SubFeatureInit, featPayload[:]); err != nil {
 			return err
 		}
-		_, err := client.writeCommand(ctx, handles.cmdWrite, switch2CmdFeature, switch2SubFeatureEnable, featPayload[:])
+		_, err := client.writeCommand(sessCtx, handles.cmdWrite, switch2CmdFeature, switch2SubFeatureEnable, featPayload[:])
 		return err
 	}); err != nil {
 		return fmt.Errorf("enable switch2 features: %w", err)
 	}
 
-	if err := runWithSwitch2Retry(ctx, func() error {
-		return client.subscribe(ctx, handles.inputCCCD)
+	if err := runWithSwitch2Retry(sessCtx, func() error {
+		return client.subscribe(sessCtx, handles.inputCCCD)
 	}); err != nil {
 		return fmt.Errorf("enable switch2 input reports: %w", err)
+	}
+
+	select {
+	case err := <-uinputErrCh:
+		return fmt.Errorf("uinput write: %w", err)
+	default:
 	}
 
 	if onReady != nil {
@@ -600,10 +615,25 @@ func runSwitch2Session(
 	}
 
 	select {
+	case err := <-uinputErrCh:
+		return fmt.Errorf("uinput write: %w", err)
 	case <-client.doneCh:
+		select {
+		case err := <-uinputErrCh:
+			return fmt.Errorf("uinput write: %w", err)
+		default:
+		}
 		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	case <-sessCtx.Done():
+		select {
+		case err := <-uinputErrCh:
+			return fmt.Errorf("uinput write: %w", err)
+		default:
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return sessCtx.Err()
 	}
 }
 

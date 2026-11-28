@@ -278,12 +278,13 @@ func encodeTestUUID128LE(s string) []byte {
 }
 
 type mockSwitch2Gamepad struct {
-	mu       sync.Mutex
-	updates  []switch2InputReport
-	axes     [][4]int32
-	released bool
-	closed   bool
-	updatedC chan struct{}
+	mu        sync.Mutex
+	updates   []switch2InputReport
+	axes      [][4]int32
+	released  bool
+	closed    bool
+	updateErr error
+	updatedC  chan struct{}
 }
 
 func newMockSwitch2Gamepad() *mockSwitch2Gamepad {
@@ -292,9 +293,15 @@ func newMockSwitch2Gamepad() *mockSwitch2Gamepad {
 
 func (g *mockSwitch2Gamepad) Update(rep switch2InputReport, lx, ly, rx, ry int32) error {
 	g.mu.Lock()
-	g.updates = append(g.updates, rep)
-	g.axes = append(g.axes, [4]int32{lx, ly, rx, ry})
+	err := g.updateErr
+	if err == nil {
+		g.updates = append(g.updates, rep)
+		g.axes = append(g.axes, [4]int32{lx, ly, rx, ry})
+	}
 	g.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	select {
 	case g.updatedC <- struct{}{}:
 	default:
@@ -391,6 +398,63 @@ func TestSwitch2ATTHandshakeBondAndStreaming(t *testing.T) {
 	}
 	if len(pad.updates) != 1 || pad.updates[0].Buttons != (sw2BtnB|sw2BtnPlus) || pad.axes[0][1] != -32767 {
 		t.Fatalf("gamepad updates = %+v axes = %+v", pad.updates, pad.axes)
+	}
+}
+
+func TestSwitch2SessionEndsOnUInputWriteError(t *testing.T) {
+	conn := newMockSwitch2Conn()
+	pad := newMockSwitch2Gamepad()
+	wantErr := errors.New("uinput ENODEV")
+	pad.updateErr = wantErr
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- runSwitch2Session(ctx, conn, pad, switch2SessionOptions{
+			Address:    "AA:BB:CC:DD:EE:01",
+			AdapterMAC: "00:1A:7D:DA:71:13",
+			Player:     1,
+			Bond:       false,
+		}, func() {
+			close(ready)
+		})
+	}()
+
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("session ended before ready: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Switch 2 ready")
+	}
+
+	rep := make([]byte, 16)
+	binary.LittleEndian.PutUint32(rep[4:8], sw2BtnA)
+	packStick12(rep[10:13], 2048, 2048)
+	packStick12(rep[13:16], 2048, 2048)
+	conn.sendNotify(switch2DefaultInputHandle, rep)
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("session exit err = %v, want errors.Is(_, %v)", err, wantErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for Switch 2 session to terminate on uinput error")
+	}
+
+	select {
+	case <-conn.closed:
+	case <-time.After(time.Second):
+		t.Fatal("expected ATT connection closed on uinput write error")
+	}
+	pad.mu.Lock()
+	defer pad.mu.Unlock()
+	if !pad.released || !pad.closed {
+		t.Fatalf("expected ReleaseAll and Close on uinput error exit: released=%v closed=%v", pad.released, pad.closed)
 	}
 }
 
