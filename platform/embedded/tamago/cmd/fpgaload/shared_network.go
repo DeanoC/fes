@@ -92,6 +92,18 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 		fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=pairing-required")
 		return func() {}, nil
 	}
+	if adapter != "" {
+		// The first MENU frame has completed. A contained query cannot start
+		// DMA. Only an explicit unsupported reply permits local-only use.
+		available, err := maccontrol.Available(context.Background(), de25nano.FabricCPUTransport{}, programNetworkBootOwner)
+		if err != nil {
+			return func() {}, err
+		}
+		if !available {
+			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=mac-supplier-unavailable")
+			return func() {}, nil
+		}
+	}
 	var bootID string
 	if provision != nil {
 		if id := de25nano.BootID(); id != ([16]byte{}) {
@@ -120,16 +132,6 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 		},
 	}
 	if adapter != "" {
-		// The first MENU frame has completed. A contained query cannot start
-		// DMA. Only an explicit unsupported reply permits local-only use.
-		available, err := maccontrol.Available(context.Background(), de25nano.FabricCPUTransport{}, programNetworkBootOwner)
-		if err != nil {
-			return func() {}, err
-		}
-		if !available {
-			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=mac-supplier-unavailable")
-			return func() {}, nil
-		}
 		netOpts.TargetID = provision.TargetID
 		fmt.Println("FES_NATIVE_NETWORK_ADAPTER", adapter)
 	}

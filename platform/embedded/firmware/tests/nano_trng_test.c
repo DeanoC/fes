@@ -139,9 +139,16 @@ static void run(const struct scenario *test)
     cin = MBOX_CMD_BUFFER_SIZE - 1;
     rout = MBOX_RESP_BUFFER_SIZE - 2;
 
+#ifdef FES_NANO_TRNG_AFTER_MENU
+    plat_entropy_setup();
+    assert(!opens && !draws && !closes && !observations && !plat_trng_uuid.time_low[0]);
+#define collect_entropy fes_nano_menu_entropy_setup
+#else
+#define collect_entropy plat_entropy_setup
+#endif
     bool panicked;
     if (setjmp(trapped) == 0) {
-        plat_entropy_setup();
+        collect_entropy();
         panicked = false;
     } else {
         panicked = true;
@@ -154,7 +161,7 @@ static void run(const struct scenario *test)
     }
     assert(!session_open);
     unsigned before = opens + draws + closes + observations;
-    plat_entropy_setup();
+    collect_entropy();
     uint64_t returned = 0;
     if (test->fault == NONE) {
         assert(plat_trng_uuid.time_low[0] && !plat_get_entropy(NULL));

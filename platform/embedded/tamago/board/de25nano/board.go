@@ -66,8 +66,17 @@ func halt()
 var bootID [16]byte
 var rngInitialized bool
 
-// BootID returns the hardware-sampled UUID reserved before the runtime random seed.
-func BootID() [16]byte { return bootID }
+// BootID retains one hardware-sampled UUID across MENU and core transitions.
+// On HPS-first systems the SDM provider can become available after MENU loads.
+func BootID() [16]byte {
+	if profileNetworkEnabled && bootID == ([16]byte{}) {
+		var sample [16]byte
+		if n, err := psci.New(psci.SMC()).ReadEntropy(sample[:]); n == len(sample) && err == nil {
+			bootID = psci.HardwareBootUUID(sample, psci.EntropySMCCCTRNG64)
+		}
+	}
+	return bootID
+}
 
 //go:linkname initRNG runtime/goos.InitRNG
 //go:nosplit

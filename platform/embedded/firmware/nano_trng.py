@@ -46,24 +46,32 @@ def install_pool(source):
 #define trng_pool_lock fes_nano_trng_pool.lock""" + implementation[end:])
 
 
-def install(source):
+AFTER_MENU_FLAGS = '\n$(BUILD_PLAT)/bl31/nano_mac.o $(BUILD_PLAT)/bl31/nano_trng.o: override CFLAGS += -DFES_NANO_TRNG_AFTER_MENU=1\n'
+
+
+def install(source, *, after_menu=False):
     if any(digest(source / path) != expected for path, expected in DEFAULTS.items()):
         raise ValueError("unexpected vendor TRNG build or pool implementation")
     mk = source / MAKEFILE
     mk.write_text(mk.read_text().replace("services/std_svc/trng/trng_entropy_pool.c\n",
                                          f"services/std_svc/trng/trng_entropy_pool.c {BACKEND}\n"))
+    if after_menu:
+        with mk.open("a") as stream:
+            stream.write(AFTER_MENU_FLAGS)
     install_pool(source)
     with (source / BACKEND).open("xb") as output:
         output.write(SOURCE.read_bytes())
     return {str(p): digest(source / p) for p in (MAKEFILE, POOL, BACKEND)}
 
 
-def verify(image, source, installed):
+def verify(image, source, installed, *, after_menu=False):
     expected = {
         str(MAKEFILE): "3a783774a9dbcb22bd4d3b860be33fea2babc25e8a35577b6b2ec257d89e8694",
         str(POOL): PATCHED_POOL_SHA256,
         str(BACKEND): digest(SOURCE),
     }
+    if after_menu:
+        expected[str(MAKEFILE)] = "258f7af897624ac1ba96bb951dab63731425ff5fb1941cd8941eab92c6982e0b"
     if installed != expected:
         raise ValueError("unexpected SDM boot entropy source selection")
     if any(digest(source / path) != expected for path, expected in installed.items()):
@@ -76,7 +84,7 @@ def verify(image, source, installed):
     placement = verify_storage(image, table, (("fes_nano_boot_entropy", 136),
                                               ("fes_nano_trng_pool", 48), ("plat_trng_uuid", 16)))
     return {"source": "SDM FCS_RANDOM_GEN", "protocol": "agilex5-fcs-session",
-            "cold_bytes": 128, "runtime_mailbox_calls": 0,
+            "collection_phase": "configured-menu" if after_menu else "cold-entry", "cold_bytes": 128, "runtime_mailbox_calls": 0,
             "placement": placement, "installed": installed}
 
 

@@ -44,8 +44,10 @@ int mailbox_send_cmd(uint32_t,uint32_t,uint32_t *,unsigned,uint32_t,uint32_t *,u
                 path = tmp / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(contents)
-            for source in ("nano_trng_test.c", "nano_boot_jitter_test.c"):
+            for source, flags in (("nano_trng_test.c", []),
+                                  ("nano_trng_test.c", ["-DFES_NANO_TRNG_AFTER_MENU=1"]),
+                                  ("nano_boot_jitter_test.c", [])):
                 output = tmp / "boot-entropy"
-                subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(tmp),
+                subprocess.run(["cc", *flags, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(tmp),
                                 str(FW / "tests" / source), "-o", str(output)], check=True)
                 subprocess.run([output], check=True)

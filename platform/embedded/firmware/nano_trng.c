@@ -103,7 +103,15 @@ done:
 
 /* bl31_main runs platform and SDM setup before standard services. Complete
  * and close the session before making any random bytes available to BL33. */
+#ifdef FES_NANO_TRNG_AFTER_MENU
+/* FCS is available in FPGA user mode. The owned MAC query checks the running
+ * fabric and excludes configuration before opening the single SDM session. */
+void plat_entropy_setup(void) {}
+void fes_nano_menu_entropy_setup(void);
+void fes_nano_menu_entropy_setup(void)
+#else
 void plat_entropy_setup(void)
+#endif
 {
     if (fes_nano_boot_entropy.attempted)
         return;

@@ -234,7 +234,7 @@ def main():
     command = [str(make), "-j", str(args.jobs), "PLAT=agilex5", "BUILD_STRING=" + label,
                "CROSS_COMPILE=" + args.cross_prefix, "bl31"]
     if args.nano_sdm_trng:
-        trng_install = nano_trng.install(source)
+        trng_install = nano_trng.install(source, after_menu=args.nano_mac_c64_scope_supplier)
         command.append("TRNG_SUPPORT=1")
     if args.nano_jitter:
         jitter_install = nano_boot_jitter.install(source, args.nano_jitter)
@@ -311,7 +311,7 @@ def main():
     report["bridge_mode"] = "owned-unready" if owned else "strict"
     report['firmware_mmu_proof']=mmu_proof
     if args.nano_sdm_trng:
-        report['boot_entropy'] = nano_trng.verify(image_elf, source, trng_install)
+        report['boot_entropy'] = nano_trng.verify(image_elf, source, trng_install, after_menu=args.nano_mac_c64_scope_supplier)
     if args.nano_jitter:
         report["cpu_jitter"] = nano_boot_jitter.verify(source, image_elf, args.nano_jitter, jitter_install)
     if owned:
