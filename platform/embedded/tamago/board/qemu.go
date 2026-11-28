@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board/qemuvirt"
 	"github.com/DeanoC/fes/platform/embedded/tamago/display"
 	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/DeanoC/fes/platform/embedded/tamago/i2c"
 	"github.com/DeanoC/fes/platform/embedded/tamago/input"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
 	"github.com/DeanoC/fes/platform/embedded/tamago/psci"
@@ -42,6 +44,9 @@ func OpenStorage() (block.Device, error) {
 	return block.ScanVirtIOWithPool(pool)
 }
 func OpenDisplay(w, h int, memory *dma.Region) (Display, error) { return display.Open(w, h, memory) }
+func OpenHDMI(int, uint64, adv7513.Config) (*adv7513.Device, error) {
+	return nil, i2c.ErrNotFound
+}
 func OpenKeyboard() (*input.USBKeyboard, error) {
 	base, err := qemuvirt.OpenUSBPCI()
 	if err != nil {

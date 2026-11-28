@@ -8,9 +8,14 @@ EDID 1.4 / CEA-861 parser over [i2c](../i2c/README.md).
   (`ApplicationAudio48k`), and DE-generator packing match
   [adv7513.hpp](../../../../sources/libmister-runtime/src/native/adv7513.hpp).
 - **Driver lifecycle (`Device`):** `ChipRevision`, `Status` (HPD, monitor sense,
-  power, PLL lock, detected VIC), `PowerUp`/`PowerDown`, `InitMenu720p60`,
-  `ConfigureAudio48k`, and `ReadEDID` (polling `0x96[2]` and fetching base +
-  CEA-861 extension blocks).
+  power, PLL lock, detected VIC), `PowerUp`/`PowerDown`, `Quiesce`,
+  `InitMenu720p60`, `ConfigureAudio48k`, `BringUpMenu720p60` (revision check +
+  720p60 init + non-fatal EDID/audio policy), and `ReadEDID` (polling `0x96[2]`
+  and fetching base + CEA-861 extension blocks).
+- **Board integration (`HDMIController`, `HDMISpec`):** Thread-safe
+  `NewHDMIController` (`BringUp`, `Summary`, `PollHotplug`, `Quiesce`) and
+  opt-in spec helpers `ParseHDMISpec`/`ValidateHDMISpec` consumed by `board`,
+  `agentapi`, `cmd/tenfoot`, `cmd/fpgaload`, and `cmd/display`.
 - **EDID parser (`ParseEDID`):** Validates block checksums and extracts monitor
   name, detailed timing descriptors (`PreferredTiming`), CEA VICs
   (`SupportsVIC`), HDMI VSDB physical address, and LPCM audio formats

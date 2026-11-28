@@ -4,11 +4,21 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board"
-	"github.com/DeanoC/fes/platform/embedded/tamago/serial"
 	"image"
 	"time"
+
+	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
+	"github.com/DeanoC/fes/platform/embedded/tamago/board"
+	"github.com/DeanoC/fes/platform/embedded/tamago/serial"
+)
+
+var (
+	expectedHDMIBus     string
+	expectedHDMIClockHz string
+	expectedHDMIAddr    string
+	expectedHDMIAudio   string
 )
 
 func pattern(frame *image.RGBA, second bool) {
@@ -31,6 +41,28 @@ func main() {
 	memory, err := board.InitDevices()
 	if err != nil {
 		panic(err)
+	}
+	if spec, enabled, err := adv7513.ParseHDMISpec(expectedHDMIBus, expectedHDMIClockHz, expectedHDMIAddr, expectedHDMIAudio); err != nil {
+		panic(err)
+	} else if enabled {
+		dev, err := board.OpenHDMI(spec.Bus, spec.ClockHz, adv7513.Config{MainAddr: spec.MainAddr})
+		if err != nil {
+			panic(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		summary, err := dev.BringUpMenu720p60(ctx, adv7513.BringUpConfig{EnableAudio48k: spec.EnableAudio48k})
+		cancel()
+		if err != nil {
+			panic(err)
+		}
+		fmt.Printf("FES_DISPLAY_HDMI_READY bus=%d chip_rev=0x%02x hpd=%t sense=%t pll=%t vic=%d edid=%t monitor=%q preferred=%q audio=%t\n",
+			spec.Bus, summary.ChipRevision, summary.Status.HPD, summary.Status.MonitorSense,
+			summary.Status.PLLLocked, summary.VIC, summary.EDIDValid, summary.MonitorName, summary.PreferredMode, summary.AudioEnabled)
+		defer func() {
+			qCtx, qCancel := context.WithTimeout(context.Background(), time.Second)
+			defer qCancel()
+			_ = dev.Quiesce(qCtx)
+		}()
 	}
 	screen, err := board.OpenDisplay(1280, 720, memory)
 	if err != nil {

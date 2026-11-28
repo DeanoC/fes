@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package adv7513_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
+	"github.com/DeanoC/fes/platform/embedded/tamago/i2c"
+)
+
+type nackEDIDBus struct{ i2c.Bus }
+
+func (b nackEDIDBus) ReadReg(ctx context.Context, addr uint8, reg uint8, dst []byte) error {
+	if addr == adv7513.DefaultEDIDMapAddr {
+		return i2c.ErrNACK
+	}
+	return b.Bus.ReadReg(ctx, addr, reg, dst)
+}
+
+func makeDVI128EDID() []byte {
+	raw := make([]byte, 128)
+	copy(raw, makeSample256EDID()[:128])
+	raw[126] = 0
+	var sum byte
+	for i := 0; i < 127; i++ {
+		sum += raw[i]
+	}
+	raw[127] = byte(256 - int(sum))
+	return raw
+}
+
+func TestParseAndValidateHDMISpec(t *testing.T) {
+	if spec, enabled, err := adv7513.ParseHDMISpec("", "", "", ""); err != nil || enabled || spec != (adv7513.HDMISpec{}) {
+		t.Fatalf("empty flags got (%+v, %v, %v), want disabled", spec, enabled, err)
+	}
+
+	spec, enabled, err := adv7513.ParseHDMISpec("0", "", "", "")
+	if err != nil || !enabled {
+		t.Fatalf("ParseHDMISpec defaults err=%v enabled=%v", err, enabled)
+	}
+	if spec.Bus != 0 || spec.ClockHz != 100_000_000 || spec.MainAddr != adv7513.MainMapAddr7Bit || spec.EnableAudio48k {
+		t.Fatalf("unexpected default spec: %+v", spec)
+	}
+
+	spec, enabled, err = adv7513.ParseHDMISpec("1", "50000000", "0x3d", "1")
+	if err != nil || !enabled {
+		t.Fatalf("ParseHDMISpec explicit err=%v enabled=%v", err, enabled)
+	}
+	if spec.Bus != 1 || spec.ClockHz != 50_000_000 || spec.MainAddr != adv7513.MainMapAddr7BitPDHigh || !spec.EnableAudio48k {
+		t.Fatalf("unexpected explicit spec: %+v", spec)
+	}
+
+	if spec, enabled, err = adv7513.ParseHDMISpec("4", "", "", "0"); err != nil || !enabled || spec.Bus != 4 || spec.EnableAudio48k {
+		t.Fatalf("bus 4 audio=0 got (%+v, %v, %v)", spec, enabled, err)
+	}
+
+	invalidCases := [][4]string{
+		{"", "100000000", "", ""},
+		{"", "", "0x39", ""},
+		{"", "", "", "1"},
+		{"-1", "", "", ""},
+		{"5", "", "", ""},
+		{"abc", "", "", ""},
+		{"0", "1000000", "", ""},
+		{"0", "notanumber", "", ""},
+		{"0", "", "0", ""},
+		{"0", "", "0x38", ""},
+		{"0", "", "xyz", ""},
+		{"0", "", "", "2"},
+	}
+	for _, tc := range invalidCases {
+		if _, enabled, err := adv7513.ParseHDMISpec(tc[0], tc[1], tc[2], tc[3]); err == nil || enabled {
+			t.Fatalf("expected error for %q, got enabled=%v err=%v", tc, enabled, err)
+		}
+	}
+}
+
+func TestBringUpMenu720p60EDIDAndAudioPolicy(t *testing.T) {
+	ctx := context.Background()
+
+	// Full HDMI + 48 kHz LPCM monitor EDID.
+	edidMem := &edidMemSlave{}
+	copy(edidMem.mem[:], makeSample256EDID())
+	adv := newADVSimSlave(2, edidMem)
+	bus, err := newLocalDWBus(adv, edidMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := adv7513.New(bus, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := dev.BringUpMenu720p60(ctx, adv7513.BringUpConfig{EnableAudio48k: true})
+	if err != nil {
+		t.Fatalf("BringUpMenu720p60: %v", err)
+	}
+	if !summary.Connected || summary.ChipRevision != adv7513.ExpectedChipRevision || summary.Mode != "720p60" ||
+		summary.VIC != adv7513.Vic720p60 || !summary.EDIDValid || summary.EDIDError != "" ||
+		summary.MonitorName != "FES-HDMI" || summary.Manufacturer != "FES" || !summary.IsHDMI ||
+		summary.PreferredMode != "1280x720@60Hz" || !summary.Supports720p60 || !summary.SupportsAudio48k ||
+		!summary.AudioEnabled {
+		t.Fatalf("unexpected HDMI BringUp summary: %+v", summary)
+	}
+	if adv.regs[adv7513.RegPacketEnable1] != adv7513.PacketsVideoAudio {
+		t.Fatalf("PacketEnable1=%#x, want PacketsVideoAudio (%#x)", adv.regs[adv7513.RegPacketEnable1], adv7513.PacketsVideoAudio)
+	}
+
+	// DVI-only base EDID suppresses audio sample packets even when audio is requested.
+	dviMem := &edidMemSlave{}
+	copy(dviMem.mem[:], makeDVI128EDID())
+	advDVI := newADVSimSlave(1, dviMem)
+	busDVI, err := newLocalDWBus(advDVI, dviMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devDVI, err := adv7513.New(busDVI, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dviSummary, err := devDVI.BringUpMenu720p60(ctx, adv7513.BringUpConfig{EnableAudio48k: true})
+	if err != nil {
+		t.Fatalf("DVI BringUpMenu720p60: %v", err)
+	}
+	if !dviSummary.EDIDValid || dviSummary.IsHDMI || dviSummary.SupportsAudio48k || dviSummary.AudioEnabled {
+		t.Fatalf("expected DVI sink to keep audio muted: %+v", dviSummary)
+	}
+	if advDVI.regs[adv7513.RegPacketEnable1] != adv7513.PacketsVideoOnly {
+		t.Fatalf("DVI PacketEnable1=%#x, want PacketsVideoOnly (%#x)", advDVI.regs[adv7513.RegPacketEnable1], adv7513.PacketsVideoOnly)
+	}
+
+	// Missing EDID slave NACK is non-fatal and records EDIDError.
+	edidPlaceholder := &edidMemSlave{}
+	advNoEDID := newADVSimSlave(1, edidPlaceholder)
+	busNoEDID, err := newLocalDWBus(advNoEDID, edidPlaceholder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devNoEDID, err := adv7513.New(nackEDIDBus{Bus: busNoEDID}, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noEDIDSummary, err := devNoEDID.BringUpMenu720p60(ctx, adv7513.BringUpConfig{EnableAudio48k: true})
+	if err != nil {
+		t.Fatalf("NACK EDID should be non-fatal: %v", err)
+	}
+	if noEDIDSummary.EDIDValid || noEDIDSummary.EDIDError == "" || !noEDIDSummary.AudioEnabled {
+		t.Fatalf("unexpected NACK EDID summary: %+v", noEDIDSummary)
+	}
+
+	// Wrong chip revision fails before writing init sequence.
+	advBad := newADVSimSlave(1, edidMem)
+	advBad.regs[adv7513.RegChipRevision] = 0x12
+	busBad, err := newLocalDWBus(advBad, edidMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devBad, err := adv7513.New(busBad, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := devBad.BringUpMenu720p60(ctx, adv7513.BringUpConfig{}); err == nil || len(advBad.history) != 0 {
+		t.Fatalf("expected wrong chip rev error with no writes, got err=%v writes=%d", err, len(advBad.history))
+	}
+}
+
+func TestQuiescePreservesPowerBitsAndRejectsNilContext(t *testing.T) {
+	adv := newADVSimSlave(1, nil)
+	adv.regs[adv7513.RegPower] = adv7513.PowerUp
+	bus, err := newLocalDWBus(adv, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := adv7513.New(bus, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dev.Quiesce(context.Background()); err != nil {
+		t.Fatalf("Quiesce: %v", err)
+	}
+	if got := adv.regs[adv7513.RegPower]; got != adv7513.PowerUp|adv7513.PowerDown {
+		t.Fatalf("RegPower after Quiesce = %#x, want %#x", got, adv7513.PowerUp|adv7513.PowerDown)
+	}
+	if err := dev.Quiesce(nil); !errors.Is(err, adv7513.ErrInvalidConfig) {
+		t.Fatalf("Quiesce(nil) err=%v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestHDMIControllerHotplugAndQuiesce(t *testing.T) {
+	ctx := context.Background()
+	edidMem := &edidMemSlave{}
+	copy(edidMem.mem[:], makeSample256EDID())
+	adv := newADVSimSlave(1, edidMem)
+	// Start unplugged (no HPD, no monitor sense, PLL unlocked).
+	adv.regs[adv7513.RegStatus] = 0
+	adv.regs[adv7513.RegPllStatus] = 0
+
+	bus, err := newLocalDWBus(adv, edidMem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := adv7513.New(bus, adv7513.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl, err := adv7513.NewHDMIController(dev, adv7513.BringUpConfig{EnableAudio48k: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := ctrl.BringUp(ctx)
+	if err != nil {
+		t.Fatalf("BringUp: %v", err)
+	}
+	if s.Connected || s.Status.HPD || s.Status.PLLLocked {
+		t.Fatalf("expected initially disconnected state, got %+v", s)
+	}
+
+	// Steady unplugged state does not reinitialize.
+	s, reinit, err := ctrl.PollHotplug(ctx)
+	if err != nil || reinit || s.Connected {
+		t.Fatalf("unexpected steady-unplugged PollHotplug: summary=%+v reinit=%v err=%v", s, reinit, err)
+	}
+
+	// Monitor hotplug event asserts HPD + sense + PLL lock -> PollHotplug re-runs BringUp.
+	adv.mu.Lock()
+	adv.regs[adv7513.RegStatus] = adv7513.StatusLinkReady
+	adv.regs[adv7513.RegPllStatus] = adv7513.PllLocked
+	adv.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 10 {
+			_ = ctrl.Summary()
+		}
+	}()
+
+	s, reinit, err = ctrl.PollHotplug(ctx)
+	<-done
+	if err != nil || !reinit || !s.Connected || !s.Status.PLLLocked {
+		t.Fatalf("expected rising-edge hotplug reinit, got summary=%+v reinit=%v err=%v", s, reinit, err)
+	}
+
+	// Next poll sees stable link and does not re-init.
+	s, reinit, err = ctrl.PollHotplug(ctx)
+	if err != nil || reinit || !s.Connected {
+		t.Fatalf("expected steady connected state after reinit, got summary=%+v reinit=%v err=%v", s, reinit, err)
+	}
+
+	if err := ctrl.Quiesce(ctx); err != nil {
+		t.Fatalf("ctrl.Quiesce: %v", err)
+	}
+	q := ctrl.Summary()
+	if q.Connected || q.Status.PoweredUp {
+		t.Fatalf("expected cleared Connected and PoweredUp after Quiesce, got %+v", q)
+	}
+	_ = i2c.ErrNACK
+}
