@@ -1006,7 +1006,7 @@ public:
 	}
 
 	Error LoadComputerMediaStream(const std::string& path, const std::string& package_id,
-		std::uint64_t generation, std::uint32_t size)
+		std::uint64_t generation, std::uint32_t size, const MediaDataQuery& cartridge)
 	{
 		if (!ValidAbsolutePath(path) || !ValidPackageId(package_id) || generation == 0 ||
 			size < native::generated::FesSimpleComputerMediaStreamMinBytes ||
@@ -1027,7 +1027,7 @@ public:
 				return Invalid("media exceeds observed endpoint capacity");
 			busy_ = true;
 		}
-		const Error error = hardware_.LoadComputerMediaStream(path, size);
+		const Error error = hardware_.LoadComputerMediaStream(path, size, cartridge);
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			status_.error = error;
@@ -1890,9 +1890,9 @@ Error Runtime::ClearComputerMedia(const std::string& expected_package_id,
 }
 
 Error Runtime::LoadComputerMediaStream(const std::string& path,
-	const std::string& package_id, std::uint64_t generation, std::uint32_t size)
+	const std::string& package_id, std::uint64_t generation, std::uint32_t size, const MediaDataQuery& cartridge)
 {
-	return impl_->LoadComputerMediaStream(path, package_id, generation, size);
+	return impl_->LoadComputerMediaStream(path, package_id, generation, size, cartridge);
 }
 Error Runtime::SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 	std::int16_t dx, std::int16_t dy, std::uint8_t buttons)

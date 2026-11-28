@@ -761,7 +761,7 @@ public:
 		return {ErrorCode::unsupported_interface,
 			"clear computer media is unavailable", "request"};
 	}
-	virtual Error LoadComputerMediaStream(const std::string&, std::uint32_t)
+	virtual Error LoadComputerMediaStream(const std::string&, std::uint32_t, const MediaDataQuery& = {})
 	{
 		return {ErrorCode::unsupported_interface, "computer media stream is unavailable", "request"};
 	}
@@ -874,7 +874,7 @@ public:
 		std::uint64_t expected_generation);
 	Error LoadComputerMediaStream(const std::string& path,
 		const std::string& expected_package_id, std::uint64_t expected_generation,
-		std::uint32_t size);
+		std::uint32_t size, const MediaDataQuery& cartridge = {});
 	// Relative motion is transient; an unconfirmed delivery must not be retried.
 	Error SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 		std::int16_t dx, std::int16_t dy, std::uint8_t buttons);

@@ -328,9 +328,9 @@ public:
 	{
 		return hardware_->ClearComputerMedia();
 	}
-	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size) override
+	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge) override
 	{
-		return hardware_->LoadComputerMediaStream(path, size);
+		return hardware_->LoadComputerMediaStream(path, size, cartridge);
 	}
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override
 	{

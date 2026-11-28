@@ -155,3 +155,7 @@ The selected DE25 MENU profile and CoreDriver use the shared NativeHardware star
 The experimental DE10-Nano profile `mister-megadrive-v1` accepts the pinned
 20260603 Mega Drive release. Its cartridge trial uses a single gamepad and a
 linear cartridge up to 4 MiB through the media stream interface. Hardware acceptance is tracked in FES #2403.
+
+The library path also supports the Mega Drive RA F8 20 parallel SRAM header
+through the pinned core's virtual disk. Hardware save and reload qualification
+is tracked separately from cartridge streaming.

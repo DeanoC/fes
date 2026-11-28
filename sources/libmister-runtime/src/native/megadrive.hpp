@@ -19,7 +19,13 @@ public:
 	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
 	CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
 	Error LoadMedia(const std::vector<std::uint8_t>&, std::uint64_t) override;
+	// Each image is the fixed-width virtual SD disk exported by this core.
+	static constexpr std::size_t BackupBytes = 128 * 512;
+	Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>* backup,
+		std::uint64_t deadline);
+	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline);
 private:
+	Error TransferBackup(bool load, std::vector<std::uint8_t>&, std::uint64_t deadline);
 	Spi& spi_;
 	std::mutex mutex_;
 	bool identified_ = false;

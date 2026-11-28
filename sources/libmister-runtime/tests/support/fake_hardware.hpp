@@ -202,7 +202,7 @@ public:
 	std::uint8_t eject_media_unit = 0xff;
 	std::function<void()> on_eject_media;
 	mister::Error eject_media_result;
-	mister::Error LoadComputerMediaStream(const std::string& path, std::uint32_t size) override
+	mister::Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const mister::MediaDataQuery&) override
 	{
 		++media_stream_calls;
 		media_stream_path = path;
