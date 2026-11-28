@@ -30,7 +30,7 @@ MODEL_CLOCKS = {
     # Its generated Qsys parent is byte-identical to the 486DX's reviewed C0 = 26 parent (parent-c26.txt there).
     "486sx": {"c0": 26, "pll_ip": "machine_pll_486sx.ip",
               "pll_ip_sha256": "e46fe24403258f39e98fb30187afb4a103e7123fcef98f17c2073ec01d1a44b7",
-              "parent_sha256": "0cccfdc88260c9bbde8c5fa1cbfbe1d8d0b689b69808ab7fd912ec42fae12435"},
+              "parent_sha256": "b900cf95959b71cb6496a9fd4df8c09ac67faac2897f0667562b488c24cd752c"},
     # 486DX: C0 = 28, 111.904762 MHz. The reviewed Qsys parent differs
     # from C0 = 34 in the window interconnect's module name.
     "486dx": {"c0": 28, "pll_ip": "machine_pll_486dx.ip",
