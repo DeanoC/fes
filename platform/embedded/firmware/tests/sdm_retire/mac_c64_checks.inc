@@ -3,7 +3,7 @@ static void test_c64_window(void)
 {
  unsigned before=fetch_reads;
  if(test_problem==8){
-    lifecycle_registers[FES_EMBEDDED_REG_BUILD1/4]^=1;
+    changed_scanout_build=1; /* Mismatched live scanout build word. */
     assert(!fes_nano_menu_mac_admit() && !fes_nano_c64_mac_scope(0,17,11) && fetch_reads==before);_exit(0);
  }
  if(test_problem==5){configuration_program.header[FES_NANO_PROGRAM_PACKAGE]^=1;

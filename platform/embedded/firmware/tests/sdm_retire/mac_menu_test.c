@@ -10,7 +10,7 @@
 #endif
 #include "generated/fes_de25_computer.h"
 static void test_c64_window(void);
-static unsigned test_problem,fetch_reads,gp_error;
+static unsigned test_problem,fetch_reads,gp_error,changed_scanout_build;
 static uint32_t gp_read(uint64_t address)
 {
  switch(address-0x20010300U){
@@ -39,7 +39,12 @@ static uint32_t scanout_read(unsigned offset)
  if(offset==4)return 0x10003;
  if(offset==8 || offset==0x30)return scanout_status;
  if(offset==0x2c)return scanout_serial;
- if(offset>=0x64 && offset<=0x70)return fabric_stop.build[(offset-0x64)/4];
+ if(offset>=0x64 && offset<=0x70){
+#ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
+  if(changed_scanout_build && offset==0x68)return fabric_stop.build[1]^1U;
+#endif
+  return fabric_stop.build[(offset-0x64)/4];
+ }
  return 0;
 }
 

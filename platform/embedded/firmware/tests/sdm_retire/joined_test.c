@@ -321,6 +321,8 @@ static unsigned smmu_index(uint64_t address){
 }
 static uint32_t probe_read(uint64_t address){
 #ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
+ if(address>=FES_NANO_SPECTRUM48_SCANOUT_BASE && address<=FES_NANO_SPECTRUM48_SCANOUT_BASE+0x70U)
+  return scanout_read((unsigned)(address-FES_NANO_SPECTRUM48_SCANOUT_BASE));
  if(address>=0x20010300U && address<0x20010320U)return gp_read(address);
 #endif
 #ifdef FES_TEST_MAC_COEXIST

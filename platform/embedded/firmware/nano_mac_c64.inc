@@ -37,14 +37,15 @@ static int mac_window_owner(unsigned);
 static int c64_gp(void)
 {
     if(!mac_window_owner(WINDOW_RUNNING))return 0;
-    if(FES_PROBE_READ32(FES_NANO_CONTROL_BASE+FES_EMBEDDED_REG_MAGIC)!=FES_EMBEDDED_MAGIC ||
-       FES_PROBE_READ32(FES_NANO_CONTROL_BASE+FES_EMBEDDED_REG_VERSION)!=FES_EMBEDDED_VERSION ||
-       FES_PROBE_READ32(FES_NANO_CONTROL_BASE+FES_EMBEDDED_REG_ABI)!=FES_NANO_PROGRAM_SPECTRUM48_ABI)return 0;
+    /* The fitted C64 publishes its build on the scanout endpoint used at
+     * activation. The MENU control responder belongs to a different image. */
+    if(FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE)!=FES_NANO_SCANOUT_ID ||
+       FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE+4)!=FES_NANO_SCANOUT_VERSION)return 0;
     uint32_t build[4];
     if(fes_nano_program_build(&configuration_program,build) || memcmp(build,fabric_stop.build,sizeof(build)) ||
        memcmp(build,identity_probe.build,sizeof(build)))return 0;
     for(unsigned i=0;i<4;i++)
-        if(FES_PROBE_READ32(FES_NANO_CONTROL_BASE+FES_EMBEDDED_REG_BUILD0+4U*i)!=build[i])return 0;
+        if(FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE+FES_NANO_SCANOUT_BUILD0+4U*i)!=build[i])return 0;
     if(FES_PROBE_READ32(C64_GP+FES_DE25_COMPUTER_ID_OFFSET)!=FES_DE25_COMPUTER_IDENTITY ||
        FES_PROBE_READ32(C64_GP+FES_DE25_COMPUTER_VERSION_OFFSET)!=FES_DE25_COMPUTER_VERSION)return 0;
     uint32_t s=FES_PROBE_READ32(C64_GP+FES_DE25_COMPUTER_STATUS_OFFSET);
