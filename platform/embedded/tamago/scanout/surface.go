@@ -6,9 +6,11 @@
 package scanout
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
+	"math/bits"
 	"runtime"
 	"sync"
 )
@@ -131,10 +133,9 @@ func (s *Surface) presentRegionLocked(frame *image.RGBA, rect image.Rectangle) e
 			src := frame.Pix[(y+row)*frame.Stride+rect.Min.X*4:]
 			dest := s.scratch[row*rowBytes:]
 			for x := 0; x < rowBytes; x += 4 {
-				dest[x] = src[x+2]
-				dest[x+1] = src[x+1]
-				dest[x+2] = src[x]
-				dest[x+3] = 0xff
+				rgba := binary.LittleEndian.Uint32(src[x:])
+				xrgb := bits.ReverseBytes32(rgba)>>8 | 0xff000000
+				binary.LittleEndian.PutUint32(dest[x:], xrgb)
 			}
 		}
 		// Contiguous full-width writes publish in one bounded chunk; partial-width

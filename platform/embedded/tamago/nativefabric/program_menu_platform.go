@@ -90,8 +90,11 @@ func (p *ProgramMenuPlatform) Present(ctx context.Context, snapshot tenfoot.Snap
 			if at.Before(next) {
 				return ctx.Err()
 			}
-			next = at.Add(4 * time.Millisecond)
-			return input.serviceMenuInput(ctx)
+			err := input.serviceMenuInput(ctx)
+			// Leave one USB polling interval for frame work even when a
+			// synchronous poll itself takes longer than that interval.
+			next = now().Add(8 * time.Millisecond)
+			return err
 		}
 	}
 	if err := p.service.presentMenu(ctx, p.framebuffer(), serviceInput); err != nil {
