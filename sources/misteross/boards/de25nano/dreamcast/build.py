@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Prepare the DE25 Dreamcast LPDDR4 board diagnostic and its AXI simulation."""
+from argparse import ArgumentParser
+from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
+import json
+from pathlib import Path
+import re
+import shutil
+from zipfile import ZipFile
+
+HERE = Path(__file__).resolve().parent
+RTL = HERE.parents[2] / "cores/fes-common/rtl"
+PROJECT = "de25nano_dreamcast"
+SYSTEM = "fes_de25_dreamcast_system"
+AXI = "fes_dreamcast_vram_axi"
+CORE = "fes_sh4_bram_system"
+PREFIX = "emif_lpddr4b_"
+OVERRIDE = {"pvr_mem_ready", "pvr_mem_rdata", "pvr_mem_valid", "pvr_mem_write",
+            "pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_pio", "pvr_mem_last"}
+
+
+def load(path, name):
+    spec = spec_from_file_location(name, path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def ports(path, end=");"):
+    text = path.read_text() if isinstance(path, Path) else path
+    header = text.split(end, 1)[0]
+    declarations = {}
+    for match in re.finditer(r"^\s*(input|output|inout)\s+(?:logic|wire)?\s*(\[[^\]]+\])?\s*([^;/\n]+)", header, re.M):
+        direction, width, names = match.groups()
+        for name in names.strip().rstrip(",").split(","):
+            name = name.strip()
+            if not re.fullmatch(r"\w+", name) or name in declarations:
+                raise ValueError(f"Unexpected port declaration {name!r}")
+            declarations[name] = direction, width or ""
+    if not declarations:
+        raise ValueError("Missing module ports")
+    return declarations
+
+
+def declare(name, direction, width):
+    return " ".join(part for part in (direction, "wire", width, name) if part)
+
+
+def header(name, signals):
+    return f"module {name}(\n" + ",\n".join(
+        f"    {declare(port, *spec)}" for port, spec in signals.items()) + "\n);\n"
+
+
+def wire(name, spec):
+    return "    wire " + (spec[1] + " " if spec[1] else "") + name + ";\n"
+
+
+def instance(module, name, connections, parameters=""):
+    return f"    {module}{parameters} {name} (\n" + ",\n".join(
+        f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
+
+
+def prepare_system(directory):
+    core = ports(RTL / "sh4" / (CORE + ".sv"))
+    adapter = ports(HERE / (AXI + ".sv"))
+    exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
+    extras = {"memory_ready": ("input", ""), "vram_fault": ("output", ""), **exposed_axi}
+    text = header(SYSTEM, {**core, **extras})
+    for name in sorted(OVERRIDE):
+        text += wire("core_" + name, core[name])
+    text += """
+    wire select_vram = core_pvr_mem_address[28:24] == 5'h04 ||
+                       core_pvr_mem_address[28:24] == 5'h05;
+    wire vram_ready;
+    wire [31:0] vram_rdata;
+
+    assign pvr_mem_valid = core_pvr_mem_valid && !select_vram;
+    assign core_pvr_mem_ready = select_vram ? vram_ready : pvr_mem_ready;
+    assign core_pvr_mem_rdata = select_vram ? vram_rdata : pvr_mem_rdata;
+"""
+    for name in sorted(OVERRIDE - {"pvr_mem_valid", "pvr_mem_ready", "pvr_mem_rdata"}):
+        text += f"    assign {name} = core_{name};\n"
+    text += instance(CORE, "machine", {
+        name: "core_" + name if name in OVERRIDE else name for name in core
+    }, " #(.EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1))")
+    text += instance(AXI, "vram", {
+        "clk": "clk", "reset": "reset", "memory_ready": "memory_ready",
+        "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
+        "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
+        "ready": "vram_ready", "fault": "vram_fault", "rdata": "vram_rdata",
+        **{name: name for name in exposed_axi},
+    })
+    (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
+    return core, extras
+
+
+def board_top(directory, core, extras, vendor):
+    emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
+    lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
+                            vendor["golden_top.v"]))
+    if len(lpddr) != 12:
+        raise ValueError("FPGA LPDDR4 port map changed")
+    physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
+    virtual = {name: spec for name, spec in core.items() if name not in {"clk", "reset"}}
+    virtual["vram_fault"] = ("output", "")
+    text = header(PROJECT, {**physical, **virtual})
+    text += """
+    wire ninit_done, clk, pll_locked, fabric_reset_n, calibration_reset_n;
+    wire calibrated, controller_ready;
+    (* async_reg = "true" *) reg [1:0] calibration_sync;
+    (* async_reg = "true" *) reg [1:0] controller_sync;
+
+    always @(posedge clk) begin
+        if (!fabric_reset_n) begin
+            calibration_sync <= 0;
+            controller_sync <= 0;
+        end else begin
+            calibration_sync <= {calibration_sync[0], calibrated};
+            controller_sync <= {controller_sync[0], controller_ready};
+        end
+    end
+    wire memory_ready = calibration_sync[1] && controller_sync[1];
+
+    agilex_reset_release configuration_reset (.ninit_done(ninit_done));
+    sys_pll fabric_pll (.refclk(CLOCK0_50), .rst(ninit_done), .outclk_0(clk), .locked(pll_locked));
+    fes_de25_top_reset fabric_reset (
+        .clk(clk), .ninit_done(ninit_done), .pll_locked(pll_locked), .reset_n(fabric_reset_n)
+    );
+    fes_de25_top_reset calibration_reset (
+        .clk(CLOCK0_50), .ninit_done(ninit_done), .pll_locked(1'b1), .reset_n(calibration_reset_n)
+    );
+"""
+    for name, spec in extras.items():
+        if name.startswith("axi_"):
+            text += wire(name, spec)
+    text += instance(SYSTEM, "console", {
+        "clk": "clk", "reset": "!fabric_reset_n || !memory_ready",
+        "memory_ready": "memory_ready", **{name: name for name in virtual},
+        **{name: name for name in extras if name.startswith("axi_")},
+    })
+    axi_prefix = PREFIX + "s0_axi4_"
+    lite_prefix = PREFIX + "s0_axi4lite_"
+    addr_constants = {"awaddr": "{7'b0, axi_awaddr}", "araddr": "{7'b0, axi_araddr}",
+                      "awsize": "3'd5", "arsize": "3'd5", "awburst": "2'b01",
+                      "arburst": "2'b01", "wlast": "1'b1"}
+    emif_ports = {"fabric200_clk": "clk", "control50_clk": "CLOCK0_50",
+                  "reset_reset_n": "fabric_reset_n",
+                  lite_prefix + "reset_n_reset_n": "calibration_reset_n",
+                  axi_prefix + "ctrl_ready_reset_n": "controller_ready", **lpddr}
+    cal_ports = {"axil_driver_clk": "CLOCK0_50", "axil_driver_rst_n": "calibration_reset_n",
+                 "cal_done_rst_n": "calibrated"}
+    for name, (direction, width) in emif.items():
+        if name in emif_ports:
+            continue
+        if name.startswith(axi_prefix):
+            field = name.removeprefix(axi_prefix)
+            if "axi_" + field in extras or field in addr_constants:
+                emif_ports[name] = addr_constants.get(field, "axi_" + field)
+            else:
+                emif_ports[name] = "'0" if direction == "input" else ""
+        elif name.startswith(lite_prefix) and field_for_lite(name, lite_prefix):
+            field = name.removeprefix(lite_prefix)
+            signal = "cal_" + field
+            text += wire(signal, (direction, width))
+            emif_ports[name] = signal
+            cal_ports["axil_driver_" + field] = signal
+    if len(cal_ports) != 22:
+        raise ValueError(f"Unexpected calibration AXI-Lite port count {len(cal_ports)}")
+    text += instance("dreamcast_emif_b", "memory", emif_ports)
+    text += instance("axil_driver_calibration", "calibration", cal_ports, " #(.AXIL_DRIVER_ADDRESS_WIDTH(27))")
+    (directory / (PROJECT + ".sv")).write_text(text + "endmodule\n")
+    return physical, virtual
+
+
+def field_for_lite(name, prefix):
+    return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
+
+
+def prepare(directory, archive):
+    ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
+    hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
+    display = load(HERE.parent / "display/build.py", "de25_display_tools")
+    if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
+        raise ValueError("Vendor archive differs from the locked DE25 reference")
+    core, extras = prepare_system(directory)
+    with ZipFile(archive) as source:
+        vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
+            *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
+        pll, _ = display.retarget_pll(source.read("Demonstration/FPGA/HDMI_ASx4/sys_pll.ip"))
+    pll = pll.replace(b"<ipxact:value>74.25</ipxact:value>", b"<ipxact:value>200.0</ipxact:value>")
+    pll = pll.replace(b"<ipxact:value>13468.013</ipxact:value>", b"<ipxact:value>5000.0</ipxact:value>")
+    if display.pll_parameters(pll)["gui_output_clock_frequency0"] != "200.0":
+        raise ValueError("Invalid Dreamcast PLL configuration")
+    (directory / "sys_pll.ip").write_bytes(pll)
+    for name in (*ramtest.VENDOR_FILES, "agilex_reset_release.ip"):
+        if name == "golden_top.v":
+            continue
+        output = directory / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(vendor_bytes[name].replace(b"A5EB013BB23BE4SR1", b"A5EB013BB23BE4SCS")
+                           if name.endswith((".ip", ".qsys")) else vendor_bytes[name])
+    script = (HERE.parent / "ramtest/emif-b.tcl").read_text()
+    script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
+    script = script.replace("fabric100", "fabric200").replace("100000000", "200000000")
+    (directory / "prepare-emif.tcl").write_text(script)
+    physical, virtual = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()})
+    files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
+    shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
+    shutil.copyfile(HERE.parent / "hps/fes_de25_top_reset.v", directory / "fes_de25_top_reset.v")
+    shutil.copyfile(HERE / "clocks.sdc", directory / "clocks.sdc")
+    rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$",
+                           (RTL / "sh4" / (CORE + ".qsf")).read_text(), re.M)
+    for name in (*rtl_files, "fes_sh4_fsca.hex"):
+        origin = "holly" if name.startswith("fes_holly") else "sh4"
+        shutil.copyfile(RTL / origin / name, directory / name)
+    pins = []
+    for line in vendor_bytes["golden_top.qsf"].decode().splitlines():
+        match = re.search(r" -to (\w+)(?:\[\d+\])?(?:\s|$)", line)
+        if match and match[1] in physical:
+            pins.append(line)
+    if not all(any(re.search(rf" -to {pin}(?:\[|\s|$)", line) for line in pins) for pin in physical):
+        raise ValueError("Missing pinned DE25 LPDDR4 pin assignments")
+    b_ip = ramtest.emif_b_ip(directory / "EMIF_Qsys.qsys")
+    qsf = [
+        'set_global_assignment -name FAMILY "Agilex 5"',
+        'set_global_assignment -name DEVICE A5EB013BB23BE4SCS',
+        f'set_global_assignment -name TOP_LEVEL_ENTITY {PROJECT}',
+        'set_global_assignment -name NUM_PARALLEL_PROCESSORS 8',
+        'set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files',
+        'set_global_assignment -name STRATIXV_CONFIGURATION_SCHEME "ACTIVE SERIAL X4"',
+        'set_global_assignment -name DEVICE_INITIALIZATION_CLOCK OSC_CLK_1_125MHZ',
+        'set_global_assignment -name SDC_FILE clocks.sdc',
+        'set_global_assignment -name QSYS_FILE dreamcast_emif_b.qsys',
+        *(f'set_global_assignment -name IP_FILE {name}' for name in
+          ("sys_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
+        *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
+          for name in (*files, *rtl_files)),
+        *pins,
+        *(f'set_instance_assignment -name VIRTUAL_PIN ON -to {name}{"[*]" if width else ""}'
+          for name, (_, width) in virtual.items()),
+    ]
+    (directory / (PROJECT + ".qsf")).write_text("\n".join(qsf) + "\n")
+    (directory / (PROJECT + ".qpf")).write_text(f'PROJECT_REVISION = "{PROJECT}"\n')
+    (directory / "inputs.json").write_text(json.dumps({
+        "vendor_sha256": hps.digest(archive),
+        "reference": ramtest.VENDOR_PREFIX,
+        "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
+                          for name in (*files, *rtl_files, "clocks.sdc", "prepare-emif.tcl", "sys_pll.ip", PROJECT + ".qsf")},
+    }, indent=2) + "\n")
+    return hps
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("sim", "project", "build"))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--vendor-archive", type=Path)
+    parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
+    args = parser.parse_args()
+    output = args.output.resolve()
+    if args.action == "sim":
+        output.mkdir(parents=True, exist_ok=True)
+        prepare_system(output)
+        return
+    if args.vendor_archive is None:
+        parser.error("--vendor-archive is required for a board project")
+    output.mkdir(parents=True, exist_ok=False)
+    hps = prepare(output, args.vendor_archive)
+    if args.action == "build":
+        tools = load(HERE.parent / "build.py", "de25_quartus_tools")
+        tool, version = tools.locate_quartus(args.quartus_root)
+        (output / "quartus-version.txt").write_text(version + "\n")
+        hps.run_logged([tool.parents[2] / "qsys/bin/qsys-script",
+                        f"--quartus-project={PROJECT}", "--script=prepare-emif.tcl"],
+                       output, output / "emif-generation.log")
+        if not (output / "dreamcast_emif_b.qsys").is_file():
+            raise ValueError("Platform Designer did not produce the B system")
+        hps.run_logged([tool.with_name("quartus_ipgenerate"), "--generate_project_ip_files",
+                        "--synthesis=verilog", PROJECT], output, output / "ip-generation.log")
+        hps.run_logged([tool, "--flow", "compile", PROJECT], output, output / "compile.log")
+
+
+if __name__ == "__main__":
+    main()

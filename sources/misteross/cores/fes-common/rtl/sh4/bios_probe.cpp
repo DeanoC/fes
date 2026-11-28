@@ -1,4 +1,10 @@
+#if FES_BIOS_AXI_VRAM
+#include "Vfes_de25_dreamcast_system.h"
+using BiosSystem = Vfes_de25_dreamcast_system;
+#else
 #include "Vfes_sh4_bram_system.h"
+using BiosSystem = Vfes_sh4_bram_system;
+#endif
 #include "bios_gdrom.h"
 
 #include <algorithm>
@@ -84,6 +90,73 @@ public:
         return rdata;
     }
 };
+
+#if FES_BIOS_AXI_VRAM
+// Functional 256-bit LPDDR4 user-port model. AW and W can arrive in
+// either order. Return separate responses and insert independent stalls.
+class AxiVram {
+    bool have_address_ = false, have_data_ = false;
+    bool read_reply_ = false, write_reply_ = false;
+    bool read_visible_ = false, write_visible_ = false;
+    uint32_t write_base_ = 0, write_mask_ = 0;
+    std::array<uint32_t, 8> write_line_{}, read_line_{};
+
+public:
+    void drive(BiosSystem& cpu, uint64_t cycle) {
+        cpu.memory_ready = cycle >= 12;
+        cpu.axi_awready = cpu.memory_ready && !have_address_ && !write_reply_ && cycle % 3 != 0;
+        cpu.axi_wready = cpu.memory_ready && !have_data_ && !write_reply_ && cycle % 5 != 0;
+        cpu.axi_arready = cpu.memory_ready && !read_reply_ && cycle % 4 != 0;
+        read_visible_ |= read_reply_ && cycle % 3 != 1;
+        write_visible_ |= write_reply_ && cycle % 5 != 1;
+        cpu.axi_rvalid = read_visible_;
+        cpu.axi_bvalid = write_visible_;
+        cpu.axi_rlast = 1;
+        cpu.axi_rresp = 0;
+        cpu.axi_bresp = 0;
+        for (unsigned word = 0; word < read_line_.size(); ++word)
+            cpu.axi_rdata[word] = read_line_[word];
+    }
+
+    bool accept(const BiosSystem& cpu, PvrMemory& vram) {
+        constexpr uint32_t aperture = 0x04000000, vram_size = 8 * 1024 * 1024;
+        const auto valid_line = [vram_size](uint32_t base) { return base < vram_size && (base & 31) == 0; };
+        if (cpu.vram_fault)
+            return false;
+        if (cpu.axi_bvalid && cpu.axi_bready)
+            write_reply_ = write_visible_ = false;
+        if (cpu.axi_rvalid && cpu.axi_rready)
+            read_reply_ = read_visible_ = false;
+        if (cpu.axi_awvalid && cpu.axi_awready) {
+            write_base_ = cpu.axi_awaddr;
+            if (!valid_line(write_base_))
+                return false;
+            have_address_ = true;
+        }
+        if (cpu.axi_wvalid && cpu.axi_wready) {
+            for (unsigned word = 0; word < write_line_.size(); ++word)
+                write_line_[word] = cpu.axi_wdata[word];
+            write_mask_ = cpu.axi_wstrb;
+            have_data_ = true;
+        }
+        if (have_address_ && have_data_) {
+            for (unsigned word = 0; word < write_line_.size(); ++word)
+                vram.access(aperture + write_base_ + word * 4, true,
+                            (write_mask_ >> (4 * word)) & 15, write_line_[word]);
+            have_address_ = have_data_ = false;
+            write_reply_ = true;
+        }
+        if (cpu.axi_arvalid && cpu.axi_arready) {
+            if (!valid_line(cpu.axi_araddr))
+                return false;
+            for (unsigned word = 0; word < read_line_.size(); ++word)
+                read_line_[word] = vram.access(aperture + cpu.axi_araddr + word * 4, false, 0, 0);
+            read_reply_ = true;
+        }
+        return true;
+    }
+};
+#endif
 
 class HollyOutput {
     struct Framebuffer {
@@ -415,7 +488,11 @@ int main(int argc, char** argv) {
     std::vector<unsigned char> ram(ram_capacity);
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
 
-    Vfes_sh4_bram_system cpu;
+    BiosSystem cpu;
+#if FES_BIOS_AXI_VRAM
+    AxiVram axi_vram;
+    axi_vram.drive(cpu, 0);
+#endif
     cpu.clk = 0;
     cpu.reset = 1;
     cpu.bus_tick = 0;
@@ -545,6 +622,9 @@ int main(int argc, char** argv) {
         cpu.ext_mem_rdata = read_word;
         cpu.g2_ready = 0;
         cpu.pvr_mem_ready = 0;
+#if FES_BIOS_AXI_VRAM
+        axi_vram.drive(cpu, cycle);
+#endif
         cpu.eval();
         read_pending = false;
 
@@ -610,10 +690,7 @@ int main(int argc, char** argv) {
                 if (window == 0x20 || window == 0x24) {
                     if (ta_capture.is_open())
                         ta_capture << std::setw(8) << cpu.pvr_data << (cpu.pvr_last ? '\n' : ' ');
-                } else if (window == 0x22 || window == 0x23 || window == 0x26 || window == 0x27) {
-                    const uint32_t base = cpu.pvr_lmmode ? 0x05000000 : 0x04000000;
-                    pvr_memory.access(base | (cpu.pvr_address & 0xffffff), true, 15, cpu.pvr_data);
-                } else {
+                } else if (window != 0x22 && window != 0x23 && window != 0x26 && window != 0x27) {
                     std::printf("First unmodeled PVR write at %08" PRIx32 "\n", cpu.pvr_address);
                     report(cycle);
                     return 3;
@@ -651,6 +728,13 @@ int main(int argc, char** argv) {
             cpu.g2_ready = 1;
             cpu.eval();
         }
+#if FES_BIOS_AXI_VRAM
+        if (!axi_vram.accept(cpu, pvr_memory)) {
+            std::puts("Invalid transaction on the FPGA LPDDR4 VRAM port");
+            report(cycle);
+            return 3;
+        }
+#endif
         cpu.clk = 1;
         cpu.eval();
         if (cpu.retired) {

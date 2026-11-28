@@ -406,10 +406,10 @@ module fes_sh4_bram_system #(
     assign pvr_accept = pvr_valid && pvr_target_ready;
 
     if (INTERNAL_HOLLY) begin : renderer
-        logic ta_selected, renderer_ready, renderer_progress;
+        logic ta_selected, direct_selected, renderer_ready, renderer_progress;
         logic frame_begin, frame_end, pixel_ready;
         logic writer_valid, writer_ready, select_writer, select_texture, port_held;
-        logic held_writer, held_texture;
+        logic held_writer, held_texture, held_direct, select_direct, direct_ready;
         logic texture_valid, texture_ready, texture_half_offset;
         logic [28:0] texture_address;
         logic texture_write, texture_invalidate;
@@ -422,7 +422,8 @@ module fes_sh4_bram_system #(
         logic [31:0] isp_base, opb_init, parameter_bytes;
         logic [3:0] render_context;
         assign ta_selected = pvr_address[28:23] inside {6'h20, 6'h24};
-        assign pvr_target_ready = ta_selected ? renderer_ready : pvr_ready;
+        assign direct_selected = pvr_address[28:23] inside {6'h22, 6'h23, 6'h26, 6'h27};
+        assign pvr_target_ready = ta_selected ? renderer_ready : direct_selected ? direct_ready : pvr_ready;
         assign render_events = {completed_lists[4], 10'b0, completed_lists[3:0], 4'b0,
                                 {3{holly_frame_done}}};
         // OPB lists live outside the opaque geometry store. An external
@@ -432,24 +433,30 @@ module fes_sh4_bram_system #(
         assign ta_itp_current = pvr_ta_progress ? pvr_ta_itp_current : isp_base + parameter_bytes;
         assign holly_frame_accept = holly_frame_valid && pixel_ready && holly_frame_ready;
 
-        // The sampler and framebuffer writer share the CPU/DMA VRAM port.
-        // Hold the selected owner until the current beat is accepted.
-        assign select_writer = port_held ? held_writer : writer_valid && !pvr_port_valid;
+        // CPU/DMA, direct uploads, the sampler and framebuffer writes
+        // share one port. A stalled beat holds its grant through completion.
+        assign select_direct = port_held ? held_direct :
+                               pvr_valid && direct_selected && !pvr_port_valid;
+        assign select_writer = port_held ? held_writer :
+                               writer_valid && !pvr_port_valid && !select_direct;
         assign select_texture = port_held ? held_texture :
-                                texture_valid && !writer_valid && !pvr_port_valid;
-        assign pvr_mem_valid = (select_writer && writer_valid) ||
-                               (select_texture && texture_valid) ||
-                               (!select_writer && !select_texture && pvr_port_valid);
-        assign pvr_mem_write = select_writer || (!select_texture && pvr_port_write);
-        assign pvr_mem_pio = !select_writer && !select_texture && pvr_port_pio;
-        assign pvr_mem_last = select_writer || select_texture || pvr_port_last;
+                                texture_valid && !writer_valid && !pvr_port_valid && !select_direct;
+        assign pvr_mem_valid = select_writer ? writer_valid :
+                               select_texture ? texture_valid :
+                               select_direct ? pvr_valid : pvr_port_valid;
+        assign pvr_mem_write = select_writer || select_direct || (!select_texture && pvr_port_write);
+        assign pvr_mem_pio = !select_writer && !select_texture && !select_direct && pvr_port_pio;
+        assign pvr_mem_last = select_writer || select_texture || (select_direct ? pvr_last : pvr_port_last);
         assign pvr_mem_address = select_writer ? writer_address :
-                                 select_texture ? texture_address : pvr_port_address;
-        assign pvr_mem_mask = select_writer ? writer_mask : select_texture ? 4'hf : pvr_port_mask;
-        assign pvr_mem_wdata = select_writer ? writer_data : pvr_port_wdata;
+                                 select_texture ? texture_address :
+                                 select_direct ? {5'h04 + 5'(pvr_lmmode), pvr_address[23:0]} : pvr_port_address;
+        assign pvr_mem_mask = select_writer ? writer_mask :
+                              (select_texture || select_direct) ? 4'hf : pvr_port_mask;
+        assign pvr_mem_wdata = select_writer ? writer_data : select_direct ? pvr_data : pvr_port_wdata;
         assign writer_ready = select_writer && pvr_mem_ready;
         assign texture_ready = select_texture && pvr_mem_ready;
-        assign pvr_port_ready = !select_writer && !select_texture && pvr_mem_ready;
+        assign direct_ready = select_direct && pvr_mem_ready;
+        assign pvr_port_ready = !select_writer && !select_texture && !select_direct && pvr_mem_ready;
 
         // The linear and interleaved apertures alias the same words. Raw TA
         // direct writes bypass this port and invalidate the cache on acceptance.
@@ -465,11 +472,13 @@ module fes_sh4_bram_system #(
                 port_held <= 0;
                 held_writer <= 0;
                 held_texture <= 0;
+                held_direct <= 0;
                 texture_half_offset <= 1;
             end else begin
                 port_held <= pvr_mem_valid && !pvr_mem_ready;
                 held_writer <= select_writer;
                 held_texture <= select_texture;
+                held_direct <= select_direct;
                 if (pvr_render_update && pvr_render_word == 7'h20)
                     texture_half_offset <= pvr_render_data[2];
             end

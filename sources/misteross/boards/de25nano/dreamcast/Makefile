@@ -1,0 +1,36 @@
+PYTHON ?= python3
+CROSS_COMPILE ?= sh4-linux-gnu-
+QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
+VENDOR_ARCHIVE ?= /data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
+BUILD_DIR ?= ../../../../../out/de25-dreamcast
+BUILD := $(abspath $(BUILD_DIR))
+JOBS := ../../../scripts/quartus_jobs.py
+SH4 := ../../../cores/fes-common/rtl/sh4
+
+.PHONY: project fit sim test-readback
+project:
+	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
+
+fit:
+	mkdir -p "$(BUILD)"
+	test "$$(df -BG --output=avail "$(BUILD)" | tail -1 | tr -d ' G')" -ge 30
+	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
+		--label de25-dreamcast-lpddr4 --cap-minutes 35 -- \
+		$(PYTHON) build.py build --output "$(BUILD)/fit" \
+		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)"
+
+sim:
+	$(MAKE) -C "$(SH4)" bios-lpddr4-model BUILD_DIR="$(BUILD)"
+
+test-readback: sim
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/vram_readback.o" vram_readback.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/vram_readback.o" "$(BUILD)/vram_readback.bin"
+	@set -e; \
+	offset=$$($(CROSS_COMPILE)nm "$(BUILD)/vram_readback.o" | awk '$$3 == "pass" {print $$1}'); \
+	pass_pc=$$(printf '%08x' "$$((0xa0000000 + 0x$$offset))"); \
+	status=0; \
+	cd "$(BUILD)/bios-lpddr4"; \
+	./Vfes_de25_dreamcast_system ../vram_readback.bin 100000 > ../readback.log || status=$$?; \
+	cat ../readback.log; \
+	test "$$status" -eq 5; \
+	grep -Eq "last PC $$pass_pc, " ../readback.log

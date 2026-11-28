@@ -399,7 +399,12 @@ from channel-2 and Sort-DMA and stores opaque and textured translucent
 triangles in M20K. Its texture cache shares the external PVR port with
 CPU/DMA traffic and 640×480 RGB565 framebuffer writes. The frame-complete
 interrupt follows the last accepted write.
-The simulator supplies ROM, RAM and an 8 MiB shared VRAM pool.
+The simulator supplies ROM, RAM and an 8 MiB shared VRAM pool. The
+[DE25 Dreamcast VRAM diagnostic](../boards/de25nano/dreamcast/README.md)
+maps the same 8 MiB window to FPGA-side LPDDR4 bank B. SH-4 and DMA traffic,
+the texture cache and framebuffer writeback use the same 256-bit AXI adapter.
+Both Dreamcast apertures resolve to the interleaved physical layout. AXI
+functional simulation exercises this adapter with independent stalls.
 
 The standalone [DE25 x87 arithmetic backend](../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,

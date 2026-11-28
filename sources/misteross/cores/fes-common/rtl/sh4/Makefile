@@ -5,18 +5,29 @@ BUILD := $(abspath $(BUILD_DIR))
 BIOS_CYCLES ?= 82000000
 TOP := fes_sh4_bram_system
 BIOS_HOLLY ?= 0
+LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
+LPDDR4_TOP := fes_de25_dreamcast_system
 HOLLY_RTL := $(addprefix ../holly/fes_holly_,tile.sv triangle.sv opaque.sv texture.sv texture_cache.sv ta.sv frame.sv framebuffer.sv)
 RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv fes_dreamcast_root_bus.sv fes_dreamcast_sort_dma.sv fes_dreamcast_maple.sv fes_dreamcast_g1.sv fes_dreamcast_g2.sv fes_dreamcast_peripheral_bus.sv fes_dreamcast_pvr_dma.sv fes_dreamcast_pvr_config.sv fes_dreamcast_pvr_display.sv $(TOP).sv
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test fit fit-holly bios-model bios bios-gdrom-test
+.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
 	$(VERILATOR) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
 		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY)" \
 		--Mdir "$(BUILD)/bios" $(RTL) $(HOLLY_RTL) "$(abspath bios_probe.cpp)"
+
+bios-lpddr4-model:
+	mkdir -p "$(BUILD)/bios-lpddr4"
+	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
+	python3 "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4"
+	$(VERILATOR) --cc --exe --build -Wall --top-module $(LPDDR4_TOP) \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1" \
+		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
+		"$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" "$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
 
 bios: bios-model
 	rom="$(BIOS_ROM)"; flash="$(BIOS_FLASH)"; \
