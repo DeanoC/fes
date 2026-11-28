@@ -16,18 +16,13 @@ constexpr uint32_t ram_capacity = 16 * 1024 * 1024;
 constexpr uint32_t physical_mask = 0x1fffffff;
 constexpr uint32_t cpu_hz = 200000000;
 constexpr uint32_t rtc_hz = 32768;
-
-bool g1_config(uint32_t address) {
-    return (address >= 0x005f7480 && address <= 0x005f7494) || address == 0x005f74e4;
-}
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3 || argc > 4 || (argc == 4 && std::string_view(argv[3]) != "--accept-g1-config")) {
-        std::fprintf(stderr, "Usage: %s bios.bin cycle-limit [--accept-g1-config]\n", argv[0]);
+    if (argc != 3) {
+        std::fprintf(stderr, "Usage: %s bios.bin cycle-limit\n", argv[0]);
         return 2;
     }
-    const bool accept_g1_config = argc == 4;
     const std::string_view cycles(argv[2]);
     uint64_t limit = 0;
     const auto parsed = std::from_chars(cycles.data(), cycles.data() + cycles.size(), limit);
@@ -74,6 +69,9 @@ int main(int argc, char** argv) {
     cpu.maple_rx_valid = 0;
     cpu.maple_rx_last = 0;
     cpu.maple_rx_data = 0;
+    cpu.gd_rx_valid = 0;
+    cpu.gd_rx_data = 0;
+    cpu.gd_tx_ready = 0;
     cpu.holly_normal_event = 0;
     cpu.holly_external_level = 0;
     cpu.holly_error_event = 0;
@@ -128,10 +126,7 @@ int main(int argc, char** argv) {
             const bool rom_read = !write && address < rom.size();
             const bool main_ram = address >= ram_base && address < ram_end;
             const bool aligned = (address & 3) == 0;
-            if (aligned && write && accept_g1_config && g1_config(address)) {
-                std::printf("G1 configuration write at %08" PRIx32 ", mask %x, data %08" PRIx32 "\n",
-                            address, unsigned(cpu.ext_mem_wstrb), cpu.ext_mem_wdata);
-            } else if (aligned && write && main_ram) {
+            if (aligned && write && main_ram) {
                 const auto offset = address & (ram_capacity - 1);
                 for (unsigned lane = 0; lane < 4; ++lane)
                     if (cpu.ext_mem_wstrb & (1u << lane))

@@ -8,6 +8,12 @@ module fes_sh4_tb;
     logic [3:0] holly_external_level = 0;
     logic holly_irq_guest = 0;
     logic [21:0] holly_normal_event = 0;
+    logic gd_dma_active, gd_dma_read, gd_rx_ready, gd_tx_valid;
+    logic gd_rx_valid = 0, gd_tx_ready = 0;
+    logic [31:0] gd_rx_data = 0, gd_tx_data;
+    logic [3:0] unused_g1_config_write;
+    logic [5:0] unused_g1_config_word;
+    logic [31:0] unused_g1_config_data;
     logic maple_tx_valid, maple_tx_last, maple_cancel, maple_tx_ready = 0;
     logic maple_rx_valid = 0, maple_rx_last = 0, maple_rx_ready;
     logic [1:0] maple_port;
@@ -109,6 +115,8 @@ module fes_sh4_tb;
         .maple_tx_valid, .maple_tx_last, .maple_cancel, .maple_tx_ready, .maple_port, .maple_tx_operation,
         .maple_tx_data, .maple_system_control(unused_maple_system_control),
         .maple_rx_valid, .maple_rx_last, .maple_rx_ready, .maple_rx_data,
+        .gd_dma_active, .gd_dma_read, .gd_rx_valid, .gd_tx_ready, .gd_rx_ready, .gd_tx_valid, .gd_rx_data, .gd_tx_data,
+        .g1_config_write(unused_g1_config_write), .g1_config_word(unused_g1_config_word), .g1_config_data(unused_g1_config_data),
         .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
         .ext_mem_valid(unused_ext_mem_valid), .ext_mem_ready(1'b0), .ext_mem_rvalid(1'b0),
         .ext_mem_rmask(unused_ext_mem_rmask), .ext_mem_wstrb(unused_ext_mem_wstrb),
@@ -3159,6 +3167,97 @@ module fes_sh4_tb;
             bram_reset = 1;
         end
 
+        // GD-ROM DMA transfers complete 32-byte units in each direction.
+        // Check counters, protection errors, interrupt status and the Area-0 alias.
+        for (int kind = 0; kind < 4; kind++) begin
+            image = '{default:32'hfffd_fffd};
+            literal('h00, 1, 'h80); // DMAOR
+            literal('h02, 0, 'h84);
+            emit('h04, 'h2102);
+            literal('h06, 1, 'h88); // Protection
+            literal('h08, 0, 'h8c);
+            emit('h0a, 'h2102);
+            literal('h0c, 8, 'h90); // G1 DMA register base
+            literal('h0e, 0, 'h94);
+            emit('h10, 'h1801);    // SB_GDSTAR
+            emit('h12, kind == 1 ? 16'he020 : 16'he040);
+            emit('h14, 'h1802);    // SB_GDLEN
+            emit('h16, kind == 1 ? 16'he000 : 16'he001);
+            emit('h18, 'h1803);    // SB_GDDIR
+            emit('h1a, 'he001);
+            emit('h1c, 'h1805);    // SB_GDEN
+            emit('h1e, 'h1806);    // SB_GDST
+            emit('h20, 'h5986);
+            emit('h22, 'h2998);
+            emit('h24, 'h8bfc);    // BF 0x20
+            literal('h26, 1, 'h98); // DMA count registers
+            emit('h28, 'h6a12);    // SB_GDSTARD
+            emit('h2a, 'h5b11);    // SB_GDLEND
+            literal('h2c, 4, 'h9c);
+            emit('h2e, 'h6c42);    // Interrupt status
+            emit('h30, 'h24c2);    // Acknowledge
+            emit('h32, 'h6d42);
+            literal('h34, 1, 'ha0);
+            emit('h36, 'h6e12);    // First word in diagnostic RAM
+            emit('h38, 'haffe);
+            emit('h3a, 'h0009);
+            image['h80 >> 2] = 'hffa0_0040;
+            image['h84 >> 2] = 'h8201;
+            image['h88 >> 2] = 'ha05f_74b8;
+            image['h8c >> 2] = kind == 2 ? 'h8843_4141 : 'h8843_4040;
+            image['h90 >> 2] = kind == 1 ? 'ha25f_7400 : 'ha05f_7400;
+            image['h94 >> 2] = kind == 3 ? 'h0c0f_ffe0 : 'h0c00_0100;
+            image['h98 >> 2] = 'ha05f_74f4;
+            image['h9c >> 2] = kind >= 2 ? 'ha05f_6908 : 'ha05f_6900;
+            image['ha0 >> 2] = 'hac00_0100;
+            for (int word = 0; word < 16; word++)
+                image[('h100 >> 2) + word] = 32'h1234_0000 + 32'(word);
+            for (int word = 0; word < 'h140 >> 2; word++) begin
+                @(negedge clk);
+                load_we = 1;
+                load_word_addr = 9'(word);
+                load_data = image[word];
+            end
+            @(negedge clk);
+            load_we = 0;
+            bram_reset = 0;
+            if (kind == 0 || kind == 3) begin
+                for (int word = 0; word < (kind == 0 ? 16 : 8); word++) begin
+                    wait (gd_rx_ready);
+                    repeat (2) @(negedge clk);
+                    assert (gd_dma_active && gd_dma_read && gd_rx_ready && !gd_tx_valid)
+                        else $fatal(1, "GD-ROM DMA receive handshake on word %0d", word);
+                    gd_rx_data = 32'h7654_0000 + 32'(word);
+                    gd_rx_valid = 1;
+                    @(negedge clk);
+                    gd_rx_valid = 0;
+                end
+            end else if (kind == 1) begin
+                for (int word = 0; word < 8; word++) begin
+                    wait (gd_tx_valid);
+                    repeat (2) @(negedge clk);
+                    assert (gd_dma_active && !gd_dma_read && gd_tx_valid && !gd_rx_ready &&
+                            gd_tx_data == 32'h1234_0000 + 32'(word))
+                        else $fatal(1, "GD-ROM DMA transmit word %0d was %h", word, gd_tx_data);
+                    gd_tx_ready = 1;
+                    @(negedge clk);
+                    gd_tx_ready = 0;
+                end
+            end
+            wait (bram_retired && bram_retired_pc == 'h38);
+            assert (!gd_dma_active && !gd_rx_ready && !gd_tx_valid &&
+                    bram.system_cpu.cpu.gpr[10] == (kind == 0 ? 'h0c00_0140 : kind == 1 ? 'h0c00_0120 :
+                                                    kind == 2 ? 'h0c00_0100 : 'h0c10_0000) &&
+                    bram.system_cpu.cpu.gpr[11] == (kind == 0 ? 64 : kind == 2 ? 0 : 32) &&
+                    bram.system_cpu.cpu.gpr[12] == (kind == 2 ? 'h1000 : kind == 3 ? 'h2000 : 'h4000) &&
+                    bram.system_cpu.cpu.gpr[13] == 0 &&
+                    bram.system_cpu.cpu.gpr[14] == (kind == 0 ? 'h7654_0000 : 'h1234_0000))
+                else $fatal(1, "GD-ROM DMA guest %d counter %h %h interrupt %h ack %h memory %h", kind,
+                            bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11], bram.system_cpu.cpu.gpr[12],
+                            bram.system_cpu.cpu.gpr[13], bram.system_cpu.cpu.gpr[14]);
+            bram_reset = 1;
+        end
+
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (ubc_finished) else $fatal(1, "UBC test did not finish");
@@ -3172,7 +3271,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA and Maple DMA, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple and GD-ROM DMA, and bus and interrupt arbitration");
         $finish;
     end
 

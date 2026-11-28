@@ -433,6 +433,15 @@ DMA writes a timeout marker if no complete response arrives and raises the
 completion interrupt after the final RAM write. A physical Maple link or a
 controller model must provide the endpoint.
 
+G1 exposes the GD-ROM DMA registers and moves data through channel 0 in
+32-byte units in either direction. SB_GDAPRO controls main RAM access.
+The DMA address and length counters advance when each unit retires, and
+Holly reports completion, invalid addresses, overruns and ROM accesses that
+occur during DMA. Disabling DMA drains the accepted unit. The G1 endpoint
+carries 32-bit data and receives setup and reset writes with their byte
+strobes. The board implements physical G1 wait states and the GD-ROM
+command and media interface.
+
 Holly's root-bus registers include bus request masking, BAVL wait count,
 channel-2 priority and burst limits, root-bus split, and the bus revision.
 The Area-0 mirror reaches the same registers. The two reserved startup
@@ -551,6 +560,8 @@ global parameters, interrupt acknowledgment, and malformed parameter data.
 Maple guests cover a software-started exchange with transmit backpressure,
 a VBlank-started timeout with swapped byte order, response visibility at
 completion and rejection of a command table outside the protected range.
+G1 guests check both DMA directions with a stalled endpoint, the Area-0
+mirror, the post-transfer counters, and Holly's address and overrun errors.
 The root-bus regression checks register widths, interrupt priority, external
 level handling, concurrent acknowledgment and event arrival, and DMA trigger
 masks. A channel-2 guest confirms that DBREQ masking holds a pending request
@@ -590,11 +601,8 @@ unmodeled device and reports the retirement count and memory traffic.
 make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.bin"
 ```
 
-The default probe stops at the first external G1 setup write. Use
-`BIOS_ARGS=--accept-g1-config` to record the early G1 timing and protection
-writes in the fixed-wait-state simulation and proceed through RAM
-initialization. This option does not model the G1 protection check or the
-GD-ROM interface. `BIOS_CYCLES` sets the cycle limit. The probe returns 3
+The probe uses fixed memory wait states and leaves the GD-ROM endpoint
+disconnected. `BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator
 with `bios-model` when running it on a host that already holds the ROM.
 Run the executable from a directory containing `fes_sh4_fsca.hex`.

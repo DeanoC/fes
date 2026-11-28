@@ -47,6 +47,14 @@ module fes_sh4_bram_system #(
     input  logic        maple_rx_valid, maple_rx_last,
     output logic        maple_rx_ready,
     input  logic [31:0] maple_rx_data,
+    output logic        gd_dma_active, gd_dma_read,
+    input  logic        gd_rx_valid, gd_tx_ready,
+    output logic        gd_rx_ready, gd_tx_valid,
+    input  logic [31:0] gd_rx_data,
+    output logic [31:0] gd_tx_data,
+    output logic [3:0]  g1_config_write,
+    output logic [5:0]  g1_config_word,
+    output logic [31:0] g1_config_data,
     input  logic [3:0]  irq_level,
     input  logic [11:0] irq_event,
     input  logic        nmi,
@@ -83,9 +91,15 @@ module fes_sh4_bram_system #(
     logic root_selected, root_rvalid, c2_complete, grant_sort, grant_c2, grant_maple;
     logic maple_selected, maple_rvalid, maple_complete, maple_address_error, maple_overrun, maple_command_error;
     logic maple_ddt_valid, maple_device_ready, maple_device, channel0_done;
-    logic [63:0] maple_ddt_command;
+    logic [63:0] maple_ddt_command, g1_ddt_command, internal_ddt_command;
+    logic g1_selected, g1_rvalid, g1_complete, g1_address_error, g1_overrun, g1_rom_error;
+    logic grant_g1, g1_ddt_valid, g1_device, g1_device_ready;
+    logic [31:0] g1_rdata, g1_device_rdata;
+    logic [21:0] internal_normal_event;
+    logic [31:0] internal_error_event;
+    logic holly_ddt_valid;
     logic [31:0] maple_rdata, maple_device_rdata;
-    typedef enum logic [1:0] {EXTERNAL_DEVICE, SORT_DEVICE, MAPLE_DEVICE} channel0_owner_t;
+    typedef enum logic [1:0] {EXTERNAL_DEVICE, SORT_DEVICE, MAPLE_DEVICE, GD_DEVICE} channel0_owner_t;
     channel0_owner_t channel0_owner;
     logic [31:0] root_rdata;
     logic sort_selected, sort_rvalid, sort_ddt_valid, unused_sort_busy, sort_device_ready;
@@ -99,11 +113,27 @@ module fes_sh4_bram_system #(
     // Area 0 mirrors Holly's registers in its upper 32 MiB.
     assign holly_reg_address = {addr[28:26], 1'b0, addr[24:2]};
 
+    always_comb begin
+        internal_normal_event = '0;
+        internal_normal_event[12] = maple_complete;
+        internal_normal_event[14] = g1_complete;
+        internal_normal_event[19] = c2_complete;
+        internal_normal_event[20] = sort_complete;
+        internal_error_event = '0;
+        internal_error_event[8] = maple_address_error;
+        internal_error_event[9] = maple_overrun;
+        internal_error_event[11] = maple_command_error;
+        internal_error_event[12] = g1_address_error;
+        internal_error_event[13] = g1_overrun;
+        internal_error_event[14] = g1_rom_error;
+        internal_error_event[28] = sort_parameter_error;
+    end
+
     fes_dreamcast_root_bus root_bus (
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(root_selected), .reg_rvalid(root_rvalid), .reg_rdata(root_rdata),
-        .normal_event(holly_normal_event | {1'b0, sort_complete, c2_complete, 6'b0, maple_complete, 12'b0}),
-        .external_level(holly_external_level), .error_event(holly_error_event | {3'b0, sort_parameter_error, 16'b0, maple_command_error, 1'b0, maple_overrun, maple_address_error, 8'b0}),
+        .normal_event(holly_normal_event | internal_normal_event),
+        .external_level(holly_external_level), .error_event(holly_error_event | internal_error_event),
         .irq_level(holly_irq_level), .irq_event(holly_irq_event),
         .dbreq_mask, .bavl_wait, .c2_priority, .c2_max_burst, .root_bus_split, .pvr_dma_trigger, .g2_dma_trigger
     );
@@ -135,6 +165,19 @@ module fes_sh4_bram_system #(
         .rx_valid(maple_rx_valid), .rx_last(maple_rx_last), .rx_ready(maple_rx_ready), .rx_data(maple_rx_data)
     );
 
+    fes_dreamcast_g1 #(.EXTERNAL_ROM(EXTERNAL_MEMORY)) g1 (
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(g1_selected), .reg_rvalid(g1_rvalid), .reg_rdata(g1_rdata),
+        .complete(g1_complete), .illegal_address(g1_address_error), .overrun(g1_overrun),
+        .rom_access_error(g1_rom_error), .ddt_valid(g1_ddt_valid), .ddt_ready(sys_ddt_ready && grant_g1),
+        .ddt_command(g1_ddt_command), .device_valid(sys_device_valid && g1_device), .device_write(sys_device_write),
+        .device_done(channel0_done && g1_device), .device_ready(g1_device_ready), .device_data(device_wdata),
+        .device_rdata(g1_device_rdata), .dma_active(gd_dma_active), .dma_read(gd_dma_read),
+        .rx_valid(gd_rx_valid), .rx_ready(gd_rx_ready), .rx_data(gd_rx_data),
+        .tx_valid(gd_tx_valid), .tx_ready(gd_tx_ready), .tx_data(gd_tx_data),
+        .config_write(g1_config_write), .config_word(g1_config_word), .config_data(g1_config_data)
+    );
+
     fes_dreamcast_c2dma c2dma (
         .clk, .reset,
         .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
@@ -149,21 +192,27 @@ module fes_sh4_bram_system #(
     assign c2_device = c2_busy && sys_device_channel == 2;
     assign sort_device = channel0_owner == SORT_DEVICE && sys_device_channel == 0;
     assign maple_device = channel0_owner == MAPLE_DEVICE && sys_device_channel == 0;
+    assign g1_device = channel0_owner == GD_DEVICE && sys_device_channel == 0;
     assign channel0_done = sys_device_unit_done && sys_device_channel == 0;
-    // The same channel services both internal devices. Keep the selected
+    // The same channel services the internal devices. Keep the selected
     // endpoint until its read or write has retired, including during a stop.
     always_ff @(posedge clk)
         if (reset || channel0_done)
             channel0_owner <= EXTERNAL_DEVICE;
-        else if (sys_ddt_ready && (grant_sort || grant_maple))
-            channel0_owner <= grant_sort ? SORT_DEVICE : MAPLE_DEVICE;
+        else if (sys_ddt_ready && holly_ddt_valid)
+            channel0_owner <= grant_sort ? SORT_DEVICE : grant_maple ? MAPLE_DEVICE : GD_DEVICE;
 
     assign grant_sort = !dbreq_mask && sort_ddt_valid;
     assign grant_maple = !dbreq_mask && maple_ddt_valid && !sort_ddt_valid;
-    assign grant_c2 = !dbreq_mask && c2_ddt_valid && !sort_ddt_valid && !maple_ddt_valid;
-    assign ddt_ready = sys_ddt_ready && !(grant_c2 || grant_sort || grant_maple);
-    assign device_valid = sys_device_valid && !(c2_device || sort_device || maple_device);
-    assign holly_selected = root_selected || c2_selected || sort_selected || maple_selected;
+    assign grant_g1 = !dbreq_mask && g1_ddt_valid && !sort_ddt_valid && !maple_ddt_valid;
+    assign holly_ddt_valid = grant_sort || grant_maple || grant_g1;
+    assign grant_c2 = !dbreq_mask && c2_ddt_valid && !holly_ddt_valid;
+    assign ddt_ready = sys_ddt_ready && !(grant_c2 || holly_ddt_valid);
+    assign internal_ddt_command = ({64{grant_sort}} & sort_ddt_command) |
+                                  ({64{grant_maple}} & maple_ddt_command) |
+                                  ({64{grant_g1}} & g1_ddt_command);
+    assign device_valid = sys_device_valid && !(c2_device || sort_device || maple_device || g1_device);
+    assign holly_selected = root_selected || c2_selected || sort_selected || maple_selected || g1_selected;
 
     // Hold the selected source through stalls and to the end of its TA unit.
     assign pvr_select_sort = pvr_owned ? pvr_owner_sort : sort_pvr_valid;
@@ -201,17 +250,17 @@ module fes_sh4_bram_system #(
         .gpio_in, .gpio_out, .gpio_oe, .gpio_pullup,
         .capture_ack(1'b0), .dreq_n(2'b11), .dreq_ack(unused_dreq_ack), .tclk_output_enable(unused_tclk_enable), .tclk_output(unused_tclk_output), .capture_dma(unused_capture_dma),
         .irq_level(use_holly_irq ? holly_irq_level : irq_level), .irq_event(use_holly_irq ? holly_irq_event : irq_event), .nmi, .nmi_while_blocked, .irq_ack,
-        .ddt_valid(grant_sort || grant_maple || grant_c2 || ddt_valid),
-        .ddt_kind(grant_sort || grant_maple ? 2'd0 : grant_c2 ? 2'd2 : ddt_kind),
-        .ddt_command(grant_sort ? sort_ddt_command : grant_maple ? maple_ddt_command : ddt_command),
+        .ddt_valid(holly_ddt_valid || grant_c2 || ddt_valid),
+        .ddt_kind(holly_ddt_valid ? 2'd0 : grant_c2 ? 2'd2 : ddt_kind),
+        .ddt_command(holly_ddt_valid ? internal_ddt_command : ddt_command),
         .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
         .device_last(sys_device_last), .device_unit_done(sys_device_unit_done), .device_channel(sys_device_channel), .device_mask,
         .device_wdata, .device_ready(sort_device ? sort_device_ready : c2_device ? c2_device_ready :
-                                      maple_device ? maple_device_ready : device_ready),
-        .device_rdata(maple_device ? maple_device_rdata : device_rdata),
+                                      maple_device ? maple_device_ready : g1_device ? g1_device_ready : device_ready),
+        .device_rdata(maple_device ? maple_device_rdata : g1_device ? g1_device_rdata : device_rdata),
         .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid), .mem_rdata(rdata),
+        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid), .mem_rdata(rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
         .retired, .retired_pc, .fault, .fault_pc
@@ -224,7 +273,8 @@ module fes_sh4_bram_system #(
     assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
     assign ready = holly_selected || !EXTERNAL_MEMORY || ext_mem_ready;
     assign rdata = ({32{root_rvalid}} & root_rdata) | ({32{sort_rvalid}} & sort_rdata) |
-                   ({32{c2_rvalid}} & c2_rdata) | ({32{maple_rvalid}} & maple_rdata) | ({32{rvalid}} & memory_rdata);
+                   ({32{c2_rvalid}} & c2_rdata) | ({32{maple_rvalid}} & maple_rdata) |
+                   ({32{g1_rvalid}} & g1_rdata) | ({32{rvalid}} & memory_rdata);
 
     if (EXTERNAL_MEMORY) begin : external_memory
         logic [41:0] unused_loader;
