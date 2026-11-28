@@ -90,9 +90,12 @@ timing review, no reviewed input/output reference and no package identity.
   longer than a pixel frame (16.7 ms).
 - SDRAM pad timing at the machine clock. The controller was qualified on the
   board at 50 MHz; the half-period sample is 4% shorter here.
-- The disk models on hardware, snapshots through the tape unit on hardware,
-  and the edge sockets. The DE10 packages also declare the optional snapshot
-  interfaces; the DE25 ones declare only the tape and, on the disk models, the
-  disk with its optional controller (`fes.media.spectrum-disk-plus3` on the
-  +2A/+3, `fes.media.spectrum-disk-trdos` on the Pentagon), which FogCast reads
-  to choose the disk format.
+- The edge sockets. Each package declares the tape, and, as on DE10, the
+  optional snapshot classes its cassette unit runs
+  (`fes.media.spectrum-snapshot` on every model, `-128` on the paged models
+  and `-plus3` on the +2A/+3). The disk models also declare the disk with its
+  optional controller (`fes.media.spectrum-disk-plus3` on the +2A/+3,
+  `fes.media.spectrum-disk-trdos` on the Pentagon), which FogCast reads to
+  choose the disk format. Kit D25 conformance loads a `.tap`, `.pzx` and
+  `.tzx` tape and restores a snapshot of each declared class on every model
+  (`config/de25-conformance.json`).
