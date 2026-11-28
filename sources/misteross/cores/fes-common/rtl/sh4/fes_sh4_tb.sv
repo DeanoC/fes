@@ -3746,6 +3746,65 @@ module fes_sh4_tb;
             else $fatal(1, "PVR configuration or memory readback failed");
         bram_reset = 1;
 
+        // Set up the TA through the Area-0 mirror and read the current pointers.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 8, 'h50); // TA_OL_BASE
+        literal('h02, 9, 'h54); // TA_LIST_CONT
+        literal('h04, 0, 'h58);
+        emit('h06, 'h1800);     // TA_OL_BASE
+        literal('h08, 0, 'h5c);
+        emit('h0a, 'h1801);     // TA_ISP_BASE
+        literal('h0c, 0, 'h60);
+        emit('h0e, 'h1901);     // TA_NEXT_OPB_INIT
+        emit('h10, 'h5a84);     // Uninitialized TA_NEXT_OPB
+        emit('h12, 'he000);
+        emit('h14, 'h1808);     // A clear command bit leaves the TA idle.
+        emit('h16, 'h5b85);     // Uninitialized TA_ITP_CURRENT
+        literal('h18, 0, 'h64);
+        emit('h1a, 'h1808);     // TA_LIST_INIT
+        emit('h1c, 'h5c88);     // Command readback
+        emit('h1e, 'h1804);     // TA_NEXT_OPB is read only.
+        emit('h20, 'h1805);     // TA_ITP_CURRENT is read only.
+        emit('h22, 'h1900);     // Continue without resetting either pointer.
+        emit('h24, 'h5d84);
+        emit('h26, 'h5e85);
+        emit('h28, 'h5f80);
+        emit('h2a, 'haffe);
+        emit('h2c, 'h0009);
+        image['h50 >> 2] = 'ha25f_8124;
+        image['h54 >> 2] = 'ha05f_8160;
+        image['h58 >> 2] = 'h004c_0000;
+        image['h5c >> 2] = 'h0018_0000;
+        image['h60 >> 2] = 'h004c_1000;
+        image['h64 >> 2] = 'h8000_00ff;
+        for (int word = 0; word <= 'h64 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        for (int update = 0; update < 5; update++) begin
+            @(posedge pvr_render_update);
+            @(negedge clk);
+            case (update)
+                0: assert ({pvr_render_word, pvr_render_data} == {7'h49, 32'h004c_0000});
+                1: assert ({pvr_render_word, pvr_render_data} == {7'h4a, 32'h0018_0000});
+                2: assert ({pvr_render_word, pvr_render_data} == {7'h59, 32'h004c_1000});
+                3: assert ({pvr_render_word, pvr_render_data} == {7'h51, 32'h8000_0000});
+                4: assert ({pvr_render_word, pvr_render_data} == {7'h58, 32'h8000_00ff});
+                default: $fatal(1, "Unexpected TA update index");
+            endcase
+        end
+        wait (bram_retired && bram_retired_pc == 'h2a);
+        assert (bram.system_cpu.cpu.gpr[10] == 0 && bram.system_cpu.cpu.gpr[11] == 0 &&
+                bram.system_cpu.cpu.gpr[12] == 0 && bram.system_cpu.cpu.gpr[13] == 'h004c_1000 &&
+                bram.system_cpu.cpu.gpr[14] == 'h0018_0000 && bram.system_cpu.cpu.gpr[15] == 'h004c_0000)
+            else $fatal(1, "PowerVR TA setup and pointer readback failed");
+        bram_reset = 1;
+
         // Program an eight-pixel by four-line mode, then wait in the guest
         // for independently generated horizontal and vertical interrupts.
         image = '{default:32'hfffd_fffd};

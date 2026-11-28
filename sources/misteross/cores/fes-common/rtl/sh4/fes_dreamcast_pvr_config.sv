@@ -1,4 +1,4 @@
-// PVR identification, SDRAM setup, and ISP/TSP configuration.
+// PVR identification, SDRAM setup, and ISP/TSP and Tile Accelerator configuration.
 module fes_dreamcast_pvr_config (
     input  logic        clk, reset,
     input  logic        reg_valid,
@@ -24,18 +24,26 @@ module fes_dreamcast_pvr_config (
                            SDRAM_REFRESH = 7'h28, SDRAM_ARB_CFG = 7'h29, SDRAM_CFG = 7'h2a,
                            FOG_COL_RAM = 7'h2c, FOG_COL_VERT = 7'h2d, FOG_DENSITY = 7'h2e,
                            FOG_CLAMP_MAX = 7'h2f, FOG_CLAMP_MIN = 7'h30,
-                           TEXT_CONTROL = 7'h39, PAL_RAM_CTRL = 7'h42, Y_COEFF = 7'h46, PT_ALPHA_REF = 7'h47;
+                           TEXT_CONTROL = 7'h39, PAL_RAM_CTRL = 7'h42, Y_COEFF = 7'h46, PT_ALPHA_REF = 7'h47,
+                           TA_OL_BASE = 7'h49, TA_ISP_BASE = 7'h4a, TA_OL_LIMIT = 7'h4b, TA_ISP_LIMIT = 7'h4c,
+                           TA_NEXT_OPB = 7'h4d, TA_ITP_CURRENT = 7'h4e, TA_GLOB_TILE_CLIP = 7'h4f,
+                           TA_ALLOC_CTRL = 7'h50, TA_LIST_INIT = 7'h51,
+                           TA_LIST_CONT = 7'h58, TA_NEXT_OPB_INIT = 7'h59;
     logic write_pending, render_pending, render_selected;
     logic render_response, render_initialized, render_forward;
+    logic render_write, ta_init;
     logic [127:0] render_valid;
     logic [6:0] reg_slot, write_slot;
     logic [31:0] write_data, base_rdata, render_rdata, render_default, render_forward_data;
+    logic [31:0] ta_isp_base, ta_next_opb_init, ta_itp_current, ta_next_opb;
     (* ramstyle = "M20K, no_rw_check" *) logic [31:0] render_register [128];
 
     function automatic logic [31:0] render_mask(input logic [6:0] slot);
         case (slot)
             PARAM_BASE, REGION_BASE, SPAN_SORT_CFG, FPU_CULL_VAL, FPU_PARAM_CFG, HALF_OFFSET, FPU_PERP_VAL,
-            ISP_BACKGND_D, ISP_FEED_CFG, FOG_CLAMP_MAX, FOG_CLAMP_MIN, Y_COEFF: return 32'hffff_ffff;
+            ISP_BACKGND_D, ISP_FEED_CFG, FOG_CLAMP_MAX, FOG_CLAMP_MIN, Y_COEFF,
+            TA_OL_BASE, TA_ISP_BASE, TA_OL_LIMIT, TA_ISP_LIMIT, TA_GLOB_TILE_CLIP,
+            TA_ALLOC_CTRL, TA_LIST_CONT, TA_NEXT_OPB_INIT: return 32'hffff_ffff;
             FB_W_CTRL: return 32'h00ff_ff0f;
             FB_W_LINESTRIDE, FPU_SHAD_SCALE: return 32'h0000_01ff;
             FB_W_SOF1, FB_W_SOF2: return 32'h01ff_fffc;
@@ -63,10 +71,13 @@ module fes_dreamcast_pvr_config (
     assign reg_slot = reg_address[8:2];
     assign render_selected = render_mask(reg_slot) != 0;
     assign reg_selected = reg_address[28:9] == BANK &&
-                          (reg_slot inside {ID, REVISION, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG} || render_selected);
-    assign render_update = render_pending && !reset;
+                          (reg_slot inside {ID, REVISION, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG,
+                                            TA_NEXT_OPB, TA_ITP_CURRENT, TA_LIST_INIT} || render_selected);
+    assign render_write = render_pending && !reset;
+    assign ta_init = write_pending && write_slot == TA_LIST_INIT && write_data[31] && !reset;
+    assign render_update = render_write || ta_init;
     assign render_word = write_slot;
-    assign render_data = write_data & render_mask(write_slot);
+    assign render_data = write_data & (ta_init ? 32'h8000_0000 : render_mask(write_slot));
 
     // Reset the written-word map rather than the RAM. A just-accepted
     // write forwards to a read of that same word.
@@ -79,14 +90,14 @@ module fes_dreamcast_pvr_config (
         render_response <= render_selected;
         render_initialized <= render_valid[reg_slot];
         render_default <= render_reset_value(reg_slot);
-        render_forward <= render_update && render_word == reg_slot;
+        render_forward <= render_write && render_word == reg_slot;
         render_forward_data <= render_data;
-        if (render_update)
+        if (render_write)
             render_register[render_word] <= render_data;
 
         if (reset)
             render_valid <= 0;
-        else if (render_update)
+        else if (render_write)
             render_valid[render_word] <= 1;
     end
 
@@ -98,6 +109,8 @@ module fes_dreamcast_pvr_config (
             SDRAM_REFRESH: base_rdata <= sdram_refresh;
             SDRAM_ARB_CFG: base_rdata <= sdram_arb_config;
             SDRAM_CFG: base_rdata <= sdram_config;
+            TA_ITP_CURRENT: base_rdata <= ta_init ? ta_isp_base : ta_itp_current;
+            TA_NEXT_OPB: base_rdata <= ta_init ? ta_next_opb_init : ta_next_opb;
             default: base_rdata <= 0;
         endcase
 
@@ -111,10 +124,20 @@ module fes_dreamcast_pvr_config (
             sdram_refresh <= 32'h0000_0020;
             sdram_arb_config <= 32'h0000_001f;
             sdram_config <= 32'h15f2_8997;
+            ta_isp_base <= 0;
+            ta_next_opb_init <= 0;
+            ta_itp_current <= 0;
+            ta_next_opb <= 0;
         end else if (write_pending) case (write_slot)
             SDRAM_REFRESH: sdram_refresh <= write_data;
             SDRAM_ARB_CFG: sdram_arb_config <= write_data;
             SDRAM_CFG: sdram_config <= write_data;
+            TA_ISP_BASE: ta_isp_base <= write_data;
+            TA_NEXT_OPB_INIT: ta_next_opb_init <= write_data;
+            TA_LIST_INIT: if (ta_init) begin
+                ta_itp_current <= ta_isp_base;
+                ta_next_opb <= ta_next_opb_init;
+            end
             default: ;
         endcase
     end

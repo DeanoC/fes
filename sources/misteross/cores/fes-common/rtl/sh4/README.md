@@ -483,6 +483,12 @@ memory with a written-word map for power-on defaults and a bypass for a read
 during its matching write. The renderer update port presents the longword
 register index and effective data together on each accepted write.
 
+The Tile Accelerator setup registers use the same bank and update port.
+A longword TA_LIST_INIT command with bit 31 set loads TA_NEXT_OPB and
+TA_ITP_CURRENT from their programmed starting addresses. The command reads
+as zero. TA_LIST_CONT reaches the backend and preserves both pointers.
+Pointer advancement remains part of the display-list processing work.
+
 PVR SOFTRESET exposes the three reset controls to the backend. The scan
 generator advances on a 27 MHz reference enable and uses FB_R_CTRL to select
 the full or divided pixel rate. Programmable line and field totals, wrapped
