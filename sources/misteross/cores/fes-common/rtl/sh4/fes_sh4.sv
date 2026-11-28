@@ -86,6 +86,7 @@ module fes_sh4 #(
     logic [3:0] alu_flag_mask, alu_flag_value;
     logic [11:0] expevt, intevt, exception_event;
     logic nmi_previous, nmi_pending, nmi_edge, nmi_ready, irq_ready, take_interrupt, interrupt_pending;
+    logic irq_unmasked, sleep_interrupt_pending;
     logic [7:0] tra, trap_imm;
     logic [3:0] exception_cause, fetch_issue_cause;
     logic take_exception, address_exception, privileged_op, is_store;
@@ -744,12 +745,16 @@ module fes_sh4 #(
     assign standby_wake = standby && interrupt_pending;
     assign nmi_edge = nmi && !nmi_previous;
     assign nmi_ready = (nmi_pending || nmi_edge) && (!sr[28] || nmi_while_blocked || stage == ASLEEP);
-    // Sleep accepts a wake interrupt with BL set, while still applying IMASK.
-    assign irq_ready = (!sr[28] || sleeping || standby) && irq_level > sr[7:4];
+    assign irq_unmasked = irq_level > sr[7:4];
+    assign irq_ready = (!sr[28] || standby) && irq_unmasked;
     assign interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_ready);
     assign fetch_issue_cause = pc[0] ? FETCH_ALIGN : bad_fetch_region ? ADDRESS_ERROR :
                                fetch_tlb_pending && mmu_response ? mmu_fault : 4'b0;
-    assign take_interrupt = interrupt_pending && !ubc_wait && !ubc_trap && ((sleeping && (!standby || standby_ready)) || (stage == ISSUE && fetch_issue_cause == 0));
+    // Sleep accepts a wake interrupt with BL set, while still applying IMASK.
+    assign sleep_interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_unmasked);
+    assign take_interrupt = !ubc_wait && !ubc_trap &&
+                            ((sleeping && sleep_interrupt_pending && (!standby || standby_ready)) ||
+                             (stage == ISSUE && interrupt_pending && fetch_issue_cause == 0));
 
     // These instructions serialize fetch at retirement. Decode them before
     // entering the execution and memory stages.
