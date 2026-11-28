@@ -31,11 +31,13 @@ module fes_sh4_bram_system #(
     input  logic        pvr_ready,
     output logic [28:0] pvr_address,
     output logic [31:0] pvr_data,
-    output logic        pvr_mem_valid, pvr_mem_write,
+    output logic        pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last,
     output logic [28:0] pvr_mem_address,
+    output logic [3:0]  pvr_mem_mask,
     output logic [31:0] pvr_mem_wdata,
     input  logic        pvr_mem_ready,
     input  logic [31:0] pvr_mem_rdata,
+    output logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config,
     input  logic [21:0] holly_normal_event,
     input  logic [3:0]  holly_external_level,
     input  logic [31:0] holly_error_event,
@@ -109,6 +111,12 @@ module fes_sh4_bram_system #(
     logic maple_ddt_valid, maple_device_ready, maple_device, channel0_done;
     logic [63:0] maple_ddt_command, g1_ddt_command, g2_ddt_command, pvr_ddt_command, internal_ddt_command;
     logic pvr_dma_selected, pvr_dma_rvalid, grant_pvr, pvr_ddt_valid, pvr_device, pvr_device_ready;
+    logic pvr_pio_selected, pvr_pio_ready, pvr_pio_rvalid, pvr_config_selected, pvr_config_rvalid;
+    logic pvr_dma_mem_valid, pvr_dma_mem_write, pvr_dma_mem_last, pvr_dma_mem_ready, peripheral_selected;
+    logic [28:0] pvr_dma_mem_address;
+    logic [31:0] pvr_pio_rdata, pvr_config_rdata, pvr_dma_mem_wdata;
+    logic [1:0] unused_pvr_channel;
+    logic [4:0] unused_pvr_pio_timeout, unused_pvr_dma_timeout;
     logic pvr_complete, pvr_illegal, pvr_overrun, internal_device, routed_device_ready;
     logic [31:0] pvr_register_data, pvr_device_rdata, routed_device_rdata;
     logic g2_selected, g2_rvalid, grant_g2, g2_ddt_valid, g2_device, g2_device_ready;
@@ -229,14 +237,42 @@ module fes_sh4_bram_system #(
         .modem_timeout(g2_modem_timeout), .modem_wait(g2_modem_wait)
     );
 
-    fes_dreamcast_g2_bus g2_bus (
-        .clk, .reset, .mem_valid(valid), .mem_address(holly_reg_address), .mem_rmask(unused_mem_rmask),
-        .mem_wstrb(wstrb), .mem_wdata(wdata), .selected(g2_pio_selected), .mem_ready(g2_pio_ready),
+    assign g2_pio_selected = holly_reg_address[28:26] == 0 &&
+                             (holly_reg_address[24:11] == 14'h0c00 || // Modem
+                              holly_reg_address[24:15] == 10'h0e0 ||  // AICA registers
+                              holly_reg_address[24:3] == 22'h0e2000 || // AICA RTC
+                              holly_reg_address[24:21] == 4'h4 ||     // Wave RAM
+                              holly_reg_address[24]);                // Expansion
+    fes_dreamcast_peripheral_bus g2_bus (
+        .clk, .reset, .mem_valid(valid), .mem_selected(g2_pio_selected), .mem_address(holly_reg_address),
+        .mem_rmask(unused_mem_rmask), .mem_wstrb(wstrb), .mem_wdata(wdata), .mem_ready(g2_pio_ready),
         .mem_rvalid(g2_pio_rvalid), .mem_rdata(g2_pio_rdata), .pio_timeout(g2_pio_timeout),
         .dma_valid(g2_dma_valid), .dma_write(g2_dma_write), .dma_last(g2_dma_last),
         .dma_channel(g2_dma_channel), .dma_address(g2_dma_address), .dma_wdata(g2_dma_wdata),
-        .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .g2_valid, .g2_write, .g2_pio, .g2_last,
-        .g2_channel, .g2_address, .g2_mask, .g2_wdata, .g2_ready, .g2_rdata, .g2_timeout
+        .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .port_valid(g2_valid), .port_write(g2_write),
+        .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_address),
+        .port_mask(g2_mask), .port_wdata(g2_wdata), .port_ready(g2_ready), .port_rdata(g2_rdata), .port_timeout(g2_timeout)
+    );
+
+    assign pvr_pio_selected = holly_reg_address[28:26] == 1 ||
+                              (holly_reg_address[28:12] == 17'h005f9);
+    fes_dreamcast_peripheral_bus pvr_bus (
+        .clk, .reset, .mem_valid(valid), .mem_selected(pvr_pio_selected),
+        .mem_address(holly_reg_address[28:26] == 1 ? addr[28:2] : holly_reg_address),
+        .mem_rmask(unused_mem_rmask), .mem_wstrb(wstrb), .mem_wdata(wdata), .mem_ready(pvr_pio_ready),
+        .mem_rvalid(pvr_pio_rvalid), .mem_rdata(pvr_pio_rdata), .pio_timeout(unused_pvr_pio_timeout),
+        .dma_valid(pvr_dma_mem_valid), .dma_write(pvr_dma_mem_write), .dma_last(pvr_dma_mem_last),
+        .dma_channel(2'b0), .dma_address(pvr_dma_mem_address), .dma_wdata(pvr_dma_mem_wdata),
+        .dma_ready(pvr_dma_mem_ready), .dma_timeout(unused_pvr_dma_timeout), .port_valid(pvr_mem_valid),
+        .port_write(pvr_mem_write), .port_pio(pvr_mem_pio), .port_last(pvr_mem_last), .port_channel(unused_pvr_channel),
+        .port_address(pvr_mem_address), .port_mask(pvr_mem_mask), .port_wdata(pvr_mem_wdata), .port_ready(pvr_mem_ready),
+        .port_rdata(pvr_mem_rdata), .port_timeout(5'b0)
+    );
+
+    fes_dreamcast_pvr_config pvr_config (
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(pvr_config_selected), .reg_rvalid(pvr_config_rvalid), .reg_rdata(pvr_config_rdata),
+        .sdram_config(pvr_sdram_config), .sdram_refresh(pvr_sdram_refresh), .sdram_arb_config(pvr_sdram_arb_config)
     );
 
     fes_dreamcast_pvr_dma pvr_dma (
@@ -246,8 +282,9 @@ module fes_sh4_bram_system #(
         .ddt_valid(pvr_ddt_valid), .ddt_ready(sys_ddt_ready && grant_pvr), .ddt_command(pvr_ddt_command),
         .device_valid(sys_device_valid && pvr_device), .device_write(sys_device_write),
         .device_done(channel0_done && pvr_device), .device_ready(pvr_device_ready), .device_data(device_wdata),
-        .device_rdata(pvr_device_rdata), .pvr_mem_valid, .pvr_mem_write, .pvr_mem_address, .pvr_mem_wdata,
-        .pvr_mem_ready, .pvr_mem_rdata
+        .device_rdata(pvr_device_rdata), .pvr_mem_valid(pvr_dma_mem_valid), .pvr_mem_write(pvr_dma_mem_write),
+        .pvr_mem_last(pvr_dma_mem_last), .pvr_mem_address(pvr_dma_mem_address), .pvr_mem_wdata(pvr_dma_mem_wdata),
+        .pvr_mem_ready(pvr_dma_mem_ready), .pvr_mem_rdata
     );
 
     fes_dreamcast_c2dma c2dma (
@@ -298,7 +335,7 @@ module fes_sh4_bram_system #(
                                  ({32{g2_device}} & g2_device_rdata) | ({32{pvr_device}} & pvr_device_rdata) |
                                  ({32{!internal_device}} & device_rdata);
     assign holly_selected = root_selected || c2_selected || sort_selected || maple_selected ||
-                            g1_selected || g2_selected || pvr_dma_selected;
+                            g1_selected || g2_selected || pvr_dma_selected || pvr_config_selected;
 
     // Hold the selected source through stalls and to the end of its TA unit.
     assign pvr_select_sort = pvr_owned ? pvr_owner_sort : sort_pvr_valid;
@@ -344,23 +381,26 @@ module fes_sh4_bram_system #(
         .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
         .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid),
+        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid || pvr_pio_rvalid || pvr_config_rvalid),
         .mem_rdata(rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
         .retired, .retired_pc, .fault, .fault_pc
     );
 
-    assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected && !g2_pio_selected;
+    assign peripheral_selected = g2_pio_selected || pvr_pio_selected;
+    assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected && !peripheral_selected;
     assign ext_mem_addr = EXTERNAL_MEMORY ? addr : 0;
     assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;
     assign ext_mem_wstrb = EXTERNAL_MEMORY ? wstrb : 0;
     assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
-    assign ready = g2_pio_selected ? g2_pio_ready : holly_selected || !EXTERNAL_MEMORY || ext_mem_ready;
+    assign ready = (g2_pio_selected && g2_pio_ready) || (pvr_pio_selected && pvr_pio_ready) ||
+                   (!peripheral_selected && (holly_selected || !EXTERNAL_MEMORY || ext_mem_ready));
     assign rdata = ({32{root_rvalid}} & root_rdata) | ({32{sort_rvalid}} & sort_rdata) |
                    ({32{c2_rvalid}} & c2_rdata) | ({32{maple_rvalid}} & maple_rdata) |
                    ({32{g1_rvalid}} & g1_rdata) | ({32{g2_rvalid}} & g2_register_data) |
                    ({32{pvr_dma_rvalid}} & pvr_register_data) | ({32{g2_pio_rvalid}} & g2_pio_rdata) |
+                   ({32{pvr_pio_rvalid}} & pvr_pio_rdata) | ({32{pvr_config_rvalid}} & pvr_config_rdata) |
                    ({32{rvalid}} & memory_rdata);
 
     if (EXTERNAL_MEMORY) begin : external_memory
@@ -383,7 +423,7 @@ module fes_sh4_bram_system #(
         assign ram_addr = reset ? load_word_addr : addr[10:2];
         assign ram_wdata = reset ? load_data : wdata;
         assign ram_wstrb = reset ? {4{load_we}} : valid && in_range ? wstrb : 4'b0;
-        assign ram_read = valid && wstrb == 0 && !holly_selected && !g2_pio_selected;
+        assign ram_read = valid && wstrb == 0 && !holly_selected && !peripheral_selected;
 
         always_ff @(posedge clk) begin
             rvalid <= ram_read;

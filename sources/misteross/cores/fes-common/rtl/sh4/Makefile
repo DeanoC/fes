@@ -4,7 +4,7 @@ BUILD_DIR ?= ../../../../../../out/sh4
 BUILD := $(abspath $(BUILD_DIR))
 BIOS_CYCLES ?= 82000000
 TOP := fes_sh4_bram_system
-RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv fes_dreamcast_root_bus.sv fes_dreamcast_sort_dma.sv fes_dreamcast_maple.sv fes_dreamcast_g1.sv fes_dreamcast_g2.sv fes_dreamcast_g2_bus.sv fes_dreamcast_pvr_dma.sv $(TOP).sv
+RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv fes_dreamcast_root_bus.sv fes_dreamcast_sort_dma.sv fes_dreamcast_maple.sv fes_dreamcast_g1.sv fes_dreamcast_g2.sv fes_dreamcast_peripheral_bus.sv fes_dreamcast_pvr_dma.sv fes_dreamcast_pvr_config.sv $(TOP).sv
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
@@ -21,7 +21,7 @@ bios: bios-model
 test:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) --binary --timing --assert -Wall --top-module fes_sh4_tb \
-		--Mdir "$(BUILD)/sim" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_g2_bus_tb.sv fes_sh4_tb.sv
+		--Mdir "$(BUILD)/sim" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv
 	"$(BUILD)/sim/Vfes_sh4_tb"
 
 fit:

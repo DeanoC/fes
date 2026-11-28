@@ -18,6 +18,38 @@ constexpr uint32_t physical_mask = 0x1fffffff;
 constexpr uint32_t cpu_hz = 200000000;
 constexpr uint32_t rtc_hz = 32768;
 
+class PvrMemory {
+    static constexpr uint32_t bank_size = 4 * 1024 * 1024;
+    std::vector<uint8_t> vram_ = std::vector<uint8_t>(2 * bank_size);
+    std::array<uint8_t, 4096> palette_{};
+
+public:
+    uint32_t access(uint32_t address, bool write, uint8_t mask, uint32_t wdata) {
+        uint8_t* word;
+        if (address >= 0x005f9000 && address < 0x005fa000) {
+            word = &palette_[address - 0x005f9000];
+        } else {
+            // Each 16 MiB aperture has 8 MiB populated on a retail Dreamcast.
+            if (address & (2 * bank_size))
+                return 0xffffffff;
+            const uint32_t offset = address & (2 * bank_size - 1);
+            // Store in 64-bit aperture order, with four bytes from each bank.
+            const bool linear_aperture = (address & 0x01000000) != 0;
+            const uint32_t interleaved = ((offset & (bank_size - 4)) << 1) |
+                                         ((offset & bank_size) >> 20) | (offset & 3);
+            word = &vram_[linear_aperture ? interleaved : offset];
+        }
+
+        uint32_t rdata = 0;
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            if (write && (mask & (1u << lane)))
+                word[lane] = static_cast<uint8_t>(wdata >> (8 * lane));
+            rdata |= uint32_t(word[lane]) << (8 * lane);
+        }
+        return rdata;
+    }
+};
+
 // G2 endpoint for the Japanese Rockwell modem during a disconnected boot.
 // Each modem register occupies the low byte of a 32-bit G2 word.
 class OfflineModem {
@@ -179,6 +211,7 @@ int main(int argc, char** argv) {
     uint64_t rom_reads = 0;
     uint64_t ram_writes = 0;
     OfflineModem modem;
+    PvrMemory pvr_memory;
     const auto report = [&](uint64_t cycle) {
         std::printf("Cycle %" PRIu64 ", retired %" PRIu64 ", last PC %08" PRIx32
                     ", ROM reads %" PRIu64 " through %08" PRIx32 ", RAM writes %" PRIu64 "\n",
@@ -199,6 +232,7 @@ int main(int argc, char** argv) {
         cpu.ext_mem_rvalid = read_pending;
         cpu.ext_mem_rdata = read_word;
         cpu.g2_ready = 0;
+        cpu.pvr_mem_ready = 0;
         cpu.eval();
         read_pending = false;
 
@@ -240,10 +274,10 @@ int main(int argc, char** argv) {
             return 3;
         }
         if (cpu.pvr_mem_valid) {
-            std::printf("First unmodeled PVR DMA %s at %08" PRIx32 "\n",
-                        cpu.pvr_mem_write ? "write" : "read", cpu.pvr_mem_address);
-            report(cycle);
-            return 3;
+            cpu.pvr_mem_rdata = pvr_memory.access(cpu.pvr_mem_address, cpu.pvr_mem_write,
+                                                 cpu.pvr_mem_mask, cpu.pvr_mem_wdata);
+            cpu.pvr_mem_ready = 1;
+            cpu.eval();
         }
         if (cpu.g2_valid) {
             uint32_t data = 0;

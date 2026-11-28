@@ -17,7 +17,7 @@ module fes_dreamcast_pvr_dma (
     output logic        device_ready,
     input  logic [31:0] device_data,
     output logic [31:0] device_rdata,
-    output logic        pvr_mem_valid, pvr_mem_write,
+    output logic        pvr_mem_valid, pvr_mem_write, pvr_mem_last,
     output logic [28:0] pvr_mem_address,
     output logic [31:0] pvr_mem_wdata,
     input  logic        pvr_mem_ready,
@@ -61,6 +61,7 @@ module fes_dreamcast_pvr_dma (
 
     assign pvr_mem_valid = state == TRANSFER && device_valid;
     assign pvr_mem_write = device_write;
+    assign pvr_mem_last = beat == 7;
     assign pvr_mem_address = {pvr_current, beat, 2'b00};
     assign pvr_mem_wdata = device_data;
     assign device_ready = pvr_mem_ready;

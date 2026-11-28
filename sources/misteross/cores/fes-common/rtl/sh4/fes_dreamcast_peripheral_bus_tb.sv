@@ -1,19 +1,19 @@
-module fes_dreamcast_g2_bus_tb (input logic clk, output logic finished = 0);
+module fes_dreamcast_peripheral_bus_tb (input logic clk, output logic finished = 0);
     logic reset = 1, mem_valid = 0, dma_valid = 0, dma_last = 0, g2_ready = 0;
-    logic selected, mem_ready, mem_rvalid, dma_ready, g2_valid, g2_write, g2_pio, g2_last;
+    logic mem_ready, mem_rvalid, dma_ready, g2_valid, g2_write, g2_pio, g2_last;
     logic [1:0] g2_channel;
     logic [3:0] g2_mask;
     logic [4:0] pio_timeout, dma_timeout;
     logic [28:0] dma_address = 29'h0080_0000, g2_address;
     logic [31:0] mem_rdata, g2_wdata;
 
-    fes_dreamcast_g2_bus dut (
-        .clk, .reset, .mem_valid, .mem_address(27'h0180001), .mem_rmask(4'h1),
-        .mem_wstrb(4'b0), .mem_wdata(32'b0), .selected, .mem_ready, .mem_rvalid,
+    fes_dreamcast_peripheral_bus dut (
+        .clk, .reset, .mem_valid, .mem_selected(1'b1), .mem_address(27'h0180001), .mem_rmask(4'h1),
+        .mem_wstrb(4'b0), .mem_wdata(32'b0), .mem_ready, .mem_rvalid,
         .mem_rdata, .pio_timeout, .dma_valid, .dma_write(1'b1), .dma_last,
         .dma_channel(2'd2), .dma_address, .dma_wdata(32'h1234_abcd), .dma_ready, .dma_timeout,
-        .g2_valid, .g2_write, .g2_pio, .g2_last, .g2_channel, .g2_address, .g2_mask, .g2_wdata,
-        .g2_ready, .g2_rdata(32'h0000_0010), .g2_timeout(5'b0)
+        .port_valid(g2_valid), .port_write(g2_write), .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_address), .port_mask(g2_mask), .port_wdata(g2_wdata),
+        .port_ready(g2_ready), .port_rdata(32'h0000_0010), .port_timeout(5'b0)
     );
 
     initial begin
@@ -25,7 +25,7 @@ module fes_dreamcast_g2_bus_tb (input logic clk, output logic finished = 0);
         mem_valid = 1;
         repeat (3) begin
             @(negedge clk);
-            assert (selected && g2_valid && !g2_pio && g2_mask == 4'hf && !g2_last &&
+            assert (g2_valid && !g2_pio && g2_mask == 4'hf && !g2_last &&
                     g2_address == 29'h0080_0000 && g2_channel == 2 &&
                     g2_write && g2_wdata == 32'h1234_abcd && !dma_ready && !mem_ready)
                 else $fatal(1, "Programmed I/O preempted a stalled G2 DMA unit");

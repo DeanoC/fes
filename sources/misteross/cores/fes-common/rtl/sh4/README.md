@@ -466,6 +466,11 @@ the keyed RAM window in SB_PDAPRO, reports invalid addresses and overruns,
 and advances its counters after each SH7091 DMA unit retires. The memory
 endpoint acknowledges aligned words and supplies read data on acceptance.
 The channel-2 and Sort-DMA TA stream has its own interface.
+Programmed VRAM and palette accesses share the memory endpoint with PVR DMA.
+They carry a byte-lane mask and retain the VRAM aperture address so the
+backend can distinguish the 32-bit and 64-bit address layouts and mirrors.
+PVR identification and revision are readable, and the SDRAM_CFG,
+SDRAM_REFRESH, and SDRAM_ARB_CFG words are retained and exposed to the backend.
 
 Holly's root-bus registers include bus request masking, BAVL wait count,
 channel-2 priority and burst limits, root-bus split, and the bus revision.
@@ -593,6 +598,8 @@ G2 bus tests cover byte and halfword lanes, Area-0 mirrors, reads under
 backpressure, open-bus replies on timeout, and DMA/PIO arbitration.
 PVR DMA guests cover palette writes, VRAM reads, backpressure, interrupt
 triggers, the Area-0 mirror, counters, and address protection.
+Programmed PVR guests check core identification, SDRAM register reset and
+readback, mirrored addresses, byte lanes and endpoint backpressure.
 The root-bus regression checks register widths, interrupt priority, external
 level handling, concurrent acknowledgment and event arrival, and DMA trigger
 masks. A channel-2 guest confirms that DBREQ masking holds a pending request
@@ -632,7 +639,8 @@ unmodeled device and reports the retirement count and memory traffic.
 make -C sources/misteross/cores/fes-common/rtl/sh4 bios BIOS_ROM="/path/to/bios.bin"
 ```
 
-The probe uses fixed memory wait states. Its G2 endpoint supplies modem
+The probe uses fixed memory wait states. Its PVR memory endpoint models
+the 8 MiB VRAM, both address layouts, and palette RAM. Its G2 endpoint supplies modem
 identification, reset, and power-on self-test registers for a disconnected
 line. The GD-ROM endpoint and other G2 devices require their own models.
 `BIOS_CYCLES` sets the cycle limit. The probe returns 3

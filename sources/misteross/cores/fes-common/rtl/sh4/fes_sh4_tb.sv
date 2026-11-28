@@ -32,7 +32,9 @@ module fes_sh4_tb;
     logic [3:0] unused_c2_priority;
     logic [1:0] unused_c2_max_burst;
     logic pvr_valid, pvr_last, pvr_lmmode, pvr_ready = 0;
-    logic pvr_mem_valid, pvr_mem_write, pvr_mem_ready = 0;
+    logic pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last, pvr_mem_ready = 0;
+    logic [3:0] pvr_mem_mask;
+    logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config;
     logic [28:0] pvr_mem_address;
     logic [31:0] pvr_mem_wdata, pvr_mem_rdata = 0;
     logic [28:0] pvr_address;
@@ -82,7 +84,7 @@ module fes_sh4_tb;
     logic g2_finished;
     fes_dreamcast_g2_tb g2_test (.clk, .finished(g2_finished));
     logic g2_bus_finished;
-    fes_dreamcast_g2_bus_tb g2_bus_test (.clk, .finished(g2_bus_finished));
+    fes_dreamcast_peripheral_bus_tb g2_bus_test (.clk, .finished(g2_bus_finished));
     always_ff @(posedge clk)
         if (bram_reset)
             restart_waited_for_dma <= 0;
@@ -124,7 +126,8 @@ module fes_sh4_tb;
         .device_channel(unused_device_channel), .device_mask(unused_device_mask),
         .device_wdata(unused_device_wdata), .device_ready(1'b0), .device_rdata(32'b0),
         .pvr_valid, .pvr_last, .pvr_lmmode, .pvr_ready, .pvr_address, .pvr_data,
-        .pvr_mem_valid, .pvr_mem_write, .pvr_mem_address, .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata,
+        .pvr_mem_valid, .pvr_mem_write, .pvr_mem_pio, .pvr_mem_last, .pvr_mem_address, .pvr_mem_mask,
+        .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
         .holly_normal_event, .holly_external_level, .holly_error_event('0),
         .dbreq_mask(unused_dbreq_mask), .root_bus_split(unused_root_bus_split),
         .bavl_wait(unused_bavl_wait), .c2_priority(unused_c2_priority), .c2_max_burst(unused_c2_max_burst),
@@ -3414,7 +3417,7 @@ module fes_sh4_tb;
         for (int kind = 0; kind < 6; kind++) begin
             logic [31:0] pvr_start_addr, root_start_addr, expected_interrupt;
             int endpoint_words;
-            pvr_start_addr = kind == 0 ? 'h005f_9000 : kind == 4 ? 'h0080_0000 : 'h04ff_0000;
+            pvr_start_addr = kind == 0 ? 'h005f_9000 : kind == 4 ? 'h0080_0000 : 'h0440_0000;
             root_start_addr = kind == 3 ? 'h0c0f_ffe0 : 'h0c00_0100;
             endpoint_words = kind == 0 ? 16 : kind == 1 || kind == 3 ? 8 : 0;
             expected_interrupt = kind == 0 ? 'h800 : kind == 1 ? 'h808 : kind == 3 ? 'h80 : 'h40;
@@ -3490,7 +3493,8 @@ module fes_sh4_tb;
             for (int word = 0; word < endpoint_words; word++) begin
                 wait (pvr_mem_valid);
                 repeat (2) @(negedge clk);
-                assert (pvr_mem_valid && !pvr_valid && pvr_mem_write == (kind == 0) &&
+                assert (pvr_mem_valid && !pvr_valid && !pvr_mem_pio && pvr_mem_mask == 4'hf &&
+                        pvr_mem_last == (word % 8 == 7) && pvr_mem_write == (kind == 0) &&
                         pvr_mem_address == 29'(pvr_start_addr + 4*word) &&
                         (kind != 0 || pvr_mem_wdata == 32'h1357_0000 + 32'(word)))
                     else $fatal(1, "PVR DMA case %d word %0d got address %h data %h",
@@ -3571,6 +3575,71 @@ module fes_sh4_tb;
                         bram.system_cpu.cpu.gpr[12], bram.system_cpu.cpu.gpr[13]);
         bram_reset = 1;
 
+        // Texture-memory configuration is retained across Area-0 mirrors.
+        // Programmed VRAM and palette traffic uses the shared memory port.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 8, 'h70); // PVR SDRAM registers through the mirror
+        emit('h02, 'h5a82);     // Read SDRAM_CFG reset value
+        literal('h04, 0, 'h74);
+        emit('h06, 'h1802);     // Write SDRAM_CFG
+        emit('h08, 'he055);
+        emit('h0a, 'h1800);     // Write SDRAM_REFRESH
+        emit('h0c, 'he033);
+        emit('h0e, 'h1801);     // Write SDRAM_ARB_CFG
+        literal('h10, 8, 'h78); // Read SDRAM_CFG through primary alias
+        emit('h12, 'h5b82);
+        literal('h14, 8, 'h7c); // PVR core ID
+        emit('h16, 'h6e82);
+        literal('h18, 8, 'h80); // 64-bit-addressed VRAM mirror
+        emit('h1a, 'h6c81);     // 16-bit load in high halfword
+        emit('h1c, 'h78ff);
+        emit('h1e, 'he05a);
+        emit('h20, 'h2800);     // byte store in lane 1
+        literal('h22, 8, 'h84); // Palette aperture through its Area-0 mirror
+        emit('h24, 'h6d82);
+        emit('h26, 'haffe);
+        emit('h28, 'h0009);
+        image['h70 >> 2] = 'ha25f_80a0;
+        image['h74 >> 2] = 'h15d1_c951;
+        image['h78 >> 2] = 'ha05f_80a0;
+        image['h7c >> 2] = 'ha05f_8000;
+        image['h80 >> 2] = 'ha600_0006;
+        image['h84 >> 2] = 'ha25f_9000;
+        for (int word = 0; word <= 'h84 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        for (int access = 0; access < 3; access++) begin
+            wait (pvr_mem_valid);
+            repeat (3) begin
+                @(negedge clk);
+                assert (pvr_mem_valid && pvr_mem_pio && pvr_mem_last &&
+                        pvr_mem_write == (access == 1) &&
+                        pvr_mem_mask == (access == 0 ? 4'hc : access == 1 ? 4'h2 : 4'hf) &&
+                        pvr_mem_address == (access == 2 ? 29'h005f_9000 : 29'h0600_0004) &&
+                        (access != 1 || pvr_mem_wdata[15:8] == 8'h5a))
+                    else $fatal(1, "PVR programmed access %d at %h mask %h data %h",
+                                access, pvr_mem_address, pvr_mem_mask, pvr_mem_wdata);
+            end
+            pvr_mem_rdata = access == 2 ? 'h1234_5678 : 'hfedc_3412;
+            pvr_mem_ready = 1;
+            @(negedge clk);
+            pvr_mem_ready = 0;
+        end
+        wait (bram_retired && bram_retired_pc == 'h26);
+        assert (!pvr_mem_valid && pvr_sdram_config == 'h15d1_c951 &&
+                pvr_sdram_refresh == 'h55 && pvr_sdram_arb_config == 'h33 &&
+                bram.system_cpu.cpu.gpr[10] == 'h15f2_8997 && bram.system_cpu.cpu.gpr[11] == 'h15d1_c951 &&
+                bram.system_cpu.cpu.gpr[12] == 'hffff_fedc && bram.system_cpu.cpu.gpr[13] == 'h1234_5678 &&
+                bram.system_cpu.cpu.gpr[14] == 'h17fd_11db)
+            else $fatal(1, "PVR configuration or memory readback failed");
+        bram_reset = 1;
+
         assert (root_finished) else $fatal(1, "Holly root-bus test did not finish");
         assert (c2_finished) else $fatal(1, "Holly C2 DMA test did not finish");
         assert (g2_finished) else $fatal(1, "Holly G2 DMA stop tests did not finish");
@@ -3586,7 +3655,7 @@ module fes_sh4_tb;
         assert (dma_finished) else $fatal(1, "DMAC regression timed out");
         assert (bsc_finished) else $fatal(1, "BSC regression timed out");
         wait (rtc_finished && scif_finished && sci_finished);
-        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM, G2 and PVR DMA, G2 programmed I/O, and bus and interrupt arbitration");
+        $display("PASS SH-4 integer, stalls, delay slots, caches, SH-4 MMU control, page sizes, permissions, area 7, exception reset and return, extended integer execution, MAC, control transfers, interrupts, byte operations, copy-back, cache maintenance, cache index and RAM modes, store queues, TLB arrays, cache arrays, FPU transfers, arithmetic, comparisons, conversions, vectors, FSCA, FSRRA, BSC, TMU, DMAC, WDT, RTC, SCI, SCIF, GPIO, CPG, standby, UBC, Holly root bus, channel-2 DMA, Sort-DMA, Maple, GD-ROM, G2 and PVR DMA, G2 and PVR programmed I/O, and bus and interrupt arbitration");
         $finish;
     end
 
