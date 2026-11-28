@@ -38,7 +38,12 @@ lease (`scripts/quartus_jobs.py run --edition pro`).
 | 8 | on | host | 3 | 3 kinds | — |
 | 8 | off (`setarch -R`) | host | 4 | **1 kind** | 2 kinds (2 + 2) |
 | 1 | off | host | 4 | 2 kinds (2 + 2) | follow placement |
-| 1 | off | fixed (`unshare -p`, Quartus is PID 1) | 4 | 3 kinds (2 + 1 + 1) | follow placement |
+| 1 | off | fixed: Quartus is PID 1 | 4 | 3 kinds (2 + 1 + 1) | follow placement |
+
+The fixed-PID fits ran under
+`unshare -U -c -p -f --mount-proc setarch x86_64 -R quartus_fit …`. The `-f`
+forks into the new PID namespace, and each of the four fit logs reports
+`System process ID: 1`.
 
 Each placement had 12,604 or 12,624 ALMs. The earliest message where two fits
 differ is the clock promotion, for example `CLOCK0_50 (43 fanout) drives clock
