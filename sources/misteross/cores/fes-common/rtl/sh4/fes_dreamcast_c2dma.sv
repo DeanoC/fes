@@ -40,7 +40,7 @@ module fes_dreamcast_c2dma (
     assign write_reg = reg_valid && reg_wstrb == 4'hf;
     assign stop_request = write_reg && reg_address == START && !reg_wdata[0];
     assign busy = state != IDLE;
-    assign ddt_valid = state == REQUEST && !stop_request;
+    assign ddt_valid = state == REQUEST;
     assign pvr_valid = state == TRANSFER && device_valid;
     assign pvr_last = device_last;
     assign pvr_data = device_wdata;
@@ -96,12 +96,14 @@ module fes_dreamcast_c2dma (
                     if (write_reg && reg_address == START && reg_wdata[0] && remaining != 0)
                         state <= REQUEST;
                 end
-                REQUEST: if (stop_request)
-                    state <= IDLE;
-                else if (ddt_ready) begin
+                REQUEST: if (ddt_ready) begin
+                    // The SH7091 owns an accepted unit even if a stop arrives
+                    // in the same cycle. Drain that unit before releasing BUSY.
                     beat <= 0;
+                    stop_pending <= stop_request;
                     state <= TRANSFER;
-                end
+                end else if (stop_request)
+                    state <= IDLE;
                 TRANSFER: begin
                     if (stop_request)
                         stop_pending <= 1;

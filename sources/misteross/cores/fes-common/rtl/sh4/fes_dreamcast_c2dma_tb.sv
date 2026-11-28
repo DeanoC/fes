@@ -13,14 +13,17 @@ module fes_dreamcast_c2dma_tb (input logic clk, output logic finished);
     logic [11:0] irq_event;
     fes_dreamcast_c2dma dut (.*);
 
-    task automatic access(input logic [28:0] address, input logic write, input logic [31:0] value);
+    task automatic access(input logic [28:0] address, input logic write, input logic [31:0] value,
+                          input logic accept_request = 0);
         @(negedge clk);
         reg_valid = 1;
         reg_address = address[28:2];
         assert (address[1:0] == 0);
         reg_wstrb = write ? 4'hf : 4'b0;
         reg_wdata = value;
+        ddt_ready = accept_request;
         @(negedge clk);
+        ddt_ready = 0;
         assert (reg_selected && reg_rvalid == !write);
         if (!write)
             assert (reg_rdata == value)
@@ -67,8 +70,7 @@ module fes_dreamcast_c2dma_tb (input logic clk, output logic finished);
         access('h5f6804, 0, 64);
 
         access('h5f6808, 1, 1);
-        unit_request();
-        access('h5f6808, 1, 0);
+        access('h5f6808, 1, 0, 1);
         access('h5f6808, 0, 1);
         send_unit('h1340_0100);
         assert (!busy && !ddt_valid && irq_level == 0);
