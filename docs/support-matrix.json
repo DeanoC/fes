@@ -2401,20 +2401,21 @@
       {
         "label": "pc386",
         "cells": {
-          "fes.pc386": "sealed"
+          "fes.pc386": "kit-accepted"
         },
         "packages": {
           "fes.pc386": {
             "sha256": "213e914b156a270aa641b06ab48a58fcfa4f42338ebb95d0ffcab310956fbd16",
-            "evidence": "docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json"
+            "evidence": "docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json",
+            "acceptance": "docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json"
           }
         },
         "issues": [
           2029,
           2245
         ],
-        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke with HDMI audio, 0 new SMMU faults, and 21/21 verified restore (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`).",
-        "missing": "the pc386 acceptance corpus on Kit D25; conformance; the `fes.persistence.words` save round-trip; `486dx` Kit D25 smoke and acceptance (#2264)."
+        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`) and full Kit D25 hardware acceptance (`docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json`: `fes.persistence.words` / `fes.pc386.machine` round-trip with `409` optimistic lock check, `fes.rtc.wall-clock`, `fes.media.ata-disk` Gen-2 write/relaunch, HID keyboard + relative mouse + HDMI audio across DOOM/Wolf3D/Ultima VI/VII, WfW 3.11 mouse/DOS/Notepad/save corpus, `0` new SMMU faults, and `21/21` verified restore).",
+        "missing": "`486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`."
       }
     ]
   }
