@@ -21,6 +21,11 @@
         .ascii "JUE"
         .org 0x200
 reset:  move.w #0x2700,%sr
+        | Take the shared bus before the sound CPU can execute power-on RAM.
+        move.w #0x0100,0xa11100
+        move.w #0x0100,0xa11200
+wait_z: btst #0,0xa11100
+        bne.s wait_z
         move.b 0xa10001,%d0
         andi.b #15,%d0
         beq.s setup
