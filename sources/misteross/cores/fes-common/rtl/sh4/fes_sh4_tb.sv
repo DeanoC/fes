@@ -3415,6 +3415,8 @@ module fes_sh4_tb;
                         g2_address == 29'(target_start + 4*word) &&
                         (kind != 0 || g2_wdata == 32'h7654_0000 + 32'(word)))
                     else $fatal(1, "G2 channel %d word %0d got address %h data %h", kind, word, g2_address, g2_wdata);
+                assert (bram.g2_fifo_status == (kind == 0 ? (5'h10 | (5'b1 << channel_number)) : 5'b0))
+                    else $fatal(1, "Holly FIFO status did not track the G2 write buffer");
                 g2_rdata = 32'hbeef_0000 + 32'(word);
                 g2_ready = 1;
                 @(negedge clk);

@@ -84,9 +84,17 @@ class AicaStartup {
     std::array<unsigned, 3> dividers_{};
     std::array<uint32_t, 2> irq_enable_{};
     std::array<uint32_t, 2> irq_pending_{};
+    static constexpr std::array<uint16_t, 18> voice_masks_{
+        0x47ff, 0xffff, 0xffff, 0xffff, 0xffdf, 0x7fff, 0x7bff, 0xffff,
+        0x00ff, 0x0f1f, 0xff7f, 0x1fff, 0x1fff, 0x1fff, 0x1fff, 0x1fff,
+        0x1f1f, 0x1f1f
+    };
+    std::array<std::array<uint32_t, voice_masks_.size()>, 64> voices_{};
+    std::array<uint32_t, 18> effect_output_{};
     std::array<uint32_t, 128> coefficients_{};
     std::array<uint32_t, 64> addresses_{};
     std::array<uint32_t, 512> program_{};
+    std::array<uint32_t, (0x45c8 - 0x4000) / 4> dsp_work_{};
 
 public:
     void tick() {
@@ -164,7 +172,14 @@ public:
             writable = 0xff01;
             break;
         default:
-            if (offset >= 0x3000 && offset < 0x3200) {
+            if (offset < 0x2000 && (offset & 0x7f) < 0x48) {
+                const unsigned field = (offset & 0x7f) / 4;
+                reg = &voices_[offset / 0x80][field];
+                writable = voice_masks_[field];
+            } else if (offset >= 0x2000 && offset < 0x2048) {
+                reg = &effect_output_[(offset - 0x2000) / 4];
+                writable = 0x0f1f;
+            } else if (offset >= 0x3000 && offset < 0x3200) {
                 reg = &coefficients_[(offset - 0x3000) / 4];
                 writable = 0xfff8;
             } else if (offset >= 0x3200 && offset < 0x3300) {
@@ -173,6 +188,16 @@ public:
             } else if (offset >= 0x3400 && offset < 0x3c00) {
                 reg = &program_[(offset - 0x3400) / 4];
                 writable = 0xffff;
+            } else if (offset >= 0x4000 && offset < 0x45c8) {
+                // TEMP and MEMS have 24-bit entries. MIXS has 20-bit
+                // entries. The low part is in the first of two words.
+                reg = &dsp_work_[(offset - 0x4000) / 4];
+                if (offset >= 0x45c0)
+                    writable = 0; // External audio inputs.
+                else if (offset >= 0x4580 || (offset & 4))
+                    writable = 0xffff;
+                else
+                    writable = offset >= 0x4500 ? 0xf : 0xff;
             } else {
                 return false;
             }

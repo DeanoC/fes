@@ -659,7 +659,7 @@ The probe uses fixed memory wait states. Its PVR memory endpoint models
 the 8 MiB VRAM, both address layouts, and palette RAM. Its G2 endpoint supplies modem
 identification, reset, and power-on self-test registers for a disconnected
 line. The AICA endpoint provides wave RAM, master and video control, ARM
-reset, DSP configuration storage, and sample-clocked timers and IRQs.
+reset, voice and DSP register storage, and sample-clocked timers and IRQs.
 Audio playback, DSP execution, and ARM execution require a sound engine.
 The GD-ROM endpoint and other G2 devices require their own models.
 `BIOS_CYCLES` sets the cycle limit. The probe returns 3
