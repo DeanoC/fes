@@ -198,6 +198,13 @@ func TestProgramMenuInputFailureRetiresWithoutReplay(t *testing.T) {
 				source.err = errors.New("device disconnected")
 			}
 			if fault == "overflow" {
+				// Advance the fixture clock through enough HID polling intervals
+				// to deliver every report during this single slow frame.
+				now := time.Unix(100, 0)
+				f.s.state.menu.limits.Now = func() time.Time { return now }
+				cpu := &menuInputClockCPU{f.cpu, &now}
+				session := f.s.state.menu.session
+				session.bridges.cpu, session.port.cpu = cpu, cpu
 				source.reports = append(source.reports, make([]byte, 8))
 				for range maxProgramMenuEvents + 1 {
 					source.reports = append(source.reports, []byte{0, 0, 40, 0, 0, 0, 0, 0}, make([]byte, 8))
