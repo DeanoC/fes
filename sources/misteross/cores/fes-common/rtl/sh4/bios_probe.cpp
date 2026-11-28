@@ -225,6 +225,10 @@ int main(int argc, char** argv) {
             report(cycle);
 
         cpu.clk = 0;
+        // The VA0 board ties the SH-4 A0/A1 pins together with a pull-up.
+        // The BIOS tests this connection with the pins configured as GPIO.
+        const bool gpio_pair_low = (cpu.gpio_oe & ~cpu.gpio_out & 3u) != 0;
+        cpu.gpio_in = gpio_pair_low ? 0xffffc : 0xfffff;
         cpu.bus_tick = cycle % 2 == 0;
         cpu.peripheral_tick = cycle % 4 == 0;
         cpu.watchdog_tick = cpu.peripheral_tick;

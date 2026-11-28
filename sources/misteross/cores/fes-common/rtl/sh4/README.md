@@ -642,7 +642,8 @@ and discarding a post-execution match when the instruction is abandoned.
 The probe runs the same SH7091 and Holly DMA bridge with an external memory
 model and the architectural reset PC. It accepts a local, read-only ROM file
 and models 16 MiB of mirrored main RAM and four disconnected Maple ports.
-It stops at the first access to an
+The GPIO model includes the VA0 board's shared A0/A1 pull-up, which the boot
+ROM tests using PORT0 and PORT1. The probe stops at the first access to an
 unmodeled device and reports the retirement count and memory traffic.
 
 ```sh
