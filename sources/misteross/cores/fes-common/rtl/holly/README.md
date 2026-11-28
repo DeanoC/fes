@@ -15,17 +15,32 @@ and a depth plane. It uses one RAM read and takes four clocks between
 accepted commands. Operation 2 reads a pixel. The read result stays valid
 until accepted. The backend accepts one command at a time.
 
-An ISP front end must supply coverage and interpolation coefficients.
-Agilex 5 native FP32 DSPs are a candidate for triangle setup where their
-rounding and precision match the PowerVR behavior. The current datapath
-uses integer DSP mode. Texture sampling, additional depth modes, blending,
-tile lists, and the framebuffer write path are future stages. The
-diagnostic has no Dreamcast bus consumer yet.
+The opaque top accepts three screen-space vertices in signed 12.4 format,
+24-bit unsigned reciprocal depth, and one RGB565 color. It uses DSP products
+to set up three edge equations and a depth plane. Coverage samples pixel
+centers, uses a top-left edge rule, accepts either winding, and clips to the
+tile. Depth setup uses a shared iterative divider with 12 fractional bits.
+The walker adds the edge and depth increments per sample and waits for
+the tile buffer before issuing another covered fragment.
+
+The setup is a fixed-point subset. The PowerVR's edge and depth setup
+precision, additional depth modes, texture sampling, blending, tile lists,
+and framebuffer writes require further work. Native FP32 DSPs are suitable
+for setup operations where their result matches the PowerVR behavior.
+The opaque top has no Dreamcast bus consumer.
 
 ```sh
 make -C sources/misteross/cores/fes-common/rtl/holly test
 make -C sources/misteross/cores/fes-common/rtl/holly fit
 ```
+
+The default fit covers the opaque top. Set `TOP=fes_holly_tile` to
+measure only the tile store. The host-only `ta-replay-model` target accepts
+captures of opaque, flat, untextured, packed-color polygons with strict
+greater-depth testing and depth writes. It reads eight hex words per packet
+on standard input and prints the 32×32 RGB565 tile. Optional arguments select
+the tile's screen-space origin. The tool rejects unsupported parameter modes
+and does not decode a complete Dreamcast scene.
 
 The fit uses the shared Quartus Pro lease and targets 200 MHz on
 `A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See
