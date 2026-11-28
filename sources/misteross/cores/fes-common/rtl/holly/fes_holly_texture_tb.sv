@@ -85,9 +85,10 @@ module fes_holly_texture_tb;
         fv = int'($floor((v - real'(ty)) * 32.0));
         red = (17 * (tx * (32-fu) + (tx+1) * fu)) / 32;
         green = (17 * ((ty & 7) * (32-fv) + ((ty+1) & 7) * fv)) / 32;
-        // 4444 alpha replicated to 136. Each blend term truncates independently.
-        red = ((red * 255 / 256) * 136) / 256;
-        green = ((green * 255 / 256) * 136) / 256;
+        // Half intensity scales face RGB to 127 and keeps alpha.
+        // ARGB4444 alpha expands to 136. Each blend term truncates separately.
+        red = ((red * 127 / 256) * 136) / 256;
+        green = ((green * 127 / 256) * 136) / 256;
         return {5'(red >> 3), 6'(green >> 2), 5'(255 * 120 / 256 >> 3)};
     endfunction
 
@@ -101,9 +102,9 @@ module fes_holly_texture_tb;
         packet('{default:0});
         packet('{32'h82800028, 32'hc8800000, 32'h949120c0, 32'h10000020,
                  32'h3f800000, 32'h3f800000, 32'h3f800000, 32'h3f800000});
-        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h3f800000, 0});
-        packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f800000, 0, 32'h3f800000, 0});
-        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f800000, 32'h3f800000, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h3f000000, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f800000, 0, 32'h3f000000, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f800000, 32'h3f000000, 0});
         packet('{default:0});
         @(negedge clk);
         start = 1;

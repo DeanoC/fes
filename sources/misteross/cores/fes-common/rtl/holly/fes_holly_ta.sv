@@ -19,7 +19,7 @@ module fes_holly_ta (
         logic [23:0] z;
         logic [15:0] color;
         logic signed [17:0] u, v;
-        logic [7:0] intensity;
+        logic [8:0] intensity;
     } vertex_t;
     typedef enum logic [2:0] {RECEIVE, INTERPRET, CONVERT, VERTEX, PREPARE, EMIT, RETAIN} state_t;
     state_t state;
@@ -32,7 +32,8 @@ module fes_holly_ta (
     logic [15:0] decoded_color;
     logic position_valid, opaque_mode, texture_mode, textured;
     logic signed [17:0] decoded_u, decoded_v;
-    logic [7:0] decoded_intensity;
+    logic [8:0] decoded_intensity;
+    logic [24:0] scaled_intensity;
     logic [30:0] texture_mode_bits;
     logic [31:0] face_color;
     logic [2:0] vertex_index [3];
@@ -110,12 +111,12 @@ module fes_holly_ta (
     assign vertex_index[0] = 3'(emit_index-2);
     assign vertex_index[1] = 3'(emit_index-1);
     assign vertex_index[2] = emit_index[2:0];
+    assign scaled_intensity = magnitude(words[6][30:0], 8);
     assign flat_color[31:24] = face_color[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity
-        logic [15:0] intensity_product;
+        (* multstyle = "dsp" *) logic [16:0] intensity_product;
         assign intensity_product = face_color[lane*8+:8] * vertices[vertex_index[2]].intensity;
-        assign flat_color[lane*8+:8] = vertices[vertex_index[2]].intensity == 8'hff ?
-                                      face_color[lane*8+:8] : 8'(intensity_product >> 8);
+        assign flat_color[lane*8+:8] = 8'(intensity_product >> 8);
     end
     assign position_valid = scaled_x == 26'($signed(scaled_x[15:0])) &&
                             scaled_y == 26'($signed(scaled_y[15:0])) &&
@@ -191,7 +192,8 @@ module fes_holly_ta (
                     scaled_z <= scaled(words[3], 16);
                     decoded_u <= uv_fixed(words[4]);
                     decoded_v <= uv_fixed(words[5]);
-                    decoded_intensity <= channel(words[6]);
+                    decoded_intensity <= words[6][31] ? 9'd0 :
+                                         (|scaled_intensity[24:8] ? 9'd256 : {1'b0, scaled_intensity[7:0]});
                     decoded_color <= float_color_mode ?
                         pack_rgb(channel(words[5]), channel(words[6]), channel(words[7])) :
                         pack_rgb(words[6][23:16], words[6][15:8], words[6][7:0]);
