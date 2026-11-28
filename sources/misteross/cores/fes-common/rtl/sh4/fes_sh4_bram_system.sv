@@ -103,11 +103,14 @@ module fes_sh4_bram_system #(
 );
     // The private RAM has no competing master or read side effects.
     logic valid, ready, rvalid, unused_mem_lock, unused_mem_sq;
+    logic cpu_mem_valid, cpu_mem_ready, cpu_mem_rvalid, routed_rvalid;
     logic [3:0] unused_mem_rmask;
+    logic [3:0] cpu_mem_rmask, cpu_mem_wstrb;
     logic [1:0] unused_refresh_irq, unused_sdram_command, unused_dreq_ack, unused_watchdog_reset;
     logic unused_sdram_mode_set, unused_tclk_enable, unused_tclk_output, unused_capture_dma;
     logic [11:0] unused_sdram_mode_address;
     logic [31:0] addr, wdata, rdata, memory_rdata;
+    logic [31:0] cpu_mem_addr, cpu_mem_wdata, cpu_mem_rdata;
     logic [3:0] wstrb;
     logic c2_selected, c2_rvalid, c2_ddt_valid, c2_busy, c2_device_ready;
     logic sys_ddt_ready, sys_device_valid, sys_device_write, sys_device_last, sys_device_unit_done, c2_device;
@@ -421,10 +424,10 @@ module fes_sh4_bram_system #(
         .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
         .device_last(sys_device_last), .device_unit_done(sys_device_unit_done), .device_channel(sys_device_channel), .device_mask,
         .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
-        .mem_valid(valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq), .mem_rmask(unused_mem_rmask), .mem_ready(ready),
-        .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid || g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid || pvr_pio_rvalid || pvr_config_rvalid || pvr_display_rvalid),
-        .mem_rdata(rdata),
+        .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq),
+        .mem_rmask(cpu_mem_rmask), .mem_ready(cpu_mem_ready),
+        .mem_addr(cpu_mem_addr), .mem_wstrb(cpu_mem_wstrb), .mem_wdata(cpu_mem_wdata),
+        .mem_rvalid(cpu_mem_rvalid), .mem_rdata(cpu_mem_rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
         .retired, .retired_pc, .fault, .fault_pc
@@ -438,6 +441,9 @@ module fes_sh4_bram_system #(
     assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
     assign ready = (g2_pio_selected && g2_pio_ready) || (pvr_pio_selected && pvr_pio_ready) ||
                    (!peripheral_selected && (holly_selected || !EXTERNAL_MEMORY || ext_mem_ready));
+    assign routed_rvalid = rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid ||
+                           g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid ||
+                           pvr_pio_rvalid || pvr_config_rvalid || pvr_display_rvalid;
     assign rdata = ({32{root_rvalid}} & root_rdata) | ({32{sort_rvalid}} & sort_rdata) |
                    ({32{c2_rvalid}} & c2_rdata) | ({32{maple_rvalid}} & maple_rdata) |
                    ({32{g1_rvalid}} & g1_rdata) | ({32{g2_rvalid}} & g2_register_data) |
@@ -447,10 +453,40 @@ module fes_sh4_bram_system #(
                    ({32{rvalid}} & memory_rdata);
 
     if (EXTERNAL_MEMORY) begin : external_memory
+        typedef enum logic [1:0] {CAPTURE, SEND, ACKNOWLEDGE} request_state_t;
+        request_state_t request_state;
         logic [41:0] unused_loader;
         assign unused_loader = {load_we, load_word_addr, load_data};
         assign rvalid = ext_mem_rvalid;
         assign memory_rdata = ext_mem_rdata;
+        assign valid = request_state == SEND && !reset;
+        assign cpu_mem_ready = request_state == ACKNOWLEDGE && !reset;
+
+        // Cut the address-decode and acceptance loop back to the CPU.
+        // The upstream bus enters its reply state after ACKNOWLEDGE. A
+        // one-cycle downstream read response is registered on that edge.
+        always_ff @(posedge clk) begin
+            cpu_mem_rvalid <= !reset && routed_rvalid;
+            if (routed_rvalid)
+                cpu_mem_rdata <= rdata;
+            if (reset) begin
+                request_state <= CAPTURE;
+            end else begin
+                case (request_state)
+                    CAPTURE: if (cpu_mem_valid) begin
+                        addr <= cpu_mem_addr;
+                        wdata <= cpu_mem_wdata;
+                        wstrb <= cpu_mem_wstrb;
+                        unused_mem_rmask <= cpu_mem_rmask;
+                        request_state <= SEND;
+                    end
+                    SEND: if (ready)
+                        request_state <= ACKNOWLEDGE;
+                    ACKNOWLEDGE: request_state <= CAPTURE;
+                    default: request_state <= CAPTURE;
+                endcase
+            end
+        end
     end else begin : diagnostic_memory
         logic [32:0] unused_ext_response;
         logic [31:0] ram_wdata, ram_rdata;
@@ -458,6 +494,14 @@ module fes_sh4_bram_system #(
         logic [8:0] ram_addr;
         logic ram_read, in_range, read_in_range;
 
+        assign valid = cpu_mem_valid;
+        assign addr = cpu_mem_addr;
+        assign wdata = cpu_mem_wdata;
+        assign wstrb = cpu_mem_wstrb;
+        assign unused_mem_rmask = cpu_mem_rmask;
+        assign cpu_mem_ready = ready;
+        assign cpu_mem_rvalid = routed_rvalid;
+        assign cpu_mem_rdata = rdata;
         assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata};
         assign memory_rdata = read_in_range ? ram_rdata : 32'b0;
         // The small diagnostic RAM also stands in for the first 2 KiB of

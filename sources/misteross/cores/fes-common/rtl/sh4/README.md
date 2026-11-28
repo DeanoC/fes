@@ -691,6 +691,10 @@ for an unmodeled device and 5 for the cycle limit. Build only the simulator
 with `bios-model` when running it on a host that already holds the ROM.
 Run the executable from a directory containing `fes_sh4_fsca.hex`.
 
+The external-memory configuration registers the bus request before decoding
+the downstream endpoint. Endpoint acceptance and read data return through
+registers. Requests remain in order, with one downstream transaction at a time.
+
 The Quartus Pro build uses the shared builder lease and leaves reports under
 `out/sh4/fit/output_files`. It targets
 the DE25-Nano part at 200 MHz. The clock is the only physical port in the
