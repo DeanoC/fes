@@ -3,8 +3,9 @@
 
 hil-de25-core.sh calls this after the core's boot frames, while the session
 is still active.  The steps are data (config/de25-conformance.json): HID key
-taps through the host's confirmed tap, a relative mouse move, and media
-changes through the FogCast CLI with fixtures this tool generates.  A step
+taps through the host's confirmed tap, a relative mouse move, media
+changes through the FogCast CLI with fixtures this tool generates, other
+FogCast CLI commands, and reads from the host API.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, or sound on the kit's HDMI audio capture
@@ -263,23 +264,27 @@ def load_spec(path: Path = SPEC) -> dict:
                 names.add(name)
             elif "expect" in step:
                 raise ValueError(f"{core}: a step with an expectation needs a name")
-            actions = [k for k in ("keys", "mouse", "media", "cli") if k in step]
+            actions = [k for k in ("keys", "mouse", "media", "cli", "api") if k in step]
             if len(actions) != 1:
-                raise ValueError(f"{core}: each step does exactly one of keys, mouse, media or cli")
+                raise ValueError(f"{core}: each step does exactly one of keys, mouse, media, cli or api")
+            if "api" in step and not (isinstance(step["api"], str) and step["api"].startswith("/api/v1/")):
+                raise ValueError(f"{core}: an api step reads one /api/v1/ path")
             for token in expand_keys(step.get("keys", [])):
                 key_tap(token)
-            if "bind" in step and "cli" not in step:
-                raise ValueError(f"{core}: only a cli step binds values")
+            if "bind" in step and "cli" not in step and "api" not in step:
+                raise ValueError(f"{core}: only a cli or api step binds values")
             media = step.get("media")
             if media and len(media) > 1 and media[1] not in FIXTURES:
                 raise ValueError(f"{core}: unknown fixture {media[1]}")
             expect = step.get("expect", {})
-            if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept"}:
+            if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape"}:
                 raise ValueError(f"{core}: unknown expectation in {name}")
             audio = expect.get("audio")
             if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms"} or "min_rms" not in audio):
                 raise ValueError(f"{core}: audio expectation in {name} needs min_rms, and only tone_hz/tolerance besides")
-            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept"} and not name:
+            if "saved_tape" in expect and "api" not in step:
+                raise ValueError(f"{core}: saved_tape reads a tape list from an api step")
+            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
 
@@ -604,10 +609,31 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         ok = good
                         detail.append(note)
                     detail.append(f"{' '.join(args[:1] + [Path(a).name for a in args[1:]])} rc={rc} {text[:160]}")
+                elif "api" in step:
+                    path = step["api"].format(**variables)
+                    value = host.req(path)
+                    ok = isinstance(value, dict) and "error" not in value
+                    for var, field in step.get("bind", {}).items():
+                        variables[var] = str(value.get(field, "")) if ok else ""
+                        ok = ok and bool(variables[var])
+                    if "saved_tape" in expect:
+                        # A program captured by SAVE is listed as "saved-<media ID>",
+                        # oldest first; bind the newest for later steps.
+                        saved = [t.get("media_id", "") for t in value.get("tapes", [])
+                                 if isinstance(t, dict) and str(t.get("id", "")).startswith("saved-")] if ok else []
+                        variables[expect["saved_tape"]] = saved[-1] if saved else ""
+                        ok = ok and bool(saved and saved[-1])
+                        detail.append(f"saved tapes {len(saved)}")
+                    detail.append(f"GET {path} {json.dumps(value)[:160]}")
                 else:
                     args = [a.format(**variables) for a in step["cli"]]
                     rc, value, text = host.cli(*args)
                     ok = rc == 0
+                    if ok and args[0] == "launch":
+                        # A relaunched machine has a new input session.
+                        session_id = host.input_session()
+                        ok = bool(session_id)
+                        detail.append(f"input {session_id or 'not attached'}")
                     for var, field in step.get("bind", {}).items():
                         variables[var] = str(value.get(field, ""))
                         ok = ok and bool(variables[var])

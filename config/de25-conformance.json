@@ -49,6 +49,86 @@
           "expect": {
             "ocr": "FES TAPE OK"
           }
+        },
+        {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "basic_saves",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "settle": 20,
+          "keys": [
+            "s",
+            "shift+p",
+            "f",
+            "shift+p",
+            "enter"
+          ]
+        },
+        {
+          "name": "stop_keeps_save",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "save_listed",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "api": "/api/v1/library/zx81-tapes?game_id={game}",
+          "expect": {
+            "saved_tape": "saved"
+          }
+        },
+        {
+          "name": "relaunch",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "saved_tape_mounts",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "cli": [
+            "change-tape",
+            "{saved}"
+          ],
+          "expect": {
+            "units": true
+          }
+        },
+        {
+          "name": "saved_tape_loads",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "settle": 30,
+          "keys": [
+            "j",
+            "shift+p",
+            "shift+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE OK"
+          }
         }
       ],
       "not_applicable": {
