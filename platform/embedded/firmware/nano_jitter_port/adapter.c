@@ -10,7 +10,7 @@
 #endif
 
 #define JENT_FLAGS (JENT_MAX_MEMSIZE_128kB | JENT_FORCE_FIPS | JENT_DISABLE_INTERNAL_TIMER)
-#define SEED_SECONDS 15U
+#define SEED_SECONDS 60U
 /* CBL measured 179.6 samples/s, or about 93 minutes per million. */
 #define RECORD_SECONDS (3U * 60U * 60U)
 #define RECORD_SAMPLES 1000000U

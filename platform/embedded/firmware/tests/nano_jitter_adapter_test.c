@@ -86,7 +86,7 @@ static void run(const char *name)
     assert(fes_nano_jitter_seed(data,sizeof(data)-1,&m) == BAD_CALL);
     assert(data[0] == 0x9b && data[sizeof(data)-1] == 0x9b);
 #ifdef CONTROLLED_CLOCK
-    seconds = 15;
+    seconds = 60;
     if (strcmp(name,"gcd") == 0) {
         style = MULTIPLE;
     } else if (strcmp(name,"health") == 0 || strcmp(name,"deadline") == 0 || strcmp(name,"backward") == 0) {
