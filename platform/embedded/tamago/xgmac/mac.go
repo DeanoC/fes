@@ -633,17 +633,22 @@ func (d *Device) Receive(dst []byte) (int, error) {
 		d.received.Add(1)
 	}
 	dropped := state&(1<<15) != 0 || length < 14 || length > maxFrame || length > len(dst)
+	d.recycleRX()
+	if dropped {
+		return 0, nil
+	}
+	return length, nil
+}
+
+func (d *Device) recycleRX() {
 	// Only these four buffers can be owned at once. Move the one just
 	// consumed to the next free descriptor before advancing the tail.
 	repost := (d.rx + bufferCount) % d.ringEntries
 	d.post(repost)
 	d.publishRXTail(repost)
 	d.rx = (d.rx + 1) % d.ringEntries
-	if dropped {
-		return 0, nil
-	}
-	return length, nil
 }
+
 func (d *Device) Transmit(frame []byte) error {
 	var linkEv linkEvent
 	defer func() { d.notifyLink(linkEv) }()
