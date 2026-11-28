@@ -1,0 +1,28 @@
+VERILATOR ?= verilator
+QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
+BUILD_DIR ?= ../../../../../../out/holly
+BUILD := $(abspath $(BUILD_DIR))
+TOP ?= fes_holly_opaque
+RTL := fes_holly_tile.sv fes_holly_triangle.sv fes_holly_opaque.sv
+QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
+
+.PHONY: test test-tile test-opaque ta-replay-model fit
+test: test-tile test-opaque
+
+test-tile test-opaque: test-%:
+	mkdir -p "$(BUILD)"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
+		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv
+	"$(BUILD)/sim-$*/Vfes_holly_$*_tb"
+
+ta-replay-model:
+	mkdir -p "$(BUILD)"
+	$(VERILATOR) --cc --exe --build -Wall --top-module fes_holly_opaque \
+		--Mdir "$(BUILD)/ta-replay" -CFLAGS -std=c++20 $(RTL) "$(abspath ta_tile_replay.cpp)"
+
+fit:
+	mkdir -p "$(BUILD)/fit"
+	cp $(RTL) $(addprefix $(TOP).,qpf qsf sdc) "$(BUILD)/fit"
+	cd "$(BUILD)/fit" && FES_QUARTUS_RUN_DIR="$(BUILD)/fit" \
+		python3 "$(QUARTUS_JOBS)" run --edition pro --label "$(TOP)" --cap-minutes 20 -- \
+		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)

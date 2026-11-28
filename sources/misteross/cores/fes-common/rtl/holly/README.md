@@ -1,0 +1,50 @@
+# Dreamcast Holly renderer
+
+The opaque tile backend is the first part of a custom renderer for the
+DE25-Nano. It stores one 32×32 tile in synchronous M20K RAM, with a 16-bit
+RGB565 color and 24-bit unsigned reciprocal depth per pixel. Two registered
+DSP multipliers evaluate the depth plane at a covered pixel. Coordinates
+are tile-local integers from 0 through 31. The calculation is
+`clamp(depth + x * dx + y * dy, 0, 0xffffff)` with signed 24-bit gradients.
+A greater depth replaces the stored pixel. The command can also select
+greater-or-equal depth testing.
+
+Commands use a ready/valid handshake. Operation 0 clears all pixels to the
+given color and depth in 1,024 clocks. Issue a clear after reset before
+using the tile. Operation 1 submits a covered fragment with constant color
+and a depth plane. It uses one RAM read and takes four clocks between
+accepted commands. Operation 2 reads a pixel. The read result stays valid
+until accepted. The backend accepts one command at a time.
+
+The opaque top accepts three screen-space vertices in signed 12.4 format,
+24-bit unsigned reciprocal depth, and one RGB565 color. It uses DSP products
+to set up three edge equations and a depth plane. Coverage samples pixel
+centers, uses a top-left edge rule, accepts either winding, and clips to the
+tile. Depth setup uses a shared iterative divider with 12 fractional bits.
+The walker adds the edge and depth increments per sample and waits for
+the tile buffer before issuing another covered fragment.
+
+The setup is a fixed-point subset. The PowerVR's edge and depth setup
+precision, additional depth modes, texture sampling, blending, tile lists,
+and framebuffer writes require further work. Native FP32 DSPs are suitable
+for setup operations where their result matches the PowerVR behavior.
+The opaque top has no Dreamcast bus consumer.
+
+```sh
+make -C sources/misteross/cores/fes-common/rtl/holly test
+make -C sources/misteross/cores/fes-common/rtl/holly fit
+```
+
+The default fit covers the opaque top. Set `TOP=fes_holly_tile` to
+measure only the tile store. The host-only `ta-replay-model` builds a
+diagnostic for captured, opaque, flat, untextured polygons with packed or
+floating-point color and depth writes. It reads eight hex words per packet
+on standard input and prints the 32×32 RGB565 tile. Optional arguments select
+the tile's screen-space origin and the small-triangle cull threshold.
+The diagnostic uses the decoded fixed-point vertices for culling. A capture
+may end at STARTRENDER with an incomplete strip. The tool reports those
+vertices and rasterizes the completed strips.
+
+The fit uses the shared Quartus Pro lease and targets 200 MHz on
+`A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See
+`out/holly/fit/output_files` for utilization and internal timing.

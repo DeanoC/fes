@@ -391,6 +391,12 @@ ownership for CPU and DMA traffic. The DE25 virtual-pin diagnostic uses
 a 2 KiB unified M20K memory. The core has no console or package consumer
 yet.
 
+The [Dreamcast Holly tile diagnostic](../cores/fes-common/rtl/holly/README.md)
+uses M20K for a 32×32 RGB565 and reciprocal-depth tile. The opaque renderer
+uses DSP products to set up edge and depth planes, and walks the tile with
+incremental coverage and depth. The host-only TA replay feeds the supported
+flat opaque polygon packets to the renderer.
+
 The standalone [DE25 x87 arithmetic backend](../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,
 with registered shared operand normalization, an iterative divide/square-root
@@ -1709,6 +1715,16 @@ pin (`share/mistral/source`, `scripts/rom_map.py`). An install keeps the
 compiled-in absolute prefix and is consumed in place; its ready manifest
 authenticates the complete install/support-file closure, internal links, and
 evidence before any tool path is used.
+
+For a direct `toolchain_cache.request_from_environment` request, the GPU
+router is chosen from the explicit `gpu_router` argument, then
+`FES_TOOLCHAIN_GPU_ROUTER`, then `OFF`. Core producers can pass their chosen
+lane explicitly, so their default need not be the direct request's default.
+An omitted selector does not discover the host's GPU or search another lane.
+Nextpnr lookup and verification errors include the requested `gpu-router`
+alongside the underlying error. Check that lane against the producer's choice
+before interpreting a missing install as cache damage; explicitly request the
+intended lane rather than changing cache contents or accepting another key.
 
 A consumer that resolves an install holds a shared lock on it until the
 process exits and stamps the lock file's mtime as its last use; publishing a
