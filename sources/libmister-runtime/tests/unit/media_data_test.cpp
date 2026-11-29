@@ -237,6 +237,17 @@ int main()
     assert(DecodeMediaData(backup, cartridge.identity, &restored).code == ErrorCode::corrupt_data);
     cartridge.bytes.pop_back();
     assert(!EncodeMediaData(cartridge, &backup).ok());
+    const auto gameboy = cartridge.identity;
+    cartridge.identity.core_id = "mister.snes";
+    cartridge.layout = MediaDataLayout::snes_sram;
+    cartridge.bytes.resize(kSnesBackupBytes);
+    cartridge.bytes.back() = 0x93;
+    assert(EncodeMediaData(cartridge, &backup).ok());
+    assert(DecodeMediaData(backup, cartridge.identity, &restored).ok());
+    assert(restored.bytes == cartridge.bytes && restored.layout == cartridge.layout);
+    assert(!DecodeMediaData(backup, gameboy, &restored).ok());
+    cartridge.bytes.pop_back();
+    assert(!EncodeMediaData(cartridge, &backup).ok());
     MediaDiskRecord tape; tape.identity=id; tape.layout=MediaDataLayout::zx81_tape;
     tape.bytes={0x00,0x0a,0x03,0x00,0xea,0x26,0x76};
     std::vector<unsigned char> tape_wire;
