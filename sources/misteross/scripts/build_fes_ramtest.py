@@ -177,9 +177,8 @@ def create_build_record(root, repository, revision, identities, *, identity_vers
 
 def build_commands(root: Path, build_id: str, tools: dict[str, Path], *,
                    memory_mhz: int = MEMORY_MHZ, output: Path = OUTPUT_100):
-    """Yosys and nextpnr commands. The seal builds MEMORY_MHZ only; the
-    rate sweep (scripts/sweep_fes_ramtest.py) passes its own rate and output
-    directory and never seals."""
+    """Yosys and nextpnr commands. The seal builds MEMORY_MHZ only; a rate
+    sweep passes its own rate and output directory and never seals."""
     if board.HEX32_RE.fullmatch(build_id) is None:
         raise board.BuildError("build ID must be 32 lowercase hexadecimal characters")
     if set(tools) != {"yosys", "nextpnr-mistral"}:
