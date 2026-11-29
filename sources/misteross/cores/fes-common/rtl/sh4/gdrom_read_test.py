@@ -16,8 +16,9 @@ def main(build, nm):
     # At the cycle cap either instruction of the terminal branch can have retired.
     loop = [0xac000000 + offset + delay for delay in (0, 2)]
     model = build / "bios-lpddr4"
+    # The guest checks every DMA word through the shared LPDDR4 port.
     result = subprocess.run(
-        [model / "Vfes_de25_dreamcast_system", build / "gdrom_read.bin", "200000"],
+        [model / "Vfes_de25_dreamcast_system", build / "gdrom_read.bin", "400000"],
         cwd=model, env={**os.environ, "BIOS_GDROM_IMAGE": str(image)}, text=True,
         stdout=subprocess.PIPE, check=False,
     )

@@ -25,7 +25,73 @@
 3:
     .endm
 
+    .macro write_byte address,value
+    mov.l 1f,r1
+    mov.l 2f,r0
+    mov.b r0,@r1
+    bra 3f
+    nop
+    .balign 4
+1:  .long \address
+2:  .long \value
+3:
+    .endm
+
+    .macro flash_command command
+    write_byte 0xa0205555,0xaa
+    write_byte 0xa0202aaa,0x55
+    write_byte 0xa0205555,\command
+    .endm
+
 _start:
+    ! End of main RAM, byte enables, and the three physical mirrors.
+    write 0xacfffffc,0x12345678
+    write_byte 0xadfffffd,0xdc
+    check 0xaefffffc,0x1234dc78
+    check 0xaffffffc,0x1234dc78
+    write 0xac000000,0xdeadbeef
+    check 0xaf000000,0xdeadbeef
+
+    ! The BIOS image is immutable and distinct from RAM and VRAM.
+    mov.l rom_address,r1
+    mov.l @r1,r4
+    mov #0,r0
+    mov.l r0,@r1
+    mov.l @r1,r0
+    cmp/eq r4,r0
+    bt rom_ok
+    .word 0xfffd
+    .balign 4
+rom_address: .long 0xa0000000
+rom_ok:
+    flash_command 0x90
+    check 0xa0200000,0x0000b004
+    check 0xa021a000,0x0001b004
+    write_byte 0xa0200000,0xf0
+    ! Factory record begins with ASCII '0000' in the default settings image.
+    check 0xa021a000,0x30303030
+    flash_command 0xa0
+    write_byte 0xa021a000,0
+    check 0xa021a000,0x30303030
+    flash_command 0xa0
+    write_byte 0xa021c103,0xa6
+    flash_command 0xa0
+    write_byte 0xa021c103,0x5a
+    check 0xa021c100,0x02ffffff
+    flash_command 0x80
+    write_byte 0xa0205555,0xaa
+    write_byte 0xa0202aaa,0x55
+    write_byte 0xa021c000,0x30
+    check 0xa021c100,0xffffffff
+    check 0xa021a000,0x30303030
+    flash_command 0xa0
+    write_byte 0xa0200100,0
+    flash_command 0x80
+    write_byte 0xa0205555,0xaa
+    write_byte 0xa0202aaa,0x55
+    write_byte 0xa0205555,0x10
+    check 0xa0200100,0xffffffff
+    check 0xa021a000,0x30303030
     ! Two adjacent 64-bit-aperture words live in separate linear banks.
     write 0xa4000100,0x01234567
     write 0xa4000104,0x89abcdef
@@ -49,7 +115,7 @@ limit_checks:
     write 0xa4800000,0x0badfeed
     check 0xa5800000,0xffffffff
     check 0xa47ffffc,0xc001d00d
+    sett
     .global pass
 pass:
-    bra pass
-    nop
+    bt pass

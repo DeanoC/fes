@@ -99,7 +99,11 @@ public:
 #if FES_BIOS_AXI_VRAM
 // Functional 256-bit LPDDR4 user-port model. AW and W can arrive in
 // either order. Return separate responses and insert independent stalls.
-class AxiVram {
+class AxiMemory {
+    static constexpr uint32_t bios_offset = 0x800000, flash_offset = 0xa00000, ram_offset = 0x1000000;
+    std::vector<uint8_t>& rom_;
+    std::vector<uint8_t>& flash_;
+    std::vector<uint8_t>& ram_;
     bool have_address_ = false, have_data_ = false;
     bool read_reply_ = false, write_reply_ = false;
     bool read_visible_ = false, write_visible_ = false;
@@ -107,6 +111,13 @@ class AxiVram {
     std::array<uint32_t, 8> write_line_{}, read_line_{};
 
 public:
+    uint64_t bios_reads = 0, flash_reads = 0, ram_writes = 0;
+    uint32_t highest_rom_word = 0;
+    bool payload_marker = false;
+
+    AxiMemory(std::vector<uint8_t>& rom, std::vector<uint8_t>& flash, std::vector<uint8_t>& ram)
+        : rom_(rom), flash_(flash), ram_(ram) {}
+
     void drive(BiosSystem& cpu, uint64_t cycle) {
         cpu.memory_ready = cycle >= 12;
         cpu.axi_awready = cpu.memory_ready && !have_address_ && !write_reply_ && cycle % 3 != 0;
@@ -125,7 +136,10 @@ public:
 
     bool accept(const BiosSystem& cpu, PvrMemory& vram) {
         constexpr uint32_t aperture = 0x04000000, vram_size = 8 * 1024 * 1024;
-        const auto valid_line = [vram_size](uint32_t base) { return base < vram_size && (base & 31) == 0; };
+        const auto valid_line = [](uint32_t base) {
+            return (base & 31) == 0 && (base < flash_offset + flash_size ||
+                   (base >= ram_offset && base < ram_offset + ram_capacity));
+        };
         if (cpu.vram_fault)
             return false;
         if (cpu.axi_bvalid && cpu.axi_bready)
@@ -145,17 +159,48 @@ public:
             have_data_ = true;
         }
         if (have_address_ && have_data_) {
-            for (unsigned word = 0; word < write_line_.size(); ++word)
-                vram.access(aperture + write_base_ + word * 4, true,
-                            (write_mask_ >> (4 * word)) & 15, write_line_[word]);
+            if (write_base_ < vram_size) {
+                for (unsigned word = 0; word < write_line_.size(); ++word)
+                    vram.access(aperture + write_base_ + word * 4, true,
+                                (write_mask_ >> (4 * word)) & 15, write_line_[word]);
+            } else {
+                if (write_base_ < flash_offset)
+                    return false;
+                const bool work_ram = write_base_ >= ram_offset;
+                auto& bytes = work_ram ? ram_ : flash_;
+                const uint32_t offset = write_base_ - (work_ram ? ram_offset : flash_offset);
+                for (unsigned byte = 0; byte < 32; ++byte)
+                    if ((write_mask_ >> byte) & 1)
+                        bytes[offset + byte] = uint8_t(write_line_[byte / 4] >> (8 * (byte % 4)));
+                ram_writes += work_ram;
+                payload_marker |= work_ram && offset == 0x40000 && (write_mask_ & 15) == 15 &&
+                                  write_line_[0] == 0x46455344;
+            }
             have_address_ = have_data_ = false;
             write_reply_ = true;
         }
         if (cpu.axi_arvalid && cpu.axi_arready) {
             if (!valid_line(cpu.axi_araddr))
                 return false;
-            for (unsigned word = 0; word < read_line_.size(); ++word)
-                read_line_[word] = vram.access(aperture + cpu.axi_araddr + word * 4, false, 0, 0);
+            const uint32_t base = cpu.axi_araddr;
+            if (base < vram_size) {
+                for (unsigned word = 0; word < read_line_.size(); ++word)
+                    read_line_[word] = vram.access(aperture + base + word * 4, false, 0, 0);
+            } else {
+                const bool bios = base < flash_offset, work_ram = base >= ram_offset;
+                const auto& bytes = bios ? rom_ : work_ram ? ram_ : flash_;
+                const uint32_t offset = base - (bios ? bios_offset : work_ram ? ram_offset : flash_offset);
+                for (unsigned word = 0; word < read_line_.size(); ++word) {
+                    uint32_t value = 0;
+                    for (unsigned lane = 0; lane < 4; ++lane)
+                        value |= uint32_t(bytes[offset + word * 4 + lane]) << (8 * lane);
+                    read_line_[word] = value;
+                }
+                bios_reads += bios;
+                flash_reads += !bios && !work_ram;
+                if (bios)
+                    highest_rom_word = std::max(highest_rom_word, offset + 28);
+            }
             read_reply_ = true;
         }
         return true;
@@ -495,7 +540,8 @@ int main(int argc, char** argv) {
 
     BiosSystem cpu;
 #if FES_BIOS_AXI_VRAM
-    AxiVram axi_vram;
+    rom.resize(rom_capacity, 0xff);
+    AxiMemory axi_vram(rom, flash, ram);
     axi_vram.drive(cpu, 0);
 #endif
     cpu.cpu_clk = 0;
@@ -561,10 +607,12 @@ int main(int argc, char** argv) {
     uint32_t aica_phase = 0;
     uint32_t pvr_phase = 0;
     uint32_t last_retired = 0xa0000000;
-    uint32_t highest_rom_word = 0;
     uint64_t retired = 0;
+#if !FES_BIOS_AXI_VRAM
+    uint32_t highest_rom_word = 0;
     uint64_t rom_reads = 0;
     uint64_t ram_writes = 0;
+#endif
     BiosGdrom gdrom;
     if (const char* path = std::getenv("BIOS_GDROM_IMAGE"); path && !gdrom.mount(path, std::getenv("BIOS_GDROM_HIGH_DENSITY") != nullptr)) {
         std::fprintf(stderr, "Expected a readable, nonempty image of 2048-byte sectors: %s\n", path);
@@ -614,7 +662,12 @@ int main(int argc, char** argv) {
     const auto report = [&](uint64_t cycle) {
         std::printf("Cycle %" PRIu64 ", retired %" PRIu64 ", last PC %08" PRIx32
                     ", ROM reads %" PRIu64 " through %08" PRIx32 ", RAM writes %" PRIu64 "\n",
+#if FES_BIOS_AXI_VRAM
+                    cycle, retired, last_retired, axi_vram.bios_reads, axi_vram.highest_rom_word, axi_vram.ram_writes);
+        std::printf("LPDDR4 flash read beats %" PRIu64 "\n", axi_vram.flash_reads);
+#else
                     cycle, retired, last_retired, rom_reads, highest_rom_word, ram_writes);
+#endif
     };
     for (uint64_t cycle = 0; cycle < limit; cycle += cpu_clocks_per_bus) {
         if (cycle && cycle % 10000000 == 0)
@@ -672,33 +725,27 @@ int main(int argc, char** argv) {
         cpu.eval();
         read_pending = false;
 
+        bool payload_marker = false;
         if (cpu.ext_mem_valid && cpu.ext_mem_ready) {
             const uint32_t address = cpu.ext_mem_addr & physical_mask;
             const bool write = cpu.ext_mem_wstrb != 0;
+#if !FES_BIOS_AXI_VRAM
             const bool rom_read = !write && address < rom.size();
             const bool flash_read = !write && address >= flash_base && address < flash_base + flash_size;
             const bool main_ram = address >= ram_base && address < ram_end;
+#endif
             const bool aligned = (address & 3) == 0;
             if (aligned && gdrom.access(address, cycle, write ? cpu.ext_mem_wstrb : cpu.ext_mem_rmask,
                                         write, cpu.ext_mem_wdata, read_word)) {
                 read_pending = !write;
+#if !FES_BIOS_AXI_VRAM
             } else if (aligned && write && main_ram) {
                 const auto offset = address & (ram_capacity - 1);
                 for (unsigned lane = 0; lane < 4; ++lane)
                     if (cpu.ext_mem_wstrb & (1u << lane))
                         ram[offset + lane] = cpu.ext_mem_wdata >> (8 * lane);
                 ++ram_writes;
-                if (!expected_payload.empty() && offset == 0x40000 && cpu.ext_mem_wdata == 0x46455344 &&
-                    cpu.ext_mem_wstrb == 15) {
-                    if (!payload_entered || !std::equal(expected_payload.begin(), expected_payload.end(), ram.begin() + 0x10000)) {
-                        std::puts("Diagnostic disc payload entry or RAM byte verification failed");
-                        return 3;
-                    }
-                    std::printf("Diagnostic disc payload executed, %zu bytes verified at 8c010000, last PC %08" PRIx32 "\n",
-                                expected_payload.size(), last_retired);
-                    report(cycle);
-                    return 0;
-                }
+                payload_marker = offset == 0x40000 && cpu.ext_mem_wdata == 0x46455344 && cpu.ext_mem_wstrb == 15;
             } else if (aligned && (rom_read || flash_read || (!write && main_ram))) {
                 const auto* word = rom_read ? &rom[address] : flash_read ? &flash[address - flash_base] :
                                                &ram[address & (ram_capacity - 1)];
@@ -710,6 +757,7 @@ int main(int argc, char** argv) {
                     ++rom_reads;
                     highest_rom_word = std::max(highest_rom_word, address);
                 }
+#endif
             } else {
                 std::printf("First unmodeled %s at %08" PRIx32 ", mask %x, data %08" PRIx32 "\n",
                             write ? "write" : "read", cpu.ext_mem_addr,
@@ -785,11 +833,22 @@ int main(int argc, char** argv) {
         }
 #if FES_BIOS_AXI_VRAM
         if (!axi_vram.accept(cpu, pvr_memory)) {
-            std::puts("Invalid transaction on the FPGA LPDDR4 VRAM port");
+            std::puts("Invalid transaction on the shared FPGA LPDDR4 port");
             report(cycle);
             return 3;
         }
+        payload_marker = axi_vram.payload_marker;
 #endif
+        if (payload_marker && !expected_payload.empty()) {
+            if (!payload_entered || !std::equal(expected_payload.begin(), expected_payload.end(), ram.begin() + 0x10000)) {
+                std::puts("Diagnostic disc payload entry or RAM byte verification failed");
+                return 3;
+            }
+            std::printf("Diagnostic disc payload executed, %zu bytes verified at 8c010000, last PC %08" PRIx32 "\n",
+                        expected_payload.size(), last_retired);
+            report(cycle);
+            return 0;
+        }
         if (cpu.gd_rx_valid && cpu.gd_rx_ready && gdrom.dma_valid())
             gdrom.accept_word();
         cpu.cpu_clk = 1;

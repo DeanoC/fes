@@ -1,4 +1,4 @@
-// Dreamcast VRAM in the first 8 MiB of the FPGA LPDDR4 bank. Every AXI
+// Shared Dreamcast system memory and VRAM in FPGA-side LPDDR4. Every AXI
 // transaction transfers one aligned 256-bit beat, with byte strobes for writes.
 module fes_dreamcast_vram_axi (
     input  logic clk, reset, memory_ready,
@@ -8,7 +8,13 @@ module fes_dreamcast_vram_axi (
     input  logic [31:0] wdata,
     output logic ready, fault,
     output logic [31:0] rdata,
-    output logic [22:0] axi_awaddr, axi_araddr,
+    input  logic sys_valid, sys_ram, sys_flash,
+    input  logic [23:0] sys_address,
+    input  logic [3:0] sys_mask,
+    input  logic [31:0] sys_wdata,
+    output logic sys_ready, sys_rvalid,
+    output logic [31:0] sys_rdata,
+    output logic [24:0] axi_awaddr, axi_araddr,
     output logic axi_awvalid, axi_arvalid, axi_wvalid,
     input  logic axi_awready, axi_arready, axi_wready,
     output logic [255:0] axi_wdata,
@@ -20,37 +26,89 @@ module fes_dreamcast_vram_axi (
 );
     typedef enum logic [2:0] {IDLE, WRITE_BEAT, WRITE_REPLY, READ_ADDR, READ_REPLY, READ_WORD, DONE} state_t;
     state_t state;
-    logic [22:2] word_address, captured_address;
+    logic [22:2] vram_word;
+    logic [24:2] word_address, captured_address;
+    logic system_owner, grant_system, selected_write;
+    logic [3:0] selected_mask;
+    logic [31:0] selected_data;
     logic aw_pending, w_pending;
     logic [255:0] read_line;
 
+    logic flash_program, flash_erase, flash_id, programming, erasing;
+    logic [11:0] first_line, last_line, erase_end;
+    logic [31:0] program_data;
+    fes_dreamcast_flash flash (
+        .clk, .reset,
+        .command_valid(state == IDLE && memory_ready && grant_system && sys_flash && selected_write),
+        .word_address(sys_address[16:2]), .byte_enable(sys_mask), .data(sys_wdata),
+        .id_mode(flash_id), .program_byte(flash_program), .erase(flash_erase), .first_line, .last_line
+    );
+
     // The linear aperture places the two 4 MiB banks end to end.
     // In the interleaved aperture each bank contributes a four-byte word.
-    assign word_address = address[24] ? {address[21:2], address[22]} : address[22:2];
-    assign axi_awaddr = {captured_address[22:5], 5'b0};
+    assign vram_word = address[24] ? {address[21:2], address[22]} : address[22:2];
+    // Alternate simultaneous requests. Keep the owner until its response.
+    assign grant_system = sys_valid && (!valid || !system_owner);
+    assign word_address = !grant_system ? {2'b0, vram_word} :
+                          sys_ram ? {1'b1, sys_address[23:2]} :
+                                    {3'b010, sys_address[21:2]};
+    assign selected_write = grant_system ? |sys_mask : write;
+    assign selected_mask = grant_system ? sys_mask : mask;
+    assign selected_data = grant_system ? sys_wdata : wdata;
+    assign axi_awaddr = {captured_address[24:5], 5'b0};
     assign axi_araddr = axi_awaddr;
     assign axi_awvalid = !reset && state == WRITE_BEAT && aw_pending;
     assign axi_wvalid = !reset && state == WRITE_BEAT && w_pending;
     assign axi_bready = !reset && state == WRITE_REPLY;
     assign axi_arvalid = !reset && state == READ_ADDR;
     assign axi_rready = !reset && state == READ_REPLY;
-    assign ready = !reset && state == DONE;
+    assign ready = !reset && state == DONE && !system_owner;
+    assign sys_ready = !reset && state == DONE && system_owner;
+    assign sys_rdata = rdata;
+    always_ff @(posedge clk)
+        sys_rvalid <= !reset && sys_ready && sys_mask == 0;
 
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
+            system_owner <= 0;
             fault <= 0;
         end else begin
             case (state)
-                IDLE: if (valid && memory_ready) begin
-                    if (address[23] || !(address[28:24] inside {5'h04, 5'h05}) || address[1:0] != 0) begin
+                IDLE: if ((valid || sys_valid) && memory_ready) begin
+                    system_owner <= grant_system;
+                    programming <= 0;
+                    erasing <= 0;
+                    if (grant_system && sys_flash && selected_write) begin
+                        captured_address <= word_address;
+                        state <= DONE;
+                        if (flash_program) begin
+                            programming <= 1;
+                            program_data <= sys_wdata;
+                            axi_wstrb <= {28'b0, sys_mask} << {word_address[4:2], 2'b0};
+                            state <= READ_ADDR;
+                        end else if (flash_erase) begin
+                            erasing <= 1;
+                            erase_end <= last_line;
+                            captured_address <= {word_address[24:17], first_line, 3'b0};
+                            axi_wstrb <= '1;
+                            axi_wdata <= '1;
+                            aw_pending <= 1;
+                            w_pending <= 1;
+                            state <= WRITE_BEAT;
+                        end
+                    end else if (grant_system && sys_flash && flash_id) begin
+                        rdata <= {8'h00, 7'b0, sys_address[16:13] == 4'hd, 16'hb004};
+                        state <= DONE;
+                    end else if ((!grant_system && (address[23] || !(address[28:24] inside {5'h04, 5'h05}) || address[1:0] != 0)) ||
+                                 (grant_system && (sys_address[1:0] != 0 || (selected_write && !sys_ram)))) begin
                         rdata <= '1;
                         state <= DONE;
                     end else begin
                         captured_address <= word_address;
-                        if (write) begin
-                            axi_wdata <= {8{wdata}};
-                            axi_wstrb <= {28'b0, mask} << {word_address[4:2], 2'b0};
+                        if (selected_write) begin
+                            axi_wdata <= {8{selected_data}};
+                            axi_wstrb <= {28'b0, selected_mask} << {word_address[4:2], 2'b0};
                             aw_pending <= 1;
                             w_pending <= 1;
                             state <= WRITE_BEAT;
@@ -69,7 +127,14 @@ module fes_dreamcast_vram_axi (
                 end
                 WRITE_REPLY: if (axi_bvalid) begin
                     fault <= fault || axi_bresp != 0;
-                    state <= DONE;
+                    if (erasing && captured_address[16:5] != erase_end && axi_bresp == 0) begin
+                        // Chip erase skips the factory-protected 8 KiB sector.
+                        captured_address[16:5] <= captured_address[16:5] == 12'hcff ?
+                                                  12'he00 : captured_address[16:5] + 1'b1;
+                        aw_pending <= 1;
+                        w_pending <= 1;
+                        state <= WRITE_BEAT;
+                    end else state <= DONE;
                 end
                 READ_ADDR: if (axi_arready)
                     state <= READ_REPLY;
@@ -81,11 +146,18 @@ module fes_dreamcast_vram_axi (
                         read_line <= axi_rdata;
                     end
                     if (axi_rlast)
-                        state <= READ_WORD;
+                        state <= programming && (axi_rresp != 0 || fault) ? DONE : READ_WORD;
                 end
                 READ_WORD: begin
-                    rdata <= read_line[{captured_address[4:2], 5'b0}+:32];
-                    state <= DONE;
+                    if (programming) begin
+                        axi_wdata <= {8{program_data & read_line[{captured_address[4:2], 5'b0}+:32]}};
+                        aw_pending <= 1;
+                        w_pending <= 1;
+                        state <= WRITE_BEAT;
+                    end else begin
+                        rdata <= read_line[{captured_address[4:2], 5'b0}+:32];
+                        state <= DONE;
+                    end
                 end
                 DONE: state <= IDLE;
                 default: state <= IDLE;

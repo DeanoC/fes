@@ -30,7 +30,7 @@ test-readback: sim
 	pass_pc=$$(printf '%08x' "$$((0xa0000000 + 0x$$offset))"); \
 	status=0; \
 	cd "$(BUILD)/bios-lpddr4"; \
-	./Vfes_de25_dreamcast_system ../vram_readback.bin 100000 > ../readback.log || status=$$?; \
+	./Vfes_de25_dreamcast_system ../vram_readback.bin 250000 > ../readback.log || status=$$?; \
 	cat ../readback.log; \
 	test "$$status" -eq 5; \
 	grep -Eq "last PC $$pass_pc, " ../readback.log

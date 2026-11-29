@@ -30,7 +30,7 @@ bios-lpddr4-model:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module $(LPDDR4_TOP) \
 		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1" \
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
-		"$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" "$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
+		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" "$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
 
 bios: bios-model
 	rom="$(BIOS_ROM)"; flash="$(BIOS_FLASH)"; \

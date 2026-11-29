@@ -23,7 +23,8 @@ SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
-OVERRIDE = {"pvr_mem_ready", "pvr_mem_rdata", "pvr_mem_valid", "pvr_mem_write",
+OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
+            "pvr_mem_ready", "pvr_mem_rdata", "pvr_mem_valid", "pvr_mem_write",
             "pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_pio", "pvr_mem_last"}
 
 
@@ -79,6 +80,17 @@ def prepare_system(directory, rtc_power_on_seconds=0):
     text += """
     wire select_vram = core_pvr_mem_address[28:24] == 5'h04 ||
                        core_pvr_mem_address[28:24] == 5'h05;
+    // Other external addresses (including the GD drive) retain their device bus.
+    wire select_ram = ext_mem_addr[28:26] == 3'b011;
+    wire select_rom = ext_mem_addr[28:21] == 0;
+    wire select_flash = ext_mem_addr[28:17] == 12'h010;
+    wire select_system = select_ram || select_rom || select_flash;
+    wire system_ready, system_rvalid;
+    wire [31:0] system_rdata;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system;
+    assign core_ext_mem_ready = select_system ? system_ready : ext_mem_ready;
+    assign core_ext_mem_rvalid = system_rvalid || ext_mem_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : ext_mem_rdata;
     wire vram_ready;
     wire [31:0] vram_rdata;
 
@@ -86,7 +98,8 @@ def prepare_system(directory, rtc_power_on_seconds=0):
     assign core_pvr_mem_ready = select_vram ? vram_ready : pvr_mem_ready;
     assign core_pvr_mem_rdata = select_vram ? vram_rdata : pvr_mem_rdata;
 """
-    for name in sorted(OVERRIDE - {"pvr_mem_valid", "pvr_mem_ready", "pvr_mem_rdata"}):
+    for name in ("pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_write",
+                 "pvr_mem_pio", "pvr_mem_last"):
         text += f"    assign {name} = core_{name};\n"
     parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1)"
     if rtc_power_on_seconds:
@@ -98,6 +111,10 @@ def prepare_system(directory, rtc_power_on_seconds=0):
         "clk": "clk", "reset": "reset", "memory_ready": "memory_ready",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
+        "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
+        "sys_flash": "select_flash", "sys_address": "ext_mem_addr[23:0]",
+        "sys_mask": "ext_mem_wstrb", "sys_wdata": "ext_mem_wdata",
+        "sys_ready": "system_ready", "sys_rvalid": "system_rvalid", "sys_rdata": "system_rdata",
         "ready": "vram_ready", "fault": "vram_fault", "rdata": "vram_rdata",
         **{name: name for name in exposed_axi},
     })
@@ -158,7 +175,7 @@ def board_top(directory, core, extras, vendor):
     })
     axi_prefix = PREFIX + "s0_axi4_"
     lite_prefix = PREFIX + "s0_axi4lite_"
-    addr_constants = {"awaddr": "{7'b0, axi_awaddr}", "araddr": "{7'b0, axi_araddr}",
+    addr_constants = {"awaddr": "{5'b0, axi_awaddr}", "araddr": "{5'b0, axi_araddr}",
                       "awsize": "3'd5", "arsize": "3'd5", "awburst": "2'b01",
                       "arburst": "2'b01", "wlast": "1'b1"}
     emif_ports = {"fabric100_clk": "clk", "control50_clk": "CLOCK0_50",
@@ -238,7 +255,8 @@ def prepare(directory, archive):
     script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
     (directory / "prepare-emif.tcl").write_text(script)
     physical, virtual = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()})
-    files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
+    files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
+    shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE.parent / "hps/fes_de25_top_reset.v", directory / "fes_de25_top_reset.v")
     shutil.copyfile(HERE / "clocks.sdc", directory / "clocks.sdc")
