@@ -14,10 +14,12 @@ func TestApplicationMediaComposition(t *testing.T) {
 		profile                string
 		major, minor           int64
 		want                   int64
+		wantMin                int64
 	}{
 		{name: "video only", major: 1},
 		{name: "blob", blob: true, major: 1, want: 16384},
 		{name: "stream", blob: true, stream: true, major: 1, want: 32768},
+		{name: "Game Boy", profile: "mister-gameboy-v1", blob: true, stream: true, major: 1, want: 32768, wantMin: 32768},
 		{name: "Mega Drive", profile: "mister-megadrive-v1", blob: true, stream: true, major: 1, want: 4 << 20},
 		{name: "stream without blob", stream: true, major: 1},
 		{name: "optional blob", blob: true, optional: true, major: 1},
@@ -47,7 +49,8 @@ func TestApplicationMediaComposition(t *testing.T) {
 			if tc.stream {
 				transport = "fes-application-mailbox-stream-v1"
 			}
-			if len(caps) != 1 || caps[0].MaxBytes != tc.want || caps[0].Transport != transport || !RequiresCoreMedia(d) {
+			minimum := max(int64(1), tc.wantMin)
+			if len(caps) != 1 || caps[0].MinBytes != minimum || caps[0].MaxBytes != tc.want || caps[0].Transport != transport || !RequiresCoreMedia(d) {
 				t.Fatalf("capabilities=%+v required=%v", caps, RequiresCoreMedia(d))
 			}
 		})

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "native/mister_sega.hpp"
+#include "native/mister_cartridge.hpp"
 #include <cassert>
 #include <cstdio>
+#include <utility>
 
 using namespace mister;
 using namespace mister::native;
@@ -50,7 +51,7 @@ public:
 int main()
 {
 	Wire wire;
-	MisterSegaDriver driver(wire, SegaCartridge::megadrive);
+	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;
 	wire.match = false;
 	assert(!driver.Identify(context, 100).error.ok());
@@ -85,7 +86,7 @@ int main()
 	assert(!driver.LoadMedia({1, 2}, 100).ok());
 	driver.BeginSession();
 	assert(driver.Identify(context, 100).error.ok());
-	std::vector<std::uint8_t> image(MisterSegaDriver::BackupBytes);
+	std::vector<std::uint8_t> image(MisterCartridgeDriver::BackupBytes);
 	for (unsigned i = 0; i < image.size(); ++i) image[i] = (i >> 8) ^ i;
 	assert(driver.LoadCartridge({0,1}, &image, 100).ok());
 	assert(wire.sector == 128);
@@ -97,7 +98,7 @@ int main()
 	assert(saved == image && wire.sector == 128);
 	Wire sms_wire;
 	sms_wire.core_name = "SMS;";
-	MisterSegaDriver sms(sms_wire, SegaCartridge::master_system);
+	MisterCartridgeDriver sms(sms_wire, MisterCartridge::master_system);
 	assert(sms.Identify(context, 100).error.ok());
 	assert(!sms.LoadCartridge({0x12}, &image, 100).ok());
 	sms_wire.requests.clear();
@@ -106,5 +107,26 @@ int main()
 	assert((sms_wire.requests[3] == std::vector<std::uint16_t>{0x54, 0x12, 0x34, 0xab}));
 	assert((sms_wire.requests[4] == std::vector<std::uint16_t>{0x53, 0}));
 	assert(!sms.ReadBackup(&saved, 100).ok());
-	puts("Mega Drive identity, transfer, input and interrupted transfer passed");
+	Wire gb_wire;
+	gb_wire.core_name = "GAMEBOY;";
+	MisterCartridgeDriver gb(gb_wire, MisterCartridge::gameboy);
+	assert(gb.Identify(context, 100).error.ok());
+	gb_wire.requests.clear();
+	assert(!gb.LoadMedia({0, 1}, 100).ok() && gb_wire.requests.empty());
+	std::vector<std::uint8_t> gb_rom(32768);
+	// Header bytes for CGB-only, mapper, ROM size and cartridge RAM.
+	for (const auto& field : {std::pair<std::size_t, std::uint8_t>{0x143, 0x80},
+		{0x147, 1}, {0x148, 1}, {0x149, 1}}) {
+		gb_rom[field.first] = field.second;
+		assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
+		gb_rom[field.first] = 0;
+	}
+	assert(!gb.LoadCartridge(gb_rom, &image, 100).ok() && gb_wire.requests.empty());
+	gb_rom[0] = 0x12;
+	gb_rom[1] = 0x34;
+	assert(gb.LoadMedia(gb_rom, 100).ok());
+	assert((gb_wire.requests.front() == std::vector<std::uint16_t>{0x55, 0x41}));
+	assert(gb_wire.requests[2][0] == 0x54 && gb_wire.requests[2][1] == 0x3412);
+	assert(gb_wire.requests.back()[1] == 0 && gb_wire.requests.back()[3] == 0x0400);
+	puts("MiSTer cartridge identity, transfer, input and interrupted transfer passed");
 }

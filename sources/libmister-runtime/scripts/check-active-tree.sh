@@ -107,7 +107,7 @@ linux_input.o
 media_data.o
 menu_display.o
 menu_window.o
-mister_sega.o
+mister_cartridge.o
 mmio.o
 production_hardware.o
 runtime.o
