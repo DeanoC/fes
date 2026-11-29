@@ -222,6 +222,9 @@ saves SR, the restart PC and R15 in SSR, SPC and SGR, sets SR.MD, SR.RB and
 SR.BL, and records EXPEVT. Delay-slot faults save the branch PC for replay.
 TRAPA saves the next PC and makes its immediate available through TRA. The
 longword P4 registers are TRA at `0xff000020` and EXPEVT at `0xff000024`.
+Acceptance records the event and selects the vector. The existing exception
+redirect stage saves the context as it redirects the PC, with no added
+instruction or exception cycles.
 
 Privileged SR.RB selects the second bank of R0–R7. RTE restores SR from SSR
 and jumps to SPC after executing its delay slot. The slot is fetched with

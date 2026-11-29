@@ -90,6 +90,7 @@ module fes_sh4 #(
     logic [7:0] tra, trap_imm;
     logic [3:0] exception_cause, fetch_issue_cause;
     logic take_exception, address_exception, privileged_op, is_store;
+    logic exception_from_trap, exception_from_debug;
     logic restart_pending, restart, core_reset;
     logic [31:0] fault_address;
     logic t, in_slot, supervisor, fetch_supervisor, bank_one, rte_slot, slot_wrote_pr;
@@ -1078,14 +1079,27 @@ module fes_sh4 #(
                     fetch_tlb_pending <= 1'b0;
             end
 
-            if (ubc_trap) begin
-                expevt <= 12'h1e0;
+            if (stage == EXCEPTION) begin
+                // Acceptance stopped retirement. The faulting context is
+                // still live, with the entry type and vector now registered.
                 ssr <= sr;
-                spc <= pc;
+                spc <= exception_from_trap ? pc + 32'd2 :
+                       in_slot && !exception_from_debug ? delay_branch_pc : pc;
                 sgr <= gpr[15];
                 sr[30:28] <= 3'b111;
-                vector_pc <= ubc_dbr ? dbr : vbr + 32'h100;
+                if (exception_from_trap)
+                    tra <= trap_imm;
+                if (!exception_from_debug && in_slot && slot_wrote_pr)
+                    pr <= pre_slot_pr;
                 in_slot <= 0;
+                pc <= vector_pc;
+                fetch_pc <= vector_pc;
+                stage <= ISSUE;
+            end else if (ubc_trap) begin
+                expevt <= 12'h1e0;
+                exception_from_trap <= 0;
+                exception_from_debug <= 1;
+                vector_pc <= ubc_dbr ? dbr : vbr + 32'h100;
                 stage <= EXCEPTION;
             end else if (!ubc_wait && (exception_cause != 0 || take_interrupt)) begin
                 if (take_interrupt)
@@ -1093,17 +1107,10 @@ module fes_sh4 #(
                 else
                     expevt <= exception_event;
                 if (take_exception || take_interrupt) begin
-                    ssr <= sr;
-                    spc <= exception_cause == TRAP ? pc + 32'd2 : in_slot ? delay_branch_pc : pc;
-                    sgr <= gpr[15];
-                    sr[30:28] <= 3'b111;
+                    exception_from_trap <= exception_cause == TRAP;
+                    exception_from_debug <= 0;
                     vector_pc <= vbr + (take_interrupt ? 32'h600 :
                                         exception_cause == TLB_MISS ? 32'h400 : 32'h100);
-                    if (exception_cause == TRAP)
-                        tra <= trap_imm;
-                    if (in_slot && slot_wrote_pr)
-                        pr <= pre_slot_pr;
-                    in_slot <= 1'b0;
                     stage <= EXCEPTION;
                 end else begin
                     if (STOP_ON_RESET_EXCEPTION) begin
@@ -1493,11 +1500,6 @@ module fes_sh4 #(
                     retired <= 1'b1;
                     retired_pc <= pc;
                     stage <= op == SLEEP && !ubc_commit_hit ? ASLEEP : fetch_consume ? DECODE : ISSUE;
-                end
-                EXCEPTION: begin
-                    pc <= vector_pc;
-                    fetch_pc <= vector_pc;
-                    stage <= ISSUE;
                 end
                 ASLEEP, STOP: ;
                 default: stage <= STOP;

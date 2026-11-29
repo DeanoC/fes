@@ -65,8 +65,8 @@ module fes_sh4_tb;
     logic [11:0] bram_frequency_control;
     logic [1:0] bram_processor_status;
     logic bram_freq_change, bram_standby, bram_deep_sleep, bram_high_z, bram_peripheral_pullup;
-    logic unused_nmi_ack, unused_scif_txd, unused_scif_txd_enable, unused_scif_rts_n;
-    logic nmi = 0, nmi_while_blocked = 0, irq_ack;
+    logic unused_scif_txd, unused_scif_txd_enable, unused_scif_rts_n;
+    logic nmi = 0, nmi_while_blocked = 0, irq_ack, nmi_ack;
     logic [31:0] addr, wdata, rdata, retired_pc, fault_pc, bram_retired_pc, bram_fault_pc;
     logic [3:0] fault, bram_fault;
     logic locked, queue_write;
@@ -124,7 +124,7 @@ module fes_sh4_tb;
     fes_sh4 #(.RESET_PC(0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(1)) dut (
         .clk, .reset, .peripheral_restart_ready(1'b1),
         .peripheral_restart_pending(unused_restart_pending), .peripheral_restart(unused_restart), .standby(1'b0), .standby_ready(1'b0),
-        .sleeping(unused_sleeping), .standby_wake(unused_standby_wake), .manual_reset(1'b0), .irq_level, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack(unused_nmi_ack),
+        .sleeping(unused_sleeping), .standby_wake(unused_standby_wake), .manual_reset(1'b0), .irq_level, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
         .mem_valid(valid), .mem_lock(locked), .mem_sq(queue_write), .mem_rmask(rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
         .mem_rvalid(rvalid), .mem_rdata(rdata),
@@ -2149,11 +2149,14 @@ module fes_sh4_tb;
         @(negedge clk);
         irq_level = 6;
         wait (irq_ack);
+        @(negedge clk);
+        // The controller can present a different event after acknowledgement.
+        irq_level = 5;
+        irq_event = 'h300;
+        @(negedge clk);
         assert (dut.spc == 'h18 && dut.gpr_storage[2] == 11 && dut.gpr[13] == 0 &&
                 dut.ssr == 'h4000_0050 && dut.sgr == 'h50 && dut.intevt == 'h340)
             else $fatal(1, "IRQ interrupted a delay slot or saved incorrect state");
-        @(negedge clk);
-        irq_level = 5;
         wait (retired && retired_pc == 'h1a);
         @(negedge clk); // Let the SLEEP retirement pulse complete.
         repeat (20) begin
@@ -2182,10 +2185,13 @@ module fes_sh4_tb;
         irq_event = 'h400;
         nmi = 1;
         @(negedge clk);
-        assert (!irq_ack && dut.spc == 'h1c && dut.intevt == 'h1c0)
+        assert (!irq_ack && nmi_ack && dut.intevt == 'h1c0)
             else $fatal(1, "A new NMI lost priority to a simultaneous IRQ");
         irq_level = 0;
         nmi = 0;
+        @(negedge clk);
+        assert (dut.spc == 'h1c && dut.ssr == 'h4000_0050 && dut.sgr == 'h50)
+            else $fatal(1, "NMI did not save the interrupted context");
         expect_stop(1, 'h100);
         assert (dut.gpr[11] == 'h1c0 && dut.gpr_storage[2] == 17)
             else $fatal(1, "NMI did not wake SLEEP and return");
@@ -2200,10 +2206,11 @@ module fes_sh4_tb;
         assert (!irq_ack && dut.intevt == 0)
             else $fatal(1, "IRQ escaped BL before SLEEP");
         wait (irq_ack);
-        assert (dut.spc == 'h1c && dut.ssr == 'h5000_0050 && dut.intevt == 'h320)
-            else $fatal(1, "IRQ did not wake SLEEP with BL set");
         @(negedge clk);
         irq_level = 0;
+        @(negedge clk);
+        assert (dut.spc == 'h1c && dut.ssr == 'h5000_0050 && dut.intevt == 'h320)
+            else $fatal(1, "IRQ did not wake SLEEP with BL set");
         wait (retired && retired_pc == 'h1c);
         assert (dut.sr == 'h5000_0050 && dut.gpr_storage[2] == 17)
             else $fatal(1, "RTE did not restore the blocked state and resume after SLEEP");
@@ -2225,9 +2232,10 @@ module fes_sh4_tb;
         assert (!irq_ack && dut.gpr[8] == 4 && dut.gpr[11] == 'h1c0)
             else $fatal(1, "Latched NMI did not take priority over IRQ");
         wait (irq_ack);
-        assert (dut.spc == 4 && dut.intevt == 'h400) else $fatal(1, "Pending IRQ was lost after NMI");
         @(negedge clk);
         irq_level = 0;
+        @(negedge clk);
+        assert (dut.spc == 4 && dut.intevt == 'h400) else $fatal(1, "Pending IRQ was lost after NMI");
         wait (retired && retired_pc == 'h18);
         assert (dut.gpr[11] == 'h400) else $fatal(1, "Held NMI was taken twice");
         nmi = 0;
