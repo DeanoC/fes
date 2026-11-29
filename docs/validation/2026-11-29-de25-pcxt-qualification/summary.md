@@ -17,9 +17,9 @@ on the sealed DE25 package.
 | 4. Ctrl+Alt+Del at `A:\>` | **PASS** | 1 |
 | 5. Paratrooper, 2 × 10 min | **PASS** | 1 |
 | 6. Alley Cat, 2 × 10 min | **PASS** for movement, jumps, lives lost and new games; window objective **INCONCLUSIVE** | 2 |
-| 7. Rogue play runs | **PASS**: one of five tries reached Level 2 by the stairs | 1, 2 |
+| 7. Rogue play runs | **PASS**: one of five tries reached Level 2 by the stairs; the eight-direction check **INCONCLUSIVE** | 1, 2 |
 | 8. Rogue save and restore across a relaunch | **PASS** | 1 |
-| 9. Speed and speaker pitch against MAME `ibm5150` | **PASS** for Paratrooper speed and tones and Alley Cat's title-tune timing; Alley Cat's tone bins **not compared** | 1, 2 |
+| 9. Speed and speaker pitch against MAME `ibm5150` | **PARTIAL**: PASS for Paratrooper speed and tones and Alley Cat's title-tune timing; Alley Cat's tone bins **INCONCLUSIVE** (not compared) | 1, 2 |
 
 The plan's exclusions stand. These were not run:
 
@@ -134,7 +134,7 @@ Both games were played in run 2. The driver waited for the
   **INCONCLUSIVE**, as on 7 November. The 8 November DE10 rerun reached a
   room by chance; the game's random events decide it.
 
-### 7. Rogue play runs: PASS
+### 7. Rogue play runs: PASS, eight-direction check INCONCLUSIVE
 
 There were five tries: two in run 1 and three in run 2. In each, the driver
 started `ROGUE`, named the player `fes`, pressed `h j k l y u b n` once
@@ -150,7 +150,8 @@ each, then sent random Shift+direction runs.
   core: the screen was static and the game was waiting for its key.
 - The plan's eight-direction check isn't shown key by key. The driver
   pressed the eight keys and took one grab after them, and a wall can block
-  a step. The record shows movement, but not each direction on its own.
+  a step. The record shows movement, but not each direction on its own, so
+  that part is **INCONCLUSIVE**.
 
 ### 8. Rogue save and restore: PASS
 
@@ -158,7 +159,7 @@ In a game, `Shift+S` saved to `ROGUE.SAV`. The driver called `save-disk`,
 stopped and relaunched. `ROGUE ROGUE.SAV` then printed "Hello fes, Welcome
 back to the Dungeons of Doom!" and redrew the saved map.
 
-### 9. Speed and pitch against MAME: PASS, except Alley Cat's bins
+### 9. Speed and pitch against MAME: PARTIAL
 
 The MAME figures are from the DE10 record. MAME wasn't run again.
 
@@ -210,7 +211,8 @@ zero-crossing binning well enough to repeat. With the FFT method above:
 - each comes from only 15 to 34 windows;
 - most sounding windows are low-frequency clicks.
 
-That isn't a like-for-like comparison, so no verdict is given.
+That isn't a like-for-like comparison, so this part is **INCONCLUSIVE**,
+and case 9 as a whole is **PARTIAL**, not PASS.
 
 ## Driver faults
 
@@ -237,5 +239,7 @@ conformance and restore passed.
   plan).
 - The Alley Cat window objective, which depends on the game's random
   events.
-- A like-for-like Alley Cat tone-bin comparison with MAME.
+- A like-for-like Alley Cat tone-bin comparison with MAME, which case 9
+  needs to pass.
+- A key-by-key Rogue eight-direction check.
 - A reproducible Quartus compile for this package (#2182).
