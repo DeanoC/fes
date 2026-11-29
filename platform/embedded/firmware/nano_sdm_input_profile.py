@@ -65,7 +65,7 @@ H_FILES=('input_tables.h','input_transfer.h','input_transfer_service.h','probe_s
 SERVICE=Path('plat/intel/soc/common/socfpga_sip_svc.c');MAILBOX=Path('plat/intel/soc/common/soc/socfpga_mailbox.c');MAILBOX_HEADER=Path('plat/intel/soc/common/include/socfpga_mailbox.h')
 PLATFORM=Path('plat/intel/soc/common/nano_cold_platform.c');LD=Path('bl31/bl31.ld.S');MK=Path('plat/intel/soc/agilex5/platform.mk');HEADER=Path('plat/intel/soc/common/include/fes_nano_cold_profile.h')
 NAMES=tuple('plat/intel/soc/common/'+n for n in C_FILES)+tuple('plat/intel/soc/common/include/'+n for n in H_FILES)+tuple(map(str,(SERVICE,MAILBOX,MAILBOX_HEADER,PLATFORM,LD,MK,HEADER)))
-INPUT_SERVICE='2ecf7481fe799c84731e2a2837226bc855f807223cd497040e5aeb651de51bb9'
+INPUT_SERVICE='a1c86ef498b26f8b72e9871a3d669f0d1d7c5a2717a35d493a85b80074556375'
 INPUT_MAILBOX='bbfe0bff74a71977e204b36731557707c073e93d1a6f3b8b3dfbaef0b3c5ba1b'
 INPUT_HEADER='2657b7855b4dbdc586ee7459be67c602239ea1c555143f28bd3e40e9fabb84e3'
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
@@ -317,7 +317,7 @@ def verify_image(image,profile):
   for name,address in [('__FES_MAC_TABLE_START__',0x94010000),('__FES_MAC_TABLE_END__',0x94017000)]:
    if symbols.get(name,(0,))[0]!=address:raise ValueError('unbound MAC table reservation')
   handoff['mac_table_trial']=dict(contract=profile['mac_table_trial'],switch=private_function(image,'mac_table_switch_trial'))
- elif _function(image,'mac_table_switch_trial',2,optional=True):
+ elif _symbol(image,'mac_table_switch_trial',2,optional=True):
   raise ValueError('unselected table switch in firmware')
  if checked_mac_coexistence(profile):
   for name,address in [('__FES_MAC_QUEUES_START__',0x94018000),('__FES_MAC_QUEUES_END__',0x9401a000)]:
