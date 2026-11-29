@@ -110,7 +110,7 @@ module fes_sh4_bram_system #(
     output logic [31:0] fault_pc
 );
     // The private RAM has no competing master or read side effects.
-    logic valid, ready, rvalid, unused_mem_lock, unused_mem_sq;
+    logic valid, ready, rvalid, unused_mem_lock, cpu_mem_sq, mem_sq;
     logic cpu_mem_valid, cpu_mem_ready, cpu_mem_rvalid, routed_rvalid;
     logic [3:0] unused_mem_rmask;
     logic [3:0] cpu_mem_rmask, cpu_mem_wstrb;
@@ -178,7 +178,9 @@ module fes_sh4_bram_system #(
     logic [63:0] sort_ddt_command;
     logic sort_pvr_valid, sort_pvr_last, c2_pvr_valid, c2_pvr_last, c2_pvr_lmmode;
     logic [28:0] c2_pvr_address;
-    logic pvr_owned, pvr_owner_sort, pvr_select_sort;
+    typedef enum logic [1:0] {PVR_C2, PVR_SORT, PVR_SQ} pvr_source_t;
+    pvr_source_t pvr_owner, pvr_source;
+    logic pvr_owned, sq_ta_selected, sq_ta_valid;
 
     // Area 0 mirrors Holly's registers in its upper 32 MiB.
     assign holly_reg_address = {addr[28:26], 1'b0, addr[24:2]};
@@ -225,7 +227,7 @@ module fes_sh4_bram_system #(
         .ddt_valid(sort_ddt_valid), .ddt_ready(sys_ddt_ready && grant_sort),
         .ddt_command(sort_ddt_command), .device_valid(sys_device_valid && sys_device_write && sort_device),
         .device_last(sys_device_last), .device_ready(sort_device_ready), .device_data(device_wdata),
-        .pvr_valid(sort_pvr_valid), .pvr_last(sort_pvr_last), .pvr_ready(pvr_select_sort && pvr_target_ready),
+        .pvr_valid(sort_pvr_valid), .pvr_last(sort_pvr_last), .pvr_ready(pvr_source == PVR_SORT && pvr_target_ready),
         .pvr_data(sort_pvr_data)
     );
 
@@ -364,7 +366,7 @@ module fes_sh4_bram_system #(
         .device_valid(sys_device_valid && sys_device_write && c2_device),
         .device_last(sys_device_last), .device_ready(c2_device_ready), .device_wdata,
         .busy(c2_busy), .pvr_valid(c2_pvr_valid), .pvr_last(c2_pvr_last), .pvr_lmmode(c2_pvr_lmmode),
-        .pvr_ready(!pvr_select_sort && pvr_target_ready), .pvr_address(c2_pvr_address), .pvr_data(c2_pvr_data),
+        .pvr_ready(pvr_source == PVR_C2 && pvr_target_ready), .pvr_address(c2_pvr_address), .pvr_data(c2_pvr_data),
         .complete(c2_complete)
     );
 
@@ -408,12 +410,33 @@ module fes_sh4_bram_system #(
                             g1_selected || g2_selected || pvr_dma_selected || pvr_config_selected || pvr_display_selected;
 
     // Hold the selected source through stalls and to the end of its TA unit.
-    assign pvr_select_sort = pvr_owned ? pvr_owner_sort : sort_pvr_valid;
-    assign pvr_valid = pvr_select_sort ? sort_pvr_valid : c2_pvr_valid;
-    assign pvr_last = pvr_select_sort ? sort_pvr_last : c2_pvr_last;
-    assign pvr_data = pvr_select_sort ? sort_pvr_data : c2_pvr_data;
-    assign pvr_address = pvr_select_sort ? 29'h1000_0000 : c2_pvr_address;
-    assign pvr_lmmode = !pvr_select_sort && c2_pvr_lmmode;
+    assign sq_ta_selected = mem_sq && addr[28:23] inside {6'h20, 6'h24};
+    assign sq_ta_valid = valid && sq_ta_selected;
+    assign pvr_source = pvr_owned ? pvr_owner : sort_pvr_valid ? PVR_SORT :
+                        sq_ta_valid ? PVR_SQ : PVR_C2;
+    always_comb begin
+        case (pvr_source)
+            PVR_SQ: begin
+                pvr_valid = sq_ta_valid;
+                pvr_last = &addr[4:2];
+                pvr_data = wdata;
+                pvr_address = addr[28:0];
+            end
+            PVR_SORT: begin
+                pvr_valid = sort_pvr_valid;
+                pvr_last = sort_pvr_last;
+                pvr_data = sort_pvr_data;
+                pvr_address = 29'h1000_0000;
+            end
+            default: begin
+                pvr_valid = c2_pvr_valid;
+                pvr_last = c2_pvr_last;
+                pvr_data = c2_pvr_data;
+                pvr_address = c2_pvr_address;
+            end
+        endcase
+    end
+    assign pvr_lmmode = pvr_source == PVR_C2 && c2_pvr_lmmode;
     assign pvr_accept = pvr_valid && pvr_target_ready;
 
     if (INTERNAL_HOLLY) begin : renderer
@@ -560,10 +583,10 @@ module fes_sh4_bram_system #(
     always_ff @(posedge clk)
         if (reset) begin
             pvr_owned <= 0;
-            pvr_owner_sort <= 0;
+            pvr_owner <= PVR_C2;
         end else if (pvr_valid) begin
             pvr_owned <= !(pvr_target_ready && pvr_last);
-            pvr_owner_sort <= pvr_select_sort;
+            pvr_owner <= pvr_source;
         end
     assign device_channel = sys_device_channel;
     assign device_write = sys_device_write;
@@ -591,7 +614,7 @@ module fes_sh4_bram_system #(
         .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
         .device_last(sys_device_last), .device_unit_done(sys_device_unit_done), .device_channel(sys_device_channel), .device_mask,
         .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
-        .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(unused_mem_sq),
+        .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(cpu_mem_sq),
         .mem_rmask(cpu_mem_rmask), .mem_ready(cpu_mem_ready),
         .mem_addr(cpu_mem_addr), .mem_wstrb(cpu_mem_wstrb), .mem_wdata(cpu_mem_wdata),
         .mem_rvalid(cpu_mem_rvalid), .mem_rdata(cpu_mem_rdata),
@@ -600,13 +623,14 @@ module fes_sh4_bram_system #(
         .retired, .retired_pc, .fault, .fault_pc
     );
 
-    assign peripheral_selected = g2_pio_selected || pvr_pio_selected;
+    assign peripheral_selected = g2_pio_selected || pvr_pio_selected || sq_ta_selected;
     assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected && !peripheral_selected;
     assign ext_mem_addr = EXTERNAL_MEMORY ? addr : 0;
     assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;
     assign ext_mem_wstrb = EXTERNAL_MEMORY ? wstrb : 0;
     assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
-    assign ready = (g2_pio_selected && g2_pio_ready) || (pvr_pio_selected && pvr_pio_ready) ||
+    assign ready = (sq_ta_valid && pvr_source == PVR_SQ && pvr_target_ready) ||
+                   (g2_pio_selected && g2_pio_ready) || (pvr_pio_selected && pvr_pio_ready) ||
                    (!peripheral_selected && (holly_selected || !EXTERNAL_MEMORY || ext_mem_ready));
     assign routed_rvalid = rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid ||
                            g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid ||
@@ -642,6 +666,7 @@ module fes_sh4_bram_system #(
                 case (request_state)
                     CAPTURE: if (cpu_mem_valid) begin
                         addr <= cpu_mem_addr;
+                        mem_sq <= cpu_mem_sq;
                         wdata <= cpu_mem_wdata;
                         wstrb <= cpu_mem_wstrb;
                         unused_mem_rmask <= cpu_mem_rmask;
@@ -663,6 +688,7 @@ module fes_sh4_bram_system #(
 
         assign valid = cpu_mem_valid;
         assign addr = cpu_mem_addr;
+        assign mem_sq = cpu_mem_sq;
         assign wdata = cpu_mem_wdata;
         assign wstrb = cpu_mem_wstrb;
         assign unused_mem_rmask = cpu_mem_rmask;

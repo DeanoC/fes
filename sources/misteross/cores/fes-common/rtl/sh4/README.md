@@ -486,7 +486,9 @@ SB_PDST or the masked Holly interrupt triggers a transfer. The engine checks
 the keyed RAM window in SB_PDAPRO, reports invalid addresses and overruns,
 and advances its counters after each SH7091 DMA unit retires. The memory
 endpoint acknowledges aligned words and supplies read data on acceptance.
-The channel-2 and Sort-DMA TA stream has its own interface.
+SH-4 store-queue flushes to the TA windows at 0x10000000 and 0x12000000 share
+the packet stream with channel-2 and Sort-DMA. The arbiter holds each grant
+through the eighth accepted word, including gaps and stalls.
 Programmed VRAM, fog-table and palette accesses share the memory endpoint
 with PVR DMA. The 128 fog entries each occupy the low half of a word in
 `0x005f8200–0x005f83fc` and use the same address through the Area-0 mirror.
@@ -730,7 +732,7 @@ Pinout, programming and on-board behavior require a board-level design.
 
 `fit-holly` elaborates the external-memory SH-4 and the RTL Holly frame
 renderer in one project at 200 MHz. Its reports are in
-`out/sh4/fit-holly/output_files`. The channel-2 and Sort-DMA TA aperture
+`out/sh4/fit-holly/output_files`. The store-queue, channel-2 and Sort-DMA TA aperture
 streams enter the Holly packet decoder over the existing ready/valid
 interface. Non-TA aperture writes still go to the external VRAM endpoint.
 List completion and frame completion assert the corresponding Holly normal

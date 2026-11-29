@@ -3660,6 +3660,55 @@ module fes_sh4_tb;
                         bram.system_cpu.cpu.gpr[12], bram.system_cpu.cpu.gpr[13]);
         bram_reset = 1;
 
+        // Publish both SH-4 store queues into the two TA windows. Keep the
+        // endpoint stalled on each beat to check payload and packet boundaries.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        literal('h02, 3, 'h84);
+        literal('h04, 4, 'h88);
+        emit('h06, 'he010); // QACR0 and QACR1 select area 4
+        emit('h08, 'h1100);
+        emit('h0a, 'h1101);
+        for (int word_index = 0; word_index < 8; word_index++) begin
+            emit('h0c + 8*word_index, 'he020 + 16'(word_index));
+            emit('h0e + 8*word_index, 'h1300 + 16'(word_index));
+            emit('h10 + 8*word_index, 'he040 + 16'(word_index));
+            emit('h12 + 8*word_index, 'h1400 + 16'(word_index));
+        end
+        emit('h4c, 'h0383); // PREF @R3
+        emit('h4e, 'h0483); // PREF @R4
+        emit('h50, 'haffe);
+        emit('h52, 'h0009);
+        image['h80 >> 2] = 'hff00_0038;
+        image['h84 >> 2] = 'he000_0000;
+        image['h88 >> 2] = 'he200_0020;
+        for (int word = 0; word <= 'h88 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        for (int packet = 0; packet < 2; packet++) begin
+            for (int beat = 0; beat < 8; beat++) begin
+                wait (pvr_valid);
+                repeat (3) begin
+                    @(negedge clk);
+                    assert (pvr_valid && pvr_last == (beat == 7) &&
+                            pvr_address == (packet == 0 ? 29'h10000000 : 29'h12000020) + 29'(4*beat) &&
+                            pvr_data == (packet == 0 ? 'h20 : 'h40) + beat)
+                        else $fatal(1, "SQ to TA packet %d beat %d: %h %h", packet, beat, pvr_address, pvr_data);
+                end
+                pvr_ready = 1;
+                @(negedge clk);
+                pvr_ready = 0;
+            end
+        end
+        wait (bram_retired && bram_retired_pc == 'h50);
+        bram_reset = 1;
+
         // The BIOS accesses the AICA clock with longwords. Exercise both
         // aliases, the write latch, and carry across the two timestamp halves.
         image = '{default:32'hfffd_fffd};
