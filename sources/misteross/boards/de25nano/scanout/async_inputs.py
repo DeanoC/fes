@@ -164,6 +164,9 @@ def bindings(directory):
     fields = json.loads(record)
     selection = {'fes.menu': ('scanout', 'boards/de25nano/producers/build_menu_package.py'),
                  'fes.zx81': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
+                 'fes.zx80': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
+                 'fes.ts1000': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
+                 'fes.ts1500': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
                  'fes.spectrum': ('computer', 'boards/de25nano/producers/build_spectrum_package.py'),
                  'fes.spectrum128': ('computer', 'boards/de25nano/producers/build_spectrum_package.py'),
                  'fes.spectrum-plus3': ('computer', 'boards/de25nano/producers/build_spectrum_package.py'),

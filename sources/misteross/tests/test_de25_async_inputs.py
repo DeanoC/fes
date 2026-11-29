@@ -60,6 +60,27 @@ class AsyncInputBindingTests(unittest.TestCase):
         with self.assertRaisesRegex(async_inputs.BuildError, 'unsupported canonical input-review core/recipe'):
             async_inputs.bindings(self.fit)
 
+    def test_zx81_family_models_accept_only_the_zx81_recipe(self):
+        for core in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'):
+            record = {'format': 1, 'recipe': 'boards/de25nano/producers/build_zx81_package.py',
+                      'revision': 'a' * 40, 'parameters': {
+                          'core_id': core, 'standard_core': True,
+                          'programming_profile': 'de25-linux-computer-v1'}}
+            raw = json.dumps(record).encode()
+            identity = hashlib.sha256(raw).hexdigest()[:32]
+            (self.root / 'build-inputs.json').write_bytes(raw)
+            (self.hps / 'inputs.json').write_text(json.dumps({
+                'fes_revision': 'a' * 40, 'standard_zx81': {'build_id': identity},
+                'scanout': {'build_identity_scheme': 'canonical-standard-computer-v2', 'build_id': identity}}))
+            with self.subTest(core=core):
+                self.assertEqual(async_inputs.bindings(self.fit)['build_record_sha256'],
+                                 hashlib.sha256(raw).hexdigest())
+            record['recipe'] = 'boards/de25nano/producers/build_spectrum_package.py'
+            (self.root / 'build-inputs.json').write_text(json.dumps(record))
+            with self.subTest(core=core, recipe='spectrum'), self.assertRaisesRegex(
+                    async_inputs.BuildError, 'unsupported canonical input-review core/recipe'):
+                async_inputs.bindings(self.fit)
+
     def test_unknown_core_cannot_reuse_the_spectrum_recipe(self):
         record = json.dumps({'format': 1, 'recipe':
             'boards/de25nano/producers/build_spectrum_package.py', 'revision': 'a' * 40,
