@@ -332,6 +332,22 @@
           ]
         },
         {
+          "name": "program_disk_initialised",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 4,
+          "keys": [
+            "text:open1,8,15,",
+            "shift+2",
+            "text:i",
+            "shift+2",
+            "enter",
+            "text:close1",
+            "enter"
+          ]
+        },
+        {
           "name": "program_disk_directory",
           "covers": [
             "fes.media.c64-disk"
