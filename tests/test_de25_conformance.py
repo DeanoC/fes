@@ -70,6 +70,46 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(bam[0x90:0x98], b"FES TEST")
         self.assertEqual(data[0x16600:0x16602], b"\x00\xFF")
 
+    def test_c64_program_d64_holds_a_four_block_prg(self):
+        data = conf.c64_program_d64()
+        self.assertEqual(len(data), 174848)
+        def sector(track, n):
+            start = 256 * (sum(conf.C64_TRACK_SECTORS[:track - 1]) + n)
+            return data[start:start + 256]
+        bam = sector(18, 0)
+        self.assertEqual(sum(bam[4 * t] for t in range(1, 36) if t != 18), 660)
+        self.assertEqual(bam[0x90:0x9B], b"FES PROGRAM")
+        self.assertEqual(bam[0xA2:0xA4], b"PR")
+        self.assertEqual(int.from_bytes(bam[4 * 17 + 1:4 * 17 + 4], "little") & 0b100000000011000000001, 0)
+        entry = sector(18, 1)[2:32]
+        self.assertEqual(entry[0], 0x82)  # a closed PRG
+        self.assertEqual(entry[3:19].rstrip(b"\xA0"), b"FES")
+        self.assertEqual(entry[28:30], b"\x04\x00")
+        # Follow the file's chain the way the drive does.
+        prg, track, n, seen = b"", entry[1], entry[2], []
+        while track:
+            block = sector(track, n)
+            seen.append(n)
+            track, n = block[0], block[1]
+            prg += block[2:] if track else block[2:n + 1]
+        self.assertEqual(seen, [0, 10, 20, 9])
+        self.assertEqual(prg[:2], b"\x01\x08")
+        # Walk the BASIC link chain from $0801: every line, then the 0 end link.
+        address, lines = 0x0801, []
+        while True:
+            at = address - 0x0801 + 2
+            link, = struct.unpack("<H", prg[at:at + 2])
+            if link == 0:
+                break
+            number, = struct.unpack("<H", prg[at + 2:at + 4])
+            body = prg[at + 4:link - 0x0801 + 2 - 1]
+            lines.append((number, body))
+            self.assertEqual(prg[link - 0x0801 + 2 - 1], 0)
+            address = link
+        self.assertEqual(len(prg), at + 2)
+        self.assertEqual([n for n, _ in lines], list(range(1, 14)) + [100])
+        self.assertEqual(lines[-1][1], b'\x99"FES DISK OK"')
+
     def test_atari_st_blank_matches_fogcast(self):
         data = conf.atari_st_blank()
         self.assertEqual(hashlib.sha256(data).hexdigest(), ATARI_ST_BLANK_SHA256)
