@@ -204,6 +204,19 @@ int main()
 	lorom[0x7ffd] = 0x80;
 	assert(!snes.LoadMedia(lorom, 100).ok() && snes_wire.requests.empty());
 	lorom[0x7fd5] = 0x20;
+	lorom[0x7fd9] = 2;
+	assert(!snes.LoadMedia(lorom, 100).ok() && snes_wire.requests.empty());
+	lorom[0x7fd9] = 1;
+	lorom.resize(kSnesMinimumRomBytes + 512);
+	assert(!snes.LoadMedia(lorom, 100).ok() && snes_wire.requests.empty());
+	lorom.resize(kSnesMinimumRomBytes);
+	assert(snes.LoadMedia(lorom, 100).ok());
+	assert(snes_wire.requests.at(3).at(1) == 5);
+	assert(snes_wire.sector == 0 && !snes.ReadBackup(&saved, 100).ok());
+
+	snes.BeginSession();
+	assert(snes.Identify(context, 100).error.ok());
+	snes_wire.requests.clear();
 	lorom[0x7fd6] = 2;
 	lorom[0x7fd8] = 3;
 	assert(IsSnesBatteryCartridge(lorom));
