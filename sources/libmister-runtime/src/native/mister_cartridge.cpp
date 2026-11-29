@@ -62,6 +62,31 @@ std::vector<std::uint16_t> SnesUploadHeader(std::size_t size, bool battery)
 
 }
 
+namespace {
+bool HasNesCartridgeHeader(const std::vector<std::uint8_t>& bytes)
+{
+	return bytes.size() >= 16 && bytes[0] == 'N' && bytes[1] == 'E' && bytes[2] == 'S' && bytes[3] == 0x1a;
+}
+
+bool IsNesNromCartridge(const std::vector<std::uint8_t>& bytes)
+{
+	if (!HasNesCartridgeHeader(bytes) || bytes[5] != 1 || bytes[6] > 1) return false;
+	if (!std::all_of(bytes.begin() + 7, bytes.begin() + 16, [](std::uint8_t value) { return value == 0; })) return false;
+	return (bytes[4] == 1 && bytes.size() == kNesMinimumRomBytes) ||
+		(bytes[4] == 2 && bytes.size() == kNesMaximumRomBytes);
+}
+}
+
+bool IsNesMmc1BatteryCartridge(const std::vector<std::uint8_t>& bytes)
+{
+	// A NES 2.0 NVRAM shift of seven makes the stock core request
+	// sixteen sectors. Legacy headers use its larger backup window.
+	return bytes.size() == kNesMaximumRomBytes && HasNesCartridgeHeader(bytes) &&
+		bytes[4] == 2 && bytes[5] == 1 && (bytes[6] & 0xfe) == 0x12 &&
+		bytes[7] == 0x08 && bytes[8] == 0 && bytes[9] == 0 && bytes[10] == 0x70 &&
+		std::all_of(bytes.begin() + 11, bytes.begin() + 16, [](std::uint8_t value) { return value == 0; });
+}
+
 bool IsSnesBatteryCartridge(const std::vector<std::uint8_t>& bytes)
 {
 	return IsSupportedLoRom(bytes) && bytes[kLoRomHeader + 22] == 2;
@@ -86,6 +111,7 @@ const char* MisterCartridgeDriver::CoreName() const
 	case MisterCartridge::master_system: return "SMS";
 	case MisterCartridge::gameboy: return "GAMEBOY";
 	case MisterCartridge::snes: return "SNES";
+	case MisterCartridge::nes: return "NES";
 	}
 	return "";
 }
@@ -153,6 +179,8 @@ CoreDriverResult MisterCartridgeDriver::Start(const CoreDriverContext&, std::uin
 
 Error MisterCartridgeDriver::TransferBackup(bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
 {
+	const bool wide = cartridge_ != MisterCartridge::nes;
+	const unsigned words_per_sector = wide ? 256 : 512;
 	for (unsigned sector = 0; sector < image.size() / 512; ++sector) {
 		std::vector<std::uint16_t> status;
 		Error error;
@@ -165,21 +193,25 @@ Error MisterCartridgeDriver::TransferBackup(bool load, std::vector<std::uint8_t>
 		if ((status[0] & 0x3f) != (load ? 1 : 2) || status[2] != sector || status[3] != 0)
 			return {ErrorCode::io_failed, "unexpected cartridge backup sector"};
 
-		std::vector<std::uint16_t> words(257), reply;
+		std::vector<std::uint16_t> words(1 + words_per_sector), reply;
 		words[0] = load ? 0x17 : 0x18;
 		const unsigned base = sector * 512;
 		if (load) {
-			for (unsigned w = 0; w < 256; ++w)
-				words[w+1] = image[base+2*w] | (std::uint16_t(image[base+2*w+1]) << 8);
+			for (unsigned w = 0; w < words_per_sector; ++w) {
+				const auto offset = base + (wide ? 2 * w : w);
+				words[w + 1] = image[offset];
+				if (wide) words[w + 1] |= std::uint16_t(image[offset + 1]) << 8;
+			}
 		}
 		error = spi_.Exchange(kUserIoTarget, words, load ? nullptr : &reply, deadline);
 		if (!error.ok()) return error;
 		if (!load) {
 			if (reply.size() != words.size())
 				return {ErrorCode::io_failed, "incomplete cartridge backup sector"};
-			for (unsigned w = 0; w < 256; ++w) {
-				image[base+2*w] = reply[w+1];
-				image[base+2*w+1] = reply[w+1] >> 8;
+			for (unsigned w = 0; w < words_per_sector; ++w) {
+				const auto offset = base + (wide ? 2 * w : w);
+				image[offset] = reply[w + 1];
+				if (wide) image[offset + 1] = reply[w + 1] >> 8;
 			}
 		}
 	}
@@ -191,11 +223,12 @@ Error MisterCartridgeDriver::ReadBackup(std::vector<std::uint8_t>* image, std::u
 	std::lock_guard<std::mutex> lock(mutex_);
 	const bool gameboy = cartridge_ == MisterCartridge::gameboy;
 	const bool snes = cartridge_ == MisterCartridge::snes;
-	const auto expected = snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes);
+	const bool nes = cartridge_ == MisterCartridge::nes;
+	const auto expected = nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes);
 	if (!image || !cartridge_loaded_ || !backup_mounted_)
 		return {ErrorCode::save_failed, "no running battery-backed cartridge"};
 	std::vector<std::uint8_t> snapshot(expected);
-	Error error = Status(false, deadline, snes ? 1u << 13 : (gameboy ? 1u << 10 : 1u << 17));
+	Error error = Status(false, deadline, nes ? 1u << 7 : snes ? 1u << 13 : (gameboy ? 1u << 10 : 1u << 17));
 	if (error.ok()) error = TransferBackup(false, snapshot, deadline);
 	const Error cleared = Status(false, deadline);
 	if (!error.ok()) return error;
@@ -218,9 +251,10 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	if (cartridge_loaded_) return {ErrorCode::invalid_request, "cartridge already loaded"};
 	const bool gameboy = cartridge_ == MisterCartridge::gameboy;
 	const bool snes = cartridge_ == MisterCartridge::snes;
-	const bool wide = cartridge_ != MisterCartridge::master_system;
+	const bool nes = cartridge_ == MisterCartridge::nes;
+	const bool wide = !nes && cartridge_ != MisterCartridge::master_system;
 	if (backup && (cartridge_ == MisterCartridge::master_system ||
-		backup->size() != (snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes))))
+		backup->size() != (nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes))))
 		return {ErrorCode::invalid_request, "invalid cartridge backup size"};
 	if (bytes.empty())
 		return {ErrorCode::invalid_request, "empty MiSTer cartridge"};
@@ -233,14 +267,18 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	}
 	if (snes && (!IsSupportedLoRom(bytes) || bool(backup) != IsSnesBatteryCartridge(bytes)))
 		return {ErrorCode::invalid_request, "expected standard NTSC LoROM, with a library binding for 8 KiB battery RAM"};
+	if (nes && !(backup ? IsNesMmc1BatteryCartridge(bytes) : IsNesNromCartridge(bytes)))
+		return {ErrorCode::invalid_request, "expected NTSC iNES NROM or bound NES 2.0 MMC1 with 8 KiB battery RAM"};
 	// GBC is the first extension in slot 1. The second extension selects DMG.
-	const std::uint16_t index = gameboy && !color ? 0x41 : 1;
+	const std::uint16_t index = nes ? 0x40 : (gameboy && !color ? 0x41 : 1);
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	// MiSTer identifies SMS slot 1 with the .SMS extension. Its file
 	// port consumes one byte per strobe, while Mega Drive consumes words.
 	if (error.ok() && snes)
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e53, 0x4643}, nullptr, deadline);
-	if (error.ok() && !wide)
+	if (error.ok() && nes)
+		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e4e, 0x4553}, nullptr, deadline);
+	if (error.ok() && cartridge_ == MisterCartridge::master_system)
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e53, 0x4d53}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	if (error.ok() && snes) error = spi_.Exchange(kFileIoTarget, SnesUploadHeader(bytes.size(), backup != nullptr), nullptr, deadline);
