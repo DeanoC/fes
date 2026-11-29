@@ -31,7 +31,12 @@ store. The v4 shell removed that memory (#1956) and the 520ST now fits in 172
 blocks, which leaves room for a 192 KiB block-RAM ROM again; the ROM is still
 in SDRAM. `derive.py` gives
 `st_memory`'s CPU port a ROM region; a ROM read takes the CPU's phase slot as
-a RAM read does. Firmware is written there while the machine is held, when the
+a RAM read does. It also has `st_machine` launch a ROM read on the edge that
+sees the address strobe and complete it as a RAM read, as it does for RAM;
+launched a clock later from the latched cycle, a ROM read missed its slot and
+waited a whole bus slot for the next (#2437). A timing boot sector now gives
+the DE10's counts on Kit D25
+([record](../../../../../docs/validation/2026-11-29-de25-atari-st-rom-timing-fix/summary.md)). Firmware is written there while the machine is held, when the
 memory's phase slots turn on a free count because the raster stands still.
 
 The expansion and video sockets are vacant. RAM (512 KiB) and the floppy image
@@ -73,12 +78,6 @@ memory master, PLLs, SDRAM pad timing and HDMI are not modeled.
   It has booted on Kit D25 (below) but has no conformance or game-corpus
   acceptance there yet, and its audio-clock review uses the new `de25-machine-pll-audio-clocks-v1` policy,
   which is unreviewed.
-- ROM read timing against the DE10 machine. `st_rom` answered in five clocks;
-  the SDRAM port answers in the CPU's slot, which costs about one more 4-cycle
-  bus slot per ROM access: a ROM read loop runs 24.5% slower than on the DE10
-  and TOS calls about 18% slower, and RAM loops lose 0.4% to TOS's interrupt
-  handlers ([record](../../../../../docs/validation/2026-11-29-de25-atari-st-cycle-timing/summary.md),
-  [#2437](https://github.com/DeanoC/fes/issues/2437)).
 - SDRAM on the board. The chips are mobile SDRAM: the ramtest controller
   programs their extended mode register and this controller does not. Pad
   timing at the machine clock meets the datasheet delays in analysis, with a
