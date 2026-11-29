@@ -45,7 +45,7 @@ record.
   duration, memory, CPU and process-ID lines and collapsing whitespace.
   Placements are also told apart by their ALM count.
 
-The shim, [`fes2182_detshim.c`](fes2182_detshim.c), is an experiment only:
+The shim is an experiment only. v1 and v2 were earlier builds of it, in the history of #2441 (`36fadb254`). v3 is [`fes2182_detshim3.c`](fes2182_detshim3.c):
 
 - **Clock.** `clock_gettime`, `gettimeofday` and `time` return a virtual
   clock from 2026-11-29T00:00Z that advances a fixed 50 µs per call.
@@ -91,7 +91,7 @@ drifting.
 
 ### Plan once, place many times
 
-The first try, [`fes2182-planonce.sh`](fes2182-planonce.sh), used the
+The first try, `fes2182-planonce.sh` (in the history of #2441, `36fadb254`), used the
 `fit-detshim2-cpu1` controls.
 
 1. It ran `quartus_fit --plan` alone four times, each from a fresh copy. The
@@ -105,7 +105,7 @@ The first try, [`fes2182-planonce.sh`](fes2182-planonce.sh), used the
 That try had two gaps. It used shim v2's process-wide clock, and it placed
 each copy at a different path (`place-1` to `place-4`). Quartus records the
 project path, so those weren't identical inputs.
-[`fes2182-planonce2.sh`](fes2182-planonce2.sh) closes both. It runs shim v3,
+`fes2182-planonce2.sh` (in the history of #2441, `36fadb254`) closes both. It runs shim v3,
 and every plan, place and full fit runs at one path (`work`), restored from
 the saved snapshot before each place.
 

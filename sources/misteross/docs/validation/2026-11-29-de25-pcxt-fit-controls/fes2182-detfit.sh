@@ -6,7 +6,7 @@ set -u
 SRC=/data/projects/fes-de25-pc386/d12/A6-pcxt/signoff/combined/hps/project
 D=/data/projects/fes-2182/${OUT:?}; W=$D/project; L=$D/results.txt
 Q=/data/altera_pro/26.3/quartus/bin
-SHIM=${SHIM:-/data/projects/fes-2182/shim/fes2182_detshim.so}
+SHIM=${SHIM:-/data/projects/fes-2182/shim/fes2182_detshim3.so}
 export LM_LICENSE_FILE=$HOME/.altera.quartus/quartus2_lic.dat QUARTUS_ROOTDIR=/data/altera_pro/26.3/quartus
 npp=${NPP:-1}
 mkdir -p $D; rm -f $L   # one run per OUT directory
