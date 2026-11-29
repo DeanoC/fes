@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Drives fes_sdram_bench and checks every read against a scoreboard.
+//
+// Build-time defines (from scripts/sim_fes_sdram.py): BURST, ADDR_W, CS_COUNT,
+// ROW_W, COL_W, BANK_W, REFI_CYCLES, CLK_KHZ.
+// Plusargs: +expect=pass|violation|mismatch  +fault=N  +fault_chip=N  +ops=N
+//
+// Phases: address-bit walk (aliasing), random mixed traffic with partial byte
+// enables over hot and cold addresses, sequential write/read streams (timed),
+// random reads (timed), an idle stretch of several refresh intervals, stop
+// under load with drain, and a final read-back of everything written.
+#include "Vfes_sdram_bench.h"
+#include "verilated.h"
+
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <random>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+static Vfes_sdram_bench *top;
+static uint64_t cycles = 0;
+static std::unordered_map<uint64_t, uint16_t> shadow;
+struct Pending { uint32_t addr; uint16_t expect[8]; uint64_t issued; };
+static std::deque<Pending> pending;
+static uint64_t reads_done = 0, writes_acked = 0, mismatches = 0, accepted = 0;
+static uint64_t lost = 0;
+
+static uint16_t shadow_get(uint64_t hw) {
+    auto it = shadow.find(hw);
+    return it == shadow.end() ? 0 : it->second;
+}
+
+static void check_read() {
+    if (!top->rd_valid) return;
+    if (pending.empty()) {
+        std::printf("FAIL unsolicited read data at cycle %" PRIu64 "\n", cycles);
+        ++mismatches;
+        return;
+    }
+    Pending p = pending.front();
+    pending.pop_front();
+    ++reads_done;
+    for (int beat = 0; beat < BURST; ++beat) {
+        uint16_t got = (top->rd_data[beat / 2] >> (16 * (beat & 1))) & 0xffff;
+        if (got != p.expect[beat]) {
+            if (mismatches < 8)
+                std::printf("MISMATCH addr %08x beat %d expect %04x got %04x cycle %" PRIu64 "\n",
+                            p.addr, beat, p.expect[beat], got, cycles);
+            ++mismatches;
+        }
+    }
+}
+
+// One clock. The request on the inputs is taken if ready is high before the edge.
+static bool tick() {
+    top->clk = 0;
+    top->eval();
+    bool take = top->req_valid && top->req_ready;
+    bool w = top->req_write;
+    uint32_t addr = top->req_addr;
+    uint16_t data[8];
+    uint16_t be = top->req_be;
+    for (int beat = 0; beat < BURST; ++beat)
+        data[beat] = (top->req_wdata[beat / 2] >> (16 * (beat & 1))) & 0xffff;
+    top->clk = 1;
+    top->eval();
+    ++cycles;
+    if (take) {
+        ++accepted;
+        if (w) {
+            for (int beat = 0; beat < BURST; ++beat) {
+                uint64_t hw = uint64_t(addr) * BURST + beat;
+                uint16_t v = shadow_get(hw);
+                if (be & (1u << (2 * beat))) v = (v & 0xff00) | (data[beat] & 0x00ff);
+                if (be & (2u << (2 * beat))) v = (v & 0x00ff) | (data[beat] & 0xff00);
+                shadow[hw] = v;
+            }
+        } else {
+            Pending p;
+            p.addr = addr;
+            p.issued = cycles;
+            for (int beat = 0; beat < BURST; ++beat)
+                p.expect[beat] = shadow_get(uint64_t(addr) * BURST + beat);
+            pending.push_back(p);
+        }
+    }
+    check_read();
+    if (top->wr_ack) ++writes_acked;
+    if (!pending.empty() && cycles - pending.front().issued > 2000) {
+        std::printf("FAIL read lost: addr %08x\n", pending.front().addr);
+        pending.pop_front();
+        ++lost;
+    }
+    return take;
+}
+
+static void idle(uint64_t n) {
+    top->req_valid = 0;
+    for (uint64_t i = 0; i < n; ++i) tick();
+}
+
+static void drain() {
+    top->req_valid = 0;
+    uint64_t limit = cycles + 100000;
+    while ((top->busy || !pending.empty()) && cycles < limit) tick();
+    if (top->busy || !pending.empty()) {
+        std::printf("FAIL controller did not drain\n");
+        ++lost;
+    }
+}
+
+static void request(bool write, uint32_t addr, const uint16_t *data, uint16_t be) {
+    top->req_valid = 1;
+    top->req_write = write;
+    top->req_addr = addr;
+    for (int i = 0; i < 4; ++i) top->req_wdata[i] = 0;
+    for (int beat = 0; beat < BURST; ++beat)
+        top->req_wdata[beat / 2] |= uint32_t(data ? data[beat] : 0) << (16 * (beat & 1));
+    top->req_be = be;
+    uint64_t limit = cycles + 100000;
+    while (!tick()) {
+        if (cycles > limit) {
+            std::printf("FAIL request never accepted\n");
+            std::exit(1);
+        }
+    }
+    top->req_valid = 0;
+}
+
+static const uint32_t ADDR_MASK = (ADDR_W >= 32) ? 0xffffffffu : ((1u << ADDR_W) - 1);
+static const uint16_t FULL_BE = uint16_t((1u << (2 * BURST)) - 1);
+
+static uint16_t pattern(uint32_t addr, int beat, uint32_t salt) {
+    uint32_t x = addr * 2654435761u + uint32_t(beat) * 40503u + salt * 97u;
+    x ^= x >> 13;
+    return uint16_t(x ^ (x >> 16));
+}
+
+static void write_pattern(uint32_t addr, uint32_t salt) {
+    uint16_t d[8];
+    for (int beat = 0; beat < BURST; ++beat) d[beat] = pattern(addr, beat, salt);
+    request(true, addr, d, FULL_BE);
+}
+
+int main(int argc, char **argv) {
+    Verilated::commandArgs(argc, argv);
+    std::string expect = "pass";
+    int fault = 0, fault_chip = 0;
+    uint64_t ops = 20000;
+    for (int i = 1; i < argc; ++i) {
+        if (!std::strncmp(argv[i], "+expect=", 8)) expect = argv[i] + 8;
+        else if (!std::strncmp(argv[i], "+fault=", 7)) fault = std::atoi(argv[i] + 7);
+        else if (!std::strncmp(argv[i], "+fault_chip=", 12)) fault_chip = std::atoi(argv[i] + 12);
+        else if (!std::strncmp(argv[i], "+ops=", 5)) ops = std::strtoull(argv[i] + 5, nullptr, 10);
+    }
+    top = new Vfes_sdram_bench;
+    top->fault = fault;
+    top->fault_chip = fault_chip;
+    top->reset = 1;
+    top->stop = 0;
+    top->req_valid = 0;
+    for (int i = 0; i < 4; ++i) tick();
+    top->reset = 0;
+    uint64_t start = cycles;
+    while (!top->ready && cycles < start + 50000000) tick();
+    if (!top->ready) {
+        std::printf("FAIL controller never became ready\n");
+        return 1;
+    }
+    uint64_t init_cycles = cycles - start;
+    std::mt19937 rng(12345 + fault * 7);
+
+    // 1. Address-bit walk: every address bit distinguishes two locations.
+    write_pattern(0, 1);
+    for (int bit = 0; bit < ADDR_W; ++bit) write_pattern(1u << bit, 1);
+    for (int bit = -1; bit < ADDR_W; ++bit) request(false, bit < 0 ? 0 : 1u << bit, nullptr, 0);
+    drain();
+
+    // 2. Random mixed traffic. Hot addresses share rows (hits and conflicts).
+    std::vector<uint32_t> hot;
+    for (int i = 0; i < 64; ++i) hot.push_back(rng() & ADDR_MASK);
+    for (uint64_t i = 0; i < ops; ++i) {
+        uint32_t r = rng();
+        uint32_t addr;
+        switch (r & 3) {
+        case 0: addr = hot[(r >> 2) & 63]; break;
+        case 1: addr = (hot[(r >> 2) & 63] + ((r >> 8) & 7)) & ADDR_MASK; break;
+        case 2: addr = hot[(r >> 2) & 63] ^ (1u << ((r >> 8) % ADDR_W)); break;
+        default: addr = rng() & ADDR_MASK; break;
+        }
+        bool w = (r >> 12) & 1;
+        if (w) {
+            uint16_t d[8];
+            for (int beat = 0; beat < BURST; ++beat) d[beat] = rng();
+            uint16_t be = (r >> 13) & 1 ? FULL_BE : uint16_t(rng() & FULL_BE);
+            request(true, addr, d, be);
+        } else {
+            request(false, addr, nullptr, 0);
+        }
+        // Occasional gaps let refresh and row closing happen between requests.
+        if (((r >> 20) & 63) == 0) idle((r >> 26) * 8);
+    }
+    drain();
+
+    // 3. Sequential streams, back to back.
+    const uint32_t stream = 4096, base = 0x100 & ADDR_MASK;
+    uint64_t t0 = cycles;
+    for (uint32_t i = 0; i < stream; ++i) write_pattern((base + i) & ADDR_MASK, 3);
+    drain();
+    uint64_t write_cycles = cycles - t0;
+    t0 = cycles;
+    for (uint32_t i = 0; i < stream; ++i) request(false, (base + i) & ADDR_MASK, nullptr, 0);
+    drain();
+    uint64_t read_cycles = cycles - t0;
+    t0 = cycles;
+    for (uint32_t i = 0; i < stream; ++i) request(false, rng() & ADDR_MASK, nullptr, 0);
+    drain();
+    uint64_t random_cycles = cycles - t0;
+
+    // 4. Idle across several refresh intervals.
+    idle(uint64_t(REFI_CYCLES) * 12);
+
+    // 5. Stop under load: accepted requests finish, nothing new is taken.
+    for (int i = 0; i < 6; ++i) {
+        top->req_valid = 1;
+        top->req_write = i & 1;
+        top->req_addr = (hot[i] + 1) & ADDR_MASK;
+        top->req_be = FULL_BE;
+        tick();
+    }
+    top->stop = 1;
+    top->req_valid = 1;
+    for (int i = 0; i < 200; ++i) {
+        top->clk = 0;
+        top->eval();
+        if (top->req_ready) {
+            std::printf("FAIL ready while stopped\n");
+            ++lost;
+        }
+        tick();
+    }
+    top->req_valid = 0;
+    drain();
+    top->stop = 0;
+
+    // 6. Read back everything the scoreboard holds.
+    std::vector<uint32_t> written;
+    for (auto &kv : shadow)
+        if (kv.first % BURST == 0) written.push_back(uint32_t(kv.first / BURST));
+    for (uint32_t addr : written) request(false, addr, nullptr, 0);
+    drain();
+
+    uint64_t violations = top->violations;
+    double mhz = CLK_KHZ / 1000.0;
+    double bytes = double(stream) * BURST * 2;
+    std::printf("RESULT mhz=%.3f burst=%d init_cycles=%" PRIu64 " accepted=%" PRIu64
+                " reads=%" PRIu64 " writes=%" PRIu64 " refreshes=%u activates=%u columns=%u"
+                " violations=%" PRIu64 " mismatches=%" PRIu64 " lost=%" PRIu64
+                " seq_write_mbs=%.1f seq_read_mbs=%.1f random_read_mbs=%.1f\n",
+                mhz, BURST, init_cycles, accepted, reads_done, writes_acked, top->refreshes,
+                top->activates, top->columns, violations, mismatches, lost,
+                bytes * mhz / write_cycles, bytes * mhz / read_cycles, bytes * mhz / random_cycles);
+    bool ok;
+    if (expect == "pass") ok = violations == 0 && mismatches == 0 && lost == 0;
+    else if (expect == "violation") ok = violations > 0;
+    else if (expect == "mismatch") ok = violations == 0 && mismatches > 0;
+    else ok = false;
+    std::printf("%s expect=%s fault=%d\n", ok ? "PASS" : "FAIL", expect.c_str(), fault);
+    top->final();
+    delete top;
+    return ok ? 0 : 1;
+}

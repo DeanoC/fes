@@ -65,6 +65,7 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | `cpu6502` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/cpu6502/README.md) |
 | `fx68k` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/fx68k/README.md) |
 | TV80 | Shared | — | — | — | [alignment](core-alignment.md) |
+| `fes_sdram` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sdram/README.md) |
 
 ## Release scope
 
@@ -138,7 +139,7 @@ The levels never lower a gate on work being done to a core: a netlist that is no
 
 - **Full checks:** `fes.menu`, splash / idle, `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.c64`, C64 early NTSC, C64 PAL-N, C64C PAL, C64C NTSC, `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`, `fes.atari-st`, `fes.pcxt-dos`, `fes.pc386`
 - **Reduced checks:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, `fes.riscv`
-- **Via consumer checks:** `fes_i386_cpu`, `fes_z80_nmos` / `fes_z80_fast`, `cpu6502`, `fx68k`, TV80
+- **Via consumer checks:** `fes_i386_cpu`, `fes_z80_nmos` / `fes_z80_fast`, `cpu6502`, `fx68k`, TV80, `fes_sdram`
 - **None checks:** C64 NTSC, Atari STE, `cores/pong` simulation
 
 ## Open

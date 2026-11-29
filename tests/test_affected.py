@@ -248,6 +248,23 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
 
+    def test_shared_sdram_controller_selects_only_its_simulation(self):
+        # No packaged core reads fes_sdram yet (#2451 S1): it must stay out of
+        # every producer's source closure, and its bench runs on its own.
+        import json
+        closures = json.loads((Path(__file__).resolve().parents[1] /
+                               'sources/misteross/scripts/source_closures.json').read_text())
+        for path in ('cores/fes-common/rtl/sdram/fes_sdram.v',
+                     'cores/fes-common/rtl/sdram/parts.toml',
+                     'cores/fes-common/sim/sdram/fes_sdram_chip.v',
+                     'cores/fes-common/sim/sdram/fes_sdram_tb.cpp',
+                     'scripts/sim_fes_sdram.py'):
+            with self.subTest(path=path):
+                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['sdram'])
+                for producer, roots in closures.items():
+                    self.assertFalse(any(path == root or path.startswith(root + '/') for root in roots),
+                                     producer)
+
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',
                      'boards/de25nano/x87/timing.tcl',
@@ -706,7 +723,7 @@ class AffectedTests(unittest.TestCase):
             producer_name = core.replace('-', '_')
             sources = [root / 'scripts' / ('build_fes_' + producer_name + '.py'),
                        root / 'scripts' / ('build_fes_' + producer_name + '_oss.py')]
-            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386'):
+            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram'):
                 sources.append(root / ('scripts/sim_fes_' + core + '.py'))
             if core == 'zx81':
                 sources.append(root / 'scripts/sim_fes_zx81_session.py')

@@ -1,0 +1,30 @@
+{
+ "tool": "Yosys 0.70+ e240a4653 (DeanoC/yosys, toolchain cache), synth_intel_alm -family cyclonev, one module, out of context",
+ "note": "Cyclone V technology-mapped cell counts before placement. Not the locked d273c1cb Yosys, and not a fit report.",
+ "results": {
+  "de10-open-bl1": {
+   "luts": 673,
+   "ffs": 375
+  },
+  "de10-open-bl4": {
+   "luts": 795,
+   "ffs": 629
+  },
+  "de10-close-bl1": {
+   "luts": 536,
+   "ffs": 271
+  },
+  "de25-open-bl1": {
+   "luts": 642,
+   "ffs": 371
+  },
+  "one-chip-close-bl1-100mhz": {
+   "luts": 375,
+   "ffs": 237
+  },
+  "existing-sdram_addon_port-bytemask": {
+   "luts": 183,
+   "ffs": 150
+  }
+ }
+}
