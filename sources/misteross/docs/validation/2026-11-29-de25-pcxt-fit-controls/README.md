@@ -8,11 +8,12 @@ tried makes it repeat. Placing twice from one saved plan snapshot gives
 different placements, so the variation is inside the place stage.
 
 **Finding.** Quartus Prime Pro 26.3.0 Build 114 gives different placements
-of one synthesized PC/XT project even when all of these are pinned:
+of one synthesized PC/XT project even with all of these in place:
 
-- a virtual clock, which gives each OS thread the same sequence of values;
-- zeroed random sources;
-- frozen `/proc` process statistics and CPU-time counters;
+- a virtual wall clock, which gives each OS thread the same sequence of
+  values (not the same value per operation);
+- zeroed random sources, apart from glibc's start-up call;
+- frozen `/proc/<pid>/stat`, `times()`, `clock()` and `getrusage`;
 - ASLR off;
 - one parallel processor;
 - the whole process pinned to one CPU core.
@@ -140,7 +141,13 @@ symptom.
 
 ## What is left
 
-`strace -f` of a shimmed fit shows the fitter's other host reads. None of
+One input the shim didn't reach stands out. `quartus_fit` reads its own CPU
+time with `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` directly, not through the
+C library: 110 calls in the traced fit. That value differs on every run. If
+the fitter budgets work by CPU time, it is a candidate cause. This record
+doesn't show that it is one.
+
+`strace -f` of a shimmed fit (v1; these reads don't depend on the shim build) shows the fitter's other host reads. None of
 these is FES input:
 
 | Read | Count | Controlled here |
@@ -152,13 +159,14 @@ these is FES input:
 | `/proc/cpuinfo`, `/proc/meminfo` | 4, 1 | no; constant apart from memory figures |
 | `sched_getaffinity` | 28 | pinned by `taskset` |
 | `getrandom` | 17 | no: one 8-byte glibc start-up call per process (17 processes, mostly `dirname`, `uname` and similar helpers), below the shim |
-| `clock_gettime` (system calls only) | 111 | yes |
+| `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` | 110 | **no**: direct system calls from `quartus_fit` itself, below the shim |
+| `clock_gettime(CLOCK_REALTIME)` | 1 | no: one direct system call, below the shim |
 
 The fit runs about 30 threads even with one processor. Pinning them all to
-one core doesn't stop the placer varying. That points to thread scheduling
-or allocation order inside the place stage, or to a
-memory-dependent choice (`/proc/self/status`). Neither can be pinned without
-changing how Quartus runs, so this record stops here.
+one core doesn't stop the placer varying. That points to the fitter's own CPU-time
+reads, to thread scheduling or allocation order inside the place stage, or to
+a memory-dependent choice (`/proc/self/status`). None of these can be pinned
+without changing how Quartus runs, so this record stops here.
 
 ## For FES
 
