@@ -449,7 +449,9 @@ G1 exposes the GD-ROM DMA registers and moves data through channel 0 in
 32-byte units in either direction. SB_GDAPRO controls main RAM access.
 The DMA address and length counters advance when each unit retires, and
 Holly reports completion, invalid addresses, overruns and ROM accesses that
-occur during DMA. Disabling DMA drains the accepted unit. The G1 endpoint
+occur during DMA. GDST arms the transfer. G1 requests each unit from channel 0
+when the drive asserts DMARQ. Clearing GDEN cancels an outstanding wait for
+DMARQ or drains a unit already accepted by channel 0. The G1 endpoint
 carries 32-bit data and receives setup and reset writes with their byte
 strobes. The board implements physical G1 wait states and the GD-ROM
 command and media interface.

@@ -74,7 +74,7 @@ module fes_sh4_bram_system #(
     output logic        maple_rx_ready,
     input  logic [31:0] maple_rx_data,
     output logic        gd_dma_active, gd_dma_read,
-    input  logic        gd_rx_valid, gd_tx_ready,
+    input  logic        gd_dmarq, gd_rx_valid, gd_tx_ready,
     output logic        gd_rx_ready, gd_tx_valid,
     input  logic [31:0] gd_rx_data,
     output logic [31:0] gd_tx_data,
@@ -251,7 +251,7 @@ module fes_sh4_bram_system #(
         .ddt_command(g1_ddt_command), .device_valid(sys_device_valid && g1_device), .device_write(sys_device_write),
         .device_done(channel0_done && g1_device), .device_ready(g1_device_ready), .device_data(device_wdata),
         .device_rdata(g1_device_rdata), .dma_active(gd_dma_active), .dma_read(gd_dma_read),
-        .rx_valid(gd_rx_valid), .rx_ready(gd_rx_ready), .rx_data(gd_rx_data),
+        .dmarq(gd_dmarq), .rx_valid(gd_rx_valid), .rx_ready(gd_rx_ready), .rx_data(gd_rx_data),
         .tx_valid(gd_tx_valid), .tx_ready(gd_tx_ready), .tx_data(gd_tx_data),
         .config_write(g1_config_write), .config_word(g1_config_word), .config_data(g1_config_data)
     );

@@ -18,7 +18,7 @@ module fes_sh4_tb;
     logic [31:0] unused_g2_ds_timeout, unused_g2_tr_timeout;
     logic [7:0] unused_g2_modem_timeout, unused_g2_modem_wait;
     logic gd_dma_active, gd_dma_read, gd_rx_ready, gd_tx_valid;
-    logic gd_rx_valid = 0, gd_tx_ready = 0;
+    logic gd_dmarq = 0, gd_rx_valid = 0, gd_tx_ready = 0;
     logic [31:0] gd_rx_data = 0, gd_tx_data;
     logic [3:0] unused_g1_config_write;
     logic [5:0] unused_g1_config_word;
@@ -160,7 +160,7 @@ module fes_sh4_tb;
         .maple_tx_valid, .maple_tx_last, .maple_cancel, .maple_tx_ready, .maple_port, .maple_tx_operation,
         .maple_tx_data, .maple_system_control(unused_maple_system_control),
         .maple_rx_valid, .maple_rx_last, .maple_rx_ready, .maple_rx_data,
-        .gd_dma_active, .gd_dma_read, .gd_rx_valid, .gd_tx_ready, .gd_rx_ready, .gd_tx_valid, .gd_rx_data, .gd_tx_data,
+        .gd_dma_active, .gd_dma_read, .gd_dmarq, .gd_rx_valid, .gd_tx_ready, .gd_rx_ready, .gd_tx_valid, .gd_rx_data, .gd_tx_data,
         .g1_config_write(unused_g1_config_write), .g1_config_word(unused_g1_config_word), .g1_config_data(unused_g1_config_data),
         .g2_hardware_trigger, .g2_valid, .g2_write, .g2_pio, .g2_last, .g2_mask,
         .g2_channel, .g2_address, .g2_wdata,
@@ -3260,8 +3260,10 @@ module fes_sh4_tb;
         end
 
         // GD-ROM DMA transfers complete 32-byte units in each direction.
+        // An empty drive can leave DMA armed until the BIOS clears GDEN.
         // Check counters, protection errors, interrupt status and the Area-0 alias.
-        for (int kind = 0; kind < 4; kind++) begin
+        for (int kind = 0; kind < 5; kind++) begin
+            gd_dmarq = 0;
             image = '{default:32'hfffd_fffd};
             literal('h00, 1, 'h80); // DMAOR
             literal('h02, 0, 'h84);
@@ -3282,6 +3284,11 @@ module fes_sh4_tb;
             emit('h20, 'h5986);
             emit('h22, 'h2998);
             emit('h24, 'h8bfc);    // BF 0x20
+            if (kind == 4) begin
+                emit('h20, 'h5986); // Read GDST while armed without DMARQ.
+                emit('h22, 'he000);
+                emit('h24, 'h1805); // Cancel via GDEN.
+            end
             literal('h26, 1, 'h98); // DMA count registers
             emit('h28, 'h6a12);    // SB_GDSTARD
             emit('h2a, 'h5b11);    // SB_GDLEND
@@ -3300,7 +3307,7 @@ module fes_sh4_tb;
             image['h90 >> 2] = kind == 1 ? 'ha25f_7400 : 'ha05f_7400;
             image['h94 >> 2] = kind == 3 ? 'h0c0f_ffe0 : 'h0c00_0100;
             image['h98 >> 2] = 'ha05f_74f4;
-            image['h9c >> 2] = kind >= 2 ? 'ha05f_6908 : 'ha05f_6900;
+            image['h9c >> 2] = kind inside {2, 3} ? 'ha05f_6908 : 'ha05f_6900;
             image['ha0 >> 2] = 'hac00_0100;
             for (int word = 0; word < 16; word++)
                 image[('h100 >> 2) + word] = 32'h1234_0000 + 32'(word);
@@ -3313,6 +3320,13 @@ module fes_sh4_tb;
             @(negedge clk);
             load_we = 0;
             bram_reset = 0;
+            if (kind inside {0, 1, 3}) begin
+                wait (gd_dma_active);
+                repeat (4) @(negedge clk);
+                assert (!bram.g1_ddt_valid && !gd_rx_ready && !gd_tx_valid)
+                    else $fatal(1, "GD-ROM DMA claimed a unit before DMARQ");
+                gd_dmarq = 1;
+            end
             if (kind == 0 || kind == 3) begin
                 for (int word = 0; word < (kind == 0 ? 16 : 8); word++) begin
                     wait (gd_rx_ready);
@@ -3339,10 +3353,11 @@ module fes_sh4_tb;
             wait (bram_retired && bram_retired_pc == 'h38);
             assert (!gd_dma_active && !gd_rx_ready && !gd_tx_valid &&
                     bram.system_cpu.cpu.gpr[10] == (kind == 0 ? 'h0c00_0140 : kind == 1 ? 'h0c00_0120 :
-                                                    kind == 2 ? 'h0c00_0100 : 'h0c10_0000) &&
-                    bram.system_cpu.cpu.gpr[11] == (kind == 0 ? 64 : kind == 2 ? 0 : 32) &&
-                    bram.system_cpu.cpu.gpr[12] == (kind == 2 ? 'h1000 : kind == 3 ? 'h2000 : 'h4000) &&
+                                                    kind inside {2, 4} ? 'h0c00_0100 : 'h0c10_0000) &&
+                    bram.system_cpu.cpu.gpr[11] == (kind == 0 ? 64 : kind inside {2, 4} ? 0 : 32) &&
+                    bram.system_cpu.cpu.gpr[12] == (kind == 2 ? 'h1000 : kind == 3 ? 'h2000 : kind == 4 ? 0 : 'h4000) &&
                     bram.system_cpu.cpu.gpr[13] == 0 &&
+                    (kind != 4 || bram.system_cpu.cpu.gpr[9] == 1) &&
                     bram.system_cpu.cpu.gpr[14] == (kind == 0 ? 'h7654_0000 : 'h1234_0000))
                 else $fatal(1, "GD-ROM DMA guest %d counter %h %h interrupt %h ack %h memory %h", kind,
                             bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11], bram.system_cpu.cpu.gpr[12],

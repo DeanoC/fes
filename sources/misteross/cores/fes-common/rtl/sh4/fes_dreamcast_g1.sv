@@ -19,7 +19,7 @@ module fes_dreamcast_g1 #(
     input  logic [31:0] device_data,
     output logic [31:0] device_rdata,
     output logic        dma_active, dma_read,
-    input  logic        rx_valid, tx_ready,
+    input  logic        dmarq, rx_valid, tx_ready,
     output logic        rx_ready, tx_valid,
     input  logic [31:0] rx_data,
     output logic [31:0] tx_data,
@@ -65,7 +65,9 @@ module fes_dreamcast_g1 #(
     assign address_valid = allowed_address(current_address[23:15], active_first, active_last);
     assign start_address_valid = allowed_address(reg_wdata[28:20], protection_first, protection_last);
     assign dma_active = state != IDLE;
-    assign ddt_valid = state == REQUEST && enabled && address_valid;
+    // Arm the transfer at GDST, but acquire channel 0 only when the
+    // drive requests a burst. A failed media command never asserts DMARQ.
+    assign ddt_valid = state == REQUEST && enabled && !stop_request && address_valid && dmarq;
     assign ddt_command = {3'd4, dma_read, 2'b00, 2'b11, 8'd1, 16'b0, 3'b0, current_address, 5'b0};
     assign next_transferred = transferred + 20'd1;
 

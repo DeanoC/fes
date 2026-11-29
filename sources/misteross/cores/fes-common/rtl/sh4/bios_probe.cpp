@@ -528,6 +528,7 @@ int main(int argc, char** argv) {
     cpu.maple_rx_valid = 0;
     cpu.maple_rx_last = 0;
     cpu.maple_rx_data = 0;
+    cpu.gd_dmarq = 0; // The empty drive has no DMA payload.
     cpu.gd_rx_valid = 0;
     cpu.gd_rx_data = 0;
     cpu.gd_tx_ready = 0;
