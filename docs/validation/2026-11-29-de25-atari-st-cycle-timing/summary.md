@@ -129,7 +129,10 @@ Percentages are against the DE10.
   and its frame was the same at 60, 90 and 120 s (`060f92ab…`). The runner
   then reactivated the baseline bundle `cbf46803…`, `scripts/de25_restore.py`
   passed (same boot ID `7fe4f294…`) and MENU was seen on HDMI before it logged
-  Kit D25 FREE.
+  Kit D25 FREE. The next claim (03:32 EET, the corpus's run 2, same package and
+  head) launched the disk again: its counts are within 3 of the first launch's
+  on every test (third pass `RAM` 78,459, `ROM` 59,443), and its frame was
+  again the same at 60, 90 and 120 s (`2f12142a…`).
 - **Seal and timing on DE25 are not affected** by this record. It changes no
   RTL; [#2437](https://github.com/DeanoC/fes/issues/2437) tracks the change.
 
