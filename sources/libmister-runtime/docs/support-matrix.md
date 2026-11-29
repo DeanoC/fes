@@ -187,3 +187,15 @@ and [gameplay with audio after Load](../../../docs/validation/megadrive-sram-kit
 The experimental DE10-Nano profile `mister-sms-v1` selects the pinned
 upstream SMS_20260823 release. It provides one controller and a raw SMS
 cartridge stream up to 512 KiB.
+
+On 2026-11-29, Kit A ran the upstream binary from Tenfoot with the FES
+interactive SMS test cartridge. HDMI showed the controller indicators and
+carried the 440 Hz diagnostic tone on both channels. The indicators changed
+in response to remote directions and both Fire buttons. Stop returned the
+runtime to MENU, and Tenfoot launched native FES Pong on the same bundle.
+The baseline was restored and the kit was released.
+[Kit receipt](../../../docs/validation/mister-sms-kit-a-2026-11-29/receipt.json) ·
+[HDMI capture](../../../docs/validation/mister-sms-kit-a-2026-11-29/sms-video-audio.mp4) ·
+[Controller held](../../../docs/validation/mister-sms-kit-a-2026-11-29/sms-buttons-held.jpg) ·
+[Controller released](../../../docs/validation/mister-sms-kit-a-2026-11-29/sms-buttons-released.jpg) ·
+[Native Pong](../../../docs/validation/mister-sms-kit-a-2026-11-29/native-pong.jpg)
