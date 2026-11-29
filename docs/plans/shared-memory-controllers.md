@@ -38,8 +38,8 @@ their last consumer moves.
 
 | Piece | Today | Users | Notes |
 | --- | --- | --- | --- |
-| DE10 addon SDRAM | `cores/fes-ramtest/rtl/sdram_addon_port.v`: BL1, auto-precharge, CAS 2/3, optional byte masks on A11/A12, optional IO output registers | `fes.ramtest`, `fes.pcxt-dos`, `fes.atari-st` | Lives in one core's tree but is shared. Memory clock passes 100 MHz by 0.02 MHz on nextpnr ([#1926](https://github.com/DeanoC/fes/issues/1926), [#529](https://github.com/DeanoC/fes/issues/529)). 100 MHz is the target; the remaining 130 MHz surface is [#1880](https://github.com/DeanoC/fes/issues/1880). |
-| DE25 board SDRAM | `boards/de25nano/ramtest/sdram.v` (`fes_de25_sdram`): fixed 50 MHz, `~clk` forwarding, falling-edge capture, BL1, explicit precharge, Avalon-MM | DE25 ramtest, `fes_media_sdram`, `fes_st_rom_sdram` | 2 × 64 MiB chip selects, 16-bit. The slow path contributes to [#2437](https://github.com/DeanoC/fes/issues/2437) (ST ROM reads; [PR #2444](https://github.com/DeanoC/fes/pull/2444) fixes the launch slot, not the controller). |
+| DE10 addon SDRAM | `cores/fes-ramtest/rtl/sdram_addon_port.v`: BL1, auto-precharge, CAS 2/3, optional byte masks on A11/A12, optional IO output registers | DE10 `fes.ramtest`, `fes.pcxt-dos`, `fes.atari-st`; DE25 Atari ST and PC/XT through derived `sdram_addon_port_de25.v` copies (PC/XT also takes `sdram_cas3_capture.v`) | Lives in one core's tree but is shared. Memory clock passes 100 MHz by 0.02 MHz on nextpnr ([#1926](https://github.com/DeanoC/fes/issues/1926), [#529](https://github.com/DeanoC/fes/issues/529)). 100 MHz is the target; the remaining 130 MHz surface is [#1880](https://github.com/DeanoC/fes/issues/1880). |
+| DE25 board SDRAM | `boards/de25nano/ramtest/sdram.v` (`fes_de25_sdram`): fixed 50 MHz, `~clk` forwarding, falling-edge capture, BL1, explicit precharge, Avalon-MM | Managed and standalone DE25 RAM testers; DE25 Spectrum and C64 tops, whose `fes_media_sdram` is a client of its port | 2 × 64 MiB chip selects, 16-bit. The slow path contributes to [#2437](https://github.com/DeanoC/fes/issues/2437) (ST ROM reads; [PR #2444](https://github.com/DeanoC/fes/pull/2444) fixes the launch slot, not the controller). |
 | DE25 FPGA LPDDR4 B | Terasic RTL example's hard EMIF, `s0_axi4` user port driven from a 100 MHz fabric clock | Standalone JTAG diagnostic only | Memory 1066.667 MHz, PHY refclk 166.667 MHz, vendor parameters preserved ([diagnostic](../../sources/misteross/boards/de25nano/ramtest/README.md)). |
 | DE25 HPS LPDDR4 A | Shared with Linux | None as a tester | No tester master. The [integration boundary](../design/de25-ramtest.md) forbids a destructive HPS scan without a kernel grant; that does not change here. |
 | DE10 tester | `cores/fes-ramtest`: SDRAM + 3 HPS DDR ports, pattern table, receipts, byte lane, MB/s, latency | Catalog package | Quartus Lite and nextpnr builds. |
@@ -200,8 +200,8 @@ merged.
 | S3 | DE25 PHY wrapper, plus a drop-in wrapper with `fes_de25_sdram`'s Avalon port built on `fes_sdram`; managed DE25 tester moves to it; DE25 SDRAM sweep on Quartus Pro | S1 | DE25 tester build, Kit D25 HIL |
 | S4 | `fes_emif_port` and its bench; standalone diagnostic moves bank B traffic onto it, and its board-SDRAM endpoint (`sdram_endpoint.v`) onto the S3 wrapper; LPDDR4 B user-clock sweep | S0, S3 | Standalone diagnostic build; Kit D25 run |
 | S5 | Shared tester engine and display; DE25 managed tester tests SDRAM and LPDDR4 B with the full display; DE10 tester takes the shared display | S2, S3, S4 | Both testers rebuilt and resealed; HIL on both boards. Closes #2250 |
-| S6… | One PR per core that instantiates an old controller: DE25 Spectrum, DE25 C64 and DE25 Atari ST (each top switches `fes_de25_sdram` for the S3 wrapper), DE10 `fes.pcxt-dos` and DE10 `fes.atari-st` | S2 (DE10) or S3 (DE25) | Each core's reseal and HIL. The shared `fes_media_sdram` and `fes_st_rom_sdram` adapters are clients of the Avalon port and do not change; if one must, that change is a shared-RTL PR covering every consumer under the D12 rules |
-| Last | Delete `sdram_addon_port`, `sdram_cas3_capture` and `fes_de25_sdram` with their benches | All S6 | Closure-only for any core still listing them, else none |
+| S6… | One PR per core whose source closure compiles an old controller: DE25 Spectrum and DE25 C64 (top swaps `fes_de25_sdram` for the S3 wrapper); DE25 Atari ST and DE25 PC/XT (drop the derived `sdram_addon_port_de25.v`, and for PC/XT `sdram_cas3_capture.v`, for `fes_sdram` with the S3 PHY); DE10 `fes.pcxt-dos` and DE10 `fes.atari-st` (S2 PHY) | S2 (DE10) or S3 (DE25) | Each core's reseal and HIL. The shared `fes_media_sdram` and `fes_st_rom_sdram` adapters are clients and do not change; if one must, that change is a shared-RTL PR covering every consumer under the D12 rules |
+| Last | Delete `sdram_addon_port`, `sdram_cas3_capture` and `fes_de25_sdram` with their benches, once no tracked build or derivation names them | S2, S3, S4 and all S6 | Closure-only for any core still listing them, else none |
 
 ## Open questions
 
@@ -231,3 +231,7 @@ merged.
 - **D4.** Existing consumers migrate in later slices, one core per PR, each
   with its own reseal. The old controllers are deleted after the last
   migration.
+- **D5.** S1's measured `fes_sdram` area is accepted: about 2× `sdram_addon_port`
+  like for like and 3.7× with two chips and open rows, in exchange for the
+  open-row tables, the one-request-per-clock queue and parameterised timing.
+  The committed ceilings still bind.
