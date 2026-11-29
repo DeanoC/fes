@@ -1,4 +1,4 @@
-# DE25 `fes.pc386` (`486sx`) Kit D25 Hardware Acceptance (2026-11-28)
+# DE25 `fes.pc386` (`486sx`) Kit D25 Hardware Acceptance (2026-11-28 / 2026-11-29)
 
 Exact-package hardware acceptance pass on Kit D25 (`de25-j8g`, serial `TRWU8J8G`) advancing `de25_tier1.machines[pc386]` (`fes.pc386`) from `sealed` to **`kit-accepted`**.
 
@@ -20,25 +20,31 @@ Exact-package hardware acceptance pass on Kit D25 (`de25-j8g`, serial `TRWU8J8G`
 - Created persistence session `fpga-pc386-persist-acceptance-6dba712e49bb` (`initial_revision: absent`), saved preset `3` (`f4357e0a...`), verified optimistic-concurrency `409` on stale revision, confirmed Gen-1 (`753136b8...`) -> Gen-2 (`6b6037e8...`) -> preset-`0` round-trip (`48cb1e1b...`).
 - Verified FreeDOS `date` / `time` against UTC date `2026-11-28` ([phaseA-rtc.png](frames/phaseA-rtc.png)) and Gen-2 `C:\PERSIST.TXT` (`17` bytes, `4` delta chunks, [phaseA-ata-relaunch.png](frames/phaseA-ata-relaunch.png)).
 
-### Phase B — DOS Acceptance Corpus & HID/Audio Conformance
+### Official DE25 Core Conformance (`scripts/de25_conformance.py --core fes.pc386`)
 
-| Title | Preset | HDMI (`1920x1080`) | HID / Audio / Save | Frame |
-| :--- | :--- | :--- | :--- | :--- |
-| DOOM (`pmode`) | `0` | `mean=22.02`, `dark_inner_rows=0` | `mouse_key_frame_delta=0.1218`, `peak_rms=2504` (`10/69`), `DOOM/DOOMSAV0.DSG` (`25350` B, `5` chunks) | [phaseB-doom-e1m1.png](frames/phaseB-doom-e1m1.png) |
-| Wolfenstein 3D (`real`) | `0` | `mean=38.31`, `dark_inner_rows=0` | `mouse_key_frame_delta=0.1947`, `peak_rms=3759` (`35/64`), `WOLF3D/SAVEGAM0.WL6` (`19273` B, `6` chunks) | [phaseB-wolf3d-e1l1.png](frames/phaseB-wolf3d-e1l1.png) |
-| Ultima VI (`real`) | `1` (`286-12`) | `mean=74.06`, `dark_inner_rows=0` | `peak_rms=527` (`199/340`) | [phaseB-ultima6.png](frames/phaseB-ultima6.png) |
-| Ultima VII: Black Gate (`xms`) | `3` (`386DX-25`) | `mean=5.3`, `bright=0.0455` | Booted title menu | [phaseB-u7bg.png](frames/phaseB-u7bg.png) |
-| Ultima VII: Serpent Isle (`fpu`) | `0` (`max`) | `mean=11.15`, `dark_inner_rows=3` | Booted intro scene | [phaseB-u7si.png](frames/phaseB-u7si.png) |
+- `verdict=PASS` (`pending=["fes.mouse.relative"]`, covered directly in Phase C).
+- Speaker `fesbeep` tone: `440.0Hz` held `2.1s`, `peak_rms=8142`, `median_loud_hz=440`.
+- `dos_writes` (`md fesf3`): frame delta `0.1042`, persisted across `stop` + relaunch (`write_kept` OCR `C:\FESF3>`, [conformance-write-kept.png](frames/conformance-write-kept.png)).
 
-### Phase C — Windows for Workgroups 3.11 (`wfw-msdos`, Nonce `NIFZJHY9051W`)
+### Phase B — Full `2026-11-06-pc386-game-acceptance` Corpus
 
-- `program_manager`: `pass` in `4.2s` ([phaseC-program-manager.png](frames/phaseC-program-manager.png))
+| Title | Drive / Preset | Gameplay / Save / Reload / Audio Verification | Frames |
+| :--- | :--- | :--- | :--- |
+| Ultima VII: Black Gate | `xms`, `preset=3` (`386DX-25`) | Save + reload diff (`same_spot=0.5655`, `save_vs_reload=0.6823`, `static_roof=0.728`), `walk_after_reload_delta=0.8757`, slot list OCR, ATA readback `ULTIMA7/GAME00.U7` (`27` chunks, FLEX `fes2405bg`, `174` entries, `0` mismatches) | [savepoint](frames/phaseB-u7bg-savepoint.png), [reloaded](frames/phaseB-u7bg-reloaded.png), [slots](frames/phaseB-u7bg-slots.png) |
+| Ultima VII: Serpent Isle | `fpu`, `preset=0` (`max`) | Save + reload diff (`same_spot=0.0643`, `full_reload=0.0688`, `avatar_crop_300x300=0.004`), slot list OCR, ATA readback `SERPENT/GAME00.U7` (`29` chunks, FLEX `fes2405si`, `177` entries, `0` mismatches) | [savepoint](frames/phaseB-u7si-savepoint.png), [reloaded](frames/phaseB-u7si-reloaded.png), [slots](frames/phaseB-u7si-slots.png) |
+| Ultima VI | `real`, `preset=1` (`286-12` lute) | Save + relaunch `save_vs_reload_diff_ratio=0.0069` (`1` delta dir); `59` lute notes (`lute_thresh=1500`): key `6` median `840.52 Hz` (`n=26`, DE10 `840.7 Hz`), key `1` median `499.69 Hz` (`n=20`, DE10 `499.78 Hz`); DE10 waivers `#1368`, `#1840`, `#1853`, `#2013` | [savepoint](frames/phaseB-u6-savepoint.png), [reloaded](frames/phaseB-u6-reloaded.png), [lute](frames/phaseB-u6-lute.png) |
+| DOOM v1.9 | `pmode`, `preset=0` | `F3` reload `diff=0.0`, played E1M1 to `HANGAR FINISHED` tally (`e1m1_tally_reached=true`), advanced to live E1M2 (`e1m2_moved_delta=0.336`), ATA `DOOM/DOOMSAV0.DSG` (`25350` B, `5` chunks) | [saved](frames/phaseB-doom-saved-view.png), [reloaded](frames/phaseB-doom-reloaded.png), [tally](frames/phaseB-doom-e1m1-tally.png), [e1m2](frames/phaseB-doom-e1m2.png) |
+| Wolfenstein 3D | `real`, `preset=0` | `F3` reload `diff=0.0`, navigated E1L1 to elevator (`reached_elevator=true`), reached `FLOOR 1 COMPLETED` tally, entered `FLOOR 2` (`pos=(16.5, 61.5, 90)`, `floor2_hud_left_px=32`, `floor2_moved_delta=0.2481`), ATA `WOLF3D/SAVEGAM0.WL6` (`18733` B, `6` chunks) | [saved](frames/phaseB-wolf3d-saved-view.png), [reloaded](frames/phaseB-wolf3d-reloaded.png), [tally](frames/phaseB-wolf3d-e1l1-tally.png), [floor2](frames/phaseB-wolf3d-floor2.png) |
+
+### Phase C — Windows for Workgroups 3.11 (`wfw-msdos`, Nonce `NV4PBWDNFBU2`)
+
+Executed via the checked-in `sources/misteross/scripts/pc386_wfw_kit_acceptance.py --kit D25 --capture-profile ms2109` runner using the checked-in `ms2109` capture profile in `sources/misteross/scripts/pc386_wfw.py`:
+
+- `program_manager`: `pass` in `4.4s` ([phaseC-program-manager.png](frames/phaseC-program-manager.png))
 - `mouse`: `pass` (double-click maximize + `Alt+Space+R` restore, `pointer=[208, 63]` on target `[204, 59]`, `counts_per_pixel=[0.25, 0.25]`, [phaseC-mouse-maximized.png](frames/phaseC-mouse-maximized.png))
-- `dos_window`: `pass` (`opened_seconds=3.0`, `returned_seconds=2.5`, ATA readback `FESWFW DOS NIFZJHY9051W`, `10` delta chunks)
-- `notepad`: `pass` (`returned_seconds=2.7`, ATA readback `FESWFW NOTE NIFZJHY9051W`, [phaseC-dos-type-note.png](frames/phaseC-dos-type-note.png))
-
-*(Note: MS2109 HDMI capture outputs `~230` blue channel on WfW title bars and `~224–237` RGB on desktop grey, so the test runner used in-memory color thresholds matching MS2109 rather than editing `sources/misteross/scripts/pc386_wfw.py`.)*
+- `dos_window`: `pass` (`opened_seconds=3.2`, `returned_seconds=2.7`, ATA readback `FESWFW DOS NV4PBWDNFBU2`, `10` delta chunks)
+- `notepad`: `pass` (`returned_seconds=2.2`, ATA readback `FESWFW NOTE NV4PBWDNFBU2`, [phaseC-dos-type-note.png](frames/phaseC-dos-type-note.png))
 
 ### Restore Verification
 
-- Before/after HDMI captures ([hdmi-before.png](frames/hdmi-before.png) -> [hdmi-after-restore.png](frames/hdmi-after-restore.png)), baseline `cbf46803...` restored, `21/21` checks PASS.
+- Before/after HDMI captures ([hdmi-before.png](frames/hdmi-before.png) -> [hdmi-after-restore.png](frames/hdmi-after-restore.png)), baseline `cbf46803...` restored, `21/21` checks PASS, `SMMU_DELTA arm_smmu=0 c_bad_streamid=0`.
