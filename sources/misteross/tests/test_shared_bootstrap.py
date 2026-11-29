@@ -28,7 +28,8 @@ def _prepare_fixture(
 ) -> Path:
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
-    for name in ("bootstrap.sh", "bootstrap-build.sh", "bootstrap-build.py", "lockfile.py", "toolchain_cache.py"):
+    for name in ("bootstrap.sh", "bootstrap-build.sh", "bootstrap-build.py", "lockfile.py",
+                 "toolchain_cache.py", "toolchain_cache_maintenance.py"):
         shutil.copy2(ROOT / "scripts" / name, scripts / name)
     (scripts / "bootstrap.sh").chmod(0o755)
     shutil.copy2(ROOT / "toolchain.lock", root / "toolchain.lock")
@@ -752,7 +753,8 @@ class SharedBootstrapEnvironmentTests(unittest.TestCase):
             fake_bin = _prepare_fixture(root_a, log)
             scripts = root_b / "scripts"
             scripts.mkdir(parents=True)
-            for name in ("bootstrap.sh", "bootstrap-build.sh", "bootstrap-build.py", "lockfile.py", "toolchain_cache.py"):
+            for name in ("bootstrap.sh", "bootstrap-build.sh", "bootstrap-build.py", "lockfile.py",
+                         "toolchain_cache.py", "toolchain_cache_maintenance.py"):
                 shutil.copy2(ROOT / "scripts" / name, scripts / name)
             (scripts / "bootstrap.sh").chmod(0o755)
             shutil.copy2(ROOT / "toolchain.lock", root_b / "toolchain.lock")
