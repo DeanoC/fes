@@ -7,6 +7,11 @@ Method: [method.md](method.md), committed at `619a0f0e9` before any fit.
 C0 = 24 fails on all four seeds, so the ladder stops there. The `486dx` is
 unchanged at C0 = 28.
 
+This record covers fits and host simulation only. Hardware qualification is
+pending: under AGENTS.md's merge gate, the exact head needs a Kit D25
+(`de25-j8g`) HIL PASS with the restore verified. The method excluded kit
+actions, so none was run here.
+
 | C0 | Machine MHz | Candidate | Result |
 | ---: | ---: | :-- | :-- |
 | 28 | 111.904762 | `b33b95fc1` | pass, 4 of 4 seeds |
@@ -125,7 +130,9 @@ hold, recovery, removal, MPW and CDC all pass at C0 = 24.
   on main `17cbddbec` against `905243251` ([L3](g2-l3-905243251.txt),
   [L4](g2-l4-905243251.txt)). From `905243251` to `158415d91` only the SX PLL
   IP, `model_clocks.py` and two tests changed. Neither lockstep script reads
-  those files. A rerun at `158415d91` is recorded below.
+  those files, so the `905243251` result is carried forward to `158415d91`.
+  A rerun at `158415d91` is in progress and will be added here once it has
+  finished.
 - **G4, DOOM and 3DBench:** PASS at C0 = 26 ([games-c26.json](games-c26.json),
   `158415d91` against the control `17cbddbec`). Both workloads ran their
   windows. 3DBench captured frames and stopped at its intended 11.5 s limit.
