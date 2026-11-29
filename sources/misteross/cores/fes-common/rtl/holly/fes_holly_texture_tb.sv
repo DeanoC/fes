@@ -8,8 +8,8 @@ module fes_holly_texture_tb;
     logic [31:0] ta_data = 0;
     logic [4:0] list_done;
     logic parameter_progress;
-    logic [31:0] parameter_bytes;
-    logic [9:0] primitive_count;
+`include "fes_holly_scene_tb.svh"
+    logic [19:0] primitive_count;
     logic frame_begin, frame_valid, frame_done, fault;
     logic frame_ready = 1, texture_half_offset = 1, texture_valid, texture_ready;
     logic texture_invalidate = 0, texture_write = 0;
@@ -29,7 +29,7 @@ module fes_holly_texture_tb;
     logic stalled = 0;
     logic [28:0] stalled_address;
     logic unused;
-    assign unused = &{1'b0, list_done, parameter_progress, parameter_bytes, frame_begin};
+    assign unused = &{1'b0, list_done, parameter_progress, 32'(itp), frame_begin};
 
     fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.*);
 
@@ -149,6 +149,7 @@ module fes_holly_texture_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
+        configure_scene(1);
         packet('{32'h80800000, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
         packet('{32'he0000000, 0, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
         packet('{32'he0000000, 32'h41000000, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
@@ -168,6 +169,7 @@ module fes_holly_texture_tb;
         @(negedge clk);
         ta_reset = 0;
         list_context = 4'd3;
+        configure_context();
         list_init = 1;
         @(negedge clk);
         list_init = 0;
@@ -213,6 +215,7 @@ module fes_holly_texture_tb;
         // Packed ARGB triangle: depth at the green vertex is twice that
         // of the red and blue vertices. Sample white to isolate modulation.
         list_context = 0;
+        configure_context();
         list_init = 1;
         texture_invalidate = 1;
         white_texture = 1;

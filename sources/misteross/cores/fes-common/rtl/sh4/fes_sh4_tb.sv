@@ -1,4 +1,5 @@
 module fes_sh4_tb;
+    logic [9:0] unused_count_high;
     logic unused_ddt_ready, unused_device_valid, unused_device_write, unused_device_last;
     logic [1:0] unused_device_channel;
     logic [3:0] unused_device_mask, unused_ext_mem_rmask, unused_ext_mem_wstrb;
@@ -142,7 +143,7 @@ module fes_sh4_tb;
         .holly_frame_accept(unused_holly_outputs[49]),
         .holly_frame_done(unused_holly_outputs[46]), .holly_scene_fault(unused_holly_outputs[45]),
         .holly_frame_ready(1'b0), .holly_frame_x(unused_holly_outputs[44:35]),
-        .holly_primitive_count(unused_holly_outputs[34:25]), .holly_frame_y(unused_holly_outputs[24:16]),
+        .holly_primitive_count({unused_count_high,unused_holly_outputs[34:25]}), .holly_frame_y(unused_holly_outputs[24:16]),
         .holly_frame_color(unused_holly_outputs[15:0]),
         .pvr_mem_valid, .pvr_mem_write, .pvr_mem_pio, .pvr_mem_last, .pvr_mem_address, .pvr_mem_mask,
         .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,

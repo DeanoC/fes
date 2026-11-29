@@ -37,7 +37,8 @@ module fes_sh4_bram_system #(
     output logic        pvr_accept,
     output logic        holly_frame_valid, holly_frame_accept, holly_frame_done, holly_scene_fault,
     input  logic        holly_frame_ready,
-    output logic [9:0]  holly_frame_x, holly_primitive_count,
+    output logic [9:0]  holly_frame_x,
+    output logic [19:0] holly_primitive_count,
     output logic [8:0]  holly_frame_y,
     output logic [15:0] holly_frame_color,
     output logic        pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last,
@@ -453,19 +454,21 @@ module fes_sh4_bram_system #(
         logic [3:0] writer_mask;
         logic [31:0] writer_data;
         logic [4:0] completed_lists;
-        logic [9:0] submitted_primitives;
-        logic [31:0] isp_base, opb_init, parameter_bytes;
+        logic [19:0] submitted_primitives;
+        logic scene_valid, scene_write, select_scene, held_scene;
+        logic [22:0] scene_address;
+        logic [31:0] scene_wdata;
+        logic [23:0] next_opb, itp;
         logic [3:0] render_context;
         assign ta_selected = pvr_address[28:23] inside {6'h20, 6'h24};
         assign direct_selected = pvr_address[28:23] inside {6'h22, 6'h23, 6'h26, 6'h27};
         assign pvr_target_ready = ta_selected ? renderer_ready : direct_selected ? direct_ready : pvr_ready;
         assign render_events = {completed_lists[4], 10'b0, completed_lists[3:0], 4'b0,
                                 {3{holly_frame_done}}};
-        // OPB lists live outside the opaque geometry store. An external
-        // memory model can supply full list pointers while the RTL rasterizes.
+        // Publish the TA allocation cursors on parameter or OPB allocation.
         assign ta_progress = pvr_ta_progress || renderer_progress;
-        assign ta_next_opb = pvr_ta_progress ? pvr_ta_next_opb : opb_init;
-        assign ta_itp_current = pvr_ta_progress ? pvr_ta_itp_current : isp_base + parameter_bytes;
+        assign ta_next_opb = pvr_ta_progress ? pvr_ta_next_opb : {8'd0,next_opb};
+        assign ta_itp_current = pvr_ta_progress ? pvr_ta_itp_current : {8'd0,itp};
         assign holly_frame_accept = holly_frame_valid && pixel_ready && holly_frame_ready;
 
         // CPU/DMA, direct uploads, the sampler and framebuffer writes
@@ -476,22 +479,24 @@ module fes_sh4_bram_system #(
                                writer_valid && !pvr_port_valid && !select_direct;
         assign select_texture = port_held ? held_texture :
                                 texture_valid && !writer_valid && !pvr_port_valid && !select_direct;
-        assign pvr_mem_valid = select_writer ? writer_valid :
+        assign select_scene = port_held ? held_scene :
+                              scene_valid && !pvr_port_valid && !select_direct && !select_texture && !select_writer;
+        assign pvr_mem_valid = select_scene ? scene_valid : select_writer ? writer_valid :
                                select_texture ? texture_valid :
                                select_direct ? pvr_valid : pvr_port_valid;
-        assign pvr_mem_write = select_writer || select_direct || (!select_texture && pvr_port_write);
-        assign pvr_mem_pio = !select_writer && !select_texture && !select_direct && pvr_port_pio;
-        assign pvr_mem_last = select_writer || select_texture || (select_direct ? pvr_last : pvr_port_last);
-        assign pvr_mem_address = select_writer ? writer_address :
+        assign pvr_mem_write = select_scene ? scene_write : select_writer || select_direct || (!select_texture && pvr_port_write);
+        assign pvr_mem_pio = !select_scene && !select_writer && !select_texture && !select_direct && pvr_port_pio;
+        assign pvr_mem_last = select_scene || select_writer || select_texture || (select_direct ? pvr_last : pvr_port_last);
+        assign pvr_mem_address = select_scene ? {6'h0a,scene_address} : select_writer ? writer_address :
                                  select_texture ? texture_address :
                                  select_direct ? {5'h04 + 5'(pvr_lmmode), pvr_address[23:0]} : pvr_port_address;
-        assign pvr_mem_mask = select_writer ? writer_mask :
+        assign pvr_mem_mask = select_scene ? 4'hf : select_writer ? writer_mask :
                               (select_texture || select_direct) ? 4'hf : pvr_port_mask;
-        assign pvr_mem_wdata = select_writer ? writer_data : select_direct ? pvr_data : pvr_port_wdata;
+        assign pvr_mem_wdata = select_scene ? scene_wdata : select_writer ? writer_data : select_direct ? pvr_data : pvr_port_wdata;
         assign writer_ready = select_writer && pvr_mem_ready;
         assign texture_ready = select_texture && pvr_mem_ready;
         assign direct_ready = select_direct && pvr_mem_ready;
-        assign pvr_port_ready = !select_writer && !select_texture && !select_direct && pvr_mem_ready;
+        assign pvr_port_ready = !select_scene && !select_writer && !select_texture && !select_direct && pvr_mem_ready;
 
         // The linear and interleaved apertures alias the same words. Raw TA
         // direct writes bypass this port and invalidate the cache on acceptance.
@@ -506,12 +511,14 @@ module fes_sh4_bram_system #(
             if (reset) begin
                 port_held <= 0;
                 held_writer <= 0;
+                held_scene <= 0;
                 held_texture <= 0;
                 held_direct <= 0;
                 texture_half_offset <= 1;
             end else begin
                 port_held <= pvr_mem_valid && !pvr_mem_ready;
                 held_writer <= select_writer;
+                held_scene <= select_scene;
                 held_texture <= select_texture;
                 held_direct <= select_direct;
                 if (pvr_render_update && pvr_render_word == 7'h20)
@@ -521,9 +528,7 @@ module fes_sh4_bram_system #(
 
         always_ff @(posedge clk) begin
             if (reset) begin
-                isp_base <= 0;
                 render_context <= 0;
-                opb_init <= 0;
                 holly_primitive_count <= 0;
             end else begin
                 if (frame_begin)
@@ -531,10 +536,6 @@ module fes_sh4_bram_system #(
                 if (pvr_render_update) begin
                     if (pvr_render_word == 7'h08)
                         render_context <= pvr_render_data[23:20];
-                    if (pvr_render_word == 7'h4a)
-                        isp_base <= pvr_render_data;
-                    if (pvr_render_word == 7'h59)
-                        opb_init <= pvr_render_data;
                 end
             end
         end
@@ -542,11 +543,14 @@ module fes_sh4_bram_system #(
         fes_holly_frame frame (
             .clk, .reset, .ta_reset(pvr_soft_reset[0]),
             .list_init(pvr_render_update && pvr_render_word == 7'h51),
-            .list_context(isp_base[23:20]), .render_context,
+            .render_context,
             .start(pvr_render_update && pvr_render_word == 7'h05),
             .ta_valid(pvr_valid && ta_selected), .ta_last(pvr_last),
             .ta_ready(renderer_ready), .ta_data(pvr_data), .list_done(completed_lists),
-            .parameter_progress(renderer_progress), .parameter_bytes,
+            .parameter_progress(renderer_progress), .next_opb, .itp,
+            .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
+            .scene_valid, .scene_write, .scene_address, .scene_wdata,
+            .scene_ready(select_scene && pvr_mem_ready), .scene_rdata(pvr_mem_rdata),
             .primitive_count(submitted_primitives), .fault(holly_scene_fault),
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
             .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,

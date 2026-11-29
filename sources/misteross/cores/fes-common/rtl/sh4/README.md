@@ -773,9 +773,8 @@ an 8 MiB VRAM pool shared across both VRAM apertures. It checks the RTL
 writes against the rendered pixels without populating the framebuffer
 itself. The internal fit leaves VRAM on the external memory interface.
 
-The fixed-size renderer implements a flat opaque subset and a single
-512-triangle store. Its internal parameter pointer counts reconstructed
-opaque parameters. The external PVR memory interface can still supply
-hardware object-list pointers for experiments that model the whole VRAM
-layout. Region arrays, other pixel formats, texturing, blending and board
-scanout remain outside this diagnostic.
+The internal renderer stores the TA polygon parameters and per-tile object
+lists in the same 8 MiB VRAM as textures, the BIOS region array and the
+framebuffer. On the DE25 this is FPGA-side LPDDR4. The TA reports its
+parameter and additional-block cursors through TA_ITP_CURRENT and
+TA_NEXT_OPB. See the Holly RTL README for supported polygon formats.

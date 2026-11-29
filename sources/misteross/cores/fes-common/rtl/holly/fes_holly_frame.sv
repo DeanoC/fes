@@ -1,18 +1,24 @@
-// Tile frame renderer. Store complete TA triangles, then visit each tile
-// and stream its RGB565 pixels with explicit screen-space coordinates.
 module fes_holly_frame #(
     parameter int TILES_X = 20,
     parameter int TILES_Y = 15
 ) (
     input  logic clk, reset, ta_reset, list_init, start,
-    input  logic [3:0] list_context, render_context,
+    input  logic [3:0] render_context,
     input  logic ta_valid, ta_last,
     output logic ta_ready,
     input  logic [31:0] ta_data,
     output logic [4:0] list_done,
     output logic parameter_progress,
-    output logic [31:0] parameter_bytes,
-    output logic [9:0] primitive_count,
+    output logic [23:0] itp, next_opb,
+    input logic reg_valid,
+    input logic [6:0] reg_word,
+    input logic [31:0] reg_data,
+    output logic scene_valid, scene_write,
+    output logic [22:0] scene_address,
+    output logic [31:0] scene_wdata,
+    input logic scene_ready,
+    input logic [31:0] scene_rdata,
+    output logic [19:0] primitive_count,
     output logic frame_begin, frame_valid, frame_done, fault,
     input  logic frame_ready, texture_half_offset, texture_invalidate, texture_write,
     input  logic [22:2] texture_write_word,
@@ -24,31 +30,34 @@ module fes_holly_frame #(
     output logic [8:0] frame_y,
     output logic [15:0] frame_color
 );
-    typedef enum logic [3:0] {
-        COLLECT, CLEAR_TILE, FETCH_TRIANGLE, POSITION, BOUNDS, ISSUE,
-        READ_PIXEL, OUTPUT_PIXEL
-    } state_t;
+    typedef enum logic [3:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, READ_PIXEL, OUTPUT_PIXEL} state_t;
     state_t state;
     logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
-    logic ta_idle, decoder_ready, decoder_valid, triangle_valid, triangle_ready;
-    logic [184:0] triangle, stored;
-    logic [2:1][31:0] triangle_argb, stored_argb;
+    logic ta_idle, decoder_ready, decoder_valid;
+    logic [184:0] stored;
+    logic [2:1][31:0] stored_argb;
     logic [107:0] stored_uv;
-    logic [67:0] material, stored_material;
-    logic signed [2:0][17:0] triangle_u, triangle_v;
-    // TA_ISP_BASE and PARAM_BASE independently select the two outstanding
-    // parameter regions. Reinitializing the next region must preserve the
-    // completed lists waiting for STARTRENDER in the other region.
-    (* ramstyle = "M20K, no_rw_check" *) logic [424:0] scene [1024];
-    logic [1:0] context_valid, init_matches, render_matches;
-    logic [3:0] context_tags [2];
-    logic [3:0] pending_list_context, pending_render_context, init_context;
-    logic init_bank, submit_bank, render_bank;
-    logic [9:0] counts [2];
-    logic [9:0] submit_count, selected_count, render_count;
-    logic [9:0] cursor;
-    logic [4:0] tile_x, pixel_x, pixel_y;
-    logic [3:0] tile_y;
+    logic [67:0] stored_material;
+    logic [3:0] pending_render_context;
+    logic [19:0] counts [8];
+    logic [5:0] tile_x, tile_y;
+    logic [4:0] pixel_x,pixel_y;
+    typedef struct packed {
+        logic [22:0] ol_base, ol_limit, isp_base, isp_limit, opb_init;
+        logic [5:0] clip_x, clip_y;
+        logic [20:0] alloc;
+    } allocation_t;
+    allocation_t programmed, pending;
+    logic [22:0] region_base, pending_region;
+    logic [2:0] submit_context;
+    logic six_words,pending_six,continuation,continue_pending;
+    logic strip_valid, strip_ready, textured, bin_idle, bin_fault, bin_valid, bin_write;
+    logic [2:0] list,read_vertex,read_field;
+    logic [3:0] strip_size;
+    logic [7:0][15:0] vx,vy;
+    logic [31:0] isp,tsp,tcw,vertex_word;
+    logic [22:0] bin_address,region_address;
+    logic region_valid,clear_tile,draw,write_tile,region_done,region_fault,accepted;
     logic [2:0] x_below, x_above, y_below, y_above, in_range;
     logic outside_tile;
     logic signed [2:0][17:0] local_x, local_y;
@@ -57,43 +66,46 @@ module fes_holly_frame #(
     logic [1:0] tile_cmd;
     logic [23:0] unused_pixel_depth;
 
-    assign init_context = list_init ? list_context : pending_list_context;
-    for (genvar bank = 0; bank < 2; ++bank) begin : contexts
-        assign init_matches[bank] = context_valid[bank] && context_tags[bank] == init_context;
-        assign render_matches[bank] = context_valid[bank] && context_tags[bank] == pending_render_context;
-    end
-    assign init_bank = |init_matches ? init_matches[1] : !submit_bank;
-    assign submit_count = counts[submit_bank];
-    assign selected_count = |render_matches ? counts[render_matches[1]] : 10'd0;
-    assign primitive_count = frame_begin ? selected_count : render_count;
-    assign reset_lists = state == COLLECT && (list_init || init_pending);
-    assign decoder_valid = ta_valid && state == COLLECT && !reset_lists &&
-                           !(start_pending && ta_idle);
-    assign ta_ready = decoder_ready && state == COLLECT && !reset_lists &&
-                      !(start_pending && ta_idle);
-    assign triangle_ready = state == COLLECT && !ta_reset && !reset_lists;
-    assign fault = ta_fault || frame_fault;
-    assign frame_begin = !reset && state == COLLECT && start_pending && ta_idle && !reset_lists;
-
+    assign continuation = reg_valid && reg_word == 7'h58 && reg_data[31];
+    assign reset_lists = state == COLLECT && bin_idle && (init_pending || continue_pending);
+    assign decoder_valid = ta_valid && state == COLLECT && bin_idle && !reset_lists && !list_init && !continuation && !(start_pending && ta_idle);
+    assign ta_ready = decoder_ready && state == COLLECT && bin_idle && !reset_lists && !list_init && !continuation && !(start_pending && ta_idle);
+    assign fault = ta_fault || bin_fault || region_fault || frame_fault;
+    assign frame_begin = !reset && state == COLLECT && start_pending && ta_idle && bin_idle && !reset_lists && !list_init && !continuation;
+    assign primitive_count = counts[pending_render_context[2:0]];
+    assign scene_valid = bin_valid || region_valid;
+    assign scene_address = bin_valid ? bin_address : region_address;
+    assign scene_write = bin_valid && bin_write;
     fes_holly_ta decoder (
-        .clk, .reset(reset || ta_reset || reset_lists), .valid(decoder_valid), .last(ta_last),
-        .ready(decoder_ready), .idle(ta_idle), .data(ta_data),
-        .triangle_valid, .triangle_ready, .triangle, .material, .triangle_argb, .triangle_u, .triangle_v, .list_done,
-        .fault(ta_fault), .parameter_progress, .parameter_bytes
+        .clk,.reset(reset || ta_reset || reset_lists),.valid(decoder_valid),.last(ta_last),
+        .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
+        .strip_size,.list,.textured,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.list_done,.fault(ta_fault)
     );
-
-    // The first Gouraud color occupies the material's modulation-color field.
-    always_ff @(posedge clk) begin
-        if (triangle_valid && triangle_ready && !submit_count[9])
-            scene[{submit_bank, submit_count[8:0]}] <= {material, triangle_argb, triangle_u, triangle_v, triangle};
-        if (state == FETCH_TRIANGLE)
-            {stored_material, stored_argb, stored_uv, stored} <= scene[{render_bank, cursor[8:0]}];
-    end
+    fes_holly_bin binning (
+        .clk,.reset(reset || ta_reset),.init(reset_lists && init_pending),
+        .continuation(reset_lists && continue_pending),
+        .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),
+        .isp_limit(pending.isp_limit), .opb_init(pending.opb_init), .clip_x(pending.clip_x),
+        .clip_y(pending.clip_y), .alloc(pending.alloc),.strip_valid,.strip_ready,.strip_size,.list,.textured,
+        .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.idle(bin_idle),.fault(bin_fault),
+        .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
+        .wdata(scene_wdata),.ready(scene_ready),.rdata(scene_rdata)
+    );
+    fes_holly_region regions (
+        .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
+        .six_words(pending_six),.valid(region_valid),.address(region_address),.ready(scene_ready),
+        .rdata(scene_rdata),.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
+        .accepted,.tile_x,.tile_y,.triangle(stored),.material(stored_material),.argb(stored_argb),
+        .u(stored_uv[107:54]),.v(stored_uv[53:0])
+    );
+    assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready) ||
+                      (state == BOUNDS && outside_tile) ||
+                      (state == OUTPUT_PIXEL && frame_valid && frame_ready && (&pixel_x) && (&pixel_y));
 
     for (genvar i = 0; i < 3; ++i) begin : vertex
         always_ff @(posedge clk) if (state == POSITION) begin
-            local_x[i] <= 18'($signed(stored[16*i+:16])) - $signed({4'b0, tile_x, 9'b0});
-            local_y[i] <= 18'($signed(stored[48+16*i+:16])) - $signed({5'b0, tile_y, 9'b0});
+            local_x[i] <= 18'($signed(stored[16*i+:16])) - $signed({3'b0, tile_x, 9'b0});
+            local_y[i] <= 18'($signed(stored[48+16*i+:16])) - $signed({3'b0, tile_y, 9'b0});
         end
         assign local_x16[i] = local_x[i][15:0];
         assign local_y16[i] = local_y[i][15:0];
@@ -108,8 +120,8 @@ module fes_holly_frame #(
 
     assign tile_cmd_valid = !reset && (state inside {CLEAR_TILE, ISSUE, READ_PIXEL});
     assign tile_cmd = state == ISSUE ? 2'd1 : state == READ_PIXEL ? 2'd2 : 2'd0;
-    assign frame_x = {tile_x, pixel_x};
-    assign frame_y = {tile_y, pixel_y};
+    assign frame_x = {tile_x[4:0], pixel_x};
+    assign frame_y = {tile_y[3:0], pixel_y};
     assign frame_valid = state == OUTPUT_PIXEL && tile_pixel_valid;
     assign tile_pixel_ready = state == OUTPUT_PIXEL && frame_ready;
 
@@ -131,87 +143,79 @@ module fes_holly_frame #(
             state <= COLLECT;
             start_pending <= 0;
             init_pending <= 0;
-            submit_bank <= 0;
-            render_bank <= 0;
-            render_count <= 0;
-            counts[0] <= 0;
-            counts[1] <= 0;
-            context_valid <= 2'b01;
-            context_tags[0] <= 0;
-            context_tags[1] <= 0;
+            continue_pending <= 0;
+            six_words <= 0;
             frame_fault <= 0;
+            for (int i=0;i<8;i++) counts[i] <= 0;
         end else begin
+            if (reg_valid) case (reg_word)
+                7'h0b: region_base <= reg_data[22:0];
+                7'h1f: six_words <= reg_data[21];
+                7'h49: programmed.ol_base <= reg_data[22:0];
+                7'h4a: programmed.isp_base <= reg_data[22:0];
+                7'h4b: programmed.ol_limit <= reg_data[22:0];
+                7'h4c: programmed.isp_limit <= reg_data[22:0];
+                7'h4f: {programmed.clip_y,programmed.clip_x} <= {reg_data[21:16],reg_data[5:0]};
+                7'h50: programmed.alloc <= reg_data[20:0];
+                7'h59: programmed.opb_init <= reg_data[22:0];
+                default: ;
+            endcase
             if (start) begin
                 start_pending <= 1;
                 pending_render_context <= render_context;
-            end
-            if (list_init && state != COLLECT) begin
-                init_pending <= 1;
-                pending_list_context <= list_context;
+                pending_region <= region_base;
+                pending_six <= six_words;
             end
             if (reset_lists) begin
                 init_pending <= 0;
-                submit_bank <= init_bank;
-                counts[init_bank] <= 0;
-                context_valid[init_bank] <= 1;
-                context_tags[init_bank] <= init_context;
-                frame_fault <= 0;
-            end else if (triangle_valid && triangle_ready) begin
-                if (!submit_count[9])
-                    counts[submit_bank] <= submit_count + 1'b1;
-                else
-                    frame_fault <= 1;
+                continue_pending <= 0;
+                if (init_pending) begin
+                    counts[pending.isp_base[22:20]] <= 0;
+                    submit_context <= pending.isp_base[22:20];
+                end
             end
-
+            if (list_init || continuation) begin
+                if ((init_pending || continue_pending) && !reset_lists) frame_fault <= 1;
+                pending <= programmed;
+                init_pending <= list_init;
+                continue_pending <= continuation;
+            end
+            if (strip_ready) counts[submit_context] <= counts[submit_context] + 20'(strip_size) - 2;
             case (state)
                 COLLECT: if (frame_begin) begin
                     start_pending <= start;
-                    render_bank <= render_matches[1];
-                    render_count <= selected_count;
-                    tile_x <= 0;
-                    tile_y <= 0;
-                    state <= CLEAR_TILE;
+                    state <= REGIONS;
                 end
-                CLEAR_TILE: if (tile_cmd_ready) begin
-                    cursor <= 0;
-                    pixel_x <= 0;
-                    pixel_y <= 0;
-                    state <= render_count == 0 ? READ_PIXEL : FETCH_TRIANGLE;
+                REGIONS: if (region_done) begin
+                    frame_done <= 1;
+                    state <= COLLECT;
+                end else if (clear_tile || draw || write_tile) begin
+                    if (32'(tile_x) >= TILES_X || 32'(tile_y) >= TILES_Y) frame_fault <= 1;
+                    if (clear_tile) state <= CLEAR_TILE;
+                    else if (draw) state <= POSITION;
+                    else begin
+                        pixel_x <= 0;
+                        pixel_y <= 0;
+                        state <= READ_PIXEL;
+                    end
                 end
-                FETCH_TRIANGLE: state <= POSITION;
+                CLEAR_TILE: if (tile_cmd_ready) state <= REGIONS;
                 POSITION: state <= BOUNDS;
-                BOUNDS: if (!outside_tile && (&in_range)) begin
-                    state <= ISSUE;
-                end else begin
-                    if (!outside_tile)
-                        frame_fault <= 1;
-                    cursor <= cursor + 1'b1;
-                    state <= cursor + 10'd1 == render_count ? READ_PIXEL : FETCH_TRIANGLE;
-                end
-                ISSUE: if (tile_cmd_ready) begin
-                    cursor <= cursor + 1'b1;
-                    state <= cursor + 10'd1 == render_count ? READ_PIXEL : FETCH_TRIANGLE;
-                end
+                BOUNDS: if (outside_tile) state <= REGIONS;
+                        else if (&in_range) state <= ISSUE;
+                        else frame_fault <= 1;
+                ISSUE: if (tile_cmd_ready) state <= REGIONS;
                 READ_PIXEL: if (tile_cmd_ready)
                     state <= OUTPUT_PIXEL;
                 OUTPUT_PIXEL: if (frame_valid && frame_ready) begin
                     pixel_x <= pixel_x + 1'b1;
                     if (&pixel_x)
                         pixel_y <= pixel_y + 1'b1;
-                    if (&pixel_x && &pixel_y) begin
-                        state <= CLEAR_TILE;
-                        if (tile_x == 5'(TILES_X-1)) begin
-                            tile_x <= 0;
-                            tile_y <= tile_y + 1'b1;
-                            if (tile_y == 4'(TILES_Y-1)) begin
-                                frame_done <= 1;
-                                state <= COLLECT;
-                            end
-                        end else tile_x <= tile_x + 1'b1;
-                    end else state <= READ_PIXEL;
+                    state <= (&pixel_x && &pixel_y) ? REGIONS : READ_PIXEL;
                 end
                 default: state <= COLLECT;
             endcase
         end
     end
+    wire unused_fields = &{1'b0, reg_data[30:23]};
 endmodule

@@ -2,6 +2,8 @@
 #include "Vfes_holly_frame.h"
 
 #include <cstdint>
+#include <cstring>
+#include <string>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -11,7 +13,22 @@ namespace {
 constexpr unsigned width = 640, height = 480;
 constexpr uint32_t vram_base = 0x04000000, vram_size = 8 * 1024 * 1024;
 
+std::vector<uint8_t> vram(vram_size);
+unsigned clocks = 0;
+uint32_t linear_word(unsigned address) {
+    return ((address & 0x3ffffc) << 1) | ((address >> 20) & 4);
+}
+void write_word(unsigned address, uint32_t value) {
+    std::memcpy(&vram.at(linear_word(address)), &value, 4);
+}
 void tick(Vfes_holly_frame& renderer) {
+    renderer.scene_ready = ++clocks % 5 != 0;
+    renderer.eval();
+    if (renderer.scene_valid && renderer.scene_ready) {
+        if (renderer.scene_write) write_word(renderer.scene_address, renderer.scene_wdata);
+        else std::memcpy(&renderer.scene_rdata, &vram.at(linear_word(renderer.scene_address)), 4);
+        renderer.eval();
+    }
     renderer.clk = 1;
     renderer.eval();
     renderer.clk = 0;
@@ -20,16 +37,14 @@ void tick(Vfes_holly_frame& renderer) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2 && argc != 3) {
-        std::cerr << "Usage: frame_replay frame.rgb565 [vram64.bin] < packets.hex\n";
+    if (argc != 2 && argc != 3 && argc != 10) {
+        std::cerr << "Usage: frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc]] < packets.hex\n";
         return 1;
     }
 
     try {
-        std::vector<uint8_t> vram;
-        if (argc == 3) {
+        if (argc >= 3) {
             std::ifstream input(argv[2], std::ios::binary);
-            vram.resize(vram_size);
             if (!input.read(reinterpret_cast<char*>(vram.data()), vram.size()) ||
                 input.peek() != std::char_traits<char>::eof())
                 throw std::runtime_error("Expected an 8 MiB VRAM image in 64-bit aperture order");
@@ -39,7 +54,6 @@ int main(int argc, char** argv) {
         renderer.reset = 1;
         renderer.ta_reset = 0;
         renderer.list_init = 0;
-        renderer.list_context = 0;
         renderer.render_context = 0;
         renderer.start = 0;
         renderer.ta_valid = 0;
@@ -55,11 +69,36 @@ int main(int argc, char** argv) {
         renderer.reset = 0;
         renderer.eval();
 
+        // Raw TA streams do not carry PVR register writes. A full capture can
+        // supply the BIOS layout; packet-only fixtures use a single region per tile.
+        uint32_t isp = 0x400000, region = 0x5e0000, ol = 0x580000;
+        uint32_t ol_limit = 0x5dffff, isp_limit = 0x57ffff, overflow = 0x5a0000, alloc = 0x303;
+        if (argc == 10) {
+            uint32_t* fields[] = {&isp,&region,&ol,&ol_limit,&isp_limit,&overflow,&alloc};
+            for (int i=0;i<7;++i) *fields[i] = std::stoul(argv[i+3], nullptr, 0);
+        } else {
+            for (unsigned tile=0;tile<300;++tile) {
+                unsigned p=region+tile*24;
+                write_word(p, (tile==299 ? 0x80000000 : 0) | ((tile/20)<<8) | ((tile%20)<<2));
+                for (unsigned i=1;i<=5;++i) write_word(p+4*i,0x80000000);
+                write_word(p+4, ol+tile*128);
+                write_word(p+12, ol+(300+tile)*128);
+            }
+        }
+        auto reg = [&](unsigned word, uint32_t value) {
+            renderer.reg_valid=1; renderer.reg_word=word; renderer.reg_data=value;
+            tick(renderer); renderer.reg_valid=0;
+        };
+        reg(0x49,ol); reg(0x4a,isp); reg(0x4b,ol_limit); reg(0x4c,isp_limit);
+        reg(0x59,overflow); reg(0x50,alloc); reg(0x4f,0xe0013);
+        reg(0x0b,region); reg(0x1f,1<<21);
+        renderer.render_context = isp >> 20;
+        renderer.list_init=1; tick(renderer); renderer.list_init=0; renderer.eval();
         unsigned words = 0;
         std::cin >> std::hex;
         for (uint32_t data; std::cin >> data; ++words) {
             for (unsigned wait = 0; !renderer.ta_ready; ++wait) {
-                if (wait == 128 || renderer.fault)
+                if (wait == 1000000 || renderer.fault)
                     throw std::runtime_error("TA input stopped");
                 tick(renderer);
             }
@@ -86,7 +125,7 @@ int main(int argc, char** argv) {
             if (renderer.texture_valid && renderer.texture_ready) {
                 ++texture_reads;
                 const uint32_t address = renderer.texture_address;
-                if (vram.empty())
+                if (argc < 3)
                     throw std::runtime_error("Textured replay requires a VRAM image");
                 if (address < vram_base || address > vram_base + vram_size - 4 || address % 4)
                     throw std::runtime_error("Invalid texture read address");

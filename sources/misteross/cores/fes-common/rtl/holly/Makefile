@@ -8,12 +8,14 @@ TOP ?= fes_holly_opaque
 RTL := fes_holly_tile.sv fes_holly_triangle.sv fes_holly_opaque.sv fes_holly_texture.sv fes_holly_texture_cache.sv fes_holly_framebuffer.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test test-tile test-opaque test-framebuffer test-texture test-gouraud ta-replay-model frame-replay-model fit
-test: test-tile test-opaque test-framebuffer test-texture test-gouraud
+.PHONY: test test-tile test-opaque test-framebuffer test-texture test-gouraud test-bin ta-replay-model frame-replay-model fit
+test: test-tile test-opaque test-framebuffer test-texture test-gouraud test-bin
 
-test-texture test-gouraud: RTL += fes_holly_ta.sv fes_holly_frame.sv
+test-bin: RTL += fes_holly_bin.sv
 
-test-tile test-opaque test-framebuffer test-texture test-gouraud: test-%:
+test-texture test-gouraud: RTL += fes_holly_coords.sv fes_holly_bin.sv fes_holly_region.sv fes_holly_ta.sv fes_holly_frame.sv
+
+test-tile test-opaque test-framebuffer test-texture test-gouraud test-bin: test-%:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv
@@ -27,7 +29,7 @@ ta-replay-model:
 frame-replay-model:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_holly_frame \
-		--Mdir "$(BUILD)/frame-replay" $(RTL) fes_holly_ta.sv fes_holly_frame.sv "$(abspath frame_replay.cpp)"
+		--Mdir "$(BUILD)/frame-replay" $(RTL) fes_holly_coords.sv fes_holly_bin.sv fes_holly_region.sv fes_holly_ta.sv fes_holly_frame.sv "$(abspath frame_replay.cpp)"
 
 fit:
 	mkdir -p "$(BUILD)/fit"

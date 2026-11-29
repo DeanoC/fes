@@ -28,10 +28,13 @@ The setup is a fixed-point subset. The PowerVR's edge and depth setup
 precision, additional depth modes and tile lists require further work. Native FP32 DSPs are suitable
 for setup operations where their result matches the PowerVR behavior.
 The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
-the SH-4 store queues, channel-2 and Sort-DMA streams. Two M20K parameter buffers retain
-the scenes for the TA's ISP write context and the core's independently
-selected render context. TA soft reset clears the parser while the
-completed parameter buffers remain available to the rasterizer. Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
+the SH-4 store queues, channel-2 and Sort-DMA streams. The TA writes ISP/TSP instructions and vertex strips to the
+32-bit VRAM aperture at TA_ISP_BASE. For each intersecting tile it appends
+a strip pointer and six-bit triangle mask to the programmed list's object
+pointer block. A full block links to an additional block allocated from
+TA_NEXT_OPB. STARTRENDER walks the BIOS region array and fetches the
+referenced strips using PARAM_BASE. The current strip is buffered on chip.
+Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
 flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
 twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs
@@ -41,9 +44,7 @@ perspective calculation runs. A 256-word M20K cache holds 32-bit words
 from the 64-bit VRAM aperture. Accepted VRAM writes invalidate their cache
 set through either aperture. Raw TA uploads invalidate all lines. The cache
 registers the hit decision after checking concurrent writes. It can accept
-the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The scene
-entry retains the UVs and three vertex colors, with the first color in the
-material’s modulation-color field. For each
+the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights
 before RGB565 conversion. Translucent flat untextured strips blend the last vertex’s packed ARGB for each triangle. Translucent untextured packed Gouraud strips also
 interpolate vertex alpha and blend the ARGB result directly into the tile. For textured Gouraud polygons, the sampler uses
@@ -75,7 +76,11 @@ TA words and packet boundaries to the RTL ingress and captures the native
 frame stream as RGB565. No decoded triangle attributes travel across its
 host interface. For textured captures, pass a second argument containing
 the 8 MiB VRAM image in 64-bit aperture order. The replay reports render
-cycles and accepted external texture read beats. It uses the reset setting
+cycles and accepted external texture read beats. After the VRAM path, seven
+optional integer arguments select the captured register layout in this order:
+TA_ISP_BASE, REGION_BASE, TA_OL_BASE, TA_OL_LIMIT, TA_ISP_LIMIT,
+TA_NEXT_OPB_INIT and TA_ALLOC_CTRL. Without those arguments the replay sets
+up a 20×15 region array in VRAM for a standalone packet fixture. It uses the reset setting
 for the bilinear half-texel offset.
 
 The fit uses the shared Quartus Pro lease and targets 200 MHz on

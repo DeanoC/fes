@@ -8,8 +8,8 @@ module fes_holly_gouraud_tb;
     logic [31:0] ta_data = 0;
     logic [4:0] list_done;
     logic parameter_progress;
-    logic [31:0] parameter_bytes;
-    logic [9:0] primitive_count;
+`include "fes_holly_scene_tb.svh"
+    logic [19:0] primitive_count;
     logic frame_begin, frame_valid, frame_done, fault;
     logic frame_ready, texture_half_offset = 1, texture_valid, texture_ready;
     logic texture_invalidate = 0, texture_write = 0;
@@ -44,7 +44,7 @@ module fes_holly_gouraud_tb;
             assert (!fault && !texture_valid);
             if (parameter_progress) begin
                 progress <= progress + 1;
-                assert (parameter_bytes == (progress < 2 ? (progress+1)*60 : 196 + (progress-2)*76));
+                assert (32'(itp) == (progress < 2 ? (progress+1)*60 : 196 + (progress-2)*76));
             end
             if (|list_done) begin
                 assert (list_done == (lists == 0 ? 5'b00001 : 5'b00100));
@@ -108,6 +108,7 @@ module fes_holly_gouraud_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
+        configure_scene(2);
         // Three-vertex group limit forces the TA to retain the last two vertices.
         packet('{32'h80800002, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
         packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, COLOR_0, 0});
