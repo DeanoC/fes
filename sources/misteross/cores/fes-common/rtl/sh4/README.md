@@ -717,8 +717,9 @@ Run `make gdrom-boot-test BIOS_ROM=/path/to/bios.bin` with GNU SH-4 binutils
 and `genisoimage` for a cold disc boot through the Japanese v1.004 retail
 BIOS. The test generates a virtual GD-ROM with a data track at FAD 45150,
 with the executable at LBA 450000 to meet the retail BIOS location check.
-It starts the simulated AICA clock at 2026-12-01 14:00 for automatic boot
-through the retail BIOS.
+It starts the simulated AICA clock at 2026-12-01 14:00 and seeds the same
+date in the diagnostic flash settings for automatic boot through the
+retail BIOS.
 It uses the caller's ROM for the license block and its own assembly bootstrap
 and program. The simulator checks retirement at the program's entry
 address, all 3,076 loaded bytes, and the program's RAM signature. The

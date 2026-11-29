@@ -1,9 +1,11 @@
 """Build private diagnostic media and verify the retail BIOS boots its payload."""
 
 import argparse
+import binascii
 import hashlib
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 
@@ -12,6 +14,30 @@ SECTOR = 2048
 HIGH_DENSITY_LBA = 45000
 PAYLOAD_LBA = 450000
 BIOS_SHA256 = "fa3d4fc69c9cc7435c2e03fdc082dce620331ed63f9cd66927a114e80af2e2b6"
+
+
+def make_flash(rtc_seconds):
+    flash = bytearray(b"\xff" * (128 * 1024))
+    factory_record = b"00000Dreamcast  "
+    for offset in (0x1a000, 0x1a0a0):
+        flash[offset:offset + len(factory_record)] = factory_record
+
+    signature = b"KATANA_FLASH____"
+    user_partition = 0x1c000
+    for index, offset in enumerate((user_partition, 0x10000, 0), start=2):
+        header = signature + bytes((index, 0))
+        flash[offset:offset + len(header)] = header
+
+    # The BIOS checks AICA time against the last configured time in flash.
+    # Configure the first user block (logical block 5) and allocate it in the bitmap.
+    block_size = 64
+    block = bytearray(b"\xff" * block_size)
+    struct.pack_into("<HIBBBB", block, 0, 5, rtc_seconds, 0, 0, 0, 1)
+    struct.pack_into("<H", block, block_size - 2, binascii.crc_hqx(block[:-2], 0xffff) ^ 0xffff)
+    first_block = user_partition + block_size
+    flash[first_block:first_block + block_size] = block
+    flash[len(flash) - block_size] = 0x7f
+    return flash
 
 
 def make_image(bios, payload, stage, iso_tool, output):
@@ -81,6 +107,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
     parser.add_argument("bios", type=Path)
+    parser.add_argument("--rtc-seconds", type=int, required=True)
     parser.add_argument("--iso-tool", default="genisoimage")
     parser.add_argument("--cycles", default="7000000000")
     args = parser.parse_args()
@@ -90,13 +117,15 @@ def main():
         parser.error("the fixture requires the Japanese retail v1.004 BIOS")
 
     image = build / "gdrom-boot.img"
+    flash = build / "gdrom-boot-flash.bin"
     payload = build / "gdrom_boot_payload.bin"
     make_image(firmware, payload.read_bytes(), (build / "gdrom_bootstrap.bin").read_bytes(),
                args.iso_tool, image)
+    flash.write_bytes(make_flash(args.rtc_seconds))
     model = build / "bios-lpddr4"
     env = {**os.environ, "BIOS_GDROM_IMAGE": str(image), "BIOS_GDROM_HIGH_DENSITY": "1",
            "BIOS_GDROM_TRACE": "1", "BIOS_BOOT_PAYLOAD": str(payload), "BIOS_FRAMES": "0"}
-    status = subprocess.run([model / "Vfes_de25_dreamcast_system", bios, args.cycles],
+    status = subprocess.run([model / "Vfes_de25_dreamcast_system", bios, args.cycles, flash],
                             cwd=model, env=env, check=False)
     raise SystemExit(status.returncode)
 
