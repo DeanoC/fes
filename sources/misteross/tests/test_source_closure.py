@@ -85,6 +85,16 @@ class ManifestTests(unittest.TestCase):
                              source_roots_for_producer('build_fes_pong', pins))
             self.assertIsInstance(source_roots_for_producer('build_fes_pong', pins), AuditedRoots)
 
+    def test_maintenance_is_not_a_producer_dependency(self):
+        maintenance = 'scripts/toolchain_cache_maintenance.py'
+        verifier = 'scripts/toolchain_cache.py'
+        for name, roots in load_manifest().items():
+            with self.subTest(producer=name):
+                self.assertIn(verifier, imports(name))
+                self.assertNotIn(maintenance, imports(name))
+                self.assertFalse(any(covered(maintenance, [root]) for root in roots))
+                self.assertTrue(any(covered(verifier, [root]) for root in roots))
+
     def test_toolchain_recipe_files_are_in_every_closure(self):
         # Tool authentication hashes these into the toolchain cache key under the guard.
         from scripts.source_closure import TOOLCHAIN_RECIPE_FILES as RECIPE_FILES
