@@ -77,7 +77,7 @@ KITS = {
     'A': {'target': 'dev', 'video': '/dev/v4l/by-id/fes-shadowcast-hil', 'capture_profile': 'default'},
     'B': {'target': 'kit2', 'video': '/dev/v4l/by-id/fes-4kpro-hil', 'capture_profile': 'default'},
     'D25': {
-        'target': 'de25-j8g',
+        'target': 'de25',
         'video': '/dev/v4l/by-id/fes-ms2109-hil',
         'status_file': 'kit-status/de25-TRWU8J8G-STATUS.md',
         'capture_profile': 'ms2109',
