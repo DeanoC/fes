@@ -1,4 +1,6 @@
 VERILATOR ?= verilator
+PYTHON ?= python3
+VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../../scripts/verilator_waivers.py "$(VERILATOR)")
 QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 BUILD_DIR ?= ../../../../../../out/holly
 BUILD := $(abspath $(BUILD_DIR))
@@ -13,18 +15,18 @@ test-texture test-gouraud: RTL += fes_holly_ta.sv fes_holly_frame.sv
 
 test-tile test-opaque test-framebuffer test-texture test-gouraud: test-%:
 	mkdir -p "$(BUILD)"
-	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv
 	"$(BUILD)/sim-$*/Vfes_holly_$*_tb"
 
 ta-replay-model:
 	mkdir -p "$(BUILD)"
-	$(VERILATOR) --cc --exe --build -Wall --top-module fes_holly_opaque \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_holly_opaque \
 		--Mdir "$(BUILD)/ta-replay" -CFLAGS -std=c++20 $(RTL) "$(abspath ta_tile_replay.cpp)"
 
 frame-replay-model:
 	mkdir -p "$(BUILD)"
-	$(VERILATOR) --cc --exe --build -Wall --top-module fes_holly_frame \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_holly_frame \
 		--Mdir "$(BUILD)/frame-replay" $(RTL) fes_holly_ta.sv fes_holly_frame.sv "$(abspath frame_replay.cpp)"
 
 fit:

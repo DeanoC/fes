@@ -263,7 +263,8 @@ from scripts import build_video_part as producer, build_fes_coleco_socket_v2 as 
 from scripts import native_video_parts, native_video_clock, coleco_expansion
 from scripts import build_atari_st_video_part, build_fes_atari_st_oss, rom_map
 from scripts.core_package import read_package
-from scripts.export_core_package import source_input_closure, POLICY, verify_record_source_at_revision, build_identity
+from scripts.export_core_package import (source_input_closure, POLICY, verify_record_source_at_revision,
+                                         verify_source_fields_at_revision, build_identity)
 from scripts.functional_execution import execution_environment, execution_inputs, execution_digest, source_roots_for_inputs
 from scripts.input_identity import functional_key, with_identities, video_design_inputs
 from scripts.fes_build_common import _cell_counts, gpu_backend_for_router, validate_timing_resources
@@ -405,7 +406,7 @@ else:
         history['recipe']='scripts/build_atari_st_video_part.py' if st else 'scripts/build_video_part.py'; history['recipe_sha256']=recipe['inputs'][history['recipe']]
         history['parameters']=dict(history['parameters'], selection_only=True)
         if 'identities' in history: history=with_identities(history)
-        verify_record_source_at_revision(root,encode(history)+b'\n')
+        verify_source_fields_at_revision(root,history)
         summary=json.loads(bounded(directory/'build-summary.json'))
         require(summary['recipe']==recipe and summary['part_id']==part_id and summary['manifest']==manifest, 'video producer summary differs from sealed part')
         log=bounded(directory/'route.log').decode()

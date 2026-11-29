@@ -1,4 +1,6 @@
 VERILATOR ?= verilator
+PYTHON ?= python3
+VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../../scripts/verilator_waivers.py "$(VERILATOR)")
 QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 BUILD_DIR ?= ../../../../../../out/sh4
 BUILD := $(abspath $(BUILD_DIR))
@@ -16,7 +18,7 @@ QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
-	$(VERILATOR) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
 		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY)" \
 		--Mdir "$(BUILD)/bios" $(RTL) $(HOLLY_RTL) "$(abspath bios_probe.cpp)"
 
@@ -24,7 +26,7 @@ bios-lpddr4-model:
 	mkdir -p "$(BUILD)/bios-lpddr4"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
 	python3 "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4"
-	$(VERILATOR) --cc --exe --build -Wall --top-module $(LPDDR4_TOP) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module $(LPDDR4_TOP) \
 		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1" \
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
 		"$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" "$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
@@ -45,13 +47,13 @@ bios-gdrom-test:
 
 pvr-display-test:
 	mkdir -p "$(BUILD)/display"
-	$(VERILATOR) --cc --exe --build -Wall --top-module fes_dreamcast_pvr_display -CFLAGS "-UNDEBUG" \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_dreamcast_pvr_display -CFLAGS "-UNDEBUG" \
 		--Mdir "$(BUILD)/display" fes_dreamcast_pvr_display.sv "$(abspath pvr_display_test.cpp)"
 	"$(BUILD)/display/Vfes_dreamcast_pvr_display"
 
 test: bios-gdrom-test pvr-display-test
 	mkdir -p "$(BUILD)"
-	$(VERILATOR) --binary --timing --assert -Wall --top-module fes_sh4_tb \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall --top-module fes_sh4_tb \
 		--Mdir "$(BUILD)/sim" $(RTL) $(HOLLY_RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv
 	"$(BUILD)/sim/Vfes_sh4_tb"
 
