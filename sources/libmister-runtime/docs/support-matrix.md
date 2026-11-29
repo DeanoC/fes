@@ -218,3 +218,4 @@ The adapter accepts a bounded NTSC NROM and NES 2.0 MMC1 battery path.
 Kit A verified HDMI color and stereo audio, all eight controller inputs,
 Stop to MENU and native Pong on one bundle, and an 8 KiB MMC1 save and reload
 using the two 40 KiB PRG-plus-CHR diagnostics on source `b548c0ca5`.
+[Kit A evidence](../../../docs/validation/mister-nes-kit-a-2026-11-29/README.md)
