@@ -1,6 +1,8 @@
 #include "bios_gdrom.h"
 
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -144,4 +146,64 @@ int main(int argc, char** argv) {
     assert(access(0x9c, 1, false) == 0x48 && access(0x88, 1, false) == 0);
     access(0x80, 3, true, 0x21);
     assert(pio({0x11, 0, 6, 0, 1}, 1) == std::vector<uint8_t>({0x21}));
+
+    const auto fixture = std::filesystem::path(argv[1]).parent_path() / "gdrom-gdi";
+    std::filesystem::create_directories(fixture);
+    const auto gdi = fixture / "disc.GDI";
+    const auto describe = [&](std::string fourth_track) {
+        std::ofstream file(gdi);
+        file << "4\n1 0 4 2048 low.bin 0\n2 5 0 2352 audio.raw 0\n"
+                "3 45000 4 2352 \"high tracks.bin\" 32\n" << fourth_track << '\n';
+    };
+    {
+        std::ofstream(fixture / "low.bin", std::ios::binary).write(std::string(2048, 'L').data(), 2048);
+        std::ofstream(fixture / "audio.raw", std::ios::binary).write(std::string(2352, 0).data(), 2352);
+        std::ofstream high(fixture / "high tracks.bin", std::ios::binary);
+        const std::array<uint8_t, 16> header{0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 1};
+        high.write(std::string(32, 'P').data(), 32);
+        high.write(reinterpret_cast<const char*>(header.data()), header.size());
+        for (unsigned i = 0; i < 2048; ++i)
+            high.put(uint8_t(i ^ 0xa7));
+        high.write(std::string(288, 'E').data(), 288);
+        for (unsigned i = 0; i < 2048; ++i)
+            high.put(uint8_t(i ^ 0x3c));
+    }
+    describe("4 45001 4 2048 missing.bin 0");
+    assert(!drive.mount(gdi.c_str()));
+    assert(pio({0x15, 0, 2, 0, 6}, 6) == std::vector<uint8_t>({1, 0, 3, 0, 0xb0, 0x5e}));
+    describe("4 45001 4 2048 \"high tracks.bin\" 33");
+    assert(!drive.mount(gdi.c_str())); // Misaligned boundaries in a shared track file.
+    describe("4 45001 4 2048 \"high tracks.bin\" 2384");
+    assert(drive.mount(gdi.c_str()));
+
+    toc = pio({0x14, 0, 0, 1, 152}, 408);
+    assert(toc[0] == 0x41 && toc[3] == 150 && toc[4] == 0x01 && toc[7] == 155);
+    assert(toc[397] == 1 && toc[401] == 2 && toc[407] == 156);
+    toc = pio({0x14, 1, 0, 1, 152}, 408);
+    assert(toc[0] == 0xff && toc[8] == 0x41 && toc[10] == 0xb0 && toc[11] == 0x5e);
+    assert(toc[12] == 0x41 && toc[14] == 0xb0 && toc[15] == 0x5f);
+    assert(toc[397] == 3 && toc[401] == 4 && toc[406] == 0xb0 && toc[407] == 0x60);
+    assert(pio({0x15, 0, 0, 0, 6}, 6) == std::vector<uint8_t>({1, 0, 2, 0, 0xb0, 0x60}));
+    assert(pio({0x15, 0, 1, 0, 6}, 6) == std::vector<uint8_t>({1, 0, 1, 0, 0, 150}));
+    assert(pio({0x15, 0, 2, 0, 6}, 6) == std::vector<uint8_t>({1, 0, 3, 0, 0xb0, 0x5e}));
+
+    reject({0x30, 0x24, 0, 0, 150, 0, 0, 0, 0, 0, 2}, 0x21); // Gap after track 1.
+    reject({0x30, 0x24, 0, 0, 155, 0, 0, 0, 0, 0, 1}, 0x21); // Audio does not supply Mode 1 data.
+    reject({0x30, 0x24, 0, 0xb0, 0x5f, 0, 0, 0, 0, 0, 2}, 0x21); // Beyond lead-out.
+    const auto gdi_pio = pio({0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 1}, 2048);
+    for (unsigned i = 0; i < gdi_pio.size(); ++i)
+        assert(gdi_pio[i] == uint8_t(i ^ 0xa7));
+
+    send_packet(1, {0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2});
+    for (unsigned pattern : {0xa7u, 0x3cu}) {
+        for (unsigned i = 0; i < 2048; i += 4) {
+            uint32_t expected = 0;
+            for (unsigned lane = 0; lane < 4; ++lane)
+                expected |= uint32_t(uint8_t((i + lane) ^ pattern)) << (8 * lane);
+            assert(drive.dma_valid() && !drive.interrupt() && drive.dma_word() == expected);
+            drive.accept_word();
+        }
+    }
+    assert(!drive.dma_valid() && drive.interrupt() && access(0x9c, 1, false) == 0x40);
+    puts("GD-ROM GDI TOC, sessions, PIO and DMA PASS");
 }

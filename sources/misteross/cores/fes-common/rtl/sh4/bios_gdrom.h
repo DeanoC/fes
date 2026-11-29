@@ -1,10 +1,11 @@
 #pragma once
 
+#include "bios_gdrom_media.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
-#include <fstream>
 #include <limits>
 
 // BIOS probe task file and read-only data-sector endpoint.
@@ -25,12 +26,11 @@ class BiosGdrom {
     std::array<uint8_t, 408> reply_{};
     unsigned position_ = 0, reply_size_ = 0;
 
-    static constexpr unsigned first_fad = 150, sector_size = 2048;
-    std::ifstream image_;
-    static constexpr unsigned high_fad = 45150, audio_fad = 600, low_leadout = 1350;
-    bool gd_ = false, trace_ = false;
-    uint32_t leadout_ = 0, fad_ = first_fad, remaining_ = 0;
-    std::array<uint8_t, sector_size> sector_{};
+    static constexpr auto sector_size = BiosGdromMedia::sector_size;
+    BiosGdromMedia media_;
+    bool trace_ = false;
+    uint32_t fad_ = BiosGdromMedia::first_fad, remaining_ = 0;
+    BiosGdromMedia::Sector sector_{};
     unsigned offset_ = 0;
     std::array<uint8_t, 32> mode_{
         0, 0, 0, 0, 0, 0xb4, 0x19, 0, 0, 8,
@@ -41,9 +41,9 @@ class BiosGdrom {
     unsigned mode_end_ = 0;
     uint8_t features_ = 0, asc_ = 0;
 
-    uint8_t drive_status() const { return leadout_ ? 1 : no_disc; } // Paused or empty.
+    uint8_t drive_status() const { return media_.leadout() ? 1 : no_disc; } // Paused or empty.
 
-    uint8_t disc_type() const { return gd_ ? 0x80 : leadout_ ? 0x10 : 0; }
+    uint8_t disc_type() const { return media_.gd() ? 0x80 : media_.leadout() ? 0x10 : 0; }
 
     void complete(uint8_t sense = 0, uint8_t error = 0, uint8_t asc = 0) {
         sense_ = sense;
@@ -87,7 +87,7 @@ class BiosGdrom {
 
     void load_sector() {
         offset_ = 0;
-        if (!image_.read(reinterpret_cast<char*>(sector_.data()), sector_size))
+        if (!media_.read_sector(fad_, sector_))
             complete(3, 0, 0x11); // Unrecovered read error.
         else if (phase_ == Phase::pio_read) {
             count_ = sector_size;
@@ -104,10 +104,9 @@ class BiosGdrom {
         }
         const uint32_t start = (packet_[2] << 16) | (packet_[3] << 8) | packet_[4];
         remaining_ = (packet_[8] << 16) | (packet_[9] << 8) | packet_[10];
-        const auto end = gd_ && start < high_fad ? audio_fad : leadout_;
         if (trace_)
             std::printf("GD-ROM %s read FAD %u, sectors %u\n", features_ & 1 ? "DMA" : "PIO", start, remaining_);
-        if (start < first_fad || start >= end || remaining_ > end - start) {
+        if (!media_.readable(start, remaining_)) {
             complete(5, 0, 0x21);
             return;
         }
@@ -116,8 +115,6 @@ class BiosGdrom {
             return;
         }
         fad_ = start;
-        image_.clear();
-        image_.seekg(std::streamoff(start - first_fad) * sector_size);
         phase_ = features_ & 1 ? Phase::dma_read : Phase::pio_read;
         reason_ = 2;
         status_ = busy;
@@ -132,7 +129,7 @@ class BiosGdrom {
                 std::printf(" %02x", unsigned(byte));
             std::printf(", features %02x\n", unsigned(features_));
         }
-        if (!leadout_ && (opcode == 0x00 || opcode == 0x14 || opcode == 0x15 ||
+        if (!media_.leadout() && (opcode == 0x00 || opcode == 0x14 || opcode == 0x15 ||
                           opcode == 0x30 || opcode == 0x31)) {
             complete(not_ready, 0, 0x3a); // Medium not present.
             return;
@@ -144,31 +141,36 @@ class BiosGdrom {
             break;
         case 0x14: { // GET TOC.
             const bool high = packet_[1] == 1;
-            if (packet_[1] > 1 || (high && !gd_)) { complete(5, 0, 0x24); break; }
+            if (packet_[1] > 1 || (high && !media_.gd())) { complete(5, 0, 0x24); break; }
             const unsigned first = high ? 3 : 1;
-            const unsigned last = high ? 3 : gd_ ? 2 : 1;
-            const auto entry = [](unsigned track) { return 4 * (track - 1); };
+            const unsigned last = media_.gd() && !high ? 2 : media_.track_count();
             reply_.fill(0xff);
-            reply_[entry(first)] = reply_[396] = reply_[404] = 0x41;
-            put_fad(entry(first) + 1, high ? high_fad : first_fad);
-            if (last == 2) {
-                reply_[entry(last)] = 0x01;
-                put_fad(entry(last) + 1, audio_fad);
+            for (auto number = first; number <= last; ++number) {
+                const auto& track = media_.track(number);
+                const auto offset = 4 * (number - 1);
+                reply_[offset] = track.control_adr();
+                put_fad(offset + 1, track.start);
             }
-            reply_[400] = reply_[entry(last)];
+            reply_[396] = media_.track(first).control_adr();
+            reply_[400] = media_.track(last).control_adr();
+            reply_[404] = 0x41;
             put_fad(397, first << 16);
             put_fad(401, last << 16);
-            put_fad(405, gd_ && !high ? low_leadout : leadout_);
+            put_fad(405, media_.track(last).end);
             reply(std::min<unsigned>((packet_[3] << 8) | packet_[4], reply_.size()));
             break;
         }
-        case 0x15: // REQUEST SESSION
-            if (packet_[2] > (gd_ ? 2 : 1)) { complete(5, 0, 0x24); break; }
+        case 0x15: { // REQUEST SESSION
+            const uint8_t sessions = media_.gd() ? 2 : 1;
+            const uint8_t session = packet_[2];
+            if (session > sessions) { complete(5, 0, 0x24); break; }
+            const uint8_t first = session == 2 ? 3 : 1;
             reply_[0] = drive_status();
-            reply_[2] = packet_[2] == 2 ? 3 : packet_[2] == 0 && gd_ ? 2 : 1;
-            put_fad(3, packet_[2] == 2 ? high_fad : packet_[2] ? first_fad : leadout_);
+            reply_[2] = session ? first : sessions;
+            put_fad(3, session ? media_.track(first).start : media_.leadout());
             reply(std::min<unsigned>(packet_[4], 6));
             break;
+        }
         case 0x30: // CD READ
             start_read();
             break;
@@ -177,9 +179,13 @@ class BiosGdrom {
             break;
         case 0x10: { // REQUEST STATUS
             std::array<uint8_t, 10> status{drive_status()};
-            if (leadout_)
-                status = {drive_status(), disc_type(), 0x41, uint8_t(gd_ && fad_ >= high_fad ? 3 : 1), 1, uint8_t(fad_ >> 16),
+            if (media_.leadout()) {
+                // At a track end, report the track just read until the next request.
+                const auto number = media_.track_at(fad_);
+                const auto track = number ? number : media_.track_at(fad_ - 1);
+                status = {drive_status(), disc_type(), media_.track(track).control_adr(), uint8_t(track), 1, uint8_t(fad_ >> 16),
                           uint8_t(fad_ >> 8), uint8_t(fad_), 0, 0};
+            }
             const unsigned offset = std::min<unsigned>(packet_[2], status.size());
             const unsigned size = std::min<unsigned>(packet_[4], status.size() - offset);
             std::copy_n(status.begin() + offset, size, reply_.begin());
@@ -208,11 +214,11 @@ class BiosGdrom {
             break;
         }
         case 0x70: // Check the virtual medium.
-            if (gd_) complete();
+            if (media_.gd()) complete();
             else complete(5, 0, 0x24);
             break;
         case 0x71: // Report the result for the mounted virtual GD-ROM.
-            if (!gd_) {
+            if (!media_.gd()) {
                 complete(5, 0, 0x24);
                 break;
             }
@@ -238,15 +244,9 @@ class BiosGdrom {
 
 public:
     bool mount(const char* path, bool gd = false) {
-        image_.open(path, std::ios::binary | std::ios::ate);
-        const std::streamoff size = image_.tellg();
-        if (size <= 0 || size % sector_size || size / sector_size > 0xffffff - first_fad)
+        if (phase_ != Phase::idle || !media_.mount(path, gd))
             return false;
-        const auto leadout = first_fad + size / sector_size;
-        if (gd && leadout <= high_fad)
-            return false;
-        leadout_ = leadout;
-        gd_ = gd;
+        fad_ = media_.track(1).start;
         return true;
     }
 

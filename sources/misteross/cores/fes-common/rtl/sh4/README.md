@@ -710,12 +710,17 @@ first FAD 150). The mounted drive reports one track and one session. It
 supports user-data CD READ by FAD in PIO and DMA modes. The task file supplies status,
 sense, session and TOC replies through PIO. G1 takes each 32-byte DMA unit
 on DMARQ and the drive advances on accepted data words.
-Run `make gdrom-read-test` here with GNU SH-4 binutils for a self-contained
-two-sector read through the split-clock system into guest RAM.
+Set `BIOS_GDROM_IMAGE` to a `.gdi` descriptor to mount a read-only disc.
+The probe uses its track filenames, byte offsets and lengths for addressing,
+the two density areas, and session and TOC replies. It reads Mode 1 user data
+from 2,048-byte sectors and raw 2,352-byte sectors. Audio tracks appear in the
+TOC. Run `make bios-gdrom-test` to exercise track and session replies and PIO
+and DMA across generated tracks. Run `make gdrom-read-test` with GNU SH-4
+binutils for a two-sector GDI read through the split-clock system into guest RAM.
 
 Run `make gdrom-boot-test BIOS_ROM=/path/to/bios.bin` with GNU SH-4 binutils
 and `genisoimage` for a cold disc boot through the Japanese v1.004 retail
-BIOS. The test generates a virtual GD-ROM with a data track at FAD 45150,
+BIOS. The test generates a three-track GDI with a data track at FAD 45150,
 with the executable at LBA 450000 to meet the retail BIOS location check.
 It starts the simulated AICA clock at 2026-12-01 14:00 and seeds the same
 date in the diagnostic flash settings for automatic boot through the
@@ -723,10 +728,10 @@ retail BIOS.
 It uses the caller's ROM for the license block and its own assembly bootstrap
 and program. The simulator checks retirement at the program's entry
 address, all 3,076 loaded bytes, and the program's RAM signature. The
-image is generated under `BUILD_DIR` and includes bytes from the local ROM.
-`BIOS_GDROM_HIGH_DENSITY=1` selects this fixture's layout with
-`BIOS_GDROM_IMAGE`. The sparse image indexes 2,048-byte sectors from FAD
-150, with the high-density track at image sector 45000.
+descriptor and its track files are generated under `BUILD_DIR` and include
+bytes from the local ROM. For flat images, `BIOS_GDROM_HIGH_DENSITY=1`
+selects the synthetic GD-ROM track layout. A flat image indexes 2,048-byte
+sectors from FAD 150, with the high-density track at image sector 45000.
 `BIOS_GDROM_TRACE=1` records packet commands and sector ranges.
 
 Other G2 devices require their own models.

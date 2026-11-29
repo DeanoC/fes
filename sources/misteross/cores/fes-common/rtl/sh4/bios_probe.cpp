@@ -615,7 +615,7 @@ int main(int argc, char** argv) {
 #endif
     BiosGdrom gdrom;
     if (const char* path = std::getenv("BIOS_GDROM_IMAGE"); path && !gdrom.mount(path, std::getenv("BIOS_GDROM_HIGH_DENSITY") != nullptr)) {
-        std::fprintf(stderr, "Expected a readable, nonempty image of 2048-byte sectors: %s\n", path);
+        std::fprintf(stderr, "Expected a readable GDI disc with track files or a flat image of 2048-byte sectors: %s\n", path);
         return 2;
     }
     gdrom.trace(std::getenv("BIOS_GDROM_TRACE") != nullptr);

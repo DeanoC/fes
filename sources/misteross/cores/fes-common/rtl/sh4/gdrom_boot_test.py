@@ -94,13 +94,24 @@ def make_image(bios, payload, stage, iso_tool, output):
     for offset, value in ((entry + 2, PAYLOAD_LBA), (pvd + 80, volume_size)):
         filesystem[offset:offset + 8] = value.to_bytes(4, "little") + value.to_bytes(4, "big")
 
-    with output.open("wb") as media:
+    track1 = output.with_name("gdrom-boot-data1.bin")
+    track2 = output.with_name("gdrom-boot-audio.raw")
+    track3 = output.with_name("gdrom-boot-data3.bin")
+    with track1.open("wb") as media:
         media.write(header)
-        media.seek(HIGH_DENSITY_LBA * SECTOR)
+        media.truncate(450 * SECTOR)
+    with track2.open("wb") as media:
+        media.truncate(750 * 2352)
+    with track3.open("wb") as media:
         media.write(header)
         media.write(filesystem[len(header):])
-        media.seek(PAYLOAD_LBA * SECTOR)
+        media.seek((PAYLOAD_LBA - HIGH_DENSITY_LBA) * SECTOR)
         media.write(payload.ljust(sectors * SECTOR, b"\0"))
+    output.write_text(
+        f'3\n1 0 4 2048 "{track1.name}" 0\n2 450 0 2352 "{track2.name}" 0\n'
+        f'3 {HIGH_DENSITY_LBA} 4 2048 "{track3.name}" 0\n',
+        encoding="ascii",
+    )
 
 
 def main():
@@ -116,14 +127,14 @@ def main():
     if hashlib.sha256(firmware).hexdigest() != BIOS_SHA256:
         parser.error("the fixture requires the Japanese retail v1.004 BIOS")
 
-    image = build / "gdrom-boot.img"
+    image = build / "gdrom-boot.gdi"
     flash = build / "gdrom-boot-flash.bin"
     payload = build / "gdrom_boot_payload.bin"
     make_image(firmware, payload.read_bytes(), (build / "gdrom_bootstrap.bin").read_bytes(),
                args.iso_tool, image)
     flash.write_bytes(make_flash(args.rtc_seconds))
     model = build / "bios-lpddr4"
-    env = {**os.environ, "BIOS_GDROM_IMAGE": str(image), "BIOS_GDROM_HIGH_DENSITY": "1",
+    env = {**os.environ, "BIOS_GDROM_IMAGE": str(image),
            "BIOS_GDROM_TRACE": "1", "BIOS_BOOT_PAYLOAD": str(payload), "BIOS_FRAMES": "0"}
     status = subprocess.run([model / "Vfes_de25_dreamcast_system", bios, args.cycles, flash],
                             cwd=model, env=env, check=False)
