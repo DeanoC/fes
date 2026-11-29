@@ -82,18 +82,19 @@ foreach {name source head} {
     post_message -type info "DE25 MENU retained CDC ingress: $name one source and one stage0 D pin"
 }
 
-# Analog Devices ADV7513 Hardware User's Guide Rev. 0, p. 12, AC Specifications:
-# setup tVSU >= 1.0 ns and hold tVHLD >= 0.7 ns. No board trace delay is
+# Analog Devices ADV7513 Rev. B datasheet, AC Specifications, p. 3:
+# setup tVSU >= 1.8 ns and hold tVHLD >= 1.3 ns. No board trace delay is
 # documented, so the pin budget assumes zero external flight time.
 # Bind the forwarded clock to the actual PLL output, not an implicitly
-# selected intermediate counter clock at CLOCK0_50. Keep its phase and rate.
+# selected intermediate counter clock at CLOCK0_50. Forward inverted (180 deg)
+# so the receiver samples near the center of the 13.468 ns 74.25 MHz eye.
 set hdmi_pixel_clock_source [get_pins {fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll|out_clk[0]}]
 if {[get_collection_size $hdmi_pixel_clock_source] != 1} {error "DE25 HDMI pixel clock source changed"}
 create_generated_clock -name HDMI_TX_CLK -source $hdmi_pixel_clock_source \
-    -master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1 [get_ports {HDMI_TX_CLK}]
+    -master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1 -invert [get_ports {HDMI_TX_CLK}]
 set hdmi_video_ports [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
-set_output_delay -clock HDMI_TX_CLK -max 1.000 $hdmi_video_ports
-set_output_delay -clock HDMI_TX_CLK -min -0.700 $hdmi_video_ports
+set_output_delay -clock HDMI_TX_CLK -max 1.800 $hdmi_video_ports
+set_output_delay -clock HDMI_TX_CLK -min -1.300 $hdmi_video_ports
 
 # Raw qualification enters only this two-register output-reset release chain.
 # Its pixel-clocked Q drives the output resets; those recovery/removal paths

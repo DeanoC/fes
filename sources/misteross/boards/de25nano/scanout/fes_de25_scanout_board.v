@@ -140,7 +140,9 @@ module fes_de25_scanout_board (
         pixel_epoch_sync[1] == pixel_ack;
     assign display_ready = hdmi_active;
     wire pin_allow = config_reset_n && visible_allow;
-    assign HDMI_TX_CLK = pixel_clk;
+    // Center-align the forwarded pixel clock (180 deg) so ADV7513 latches the
+    // pixel bus near the middle of the 74.25 MHz eye instead of on the launch edge.
+    assign HDMI_TX_CLK = ~pixel_clk;
     // Assert blanking asynchronously, but release output resets only from
     // the pixel domain. Retained visibility/token state is not reset here.
     (* async_reg="true", altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
