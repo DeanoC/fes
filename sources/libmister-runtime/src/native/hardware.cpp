@@ -1226,7 +1226,9 @@ Capabilities NativeHardware::capabilities() const
 			for (const auto& item : active_package_->info().descriptor.interfaces) {
 				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
 					result.media_stream.interface = {item.id, 1, 0};
-					result.media_stream.min_bytes = gameboy ? kGameBoyCartridgeBytes : 1;
+					// The streaming ABI advertises its transport minimum.
+					// The cartridge size is enforced when loading the payload.
+					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
 					result.media_stream.max_bytes = gameboy ? kGameBoyCartridgeBytes :
 						(sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes);
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
