@@ -1,0 +1,109 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.pcxt-dos",
+  "package_id": "0f30e76382a4ca9c052b75f6d2ff271147e9270b530f1651b34d4aba4c65a8cf",
+  "package_sha256": "c1c1c5849ac6bf929247abe2e0331ce97ee366e0e8a50dfa0d858df584ac29d6",
+  "date": "2026-11-29",
+  "plan": "docs/validation/2026-11-29-de25-pcxt-qualification/plan.md",
+  "tested_head": "321fbb5c4c40713eb223a593d2a9dc948740f56a",
+  "smoke_receipt": "docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json",
+  "conformance_receipt": "docs/validation/2026-11-29-de25-pcxt-conformance/conformance-receipt.json",
+  "runs": [
+    {
+      "run": 1,
+      "evidence": "powerboat:/data/claude-pcxt-t1/qrun-20261129-052826",
+      "claimed": "2026-11-29T05:29:09+02:00",
+      "released_free": "2026-11-29T06:56:18+02:00",
+      "smoke": "PASS",
+      "conformance": "PASS",
+      "candidate_bundle": "1eb7393423912a46a2a8bba596ab1c8433bcffae9b729edb22ef59848742039d",
+      "baseline_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+      "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+      "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+      "restore_verified": true,
+      "restore_checks_passed": "21/21"
+    },
+    {
+      "run": 2,
+      "evidence": "powerboat:/data/claude-pcxt-t1/qrun-20261129-085825",
+      "claimed": "2026-11-29T08:59:03+02:00",
+      "released_free": "2026-11-29T09:59:39+02:00",
+      "smoke": "PASS",
+      "conformance": "PASS",
+      "candidate_bundle": "1eb7393423912a46a2a8bba596ab1c8433bcffae9b729edb22ef59848742039d",
+      "baseline_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+      "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+      "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+      "restore_verified": true,
+      "restore_checks_passed": "21/21"
+    }
+  ],
+  "cases": {
+    "com_dos_baseline": {
+      "verdict": "PASS",
+      "run": 1,
+      "frame": "frames/q-com-pass.png"
+    },
+    "library_save_readback": {
+      "verdict": "PASS",
+      "run": 1,
+      "frame": "frames/q-com-saved-readback.png"
+    },
+    "unsaved_write_stop": {
+      "verdict": "PASS",
+      "run": 1,
+      "detail": "the write survived Stop, as the bound-disk policy says",
+      "frame": "frames/q-com-unsaved-readback.png"
+    },
+    "ctrl_alt_del": {
+      "verdict": "PASS",
+      "run": 1,
+      "frames": [
+        "frames/q-com-ctrl-alt-del.png",
+        "frames/q-com-after-reset-dir.png"
+      ]
+    },
+    "paratrooper_2x10min": {
+      "verdict": "PASS",
+      "run": 1
+    },
+    "alleycat_2x10min": {
+      "verdict": "PASS",
+      "run": 2,
+      "inconclusive": [
+        "window objective"
+      ]
+    },
+    "rogue_play": {
+      "verdict": "PASS",
+      "runs": [
+        1,
+        2
+      ],
+      "detail": "try 4 of 5 reached Level 2; the eight directions are not shown key by key"
+    },
+    "rogue_save_restore": {
+      "verdict": "PASS",
+      "run": 1
+    },
+    "speed_pitch_vs_mame": {
+      "verdict": "PASS",
+      "runs": [
+        1,
+        2
+      ],
+      "detail": "Paratrooper speed -0.5% and tones -0.58 to -1.34 cents; Alley Cat title-tune intervals match",
+      "not_compared": [
+        "Alley Cat tone bins"
+      ]
+    }
+  },
+  "not_run": [
+    "raw unbound insert",
+    "repeated relaunch from the TV menu",
+    "power loss and cold power cycle",
+    "SDRAM at 100 MHz under sustained load (#2068)"
+  ],
+  "game_media_committed": false
+}
