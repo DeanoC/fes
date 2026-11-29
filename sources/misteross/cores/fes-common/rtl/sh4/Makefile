@@ -7,6 +7,7 @@ BUILD := $(abspath $(BUILD_DIR))
 BIOS_CYCLES ?= 82000000
 TOP := fes_sh4_bram_system
 BIOS_HOLLY ?= 0
+BIOS_RTC_POWER_ON_SECONDS ?= 0
 LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
 LPDDR4_TOP := fes_de25_dreamcast_system
 HOLLY_RTL := $(addprefix ../holly/fes_holly_,tile.sv triangle.sv opaque.sv texture.sv texture_cache.sv ta.sv frame.sv framebuffer.sv)
@@ -25,7 +26,7 @@ bios-model:
 bios-lpddr4-model:
 	mkdir -p "$(BUILD)/bios-lpddr4"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
-	python3 "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4"
+	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" --rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module $(LPDDR4_TOP) \
 		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1" \
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
@@ -78,6 +79,8 @@ gdrom-read-test: bios-lpddr4-model
 GDROM_ISO_TOOL ?= genisoimage
 GDROM_BOOT_CYCLES ?= 7000000000
 .PHONY: gdrom-boot-test
+# Use a configured AICA clock for the retail BIOS disc boot.
+gdrom-boot-test: BIOS_RTC_POWER_ON_SECONDS = 2427285600
 gdrom-boot-test: bios-lpddr4-model
 	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_boot_payload.o" gdrom_boot_payload.s
 	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_boot_payload.o" "$(BUILD)/gdrom_boot_payload.bin"
