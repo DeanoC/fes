@@ -4843,6 +4843,11 @@ is implied by the source change.
 
 The DE25 canonical ZX81 producer selects the standard shared computer core,
 allocated session display and fixed audio under `de25-linux-computer-v1`.
+It builds the ZX81 family as four models (`--model zx81|zx80|ts1000|ts1500`,
+packages `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`). A model changes only
+the `zx81_model.vh` define in the QSF and the open ROM in the MIF (the 4 KiB ZX80
+ROM, or the ZX81 ROM for the other three); `verify_standard_board` refuses a QSF
+whose define differs from the recorded model. The ZX80 package has no tape write.
 Its full captured closure feeds functional identity before generation. The board-local
 `producers/` and `package/` Python modules also enter that closure, including the
 common timing/authentication helpers and static producer; helper-only edits change
