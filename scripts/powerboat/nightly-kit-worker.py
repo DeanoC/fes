@@ -186,8 +186,18 @@ def accept(binding):
                     (overlay / "hilcore.py").symlink_to(Path(__file__).with_name("nightly-de10-smoke.py").resolve())
                     env["HILQ_HOME"] = str(overlay)
                     env["FES_NIGHTLY_CORE"] = core
+                else:
+                    # Keep the J8G claim, exact-head package smoke and verified
+                    # restore in HILQ. The source watcher selects the exact
+                    # frozen core runner so its adapter hook executes before
+                    # restore and release.
+                    env.update(C_KIT="D25", C_HEAD=head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
+                               C_VID="/dev/v4l/by-id/fes-ms2109-hil", FES_NIGHTLY_CORE=core,
+                               FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
+                    worker = Path(__file__).with_name("hil-de25-watch.sh").resolve()
                 with (evidence / "worker.log").open("wb") as log:
-                    result = subprocess.run([worker, kit, "main", head, build, evidence], env=env,
+                    command = (["bash", worker] if kit == "D25" else [worker])
+                    result = subprocess.run([*command, kit, "main", head, build, evidence], env=env,
                                             stdout=log, stderr=subprocess.STDOUT)
                 verdict = (evidence / "verdict").read_text().strip()
                 if verdict == "NOTSTARTED":

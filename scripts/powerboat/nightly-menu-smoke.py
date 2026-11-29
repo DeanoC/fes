@@ -9,7 +9,7 @@ import tarfile
 import re
 import urllib.request
 
-API = "http://127.0.0.1:8787"
+API = os.environ.get("C_API", "http://127.0.0.1:8787")
 out = Path(os.environ["C_OUT"])
 pkg = Path(os.environ["C_PKG"])
 
