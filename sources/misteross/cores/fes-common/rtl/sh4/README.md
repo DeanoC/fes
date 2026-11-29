@@ -467,12 +467,19 @@ uses the exported timeout settings for physical G2 timing.
 The reserved startup slots at 0x005f78a0–0x005f78b8 acknowledge accesses
 without keeping register state.
 
-Programmed accesses to the modem, AICA registers and RTC, wave RAM, and the
+Programmed accesses to the modem, AICA sound registers, wave RAM, and the
 G2 expansion aperture share that endpoint. The bridge forwards the aligned
 address, read or write byte lanes, and data. It holds an access until the
 endpoint acknowledges or reports a timeout. DMA retains the endpoint through
 the end of its 32-byte unit. A timed-out programmed read returns all ones
 and records the endpoint's timeout event in Holly.
+
+The G2 arbiter routes AICA RTC accesses to an internal RTL endpoint.
+The 32.768 kHz enable advances the 32-bit seconds counter once per second.
+The high and low halves are at 0x00710000 and 0x00710004. Writing bit 0 at
+0x00710008 enables timestamp writes, and writing the high half locks them
+again. FPGA configuration starts the clock at the Dreamcast epoch
+(1950-01-01). System reset retains the running clock and locks writes.
 
 PVR DMA moves 32-byte units between main RAM and palette RAM or VRAM.
 SB_PDST or the masked Holly interrupt triggers a transfer. The engine checks

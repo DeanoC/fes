@@ -150,6 +150,8 @@ module fes_sh4_bram_system #(
     logic [31:0] g2_register_data, g2_device_rdata;
     logic [3:0] g2_complete, g2_illegal, g2_overrun;
     logic [4:0] g2_timeout_event, g2_pio_timeout, g2_dma_timeout, g2_fifo_status;
+    logic g2_bus_valid, rtc_selected;
+    logic [31:0] rtc_rdata, g2_bus_rdata;
     logic g2_pio_write_pending, g2_dma_write_pending;
     logic [3:0] g2_dma_fifo_status;
     logic g2_dma_valid, g2_dma_write, g2_dma_last, g2_dma_ready;
@@ -266,37 +268,45 @@ module fes_sh4_bram_system #(
         .device_done(channel0_done && g2_device), .device_ready(g2_device_ready), .device_data(device_wdata),
         .device_rdata(g2_device_rdata), .g2_valid(g2_dma_valid), .g2_write(g2_dma_write), .g2_last(g2_dma_last),
         .g2_channel(g2_dma_channel), .g2_address(g2_dma_address), .g2_wdata(g2_dma_wdata),
-        .g2_ready(g2_dma_ready), .g2_rdata, .g2_timeout(g2_dma_timeout), .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
+        .g2_ready(g2_dma_ready), .g2_rdata(g2_bus_rdata), .g2_timeout(g2_dma_timeout), .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
         .modem_timeout(g2_modem_timeout), .modem_wait(g2_modem_wait)
     );
 
-    function automatic logic aica_address(input logic [24:3] address);
+    function automatic logic aica_address(input logic [24:2] address);
         return address[24:15] == 10'h0e0 ||  // AICA registers
-               address == 22'h0e2000 ||     // AICA RTC
+               address inside {[23'h1c4000:23'h1c4002]} ||     // AICA RTC
                address[24:21] == 4'h4;      // Wave RAM
     endfunction
 
     assign g2_pio_selected = holly_reg_address[28:26] == 0 &&
                              (holly_reg_address[24:11] == 14'h0c00 ||
-                              aica_address(holly_reg_address[24:3]) ||
+                              aica_address(holly_reg_address[24:2]) ||
                               holly_reg_address[24]); // Modem or expansion
 
     // Programmed writes complete at the endpoint. A DMA unit also counts
     // as pending while it holds buffered writes and awaits a G2 grant.
-    assign g2_pio_write_pending = g2_pio && g2_valid && g2_write;
+    assign g2_pio_write_pending = g2_pio && g2_bus_valid && g2_write;
     assign g2_dma_write_pending = g2_dma_valid && g2_dma_write;
     assign g2_dma_fifo_status = g2_dma_write_pending ? 4'b0001 << g2_dma_channel : 4'b0;
     assign g2_fifo_status = {g2_pio_write_pending || g2_dma_write_pending,
-                             g2_dma_fifo_status | {3'b0, g2_pio_write_pending && aica_address(g2_address[24:3])}};
+                             g2_dma_fifo_status | {3'b0, g2_pio_write_pending && aica_address(g2_address[24:2])}};
+    fes_aica_rtc aica_rtc (
+        .clk, .reset, .rtc_tick, .valid(g2_bus_valid), .write(g2_write),
+        .address(g2_address[28:2]), .mask(g2_mask), .wdata(g2_wdata),
+        .selected(rtc_selected), .rdata(rtc_rdata)
+    );
+    assign g2_valid = g2_bus_valid && !rtc_selected;
+    assign g2_bus_rdata = rtc_selected ? rtc_rdata : g2_rdata;
     fes_dreamcast_peripheral_bus g2_bus (
         .clk, .reset, .mem_valid(valid), .mem_selected(g2_pio_selected), .mem_address(holly_reg_address),
         .mem_rmask(unused_mem_rmask), .mem_wstrb(wstrb), .mem_wdata(wdata), .mem_ready(g2_pio_ready),
         .mem_rvalid(g2_pio_rvalid), .mem_rdata(g2_pio_rdata), .pio_timeout(g2_pio_timeout),
         .dma_valid(g2_dma_valid), .dma_write(g2_dma_write), .dma_last(g2_dma_last),
         .dma_channel(g2_dma_channel), .dma_address(g2_dma_address), .dma_wdata(g2_dma_wdata),
-        .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .port_valid(g2_valid), .port_write(g2_write),
+        .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .port_valid(g2_bus_valid), .port_write(g2_write),
         .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_address),
-        .port_mask(g2_mask), .port_wdata(g2_wdata), .port_ready(g2_ready), .port_rdata(g2_rdata), .port_timeout(g2_timeout)
+        .port_mask(g2_mask), .port_wdata(g2_wdata), .port_ready(rtc_selected || g2_ready), .port_rdata(g2_bus_rdata),
+        .port_timeout(rtc_selected ? 5'd0 : g2_timeout)
     );
 
     assign pvr_pio_selected = holly_reg_address[28:26] == 1 ||
