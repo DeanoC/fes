@@ -119,7 +119,7 @@ int main()
 	gb_wire.requests.clear();
 	assert(!gb.LoadMedia({0, 1}, 100).ok() && gb_wire.requests.empty());
 	std::vector<std::uint8_t> gb_rom(32768);
-	// Header bytes for CGB-only, mapper, ROM size and cartridge RAM.
+	// Reject dual-mode, mapper, ROM size and cartridge RAM headers here.
 	for (const auto& field : {std::pair<std::size_t, std::uint8_t>{0x143, 0x80},
 		{0x147, 1}, {0x148, 1}, {0x149, 1}}) {
 		gb_rom[field.first] = field.second;
@@ -136,6 +136,23 @@ int main()
 	gb.BeginSession();
 	assert(gb.Identify(context, 100).error.ok());
 	gb_wire.requests.clear();
+	gb_rom[0x143] = 0xc0;
+	gb_rom.push_back(0);
+	assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
+	gb_rom.pop_back();
+	gb_rom[0x149] = 2;
+	assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
+	gb_rom[0x149] = 0;
+	assert(!gb.LoadCartridge(gb_rom, &image, 100).ok() && gb_wire.requests.empty());
+	assert(gb.LoadMedia(gb_rom, 100).ok());
+	assert((gb_wire.requests.front() == std::vector<std::uint16_t>{0x55, 1}));
+	assert(gb_wire.requests[2][0] == 0x54 && gb_wire.requests[2][1] == 0x3412);
+	assert(gb_wire.requests.back()[1] == 0 && gb_wire.requests.back()[3] == 0x0400);
+	assert(!gb.ReadBackup(&saved, 100).ok());
+	gb.BeginSession();
+	assert(gb.Identify(context, 100).error.ok());
+	gb_wire.requests.clear();
+	gb_rom[0x143] = 0;
 	gb_rom.resize(kGameBoyMbc1RomBytes);
 	gb_rom[0x147] = 3;
 	gb_rom[0x148] = 1;

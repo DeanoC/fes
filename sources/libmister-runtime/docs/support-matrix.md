@@ -201,7 +201,7 @@ The baseline was restored and the kit was released.
 [Native Pong](../../../docs/validation/mister-sms-kit-a-2026-11-29/native-pong.jpg)
 
 The experimental DE10-Nano profile `mister-gameboy-v1` selects the pinned
-upstream Gameboy_20260603 release. It accepts a 32 KiB monochrome ROM-only
-cartridge and one gamepad through Tenfoot. The MBC1 battery path accepts the
+upstream Gameboy_20260603 release. It accepts 32 KiB DMG and CGB-only
+ROM-only cartridges and one gamepad through Tenfoot. The MBC1 battery path accepts the
 64 KiB monochrome ROM geometry with 8 KiB RAM for bound library launches.
 It restores the ROM-bound battery RAM on launch and persists changes on Stop.

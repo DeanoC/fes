@@ -351,7 +351,8 @@ and routes raw SMS cartridges through the same generation-bound library stream.
 The runtime uses the upstream byte-wide file port and maps Fire 1, Fire 2 and
 Pause to A, B and Start.
 The experimental MiSTer Game Boy package accepts monochrome 64 KiB MBC1
-battery cartridges or 32 KiB ROM-only cartridges through the library stream.
+battery cartridges or 32 KiB DMG and CGB-only ROM-only cartridges through
+the library stream.
 It uses the upstream core’s bundled boot ROM.
 The kit host uses an agent-held local grant, available only to authenticated
 loopback requests. The agent gives that grant a ten-minute expiry window, so
