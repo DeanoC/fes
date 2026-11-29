@@ -21,6 +21,13 @@ class Pc386SmokeTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(smoke.timedemo_result(text + mode))
 
+    def test_timedemo_completion_uses_frame_count_and_elapsed_time(self):
+        self.assertTrue(smoke.timedemo_visible("969 FRAMES 116, 25 SECONDS 8. 3 FPS /"))
+        self.assertTrue(smoke.timedemo_visible("969 frames 122.6 seconds 7.9 fps"))
+        self.assertFalse(smoke.timedemo_visible("96 frames 10.1 seconds 9.5 fps"))
+        self.assertFalse(smoke.timedemo_visible("969 frames"))
+        self.assertIsNone(smoke.timedemo_result("969 frames 116.2 seconds"))
+
     def test_model_is_bound_to_package_manifest(self):
         for model, description in (("486sx", "Standard DE25 pc386: CPU as a 486SX (I486 = 1)"),
                                    ("486dx", "Standard DE25 pc386: the i486DX (387 on)")):

@@ -56,6 +56,12 @@ def preflight(drives, model):
         require(shutil.which(tool), f"required capture tool missing: {tool}")
 
 
+def timedemo_visible(text):
+    # The console FPS digits can be obscured by the Quake background. The
+    # completion probe only advances to the separate score and mode checks.
+    return re.search(r"(?im)\b969\s+frames\s+\d+[.,]\s*\d+\s+seconds\b", text) is not None
+
+
 def timedemo_result(text):
     match = SCORE.search(text)
     if not match:
@@ -176,7 +182,7 @@ class Smoke:
             time.sleep(1)
         time.sleep(5)
         before = self.frame("doom-e1m1-before")
-        hud = read_region(before, "crop=iw*0.55:ih*0.047:iw*0.13:ih*0.946,format=gray", 7)
+        hud = read_region(before, "crop=iw*0.11:ih*0.041:iw*0.245:ih*0.945,format=gray,scale=750:-1:flags=neighbor", 7)
         (self.args.out / "doom-e1m1-ocr.txt").write_text(hud)
         require(re.search(r"\bhealth\b", hud, re.I), "Doom gameplay HUD not detected")
 
@@ -205,9 +211,7 @@ class Smoke:
 
         def complete(frame):
             screen = tesseract(frame, 6)
-            return {"timedemo_complete": True} if re.search(
-                r"seconds\s+\d+\.\d\s+fps", screen, re.I
-            ) else None
+            return {"timedemo_complete": True} if timedemo_visible(screen) else None
 
         self.record("quake_console", self.wait_for("quake-console", complete, 210))
         self.command("vid_describecurrentmode")
