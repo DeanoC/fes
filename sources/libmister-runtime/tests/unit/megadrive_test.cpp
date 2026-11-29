@@ -137,6 +137,9 @@ int main()
 	assert(gb.Identify(context, 100).error.ok());
 	gb_wire.requests.clear();
 	gb_rom[0x143] = 0xc0;
+	gb_rom.push_back(0);
+	assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
+	gb_rom.pop_back();
 	gb_rom[0x149] = 2;
 	assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
 	gb_rom[0x149] = 0;

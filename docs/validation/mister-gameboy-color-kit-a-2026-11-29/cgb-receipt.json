@@ -1,0 +1,127 @@
+{
+  "container_image": "sha256:4ea53795a470bbe09b28475de79eb55212fb687fcd939ebe531064174ab557e4",
+  "core_id": "mister.gameboy",
+  "created_at_utc": "2026-11-29T15:26:22.674613+00:00",
+  "cycles": [
+    {
+      "container": {
+        "cycle": "cycle-1",
+        "exit_code": 0,
+        "forced_remove_error": null,
+        "listen_port": 32833,
+        "name": "fes-package-acceptance-fd02ad141f2dab0e",
+        "remove_attempts": 1,
+        "remove_error": null,
+        "removed": true,
+        "status": "exited",
+        "stop_error": null
+      },
+      "diagnostics": [
+        {
+          "events_acknowledged": 2,
+          "events_requested": 2,
+          "frame_delta": 7,
+          "frames_after": 106,
+          "frames_before": 99,
+          "input_session_id": "1ecc209ce542c314",
+          "interface": {
+            "id": "fes.gamepad",
+            "major": 1,
+            "minor": 0
+          },
+          "sha256": "59cc7d28d68e4241459f3340022b8fa1f63ba0b14d9d2d7b69030a9a3b41f8ae"
+        }
+      ],
+      "game_id": "fpga-game-boy-color-hdmi-diagnostic-3d8b0f2b84fc",
+      "name": "initial"
+    },
+    {
+      "container": {
+        "cycle": "cycle-2",
+        "exit_code": 0,
+        "forced_remove_error": null,
+        "listen_port": 41381,
+        "name": "fes-package-acceptance-251e1a8b344ffd9e",
+        "remove_attempts": 1,
+        "remove_error": null,
+        "removed": true,
+        "status": "exited",
+        "stop_error": null
+      },
+      "diagnostics": [
+        {
+          "events_acknowledged": 2,
+          "events_requested": 2,
+          "frame_delta": 8,
+          "frames_after": 32,
+          "frames_before": 24,
+          "input_session_id": "38b04dc8985fdc3a",
+          "interface": {
+            "id": "fes.gamepad",
+            "major": 1,
+            "minor": 0
+          },
+          "sha256": "59cc7d28d68e4241459f3340022b8fa1f63ba0b14d9d2d7b69030a9a3b41f8ae"
+        }
+      ],
+      "game_id": "fpga-game-boy-color-hdmi-diagnostic-3d8b0f2b84fc",
+      "name": "restart"
+    }
+  ],
+  "diagnostic_scope": "Explicit event acknowledgements and input frame-counter increases in both cycles are required for success; not hardware consumption, HDMI or physical controller acceptance.",
+  "format": 1,
+  "host_binary_sha256": "7a067b696ed7d764c0b8e9da41ccce487a2fe68e6869fb35f180003b0e7c5775",
+  "input_diagnostic": {
+    "events_requested": 2,
+    "interface": {
+      "id": "fes.gamepad",
+      "major": 1,
+      "minor": 0
+    },
+    "sha256": "59cc7d28d68e4241459f3340022b8fa1f63ba0b14d9d2d7b69030a9a3b41f8ae"
+  },
+  "library_media": {
+    "media_id": "28b26b07d19f8f09cd705af86d408d380dcdbad5bf958f0d5671be8ea13a5593",
+    "role": "blob",
+    "sha256": "28b26b07d19f8f09cd705af86d408d380dcdbad5bf958f0d5671be8ea13a5593",
+    "size": 32768
+  },
+  "mode": "isolated-lifecycle-input-diagnostic",
+  "package_id": "b2a09e50b45d9c4ba1b0fb89569d410ff436febe097eeaa966adb67a3de226bf",
+  "provenance": {
+    "active_bundle": {
+      "fogcast": "c1c6afe75dcc54fee42dacffca993ffdd69897ff",
+      "runtime": "c1c6afe75dcc54fee42dacffca993ffdd69897ff"
+    },
+    "base_artifacts": {
+      "agent_revision": "c1c6afe75dcc54fee42dacffca993ffdd69897ff",
+      "agent_sha256": "9d45a221428c1099a7edcaf65c33cf8df9992e909e207ab94e301cba3295c039",
+      "idle_sha256": "64f1f16daedba4ed19179bd5d7c6f3eb3058a688d15441c8c8d89e113060f182",
+      "image_sha256": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+      "kit_sha256": "7ccb59e718a8583d8300c4307a4107dd00e4d2d52988e39c745eb45f516a782d",
+      "record_sha256": "613b596e26fee19d3673ea533cbc08c3ca5283854036e7f6f7acb0181cc823c3",
+      "runtime_commit": "f4fff82d9b84c6586b10e26f054a847fcedec22a"
+    },
+    "host_revision": "c1c6afe75dcc54fee42dacffca993ffdd69897ff"
+  },
+  "provided_interfaces": {
+    "kit-host": "1.0",
+    "kit-launcher-host": "1.0",
+    "maintenance": "fes-kit-maintenance-v1",
+    "menu.fes.fabric.de25-scanout": "1.3",
+    "menu.fes.memory.hps-ddr": "1.0",
+    "menu.fes.video.fixed-720p60": "1.0",
+    "menu.fes.video.menu-blitter": "1.1",
+    "menu.fes.video.menu-display": "1.0",
+    "runtime-protocol": "2",
+    "software-admission": "fes-kit-software-v1"
+  },
+  "software_identity": {
+    "active_bundle": "41d21913999d8730bb2f7a596a7ef07cd1f1968c40f72008f7284043c29ff043",
+    "base_identity": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+    "host_api": "v1",
+    "target_api": "v1"
+  },
+  "success": true,
+  "target_id": "73dc9f5f-1a12-4a95-a820-a9b4e600769a"
+}
