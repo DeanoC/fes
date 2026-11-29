@@ -161,7 +161,8 @@ namespace {
 bool RequiresHpsDdr(const CoreDescriptor& descriptor)
 {
 	if (descriptor.target.programming_profile == "mister-megadrive-v1" ||
-		descriptor.target.programming_profile == "mister-sms-v1") return true;
+		descriptor.target.programming_profile == "mister-sms-v1" ||
+		descriptor.target.programming_profile == "mister-gameboy-v1") return true;
 	if (descriptor.abi.id != generated::FesApplicationABIID &&
 		descriptor.abi.id != generated::FesSimpleComputerABIID &&
 		descriptor.abi.id != generated::FesComputerABIID) return false;
@@ -243,6 +244,7 @@ Error CoreIoError(Error error, const char* phase = "transport")
 // Standard linear 68000 cartridge address window, without bank switching.
 constexpr std::uint32_t kMegaDriveCartridgeBytes = 4u << 20;
 constexpr std::uint32_t kSmsCartridgeBytes = 512u << 10;
+constexpr std::uint32_t kGameBoyCartridgeBytes = 32u << 10;
 
 InputRecipe GamepadRecipe(ProgrammingProfile profile)
 {
@@ -258,11 +260,13 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 	recipe.b = generated::FesGpButtonB;
 	recipe.select = generated::FesGpButtonSelect;
 	recipe.start = generated::FesGpButtonStart;
-	if (profile == ProgrammingProfile::megadrive_mister || profile == ProgrammingProfile::sms_mister) {
+	if (IsMisterCartridgeProfile(profile)) {
 		recipe.player_command = 2;
 		recipe.up = 8; recipe.down = 4; recipe.left = 2; recipe.right = 1;
 		recipe.select = 0;
-		if (profile == ProgrammingProfile::sms_mister) {
+		if (profile == ProgrammingProfile::gameboy_mister) {
+			recipe.a = 0x10; recipe.b = 0x20; recipe.select = 0x40; recipe.start = 0x80;
+		} else if (profile == ProgrammingProfile::sms_mister) {
 			recipe.a = 0x10; recipe.b = 0x20; recipe.start = 0x40;
 		} else {
 			recipe.c = 0x40;
@@ -317,15 +321,15 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
 	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
 	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
-	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver)
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver)
 	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
 	  game_video_(game_video), input_(input), input_identity_(input_identity),
 	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
 	  idle_recipe_(std::move(idle_recipe)),
 	  timeouts_(timeouts),
 	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
-	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
-	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_),
+	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_),
 	  package_roots_(std::move(package_roots)),
 	  active_driver_(nullptr), active_context_(), active_package_(),
 	  fault_sink_mutex_(), fault_sink_(nullptr),
@@ -1039,6 +1043,9 @@ Capabilities NativeHardware::capabilities() const
  }
 	result.rom_linking = 1;
 	result.programming_profiles = {"development-contained-v1"};
+	// The protocol requires capabilities in ascending order.
+	if (gameboy_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-gameboy-v1");
 	if (megadrive_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-megadrive-v1");
 	if (sms_driver_ && HpsDdrAvailable())
@@ -1214,12 +1221,16 @@ Capabilities NativeHardware::capabilities() const
 				if (a.major != b.major) return a.major < b.major;
 				return a.minor < b.minor; });
 		const bool sms = sms_driver_ && active_driver_ == sms_driver_;
-		if ((sms || (megadrive_driver_ && active_driver_ == megadrive_driver_)) && active_package_) {
+		const bool gameboy = gameboy_driver_ && active_driver_ == gameboy_driver_;
+		if ((gameboy || sms || (megadrive_driver_ && active_driver_ == megadrive_driver_)) && active_package_) {
 			for (const auto& item : active_package_->info().descriptor.interfaces) {
 				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
 					result.media_stream.interface = {item.id, 1, 0};
-					result.media_stream.min_bytes = 1;
-					result.media_stream.max_bytes = sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes;
+					// The streaming ABI advertises its transport minimum.
+					// The cartridge size is enforced when loading the payload.
+					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
+					result.media_stream.max_bytes = gameboy ? kGameBoyCartridgeBytes :
+						(sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes);
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
 			}
@@ -1338,7 +1349,8 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 {
 	const bool megadrive = megadrive_driver_ && active_driver_ == megadrive_driver_;
 	const bool sms = sms_driver_ && active_driver_ == sms_driver_;
-	const bool mister_cartridge = megadrive || sms;
+	const bool gameboy = gameboy_driver_ && active_driver_ == gameboy_driver_;
+	const bool mister_cartridge = megadrive || sms || gameboy;
 	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
 	if (!cartridge.game_id.empty() && (!megadrive || active_package_->info().descriptor.core.id != "mister.megadrive"))
 		return {ErrorCode::invalid_request, "library cartridge requires Mega Drive", "media_data"};
@@ -1347,8 +1359,8 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	MediaStreamInfo info{};
 	Error error;
 	if (mister_cartridge) {
-		info.minimum = 1;
-		info.maximum = sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes;
+		info.minimum = gameboy ? kGameBoyCartridgeBytes : 1;
+		info.maximum = gameboy ? kGameBoyCartridgeBytes : (sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes);
 	} else {
 		error = driver->StreamInfo(&info);
 	}
@@ -2422,8 +2434,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	if (!error.ok()) return {error, false, ""};
 	const bool fes_gp = admitted->profile_ == ProgrammingProfile::fes_gp_v1 ||
   admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 || static_load;
-	const bool mister_cartridge = admitted->profile_ == ProgrammingProfile::megadrive_mister ||
-		admitted->profile_ == ProgrammingProfile::sms_mister;
+	const bool mister_cartridge = IsMisterCartridgeProfile(admitted->profile_);
 	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1;
 	const bool fes_gamepad = (fes_gp || mister_cartridge) &&
