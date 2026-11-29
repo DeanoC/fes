@@ -629,7 +629,8 @@ no standard DE25 hardware acceptance.
 
 The standard contract is a per-core table. Every machine declares the shell
 (video, HID, controller ports, PCM, session display, the display plane and
-scanout1.3) and exactly its own media: the ZX81 cassette and SAVE; the
+scanout1.3) and exactly its own media: the ZX81, TS1000 and TS1500 cassette
+and SAVE; the ZX80 cassette without SAVE (no `fes.media.zx81-tape-write`); the
 Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0; the Atari ST's relative
 mouse and floppy with write and geometry. Both Spectrum IDs and Atari ST also
 require `fes.fabric.firmware-upload` 1.0 and are format 3 with a sealed
