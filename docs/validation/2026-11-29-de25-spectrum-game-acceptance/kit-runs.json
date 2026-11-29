@@ -1,0 +1,1021 @@
+{
+ "common": {
+  "kit": "Kit D25 (de25-j8g, serial TRWU8J8G), claimed and released through the exact-head runner; every package's session restored the baseline image and bundle and verified it",
+  "head": "PR #2434 b2ee2df142725179ccaa9690235f5005610fde71",
+  "packages_sealed_from": "ab89ac8172832aa22854ecfc4a20606f64975a8b (Quartus Pro producer boards/de25nano/producers/build_spectrum_package.py); b2ee2df1 changes only the runtime, so the seal plan kept these packages",
+  "software_bundle": "bbe418fa39534a31c6113fb0af99d63d6afa119f143f79300f3bb2617ef350a3 (de25-hilq-b2ee2df14272), installed per session; baseline cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6 restored after",
+  "image": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d (unchanged)",
+  "capture": "/dev/v4l/by-id/fes-ms2109-hil (1920x1080 grabs, 20 s 60 fps cadence as 480x270 grey) and HDMI audio in chunks",
+  "black": "a grab is black when its peak luma is 7 or below",
+  "reference": "Fuse 1.6.0 (fuse-libretro e997e2bc), headless, same media and step scripts at 50 Hz; cells are 8x8 cells of the 256x192 paper area that agree on 90% of pixels",
+  "packages": {
+   "fes.spectrum-48": {
+    "package_id": "f7071807c0fe49fc85a04b537cbcfc2e1d25cd05afa8ac86821fa0975c1ca2db",
+    "fcore_sha256": "313b32c3f5cb860089b80524b6488f8db15fc36f61a9456ffd9e13baac807726"
+   },
+   "fes.spectrum-128": {
+    "package_id": "6db9a063a84a9daf3b0bb0754a30ac1b470cfd505c9e19f3c03e5427779d8793",
+    "fcore_sha256": "8ce715b23c8901dc0db05bce5815a4fdf732168618ef41d0a66d9a75542dee37"
+   },
+   "fes.spectrum-plus3": {
+    "package_id": "0421529780f131f6e9f0834e2fcfef952a068be08a8790895ec6f79f2e04a192",
+    "fcore_sha256": "83fa77968e08fee70d0e44a59ff8d36ddcc86846c1be78b27f68e3b15d032bed"
+   },
+   "fes.spectrum-pentagon": {
+    "package_id": "ae26c287c9e1a2f43574bd1f81f83409d4085db9091ab9bfce6dd05692381b9b",
+    "fcore_sha256": "4767b81e2b1e49e83170089a9e4693554f90d3345489a0a972f49915c9ee31c8"
+   }
+  }
+ },
+ "runs": {
+  "c1r1": {
+   "case": "C1",
+   "core": "fes.spectrum",
+   "package": "fes.spectrum-48",
+   "media": "tzx",
+   "media_command": "change-cassette",
+   "player": 0,
+   "fuse_joystick": "none",
+   "start_utc": "2026-11-29T15:17:48Z",
+   "end_utc": "2026-11-29T15:32:24Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w3",
+      "k:j",
+      "k:ctrl+p",
+      "k:ctrl+p",
+      "k:enter",
+      "w240",
+      "g:10-title"
+     ]
+    },
+    {
+     "name": "start",
+     "script": [
+      "k:enter",
+      "w3",
+      "g:11-cavern",
+      "h:p:1.0",
+      "h:space:0.3",
+      "w2",
+      "g:12-probe"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:mm:600:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "mm": [
+     "h:p:0.95",
+     "h:p+space:0.84",
+     "h:p+space:0.58",
+     "h:p+space:1.43",
+     "h:p:1.91",
+     "h:p+space:0.57",
+     "k:enter"
+    ]
+   },
+   "driver": {
+    "ok": false,
+    "detail": "audio stop: audio capture format or duration invalid",
+    "note": "the only error: the driver's empty trailing audio chunk, rejected as too short; every load and play chunk is valid (harness fixed before the C3 run)"
+   },
+   "grabs": 46,
+   "black_grabs": 0,
+   "cadence_capture": {
+    "frames": 1199,
+    "fps": 60.0,
+    "updates_per_s": 6.6,
+    "black_frames": 0,
+    "longest_static_run_frames": 25
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 254,
+     "median": 840,
+     "p90": 3517,
+     "max": 6835,
+     "above_floor_s": 161
+    },
+    "mm": {
+     "s": 601,
+     "median": 1042,
+     "p90": 5285,
+     "max": 7012,
+     "above_floor_s": 556
+    }
+   },
+   "title": "Manic Miner (Bug-Byte 1983), .tzx",
+   "controls": "keyboard",
+   "objective": "met",
+   "objective_evidence": "moves through Central Cavern and collects a key (score 0 to 100); dies and continues",
+   "fuse_cells": {
+    "title (kit 11 vs Fuse 10)": "733/768",
+    "Central Cavern (kit 10 vs Fuse 11)": "639/768"
+   }
+  },
+  "c1r2": {
+   "case": "C1",
+   "core": "fes.spectrum",
+   "package": "fes.spectrum-48",
+   "media": "tzx",
+   "media_command": "change-cassette",
+   "player": 0,
+   "fuse_joystick": "none",
+   "start_utc": "2026-11-29T15:32:42Z",
+   "end_utc": "2026-11-29T15:47:16Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w3",
+      "k:j",
+      "k:ctrl+p",
+      "k:ctrl+p",
+      "k:enter",
+      "w240",
+      "g:10-title"
+     ]
+    },
+    {
+     "name": "start",
+     "script": [
+      "k:enter",
+      "w3",
+      "g:11-cavern",
+      "h:p:1.0",
+      "h:space:0.3",
+      "w2",
+      "g:12-probe"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:mm:600:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "mm": [
+     "h:p:0.95",
+     "h:p+space:0.84",
+     "h:p+space:0.58",
+     "h:p+space:1.43",
+     "h:p:1.91",
+     "h:p+space:0.57",
+     "k:enter"
+    ]
+   },
+   "driver": {
+    "ok": false,
+    "detail": "audio stop: audio capture format or duration invalid",
+    "note": "the only error: the driver's empty trailing audio chunk, rejected as too short; every load and play chunk is valid (harness fixed before the C3 run)"
+   },
+   "grabs": 46,
+   "black_grabs": 0,
+   "cadence_capture": {
+    "frames": 1199,
+    "fps": 60.0,
+    "updates_per_s": 5.7,
+    "black_frames": 0,
+    "longest_static_run_frames": 37
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 254,
+     "median": 808,
+     "p90": 916,
+     "max": 6812,
+     "above_floor_s": 158
+    },
+    "mm": {
+     "s": 599,
+     "median": 1550,
+     "p90": 6096,
+     "max": 6834,
+     "above_floor_s": 556
+    }
+   },
+   "title": "Manic Miner (Bug-Byte 1983), .tzx",
+   "controls": "keyboard",
+   "objective": "not shown",
+   "objective_evidence": "moves, dies and continues; score stays 0, no key pickup is shown",
+   "fuse_cells": {
+    "Central Cavern (kit 10 vs Fuse 11)": "639/768"
+   }
+  },
+  "c2r1": {
+   "case": "C2",
+   "core": "fes.spectrum",
+   "package": "fes.spectrum-48",
+   "media": "tzx",
+   "media_command": "change-cassette",
+   "player": 0,
+   "fuse_joystick": "kempston",
+   "start_utc": "2026-11-29T15:47:34Z",
+   "end_utc": "2026-11-29T16:04:57Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w3",
+      "k:j",
+      "k:ctrl+p",
+      "k:ctrl+p",
+      "k:enter",
+      "w400",
+      "g:10-p1menu"
+     ]
+    },
+    {
+     "name": "menu",
+     "script": [
+      "k:3",
+      "w3",
+      "g:11-p2menu",
+      "k:2",
+      "w5",
+      "g:12-title",
+      "h:1:0.3",
+      "w5",
+      "g:13-round1"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:bb:600:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "bb": [
+     "h:1:0.3",
+     "s:right:0.8",
+     "s:up+fire:0.93",
+     "s:up+fire:0.64",
+     "s:right:0.58",
+     "s:up+fire:0.31",
+     "s:right+fire:1.07",
+     "s:left+fire:0.64",
+     "s:left:0.62"
+    ]
+   },
+   "driver": {
+    "ok": false,
+    "detail": "audio stop: audio capture format or duration invalid",
+    "note": "the only error: the driver's empty trailing audio chunk, rejected as too short; every load and play chunk is valid (harness fixed before the C3 run)"
+   },
+   "grabs": 47,
+   "black_grabs": 1,
+   "cadence_capture": {
+    "frames": 1200,
+    "fps": 60.0,
+    "updates_per_s": 26.2,
+    "black_frames": 0,
+    "longest_static_run_frames": 5
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 422,
+     "median": 15,
+     "p90": 15,
+     "max": 1715,
+     "above_floor_s": 6
+    },
+    "bb": {
+     "s": 600,
+     "median": 487,
+     "p90": 2176,
+     "max": 2873,
+     "above_floor_s": 328
+    }
+   },
+   "title": "Bubble Bobble (Firebird 1987), .tzx (turbo)",
+   "controls": "Kempston (controller 0)",
+   "objective": "met",
+   "objective_evidence": "round 1 cleared into round 2; deaths, game over and restart",
+   "fuse_cells": {
+    "10-p1menu": "749/768",
+    "11-p2menu": "759/768",
+    "12-title": "768/768 (black in both)",
+    "13-round1": "728/768"
+   }
+  },
+  "c2r2": {
+   "case": "C2",
+   "core": "fes.spectrum",
+   "package": "fes.spectrum-48",
+   "media": "tzx",
+   "media_command": "change-cassette",
+   "player": 1,
+   "fuse_joystick": "sinclair",
+   "start_utc": "2026-11-29T16:05:15Z",
+   "end_utc": "2026-11-29T16:22:38Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w3",
+      "k:j",
+      "k:ctrl+p",
+      "k:ctrl+p",
+      "k:enter",
+      "w400",
+      "g:10-p1menu"
+     ]
+    },
+    {
+     "name": "menu",
+     "script": [
+      "k:2",
+      "w3",
+      "g:11-p2menu",
+      "k:3",
+      "w5",
+      "g:12-title",
+      "h:1:0.3",
+      "w5",
+      "g:13-round1"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:bb:600:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "bb": [
+     "h:1:0.3",
+     "s:right:0.8",
+     "s:up+fire:0.93",
+     "s:up+fire:0.64",
+     "s:right:0.58",
+     "s:up+fire:0.31",
+     "s:right+fire:1.07",
+     "s:left+fire:0.64",
+     "s:left:0.62"
+    ]
+   },
+   "driver": {
+    "ok": false,
+    "detail": "audio stop: audio capture format or duration invalid",
+    "note": "the only error: the driver's empty trailing audio chunk, rejected as too short; every load and play chunk is valid (harness fixed before the C3 run)"
+   },
+   "grabs": 47,
+   "black_grabs": 1,
+   "cadence_capture": {
+    "frames": 1199,
+    "fps": 60.0,
+    "updates_per_s": 25.9,
+    "black_frames": 0,
+    "longest_static_run_frames": 5
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 423,
+     "median": 15,
+     "p90": 15,
+     "max": 1714,
+     "above_floor_s": 5
+    },
+    "bb": {
+     "s": 598,
+     "median": 510,
+     "p90": 2257,
+     "max": 2884,
+     "above_floor_s": 335
+    }
+   },
+   "title": "Bubble Bobble (Firebird 1987), .tzx (turbo)",
+   "controls": "Sinclair joystick 1 (controller 1)",
+   "objective": "met",
+   "objective_evidence": "round 1 cleared into round 2; deaths, game over and restart",
+   "fuse_cells": {
+    "10-p1menu": "749/768",
+    "11-p2menu": "749/768",
+    "12-title": "768/768 (black in both)",
+    "13-round1": "732/768"
+   }
+  },
+  "c3r1": {
+   "case": "C3",
+   "core": "fes.spectrum128",
+   "package": "fes.spectrum-128",
+   "media": "tzx",
+   "media_command": "change-cassette",
+   "player": 0,
+   "fuse_joystick": "none",
+   "start_utc": "2026-11-29T17:35:27Z",
+   "end_utc": "2026-11-29T17:51:42Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w3",
+      "k:enter",
+      "w300",
+      "g:10-hiscore"
+     ]
+    },
+    {
+     "name": "menu",
+     "script": [
+      "k:1",
+      "w3",
+      "g:11-story",
+      "w15",
+      "g:12-round1"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:ak:630:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "ak": [
+     "h:m:0.6",
+     "k:enter",
+     "h:z:0.9",
+     "k:enter",
+     "h:m:0.5",
+     "h:z:0.3",
+     "h:m:0.2",
+     "k:enter",
+     "w0.3",
+     "k:1"
+    ]
+   },
+   "driver": {
+    "ok": true,
+    "detail": "completed"
+   },
+   "grabs": 48,
+   "black_grabs": 23,
+   "cadence_capture": {
+    "frames": 1200,
+    "fps": 60.0,
+    "updates_per_s": 10.8,
+    "black_frames": 639,
+    "longest_static_run_frames": 69
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 314,
+     "median": 1740,
+     "p90": 2421,
+     "max": 3135,
+     "above_floor_s": 224
+    },
+    "ak": {
+     "s": 613,
+     "median": 1041,
+     "p90": 1978,
+     "max": 2584,
+     "above_floor_s": 505
+    }
+   },
+   "title": "Arkanoid II: Revenge of Doh (Imagine 1988), 128K .tzx",
+   "controls": "keyboard (Z/M, Enter)",
+   "objective": "met",
+   "objective_evidence": "bat moves, ball scores 110, lives lost, game over and restart with 1; 23 of 48 grabs black (#2453)",
+   "fuse_cells": {
+    "10-hiscore": "686/768 (kit frame black)",
+    "11-story": "712/768",
+    "12-round1": "768/768"
+   }
+  },
+  "c3r2": {
+   "case": "C3",
+   "core": "fes.spectrum128",
+   "package": "fes.spectrum-128",
+   "media": "tzx",
+   "media_command": "change-cassette",
+   "player": 0,
+   "fuse_joystick": "none",
+   "start_utc": "2026-11-29T17:52:01Z",
+   "end_utc": "2026-11-29T18:08:16Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w3",
+      "k:enter",
+      "w300",
+      "g:10-hiscore"
+     ]
+    },
+    {
+     "name": "menu",
+     "script": [
+      "k:1",
+      "w3",
+      "g:11-story",
+      "w15",
+      "g:12-round1"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:akx:630:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "akx": [
+     "h:n:0.6",
+     "k:l",
+     "h:x:0.9",
+     "k:l",
+     "h:n:0.5",
+     "h:c:0.3",
+     "h:b:0.2",
+     "k:l",
+     "w0.3",
+     "k:1"
+    ]
+   },
+   "driver": {
+    "ok": true,
+    "detail": "completed"
+   },
+   "grabs": 48,
+   "black_grabs": 0,
+   "cadence_capture": {
+    "frames": 1200,
+    "fps": 60.0,
+    "updates_per_s": 4.5,
+    "black_frames": 8,
+    "longest_static_run_frames": 238
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 325,
+     "median": 2484,
+     "p90": 3018,
+     "max": 3308,
+     "above_floor_s": 232
+    },
+    "akx": {
+     "s": 630,
+     "median": 1683,
+     "p90": 2751,
+     "max": 3026,
+     "above_floor_s": 547
+    }
+   },
+   "title": "Arkanoid II: Revenge of Doh (Imagine 1988), 128K .tzx",
+   "controls": "keyboard (X/C, N/B, L)",
+   "objective": "met",
+   "objective_evidence": "bat moves, ball scores 110, lives lost, game over and restart with 1",
+   "fuse_cells": {
+    "10-hiscore": "768/768",
+    "11-story": "768/768",
+    "12-round1": "768/768"
+   }
+  },
+  "c4r1": {
+   "case": "C4",
+   "core": "fes.spectrum-plus3",
+   "package": "fes.spectrum-plus3",
+   "media": "dsk",
+   "media_command": "change-disk",
+   "player": 0,
+   "fuse_joystick": "kempston",
+   "start_utc": "2026-11-29T14:48:08Z",
+   "end_utc": "2026-11-29T15:01:05Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w4",
+      "k:enter",
+      "w45",
+      "k:space",
+      "w3",
+      "g:10-menu"
+     ]
+    },
+    {
+     "name": "menu",
+     "script": [
+      "k:4",
+      "w4",
+      "g:11-stage"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:rn:690:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "rn": [
+     "k:4",
+     "s:right:0.4",
+     "s:fire:0.2",
+     "s:left:0.4",
+     "s:fire:0.2",
+     "s:left+fire:0.2",
+     "s:right+fire:0.2",
+     "s:up:0.3",
+     "s:fire:0.2",
+     "s:down:0.3",
+     "s:fire:0.2"
+    ]
+   },
+   "driver": {
+    "ok": false,
+    "detail": "audio stop: audio capture format or duration invalid",
+    "note": "the only error: the driver's empty trailing audio chunk, rejected as too short; every load and play chunk is valid (harness fixed before the C3 run)"
+   },
+   "grabs": 51,
+   "black_grabs": 0,
+   "cadence_capture": {
+    "frames": 1200,
+    "fps": 60.0,
+    "updates_per_s": 11.6,
+    "black_frames": 0,
+    "longest_static_run_frames": 62
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 67,
+     "median": 15,
+     "p90": 1431,
+     "max": 1993,
+     "above_floor_s": 20
+    },
+    "rn": {
+     "s": 690,
+     "median": 477,
+     "p90": 1726,
+     "max": 2013,
+     "above_floor_s": 391
+    }
+   },
+   "title": "Renegade (Imagine 1987), .dsk",
+   "controls": "Kempston (controller 0)",
+   "objective": "met",
+   "objective_evidence": "fights the first stage, enemies knocked down, scores to about 2,000; lives lost and continues",
+   "fuse_cells": {
+    "10-menu": "768/768",
+    "11-stage": "646/768"
+   }
+  },
+  "c4r2": {
+   "case": "C4",
+   "core": "fes.spectrum-plus3",
+   "package": "fes.spectrum-plus3",
+   "media": "dsk",
+   "media_command": "change-disk",
+   "player": 0,
+   "fuse_joystick": "none",
+   "start_utc": "2026-11-29T15:01:24Z",
+   "end_utc": "2026-11-29T15:14:34Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w4",
+      "k:enter",
+      "w45",
+      "k:space",
+      "w3",
+      "g:10-menu"
+     ]
+    },
+    {
+     "name": "menu",
+     "script": [
+      "k:5",
+      "w2",
+      "g:11-define",
+      "k:o",
+      "w1",
+      "k:p",
+      "w1",
+      "k:a",
+      "w1",
+      "k:q",
+      "w1",
+      "k:m",
+      "w1",
+      "k:h",
+      "w2",
+      "g:12-defined",
+      "k:1",
+      "w4",
+      "g:13-stage"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:rnk:690:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "rnk": [
+     "k:1",
+     "h:p:0.4",
+     "k:m",
+     "h:o:0.4",
+     "k:m",
+     "h:o+m:0.2",
+     "h:p+m:0.2",
+     "h:q:0.3",
+     "k:m",
+     "h:a:0.3",
+     "k:m"
+    ]
+   },
+   "driver": {
+    "ok": false,
+    "detail": "audio stop: audio capture format or duration invalid",
+    "note": "the only error: the driver's empty trailing audio chunk, rejected as too short; every load and play chunk is valid (harness fixed before the C3 run)"
+   },
+   "grabs": 53,
+   "black_grabs": 0,
+   "cadence_capture": {
+    "frames": 1200,
+    "fps": 60.0,
+    "updates_per_s": 15.2,
+    "black_frames": 0,
+    "longest_static_run_frames": 57
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 79,
+     "median": 15,
+     "p90": 1803,
+     "max": 1997,
+     "above_floor_s": 30
+    },
+    "rnk": {
+     "s": 689,
+     "median": 486,
+     "p90": 1721,
+     "max": 2017,
+     "above_floor_s": 394
+    }
+   },
+   "title": "Renegade (Imagine 1987), .dsk",
+   "controls": "keyboard (keys set through Define Keys)",
+   "objective": "met",
+   "objective_evidence": "Define Keys, then fights the first stage, scores to about 1,600; lives lost and continues",
+   "fuse_cells": {
+    "10-menu": "768/768",
+    "11-define": "768/768",
+    "12-defined": "768/768",
+    "13-stage": "647/768"
+   }
+  },
+  "c5r1": {
+   "case": "C5",
+   "core": "fes.pentagon",
+   "package": "fes.spectrum-pentagon",
+   "media": "scl",
+   "media_command": "change-disk",
+   "player": 0,
+   "fuse_joystick": "none",
+   "start_utc": "2026-11-29T17:06:59Z",
+   "end_utc": "2026-11-29T17:19:01Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w4",
+      "k:down",
+      "k:enter",
+      "w3",
+      "t:randomize usr 15616",
+      "k:enter",
+      "w4",
+      "k:r",
+      "k:ctrl+p",
+      "t:B",
+      "k:ctrl+m",
+      "t:JACK2R",
+      "k:ctrl+p",
+      "k:enter",
+      "w40",
+      "g:10-lives",
+      "k:n",
+      "w5",
+      "g:11-menu"
+     ]
+    },
+    {
+     "name": "menu",
+     "script": [
+      "k:k",
+      "w2",
+      "k:1",
+      "w5",
+      "g:12-start"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:bjk:600:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "bjk": [
+     "k:1",
+     "h:p:0.8",
+     "k:m",
+     "h:q:0.5",
+     "h:o:0.8",
+     "k:z",
+     "h:q+p:0.6",
+     "k:x",
+     "h:a:0.3",
+     "h:o+q:0.6",
+     "k:m"
+    ]
+   },
+   "driver": {
+    "ok": false,
+    "detail": "audio stop: audio capture format or duration invalid",
+    "note": "the only error: the driver's empty trailing audio chunk, rejected as too short; every load and play chunk is valid (harness fixed before the C3 run)"
+   },
+   "grabs": 46,
+   "black_grabs": 0,
+   "cadence_capture": {
+    "frames": 1200,
+    "fps": 60.0,
+    "updates_per_s": 21.6,
+    "black_frames": 0,
+    "longest_static_run_frames": 6
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 100,
+     "median": 15,
+     "p90": 287,
+     "max": 731,
+     "above_floor_s": 14
+    },
+    "bjk": {
+     "s": 599,
+     "median": 770,
+     "p90": 1577,
+     "max": 1977,
+     "above_floor_s": 360
+    }
+   },
+   "title": "Bomb Jack 2 (Elite 1987, TR-DOS release), .scl",
+   "controls": "keyboard",
+   "objective": "met",
+   "objective_evidence": "plays, lives lost, game over and restart",
+   "fuse_cells": {
+    "10-lives": "768/768",
+    "11-menu": "509/768 (colour-cycling pillars; text identical)",
+    "12-start": "644/768"
+   }
+  },
+  "c5r2": {
+   "case": "C5",
+   "core": "fes.pentagon",
+   "package": "fes.spectrum-pentagon",
+   "media": "scl",
+   "media_command": "change-disk",
+   "player": 0,
+   "fuse_joystick": "kempston",
+   "start_utc": "2026-11-29T17:19:19Z",
+   "end_utc": "2026-11-29T17:31:14Z",
+   "phases": [
+    {
+     "name": "load",
+     "script": [
+      "w4",
+      "k:down",
+      "k:enter",
+      "w3",
+      "t:randomize usr 15616",
+      "k:enter",
+      "w4",
+      "k:r",
+      "k:ctrl+p",
+      "t:B",
+      "k:ctrl+m",
+      "t:JACK2R",
+      "k:ctrl+p",
+      "k:enter",
+      "w40",
+      "g:10-lives",
+      "k:n",
+      "w5",
+      "g:11-menu"
+     ]
+    },
+    {
+     "name": "menu",
+     "script": [
+      "k:j",
+      "w2",
+      "k:1",
+      "w5",
+      "g:12-start"
+     ]
+    },
+    {
+     "name": "play",
+     "script": [
+      "cad:cadence:20",
+      "loop:bjj:600:15"
+     ]
+    }
+   ],
+   "patterns": {
+    "bjj": [
+     "k:1",
+     "s:right:0.8",
+     "s:fire",
+     "s:up:0.5",
+     "s:left:0.8",
+     "s:fire",
+     "s:up+right:0.6",
+     "s:fire",
+     "s:down:0.3",
+     "s:up+left:0.6",
+     "s:fire"
+    ]
+   },
+   "driver": {
+    "ok": false,
+    "detail": "audio stop: audio capture format or duration invalid",
+    "note": "the only error: the driver's empty trailing audio chunk, rejected as too short; every load and play chunk is valid (harness fixed before the C3 run)"
+   },
+   "grabs": 46,
+   "black_grabs": 0,
+   "cadence_capture": {
+    "frames": 1200,
+    "fps": 60.0,
+    "updates_per_s": 20.8,
+    "black_frames": 0,
+    "longest_static_run_frames": 7
+   },
+   "audio_rms_per_s": {
+    "load": {
+     "s": 93,
+     "median": 15,
+     "p90": 290,
+     "max": 731,
+     "above_floor_s": 15
+    },
+    "bjj": {
+     "s": 599,
+     "median": 1026,
+     "p90": 1620,
+     "max": 2010,
+     "above_floor_s": 403
+    }
+   },
+   "title": "Bomb Jack 2 (Elite 1987, TR-DOS release), .scl",
+   "controls": "Kempston (controller 0)",
+   "objective": "met",
+   "objective_evidence": "plays, lives lost, game over and restart",
+   "fuse_cells": {
+    "10-lives": "768/768",
+    "11-menu": "509/768 (colour-cycling pillars; text identical)",
+    "12-start": "644/768"
+   }
+  }
+ },
+ "superseded": {
+  "c3 Bubble Dizzy (stopped)": {
+   "claimed_utc": "2026-11-29T14:28:50Z",
+   "detail": "the earlier C3 (Bubble Dizzy 128K .z80) was dropped from the DE25 corpus at Deano's request partway through its first run; its driver was stopped and the runner restored the kit. 0 of 63 grabs black."
+  }
+ }
+}
