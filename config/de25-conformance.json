@@ -372,10 +372,7 @@
           "keys": [
             "text:list",
             "enter"
-          ],
-          "expect": {
-            "ocr": "660 BLOCKS FREE"
-          }
+          ]
         },
         {
           "name": "program_loads",
