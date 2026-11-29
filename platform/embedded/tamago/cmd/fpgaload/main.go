@@ -13,13 +13,13 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
 	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
 	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
 	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
 	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
 	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
@@ -45,7 +45,7 @@ var retained *nativefabric.ConfigurationTransfer
 var programClockTarget interface{ SetClock(func() time.Time) }
 var programBlockMetrics *block.Metrics
 var programVolume fs.FS
-var programOTAFS ota.FileSystem
+var programWritableFS agentapi.PackageFS
 
 type meteredSDDevice struct {
 	*block.Metrics
@@ -231,7 +231,7 @@ func main() {
 		done()
 		volume, err = writableVol, mountErr
 		if err == nil {
-			programOTAFS = writableVol
+			programWritableFS = writableVol
 		}
 	} else {
 		volume, err = fat.Mount(programBlockMetrics)

@@ -111,7 +111,12 @@ def cases(tier):
     for tag, override in checker:
         if tier == 'smoke' and tag not in ('trcd', 'refi', 'broadcast'):
             continue
-        out.append(case(f'checker-{tag}', 'de10-addon', 'de10-addon', 7000, out_regs=1,
+        # tWR binds after a burst's last beat. At BL1 the scheduler's
+        # two-clock command spacing already puts a write's precharge two
+        # clocks after it, the part's tWR at this rate, so a short tWR could
+        # not show there.
+        out.append(case(f'checker-{tag}', 'de10-addon', 'de10-addon', 7000,
+                        burst=4 if tag == 'twr' else 1, out_regs=1,
                         in_regs=1, expect='violation', override=override, ops=4000))
     # The addon's shared DQM pins corrupt data unless the controller knows.
     out.append(case('checker-shared-dqm', 'de10-addon', 'de10-addon', 7000, burst=4, out_regs=1,

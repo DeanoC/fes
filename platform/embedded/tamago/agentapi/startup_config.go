@@ -32,6 +32,7 @@ type StartupFlags struct {
 	MDNSInstance         string
 	MDNSHost             string
 	OTA                  string
+	Packages             string
 }
 
 // StartupSpec holds validated build-time startup configuration for agentapi.Service.
@@ -43,6 +44,7 @@ type StartupSpec struct {
 	MDNSInstance         string
 	MDNSHost             string
 	OTA                  bool
+	Packages             bool
 }
 
 // ParseStartupFlags validates opt-in build-time linker strings for agentapi
@@ -55,9 +57,10 @@ func ParseStartupFlags(flags StartupFlags) (StartupSpec, bool, error) {
 	instance := strings.TrimSpace(flags.MDNSInstance)
 	host := strings.TrimSpace(flags.MDNSHost)
 	otaRaw := strings.TrimSpace(flags.OTA)
+	packagesRaw := strings.TrimSpace(flags.Packages)
 
 	if portRaw == "" && targetID == "" && allowUnauthRaw == "" &&
-		mdnsRaw == "" && instance == "" && host == "" && otaRaw == "" {
+		mdnsRaw == "" && instance == "" && host == "" && otaRaw == "" && packagesRaw == "" {
 		return StartupSpec{}, false, nil
 	}
 
@@ -70,6 +73,9 @@ func ParseStartupFlags(flags StartupFlags) (StartupSpec, bool, error) {
 		return StartupSpec{}, false, err
 	}
 	if spec.OTA, err = parseBoolFlag("OTA", otaRaw); err != nil {
+		return StartupSpec{}, false, err
+	}
+	if spec.Packages, err = parseBoolFlag("Packages", packagesRaw); err != nil {
 		return StartupSpec{}, false, err
 	}
 

@@ -248,7 +248,9 @@ module fes_sdram #(
 
     // ------------------------------------------------------------------
     // Data path state.
-    reg [RD_LAT-1:0] rd_pipe = {RD_LAT{1'b0}};
+    // The read pipe starts on the command's apply clock, one after its edge.
+    localparam integer RD_APPLY = RD_LAT - 1;
+    reg [RD_APPLY-1:0] rd_pipe = {RD_APPLY{1'b0}};
     reg [3:0] rd_beat = 4'd0;
     reg [DATA_W-1:0] rd_acc = {DATA_W{1'b0}};
     reg [3:0] wr_left = 4'd0;
@@ -278,12 +280,34 @@ module fes_sdram #(
     reg [CS_W:0] init_cs = 0;
     reg cke_raised = 1'b0;
 
+    // Command spacing, applied on the clock after the command: a spacing of N
+    // clocks from the command's edge leaves N-2 blocked edges after the apply
+    // edge. A spacing of 1 needs nothing, since the scheduler never issues on
+    // the edge after a command.
     function [CW-1:0] later;
         input [CW-1:0] current;
         input integer spacing;
-        // A command spacing of N clocks leaves N-1 blocked edges after this one.
-        later = current > spacing - 1 ? current : spacing - 1;
+        begin
+            if (spacing >= 2 && current < spacing - 2)
+                later = spacing - 2;
+            else
+                later = current;
+        end
     endfunction
+
+    // ------------------------------------------------------------------
+    // The command issued on the last edge, read back from the pin
+    // registers. The scheduler decides from registered state into the pin
+    // registers; the next clock applies that command's effects. It issues
+    // nothing on that clock, so it never decides from state that misses a
+    // command: commands are at least two clocks apart.
+    wire [2:0] iss_cmd = {sd_ras_n, sd_cas_n, sd_we_n};
+    wire iss = ready && iss_cmd != CMD_NOP;
+    // The queue head's chip and bank, registered with its command. Refresh
+    // commands select their banks by chip select instead.
+    reg [CS_W+BANK_W:0] iss_bi = 0;
+    wire [CS_W:0] iss_cs = iss_bi[CS_W+BANK_W:BANK_W];
+    wire iss_last_ref = CS_BROADCAST || CS_COUNT == 1 || ref_cs == CS_COUNT - 1;
 
     reg [NB*CW-1:0] act_n;
     reg [CW-1:0] col_n, pre_n;
@@ -295,7 +319,7 @@ module fes_sdram #(
     reg [CS_COUNT-1:0] cs_n;
     reg [BANK_W-1:0] ba;
     reg [ROW_W-1:0] a;
-    reg consume, issue_read, issue_write;
+    reg issue_write;
     integer b;
 
     always @(posedge clk) begin
@@ -316,8 +340,6 @@ module fes_sdram #(
         cs_n = {CS_COUNT{1'b1}};
         ba = sd_ba;
         a = sd_a;
-        consume = 1'b0;
-        issue_read = 1'b0;
         issue_write = 1'b0;
 
         rd_valid <= 1'b0;
@@ -393,6 +415,62 @@ module fes_sdram #(
                         act_n[b*CW +: CW] = 0;
                 end
             end
+        end else if (iss) begin
+            // ---------------- apply the last command ----------------
+            // Nothing issues on this clock.
+            case (iss_cmd)
+                CMD_ACT: begin
+                    open_n[iss_bi] = 1'b1;
+                    row_n[iss_bi*ROW_W +: ROW_W] = sd_a;
+                    col_n = later(col_n,
+                        OPEN_ROW ? C_RCD : (q0_w ? C_AP_WR : C_AP_RD));
+                    pre_n = later(pre_n, C_RAS);
+                    act_n[iss_bi*CW +: CW] = later(act_n[iss_bi*CW +: CW], C_RC);
+                    rrd_n = later(rrd_n, C_RRD);
+                end
+                CMD_PRE: begin
+                    // Precharge all (A10) is refresh's; one bank is a row miss.
+                    for (b = 0; b < NB; b = b + 1)
+                        if (sd_a[10] ? (!sd_cs_n[b >> BANK_W] && open_v[b]) : b == iss_bi) begin
+                            open_n[b] = 1'b0;
+                            act_n[b*CW +: CW] = later(act_n[b*CW +: CW], C_RP);
+                        end
+                end
+                CMD_REF: begin
+                    for (b = 0; b < NB; b = b + 1)
+                        if (!sd_cs_n[b >> BANK_W])
+                            act_n[b*CW +: CW] = later(act_n[b*CW +: CW], C_RFC);
+                    ref_active <= 1'b0;
+                    ref_cs <= iss_last_ref ? 0 : ref_cs + 1'b1;
+                end
+                CMD_WRITE: begin
+                    // The later beats' masks travel on A11/A12.
+                    dqm_n = later(dqm_n, BURST);
+                    pre_n = later(pre_n, C_WR_PRE);
+                    wr_n = later(wr_n, BURST);
+                    rd_n = later(rd_n, BURST);
+                    rd_x_n = later(rd_x_n, BURST);
+                    if (!OPEN_ROW) begin
+                        open_n[iss_bi] = 1'b0;
+                        act_n[iss_bi*CW +: CW] = later(act_n[iss_bi*CW +: CW], C_WR_ACT);
+                    end
+                end
+                CMD_READ: begin
+                    // DQM two clocks before each beat must stay low.
+                    dqm_n = later(dqm_n, CAS + BURST - 1);
+                    last_rd_cs <= iss_cs;
+                    pre_n = later(pre_n, BURST);
+                    rd_n = later(rd_n, BURST);
+                    rd_x_n = later(rd_x_n, BURST + 1);
+                    wr_n = later(wr_n, C_RD_WR);
+                    if (!OPEN_ROW) begin
+                        open_n[iss_bi] = 1'b0;
+                        act_n[iss_bi*CW +: CW] = later(act_n[iss_bi*CW +: CW], C_RD_ACT);
+                    end
+                end
+                default: begin
+                end
+            endcase
         end else if (ref_active) begin
             // ---------------- refresh ----------------
             if (ref_any_open) begin
@@ -401,24 +479,11 @@ module fes_sdram #(
                     a[10] = 1'b1;
                     cs_n = (CS_BROADCAST || CS_COUNT == 1) ? {CS_COUNT{1'b0}} :
                            ~({{CS_COUNT{1'b0}}, 1'b1} << ref_cs);
-                    for (b = 0; b < NB; b = b + 1)
-                        if (ref_banks[b] && open_v[b]) begin
-                            open_n[b] = 1'b0;
-                            act_n[b*CW +: CW] = later(act_n[b*CW +: CW], C_RP);
-                        end
                 end
             end else if (ref_act_ok) begin
                 cmd = CMD_REF;
                 cs_n = (CS_BROADCAST || CS_COUNT == 1) ? {CS_COUNT{1'b0}} :
                        ~({{CS_COUNT{1'b0}}, 1'b1} << ref_cs);
-                for (b = 0; b < NB; b = b + 1)
-                    if (ref_banks[b])
-                        act_n[b*CW +: CW] = later(act_n[b*CW +: CW], C_RFC);
-                ref_active <= 1'b0;
-                if (CS_BROADCAST || CS_COUNT == 1 || ref_cs == CS_COUNT - 1)
-                    ref_cs <= 0;
-                else
-                    ref_cs <= ref_cs + 1'b1;
             end
         end else if (want_refresh) begin
             ref_active <= 1'b1;
@@ -432,33 +497,7 @@ module fes_sdram #(
                     a = {ROW_W{1'b0}};
                     a[COL_W-1:BURST_W] = q0_col;
                     a[10] = !OPEN_ROW;
-                    consume = 1'b1;
-                    if (q0_w) begin
-                        issue_write = 1'b1;
-                        // The later beats' masks travel on A11/A12.
-                        dqm_n = later(dqm_n, BURST);
-                        pre_n = later(pre_n, C_WR_PRE);
-                        wr_n = later(wr_n, BURST);
-                        rd_n = later(rd_n, BURST);
-                        rd_x_n = later(rd_x_n, BURST);
-                        if (!OPEN_ROW) begin
-                            open_n[q0_bi] = 1'b0;
-                            act_n[q0_bi*CW +: CW] = later(act_n[q0_bi*CW +: CW], C_WR_ACT);
-                        end
-                    end else begin
-                        issue_read = 1'b1;
-                        // DQM two clocks before each beat must stay low.
-                        dqm_n = later(dqm_n, CAS + BURST - 1);
-                        last_rd_cs <= q0_cs;
-                        pre_n = later(pre_n, BURST);
-                        rd_n = later(rd_n, BURST);
-                        rd_x_n = later(rd_x_n, BURST + 1);
-                        wr_n = later(wr_n, C_RD_WR);
-                        if (!OPEN_ROW) begin
-                            open_n[q0_bi] = 1'b0;
-                            act_n[q0_bi*CW +: CW] = later(act_n[q0_bi*CW +: CW], C_RD_ACT);
-                        end
-                    end
+                    issue_write = q0_w;
                 end
             end else if (q0_open) begin
                 if (q0_pre_ok) begin
@@ -466,23 +505,16 @@ module fes_sdram #(
                     cs_n = ~({{CS_COUNT{1'b0}}, 1'b1} << q0_cs);
                     ba = q0_bank;
                     a[10] = 1'b0;
-                    open_n[q0_bi] = 1'b0;
-                    act_n[q0_bi*CW +: CW] = later(act_n[q0_bi*CW +: CW], C_RP);
                 end
             end else if (q0_act_ok) begin
                 cmd = CMD_ACT;
                 cs_n = ~({{CS_COUNT{1'b0}}, 1'b1} << q0_cs);
                 ba = q0_bank;
                 a = q0_row;
-                open_n[q0_bi] = 1'b1;
-                row_n[q0_bi*ROW_W +: ROW_W] = q0_row;
-                col_n = later(col_n,
-                    OPEN_ROW ? C_RCD : (q0_w ? C_AP_WR : C_AP_RD));
-                pre_n = later(pre_n, C_RAS);
-                act_n[q0_bi*CW +: CW] = later(act_n[q0_bi*CW +: CW], C_RC);
-                rrd_n = later(rrd_n, C_RRD);
             end
         end
+
+        iss_bi <= q0_bi;
 
         // ---------------- refresh owed ----------------
         if (!ready || refi_count == C_REFI - 1) begin
@@ -491,15 +523,15 @@ module fes_sdram #(
             refi_count <= refi_count + 1'b1;
         end
         if (ready) begin
-            if (refi_count == C_REFI - 1 && !(cmd == CMD_REF && (CS_BROADCAST || CS_COUNT == 1 || ref_cs == CS_COUNT - 1)))
+            if (refi_count == C_REFI - 1 && !(iss && iss_cmd == CMD_REF && iss_last_ref))
                 owed <= owed == 4'd15 ? owed : owed + 1'b1;
-            else if (refi_count != C_REFI - 1 && cmd == CMD_REF &&
-                     (CS_BROADCAST || CS_COUNT == 1 || ref_cs == CS_COUNT - 1))
+            else if (refi_count != C_REFI - 1 && iss && iss_cmd == CMD_REF && iss_last_ref)
                 owed <= owed - 1'b1;
         end
 
         // ---------------- queue ----------------
-        if (consume) begin
+        // A column command's request leaves on its apply clock.
+        if (iss && (iss_cmd == CMD_READ || iss_cmd == CMD_WRITE)) begin
             if (q1_v) begin
                 q0_w <= q1_w; q0_a <= q1_a; q0_d <= q1_d; q0_be <= q1_be;
                 q1_v <= accept;
@@ -528,20 +560,26 @@ module fes_sdram #(
             wr_tail <= PHY_READ_EXTRA + 1;
         else if (wr_tail != 0)
             wr_tail <= wr_tail - 1'b1;
-        if (issue_write) begin
+        // Outside a burst the data registers follow the queue head on every
+        // clock, so beat 0 is already there if this clock issues its WRITE;
+        // only the output enable, masks and beat count wait on the decision.
+        if (wr_left != 0) begin
+            sd_dq_out <= wr_shift[15:0];
+            wr_shift <= wr_shift >> 16;
+            wr_be_shift <= wr_be_shift >> 2;
+        end else begin
             sd_dq_out <= q0_d[15:0];
-            sd_dq_oe <= 1'b1;
-            dqm_v = ~q0_be[1:0];
             wr_shift <= q0_d >> 16;
             wr_be_shift <= q0_be >> 2;
+        end
+        if (issue_write) begin
+            sd_dq_oe <= 1'b1;
+            dqm_v = ~q0_be[1:0];
             wr_left <= BURST - 1;
             wr_ack <= 1'b1;
         end else if (wr_left != 0) begin
-            sd_dq_out <= wr_shift[15:0];
             sd_dq_oe <= 1'b1;
             dqm_v = ~wr_be_shift[1:0];
-            wr_shift <= wr_shift >> 16;
-            wr_be_shift <= wr_be_shift >> 2;
             wr_left <= wr_left - 1'b1;
         end else begin
             sd_dq_oe <= 1'b0;
@@ -553,8 +591,8 @@ module fes_sdram #(
             a[12:11] = dqm_v;
 
         // ---------------- read data ----------------
-        rd_pipe <= {rd_pipe[RD_LAT-2:0], issue_read};
-        if (rd_pipe[RD_LAT-1] || rd_beat != 0) begin
+        rd_pipe <= {rd_pipe[RD_APPLY-2:0], iss && iss_cmd == CMD_READ};
+        if (rd_pipe[RD_APPLY-1] || rd_beat != 0) begin
             if (rd_beat == BURST - 1) begin
                 rd_beat <= 4'd0;
                 rd_valid <= 1'b1;
@@ -609,7 +647,7 @@ module fes_sdram #(
             owed <= 4'd0;
             ref_active <= 1'b0;
             ref_cs <= 0;
-            rd_pipe <= {RD_LAT{1'b0}};
+            rd_pipe <= {RD_APPLY{1'b0}};
             rd_beat <= 4'd0;
             wr_left <= 4'd0;
             wr_tail <= 4'd0;

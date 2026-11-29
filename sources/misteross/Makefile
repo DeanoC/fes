@@ -2134,7 +2134,7 @@ toolchain-check:
 # or consumer holds are never removed.
 toolchain-prune:
 	@test -n "$(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE))" || { echo 'toolchain-prune needs CACHE_ROOT (the shared toolchain cache)' >&2; exit 2; }
-	@"$(PYTHON)" scripts/toolchain_cache.py prune --root "$(CURDIR)" --cache "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)" \
+	@"$(PYTHON)" scripts/toolchain_cache_maintenance.py prune --root "$(CURDIR)" --cache "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)" \
 	$(if $(strip $(KEEP_DAYS)),--keep-days "$(KEEP_DAYS)",) \
 	$(if $(strip $(MAX_GB)),--max-gb "$(MAX_GB)",) \
 	$(foreach router,$(strip $(GPU_ROUTERS) $(GPU_ROUTER)),--gpu-router "$(router)") \

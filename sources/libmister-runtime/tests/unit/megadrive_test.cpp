@@ -30,7 +30,7 @@ public:
 			response->insert(response->end(), name.begin(), name.end());
 			response->resize(words.size());
 		}
-		if (words[0] == 0x1e && words.size() > 2 && (words[2] == 2 || (words[1] & 0x400))) {
+		if (words[0] == 0x1e && words.size() > 2 && (words[2] == 2 || (words[1] & (0x400 | 0x2000)))) {
 			direction = 2;
 			sector = 0;
 		}
@@ -119,7 +119,7 @@ int main()
 	gb_wire.requests.clear();
 	assert(!gb.LoadMedia({0, 1}, 100).ok() && gb_wire.requests.empty());
 	std::vector<std::uint8_t> gb_rom(32768);
-	// Header bytes for CGB-only, mapper, ROM size and cartridge RAM.
+	// Reject dual-mode, mapper, ROM size and cartridge RAM headers here.
 	for (const auto& field : {std::pair<std::size_t, std::uint8_t>{0x143, 0x80},
 		{0x147, 1}, {0x148, 1}, {0x149, 1}}) {
 		gb_rom[field.first] = field.second;
@@ -136,6 +136,23 @@ int main()
 	gb.BeginSession();
 	assert(gb.Identify(context, 100).error.ok());
 	gb_wire.requests.clear();
+	gb_rom[0x143] = 0xc0;
+	gb_rom.push_back(0);
+	assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
+	gb_rom.pop_back();
+	gb_rom[0x149] = 2;
+	assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
+	gb_rom[0x149] = 0;
+	assert(!gb.LoadCartridge(gb_rom, &image, 100).ok() && gb_wire.requests.empty());
+	assert(gb.LoadMedia(gb_rom, 100).ok());
+	assert((gb_wire.requests.front() == std::vector<std::uint16_t>{0x55, 1}));
+	assert(gb_wire.requests[2][0] == 0x54 && gb_wire.requests[2][1] == 0x3412);
+	assert(gb_wire.requests.back()[1] == 0 && gb_wire.requests.back()[3] == 0x0400);
+	assert(!gb.ReadBackup(&saved, 100).ok());
+	gb.BeginSession();
+	assert(gb.Identify(context, 100).error.ok());
+	gb_wire.requests.clear();
+	gb_rom[0x143] = 0;
 	gb_rom.resize(kGameBoyMbc1RomBytes);
 	gb_rom[0x147] = 3;
 	gb_rom[0x148] = 1;
@@ -175,5 +192,47 @@ int main()
 	const auto sent = misordered.requests.size();
 	assert(!interrupted.LoadCartridge(gb_rom, &gb_backup, 100).ok());
 	assert(!interrupted.ReadBackup(&saved, 100).ok() && misordered.requests.size() == sent);
+	Wire snes_wire;
+	snes_wire.core_name = "SNES;";
+	MisterCartridgeDriver snes(snes_wire, MisterCartridge::snes);
+	assert(snes.Identify(context, 100).error.ok());
+	snes_wire.requests.clear();
+	std::vector<std::uint8_t> lorom(kSnesMinimumRomBytes);
+	lorom[0] = 0x12;
+	lorom[1] = 0x34;
+	lorom[0x7fd5] = 0x21;
+	lorom[0x7ffd] = 0x80;
+	assert(!snes.LoadMedia(lorom, 100).ok() && snes_wire.requests.empty());
+	lorom[0x7fd5] = 0x20;
+	lorom[0x7fd9] = 2;
+	assert(!snes.LoadMedia(lorom, 100).ok() && snes_wire.requests.empty());
+	lorom[0x7fd9] = 1;
+	lorom.resize(kSnesMinimumRomBytes + 512);
+	assert(!snes.LoadMedia(lorom, 100).ok() && snes_wire.requests.empty());
+	lorom.resize(kSnesMinimumRomBytes);
+	assert(snes.LoadMedia(lorom, 100).ok());
+	assert(snes_wire.requests.at(3).at(1) == 5);
+	assert(snes_wire.sector == 0 && !snes.ReadBackup(&saved, 100).ok());
+
+	snes.BeginSession();
+	assert(snes.Identify(context, 100).error.ok());
+	snes_wire.requests.clear();
+	lorom[0x7fd6] = 2;
+	lorom[0x7fd8] = 3;
+	assert(IsSnesBatteryCartridge(lorom));
+	assert(!snes.LoadMedia(lorom, 100).ok() && snes_wire.requests.empty());
+	std::vector<std::uint8_t> snes_backup(kSnesBackupBytes, 0xff);
+	snes_backup.back() = 0x93;
+	assert(snes.LoadCartridge(lorom, &snes_backup, 100).ok());
+	const auto& prefix = snes_wire.requests.at(3);
+	assert(prefix.size() == 257 && prefix[0] == 0x54 && prefix[1] == 0x35);
+	assert(prefix[3] == 0x7fc0 && prefix[5] == 0x8000);
+	assert(snes_wire.requests.at(4)[1] == 0x3412);
+	assert(snes_wire.sector == 16 && snes_wire.ram[4095] == 0x93ff);
+	snes_wire.ram[0] = 0xb36d;
+	snes_backup[0] = 0x6d;
+	snes_backup[1] = 0xb3;
+	assert(snes.ReadBackup(&saved, 100).ok() && saved == snes_backup);
+	assert(snes_wire.sector == 16 && snes_wire.requests.back()[1] == 0);
 	puts("MiSTer cartridge identity, transfer, input and interrupted transfer passed");
 }
