@@ -9,12 +9,17 @@ namespace mister {
 namespace native {
 
 // The upstream shell serializes file and user I/O on the same HPS pins.
-enum class MisterCartridge { megadrive, master_system, gameboy };
+enum class MisterCartridge { megadrive, master_system, gameboy, snes };
 
 constexpr std::size_t kGameBoyRomOnlyBytes = 32u << 10;
 constexpr std::size_t kGameBoyMbc1RomBytes = 64u << 10;
 constexpr std::size_t kGameBoyBackupBytes = 8u << 10;
 bool IsGameBoyMbc1BatteryCartridge(const std::vector<std::uint8_t>&);
+
+constexpr std::size_t kSnesMinimumRomBytes = 32u << 10;
+constexpr std::size_t kSnesMaximumRomBytes = 4u << 20;
+constexpr std::size_t kSnesBackupBytes = 8u << 10;
+bool IsSnesBatteryCartridge(const std::vector<std::uint8_t>&);
 
 class MisterCartridgeDriver final : public CoreDriver {
 public:

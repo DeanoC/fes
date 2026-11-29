@@ -1503,3 +1503,18 @@ game and ROM digest. It mounts a writable virtual image while downloading,
 restores RAM before releasing reset, and captures it on Stop before returning
 to MENU. The Game Boy save trigger is separate from the Mega Drive trigger.
 The driver maps A, B, Select, Start and the D-pad. Stop restores native MENU.
+
+### DE10-Nano MiSTer SNES cartridge trial
+
+The `mister-snes-v1` profile pins MiSTer's SNES_20260823 RBF. The
+application driver sends a 512-byte MiSTer metadata block and the cartridge
+on the word-wide file port while the core is held in reset. It accepts
+headerless, power-of-two NTSC LoROM images from 32 KiB to 4 MiB with plain
+ROM or 8 KiB of battery RAM. One controller supplies the D-pad, face and
+shoulder buttons, Select and Start.
+
+Battery-backed cartridges require a Tenfoot library binding. The runtime
+mounts the 8 KiB virtual disk during upload and serves the core's load
+requests after its RAM clear. Stop uses the SNES backup command and
+publishes the complete ROM-bound SRAM record before replacing the core
+with MENU.

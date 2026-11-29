@@ -205,3 +205,10 @@ upstream Gameboy_20260603 release. It accepts 32 KiB DMG and CGB-only
 ROM-only cartridges and one gamepad through Tenfoot. The MBC1 battery path accepts the
 64 KiB monochrome ROM geometry with 8 KiB RAM for bound library launches.
 It restores the ROM-bound battery RAM on launch and persists changes on Stop.
+
+The experimental DE10-Nano `mister-snes-v1` profile selects the pinned
+SNES_20260823 upstream RBF. Its bounded cartridge path accepts headerless
+NTSC LoROM with plain ROM or 8 KiB of battery RAM. Kit A verified the
+two 32 KiB LoROM diagnostics, including HDMI color, sound, twelve controls,
+MENU-to-Pong and battery save/reload.
+[Kit A evidence](../../../docs/validation/mister-snes-kit-a-2026-11-29/README.md)

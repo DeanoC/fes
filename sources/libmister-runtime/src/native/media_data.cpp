@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 namespace mister { namespace native { namespace {
+const std::string kSnesSramLayout = "mister.snes.sram";
 const std::string kGameBoySramLayout = "mister.gameboy.sram";
 const std::string kSramLayout = "mister.megadrive.sram";
 const std::string kLayout = "fes.atari-st-floppy.image";
@@ -193,25 +194,27 @@ Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* 
     if ((record.identity.core_id == "fes.pcxt-dos") != (record.layout == MediaDataLayout::pcxt_floppy)) return Incompatible("media-data layout does not match core");
     if (Pc386FloppyIdentity(record.identity.core_id, record.identity.unit) != (record.layout == MediaDataLayout::pc386_floppy))
         return Incompatible("media-data layout does not match core");
+    const bool snes = record.layout == MediaDataLayout::snes_sram;
+    if (snes != (record.identity.core_id == "mister.snes")) return Incompatible("SNES backup identity mismatch");
     const bool gb = record.layout == MediaDataLayout::gameboy_sram;
     if (gb != (record.identity.core_id == "mister.gameboy")) return Incompatible("Game Boy backup identity mismatch");
     const bool sram = record.layout == MediaDataLayout::megadrive_sram;
     if (sram != (record.identity.core_id == "mister.megadrive")) return Incompatible("cartridge backup identity mismatch");
-    if ((sram && record.bytes.size() != kMegaDriveBackupBytes) || (gb && record.bytes.size() != kGameBoyBackupBytes)) return Bad("invalid cartridge backup size");
+    if ((snes && record.bytes.size() != kSnesBackupBytes) || (sram && record.bytes.size() != kMegaDriveBackupBytes) || (gb && record.bytes.size() != kGameBoyBackupBytes)) return Bad("invalid cartridge backup size");
     if (record.layout == MediaDataLayout::zx81_tape) return EncodeTape(record, output);
     const bool pcxt = record.layout == MediaDataLayout::pcxt_floppy;
     const bool pc386 = record.layout == MediaDataLayout::pc386_floppy;
     if ((pcxt && record.bytes.size() != generated::FesComputerPcxtFloppyBytes) ||
         (pc386 && !PcFloppySizeAdmitted(record.bytes.size())) ||
-        (!pcxt && !pc386 && !sram && !gb && (record.bytes.size()>generated::FesComputerAtariStFloppyGeometryMaxBytes || !InferAtariStGeometry(record.bytes.size())))) return Bad("invalid media-data payload size");
-    const std::string& layout = gb ? kGameBoySramLayout : sram ? kSramLayout : pcxt ? kPcxtLayout : pc386 ? kPc386Layout : kLayout;
-    std::vector<unsigned char> bytes = gb ? std::vector<unsigned char>{'F','E','S','G','B','R','M','1'} : sram ? std::vector<unsigned char>{'F','E','S','M','D','R','M','1'} : pcxt ? std::vector<unsigned char>{'F','E','S','P','C','X','T','1'} :
+        (!pcxt && !pc386 && !sram && !gb && !snes && (record.bytes.size()>generated::FesComputerAtariStFloppyGeometryMaxBytes || !InferAtariStGeometry(record.bytes.size())))) return Bad("invalid media-data payload size");
+    const std::string& layout = snes ? kSnesSramLayout : gb ? kGameBoySramLayout : sram ? kSramLayout : pcxt ? kPcxtLayout : pc386 ? kPc386Layout : kLayout;
+    std::vector<unsigned char> bytes = snes ? std::vector<unsigned char>{'F','E','S','S','N','R','M','1'} : gb ? std::vector<unsigned char>{'F','E','S','G','B','R','M','1'} : sram ? std::vector<unsigned char>{'F','E','S','M','D','R','M','1'} : pcxt ? std::vector<unsigned char>{'F','E','S','P','C','X','T','1'} :
         pc386 ? std::vector<unsigned char>{'F','E','S','3','8','6','F','1'} : std::vector<unsigned char>{'F','E','S','D','I','S','K','1'};
     for(const auto& digest:{Hash(record.identity.core_id),Hash(record.identity.game_id)})
         bytes.insert(bytes.end(),digest.begin(),digest.end());
     const auto base=DigestBytes(record.identity.base_media_id);
     bytes.insert(bytes.end(),base.begin(),base.end());
-    Word(&bytes,record.identity.unit); Word(&bytes,1); Word(&bytes,gb || sram || pcxt || pc386 || record.bytes.size()==kAtariStDiskBytes ? 0 : 1); Word(&bytes,layout.size());
+    Word(&bytes,record.identity.unit); Word(&bytes,1); Word(&bytes,snes || gb || sram || pcxt || pc386 || record.bytes.size()==kAtariStDiskBytes ? 0 : 1); Word(&bytes,layout.size());
     Word(&bytes,record.bytes.size()); Word(&bytes,record.bytes.size()>>16);
     bytes.insert(bytes.end(),layout.begin(),layout.end());
     bytes.insert(bytes.end(),record.bytes.begin(),record.bytes.end());
@@ -221,13 +224,14 @@ Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* 
 Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIdentity& id,MediaDiskRecord* output) {
     if(!output||!ValidMediaDataIdentity(id)) return Bad("invalid media-data identity");
     const bool pc386 = Pc386FloppyIdentity(id.core_id, id.unit);
+    const bool snes = id.core_id == "mister.snes";
     const bool gb = id.core_id == "mister.gameboy";
     const bool sram = id.core_id == "mister.megadrive";
-    if (!gb && !sram && id.core_id != "fes.pcxt-dos" && !pc386 && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESTAPE1", 8) == 0) return DecodeTape(bytes, id, output);
+    if (!snes && !gb && !sram && id.core_id != "fes.pcxt-dos" && !pc386 && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESTAPE1", 8) == 0) return DecodeTape(bytes, id, output);
     const bool pcxt = id.core_id == "fes.pcxt-dos";
-    const std::string& layout = gb ? kGameBoySramLayout : sram ? kSramLayout : pcxt ? kPcxtLayout : pc386 ? kPc386Layout : kLayout;
+    const std::string& layout = snes ? kSnesSramLayout : gb ? kGameBoySramLayout : sram ? kSramLayout : pcxt ? kPcxtLayout : pc386 ? kPc386Layout : kLayout;
     if(bytes.size()<148+layout.size() || bytes.size()>kMaximumMediaDataBytes ||
-       std::memcmp(bytes.data(),gb ? "FESGBRM1" : sram ? "FESMDRM1" : pcxt ? "FESPCXT1" : pc386 ? "FES386F1" : "FESDISK1",8))
+       std::memcmp(bytes.data(),snes ? "FESSNRM1" : gb ? "FESGBRM1" : sram ? "FESMDRM1" : pcxt ? "FESPCXT1" : pc386 ? "FES386F1" : "FESDISK1",8))
         return Bad("invalid media-data envelope or size");
     const auto sum=Hash(bytes.data(),bytes.size()-32);
     if(!std::equal(sum.begin(),sum.end(),bytes.end()-32)) return Bad("media-data checksum mismatch");
@@ -236,12 +240,13 @@ Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIde
        !std::equal(base.begin(),base.end(),bytes.begin()+72)||Word(bytes,104)!=id.unit)
         return Incompatible("media-data identity mismatch");
     const auto size=Word(bytes,112)|(Word(bytes,114)<<16);
-    const auto minor=gb || sram || pcxt || pc386 || size==kAtariStDiskBytes ? 0u : 1u;
+    const auto minor=snes || gb || sram || pcxt || pc386 || size==kAtariStDiskBytes ? 0u : 1u;
     if(Word(bytes,106)!=1||Word(bytes,108)!=minor||Word(bytes,110)!=layout.size()||
-       (gb ? size != kGameBoyBackupBytes : sram ? size != kMegaDriveBackupBytes : pcxt ? size != generated::FesComputerPcxtFloppyBytes : pc386 ? !PcFloppySizeAdmitted(size) : !InferAtariStGeometry(size)) ||
+       (snes ? size != kSnesBackupBytes : gb ? size != kGameBoyBackupBytes : sram ? size != kMegaDriveBackupBytes : pcxt ? size != generated::FesComputerPcxtFloppyBytes : pc386 ? !PcFloppySizeAdmitted(size) : !InferAtariStGeometry(size)) ||
        bytes.size()!=148+layout.size()+size ||
        !std::equal(layout.begin(),layout.end(),bytes.begin()+116)) return Incompatible("media-data layout mismatch");
     MediaDiskRecord record; record.identity=id;
+    if (snes) record.layout = MediaDataLayout::snes_sram;
     if (gb) record.layout = MediaDataLayout::gameboy_sram;
     if (sram) record.layout = MediaDataLayout::megadrive_sram;
     if (pcxt) record.layout = MediaDataLayout::pcxt_floppy;
@@ -511,6 +516,7 @@ Error MediaDataFile::ReadLocked(MediaDiskRecord* output) const
 			return Io("cannot open media-data record");
 		MediaDiskRecord data;
 		data.identity = identity_;
+		if (identity_.core_id == "mister.snes") data.layout = MediaDataLayout::snes_sram;
 		if (identity_.core_id == "mister.gameboy") data.layout = MediaDataLayout::gameboy_sram;
 		if (identity_.core_id == "mister.megadrive") data.layout = MediaDataLayout::megadrive_sram;
 		if (identity_.core_id == "fes.pcxt-dos") data.layout = MediaDataLayout::pcxt_floppy;
