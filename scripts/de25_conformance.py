@@ -135,6 +135,31 @@ def zx81_p(message: str) -> bytes:
     return bytes(sv + display + b"\x80")
 
 
+def zx80_o(message: str) -> bytes:
+    """A ZX80 .o holding the program `1 REM message`.
+
+    The file is memory 0x4000..E_LINE-1: the system variables, the program
+    and the variables' end marker. The ZX80 saves no display: after LOAD the
+    ROM lists the program at the top of the screen, so the message shows.
+    Character codes are the ZX81's for space, digits and letters; REM is
+    token 0xFE (cores/fes-zx81/openrom-zx80/tables.asm).
+    """
+    program = struct.pack(">H", 1) + b"\xfe" + zx81_text(message) + b"\x76"
+    vars_ = 0x4028 + len(program)
+    e_line = vars_ + 1
+    sv = bytearray()
+    sv += bytes([0xFF, 0x04])                                      # ERR_NR (OK), FLAGS
+    sv += struct.pack("<HHH", 0xFFFE, e_line, 1)                   # PPC (command), P_PTR, E_PPC
+    sv += struct.pack("<HH", vars_, e_line)                        # VARS, E_LINE
+    sv += struct.pack("<HHH", e_line + 2, e_line + 2, e_line + 2)  # D_FILE, DF_EA, DF_END: rebuilt
+    sv += bytes([2]) + struct.pack("<HHH", 0, 0, 0)                # DF_SZ, S_TOP, X_PTR, OLDPPC
+    sv += bytes([0]) + struct.pack("<HHHH", 0, 0, 0, 0)            # FLAGX, T_ADDR, SEED, FRAMES, DEST
+    sv += struct.pack("<H", 0) + bytes([0x21, 0x17])               # RESULT, S_POSN, S_LINE
+    sv += struct.pack("<H", e_line)                                # CH_ADD
+    assert len(sv) == 0x4028 - 0x4000, len(sv)
+    return bytes(sv + program + b"\x80")
+
+
 def _tap_block(flag: int, body: bytes) -> bytes:
     data = bytes([flag]) + body
     check = 0
@@ -283,6 +308,7 @@ def pc386_freedos() -> bytes:
 
 FIXTURES = {
     "zx81-fes-tape-ok.p": lambda: zx81_p("FES TAPE OK"),
+    "zx80-fes-tape-ok.o": lambda: zx80_o("FES TAPE OK"),
     "spectrum-fes-tape-ok.tap": lambda: spectrum_tap("FES TAPE OK"),
     "c64-fes-blank.d64": c64_blank_d64,
     "atari-st-fes-blank.st": atari_st_blank,
@@ -298,6 +324,14 @@ def load_spec(path: Path = SPEC) -> dict:
     spec = json.loads(path.read_text())
     if spec.get("format") != 1 or not isinstance(spec.get("cores"), dict):
         raise ValueError("unsupported conformance spec")
+    # A model that runs another core's steps unchanged names it: {"same_as": core}.
+    declared = dict(spec["cores"])
+    for core, entry in declared.items():
+        if "same_as" in entry:
+            base = declared.get(entry["same_as"])
+            if set(entry) != {"same_as"} or not isinstance(base, dict) or "same_as" in base:
+                raise ValueError(f"{core}: same_as names one core with steps of its own, and nothing else")
+            spec["cores"][core] = base
     for core, entry in spec["cores"].items():
         for interface, reason in (entry.get("not_applicable") or {}).items():
             if not interface.startswith(COVERED_PREFIXES) or not isinstance(reason, str) or len(reason) < 20:

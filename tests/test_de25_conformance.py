@@ -31,6 +31,18 @@ class Fixtures(unittest.TestCase):
         nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
         self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
 
+    def test_zx80_o_layout(self):
+        data = conf.zx80_o("FES TAPE OK")
+        vars_, e_line = struct.unpack_from("<HH", data, 0x08)
+        self.assertEqual(0x4000 + len(data), e_line)
+        self.assertEqual(vars_ + 1, e_line)
+        self.assertEqual(data[-1], 0x80)
+        self.assertEqual(struct.unpack_from("<H", data, 0x04)[0], e_line, "P_PTR is the edit line")
+        program = data[0x28:vars_ - 0x4000]
+        self.assertEqual(program, b"\x00\x01\xfe" + conf.zx81_text("FES TAPE OK") + b"\x76")
+        self.assertEqual(data[0], 0xFF, "no report pending")
+        self.assertEqual(struct.unpack_from("<H", data, 0x02)[0], 0xFFFE, "a command, not a running line")
+
     def test_zx81_text_rejects_unmapped(self):
         with self.assertRaises(ValueError):
             conf.zx81_text("OK!")
@@ -166,6 +178,9 @@ class Spec(unittest.TestCase):
         # What each sealed DE25 package declares (fes.media/mouse/audio only).
         declared = {
             "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.ts1000": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.ts1500": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.zx80": [audio, "fes.media.zx81-tape"],
             "fes.spectrum": [audio, "fes.media.spectrum-tape"],
             "fes.spectrum128": [audio, "fes.media.spectrum-tape"],
             "fes.spectrum-plus3": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
@@ -189,6 +204,22 @@ class Spec(unittest.TestCase):
                                                      spec[core].get("not_applicable")),
                              pending.get(core, []), core)
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
+        self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
+        # The Timex models run the ZX81's steps, SAVE round trip included.
+        self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
+        self.assertIs(spec["fes.ts1500"], spec["fes.zx81"])
+        # The ZX80 has no tape write, so nothing of its saves.
+        self.assertFalse(any("api" in step for step in spec["fes.zx80"]["steps"]))
+
+    def test_same_as_names_one_core_with_its_own_steps(self):
+        steps = [{"name": "a", "keys": ["p"]}]
+        spec = conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}}))
+        self.assertEqual(spec["cores"]["fes.y"]["steps"], steps)
+        for cores in ({"fes.y": {"same_as": "fes.missing"}},
+                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "steps": steps}},
+                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}, "fes.z": {"same_as": "fes.y"}}):
+            with self.subTest(cores=cores), self.assertRaisesRegex(ValueError, "same_as"):
+                conf.load_spec(self.write(cores))
 
     def test_api_step_shape(self):
         for step in ({"name": "a", "api": "http://x/api/v1/session"},
