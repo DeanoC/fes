@@ -32,7 +32,7 @@ module fes_holly_ta (
     logic signed [25:0] scaled_x, scaled_y, scaled_z;
     logic [31:0] decoded_argb;
     logic gouraud;
-    logic position_valid, opaque_mode, texture_mode, textured;
+    logic position_valid, opaque_mode, texture_mode, translucent_mode, textured;
     logic signed [17:0] decoded_u, decoded_v;
     logic [8:0] decoded_intensity;
     logic [24:0] scaled_intensity;
@@ -102,6 +102,11 @@ module fes_holly_ta (
                         (words[1][31:29] inside {3'd4, 3'd6}) &&
                         words[1][28:27] <= 1 && !words[1][26] &&
                         (words[2] & 32'hfff0_0000) == 32'h2080_0000;
+    // Packed untextured ARGB with source-alpha/inverse-source-alpha blending.
+    assign translucent_mode = list == 2 && (words[0] & 32'h0003_00ff) == 32'h02 &&
+                              (words[1][31:29] inside {3'd4, 3'd6}) &&
+                              words[1][28:27] <= 1 && !words[1][26] &&
+                              (words[2] & 32'hfff0_0000) == 32'h9490_0000;
     // 32-bit UV intensity or packed Gouraud polygons, ARGB4444 twiddled, modulate alpha,
     // source-alpha / inverse-source-alpha into the primary tile buffer.
     assign texture_mode = list == 2 && ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a}) &&
@@ -181,7 +186,7 @@ module fes_holly_ta (
                 end
                 CONVERT: if (words[0][31:29] == 4) begin
                     // Dummy headers in empty lists do not need renderable modes.
-                    submit_mode <= opaque_mode || texture_mode;
+                    submit_mode <= opaque_mode || texture_mode || translucent_mode;
                     textured <= texture_mode;
                     gouraud <= words[0][1];
                     texture_mode_bits <= {words[2][13], words[2][18:15], words[2][5:0], words[3][19:0]};
@@ -228,7 +233,7 @@ module fes_holly_ta (
                                  vertices[3'(emit_index-2)].y,
                                  vertices[emit_index[2:0]].x, vertices[3'(emit_index-1)].x,
                                  vertices[3'(emit_index-2)].x};
-                    material <= {textured && gouraud, textured, textured ? texture_mode_bits[30] : gouraud, texture_mode_bits[29:20],
+                    material <= {list == 2 && gouraud, textured, textured ? texture_mode_bits[30] : gouraud, texture_mode_bits[29:20],
                                  gouraud ? vertices[vertex_index[0]].argb : flat_color, texture_mode_bits[19:0]};
                     for (int i = 1; i < 3; ++i)
                         triangle_argb[i] <= vertices[vertex_index[i]].argb;

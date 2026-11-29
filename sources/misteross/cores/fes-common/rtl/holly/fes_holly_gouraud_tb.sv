@@ -44,10 +44,10 @@ module fes_holly_gouraud_tb;
             assert (!fault && !texture_valid);
             if (parameter_progress) begin
                 progress <= progress + 1;
-                assert (parameter_bytes == (progress+1)*60);
+                assert (parameter_bytes == (progress < 2 ? (progress+1)*60 : 196));
             end
             if (|list_done) begin
-                assert (list_done == 1);
+                assert (list_done == (lists == 0 ? 5'b00001 : 5'b00100));
                 lists <= lists + 1;
             end
             if (frame_valid && frame_ready) begin
@@ -60,6 +60,17 @@ module fes_holly_gouraud_tb;
                     red = 17 + 6*x + 3;
                     green = 13 + 12*y + 6;
                     blue = 235 - 3*x - 6*y - 5;
+                    if (x < 16) begin
+                        int alpha;
+                        // Opaque RGB565 expands in tile RAM before blending.
+                        red = (red & 'hf8) | (red >> 5);
+                        green = (green & 'hfc) | (green >> 6);
+                        blue = (blue & 'hf8) | (blue >> 5);
+                        alpha = 16 + 8*x + 4*y + 6;
+                        red = ((220-8*x)*alpha)/256 + (red*(256-alpha))/256;
+                        green = ((20+8*y)*alpha)/256 + (green*(256-alpha))/256;
+                        blue = ((36+4*x+4*y)*alpha)/256 + (blue*(256-alpha))/256;
+                    end
                     expected = {5'(red >> 3), 6'(green >> 2), 5'(blue >> 3)};
                 end
                 assert (frame_color == expected)
@@ -94,13 +105,21 @@ module fes_holly_gouraud_tb;
         packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800000, 0, 0, COLOR_2, 0});
         packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800000, 0, 0, COLOR_3, 0});
         packet('{default:0});
+        // Live BIOS translucent header. Colors vary across a 16x16
+        // rectangle covering the left half of the opaque Gouraud strip.
+        packet('{32'h828c0002, 32'hc8800000, 32'h949024db, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, 32'h10e01020, 0});
+        packet('{32'he0000000, 32'h42000000, 0, 32'h3f800000, 0, 0, 32'h90601060, 0});
+        packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800000, 0, 0, 32'h50e09060, 0});
+        packet('{32'hf0000000, 32'h42000000, 32'h41800000, 32'h3f800000, 0, 0, 32'hd06090a0, 0});
+        packet('{default:0});
         start = 1;
         @(negedge clk);
         start = 0;
         wait (frame_done);
         @(negedge clk);
-        assert (progress == 2 && lists == 1 && primitive_count == 2 && written == 2048);
-        $display("Packed Gouraud strip across two tiles PASS");
+        assert (progress == 3 && lists == 2 && primitive_count == 4 && written == 2048);
+        $display("Opaque and translucent packed Gouraud strips across two tiles PASS");
         $finish;
     end
 endmodule

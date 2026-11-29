@@ -45,7 +45,8 @@ the next address as it returns a hit, one lookup every two clocks. Opaque untext
 entry retains the UVs and three vertex colors, with the first color in the
 material’s modulation-color field. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights
-before RGB565 conversion. For textured Gouraud polygons, the sampler uses
+before RGB565 conversion. Translucent untextured packed Gouraud strips also
+interpolate vertex alpha and blend the ARGB result directly into the tile. For textured Gouraud polygons, the sampler uses
 the normalized reciprocal-depth weights to interpolate ARGB during UV division,
 then modulates the filtered texel and blends it into the tile. The translucent path processes triangles in
 submission order.

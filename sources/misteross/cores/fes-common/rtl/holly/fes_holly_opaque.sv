@@ -31,7 +31,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic [15:0] triangle_color;
     logic triangle_depth_equal;
     logic [2:0][34:0] fragment_weights;
-    logic [31:0] shaded_color;
+    logic [31:0] shaded_color, gouraud_argb;
+    logic blend_untextured;
     logic [34:0] triangle_area;
     logic gouraud, rgb_valid;
     logic [15:0] rgb565;
@@ -106,7 +107,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic [2:0][31:0] colors;
         assign colors = {other_colors, active_material[51:20]};
         logic [3:0] step;
-        logic [7:0] channel [3];
+        logic [3:0][7:0] channel;
+        assign gouraud_argb = channel;
+        assign blend_untextured = !textured && active_material[64];
         assign gouraud = !textured && active_material[62];
         assign rgb_valid = step == 8;
         assign rgb565 = {channel[2][7:3], channel[1][7:2], channel[0][7:3]};
@@ -118,7 +121,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             else if (gouraud && !rgb_valid)
                 step <= step + 1'b1;
         end
-        for (genvar c = 0; c < 3; ++c) begin : rgb_channel
+        for (genvar c = 0; c < 4; ++c) begin : rgb_channel
             logic [34:0] remainder;
             logic [36:0] sum, area, twice_area;
             assign area = {2'b0, triangle_area};
@@ -158,7 +161,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic unused;
         assign unused = &{1'b0, fragment_weights, triangle_area, tri_argb, tri_u, tri_v, material, texture_half_offset,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word};
-        assign {gouraud, rgb_valid, rgb565, textured, shaded_valid, shaded_color, texture_valid, texture_address,
+        assign {gouraud_argb, blend_untextured, gouraud, rgb_valid, rgb565, textured, shaded_valid, shaded_color, texture_valid, texture_address,
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
     end
 
@@ -169,7 +172,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         .cmd_y(draw ? (textured ? shaded_y : fragment_y) : cmd_y),
         .cmd_color(draw ? (gouraud ? rgb565 : triangle_color) : cmd_color),
         .cmd_depth_equal(draw && triangle_depth_equal),
-        .cmd_blend(draw && textured), .cmd_argb(shaded_color),
+        .cmd_blend(draw && (textured || blend_untextured)),
+        .cmd_argb(textured ? shaded_color : gouraud_argb),
         .cmd_depth(draw ? (textured ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(24'sd0), .cmd_dy(24'sd0),
         .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth
     );
