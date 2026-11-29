@@ -33,6 +33,20 @@ import subprocess
 import sys
 
 WIDTH, HEIGHT = 640, 480
+CAPTURE_PROFILES = {
+    'default': {'navy_b_max': 200, 'desktop_min': 178, 'desktop_max': 215, 'desktop_spread': 20},
+    # Kit D25 captures via fes-ms2109-hil (MS2109 YUV->RGB stretch): dark blue titlebars reach
+    # b=255 with r<=3, g=0, and desktop light grey sits around 224-237 (still clear of white 255
+    # and MS-DOS text grey 170).
+    'ms2109': {'navy_b_max': 255, 'desktop_min': 210, 'desktop_max': 245, 'desktop_spread': 20},
+}
+
+
+def _capture_profile(name: str) -> dict[str, int]:
+    profile = CAPTURE_PROFILES.get(name)
+    if profile is None:
+        raise ValueError(f'unknown capture profile {name!r}; expected one of {", ".join(sorted(CAPTURE_PROFILES))}')
+    return profile
 
 
 class FrameError(ValueError):
@@ -99,16 +113,18 @@ def black(pixel) -> bool:
     return max(pixel) <= 40
 
 
-def navy(pixel) -> bool:
-    """The active title bar: VGA dark blue (0,0,170), (0,0,161) through HDMI capture."""
+def navy(pixel, profile: str = 'default') -> bool:
+    """The active title bar: VGA dark blue (0,0,170), (0,0,161) or calibrated capture."""
+    spec = _capture_profile(profile)
     r, g, b = pixel
-    return r < 60 and g < 60 and 120 <= b <= 200
+    return r < 60 and g < 60 and 120 <= b <= spec['navy_b_max']
 
 
-def desktop(pixel) -> bool:
-    """The default desktop and window-frame light grey (195,199,203), not
-    the text-mode light grey (170,170,170)."""
-    return 178 <= min(pixel) and max(pixel) <= 215 and max(pixel) - min(pixel) <= 20
+def desktop(pixel, profile: str = 'default') -> bool:
+    """The default desktop and window-frame light grey, distinct from text grey and white."""
+    spec = _capture_profile(profile)
+    lo, hi = min(pixel), max(pixel)
+    return spec['desktop_min'] <= lo and hi <= spec['desktop_max'] and hi - lo <= spec['desktop_spread']
 
 
 def white(pixel) -> bool:
@@ -165,13 +181,13 @@ def longest_run(frame: Frame, y: int, test, gap: int = 0) -> tuple[int, int]:
     return best
 
 
-def caption_bands(frame: Frame, minimum: int = 120) -> list[dict]:
+def caption_bands(frame: Frame, minimum: int = 120, profile: str = 'default') -> list[dict]:
     """Title bars: runs of rows whose longest dark blue run (caption text
     bridged) is at least minimum pixels and starts and ends within 3 pixels
     of the band's first row, or keeps one end inside it."""
     bands, current = [], None
     for y in range(frame.height):
-        x0, x1 = longest_run(frame, y, navy, gap=16)
+        x0, x1 = longest_run(frame, y, lambda px: navy(px, profile=profile), gap=16)
         wide = x1 - x0 + 1 >= minimum
         # A row continues the band when its run lies inside the band and keeps
         # one of its ends: scaled caption text can still split a row's run.
@@ -199,10 +215,11 @@ def fraction(frame: Frame, test, box=None) -> float:
     return hits / total if total else 0.0
 
 
-def program_manager(frame: Frame) -> dict:
+def program_manager(frame: Frame, profile: str = 'default') -> dict:
     """Whether the frame shows Program Manager with a group window open."""
+    _capture_profile(profile)
     frame = picture(frame)
-    bands = caption_bands(frame)
+    bands = caption_bands(frame, profile=profile)
     result = {'found': False, 'caption': None, 'group': None, 'maximized': False, 'reason': ''}
     windows = [band for band in bands if band['x1'] - band['x0'] + 1 >= 300]
     if not windows:
@@ -226,7 +243,8 @@ def program_manager(frame: Frame) -> dict:
         return result
     result['maximized'] = width >= 540  # maximized: the screen less the system box and two buttons
     if not result['maximized']:
-        outside = fraction(frame, desktop, (0, frame.height - 60, frame.width - 1, frame.height - 1))
+        outside = fraction(frame, lambda px: desktop(px, profile=profile),
+                           (0, frame.height - 60, frame.width - 1, frame.height - 1))
         if outside < 0.5:
             result['reason'] = f'no desktop below the window ({outside:.2f} grey)'
             return result
@@ -235,13 +253,14 @@ def program_manager(frame: Frame) -> dict:
     return result
 
 
-def text_screen(frame: Frame) -> dict:
+def text_screen(frame: Frame, profile: str = 'default') -> dict:
     """Whether the frame is a text-mode screen: mostly black, no desktop or
     title bars. It takes the whole frame, not picture(): a near-empty prompt
     has no picture edges to cut out."""
+    _capture_profile(profile)
     black_share = fraction(frame, black)
-    grey_share = fraction(frame, desktop)
-    blue_share = fraction(frame, navy)
+    grey_share = fraction(frame, lambda px: desktop(px, profile=profile))
+    blue_share = fraction(frame, lambda px: navy(px, profile=profile))
     found = black_share >= 0.6 and grey_share < 0.01 and blue_share < 0.01
     return {'found': found, 'black': round(black_share, 3), 'desktop': round(grey_share, 3),
             'navy': round(blue_share, 3)}
@@ -249,11 +268,15 @@ def text_screen(frame: Frame) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--capture-profile', choices=sorted(CAPTURE_PROFILES), default='default')
     parser.add_argument('frames', nargs='+', type=Path)
     args = parser.parse_args(argv)
     for path in args.frames:
         frame = load(path)
-        print(path, json.dumps({'program_manager': program_manager(frame), 'text_screen': text_screen(frame)}))
+        print(path, json.dumps({
+            'program_manager': program_manager(frame, profile=args.capture_profile),
+            'text_screen': text_screen(frame, profile=args.capture_profile),
+        }))
     return 0
 
 

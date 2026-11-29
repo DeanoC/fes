@@ -72,9 +72,17 @@ DRIVE = 'wfw-msdos'
 FAT = '/media/fat/fogcast'
 DATA_DIRS = (f'{FAT}/disk-images', f'{FAT}/core-data/games', f'{FAT}/core-data/media')
 RUN_TREE = re.compile(rf'^{re.escape(FAT)}/(core-data/(games|media)/[0-9a-f]{{64}}|disk-images/[0-9a-f]{{64}}\.img)$')
-# Powerboat's capture devices and FogCast target names for the two test kits.
-KITS = {'A': {'target': 'dev', 'video': '/dev/v4l/by-id/fes-shadowcast-hil'},
-        'B': {'target': 'kit2', 'video': '/dev/v4l/by-id/fes-4kpro-hil'}}
+# Powerboat's capture devices and FogCast target names for the test kits.
+KITS = {
+    'A': {'target': 'dev', 'video': '/dev/v4l/by-id/fes-shadowcast-hil', 'capture_profile': 'default'},
+    'B': {'target': 'kit2', 'video': '/dev/v4l/by-id/fes-4kpro-hil', 'capture_profile': 'default'},
+    'D25': {
+        'target': 'de25',
+        'video': '/dev/v4l/by-id/fes-ms2109-hil',
+        'status_file': 'kit-status/de25-TRWU8J8G-STATUS.md',
+        'capture_profile': 'ms2109',
+    },
+}
 KEYS = {**{chr(ord('a') + i): 0x04 + i for i in range(26)}, **{str(i): 0x1e + i - 1 for i in range(1, 10)},
         '0': 0x27, 'enter': 0x28, 'esc': 0x29, 'backspace': 0x2a, 'tab': 0x2b, 'space': 0x2c, '-': 0x2d,
         '=': 0x2e, '[': 0x2f, ']': 0x30, '\\': 0x31, ';': 0x33, "'": 0x34, '`': 0x35, ',': 0x36, '.': 0x37,
@@ -284,9 +292,13 @@ def target_client(config: Path, target: str):
 def check_claim(status_file: Path, kit: str, owner: str) -> str:
     """The latest state line of the kit's status file must be an IN USE claim by owner."""
     lines = [line for line in status_file.read_text().splitlines()
-             if re.search(rf'\bKIT {kit} (FREE|IN USE|RESTORE_INCOMPLETE|HELD)\b', line)]
+             if re.search(rf'\bKIT {re.escape(kit)} (FREE|IN USE|RESTORE_INCOMPLETE|HELD)\b', line)]
     last = lines[-1] if lines else ''
-    if not re.search(rf'\bKIT {kit} IN USE:\s*{re.escape(owner)}', last):
+    in_use = (
+        re.search(rf'\bKIT {re.escape(kit)} IN USE:\s*{re.escape(owner)}(?:\b|$)', last)
+        or re.search(rf'\bKIT {re.escape(kit)} IN USE\b.*\bowner:?\s+{re.escape(owner)}(?:[,\s;)]|$)', last)
+    )
+    if not in_use:
         raise AcceptanceError(f'{status_file}: the latest state line is not an IN USE claim by {owner}; '
                               'claim the kit first (CLAUDE.md, "Shared kits")')
     return last
@@ -301,12 +313,13 @@ class Run:
         self.image, self.record = drives.resolve(args.drive)
         self.nonce = make_nonce()
         self.game = f'wfw-acceptance-{self.nonce.lower()}'
+        self.capture_profile = getattr(args, 'capture_profile', 'default')
         self.session = None
         self.remote = None
         self.recovery_required = False
         self.result = {'kit': args.kit, 'package': args.package.name, 'drive': self.record.get('drive'),
                        'drive_sha256': self.record['sha256'], 'library_game': self.game, 'nonce': self.nonce,
-                       'goals': {}, 'events': []}
+                       'capture_profile': self.capture_profile, 'goals': {}, 'events': []}
 
     # -- bookkeeping --------------------------------------------------------
     def log(self, *parts):
@@ -419,17 +432,17 @@ class Run:
             self.stop()
         self.load(self.game, self.image, self.record)
         time.sleep(10)
-        frame, seconds = self.wait_for('dos-prompt', lambda frame: wfw.text_screen(frame)['found'], 60, every=2)
+        frame, seconds = self.wait_for('dos-prompt', lambda frame: wfw.text_screen(frame, profile=self.capture_profile)['found'], 60, every=2)
         if frame is None:
             raise AcceptanceError('MS-DOS did not reach a text prompt')
         time.sleep(5)  # SMARTDRV and the prompt
 
     def program_manager(self):
         self.input().type('win\n')
-        frame, seconds = self.wait_for('program-manager', lambda frame: wfw.program_manager(frame)['found'], 90)
+        frame, seconds = self.wait_for('program-manager', lambda frame: wfw.program_manager(frame, profile=self.capture_profile)['found'], 90)
         self.goal('program-manager', frame is not None, seconds_to_detect=seconds,
                   frame='frames/program-manager.png')
-        self.manager = wfw.program_manager(frame)
+        self.manager = wfw.program_manager(frame, profile=self.capture_profile)
 
     def mouse(self):
         remote = self.input()
@@ -456,8 +469,8 @@ class Run:
         on_caption = landed is not None and caption['x0'] < landed[0] < caption['x1'] \
             and caption['y0'] - 2 <= landed[1] <= caption['y1'] + 2
         remote.double_click()
-        frame, seconds = self.wait_for('mouse-maximized', lambda frame: wfw.program_manager(frame)['maximized'], 10)
-        after = wfw.program_manager(frame) if frame is not None else {}
+        frame, seconds = self.wait_for('mouse-maximized', lambda frame: wfw.program_manager(frame, profile=self.capture_profile)['maximized'], 10)
+        after = wfw.program_manager(frame, profile=self.capture_profile) if frame is not None else {}
         self.goal('mouse', mouse_goal_passed(self.manager, after, on_caption),
                   counts_per_pixel=[round(1 / s, 3) for s in scale],
                   pointer=list(landed) if landed else None, target=list(target), on_caption=on_caption,
@@ -466,7 +479,7 @@ class Run:
         time.sleep(0.5)
         remote.tap('r')
         frame, _ = self.wait_for('mouse-restored', lambda frame: (lambda found: found['found'] and not
-                                                                  found['maximized'])(wfw.program_manager(frame)), 10)
+                                                                  found['maximized'])(wfw.program_manager(frame, profile=self.capture_profile)), 10)
         if frame is None:
             raise AcceptanceError('Program Manager did not restore after the mouse goal')
 
@@ -480,7 +493,7 @@ class Run:
 
     def dos_window(self):
         self.run_command('dosprmpt.pif')
-        frame, opened = self.wait_for('dos-window', lambda frame: wfw.text_screen(frame)['found'], 30)
+        frame, opened = self.wait_for('dos-window', lambda frame: wfw.text_screen(frame, profile=self.capture_profile)['found'], 30)
         if frame is None:
             self.goal('dos-window', False, reason='no text screen after File > Run DOSPRMPT.PIF')
         time.sleep(2)
@@ -488,7 +501,7 @@ class Run:
         time.sleep(3)
         self.grab('dos-window-echo')
         self.input().type('exit\n')
-        frame, back = self.wait_for('dos-window-exit', lambda frame: wfw.program_manager(frame)['found'], 30)
+        frame, back = self.wait_for('dos-window-exit', lambda frame: wfw.program_manager(frame, profile=self.capture_profile)['found'], 30)
         self.goal('dos-window', frame is not None, opened_seconds=opened, returned_seconds=back,
                   frames=['frames/dos-window.png', 'frames/dos-window-exit.png'], readback='after stop')
 
@@ -509,7 +522,7 @@ class Run:
         remote.tap('f', ('lalt',))
         time.sleep(0.6)
         remote.tap('x')
-        frame, back = self.wait_for('notepad-exit', lambda frame: wfw.program_manager(frame)['found'], 20)
+        frame, back = self.wait_for('notepad-exit', lambda frame: wfw.program_manager(frame, profile=self.capture_profile)['found'], 20)
         self.goal('notepad', frame is not None, returned_seconds=back, readback='after stop',
                   frames=['frames/notepad-saved.png', 'frames/notepad-exit.png'])
 
@@ -520,7 +533,7 @@ class Run:
         remote.tap('x')
         time.sleep(1.5)
         remote.tap('enter')
-        frame, _ = self.wait_for('dos-after-windows', lambda frame: wfw.text_screen(frame)['found'], 30)
+        frame, _ = self.wait_for('dos-after-windows', lambda frame: wfw.text_screen(frame, profile=self.capture_profile)['found'], 30)
         if frame is None:
             raise AcceptanceError('Windows did not exit to the DOS prompt')
         time.sleep(2)
@@ -670,16 +683,19 @@ def main(argv=None) -> int:
     parser.add_argument('--kit-ssh', type=Path, required=True,
                         help='a command that runs its one argument as a shell command on the kit')
     parser.add_argument('--drive', default=DRIVE, help='the WfW drive by name, SHA-256 or path')
-    parser.add_argument('--status-file', type=Path, help='default ~/kit-status/kit<KIT>-STATUS.md')
+    parser.add_argument('--status-file', type=Path, help='default per kit under ~/kit-status/')
     parser.add_argument('--target', help="the FogCast host config's target name (default by kit)")
     parser.add_argument('--video', help='the HDMI capture device (default by kit)')
+    parser.add_argument('--capture-profile', choices=sorted(wfw.CAPTURE_PROFILES),
+                        help='the frame color calibration profile (default by kit)')
     parser.add_argument('--config', type=Path, default=Path.home() / '.config/fogcast/config.toml')
     parser.add_argument('--scrub', help='a memory-scrub drive to boot first (kits whose baseline does not zero RAM)')
     parser.add_argument('--scrub-seconds', type=float, default=25)
     args = parser.parse_args(argv)
-    args.status_file = args.status_file or Path.home() / f'kit-status/kit{args.kit}-STATUS.md'
+    args.status_file = args.status_file or Path.home() / KITS[args.kit].get('status_file', f'kit-status/kit{args.kit}-STATUS.md')
     args.target = args.target or KITS[args.kit]['target']
     args.video = args.video or KITS[args.kit]['video']
+    args.capture_profile = args.capture_profile or KITS[args.kit].get('capture_profile', 'default')
     if args.out.exists() and any(args.out.iterdir()):
         parser.error(f'{args.out} is not empty')
 
