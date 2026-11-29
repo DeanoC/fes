@@ -202,7 +202,12 @@ pairing window (SSP on DE25-Nano; BlueZ discovery and gamepad-policy pairing in
 Both adapters admit only controller/gamepad candidates, and paired controllers
 use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
 during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
-bond-save state surfaced in the Settings footer on DE25-Nano).
+bond-save state surfaced in the Settings footer on DE25-Nano). On Linux kits,
+`fes-bluetooth` also handles Switch 2 Pro Controllers (`057e:2069`) directly via
+BlueZ `0x0553` `ManufacturerData` discovery, raw L2CAP ATT (`BT_SECURITY_LOW`)
+OOB bonding persisted in `/var/lib/bluetooth/fes-switch2.json`, and a
+`BUS_BLUETOOTH` `/dev/uinput` gamepad because Switch 2 pads disconnect if standard
+SMP pairing is attempted.
 
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
@@ -330,11 +335,24 @@ observed package, generation, core and input capabilities. It does not rotate
 that stream or accept an old binding after a package change. The host resolves installed package entries and explicitly binds library
 persistence. The runtime validates the package and declared interfaces before
 programming. Bare legacy game records remain browseable but unlaunchable.
+For a Tenfoot Mega Drive library launch, the host sends the library game ID
+and the cartridge digest with the stream. The target agent forwards both to
+the runtime, which verifies the uploaded bytes and binds matching parallel SRAM
+to that library entry and cartridge. A new launch restores the bound SRAM.
+Stop captures and publishes it before the core returns to MENU. Anonymous
+development uploads omit the library binding.
 Installed FPGA `core_package` rows, and any row on the `fpga` catalog
 platform, stay `launchable` even when a cartridge platform such as Coleco
 has no host-emulator mapping. Rooms treat those titles as Ready once
 composition flags such as `firmware_ready` pass; raw Coleco library carts
 remain browse-only.
+The experimental MiSTer Master System profile accepts a pinned upstream RBF
+and routes raw SMS cartridges through the same generation-bound library stream.
+The runtime uses the upstream byte-wide file port and maps Fire 1, Fire 2 and
+Pause to A, B and Start.
+The experimental MiSTer Game Boy package accepts monochrome 64 KiB MBC1
+battery cartridges or 32 KiB ROM-only cartridges through the library stream.
+It uses the upstream core’s bundled boot ROM.
 The kit host uses an agent-held local grant, available only to authenticated
 loopback requests. The agent gives that grant a ten-minute expiry window, so
 the game survives a host restart while the agent remains running. A restarted
@@ -3589,8 +3607,8 @@ hardware refreshes requested while a previous read is pending coalesce into
 one fresh read after its callback. Home discards the superseded response and
 clears old host admission if the fresh read fails. The
 default scope shows the ZX81 and Spectrum families, Atari ST, C64, PC/XT and
-PC 386. The PC families use `example.system`, retaining each package's disk
-and launch checks. Welcome and the setup-completion summary include all six.
+PC 386. PC/XT uses its core screen; PC 386 uses `example.system`. Both retain
+each package's disk and launch checks. Welcome and the setup-completion summary include all six.
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
@@ -3601,9 +3619,9 @@ complete in either scope.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 family's core screen (`example.core`), or the matching workbench for a family
-outside v1, with a machine entry's `game_id` and `core_id`; it never
-launches a core directly. Add firmware enters the same workbench when a family
-has no ready model. Details groups the models by state and shows the library
+without a core screen, with a machine entry's `game_id` and `core_id`; it never
+launches a core directly. When a family needs firmware, Open enters that same
+screen or workbench, where setup and firmware controls are available. Details groups the models by state and shows the library
 count. Recently played launches its selected title directly. On compact Home,
 the recent row is hidden and the family tiles use a list layout.
 
@@ -3634,7 +3652,10 @@ Initial and data-changed Home pictures add one family tile per draw callback.
 Machine admission remains independent in `hardware.computers`; catalog rows,
 cache refreshes and editions never establish that readiness. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
-to Checking until fresh reads finish. A failed kit inventory says it cannot be
+to Checking until fresh reads finish. Once the host machine and library reads
+have answered, an admitted ready host machine can be opened while kit inventory
+is still warming. A family without a ready host machine stays Checking until
+that inventory answers, so it is not falsely labelled missing. A failed kit inventory says it cannot be
 checked rather than claiming a model is not installed, and hides the installed
 count while it is unknown.
 The opening selection waits for the recent titles, admitted host machines,
@@ -3978,7 +3999,12 @@ lifecycle lock, and holds the admission until the write ends. The owning host
 requests keyboard admission against the attached input session and its exact
 runtime instance, package and core generation using the execution lease token.
 The instance is carried from the attachment offer; a later runtime cannot
-inherit an admission even if its package and generation match. The host retries
+inherit an admission even if its package and generation match. For a kit-local
+host lease (which has no remote input attachment), v2 `BEGIN` admits the local
+lease directly and binds the observed HID generation on the target unless an
+uncertain local HID contribution is still awaiting retirement; non-local hosts
+still require `/v1/input/attach` and `/v1/input/local-keyboard` to bind and
+admit the HID sink. The host retries
 that idempotent request within a bounded interval and reports `local_keyboard`
 as `ready` or `unavailable` in input status. Admission survives remote input
 disconnect or detach for the same execution lease and core; Stop, replacement
@@ -4168,11 +4194,13 @@ capabilities. Application controller ports and keypads compose with either
 media transport; they do not change the selected transport or its size limit.
 A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
-uses the explicit stream transport. Its offline declared safe range is
-1..32768 bytes (32 KiB), not the host's 32 MiB import capacity. No core-ID
-allowlist selects this behavior. Unknown stream versions do not widen legacy
-delivery. The raw `core-media PATH` CLI and its host development endpoint
-retain their original 16 KiB limit.
+uses the explicit stream transport. The default library range is 1..32768
+bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
+1..524288 bytes for Master System, and 32768..65536 bytes for Game Boy.
+Game Boy library launches bind the ROM digest and game ID for battery RAM.
+The runtime checks the exact cartridge header and ROM length. Unknown
+stream versions do not widen legacy delivery. The raw `core-media PATH`
+CLI and its host development endpoint retain their original 16 KiB limit.
 
 Stream delivery uses authenticated target `POST /v1/development/media-stream`
 with fixed `Content-Length`, `application/octet-stream`, package/generation
@@ -4192,7 +4220,9 @@ activation. Status snapshots deep-copy it so callers cannot mutate retained
 media admission through a returned capability pointer. Admission
 requires min=1, max=32768..33554432, chunk=512 and both active interfaces;
 missing or invalid observation fails closed. FogCast still caps selection and
-delivery at the declared 32768-byte guarantee even if an endpoint reports more.
+delivery at the profile maximum even if an endpoint reports more. The
+effective limit is the smaller of the declared profile limit and the
+endpoint's observed maximum.
 The runtime owns the actual endpoint query and physical transaction. Generated
 constants live in `protocol/internal/generated/fes_simple_computer.go`, retaining
 the shared emitter's `generated` package. The runtime serializer fixture at

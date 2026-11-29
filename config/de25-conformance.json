@@ -49,6 +49,117 @@
           "expect": {
             "ocr": "FES TAPE OK"
           }
+        },
+        {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "saves_before",
+          "api": "/api/v1/library/zx81-tapes?game_id={game}",
+          "expect": {
+            "saved_tapes_now": true
+          }
+        },
+        {
+          "keys": [
+            "1",
+            "0",
+            "e",
+            "text:fes saved {nonce}",
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "basic_saves",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "settle": 20,
+          "keys": [
+            "s",
+            "shift+p",
+            "f",
+            "shift+p",
+            "enter"
+          ]
+        },
+        {
+          "name": "stop_keeps_save",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "save_listed",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "api": "/api/v1/library/zx81-tapes?game_id={game}",
+          "expect": {
+            "saved_tape": "saved"
+          }
+        },
+        {
+          "name": "relaunch",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "saved_tape_mounts",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "cli": [
+            "change-tape",
+            "{saved}"
+          ],
+          "expect": {
+            "units": true
+          }
+        },
+        {
+          "name": "saved_tape_loads",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "settle": 30,
+          "keys": [
+            "j",
+            "shift+p",
+            "shift+p",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.0003
+          }
+        },
+        {
+          "name": "saved_program_lists",
+          "covers": [
+            "fes.media.zx81-tape-write"
+          ],
+          "settle": 3,
+          "keys": [
+            "k",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES SAVED"
+          }
         }
       ],
       "not_applicable": {
@@ -211,6 +322,89 @@
           }
         },
         {
+          "name": "program_disk_swapped",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "program_disk_initialised",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 4,
+          "keys": [
+            "text:open1,8,15,",
+            "shift+2",
+            "text:i",
+            "shift+2",
+            "enter",
+            "text:close1",
+            "enter"
+          ]
+        },
+        {
+          "name": "program_disk_directory",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "shift+4",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "program_disk_lists",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 4,
+          "keys": [
+            "text:list",
+            "enter"
+          ]
+        },
+        {
+          "name": "program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "program_runs",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
           "keys": [
             "text:poke54296,15",
             "enter",
@@ -249,6 +443,64 @@
             "enter"
           ],
           "settle": 1
+        },
+        {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "screen_blacked",
+          "settle": 2,
+          "keys": [
+            "text:poke53280,0",
+            "enter",
+            "text:poke53281,0",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.2
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "relaunch_resets",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "keyboard_after_relaunch",
+          "covers": [
+            "fes.keyboard.hid"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:print",
+            "shift+2",
+            "text:fes again",
+            "shift+2",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES AGAIN"
+          }
         }
       ]
     },
@@ -486,9 +738,7 @@
           ],
           "settle": 3,
           "keys": [
-            "text:beep 2",
-            "ctrl+n",
-            "text:9",
+            "text:beep 2,9",
             "enter"
           ],
           "expect": {
@@ -672,6 +922,149 @@
           ],
           "expect": {
             "shelf_kept": "{game}"
+          }
+        }
+      ]
+    },
+    "fes.pc386": {
+      "steps": [
+        {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "freedos_disk_imported",
+          "cli": [
+            "core-hard-disk-install",
+            "fixture:pc386-freedos.img"
+          ],
+          "bind": {
+            "disk": "media_id"
+          }
+        },
+        {
+          "name": "freedos_disk_selected",
+          "cli": [
+            "core-media-select",
+            "{game}",
+            "{package_id}",
+            "none",
+            "{disk}",
+            "hard-disk"
+          ]
+        },
+        {
+          "name": "bare_stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "freedos_boots",
+          "covers": [
+            "fes.media.ata-disk"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 45,
+          "expect": {
+            "ocr": "FreeDOS"
+          }
+        },
+        {
+          "name": "speaker_tone",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:fesbeep",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.03,
+              "min_rms": 300
+            }
+          }
+        },
+        {
+          "name": "mouse_program_ready",
+          "settle": 3,
+          "keys": [
+            "text:fesmouse",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FESMOUSE READY"
+          }
+        },
+        {
+          "name": "mouse_moves_pointer",
+          "covers": [
+            "fes.mouse.relative"
+          ],
+          "settle": 2,
+          "mouse": [
+            120,
+            80,
+            0
+          ],
+          "expect": {
+            "ocr": "MOUSE RIGHT DOWN"
+          }
+        },
+        {
+          "name": "dos_writes",
+          "settle": 3,
+          "keys": [
+            "text:md fesf3",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.0003
+          }
+        },
+        {
+          "name": "stop_keeps_write",
+          "covers": [
+            "fes.media.ata-disk"
+          ],
+          "cli": [
+            "stop"
+          ],
+          "settle": 8
+        },
+        {
+          "name": "relaunch",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 45
+        },
+        {
+          "name": "write_kept",
+          "covers": [
+            "fes.media.ata-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:cd fesf3",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "C:\\FESF3>"
           }
         }
       ]

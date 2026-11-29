@@ -235,16 +235,42 @@ class NightlyTest(unittest.TestCase):
 
     def test_hil_worker_and_smoke_adapter_bytes_change_input_key(self):
         recipe = nightly.recipes.recipe_for("fes.menu")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE10_SMOKE_ADAPTER_PATH,
+                 nightly.MENU_SMOKE_ADAPTER_PATH)
         with patch.object(nightly, "ROOT", self.store), patch.object(nightly.bundle, "canonical_package_record",
                 return_value=nightly.encoded({"identities": {"design": "same", "record": "unchanged"}})):
-            for path in (nightly.HIL_WORKER_PATH, nightly.DE10_SMOKE_ADAPTER_PATH,
-                         nightly.MENU_SMOKE_ADAPTER_PATH):
+            for path in paths:
                 target = self.store / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text("old")
             original = SOURCE_KEY(self.store, recipe)
-            for path in (nightly.HIL_WORKER_PATH, nightly.DE10_SMOKE_ADAPTER_PATH,
-                         nightly.MENU_SMOKE_ADAPTER_PATH):
+            for path in paths:
+                target = self.store / path
+                target.write_text("new " + path)
+                self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
+                target.write_text("old")
+
+    def test_de25_cells_bind_the_d25_adapter_and_menu_adapter(self):
+        recipe = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
+                 nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.MENU_SMOKE_ADAPTER_PATH)
+        with patch.object(nightly, "ROOT", self.store), patch.object(nightly.bundle, "canonical_package_record",
+                return_value=nightly.encoded({"identities": {"design": "same", "record": "unchanged"}})):
+            for path in paths:
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("old")
+            requirements = nightly.hil_requirements(recipe)
+            self.assertEqual(set(requirements["smoke_adapters"]),
+                             {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
+                              nightly.DE25_CORE_PATH, nightly.MENU_SMOKE_ADAPTER_PATH})
+            core_requirements = nightly.hil_requirements(
+                nightly.recipes.recipe_for("fes.c64", board="de25-nano"))
+            self.assertEqual(set(core_requirements["smoke_adapters"]),
+                             {nightly.DE25_SMOKE_ADAPTER_PATH, nightly.DE25_WATCH_PATH,
+                              nightly.DE25_CORE_PATH})
+            original = SOURCE_KEY(self.store, recipe)
+            for path in paths:
                 target = self.store / path
                 target.write_text("new " + path)
                 self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)

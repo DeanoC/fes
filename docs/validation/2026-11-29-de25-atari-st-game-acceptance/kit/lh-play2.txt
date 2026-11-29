@@ -1,0 +1,20 @@
+restore
+FES1528
+inventory
+look
+examine stone
+examine assignment
+examine pc
+examine hacker
+talk to hacker
+stand up
+s
+look
+n
+look
+examine chair
+z
+z
+look
+inventory
+score

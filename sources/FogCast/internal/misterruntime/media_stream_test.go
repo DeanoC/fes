@@ -19,8 +19,8 @@ type streamControl struct {
 	stream func(context.Context, string, string, uint64, uint32) (misterruntime.Protocol2Response, error)
 }
 
-func (c *streamControl) LoadMediaStream(ctx context.Context, path, id string, generation uint64, size uint32) (misterruntime.Protocol2Response, error) {
-	return c.stream(ctx, path, id, generation, size)
+func (c *streamControl) LoadMediaStream(ctx context.Context, path string, b protocol.DevelopmentMediaBinding, size uint32) (misterruntime.Protocol2Response, error) {
+	return c.stream(ctx, path, b.PackageID, b.Generation, size)
 }
 
 func streamResponse() misterruntime.Protocol2Response {

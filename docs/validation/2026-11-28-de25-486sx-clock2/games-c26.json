@@ -1,0 +1,30 @@
+{
+  "candidate": {
+    "c0": 26,
+    "clock_hz": "4700000000/39",
+    "revision": "158415d91a0f2a8540b4434b8e2f43637ad52f37"
+  },
+  "control": {
+    "c0": 34,
+    "clock_hz": "4700000000/51",
+    "revision": "17cbddbec2f7559e37467a975943828c766310f7"
+  },
+  "cpi_ratio_candidate_over_control": {
+    "3dbench": 0.9703990389455958,
+    "doom": 1.0000914206483758
+  },
+  "g4_pass": true,
+  "g5_pass": true,
+  "g5_quake": {
+    "candidate": {
+      "end": "rtl-window",
+      "return_code": 0,
+      "stopped": false
+    },
+    "control": {
+      "end": "rtl-window",
+      "return_code": 0,
+      "stopped": false
+    }
+  }
+}

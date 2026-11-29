@@ -20,6 +20,21 @@ profiles:
         major: 1
       - id: fes.computer
         major: 1
+  - id: mister-megadrive-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-sms-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-gameboy-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
   # Splash, idle, and raw development RBFs stay contained.
   - id: development-contained-v1
     diagnostic_only: true

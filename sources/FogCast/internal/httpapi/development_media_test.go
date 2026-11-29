@@ -40,8 +40,8 @@ func TestMediaStreamHTTPExplicitRouteAndAdmission(t *testing.T) {
 		name, path, bearer, lease string
 		size, want                int
 	}{
-		{"stream", "/v1/development/media-stream", "bearer", grant.Token, 32768, 200},
-		{"oversize", "/v1/development/media-stream", "bearer", grant.Token, 32769, 400},
+		{"stream", "/v1/development/media-stream", "bearer", grant.Token, 512 << 10, 200},
+		{"oversize", "/v1/development/media-stream", "bearer", grant.Token, int(protocol.MaxMediaStreamBytes) + 1, 400},
 		{"legacy unchanged", "/v1/development/media", "bearer", grant.Token, 32768, 400},
 		{"auth", "/v1/development/media-stream", "wrong", grant.Token, 1, 401},
 		{"lease", "/v1/development/media-stream", "bearer", "", 1, 403},

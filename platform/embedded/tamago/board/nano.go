@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
 	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
@@ -54,4 +55,7 @@ func OpenNetworkDHCP(ctx context.Context) (Network, error) {
 }
 func OpenDisplay(width, height int, _ *dma.Region) (Display, error) {
 	return de25nano.OpenDisplay(width, height)
+}
+func OpenHDMI(bus int, clockHz uint64, cfg adv7513.Config) (*adv7513.Device, error) {
+	return de25nano.OpenHDMI(bus, clockHz, cfg)
 }

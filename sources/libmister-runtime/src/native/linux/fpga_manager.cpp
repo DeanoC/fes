@@ -290,7 +290,8 @@ bool LinuxFpgaManager::BootHpsDdrLayout()
 NativeResult LinuxFpgaManager::Program(const Artifact& artifact,
 	ProgrammingProfile profile, std::uint64_t deadline)
 {
-	if (profile != ProgrammingProfile::fes_gp_v1 &&
+	const bool mister_cartridge = IsMisterCartridgeProfile(profile);
+	if (profile != ProgrammingProfile::fes_gp_v1 && !mister_cartridge &&
 		profile != ProgrammingProfile::development_contained_v1)
 		return Failed("programming profile is not supported by Cyclone V", false);
 	// Learn the boot layout while the boot core is still loaded.
@@ -338,7 +339,9 @@ NativeResult LinuxFpgaManager::Program(const Artifact& artifact,
 	error = state.WaitMode(kFpgaModeReset, false, "reset phase");
 	if (!error.ok()) return Failed(error, state.write_attempted_, state.last_status_);
 	EmitFpgaManager("reset", "ok", state.last_status_, true);
-	if (profile == ProgrammingProfile::fes_gp_v1) {
+	if (mister_cartridge) {
+		error = state.Write(kFpgaGpoAddress, generated::kFpgaCoreReset, "MiSTer core reset");
+	} else if (profile == ProgrammingProfile::fes_gp_v1) {
 		state.gpo_ = 0;
 		error = state.Write(kFpgaGpoAddress, state.gpo_,
 			"FES GP destination initialization");
@@ -441,8 +444,10 @@ NativeResult LinuxFpgaManager::Program(const Artifact& artifact,
 		return Failed(ProgrammingError("manager CTRL readback", observed_control,
 			"FPGA control mismatch"), state.write_attempted_);
 
-	if (profile == ProgrammingProfile::fes_gp_v1) {
+	if (profile != ProgrammingProfile::development_contained_v1) {
 		error = state.EnableBridges();
+		if (error.ok() && mister_cartridge)
+			error = state.Write(kFpgaGpoAddress, generated::kFpgaCoreNormal, "MiSTer core normal");
 		if (!error.ok()) return Failed(error, state.write_attempted_);
 	}
 

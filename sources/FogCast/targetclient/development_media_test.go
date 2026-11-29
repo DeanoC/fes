@@ -61,15 +61,16 @@ func TestDevelopmentMediaClientRequiresExistingLeaseAndSendsBinding(t *testing.T
 	if err != nil || !b.Matches(got) || calls != 1 || claims != 1 {
 		t.Fatalf("status=%+v calls=%d claims=%d error=%v", got, calls, claims, err)
 	}
-	wantPath, payload = "/v1/development/media-stream", strings.Repeat("x", 32768)
+	wantPath, payload = "/v1/development/media-stream", strings.Repeat("x", 512<<10)
 	b.Stream = true
 	status.CorePackage.ActiveInterfaces = append(status.CorePackage.ActiveInterfaces, protocol.RuntimeInterface{ID: protocol.MediaStreamInterface().ID, Major: 1})
-	status.CorePackage.MediaStream = &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: 32768, ChunkBytes: 512}
+	status.CorePackage.ProgrammingProfile = "mister-megadrive-v1"
+	status.CorePackage.MediaStream = &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: 4 << 20, ChunkBytes: 512}
 	got, err = client.LoadDevelopmentMedia(context.Background(), int64(len(payload)), strings.NewReader(payload), b)
 	if err != nil || !b.Matches(got) || calls != 2 {
 		t.Fatalf("stream calls=%d err=%v", calls, err)
 	}
-	if _, err = client.LoadDevelopmentMedia(context.Background(), 32769, strings.NewReader(payload), b); err == nil || calls != 2 {
+	if _, err = client.LoadDevelopmentMedia(context.Background(), protocol.MaxMediaStreamBytes+1, strings.NewReader(payload), b); err == nil || calls != 2 {
 		t.Fatal("oversize dispatched")
 	}
 	redirect = true
@@ -89,10 +90,10 @@ func TestDevelopmentMediaClientRequiresExistingLeaseAndSendsBinding(t *testing.T
 	if err != nil || !b.Matches(got) || !got.CorePackage.Gamepad || calls != 4 {
 		t.Fatalf("ports media completion calls=%d error=%v status=%+v", calls, err, got)
 	}
-	wantPath, payload = "/v1/development/media-stream", strings.Repeat("x", 32768)
+	wantPath, payload = "/v1/development/media-stream", strings.Repeat("x", 512<<10)
 	b.Stream = true
 	status.CorePackage.ActiveInterfaces = append(status.CorePackage.ActiveInterfaces, protocol.RuntimeInterface{ID: protocol.MediaStreamInterface().ID, Major: 1})
-	status.CorePackage.MediaStream = &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: 32768, ChunkBytes: 512}
+	status.CorePackage.MediaStream = &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: 4 << 20, ChunkBytes: 512}
 	sort.Slice(status.CorePackage.ActiveInterfaces, func(i, j int) bool {
 		return status.CorePackage.ActiveInterfaces[i].ID < status.CorePackage.ActiveInterfaces[j].ID
 	})

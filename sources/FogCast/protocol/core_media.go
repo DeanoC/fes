@@ -52,8 +52,13 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 		}
 	}
 	if legacyRequired && streamRequired {
-		return append(result, CoreMediaCapability{Role: "blob", Format: "raw", MinBytes: 1,
-			MaxBytes: MaxDeclaredMediaStreamBytes, Interface: MediaStreamInterface(),
+		maximum := mediaStreamProfileMaximum(descriptor.Target.ProgrammingProfile)
+		minimum := int64(1)
+		if descriptor.Target.ProgrammingProfile == "mister-gameboy-v1" {
+			minimum = 32 << 10
+		}
+		return append(result, CoreMediaCapability{Role: "blob", Format: "raw", MinBytes: minimum,
+			MaxBytes: maximum, Interface: MediaStreamInterface(),
 			Transport: transport + "-stream-v1"})
 	}
 	for _, contract := range descriptor.Interfaces {

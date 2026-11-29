@@ -28,9 +28,12 @@ static constexpr GeneratedDe10NanoProgrammingProfilePair kDe10NanoProgrammingPro
   {"fes-gp-v1", "fes.simple-computer", 1, false},
   {"fes-gp-v1", "fes.application", 1, false},
   {"fes-gp-v1", "fes.computer", 1, false},
+  {"mister-megadrive-v1", "fes.application", 1, false},
+  {"mister-sms-v1", "fes.application", 1, false},
+  {"mister-gameboy-v1", "fes.application", 1, false},
   {"development-contained-v1", nullptr, 0, true},
 };
-constexpr std::size_t kDe10NanoProgrammingProfilePairCount = 5;
+constexpr std::size_t kDe10NanoProgrammingProfilePairCount = 8;
 
 } // namespace generated
 } // namespace native

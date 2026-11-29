@@ -11,12 +11,16 @@ func TestApplicationMediaComposition(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string
 		blob, stream, optional bool
+		profile                string
 		major, minor           int64
 		want                   int64
+		wantMin                int64
 	}{
 		{name: "video only", major: 1},
 		{name: "blob", blob: true, major: 1, want: 16384},
 		{name: "stream", blob: true, stream: true, major: 1, want: 32768},
+		{name: "Game Boy", profile: "mister-gameboy-v1", blob: true, stream: true, major: 1, want: 65536, wantMin: 32768},
+		{name: "Mega Drive", profile: "mister-megadrive-v1", blob: true, stream: true, major: 1, want: 4 << 20},
 		{name: "stream without blob", stream: true, major: 1},
 		{name: "optional blob", blob: true, optional: true, major: 1},
 		{name: "future major", blob: true, major: 2},
@@ -24,7 +28,8 @@ func TestApplicationMediaComposition(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := corepackage.Descriptor{Core: corepackage.Core{ID: "example.palette"},
-				ABI: corepackage.Contract{ID: "fes.application", Major: tc.major, Minor: tc.minor},
+				Target: corepackage.Target{ProgrammingProfile: tc.profile},
+				ABI:    corepackage.Contract{ID: "fes.application", Major: tc.major, Minor: tc.minor},
 				Interfaces: []corepackage.Interface{{ID: "fes.video.fixed-720p60", Major: 1, Required: true},
 					{ID: "fes.gamepad", Major: 1, Required: true}}}
 			if tc.blob {
@@ -44,7 +49,8 @@ func TestApplicationMediaComposition(t *testing.T) {
 			if tc.stream {
 				transport = "fes-application-mailbox-stream-v1"
 			}
-			if len(caps) != 1 || caps[0].MaxBytes != tc.want || caps[0].Transport != transport || !RequiresCoreMedia(d) {
+			minimum := max(int64(1), tc.wantMin)
+			if len(caps) != 1 || caps[0].MinBytes != minimum || caps[0].MaxBytes != tc.want || caps[0].Transport != transport || !RequiresCoreMedia(d) {
 				t.Fatalf("capabilities=%+v required=%v", caps, RequiresCoreMedia(d))
 			}
 		})

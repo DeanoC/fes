@@ -38,18 +38,24 @@ class Canvas:
         return f'P6\n{self.width} {self.height}\n255\n'.encode() + bytes(self.pixels)
 
 
-def program_manager(maximized=False):
-    canvas = Canvas()
+def program_manager(maximized=False, grey=GREY, navy=NAVY):
+    canvas = Canvas(fill=grey)
     left, right = (0, 639) if maximized else (69, 578)
     bottom = 479 if maximized else 383
-    canvas.box(left, 48 if not maximized else 0, right, bottom, GREY)
+    canvas.box(left, 48 if not maximized else 0, right, bottom, grey)
     top = 0 if maximized else 52
-    canvas.caption(left + 22, top, right - 41, top + 17, left + 180, left + 300)
+    canvas.box(left + 2, top, left + 21, top + 17, grey)
+    canvas.box(left + 22, top, right - 41, top + 17, navy)
+    for x in range(left + 180, left + 300, 9):
+        canvas.box(x, top + 4, x + 5, top + 13, WHITE)
     canvas.box(left + 1, top + 18, right - 1, top + 36, WHITE)  # menu bar
     for x in range(left + 20, left + 200, 50):
         canvas.box(x, top + 23, x + 25, top + 31, BLACK)  # menu titles
     canvas.box(left + 4, top + 38, right - 92, top + 238, WHITE)  # the Main group window
-    canvas.caption(left + 26, top + 42, right - 133, top + 59, left + 180, left + 220)
+    canvas.box(left + 6, top + 42, left + 25, top + 59, grey)
+    canvas.box(left + 26, top + 42, right - 133, top + 59, navy)
+    for x in range(left + 180, left + 220, 9):
+        canvas.box(x, top + 46, x + 5, top + 55, WHITE)
     return canvas
 
 
@@ -113,6 +119,27 @@ class DetectorTest(unittest.TestCase):
         self.assertEqual(wfw.parse_ppm(data).width, 640)
         with self.assertRaises(wfw.FrameError):
             wfw.parse_ppm(data[:-100])
+
+    def test_ms2109_profile_detects_kit_d25_colors_and_rejects_logo(self):
+        d25_pm = program_manager(grey=(228, 236, 236), navy=(0, 0, 230)).frame()
+        d25_max = program_manager(maximized=True, grey=(228, 236, 236), navy=(0, 0, 230)).frame()
+        self.assertFalse(wfw.program_manager(d25_pm)['found'])
+        self.assertTrue(wfw.program_manager(d25_pm, profile='ms2109')['found'])
+        self.assertTrue(wfw.program_manager(d25_max, profile='ms2109')['maximized'])
+
+        logo = Canvas(fill=BLACK)
+        logo.box(136, 24, 490, 448, (85, 170, 170))
+        for y in range(60, 200, 30):
+            logo.box(200, y, 400, y + 20, (0, 0, 255))
+        self.assertFalse(wfw.program_manager(logo.frame(), profile='ms2109')['found'])
+
+        dos = Canvas(fill=BLACK)
+        for row in range(5):
+            dos.box(0, row * 16, 200, row * 16 + 10, (170, 170, 170))
+        self.assertTrue(wfw.text_screen(dos.frame(), profile='ms2109')['found'])
+
+        with self.assertRaises(ValueError):
+            wfw.program_manager(d25_pm, profile='unknown')
 
 
 class SuiteTest(unittest.TestCase):
@@ -296,6 +323,22 @@ class KitGoalTest(unittest.TestCase):
         x, y = kit.caption_target(found)
         self.assertTrue(found['caption']['x0'] < x < found['caption']['x1'])
         self.assertTrue(found['caption']['y0'] <= y <= found['caption']['y1'])
+
+    def test_d25_kit_defaults_and_status_claim(self):
+        self.assertEqual(kit.KITS['D25']['target'], 'de25')
+        self.assertEqual(kit.KITS['D25']['video'], '/dev/v4l/by-id/fes-ms2109-hil')
+        self.assertEqual(kit.KITS['D25']['capture_profile'], 'ms2109')
+        with tempfile.TemporaryDirectory() as directory:
+            status = Path(directory) / 'de25-TRWU8J8G-STATUS.md'
+            status.write_text('## KIT D25 FREE\n## KIT D25 IN USE (de25-j8g) — owner Claude-pc386, PR 2405\n')
+            self.assertIn('Claude-pc386', kit.check_claim(status, 'D25', 'Claude-pc386'))
+            status.write_text('## KIT D25 IN USE (de25-j8g) — owner: Claude, PR 2405\n')
+            self.assertIn('Claude', kit.check_claim(status, 'D25', 'Claude'))
+            with self.assertRaises(kit.AcceptanceError):
+                kit.check_claim(status, 'D25', 'other-owner')
+            status.write_text('## KIT D25 IN USE (de25-j8g) — owner Claude-pc386\n## KIT D25 FREE\n')
+            with self.assertRaises(kit.AcceptanceError):
+                kit.check_claim(status, 'D25', 'Claude-pc386')
 
 
 if __name__ == '__main__':

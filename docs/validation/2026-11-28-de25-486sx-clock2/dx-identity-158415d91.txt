@@ -1,0 +1,1 @@
+PASS 486DX derived files, CPU, raw netlist, record parameters, clock, PLL IP and SDC unchanged

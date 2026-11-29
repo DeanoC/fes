@@ -1,0 +1,42 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.pcxt-dos",
+  "package_id": "0f30e76382a4ca9c052b75f6d2ff271147e9270b530f1651b34d4aba4c65a8cf",
+  "package_sha256": "c1c1c5849ac6bf929247abe2e0331ce97ee366e0e8a50dfa0d858df584ac29d6",
+  "verdict": "PASS",
+  "date": "2026-11-29",
+  "source_revision": "e40c41731512a08fd66264c78bd3123b6be9e942",
+  "tested_head": "b93780b4939a333dc371456a6a5f5916d46f980d",
+  "build_id": "97e290ca57365fa47249ad66e1978f15",
+  "package_timing_admission": true,
+  "rbf_sha256": "68011c686b1726c41876bde414e579cb6127161ff7c79348f7a3de0d9a5c8893",
+  "core_rbf_size_bytes": 1961984,
+  "seal_record": "sources/misteross/docs/validation/2026-11-29-de25-pcxt-reseal/README.md",
+  "runner": "scripts/powerboat/hil-de25-core.sh at the tested head, with C_CONFORMANCE_TOOL=scripts/de25_conformance.py",
+  "kit_environment": {
+    "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+    "tested_kit_sw_bundle": "66661795e69d05b9742012c56e18f508b2ccf0e5136b8ae0eaf2e8f289534c4b",
+    "tested_agent_revision": "b93780b4939a333dc371456a6a5f5916d46f980d",
+    "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+  },
+  "checks": {
+    "host_ready": "PASS",
+    "home_renders": "PASS",
+    "core_install": "PASS",
+    "launch_active": "PASS",
+    "session_core": "PASS",
+    "input_attached": "PASS",
+    "firmware_rom_selected": "PASS",
+    "boot_screen": "PASS: GLaBIOS POST on two frames (frames/smoke-cold-boot.png)",
+    "core_video": "PASS: 1920x1080, stable across two frames",
+    "conformance": "PASS: 7 of 7 steps in the same run (recorded with the FreeDOS conformance evidence)",
+    "idle_after_stop": "PASS",
+    "home_after_stop": "PASS",
+    "restore_verified": true,
+    "restore_checks_passed": "21/21",
+    "restore_after_frame": "frames/menu-after-restore.png"
+  },
+  "ledger": "KIT D25 IN USE 2026-11-29T03:24:05+02:00 (owner HILQ, PR 2436); FREE (baseline verified) 2026-11-29T03:28:31+02:00, smoke=PASS restore=PASS"
+}

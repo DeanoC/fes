@@ -1,0 +1,238 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.pc386",
+  "model": "486sx",
+  "package_id": "96f14b2697e81979167a034b29296d57d1b5fb3a987bfbe9cdd8ed8d30df27a8",
+  "package_sha256": "213e914b156a270aa641b06ab48a58fcfa4f42338ebb95d0ffcab310956fbd16",
+  "verdict": "PASS",
+  "conformance": "PASS",
+  "corpus": "PASS",
+  "persistence": "PASS",
+  "date": "2026-11-29",
+  "package_source_revision": "e6f1d16e6278e81bfa3a028c7f983ea9def934c6",
+  "software_source_revision": "d1fcfe3bf7df79f63f0c82c9d278c484f7644b43",
+  "smoke_receipt": "docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json",
+  "kit_environment": {
+    "tested_kit_sw_bundle": "eb69cedf2ee20c0a3df3a98f9f95838cbb717d04b0a84607f46a273ec2858280",
+    "mister_runtime_sha256": "2a5c80b3eac9894a6ded3680a4eb7e0d2d9dec1585ce524645898537f5d8243f",
+    "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+  },
+  "checks": {
+    "phase_a_persistence_rtc_ata": {
+      "game_id": "fpga-pc386-persist-acceptance-6dba712e49bb",
+      "initial_revision": "absent",
+      "after_put_preset3_revision": "f4357e0a1d70131e738493e9456c70f3d7e72e9c1938b3881f3293cbbf96227b",
+      "stale_revision_http_status": 409,
+      "after_stop_gen1_revision": "753136b84e2438a0952762d39a68bcbcb6f53933952fdd3ed5129e787de2145c",
+      "after_stop_gen2_revision": "6b6037e82bed257e376700cf634019ee040a8a4a7b210cf19f29685cd2643da2",
+      "after_roundtrip_preset0_revision": "48cb1e1b481765175cdbaac87711d85de51ff71e78e03e2b4f935583186ce144",
+      "expected_utc_date": "2026-11-28",
+      "rtc_frame": "frames/phaseA-rtc.png",
+      "rtc_ocr_excerpt": "C:\\>echo. idate Current date is Sat 11-28-2026 Enter new date (mm-dd-[cclyy): C:\\>echo. itime Current time is 1:48:39.10 pm Enter new time: C:\\>ver FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]",
+      "ata_delta_chunks": 4,
+      "ata_persist_file_bytes": 17,
+      "ata_relaunch_frame": "frames/phaseA-ata-relaunch.png"
+    },
+    "de25_conformance": {
+      "tool": "scripts/de25_conformance.py",
+      "verdict": "PASS",
+      "pending": [
+        "fes.mouse.relative"
+      ],
+      "speaker_tone": "440.0Hz held 2.1s, peak_rms=8142, median_loud_hz=440",
+      "dos_writes_delta": 0.1042,
+      "relaunch_write_kept": "C:\\FESF3>",
+      "frame": "frames/conformance-write-kept.png"
+    },
+    "phase_b_dos_corpus": {
+      "ultima7_black_gate": {
+        "drive": "xms",
+        "disk_sha256": "5053c36bf89cf7973ec3dfe7817ddadec92c96243f08179e3aa26edc39affcba",
+        "cpu_preset": 3,
+        "same_spot_diff_ratio": 0.5655,
+        "save_vs_reload_diff_ratio": 0.6823,
+        "static_roof_diff_ratio": 0.728,
+        "walk_after_reload_delta": 0.8757,
+        "slot_list_ocr_has_name": true,
+        "ata_save_path": "ULTIMA7/GAME00.U7",
+        "ata_save_sha256": "85ab2164e4558e3c644d8518cfe127367c4e7c9891cfa9994a40c51ab02448fe",
+        "ata_delta_chunks": 27,
+        "flex_name_field": "fes2405bg",
+        "flex_entries": 174,
+        "flex_mismatches": [],
+        "frames": [
+          "frames/phaseB-u7bg-savepoint.png",
+          "frames/phaseB-u7bg-reloaded.png",
+          "frames/phaseB-u7bg-slots.png"
+        ]
+      },
+      "ultima7_serpent_isle": {
+        "drive": "fpu",
+        "disk_sha256": "ff322ddc211a9ead665e6cf95417e7a0086f310dce1345da7cabe46b37781c5b",
+        "cpu_preset": 0,
+        "same_spot_diff_ratio": 0.0643,
+        "full_reload_diff_ratio": 0.0688,
+        "avatar_crop_300x300_diff_ratio": 0.004,
+        "slot_list_ocr_has_name": true,
+        "ata_save_path": "SERPENT/GAME00.U7",
+        "ata_save_sha256": "127492460674b48fa2a454c5e6de15cae7dc42ed1c9de51fefc9ecd2982256d9",
+        "ata_delta_chunks": 29,
+        "flex_name_field": "fes2405si",
+        "flex_entries": 177,
+        "flex_mismatches": [],
+        "frames": [
+          "frames/phaseB-u7si-savepoint.png",
+          "frames/phaseB-u7si-reloaded.png",
+          "frames/phaseB-u7si-slots.png"
+        ]
+      },
+      "ultima6": {
+        "drive": "real",
+        "disk_sha256": "a6977555a58e19040978906948a134dc55a8fd78afb54df489cc82d56cc33e7c",
+        "cpu_preset": 1,
+        "save_vs_reload_diff_ratio": 0.0069,
+        "ata_delta_dirs": 1,
+        "lute_thresh": 1500,
+        "lute_notes_detected": 59,
+        "lute_key6_count": 26,
+        "lute_key6_median_hz": 840.52,
+        "lute_key1_count": 20,
+        "lute_key1_median_hz": 499.69,
+        "de10_ref_key6_hz": 840.7,
+        "de10_ref_key1_hz": 499.78,
+        "de10_tier1_waivers": [
+          "#1368",
+          "#1840",
+          "#1853",
+          "#2013"
+        ],
+        "frames": [
+          "frames/phaseB-u6-savepoint.png",
+          "frames/phaseB-u6-reloaded.png",
+          "frames/phaseB-u6-lute.png"
+        ]
+      },
+      "doom": {
+        "drive": "pmode",
+        "disk_sha256": "b4be6e29297168abb31ca536829cbd8a42e9fb05093d16793932ea51d72814b3",
+        "cpu_preset": 0,
+        "f3_reload_diff_ratio": 0.0,
+        "e1m1_tally_reached": true,
+        "e1m2_moved_delta": 0.336,
+        "ata_save_path": "DOOM/DOOMSAV0.DSG",
+        "ata_save_bytes": 25350,
+        "ata_delta_chunks": 5,
+        "frames": [
+          "frames/phaseB-doom-saved-view.png",
+          "frames/phaseB-doom-reloaded.png",
+          "frames/phaseB-doom-e1m1-tally.png",
+          "frames/phaseB-doom-e1m2.png"
+        ]
+      },
+      "wolf3d": {
+        "drive": "real",
+        "disk_sha256": "a6977555a58e19040978906948a134dc55a8fd78afb54df489cc82d56cc33e7c",
+        "cpu_preset": 0,
+        "f3_reload_diff_ratio": 0.0,
+        "reached_elevator": true,
+        "e1l1_tally_reached": true,
+        "floor2_hud_left_px": 32,
+        "floor2_pos": [
+          16.5,
+          61.5,
+          90
+        ],
+        "floor2_moved_delta": 0.2481,
+        "ata_save_path": "WOLF3D/SAVEGAM0.WL6",
+        "ata_save_bytes": 18733,
+        "ata_delta_chunks": 6,
+        "frames": [
+          "frames/phaseB-wolf3d-saved-view.png",
+          "frames/phaseB-wolf3d-reloaded.png",
+          "frames/phaseB-wolf3d-e1l1-tally.png",
+          "frames/phaseB-wolf3d-floor2.png"
+        ]
+      }
+    },
+    "phase_c_wfw311": {
+      "runner": "sources/misteross/scripts/pc386_wfw_kit_acceptance.py",
+      "kit_arg": "D25",
+      "capture_profile": "ms2109",
+      "disk_sha256": "a2afd3c7689526eba919cfbfe77810f4751525dea1827d0c196dd81e0c8d0c6c",
+      "library_game": "wfw-acceptance-nv4pbwdnfbu2",
+      "nonce": "NV4PBWDNFBU2",
+      "program_manager": {
+        "pass": true,
+        "elapsed_seconds": 4.4,
+        "frame": "frames/phaseC-program-manager.png"
+      },
+      "mouse": {
+        "pass": true,
+        "pointer": [
+          208,
+          63
+        ],
+        "target": [
+          204,
+          59
+        ],
+        "counts_per_pixel": [
+          0.25,
+          0.25
+        ],
+        "on_caption": true,
+        "frame": "frames/phaseC-mouse-maximized.png"
+      },
+      "dos_window": {
+        "pass": true,
+        "opened_seconds": 3.2,
+        "returned_seconds": 2.7,
+        "readback": "FESWFW DOS NV4PBWDNFBU2",
+        "ata_delta_chunks": 10
+      },
+      "notepad": {
+        "pass": true,
+        "returned_seconds": 2.2,
+        "readback": "FESWFW NOTE NV4PBWDNFBU2",
+        "frame": "frames/phaseC-dos-type-note.png"
+      }
+    },
+    "arm_smmu_new_faults": 0,
+    "c_bad_streamid_new_faults": 0,
+    "hdmi_flicker_observation": {
+      "reported_during": "2026-11-29 11:17:58 +02:00 full-corpus run on de25-j8g",
+      "live_observation": "Deano observed frequent live HDMI black flickers on Kit D25 during the run.",
+      "captured_frame_scan": {
+        "full_corpus_frames_total": 339,
+        "full_corpus_frames_mean_lt_5": 20,
+        "full_corpus_frames_mean_lt_5_breakdown": "19 initial BIOS/boot/fade frames (including b5-gen1-boot-04..08 during FreeDOS boot) plus phaseC-dos-type-note.png black-background DOS console (mean=0.72)",
+        "conformance_2424_frames_total": 55,
+        "conformance_2424_frames_mean_eq_0": 0,
+        "conformance_2424_frames_mean_lt_5": 5,
+        "committed_milestone_frames_total": 25,
+        "committed_milestone_frames_blank": 0
+      },
+      "disposition": "waived",
+      "waived_by": "Deano",
+      "waived_date": "2026-11-29",
+      "waiver_reason": "Deano explicitly waived the live monitor flicker observation on 2026-11-29 (attributing the live flicker to the external HDMI switch rather than J8G scanout output, consistent with 0 blank milestone frames and 0 mean=0.0 conformance frames).",
+      "caveat": "Waived by Deano for acceptance; discrete ffmpeg single-frame polling does not capture external HDMI-switch glitches between captures.",
+      "tracking_issues": [
+        "#2353",
+        "#2424"
+      ]
+    },
+    "restore_verified": true,
+    "restore_checks_passed": "21/21",
+    "restore_before_frame": "frames/hdmi-before.png",
+    "restore_after_frame": "frames/hdmi-after-restore.png"
+  },
+  "notes": [
+    "Executed on the exact sealed 486sx package 96f14b2697e81979167a034b29296d57d1b5fb3a987bfbe9cdd8ed8d30df27a8 (.fcore SHA-256 213e914b156a270aa641b06ab48a58fcfa4f42338ebb95d0ffcab310956fbd16) previously recorded in docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json.",
+    "Phase A persistence/RTC/ATA checks ran on 2026-11-28; the full #2424 scripts/de25_conformance.py --core fes.pc386 run, checked-in Phase C WfW acceptance, and full precommitted 2026-11-06-pc386-game-acceptance corpus (U7 Black Gate save/reload/FLEX, U7 Serpent Isle save/reload/FLEX, U6 save/relaunch/lute, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2) completed on 2026-11-29.",
+    "Kit D25 ran with exact-main (d1fcfe3bf7df79f63f0c82c9d278c484f7644b43) software bundle eb69cedf2ee20c0a3df3a98f9f95838cbb717d04b0a84607f46a273ec2858280 (mister-runtime SHA-256 2a5c80b3eac9894a6ded3680a4eb7e0d2d9dec1585ce524645898537f5d8243f); baseline cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6 was restored and verified 21/21 afterward.",
+    "Phase C Windows for Workgroups 3.11 ran via the checked-in sources/misteross/scripts/pc386_wfw_kit_acceptance.py --kit D25 --capture-profile ms2109 runner using the checked-in ms2109 classifier profile in sources/misteross/scripts/pc386_wfw.py. Direct fes.mouse.relative relative-pointer coverage reported pending in standalone scripts/de25_conformance.py is covered end-to-end by Phase C mouse calibration and maximize/restore.",
+    "Deano observed frequent live HDMI black flickers on Kit D25 during the 2026-11-29 11:17:58 +02:00 full-corpus run; frame scan across 339 captured frames found 20 frames with mean < 5.0 (19 boot/fade frames including b5-gen1-boot-04..08 plus DOS console phaseC-dos-type-note.png at mean=0.72), 0 completely black (mean=0.0) frames in conformance-2424 (55 frames), and 0 blank milestone frames (25 total). On 2026-11-29 Deano explicitly waived the live monitor flicker observation, attributing it to the external HDMI switch rather than J8G scanout output."
+  ]
+}

@@ -275,12 +275,45 @@ int main(int argc, char** argv) {
     // The 68000 runs the uploaded ROM with its RAM in SDRAM. With no card in
     // the expansion the diagnostic's probe fails at stage 5.
     board.ok(2, 0, 1, "release");
+    // CPU clocks from each read's address strobe to its release, by target
+    // (st_machine: ROM 0, RAM 1). A ROM word in SDRAM takes the CPU's phase
+    // slot as a RAM word does, so ROM reads take no longer than RAM reads.
+    std::array<std::array<uint64_t, 32>, 2> read_lengths{};
+    unsigned length = 0;
+    bool strobe = false;
     for (uint64_t clocks = 0; board.ram_word(0x400) != 0xe000; ++clocks) {
         require(board.ram_word(0x400) != 0xc0de, "the vacant expansion answered the probe");
         require(clocks < 6000000, "the diagnostic did not run from the uploaded firmware (stage " +
                                   std::to_string(board.ram_word(0x402)) + ")");
         board.run_clocks(1);
+        auto& root = board.root;
+        const bool as = !root.fes_de25_atari_st_standard__DOT__core__DOT__system__DOT__machine__DOT__cpu_as_n;
+        if (as && root.fes_de25_atari_st_standard__DOT__core__DOT__system__DOT__machine__DOT__phi2) ++length;
+        if (strobe && !as) {
+            const unsigned target = root.fes_de25_atari_st_standard__DOT__core__DOT__system__DOT__machine__DOT__target;
+            if (target < 2 && !root.fes_de25_atari_st_standard__DOT__core__DOT__system__DOT__machine__DOT__writing)
+                ++read_lengths[target][length < 31 ? length : 31];
+        }
+        if (!as) length = 0;
+        strobe = as;
     }
+    // A refresh or the first fetches after release can stretch a read; the
+    // usual ROM read must be the usual RAM read.
+    uint64_t rom_reads = 0, ram_reads = 0;
+    unsigned rom_usual = 0, ram_usual = 0;
+    for (unsigned i = 0; i < 32; ++i) {
+        rom_reads += read_lengths[0][i];
+        ram_reads += read_lengths[1][i];
+        if (read_lengths[0][i] > read_lengths[0][rom_usual]) rom_usual = i;
+        if (read_lengths[1][i] > read_lengths[1][ram_usual]) ram_usual = i;
+    }
+    std::cout << "read cycles to strobe release, in CPU clocks after the first:\n";
+    for (unsigned i = 0; i < 32; ++i)
+        if (read_lengths[0][i] || read_lengths[1][i])
+            std::cout << "  " << i << ": " << read_lengths[0][i] << " ROM, " << read_lengths[1][i] << " RAM\n";
+    require(rom_reads > 500 && ram_reads > 20, "too few reads to time");
+    require(rom_usual == ram_usual && read_lengths[0][rom_usual] * 100 >= rom_reads * 99,
+            "ROM reads take longer than RAM reads");
     require(board.ram_word(0x402) == 5, "the diagnostic stopped at stage " +
                                         std::to_string(board.ram_word(0x402)));
     require(board.sdram.initialized, "SDRAM was not initialized");
