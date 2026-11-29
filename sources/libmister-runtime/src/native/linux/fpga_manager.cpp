@@ -290,8 +290,9 @@ bool LinuxFpgaManager::BootHpsDdrLayout()
 NativeResult LinuxFpgaManager::Program(const Artifact& artifact,
 	ProgrammingProfile profile, std::uint64_t deadline)
 {
-	if (profile != ProgrammingProfile::fes_gp_v1 &&
-		profile != ProgrammingProfile::megadrive_mister &&
+	const bool mister_sega = profile == ProgrammingProfile::megadrive_mister ||
+		profile == ProgrammingProfile::sms_mister;
+	if (profile != ProgrammingProfile::fes_gp_v1 && !mister_sega &&
 		profile != ProgrammingProfile::development_contained_v1)
 		return Failed("programming profile is not supported by Cyclone V", false);
 	// Learn the boot layout while the boot core is still loaded.
@@ -339,7 +340,7 @@ NativeResult LinuxFpgaManager::Program(const Artifact& artifact,
 	error = state.WaitMode(kFpgaModeReset, false, "reset phase");
 	if (!error.ok()) return Failed(error, state.write_attempted_, state.last_status_);
 	EmitFpgaManager("reset", "ok", state.last_status_, true);
-	if (profile == ProgrammingProfile::megadrive_mister) {
+	if (mister_sega) {
 		error = state.Write(kFpgaGpoAddress, generated::kFpgaCoreReset, "MiSTer core reset");
 	} else if (profile == ProgrammingProfile::fes_gp_v1) {
 		state.gpo_ = 0;
@@ -446,7 +447,7 @@ NativeResult LinuxFpgaManager::Program(const Artifact& artifact,
 
 	if (profile != ProgrammingProfile::development_contained_v1) {
 		error = state.EnableBridges();
-		if (error.ok() && profile == ProgrammingProfile::megadrive_mister)
+		if (error.ok() && mister_sega)
 			error = state.Write(kFpgaGpoAddress, generated::kFpgaCoreNormal, "MiSTer core normal");
 		if (!error.ok()) return Failed(error, state.write_attempted_);
 	}
