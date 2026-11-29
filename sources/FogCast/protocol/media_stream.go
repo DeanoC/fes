@@ -57,6 +57,9 @@ func mediaStreamProfileMaximum(profile string) int64 {
 	if profile == "mister-megadrive-v1" {
 		return maxMegaDriveMediaStreamBytes
 	}
+	if profile == "mister-gameboy-v1" {
+		return 64 << 10
+	}
 	if profile == "mister-sms-v1" {
 		return 512 << 10
 	}

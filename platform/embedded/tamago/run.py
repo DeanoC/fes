@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import http.server
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import subprocess
 import sys
 import time
 import threading
+from urllib.error import HTTPError
 from urllib.parse import urlparse, unquote
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -45,6 +47,34 @@ def _free_tcp_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def _prepare_tenfoot_packages(root):
+    producer = root / "sources/misteross/scripts/core_package.py"
+    spec = importlib.util.spec_from_file_location("fes_tenfoot_package_headers", producer)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    base = root / "sources/FogCast/corepackage/testdata/core-bundle-v2"
+    index = base / "cases.json"
+    cases = {case["name"]: case for case in json.loads(index.read_text())}
+    sources = {producer, root / "sources/misteross/scripts/rfc3986_validator.py", index}
+    archives = []
+    for case_name in ("valid-basic", "valid-semver-prerelease-build"):
+        case = cases[case_name]
+        manifest_path = base / case["manifest"]
+        payload_path = base / case["payload"]
+        sources.update((manifest_path, payload_path))
+        manifest = manifest_path.read_bytes()
+        payload = payload_path.read_bytes()
+        archive = bytearray()
+        for member_name, body in (("manifest.toml", manifest), ("core.rbf", payload)):
+            archive.extend(module._ustar_header(member_name, len(body)))
+            archive.extend(body)
+            archive.extend(b"\0" * (-len(body) % 512))
+        archive.extend(b"\0" * 1024)
+        archives.append((case_name, case["package_id"], bytes(archive)))
+    return archives, sources
 
 
 def objects(stream):
@@ -166,6 +196,8 @@ def main():
                         help="optional mDNS .local hostname (requires --agent-mdns)")
     parser.add_argument("--agent-ota", action="store_true",
                         help="opt in to /v1/ota* A/B endpoints on network-enabled Nano fpgaload (requires --writable-storage-plan)")
+    parser.add_argument("--agent-packages", action="store_true",
+                        help="opt in to /v1/core-packages and /v1/core-selections endpoints on network-enabled Nano fpgaload (requires --writable-storage-plan)")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--module-cache", type=Path,
                         default=ROOT / "out/embedded-base-tools/tamago/mod")
@@ -211,7 +243,7 @@ def main():
         parser.error('SD write diagnostics require --board de25-nano')
     if args.sd_bus_width != 1 or args.sd_multi_block or args.sd_cmd23 or args.sd_adma2:
         parser.error('SD transport options require --board de25-nano')
-    if args.menu_project is not None or args.firmware_rom is not None or args.rom_host_go is not None or args.shared_usb_input is not None or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port or args.network_allow_100m or args.network_recover_link_flap or args.agent_port or args.agent_target_id or args.agent_allow_unauthenticated or args.agent_mdns or args.agent_instance or args.agent_host or args.agent_ota:
+    if args.menu_project is not None or args.firmware_rom is not None or args.rom_host_go is not None or args.shared_usb_input is not None or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port or args.network_allow_100m or args.network_recover_link_flap or args.agent_port or args.agent_target_id or args.agent_allow_unauthenticated or args.agent_mdns or args.agent_instance or args.agent_host or args.agent_ota or args.agent_packages:
         parser.error("--profile, --package-id and --hps-first-project require --board de25-nano")
     if args.program in ("fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"):
         parser.error("this diagnostic requires the Nano firmware service; QEMU does not emulate it")
@@ -411,6 +443,7 @@ def main():
     package_sources = set()
     package_directory = None
     package_cases = []
+    tenfoot_package_archives = []
     started = time.monotonic()
     try:
         record["compiler_sha256"] = sha(compiler)
@@ -419,6 +452,9 @@ def main():
             raise RuntimeError("this experiment pins the TamaGo Go 1.26.5 compiler")
         record["qemu_sha256"] = sha(qemu)
         record["qemu_version"] = checked("qemu", [qemu, "--version"]).strip()
+        if args.program == "tenfoot" and not args.interactive:
+            tenfoot_package_archives, pkg_sources = _prepare_tenfoot_packages(ROOT)
+            package_sources.update(pkg_sources)
         if args.program == "packages":
             from package_fixtures import prepare
             package_directory, package_cases, package_sources = prepare(ROOT, output)
@@ -776,6 +812,7 @@ def main():
                 "agent_instance": "FES-QEMU",
                 "agent_host": "fes-qemu.local",
                 "agent_ota": True,
+                "agent_packages": True,
             }
             initial_mtime = prepare_disk(prepare_host(), extra_boot=agent_boot)
             initial = record["initial_preferences"].get("layout", "grid")
@@ -793,6 +830,7 @@ def main():
             initial_slot = "A"
             target_slot = "B"
             ota_sha = ""
+            pkg_a_id = pkg_b_id = target_pkg_id = target_pkg_sha = ""
             with Guest(qemu, elf, output / "boot-1", command_record, disk=disk, display=display,
                        usb=args.input == "usb", hostfwd=f"tcp:127.0.0.1:{agent_host_port}-:8080") as guest:
                 first = ready(guest, initial)
@@ -807,6 +845,8 @@ def main():
                         raise RuntimeError("missing tenfoot agent startup marker: FES_AGENT_READY")
                     if "FES_OTA_READY " not in guest.text:
                         raise RuntimeError("missing tenfoot OTA startup marker: FES_OTA_READY")
+                    if "FES_PACKAGES_READY " not in guest.text:
+                        raise RuntimeError("missing tenfoot package-store startup marker: FES_PACKAGES_READY")
                     agent_base = f"http://127.0.0.1:{agent_host_port}"
                     with urlopen(f"{agent_base}/v1/health", timeout=args.timeout) as resp:
                         public_health = json.load(resp)
@@ -877,11 +917,87 @@ def main():
                             ota_activated.get("pending_slot") != target_slot or
                             ota_activated.get("tries_remaining") != 3):
                         raise RuntimeError(f"unexpected guest /v1/ota/activate response: {ota_activated}")
+                    (_, pkg_a_id, pkg_a_bytes), (_, pkg_b_id, pkg_b_bytes) = tenfoot_package_archives
+                    with urlopen(f"{agent_base}/v1/core-packages", timeout=args.timeout) as resp:
+                        pkgs_initial = json.load(resp)
+                    existing_pkg_ids = {p["package_id"] for p in pkgs_initial.get("packages", [])}
+                    current_pkg_sel = next(
+                        (s["package_id"] for s in pkgs_initial.get("selections", []) if s.get("core_id") == "fes.pong"),
+                        "",
+                    )
+                    pkg_a_req = Request(
+                        f"{agent_base}/v1/core-packages",
+                        data=pkg_a_bytes,
+                        method="POST",
+                        headers={"Content-Type": "application/octet-stream"},
+                    )
+                    with urlopen(pkg_a_req, timeout=args.timeout) as resp:
+                        pkg_a_status = resp.status
+                        pkg_a_install = json.load(resp)
+                    expected_a_status = 200 if pkg_a_id in existing_pkg_ids else 201
+                    if (pkg_a_status != expected_a_status or
+                            pkg_a_install.get("created") is not (pkg_a_id not in existing_pkg_ids) or
+                            pkg_a_install.get("package", {}).get("package_id") != pkg_a_id):
+                        raise RuntimeError(f"unexpected guest POST /v1/core-packages (pkgA) result: status={pkg_a_status} body={pkg_a_install}")
+                    with urlopen(pkg_a_req, timeout=args.timeout) as resp:
+                        pkg_a_repeat = json.load(resp)
+                        if resp.status != 200 or pkg_a_repeat.get("created") is not False:
+                            raise RuntimeError(f"expected idempotent 200 created=false on repeat upload: {pkg_a_repeat}")
+                    pkg_b_req = Request(
+                        f"{agent_base}/v1/core-packages",
+                        data=pkg_b_bytes,
+                        method="POST",
+                        headers={"Content-Type": "application/octet-stream"},
+                    )
+                    with urlopen(pkg_b_req, timeout=args.timeout) as resp:
+                        pkg_b_install = json.load(resp)
+                    if pkg_b_install.get("package", {}).get("package_id") != pkg_b_id:
+                        raise RuntimeError(f"unexpected guest POST /v1/core-packages (pkgB) result: {pkg_b_install}")
+                    target_pkg_id = pkg_b_id if current_pkg_sel == pkg_a_id else pkg_a_id
+                    target_pkg_bytes = pkg_b_bytes if target_pkg_id == pkg_b_id else pkg_a_bytes
+                    target_pkg_sha = hashlib.sha256(target_pkg_bytes).hexdigest()
+                    stale_expected = "0" * 64 if current_pkg_sel != "0" * 64 else "f" * 64
+                    stale_sel_req = Request(
+                        f"{agent_base}/v1/core-selections/fes.pong",
+                        data=json.dumps({"expected_package_id": stale_expected, "package_id": target_pkg_id}).encode(),
+                        method="PUT",
+                        headers={"Content-Type": "application/json"},
+                    )
+                    try:
+                        with urlopen(stale_sel_req, timeout=args.timeout):
+                            raise RuntimeError("expected HTTP 409 conflict on stale core selection update")
+                    except HTTPError as err:
+                        err_body = json.loads(err.read().decode())
+                        if err.code != 409 or err_body.get("error", {}).get("code") != "CORE_SELECTION_CONFLICT":
+                            raise RuntimeError(f"unexpected stale core selection error: status={err.code} body={err_body}") from None
+                    cas_sel_req = Request(
+                        f"{agent_base}/v1/core-selections/fes.pong",
+                        data=json.dumps({"expected_package_id": current_pkg_sel, "package_id": target_pkg_id}).encode(),
+                        method="PUT",
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urlopen(cas_sel_req, timeout=args.timeout) as resp:
+                        sel_updated = json.load(resp)
+                    if sel_updated != {"core_id": "fes.pong", "package_id": target_pkg_id}:
+                        raise RuntimeError(f"unexpected PUT /v1/core-selections response: {sel_updated}")
+                    with urlopen(f"{agent_base}/v1/diagnostics", timeout=args.timeout) as resp:
+                        pkg_diag = json.load(resp)
+                    pkg_stats = pkg_diag.get("packages") or {}
+                    if (pkg_stats.get("packages", 0) < 2 or
+                            pkg_stats.get("selections", 0) < 1 or
+                            pkg_stats.get("stored_bytes", 0) < len(pkg_a_bytes) + len(pkg_b_bytes)):
+                        raise RuntimeError(f"unexpected package-store telemetry in /v1/diagnostics: {pkg_diag}")
                     record["agent_http"] = {
                         "health": agent_health,
                         "lease": lease_status,
                         "status": agent_status,
                         "diagnostics": agent_diag,
+                    }
+                    record["agent_packages_boot1"] = {
+                        "package_a_id": pkg_a_id,
+                        "package_b_id": pkg_b_id,
+                        "selected_package_id": target_pkg_id,
+                        "diagnostics_packages": pkg_stats,
                     }
                     record["agent_ota_boot1"] = {
                         "initial": ota_initial,
@@ -937,10 +1053,30 @@ def main():
                 checked("read-ota-image", ["mcopy", "-o", "-i", disk, f"::FES/OTA/SLOT{target_slot}/IMAGE.BIN", extracted_ota])
                 if sha(extracted_ota) != ota_sha:
                     raise RuntimeError(f"staged slot {target_slot} IMAGE.BIN digest mismatch after boot-1")
+                extracted_pkg = output / "extracted-core-package.fcore"
+                checked("read-core-package", ["mcopy", "-o", "-i", disk, f"::FES/COREPKGS/{target_pkg_id}.fcore", extracted_pkg])
+                if sha(extracted_pkg) != target_pkg_sha:
+                    raise RuntimeError(f"persisted core package {target_pkg_id}.fcore digest mismatch after boot-1")
                 boot2_port = _free_tcp_port()
                 with Guest(qemu, elf, output / "boot-2", command_record, disk=disk, display=display,
                            usb=args.input == "usb", hostfwd=f"tcp:127.0.0.1:{boot2_port}-:8080") as guest:
                     ready(guest, expected)
+                    if "FES_PACKAGES_READY " not in guest.text:
+                        raise RuntimeError("boot-2 missing FES_PACKAGES_READY startup marker")
+                    with urlopen(f"http://127.0.0.1:{boot2_port}/v1/core-packages", timeout=args.timeout) as resp:
+                        boot2_pkgs = json.load(resp)
+                    boot2_pkg_ids = {p["package_id"] for p in boot2_pkgs.get("packages", [])}
+                    if not {pkg_a_id, pkg_b_id}.issubset(boot2_pkg_ids):
+                        raise RuntimeError(f"boot-2 did not retain uploaded core packages: {boot2_pkgs}")
+                    with urlopen(f"http://127.0.0.1:{boot2_port}/v1/core-selections", timeout=args.timeout) as resp:
+                        boot2_sels = json.load(resp)
+                    if {"core_id": "fes.pong", "package_id": target_pkg_id} not in boot2_sels:
+                        raise RuntimeError(f"boot-2 did not retain selected core package {target_pkg_id}: {boot2_sels}")
+                    record["agent_packages_boot2"] = {
+                        "archive_sha256": target_pkg_sha,
+                        "packages_count": len(boot2_pkg_ids),
+                        "selections": boot2_sels,
+                    }
                     if f"FES_OTA_READY active_slot={initial_slot} phase=pending " not in guest.text:
                         raise RuntimeError(f"boot-2 did not retain pending OTA state on {initial_slot}")
                     reboot_health = read_agent("/v1/health", boot2_port)

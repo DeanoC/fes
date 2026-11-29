@@ -9,11 +9,16 @@ namespace mister {
 namespace native {
 
 // The upstream shell serializes file and user I/O on the same HPS pins.
-enum class SegaCartridge { megadrive, master_system };
+enum class MisterCartridge { megadrive, master_system, gameboy };
 
-class MisterSegaDriver final : public CoreDriver {
+constexpr std::size_t kGameBoyRomOnlyBytes = 32u << 10;
+constexpr std::size_t kGameBoyMbc1RomBytes = 64u << 10;
+constexpr std::size_t kGameBoyBackupBytes = 8u << 10;
+bool IsGameBoyMbc1BatteryCartridge(const std::vector<std::uint8_t>&);
+
+class MisterCartridgeDriver final : public CoreDriver {
 public:
-	explicit MisterSegaDriver(Spi& spi, SegaCartridge cartridge) : spi_(spi), cartridge_(cartridge) {}
+	explicit MisterCartridgeDriver(Spi& spi, MisterCartridge cartridge) : spi_(spi), cartridge_(cartridge) {}
 	void BeginSession() override;
 	CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
 	CoreDriverResult Quiesce(const CoreDriverContext&, std::uint64_t) override;
@@ -29,12 +34,14 @@ public:
 private:
 	Error TransferBackup(bool load, std::vector<std::uint8_t>&, std::uint64_t deadline);
 	Spi& spi_;
-	const SegaCartridge cartridge_;
+	const MisterCartridge cartridge_;
 	std::mutex mutex_;
 	bool identified_ = false;
 	bool transfer_failed_ = false;
 	bool cartridge_loaded_ = false;
-	Error Status(bool reset, std::uint64_t deadline);
+	bool backup_mounted_ = false;
+	const char* CoreName() const;
+	Error Status(bool reset, std::uint64_t deadline, std::uint32_t flags = 0);
 };
 
 } // namespace native

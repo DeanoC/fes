@@ -357,12 +357,20 @@ class GpuRouterTest(unittest.TestCase):
             # independent of the host's installed compiler and build tools.
             names = ('git', 'cc', 'c++', 'cmake', 'ninja', 'make', 'perl',
                      'python3', 'python3-config', 'pkg-config', 'autoconf',
-                     'flex', 'bison', 'help2man', 'hipcc', 'nvcc')
+                     'flex', 'bison', 'help2man', 'hipcc', 'nvcc', 'find', 'mkdir',
+                     'tee', 'sha256sum', 'sed', 'grep', 'sort', 'cut', 'tr', 'head',
+                     'dirname', 'rm', 'cp', 'mv', 'chmod', 'ln', 'ar', 'ranlib',
+                     'as', 'ld', 'strip', 'env')
             body = '#!/bin/sh\nprintf "%s synthetic 1\\n" "${0##*/}"\n'
             for name in names:
                 command = fake / name
                 command.write_text(body)
                 command.chmod(0o755)
+            # `install` is a required keyed build utility; retain a real host
+            # implementation while the rest of PATH stays controlled.
+            install = shutil.which('install')
+            self.assertIsNotNone(install)
+            (fake / 'install').symlink_to(install)
             original = {'PATH': str(fake), 'HOME': temp,
                         'USER': 'fixture', 'LOGNAME': 'fixture', 'LANG': 'C'}
             paths = {'yosys': Path('/usr/bin/yosys'), 'quartus': Path('/usr/bin/quartus_sh')}
@@ -392,8 +400,14 @@ class GpuRouterTest(unittest.TestCase):
                     self.assertEqual(str(fake), controlled['PATH'])
                     for name, value in selectors.items():
                         self.assertEqual(value, controlled[name])
-                    self.assertTrue(all(Path(item['path']).parent == fake
-                                        for item in before.compiler_identity['commands'].values()))
+                    commands = before.compiler_identity['commands']
+                    for name, item in commands.items():
+                        if name == 'install':
+                            self.assertEqual(Path(item['path']), Path(install).resolve())
+                        elif name == 'bash':
+                            self.assertEqual(Path(item['path']), Path('/bin/bash').resolve())
+                        else:
+                            self.assertEqual(Path(item['path']).parent, fake, name)
                     self.assertEqual(2, dependencies.call_count)
                     selected = fake / ('hipcc' if router == 'HIP' else 'nvcc')
                     unselected = fake / ('nvcc' if router == 'HIP' else 'hipcc')

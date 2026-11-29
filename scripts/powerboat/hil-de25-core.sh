@@ -3,6 +3,7 @@
 # and release FREE only after native restore and visible MENU verification.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
+POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 [ "$KIT" = D25 ] || { echo "D25 runner refuses kit $KIT"; exit 2; }
 [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "full exact HEAD required"; exit 2; }
 Q=/home/deano/lander-hilq; KS=/home/deano/kit-status
@@ -399,6 +400,19 @@ PY
   else
     fail "smoke result is missing: $RESULT"
     ALL_PASS=0
+  fi
+  # Nightly evidence belongs inside this claim: capture the software that is
+  # actually active and apply any registered visual checker before restoring
+  # baseline software or releasing D25. Ordinary exact-head HIL leaves this
+  # hook unset and follows the same smoke and restore path as before.
+  if [ -n "${FES_NIGHTLY_CORE:-}" ]; then
+    if ! C_KIT=D25 C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" \
+      C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" \
+      python3 "$POLICY_DIR/nightly-de25-smoke.py" \
+      >"$D/logs/nightly-adapter-${SLUG}.log" 2>&1; then
+      fail "$SLUG nightly evidence adapter failed"
+      ALL_PASS=0
+    fi
   fi
   # Leave the kit idle before the next package.
   curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$OUT/stop-after-smoke.json" 2>/dev/null || true

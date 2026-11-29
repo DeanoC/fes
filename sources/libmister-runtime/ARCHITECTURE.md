@@ -1490,3 +1490,16 @@ Its driver checks the SMS configuration signature, initializes the scaler
 and audio, and holds reset through the slot-1 byte-wide SMS upload. The
 application package supports one controller and raw SMS cartridges up to
 512 KiB. Stop quiesces the core and restores the native MENU package.
+
+### DE10-Nano MiSTer Game Boy cartridge trial
+
+The `mister-gameboy-v1` profile pins the upstream Gameboy_20260603 RBF.
+The shared MiSTer cartridge driver checks the GAMEBOY identity and holds
+reset while sending the cartridge to the word-wide Game Boy file slot.
+Admission accepts 32 KiB DMG and CGB-only ROMs and the 64 KiB DMG MBC1
+battery cartridge. The cartridge header selects the MiSTer GBC or DMG
+file index. The bundled boot ROM uses fast boot. The MBC1 path binds 8 KiB of cartridge RAM to the library
+game and ROM digest. It mounts a writable virtual image while downloading,
+restores RAM before releasing reset, and captures it on Stop before returning
+to MENU. The Game Boy save trigger is separate from the Mega Drive trigger.
+The driver maps A, B, Select, Start and the D-pad. Stop restores native MENU.

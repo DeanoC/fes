@@ -1681,11 +1681,29 @@ install lives at `<cache>/tools/<tool>/<key>`. Its key reads:
 
 - the tool's pin (repo and commit only, through `scripts/lockfile.py`; the
   lock's rationale text and its bytes are not part of it);
-- the complete `scripts/bootstrap.sh`, so shared checkout, environment and
-  build orchestration changes cannot reuse an install made under older build
-  behavior. Any bootstrap edit conservatively changes every tool key;
-- the normalized host and compiler probes, without the kernel release or the
-  accelerator compiler.
+- the complete isolated build driver (`scripts/bootstrap-build.sh`), its
+  launcher and the lockfile reader. Shared checkout, environment preparation,
+  tool recipes and the helper that reads selected commits all remain in the
+  key. The cache coordinator (`scripts/bootstrap.sh`) no longer enters it;
+- the normalized host and compiler probes, including the resolved build
+  utilities, without the kernel release or the accelerator compiler.
+
+The coordinator may change cache bookkeeping without rebuilding compilers. It
+holds the per-install lock, but the isolated driver independently rechecks its
+planned key, lock and empty build roots, scrubs its build environment, builds,
+stages evidence and publishes before the coordinator resumes. Consumers verify
+the published closure again. A change of build driver or lockfile reader moves
+the key; a coordinator-only change does not. The first use of this split makes
+new keys. Historic committed refs still keep their old bootstrap digest for
+pruning, and exact binary-pinned Yosys selection continues to verify the full
+old install rather than silently selecting a replacement. Audited producer
+closures omit the coordinator; broad fallback closures still include it under the
+frozen identity policies, so those producer toolchain identities still change
+when it changes. The authenticated cache helper remains a producer toolchain
+input. Cache maintenance is a separate executable: it imports the verifier but
+producers do
+not import maintenance, so an eviction-only edit does not change their audited
+source identities. Broad fallback closures still include both files.
 
 Only nextpnr adds the OFF/HIP/CUDA configuration, the accelerator compiler
 and backend environment, and the Mistral pin it compiles against. The HIP,
@@ -1712,15 +1730,18 @@ intended lane rather than changing cache contents or accepting another key.
 A consumer that resolves an install holds a shared lock on it until the
 process exits and stamps the lock file's mtime as its last use; publishing a
 new install also stamps its lock file's mtime.
-`make toolchain-prune CACHE_ROOT=…` (`scripts/toolchain_cache.py prune`) reports
+`make toolchain-prune CACHE_ROOT=…` (`scripts/toolchain_cache_maintenance.py prune`) reports
 the installs that no `toolchain.lock` on `origin/main` pins for this host and
 nobody used in `KEEP_DAYS` (default 14), and removes them with `APPLY=1`.
 Passing `MAX_GB=…` (`--max-gb`) or setting `FES_TOOLCHAIN_CACHE_MAX_GB` adds a
 size cap in GiB: after age-based pruning, any remaining unpinned installs are
 evicted least-recently-used first until the retained cache is within the cap,
 and when `FES_TOOLCHAIN_CACHE_MAX_GB` is set during a build, `publish_install()`
-runs the same LRU eviction automatically after publication (logging evictions
-to stderr). Bootstrap scrubs the variable from its build environment and
+starts the maintenance executable after publication (logging evictions
+to stderr). The cap is validated before publication; the maintenance request
+carries the publisher’s selected keys and host/compiler identities. Failure to
+start or run maintenance warns without invalidating an already published install.
+Bootstrap scrubs the variable from its build environment and
 forwards it to the publish helper alone (`publish --max-gb`). Bootstrap
 releases each install's lock as soon as that tool is published or hit, so that
 eviction also keeps the installs pinned at `HEAD` and every install the lock

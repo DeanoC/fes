@@ -2177,6 +2177,53 @@
       },
       "quality_tier": null,
       "check_level": "via-consumer"
+    },
+    {
+      "id": "sdram",
+      "label": "`fes_sdram`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/sdram"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared controller. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. Vendor-neutral 16-bit SDR SDRAM command scheduler with part tables for the DE10 addon and DE25 board SDRAM (#2451 S1). No core instantiates it yet; the DE10 and DE25 RAM testers adopt it in S2 and S3.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/sdram`, checked by `make -C sources/misteross sim-fes-sdram`. No toolchain lock of its own. Each consumer needs its own timing, external IO and hardware qualification.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/sdram/README.md",
+        "docs/validation/2026-11-29-fes-sdram-s1/README.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null,
+      "check_level": "via-consumer"
     }
   ],
   "unverified": [
@@ -2414,20 +2461,21 @@
       {
         "label": "pc386",
         "cells": {
-          "fes.pc386": "sealed"
+          "fes.pc386": "kit-accepted"
         },
         "packages": {
           "fes.pc386": {
             "sha256": "213e914b156a270aa641b06ab48a58fcfa4f42338ebb95d0ffcab310956fbd16",
-            "evidence": "docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json"
+            "evidence": "docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json",
+            "acceptance": "docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json"
           }
         },
         "issues": [
           2029,
           2245
         ],
-        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke with HDMI audio, 0 new SMMU faults, and 21/21 verified restore (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`).",
-        "missing": "the pc386 acceptance corpus on Kit D25; conformance; the `fes.persistence.words` save round-trip; `486dx` Kit D25 smoke and acceptance (#2264)."
+        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`) and full Kit D25 hardware acceptance (`docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json`: `fes.persistence.words` / `fes.pc386.machine` round-trip with `409` optimistic lock check, `fes.rtc.wall-clock`, `fes.media.ata-disk` Gen-2 write/relaunch, `scripts/de25_conformance.py --core fes.pc386`, full `2026-11-06-pc386-game-acceptance` corpus including U7 BG/SI FLEX saves + U6 286-12 lute + DOOM E1M1->E1M2 + Wolf3D E1L1->Floor 2, checked-in WfW 3.11 `ms2109` mouse/DOS/Notepad/save runner, `0` new SMMU faults, and `21/21` verified restore).",
+        "missing": "`486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`."
       }
     ]
   }

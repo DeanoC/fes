@@ -606,3 +606,9 @@ The declaration alone neither enables a deployed image nor qualifies PR timing.
 On DE10-Nano, `mister-megadrive-v1` pairs with the runtime's `fes.application`
 1 adapter for the pinned 20260603 upstream RBF. Its package contract and
 hardware checks belong to libmister-runtime.
+
+The DE10-Nano `mister-gameboy-v1` profile pairs with the runtime's
+`fes.application` 1 adapter for the pinned Game Boy 20260603 upstream RBF.
+The adapter uses the profile's MiSTer bridge sequence and supports 32 KiB
+DMG and CGB-only ROM-only cartridges and stream delivery for 64 KiB MBC1 battery
+cartridges with 8 KiB RAM.

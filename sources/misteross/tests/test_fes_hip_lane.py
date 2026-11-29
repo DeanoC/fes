@@ -200,7 +200,8 @@ class FesHipLaneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             root = base / "misteross"
-            for relative in ("scripts/bootstrap.sh", "scripts/lockfile.py", "scripts/toolchain_cache.py",
+            for relative in ("scripts/bootstrap.sh", "scripts/bootstrap-build.sh", "scripts/bootstrap-build.py",
+                             "scripts/lockfile.py", "scripts/toolchain_cache.py",
                              build_fes_pong.TOOLCHAIN_LOCK, build_fes_ramtest.TOOLCHAIN_LOCK):
                 (root / relative).parent.mkdir(parents=True, exist_ok=True)
                 (root / relative).write_bytes((ROOT / relative).read_bytes())

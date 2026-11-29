@@ -288,7 +288,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	defer stopHDMI()
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, programBlockMetrics, programVolume, programOTAFS)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, programBlockMetrics, programVolume, programWritableFS)
 	if err != nil {
 		panic(err)
 	}

@@ -202,6 +202,10 @@ RULES = [
     ('sources/FogCast/**', 'overlay', 'kit-go+host'),
     ('sources/misteross/toolchain.lock', 'overlay', 'core:ALL'),
     ('sources/misteross/toolchains/*.lock', 'overlay', 'core:{lock}'),
+    # The shared SDRAM controller has no packaged consumer yet (#2451 S1); a
+    # core that adopts it moves these rows to that core.
+    ('sources/misteross/cores/fes-common/rtl/sdram/**', 'none', None),
+    ('sources/misteross/cores/fes-common/sim/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/**', 'overlay', 'core:ALL'),
     # The splash produces the boot /idle.rbf, not a .fcore.
     ('sources/misteross/cores/fes-splash/**', 'full', 'image-splash'),

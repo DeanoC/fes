@@ -121,3 +121,10 @@ codebase drops code that fixes nothing.
 
 The scripts and kept reports are on chip-30x0-ai-dev under
 `/data/projects/fes-2182/`.
+
+[2026-11-29-de25-pcxt-fit-controls](../2026-11-29-de25-pcxt-fit-controls/README.md)
+narrows the wall clock (per thread), random reads (apart from glibc's
+start-up call), some `/proc` statistics and the CPU, and places twice from
+each of four plan snapshots. Two places from one snapshot can differ, so the
+variation is inside the place invocation. The fitter's own CPU-time reads,
+its thread scheduling and its memory figures stay uncontrolled.

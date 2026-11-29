@@ -75,6 +75,7 @@ help:
 		"  build-fes-coleco-video  Seal the separate Coleco video development shell" \
 		"  build-fes-video-part  Build VIDEO_VARIANT=direct|scanlines against VIDEO_SHELL and VIDEO_PACKAGE" \
 		"  sim-fes-ramtest  Test the RAM tester against SDRAM and HPS DDR models, holds and identity" \
+		"  sim-fes-sdram    Check the shared SDRAM controller at every board rate (-smoke: short set)" \
 		"  build-fes-ramtest-100  Seal the OSS 100 MHz SDRAM and HPS DDR tester (GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  toolchain-fes-ramtest  Provision the FES RAM Tester toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-atari-st  Provision the Atari ST OSS toolchain (per-core lock)" \
@@ -240,6 +241,15 @@ sim-pong:
 sim-fes-ramtest:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_ramtest.py
+
+.PHONY: sim-fes-sdram sim-fes-sdram-smoke
+sim-fes-sdram:
+	$(require_local_sim)
+	$(PYTHON) scripts/sim_fes_sdram.py --tier full --verilator "$(VERILATOR)"
+
+sim-fes-sdram-smoke:
+	$(require_local_sim)
+	$(PYTHON) scripts/sim_fes_sdram.py --tier smoke --verilator "$(VERILATOR)"
 
 .PHONY: sim-fes-de25-ramtest
 sim-fes-de25-ramtest:
@@ -2124,7 +2134,7 @@ toolchain-check:
 # or consumer holds are never removed.
 toolchain-prune:
 	@test -n "$(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE))" || { echo 'toolchain-prune needs CACHE_ROOT (the shared toolchain cache)' >&2; exit 2; }
-	@"$(PYTHON)" scripts/toolchain_cache.py prune --root "$(CURDIR)" --cache "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)" \
+	@"$(PYTHON)" scripts/toolchain_cache_maintenance.py prune --root "$(CURDIR)" --cache "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)" \
 	$(if $(strip $(KEEP_DAYS)),--keep-days "$(KEEP_DAYS)",) \
 	$(if $(strip $(MAX_GB)),--max-gb "$(MAX_GB)",) \
 	$(foreach router,$(strip $(GPU_ROUTERS) $(GPU_ROUTER)),--gpu-router "$(router)") \
