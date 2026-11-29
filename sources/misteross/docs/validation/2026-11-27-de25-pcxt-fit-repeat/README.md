@@ -124,5 +124,5 @@ The scripts and kept reports are on chip-30x0-ai-dev under
 
 [2026-11-29-de25-pcxt-fit-controls](../2026-11-29-de25-pcxt-fit-controls/README.md)
 pins the clock, random reads, `/proc` statistics and CPU, and places from one
-plan snapshot. A full fit still varies: the plan stage orders its state
-differently on every run, and a place run from one saved snapshot repeats.
+plan snapshot. The fit still varies, and two places from one saved snapshot
+can differ, so the variation is inside the place stage.
