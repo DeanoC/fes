@@ -212,3 +212,7 @@ NTSC LoROM with plain ROM or 8 KiB of battery RAM. Kit A verified the
 two 32 KiB LoROM diagnostics, including HDMI color, sound, twelve controls,
 MENU-to-Pong and battery save/reload.
 [Kit A evidence](../../../docs/validation/mister-snes-kit-a-2026-11-29/README.md)
+
+The experimental DE10-Nano `mister-nes-v1` profile pins NES_20260823.
+The adapter accepts a bounded NTSC NROM and NES 2.0 MMC1 battery path.
+Kit A acceptance is pending.

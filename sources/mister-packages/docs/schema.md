@@ -617,3 +617,7 @@ The DE10-Nano `mister-snes-v1` profile pairs with the runtime's
 `fes.application` 1 adapter for the pinned SNES 20260823 upstream RBF. It
 uses word-wide streaming for headerless NTSC LoROM and binds 8 KiB of
 cartridge battery RAM to the library game and ROM digest.
+
+The DE10-Nano `mister-nes-v1` profile pairs with the runtime's
+`fes.application` 1 adapter for the pinned NES 20260823 upstream RBF.
+The adapter streams NTSC iNES NROM and NES 2.0 MMC1 cartridge images.
