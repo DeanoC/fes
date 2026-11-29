@@ -17,7 +17,7 @@ on the sealed DE25 package.
 | 4. Ctrl+Alt+Del at `A:\>` | **PASS** | 1 |
 | 5. Paratrooper, 2 × 10 min | **PASS** | 1 |
 | 6. Alley Cat, 2 × 10 min | **PASS** for movement, jumps, lives lost and new games; window objective **INCONCLUSIVE** | 2 |
-| 7. Rogue play runs | **PASS**: one of five tries reached Level 2 by the stairs; the eight-direction check **INCONCLUSIVE** | 1, 2 |
+| 7. Rogue play runs | **PARTIAL**: map and movement PASS, and one of five tries reached Level 2 by the stairs; the eight-direction check **INCONCLUSIVE** | 1, 2 |
 | 8. Rogue save and restore across a relaunch | **PASS** | 1 |
 | 9. Speed and speaker pitch against MAME `ibm5150` | **PARTIAL**: PASS for Paratrooper speed and tones and Alley Cat's title-tune timing; Alley Cat's tone bins **INCONCLUSIVE** (not compared) | 1, 2 |
 
@@ -134,7 +134,7 @@ Both games were played in run 2. The driver waited for the
   **INCONCLUSIVE**, as on 7 November. The 8 November DE10 rerun reached a
   room by chance; the game's random events decide it.
 
-### 7. Rogue play runs: PASS, eight-direction check INCONCLUSIVE
+### 7. Rogue play runs: PARTIAL
 
 There were five tries: two in run 1 and three in run 2. In each, the driver
 started `ROGUE`, named the player `fes`, pressed `h j k l y u b n` once
@@ -151,7 +151,7 @@ each, then sent random Shift+direction runs.
 - The plan's eight-direction check isn't shown key by key. The driver
   pressed the eight keys and took one grab after them, and a wall can block
   a step. The record shows movement, but not each direction on its own, so
-  that part is **INCONCLUSIVE**.
+  that part is **INCONCLUSIVE**, and case 7 as a whole is **PARTIAL**.
 
 ### 8. Rogue save and restore: PASS
 
@@ -241,5 +241,5 @@ conformance and restore passed.
   events.
 - A like-for-like Alley Cat tone-bin comparison with MAME, which case 9
   needs to pass.
-- A key-by-key Rogue eight-direction check.
+- A key-by-key Rogue eight-direction check, which case 7 needs to pass.
 - A reproducible Quartus compile for this package (#2182).

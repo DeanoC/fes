@@ -76,12 +76,15 @@
       ]
     },
     "rogue_play": {
-      "verdict": "PASS",
+      "verdict": "PARTIAL",
       "runs": [
         1,
         2
       ],
-      "detail": "the map draws, the player moves, and try 4 of 5 reached Level 2 by the stairs",
+      "passed": [
+        "map draws and the player moves between rooms",
+        "stairs objective: try 4 of 5 reached Level 2"
+      ],
       "inconclusive": [
         "eight-direction check, not shown key by key"
       ]
