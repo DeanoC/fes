@@ -44,36 +44,25 @@ module pixel_pll (
     assign outclk_0 = refclk;
 endmodule
 
-// The integrated bench advances one reference-clock period per tick. Keep the
-// memory clock synchronous with the bench. At 100 the capture edge shares
-// the memory falling edge; at 130 the bench steps it afterwards. This tests
-// edge ordering, not PLL frequency or physical timing.
-`ifdef RAM_RATE_SWEEP
-module ram_pll (
+// The integrated bench advances one memory-clock period per tick; the rate's
+// timing comes from the controller and chip parameters, not from this clock.
+// The capture clock is the memory clock inverted: half a period later, as the
+// board PLL shifts it, so it rises with the forwarded SDRAM_CLK. With ideal
+// clocks and zero delays the chip's word is valid for a whole clock, so this
+// bench checks the read depth in clocks, not the capture phase.
+module ram_pll #(
+    parameter integer MHZ = 100
+) (
     input wire refclk,
     input wire rst,
-    output wire outclk_0,
-    output wire outclk_1,
-    output wire outclk_2,
-`ifdef RAM_CAS3_CAPTURE
-    output wire outclk_forward, outclk_handoff,
-`endif
+    output wire outclk_mem,
+    output wire outclk_cap,
     output wire locked
 );
-    assign outclk_0 = refclk;
-    assign outclk_1 = refclk;
-`ifdef RAM_CAS3_CAPTURE
-    assign outclk_2 = refclk;
-    assign outclk_forward = bench.CAS3_FORWARD;
-    assign outclk_handoff = bench.CAS3_HANDOFF;
-`elsif RAM_100_ONLY
-    assign outclk_2 = ~refclk;
-`else
-    assign outclk_2 = bench.CAP_CLK;
-`endif
+    assign outclk_mem = refclk;
+    assign outclk_cap = ~refclk;
     assign locked = ~rst;
 endmodule
-`endif
 
 // Fabric stand-in for the IO-cell DDR clock. High half is datain_h.
 module altddio_out #(
@@ -108,33 +97,5 @@ module altddio_out #(
     assign oe_out = 1'b0;
 endmodule
 
-// Fabric stand-in for the IO-cell DDR input. High half is the rising edge.
-module altddio_in #(
-    parameter width = 1,
-    parameter intended_device_family = "Cyclone V",
-    parameter power_up_high = "OFF",
-    parameter invert_input_clocks = "OFF"
-) (
-    input wire datain,
-    input wire inclock,
-    input wire inclocken,
-    input wire aset,
-    input wire aclr,
-    input wire sset,
-    input wire sclr,
-    output reg dataout_h,
-    output reg dataout_l
-);
-    initial begin
-        dataout_h = 1'b0;
-        dataout_l = 1'b0;
-    end
-    always @(posedge inclock)
-        if (inclocken)
-            dataout_h <= datain;
-    always @(negedge inclock)
-        if (inclocken)
-            dataout_l <= datain;
-endmodule
 /* verilator lint_on UNUSEDSIGNAL */
 /* verilator lint_on DECLFILENAME */

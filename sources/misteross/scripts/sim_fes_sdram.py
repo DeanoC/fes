@@ -119,7 +119,7 @@ def cases(tier):
     out.append(case('checker-phy-depth', 'de25-board', 'de25-board', 10000, out_regs=1, in_regs=1,
                     expect='mismatch', override={'PHY_ERR': 1}, ops=2000))
     # Chip faults are seen as data errors.
-    for fault in (1, 2, 3, 4, 5):
+    for fault in range(1, 10):
         if tier == 'smoke' and fault not in (2, 3):
             continue
         out.append(case(f'fault-{fault}', 'de10-addon', 'de10-addon', 10000, out_regs=1, in_regs=1,

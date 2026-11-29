@@ -451,7 +451,9 @@ def fpga_cores(path):
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
-            return ('sdram',), 'shared SDRAM controller and its bench; no core consumer yet'
+            # The RAM tester's simulation also runs the controller against
+            # the timing-checking chip model.
+            return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386'), 'shared PIC and PIT imports'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):

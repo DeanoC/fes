@@ -40,9 +40,15 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(planner.plan(['sources/misteross/tools/unknown.py'], texts={})['decision'],
                          'FULL_IMAGE')
 
-    def test_shared_sdram_controller_has_no_deployed_consumer(self):
+    def test_shared_sdram_controller_reaches_only_its_consumer(self):
         planner = hil_module()
-        paths = ['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
+        for path in ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
+                     'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v'):
+            with self.subTest(path=path):
+                row = planner.classify_path(path)
+                self.assertEqual((row['class'], row['component']), ('overlay', 'core:ramtest'))
+        # Benches, part tables and the controller's own sim script deploy nothing.
+        paths = ['sources/misteross/cores/fes-common/rtl/sdram/parts.toml',
                  'sources/misteross/cores/fes-common/sim/sdram/fes_sdram_bench.v',
                  'sources/misteross/scripts/sim_fes_sdram.py']
         self.assertEqual(planner.plan(paths, texts={})['decision'], 'NO_DEPLOY_CHANGE')

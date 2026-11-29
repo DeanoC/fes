@@ -41,6 +41,11 @@
 // and holds ACT off while a mask matters: through the read data's two-clock
 // DQM latency and the later beats of a write burst. sd_dqm still carries the
 // mask for a PHY with separate pins.
+// Timing and widths are integer parameters, so the arithmetic below mixes
+// 32-bit integers with sized counters on purpose; every counter is sized
+// for its largest value at elaboration.
+/* verilator lint_off WIDTHEXPAND */
+/* verilator lint_off WIDTHTRUNC */
 module fes_sdram #(
     parameter integer CLK_PS = 10000,
     parameter integer CAS = 2,
@@ -613,3 +618,5 @@ module fes_sdram #(
         end
     end
 endmodule
+/* verilator lint_on WIDTHTRUNC */
+/* verilator lint_on WIDTHEXPAND */

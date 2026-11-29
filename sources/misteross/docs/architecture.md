@@ -1439,8 +1439,9 @@ the synthesized fpga2sdram layout constants. Before sealing, it also requires
 each of the 20 routed SDRAM address, bank and command outputs to have one direct
 `MISTRAL_SDROUT` pad driver. This checks output-register packing; it does not
 replace routed timing or board validation. `make build-fes-ramtest-quartus`
-compiles the same RTL with Quartus 17.0.2 at 130 MHz; `RAMTEST_MHZ=100` selects
-a separate 100 MHz diagnostic. A gamepad button, or a keyboard key the host
+compiles the same RTL with Quartus 17.0.2 at 100 MHz; `RAMTEST_MHZ` selects one
+of the other sweep rates (50, 120, 133, 143, 167). The SDRAM goes through the
+shared `fes_sdram` controller and its DE10 PHY. A gamepad button, or a keyboard key the host
 maps to one, stops the scans. The ABI has no memory opcode. Hardware results
 are recorded in the [core README](../cores/fes-ramtest/README.md).
 

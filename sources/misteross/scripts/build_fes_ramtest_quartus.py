@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Quartus SDRAM and HPS DDR diagnostic at 100 or 130 MHz.
+"""Quartus SDRAM and HPS DDR diagnostic at one memory rate.
 
-Set RAMTEST_MHZ=100 for the 100 MHz build; the default is 130 MHz. Each
-build writes a comparison package, RBF and TimeQuest report in its own
+RAMTEST_MHZ selects the rate: 50, 100 (the default), 120, 133, 143 or 167.
+Each build writes a comparison package, RBF and TimeQuest report in its own
 directory. It compiles the same RTL as the OSS seal, including the three
 fes.memory.hps-ddr ports on the memory clock. Quartus is authenticated
 against cores/fes-ramtest/quartus.lock, and every version string comes
@@ -31,19 +31,16 @@ from scripts.quartus_tools import QuartusLock, load_quartus_lock, locate_quartus
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "5CSEBA6U23I7"
 TOP = "top"
-MHZ = os.environ.get("RAMTEST_MHZ", "130")
-if MHZ not in ("100", "130"):
-    raise ValueError("RAMTEST_MHZ must be 100 or 130")
-CAS3_CAPTURE = os.environ.get("RAMTEST_CAS3_CAPTURE", "0") == "1"
-if CAS3_CAPTURE and MHZ != "100":
-    raise ValueError("CAS-3 capture requires RAMTEST_MHZ=100")
-OUTPUT_RELATIVE = Path("build/fes-ramtest-quartus" + ("-100-cas3" if CAS3_CAPTURE else "-100" if MHZ == "100" else ""))
+# Each rate and the frequency TimeQuest prints for its PLL output.
+RATES = {"50": "50.0", "100": "100.0", "120": "120.0", "133": "133.33",
+         "143": "142.86", "167": "166.67"}
+MHZ = os.environ.get("RAMTEST_MHZ", "100")
+if MHZ not in RATES:
+    raise ValueError(f"RAMTEST_MHZ must be one of {', '.join(RATES)}")
+OUTPUT_RELATIVE = Path(f"build/fes-ramtest-quartus-{MHZ}")
 QSF_PINS = "cores/fes-ramtest/constraints.qsf"
 QUARTUS_LOCK = "cores/fes-ramtest/quartus.lock"
 I2C_SITE = "HPSINTERFACEPERIPHERALI2C_X52_Y60_N111"
-# Stamped into the bitstream and the comparison package. The kit probe
-# rejects a load when these differ.
-BUILD_ID = hashlib.sha256(f"fes.ramtest quartus {MHZ} MHz".encode()).hexdigest()[:32]
 VERILOG_SOURCES = (
     "cores/fes-pong/rtl/pixel_pll.v",
     "cores/fes-common/rtl/fes_application_gp.v",
@@ -56,39 +53,38 @@ VERILOG_SOURCES = (
     "cores/fes-ramtest/rtl/ram_font.v",
     "cores/fes-ramtest/rtl/ram_display.v",
     "cores/fes-ramtest/rtl/ram_pll.v",
-    "cores/fes-ramtest/rtl/sdram_addon_port.v",
-    "cores/fes-ramtest/rtl/sdram_cas3_capture.v",
+    "cores/fes-common/rtl/sdram/fes_sdram.v",
+    "cores/fes-common/rtl/sdram/fes_sdram_de10.v",
     "cores/fes-ramtest/rtl/ddr_rates.v",
     "cores/fes-ramtest/rtl/ddr_channel.v",
     "cores/fes-ramtest/rtl/lat_stats.v",
     "cores/fes-ramtest/rtl/lat_monitor.v",
     "cores/fes-ramtest/rtl/top.v",
 )
+# The memory clock and the capture clock come from one PLL, half a period
+# apart, and the captured read word crosses from one to the other, so they
+# are one related group. Their generate-block name depends on the rate.
+MEMORY_CLOCK = "ram_clock|*general[0].gpll~PLL_OUTPUT_COUNTER|divclk"
+CAPTURE_CLOCK = "ram_clock|*general[1].gpll~PLL_OUTPUT_COUNTER|divclk"
 PROJECT_SDC = (
-    "# 50 MHz reference, video PLL, and selected memory/capture PLL clocks.\n"
+    "# 50 MHz reference, video PLL, and the memory PLL's memory and capture clocks.\n"
     "# Cross-domain button and reset bits are synchronised.\n"
     "create_clock -name FPGA_CLK1_50 -period 20.000 [get_ports {FPGA_CLK1_50}]\n"
     "derive_pll_clocks\n"
+    "derive_clock_uncertainty\n"
     "set_clock_groups -asynchronous \\\n"
     "    -group [get_clocks FPGA_CLK1_50] \\\n"
     "    -group [get_clocks {video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] \\\n"
-    "    -group [get_clocks {ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] \\\n"
-    "    -group [get_clocks {ram_clock|pll|general[1].gpll~PLL_OUTPUT_COUNTER|divclk}] \\\n"
-    "    -group [get_clocks {ram_clock|pll|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}]\n"
+    f"    -group [get_clocks {{{MEMORY_CLOCK} {CAPTURE_CLOCK}}}]\n"
 )
-if CAS3_CAPTURE:
-    # Forwarding and handoff remain related to the controller/capture clock.
-    PROJECT_SDC = (
-        'create_clock -name FPGA_CLK1_50 -period 20.000 [get_ports {FPGA_CLK1_50}]\n'
-        'derive_pll_clocks\nderive_clock_uncertainty\n'
-        'set_clock_groups -asynchronous -group [get_clocks FPGA_CLK1_50] '
-        '-group [get_clocks {video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}] '
-        '-group [get_clocks {ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ram_clock|pll|general[1].gpll~PLL_OUTPUT_COUNTER|divclk ram_clock|pll|general[2].gpll~PLL_OUTPUT_COUNTER|divclk}]\n')
-    record = {'sources': {n: hashlib.sha256((ROOT/n).read_bytes()).hexdigest()
-                          for n in (*VERILOG_SOURCES, QSF_PINS, QUARTUS_LOCK,
-                                    'scripts/build_fes_ramtest_quartus.py')},
-              'mode': '100MHz-CAS3-retained-word', 'sdc': PROJECT_SDC}
-    BUILD_ID = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()[:32]
+# Stamped into the bitstream and the comparison package. The kit probe
+# rejects a load when these differ. It covers every compiled input.
+BUILD_ID = hashlib.sha256(json.dumps({
+    "sources": {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+                for name in (*VERILOG_SOURCES, QSF_PINS, QUARTUS_LOCK,
+                             "scripts/build_fes_ramtest_quartus.py")},
+    "mhz": MHZ, "sdc": PROJECT_SDC,
+}, sort_keys=True).encode()).hexdigest()[:32]
 # Registers on a clock TimeQuest cannot analyse are in no slack row.
 UNANALYSED_CLOCKS = ("Illegal Clocks", "Unconstrained Clocks")
 UNANALYSED_ROW_RE = re.compile(r"^; (Illegal Clocks|Unconstrained Clocks)\s*; (\d+)\s*; (\d+)\s*;", re.M)
@@ -119,8 +115,7 @@ def project_qsf(root: Path, project: Path, lock: QuartusLock) -> str:
         f'set_global_assignment -name LAST_QUARTUS_VERSION "{lock.qsf_version}"',
         f'set_global_assignment -name SEARCH_PATH "{rel}/cores/fes-common/generated"',
         'set_global_assignment -name VERILOG_MACRO "QUARTUS"',
-        'set_global_assignment -name VERILOG_MACRO "RAM_RATE_SWEEP"',
-        f'set_global_assignment -name VERILOG_MACRO "RAM_{MHZ}_ONLY"',
+        f'set_global_assignment -name VERILOG_MACRO "RAM_MHZ={MHZ}"',
         f'set_global_assignment -name VERILOG_MACRO "RAMTEST_BUILD_ID=128\'h{BUILD_ID}"',
         'set_global_assignment -name SDC_FILE "clocks.sdc"',
         (
@@ -128,10 +123,10 @@ def project_qsf(root: Path, project: Path, lock: QuartusLock) -> str:
             f"{I2C_SITE} -entity {TOP} -to hdmi_i2c"
         ),
     ]
-    if CAS3_CAPTURE:
-        lines.append('set_global_assignment -name VERILOG_MACRO "RAM_CAS3_CAPTURE"')
-        lines.extend(f'set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[{i}]'
-                     for i in range(16))
+    # fes_sdram_de10 samples each DQ pad on the capture clock in one plain
+    # register; Quartus places it in the input cell.
+    lines.extend(f'set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[{i}]'
+                 for i in range(16))
     lines.extend(
         f"set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to {pin}"
         for pin in ("SDRAM_CKE", "SDRAM_nCS", "SDRAM_nRAS", "SDRAM_nCAS",
@@ -173,8 +168,8 @@ def validate_timing(sta_text: str) -> None:
     for needle in ("74.27 MHz",):
         if needle not in sta_text:
             raise BuildError(f"timing report does not mention {needle}")
-    if re.search(rf"\b{MHZ}(?:\.\d+)? MHz", sta_text) is None:
-        raise BuildError(f"timing report does not mention {MHZ} MHz")
+    if re.search(rf"\b{re.escape(RATES[MHZ])}\d* MHz", sta_text) is None:
+        raise BuildError(f"timing report does not mention {RATES[MHZ]} MHz")
     # A constrained crossing can fail hold while every setup path passes.
     # Require setup and hold inventories at every reported device corner;
     # the forwarding-only clock need not have an endpoint slack row.
@@ -196,10 +191,11 @@ def validate_timing(sta_text: str) -> None:
                 raise BuildError(f"timing report has incomplete or duplicate {corner} {kind} clock rows")
             if expected_clocks is None:
                 expected_clocks = set(names)
-                required = {"ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk"}
-                if CAS3_CAPTURE:
-                    required.add("ram_clock|pll|general[2].gpll~PLL_OUTPUT_COUNTER|divclk")
-                if not required <= expected_clocks:
+                # The controller's clock has endpoints. The capture registers
+                # take only the pads, so their transfer to the controller is
+                # timed here, under the memory clock, as one related group.
+                regex = ".*".join(re.escape(part) for part in MEMORY_CLOCK.split("*"))
+                if not any(re.fullmatch(regex, name) for name in memory):
                     raise BuildError("timing report lacks required memory endpoint clocks")
             if set(names) != expected_clocks:
                 raise BuildError(f"timing report has incomplete {corner} {kind} clock inventory")

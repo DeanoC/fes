@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""The DE10 SDRAM timing in RTL matches the cited part tables.
+
+fes_sdram_de10's defaults are the de10-addon composite, and the RAM tester's
+167 MHz build uses the Etron EM63B165TS-6 numbers. The RTL cannot read
+parts.toml, so this keeps the copies equal and checks each rate's CAS latency
+and period against the part's minimum clock period.
+"""
+import re
+import unittest
+from pathlib import Path
+
+from scripts.sim_fes_sdram import cas_for, load_parts
+
+ROOT = Path(__file__).resolve().parents[1]
+WRAPPER = ROOT / "cores/fes-common/rtl/sdram/fes_sdram_de10.v"
+TOP = ROOT / "cores/fes-ramtest/rtl/top.v"
+PLL = ROOT / "cores/fes-ramtest/rtl/ram_pll.v"
+TIMES = {"T_RCD_PS": "t_rcd_ps", "T_RP_PS": "t_rp_ps", "T_RAS_PS": "t_ras_ps",
+         "T_RC_PS": "t_rc_ps", "T_RRD_PS": "t_rrd_ps", "T_WR_PS": "t_wr_ps",
+         "T_RFC_PS": "t_rfc_ps", "T_MRD_PS": "t_mrd_ps", "T_MRD_CK": "t_mrd_ck",
+         "T_REFI_PS": "refi_ps", "T_INIT_PS": "t_init_ps"}
+
+
+class FesSdramDe10Test(unittest.TestCase):
+    def setUp(self):
+        self.parts, _boards = load_parts()
+
+    def test_wrapper_defaults_are_the_addon_composite(self):
+        text = WRAPPER.read_text()
+        part = self.parts["de10-addon"]
+        for name, key in TIMES.items():
+            with self.subTest(name=name):
+                found = re.search(rf"parameter integer {name} = (\d+),", text)
+                self.assertIsNotNone(found)
+                self.assertEqual(int(found.group(1)), part[key])
+
+    def test_tester_167_mhz_uses_etron_6(self):
+        text = TOP.read_text()
+        etron, composite = self.parts["etron-em63b165ts-6"], self.parts["de10-addon"]
+        overrides = re.findall(r"\.(T_[A-Z_]+_PS)\(RAM_ETRON_6 \? (\d+) : (\d+)\)", text)
+        self.assertTrue(overrides)
+        for name, fast, slow in overrides:
+            with self.subTest(name=name):
+                self.assertEqual(int(fast), etron[TIMES[name]])
+                self.assertEqual(int(slow), composite[TIMES[name]])
+        # Every timing the two tables disagree on is overridden.
+        differing = {name for name, key in TIMES.items() if etron[key] != composite[key]}
+        self.assertEqual(differing, {name for name, _fast, _slow in overrides})
+
+    def test_each_rate_is_inside_its_part(self):
+        text = TOP.read_text()
+        table = dict((int(mhz), int(ps)) for mhz, ps in
+                     re.findall(r"RAM_RATE_MHZ == (\d+) \? (\d+)", text))
+        pll = PLL.read_text()
+        self.assertEqual(set(table), {int(mhz) for mhz in re.findall(r"MHZ == (\d+)\)", pll)})
+        for mhz, clk_ps in table.items():
+            with self.subTest(mhz=mhz):
+                # The period is the true period rounded down.
+                self.assertLessEqual(clk_ps, 10**6 / mhz + 15)
+                part = self.parts["etron-em63b165ts-6" if mhz == 167 else "de10-addon"]
+                cas = 2 if clk_ps >= 10000 else 3
+                self.assertEqual(cas, cas_for(part, clk_ps))
+                # The capture clock is shifted by half the period.
+                frequency, phase = re.search(
+                    rf"rate_{mhz}\b.*?`RAM_PLL\(\"([\d.]+) MHz\", \"(\d+) ps\"\)", pll, re.S).groups()
+                self.assertAlmostEqual(10**6 / float(frequency), clk_ps, delta=1.0)
+                self.assertAlmostEqual(int(phase), 10**6 / float(frequency) / 2, delta=1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

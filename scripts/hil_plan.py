@@ -202,8 +202,11 @@ RULES = [
     ('sources/FogCast/**', 'overlay', 'kit-go+host'),
     ('sources/misteross/toolchain.lock', 'overlay', 'core:ALL'),
     ('sources/misteross/toolchains/*.lock', 'overlay', 'core:{lock}'),
-    # The shared SDRAM controller has no packaged consumer yet (#2451 S1); a
-    # core that adopts it moves these rows to that core.
+    # The shared SDRAM controller's packaged consumers (#2451): the DE10 RAM
+    # tester since S2. A core that adopts it adds itself here. Its benches
+    # and part tables deploy nothing.
+    ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v', 'overlay', 'core:ramtest'),
+    ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v', 'overlay', 'core:ramtest'),
     ('sources/misteross/cores/fes-common/rtl/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/sim/sdram/**', 'none', None),
     ('sources/misteross/cores/fes-common/**', 'overlay', 'core:ALL'),

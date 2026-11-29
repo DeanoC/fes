@@ -6,10 +6,6 @@
 // compares its counts with the ones the core reports.
 module bench (
     input wire FPGA_CLK1_50,
-    input wire CAP_CLK,
-`ifdef RAM_CAS3_CAPTURE
-    input wire CAS3_FORWARD, CAS3_HANDOFF,
-`endif
     input wire [2:0] mask_fault,
     input wire [2:0] ddr_fault,
     input wire [2:0] ddr_last_only,
@@ -18,6 +14,7 @@ module bench (
     output wire [11:0] byte_coverage,
     output wire [1:0] byte_high_rows,
     output wire [31:0] masked_writes, no_writes, refresh_masked_writes,
+    output wire [31:0] sdram_violations,
 
     output wire HDMI_TX_DE, HDMI_TX_VS,
     output wire [23:0] HDMI_TX_D,
@@ -33,11 +30,8 @@ module bench (
     output wire [127:0] lat_checked
 );
     assign byte_status = dut.byte_status;
-    assign byte_coverage = {chip.banks_seen, chip.low_columns_seen, chip.rows_seen, chip.high_columns_seen};
-    assign byte_high_rows = chip.high_rows_seen;
-    assign masked_writes = chip.masked_writes;
-    assign no_writes = chip.no_writes;
-    assign refresh_masked_writes = chip.refresh_masked_writes;
+    assign byte_coverage = {banks_seen, low_columns_seen, rows_seen, high_columns_seen};
+    assign byte_high_rows = high_rows_seen;
     // A guard finishing a write burst, or hiding reads issued before a hold.
     assign ddr_finishing = dut.hps_ddr.port0.finishing | dut.hps_ddr.port1.finishing |
         dut.hps_ddr.port2.finishing;
@@ -124,21 +118,73 @@ module bench (
         .mismatch(lat_mismatch[3]), .checked(lat_checked[127:96])
     );
 
-    sdram_model chip (
-        .mask_fault(mask_fault),
-        .clk(sdram_clk),
-        .cke(sdram_cke),
-        .ncs(sdram_ncs),
-        .nras(sdram_nras),
-        .ncas(sdram_ncas),
-        .nwe(sdram_nwe),
-        .ba(sdram_ba),
-        .a(sdram_a),
-        // MiSTer addon wiring: DQM shares the two high row-address pins.
-        .dqml(sdram_a[11]),
-        .dqmh(sdram_a[12]),
-        .dq(sdram_dq)
+    // The rate's timing, as top.v derives it. The chip checks the
+    // controller against the same datasheet numbers.
+    localparam integer MHZ = `RAM_MHZ;
+    localparam integer CLK_PS =
+        MHZ == 50 ? 20000 : MHZ == 100 ? 10000 : MHZ == 120 ? 8333 :
+        MHZ == 133 ? 7500 : MHZ == 143 ? 7000 : MHZ == 167 ? 6000 : 0;
+    localparam [0:0] ETRON_6 = MHZ == 167;
+    // The RAM tester's five physical-mask faults: ignored, swapped, lower
+    // inhibited, upper inhibited, both inhibited.
+    wire [3:0] chip_fault = mask_fault == 3'd1 ? 4'd3 : mask_fault == 3'd2 ? 4'd6 :
+        mask_fault == 3'd3 ? 4'd7 : mask_fault == 3'd4 ? 4'd8 :
+        mask_fault == 3'd5 ? 4'd9 : 4'd0;
+    wire [15:0] chip_dq;
+    wire chip_drive;
+    wire dq_oe = dut.sdram.dq_oe_p;
+    // The simulation span is in chip 0. Chip 1's select is the inverted pin,
+    // so its commands reach chip 0 as deselects.
+    fes_sdram_chip #(
+        .CLK_PS(CLK_PS),
+        .T_RCD_PS(ETRON_6 ? 18000 : 21000), .T_RP_PS(ETRON_6 ? 18000 : 21000),
+        .T_RAS_PS(42000), .T_RAS_MAX_PS(100000000),
+        .T_RC_PS(ETRON_6 ? 60000 : 63000), .T_RRD_PS(ETRON_6 ? 12000 : 14000),
+        .T_WR_PS(ETRON_6 ? 12000 : 14000), .T_RFC_PS(ETRON_6 ? 60000 : 63000),
+        .T_MRD_PS(ETRON_6 ? 12000 : 14000), .T_MRD_CK(0),
+        .T_INIT_PS(200000000), .T_REFI_PS(7812500), .INIT_ORDER(1)
+    ) chip (
+        .clk(sdram_clk), .cke(sdram_cke), .cs_n(sdram_ncs), .ras_n(sdram_nras),
+        .cas_n(sdram_ncas), .we_n(sdram_nwe), .ba(sdram_ba), .a(sdram_a),
+        // The addon wires the chip's DQML/DQMH to A11/A12.
+        .dqm(sdram_a[12:11]),
+        .dq_in(sdram_dq), .dq_in_oe(dq_oe), .fault(chip_fault),
+        .dq_out(chip_dq), .drive(chip_drive),
+        .violations(sdram_violations), .refreshes(), .activates(), .columns()
     );
+    assign sdram_dq = chip_drive ? chip_dq : 16'hzzzz;
+
+    // Byte-lane coverage, decoded from the pins as the chip samples them.
+    reg [12:0] open_row [0:3];
+    reg [3:0] banks_seen = 4'd0, low_columns_seen = 4'd0;
+    reg [1:0] rows_seen = 2'd0, high_columns_seen = 2'd0, high_rows_seen = 2'd0;
+    reg [31:0] masked_count = 32'd0, no_write_count = 32'd0, refresh_masked_count = 32'd0;
+    reg refreshed = 1'b0;
+    assign masked_writes = masked_count;
+    assign no_writes = no_write_count;
+    assign refresh_masked_writes = refresh_masked_count;
+    always @(posedge sdram_clk)
+        if (sdram_cke && !sdram_ncs) begin
+            case ({sdram_nras, sdram_ncas, sdram_nwe})
+                3'b001: refreshed <= 1'b1;
+                3'b011: open_row[sdram_ba] <= sdram_a;
+                3'b100: begin
+                    banks_seen[sdram_ba] <= 1'b1;
+                    low_columns_seen[sdram_a[1:0]] <= 1'b1;
+                    rows_seen[open_row[sdram_ba][0]] <= 1'b1;
+                    high_rows_seen <= high_rows_seen | open_row[sdram_ba][12:11];
+                    high_columns_seen[sdram_a[2]] <= 1'b1;
+                    if (sdram_a[11] != sdram_a[12]) begin
+                        masked_count <= masked_count + 32'd1;
+                        if (refreshed) refresh_masked_count <= refresh_masked_count + 32'd1;
+                    end
+                    if (sdram_a[11] && sdram_a[12]) no_write_count <= no_write_count + 32'd1;
+                    refreshed <= 1'b0;
+                end
+                default: begin
+                end
+            endcase
+        end
 endmodule
 
 // Counts one latency read after arm: from the edge the first request is

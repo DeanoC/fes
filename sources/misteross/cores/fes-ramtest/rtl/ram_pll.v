@@ -1,93 +1,54 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Memory and capture clocks for the Quartus and OSS SDRAM diagnostics.
-module ram_pll (
+// Memory and capture clocks for one SDRAM rate. A build selects the rate with
+// MHZ (top.v's RAM_MHZ); every rate is its own build, because the
+// controller's timing is fixed at elaboration.
+//
+// The capture clock is the memory clock shifted by half a period: it rises
+// with SDRAM_CLK, which the PHY forwards from the memory clock's falling edge.
+module ram_pll #(
+    parameter integer MHZ = 100
+) (
     input wire refclk,
     input wire rst,
-    output wire outclk_0,
-    output wire outclk_1,
-    output wire outclk_2,
-`ifdef RAM_CAS3_CAPTURE
-    output wire outclk_forward, outclk_handoff,
-`endif
+    output wire outclk_mem,
+    output wire outclk_cap,
     output wire locked
 );
-`ifdef RAM_CAS3_CAPTURE
-    wire [2:0] clocks;
-    assign outclk_0 = clocks[0];
-    assign outclk_1 = clocks[0];
-    assign outclk_2 = clocks[0];
-    assign outclk_forward = clocks[1];
-    assign outclk_handoff = clocks[2];
-    altera_pll #(.reference_clock_frequency("50.0 MHz"), .number_of_clocks(3),
-        .output_clock_frequency0("100.0 MHz"), .output_clock_frequency1("100.0 MHz"),
-        .output_clock_frequency2("100.0 MHz"), .phase_shift0("0 ps"),
-        .phase_shift1("1250 ps"), .phase_shift2("9375 ps"),
-        .duty_cycle0(50), .duty_cycle1(50), .duty_cycle2(50),
-        .operation_mode("direct"), .fractional_vco_multiplier("false")) pll (
-        .refclk(refclk), .rst(rst), .outclk(clocks), .locked(locked));
-`elsif RAM_OSS_HIGH_SPEED
     wire [1:0] clocks;
-    assign outclk_0 = clocks[0];
-    assign outclk_1 = clocks[0];
-    assign outclk_2 = clocks[1];
-    altera_pll #(
-        .reference_clock_frequency("50.0 MHz"),
-        .number_of_clocks(2),
-`ifdef RAM_100_ONLY
-        .output_clock_frequency0("100.0 MHz"),
-        .output_clock_frequency1("100.0 MHz"),
-        .phase_shift1("5000 ps"),
-`else
-        .output_clock_frequency0("130.0 MHz"),
-        .output_clock_frequency1("130.0 MHz"),
-        .phase_shift1("6538 ps"),
-`endif
-        .phase_shift0("0 ps"),
-        .duty_cycle0(50),
-        .duty_cycle1(50),
-        .operation_mode("direct"),
-        .fractional_vco_multiplier("false")
-    ) pll (
-        .refclk(refclk), .rst(rst), .outclk(clocks), .locked(locked)
+    assign outclk_mem = clocks[0];
+    assign outclk_cap = clocks[1];
+`define RAM_PLL(FREQ, CAPTURE_PHASE) \
+    altera_pll #( \
+        .reference_clock_frequency("50.0 MHz"), \
+        .number_of_clocks(2), \
+        .output_clock_frequency0(FREQ), \
+        .output_clock_frequency1(FREQ), \
+        .phase_shift0("0 ps"), \
+        .phase_shift1(CAPTURE_PHASE), \
+        .duty_cycle0(50), \
+        .duty_cycle1(50), \
+        .operation_mode("direct"), \
+        .fractional_vco_multiplier("false") \
+    ) pll ( \
+        .refclk(refclk), .rst(rst), .outclk(clocks), .locked(locked) \
     );
-`else
-    wire [2:0] clocks;
-    assign outclk_0 = clocks[0];
-    assign outclk_1 = clocks[1];
-    assign outclk_2 = clocks[2];
-
-    altera_pll #(
-        .reference_clock_frequency("50.0 MHz"),
-        .number_of_clocks(3),
-`ifdef RAM_100_ONLY
-        .output_clock_frequency0("75.0 MHz"),
-`else
-        .output_clock_frequency0("130.0 MHz"),
-`endif
-        .output_clock_frequency1("100.0 MHz"),
-`ifdef RAM_100_ONLY
-        .output_clock_frequency2("100.0 MHz"),
-`else
-        .output_clock_frequency2("130.0 MHz"),
-`endif
-        // The capture clock is shifted from the phase-zero SDRAM pin clock.
-        .phase_shift0("0 ps"),
-        .phase_shift1("0 ps"),
-`ifdef RAM_100_ONLY
-        .phase_shift2("417 ps"),
-`else
-        .phase_shift2("2692 ps"),
-`endif
-        .duty_cycle0(50),
-        .duty_cycle1(50),
-        .duty_cycle2(50),
-        .operation_mode("direct"),
-        .fractional_vco_multiplier("false")
-    ) pll (
-        .refclk(refclk),
-        .rst(rst),
-        .outclk(clocks),
-        .locked(locked)
-    );
-`endif
+    generate
+        if (MHZ == 50) begin : rate_50
+            `RAM_PLL("50.0 MHz", "10000 ps")
+        end else if (MHZ == 100) begin : rate_100
+            `RAM_PLL("100.0 MHz", "5000 ps")
+        end else if (MHZ == 120) begin : rate_120
+            `RAM_PLL("120.0 MHz", "4167 ps")
+        end else if (MHZ == 133) begin : rate_133
+            `RAM_PLL("133.333333 MHz", "3750 ps")
+        end else if (MHZ == 143) begin : rate_143
+            `RAM_PLL("142.857142 MHz", "3500 ps")
+        end else if (MHZ == 167) begin : rate_167
+            `RAM_PLL("166.666666 MHz", "3000 ps")
+        end else begin : unsupported_rate
+            // No PLL setting for this rate: fail elaboration.
+            unsupported_ram_mhz unsupported ();
+        end
+    endgenerate
+`undef RAM_PLL
 endmodule

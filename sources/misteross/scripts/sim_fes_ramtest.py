@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "cores" / "fes-ramtest"
 COMMON = ROOT / "cores" / "fes-common"
 VERILATOR = os.environ.get("VERILATOR", "verilator")
+# Every rate the tester builds (top.v's RAM_MHZ table).
+RATES = (50, 100, 120, 133, 143, 167)
 
 
 def pattern_counts() -> None:
@@ -89,26 +91,35 @@ def main() -> None:
     latency_stats()
     output = ROOT / "build" / "fes-ramtest-sim"
     output.mkdir(parents=True, exist_ok=True)
-    byte_output = output / "byte"
-    byte_output.mkdir(exist_ok=True)
-    subprocess.run([
-        VERILATOR, *lint_config(VERILATOR), "--cc", "--exe", "--build", "--top-module", "byte_bench",
-        "-Wall", "-Wno-DECLFILENAME", "-Wno-PINCONNECTEMPTY", "-Wno-UNUSEDSIGNAL",
-        "-Wno-UNUSEDPARAM", "-Wno-BLKSEQ", "-Mdir", str(byte_output), "-o", "sim",
-        *map(str, [CORE / "rtl" / "sdram_byte_lane.v", CORE / "rtl" / "sdram_addon_port.v",
-                   CORE / "sim" / "sdram_model.v", CORE / "sim" / "board_models.v",
-                   CORE / "sim" / "byte_bench.v", CORE / "sim" / "byte_tb.cpp"]),
-    ], check=True)
-    subprocess.run([str(byte_output / "sim")], check=True)
+    controller = [COMMON / "rtl" / "sdram" / "fes_sdram.v",
+                  COMMON / "rtl" / "sdram" / "fes_sdram_de10.v",
+                  COMMON / "sim" / "sdram" / "fes_sdram_chip.v"]
+    # fes_sdram's own waivers, for a Verilator that knows their rules.
+    waivers = [COMMON / "sim" / "sdram" / "verilator.vlt"] if lint_config(VERILATOR) else []
+    # The byte preflight through fes_sdram_de10 and a timing-checking chip at
+    # every rate the tester builds.
+    for mhz in RATES:
+        byte_output = output / f"byte-{mhz}"
+        byte_output.mkdir(exist_ok=True)
+        subprocess.run([
+            VERILATOR, *lint_config(VERILATOR), "--cc", "--exe", "--build", "--top-module", "byte_bench",
+            "-Wall", "-Wno-DECLFILENAME", "-Wno-PINCONNECTEMPTY", "-Wno-UNUSEDSIGNAL",
+            "-Wno-UNUSEDPARAM", "-Wno-BLKSEQ", f"+define+RAM_MHZ={mhz}", "-CFLAGS", f"-DRAM_MHZ={mhz}",
+            "-Mdir", str(byte_output), "-o", "sim",
+            *map(str, [*waivers, CORE / "rtl" / "sdram_byte_lane.v", *controller,
+                       CORE / "sim" / "board_models.v", CORE / "sim" / "altiobuf_model.v",
+                       CORE / "sim" / "byte_bench.v", CORE / "sim" / "byte_tb.cpp"]),
+        ], check=True)
+        subprocess.run([str(byte_output / "sim")], check=True)
     sources = [
+        *waivers,
         CORE / "rtl" / "top.v",
-        CORE / "rtl" / "sdram_cas3_capture.v",
         CORE / "rtl" / "mem_channel.v",
         CORE / "rtl" / "sdram_byte_lane.v",
         CORE / "rtl" / "pattern_latch.v",
         CORE / "rtl" / "ram_font.v",
         CORE / "rtl" / "ram_display.v",
-        CORE / "rtl" / "sdram_addon_port.v",
+        *controller,
         CORE / "rtl" / "ddr_channel.v",
         CORE / "rtl" / "ddr_rates.v",
         CORE / "rtl" / "lat_stats.v",
@@ -119,47 +130,40 @@ def main() -> None:
         COMMON / "rtl" / "fes_video_720p.v",
         CORE / "sim" / "bench.v",
         CORE / "sim" / "board_models.v",
-        CORE / "sim" / "sdram_model.v",
         CORE / "sim" / "altiobuf_model.v",
         CORE / "sim" / "hps_ddr_model.v",
         CORE / "sim" / "tb.cpp",
     ]
-    # The shipped 100 MHz OSS path uses output registers and fabric DQ
-    # capture. This idealized PLL checks edge order, not physical timing.
+    # The shipped 100 MHz rate (CAS 2) with the DDR fault matrix, a CAS 3
+    # rate, and the 100 MHz build with the controller told one PHY stage too
+    # few or too many, which must fail. The bench clocks are ideal: this
+    # checks the read depth, edge order and datasheet intervals, not physical
+    # timing or the capture phase.
+    wrapper = COMMON / "rtl" / "sdram" / "fes_sdram_de10.v"
     variants = (
-        (output, (), False),
-        (output.with_name(output.name + "-io-registers"), ("+define+RAM_SDRAM_IO_REGISTERS",), False),
-        (output.with_name(output.name + "-oss-100"),
-         ("+define+RAM_RATE_SWEEP", "+define+RAM_100_ONLY", "+define+RAM_OSS_HIGH_SPEED"), False),
-        (output.with_name(output.name + "-oss-100-no-capture-shift"),
-         ("+define+RAM_RATE_SWEEP", "+define+RAM_100_ONLY", "+define+RAM_OSS_HIGH_SPEED"), True),
+        (output / "integrated-100", ("+define+RAM_MHZ=100",), "ddr-faults", None),
+        (output / "integrated-143", ("+define+RAM_MHZ=143",), "pass", None),
+        (output / "integrated-100-phy-short", ("+define+RAM_MHZ=100",), "negative", 1),
+        (output / "integrated-100-phy-long", ("+define+RAM_MHZ=100",), "negative", 3),
     )
-    cas3_variant = (output.with_name(output.name + "-cas3-100"),
-                    ("+define+RAM_RATE_SWEEP", "+define+RAM_100_ONLY", "+define+RAM_CAS3_CAPTURE",
-                     "-CFLAGS", "-DRAM_CAS3_CAPTURE"), False)
-    variants = (cas3_variant,) if os.environ.get("RAMTEST_SIM_CAS3_ONLY") == "1" else (*variants, cas3_variant)
-    for build, defines, negative in variants:
+    for build, defines, mode, phy_depth in variants:
         build.mkdir(parents=True, exist_ok=True)
+        build_sources = sources
+        if phy_depth is not None:
+            text = wrapper.read_text()
+            if text.count(".PHY_READ_EXTRA(2)") != 1:
+                raise RuntimeError("cannot construct the PHY-depth negative control")
+            mutated = build / wrapper.name
+            mutated.write_text(text.replace(".PHY_READ_EXTRA(2)", f".PHY_READ_EXTRA({phy_depth})"))
+            build_sources = [mutated if source == wrapper else source for source in sources]
         test_env = os.environ.copy()
         test_env.pop("RAMTEST_DDR_FAULT_CASES", None)
-        if "+define+RAM_OSS_HIGH_SPEED" in defines and "+define+RAM_100_ONLY" in defines and not negative:
+        if mode == "ddr-faults":
             test_env["RAMTEST_DDR_FAULT_CASES"] = "1"
-        build_sources = sources
-        if negative:
-            controller = CORE / "rtl" / "sdram_addon_port.v"
-            text = controller.read_text()
-            original = "if (wait_count == OUT_LATENCY + (rate == 2'd1 ?"
-            due = "wait_count == 14'd4 + OUT_LATENCY"
-            if text.count(original) != 1 or text.count(due) != 1:
-                raise RuntimeError("cannot construct capture-shift negative control")
-            mutated = build / "sdram_addon_port.v"
-            mutated.write_text(text.replace(original, "if (wait_count == 14'd0 + (rate == 2'd1 ?")
-                               .replace(due, "wait_count == 14'd4"))
-            build_sources = [mutated if source == controller else source for source in sources]
         subprocess.run(
             [
-                VERILATOR, *lint_config(VERILATOR), "--cc", "--exe", "--build", "--top-module", "bench",             "+define+SIM",
-                *defines,
+                VERILATOR, *lint_config(VERILATOR), "--cc", "--exe", "--build", "--top-module", "bench",
+                "+define+SIM", *defines,
                 "-Wall", "-Wno-DECLFILENAME", "-Wno-PINCONNECTEMPTY",
                 "-Wno-UNUSEDSIGNAL", "-Wno-UNUSEDPARAM", "-Wno-BLKSEQ",
                 f"-I{COMMON / 'generated'}",
@@ -169,21 +173,20 @@ def main() -> None:
             ],
             check=True,
         )
-        if negative:
+        if mode == "negative":
             result = subprocess.run([str(build / "sim")], capture_output=True, text=True, env=test_env)
             if result.returncode == 0 or "RAMTEST_BYTE_PREFLIGHT_READ_MISMATCH" not in result.stderr:
                 raise RuntimeError(f"capture-shift negative control did not fail as expected: {result.stderr}")
-            print("PASS: 100 MHz OSS functional model rejects missing read-capture shift", flush=True)
-        elif "RAMTEST_DDR_FAULT_CASES" in test_env:
+            print(f"PASS: a controller told PHY_READ_EXTRA={phy_depth} fails the byte preflight", flush=True)
+        elif mode == "ddr-faults":
             result = subprocess.run([str(build / "sim")], capture_output=True, text=True, env=test_env)
             print(result.stdout, end="", flush=True)
             print(result.stderr, end="", file=sys.stderr, flush=True)
             result.check_returncode()
             if "PASS: twelve DDR latency fault and stop cases" not in result.stdout:
-                raise RuntimeError("OSS-100 simulation did not run the DDR fault cases")
+                raise RuntimeError("the 100 MHz simulation did not run the DDR fault cases")
         else:
             subprocess.run([str(build / "sim")], check=True, env=test_env)
-
 
 if __name__ == "__main__":
     main()

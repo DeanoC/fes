@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "cores" / "fes-ramtest"
 COMMON = ROOT / "cores" / "fes-common"
 
-# The locked Quartus's TimeQuest tables the Quartus diagnostic's timing gate reads, at 130 MHz.
+# The locked Quartus's TimeQuest tables the Quartus diagnostic's timing gate reads, at 100 MHz.
 MEMORY_ROW = "; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; 0.412 ; 0.000         ;"
 PIXEL_ROW = "; video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; 5.205 ; 0.000         ;"
 ILLEGAL_ROW = "; Illegal Clocks                  ; 0     ; 0    ;"
@@ -30,8 +30,8 @@ PASSING_REPORT = f"""\
 ; Clock Name                                                ; Type      ; Period ; Frequency ;
 +-----------------------------------------------------------+-----------+--------+-----------+
 ; FPGA_CLK1_50                                              ; Base      ; 20.000 ; 50.0 MHz  ;
-; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; Generated ; 7.692  ; 130.0 MHz ;
-; ram_clock|pll|general[1].gpll~PLL_OUTPUT_COUNTER|divclk   ; Generated ; 7.692  ; 130.0 MHz ;
+; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; Generated ; 10.000 ; 100.0 MHz ;
+; ram_clock|pll|general[1].gpll~PLL_OUTPUT_COUNTER|divclk   ; Generated ; 10.000 ; 100.0 MHz ;
 ; video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 13.464 ; 74.27 MHz ;
 +-----------------------------------------------------------+-----------+--------+-----------+
 
@@ -146,23 +146,27 @@ class RamTestAbiTest(unittest.TestCase):
         qsf = (CORE / "constraints.qsf").read_text()
         self.assertIn("HDMI_TX_CLK", qsf)
         self.assertIn("SDRAM_DQ[15]", qsf)
-        port = (CORE / "rtl" / "sdram_addon_port.v").read_text()
-        self.assertIn(".datain_h(1'b0)", port)
-        self.assertIn(".datain_l(1'b1)", port)
+        # The SDRAM goes through the shared controller's DE10 PHY, which
+        # forwards SDRAM_CLK on the memory clock's falling edge.
+        self.assertIn("fes_sdram_de10 #(", top)
+        self.assertNotIn("sdram_addon_port", top)
+        phy = (COMMON / "rtl" / "sdram" / "fes_sdram_de10.v").read_text()
+        self.assertIn(".datain_h(1'b0)", phy)
+        self.assertIn(".datain_l(1'b1)", phy)
+        self.assertIn('.enable_bus_hold("OFF")', phy)
+        self.assertIn('.enable_bus_hold("FALSE")', phy)
         self.assertIn("`ifdef QUARTUS", top)
         self.assertIn("`RAMTEST_BUILD_ID", top)
         quartus = (ROOT / "scripts" / "build_fes_ramtest_quartus.py").read_text()
         self.assertIn("RAMTEST_BUILD_ID", quartus)
         self.assertIn("cores/fes-ramtest/rtl/pattern_latch.v", quartus)
-        self.assertIn("RAM_RATE_SWEEP", top)
-        self.assertIn("altclkctrl", top)
-        self.assertIn('.enable_bus_hold("OFF")', top)
-        self.assertIn('.enable_bus_hold("FALSE")', top)
+        # One rate per build: no run-time clock switch, no 130 MHz path.
+        for removed in ("RAM_RATE_SWEEP", "altclkctrl", "RAM_130_ONLY", "RAM_CAS3_CAPTURE",
+                        "RAM_OSS_HIGH_SPEED", "altddio_in"):
+            self.assertNotIn(removed, top)
         pll = (CORE / "rtl" / "ram_pll.v").read_text()
-        self.assertIn("75.0 MHz", pll)
-        self.assertIn("100.0 MHz", pll)
-        self.assertIn("2'b10", top)
-        self.assertIn("2'b11", top)
+        self.assertIn('`RAM_PLL("100.0 MHz", "5000 ps")', pll)
+        self.assertNotIn("130", pll)
 
 
     def test_hps_ddr_ports_use_the_shared_layout_and_window(self):
@@ -197,7 +201,7 @@ class RamTestAbiTest(unittest.TestCase):
             self.assertIn(source, sim)
 
     def test_quartus_timing_gate_requires_every_clock_analysed(self):
-        with patch.object(quartus, "MHZ", "130"):
+        with patch.object(quartus, "MHZ", "100"):
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 quartus.validate_timing(PASSING_REPORT)
             self.assertIn("memory setup slack 0.412 ns", output.getvalue())
@@ -209,11 +213,9 @@ class RamTestAbiTest(unittest.TestCase):
                     quartus.validate_timing(report)
 
 
-    def test_quartus_cas3_rejects_each_corner_setup_and_hold_failure(self):
-        report = PASSING_REPORT.replace("130.0 MHz", "100.0 MHz").replace(
-            "general[1].gpll", "general[2].gpll")
-        with patch.object(quartus, "MHZ", "100"), patch.object(quartus, "CAS3_CAPTURE", True), \
-                contextlib.redirect_stdout(io.StringIO()):
+    def test_quartus_rejects_each_corner_setup_and_hold_failure(self):
+        report = PASSING_REPORT
+        with patch.object(quartus, "MHZ", "100"), contextlib.redirect_stdout(io.StringIO()):
             quartus.validate_timing(report)
             for corner in quartus.TIMING_CORNERS:
                 for kind in ("Setup", "Hold"):
@@ -234,8 +236,15 @@ class RamTestAbiTest(unittest.TestCase):
                         with self.subTest(corner=corner, kind=kind, inventory=True), \
                                 self.assertRaises(quartus.BuildError):
                             quartus.validate_timing(broken)
+            # The controller's memory clock must have endpoints.
+            without_memory = "\n".join(line for line in report.splitlines()
+                                       if "ram_clock|pll|general[0]" not in line)
             with self.assertRaisesRegex(quartus.BuildError, "required memory endpoint clocks"):
-                quartus.validate_timing(report.replace("general[2].gpll", "general[1].gpll"))
+                quartus.validate_timing(without_memory)
+            # Another rate's frequency is not this build's.
+            with patch.object(quartus, "MHZ", "143"), \
+                    self.assertRaisesRegex(quartus.BuildError, "does not mention 142.86 MHz"):
+                quartus.validate_timing(report)
 
     def test_quartus_version_strings_come_from_the_lock(self):
         lock = load_quartus_lock(ROOT, quartus.QUARTUS_LOCK)
@@ -259,7 +268,7 @@ class RamTestAbiTest(unittest.TestCase):
                 (files / "top.rbf").write_bytes(b"rbf")
                 return subprocess.CompletedProcess(argv, 0)
 
-            with patch.object(quartus, "MHZ", "130"), \
+            with patch.object(quartus, "MHZ", "100"), \
                     patch.object(quartus, "locate_quartus", side_effect=locate), \
                     patch.object(quartus.subprocess, "run", side_effect=run), \
                     patch.object(quartus.subprocess, "check_output", return_value="0" * 40 + "\n"), \
