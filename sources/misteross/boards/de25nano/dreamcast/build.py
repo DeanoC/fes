@@ -7,10 +7,17 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sys
 from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
-RTL = HERE.parents[2] / "cores/fes-common/rtl"
+MISTEROSS = HERE.parents[2]
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0, str(MISTEROSS))
+
+from scripts.quartus_tools import quartus_lease  # noqa: E402
+
+RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
 SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
@@ -291,17 +298,18 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     hps = prepare(output, args.vendor_archive)
     if args.action == "build":
-        tools = load(HERE.parent / "build.py", "de25_quartus_tools")
-        tool, version = tools.locate_quartus(args.quartus_root)
-        (output / "quartus-version.txt").write_text(version + "\n")
-        hps.run_logged([tool.parents[2] / "qsys/bin/qsys-script",
-                        f"--quartus-project={PROJECT}", "--script=prepare-emif.tcl"],
-                       output, output / "emif-generation.log")
-        if not (output / "dreamcast_emif_b.qsys").is_file():
-            raise ValueError("Platform Designer did not produce the B system")
-        hps.run_logged([tool.with_name("quartus_ipgenerate"), "--generate_project_ip_files",
-                        "--synthesis=verilog", PROJECT], output, output / "ip-generation.log")
-        hps.run_logged([tool, "--flow", "compile", PROJECT], output, output / "compile.log")
+        with quartus_lease("pro", label=PROJECT):
+            tools = load(HERE.parent / "build.py", "de25_quartus_tools")
+            tool, version = tools.locate_quartus(args.quartus_root)
+            (output / "quartus-version.txt").write_text(version + "\n")
+            hps.run_logged([tool.parents[2] / "qsys/bin/qsys-script",
+                            f"--quartus-project={PROJECT}", "--script=prepare-emif.tcl"],
+                           output, output / "emif-generation.log")
+            if not (output / "dreamcast_emif_b.qsys").is_file():
+                raise ValueError("Platform Designer did not produce the B system")
+            hps.run_logged([tool.with_name("quartus_ipgenerate"), "--generate_project_ip_files",
+                            "--synthesis=verilog", PROJECT], output, output / "ip-generation.log")
+            hps.run_logged([tool, "--flow", "compile", PROJECT], output, output / "compile.log")
 
 
 if __name__ == "__main__":

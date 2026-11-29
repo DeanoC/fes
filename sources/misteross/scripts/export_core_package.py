@@ -40,7 +40,8 @@ from scripts.core_package import (
 )
 
 
-MAX_BUILD_RECORD_SIZE = 65_536
+# Some legacy producers record entire shared source directories.
+MAX_BUILD_RECORD_SIZE = 128 * 1024
 HEX40_RE = re.compile(r"[0-9a-f]{40}\Z")
 HEX64_RE = re.compile(r"[0-9a-f]{64}\Z")
 NAME_RE = re.compile(r"[a-z][a-z0-9_.-]{0,95}\Z")
@@ -451,19 +452,7 @@ def verify_record_source_at_revision(root: Path, record: bytes) -> dict:
     and matches the functional record to its authenticated current selection.
     Missing history fails closed; promisor fetches are disabled.
     """
-    return _verify_source_at_revision(root, _decode_build_record(record))
-
-
-def verify_source_fields_at_revision(root: Path, fields: dict) -> dict:
-    """Verify provenance assembled from parsed video evidence and its bounded summary.
-
-    The fields describe a source closure and are never emitted as a package
-    build record. Package readers still require canonical, size-bounded bytes.
-    """
-    return _verify_source_at_revision(root, _validate_build_record(fields))
-
-
-def _verify_source_at_revision(root: Path, fields: dict) -> dict:
+    fields = _decode_build_record(record)
     if fields["format"] != 2:
         raise PackageExportError("historical functional verification requires record format 2")
     git_root = Path(_git(root, "rev-parse", "--show-toplevel"))
