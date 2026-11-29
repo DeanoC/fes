@@ -516,7 +516,8 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 // other implementations retain the shared computer ABI's full-size window.
 func Zx81TapeMaxBytesFor(descriptor corepackage.Descriptor) int64 {
 	if descriptor.Target.Platform == "de25_nano" && descriptor.Target.Device == "A5EB013BB23BE4SCS" &&
-		descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" {
+		(descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" ||
+			descriptor.Target.ProgrammingProfile == "de25-linux-computer-v1") {
 		return int64(generated.FesDe25ComputerZx81TapeMaxBytes)
 	}
 	return Zx81TapeMaxBytes
