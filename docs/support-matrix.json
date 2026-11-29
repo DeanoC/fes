@@ -2409,8 +2409,8 @@
         "issues": [
           2182
         ],
-        "proven": "the +1.5 ns DQ capture package (`0f30e763...`, `.fcore` SHA-256 `c1c1c584...`, main `e40c41731`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, and a 21/21 verified restore (`docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json`).",
-        "missing": "a reproducible Quartus compile; FreeDOS to `A:\\>` on the new package; SDRAM at 100 MHz under load; the qualification set; conformance."
+        "proven": "the +1.5 ns DQ capture package (`0f30e763...`, `.fcore` SHA-256 `c1c1c584...`, main `e40c41731`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, and a 21/21 verified restore (`docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json`); on it FreeDOS reaches `A:\\>`, takes `md fes`, and the floppy save is kept, with every `fes.pcxt-dos` conformance step passing (`docs/validation/2026-11-29-de25-pcxt-conformance/conformance-receipt.json`).",
+        "missing": "a reproducible Quartus compile; SDRAM at 100 MHz under load; the qualification set."
       },
       {
         "label": "pc386",

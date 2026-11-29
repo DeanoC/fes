@@ -1,0 +1,118 @@
+GLaBlOs [4] When life gives you lemonade
+
+(C) 2022-26 640KB Released under GPLy3
+
+Boot = [ ]
+
+RAM =o. 640 KB OK J Video [ CGA]
+
+CP =o 8088 J FPL) =o None J
+
+LPT = None ] COM =f None J
+
+Ip 6[1]
+
+FreeDOS kernel 2043 (build 2043 OEM @xfd) [compiled May 14 2021)
+
+Kernel compatibility 6.22 - WATCOMC
+
+(C) Covaright 1995-2012 Pasquale J, Villani and The Freeb0s proc
+
+All i ts Reserved, This is free software and comes with ABSOLUTELY NO
+WARRANTY ; 44 can redistribute it and/or modify it under the terms of the
+GNI General Public License as published by the Free Software Foundation;
+either version 2, or (at your option) any later version,
+
+- InitDiskno hard disks ‘etected
+
+frestan version @.86 - WATCOMC - XMS Swap [Dec 3@ 2024 22:10;51]
+
+GLaBlos [4] When life gives you lemonade
+
+(C) 2022-26 640KB Released under GPLy3
+
+Boot = [ ]
+
+RAM =o. 4G KB OK J Video [ CGA]
+
+CP =o 8088 J FPL) =o: None J
+
+LPT = E None J COM = [ None J
+
+ID 36f1]
+
+FreeDOS kernel 2043 (huild 2043 OEM @fd) [compiled May 14 2021)
+
+Kernel compatibility 6.22 - WATCOMC
+
+(C) Covaright 199-2012 Pasquale J, Villani and The Freebds pro ect
+
+All he ts Reserved, This is free software and comes with ABSOLUTELY NO
+WARRANTY ; 44 can redistribute it and/or modify it under the terms of the
+GN General Public License as published by the Free Software Foundation;
+either version 2, or (at your option) any later version,
+
+- InitDiskno hard disks ‘etected
+
+freetan version @.86 - WATCOMC - XMS Swap [Dec 3@ 2024 22:10;51]
+
+GLaBlo$ [4] When life gives you lemonade
+
+(C) 222-26 640KB Released under GPlv3
+
+Boot [ ]
+
+RAM 640 KB OK J Video [ CGA]
+
+CPL 8088 ] FPL None J
+
+LPE [None J COM T None 1]
+
+Mm fl)
+
+FreeDOS kernel 2043 (build 2043 OEM: @xfd) [compiled May 14 2021]
+
+Kernel compatibility 6.22 - WATCOMC
+
+(¢) foxunight 1995-2012 Pasquale J. Villani and The FreeDOS pole
+
+All He ts Reserved, This is free software and comes with ABSOLITELY NO
+HARRANTY; you can redistribute it and/or modify it under the terms of the
+GNI General Public License as published by the Free Software Foundation;
+either version 2, or (at your option) any later version,
+
+~ [nitDiskno hard disks detected
+
+Preston version 0.96 - HATCOMC - XMS Swap [Dec 30 2024 22:10:91]
+
+GLaBlOS [¥] When life gives you lemonade
+
+(C) 2022-26 G40KB Released under GPLy3
+
+Boot [ WARM] a
+
+RAM ~—sodL:s«B 4G KB OK ] Video [ GA J
+
+CP) = OE: 9088 J FP) =o None J
+
+LPT =o ££. None J COM =. None J
+
+IhD 6D 1 J
+
+Fraeh$ kernel 2043 Chuild 2043 GEM: Gxfd) [oompiled May 14 2021]
+
+
+(C) Copyright 1995-2012 Pasquale J, Villani and The FreeDOS Project, —
+
+ALL Rights Reserved, This is free software and comes with ABSOLUTELY NO
+
+WARRANTY: you can redistribute it and/or modify it under the terns of the
+
+GM Geneval Public License as published by the Free Software Foundation: |
+
+either yarsion 2, on (at your option) any later version, =
+
+
+FreeCom version @,96 - HATCOMG - XMS Swap [Bec 30 2024 22:18:51]
+
+Arye. a
