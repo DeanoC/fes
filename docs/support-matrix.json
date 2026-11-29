@@ -2409,8 +2409,8 @@
         "issues": [
           2182
         ],
-        "proven": "the +1.5 ns DQ capture package (`0f30e763...`, `.fcore` SHA-256 `c1c1c584...`, main `e40c41731`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, and a 21/21 verified restore (`docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json`); on it FreeDOS reaches `A:\\>`, takes `md fes`, and the floppy save is kept, with every `fes.pcxt-dos` conformance step passing (`docs/validation/2026-11-29-de25-pcxt-conformance/conformance-receipt.json`).",
-        "missing": "a reproducible Quartus compile; SDRAM at 100 MHz under load; the qualification set."
+        "proven": "the +1.5 ns DQ capture package (`0f30e763...`, `.fcore` SHA-256 `c1c1c584...`, main `e40c41731`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, and a 21/21 verified restore (`docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json`); on it FreeDOS reaches `A:\\>`, takes `md fes`, and the floppy save is kept, with every `fes.pcxt-dos` conformance step passing (`docs/validation/2026-11-29-de25-pcxt-conformance/conformance-receipt.json`); the Kit D25 qualification set passed its DOS, save, reset, Paratrooper, Alley Cat and Rogue save cases and the Paratrooper speed and pitch against MAME, and Rogue reached Level 2; the Rogue play and MAME pitch cases are partial (the eight-direction check and the Alley Cat tone-bin comparison are inconclusive), as is the Alley Cat window objective (`docs/validation/2026-11-29-de25-pcxt-qualification/qualification-receipt.json`).",
+        "missing": "raw (unbound) insert and repeated relaunch from the TV menu (not run); the Alley Cat window objective (inconclusive); a reproducible Quartus compile; SDRAM at 100 MHz under load; power loss and cold power cycle; a like-for-like Alley Cat tone-bin comparison with MAME; a key-by-key Rogue eight-direction check."
       },
       {
         "label": "pc386",
