@@ -135,7 +135,8 @@ into one engine and one display, each with its own testbench:
   The tester steps through the list as the DE10 one does today.
 - **DE25 parity.** SDRAM and FPGA LPDDR4 B both show the full display. HPS
   LPDDR4 A stays `NOT TESTED` until a kernel grant exists. The managed tester
-  becomes the sealed, HIL-readable DE25 RAM tester core of #2250.
+  becomes the sealed, HIL-readable DE25 RAM tester core that #2250 asks for.
+  #2250 stays open for bank A, which this plan does not test.
 
 ### Tests
 
@@ -199,7 +200,7 @@ merged.
 | S2 | DE10 PHY wrapper; `fes.ramtest` moves its SDRAM channel to `fes_sdram`; DE10 sweep on nextpnr and Quartus Lite | S1 | `fes.ramtest` reseal and Kit A/B HIL. Deletes the 130 MHz branches that #1880 item 1 covers, if Deano confirms |
 | S3 | DE25 PHY wrapper, plus a drop-in wrapper with `fes_de25_sdram`'s Avalon port built on `fes_sdram`; managed DE25 tester moves to it; DE25 SDRAM sweep on Quartus Pro | S1 | DE25 tester build, Kit D25 HIL |
 | S4 | `fes_emif_port` and its bench; standalone diagnostic moves bank B traffic onto it, and its board-SDRAM endpoint (`sdram_endpoint.v`) onto the S3 wrapper; LPDDR4 B user-clock sweep | S0, S3 | Standalone diagnostic build; Kit D25 run |
-| S5 | Shared tester engine and display; DE25 managed tester tests SDRAM and LPDDR4 B with the full display; DE10 tester takes the shared display | S2, S3, S4 | Both testers rebuilt and resealed; HIL on both boards. Closes #2250 |
+| S5 | Shared tester engine and display; DE25 managed tester tests SDRAM and LPDDR4 B with the full display; DE10 tester takes the shared display | S2, S3, S4 | Both testers rebuilt and resealed; HIL on both boards. Advances #2250, which stays open: HPS LPDDR4 A remains `NOT TESTED` until a kernel grant and tester master exist (the [integration boundary](../design/de25-ramtest.md)) |
 | S6… | One PR per core whose source closure compiles an old controller: DE25 Spectrum and DE25 C64 (top swaps `fes_de25_sdram` for the S3 wrapper); DE25 Atari ST and DE25 PC/XT (drop the derived `sdram_addon_port_de25.v`, and for PC/XT `sdram_cas3_capture.v`, for `fes_sdram` with the S3 PHY); DE10 `fes.pcxt-dos` and DE10 `fes.atari-st` (S2 PHY) | S2 (DE10) or S3 (DE25) | Each core's reseal and HIL. The shared `fes_media_sdram` and `fes_st_rom_sdram` adapters are clients and do not change; if one must, that change is a shared-RTL PR covering every consumer under the D12 rules |
 | Last | Delete `sdram_addon_port`, `sdram_cas3_capture` and `fes_de25_sdram` with their benches, once no tracked build or derivation names them | S2, S3, S4 and all S6 | Closure-only for any core still listing them, else none |
 
