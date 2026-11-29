@@ -1048,14 +1048,14 @@ Capabilities NativeHardware::capabilities() const
 	result.rom_linking = 1;
 	result.programming_profiles = {"development-contained-v1"};
 	// The protocol requires capabilities in ascending order.
-	if (snes_driver_ && HpsDdrAvailable())
-		result.programming_profiles.push_back("mister-snes-v1");
 	if (gameboy_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-gameboy-v1");
 	if (megadrive_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-megadrive-v1");
 	if (sms_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-sms-v1");
+	if (snes_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-snes-v1");
 	if (fes_gp_driver_ != nullptr) {
 		result.programming_profiles.insert(result.programming_profiles.begin() + 1,
 			"fes-gp-v1");
