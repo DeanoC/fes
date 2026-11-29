@@ -1,4 +1,4 @@
-// Sample a twiddled ARGB4444 texture through the 64-bit VRAM aperture.
+// Sample a direct-color 16-bit texture through the 64-bit VRAM aperture.
 // Texture coordinates are signed Q14. Weight each one by edge * reciprocal W
 // before dividing by the sum, so interpolation works on perspective geometry.
 module fes_holly_texture (
@@ -10,7 +10,8 @@ module fes_holly_texture (
     input  logic [2:0][23:0] depth,
     input  logic signed [2:0][17:0] u, v,
     input  logic [62:0] material,
-    input  logic packed_gouraud, half_offset,
+    input  logic [1:0] texture_format,
+    input  logic linear_texture, packed_gouraud, half_offset,
     input  logic [2:0][31:0] vertex_colors,
     output logic read_valid,
     input  logic read_ready,
@@ -186,6 +187,18 @@ module fes_holly_texture (
         assign interleaved[2*i+:2] = {wrapped_u[i] & minor_mask[i], wrapped_v[i] & minor_mask[i]};
     end
 
+    // Expand to ARGB8888 before filtering so alpha follows the same taps as RGB.
+    always_comb begin
+        case (texture_format)
+            0: expanded_texel = {{8{texel[15]}}, texel[14:10], texel[14:12],
+                                 texel[9:5], texel[9:7], texel[4:0], texel[4:2]};
+            1: expanded_texel = {8'hff, texel[15:11], texel[15:13],
+                                 texel[10:5], texel[10:9], texel[4:0], texel[4:2]};
+            default: for (int i = 0; i < 4; ++i)
+                expanded_texel[8*i+:8] = {2{texel[4*i+:4]}};
+        endcase
+    end
+
     assign filter_a = filter_pass == 2 ? row0 : taps[{filter_pass[0], 1'b0}];
     assign filter_b = filter_pass == 2 ? row1 : taps[{filter_pass[0], 1'b1}];
     assign inverse_fraction = 6'd32 - fraction;
@@ -195,7 +208,6 @@ module fes_holly_texture (
         logic [13:0] filter_sum_with_fraction;
         logic [8:0] channel_a, channel_b;
         assign filter_sum_with_fraction = filter_product_a[i] + filter_product_b[i];
-        assign expanded_texel[8*i+:8] = {2{texel[4*i+:4]}};
         assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
         assign channel_a = {1'b0, filtered[8*i+:8]} + 9'(i == 3 && (&filtered[8*i+:8]));
         assign channel_b = {1'b0, face[8*i+:8]} + 9'(i == 3 && (&face[8*i+:8]));
@@ -287,7 +299,8 @@ module fes_holly_texture (
                 wrapped_v <= wrap_coord(sample_v + 15'(request_count[1]), height_mask, height_log, clamp_v, flip_v);
                 request_count <= request_count + 1'b1;
             end
-            texel_index <= interleaved | (20'(major_coordinate) >> minor_log << {minor_log, 1'b0});
+            texel_index <= linear_texture ? ((20'(wrapped_v) << width_log) | 20'(wrapped_u)) :
+                           interleaved | (20'(major_coordinate) >> minor_log << {minor_log, 1'b0});
             word_address <= {material[19:0], 2'b0} + {2'b0, texel_index};
         end else if (sample_state == WAIT_UV) begin
             address_valid <= '0;

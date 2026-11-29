@@ -33,7 +33,7 @@ the scenes for the TA's ISP write context and the core's independently
 selected render context. TA soft reset clears the parser while the
 completed parameter buffers remain available to the rasterizer. Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
 flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
-twiddled ARGB4444 textures, point or bilinear filtering, modulate-alpha
+twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. Parallel U/V dividers
 feed texture addressing, filtering, and shading while the next fragment's
