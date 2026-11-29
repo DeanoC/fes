@@ -1,9 +1,11 @@
-# DE25 PC/XT: the place stage varies with the host inputs pinned (#2182)
+# DE25 PC/XT: the place stage varies with the host inputs narrowed (#2182)
 
 This extends [2026-11-27-de25-pcxt-fit-repeat](../2026-11-27-de25-pcxt-fit-repeat/README.md).
 That record left open whether the fitter's run-to-run variation comes from
-the clock, the random reads or thread timing. Here those inputs are pinned
-one at a time and then together. A full fit still varies, and no QSF seed
+the clock, the random reads or thread timing. Here the clock and random reads
+are narrowed through the C library, and the process is held to one core.
+Thread scheduling, the fitter's own CPU-time reads and glibc's start-up
+random call stay uncontrolled. A full fit still varies, and no QSF seed
 tried makes it repeat. Placing twice from one saved plan snapshot gives
 different placements, so the variation is inside the place stage.
 

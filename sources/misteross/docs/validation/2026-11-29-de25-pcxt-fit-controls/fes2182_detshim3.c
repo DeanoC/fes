@@ -4,8 +4,11 @@
  *    fixed epoch and advances by a fixed step per call (see v3 below);
  *  - getrandom/getentropy fill zeros;
  *  - open/openat/fopen of /dev/urandom or /dev/random open /dev/zero.
- * v3: the call counter is per thread, so each thread sees the same clock
- * sequence whatever the interleaving between threads. */
+ * v3: the call counter is per thread, so each OS thread sees the same clock
+ * sequence whatever the interleaving between threads. Limits: an operation
+ * moved to another worker sees a different value (only a constant clock would
+ * pin that); direct clock_gettime and glibc start-up getrandom system calls
+ * bypass this interposer. The record narrows the clock; it doesn't exclude it. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
