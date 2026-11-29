@@ -96,8 +96,9 @@ timing review, no reviewed input/output reference and no package identity.
   and `-plus3` on the +2A/+3). The disk models also declare the disk with its
   optional controller (`fes.media.spectrum-disk-plus3` on the +2A/+3,
   `fes.media.spectrum-disk-trdos` on the Pentagon), which FogCast reads to
-  choose the disk format. Kit D25 conformance checks a `.tap`, `.pzx` and
-  `.tzx` tape load and a snapshot restore of each declared class on every model
-  (`config/de25-conformance.json`). On hardware the 48K, 128K and +3 pass all
-  of them; the Pentagon's tape checks stay open on the kit's black HDMI
-  captures (DeanoC/fes#2453).
+  choose the disk format. Kit D25 conformance (`config/de25-conformance.json`)
+  loads a `.pzx` and a `.tzx` tape and restores a snapshot of each declared
+  class on every model, and loads the `.tap` on the 48K, 128K and Pentagon (the
+  +3 only mounts and ejects it before its disk steps). On hardware the 48K,
+  128K and +3 pass these checks; the Pentagon's tape checks stay open on the
+  kit's black HDMI captures (DeanoC/fes#2453).
