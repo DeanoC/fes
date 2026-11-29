@@ -24,7 +24,7 @@ python3 -m boards.de25nano.producers.build_pcxt_package \
 ## Result
 
 The producer admitted and exported the package (exit 0,
-`package_timing_admission: true`). The design fits, and all 133 reported
+`package_timing_admission: true` in [`build-summary.json`](build-summary.json)). The design fits, and all 133 reported
 timing analyses have non-negative slack
 ([`golden_top.sta.summary`](golden_top.sta.summary),
 [`signoff-timing.json`](signoff-timing.json)). The asynchronous-input and
