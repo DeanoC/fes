@@ -97,7 +97,8 @@ def validate_project(project, expected, core_id, *, standard_core=False):
                             for n, v in expected['pins'].items()},
             'actual fitted pin locations/I/O standards differ from Terasic')
     require(type(standard_core) is bool and
-            (not standard_core or core_id in ('fes.zx81', 'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3',
+            (not standard_core or core_id in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500',
+                                               'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3',
                                                'fes.pentagon', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386',
                                                'fes.ramtest')),
             'unsupported standard-core reference selection')
