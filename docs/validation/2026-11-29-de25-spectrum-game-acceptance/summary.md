@@ -45,7 +45,7 @@ The ROMs, firmware and game media are not in the repo, and their hashes aren't r
 - In `c1r1` the score went from 0 to 100 mid-play. That is a key pickup, the only thing that scores in Central Cavern.
 - In `c1r2` the score stayed at 0.
 - The published objective asks for key collection, so C1 is inconclusive again, not failed.
-- The kit's turbo load finishes earlier than Fuse's, so at the same grab time the kit is one screen out of step. Matched screen to screen, the title matches 733 of 768 cells and Central Cavern 639; the difference is sprite positions and the title's animated piano keys.
+- The kit's turbo load finishes earlier than Fuse's, so at the same grab time the kit is one screen out of step. The kit's `10-title` grab shows the attract-mode Central Cavern, and in `c1r1` its `11-cavern` grab shows the title. Matched by the screen shown, the title matches 733 of 768 cells (`c1r1` kit `11-cavern` against Fuse `10-title`) and Central Cavern 639 (kit `10-title` against Fuse `11-cavern`, both runs). The difference is sprite positions and the title's animated piano keys.
 
 **C2 Bubble Bobble.** Both control menus match Fuse (749–759 of 768). In both runs round 1 was cleared into round 2, with deaths, game over and in-game restarts, by Kempston in `c2r1` and Sinclair joystick 1 in `c2r2`.
 - The one black grab in each run (`12-title`) is black in Fuse as well (768 of 768), so it is part of the game.

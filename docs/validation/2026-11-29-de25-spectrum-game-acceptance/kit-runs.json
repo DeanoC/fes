@@ -25,7 +25,8 @@
     "package_id": "ae26c287c9e1a2f43574bd1f81f83409d4085db9091ab9bfce6dd05692381b9b",
     "fcore_sha256": "4767b81e2b1e49e83170089a9e4693554f90d3345489a0a972f49915c9ee31c8"
    }
-  }
+  },
+  "frame_names": "kit frames are named for the step that grabs them, not for what they show; where the kit's earlier turbo load puts it on another screen, the comparison names the screen shown"
  },
  "runs": {
   "c1r1": {
@@ -117,8 +118,8 @@
    "objective": "met",
    "objective_evidence": "moves through Central Cavern and collects a key (score 0 to 100); dies and continues",
    "fuse_cells": {
-    "title (kit 11 vs Fuse 10)": "733/768",
-    "Central Cavern (kit 10 vs Fuse 11)": "639/768"
+    "kit 10-title (shows the attract-mode Central Cavern) vs Fuse 11-cavern": "639/768",
+    "kit 11-cavern (shows the title) vs Fuse 10-title": "733/768"
    }
   },
   "c1r2": {
@@ -210,7 +211,7 @@
    "objective": "not shown",
    "objective_evidence": "moves, dies and continues; score stays 0, no key pickup is shown",
    "fuse_cells": {
-    "Central Cavern (kit 10 vs Fuse 11)": "639/768"
+    "kit 10-title (shows the attract-mode Central Cavern) vs Fuse 11-cavern": "639/768"
    }
   },
   "c2r1": {
