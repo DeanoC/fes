@@ -12,7 +12,7 @@ machine clock (model_clocks.py):
   elaboration sets pc386_system's I486 parameter to 1, which the DE10's 386
   seal leaves at 0, and pc386_system ties x87_present to 0, as on the DE10.
 - 486dx: the DE25's i486DX (#2135; i486dx/derive.py): fes_i486dx_cpu, the
-  integer core's DE25-only derivation with both L1s at 8 KiB 2-way and no
+  integer core's DE25-only derivation with an 8 KiB two-way L1I and 16 KiB four-way L1D and no
   load forwarding, with the 486 identity and the 387 on (X87_PRESENT = 1).
 The parameters are Yosys top parameters and the DX's files are outside the
 DE10's CPU closure, so no shared source changes and the DE10 netlist does not
@@ -158,7 +158,7 @@ def model_clock(model=None):
             # machine clock, (VCO / 255 / 256) / (VCO / C0).
             "audio": Fraction(c0, CLOCKS.AUDIO_C * 256)}
 
-DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_l1d.sv")
+DX_FILES = ("derive.py", "fes_i486dx_l1i.sv")
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "spectrum/derive.py", BOARD + "zx81-hps/fes_de25_computer.v",

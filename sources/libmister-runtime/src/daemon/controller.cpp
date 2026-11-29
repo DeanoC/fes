@@ -174,7 +174,7 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		break;
 	case Operation::load_media_stream:
 		result = runtime_.LoadComputerMediaStream(request.media_path,
-			request.expected_package_id, request.expected_generation, request.media_size);
+			request.expected_package_id, request.expected_generation, request.media_size, request.media_query);
 		break;
 	case Operation::send_mouse_relative:
 		result = runtime_.SendMouseRelative(request.package_id, request.expected_generation,

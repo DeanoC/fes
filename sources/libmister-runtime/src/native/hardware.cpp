@@ -416,6 +416,25 @@ Error NativeHardware::StopInput(std::uint64_t deadline)
 
 Error NativeHardware::FlushSave()
 {
+	if (cartridge_backup_) {
+		MediaDiskRecord snapshot = cartridge_record_;
+		Error error = active_driver_->ReadBackup(&snapshot.bytes, Deadline(clock_, timeouts_.media_io_ms));
+		if (error.ok() && (cartridge_sync_pending_ || snapshot.bytes != cartridge_record_.bytes)) {
+			error = cartridge_backup_->Persist(snapshot, cartridge_record_.revision, &cartridge_record_);
+			if (error.ok()) {
+				cartridge_sync_pending_ = false;
+			} else if (error.code == ErrorCode::save_failed) {
+				// A successful rename followed by a failed directory sync leaves
+				// this record visible. Retry publication against that revision.
+				MediaDiskRecord visible;
+				if (cartridge_backup_->Read(&visible).ok() && visible.bytes == snapshot.bytes) {
+					cartridge_record_ = std::move(visible);
+					cartridge_sync_pending_ = true;
+				}
+			}
+		}
+		if (!error.ok()) return WithPhase(error, "media_data");
+	}
 	auto* driver = active_driver_ == fes_gp_driver_ ?
 		dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
 	if (driver != nullptr && driver->TapeWriteCapable()) {
@@ -1305,10 +1324,12 @@ Error NativeHardware::ClearComputerMedia()
 		Deadline(clock_, timeouts_.core_io_ms));
 }
 
-Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size)
+Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
 	const bool megadrive = megadrive_driver_ && active_driver_ == megadrive_driver_;
 	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
+	if (!cartridge.game_id.empty() && (!megadrive || active_package_->info().descriptor.core.id != "mister.megadrive"))
+		return {ErrorCode::invalid_request, "library cartridge requires Mega Drive", "media_data"};
 	if (!megadrive && !driver)
 		return {ErrorCode::unsupported_interface, "computer stream is not active", "request"};
 	MediaStreamInfo info{};
@@ -1333,7 +1354,31 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 		std::vector<std::uint8_t> bytes(size);
 		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
 		if (!error.ok()) return WithPhase(error, "request");
-		return active_driver_->LoadMedia(bytes, deadline);
+		if (cartridge.game_id.empty()) return active_driver_->LoadMedia(bytes, deadline);
+		Sha256 digest;
+		digest.Update(bytes.data(), bytes.size());
+		if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		// RA F8 20 denotes ordinary battery-backed, odd-byte parallel SRAM.
+		// EEPROM and other mapper-specific formats require their own admission.
+		if (bytes.size() < 0x1bc || bytes[0x1b0] != 'R' || bytes[0x1b1] != 'A' ||
+			bytes[0x1b2] != 0xf8 || bytes[0x1b3] != 0x20)
+			return active_driver_->LoadMedia(bytes, deadline);
+
+		const MediaDataIdentity id{"mister.megadrive", cartridge.game_id, cartridge.base_media_id, 0};
+		std::unique_ptr<MediaDataFile> file;
+		MediaDiskRecord record;
+		error = MediaDataFile::Open(cartridge.data_root, id, &file);
+		if (error.ok()) error = file->Read(&record);
+		if (error.ok()) error = file->CheckWritable();
+		if (!error.ok()) return error;
+		if (record.revision == "absent") record.bytes.assign(kMegaDriveBackupBytes, 0xff);
+		error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
+		if (error.ok()) {
+			cartridge_backup_ = std::move(file);
+			cartridge_record_ = std::move(record);
+		}
+		return error;
 	}
 	error = driver->LoadMediaStream(snapshot, clock_, deadline);
 	if (!error.ok()) {
@@ -1682,6 +1727,9 @@ void NativeHardware::ReportDurableMedia(std::vector<MediaUnitCapability>* units)
 
 void NativeHardware::ForgetMediaData()
 {
+    cartridge_backup_.reset();
+    cartridge_record_ = {};
+    cartridge_sync_pending_ = false;
     media_data_file_.reset(); media_snapshot_.clear(); durable_media_={}; media_base_size_=0; media_data_flushed_=false;
     media_image_uncertain_=false;
 }

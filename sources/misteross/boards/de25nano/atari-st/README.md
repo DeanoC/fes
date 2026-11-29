@@ -74,14 +74,18 @@ memory master, PLLs, SDRAM pad timing and HDMI are not modeled.
   acceptance there yet, and its audio-clock review uses the new `de25-machine-pll-audio-clocks-v1` policy,
   which is unreviewed.
 - ROM read timing against the DE10 machine. `st_rom` answered in five clocks;
-  the SDRAM port answers in the CPU's slot. EmuTOS and TOS 1.04 boot, but no
-  cycle-exact comparison has been made.
+  the SDRAM port answers in the CPU's slot, which costs about one more 4-cycle
+  bus slot per ROM access: a ROM read loop runs 24.5% slower than on the DE10
+  and TOS calls about 18% slower, and RAM loops lose 0.4% to TOS's interrupt
+  handlers ([record](../../../../../docs/validation/2026-11-29-de25-atari-st-cycle-timing/summary.md),
+  [#2437](https://github.com/DeanoC/fes/issues/2437)).
 - SDRAM on the board. The chips are mobile SDRAM: the ramtest controller
   programs their extended mode register and this controller does not. Pad
   timing at the machine clock meets the datasheet delays in analysis, with a
   falling-edge sample, and is unproven on the board.
-- Stock TOS beyond the desktop. With the sealed 520ST package from #2052's
-  producer, a user-supplied TOS 1.04 UK reached the GEM desktop on Kit D25
-  (reported on #2042); no game or application has been run under it on DE25.
+- Game acceptance under stock TOS. A user-supplied TOS 1.04 UK reaches the
+  GEM desktop on Kit D25 (#2042), and the timing disk of the cycle record
+  ran under it. The DE10 game corpus has been run on Kit D25 with the
+  exact-main package; its acceptance record is a separate PR and is pending.
 - Mono and medium resolution through the session display, and the picture
   rectangle the plane reports (the whole raster for now).

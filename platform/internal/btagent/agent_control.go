@@ -84,6 +84,8 @@ func (a *agent) startPairing(ctx context.Context, duration time.Duration) (Statu
 	if a.bluezOwner == "" || len(a.adapters) == 0 {
 		return a.snapshot(), &controlError{code: http.StatusConflict, err: errors.New("no Bluetooth adapter available")}
 	}
+	a.switch2.CancelConnecting()
+	clear(a.switch2PausedDiscovery)
 	prevForgotten := maps.Clone(a.forgotten)
 	clear(a.forgotten)
 	now := a.clock()
@@ -129,6 +131,7 @@ func (a *agent) startPairing(ctx context.Context, duration time.Duration) (Statu
 func (a *agent) stopPairing(agentCtx, opCtx context.Context) Status {
 	a.stopPairingTimer()
 	a.pairingUntil = time.Time{}
+	clear(a.switch2PausedDiscovery)
 	a.resetPairingContext(agentCtx)
 	a.stopDiscoveryAll(opCtx)
 	a.publishSnapshot()
@@ -165,22 +168,37 @@ func (a *agent) forgetDevice(ctx context.Context, address string) (Status, error
 			break
 		}
 	}
-	if target == nil {
+	sw2Known := a.switch2.HasAddress(addr)
+	if target == nil && !sw2Known {
 		return a.snapshot(), &controlError{code: http.StatusNotFound, err: fmt.Errorf("bluetooth device %s not found", addr)}
 	}
-	if a.bluezOwner == "" {
+	if !sw2Known && target != nil && a.bluezOwner == "" {
 		return a.snapshot(), &controlError{code: http.StatusServiceUnavailable, err: errors.New("bluetooth service unavailable")}
 	}
-	err := a.callVoid(ctx, a.bluezOwner, path.Dir(target.Path), adapterIface, "RemoveDevice", "o", bodyPath(target.Path), 10*time.Second)
-	if err != nil && !isName(err, "org.bluez.Error.DoesNotExist") {
-		a.logf("forget:"+target.Path, "bluetooth: remove forgotten device %s: %v", target.Path, err)
-		return a.snapshot(), &controlError{code: http.StatusInternalServerError, err: fmt.Errorf("remove bluetooth device %s: %w", addr, err)}
+	if sw2Known {
+		if err := a.switch2.Forget(addr); err != nil {
+			a.logf("forget:sw2:"+addr, "bluetooth: forget switch2 %s: %v", addr, err)
+			return a.snapshot(), &controlError{code: http.StatusInternalServerError, err: fmt.Errorf("forget switch2 device %s: %w", addr, err)}
+		}
+	}
+	if target != nil && a.bluezOwner != "" {
+		err := a.callVoid(ctx, a.bluezOwner, path.Dir(target.Path), adapterIface, "RemoveDevice", "o", bodyPath(target.Path), 10*time.Second)
+		if err != nil && !isName(err, "org.bluez.Error.DoesNotExist") {
+			a.logf("forget:"+target.Path, "bluetooth: remove forgotten device %s: %v", target.Path, err)
+			if !sw2Known {
+				return a.snapshot(), &controlError{code: http.StatusInternalServerError, err: fmt.Errorf("remove bluetooth device %s: %w", addr, err)}
+			}
+		} else {
+			a.invalidateDevice(target.Path)
+			delete(a.devices, target.Path)
+			a.attempts.AllowPairAfterBondRemoval(target.Path)
+			a.resetStaleBondRemoval(target.Path)
+		}
+	}
+	if a.forgotten == nil {
+		a.forgotten = map[string]struct{}{}
 	}
 	a.forgotten[addr] = struct{}{}
-	a.invalidateDevice(target.Path)
-	delete(a.devices, target.Path)
-	a.attempts.AllowPairAfterBondRemoval(target.Path)
-	a.resetStaleBondRemoval(target.Path)
 	a.publishSnapshot()
 	return a.snapshot(), nil
 }
@@ -205,14 +223,19 @@ func (a *agent) publishSnapshot() {
 	if len(adapterNames) > 0 {
 		st.AdapterName = adapterNames[0]
 	}
+	seenAddr := map[string]struct{}{}
 	for _, dev := range a.devices {
+		if _, isSw2 := parseSwitch2Adv(dev.ManufacturerData); isSw2 {
+			continue
+		}
 		if !isGamepad(dev) || (!dev.Paired && !dev.Connected) {
 			continue
 		}
 		addr := deviceAddress(dev)
-		if addr == "" {
+		if addr == "" || a.switch2.HasAddress(addr) {
 			continue
 		}
+		seenAddr[addr] = struct{}{}
 		name := strings.TrimSpace(dev.Name)
 		if name == "" {
 			name = addr
@@ -226,6 +249,15 @@ func (a *agent) publishSnapshot() {
 			Kind:      controllerKindLabel(dev),
 			Connected: dev.Connected,
 		})
+	}
+	for _, dev := range a.switch2.Devices() {
+		if _, exists := seenAddr[dev.Address]; exists {
+			continue
+		}
+		if dev.Connected {
+			st.ConnectedCount++
+		}
+		st.Devices = append(st.Devices, dev)
 	}
 	slices.SortFunc(st.Devices, func(a, b DeviceStatus) int {
 		if c := cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
