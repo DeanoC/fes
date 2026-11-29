@@ -598,8 +598,11 @@ finding for that chain and the cold-only DMA reset receiver. Exact chain heads,
 three reset sources, one pixel domain and26 terminal output/readiness consumers
 must match each fit, with208 nonnegative recovery/removal paths. It permits no
 additional reset consumer or warning. The forwarded HDMI clock explicitly
-derives from the pixel PLL output; its phase/rate and pin budget stay the same.
-Raw findings remain visible; the ADV7513 pin budget assumes zero board flight
+derives from the pixel PLL output at the same rate, inverted by 180°
+(`assign HDMI_TX_CLK = ~pixel_clk`, `-invert`) so ADV7513 samples near the
+center of the 74.25 MHz eye against the ADV7513 Rev. B receiver minima
+(`tVSU >= 1.8 ns`, `tVHLD >= 1.3 ns`).
+Raw findings remain visible; the ADV7513 pin budget still assumes zero board flight
 time, so independently derived PCB timing is not claimed. All85 signoff rules, every internal timing
 family, zero Quartus waivers and an independent identical RBF remain required;
 other output, reset or clock-crossing findings still block export. The shared report reader
