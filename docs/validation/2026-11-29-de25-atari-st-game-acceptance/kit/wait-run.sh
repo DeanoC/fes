@@ -1,5 +1,6 @@
 #!/bin/bash
 # wait-run.sh RUN: run the ST corpus claim (smoke + conformance + operator hold) once Kit D25 is FREE.
+# hil-st-corpus.sh is scripts/powerboat/hil-de25-core.sh at e40c41731 with hil-st-corpus.diff applied.
 R=/data/de25-st-t1; H=e40c41731512a08fd66264c78bd3123b6be9e942; RUN=$1
 for attempt in $(seq 1 60); do
   until awk '/^## /{l=$0} END{exit !(l ~ /KIT D25 FREE \(baseline verified\)/)}' /home/deano/kit-status/de25-TRWU8J8G-STATUS.md; do sleep 30; done

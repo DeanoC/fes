@@ -1,7 +1,7 @@
 #!/bin/bash
 # case-tm.sh RUN SECONDS: Terramex disk swap inside a hold, two launches: library Play boots disk 1; at the game's
 # "insert disk 2" prompt the host's library disk insert puts the disk 2 entry into unit 0 of the running session,
-# a key continues, then SECONDS of joystick play (tmplay3.sh). Recording RUN-tm-play, audio RUN-tm-audio.
+# a key continues, then SECONDS of joystick play (tmplay4.sh). Recording RUN-tm-play, audio RUN-tm-audio.
 R=$1; T=${2:-660}; cd /data/de25-st-t1/kit; O=runs/$R; F=$O/fr
 note(){ echo "$(date +%T) $*" | tee -a $O/notes.txt; }
 snap(){ cp $O/live.png $F/$R-$1.png; }
