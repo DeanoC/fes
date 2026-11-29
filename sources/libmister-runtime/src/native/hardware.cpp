@@ -14,6 +14,7 @@
 #include "native/ata_disk.hpp"
 #include "native/core_data.hpp"
 #include "native/media_data.hpp"
+#include "native/mister_cartridge.hpp"
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/pc386_machine.hpp"
