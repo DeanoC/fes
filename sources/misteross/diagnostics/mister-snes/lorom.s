@@ -120,9 +120,11 @@ button_tile:
     sta $2116
     lda button_mask,x
     bit $00
-    lda #$0001                  ; palette 0 = gray
-    beq paint_button
+    beq button_released
     lda #$1001                  ; palette 4 = white
+    bra paint_button
+button_released:
+    lda #$0001                  ; palette 0 = gray
 paint_button:
     sta $2118
     inx
