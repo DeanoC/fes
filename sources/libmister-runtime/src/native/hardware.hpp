@@ -103,7 +103,7 @@ public:
 		DiskWindow* disk_window = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
 		CoreDriver* de25_driver = nullptr, CoreDriver* de25_menu_driver = nullptr,
-		CoreDriver* megadrive_driver = nullptr);
+		CoreDriver* megadrive_driver = nullptr, CoreDriver* sms_driver = nullptr);
 	~NativeHardware();
 	// The DE25's fes.memory.hps-ddr: a window the kernel owner grants per
 	// session (fes.fabric.de25-hps-window). Without one, or where its owner
@@ -251,6 +251,7 @@ private:
 	CoreDriver* de25_driver_;
 	CoreDriver* de25_menu_driver_;
 	CoreDriver* megadrive_driver_;
+	CoreDriver* sms_driver_;
 	CoreDriver* fes_gp_driver_;
 	ContainedCoreDriver contained_driver_;
 	CoreDriverRegistry driver_registry_;

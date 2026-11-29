@@ -1482,3 +1482,11 @@ the media store's revision check and atomic rename. Input-fault cleanup also
 captures a bound cartridge before returning to MENU. If a directory sync fails
 after rename, Stop reports the error and remembers the matching published
 revision so a retry can make the save durable.
+
+### DE10-Nano MiSTer Master System cartridge trial
+
+The experimental `mister-sms-v1` profile pins MiSTer's SMS_20260823 RBF.
+Its driver checks the SMS configuration signature, initializes the scaler
+and audio, and holds reset through the slot-1 byte-wide SMS upload. The
+application package supports one controller and raw SMS cartridges up to
+512 KiB. Stop quiesces the core and restores the native MENU package.
