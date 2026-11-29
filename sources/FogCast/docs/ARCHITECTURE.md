@@ -202,7 +202,12 @@ pairing window (SSP on DE25-Nano; BlueZ discovery and gamepad-policy pairing in
 Both adapters admit only controller/gamepad candidates, and paired controllers
 use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
 during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
-bond-save state surfaced in the Settings footer on DE25-Nano).
+bond-save state surfaced in the Settings footer on DE25-Nano). On Linux kits,
+`fes-bluetooth` also handles Switch 2 Pro Controllers (`057e:2069`) directly via
+BlueZ `0x0553` `ManufacturerData` discovery, raw L2CAP ATT (`BT_SECURITY_LOW`)
+OOB bonding persisted in `/var/lib/bluetooth/fes-switch2.json`, and a
+`BUS_BLUETOOTH` `/dev/uinput` gamepad because Switch 2 pads disconnect if standard
+SMP pairing is attempted.
 
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
