@@ -64,3 +64,32 @@ func TestApplicationDecoderConsumesRuntimeSerializerFixtures(t *testing.T) {
 		}
 	}
 }
+
+func TestGameBoyActivationRequiresPinnedRBFAndStandardStream(t *testing.T) {
+	response, err := decodeProtocol2Response([]byte(fixtureLines(t, "protocol-v2-application-responses.jsonl")[2]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := "GAMEBOY"
+	response.Core = &core
+	response.Capabilities.ProgrammingProfiles = append(response.Capabilities.ProgrammingProfiles, "mister-gameboy-v1")
+	p := response.ActivePackage
+	p.Descriptor.Core.ID = "mister.gameboy"
+	p.Descriptor.Target.ProgrammingProfile = "mister-gameboy-v1"
+	p.Descriptor.Payload.Size = 3782524
+	p.Descriptor.Payload.SHA256 = "b282728c2bb6f21c49fb39e3cc1c78966a8c1b06fc5ca0ec343eb10e7a4f5bbe"
+	p.Observed.ABI, p.Observed.BuildID = nil, nil
+
+	if !validProtocol2Response(response) {
+		t.Fatal("pinned Game Boy activation rejected")
+	}
+	response.Capabilities.MediaStream.MinBytes = 32768
+	if validProtocol2Response(response) {
+		t.Fatal("cartridge size accepted as the transport minimum")
+	}
+	response.Capabilities.MediaStream.MinBytes = 1
+	p.Descriptor.Payload.SHA256 = "a" + p.Descriptor.Payload.SHA256[1:]
+	if validProtocol2Response(response) {
+		t.Fatal("unpinned Game Boy payload accepted")
+	}
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "native/mister_sega.hpp"
+#include "native/mister_cartridge.hpp"
 #include "native/video_recipe.hpp"
 #include "native/diagnostic.hpp"
 #include <algorithm>
@@ -9,7 +9,7 @@ namespace native {
 namespace {
 Error Unidentified()
 {
-	return {ErrorCode::core_mismatch, "MiSTer Sega core identity has not been verified"};
+	return {ErrorCode::core_mismatch, "MiSTer cartridge core identity has not been verified"};
 }
 // Capture the upstream video_calc counters at lifecycle boundaries.
 void ObserveVideo(Spi& spi, const char* core, const char* phase, std::uint64_t deadline)
@@ -22,7 +22,7 @@ void ObserveVideo(Spi& spi, const char* core, const char* phase, std::uint64_t d
 		return;
 	if (!(frame[0] & 0x100)) return;
 	auto pair = [&](unsigned i) { return timing[i] | (std::uint32_t(timing[i+1]) << 16); };
-	EmitDiagnostic(kDiagnosticLayerFpga, "mister_sega.video", "info",
+	EmitDiagnostic(kDiagnosticLayerFpga, "mister_cartridge.video", "info",
 		{DiagnosticString("core", core), DiagnosticString("phase", phase), DiagnosticInt("frame_count", frame[0] & 0xff),
 		DiagnosticInt("width", pair(2)), DiagnosticInt("height", pair(4)),
 		DiagnosticInt("line_ticks", pair(6)), DiagnosticInt("frame_ticks", pair(8)),
@@ -31,19 +31,31 @@ void ObserveVideo(Spi& spi, const char* core, const char* phase, std::uint64_t d
 
 }
 
-void MisterSegaDriver::BeginSession()
+void MisterCartridgeDriver::BeginSession()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	identified_ = cartridge_loaded_ = transfer_failed_ = false;
 }
 
-Error MisterSegaDriver::Status(bool reset, std::uint64_t deadline)
+const char* MisterCartridgeDriver::CoreName() const
 {
-	return spi_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(reset), 0, 0, 0, 0, 0, 0, 0},
+	switch (cartridge_) {
+	case MisterCartridge::megadrive: return "MegaDrive";
+	case MisterCartridge::master_system: return "SMS";
+	case MisterCartridge::gameboy: return "GAMEBOY";
+	}
+	return "";
+}
+
+Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline)
+{
+	// The bundled Game Boy boot ROM provides a short boot path for diagnostics.
+	const std::uint16_t fast_boot = cartridge_ == MisterCartridge::gameboy ? 0x0400 : 0;
+	return spi_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(reset), 0, fast_boot, 0, 0, 0, 0, 0},
 		nullptr, deadline);
 }
 
-CoreDriverResult MisterSegaDriver::Identify(const CoreDriverContext&, std::uint64_t deadline)
+CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	identified_ = cartridge_loaded_ = transfer_failed_ = false;
@@ -52,7 +64,7 @@ CoreDriverResult MisterSegaDriver::Identify(const CoreDriverContext&, std::uint6
 	request[0] = 0x14;
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, request, &response, deadline);
 	if (!error.ok()) return {error, true, {}};
-	const std::string name = cartridge_ == SegaCartridge::megadrive ? "MegaDrive;" : "SMS;";
+	const std::string name = std::string(CoreName()) + ";";
 	if (response.size() != request.size() || !std::equal(name.begin(), name.end(),
 		response.begin() + 1, [](char ch, std::uint16_t word) { return ch == (word & 255); }))
 		return {{ErrorCode::core_mismatch, "unexpected MiSTer configuration string"}, true, {}};
@@ -64,31 +76,31 @@ CoreDriverResult MisterSegaDriver::Identify(const CoreDriverContext&, std::uint6
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x01, 0}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x26, 0}, nullptr, deadline);
 	if (!error.ok()) identified_ = false;
-	return {error, true, name.substr(0, name.size() - 1), true};
+	return {error, true, CoreName(), true};
 }
 
-CoreDriverResult MisterSegaDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
+CoreDriverResult MisterCartridgeDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (cartridge_loaded_) ObserveVideo(spi_, cartridge_ == SegaCartridge::megadrive ? "MegaDrive" : "SMS", "stop", deadline);
+	if (cartridge_loaded_) ObserveVideo(spi_, CoreName(), "stop", deadline);
 	cartridge_loaded_ = false;
 	if (!identified_) return {Unidentified(), false, {}};
 	return {Status(true, deadline), true, {}};
 }
 
-CoreDriverResult MisterSegaDriver::NeutralizeButtons(const CoreDriverContext& context, std::uint64_t deadline)
+CoreDriverResult MisterCartridgeDriver::NeutralizeButtons(const CoreDriverContext& context, std::uint64_t deadline)
 {
 	return SetButtons(context, 0, deadline);
 }
 
-CoreDriverResult MisterSegaDriver::SetButtons(const CoreDriverContext&, std::uint16_t map, std::uint64_t deadline)
+CoreDriverResult MisterCartridgeDriver::SetButtons(const CoreDriverContext&, std::uint16_t map, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return {Unidentified(), false, {}};
 	return {spi_.Exchange(kUserIoTarget, {2, map}, nullptr, deadline), true, {}};
 }
 
-CoreDriverResult MisterSegaDriver::Start(const CoreDriverContext&, std::uint64_t)
+CoreDriverResult MisterCartridgeDriver::Start(const CoreDriverContext&, std::uint64_t)
 {
 	// The ordinary package lifecycle delivers cartridge media after activation.
 	// Keep reset asserted until every word and the file-end command succeed.
@@ -96,7 +108,7 @@ CoreDriverResult MisterSegaDriver::Start(const CoreDriverContext&, std::uint64_t
 	return {identified_ ? Error{} : Unidentified(), false, {}};
 }
 
-Error MisterSegaDriver::TransferBackup(bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
+Error MisterCartridgeDriver::TransferBackup(bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
 {
 	for (unsigned sector = 0; sector < 128; ++sector) {
 		std::vector<std::uint16_t> status;
@@ -131,10 +143,10 @@ Error MisterSegaDriver::TransferBackup(bool load, std::vector<std::uint8_t>& ima
 	return {};
 }
 
-Error MisterSegaDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64_t deadline)
+Error MisterCartridgeDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (cartridge_ != SegaCartridge::megadrive || !image || !cartridge_loaded_) return {ErrorCode::save_failed, "no running cartridge"};
+	if (cartridge_ != MisterCartridge::megadrive || !image || !cartridge_loaded_) return {ErrorCode::save_failed, "no running cartridge"};
 	std::vector<std::uint8_t> snapshot(BackupBytes);
 	Error error = spi_.Exchange(kUserIoTarget, {0x1e, 0, 2}, nullptr, deadline);
 	if (error.ok()) error = TransferBackup(false, snapshot, deadline);
@@ -145,24 +157,31 @@ Error MisterSegaDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64
 	return {};
 }
 
-Error MisterSegaDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
+Error MisterCartridgeDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
 {
 	return LoadCartridge(bytes, nullptr, deadline);
 }
 
-Error MisterSegaDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
+Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
 	std::vector<std::uint8_t>* backup, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (transfer_failed_) return {ErrorCode::io_failed, "cartridge transfer requires a new session"};
 	if (cartridge_loaded_) return {ErrorCode::invalid_request, "cartridge already loaded"};
-	const bool wide = cartridge_ == SegaCartridge::megadrive;
-	if (backup && (!wide || backup->size() != BackupBytes))
+	const bool gameboy = cartridge_ == MisterCartridge::gameboy;
+	const bool wide = cartridge_ != MisterCartridge::master_system;
+	if (backup && (cartridge_ != MisterCartridge::megadrive || backup->size() != BackupBytes))
 		return {ErrorCode::invalid_request, "invalid Mega Drive backup size"};
 	if (bytes.empty())
 		return {ErrorCode::invalid_request, "empty MiSTer cartridge"};
-	Error error = spi_.Exchange(kFileIoTarget, {0x55, 1}, nullptr, deadline);
+	// Only the fixed 32 KiB monochrome ROM-only cartridge is admitted here.
+	if (gameboy && (bytes.size() != 32768 || (bytes[0x143] & 0x80) ||
+		bytes[0x147] != 0 || bytes[0x148] != 0 || bytes[0x149] != 0))
+		return {ErrorCode::invalid_request, "expected a 32 KiB monochrome Game Boy ROM-only cartridge"};
+	// GBC is the first extension in the Game Boy slot and GB is the second.
+	const std::uint16_t index = gameboy ? 0x41 : 1;
+	Error error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	// MiSTer identifies SMS slot 1 with the .SMS extension. Its file
 	// port consumes one byte per strobe, while Mega Drive consumes words.
 	if (error.ok() && !wide)
@@ -185,7 +204,7 @@ Error MisterSegaDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
 	}
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	if (error.ok() && backup) error = TransferBackup(true, *backup, deadline);
-	if (error.ok()) ObserveVideo(spi_, wide ? "MegaDrive" : "SMS", "before_release", deadline);
+	if (error.ok()) ObserveVideo(spi_, CoreName(), "before_release", deadline);
 	if (error.ok()) error = Status(false, deadline);
 	cartridge_loaded_ = error.ok();
 	transfer_failed_ = !error.ok();

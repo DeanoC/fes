@@ -199,3 +199,7 @@ The baseline was restored and the kit was released.
 [Controller held](../../../docs/validation/mister-sms-kit-a-2026-11-29/sms-buttons-held.jpg) ·
 [Controller released](../../../docs/validation/mister-sms-kit-a-2026-11-29/sms-buttons-released.jpg) ·
 [Native Pong](../../../docs/validation/mister-sms-kit-a-2026-11-29/native-pong.jpg)
+
+The experimental DE10-Nano profile `mister-gameboy-v1` selects the pinned
+upstream Gameboy_20260603 release. It accepts a 32 KiB monochrome ROM-only
+cartridge and one gamepad through Tenfoot.
