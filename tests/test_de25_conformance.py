@@ -217,6 +217,46 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(bam[0x90:0x98], b"FES TEST")
         self.assertEqual(data[0x16600:0x16602], b"\x00\xFF")
 
+    def test_c64_program_d64_holds_a_four_block_prg(self):
+        data = conf.c64_program_d64()
+        self.assertEqual(len(data), 174848)
+        def sector(track, n):
+            start = 256 * (sum(conf.C64_TRACK_SECTORS[:track - 1]) + n)
+            return data[start:start + 256]
+        bam = sector(18, 0)
+        self.assertEqual(sum(bam[4 * t] for t in range(1, 36) if t != 18), 660)
+        self.assertEqual(bam[0x90:0x9B], b"FES PROGRAM")
+        self.assertEqual(bam[0xA2:0xA4], b"PR")
+        self.assertEqual(int.from_bytes(bam[4 * 17 + 1:4 * 17 + 4], "little") & 0b100000000011000000001, 0)
+        entry = sector(18, 1)[2:32]
+        self.assertEqual(entry[0], 0x82)  # a closed PRG
+        self.assertEqual(entry[3:19].rstrip(b"\xA0"), b"FES")
+        self.assertEqual(entry[28:30], b"\x04\x00")
+        # Follow the file's chain the way the drive does.
+        prg, track, n, seen = b"", entry[1], entry[2], []
+        while track:
+            block = sector(track, n)
+            seen.append(n)
+            track, n = block[0], block[1]
+            prg += block[2:] if track else block[2:n + 1]
+        self.assertEqual(seen, [0, 10, 20, 9])
+        self.assertEqual(prg[:2], b"\x01\x08")
+        # Walk the BASIC link chain from $0801: every line, then the 0 end link.
+        address, lines = 0x0801, []
+        while True:
+            at = address - 0x0801 + 2
+            link, = struct.unpack("<H", prg[at:at + 2])
+            if link == 0:
+                break
+            number, = struct.unpack("<H", prg[at + 2:at + 4])
+            body = prg[at + 4:link - 0x0801 + 2 - 1]
+            lines.append((number, body))
+            self.assertEqual(prg[link - 0x0801 + 2 - 1], 0)
+            address = link
+        self.assertEqual(len(prg), at + 2)
+        self.assertEqual([n for n, _ in lines], list(range(1, 14)) + [100])
+        self.assertEqual(lines[-1][1], b'\x99"FES DISK OK"')
+
     def test_atari_st_blank_matches_fogcast(self):
         data = conf.atari_st_blank()
         self.assertEqual(hashlib.sha256(data).hexdigest(), ATARI_ST_BLANK_SHA256)
@@ -258,13 +298,15 @@ class Fixtures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(conf, "MISTEROSS", Path(tmp)), \
                 mock.patch.object(conf.subprocess, "run", run):
             self.assertEqual(conf.pc386_freedos(), b"disk")
-        (build, build_kw), (mcopy, mcopy_kw) = commands
+        (build, build_kw), *copies = commands
         self.assertEqual(build[1:], ["scripts/build_pc386_freedos_image.py", "--profile", "boot", "--download"])
         self.assertTrue(build_kw["check"])
-        self.assertEqual(mcopy[:2], ["mcopy", "-i"])
-        self.assertTrue(mcopy[2].endswith("@@32256"), "the FAT16 partition at sector 63")
-        self.assertEqual(mcopy[-1], "::FESBEEP.COM")
-        self.assertEqual(mcopy_kw["env"]["SOURCE_DATE_EPOCH"], "1793016000", "the builder's file time")
+        self.assertEqual([mcopy[-1] for mcopy, _ in copies], ["::FESBEEP.COM", "::FESMOUSE.COM"])
+        for mcopy, mcopy_kw in copies:
+            self.assertEqual(mcopy[:2], ["mcopy", "-i"])
+            self.assertTrue(mcopy[2].endswith("@@32256"), "the FAT16 partition at sector 63")
+            self.assertTrue(mcopy_kw["check"])
+            self.assertEqual(mcopy_kw["env"]["SOURCE_DATE_EPOCH"], "1793016000", "the builder's file time")
 
 
 class Spec(unittest.TestCase):
@@ -329,9 +371,7 @@ class Spec(unittest.TestCase):
             "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
         }
         # Checks not written yet must show as pending, never as covered.
-        pending = {
-            "fes.pc386": ["fes.mouse.relative"],
-        }
+        pending = {}
         spec = conf.load_spec()["cores"]
         self.assertEqual(set(spec), set(declared))
         for core, interfaces in declared.items():
@@ -374,6 +414,14 @@ class Spec(unittest.TestCase):
         for audio in ({"tone_hz": 440}, {"min_rms": 1, "pitch": 2}):
             path = self.write({"fes.x": {"steps": [{"name": "a", "keys": ["p"], "expect": {"audio": audio}}]}})
             with self.subTest(audio=audio), self.assertRaises(ValueError):
+                conf.load_spec(path)
+
+    def test_boot_screen_needs_a_known_core(self):
+        step = {"name": "a", "cli": ["launch", "g"], "expect": {"boot_screen": True}}
+        conf.load_spec(self.write({"fes.c64": {"steps": [step]}}))
+        for core, expect in (("fes.x", {"boot_screen": True}), ("fes.c64", {"boot_screen": "yes"})):
+            path = self.write({core: {"steps": [dict(step, expect=expect)]}})
+            with self.subTest(core=core, expect=expect), self.assertRaises(ValueError):
                 conf.load_spec(path)
 
 
@@ -635,6 +683,48 @@ class Run(unittest.TestCase):
         self.assertEqual(int.from_bytes(com[jb - 2:jb], "little"), 40)
         self.assertEqual(com[-5:], bytes([0xB8, 0x00, 0x4C, 0xCD, 0x21]), "exit to DOS")
 
+    def test_fesmouse_com_waits_for_right_and_down_then_exits(self):
+        com = conf.fesmouse_com()
+        org = 0x100
+
+        def at(offset, code):
+            self.assertEqual(com[offset - org:offset - org + len(code)], bytes(code), hex(offset))
+
+        def rel8(offset):
+            return offset + 2 + int.from_bytes(com[offset - org + 1:offset - org + 2], "little", signed=True)
+
+        def word(offset):
+            return int.from_bytes(com[offset - org:offset - org + 2], "little")
+
+        def text(offset):
+            return com[offset - org:com.index(b"$", offset - org)]
+
+        # INT 15h C205 (3-byte packets), C207 (the handler), C200 BH=1 (on), each jc fail.
+        at(0x100, [0xB8, 0x05, 0xC2, 0xB7, 0x03, 0xCD, 0x15])
+        at(0x10B, [0xBB])
+        self.assertEqual(word(0x10C), 0x170, "the handler's offset")
+        at(0x10E, [0xB8, 0x07, 0xC2, 0xCD, 0x15])
+        at(0x115, [0xB8, 0x00, 0xC2, 0xB7, 0x01, 0xCD, 0x15])
+        fail = 0x152
+        self.assertEqual({rel8(o) for o in (0x107, 0x113, 0x11C)}, {fail})
+        self.assertEqual(text(word(fail + 1)), b"MOUSE FAIL\r\n")
+        self.assertEqual(text(word(0x11F)), b"FESMOUSE READY\r\n")
+        # Done when sumx >= 32 (jl) and sumy <= -32 (jg), else until the tick count runs out.
+        sumx, sumy = word(0x131), word(0x138)
+        self.assertEqual((com[0x133 - org], com[0x13A - org]), (0x20, 0xE0))
+        self.assertEqual((com[0x134 - org], com[0x13B - org]), (0x7C, 0x7F))
+        self.assertEqual(text(word(0x13E)), b"MOUSE RIGHT DOWN\r\n")
+        self.assertEqual(word(0x149), 364, "20 s of timer ticks")
+        self.assertEqual(rel8(0x14B), 0x12F, "jb wait")
+        self.assertEqual(text(word(0x14E)), b"MOUSE NONE\r\n")
+        # The handler adds sign-extended X and Y to the two sums, then returns far.
+        self.assertEqual((word(0x184), word(0x196)), (sumx, sumy))
+        self.assertEqual((com[0x17C - org], com[0x18E - org]), (0x10, 0x20), "status X and Y sign bits")
+        self.assertEqual(com[0x19A - org], 0xCB, "retf")
+        self.assertEqual((sumx, sumy), (0x19B, 0x19D))
+        self.assertEqual(com[0x166 - org:0x170 - org], bytes([0x5A, 0xB4, 0x09, 0xCD, 0x21, 0xB8, 0x00, 0x4C,
+                                                                0xCD, 0x21]), "print, exit to DOS")
+
     def test_audio_expectation_records_the_step(self):
         steps = [{"name": "t", "keys": ["enter"], "expect": {"audio": {"tone_hz": 440, "min_rms": 500}}}]
         FakeRecorder.tone = 440
@@ -700,6 +790,20 @@ class Run(unittest.TestCase):
         steps = [{"name": "o", "keys": ["enter"], "expect": {"ocr": "BLOCKS FREE"}}]
         self.assertTrue(self.run_steps(steps, FakeHost(), [], "664 blocks free.")["checks"]["o"]["ok"])
         self.assertFalse(self.run_steps(steps, FakeHost(), [], "?FILE NOT FOUND")["checks"]["o"]["ok"])
+
+    def test_boot_screen_expectation(self):
+        steps = [{"name": "r", "cli": ["launch", "g"], "expect": {"boot_screen": True}}]
+        for seen, decoded in ((True, b"frame"), (False, b"frame"), (True, OSError("unreadable"))):
+            def decode(path):
+                if isinstance(decoded, Exception):
+                    raise decoded
+                return decoded
+            with self.subTest(seen=seen, decoded=decoded), \
+                 mock.patch.dict(conf.de25_boot_screen.CHECKS, {"fes.x": lambda raw: (seen, "READY")}), \
+                 mock.patch.object(conf.de25_boot_screen, "decode", decode):
+                check = self.run_steps(steps, FakeHost(), [])["checks"]["r"]
+            self.assertEqual(check["ok"], seen and not isinstance(decoded, Exception), check)
+            self.assertIn("boot screen", check["detail"])
 
     def test_unnamed_step_failure_is_reported(self):
         steps = [{"keys": ["enter"]}, {"name": "o", "keys": ["p"]}]

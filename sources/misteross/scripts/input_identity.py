@@ -20,6 +20,8 @@ The v2 sets are literals and append-only, and only for paths no sealed v2
 record contains: reclassifying a file a sealed record holds orphans that
 record. They are not derived from the oracle's source lists, so an edit to a
 list (itself evidence) can never move a file out of the design role.
+The isolated bootstrap build drivers are also v2-only toolchain inputs; the
+shared design-v1 set stays unchanged.
 """
 import hashlib
 import json
@@ -178,6 +180,13 @@ FIRMWARE_GENERATOR_INPUTS = frozenset({
     'scripts/build_pc386_firmware.py',
     'cores/fes-pc386/firmware/firmware.lock',
 })
+# design-v2 only. These isolated build drivers did not exist in any sealed
+# record when classified. Keep this append-only policy separate from the frozen
+# design-v1 toolchain set; the coordinator retains its existing role in both.
+V2_TOOLCHAIN_INPUTS = frozenset({
+    'scripts/bootstrap-build.sh',
+    'scripts/bootstrap-build.py',
+})
 # The digests that parameter must carry: the two images firmware.lock pins and
 # the ROM hex Yosys reads.
 FIRMWARE_OUTPUTS = frozenset({'bios', 'vgabios', 'rom_hex'})
@@ -224,6 +233,8 @@ def input_role(path, policy=DESIGN_V1):
             return 'evidence'
         if path in FIRMWARE_GENERATOR_INPUTS:
             return 'firmware-generator'
+        if path in V2_TOOLCHAIN_INPUTS:
+            return 'toolchain'
     elif policy != DESIGN_V1:
         raise ValueError(f'unknown identity policy: {policy!r}')
     if path in PACKAGING_INPUTS:

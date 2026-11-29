@@ -8,6 +8,7 @@ a dated record. A dated record is not the schedule.
 | You want to… | Read |
 | --- | --- |
 | See the single roadmap, target architecture, quality tiers and phases | [Forward plan](plans/forward-plan.md) |
+| See the plan for shared SDRAM/LPDDR4 controllers and RAM testers | [Shared memory controllers](plans/shared-memory-controllers.md) |
 | See v1 DE10 release scope, first-boot setup, licensing and GTM | [v1 first-boot and setup](plans/v1-first-release-first-boot-setup.md), [GTM plan](plans/de10-first-release-gtm.md), [v1 firmware licensing](plans/v1-firmware-licensing.md) |
 | Design or implement the FES user experience | [FES UX design](ux/README.md), [native references and Library target](ux/references/README.md), [concepts](ux/concepts/README.md), [acceptance](ux/acceptance.md) |
 | See which cores exist, their ABI, interfaces and standing | [Core status](core-status.md) |

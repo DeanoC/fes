@@ -9,7 +9,8 @@ FogCast CLI commands (a fixture:<name> argument is that fixture's path),
 and reads from the host API.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
-tesseract reads off the screen, or sound on the kit's HDMI audio capture
+tesseract reads off the screen, the core's boot screen recognised by its
+layout (de25_boot_screen.py, the check a fresh machine passes), or sound on the kit's HDMI audio capture
 (non-silent, and at a stated tone frequency when the step plays a known
 tone, which checks the machine's audio rate).
 
@@ -42,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pcxt_game_audio_capture import AudioError, AudioRecorder  # noqa: E402
+import de25_boot_screen  # noqa: E402
 
 SPEC = Path(__file__).resolve().parent.parent / "config" / "de25-conformance.json"
 MISTEROSS = SPEC.parent.parent / "sources" / "misteross"
@@ -52,8 +54,8 @@ COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.")
 USAGES = {**{chr(ord("a") + i): 0x04 + i for i in range(26)},
           **{str(i): 0x1E + i - 1 for i in range(1, 10)}, "0": 0x27,
           "enter": 0x28, "escape": 0x29, "backspace": 0x2A, "tab": 0x2B, "space": 0x2C,
-          "minus": 0x2D, "equal": 0x2E, "comma": 0x36, "period": 0x37, "slash": 0x38,
-          "delete": 0x4C, "right": 0x4F, "left": 0x50, "down": 0x51, "up": 0x52}
+          "minus": 0x2D, "equal": 0x2E, "backslash": 0x31, "comma": 0x36, "period": 0x37, "slash": 0x38,
+          "delete": 0x4C, "right": 0x4F, "left": 0x50, "down": 0x51, "up": 0x52, "leftctrl": 0xE0}
 TEXT_KEYS = {" ": "space", ",": "comma", ".": "period", "-": "minus", "=": "equal", "/": "slash"}
 MODIFIERS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04}
 
@@ -299,6 +301,49 @@ def c64_blank_d64(name: str = "FES TEST", disk_id: bytes = b"FE") -> bytes:
     return bytes(image)
 
 
+def c64_basic(lines: list[tuple[int, bytes]]) -> bytes:
+    """A tokenised BASIC program as a PRG file, loaded at $0801."""
+    out, address = bytearray(), 0x0801
+    for number, body in lines:
+        address += 4 + len(body) + 1
+        out += struct.pack("<HH", address, number) + body + b"\x00"
+    return struct.pack("<H", 0x0801) + bytes(out) + b"\x00\x00"
+
+
+C64_PROGRAM_SECTORS = (0, 10, 20, 9)  # track 17, the 1541's interleave of 10
+
+
+def c64_program_d64(message: str = "FES DISK OK") -> bytes:
+    """A formatted D64, "FES PROGRAM" with its own disk ID, holding one
+    four-block PRG, "FES": thirteen 60-character
+    REM lines, then a line that prints `message`. RUN reaches the print only
+    when every block of the file was read in order, and the directory shows
+    660 blocks free (664 on the blank disk). The ID differs from the blank
+    disk's, as two real disks' would, so the drive sees a new disk."""
+    lines = [(n, b"\x8F" + b"X" * 60) for n in range(1, 14)]  # REM
+    lines.append((100, b'\x99"' + message.encode("ascii") + b'"'))  # PRINT
+    prg = c64_basic(lines)
+    blocks = [prg[i:i + 254] for i in range(0, len(prg), 254)]
+    assert len(blocks) == len(C64_PROGRAM_SECTORS), len(blocks)
+    image = bytearray(c64_blank_d64("FES PROGRAM", b"PR"))
+
+    def offset(track: int, sector: int) -> int:
+        return 256 * (sum(C64_TRACK_SECTORS[:track - 1]) + sector)
+    for n, (sector, data) in enumerate(zip(C64_PROGRAM_SECTORS, blocks)):
+        link = bytes([17, C64_PROGRAM_SECTORS[n + 1]]) if n + 1 < len(blocks) else bytes([0, len(data) + 1])
+        image[offset(17, sector):offset(17, sector) + 256] = (link + data).ljust(256, b"\x00")
+    bam = offset(18, 0)
+    free = int.from_bytes(image[bam + 4 * 17 + 1:bam + 4 * 17 + 4], "little")
+    for sector in C64_PROGRAM_SECTORS:
+        free &= ~(1 << sector)
+    image[bam + 4 * 17:bam + 4 * 17 + 4] = bytes([bin(free).count("1")]) + free.to_bytes(3, "little")
+    entry = bytes([0x82, 17, C64_PROGRAM_SECTORS[0]]) + b"FES".ljust(16, b"\xA0") + bytes(9)
+    entry += struct.pack("<H", len(blocks))
+    directory = offset(18, 1)
+    image[directory + 2:directory + 2 + len(entry)] = entry
+    return bytes(image)
+
+
 def atari_st_blank(label: str = "FES TEST") -> bytes:
     """A 720 KiB data disk laid out as FogCast's own blank ST disk."""
     image = bytearray(737280)
@@ -377,21 +422,58 @@ def fesbeep_com(hz: int = 440, ticks: int = 40) -> bytes:
     ])
 
 
+def fesmouse_com(ticks: int = 364) -> bytes:
+    """A DOS program that reads the PS/2 mouse through the BIOS's INT 15h C2xx
+    services (the ones CuteMouse uses), sums each packet's signed dx and dy,
+    and prints MOUSE RIGHT DOWN once the pointer has gone at least 32 counts
+    right and 32 down (PS/2 Y is positive upward), or MOUSE NONE after ticks
+    BIOS timer ticks (55 ms each). It prints FESMOUSE READY once the mouse is
+    on, turns it off again, and exits. Assembled from 8086 source; offsets are
+    for a .COM loaded at 100h."""
+    code = bytes.fromhex(
+        "b805c2 b703 cd15 7249"          # 100: mov ax,0C205h; mov bh,3; int 15h; jc fail: reset, 3-byte packets
+        "0e 07 bb7001 b807c2 cd15 723d"  # 109: push cs; pop es; mov bx,handler; mov ax,0C207h; int 15h; jc fail
+        "b800c2 b701 cd15 7234"          # 115: mov ax,0C200h; mov bh,1; int 15h; jc fail: mouse on
+        "ba9f01 b409 cd21"               # 11E: mov dx,ready; mov ah,9; int 21h
+        "b84000 8ec0 268b366c00"         # 125: mov ax,40h; mov es,ax; mov si,[es:6Ch]: the tick count now
+        "833e9b0120 7c0c"                # 12F: wait: cmp word [sumx],32; jl notyet
+        "833e9d01e0 7f05"                # 136: cmp word [sumy],-32; jg notyet
+        "bab001 eb13"                    # 13D: mov dx,ok; jmp report
+        "26a16c00 29f0"                  # 142: notyet: mov ax,[es:6Ch]; sub ax,si
+        + "3d" + ticks.to_bytes(2, "little").hex() + "72e2"  # 148: cmp ax,ticks; jb wait
+        + "bac301 eb03"                  # 14D: mov dx,none; jmp report
+        "bad001"                         # 152: fail: mov dx,failed
+        "52 b800c2 b700 cd15"            # 155: report: push dx; mov ax,0C200h; mov bh,0; int 15h: mouse off
+        "31db 8ec3 b807c2 cd15"          # 15D: xor bx,bx; mov es,bx; mov ax,0C207h; int 15h: no handler
+        "5a b409 cd21 b8004c cd21"       # 166: pop dx; mov ah,9; int 21h; mov ax,4C00h; int 21h
+        # 170: handler, called far per packet: [bp+0Ah] X, [bp+8] Y, [bp+0Ch] status (bit 4 X sign, bit 5 Y sign)
+        "55 89e5 50"                     # 170: push bp; mov bp,sp; push ax
+        "8a460a b400 f6460c10 7402 b4ff"  # 174: mov al,[bp+0Ah]; mov ah,0; test byte [bp+0Ch],10h; jz +2; mov ah,0FFh
+        "2e01069b01"                     # 181: add [cs:sumx],ax
+        "8a4608 b400 f6460c20 7402 b4ff"  # 186: mov al,[bp+8]; mov ah,0; test byte [bp+0Ch],20h; jz +2; mov ah,0FFh
+        "2e01069d01"                     # 193: add [cs:sumy],ax
+        "58 5d cb"                       # 198: pop ax; pop bp; retf
+        "0000 0000"                      # 19B: sumx, sumy
+    )
+    return code + b"FESMOUSE READY\r\n$MOUSE RIGHT DOWN\r\n$MOUSE NONE\r\n$MOUSE FAIL\r\n$"  # 19F 1B0 1C3 1D0
+
+
 def pc386_freedos() -> bytes:
     """pc386's FreeDOS boot disk, built by build_pc386_freedos_image.py from
     its pinned sources (the kernel, FreeCOM and AUTOEXEC.BAT's VER), with
-    FESBEEP.COM added in C:\\ at the builder's fixed file time."""
+    FESBEEP.COM and FESMOUSE.COM added in C:\\ at the builder's fixed file time."""
     subprocess.run([sys.executable, "scripts/build_pc386_freedos_image.py", "--profile", "boot", "--download"],
                    cwd=MISTEROSS, check=True, capture_output=True, timeout=1800)
     with tempfile.TemporaryDirectory() as tmp:
-        disk, beep = Path(tmp) / "freedos.img", Path(tmp) / "FESBEEP.COM"
+        disk = Path(tmp) / "freedos.img"
         shutil.copyfile(MISTEROSS / "build/sim/fes-pc386/freedos.img", disk)
-        beep.write_bytes(fesbeep_com())
-        # The FAT16 partition starts at cylinder 0, head 1: sector 63.
-        subprocess.run(["mcopy", "-i", f"{disk}@@{63 * 512}", str(beep), "::FESBEEP.COM"], check=True,
-                       capture_output=True, timeout=60,
-                       env={"MTOOLS_SKIP_CHECK": "1", "MTOOLSRC": "/dev/null", "PATH": "/usr/bin:/bin",
-                            "SOURCE_DATE_EPOCH": "1793016000", "TZ": "UTC"})
+        for name, program in (("FESBEEP.COM", fesbeep_com()), ("FESMOUSE.COM", fesmouse_com())):
+            (Path(tmp) / name).write_bytes(program)
+            # The FAT16 partition starts at cylinder 0, head 1: sector 63.
+            subprocess.run(["mcopy", "-i", f"{disk}@@{63 * 512}", str(Path(tmp) / name), "::" + name],
+                           check=True, capture_output=True, timeout=60,
+                           env={"MTOOLS_SKIP_CHECK": "1", "MTOOLSRC": "/dev/null", "PATH": "/usr/bin:/bin",
+                                "SOURCE_DATE_EPOCH": "1793016000", "TZ": "UTC"})
         return disk.read_bytes()
 
 
@@ -404,6 +486,7 @@ FIXTURES = {
     "spectrum-fes-snapshot-128.z80": lambda: spectrum_z80("128", "FES PAGED SNAPSHOT OK"),
     "spectrum-fes-snapshot-plus3.z80": lambda: spectrum_z80("plus3", "FES PLUS SNAPSHOT OK"),
     "c64-fes-blank.d64": c64_blank_d64,
+    "c64-fes-program.d64": c64_program_d64,
     "atari-st-fes-blank.st": atari_st_blank,
     "plus3-fes-blank.dsk": plus3_blank_dsk,
     "trdos-fes-blank.trd": trdos_blank_trd,
@@ -450,8 +533,11 @@ def load_spec(path: Path = SPEC) -> dict:
                     raise ValueError(f"{core}: unknown fixture {arg}")
             expect = step.get("expect", {})
             if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape",
-                               "saved_tapes_now"}:
+                               "saved_tapes_now", "boot_screen"}:
                 raise ValueError(f"{core}: unknown expectation in {name}")
+            if "boot_screen" in expect and (expect["boot_screen"] is not True
+                                            or core not in de25_boot_screen.CHECKS):
+                raise ValueError(f"{core}: boot_screen is true, for a core de25_boot_screen.py knows")
             audio = expect.get("audio")
             if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms"} or "min_rms" not in audio):
                 raise ValueError(f"{core}: audio expectation in {name} needs min_rms, and only tone_hz/tolerance besides")
@@ -461,7 +547,8 @@ def load_spec(path: Path = SPEC) -> dict:
                 tapes_read = True
             if "saved_tape" in expect and not tapes_read:
                 raise ValueError(f"{core}: saved_tape needs an earlier saved_tapes_now step")
-            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now"} and not name:
+            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now",
+                              "boot_screen"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
 
@@ -867,6 +954,14 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     found = normalise(expect["ocr"]) in normalise(text)
                     ok = ok and found
                     detail.append(f"ocr {expect['ocr']!r} {'found' if found else 'missing'}")
+                if expect.get("boot_screen"):
+                    try:
+                        seen, note = (de25_boot_screen.CHECKS[core](de25_boot_screen.decode(str(after)))
+                                      if grabbed else (False, "no frame"))
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                        seen, note = False, f"frame not read: {exc}"
+                    ok = ok and seen
+                    detail.append(f"boot screen {note}")
             except FixtureError as exc:
                 ok = False
                 detail.append(str(exc))

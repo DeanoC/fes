@@ -1474,3 +1474,51 @@ the boot-latched layout and matching live SDR controller mirrors. Package
 status reports the descriptor and observed core name. The upstream core has
 no FES ABI or build-ID registers. The driver serializes controller and
 cartridge transactions and releases reset after the slot-1 file transfer ends.
+
+Tenfoot library cartridge streams can carry the library game ID and immutable
+ROM digest. The runtime verifies the digest against the uploaded bytes. A
+cartridge with the RA F8 20 parallel SRAM header binds a target media record
+under that game, ROM digest and core. During upload the driver mounts the
+core's virtual backup disk and services 128 sector requests before CPU release.
+An absent record starts with erased RAM. Stop reads the same 64 KiB bank
+through the core's save command before replacement with MENU. Publication uses
+the media store's revision check and atomic rename. Input-fault cleanup also
+captures a bound cartridge before returning to MENU. If a directory sync fails
+after rename, Stop reports the error and remembers the matching published
+revision so a retry can make the save durable.
+
+### DE10-Nano MiSTer Master System cartridge trial
+
+The experimental `mister-sms-v1` profile pins MiSTer's SMS_20260823 RBF.
+Its driver checks the SMS configuration signature, initializes the scaler
+and audio, and holds reset through the slot-1 byte-wide SMS upload. The
+application package supports one controller and raw SMS cartridges up to
+512 KiB. Stop quiesces the core and restores the native MENU package.
+
+### DE10-Nano MiSTer Game Boy cartridge trial
+
+The `mister-gameboy-v1` profile pins the upstream Gameboy_20260603 RBF.
+The shared MiSTer cartridge driver checks the GAMEBOY identity and holds
+reset while sending the cartridge to the word-wide Game Boy file slot.
+Admission accepts 32 KiB DMG and CGB-only ROMs and the 64 KiB DMG MBC1
+battery cartridge. The cartridge header selects the MiSTer GBC or DMG
+file index. The bundled boot ROM uses fast boot. The MBC1 path binds 8 KiB of cartridge RAM to the library
+game and ROM digest. It mounts a writable virtual image while downloading,
+restores RAM before releasing reset, and captures it on Stop before returning
+to MENU. The Game Boy save trigger is separate from the Mega Drive trigger.
+The driver maps A, B, Select, Start and the D-pad. Stop restores native MENU.
+
+### DE10-Nano MiSTer SNES cartridge trial
+
+The `mister-snes-v1` profile pins MiSTer's SNES_20260823 RBF. The
+application driver sends a 512-byte MiSTer metadata block and the cartridge
+on the word-wide file port while the core is held in reset. It accepts
+headerless, power-of-two NTSC LoROM images from 32 KiB to 4 MiB with plain
+ROM or 8 KiB of battery RAM. One controller supplies the D-pad, face and
+shoulder buttons, Select and Start.
+
+Battery-backed cartridges require a Tenfoot library binding. The runtime
+mounts the 8 KiB virtual disk during upload and serves the core's load
+requests after its RAM clear. Stop uses the SNES backup command and
+publishes the complete ROM-bound SRAM record before replacing the core
+with MENU.

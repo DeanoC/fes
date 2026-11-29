@@ -109,6 +109,15 @@ class Derivations(unittest.TestCase):
         self.assertEqual(system.count(b".cpu_reset(cpu_reset)"), 1)
         machine, _ = derive.retarget_machine((rtl / "st_machine.sv").read_bytes())
         self.assertEqual(machine.count(b".reset(cpu_reset)"), 1)
+        # A ROM read launches with a RAM read's timing and completes as one (#2437).
+        self.assertEqual(machine.count(b"assign rom_req = "), 1)
+        self.assertIn(b"assign rom_req = !reset && (early_rom_read || (state == WAITING && target == ROM));",
+                      machine)
+        self.assertLess(machine.index(b"wire early_rom_read"), machine.index(b"assign rom_req"))
+        self.assertIn(b"(target == ROM && rom_ready)) &&", machine)
+        with self.assertRaises(ValueError):
+            derive.retarget_machine((rtl / "st_machine.sv").read_bytes().replace(
+                b"assign rom_req = state == WAITING", b"assign rom_req = state == COMPLETE"))
         io, record = derive.retarget_io((rtl / "st_io.sv").read_bytes())
         self.assertEqual(len(record["changes"]), len(derive.IO_RESET_EDITS))
         self.assertEqual(io.count(b".reset(input_reset)"), 3)

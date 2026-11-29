@@ -28,7 +28,7 @@ MACHINE = Machine(
     descriptions={'486sx': 'Standard DE25 pc386: fes_i386_cpu as a 486SX (I486 = 1) with no 387, the Bochs '
                            'BIOS and LGPL VGABios, all memory in a window in HPS DDR. Development only.',
                   '486dx': 'Standard DE25 pc386: the i486DX (fes_i486dx_cpu: the 486 identity, the 387 on, '
-                           '8 KiB 2-way L1s, no load forwarding), the Bochs BIOS and LGPL VGABios, all memory '
+                           '8 KiB two-way L1I, 16 KiB four-way L1D, no load forwarding), the Bochs BIOS and LGPL VGABios, all memory '
                            'in a window in HPS DDR. Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy'),
     shell=(), abi_minor=1)

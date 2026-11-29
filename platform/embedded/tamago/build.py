@@ -409,6 +409,85 @@ def network_runtime_options(
     return dhcp, hostname, sntp_server, sntp_port, allow_100m, recover_link_flap
 
 
+def _validate_agent_mdns_name(flag, value, max_len):
+    if len(value) > max_len or any(ord(c) < 0x21 or ord(c) > 0x7e or c in "'\"\\" for c in value):
+        raise ValueError(f'{flag} must be printable non-whitespace ASCII <= {max_len} bytes without quotes or backslashes')
+
+
+def agent_runtime_options(
+    program,
+    profile,
+    selected,
+    tenfoot,
+    writable_storage_plan,
+    port=0,
+    target_id="",
+    allow_unauthenticated=False,
+    mdns=False,
+    instance="",
+    host="",
+    ota=False,
+    packages=False,
+):
+    """Validate opt-in fpgaload agentapi/mDNS/OTA/package flags; dormant on every shipped profile.
+
+    fpgaload builds only from the byte-exact nano/sd-profile.json (network: null),
+    and profile_constants refuses a network block beside sd_control, so every
+    opt-in is refused here or by that pin. tests/test_tamago_build_agent.py
+    pins this; see agentapi/README.md.
+    """
+    if port is None:
+        port = 0
+    if target_id is None:
+        target_id = ""
+    if allow_unauthenticated is None:
+        allow_unauthenticated = False
+    if mdns is None:
+        mdns = False
+    if instance is None:
+        instance = ""
+    if host is None:
+        host = ""
+    if ota is None:
+        ota = False
+    if packages is None:
+        packages = False
+    if type(port) is not int:
+        raise ValueError('--agent-port must be an integer')
+    if any(type(v) is not bool for v in (allow_unauthenticated, mdns, ota, packages)):
+        raise ValueError('agentapi boolean options must be booleans')
+    if any(not isinstance(v, str) for v in (target_id, instance, host)):
+        raise ValueError('agentapi string options must be strings')
+    target_id = target_id.strip()
+    instance = instance.strip()
+    host = host.strip()
+    if port == 0 and not target_id and not allow_unauthenticated and not mdns and not instance and not host and not ota and not packages:
+        return 0, "", False, False, "", "", False, False
+    if program != 'fpgaload' or selected is not True or tenfoot is not True:
+        raise ValueError('--agent-* opt-in flags require Nano fpgaload with --selected-programs and --tenfoot-serial')
+    if not isinstance(profile, dict) or profile.get('network') is None:
+        raise ValueError('--agent-* opt-in flags are dormant: they need a network-enabled firmware profile, '
+                         'but fpgaload builds only from nano/sd-profile.json (network: null), whose closed-bridge '
+                         'SD ownership excludes Ethernet')
+    if not 1 <= port <= 65535:
+        raise ValueError('--agent-port must be an integer in [1, 65535]')
+    if target_id and not re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', target_id):
+        raise ValueError('--agent-target-id must be a lowercase UUID')
+    if mdns and not target_id:
+        raise ValueError('--agent-mdns requires --agent-target-id')
+    if (instance or host) and not mdns:
+        raise ValueError('--agent-instance and --agent-host require --agent-mdns')
+    if instance:
+        _validate_agent_mdns_name('--agent-instance', instance, 63)
+    if host:
+        _validate_agent_mdns_name('--agent-host', host, 253)
+    if ota and writable_storage_plan is None:
+        raise ValueError('--agent-ota requires --writable-storage-plan')
+    if packages and writable_storage_plan is None:
+        raise ValueError('--agent-packages requires --writable-storage-plan')
+    return port, target_id, allow_unauthenticated, mdns, instance, host, ota, packages
+
+
 def writable_storage_option(program,path,profile,selected,tenfoot):
     if path is None:return None
     if program!='fpgaload' or selected is not True or tenfoot is not True or profile['sd_control'] is None:
@@ -715,6 +794,13 @@ def build(args):
         getattr(args, 'network_dhcp', False), getattr(args, 'network_dhcp_hostname', ''),
         getattr(args, 'network_sntp_server', ''), getattr(args, 'network_sntp_port', 0),
         getattr(args, 'network_allow_100m', False), getattr(args, 'network_recover_link_flap', False),
+    )
+    agent_port, agent_target_id, agent_allow_unauthenticated, agent_mdns, agent_instance, agent_host, agent_ota, agent_packages = agent_runtime_options(
+        args.program, profile, selected_programs, tenfoot_serial, writable_storage_plan,
+        getattr(args, 'agent_port', 0), getattr(args, 'agent_target_id', ''),
+        getattr(args, 'agent_allow_unauthenticated', False), getattr(args, 'agent_mdns', False),
+        getattr(args, 'agent_instance', ''), getattr(args, 'agent_host', ''),
+        getattr(args, 'agent_ota', False), getattr(args, 'agent_packages', False),
     )
     configuration_retained=getattr(args,'retain_configuration',False)
     if type(configuration_retained) is not bool or (configuration_retained and not (selected_programs and tenfoot_serial)):
@@ -1040,6 +1126,22 @@ def build(args):
         link_flags += ' -X main.expectedNetworkAllow100M=1'
     if network_recover_link_flap:
         link_flags += ' -X main.expectedNetworkRecoverLinkFlap=1'
+    if agent_port:
+        link_flags += f' -X main.expectedAgentPort={agent_port}'
+        if agent_target_id:
+            link_flags += f' -X main.expectedAgentTargetID={agent_target_id}'
+        if agent_allow_unauthenticated:
+            link_flags += ' -X main.expectedAgentAllowUnauthenticated=1'
+        if agent_mdns:
+            link_flags += ' -X main.expectedAgentMDNS=1'
+        if agent_instance:
+            link_flags += f' -X main.expectedAgentInstance={agent_instance}'
+        if agent_host:
+            link_flags += f' -X main.expectedAgentHost={agent_host}'
+        if agent_ota:
+            link_flags += ' -X main.expectedAgentOTA=1'
+        if agent_packages:
+            link_flags += ' -X main.expectedAgentPackages=1'
     if initial_tape:link_flags+=' -X main.expectedInitialTape=1'
     if computer_map is not None:link_flags+=' -X main.expectedComputerMap='+base64.b64encode(hps.encode(computer_map)).decode()
     if context is not None and context['programming_profile']==hps.COMPUTER_PROFILE:link_flags+=' -X main.expectedNativeComputer=1'
@@ -1124,6 +1226,17 @@ def build(args):
         raise ValueError('selected network SNTP port was not linked')
     if (network_allow_100m or network_recover_link_flap) and b'1' not in data:
         raise ValueError('selected network 100M/link-flap setting was not linked')
+    if agent_port:
+        if str(agent_port).encode() not in data:
+            raise ValueError('selected agentapi port was not linked')
+        if agent_target_id and agent_target_id.encode() not in data:
+            raise ValueError('selected agentapi target ID was not linked')
+        if agent_instance and agent_instance.encode() not in data:
+            raise ValueError('selected agentapi mDNS instance was not linked')
+        if agent_host and agent_host.encode() not in data:
+            raise ValueError('selected agentapi mDNS host was not linked')
+        if (agent_allow_unauthenticated or agent_mdns or agent_ota or agent_packages) and b'1' not in data:
+            raise ValueError('selected agentapi mDNS/OTA/packages/auth setting was not linked')
     if writable_storage_plan is not None and (writable_storage_option(args.program,args.writable_storage_plan,profile,args.selected_programs,args.tenfoot_serial)!=writable_storage_plan or writable_storage_encoded.encode() not in data):
         raise ValueError('writable storage plan changed or was not linked')
     report = {"status": "cross-built", "board": "de25-nano", "program": args.program,
@@ -1139,6 +1252,10 @@ def build(args):
               "network_dhcp":network_dhcp,"network_dhcp_hostname":network_dhcp_hostname,
               "network_sntp_server":network_sntp_server,"network_sntp_port":network_sntp_port,
               "network_allow_100m":network_allow_100m,"network_recover_link_flap":network_recover_link_flap,
+              "agent_port":agent_port,"agent_target_id":agent_target_id,
+              "agent_allow_unauthenticated":agent_allow_unauthenticated,"agent_mdns":agent_mdns,
+              "agent_instance":agent_instance,"agent_host":agent_host,"agent_ota":agent_ota,
+              "agent_packages":agent_packages,
               "writable_storage_plan":writable_storage_plan,
               "sd_scratch_inspect":sd_scratch_inspect,
               "arm64_features":arm64_features,"cpu_feature_overlay":cpu_feature_overlay,

@@ -103,7 +103,7 @@ public:
 		DiskWindow* disk_window = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
 		CoreDriver* de25_driver = nullptr, CoreDriver* de25_menu_driver = nullptr,
-		CoreDriver* megadrive_driver = nullptr);
+		CoreDriver* megadrive_driver = nullptr, CoreDriver* sms_driver = nullptr, CoreDriver* gameboy_driver = nullptr, CoreDriver* snes_driver = nullptr);
 	~NativeHardware();
 	// The DE25's fes.memory.hps-ddr: a window the kernel owner grants per
 	// session (fes.fabric.de25-hps-window). Without one, or where its owner
@@ -125,6 +125,7 @@ public:
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
+	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }
 	Error RestoreInput(std::uint64_t generation) override;
 	Error AdmitCorePackage(const std::string&, const std::string&,
 		std::unique_ptr<AdmittedCorePackage>*) override;
@@ -163,7 +164,7 @@ public:
 	Error LoadComputerMedia(const std::string& path) override;
 	Error LoadComputerMediaLive(const std::string& path) override;
 	Error ClearComputerMedia() override;
-	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size) override;
+	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge = {}) override;
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override;
 	Error SetKeyboardHid(const KeyboardHidRows& rows) override;
 	Error InsertComputerMedia(std::uint8_t unit, const std::string& path,
@@ -250,6 +251,9 @@ private:
 	CoreDriver* de25_driver_;
 	CoreDriver* de25_menu_driver_;
 	CoreDriver* megadrive_driver_;
+	CoreDriver* sms_driver_;
+	CoreDriver* gameboy_driver_;
+	CoreDriver* snes_driver_;
 	CoreDriver* fes_gp_driver_;
 	ContainedCoreDriver contained_driver_;
 	CoreDriverRegistry driver_registry_;
@@ -273,6 +277,9 @@ private:
 	void ReportAtaDisk(std::vector<MediaUnitCapability>*) const;
 	void ReportDurableMedia(std::vector<MediaUnitCapability>* units) const;
     std::unique_ptr<MediaDataFile> media_data_file_;
+    std::unique_ptr<MediaDataFile> cartridge_backup_;
+    MediaDiskRecord cartridge_record_;
+    bool cartridge_sync_pending_ = false;
     MediaDiskRecord durable_media_;
     std::vector<unsigned char> media_snapshot_;
     std::uint32_t media_base_size_ = 0;

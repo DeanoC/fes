@@ -279,6 +279,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}
 	binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 	binding.Stream = media.stream
+	if media.stream && (status.CorePackage.CoreID == "mister.megadrive" || status.CorePackage.CoreID == "mister.gameboy" || status.CorePackage.CoreID == "mister.snes") {
+		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
+	}
 	mediaCtx := ctx
 	if media.stream {
 		// Staging/package activation use the normal upload deadline. Stream

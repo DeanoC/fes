@@ -296,7 +296,13 @@ and content selection; the MiSTer is a small, directly controlled target.
   that bus: the base-image `fes-bluetooth` daemon auto-reconnects bonded pads and
   serves `/run/fes-bluetooth.sock` so `fogcast-tenfoot` Settings › Bluetooth can
   open a bounded 30-second discovery/pairing window and forget paired devices
-  while the adapter stays non-pairable and non-discoverable when idle.
+  while the adapter stays non-pairable and non-discoverable when idle. Switch 2
+  Pro Controllers (`057e:2069`) are also recognized via BlueZ Nintendo
+  `0x0553` `ManufacturerData`, paired over a raw L2CAP ATT (`BT_SECURITY_LOW`)
+  pseudo-OOB exchange while pausing active discovery, bonded in
+  `/var/lib/bluetooth/fes-switch2.json` so wake-from-sleep reconnects without
+  re-entering pairing mode, and exposed to evdev as a `BUS_BLUETOOTH` `/dev/uinput`
+  gamepad.
   BlueZ link keys live on the FESDATA3 ext4 partition at
   `/run/fogcast/fesdata3/bluetooth`, not on FAT. Build using
   `CGO_ENABLED=0 go build ./cmd/fogcast-tenfoot`; see the

@@ -333,6 +333,18 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		return false
 	}
 	switch active.Descriptor.Target.ProgrammingProfile {
+	case "mister-snes-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.snes" &&
+			active.Descriptor.Payload.SHA256 == "0c13347c0939f597ead5f1f835532d4508b10613e82e7316e902eabe712a9c83"
+	case "mister-gameboy-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.gameboy" &&
+			active.Descriptor.Payload.SHA256 == "b282728c2bb6f21c49fb39e3cc1c78966a8c1b06fc5ca0ec343eb10e7a4f5bbe"
+	case "mister-sms-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.sms" &&
+			active.Descriptor.Payload.SHA256 == "8dc408b050a709ecb951503f203b5c2e165c04e565895fdc7b62d07471981f6d"
 	case "mister-megadrive-v1":
 		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
 			active.Descriptor.Core.ID == "mister.megadrive" &&

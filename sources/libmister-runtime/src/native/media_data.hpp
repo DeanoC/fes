@@ -22,7 +22,8 @@ struct MediaDataIdentity {
     std::string core_id, game_id, base_media_id;
     std::uint8_t unit = 0;
 };
-enum class MediaDataLayout { atari_st, pcxt_floppy, zx81_tape, pc386_floppy };
+constexpr std::size_t kMegaDriveBackupBytes = 128 * 512;
+enum class MediaDataLayout { megadrive_sram, gameboy_sram, snes_sram, atari_st, pcxt_floppy, zx81_tape, pc386_floppy };
 // The pc386 floppy record's identity: core fes.pc386, unit 1.
 inline bool Pc386FloppyIdentity(const std::string& core_id, std::uint8_t unit) {
     return core_id == "fes.pc386" && unit == kPc386FloppyNamespaceUnit;

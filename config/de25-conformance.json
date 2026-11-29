@@ -496,6 +496,89 @@
           }
         },
         {
+          "name": "program_disk_swapped",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "program_disk_initialised",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 4,
+          "keys": [
+            "text:open1,8,15,",
+            "shift+2",
+            "text:i",
+            "shift+2",
+            "enter",
+            "text:close1",
+            "enter"
+          ]
+        },
+        {
+          "name": "program_disk_directory",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "shift+4",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "program_disk_lists",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 4,
+          "keys": [
+            "text:list",
+            "enter"
+          ]
+        },
+        {
+          "name": "program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "program_runs",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
           "keys": [
             "text:poke54296,15",
             "enter",
@@ -534,6 +617,64 @@
             "enter"
           ],
           "settle": 1
+        },
+        {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "screen_blacked",
+          "settle": 2,
+          "keys": [
+            "text:poke53280,0",
+            "enter",
+            "text:poke53281,0",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.2
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "relaunch_resets",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "keyboard_after_relaunch",
+          "covers": [
+            "fes.keyboard.hid"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:print",
+            "shift+2",
+            "text:fes again",
+            "shift+2",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES AGAIN"
+          }
         }
       ]
     },
@@ -771,9 +912,7 @@
           ],
           "settle": 3,
           "keys": [
-            "text:beep 2",
-            "ctrl+n",
-            "text:9",
+            "text:beep 2,9",
             "enter"
           ],
           "expect": {
@@ -1255,6 +1394,32 @@
               "tolerance": 0.03,
               "min_rms": 300
             }
+          }
+        },
+        {
+          "name": "mouse_program_ready",
+          "settle": 3,
+          "keys": [
+            "text:fesmouse",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FESMOUSE READY"
+          }
+        },
+        {
+          "name": "mouse_moves_pointer",
+          "covers": [
+            "fes.mouse.relative"
+          ],
+          "settle": 2,
+          "mouse": [
+            120,
+            80,
+            0
+          ],
+          "expect": {
+            "ocr": "MOUSE RIGHT DOWN"
           }
         },
         {

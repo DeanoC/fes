@@ -52,11 +52,12 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 		}
 	}
 	if legacyRequired && streamRequired {
-		maximum := MaxDeclaredMediaStreamBytes
-		if descriptor.Target.ProgrammingProfile == "mister-megadrive-v1" {
-			maximum = 4 << 20
+		maximum := mediaStreamProfileMaximum(descriptor.Target.ProgrammingProfile)
+		minimum := int64(1)
+		if descriptor.Target.ProgrammingProfile == "mister-gameboy-v1" || descriptor.Target.ProgrammingProfile == "mister-snes-v1" {
+			minimum = 32 << 10
 		}
-		return append(result, CoreMediaCapability{Role: "blob", Format: "raw", MinBytes: 1,
+		return append(result, CoreMediaCapability{Role: "blob", Format: "raw", MinBytes: minimum,
 			MaxBytes: maximum, Interface: MediaStreamInterface(),
 			Transport: transport + "-stream-v1"})
 	}

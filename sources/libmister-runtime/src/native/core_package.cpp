@@ -926,22 +926,36 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
   return descriptor.abi.id == FesApplicationABIID ?
    CheckDe25MenuContract(descriptor) : CheckDe25ComputerContract(descriptor);
  }
-	if (descriptor.target.programming_profile == "mister-megadrive-v1") {
-		if (descriptor.format != 2 || descriptor.core.id != "mister.megadrive" ||
-			descriptor.payload.sha256 != "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839" ||
-			descriptor.payload.size != 4296864 || descriptor.abi.minor != 0)
-			return CompatibilityError(ErrorCode::unsupported_abi, "unsupported Mega Drive release");
+	struct MisterRelease {
+		const char* profile;
+		const char* core;
+		const char* sha256;
+		std::uint32_t bytes;
+		bool stream_required;
+	};
+	const MisterRelease releases[] = {
+		{"mister-snes-v1", "mister.snes", "0c13347c0939f597ead5f1f835532d4508b10613e82e7316e902eabe712a9c83", 4446024, true},
+		{"mister-megadrive-v1", "mister.megadrive", "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839", 4296864, false},
+		{"mister-sms-v1", "mister.sms", "8dc408b050a709ecb951503f203b5c2e165c04e565895fdc7b62d07471981f6d", 4073288, true},
+		{"mister-gameboy-v1", "mister.gameboy", "b282728c2bb6f21c49fb39e3cc1c78966a8c1b06fc5ca0ec343eb10e7a4f5bbe", 3782524, true},
+	};
+	for (const auto& release : releases) {
+		if (descriptor.target.programming_profile != release.profile) continue;
+		if (descriptor.format != 2 || descriptor.core.id != release.core ||
+			descriptor.payload.sha256 != release.sha256 || descriptor.payload.size != release.bytes ||
+			descriptor.abi.minor != 0)
+			return CompatibilityError(ErrorCode::unsupported_abi, "unsupported MiSTer cartridge release");
 		const std::set<std::string> expected = {"fes.audio.pcm-s16-stereo-48k", "fes.gamepad",
 			"fes.media.blob", "fes.video.fixed-720p60"};
 		std::set<std::string> observed;
 		for (const auto& item : descriptor.interfaces) {
 			if (!item.required || item.major != 1 || item.minor != 0 || !observed.insert(item.id).second)
-				return CompatibilityError(ErrorCode::unsupported_interface, "invalid Mega Drive interface");
+				return CompatibilityError(ErrorCode::unsupported_interface, "invalid MiSTer cartridge interface");
 		}
 		// The original package declares only the legacy blob endpoint.
-		observed.erase("fes.media.blob-stream");
-		if (observed != expected)
-			return CompatibilityError(ErrorCode::unsupported_interface, "incomplete Mega Drive contract");
+		const bool streams = observed.erase("fes.media.blob-stream") != 0;
+		if (observed != expected || (release.stream_required && !streams))
+			return CompatibilityError(ErrorCode::unsupported_interface, "incomplete MiSTer cartridge contract");
 		return {};
 	}
 	unsigned video_socket_count = 0;
