@@ -103,7 +103,7 @@ module fes_holly_ta (
                         words[1][28:27] <= 1 && !words[1][26] &&
                         (words[2] & 32'hfff0_0000) == 32'h2080_0000;
     // Packed untextured ARGB with source-alpha/inverse-source-alpha blending.
-    assign translucent_mode = list == 2 && (words[0] & 32'h0003_00ff) == 32'h02 &&
+    assign translucent_mode = list == 2 && ((words[0] & 32'h0003_00ff) inside {32'h00, 32'h02}) &&
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
                               words[1][28:27] <= 1 && !words[1][26] &&
                               (words[2] & 32'hfff0_0000) == 32'h9490_0000;
@@ -233,16 +233,17 @@ module fes_holly_ta (
                                  vertices[3'(emit_index-2)].y,
                                  vertices[emit_index[2:0]].x, vertices[3'(emit_index-1)].x,
                                  vertices[3'(emit_index-2)].x};
-                    material <= {list == 2 && gouraud, textured, textured ? texture_mode_bits[30] : gouraud, texture_mode_bits[29:20],
-                                 gouraud ? vertices[vertex_index[0]].argb : flat_color, texture_mode_bits[19:0]};
+                    material <= {list == 2 && (!textured || gouraud), textured, textured ? texture_mode_bits[30] : gouraud, texture_mode_bits[29:20],
+                                 gouraud ? vertices[vertex_index[0]].argb :
+                                 textured ? flat_color : vertices[vertex_index[2]].argb, texture_mode_bits[19:0]};
                     for (int i = 1; i < 3; ++i)
                         triangle_argb[i] <= vertices[vertex_index[i]].argb;
                     for (int i = 0; i < 3; ++i) begin
                         triangle_u[i] <= vertices[vertex_index[i]].u;
                         triangle_v[i] <= vertices[vertex_index[i]].v;
                     end
-                    // Preserve the flat decoder's constant RGB565 check.
-                    if (!textured && !gouraud && (pack_rgb(vertices[vertex_index[2]].argb[23:0]) != pack_rgb(vertices[vertex_index[1]].argb[23:0]) ||
+                    // Opaque flat polygons currently require constant RGB565.
+                    if (list == 0 && !gouraud && (pack_rgb(vertices[vertex_index[2]].argb[23:0]) != pack_rgb(vertices[vertex_index[1]].argb[23:0]) ||
                                       pack_rgb(vertices[vertex_index[2]].argb[23:0]) != pack_rgb(vertices[vertex_index[0]].argb[23:0])))
                         fault <= 1;
                     state <= EMIT;

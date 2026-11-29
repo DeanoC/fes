@@ -44,7 +44,7 @@ module fes_holly_gouraud_tb;
             assert (!fault && !texture_valid);
             if (parameter_progress) begin
                 progress <= progress + 1;
-                assert (parameter_bytes == (progress < 2 ? (progress+1)*60 : 196));
+                assert (parameter_bytes == (progress < 2 ? (progress+1)*60 : 196 + (progress-2)*76));
             end
             if (|list_done) begin
                 assert (list_done == (lists == 0 ? 5'b00001 : 5'b00100));
@@ -60,16 +60,26 @@ module fes_holly_gouraud_tb;
                     red = 17 + 6*x + 3;
                     green = 13 + 12*y + 6;
                     blue = 235 - 3*x - 6*y - 5;
-                    if (x < 16) begin
+                    begin
                         int alpha;
                         // Opaque RGB565 expands in tile RAM before blending.
                         red = (red & 'hf8) | (red >> 5);
                         green = (green & 'hfc) | (green >> 6);
                         blue = (blue & 'hf8) | (blue >> 5);
-                        alpha = 16 + 8*x + 4*y + 6;
-                        red = ((220-8*x)*alpha)/256 + (red*(256-alpha))/256;
-                        green = ((20+8*y)*alpha)/256 + (green*(256-alpha))/256;
-                        blue = ((36+4*x+4*y)*alpha)/256 + (blue*(256-alpha))/256;
+                        if (x < 16) begin
+                            alpha = 16 + 8*x + 4*y + 6;
+                            red = ((220-8*x)*alpha)/256 + (red*(256-alpha))/256;
+                            green = ((20+8*y)*alpha)/256 + (green*(256-alpha))/256;
+                            blue = ((36+4*x+4*y)*alpha)/256 + (blue*(256-alpha))/256;
+                        end else begin
+                            // The top-left coverage rule assigns the diagonal to the second triangle.
+                            logic [31:0] flat_argb;
+                            flat_argb = x-16+y < 15 ? 32'h4080e020 : 32'hc0105090;
+                            alpha = int'(flat_argb[31:24]);
+                            red = (int'(flat_argb[23:16])*alpha)/256 + (red*(256-alpha))/256;
+                            green = (int'(flat_argb[15:8])*alpha)/256 + (green*(256-alpha))/256;
+                            blue = (int'(flat_argb[7:0])*alpha)/256 + (blue*(256-alpha))/256;
+                        end
                     end
                     expected = {5'(red >> 3), 6'(green >> 2), 5'(blue >> 3)};
                 end
@@ -112,14 +122,20 @@ module fes_holly_gouraud_tb;
         packet('{32'he0000000, 32'h42000000, 0, 32'h3f800000, 0, 0, 32'h90601060, 0});
         packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800000, 0, 0, 32'h50e09060, 0});
         packet('{32'hf0000000, 32'h42000000, 32'h41800000, 32'h3f800000, 0, 0, 32'hd06090a0, 0});
+        // Frame 95 header. Each triangle takes its newest vertex's ARGB.
+        packet('{32'h828c0000, 32'hc8800000, 32'h949024db, 32'hbf4b96e5, 0, 0, 0, 0});
+        packet('{32'he0000000, 32'h42000000, 0, 32'h3f800000, 0, 0, 32'hffff0000, 0});
+        packet('{32'he0000000, 32'h42400000, 0, 32'h3f800000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'he0000000, 32'h42000000, 32'h41800000, 32'h3f800000, 0, 0, 32'h4080e020, 0});
+        packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800000, 0, 0, 32'hc0105090, 0});
         packet('{default:0});
         start = 1;
         @(negedge clk);
         start = 0;
         wait (frame_done);
         @(negedge clk);
-        assert (progress == 3 && lists == 2 && primitive_count == 4 && written == 2048);
-        $display("Opaque and translucent packed Gouraud strips across two tiles PASS");
+        assert (progress == 4 && lists == 2 && primitive_count == 6 && written == 2048);
+        $display("Gouraud and translucent flat strips across two tiles PASS");
         $finish;
     end
 endmodule
