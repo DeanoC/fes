@@ -3,7 +3,8 @@
 2026-11-29, Powerboat, Quartus Prime Pro 26.3.0 Build 114, under the Pro lease
 (`quartus_jobs.py remote --edition pro`, run
 `e40c41731512-20261128T222557Z-pcxt-t1-reseal-00a267`). Evidence class:
-host-only. The Kit D25 run of these exact bytes is posted on the pull request.
+host-only. These exact bytes then passed the Kit D25 smoke
+([receipt](../../../../../docs/validation/2026-11-29-de25-pcxt-sealed/summary.md)).
 
 This is the first compile of the source after `3393cd822`: DQ captured at
 +1.5 ns, and its hold checked at the capture edge the CAS-3 handoff consumes
@@ -79,7 +80,6 @@ predicted range came from different fits of a design that has since grown.
 
 ## What this does not show
 
-- **Hardware.** The Kit D25 run of these bytes is posted on the PR.
 - **Reproducibility.** The fitter's run-to-run variation (#2182,
   [record](../2026-11-27-de25-pcxt-fit-repeat/README.md)) is unchanged. A
   second compile of this BUILD_ID may give a different RBF. Hardware

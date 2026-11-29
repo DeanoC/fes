@@ -2390,13 +2390,19 @@
       {
         "label": "PC/XT",
         "cells": {
-          "fes.pcxt-dos": "builds"
+          "fes.pcxt-dos": "sealed"
+        },
+        "packages": {
+          "fes.pcxt-dos": {
+            "sha256": "c1c1c5849ac6bf929247abe2e0331ce97ee366e0e8a50dfa0d858df584ac29d6",
+            "evidence": "docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json"
+          }
         },
         "issues": [
           2182
         ],
-        "proven": "smoke 9/9 with restore verified; FreeDOS reached `A:\\>` only on the superseded +4.0 ns package (#2069).",
-        "missing": "a reproducible Quartus compile; a reseal after the SDRAM DQ capture/hold fix; FreeDOS on the new package; SDRAM at 100 MHz under load; the qualification set; conformance."
+        "proven": "the +1.5 ns DQ capture package (`0f30e763...`, `.fcore` SHA-256 `c1c1c584...`, main `e40c41731`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, and a 21/21 verified restore (`docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json`).",
+        "missing": "a reproducible Quartus compile; FreeDOS to `A:\\>` on the new package; SDRAM at 100 MHz under load; the qualification set; conformance."
       },
       {
         "label": "pc386",

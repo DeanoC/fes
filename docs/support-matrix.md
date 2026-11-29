@@ -94,14 +94,14 @@ A cell is sealed only when its exact package SHA-256 is recorded with an in-repo
 | Spectrum family | builds: `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon` | #2042, #2262 |
 | Atari ST | builds: `fes.atari-st` | #2042 |
 | C64 | builds: `fes.c64` | #2262 |
-| PC/XT | builds: `fes.pcxt-dos` | #2182 |
+| PC/XT | sealed: `fes.pcxt-dos` | #2182 |
 | pc386 | sealed: `fes.pc386` | #2029, #2245 |
 
 - **ZX81 family.** Proven on Kit D25: MENU and ZX81 baseline promotion; launch, F12 to the media selector, Stop and verified restore (`docs/validation/2026-11-16-de25-kit-parity/`). Missing for tier 1: ZX80, TS1000 and TS1500 models in the DE25 producer and `kDe25StandardCores`; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions.
 - **Spectrum family.** Proven on Kit D25: 48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046). Missing for tier 1: keyboard input on the +3 and Pentagon; the Pentagon ROM in the HILQ firmware table; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus.
 - **Atari ST.** Proven on Kit D25: smoke 10/10; TOS 1.04 UK and EmuTOS reach the GEM desktop (#1937, #2042). Missing for tier 1: the Hatari corpus (Xenon, Gomoku with the mouse, The Lurking Horror disk save, Terramex disk swap); a cycle comparison with DE10; a long board SDRAM run; the audio-clock review; conformance.
 - **C64.** Proven on Kit D25: HDMI frame and D64 mount (#2234). Missing for tier 1: typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review.
-- **PC/XT.** Proven on Kit D25: smoke 9/9 with restore verified; FreeDOS reached `A:\>` only on the superseded +4.0 ns package (#2069). Missing for tier 1: a reproducible Quartus compile; a reseal after the SDRAM DQ capture/hold fix; FreeDOS on the new package; SDRAM at 100 MHz under load; the qualification set; conformance.
+- **PC/XT.** Proven on Kit D25: the +1.5 ns DQ capture package (`0f30e763...`, `.fcore` SHA-256 `c1c1c584...`, main `e40c41731`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, and a 21/21 verified restore (`docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json`). Missing for tier 1: a reproducible Quartus compile; FreeDOS to `A:\>` on the new package; SDRAM at 100 MHz under load; the qualification set; conformance.
 - **pc386.** Proven on Kit D25: warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke with HDMI audio, 0 new SMMU faults, and 21/21 verified restore (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`). Missing for tier 1: the pc386 acceptance corpus on Kit D25; conformance; the `fes.persistence.words` save round-trip; `486dx` Kit D25 smoke and acceptance (#2264).
 
 ## Quality tier and checks
