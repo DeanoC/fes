@@ -3,9 +3,10 @@ module fes_sh7091 #(
     parameter logic [31:0] RESET_PC = 32'ha000_0000,
     parameter logic [15:0] RESET_CCR = 16'b0,
     parameter logic [11:0] RESET_FRQCR = 12'he0a,
+    parameter bit DOUBLE_CPU_CLOCK = 0,
     parameter bit STOP_ON_RESET_EXCEPTION = 0
 ) (
-    input  logic        clk,
+    input  logic        clk, cpu_clk,
     input  logic        reset,
     input  logic        bus_tick, watchdog_tick,
     output logic [1:0]  watchdog_reset,
@@ -91,14 +92,37 @@ module fes_sh7091 #(
     assign power_reset = reset || watchdog_reset[0];
     assign peripheral_reset = system_reset || peripheral_restart;
 
+    wire core_clk = DOUBLE_CPU_CLOCK ? cpu_clk : clk;
+    logic bus_edge;
+    logic [3:0] core_events, bus_events;
+    assign {cpu_irq_ack, nmi_ack, peripheral_restart, standby_wake} = bus_events;
+    if (DOUBLE_CPU_CLOCK) begin : related_clocks
+        // Both PLL outputs have zero phase shift. This equality holds before
+        // their shared rising edge, and is false before the intervening CPU edge.
+        logic bus_phase = 0, sampled_phase = 0;
+        logic [3:0] previous_events;
+        always_ff @(posedge clk)
+            bus_phase <= !bus_phase;
+        always_ff @(posedge cpu_clk) begin
+            sampled_phase <= bus_phase;
+            previous_events <= system_reset ? '0 : core_events;
+        end
+        assign bus_edge = sampled_phase == bus_phase;
+        // Capture events from either processor edge at the next bus edge.
+        assign bus_events = core_events | previous_events;
+    end else begin : common_clock
+        assign bus_edge = 1'b1;
+        assign bus_events = core_events;
+    end
+
     fes_sh4 #(.RESET_PC(RESET_PC), .RESET_CCR(RESET_CCR), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION)) cpu (
-        .clk, .reset(system_reset), .manual_reset(watchdog_reset[1] && !reset), .irq_level(cpu_irq_level), .irq_event(cpu_irq_event),
-        .peripheral_restart_ready(dma_idle), .peripheral_restart_pending, .peripheral_restart,
-        .sleeping, .standby, .standby_wake, .standby_ready,
-        .nmi(nmi_request), .nmi_while_blocked(nmi_while_blocked || nmi_block_override), .irq_ack(cpu_irq_ack), .nmi_ack,
-        .mem_valid(cpu_valid), .mem_ready((local_select && !(|(serial_select & serial_grant))) || cpu_ext_ready), .mem_lock(cpu_lock), .mem_sq(cpu_sq),
+        .clk(core_clk), .reset(system_reset), .manual_reset(watchdog_reset[1] && !reset), .irq_level(cpu_irq_level), .irq_event(cpu_irq_event),
+        .peripheral_restart_ready(dma_idle), .peripheral_restart_pending, .peripheral_restart(core_events[1]),
+        .sleeping, .standby, .standby_wake(core_events[0]), .standby_ready,
+        .nmi(nmi_request), .nmi_while_blocked(nmi_while_blocked || nmi_block_override), .irq_ack(core_events[3]), .nmi_ack(core_events[2]),
+        .mem_valid(cpu_valid), .mem_ready(bus_edge && ((local_select && !(|(serial_select & serial_grant))) || cpu_ext_ready)), .mem_lock(cpu_lock), .mem_sq(cpu_sq),
         .mem_rmask(cpu_rmask), .mem_addr(cpu_addr), .mem_wstrb(cpu_wstrb), .mem_wdata(cpu_wdata),
-        .mem_rvalid(cpu_rvalid), .mem_rdata(cpu_rdata),
+        .mem_rvalid(bus_edge && cpu_rvalid), .mem_rdata(cpu_rdata),
         .retired, .retired_pc, .fault, .fault_pc
     );
 

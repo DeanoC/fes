@@ -3,9 +3,10 @@
 module fes_sh4_bram_system #(
     parameter bit STOP_ON_RESET_EXCEPTION = 0,
     parameter bit EXTERNAL_MEMORY = 0,
-    parameter bit INTERNAL_HOLLY = 0
+    parameter bit INTERNAL_HOLLY = 0,
+    parameter bit DOUBLE_CPU_CLOCK = 0
 ) (
-    input  logic        clk,
+    input  logic        clk, cpu_clk,
     input  logic        reset, rtc_tick,
     input  logic        bus_tick, watchdog_tick, peripheral_tick,
     output logic        ext_mem_valid,
@@ -562,9 +563,9 @@ module fes_sh4_bram_system #(
     fes_sh7091 #(
         .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
         .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
-        .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION)
+        .DOUBLE_CPU_CLOCK(DOUBLE_CPU_CLOCK), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION)
     ) system_cpu (
-        .clk, .reset, .bus_tick(EXTERNAL_MEMORY ? bus_tick : 1'b1),
+        .clk, .cpu_clk, .reset, .bus_tick(EXTERNAL_MEMORY ? bus_tick : 1'b1),
         .watchdog_tick(EXTERNAL_MEMORY ? watchdog_tick : 1'b1), .watchdog_reset(unused_watchdog_reset),
         .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .rtc_tick, .tclk(1'b0),
         .sci_rxd, .sci_sck, .sci_txd, .sci_txd_enable, .sci_sck_out, .sci_sck_enable,

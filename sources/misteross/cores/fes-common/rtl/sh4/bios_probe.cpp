@@ -28,6 +28,11 @@ constexpr uint32_t ram_end = 0x10000000;
 constexpr uint32_t ram_capacity = 16 * 1024 * 1024;
 constexpr uint32_t physical_mask = 0x1fffffff;
 constexpr uint32_t cpu_hz = 200000000;
+#if FES_BIOS_AXI_VRAM
+constexpr unsigned cpu_clocks_per_bus = 2;
+#else
+constexpr unsigned cpu_clocks_per_bus = 1;
+#endif
 constexpr uint32_t rtc_hz = 32768;
 constexpr uint32_t aica_sample_hz = 44100;
 constexpr uint32_t pvr_reference_mhz = 27;
@@ -493,6 +498,7 @@ int main(int argc, char** argv) {
     AxiVram axi_vram;
     axi_vram.drive(cpu, 0);
 #endif
+    cpu.cpu_clk = 0;
     cpu.clk = 0;
     cpu.reset = 1;
     cpu.bus_tick = 0;
@@ -543,6 +549,7 @@ int main(int argc, char** argv) {
     cpu.ext_mem_rvalid = 0;
     cpu.ext_mem_rdata = 0;
     cpu.eval();
+    cpu.cpu_clk = 1;
     cpu.clk = 1;
     cpu.eval();
     cpu.reset = 0;
@@ -587,11 +594,23 @@ int main(int argc, char** argv) {
                     ", ROM reads %" PRIu64 " through %08" PRIx32 ", RAM writes %" PRIu64 "\n",
                     cycle, retired, last_retired, rom_reads, highest_rom_word, ram_writes);
     };
-    for (uint64_t cycle = 0; cycle < limit; ++cycle) {
+    for (uint64_t cycle = 0; cycle < limit; cycle += cpu_clocks_per_bus) {
         if (cycle && cycle % 10000000 == 0)
             report(cycle);
 
+        cpu.cpu_clk = 0;
         cpu.clk = 0;
+#if FES_BIOS_AXI_VRAM
+        // CPU-only edge halfway between successive system-bus rising edges.
+        cpu.eval();
+        cpu.cpu_clk = 1;
+        cpu.eval();
+        if (cpu.retired) {
+            ++retired;
+            last_retired = cpu.retired_pc;
+        }
+        cpu.cpu_clk = 0;
+#endif
         // The VA0 board ties the SH-4 A0/A1 pins together with a pull-up.
         // The BIOS tests this connection with the pins configured as GPIO.
         const bool gpio_pair_low = (cpu.gpio_oe & ~cpu.gpio_out & 3u) != 0;
@@ -599,15 +618,15 @@ int main(int argc, char** argv) {
         cpu.bus_tick = cycle % 2 == 0;
         cpu.peripheral_tick = cycle % 4 == 0;
         cpu.watchdog_tick = cpu.peripheral_tick;
-        pvr_phase += pvr_reference_mhz;
+        pvr_phase += pvr_reference_mhz * cpu_clocks_per_bus;
         cpu.pvr_reference_tick = pvr_phase >= cpu_hz / 1000000;
         if (cpu.pvr_reference_tick)
             pvr_phase -= cpu_hz / 1000000;
-        rtc_phase += rtc_hz;
+        rtc_phase += rtc_hz * cpu_clocks_per_bus;
         cpu.rtc_tick = rtc_phase >= cpu_hz;
         if (cpu.rtc_tick)
             rtc_phase -= cpu_hz;
-        aica_phase += aica_sample_hz;
+        aica_phase += aica_sample_hz * cpu_clocks_per_bus;
         if (aica_phase >= cpu_hz) {
             aica_phase -= cpu_hz;
             aica.tick();
@@ -623,7 +642,7 @@ int main(int argc, char** argv) {
         cpu.g2_ready = 0;
         cpu.pvr_mem_ready = 0;
 #if FES_BIOS_AXI_VRAM
-        axi_vram.drive(cpu, cycle);
+        axi_vram.drive(cpu, cycle / cpu_clocks_per_bus);
 #endif
         cpu.eval();
         read_pending = false;
@@ -735,6 +754,7 @@ int main(int argc, char** argv) {
             return 3;
         }
 #endif
+        cpu.cpu_clk = 1;
         cpu.clk = 1;
         cpu.eval();
         if (cpu.retired) {

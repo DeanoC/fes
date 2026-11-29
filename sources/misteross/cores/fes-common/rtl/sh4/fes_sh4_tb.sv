@@ -170,7 +170,7 @@ module fes_sh4_tb;
         .ext_mem_valid(unused_ext_mem_valid), .ext_mem_ready(1'b0), .ext_mem_rvalid(1'b0),
         .ext_mem_rmask(unused_ext_mem_rmask), .ext_mem_wstrb(unused_ext_mem_wstrb),
         .ext_mem_addr(unused_ext_mem_addr), .ext_mem_wdata(unused_ext_mem_wdata), .ext_mem_rdata(32'b0),
-        .clk, .reset(bram_reset), .rtc_tick(bram_rtc_tick), .irq_level(4'b0), .irq_event(12'b0),
+        .clk, .cpu_clk(clk), .reset(bram_reset), .rtc_tick(bram_rtc_tick), .irq_level(4'b0), .irq_event(12'b0),
         .sci_rxd(bram_sci_txd), .sci_sck(1'b1), .sci_txd(bram_sci_txd), .sci_txd_enable(unused_sci_txd_enable),
         .sci_sck_out(unused_sci_sck_out), .sci_sck_enable(unused_sci_sck_enable),
         .frequency_control(bram_frequency_control), .frequency_change(bram_freq_change),

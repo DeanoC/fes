@@ -83,7 +83,7 @@ def prepare_system(directory):
         text += f"    assign {name} = core_{name};\n"
     text += instance(CORE, "machine", {
         name: "core_" + name if name in OVERRIDE else name for name in core
-    }, " #(.EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1))")
+    }, " #(.EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1))")
     text += instance(AXI, "vram", {
         "clk": "clk", "reset": "reset", "memory_ready": "memory_ready",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
@@ -102,14 +102,19 @@ def board_top(directory, core, extras, vendor):
     if len(lpddr) != 12:
         raise ValueError("FPGA LPDDR4 port map changed")
     physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
-    virtual = {name: spec for name, spec in core.items() if name not in {"clk", "reset"}}
+    virtual = {name: spec for name, spec in core.items() if name not in {"clk", "cpu_clk", "reset", "bus_tick", "peripheral_tick", "watchdog_tick"}}
     virtual["vram_fault"] = ("output", "")
     text = header(PROJECT, {**physical, **virtual})
     text += """
-    wire ninit_done, clk, pll_locked, fabric_reset_n, calibration_reset_n;
+    wire ninit_done, clk, cpu_clk, pll_locked, fabric_reset_n, calibration_reset_n;
     wire calibrated, controller_ready;
     (* async_reg = "true" *) reg [1:0] calibration_sync;
     (* async_reg = "true" *) reg [1:0] controller_sync;
+
+    reg peripheral_tick;
+    always @(posedge clk)
+        if (!fabric_reset_n) peripheral_tick <= 0;
+        else peripheral_tick <= !peripheral_tick;
 
     always @(posedge clk) begin
         if (!fabric_reset_n) begin
@@ -123,7 +128,7 @@ def board_top(directory, core, extras, vendor):
     wire memory_ready = calibration_sync[1] && controller_sync[1];
 
     agilex_reset_release configuration_reset (.ninit_done(ninit_done));
-    sys_pll fabric_pll (.refclk(CLOCK0_50), .rst(ninit_done), .outclk_0(clk), .locked(pll_locked));
+    machine_pll fabric_pll (.refclk(CLOCK0_50), .rst(ninit_done), .outclk_0(cpu_clk), .outclk_1(clk), .locked(pll_locked));
     fes_de25_top_reset fabric_reset (
         .clk(clk), .ninit_done(ninit_done), .pll_locked(pll_locked), .reset_n(fabric_reset_n)
     );
@@ -135,7 +140,9 @@ def board_top(directory, core, extras, vendor):
         if name.startswith("axi_"):
             text += wire(name, spec)
     text += instance(SYSTEM, "console", {
-        "clk": "clk", "reset": "!fabric_reset_n || !memory_ready",
+        "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",
+        "peripheral_tick": "peripheral_tick", "watchdog_tick": "peripheral_tick",
+        "reset": "!fabric_reset_n || !memory_ready",
         "memory_ready": "memory_ready", **{name: name for name in virtual},
         **{name: name for name in extras if name.startswith("axi_")},
     })
@@ -144,7 +151,7 @@ def board_top(directory, core, extras, vendor):
     addr_constants = {"awaddr": "{7'b0, axi_awaddr}", "araddr": "{7'b0, axi_araddr}",
                       "awsize": "3'd5", "arsize": "3'd5", "awburst": "2'b01",
                       "arburst": "2'b01", "wlast": "1'b1"}
-    emif_ports = {"fabric200_clk": "clk", "control50_clk": "CLOCK0_50",
+    emif_ports = {"fabric100_clk": "clk", "control50_clk": "CLOCK0_50",
                   "reset_reset_n": "fabric_reset_n",
                   lite_prefix + "reset_n_reset_n": "calibration_reset_n",
                   axi_prefix + "ctrl_ready_reset_n": "controller_ready", **lpddr}
@@ -187,12 +194,21 @@ def prepare(directory, archive):
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
-        pll, _ = display.retarget_pll(source.read("Demonstration/FPGA/HDMI_ASx4/sys_pll.ip"))
-    pll = pll.replace(b"<ipxact:value>74.25</ipxact:value>", b"<ipxact:value>200.0</ipxact:value>")
-    pll = pll.replace(b"<ipxact:value>13468.013</ipxact:value>", b"<ipxact:value>5000.0</ipxact:value>")
-    if display.pll_parameters(pll)["gui_output_clock_frequency0"] != "200.0":
+    # Reuse the board's two-output, zero-phase I/O PLL wrapper and update
+    # its requested frequencies and exported interface metadata together.
+    pll = (HERE.parent / "machine/machine_pll.ip").read_bytes()
+    for old, new in ((b"52.222222", b"200.0"), (b"12.287582", b"100.0"),
+                     (b"52222222", b"200000000"), (b"12287582", b"100000000")):
+        if old not in pll:
+            raise ValueError("Two-output PLL template changed")
+        pll = pll.replace(old, new)
+    params = display.pll_parameters(pll)
+    expected = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "200.0",
+                "gui_output_clock_frequency1": "100.0", "gui_phase_shift0": "0.0",
+                "gui_phase_shift1": "0.0", "gui_reference_clock_frequency": "50.0"}
+    if any(params.get(k) != v for k, v in expected.items()):
         raise ValueError("Invalid Dreamcast PLL configuration")
-    (directory / "sys_pll.ip").write_bytes(pll)
+    (directory / "machine_pll.ip").write_bytes(pll)
     for name in (*ramtest.VENDOR_FILES, "agilex_reset_release.ip"):
         if name == "golden_top.v":
             continue
@@ -205,12 +221,11 @@ def prepare(directory, archive):
             # The IP's clock metadata must match the replacement fabric clock.
             if data.count(b">310000000<") != 1 or data.count(b"&gt;310000000&lt;") != 1:
                 raise ValueError("Vendor reset clock metadata changed")
-            data = data.replace(b">310000000<", b">200000000<")
-            data = data.replace(b"&gt;310000000&lt;", b"&gt;200000000&lt;")
+            data = data.replace(b">310000000<", b">100000000<")
+            data = data.replace(b"&gt;310000000&lt;", b"&gt;100000000&lt;")
         output.write_bytes(data)
     script = (HERE.parent / "ramtest/emif-b.tcl").read_text()
     script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
-    script = script.replace("fabric100", "fabric200").replace("100000000", "200000000")
     (directory / "prepare-emif.tcl").write_text(script)
     physical, virtual = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()})
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
@@ -241,7 +256,7 @@ def prepare(directory, archive):
         'set_global_assignment -name SDC_FILE clocks.sdc',
         'set_global_assignment -name QSYS_FILE dreamcast_emif_b.qsys',
         *(f'set_global_assignment -name IP_FILE {name}' for name in
-          ("sys_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
+          ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
           for name in (*files, *rtl_files)),
         *pins,
@@ -254,7 +269,7 @@ def prepare(directory, archive):
         "vendor_sha256": hps.digest(archive),
         "reference": ramtest.VENDOR_PREFIX,
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
-                          for name in (*files, *rtl_files, "clocks.sdc", "prepare-emif.tcl", "sys_pll.ip", PROJECT + ".qsf")},
+                          for name in (*files, *rtl_files, "clocks.sdc", "prepare-emif.tcl", "machine_pll.ip", PROJECT + ".qsf")},
     }, indent=2) + "\n")
     return hps
 
