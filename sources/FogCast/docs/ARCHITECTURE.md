@@ -4198,7 +4198,8 @@ both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
 uses the explicit stream transport. The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy, and
-32768..4194304 bytes for SNES. Game Boy and SNES library launches bind the
+32768..4194304 bytes for SNES, and 24592..40976 bytes for NES. Game Boy,
+SNES, and NES library launches bind the
 ROM digest and game ID for battery RAM.
 The runtime checks the exact cartridge header and ROM length. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
