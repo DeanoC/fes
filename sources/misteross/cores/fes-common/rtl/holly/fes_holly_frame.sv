@@ -32,8 +32,10 @@ module fes_holly_frame #(
     logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
     logic ta_idle, decoder_ready, decoder_valid, triangle_valid, triangle_ready;
     logic [184:0] triangle, stored;
+    logic [2:0][23:0] triangle_rgb;
+    logic [107:0] attributes, stored_attributes;
     logic [63:0] material, stored_material;
-    logic signed [2:0][17:0] triangle_u, triangle_v, stored_u, stored_v;
+    logic signed [2:0][17:0] triangle_u, triangle_v;
     // TA_ISP_BASE and PARAM_BASE independently select the two outstanding
     // parameter regions. Reinitializing the next region must preserve the
     // completed lists waiting for STARTRENDER in the other region.
@@ -76,15 +78,17 @@ module fes_holly_frame #(
     fes_holly_ta decoder (
         .clk, .reset(reset || ta_reset || reset_lists), .valid(decoder_valid), .last(ta_last),
         .ready(decoder_ready), .idle(ta_idle), .data(ta_data),
-        .triangle_valid, .triangle_ready, .triangle, .material, .triangle_u, .triangle_v, .list_done,
+        .triangle_valid, .triangle_ready, .triangle, .material, .triangle_rgb, .triangle_u, .triangle_v, .list_done,
         .fault(ta_fault), .parameter_progress, .parameter_bytes
     );
 
+    // A scene entry holds UVs for textures or three RGB888 vertex colors.
+    assign attributes = material[63] ? {triangle_u, triangle_v} : {36'b0, triangle_rgb};
     always_ff @(posedge clk) begin
         if (triangle_valid && triangle_ready && !submit_count[9])
-            scene[{submit_bank, submit_count[8:0]}] <= {material, triangle_u, triangle_v, triangle};
+            scene[{submit_bank, submit_count[8:0]}] <= {material, attributes, triangle};
         if (state == FETCH_TRIANGLE)
-            {stored_material, stored_u, stored_v, stored} <= scene[{render_bank, cursor[8:0]}];
+            {stored_material, stored_attributes, stored} <= scene[{render_bank, cursor[8:0]}];
     end
 
     for (genvar i = 0; i < 3; ++i) begin : vertex
@@ -115,7 +119,7 @@ module fes_holly_frame #(
         .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[183:168] : 16'd0),
         .clear_depth(24'd0), .cmd_depth_equal(stored[184]),
         .tri_x(local_x16), .tri_y(local_y16), .tri_depth(stored[167:96]),
-        .tri_u(stored_u), .tri_v(stored_v), .material(stored_material),
+        .tri_u(stored_attributes[107:54]), .tri_v(stored_attributes[53:0]), .tri_rgb(stored_attributes[71:0]), .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
         .texture_valid, .texture_ready, .texture_address, .texture_data,
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),

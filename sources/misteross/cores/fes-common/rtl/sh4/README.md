@@ -702,10 +702,15 @@ identification, reset, and power-on self-test registers for a disconnected
 line. The AICA endpoint provides wave RAM, master and video control, ARM
 reset, voice and DSP register storage, and sample-clocked timers and IRQs.
 Audio playback, DSP execution, and ARM execution require a sound engine.
-The GD-ROM model supplies the closed, empty drive's task file and PIO packet
-replies for boot-time drive tests. Reads return medium-not-present status and
-raise the drive interrupt, including reads requested in DMA mode. Transferring
-disc data requires a drive backend. Other G2 devices require their own models.
+The GD-ROM probe defaults to a closed, empty drive. Set `BIOS_GDROM_IMAGE`
+to the absolute path of a flat Mode 1 data track (2,048 bytes per sector,
+first FAD 150). The mounted drive reports one track and one session. It
+supports user-data CD READ by FAD in DMA mode. The task file supplies status,
+sense, session and TOC replies through PIO. G1 takes each 32-byte DMA unit
+on DMARQ and the drive advances on accepted data words.
+Run `make gdrom-read-test` here with GNU SH-4 binutils for a self-contained
+two-sector read through the split-clock system into guest RAM.
+Other G2 devices require their own models.
 `BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator
 with `bios-model` when running it on a host that already holds the ROM.

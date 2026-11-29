@@ -41,7 +41,10 @@ perspective calculation runs. A 256-word M20K cache holds 32-bit words
 from the 64-bit VRAM aperture. Accepted VRAM writes invalidate their cache
 set through either aperture. Raw TA uploads invalidate all lines. The cache
 registers the hit decision after checking concurrent writes. It can accept
-the next address as it returns a hit, one lookup every two clocks. The translucent path processes triangles in
+the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The scene
+entry stores three RGB888 values in the space used for textured UVs. For each
+covered pixel, the rasterizer interpolates the channels with the edge weights
+before RGB565 conversion. The translucent path processes triangles in
 submission order.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port

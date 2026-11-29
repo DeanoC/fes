@@ -10,6 +10,7 @@ module fes_holly_triangle (
     input  logic fragment_ready,
     output logic [4:0] fragment_x, fragment_y,
     output logic [23:0] fragment_depth,
+    output logic [34:0] triangle_area,
     output logic [2:0][34:0] fragment_weights
 );
     typedef logic signed [34:0] edge_t;
@@ -43,6 +44,7 @@ module fes_holly_triangle (
     plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy, next_row_depth;
     logic advance, new_row;
 
+    assign triangle_area = area;
     assign tri_ready = state == IDLE && !reset;
     assign fragment_valid = state == WALK && (&covered) && !reset;
     assign advance = state == WALK && (!fragment_valid || fragment_ready);

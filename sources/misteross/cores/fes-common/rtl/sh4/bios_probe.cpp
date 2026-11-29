@@ -528,7 +528,7 @@ int main(int argc, char** argv) {
     cpu.maple_rx_valid = 0;
     cpu.maple_rx_last = 0;
     cpu.maple_rx_data = 0;
-    cpu.gd_dmarq = 0; // The empty drive has no DMA payload.
+    cpu.gd_dmarq = 0;
     cpu.gd_rx_valid = 0;
     cpu.gd_rx_data = 0;
     cpu.gd_tx_ready = 0;
@@ -566,6 +566,10 @@ int main(int argc, char** argv) {
     uint64_t rom_reads = 0;
     uint64_t ram_writes = 0;
     BiosGdrom gdrom;
+    if (const char* path = std::getenv("BIOS_GDROM_IMAGE"); path && !gdrom.mount(path)) {
+        std::fprintf(stderr, "Expected a readable, nonempty image of 2048-byte sectors: %s\n", path);
+        return 2;
+    }
     OfflineModem modem;
     AicaStartup aica;
     PvrMemory pvr_memory;
@@ -633,6 +637,8 @@ int main(int argc, char** argv) {
             aica.tick();
         }
         gdrom.tick(cycle);
+        cpu.gd_dmarq = cpu.gd_rx_valid = gdrom.dma_valid();
+        cpu.gd_rx_data = cpu.gd_rx_valid ? gdrom.dma_word() : 0;
         if (gdrom.unsupported()) {
             report(cycle);
             return 3;
@@ -755,6 +761,8 @@ int main(int argc, char** argv) {
             return 3;
         }
 #endif
+        if (cpu.gd_rx_valid && cpu.gd_rx_ready && gdrom.dma_valid())
+            gdrom.accept_word();
         cpu.cpu_clk = 1;
         cpu.clk = 1;
         cpu.eval();
