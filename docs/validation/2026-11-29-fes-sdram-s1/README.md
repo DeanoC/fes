@@ -67,21 +67,21 @@ pins wired to A11/A12.
 
 | Board, part table | Rate | Open-row BL1 seq. read | Open-row BL1 random read | Open-row BL4 random read | Close-page BL4 seq. read | Close-page BL4 random read |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| DE10 addon (`de10-addon`: Etron/Alliance -6/-7) | 50 MHz CL2 | 97.2 | 19.8 | 49.8 | 56.4 | 55.2 |
-|  | 100 MHz CL2 | 195.6 | 25.2 | 80.0 | 98.4 | 95.6 |
-|  | 133.3 MHz CL3 | 260.8 | 29.8 | 105.9 | 116.9 | 115.5 |
-|  | 142.9 MHz CL3 | 279.4 | 31.8 | 113.4 | 125.5 | 123.9 |
-| DE10 addon (`etron-em63b165ts-6` only) | 166.7 MHz CL3 | 327.0 | 33.7 | 132.3 | 146.6 | 144.5 |
-| DE25 board (`de25-board`: all ISSI grades) | 50 MHz CL2 | 97.5 | 20.3 | 52.3 | 98.0 | 78.6 |
-|  | 100 MHz CL2 | 194.9 | 25.4 | 82.7 | 195.7 | 147.1 |
-|  | 133.3 MHz CL3 | 260.9 | 30.2 | 108.8 | 261.5 | 196.3 |
-| DE25 board (`issi-is42vm16320g-6` only) | 166.7 MHz CL3 | 326.8 | 33.9 | 135.3 | 327.0 | 245.4 |
-| DE25 board (`issi-is42vm16320g-5` only) | 125 MHz CL2 | 244.9 | 28.4 | 102.5 | 245.2 | 184.0 |
-|  | 200 MHz CL3 | 390.7 | 31.5 | 126.0 | 261.8 | 224.9 |
+| DE10 addon (`de10-addon`: Etron/Alliance -6/-7) | 50 MHz CL2 | 97.3 | 19.8 | 49.8 | 56.4 | 55.2 |
+|  | 100 MHz CL2 | 195.7 | 25.2 | 80.0 | 98.4 | 95.6 |
+|  | 133.3 MHz CL3 | 261.0 | 29.8 | 105.9 | 116.9 | 115.5 |
+|  | 142.9 MHz CL3 | 279.6 | 31.8 | 113.4 | 125.5 | 123.9 |
+| DE10 addon (`etron-em63b165ts-6` only) | 166.7 MHz CL3 | 327.3 | 33.7 | 132.3 | 146.6 | 144.5 |
+| DE25 board (`de25-board`: all ISSI grades) | 50 MHz CL2 | 97.6 | 20.3 | 52.3 | 98.0 | 78.5 |
+|  | 100 MHz CL2 | 195.0 | 25.4 | 82.7 | 195.8 | 147.1 |
+|  | 133.3 MHz CL3 | 261.1 | 30.2 | 108.8 | 261.5 | 196.3 |
+| DE25 board (`issi-is42vm16320g-6` only) | 166.7 MHz CL3 | 327.0 | 33.9 | 135.3 | 327.1 | 245.4 |
+| DE25 board (`issi-is42vm16320g-5` only) | 125 MHz CL2 | 245.1 | 28.4 | 102.5 | 245.2 | 184.0 |
+|  | 200 MHz CL3 | 390.9 | 31.5 | 126.0 | 261.9 | 224.9 |
 
 ### Reading the table
 
-- **Open-row streams.** Sequential reads reach 97.2–98.4% of the bus peak (two
+- **Open-row streams.** Sequential reads reach 97.3–98.4% of the bus peak (two
   bytes per clock) on both boards.
 - **Random reads.** These mostly miss rows, so each pays a precharge and an
   activate.
@@ -124,6 +124,13 @@ Each of these failed in the expected way:
    unrounded tWR. The datasheets state the chip uses tWR rounded up to whole
    clocks, so the model now does the same. `checker-twr` still fails a short
    tWR.
+5. **`busy` fell before the last write beat landed.** Codex review found that
+   `busy` dropped on the edge that registered the final write beat. That was
+   before the chip sampled it, and earlier still when a PHY adds output
+   stages. A client draining on `busy` could therefore cut off an accepted
+   write. `busy` now holds for `PHY_READ_EXTRA + 1` clocks after the last
+   beat. Every bench case now also fails on write data at the chip pins while
+   `busy` is low; with the old `busy`, the smoke tier fails that check.
 
 ## Area
 
@@ -134,16 +141,17 @@ placement, not a fit.
 
 | Configuration | LUTs | FFs | Ceiling (LUTs / FFs) |
 | --- | ---: | ---: | ---: |
-| DE10, two chips, open-row, BL1, 142.9 MHz | 681 | 379 | 716 / 398 |
-| DE10, two chips, open-row, BL4 | 797 | 633 | 837 / 665 |
-| DE10, two chips, close-page, BL1 | 542 | 275 | 570 / 289 |
-| DE25, two chips, open-row, BL1, 133.3 MHz | 654 | 371 | 687 / 390 |
-| One chip, close-page, BL1, 100 MHz | 379 | 237 | 398 / 249 |
+| DE10, two chips, open-row, BL1, 142.9 MHz | 692 | 383 | 716 / 398 |
+| DE10, two chips, open-row, BL4 | 813 | 637 | 837 / 665 |
+| DE10, two chips, close-page, BL1 | 537 | 279 | 570 / 289 |
+| DE25, two chips, open-row, BL1, 133.3 MHz | 657 | 375 | 687 / 390 |
+| One chip, close-page, BL1, 100 MHz | 384 | 241 | 398 / 249 |
 | Existing `sdram_addon_port` (byte masks), for comparison | 183 | 150 | — |
 
-**This misses the plan's "small" goal.** Like for like (one chip, close-page,
-BL1) the controller is about twice the size of `sdram_addon_port`. With
-open-row and two chips it is 3.7 times the size. The extra area buys:
+**This misses the plan's "small" goal, and Deano accepted it on 29 November
+2026 (plan decision D5).** Like for like (one chip, close-page, BL1) the
+controller is about 2.1 times the size of `sdram_addon_port`. With open-row
+and two chips it is 3.8 times the size. The extra area buys:
 
 - the open-row tables (one row register per bank per chip);
 - the two-entry queue that allows one request per clock;
@@ -155,8 +163,10 @@ A first version was larger still (874 LUTs, 431 FFs for the first row). It had
 per-bank tRCD and precharge counters, which were replaced with conservative
 shared ones.
 
-The ceilings above are the measured counts plus 5%, rounded up. They are
-committed here, before any consumer fit. They are one-sided: growth above a
+The ceilings above are the first committed measurement (before the `busy`
+fix) plus 5%, rounded up, and they stay fixed. The counts above are from the
+current sources and sit inside them. They are committed here, before any
+consumer fit. They are one-sided: growth above a
 ceiling fails, shrinkage passes. CI installs Ubuntu's Yosys rather than the
 fork, so these counts cannot gate CI as measured. S2 enforces the ceilings
 with the producer's authenticated Yosys on the same parameters.

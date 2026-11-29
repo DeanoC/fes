@@ -31,7 +31,9 @@
 // and take priority once REFRESH_POSTPONE are owed (at most 8 by JEDEC).
 //
 // stop refuses new requests; anything already accepted completes. busy is
-// high while any accepted request or its data is still in flight.
+// high while any accepted request or its data is still in flight, including
+// the last write beat on its way through the PHY: it falls only after the
+// chip has sampled that beat.
 //
 // DQM_ON_ADDR=1 is for boards whose chip DQML/DQMH pins are wired to A11/A12
 // (the MiSTer addon). The controller then drives the mask on A11/A12 on
@@ -247,7 +249,10 @@ module fes_sdram #(
     reg [3:0] wr_left = 4'd0;
     reg [DATA_W-1:0] wr_shift = {DATA_W{1'b0}};
     reg [BE_W-1:0] wr_be_shift = {BE_W{1'b0}};
-    assign busy = q0_v || q1_v || (|rd_pipe) || rd_beat != 0 || wr_left != 0;
+    // Clocks until the last registered write beat has passed PHY_READ_EXTRA
+    // stages (at least every output stage) and the chip edge that takes it.
+    reg [3:0] wr_tail = 4'd0;
+    assign busy = q0_v || q1_v || (|rd_pipe) || rd_beat != 0 || wr_left != 0 || wr_tail != 0;
     // Beat 0 ends up in the low halfword.
     wire [DATA_W-1:0] rd_next;
     generate
@@ -514,6 +519,10 @@ module fes_sdram #(
         end
 
         // ---------------- write data ----------------
+        if (issue_write || wr_left != 0)
+            wr_tail <= PHY_READ_EXTRA + 1;
+        else if (wr_tail != 0)
+            wr_tail <= wr_tail - 1'b1;
         if (issue_write) begin
             sd_dq_out <= q0_d[15:0];
             sd_dq_oe <= 1'b1;
@@ -598,6 +607,7 @@ module fes_sdram #(
             rd_pipe <= {RD_LAT{1'b0}};
             rd_beat <= 4'd0;
             wr_left <= 4'd0;
+            wr_tail <= 4'd0;
             rd_valid <= 1'b0;
             wr_ack <= 1'b0;
         end

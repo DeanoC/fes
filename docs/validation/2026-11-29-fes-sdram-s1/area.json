@@ -3,24 +3,24 @@
  "note": "Cyclone V technology-mapped cells before placement. Not the locked d273c1cb Yosys and not a fit report.",
  "results": {
   "de10-open-bl1": {
-   "luts": 681,
-   "ffs": 379
+   "luts": 692,
+   "ffs": 383
   },
   "de10-open-bl4": {
-   "luts": 797,
-   "ffs": 633
+   "luts": 813,
+   "ffs": 637
   },
   "de10-close-bl1": {
-   "luts": 542,
-   "ffs": 275
+   "luts": 537,
+   "ffs": 279
   },
   "de25-open-bl1": {
-   "luts": 654,
-   "ffs": 371
+   "luts": 657,
+   "ffs": 375
   },
   "one-chip-close-bl1-100mhz": {
-   "luts": 379,
-   "ffs": 237
+   "luts": 384,
+   "ffs": 241
   },
   "existing-sdram_addon_port-bytemask": {
    "luts": 183,

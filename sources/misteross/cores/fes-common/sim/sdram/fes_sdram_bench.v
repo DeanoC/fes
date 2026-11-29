@@ -182,11 +182,16 @@ module fes_sdram_bench #(
         end
     endgenerate
 
-    // Two chips driving at once is a fault of the controller too.
+    // Two chips driving at once is a fault of the controller too. So is write
+    // data still at the pins, for the chip to sample, once busy has fallen:
+    // a client draining on busy would cut it off.
     reg [31:0] bus_violations = 0;
     always @(posedge clk)
         if (&chip_drive) begin
             $display("SDRAM VIOLATION both chips drive DQ");
+            bus_violations <= bus_violations + 1;
+        end else if (p_dq_oe && !busy) begin
+            $display("SDRAM VIOLATION write data in flight after busy fell");
             bus_violations <= bus_violations + 1;
         end
     wire [15:0] bus = chip_drive[0] ? chip_dq[0] : chip_drive[1] ? chip_dq[1] : chip_dq[0];
