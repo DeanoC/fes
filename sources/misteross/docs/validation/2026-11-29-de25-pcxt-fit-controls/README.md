@@ -125,7 +125,10 @@ path, under shim v3.
 So one snapshot, at one path and under every control here, gives either
 placement. The plan stage's row order (four different orders, the same lines
 once sorted) isn't what selects the placement. The placer itself chooses
-differently from identical inputs. The clock-sector promotion message is a
+differently from the same snapshot and path. These aren't fully identical
+host inputs: the memory figures in `/proc/self/status` and `/proc/meminfo`
+weren't pinned (see below). So this localizes the divergence to the place
+invocation, not to a particular cause inside it. The clock-sector promotion message is a
 symptom.
 
 ## What is left
