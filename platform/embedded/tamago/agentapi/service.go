@@ -16,9 +16,13 @@ import (
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
+	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
 	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
 	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
+	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
+	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
 	"github.com/google/uuid"
 )
 
@@ -199,6 +203,10 @@ type ServiceConfig struct {
 	MaxUploadBytes       int64
 	OTA                  *ota.Manager
 	HDMI                 *adv7513.HDMIController
+	Storage              *block.Metrics
+	Watchdog             *wdt.Supervisor
+	Clock                *rtc.Clock
+	GIC                  *gic.Controller
 
 	AdvertiseMDNS bool
 	MDNSInstance  string
@@ -207,15 +215,19 @@ type ServiceConfig struct {
 	OnError       func(error)
 }
 
-// DiagnosticsSnapshot summarizes HTTP, targethttp agent, and mDNS state for /v1/diagnostics.
+// DiagnosticsSnapshot summarizes HTTP, targethttp agent, mDNS, and driver telemetry for /v1/diagnostics.
 type DiagnosticsSnapshot struct {
-	TargetID string                  `json:"target_id,omitempty"`
-	Addr     string                  `json:"addr"`
-	HTTP     HTTPDiagnosticsSnapshot `json:"http"`
-	Agent    targethttp.AgentStats   `json:"agent"`
-	MDNS     MDNSDiagnosticsSnapshot `json:"mdns"`
-	OTA      *ota.State              `json:"ota,omitempty"`
-	HDMI     *adv7513.DisplaySummary `json:"hdmi,omitempty"`
+	TargetID string                       `json:"target_id,omitempty"`
+	Addr     string                       `json:"addr"`
+	HTTP     HTTPDiagnosticsSnapshot      `json:"http"`
+	Agent    targethttp.AgentStats        `json:"agent"`
+	MDNS     MDNSDiagnosticsSnapshot      `json:"mdns"`
+	OTA      *ota.State                   `json:"ota,omitempty"`
+	HDMI     *adv7513.DisplaySummary      `json:"hdmi,omitempty"`
+	Storage  *StorageDiagnosticsSnapshot  `json:"storage,omitempty"`
+	Watchdog *WatchdogDiagnosticsSnapshot `json:"watchdog,omitempty"`
+	Clock    *ClockDiagnosticsSnapshot    `json:"clock,omitempty"`
+	IRQ      *IRQDiagnosticsSnapshot      `json:"irq,omitempty"`
 }
 
 // HTTPDiagnosticsSnapshot reports lneto HTTPServer listener state.
@@ -526,7 +538,11 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 			QueriesReceived: st.MDNS.QueriesReceived,
 			ResponsesSent:   st.MDNS.ResponsesSent,
 		},
-		OTA: otaState,
-		HDMI: hdmiState,
+		OTA:      otaState,
+		HDMI:     hdmiState,
+		Storage:  storageDiagnostics(s.cfg.Storage),
+		Watchdog: watchdogDiagnostics(s.cfg.Watchdog),
+		Clock:    clockDiagnostics(s.cfg.Clock),
+		IRQ:      irqDiagnostics(s.cfg.GIC),
 	}
 }

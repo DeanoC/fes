@@ -309,7 +309,11 @@ func run() (result error) {
 			}
 		}
 	}
-	cachedDisk, err := block.NewCache(disk, block.CacheConfig{Capacity: 128})
+	diskMetrics, err := block.NewMetrics(disk)
+	if err != nil {
+		return err
+	}
+	cachedDisk, err := block.NewCache(diskMetrics, block.CacheConfig{Capacity: 128})
 	if err != nil {
 		return err
 	}
@@ -466,6 +470,10 @@ func run() (result error) {
 		}()
 	}
 	if iface != nil && config.AgentPort != 0 {
+		var diagGIC *gic.Controller
+		if gicActive {
+			diagGIC = g
+		}
 		agentCtrl := agentapi.NewStateController(agentapi.StateControllerConfig{
 			Board:   board.Name,
 			Address: iface.Address(),
@@ -484,6 +492,9 @@ func run() (result error) {
 			ReadOnly:             true,
 			OTA:                  otaMgr,
 			HDMI:                 hdmiCtrl,
+			Storage:              diskMetrics,
+			Clock:                board.WallClock(),
+			GIC:                  diagGIC,
 			OnError: func(err error) {
 				fmt.Printf("FES_AGENT_ERROR err=%q\n", err)
 			},

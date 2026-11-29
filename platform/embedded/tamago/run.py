@@ -152,6 +152,20 @@ def main():
                         help="opt in to XGMAC 100BASE-TX full duplex alongside 1000BASE-T on network-enabled Nano fpgaload --tenfoot-serial")
     parser.add_argument("--network-recover-link-flap", action="store_true",
                         help="opt in to non-fatal PHY carrier flap recovery + link-up DHCP verification on network-enabled Nano fpgaload --tenfoot-serial")
+    parser.add_argument("--agent-port", type=int, default=0,
+                        help="opt-in TCP port [1, 65535] for FogCast targethttp API on network-enabled Nano fpgaload --tenfoot-serial (dormant on shipped SD profiles)")
+    parser.add_argument("--agent-target-id", default="",
+                        help="opt-in lowercase UUID target_id for Nano fpgaload agentapi (required with --agent-mdns)")
+    parser.add_argument("--agent-allow-unauthenticated", action="store_true",
+                        help="allow unauthenticated Nano agentapi requests instead of loading FES/AGENT.TOK from FAT32 (for closed tests only)")
+    parser.add_argument("--agent-mdns", action="store_true",
+                        help="opt in to _fogcast._tcp mDNS advertisement on network-enabled Nano fpgaload (requires --agent-target-id)")
+    parser.add_argument("--agent-instance", default="",
+                        help="optional mDNS service instance name (requires --agent-mdns)")
+    parser.add_argument("--agent-host", default="",
+                        help="optional mDNS .local hostname (requires --agent-mdns)")
+    parser.add_argument("--agent-ota", action="store_true",
+                        help="opt in to /v1/ota* A/B endpoints on network-enabled Nano fpgaload (requires --writable-storage-plan)")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--module-cache", type=Path,
                         default=ROOT / "out/embedded-base-tools/tamago/mod")
@@ -197,7 +211,7 @@ def main():
         parser.error('SD write diagnostics require --board de25-nano')
     if args.sd_bus_width != 1 or args.sd_multi_block or args.sd_cmd23 or args.sd_adma2:
         parser.error('SD transport options require --board de25-nano')
-    if args.menu_project is not None or args.firmware_rom is not None or args.rom_host_go is not None or args.shared_usb_input is not None or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port or args.network_allow_100m or args.network_recover_link_flap:
+    if args.menu_project is not None or args.firmware_rom is not None or args.rom_host_go is not None or args.shared_usb_input is not None or args.usb_input is not None or args.profile is not None or args.package_id is not None or args.hps_first_project is not None or args.ddr_read or args.menu_present or args.computer_control or args.computer_reload or args.computer_storage_return or args.selected_programs or args.tenfoot_serial or args.retain_configuration or args.initial_tape or args.lifecycle_trace or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port or args.network_allow_100m or args.network_recover_link_flap or args.agent_port or args.agent_target_id or args.agent_allow_unauthenticated or args.agent_mdns or args.agent_instance or args.agent_host or args.agent_ota:
         parser.error("--profile, --package-id and --hps-first-project require --board de25-nano")
     if args.program in ("fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"):
         parser.error("this diagnostic requires the Nano firmware service; QEMU does not emulate it")
@@ -829,6 +843,12 @@ def main():
                         raise RuntimeError(f"unexpected guest /v1/ota initial state: {ota_initial}")
                     if agent_diag.get("ota", {}).get("active_slot") != initial_slot:
                         raise RuntimeError(f"guest /v1/diagnostics missing matching ota state: {agent_diag}")
+                    if agent_diag.get("storage", {}).get("sectors", 0) <= 0 or agent_diag.get("storage", {}).get("read_ops", 0) < 1:
+                        raise RuntimeError(f"guest /v1/diagnostics missing storage telemetry: {agent_diag}")
+                    if agent_diag.get("clock", {}).get("synced") is not True or agent_diag.get("clock", {}).get("sync_count", 0) < 1:
+                        raise RuntimeError(f"guest /v1/diagnostics missing synced clock telemetry: {agent_diag}")
+                    if agent_diag.get("irq", {}).get("lines", 0) <= 0:
+                        raise RuntimeError(f"guest /v1/diagnostics missing IRQ telemetry: {agent_diag}")
                     target_slot = "B" if initial_slot == "A" else "A"
                     ota_payload = b"FES-TAMAGO-OTA-V2" * 256
                     ota_sha = hashlib.sha256(ota_payload).hexdigest()

@@ -36,7 +36,7 @@ func TestMediaStreamWireShapeAndObservation(t *testing.T) {
 	active = strings.Replace(active, `"capabilities":{`, `"capabilities":{"media_stream":`+string(capability)+`,`, 1)
 	for _, reply := range []string{active + "\n", "", "{}\n", strings.Replace(active, `"chunk_bytes":512`, `"chunk_bytes":256`, 1) + "\n", strings.Replace(active, string(capability), "null", 1) + "\n"} {
 		fixture := newSequenceSocketFixture(t, []string{reply})
-		response, err := NewClient(fixture.path).LoadMediaStream(context.Background(), "/tmp/private/media.bin", strings.Repeat("a", 64), 9, 32768)
+		response, err := NewClient(fixture.path).LoadMediaStream(context.Background(), "/tmp/private/media.bin", protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9}, 32768)
 		if reply == active+"\n" {
 			if err != nil || !response.Capabilities.MediaStream.Valid() {
 				t.Fatalf("response=%+v error=%v", response, err)

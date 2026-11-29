@@ -20,6 +20,7 @@ class Mmio;
 enum class ProgrammingProfile {
 	fes_gp_v1,
 	megadrive_mister,
+	sms_mister,
 	development_contained_v1,
 	// Selected by the DE25-only shared programming-profile row.
 	de25_hps_first_v1,
@@ -76,6 +77,10 @@ public:
 	{ return {ErrorCode::unsupported_interface, "keyboard HID unavailable", "input"}; }
 	virtual Error LoadMedia(const std::vector<std::uint8_t>&, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "computer media unavailable", "request"}; }
+	virtual Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*, std::uint64_t)
+	{ return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"}; }
+	virtual Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t)
+	{ return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"}; }
 	virtual Error LoadMediaLive(const std::vector<std::uint8_t>&, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "live computer media unavailable", "request"}; }
 	virtual Error ClearMedia(std::uint64_t)
@@ -114,7 +119,7 @@ public:
 	CoreDriverRegistry(CoreDriver* fes_gp,
 		CoreDriver& contained, CoreDriver* de25 = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
-		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr);
+		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr);
 	Error Resolve(const CoreDescriptor&, ProgrammingProfile*, CoreDriver**) const;
 	CoreDriver* Resolve(ProgrammingProfile) const;
 
@@ -123,6 +128,7 @@ private:
 	CoreDriver* de25_;
 	CoreDriver* de25_menu_;
 	CoreDriver* megadrive_;
+	CoreDriver* sms_;
 	CoreDriver* fes_gp_;
 	CoreDriver& contained_;
 };

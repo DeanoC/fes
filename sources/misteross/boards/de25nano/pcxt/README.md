@@ -90,15 +90,16 @@ PLL, SDRAM pad timing and HDMI are not modeled.
 
 The package sealed at `cef5ef7e9`
 ([record](../../../docs/validation/2026-11-22-de25-pcxt-compile/README.md))
-passed every reported timing check, the input and audio reviews and Design
-Assistant with only the reviewed rules. But it captured DQ at +4.0 ns, and
-its DQ hold was checked 10 ns before the edge the handoff consumes. At that
-edge its hold is about -2.0 ns at the fast corner. Its kit runs on
-DeanoC/fes#2069 used that package, including FreeDOS booting to `A:\>` on
-J8G from the bundled disk. The source now captures at +1.5 ns and checks
-hold at the consumed edge. It has not been compiled. The package must be
-resealed with every timing check passing at that edge, then run on a kit
-again. The remaining tier 1 work is on DeanoC/fes#2068 and #2042: the board
+captured DQ at +4.0 ns and checked its hold 10 ns before the edge the handoff
+consumes, where it is about -2.0 ns at the fast corner. The source now
+captures at +1.5 ns and checks hold at the consumed edge. Its first compile,
+at `e40c41731`
+([record](../../../docs/validation/2026-11-29-de25-pcxt-reseal/README.md)),
+passes every reported timing check: 0.347 ns of setup and 0.550 ns of hold at
+the consumed edge. It also passes the input and audio reviews and Design
+Assistant with only the reviewed rules. Hardware acceptance follows that
+package's exact bytes, because the fitter does not repeat this design's RBF
+(#2182). The remaining tier 1 work is on DeanoC/fes#2068 and #2042: the board
 SDRAM at 100 MHz under sustained load (and the mobile SDRAM's extended mode
 register, which the DE10 controller does not program), the game corpus, and
 bundled GLaBIOS/font firmware.

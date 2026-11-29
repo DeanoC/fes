@@ -24,9 +24,12 @@ import (
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
 	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
 	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
+	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
+	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
 )
 
 func setupTestLinkPair(t *testing.T) (linkSrv, linkCli *network.Link, macSrv string, macCli [6]byte, cleanup func()) {
@@ -682,5 +685,154 @@ func TestServiceDiagnosticsOmitsAndReportsHDMI(t *testing.T) {
 	if snap.HDMI == nil || !snap.HDMI.Connected || snap.HDMI.ChipRevision != adv7513.ExpectedChipRevision ||
 		snap.HDMI.Mode != "720p60" || snap.HDMI.VIC != adv7513.Vic720p60 {
 		t.Fatalf("unexpected HDMI diagnostics snapshot: %+v", snap.HDMI)
+	}
+}
+
+type fakeDiagKicker struct{}
+
+func (fakeDiagKicker) Start(timeout time.Duration, _ wdt.ResponseMode) (time.Duration, error) {
+	return timeout, nil
+}
+func (fakeDiagKicker) Kick() error { return nil }
+
+type fakeGICAccess struct {
+	mpidr uint64
+	r32   map[uint64]uint32
+	r64   map[uint64]uint64
+	ack   []uint32
+}
+
+func newFakeGICAccess(gicd, gicr uint64) *fakeGICAccess {
+	f := &fakeGICAccess{
+		mpidr: 0x80000000,
+		r32:   make(map[uint64]uint32),
+		r64:   make(map[uint64]uint64),
+	}
+	f.r32[gicd+gic.GICD_TYPER] = 3 // (3+1)*32 = 128 lines
+	f.r64[gicr+gic.GICR_TYPER] = (0 << 32) | 0x10
+	f.r32[gicr+gic.GICR_WAKER] = 0
+	return f
+}
+
+func (f *fakeGICAccess) HasGICv3() bool                { return true }
+func (f *fakeGICAccess) MPIDR() uint64                 { return f.mpidr }
+func (f *fakeGICAccess) Read32(addr uint64) uint32     { return f.r32[addr] }
+func (f *fakeGICAccess) Write32(addr uint64, v uint32) { f.r32[addr] = v }
+func (f *fakeGICAccess) Read64(addr uint64) uint64     { return f.r64[addr] }
+func (f *fakeGICAccess) Write64(addr uint64, v uint64) { f.r64[addr] = v }
+func (f *fakeGICAccess) InitCPU(uint8)                 {}
+func (f *fakeGICAccess) SendSGI(uint64)                {}
+func (f *fakeGICAccess) End(uint32)                    {}
+func (f *fakeGICAccess) Ack() uint32 {
+	if len(f.ack) == 0 {
+		return gic.SpuriousID
+	}
+	id := f.ack[0]
+	f.ack = f.ack[1:]
+	return id
+}
+
+func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
+	linkSrv, _, macSrv, _, cleanup := setupTestLinkPair(t)
+	defer cleanup()
+
+	baseSvc, err := agentapi.NewService(agentapi.ServiceConfig{
+		Endpoint:             agentapi.NewLinkEndpoint(linkSrv, macSrv),
+		Port:                 19094,
+		AllowUnauthenticated: true,
+		Controller:           agentapi.NewStateController(agentapi.StateControllerConfig{Board: "qemu"}),
+	})
+	if err != nil {
+		t.Fatalf("NewService baseline: %v", err)
+	}
+	rawBase, err := json.Marshal(baseSvc.DiagnosticsSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"storage"`, `"watchdog"`, `"clock"`, `"irq"`} {
+		if bytes.Contains(rawBase, []byte(field)) {
+			t.Fatalf("baseline diagnostics should omit %s: %s", field, rawBase)
+		}
+	}
+
+	memDisk := &memFATDisk{sectors: 8, data: make(map[uint64][block.SectorSize]byte)}
+	metrics, err := block.NewMetrics(memDisk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, block.SectorSize)
+	if err := metrics.ReadSectors(0, buf); err != nil {
+		t.Fatal(err)
+	}
+	if err := metrics.WriteSectors(1, buf); err != nil {
+		t.Fatal(err)
+	}
+	_ = metrics.Flush()
+
+	sup, err := wdt.NewSupervisor(fakeDiagKicker{}, wdt.SupervisorConfig{
+		Timeout:      300 * time.Millisecond,
+		KickInterval: 20 * time.Millisecond,
+		Mode:         wdt.ModeReset,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sup.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer sup.Stop()
+
+	const gicd, gicr = uint64(0x08000000), uint64(0x080a0000)
+	gicHW := newFakeGICAccess(gicd, gicr)
+	ctrl := gic.NewWithAccess(gicd, gicr, gicHW)
+	if err := ctrl.Init(); err != nil {
+		t.Fatal(err)
+	}
+	const testSPI = uint32(33)
+	var irqFired int
+	ctrl.Register(testSPI, func() { irqFired++ })
+	ctrl.SetPriority(testSPI, 0x40)
+	ctrl.SetEdge(testSPI, true)
+	ctrl.Enable(testSPI)
+	gicHW.ack = []uint32{testSPI}
+	if n := ctrl.Dispatch(); n != 1 || irqFired != 1 {
+		t.Fatalf("Dispatch = %d fired=%d", n, irqFired)
+	}
+
+	var monoNs int64 = 1_000_000_000
+	clk := rtc.NewClock(time.Unix(1_700_000_000, 0).UTC(), func() int64 { return monoNs })
+	monoNs += int64(250 * time.Millisecond)
+
+	diagSvc, err := agentapi.NewService(agentapi.ServiceConfig{
+		Endpoint:             agentapi.NewLinkEndpoint(linkSrv, macSrv),
+		Port:                 19095,
+		AllowUnauthenticated: true,
+		Controller:           agentapi.NewStateController(agentapi.StateControllerConfig{Board: "de25-nano"}),
+		Storage:              metrics,
+		Watchdog:             sup,
+		Clock:                clk,
+		GIC:                  ctrl,
+	})
+	if err != nil {
+		t.Fatalf("NewService telemetry: %v", err)
+	}
+
+	snap := diagSvc.DiagnosticsSnapshot()
+	if snap.Storage == nil || snap.Storage.Sectors != 8 || snap.Storage.ReadOps != 1 ||
+		snap.Storage.WriteOps != 1 || snap.Storage.FlushOps != 1 ||
+		snap.Storage.SectorsRead != 1 || snap.Storage.SectorsWritten != 1 {
+		t.Fatalf("unexpected storage telemetry: %+v", snap.Storage)
+	}
+	if snap.Watchdog == nil || !snap.Watchdog.Started || !snap.Watchdog.Running || snap.Watchdog.PeriodMS != 300 {
+		t.Fatalf("unexpected watchdog telemetry: %+v", snap.Watchdog)
+	}
+	if snap.Clock == nil || !snap.Clock.Synced || snap.Clock.SyncCount != 1 || snap.Clock.LastSyncAgeMS != 250 {
+		t.Fatalf("unexpected clock telemetry: %+v", snap.Clock)
+	}
+	if snap.IRQ == nil || snap.IRQ.Lines != 128 || snap.IRQ.Handled != 1 || len(snap.IRQ.ActiveLines) != 1 ||
+		snap.IRQ.ActiveLines[0].ID != testSPI || snap.IRQ.ActiveLines[0].Count != 1 ||
+		!snap.IRQ.ActiveLines[0].Enabled || !snap.IRQ.ActiveLines[0].HasHandler ||
+		snap.IRQ.ActiveLines[0].Priority != 0x40 || !snap.IRQ.ActiveLines[0].Edge {
+		t.Fatalf("unexpected irq telemetry: %+v", snap.IRQ)
 	}
 }

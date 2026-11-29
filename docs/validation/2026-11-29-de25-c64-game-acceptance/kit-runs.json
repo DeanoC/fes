@@ -1,0 +1,167 @@
+{
+ "common": {
+  "issue": "fes#2329 (C64 PAL tier 1: match the DE10 game corpus against the reference emulator)",
+  "reference_record": "docs/validation/2026-11-07-c64-game-acceptance (DE10 Kit B and VICE 3.9 x64sc outcomes)",
+  "kit": "D25 de25-j8g serial TRWU8J8G on Powerboat; MS2109 HDMI capture 1920x1080 YUYV 30 fps, HDMI audio 48 kHz",
+  "main": "e40c41731512a08fd66264c78bd3123b6be9e942",
+  "package": "501f2339602b6cade903bd081c8d4ebd8fe64ec6b7684a3bf163cd250a920b39",
+  "package_file_sha256": "d3349d8a133436ce55c5346ff94854fd71fe635747cc95923d67d73f426128de",
+  "sealed": "DE25 fes.c64-pal, Quartus Pro 26.3, from main e40c4173 (same package as the #2431 and #2432 conformance runs)",
+  "kit_software_bundle": "d666ac09132659efd74537f9b4b22f165ce1cbf04cdbbadde68673a3c2463a6b (built from main e40c4173; installed and activated per run)",
+  "running_runtime_sha256": "06bdd377f524e7b57939e3565e2f1e32366342a71d256131f4861f9c1e94c28f (matched the bundle manifest in every run)",
+  "baseline_bundle_restored": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+  "image_or_boot_change": false,
+  "inputs": "docs/validation/2026-11-07-c64-game-acceptance/inputs/kit-kik4.jsonl, kit-lode1.jsonl, kit-mw3.jsonl, byte-identical",
+  "media": "the 36 KiB C64 firmware and the DE10 plan's D64s (Kikstart, Lode Runner, Metal Warrior 4 sides 1 and 2); no ROM or disk bytes or hashes are recorded here",
+  "host": "private fogcast-api built from main e40c4173, own HOME, a 0600 config naming only the de25 target"
+ },
+ "runs": {
+  "G3-kik4": {
+   "evidence": "/data/de25-c64-t1/corpus/runs/G3-kik4-20261129-065639",
+   "claimed": "2026-11-29T06:56:39+02:00",
+   "released": "2026-11-29T07:32:59+02:00",
+   "restore": "de25_restore.py passed; menu OCR (looser predicate than the conformance runner's; saved OCR shows the FES Home page, no error overlay); kit paths and SMMU counts unchanged; ledger KIT D25 FREE (baseline verified)",
+   "launches": {
+    "r1": {
+     "course1_p1_p2": "72.54 / 59.64",
+     "port2_held": "Player 2 at the Mr. Chip lorry, Player 1 at the brick wall",
+     "port1_held": "Player 1 at the lorry, Player 2 at the fence",
+     "back_to_title": true
+    },
+    "r2": {
+     "course1_p1_p2": "72.54 / 59.64",
+     "port2_held": "same as r1",
+     "port1_held": "same as r1",
+     "back_to_title": true
+    }
+   },
+   "result": "PASS: matches DE10 and VICE (course 1 72.54 / 59.64)"
+  },
+  "G3-lode1": {
+   "evidence": "/data/de25-c64-t1/corpus/runs/G3-lode1-20261129-073259",
+   "claimed": "2026-11-29T07:32:59+02:00",
+   "released": "2026-11-29T08:03:41+02:00",
+   "restore": "de25_restore.py passed; menu OCR (looser predicate than the conformance runner's; saved OCR shows the FES Home page, no error overlay); kit paths and SMMU counts unchanged; ledger KIT D25 FREE (baseline verified)",
+   "launches": {
+    "iso": "superseded Kikstart port-isolation script, as in the DE10 run",
+    "r1": {
+     "attract": "SCORE 1875 LEVEL 001 at the scripted grab (DE10 and VICE grabs: 2125)",
+     "fire": "MEN 005 LEVEL 001",
+     "ctrl_a": "MEN 004",
+     "ctrl_u": "level-end wipe, then LEVEL 002 SCORE 0 MEN 004",
+     "play_grabs": "18 of 19 play field; r1-p-011 blank between game over and the next game"
+    },
+    "r2": {
+     "attract": "SCORE 1875 LEVEL 001",
+     "fire": "MEN 005 LEVEL 001",
+     "ctrl_a": "MEN 004",
+     "ctrl_u": "level-end wipe, then LEVEL 002 SCORE 0 MEN 004",
+     "play_grabs": "18 of 19 play field; one shows the high-score table between game over and restart"
+    }
+   },
+   "result": "PASS: every declared check matches DE10 and VICE; the attract score differs only by grab timing"
+  },
+  "G3-mw3": {
+   "evidence": "/data/de25-c64-t1/corpus/runs/G3-mw3-20261129-080341",
+   "claimed": "2026-11-29T08:03:41+02:00",
+   "released": "2026-11-29T08:35:56+02:00",
+   "restore": "de25_restore.py passed; menu OCR (looser predicate than the conformance runner's; saved OCR shows the FES Home page, no error overlay); kit paths and SMMU counts unchanged; ledger KIT D25 FREE (baseline verified)",
+   "launches": {
+    "r1": {
+     "live_replace": "200, same session, generation 1 before and after, unit ready",
+     "live_eject": "200, same session, generation 1, unit empty",
+     "screens": "config, fastloader ON, loading picture, side-2 prompt, credits, difficulty, WHAT'S THIS ALL ABOUT?, play",
+     "play_grabs": "11 of 11 in the game"
+    },
+    "r2": {
+     "live_replace": "200, same session, generation 2 before and after, unit ready",
+     "live_eject": "200, same session, generation 2, unit empty",
+     "screens": "same as r1",
+     "play_grabs": "11 of 11 in the game"
+    }
+   },
+   "result": "PASS: matches DE10 and VICE"
+  }
+ },
+ "failed_attempts": {
+  "G-kik4, G-lode1, G-mw3 (05:26)": "core-only, no bundle install: the ROM-less /compatibility probe got INVALID_ARCHIVE at admission from J8G's baseline software; restored, FREE",
+  "G2-kik4, G2-lode1, G2-mw3 (05:28)": "probe removed: library entry creation got the same INVALID_ARCHIVE; restored, FREE. The G3 runs install the main bundle first"
+ },
+ "audio": {
+  "method": "MS2109 HDMI audio, 48 kHz, bit-exact (L == R in every sample). DE10 tools aud.py, audiogap.py, cadence.py unchanged; moving.py and gapdetail.py new",
+  "recording_vs_wall": {
+   "kik4": [
+    "-0.03%",
+    "-0.03%"
+   ],
+   "lode1": [
+    "-0.03%",
+    "-0.03%"
+   ],
+   "mw3": [
+    "-0.03%",
+    "-0.02%"
+   ]
+  },
+  "moving_seconds": {
+   "kik4": [
+    "900/1018",
+    "901/1017"
+   ],
+   "lode1": [
+    "115/758",
+    "111/758"
+   ],
+   "mw3": [
+    "740/911",
+    "741/910"
+   ]
+  },
+  "vice_reference": {
+   "kik4": "899/1015",
+   "lode1": "124/756",
+   "mw3": "751/914 (82.2%)"
+  },
+  "mw3_declared_tolerance": "active windows within 5 points of VICE: 81.2% against 82.2%, PASS by moving seconds",
+  "aud_py_active": {
+   "kik4": [
+    "900/1018",
+    "902/1017"
+   ],
+   "lode1": [
+    "741/758",
+    "633/758"
+   ],
+   "mw3": [
+    "911/911",
+    "910/910"
+   ]
+  },
+  "parked_dc": {
+   "lode1": "518 s over 50 levels (r1), 522 s over 53 levels (r2), -5484 to +5544 LSB",
+   "kik4": "none",
+   "mw3": "2 s, 1 level"
+  },
+  "de10_rule_dropouts": {
+   "kik4": [
+    31,
+    24
+   ],
+   "lode1": [
+    246,
+    281
+   ],
+   "mw3": [
+    23002,
+    21018
+   ]
+  },
+  "de10_rule_assessment": "not a transport measure on this capture: in mw3 94.9% / 94.8% start on a pulse edge (step >= 1000 LSB) and sit on an exactly flat pulse plateau; Kikstart's 11 title-music holds (~32 ms) recur at the same game time in both launches within 50 ms; the #2431 and #2432 conformance sid_tone captures (440 Hz triangle, ~4 s each) have no flagged run, where a transport fault at mw3's non-edge rate (~1.3/s) would show ~10",
+  "conclusion": "nothing found shows loss on the D25 audio path; recording length within 0.03% of wall time bounds net drift only; sample-level continuity against VICE not proven by an HDMI capture",
+  "core_finding": "no output high-pass in the package (c64_sid_output_filter only in the RESID_FILTER chain, off), so a held envelope with no waveform parks the output at a constant level; new since the DE10 record (#2128 changed the 6581 oscillator); needs core work and a reseal"
+ },
+ "video": {
+  "cadence": "not measurable: MS2109 captures at 30 fps",
+  "mw3_cadence_captures": "7200 frames at 30.0 fps each launch, 0 black frames"
+ }
+}

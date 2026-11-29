@@ -75,34 +75,34 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (func(), error) {
+func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*network.Interface, func(), error) {
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
-		return func() {}, err
+		return nil, func() {}, err
 	}
 	if !de25nano.NetworkEnabled() {
 		if provision != nil {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=ethernet-disabled")
 		}
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	// CNTPCT may repeat after cold reset. The physical target uses one fresh
 	// UUID for this boot, independent of the stable SD-provisioned target ID.
 	adapter := de25nano.NetworkAdapter()
 	if adapter != "" && provision == nil {
 		fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=pairing-required")
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	if adapter != "" {
 		// The first MENU frame has completed. A contained query cannot start
 		// DMA. Only an explicit unsupported reply permits local-only use.
 		available, err := maccontrol.Available(context.Background(), de25nano.FabricCPUTransport{}, programNetworkBootOwner)
 		if err != nil {
-			return func() {}, err
+			return nil, func() {}, err
 		}
 		if !available {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=mac-supplier-unavailable")
-			return func() {}, nil
+			return nil, func() {}, nil
 		}
 	}
 	bootID := programCardBootID
@@ -115,7 +115,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 		if bootID == "" {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=boot-entropy-unavailable")
 			if adapter != "" {
-				return func() {}, nil
+				return nil, func() {}, nil
 			}
 			provision = nil
 		}
@@ -155,7 +155,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 		return controller, err
 	})
 	if err != nil {
-		return func() {}, err
+		return nil, func() {}, err
 	}
 
 	var cleanups []func()
@@ -169,7 +169,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 		if err := iface.EnableIRQ(g); err != nil {
 			if !errors.Is(err, gic.ErrUnsupported) {
 				runCleanups()
-				return func() {}, err
+				return nil, func() {}, err
 			}
 		} else {
 			cleanups = append(cleanups, func() { iface.DisableIRQ(g) })
@@ -189,6 +189,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 			fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", spec.SNTPServer, err)
 		} else {
 			programWallClock = rtc.NewClock(res.Time, nil)
+			de25nano.SyncWallTime(res.Time)
 			if programClockTarget != nil {
 				programClockTarget.SetClock(programWallClock.Now)
 			}
@@ -287,7 +288,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 	}
 	if err = publish(iface); err != nil {
 		runCleanups()
-		return func() {}, err
+		return nil, func() {}, err
 	}
 	cleanups = append(cleanups, withdraw)
 	if spec.DHCP && adapter != "" && provision != nil {
@@ -295,8 +296,8 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (f
 			withdraw, publish, func(err error) { fmt.Printf("FES_NATIVE_AGENT_UNAVAILABLE reason=dhcp-reacquisition err=%q\n", err) })
 		if err != nil {
 			runCleanups()
-			return func() {}, err
+			return nil, func() {}, err
 		}
 	}
-	return runCleanups, nil
+	return iface, runCleanups, nil
 }
