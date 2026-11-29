@@ -1,7 +1,10 @@
 // Check the guest-visible words and both directions of additional OPB allocation.
 module fes_holly_bin_tb;
-    logic clk = 0, reset=1, init=0, continuation=0;
-    always #5 clk <= !clk;
+    logic clk, reset=1, init=0, continuation=0;
+    initial begin
+        clk = 0;
+        forever #5 clk = !clk;
+    end
     logic [22:0] ol_base='h1020, ol_limit, isp_base='h400, isp_limit='hfff, opb_init='h1800;
     logic [5:0] clip_x=0, clip_y=0;
     logic [20:0] alloc;
@@ -15,14 +18,18 @@ module fes_holly_bin_tb;
     logic [22:0] address;
     logic [31:0] wdata,rdata;
     logic [31:0] ram[2048];
-    int cycles=0;
+    int cycles;
     assign ready=cycles%4!=0;
     assign rdata=ram[address[12:2]];
     assign vertex_word=32'h12340000 | (32'(read_vertex)<<8) | 32'(read_field);
     wire unused_fields = &{1'b0,progress,address};
     always_ff @(posedge clk) begin
-        cycles <= cycles+1;
-        assert (cycles<20000);
+        if (reset)
+            cycles <= 0;
+        else begin
+            cycles <= cycles+1;
+            assert (cycles<20000);
+        end
         if (valid && ready && write) ram[address[12:2]] <= wdata;
     end
     fes_holly_bin dut (.*);
