@@ -163,8 +163,8 @@ changing how Quartus runs, so this record stops here.
   2026-11-29 reseal (#2436) is sealed by its own Kit D25 run.
 - Keeping a plan snapshot as a build input wouldn't help: the placer varies
   from one snapshot.
-- If a later Quartus Pro release or an Altera fitter option makes the plan
-  stage deterministic, re-run `fes2182-planonce3.sh` and the detfit controls
+- If a later Quartus Pro release or an Altera fitter option might make the
+  place stage repeat, re-run `fes2182-planonce3.sh` and the detfit controls
   against it.
 
 The kept reports and logs are on chip-30x0-ai-dev under

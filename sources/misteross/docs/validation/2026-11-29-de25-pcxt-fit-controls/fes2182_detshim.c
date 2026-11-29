@@ -4,8 +4,10 @@
  *    fixed epoch and advances by a fixed step per call (process-wide counter);
  *  - getrandom/getentropy fill zeros;
  *  - open/openat/fopen of /dev/urandom or /dev/random open /dev/zero.
- * Thread interleaving can still reorder clock calls; that is what the
- * single-CPU control tests separately. */
+ * Known limit (superseded by fes2182_detshim3.c): the counter is process-wide,
+ * so it pins the set of clock values but not which thread gets which value;
+ * thread interleaving still decides that, even on one CPU. The record treats
+ * v1/v2 runs only as clock-set controls and repeats the key test under v3. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>

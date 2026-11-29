@@ -8,7 +8,7 @@ D=/data/projects/fes-2182/fit-planonce3; L=$D/results.txt; WORK=$D/work
 Q=/data/altera_pro/26.3/quartus/bin
 SHIM=/data/projects/fes-2182/shim/fes2182_detshim3.so
 export LM_LICENSE_FILE=$HOME/.altera.quartus/quartus2_lic.dat QUARTUS_ROOTDIR=/data/altera_pro/26.3/quartus
-mkdir -p $D
+mkdir -p $D; rm -f $L   # one run per results file
 norm(){ grep -v -E '[0-9]{2}:[0-9]{2}:[0-9]{2}|Elapsed|elapsed|CPU|Peak|Memory|took|process ID|Total time' "$1" | sed -E 's/ +/ /g'; }
 fresh(){ rm -rf $WORK; cp -a $SRC $WORK
   sed -i -E "s/^set_global_assignment -name NUM_PARALLEL_PROCESSORS .*/set_global_assignment -name NUM_PARALLEL_PROCESSORS 1/" $WORK/golden_top.qsf

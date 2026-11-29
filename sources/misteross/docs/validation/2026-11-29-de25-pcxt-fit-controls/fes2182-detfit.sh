@@ -9,7 +9,7 @@ Q=/data/altera_pro/26.3/quartus/bin
 SHIM=${SHIM:-/data/projects/fes-2182/shim/fes2182_detshim.so}
 export LM_LICENSE_FILE=$HOME/.altera.quartus/quartus2_lic.dat QUARTUS_ROOTDIR=/data/altera_pro/26.3/quartus
 npp=${NPP:-1}
-mkdir -p $D
+mkdir -p $D; rm -f $L   # one run per OUT directory
 norm(){ grep -v -E '[0-9]{2}:[0-9]{2}:[0-9]{2}|Elapsed|elapsed|CPU|Peak|Memory|took|process ID|Total time' "$1" | sed -E 's/ +/ /g'; }
 for i in ${REPS:-1 2 3 4}; do
   rm -rf $W; cp -a $SRC $W

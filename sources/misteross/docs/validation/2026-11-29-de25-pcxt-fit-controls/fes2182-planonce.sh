@@ -2,13 +2,16 @@
 # fes2182-planonce.sh: #2182 — is the variation in plan alone? Plan 4x (fingerprint the
 # plan report), then place 4x from one fixed plan snapshot (fingerprint place).
 # Shim v2, NPP=1, one CPU, ASLR off: the same controls as fit-detshim2-cpu1.
+# Known limits (superseded by fes2182-planonce3.sh): each place copy runs at a
+# different path (place-1..4), and shim v2's clock is process-wide. The record
+# reports this run as a first try only.
 set -u
 SRC=/data/projects/fes-de25-pc386/d12/A6-pcxt/signoff/combined/hps/project
 D=/data/projects/fes-2182/fit-planonce; L=$D/results.txt
 Q=/data/altera_pro/26.3/quartus/bin
 SHIM=/data/projects/fes-2182/shim/fes2182_detshim2.so
 export LM_LICENSE_FILE=$HOME/.altera.quartus/quartus2_lic.dat QUARTUS_ROOTDIR=/data/altera_pro/26.3/quartus
-mkdir -p $D
+mkdir -p $D; rm -f $L   # one run per results file
 norm(){ grep -v -E '[0-9]{2}:[0-9]{2}:[0-9]{2}|Elapsed|elapsed|CPU|Peak|Memory|took|process ID|Total time' "$1" | sed -E 's/ +/ /g'; }
 fresh(){ rm -rf $1; cp -a $SRC $1
   sed -i -E "s/^set_global_assignment -name NUM_PARALLEL_PROCESSORS .*/set_global_assignment -name NUM_PARALLEL_PROCESSORS 1/" $1/golden_top.qsf
