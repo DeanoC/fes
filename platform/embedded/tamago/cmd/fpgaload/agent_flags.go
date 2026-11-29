@@ -22,6 +22,7 @@ var (
 	expectedAgentInstance             string
 	expectedAgentHost                 string
 	expectedAgentOTA                  string
+	expectedAgentPackages             string
 )
 
 func parseProgramAgentSpec() (agentapi.StartupSpec, bool, error) {
@@ -33,6 +34,7 @@ func parseProgramAgentSpec() (agentapi.StartupSpec, bool, error) {
 		MDNSInstance:         expectedAgentInstance,
 		MDNSHost:             expectedAgentHost,
 		OTA:                  expectedAgentOTA,
+		Packages:             expectedAgentPackages,
 	})
 }
 
@@ -52,6 +54,9 @@ func prepareProgramAgent(writable bool) error {
 	}
 	if spec.OTA && !writable {
 		return errors.New("native agentapi OTA endpoints require an explicit writable storage plan")
+	}
+	if spec.Packages && !writable {
+		return errors.New("native agentapi package store requires an explicit writable storage plan")
 	}
 	return nil
 }
