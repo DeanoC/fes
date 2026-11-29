@@ -472,4 +472,41 @@ func TestFATPackageStoreEdgeCasesAndLauncherErrors(t *testing.T) {
 	if st, apiErr := launcher.Launch(ctx, targethttp.LaunchRequest{CoreID: "fes.pong", PackageID: inspA.PackageID}); apiErr != nil || st.State != protocol.StateActive {
 		t.Fatalf("second launch after rollback failed: status=%+v err=%+v", st, apiErr)
 	}
+
+	// Verify Service with nil Packages returns 503 CORE_PACKAGE_STORE_UNAVAILABLE rather than panicking.
+	linkSrv, linkCli, macSrv, _, cleanup := setupTestLinkPair(t)
+	defer cleanup()
+	noPkgSvc, err := agentapi.NewService(agentapi.ServiceConfig{
+		Endpoint:             agentapi.NewLinkEndpoint(linkSrv, macSrv),
+		Port:                 19097,
+		AllowUnauthenticated: true,
+		Controller:           agentapi.NewStateController(agentapi.StateControllerConfig{Board: "test"}),
+	})
+	if err != nil {
+		t.Fatalf("NewService(nil Packages): %v", err)
+	}
+	if err := noPkgSvc.Start(ctx); err != nil {
+		t.Fatalf("Start(nil Packages): %v", err)
+	}
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stopCancel()
+		_ = noPkgSvc.Stop(stopCtx)
+	}()
+	httpClient, err := network.NewHTTPClient(linkCli, network.TransportConfig{
+		DialTimeout:           3 * time.Second,
+		ResponseHeaderTimeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient: %v", err)
+	}
+	defer httpClient.CloseIdleConnections()
+	resp, err := httpClient.Get("http://192.0.2.10:19097/v1/core-packages")
+	if err != nil {
+		t.Fatalf("GET /v1/core-packages without store: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("GET /v1/core-packages without store = %d, want 503", resp.StatusCode)
+	}
 }

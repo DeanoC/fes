@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
@@ -72,19 +73,18 @@ func startProgramAgent(
 		fmt.Printf("FES_NATIVE_OTA_READY active_slot=%s phase=%s generation=%d\n", st.ActiveSlot, st.Phase, st.Generation)
 	}
 
-	var pkgStore *agentapi.FATPackageStore
+	var pkgStore targethttp.PackageStore
 	if spec.Packages {
 		if writableFS == nil {
 			return func() {}, errors.New("native agentapi package store requires writable storage")
 		}
-		pkgCtx, pkgCancel := context.WithTimeout(ctx, 5*time.Second)
-		pkgStore, err = agentapi.OpenFATPackageStore(pkgCtx, writableFS, agentapi.FATPackageStoreConfig{})
-		pkgCancel()
+		openedStore, err := agentapi.OpenFATPackageStore(ctx, writableFS, agentapi.FATPackageStoreConfig{})
 		if err != nil {
 			return func() {}, fmt.Errorf("open native core package store: %w", err)
 		}
-		pkgStats := pkgStore.Stats()
+		pkgStats := openedStore.Stats()
 		fmt.Printf("FES_NATIVE_PACKAGES_READY packages=%d selections=%d\n", pkgStats.Packages, pkgStats.Selections)
+		pkgStore = openedStore
 	}
 
 	ctrl := agentapi.NewStateController(agentapi.StateControllerConfig{

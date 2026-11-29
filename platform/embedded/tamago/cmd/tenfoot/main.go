@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"errors"
+	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
@@ -466,16 +467,15 @@ func run() (result error) {
 		if gicActive {
 			diagGIC = g
 		}
-		var pkgStore *agentapi.FATPackageStore
+		var pkgStore targethttp.PackageStore
 		if config.AgentPackages {
-			pkgCtx, pkgCancel := context.WithTimeout(ctx, 5*time.Second)
-			pkgStore, err = agentapi.OpenFATPackageStore(pkgCtx, volume, agentapi.FATPackageStoreConfig{})
-			pkgCancel()
+			openedStore, err := agentapi.OpenFATPackageStore(ctx, volume, agentapi.FATPackageStoreConfig{})
 			if err != nil {
 				return fmt.Errorf("open core package store: %w", err)
 			}
-			pkgStats := pkgStore.Stats()
+			pkgStats := openedStore.Stats()
 			fmt.Printf("FES_PACKAGES_READY packages=%d selections=%d\n", pkgStats.Packages, pkgStats.Selections)
+			pkgStore = openedStore
 		}
 		agentCtrl := agentapi.NewStateController(agentapi.StateControllerConfig{
 			Board:   board.Name,
