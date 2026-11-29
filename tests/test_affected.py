@@ -248,6 +248,16 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
 
+    def test_dreamcast_sources_select_the_combined_simulation(self):
+        for path in ('cores/fes-common/rtl/sh4/fes_sh4.sv',
+                     'cores/fes-common/rtl/holly/fes_holly_ta.sv',
+                     'boards/de25nano/dreamcast/build.py'):
+            with self.subTest(path=path):
+                result = plan(['sources/misteross/' + path])
+                self.assertEqual(result['cores'], ['sh4'])
+                self.assertEqual({lane for lane, selected in result['lanes'].items() if selected},
+                                 {'parent', 'fpga'})
+
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',
                      'boards/de25nano/x87/timing.tcl',

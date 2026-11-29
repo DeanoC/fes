@@ -329,6 +329,8 @@ def fpga_cores(path):
             return ('de25-ramtest', 'spectrum', 'atari-st', 'pcxt'), 'shared DE25 board SDRAM controller'
         if parts[2:4] == ('producers', 'build_ramtest_package.py'):
             return ('de25-ramtest',), 'DE25 managed RAM tester producer'
+        if parts[2] == 'dreamcast':
+            return ('sh4',), 'DE25 Dreamcast SH-4 and Holly simulation'
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
         if len(parts) >= 4 and parts[2] == 'producers':
@@ -418,8 +420,8 @@ def fpga_cores(path):
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
         return ('ramtest',), 'shared HPS DDR guard simulation'
-    if parts[:4] == ('cores', 'fes-common', 'rtl', 'sh4'):
-        return ('sh4',), 'standalone SH-4 integer simulation'
+    if parts[:3] == ('cores', 'fes-common', 'rtl') and parts[3:4] in {('sh4',), ('holly',)}:
+        return ('sh4',), 'Dreamcast SH-4 and Holly simulation'
     if len(parts) >= 3 and parts[0] == 'cores':
         # The x87 arithmetic backend is i386 RTL -- fes_i386_x87
         # instantiates fes_x87_core -- but the
