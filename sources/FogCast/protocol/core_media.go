@@ -55,7 +55,7 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 		maximum := mediaStreamProfileMaximum(descriptor.Target.ProgrammingProfile)
 		minimum := int64(1)
 		if descriptor.Target.ProgrammingProfile == "mister-gameboy-v1" {
-			minimum = maximum
+			minimum = 32 << 10
 		}
 		return append(result, CoreMediaCapability{Role: "blob", Format: "raw", MinBytes: minimum,
 			MaxBytes: maximum, Interface: MediaStreamInterface(),

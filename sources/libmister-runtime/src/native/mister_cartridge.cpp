@@ -31,10 +31,16 @@ void ObserveVideo(Spi& spi, const char* core, const char* phase, std::uint64_t d
 
 }
 
+bool IsGameBoyMbc1BatteryCartridge(const std::vector<std::uint8_t>& bytes)
+{
+	return bytes.size() == kGameBoyMbc1RomBytes && !(bytes[0x143] & 0x80) &&
+		bytes[0x147] == 0x03 && bytes[0x148] == 0x01 && bytes[0x149] == 0x02;
+}
+
 void MisterCartridgeDriver::BeginSession()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	identified_ = cartridge_loaded_ = transfer_failed_ = false;
+	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = false;
 }
 
 const char* MisterCartridgeDriver::CoreName() const
@@ -47,18 +53,18 @@ const char* MisterCartridgeDriver::CoreName() const
 	return "";
 }
 
-Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline)
+Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline, std::uint32_t flags)
 {
 	// The bundled Game Boy boot ROM provides a short boot path for diagnostics.
 	const std::uint16_t fast_boot = cartridge_ == MisterCartridge::gameboy ? 0x0400 : 0;
-	return spi_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(reset), 0, fast_boot, 0, 0, 0, 0, 0},
+	return spi_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(flags | reset), std::uint16_t(flags >> 16), fast_boot, 0, 0, 0, 0, 0},
 		nullptr, deadline);
 }
 
 CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	identified_ = cartridge_loaded_ = transfer_failed_ = false;
+	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = false;
 	Error error = spi_.SynchronizeCore(deadline);
 	std::vector<std::uint16_t> request(11), response;
 	request[0] = 0x14;
@@ -110,17 +116,17 @@ CoreDriverResult MisterCartridgeDriver::Start(const CoreDriverContext&, std::uin
 
 Error MisterCartridgeDriver::TransferBackup(bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
 {
-	for (unsigned sector = 0; sector < 128; ++sector) {
+	for (unsigned sector = 0; sector < image.size() / 512; ++sector) {
 		std::vector<std::uint16_t> status;
 		Error error;
 		do {
 			error = spi_.Exchange(kUserIoTarget, {0x16, 0, 0, 0}, &status, deadline);
 			if (!error.ok()) return error;
 			if (status.size() != 4 || !(status[0] & 0x8000))
-				return {ErrorCode::io_failed, "invalid Mega Drive backup status"};
+				return {ErrorCode::io_failed, "invalid cartridge backup status"};
 		} while (!(status[0] & 3));
 		if ((status[0] & 0x3f) != (load ? 1 : 2) || status[2] != sector || status[3] != 0)
-			return {ErrorCode::io_failed, "unexpected Mega Drive backup sector"};
+			return {ErrorCode::io_failed, "unexpected cartridge backup sector"};
 
 		std::vector<std::uint16_t> words(257), reply;
 		words[0] = load ? 0x17 : 0x18;
@@ -133,7 +139,7 @@ Error MisterCartridgeDriver::TransferBackup(bool load, std::vector<std::uint8_t>
 		if (!error.ok()) return error;
 		if (!load) {
 			if (reply.size() != words.size())
-				return {ErrorCode::io_failed, "incomplete Mega Drive backup sector"};
+				return {ErrorCode::io_failed, "incomplete cartridge backup sector"};
 			for (unsigned w = 0; w < 256; ++w) {
 				image[base+2*w] = reply[w+1];
 				image[base+2*w+1] = reply[w+1] >> 8;
@@ -146,9 +152,12 @@ Error MisterCartridgeDriver::TransferBackup(bool load, std::vector<std::uint8_t>
 Error MisterCartridgeDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (cartridge_ != MisterCartridge::megadrive || !image || !cartridge_loaded_) return {ErrorCode::save_failed, "no running cartridge"};
-	std::vector<std::uint8_t> snapshot(BackupBytes);
-	Error error = spi_.Exchange(kUserIoTarget, {0x1e, 0, 2}, nullptr, deadline);
+	const bool gameboy = cartridge_ == MisterCartridge::gameboy;
+	const auto expected = gameboy ? kGameBoyBackupBytes : BackupBytes;
+	if (!image || !cartridge_loaded_ || !backup_mounted_)
+		return {ErrorCode::save_failed, "no running battery-backed cartridge"};
+	std::vector<std::uint8_t> snapshot(expected);
+	Error error = Status(false, deadline, gameboy ? 1u << 10 : 1u << 17);
 	if (error.ok()) error = TransferBackup(false, snapshot, deadline);
 	const Error cleared = Status(false, deadline);
 	if (!error.ok()) return error;
@@ -171,14 +180,17 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	if (cartridge_loaded_) return {ErrorCode::invalid_request, "cartridge already loaded"};
 	const bool gameboy = cartridge_ == MisterCartridge::gameboy;
 	const bool wide = cartridge_ != MisterCartridge::master_system;
-	if (backup && (cartridge_ != MisterCartridge::megadrive || backup->size() != BackupBytes))
-		return {ErrorCode::invalid_request, "invalid Mega Drive backup size"};
+	if (backup && (cartridge_ == MisterCartridge::master_system ||
+		backup->size() != (gameboy ? kGameBoyBackupBytes : BackupBytes)))
+		return {ErrorCode::invalid_request, "invalid cartridge backup size"};
 	if (bytes.empty())
 		return {ErrorCode::invalid_request, "empty MiSTer cartridge"};
-	// Only the fixed 32 KiB monochrome ROM-only cartridge is admitted here.
-	if (gameboy && (bytes.size() != 32768 || (bytes[0x143] & 0x80) ||
-		bytes[0x147] != 0 || bytes[0x148] != 0 || bytes[0x149] != 0))
-		return {ErrorCode::invalid_request, "expected a 32 KiB monochrome Game Boy ROM-only cartridge"};
+	if (gameboy) {
+		const bool rom_only = bytes.size() == kGameBoyRomOnlyBytes && !(bytes[0x143] & 0x80) &&
+			bytes[0x147] == 0 && bytes[0x148] == 0 && bytes[0x149] == 0;
+		if ((backup && !IsGameBoyMbc1BatteryCartridge(bytes)) || (!backup && !rom_only))
+			return {ErrorCode::invalid_request, "expected a monochrome 32 KiB ROM or a bound 64 KiB MBC1 cartridge with 8 KiB battery RAM"};
+	}
 	// GBC is the first extension in the Game Boy slot and GB is the second.
 	const std::uint16_t index = gameboy ? 0x41 : 1;
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
@@ -199,7 +211,7 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
 	if (error.ok() && backup) {
-		error = spi_.Exchange(kUserIoTarget, {0x1d, 0, 1, 0, 0}, nullptr, deadline);
+		error = spi_.Exchange(kUserIoTarget, {0x1d, std::uint16_t(backup->size()), std::uint16_t(backup->size() >> 16), 0, 0}, nullptr, deadline);
 		if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1c, 1}, nullptr, deadline);
 	}
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
@@ -207,6 +219,7 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	if (error.ok()) ObserveVideo(spi_, CoreName(), "before_release", deadline);
 	if (error.ok()) error = Status(false, deadline);
 	cartridge_loaded_ = error.ok();
+	backup_mounted_ = cartridge_loaded_ && backup != nullptr;
 	transfer_failed_ = !error.ok();
 	return error;
 }

@@ -10,10 +10,11 @@ import argparse
 from pathlib import Path
 
 
-def diagnostic():
+def diagnostic(battery=False):
     code = bytearray()
     labels = {}
     branches = []
+    jumps = []
 
     def emit(*values):
         code.extend(values)
@@ -24,6 +25,10 @@ def diagnostic():
     def jr(opcode, label):
         emit(opcode, 0)
         branches.append((len(code) - 1, label))
+
+    def jp(opcode, label):
+        emit(opcode, 0, 0)
+        jumps.append((len(code) - 2, label))
 
     def ldh(port, value):
         emit(0x3E, value, 0xE0, port)
@@ -71,6 +76,11 @@ def diagnostic():
     ldh(0x13, 0xD6)
     ldh(0x14, 0x86)  # duty 50%, about 440 Hz on both channels
 
+    if battery:
+        # Prove a bank beyond the first 32 KiB is readable before saving.
+        emit(0x3E, 2, 0xEA, 0x00, 0x20, 0xFA, 0x00, 0x40, 0xE0, 0x80)
+        emit(0x3E, 0x0A, 0xEA, 0x00, 0x00)  # MBC1 RAM enable
+
     mark("wait_visible")
     emit(0xF0, 0x44, 0xFE, 144)
     jr(0x30, "wait_visible")
@@ -88,16 +98,48 @@ def diagnostic():
         mark(f"released_{group}")
         emit(0x23, 0x23, 0xCB, 0x39, 0x05)
         jr(0x20, f"paint_{group}")
-    jr(0x18, "wait_visible")
+    if battery:
+        # The two bottom indicators retain the results after button release.
+        # A writes the signature. B checks it without writing cartridge RAM.
+        markers = ((0xA010, 0x6D), (0xA011, 0xB3), (0xBFFE, 0x29), (0xBFFF, 0xC5))
+        emit(0xF0, 0x80, 0xFE, 0xA7)
+        jp(0xC2, "wait_visible")
+        emit(0xF0, 0, 0xCB, 0x47)  # A is active low in the button group
+        jr(0x20, "check_b")
+        for address, value in markers:
+            emit(0x3E, value, 0xEA, address & 255, address >> 8)
+        emit(0x3E, 2, 0xEA, 0xE6, 0x99)
+        mark("check_b")
+        emit(0xF0, 0, 0xCB, 0x4F)
+        jp(0xC2, "wait_visible")
+        for address, value in markers:
+            emit(0xFA, address & 255, address >> 8, 0xFE, value)
+            jr(0x20, "invalid_save")
+        emit(0x3E, 2)
+        jr(0x18, "show_save_check")
+        mark("invalid_save")
+        emit(0x3E, 3)
+        mark("show_save_check")
+        emit(0xEA, 0xE8, 0x99)
+        jp(0xC3, "wait_visible")
+    else:
+        jr(0x18, "wait_visible")
 
     for offset, label in branches:
         relative = labels[label] - offset - 1
         assert -128 <= relative <= 127
         code[offset] = relative & 255
 
-    rom = bytearray(32768)
+    for offset, label in jumps:
+        code[offset:offset + 2] = (0x150 + labels[label]).to_bytes(2, "little")
+
+    rom = bytearray(65536 if battery else 32768)
     rom[0x100:0x104] = bytes([0x00, 0xC3, 0x50, 0x01])
     rom[0x134:0x13F] = b"FES DMG A/V"
+    if battery:
+        rom[0x134:0x13F] = b"FES MBC1 AV"
+        rom[0x147:0x14A] = bytes([3, 1, 2])  # MBC1+RAM+battery, 64 KiB ROM, 8 KiB RAM
+        rom[0x8000] = 0xA7
     rom[0x14D] = (-sum(rom[0x134:0x14D]) - 25) & 255
     rom[0x150:0x150 + len(code)] = code
     checksum = sum(rom) & 65535
@@ -108,4 +150,6 @@ def diagnostic():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.parse_args().output.write_bytes(diagnostic())
+    parser.add_argument("--battery", action="store_true", help="build the MBC1 battery RAM diagnostic")
+    args = parser.parse_args()
+    args.output.write_bytes(diagnostic(args.battery))

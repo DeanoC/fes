@@ -14,6 +14,7 @@
 #include "native/ata_disk.hpp"
 #include "native/core_data.hpp"
 #include "native/media_data.hpp"
+#include "native/mister_cartridge.hpp"
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/pc386_machine.hpp"
@@ -244,7 +245,6 @@ Error CoreIoError(Error error, const char* phase = "transport")
 // Standard linear 68000 cartridge address window, without bank switching.
 constexpr std::uint32_t kMegaDriveCartridgeBytes = 4u << 20;
 constexpr std::uint32_t kSmsCartridgeBytes = 512u << 10;
-constexpr std::uint32_t kGameBoyCartridgeBytes = 32u << 10;
 
 InputRecipe GamepadRecipe(ProgrammingProfile profile)
 {
@@ -1229,7 +1229,7 @@ Capabilities NativeHardware::capabilities() const
 					// The streaming ABI advertises its transport minimum.
 					// The cartridge size is enforced when loading the payload.
 					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-					result.media_stream.max_bytes = gameboy ? kGameBoyCartridgeBytes :
+					result.media_stream.max_bytes = gameboy ? kGameBoyMbc1RomBytes :
 						(sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes);
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
@@ -1352,15 +1352,15 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	const bool gameboy = gameboy_driver_ && active_driver_ == gameboy_driver_;
 	const bool mister_cartridge = megadrive || sms || gameboy;
 	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
-	if (!cartridge.game_id.empty() && (!megadrive || active_package_->info().descriptor.core.id != "mister.megadrive"))
-		return {ErrorCode::invalid_request, "library cartridge requires Mega Drive", "media_data"};
+	if (!cartridge.game_id.empty() && !megadrive && !gameboy)
+		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
 	if (!mister_cartridge && !driver)
 		return {ErrorCode::unsupported_interface, "computer stream is not active", "request"};
 	MediaStreamInfo info{};
 	Error error;
 	if (mister_cartridge) {
-		info.minimum = gameboy ? kGameBoyCartridgeBytes : 1;
-		info.maximum = gameboy ? kGameBoyCartridgeBytes : (sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes);
+		info.minimum = gameboy ? kGameBoyRomOnlyBytes : 1;
+		info.maximum = gameboy ? kGameBoyMbc1RomBytes : (sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes);
 	} else {
 		error = driver->StreamInfo(&info);
 	}
@@ -1385,18 +1385,20 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
 		// RA F8 20 denotes ordinary battery-backed, odd-byte parallel SRAM.
 		// EEPROM and other mapper-specific formats require their own admission.
-		if (bytes.size() < 0x1bc || bytes[0x1b0] != 'R' || bytes[0x1b1] != 'A' ||
-			bytes[0x1b2] != 0xf8 || bytes[0x1b3] != 0x20)
+		const bool battery = gameboy ? IsGameBoyMbc1BatteryCartridge(bytes) :
+			bytes.size() >= 0x1bc && bytes[0x1b0] == 'R' && bytes[0x1b1] == 'A' &&
+			bytes[0x1b2] == 0xf8 && bytes[0x1b3] == 0x20;
+		if (!battery)
 			return active_driver_->LoadMedia(bytes, deadline);
 
-		const MediaDataIdentity id{"mister.megadrive", cartridge.game_id, cartridge.base_media_id, 0};
+		const MediaDataIdentity id{active_package_->info().descriptor.core.id, cartridge.game_id, cartridge.base_media_id, 0};
 		std::unique_ptr<MediaDataFile> file;
 		MediaDiskRecord record;
 		error = MediaDataFile::Open(cartridge.data_root, id, &file);
 		if (error.ok()) error = file->Read(&record);
 		if (error.ok()) error = file->CheckWritable();
 		if (!error.ok()) return error;
-		if (record.revision == "absent") record.bytes.assign(kMegaDriveBackupBytes, 0xff);
+		if (record.revision == "absent") record.bytes.assign(gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes, 0xff);
 		error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
 		if (error.ok()) {
 			cartridge_backup_ = std::move(file);

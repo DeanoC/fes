@@ -1495,6 +1495,10 @@ application package supports one controller and raw SMS cartridges up to
 
 The `mister-gameboy-v1` profile pins the upstream Gameboy_20260603 RBF.
 The shared MiSTer cartridge driver checks the GAMEBOY identity and holds
-reset while sending the 32 KiB monochrome ROM-only cartridge to the
-word-wide Game Boy file slot. The core's bundled boot ROM uses fast boot.
+reset while sending a 32 KiB monochrome ROM-only cartridge or the 64 KiB MBC1
+battery cartridge to the word-wide Game Boy file slot. The bundled boot ROM
+uses fast boot. The MBC1 path binds 8 KiB of cartridge RAM to the library
+game and ROM digest. It mounts a writable virtual image while downloading,
+restores RAM before releasing reset, and captures it on Stop before returning
+to MENU. The Game Boy save trigger is separate from the Mega Drive trigger.
 The driver maps A, B, Select, Start and the D-pad. Stop restores native MENU.

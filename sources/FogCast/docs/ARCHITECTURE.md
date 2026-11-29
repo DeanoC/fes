@@ -350,8 +350,9 @@ The experimental MiSTer Master System profile accepts a pinned upstream RBF
 and routes raw SMS cartridges through the same generation-bound library stream.
 The runtime uses the upstream byte-wide file port and maps Fire 1, Fire 2 and
 Pause to A, B and Start.
-The experimental MiSTer Game Boy package accepts a 32 KiB monochrome ROM-only
-cartridge through the library stream and uses the upstream core’s bundled boot ROM.
+The experimental MiSTer Game Boy package accepts monochrome 64 KiB MBC1
+battery cartridges or 32 KiB ROM-only cartridges through the library stream.
+It uses the upstream core’s bundled boot ROM.
 The kit host uses an agent-held local grant, available only to authenticated
 loopback requests. The agent gives that grant a ten-minute expiry window, so
 the game survives a host restart while the agent remains running. A restarted
@@ -4193,14 +4194,13 @@ capabilities. Application controller ports and keypads compose with either
 media transport; they do not change the selected transport or its size limit.
 A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
-uses the explicit stream transport. Its offline declared safe range is
-1..32768 bytes (32 KiB), not the host's 32 MiB import capacity. The one
-exception is the pinned `mister-megadrive-v1` programming profile, whose
-declared range is 1..4194304 bytes (4 MiB) for linear cartridges. The limit
-follows the package's programming profile, never its core ID; every other
-profile keeps the 32 KiB guarantee. No core-ID allowlist selects this behavior. Unknown stream versions do not widen legacy
-delivery. The raw `core-media PATH` CLI and its host development endpoint
-retain their original 16 KiB limit.
+uses the explicit stream transport. The default library range is 1..32768
+bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
+1..524288 bytes for Master System, and 32768..65536 bytes for Game Boy.
+Game Boy library launches bind the ROM digest and game ID for battery RAM.
+The runtime checks the exact cartridge header and ROM length. Unknown
+stream versions do not widen legacy delivery. The raw `core-media PATH`
+CLI and its host development endpoint retain their original 16 KiB limit.
 
 Stream delivery uses authenticated target `POST /v1/development/media-stream`
 with fixed `Content-Length`, `application/octet-stream`, package/generation
@@ -4220,9 +4220,8 @@ activation. Status snapshots deep-copy it so callers cannot mutate retained
 media admission through a returned capability pointer. Admission
 requires min=1, max=32768..33554432, chunk=512 and both active interfaces;
 missing or invalid observation fails closed. FogCast still caps selection and
-delivery at the declared guarantee even if an endpoint reports more: 32768
-bytes by default, or 4194304 bytes (4 MiB) for the pinned `mister-megadrive-v1`
-profile. The effective limit is the smaller of that profile guarantee and the
+delivery at the profile maximum even if an endpoint reports more. The
+effective limit is the smaller of the declared profile limit and the
 endpoint's observed maximum.
 The runtime owns the actual endpoint query and physical transaction. Generated
 constants live in `protocol/internal/generated/fes_simple_computer.go`, retaining
