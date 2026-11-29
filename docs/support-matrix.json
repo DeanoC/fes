@@ -2378,11 +2378,10 @@
           }
         },
         "issues": [
-          2042,
-          2437
+          2042
         ],
         "proven": "exact-main (`e40c41731`) Quartus Pro 26.3 `520st` package (`aad66eed...`, `.fcore` SHA-256 `2f42ff77...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus twice: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified (`docs/validation/2026-11-29-de25-atari-st-game-acceptance/`).",
-        "missing": "cycle-equal ROM timing: TOS in SDRAM costs one bus slot per ROM access against the DE10 (#2437, measured in #2438); a long board SDRAM run, which waits on F6; the audio-clock review (F5)."
+        "missing": "a long board SDRAM run, which waits on F6; the audio-clock review (F5)."
       },
       {
         "label": "C64",
