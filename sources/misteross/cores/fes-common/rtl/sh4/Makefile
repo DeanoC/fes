@@ -74,3 +74,13 @@ gdrom-read-test: bios-lpddr4-model
 	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_read.o" gdrom_read.s
 	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_read.o" "$(BUILD)/gdrom_read.bin"
 	python3 gdrom_read_test.py "$(BUILD)" "$(CROSS_COMPILE)nm"
+
+GDROM_ISO_TOOL ?= genisoimage
+GDROM_BOOT_CYCLES ?= 7000000000
+.PHONY: gdrom-boot-test
+gdrom-boot-test: bios-lpddr4-model
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_boot_payload.o" gdrom_boot_payload.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_boot_payload.o" "$(BUILD)/gdrom_boot_payload.bin"
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_bootstrap.o" gdrom_bootstrap.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_bootstrap.o" "$(BUILD)/gdrom_bootstrap.bin"
+	$(PYTHON) gdrom_boot_test.py "$(BUILD)" "$(BIOS_ROM)" --iso-tool "$(GDROM_ISO_TOOL)" --cycles "$(GDROM_BOOT_CYCLES)"

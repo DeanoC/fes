@@ -566,10 +566,27 @@ int main(int argc, char** argv) {
     uint64_t rom_reads = 0;
     uint64_t ram_writes = 0;
     BiosGdrom gdrom;
-    if (const char* path = std::getenv("BIOS_GDROM_IMAGE"); path && !gdrom.mount(path)) {
+    if (const char* path = std::getenv("BIOS_GDROM_IMAGE"); path && !gdrom.mount(path, std::getenv("BIOS_GDROM_HIGH_DENSITY") != nullptr)) {
         std::fprintf(stderr, "Expected a readable, nonempty image of 2048-byte sectors: %s\n", path);
         return 2;
     }
+    gdrom.trace(std::getenv("BIOS_GDROM_TRACE") != nullptr);
+    std::vector<uint8_t> expected_payload;
+    if (const char* path = std::getenv("BIOS_BOOT_PAYLOAD")) {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        const auto payload_size = file.tellg();
+        if (payload_size <= 0 || payload_size > 0x30000)
+            return 2;
+        expected_payload.resize(static_cast<size_t>(payload_size));
+        file.seekg(0);
+        if (!file.read(reinterpret_cast<char*>(expected_payload.data()), payload_size))
+            return 2;
+    }
+    bool payload_entered = false;
+    const auto check_payload_entry = [&](uint32_t pc) {
+        if (!expected_payload.empty() && (pc & physical_mask) == ram_base + 0x10000)
+            payload_entered = true;
+    };
     OfflineModem modem;
     AicaStartup aica;
     PvrMemory pvr_memory;
@@ -613,6 +630,7 @@ int main(int argc, char** argv) {
         if (cpu.retired) {
             ++retired;
             last_retired = cpu.retired_pc;
+            check_payload_entry(last_retired);
         }
         cpu.cpu_clk = 0;
 #endif
@@ -670,6 +688,17 @@ int main(int argc, char** argv) {
                     if (cpu.ext_mem_wstrb & (1u << lane))
                         ram[offset + lane] = cpu.ext_mem_wdata >> (8 * lane);
                 ++ram_writes;
+                if (!expected_payload.empty() && offset == 0x40000 && cpu.ext_mem_wdata == 0x46455344 &&
+                    cpu.ext_mem_wstrb == 15) {
+                    if (!payload_entered || !std::equal(expected_payload.begin(), expected_payload.end(), ram.begin() + 0x10000)) {
+                        std::puts("Diagnostic disc payload entry or RAM byte verification failed");
+                        return 3;
+                    }
+                    std::printf("Diagnostic disc payload executed, %zu bytes verified at 8c010000, last PC %08" PRIx32 "\n",
+                                expected_payload.size(), last_retired);
+                    report(cycle);
+                    return 0;
+                }
             } else if (aligned && (rom_read || flash_read || (!write && main_ram))) {
                 const auto* word = rom_read ? &rom[address] : flash_read ? &flash[address - flash_base] :
                                                &ram[address & (ram_capacity - 1)];
@@ -769,6 +798,7 @@ int main(int argc, char** argv) {
         if (cpu.retired) {
             ++retired;
             last_retired = cpu.retired_pc;
+            check_payload_entry(last_retired);
         }
         if (cpu.fault) {
             std::printf("Diagnostic fault %u at %08" PRIx32 "\n", unsigned(cpu.fault), cpu.fault_pc);

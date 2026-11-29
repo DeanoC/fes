@@ -707,11 +707,25 @@ Audio playback, DSP execution, and ARM execution require a sound engine.
 The GD-ROM probe defaults to a closed, empty drive. Set `BIOS_GDROM_IMAGE`
 to the absolute path of a flat Mode 1 data track (2,048 bytes per sector,
 first FAD 150). The mounted drive reports one track and one session. It
-supports user-data CD READ by FAD in DMA mode. The task file supplies status,
+supports user-data CD READ by FAD in PIO and DMA modes. The task file supplies status,
 sense, session and TOC replies through PIO. G1 takes each 32-byte DMA unit
 on DMARQ and the drive advances on accepted data words.
 Run `make gdrom-read-test` here with GNU SH-4 binutils for a self-contained
 two-sector read through the split-clock system into guest RAM.
+
+Run `make gdrom-boot-test BIOS_ROM=/path/to/bios.bin` with GNU SH-4 binutils
+and `genisoimage` for a cold disc boot through the Japanese v1.004 retail
+BIOS. The test generates a virtual GD-ROM with a data track at FAD 45150,
+with the executable at LBA 450000 to meet the retail BIOS location check.
+It uses the caller's ROM for the license block and its own assembly bootstrap
+and program. The simulator checks retirement at the program's entry
+address, all 3,076 loaded bytes, and the program's RAM signature. The
+image is generated under `BUILD_DIR` and includes bytes from the local ROM.
+`BIOS_GDROM_HIGH_DENSITY=1` selects this fixture's layout with
+`BIOS_GDROM_IMAGE`. The sparse image indexes 2,048-byte sectors from FAD
+150, with the high-density track at image sector 45000.
+`BIOS_GDROM_TRACE=1` records packet commands and sector ranges.
+
 Other G2 devices require their own models.
 `BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator

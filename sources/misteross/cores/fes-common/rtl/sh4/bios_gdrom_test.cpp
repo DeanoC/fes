@@ -1,6 +1,7 @@
 #include "bios_gdrom.h"
 
 #include <cassert>
+#include <string>
 #include <vector>
 
 int main(int argc, char** argv) {
@@ -112,4 +113,35 @@ int main(int argc, char** argv) {
         }
     }
     assert(!drive.dma_valid() && drive.interrupt() && access(0x9c, 1, false) == 0x40);
+
+    drive = BiosGdrom{};
+    {
+        std::ofstream file(argv[1], std::ios::binary);
+        file.seekp(45000 * 2048);
+        for (unsigned i = 0; i < 2048; ++i)
+            file.put(static_cast<char>(i ^ 0x65));
+    }
+    assert(drive.mount(argv[1], true));
+    assert(access(0x8c, 1, false) == 0x81);
+    assert(pio({0x15, 0, 2, 0, 6}, 6) == std::vector<uint8_t>({1, 0, 3, 0, 0xb0, 0x5e}));
+    toc = pio({0x14, 1, 0, 1, 152}, 408);
+    assert(toc[0] == 0xff && toc[8] == 0x41 && toc[9] == 0 && toc[10] == 0xb0 && toc[11] == 0x5e);
+    assert(toc[397] == 3 && toc[401] == 3);
+    reject({0x30, 0x24, 0, 2, 88, 0, 0, 0, 0, 0, 1}, 0x21); // Audio track.
+    auto data = pio({0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 1}, 2048);
+    for (unsigned i = 0; i < data.size(); ++i)
+        assert(data[i] == uint8_t(i ^ 0x65));
+    assert(!drive.dma_valid());
+
+    const auto version = pio({0x11, 0, 18, 0, 8}, 8);
+    assert(std::string(version.begin(), version.end()) == "Rev 6.43");
+    send_packet(0, {0x70, 0x1f});
+    assert(access(0x9c, 1, false) == 0x40);
+    const auto security = pio({0x71, 0x1f}, 130);
+    assert(security[1] == 3 && security[2] == 0x1f);
+
+    send_packet(0, {0x12, 0, 6, 0, 1});
+    assert(access(0x9c, 1, false) == 0x48 && access(0x88, 1, false) == 0);
+    access(0x80, 3, true, 0x21);
+    assert(pio({0x11, 0, 6, 0, 1}, 1) == std::vector<uint8_t>({0x21}));
 }
