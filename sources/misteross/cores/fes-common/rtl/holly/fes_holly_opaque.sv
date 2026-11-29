@@ -11,7 +11,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic signed [2:0][15:0] tri_x, tri_y,
     input  logic [2:0][23:0] tri_depth,
     input  logic signed [2:0][17:0] tri_u, tri_v,
-    input  logic [64:0] material,
+    input  logic [67:0] material,
     input  logic [2:1][31:0] tri_argb,
     input  logic texture_half_offset, texture_invalidate, texture_write,
     input  logic [22:2] texture_write_word,
@@ -59,7 +59,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     );
 
     if (TEXTURES) begin : texture_raster
-        logic [64:0] active_material;
+        logic [67:0] active_material;
         logic signed [2:0][17:0] u, v;
         logic [2:0][23:0] depth;
         logic half_offset, sampler_ready, enqueue, dequeue;
@@ -151,7 +151,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             .write_valid(texture_write), .write_word(texture_write_word),
             .fragment_valid(fragment_valid && textured && !pending[1]),
             .fragment_ready(sampler_ready), .weights(fragment_weights),
-            .depth, .u, .v, .material(active_material[62:0]), .packed_gouraud(active_material[64]),
+            .depth, .u, .v, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
+            .material(active_material[62:0]), .packed_gouraud(active_material[64]),
             .vertex_colors(colors), .half_offset,
             .read_valid(texture_valid), .read_ready(texture_ready),
             .read_address(texture_address), .read_data(texture_data),

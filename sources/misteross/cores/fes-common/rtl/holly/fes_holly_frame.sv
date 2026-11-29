@@ -34,12 +34,12 @@ module fes_holly_frame #(
     logic [184:0] triangle, stored;
     logic [2:1][31:0] triangle_argb, stored_argb;
     logic [107:0] stored_uv;
-    logic [64:0] material, stored_material;
+    logic [67:0] material, stored_material;
     logic signed [2:0][17:0] triangle_u, triangle_v;
     // TA_ISP_BASE and PARAM_BASE independently select the two outstanding
     // parameter regions. Reinitializing the next region must preserve the
     // completed lists waiting for STARTRENDER in the other region.
-    (* ramstyle = "M20K, no_rw_check" *) logic [421:0] scene [1024];
+    (* ramstyle = "M20K, no_rw_check" *) logic [424:0] scene [1024];
     logic [1:0] context_valid, init_matches, render_matches;
     logic [3:0] context_tags [2];
     logic [3:0] pending_list_context, pending_render_context, init_context;

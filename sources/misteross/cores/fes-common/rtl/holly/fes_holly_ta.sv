@@ -7,7 +7,7 @@ module fes_holly_ta (
     output logic triangle_valid,
     input  logic triangle_ready,
     output logic [184:0] triangle,
-    output logic [64:0] material,
+    output logic [67:0] material,
     output logic [2:1][31:0] triangle_argb,
     output logic signed [2:0][17:0] triangle_u, triangle_v,
     output logic [4:0] list_done,
@@ -37,6 +37,8 @@ module fes_holly_ta (
     logic [8:0] decoded_intensity;
     logic [24:0] scaled_intensity;
     logic [30:0] texture_mode_bits;
+    logic [1:0] texture_format;
+    logic linear_texture;
     logic [31:0] face_color;
     logic [2:0] vertex_index [3];
     logic [31:0] flat_color;
@@ -107,14 +109,15 @@ module fes_holly_ta (
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
                               words[1][28:27] <= 1 && !words[1][26] &&
                               (words[2] & 32'hfff0_0000) == 32'h9490_0000;
-    // 32-bit UV intensity or packed Gouraud polygons, ARGB4444 twiddled, modulate alpha,
+    // 32-bit UV intensity or packed Gouraud polygons, direct 16-bit texels, modulate alpha,
     // source-alpha / inverse-source-alpha into the primary tile buffer.
     assign texture_mode = list == 2 && ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a}) &&
                           (words[1][31:29] inside {3'd4, 3'd6}) &&
                           words[1][28:27] <= 1 && !words[1][26] &&
                           (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
                           words[2][14:13] <= 1 && words[2][7:6] == 3 &&
-                          (words[3] & 32'hffe0_0000) == 32'h1000_0000;
+                          words[3][31:30] == 0 && words[3][29:27] <= 3'd2 &&
+                          words[3][25:21] == 0;
     assign vertex_index[0] = 3'(emit_index-2);
     assign vertex_index[1] = 3'(emit_index-1);
     assign vertex_index[2] = emit_index[2:0];
@@ -189,6 +192,8 @@ module fes_holly_ta (
                     submit_mode <= opaque_mode || texture_mode || translucent_mode;
                     textured <= texture_mode;
                     gouraud <= words[0][1];
+                    texture_format <= words[3][28:27];
+                    linear_texture <= words[3][26];
                     texture_mode_bits <= {words[2][13], words[2][18:15], words[2][5:0], words[3][19:0]};
                     face_color <= {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
                     depth_equal <= words[1][31:29] == 6;
@@ -233,7 +238,7 @@ module fes_holly_ta (
                                  vertices[3'(emit_index-2)].y,
                                  vertices[emit_index[2:0]].x, vertices[3'(emit_index-1)].x,
                                  vertices[3'(emit_index-2)].x};
-                    material <= {list == 2 && (!textured || gouraud), textured, textured ? texture_mode_bits[30] : gouraud, texture_mode_bits[29:20],
+                    material <= {texture_format, linear_texture, list == 2 && (!textured || gouraud), textured, textured ? texture_mode_bits[30] : gouraud, texture_mode_bits[29:20],
                                  gouraud ? vertices[vertex_index[0]].argb :
                                  textured ? flat_color : vertices[vertex_index[2]].argb, texture_mode_bits[19:0]};
                     for (int i = 1; i < 3; ++i)

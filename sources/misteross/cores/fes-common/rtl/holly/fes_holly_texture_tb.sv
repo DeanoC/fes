@@ -24,6 +24,8 @@ module fes_holly_texture_tb;
     int cold_reads;
     logic overwrite_word = 0, white_texture = 0;
     localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
+    logic format_test = 0, linear_layout = 0;
+    logic [15:0] format_texel;
     logic stalled = 0;
     logic [28:0] stalled_address;
     logic unused;
@@ -41,7 +43,11 @@ module fes_holly_texture_tb;
         y = {index[4], index[2], index[0]};
         texture_data = {4'h8, 1'b0, x, 1'b0, (y + 3'd1), 4'h0,
                         4'h8, 1'b0, x, 1'b0, y, 4'h0};
-        if (white_texture)
+        if (format_test) begin
+            // In a 16x8 texture, (9,2) is halfword 41 in row order
+            // and halfword 70 in the second 8x8 Morton block.
+            texture_data = linear_layout ? {format_texel, 16'b0} : {16'b0, format_texel};
+        end else if (white_texture)
             texture_data = 32'hffff_ffff;
         if (overwrite_word && texture_address == CHANGED_WORD)
             texture_data = 0;
@@ -57,7 +63,11 @@ module fes_holly_texture_tb;
             stalled <= texture_valid && !texture_ready;
             stalled_address <= texture_address;
             if (texture_valid && texture_ready) begin
-                assert (texture_address >= 29'h0400_0100 && texture_address < 29'h0400_0180);
+                if (format_test) begin
+                    assert (texture_address == (linear_layout ? 29'h0400_0150 : 29'h0400_018c));
+                end else begin
+                    assert (texture_address >= 29'h0400_0100 && texture_address < 29'h0400_0180);
+                end
                 assert (texture_address[1:0] == 0);
                 reads <= reads + 1;
             end
@@ -110,6 +120,31 @@ module fes_holly_texture_tb;
         green = ((green * 127 / 256) * 136) / 256;
         return {5'(red >> 3), 6'(green >> 2), 5'(255 * 120 / 256 >> 3)};
     endfunction
+
+    task automatic check_direct_format(input logic linear, input logic [2:0] fmt,
+                                       input logic [15:0] texel, expected_pixel);
+        int previous_reads;
+        previous_reads = reads;
+        format_test = 1;
+        linear_layout = linear;
+        format_texel = texel;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h828c000a, 32'hc8800000, 32'h949000c8,
+                 {2'b0, fmt, linear, 26'h20}, 0, 0, 0, 0});
+        // All three vertices sample (9/16, 2/8) with white modulation.
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{default:0});
+        render_frame();
+        assert (reads == previous_reads + 1 && primitive_count == 1 && pixels[1][1] == expected_pixel)
+            else $fatal(1, "layout %d format %d texel %h got %h expected %h",
+                        linear, fmt, texel, pixels[1][1], expected_pixel);
+    endtask
 
     initial begin
         repeat (3) @(negedge clk);
@@ -206,12 +241,18 @@ module fes_holly_texture_tb;
                     else $fatal(1, "packed Gouraud pixel (%d,%d) got %h", x, y, pixels[y][x]);
             end
         end
+        for (int layout_index = 0; layout_index < 2; ++layout_index) begin
+            check_direct_format(layout_index[0], 0, 16'hacf3, 16'h59d3);
+            check_direct_format(layout_index[0], 0, 16'h2cf3, 16'h0000);
+            check_direct_format(layout_index[0], 1, 16'h2cf3, 16'h2cf3);
+            check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
+        end
         $display("Holly textured translucent frame and cache invalidation PASS");
         $finish;
     end
 
     initial begin
-        repeat (30000) @(posedge clk);
+        repeat (120000) @(posedge clk);
         $fatal(1, "textured frame timed out");
     end
 endmodule
