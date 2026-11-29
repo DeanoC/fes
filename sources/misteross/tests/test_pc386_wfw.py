@@ -332,6 +332,8 @@ class KitGoalTest(unittest.TestCase):
             status = Path(directory) / 'de25-TRWU8J8G-STATUS.md'
             status.write_text('## KIT D25 FREE\n## KIT D25 IN USE (de25-j8g) — owner Claude-pc386, PR 2405\n')
             self.assertIn('Claude-pc386', kit.check_claim(status, 'D25', 'Claude-pc386'))
+            status.write_text('## KIT D25 IN USE (de25-j8g) — owner: Claude, PR 2405\n')
+            self.assertIn('Claude', kit.check_claim(status, 'D25', 'Claude'))
             with self.assertRaises(kit.AcceptanceError):
                 kit.check_claim(status, 'D25', 'other-owner')
             status.write_text('## KIT D25 IN USE (de25-j8g) — owner Claude-pc386\n## KIT D25 FREE\n')

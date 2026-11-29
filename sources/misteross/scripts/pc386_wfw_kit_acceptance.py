@@ -296,7 +296,7 @@ def check_claim(status_file: Path, kit: str, owner: str) -> str:
     last = lines[-1] if lines else ''
     in_use = (
         re.search(rf'\bKIT {re.escape(kit)} IN USE:\s*{re.escape(owner)}(?:\b|$)', last)
-        or re.search(rf'\bKIT {re.escape(kit)} IN USE\b.*\bowner\s+{re.escape(owner)}(?:[,\s;)]|$)', last)
+        or re.search(rf'\bKIT {re.escape(kit)} IN USE\b.*\bowner:?\s+{re.escape(owner)}(?:[,\s;)]|$)', last)
     )
     if not in_use:
         raise AcceptanceError(f'{status_file}: the latest state line is not an IN USE claim by {owner}; '

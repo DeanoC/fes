@@ -200,6 +200,25 @@
     },
     "arm_smmu_new_faults": 0,
     "c_bad_streamid_new_faults": 0,
+    "hdmi_flicker_observation": {
+      "reported_during": "2026-11-29 11:17:58 +02:00 full-corpus run on de25-j8g",
+      "live_observation": "Deano observed frequent live HDMI black flickers on Kit D25 during the run.",
+      "captured_frame_scan": {
+        "full_corpus_frames_total": 339,
+        "full_corpus_frames_mean_lt_5": 20,
+        "full_corpus_frames_mean_lt_5_breakdown": "19 initial BIOS/boot/fade frames (including b5-gen1-boot-04..08 during FreeDOS boot) plus phaseC-dos-type-note.png black-background DOS console (mean=0.72)",
+        "conformance_2424_frames_total": 55,
+        "conformance_2424_frames_mean_eq_0": 0,
+        "conformance_2424_frames_mean_lt_5": 5,
+        "committed_milestone_frames_total": 25,
+        "committed_milestone_frames_blank": 0
+      },
+      "caveat": "Discrete ffmpeg single-frame polling does not rule out brief transient live HDMI dropouts between captures.",
+      "tracking_issues": [
+        "#2353",
+        "#2424"
+      ]
+    },
     "restore_verified": true,
     "restore_checks_passed": "21/21",
     "restore_before_frame": "frames/hdmi-before.png",
@@ -209,6 +228,7 @@
     "Executed on the exact sealed 486sx package 96f14b2697e81979167a034b29296d57d1b5fb3a987bfbe9cdd8ed8d30df27a8 (.fcore SHA-256 213e914b156a270aa641b06ab48a58fcfa4f42338ebb95d0ffcab310956fbd16) previously recorded in docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json.",
     "Phase A persistence/RTC/ATA checks ran on 2026-11-28; the full #2424 scripts/de25_conformance.py --core fes.pc386 run, checked-in Phase C WfW acceptance, and full precommitted 2026-11-06-pc386-game-acceptance corpus (U7 Black Gate save/reload/FLEX, U7 Serpent Isle save/reload/FLEX, U6 save/relaunch/lute, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2) completed on 2026-11-29.",
     "Kit D25 ran with exact-main (d1fcfe3bf7df79f63f0c82c9d278c484f7644b43) software bundle eb69cedf2ee20c0a3df3a98f9f95838cbb717d04b0a84607f46a273ec2858280 (mister-runtime SHA-256 2a5c80b3eac9894a6ded3680a4eb7e0d2d9dec1585ce524645898537f5d8243f); baseline cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6 was restored and verified 21/21 afterward.",
-    "Phase C Windows for Workgroups 3.11 ran via the checked-in sources/misteross/scripts/pc386_wfw_kit_acceptance.py --kit D25 --capture-profile ms2109 runner using the checked-in ms2109 classifier profile in sources/misteross/scripts/pc386_wfw.py. Direct fes.mouse.relative relative-pointer coverage reported pending in standalone scripts/de25_conformance.py is covered end-to-end by Phase C mouse calibration and maximize/restore."
+    "Phase C Windows for Workgroups 3.11 ran via the checked-in sources/misteross/scripts/pc386_wfw_kit_acceptance.py --kit D25 --capture-profile ms2109 runner using the checked-in ms2109 classifier profile in sources/misteross/scripts/pc386_wfw.py. Direct fes.mouse.relative relative-pointer coverage reported pending in standalone scripts/de25_conformance.py is covered end-to-end by Phase C mouse calibration and maximize/restore.",
+    "Deano observed frequent live HDMI black flickers on Kit D25 during the 2026-11-29 11:17:58 +02:00 full-corpus run; frame scan across 339 captured frames found 20 frames with mean < 5.0 (19 boot/fade frames including b5-gen1-boot-04..08 plus DOS console phaseC-dos-type-note.png at mean=0.72), 0 completely black (mean=0.0) frames in conformance-2424 (55 frames), and 0 blank milestone frames (25 total), while discrete single-frame capture cannot rule out brief live HDMI dropouts between captures (tracked under #2353 and #2424)."
   ]
 }

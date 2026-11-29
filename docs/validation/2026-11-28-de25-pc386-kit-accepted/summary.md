@@ -48,3 +48,7 @@ Executed via the checked-in `sources/misteross/scripts/pc386_wfw_kit_acceptance.
 ### Restore Verification
 
 - Before/after HDMI captures ([hdmi-before.png](frames/hdmi-before.png) -> [hdmi-after-restore.png](frames/hdmi-after-restore.png)), baseline `cbf46803...` restored, `21/21` checks PASS, `SMMU_DELTA arm_smmu=0 c_bad_streamid=0`.
+
+### HDMI Observation
+
+- During the `2026-11-29 11:17:58 +02:00` full-corpus run on Kit D25 (`de25-j8g`), Deano observed frequent live HDMI black flickers. Scanning all `339` captured `full-corpus/frames` PNGs found `20` frames with `mean < 5.0` (`19` initial BIOS/boot/fade frames including `b5-gen1-boot-04..08` during FreeDOS boot, plus the black-background DOS console `phaseC-dos-type-note.png` at `mean=0.72`), `0` completely black (`mean=0.0`) frames across the `55` `conformance-2424` frames, and `0` blank frames across the `25` committed milestone frames; discrete `ffmpeg` single-frame polling cannot rule out brief transient live HDMI dropouts between captures (tracked under `#2353` and `#2424`).
