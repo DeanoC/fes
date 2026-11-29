@@ -53,7 +53,10 @@ class FesSdramDe10Test(unittest.TestCase):
         table = dict((int(mhz), int(ps)) for mhz, ps in
                      re.findall(r"RAM_RATE_MHZ == (\d+) \? (\d+)", text))
         pll = PLL.read_text()
-        self.assertEqual(set(table), {int(mhz) for mhz in re.findall(r"MHZ == (\d+)\)", pll)})
+        rates = {int(mhz): (freq, phase) for mhz, freq, phase in re.findall(
+            r"RAM_MHZ_(\d+)\n`define RAM_PLL_MHZ \d+\n`define RAM_PLL_FREQ \"([\d.]+) MHz\"\n"
+            r"`define RAM_PLL_CAPTURE \"(\d+) ps\"", pll)}
+        self.assertEqual(set(table), set(rates))
         for mhz, clk_ps in table.items():
             with self.subTest(mhz=mhz):
                 # The period is the true period rounded down.
@@ -62,8 +65,7 @@ class FesSdramDe10Test(unittest.TestCase):
                 cas = 2 if clk_ps >= 10000 else 3
                 self.assertEqual(cas, cas_for(part, clk_ps))
                 # The capture clock is shifted by half the period.
-                frequency, phase = re.search(
-                    rf"rate_{mhz}\b.*?`RAM_PLL\(\"([\d.]+) MHz\", \"(\d+) ps\"\)", pll, re.S).groups()
+                frequency, phase = rates[mhz]
                 self.assertAlmostEqual(10**6 / float(frequency), clk_ps, delta=1.0)
                 self.assertAlmostEqual(int(phase), 10**6 / float(frequency) / 2, delta=1.0)
 

@@ -165,7 +165,13 @@ class RamTestAbiTest(unittest.TestCase):
                         "RAM_OSS_HIGH_SPEED", "altddio_in"):
             self.assertNotIn(removed, top)
         pll = (CORE / "rtl" / "ram_pll.v").read_text()
-        self.assertIn('`RAM_PLL("100.0 MHz", "5000 ps")', pll)
+        self.assertIn('`define RAM_PLL_FREQ "100.0 MHz"', pll)
+        self.assertIn('`define RAM_PLL_CAPTURE "5000 ps"', pll)
+        # One PLL instance at a fixed path, which the producer's evidence
+        # check names (ram_clock.pll), for every rate.
+        self.assertEqual(pll.count("altera_pll #("), 1)
+        self.assertIn(") pll (", pll)
+        self.assertIn("-D RAM_MHZ_{int(memory_mhz)}", recipe)
         self.assertNotIn("130", pll)
 
 
