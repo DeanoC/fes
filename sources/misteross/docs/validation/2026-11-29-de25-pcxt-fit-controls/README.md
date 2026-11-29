@@ -1,24 +1,27 @@
-# DE25 PC/XT: the fit still varies with the host inputs pinned (#2182)
+# DE25 PC/XT: the fit varies in its plan stage, with the host inputs pinned (#2182)
 
 This extends [2026-11-27-de25-pcxt-fit-repeat](../2026-11-27-de25-pcxt-fit-repeat/README.md).
 That record left open whether the fitter's run-to-run variation comes from
 the clock, the random reads or thread timing. Here those inputs are pinned
-one at a time and then together. The fit still varies, and no QSF seed tried
-makes it repeat.
+one at a time and then together. A full fit still varies, and no QSF seed
+tried makes it repeat. A place run from one saved plan snapshot does repeat.
 
 **Finding.** Quartus Prime Pro 26.3.0 Build 114 gives different placements
 of one synthesized PC/XT project even when all of these are pinned:
 
-- a fixed virtual clock;
+- a virtual clock, which per thread gives every thread the same sequence;
 - zeroed random sources;
 - frozen `/proc` process statistics and CPU-time counters;
 - ASLR off;
 - one parallel processor;
 - the whole process pinned to one CPU core.
 
-The divergence is in the place stage. Placing four times from one saved plan
-snapshot still gave two placements. No setting FES controls, and none of
-seeds 1–4, gives a repeatable PC/XT RBF. FES has no reproducible PC/XT
+Under the same controls, four `--place` runs from one saved plan snapshot, at
+one path, gave one placement. Four `--plan` runs gave the same plan report
+lines, but in a different row order every time. So the variation is in the
+plan stage's internal order: equivalent content, ordered differently, which
+the placer then follows. No setting FES controls, and none of seeds 1–4,
+gives a repeatable PC/XT RBF. FES has no reproducible PC/XT
 compile on this Quartus, and hardware acceptance follows the exact bytes
 (this record doesn't change that rule).
 
@@ -46,9 +49,15 @@ The shim, [`fes2182_detshim.c`](fes2182_detshim.c), is an experiment only:
 
 - **Clock.** `clock_gettime`, `gettimeofday` and `time` return a virtual
   clock from 2026-11-29T00:00Z that advances a fixed 50 µs per call.
+  - In v1 and v2 the call counter is process-wide. That pins the set of
+    clock values, but which thread gets which value still follows the
+    scheduling.
+  - v3 ([`fes2182_detshim3.c`](fes2182_detshim3.c)) keeps the counter per
+    thread. Each thread then sees the same sequence, whatever the
+    interleaving.
 - **Randomness.** `getrandom` and `getentropy` return zeros, and opening
   `/dev/urandom` or `/dev/random` opens `/dev/zero`.
-- **Process statistics (v2 only).** The second build also redirects
+- **Process statistics (v2 and v3).** The second build also redirects
   `/proc/self/stat`, `/proc/thread-self/stat` and `/proc/<pid>/stat` to one
   frozen line. `times()` follows the virtual clock, `clock()` returns 0, and
   `getrusage` returns zeros.
@@ -75,8 +84,8 @@ drifting.
 
 ### Plan once, place many times
 
-[`fes2182-planonce.sh`](fes2182-planonce.sh) uses the `fit-detshim2-cpu1`
-controls.
+The first try, [`fes2182-planonce.sh`](fes2182-planonce.sh), used the
+`fit-detshim2-cpu1` controls.
 
 1. It ran `quartus_fit --plan` alone four times, each from a fresh copy. The
    four plan reports are the same lines, apart from the project path and the
@@ -86,13 +95,30 @@ controls.
 2. It then copied the first plan's project four times and ran
    `quartus_fit --place` on each.
 
-| From one plan snapshot | Placements (ALMs) |
-| --- | --- |
-| 4 × `--place` | 2 kinds: `4c072f17` (13,813) ×3, `15ce99e0` (13,877) ×1 |
+That try had two gaps. It used shim v2's process-wide clock, and it placed
+each copy at a different path (`place-1` to `place-4`). Quartus records the
+project path, so those weren't identical inputs.
+[`fes2182-planonce2.sh`](fes2182-planonce2.sh) closes both. It runs shim v3,
+and every plan, place and full fit runs at one path (`work`), restored from
+the saved snapshot before each place.
 
-So the place stage is where the runs part, and it does so from identical plan
-state. The earlier record's first differing message, the clock-sector
-promotion, is a symptom.
+| Run | Controls | Result |
+| --- | --- | --- |
+| `fit-planonce` | shim v2, a different path per place | 4 × `--place` from one snapshot: 2 kinds, `4c072f17` (13,813) ×3 and `15ce99e0` (13,877) ×1 |
+| `fit-planonce2` | shim v3, one path | 4 × `--plan`: the same lines once sorted (`506cb5ce`), but 4 different row orders |
+| `fit-planonce2` | shim v3, one path | 4 × `--place` from one snapshot: **1 kind**, `15ce99e0` (13,877) ×4 |
+| `fit-planonce2` | shim v3, one path | 4 full fits: 2 kinds, `5695a5e3` (13,880) ×3 and `697519f2` (13,877) ×1 |
+
+So, with these controls, the place stage repeats when its input plan state
+is fixed, and full fits still vary. The plan stage's row order is the one
+difference visible in its output. That order varies on every run, and it is
+the most likely carrier: equivalent plan content in a different order sends
+the placer down a different path. The earlier record called the row order a
+red herring for comparing reports, which it is. As a sign of where the
+variation enters, it isn't. The clock-sector promotion message is a symptom.
+
+The record can't tell which of the two fixes made the place runs repeat:
+the per-thread clock or the one path. They changed together.
 
 ## What is left
 
@@ -111,9 +137,10 @@ these is FES input:
 | `clock_gettime` (system calls only) | 111 | yes |
 
 The fit runs about 30 threads even with one processor. Pinning them all to
-one core doesn't stop the variation. That points to thread scheduling inside
-the fitter, or a memory-dependent choice (`/proc/self/status`). Neither can
-be pinned without changing how Quartus runs, so this record stops here.
+one core doesn't stop the plan stage's order from varying. That points to
+thread scheduling or allocation order inside the plan stage, or to a
+memory-dependent choice (`/proc/self/status`). Neither can be pinned without
+changing how Quartus runs, so this record stops here.
 
 ## For FES
 
@@ -123,9 +150,13 @@ be pinned without changing how Quartus runs, so this record stops here.
   and its RBF comparison is not measurable only in rounds where main's own
   baseline doesn't repeat. Hardware acceptance follows exact bytes: the
   2026-11-29 reseal (#2436) is sealed by its own Kit D25 run.
-- If a later Quartus Pro release or an Altera fitter option makes the place
-  stage deterministic, re-run `fes2182-planonce.sh` and the detfit controls
-  against it.
+- A repeatable PC/XT RBF would need the plan stage fixed. One way is to
+  keep one plan snapshot as a build input and place from it, which repeated
+  here under the controls. That changes what a build's inputs are, so it is
+  a design decision for #2182, not something this record adopts.
+- If a later Quartus Pro release or an Altera fitter option makes the plan
+  stage's order deterministic, re-run `fes2182-planonce2.sh` and the detfit
+  controls against it.
 
 The kept reports and logs are on chip-30x0-ai-dev under
 `/data/projects/fes-2182/`.
