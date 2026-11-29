@@ -333,6 +333,10 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		return false
 	}
 	switch active.Descriptor.Target.ProgrammingProfile {
+	case "mister-snes-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.snes" &&
+			active.Descriptor.Payload.SHA256 == "0c13347c0939f597ead5f1f835532d4508b10613e82e7316e902eabe712a9c83"
 	case "mister-gameboy-v1":
 		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
 			active.Descriptor.Core.ID == "mister.gameboy" &&

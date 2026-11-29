@@ -934,6 +934,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		bool stream_required;
 	};
 	const MisterRelease releases[] = {
+		{"mister-snes-v1", "mister.snes", "0c13347c0939f597ead5f1f835532d4508b10613e82e7316e902eabe712a9c83", 4446024, true},
 		{"mister-megadrive-v1", "mister.megadrive", "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839", 4296864, false},
 		{"mister-sms-v1", "mister.sms", "8dc408b050a709ecb951503f203b5c2e165c04e565895fdc7b62d07471981f6d", 4073288, true},
 		{"mister-gameboy-v1", "mister.gameboy", "b282728c2bb6f21c49fb39e3cc1c78966a8c1b06fc5ca0ec343eb10e7a4f5bbe", 3782524, true},

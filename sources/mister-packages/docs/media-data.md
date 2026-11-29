@@ -221,3 +221,7 @@ restores an all-`FF` RAM image. Stop captures RAM before MENU replacement.
 The envelope retains the namespace and digest fields above. It uses magic
 `FESGBRM1`, layout `mister.gameboy.sram` 1.0, and an 8,192-byte complete RAM
 payload. The checksum and revision cover the same fields as the disk record.
+
+The MiSTer SNES trial stores the complete 8 KiB LoROM battery RAM under
+the library game ID and immutable ROM digest for core `mister.snes`.
+The record uses magic `FESSNRM1` and layout `mister.snes.sram` 1.0.
