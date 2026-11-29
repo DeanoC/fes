@@ -860,6 +860,32 @@
           }
         },
         {
+          "name": "mouse_program_ready",
+          "settle": 3,
+          "keys": [
+            "text:fesmouse",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FESMOUSE READY"
+          }
+        },
+        {
+          "name": "mouse_moves_pointer",
+          "covers": [
+            "fes.mouse.relative"
+          ],
+          "settle": 2,
+          "mouse": [
+            120,
+            80,
+            0
+          ],
+          "expect": {
+            "ocr": "MOUSE RIGHT DOWN"
+          }
+        },
+        {
           "name": "dos_writes",
           "settle": 3,
           "keys": [

@@ -263,21 +263,58 @@ def fesbeep_com(hz: int = 440, ticks: int = 40) -> bytes:
     ])
 
 
+def fesmouse_com(ticks: int = 364) -> bytes:
+    """A DOS program that reads the PS/2 mouse through the BIOS's INT 15h C2xx
+    services (the ones CuteMouse uses), sums each packet's signed dx and dy,
+    and prints MOUSE RIGHT DOWN once the pointer has gone at least 32 counts
+    right and 32 down (PS/2 Y is positive upward), or MOUSE NONE after ticks
+    BIOS timer ticks (55 ms each). It prints FESMOUSE READY once the mouse is
+    on, turns it off again, and exits. Assembled from 8086 source; offsets are
+    for a .COM loaded at 100h."""
+    code = bytes.fromhex(
+        "b805c2 b703 cd15 7249"          # 100: mov ax,0C205h; mov bh,3; int 15h; jc fail: reset, 3-byte packets
+        "0e 07 bb7001 b807c2 cd15 723d"  # 109: push cs; pop es; mov bx,handler; mov ax,0C207h; int 15h; jc fail
+        "b800c2 b701 cd15 7234"          # 115: mov ax,0C200h; mov bh,1; int 15h; jc fail: mouse on
+        "ba9f01 b409 cd21"               # 11E: mov dx,ready; mov ah,9; int 21h
+        "b84000 8ec0 268b366c00"         # 125: mov ax,40h; mov es,ax; mov si,[es:6Ch]: the tick count now
+        "833e9b0120 7c0c"                # 12F: wait: cmp word [sumx],32; jl notyet
+        "833e9d01e0 7f05"                # 136: cmp word [sumy],-32; jg notyet
+        "bab001 eb13"                    # 13D: mov dx,ok; jmp report
+        "26a16c00 29f0"                  # 142: notyet: mov ax,[es:6Ch]; sub ax,si
+        + "3d" + ticks.to_bytes(2, "little").hex() + "72e2"  # 148: cmp ax,ticks; jb wait
+        + "bac301 eb03"                  # 14D: mov dx,none; jmp report
+        "bad001"                         # 152: fail: mov dx,failed
+        "52 b800c2 b700 cd15"            # 155: report: push dx; mov ax,0C200h; mov bh,0; int 15h: mouse off
+        "31db 8ec3 b807c2 cd15"          # 15D: xor bx,bx; mov es,bx; mov ax,0C207h; int 15h: no handler
+        "5a b409 cd21 b8004c cd21"       # 166: pop dx; mov ah,9; int 21h; mov ax,4C00h; int 21h
+        # 170: handler, called far per packet: [bp+0Ah] X, [bp+8] Y, [bp+0Ch] status (bit 4 X sign, bit 5 Y sign)
+        "55 89e5 50"                     # 170: push bp; mov bp,sp; push ax
+        "8a460a b400 f6460c10 7402 b4ff"  # 174: mov al,[bp+0Ah]; mov ah,0; test byte [bp+0Ch],10h; jz +2; mov ah,0FFh
+        "2e01069b01"                     # 181: add [cs:sumx],ax
+        "8a4608 b400 f6460c20 7402 b4ff"  # 186: mov al,[bp+8]; mov ah,0; test byte [bp+0Ch],20h; jz +2; mov ah,0FFh
+        "2e01069d01"                     # 193: add [cs:sumy],ax
+        "58 5d cb"                       # 198: pop ax; pop bp; retf
+        "0000 0000"                      # 19B: sumx, sumy
+    )
+    return code + b"FESMOUSE READY\r\n$MOUSE RIGHT DOWN\r\n$MOUSE NONE\r\n$MOUSE FAIL\r\n$"  # 19F 1B0 1C3 1D0
+
+
 def pc386_freedos() -> bytes:
     """pc386's FreeDOS boot disk, built by build_pc386_freedos_image.py from
     its pinned sources (the kernel, FreeCOM and AUTOEXEC.BAT's VER), with
-    FESBEEP.COM added in C:\\ at the builder's fixed file time."""
+    FESBEEP.COM and FESMOUSE.COM added in C:\\ at the builder's fixed file time."""
     subprocess.run([sys.executable, "scripts/build_pc386_freedos_image.py", "--profile", "boot", "--download"],
                    cwd=MISTEROSS, check=True, capture_output=True, timeout=1800)
     with tempfile.TemporaryDirectory() as tmp:
-        disk, beep = Path(tmp) / "freedos.img", Path(tmp) / "FESBEEP.COM"
+        disk = Path(tmp) / "freedos.img"
         shutil.copyfile(MISTEROSS / "build/sim/fes-pc386/freedos.img", disk)
-        beep.write_bytes(fesbeep_com())
-        # The FAT16 partition starts at cylinder 0, head 1: sector 63.
-        subprocess.run(["mcopy", "-i", f"{disk}@@{63 * 512}", str(beep), "::FESBEEP.COM"], check=True,
-                       capture_output=True, timeout=60,
-                       env={"MTOOLS_SKIP_CHECK": "1", "MTOOLSRC": "/dev/null", "PATH": "/usr/bin:/bin",
-                            "SOURCE_DATE_EPOCH": "1793016000", "TZ": "UTC"})
+        for name, program in (("FESBEEP.COM", fesbeep_com()), ("FESMOUSE.COM", fesmouse_com())):
+            (Path(tmp) / name).write_bytes(program)
+            # The FAT16 partition starts at cylinder 0, head 1: sector 63.
+            subprocess.run(["mcopy", "-i", f"{disk}@@{63 * 512}", str(Path(tmp) / name), "::" + name],
+                           check=True, capture_output=True, timeout=60,
+                           env={"MTOOLS_SKIP_CHECK": "1", "MTOOLSRC": "/dev/null", "PATH": "/usr/bin:/bin",
+                                "SOURCE_DATE_EPOCH": "1793016000", "TZ": "UTC"})
         return disk.read_bytes()
 
 
