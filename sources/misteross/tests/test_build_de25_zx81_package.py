@@ -88,7 +88,23 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertEqual(next(i['minor'] for i in manifest['interfaces'] if i['id']=='fes.fabric.de25-scanout'),3)
         self.assertNotIn('roms',manifest)
 
+    def test_de25_tape_payloads_are_capped_before_the_16k_wrap(self):
+        # TS1000/TS1500 (and the shared ZX81-family mailbox) must not admit
+        # .p images of 16,376-16,384 bytes: zx81_machine.sv loads non-ZX80
+        # tapes at tape_addr+8 in a 14-bit address.
+        self.assertEqual(producer.DE25_ZX81_TAPE_MAX_BYTES, 0x3FF7)
+        self.assertLess(producer.DE25_ZX81_TAPE_MAX_BYTES, 16376)
+        self.assertLess(producer.DE25_ZX81_TAPE_MAX_BYTES, 16384)
+        root = Path(__file__).resolve().parents[1]
+        core = (root / "boards/de25nano/shared-rtl/fes_zx81_core.v").read_text()
+        self.assertIn("parameter [31:0] UNIT0_MAX", core)
+        self.assertIn(".UNIT0_MAX(UNIT0_MAX)", core)
+        wrapper = (root / "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v").read_text()
+        self.assertIn(".UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)", wrapper)
+        self.assertNotIn(".UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES)", wrapper)
+
     def test_each_model_is_its_own_package_identity_and_contract(self):
+
         self.assertEqual(producer.MODELS,('zx81','zx80','ts1000','ts1500'))
         payload=self.root/'core.rbf';payload.write_bytes(b'unqualified payload fixture')
         ids=set()
