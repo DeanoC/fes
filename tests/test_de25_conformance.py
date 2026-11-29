@@ -250,6 +250,11 @@ class Spec(unittest.TestCase):
         self.assertIs(spec["fes.ts1500"], spec["fes.zx81"])
         # The ZX80 has no tape write, so nothing of its saves.
         self.assertFalse(any("api" in step for step in spec["fes.zx80"]["steps"]))
+        # Live change-tape takes only a ZX81 .p: a ZX80 .o is the entry's
+        # cassette, selected before launch as the tenfoot shelf does.
+        zx80 = [step.get("cli", step.get("media", [""]))[0] for step in spec["fes.zx80"]["steps"]]
+        self.assertNotIn("change-tape", zx80)
+        self.assertIn("core-media-select", zx80)
 
     def test_same_as_names_one_core_with_its_own_steps(self):
         steps = [{"name": "a", "keys": ["p"]}]

@@ -195,14 +195,58 @@
           "settle": 2
         },
         {
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "tape_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:zx80-fes-tape-ok.o"
+          ],
+          "bind": {
+            "tape": "media_id"
+          }
+        },
+        {
+          "name": "tape_selected",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "cli": [
+            "core-media-select",
+            "{game}",
+            "{package_id}",
+            "none",
+            "{tape}",
+            "cassette"
+          ]
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
           "name": "tape_mounts",
           "covers": [
             "fes.media.zx81-tape"
           ],
-          "media": [
-            "change-tape",
-            "zx80-fes-tape-ok.o"
-          ]
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "units": true
+          }
         },
         {
           "name": "tape_loads",
@@ -219,28 +263,11 @@
           }
         },
         {
-          "name": "session_game",
-          "cli": [
-            "status"
-          ],
-          "bind": {
-            "game": "game_id"
-          }
-        },
-        {
-          "name": "stop",
+          "name": "stop_keeps_tape",
           "cli": [
             "stop"
           ],
           "settle": 5
-        },
-        {
-          "name": "relaunch",
-          "cli": [
-            "launch",
-            "{game}"
-          ],
-          "settle": 20
         },
         {
           "name": "relaunched_tape_mounts",
@@ -248,9 +275,10 @@
             "fes.media.zx81-tape"
           ],
           "cli": [
-            "change-tape",
-            "fixture:zx80-fes-tape-ok.o"
+            "launch",
+            "{game}"
           ],
+          "settle": 20,
           "expect": {
             "units": true
           }

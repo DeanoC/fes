@@ -689,14 +689,16 @@ def media_unit_states(session: dict) -> dict[str, str]:
 
 
 def wait_units(host, value: dict, covers: list[str]) -> tuple[bool, str]:
-    """The covered media units read "ready", polling while one is "loading"."""
+    """The covered media units read "ready", polling while one is "loading"
+    or, after a launch, until the session lists it."""
     units = media_unit_states(value)
     wanted = [c for c in covers if c in units]
     for _ in range(20):
-        if not wanted or all(units[c] == "ready" for c in wanted):
+        if wanted and all(units[c] == "ready" for c in wanted):
             break
         time.sleep(1)
         units = media_unit_states(host.req("/api/v1/session"))
+        wanted = [c for c in covers if c in units]
     if not wanted:
         return False, f"no unit for {covers} in {sorted(units)}"
     return all(units[c] == "ready" for c in wanted), "units " + ", ".join(f"{c}={units[c]}" for c in wanted)
