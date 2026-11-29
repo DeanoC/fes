@@ -738,9 +738,7 @@
           ],
           "settle": 3,
           "keys": [
-            "text:beep 2",
-            "ctrl+n",
-            "text:9",
+            "text:beep 2,9",
             "enter"
           ],
           "expect": {
