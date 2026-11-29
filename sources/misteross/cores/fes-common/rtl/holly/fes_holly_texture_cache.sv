@@ -14,7 +14,7 @@ module fes_holly_texture_cache (
 );
     localparam int INDEX_BITS = 8;
     localparam int TAG_BITS = 21 - INDEX_BITS;
-    typedef enum logic [1:0] {IDLE, LOOKUP, MISS, REFILL} state_t;
+    typedef enum logic [2:0] {IDLE, LOOKUP, CHECK_HIT, MISS, REFILL} state_t;
     state_t state;
     logic [(1<<INDEX_BITS)-1:0] line_valid;
     (* ramstyle = "M20K, no_rw_check" *)
@@ -30,11 +30,15 @@ module fes_holly_texture_cache (
     assign index = active_address[INDEX_BITS+1:2];
     assign invalidated = invalidate_all ||
                          (write_valid && write_word == active_address[22:2]);
-    assign hit = line_valid[index] && !invalidated &&
-                 cache_line[TAG_BITS+31:32] == active_address[22:INDEX_BITS+2];
-    assign request_ready = !reset && (state == IDLE || (state == LOOKUP && hit));
+    // Sample the write collision and tag together before advancing the lookup FSM.
+    always_ff @(posedge clk) begin
+        if (state == LOOKUP)
+            hit <= line_valid[index] && !invalidated &&
+                   cache_line[TAG_BITS+31:32] == active_address[22:INDEX_BITS+2];
+    end
+    assign request_ready = !reset && (state == IDLE || (state == CHECK_HIT && hit));
     assign request = request_valid && request_ready;
-    assign lookup_complete = (state == LOOKUP && hit) || state == REFILL;
+    assign lookup_complete = (state == CHECK_HIT && hit) || state == REFILL;
     assign response_word = state == REFILL ? fetched_word : cache_line[31:0];
     assign read_valid = !reset && state == MISS;
     assign read_address = {6'h08, active_address[22:2], 2'b0};
@@ -49,7 +53,7 @@ module fes_holly_texture_cache (
 
     // Check concurrent VRAM writes before capturing the response. The
     // sampler consumes the registered texel independently of arbitration,
-    // while the cache can still finish one hit and accept another per clock.
+    // and the cache can accept the next address as it returns a hit.
     always_ff @(posedge clk) begin
         response_valid <= !reset && lookup_complete;
         if (lookup_complete)
@@ -73,7 +77,8 @@ module fes_holly_texture_cache (
             state <= LOOKUP;
         end else begin
             case (state)
-                LOOKUP: state <= hit ? IDLE : MISS;
+                LOOKUP: state <= CHECK_HIT;
+                CHECK_HIT: state <= hit ? IDLE : MISS;
                 MISS: if (fill) begin
                     fetched_word <= read_data;
                     state <= REFILL;

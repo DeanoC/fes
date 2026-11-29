@@ -40,8 +40,8 @@ feed texture addressing, filtering, and shading while the next fragment's
 perspective calculation runs. A 256-word M20K cache holds 32-bit words
 from the 64-bit VRAM aperture. Accepted VRAM writes invalidate their cache
 set through either aperture. Raw TA uploads invalidate all lines. The cache
-checks invalidation before registering each texel for the sampler and can
-still return a hit every clock. The translucent path processes triangles in
+registers the hit decision after checking concurrent writes. It can accept
+the next address as it returns a hit, one lookup every two clocks. The translucent path processes triangles in
 submission order.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port

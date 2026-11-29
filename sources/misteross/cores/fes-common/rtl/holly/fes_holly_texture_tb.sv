@@ -152,15 +152,16 @@ module fes_holly_texture_tb;
                 render_frame();
             end
             begin
-                do @(negedge clk); while (!(dut.raster.texture_raster.sampler.cache.lookup_complete &&
+                do @(negedge clk); while (!(dut.raster.texture_raster.sampler.cache.state == dut.raster.texture_raster.sampler.cache.LOOKUP &&
                     dut.raster.texture_raster.sampler.cache.active_address[22:2] == CHANGED_WORD[22:2]));
                 overwrite_word = 1;
                 texture_write_word = CHANGED_WORD[22:2];
                 texture_write = 1;
                 @(negedge clk);
+                texture_write = 0;
+                @(negedge clk);
                 assert (!dut.raster.texture_raster.sampler.cache.response_valid)
                     else $fatal(1, "Cache returned a stale texel on a concurrent write");
-                texture_write = 0;
             end
         join
         assert (reads == cold_reads + 1 && written == 2048 && pixels[1][1] == 16'h001f);
