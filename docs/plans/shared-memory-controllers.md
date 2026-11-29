@@ -74,8 +74,10 @@ contains no `cyclonev_*`, `MISTRAL_*`, `altddio` or Agilex atoms.
   deadline forces it.
 - **Small.** One client port by default. An optional N-port arbiter
   (fixed priority or round robin) is a separate module, so a single-client core
-  does not pay for it. The budget is recorded per board in slice 1 and enforced
-  as a one-sided area band: growth fails, shrinkage passes.
+  does not pay for it. Slice 1 records the cell counts per configuration and
+  commits ceilings before any consumer fit. They are a one-sided area band:
+  growth fails, shrinkage passes. CI's Yosys is Ubuntu's, not the locked fork,
+  so S2 enforces the ceilings with the producer's authenticated Yosys.
 - **Client port.** Request valid/ready with address, write, byte enables and
   data; in-order read data valid. An Avalon-MM adapter is a separate wrapper
   for Platform Designer users. Optional deterministic-latency mode for cycle-
@@ -195,10 +197,10 @@ merged.
 | S0 | This plan and the tracker issue | — | Docs only; HIL N/A |
 | S1 | `fes_sdram` FSM, timing-checking model, Verilator bench, part tables for both boards. No consumer. | S0 | None if no core's source closure picks up the new files; S1 shows this with each core's closure or netlist comparison |
 | S2 | DE10 PHY wrapper; `fes.ramtest` moves its SDRAM channel to `fes_sdram`; DE10 sweep on nextpnr and Quartus Lite | S1 | `fes.ramtest` reseal and Kit A/B HIL. Deletes the 130 MHz branches that #1880 item 1 covers, if Deano confirms |
-| S3 | DE25 PHY wrapper; managed DE25 tester moves to `fes_sdram`; DE25 SDRAM sweep on Quartus Pro | S1 | DE25 tester build, Kit D25 HIL |
-| S4 | `fes_emif_port` and its bench; standalone diagnostic moves bank B traffic onto it; LPDDR4 B user-clock sweep | S0 | Standalone diagnostic build; Kit D25 run |
+| S3 | DE25 PHY wrapper, plus a drop-in wrapper with `fes_de25_sdram`'s Avalon port built on `fes_sdram`; managed DE25 tester moves to it; DE25 SDRAM sweep on Quartus Pro | S1 | DE25 tester build, Kit D25 HIL |
+| S4 | `fes_emif_port` and its bench; standalone diagnostic moves bank B traffic onto it, and its board-SDRAM endpoint (`sdram_endpoint.v`) onto the S3 wrapper; LPDDR4 B user-clock sweep | S0, S3 | Standalone diagnostic build; Kit D25 run |
 | S5 | Shared tester engine and display; DE25 managed tester tests SDRAM and LPDDR4 B with the full display; DE10 tester takes the shared display | S2, S3, S4 | Both testers rebuilt and resealed; HIL on both boards. Closes #2250 |
-| S6… | One PR per consumer: DE25 `fes_media_sdram` and `fes_st_rom_sdram`, DE10 `fes.pcxt-dos`, DE10 `fes.atari-st` | S2 or S3 | Each core's reseal and HIL |
+| S6… | One PR per core that instantiates an old controller: DE25 Spectrum, DE25 C64 and DE25 Atari ST (each top switches `fes_de25_sdram` for the S3 wrapper), DE10 `fes.pcxt-dos` and DE10 `fes.atari-st` | S2 (DE10) or S3 (DE25) | Each core's reseal and HIL. The shared `fes_media_sdram` and `fes_st_rom_sdram` adapters are clients of the Avalon port and do not change; if one must, that change is a shared-RTL PR covering every consumer under the D12 rules |
 | Last | Delete `sdram_addon_port`, `sdram_cas3_capture` and `fes_de25_sdram` with their benches | All S6 | Closure-only for any core still listing them, else none |
 
 ## Open questions
