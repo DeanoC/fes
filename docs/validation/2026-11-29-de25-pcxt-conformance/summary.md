@@ -18,7 +18,7 @@ verified it (21/21) afterwards.
 | `input_attached` | | HID keyboard session attached |
 | `freedos_disk_made` | | `shelf-new` made a FreeDOS disk for this package ([frame](frames/f00-freedos_disk_made.png)) |
 | `floppy_mounts` | `fes.media.pcxt-floppy` | `insert-library-disk` rc 0, unit ready |
-| `freedos_boots` | `fes.keyboard.hid`, `fes.audio.pcm-s16-stereo-48k` | Ctrl+Alt+Del over HID rebooted into FreeDOS (OCR). The POST beep reached HDMI audio at RMS 4122, against a minimum of 300 ([frame](frames/f02-freedos_boots.png)) |
+| `freedos_boots` | `fes.keyboard.hid`, `fes.audio.pcm-s16-stereo-48k` | Ctrl+Alt+Del over HID rebooted into FreeDOS (OCR). The warm POST went through FreeDOS to `A:\>` ([OCR input frame](frames/f02-freedos_boots-ocr-input.png), [OCR text](f02-freedos_boots.ocr.txt); [frame at the reset](frames/f02-freedos_boots.png)). The POST beep reached HDMI audio at RMS 4122, against a minimum of 300 |
 | `dos_writes` | | `md fes` then Enter; a fresh `A:\>` prompt follows ([frame](frames/f03-dos_writes.png)) |
 | `floppy_saves` | `fes.media.pcxt-floppy-write` | `save-disk` rc 0 with the session active |
 | `save_kept` | `fes.media.pcxt-floppy-write` | the shelf kept the disk's changes as a new revision |
