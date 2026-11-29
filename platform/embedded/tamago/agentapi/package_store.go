@@ -29,6 +29,8 @@ const (
 	// DefaultMaxPackages caps the number of installed core packages on FAT32
 	// targets when FATPackageStoreConfig.MaxPackages is zero.
 	DefaultMaxPackages = 64
+	// DefaultMaxArchiveBytes matches fat.Volume's 64 MiB per-file limit.
+	DefaultMaxArchiveBytes int64 = 64 << 20
 	// DefaultMinFreeHeadroomBytes preserves FAT32 free space after package writes.
 	DefaultMinFreeHeadroomBytes int64 = 64 << 10
 
@@ -121,10 +123,11 @@ func OpenFATPackageStore(ctx context.Context, fsys PackageFS, cfg FATPackageStor
 
 	maxArchiveBytes := cfg.MaxArchiveBytes
 	if maxArchiveBytes == 0 {
-		maxArchiveBytes = corepackage.MaxArchiveSize
+		maxArchiveBytes = DefaultMaxArchiveBytes
 	}
-	if maxArchiveBytes < 1 || maxArchiveBytes > corepackage.MaxArchiveSize {
-		return nil, fmt.Errorf("%w: MaxArchiveBytes %d outside [1, %d]", ErrInvalidConfig, maxArchiveBytes, corepackage.MaxArchiveSize)
+	maxSupported := min(DefaultMaxArchiveBytes, int64(corepackage.MaxArchiveSize))
+	if maxArchiveBytes < 1 || maxArchiveBytes > maxSupported {
+		return nil, fmt.Errorf("%w: MaxArchiveBytes %d outside [1, %d]", ErrInvalidConfig, maxArchiveBytes, maxSupported)
 	}
 
 	minFree := cfg.MinFreeHeadroomBytes

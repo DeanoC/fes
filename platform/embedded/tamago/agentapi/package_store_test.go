@@ -400,6 +400,7 @@ func TestFATPackageStoreEdgeCasesAndLauncherErrors(t *testing.T) {
 		{MaxPackages: -1},
 		{MaxPackages: 257},
 		{MaxArchiveBytes: -1},
+		{MaxArchiveBytes: agentapi.DefaultMaxArchiveBytes + 1},
 		{MaxArchiveBytes: corepackage.MaxArchiveSize + 1},
 		{MinFreeHeadroomBytes: -1},
 	} {
