@@ -512,7 +512,7 @@ def unleased_quartus(root: Path, files: list[str], misteross: Path | None = None
         return False
 
     for name in files:
-        if name.startswith("docs/validation/") or "/tests/" in f"/{name}":
+        if name.startswith(("docs/validation/", "sources/misteross/docs/validation/")) or "/tests/" in f"/{name}":
             continue
         base = name.rsplit("/", 1)[-1]
         if base.startswith("test_") or base.endswith("_test.py") or name.endswith("scripts/quartus_tools.py"):
