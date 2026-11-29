@@ -612,3 +612,8 @@ The DE10-Nano `mister-gameboy-v1` profile pairs with the runtime's
 The adapter uses the profile's MiSTer bridge sequence and supports 32 KiB
 DMG and CGB-only ROM-only cartridges and stream delivery for 64 KiB MBC1 battery
 cartridges with 8 KiB RAM.
+
+The DE10-Nano `mister-snes-v1` profile pairs with the runtime's
+`fes.application` 1 adapter for the pinned SNES 20260823 upstream RBF. It
+uses word-wide streaming for headerless NTSC LoROM and binds 8 KiB of
+cartridge battery RAM to the library game and ROM digest.
