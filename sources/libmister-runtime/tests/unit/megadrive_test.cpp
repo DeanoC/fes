@@ -2,6 +2,7 @@
 #include "native/mister_cartridge.hpp"
 #include <cassert>
 #include <cstdio>
+#include <utility>
 
 using namespace mister;
 using namespace mister::native;
@@ -113,9 +114,14 @@ int main()
 	gb_wire.requests.clear();
 	assert(!gb.LoadMedia({0, 1}, 100).ok() && gb_wire.requests.empty());
 	std::vector<std::uint8_t> gb_rom(32768);
-	gb_rom[0x147] = 1;
-	assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
-	gb_rom[0x147] = 0;
+	// Header bytes for CGB-only, mapper, ROM size and cartridge RAM.
+	for (const auto& field : {std::pair<std::size_t, std::uint8_t>{0x143, 0x80},
+		{0x147, 1}, {0x148, 1}, {0x149, 1}}) {
+		gb_rom[field.first] = field.second;
+		assert(!gb.LoadMedia(gb_rom, 100).ok() && gb_wire.requests.empty());
+		gb_rom[field.first] = 0;
+	}
+	assert(!gb.LoadCartridge(gb_rom, &image, 100).ok() && gb_wire.requests.empty());
 	gb_rom[0] = 0x12;
 	gb_rom[1] = 0x34;
 	assert(gb.LoadMedia(gb_rom, 100).ok());
