@@ -96,12 +96,69 @@ CoreDriverResult MegaDriveDriver::Start(const CoreDriverContext&, std::uint64_t)
 	return {identified_ ? Error{} : Unidentified(), false, {}};
 }
 
+Error MegaDriveDriver::TransferBackup(bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
+{
+	for (unsigned sector = 0; sector < 128; ++sector) {
+		std::vector<std::uint16_t> status;
+		Error error;
+		do {
+			error = spi_.Exchange(kUserIoTarget, {0x16, 0, 0, 0}, &status, deadline);
+			if (!error.ok()) return error;
+			if (status.size() != 4 || !(status[0] & 0x8000))
+				return {ErrorCode::io_failed, "invalid Mega Drive backup status"};
+		} while (!(status[0] & 3));
+		if ((status[0] & 0x3f) != (load ? 1 : 2) || status[2] != sector || status[3] != 0)
+			return {ErrorCode::io_failed, "unexpected Mega Drive backup sector"};
+
+		std::vector<std::uint16_t> words(257), reply;
+		words[0] = load ? 0x17 : 0x18;
+		const unsigned base = sector * 512;
+		if (load) {
+			for (unsigned w = 0; w < 256; ++w)
+				words[w+1] = image[base+2*w] | (std::uint16_t(image[base+2*w+1]) << 8);
+		}
+		error = spi_.Exchange(kUserIoTarget, words, load ? nullptr : &reply, deadline);
+		if (!error.ok()) return error;
+		if (!load) {
+			if (reply.size() != words.size())
+				return {ErrorCode::io_failed, "incomplete Mega Drive backup sector"};
+			for (unsigned w = 0; w < 256; ++w) {
+				image[base+2*w] = reply[w+1];
+				image[base+2*w+1] = reply[w+1] >> 8;
+			}
+		}
+	}
+	return {};
+}
+
+Error MegaDriveDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!image || !cartridge_loaded_) return {ErrorCode::save_failed, "no running cartridge"};
+	std::vector<std::uint8_t> snapshot(BackupBytes);
+	Error error = spi_.Exchange(kUserIoTarget, {0x1e, 0, 2}, nullptr, deadline);
+	if (error.ok()) error = TransferBackup(false, snapshot, deadline);
+	const Error cleared = Status(false, deadline);
+	if (!error.ok()) return error;
+	if (!cleared.ok()) return cleared;
+	*image = std::move(snapshot);
+	return {};
+}
+
 Error MegaDriveDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
+{
+	return LoadCartridge(bytes, nullptr, deadline);
+}
+
+Error MegaDriveDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
+	std::vector<std::uint8_t>* backup, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (transfer_failed_) return {ErrorCode::io_failed, "cartridge transfer requires a new session"};
 	if (cartridge_loaded_) return {ErrorCode::invalid_request, "cartridge already loaded"};
+	if (backup && backup->size() != BackupBytes)
+		return {ErrorCode::invalid_request, "invalid Mega Drive backup size"};
 	if (bytes.empty())
 		return {ErrorCode::invalid_request, "empty Mega Drive cartridge"};
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, 1}, nullptr, deadline);
@@ -114,7 +171,12 @@ Error MegaDriveDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::ui
 			words.push_back(bytes[offset] | (offset + 1 < end ? std::uint16_t(bytes[offset + 1]) << 8 : 0));
 		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
+	if (error.ok() && backup) {
+		error = spi_.Exchange(kUserIoTarget, {0x1d, 0, 1, 0, 0}, nullptr, deadline);
+		if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1c, 1}, nullptr, deadline);
+	}
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (error.ok() && backup) error = TransferBackup(true, *backup, deadline);
 	if (error.ok()) ObserveVideo(spi_, "before_release", deadline);
 	if (error.ok()) error = Status(false, deadline);
 	cartridge_loaded_ = error.ok();

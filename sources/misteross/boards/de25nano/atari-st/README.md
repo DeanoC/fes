@@ -82,8 +82,9 @@ memory master, PLLs, SDRAM pad timing and HDMI are not modeled.
   programs their extended mode register and this controller does not. Pad
   timing at the machine clock meets the datasheet delays in analysis, with a
   falling-edge sample, and is unproven on the board.
-- Stock TOS beyond the desktop. With the sealed 520ST package from #2052's
-  producer, a user-supplied TOS 1.04 UK reached the GEM desktop on Kit D25
-  (reported on #2042); no game or application has been run under it on DE25.
+- Game acceptance under stock TOS. A user-supplied TOS 1.04 UK reaches the
+  GEM desktop on Kit D25 (#2042), and the timing disk of the cycle record
+  ran under it. The DE10 game corpus has been run on Kit D25 with the
+  exact-main package; its acceptance record is a separate PR and is pending.
 - Mono and medium resolution through the session display, and the picture
   rectangle the plane reports (the whole raster for now).

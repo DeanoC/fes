@@ -76,6 +76,10 @@ public:
 	{ return {ErrorCode::unsupported_interface, "keyboard HID unavailable", "input"}; }
 	virtual Error LoadMedia(const std::vector<std::uint8_t>&, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "computer media unavailable", "request"}; }
+	virtual Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*, std::uint64_t)
+	{ return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"}; }
+	virtual Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t)
+	{ return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"}; }
 	virtual Error LoadMediaLive(const std::vector<std::uint8_t>&, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "live computer media unavailable", "request"}; }
 	virtual Error ClearMedia(std::uint64_t)

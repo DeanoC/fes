@@ -505,6 +505,9 @@ func applyProps(dev *devInfo, props map[string]any) {
 	if s, ok := props["Address"].(string); ok && s != "" {
 		dev.Address = strings.ToUpper(s)
 	}
+	if s, ok := props["AddressType"].(string); ok && s != "" {
+		dev.AddressType = strings.ToLower(strings.TrimSpace(s))
+	}
 	if s, ok := props["Name"].(string); ok {
 		dev.Name = s
 	}
@@ -519,6 +522,9 @@ func applyProps(dev *devInfo, props map[string]any) {
 	}
 	if s, ok := props["Modalias"].(string); ok {
 		dev.Modalias = s
+	}
+	if manu, ok := parseManufacturerDataProp(props["ManufacturerData"]); ok {
+		dev.ManufacturerData = manu
 	}
 	if b, ok := props["Paired"].(bool); ok {
 		dev.Paired = b
@@ -537,6 +543,53 @@ func applyProps(dev *devInfo, props map[string]any) {
 			}
 		}
 	}
+}
+
+func parseManufacturerDataProp(raw any) (map[uint16][]byte, bool) {
+	if raw == nil {
+		return nil, false
+	}
+	if ready, ok := raw.(map[uint16][]byte); ok {
+		out := make(map[uint16][]byte, len(ready))
+		for id, payload := range ready {
+			out[id] = append([]byte(nil), payload...)
+		}
+		return out, true
+	}
+	entries, ok := raw.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make(map[uint16][]byte, len(entries))
+	for _, entry := range entries {
+		pair, ok := entry.([]any)
+		if !ok || len(pair) != 2 {
+			continue
+		}
+		id, ok := pair[0].(uint16)
+		if !ok {
+			continue
+		}
+		switch payload := pair[1].(type) {
+		case []byte:
+			out[id] = append([]byte(nil), payload...)
+		case []any:
+			buf := make([]byte, 0, len(payload))
+			valid := true
+			for _, elem := range payload {
+				b, ok := elem.(byte)
+				if !ok {
+					valid = false
+					break
+				}
+				buf = append(buf, b)
+			}
+			if valid {
+				out[id] = buf
+			}
+		}
+	}
+	return out, true
 }
 
 func deviceAddress(dev devInfo) string {

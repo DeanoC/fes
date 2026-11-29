@@ -208,6 +208,18 @@ int main()
     pcxt_file.reset();
     assert(unlink((pcxt_ns+"/record.bin").c_str())==0 && rmdir(pcxt_ns.c_str())==0 && rmdir(pcxt_root)==0);
     pcxt.bytes.pop_back(); assert(!EncodeMediaData(pcxt,&pcxt_wire).ok());
+    MediaDiskRecord cartridge; cartridge.identity=id; cartridge.identity.core_id="mister.megadrive";
+    cartridge.layout=MediaDataLayout::megadrive_sram;
+    cartridge.bytes.resize(kMegaDriveBackupBytes);
+    for (unsigned i=0;i<cartridge.bytes.size();++i) cartridge.bytes[i]=i^(i>>9);
+    std::vector<unsigned char> backup;
+    assert(EncodeMediaData(cartridge,&backup).ok());
+    MediaDiskRecord restored;
+    assert(DecodeMediaData(backup,cartridge.identity,&restored).ok());
+    assert(restored.bytes==cartridge.bytes && restored.layout==cartridge.layout);
+    auto other_game=cartridge.identity; other_game.game_id="different-game";
+    assert(!DecodeMediaData(backup,other_game,&restored).ok());
+    cartridge.bytes.pop_back(); assert(!EncodeMediaData(cartridge,&backup).ok());
     MediaDiskRecord tape; tape.identity=id; tape.layout=MediaDataLayout::zx81_tape;
     tape.bytes={0x00,0x0a,0x03,0x00,0xea,0x26,0x76};
     std::vector<unsigned char> tape_wire;

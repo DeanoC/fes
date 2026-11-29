@@ -94,6 +94,32 @@ func TestManagedObjectsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestManufacturerDataRoundTrip(t *testing.T) {
+	wantPayload := []byte{0x01, 0x00, 0x03, 0x7e, 0x05, 0x69, 0x20, 0x00, 0x01, 0x00, 0, 0, 0, 0, 0, 0}
+	body := encodeObjects([]fixtureObj{{
+		path: "/org/bluez/hci0/dev_11_22_33_44_55_66",
+		ifaces: []fixtureIface{{
+			name: deviceIface,
+			props: []fixtureProp{
+				propString("Address", "11:22:33:44:55:66"),
+				propString("AddressType", "public"),
+				propManufacturerData(switch2CompanyID, wantPayload),
+			},
+		}},
+	}})
+	devices, _, err := decodeObjects(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := devices["/org/bluez/hci0/dev_11_22_33_44_55_66"]
+	if dev.AddressType != "public" {
+		t.Fatalf("AddressType = %q, want public", dev.AddressType)
+	}
+	if got := dev.ManufacturerData[switch2CompanyID]; !bytes.Equal(got, wantPayload) {
+		t.Fatalf("ManufacturerData[0x0553] = %x, want %x", got, wantPayload)
+	}
+}
+
 type fixtureProp struct {
 	name, sig string
 	write     func(*encoder)
@@ -127,6 +153,20 @@ func propStrings(name string, values ...string) fixtureProp {
 			for _, v := range values {
 				e.str(v)
 			}
+		})
+	}}
+}
+
+func propManufacturerData(companyID uint16, payload []byte) fixtureProp {
+	return fixtureProp{"ManufacturerData", "a{qv}", func(e *encoder) {
+		e.array(8, func() {
+			e.pad(8)
+			e.pad(2)
+			e.buf = append(e.buf, byte(companyID), byte(companyID>>8))
+			e.sig("ay")
+			e.array(1, func() {
+				e.buf = append(e.buf, payload...)
+			})
 		})
 	}}
 }
