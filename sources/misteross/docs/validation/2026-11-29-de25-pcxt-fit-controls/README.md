@@ -1,0 +1,131 @@
+# DE25 PC/XT: the fit still varies with the host inputs pinned (#2182)
+
+This extends [2026-11-27-de25-pcxt-fit-repeat](../2026-11-27-de25-pcxt-fit-repeat/README.md).
+That record left open whether the fitter's run-to-run variation comes from
+the clock, the random reads or thread timing. Here those inputs are pinned
+one at a time and then together. The fit still varies, and no QSF seed tried
+makes it repeat.
+
+**Finding.** Quartus Prime Pro 26.3.0 Build 114 gives different placements
+of one synthesized PC/XT project even when all of these are pinned:
+
+- a fixed virtual clock;
+- zeroed random sources;
+- frozen `/proc` process statistics and CPU-time counters;
+- ASLR off;
+- one parallel processor;
+- the whole process pinned to one CPU core.
+
+The divergence is in the place stage. Placing four times from one saved plan
+snapshot still gave two placements. No setting FES controls, and none of
+seeds 1–4, gives a repeatable PC/XT RBF. FES has no reproducible PC/XT
+compile on this Quartus, and hardware acceptance follows the exact bytes
+(this record doesn't change that rule).
+
+## Method
+
+All runs were on chip-30x0-ai-dev under the `/tmp/lander-quartus-3090.lock`
+Pro lease (`scripts/quartus_jobs.py run --edition pro`), from A6-pcxt's
+synthesized project (`signoff/combined/hps/project`), as in the earlier
+record.
+
+- [`fes2182-detfit.sh`](fes2182-detfit.sh) copies the project fresh with
+  `cp -a` to one fixed path and sets `NUM_PARALLEL_PROCESSORS` (and `SEED`
+  when it's given). It resets the QSF's mtime to the source's and runs
+  `quartus_fit --read_settings_files=on --write_settings_files=off golden_top -c golden_top`
+  in an empty environment (`env -i`).
+- Each control is added in front of that command:
+  - `LD_PRELOAD` of the shim;
+  - `taskset -c 3`, so the whole process tree runs on one core;
+  - `setarch x86_64 -R`, for ASLR off.
+- A fit is fingerprinted by its place and route reports, after dropping time,
+  duration, memory, CPU and process-ID lines and collapsing whitespace.
+  Placements are also told apart by their ALM count.
+
+The shim, [`fes2182_detshim.c`](fes2182_detshim.c), is an experiment only:
+
+- **Clock.** `clock_gettime`, `gettimeofday` and `time` return a virtual
+  clock from 2026-11-29T00:00Z that advances a fixed 50 µs per call.
+- **Randomness.** `getrandom` and `getentropy` return zeros, and opening
+  `/dev/urandom` or `/dev/random` opens `/dev/zero`.
+- **Process statistics (v2 only).** The second build also redirects
+  `/proc/self/stat`, `/proc/thread-self/stat` and `/proc/<pid>/stat` to one
+  frozen line. `times()` follows the virtual clock, `clock()` returns 0, and
+  `getrusage` returns zeros.
+
+The shim took effect. Every shimmed fit log says
+`Processing started: Sun Nov 29 02:00:00 2026` (the virtual epoch in EET),
+and the unshimmed fits log the real time.
+
+## Results
+
+| Run | Controls | Fits | Placements (ALMs) |
+| --- | --- | --- | --- |
+| `fit-detshim` | shim v1, ASLR off, 1 processor | 4 | 3 kinds: 13,877 ×2, 13,880, 13,813 |
+| `fit-detshim-cpu1` | shim v1, ASLR off, 1 processor, one core | 4 | 3 kinds: 13,809 ×2, 13,877, 13,813 |
+| `fit-detshim2-cpu1` | shim v2, ASLR off, 1 processor, one core | 4 | 3 kinds: 13,809 ×2, 13,813, 13,877 |
+| `fit-seed2` | no shim, ASLR on, 2 processors (the producer's), `SEED 2` | 3 | 2 kinds: 13,818 ×2, 13,846 |
+| `fit-seed3` | as above, `SEED 3` | 3 | 3 kinds: 13,877, 13,825, 13,771 |
+| `fit-seed4` | as above, `SEED 4` | 3 | 2 kinds: 13,852 ×2, 13,789 |
+
+Under the shim, the same few placements recur across runs, with and without
+the CPU pin: `78faa14d` (13,809 ALMs), `e789ee6a` (13,813) and `697519f2`
+(13,877). So the fitter is choosing among a small set of outcomes, not
+drifting.
+
+### Plan once, place many times
+
+[`fes2182-planonce.sh`](fes2182-planonce.sh) uses the `fit-detshim2-cpu1`
+controls.
+
+1. It ran `quartus_fit --plan` alone four times, each from a fresh copy. The
+   four plan reports are the same lines, apart from the project path and the
+   order of rows in the RAM packing table. Row order differs between every
+   pair of runs, here and in the earlier record, so it isn't counted as a
+   difference.
+2. It then copied the first plan's project four times and ran
+   `quartus_fit --place` on each.
+
+| From one plan snapshot | Placements (ALMs) |
+| --- | --- |
+| 4 × `--place` | 2 kinds: `4c072f17` (13,813) ×3, `15ce99e0` (13,877) ×1 |
+
+So the place stage is where the runs part, and it does so from identical plan
+state. The earlier record's first differing message, the clock-sector
+promotion, is a symptom.
+
+## What is left
+
+`strace -f` of a shimmed fit shows the fitter's other host reads. None of
+these is FES input:
+
+| Read | Count | Controlled here |
+| --- | --- | --- |
+| `/proc/<pid>/stat` | 433 | yes (v2) |
+| `/sys/devices/system/cpu/online` | 163 | no; constant on this host |
+| `/proc/self/status` (memory) | 104 | no |
+| `/proc/self/stat` | 50 | yes (v2) |
+| `/proc/cpuinfo`, `/proc/meminfo` | 4, 1 | no; constant apart from memory figures |
+| `sched_getaffinity` | 28 | pinned by `taskset` |
+| `getrandom` | 17 | yes |
+| `clock_gettime` (system calls only) | 111 | yes |
+
+The fit runs about 30 threads even with one processor. Pinning them all to
+one core doesn't stop the variation. That points to thread scheduling inside
+the fitter, or a memory-dependent choice (`/proc/self/status`). Neither can
+be pinned without changing how Quartus runs, so this record stops here.
+
+## For FES
+
+- No QSF setting FES records, and no seed from 1 to 4, makes the PC/XT fit
+  repeat. A seed sweep isn't a fix.
+- The earlier record's D12 handling stands. PC/XT keeps the full D12 rule,
+  and its RBF comparison is not measurable only in rounds where main's own
+  baseline doesn't repeat. Hardware acceptance follows exact bytes: the
+  2026-11-29 reseal (#2436) is sealed by its own Kit D25 run.
+- If a later Quartus Pro release or an Altera fitter option makes the place
+  stage deterministic, re-run `fes2182-planonce.sh` and the detfit controls
+  against it.
+
+The kept reports and logs are on chip-30x0-ai-dev under
+`/data/projects/fes-2182/`.

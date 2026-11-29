@@ -121,3 +121,7 @@ codebase drops code that fixes nothing.
 
 The scripts and kept reports are on chip-30x0-ai-dev under
 `/data/projects/fes-2182/`.
+
+[2026-11-29-de25-pcxt-fit-controls](../2026-11-29-de25-pcxt-fit-controls/README.md)
+pins the clock, random reads, `/proc` statistics and CPU, and places from one
+plan snapshot. The fit still varies, in the place stage.
