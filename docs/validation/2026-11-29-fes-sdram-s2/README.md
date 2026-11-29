@@ -1,0 +1,122 @@
+# fes_sdram slice S2: the DE10 RAM tester on the shared controller, 29 November 2026
+
+Tracker: [#2451](https://github.com/DeanoC/fes/issues/2451), slice S2. Base
+`b2ba29ab6`; RTL at `b08bdc123`, Quartus sweep at `53a39cadc`.
+
+**Status: in progress.** `fes.ramtest` does not yet meet 100 MHz on the
+registered producer (nextpnr). No package is sealed, so no kit run has
+happened. The internal-timing results so far are recorded here.
+
+## What changed
+
+- **Controller.** `fes.ramtest` moved its SDRAM channel from
+  `sdram_addon_port` to `fes_sdram`, through the new DE10 PHY
+  `cores/fes-common/rtl/sdram/fes_sdram_de10.v`. The PHY has:
+  - DDR clock forwarding from the falling edge;
+  - pad output registers;
+  - a pad input register on a half-period-shifted capture clock, plus one
+    fabric register on that clock.
+- **Rates.** Each build has one rate (`RAM_MHZ`: 50, 100, 120, 133, 143 or
+  167). Deano approved deleting, on 29 November 2026:
+  - the 130 MHz paths;
+  - the run-time clock switch;
+  - the non-OSS DDR input path;
+  - the CAS-3 capture diagnostic.
+- **Row policy.** The tester runs the controller close-page (`OPEN_ROW=0`).
+  See "Open-row" below.
+
+## Simulation
+
+`make -C sources/misteross sim-fes-ramtest` passes, and so does
+`make -C sources/misteross sim-fes-sdram` (65 cases). The RAM tester bench
+now uses the shared timing-checking chip model, which fails a run on any
+datasheet interval, refresh or command violation. It covers:
+
+- the byte preflight at all six rates;
+- the integrated core at 100 MHz (CAS 2) and 143 MHz (CAS 3);
+- five physical-mask faults;
+- two PHY-depth controls, which must fail.
+
+The bench's clocks are ideal and its delays zero. It does not test the
+capture phase or board timing.
+
+## Area
+
+The ceilings are from the S1 record. The locked Yosys `d273c1cb` (both cached
+builds give the same counts) measures the committed controller inside every
+ceiling. Comment-only edits (the in-file lint waivers) moved the counts by up
+to 15 LUTs, from Yosys's netlist path dependence.
+
+| Configuration | LUTs | FFs | Ceiling (LUTs / FFs) |
+| --- | ---: | ---: | ---: |
+| DE10, two chips, open-row, BL1 | 693 | 383 | 716 / 398 |
+| DE10, two chips, open-row, BL4 | 801 | 637 | 837 / 665 |
+| DE10, two chips, close-page, BL1 | 552 | 279 | 570 / 289 |
+| DE25, two chips, open-row, BL1 | 645 | 375 | 687 / 390 |
+| One chip, close-page, BL1 | 385 | 241 | 398 / 249 |
+
+## Internal timing
+
+[`runs.jsonl`](runs.jsonl) has every run. Every timing check is unchanged:
+`boards/de10nano/clocks.sdc`, the producer's seeds, weight, critexp and
+timeout, and the Quartus gate (non-negative setup and hold at all four
+corners).
+
+### Open-row
+
+At 100 MHz on Quartus 17.0.2, the tester with the open-row policy failed
+setup by 2.04 ns (Fmax 84 MHz). The path is `fes_sdram`'s one-clock row
+lookup: the queue head's bank selects its stored row, which is compared and
+the table updated, about 12 ns. Close-page passes every corner. Deano chose
+close-page for S2 and a separate PR to pipeline the row compare.
+
+### Read capture
+
+A single pad-to-controller capture missed the half-clock transfer by
+1.9 ns. The PHY now uses two capture-clock registers (`PHY_READ_EXTRA=2`).
+
+### Quartus Lite 17.0.2, close-page (tree `53a39cadc`)
+
+| Rate | Memory setup | Capture setup | Worst hold | Result |
+| --- | ---: | ---: | ---: | --- |
+| 50 MHz | +3.141 ns | +12.391 ns | +0.119 ns | pass |
+| 100 MHz | +0.794 ns | +1.974 ns | +0.125 ns | pass |
+| 120 MHz | +0.683 ns | +0.803 ns | +0.124 ns | pass |
+| 133 MHz | +0.150 ns | −0.118 ns | +0.109 ns | fail |
+| 143 MHz | −0.677 ns | −0.921 ns | +0.092 ns | fail |
+| 167 MHz | −1.276 ns | −1.335 ns | +0.092 ns | fail |
+
+At 100 MHz the controller does not set the speed: the worst 300 memory-clock
+paths are mostly the existing latency statistics (208), with 58 in
+`fes_sdram`. Above 120 MHz the capture clock's hop from the pad register to
+the fabric register (up to 7.3 ns for some bits) fails first.
+
+### nextpnr at 100 MHz (memory clock Fmax, MHz)
+
+| Seed | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Locked `bec82e36`, producer search | 92.55 | 94.46 | 91.79 | 95.63 | 97.73 | 89.37 | 90.38 | 66.82 |
+| `91b12cde` (nextpnr main), direct | 95.42 | 90.65 | 92.56 | 97.29 | 98.57 | 88.10 | 93.96 | 97.52 |
+| Locked, with the queue-advance experiment | 91.31 | 90.14 | — | 78.49 | 97.12 | 94.71 | 88.63 | — |
+
+Every seed fails 100 MHz; the pixel clock passes on all of them. The old
+controller's sealed build met 100 MHz by 0.02 MHz.
+
+- **Where the paths are.** On the locked nextpnr the worst path moves
+  between `fes_sdram` (refresh accounting and the queue head), the HPS DDR
+  channels and the f2sdram command port. On nextpnr main all eight run
+  through `fes_sdram`. The paths are mostly routing (63–75%).
+- **nextpnr main.** It cannot run through the producer: `pnr_recipe.py` has
+  no classified CLI schema for its option set. Those runs are experiments,
+  not evidence.
+- **Queue-advance experiment.** It moved the queue's advance one clock after
+  the column command ([patch](queue-advance-variant.patch)). It did not help
+  and was reverted.
+
+## Not established
+
+- **Internal timing on nextpnr at 100 MHz.** Fails; see above.
+- **The external IO window.** The nextpnr fork's SDRAM model does not cover
+  the PHY's fabric DQ registers (the packer cannot place them in a
+  bidirectional pad).
+- **Kit behaviour.** No package is sealed yet.
