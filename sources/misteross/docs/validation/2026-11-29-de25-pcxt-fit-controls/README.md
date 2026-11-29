@@ -10,7 +10,7 @@ different placements, so the variation is inside the place stage.
 **Finding.** Quartus Prime Pro 26.3.0 Build 114 gives different placements
 of one synthesized PC/XT project even when all of these are pinned:
 
-- a virtual clock, which per thread gives every thread the same sequence;
+- a virtual clock, which gives each OS thread the same sequence of values;
 - zeroed random sources;
 - frozen `/proc` process statistics and CPU-time counters;
 - ASLR off;
@@ -53,10 +53,17 @@ The shim, [`fes2182_detshim.c`](fes2182_detshim.c), is an experiment only:
     clock values, but which thread gets which value still follows the
     scheduling.
   - v3 ([`fes2182_detshim3.c`](fes2182_detshim3.c)) keeps the counter per
-    thread. Each thread then sees the same sequence, whatever the
+    thread. Each OS thread then sees the same sequence, whatever the
     interleaving.
+  - Neither pins the value a given *operation* sees. If the fitter hands
+    work to its worker threads in a different order, one operation can run
+    on a thread that has made a different number of clock calls. Only a
+    constant clock would rule that out, and this record didn't run one. So
+    the clock is narrowed, not excluded.
 - **Randomness.** `getrandom` and `getentropy` return zeros, and opening
-  `/dev/urandom` or `/dev/random` opens `/dev/zero`.
+  `/dev/urandom` or `/dev/random` opens `/dev/zero`. glibc's own start-up
+  `getrandom` isn't interposed: one 8-byte call in each process, before
+  `main`, which the strace below shows.
 - **Process statistics (v2 and v3).** The second build also redirects
   `/proc/self/stat`, `/proc/thread-self/stat` and `/proc/<pid>/stat` to one
   frozen line. `times()` follows the virtual clock, `clock()` returns 0, and
@@ -144,7 +151,7 @@ these is FES input:
 | `/proc/self/stat` | 50 | yes (v2) |
 | `/proc/cpuinfo`, `/proc/meminfo` | 4, 1 | no; constant apart from memory figures |
 | `sched_getaffinity` | 28 | pinned by `taskset` |
-| `getrandom` | 17 | yes |
+| `getrandom` | 17 | no: one 8-byte glibc start-up call per process (17 processes, mostly `dirname`, `uname` and similar helpers), below the shim |
 | `clock_gettime` (system calls only) | 111 | yes |
 
 The fit runs about 30 threads even with one processor. Pinning them all to
