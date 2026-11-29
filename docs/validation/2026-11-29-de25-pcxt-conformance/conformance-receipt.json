@@ -33,8 +33,10 @@
         "fes.keyboard.hid",
         "fes.audio.pcm-s16-stereo-48k"
       ],
-      "detail": "Ctrl+Alt+Del over HID; OCR found FreeDOS; HDMI audio peak RMS 4122 (minimum 300), 7 loud windows of 680",
-      "frame": "frames/f02-freedos_boots.png"
+      "detail": "Ctrl+Alt+Del over HID; the OCR input frame shows the warm POST, the FreeDOS kernel, FreeCOM 0.86 and A:\\> (frames/f02-freedos_boots-ocr-input.png); tesseract found FreeDOS (f02-freedos_boots.ocr.txt); HDMI audio peak RMS 4122 (minimum 300), 7 loud windows of 680",
+      "frame": "frames/f02-freedos_boots-ocr-input.png",
+      "post_frame": "frames/f02-freedos_boots.png",
+      "ocr_text": "f02-freedos_boots.ocr.txt"
     },
     "dos_writes": {
       "verdict": "PASS",
