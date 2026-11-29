@@ -1,5 +1,6 @@
 #!/bin/bash
-# c2-finish.sh: after claim C2's Terramex case, rerun The Lurking Horror on a fresh library entry (attempt 1 saw a
+# c2-finish.sh: used once, in claim C2. runall.sh c2 was killed (its PID only) while case-tm.sh ran, so its quit
+# never ran and this script is the only one that closes the hold. After claim C2's Terramex case, rerun The Lurking Horror on a fresh library entry (attempt 1 saw a
 # black capture), check the disk records, and quit the hold.
 cd /data/de25-st-t1/kit; R=c2; O=runs/$R; H=/data/de25-st-t1/C2/hold; OUT=/data/de25-st-t1/C2/out
 note(){ echo "$(date +%T) $*" | tee -a $O/notes.txt; }

@@ -85,7 +85,8 @@ The conformance run of `config/de25-conformance.json` passed in both claims
 [`kit/runall.sh`](kit/runall.sh) runs every case inside one hold:
 [`kit/setup-entries.py`](kit/setup-entries.py) imports the five disks and
 makes one library entry each on the smoke's package with TOS 1.04 selected,
-then the case scripts run in turn, each with its own recording. `C1` ran the
+then [`kit/timing-run.py`](kit/timing-run.py) runs the cycle record's timing
+disk, and the case scripts run in turn, each with its own recording. `C1` ran the
 cases one at a time by hand, with the fixes below; `C2` ran `runall.sh`
 unattended.
 
@@ -100,8 +101,10 @@ spoiled is kept in the evidence and named here; none is counted.
   frame (games 1 and 2 were good but are not counted). In `C2` the Lurking
   Horror recorder started while Gomoku's was still closing and saw black.
   Every case now stops its own recorder, waits for it to exit, and waits for
-  a fresh `live.png` before it plays; [`kit/c2-finish.sh`](kit/c2-finish.sh)
-  reran `C2`'s Lurking Horror on a fresh entry after Terramex.
+  a fresh `live.png` before it plays. In `C2`, `runall.sh` was stopped (its
+  own PID) while Terramex ran, so it never sent its quit, and
+  [`kit/c2-finish.sh`](kit/c2-finish.sh) reran the Lurking Horror on a fresh
+  entry after Terramex, checked the disk records and closed the hold.
 - **Typed-row check.** The Lurking Horror player reads the typed row 0.6 s
   after the last key. The DE25 capture shows it later, so the first try read
   one character short and gave up. The settle is now 1.5 s
