@@ -15,6 +15,7 @@ public:
 	std::vector<std::vector<std::uint16_t>> requests;
 	std::vector<std::uint16_t> ram = std::vector<std::uint16_t>(32768);
 	unsigned sector = 0, direction = 1;
+	unsigned wrong_lba_sector = 128, short_read_sector = 128;
 	Error SynchronizeCore(std::uint64_t) override { return {}; }
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& words,
 		std::vector<std::uint16_t>* response, std::uint64_t) override
@@ -35,13 +36,16 @@ public:
 		}
 		if (words[0] == 0x16) {
 			assert(response && sector < 128);
-			*response = {std::uint16_t(0x8000 | direction), 0, std::uint16_t(sector), 0};
+			*response = {std::uint16_t(0x8000 | direction), 0, std::uint16_t(sector + (sector == wrong_lba_sector)), 0};
 		}
 		if (words[0] == 0x17 || words[0] == 0x18) {
 			assert(words.size() == 257 && sector < 128);
 			auto data = ram.begin() + 256 * sector++;
 			if (words[0] == 0x17) std::copy(words.begin()+1, words.end(), data);
-			else std::copy(data, data+256, response->begin()+1);
+			else {
+				std::copy(data, data+256, response->begin()+1);
+				if (sector - 1 == short_read_sector) response->pop_back();
+			}
 		}
 		if (fail_data && words.front() == 0x54) return {ErrorCode::io_failed, "timeout"};
 		return {};
@@ -152,5 +156,24 @@ int main()
 	gb_backup[3] = 0x3b;
 	assert(gb.ReadBackup(&saved, 100).ok() && saved == gb_backup);
 	assert(gb_wire.sector == 16 && gb_wire.requests.back()[1] == 0 && gb_wire.requests.back()[3] == 0x0400);
+	// A short reply must leave the last complete image intact.
+	gb_wire.short_read_sector = 7;
+	gb_wire.ram[0] = 0x6789;
+	assert(!gb.ReadBackup(&saved, 100).ok() && saved == gb_backup);
+	assert(gb_wire.requests.back()[1] == 0);
+
+	// An unexpected restore sector cannot release the CPU or expose a save.
+	Wire misordered;
+	misordered.core_name = "GAMEBOY;";
+	misordered.wrong_lba_sector = 7;
+	MisterCartridgeDriver interrupted(misordered, MisterCartridge::gameboy);
+	assert(interrupted.Identify(context, 100).error.ok());
+	misordered.requests.clear();
+	assert(!interrupted.LoadCartridge(gb_rom, &gb_backup, 100).ok());
+	assert(std::none_of(misordered.requests.begin(), misordered.requests.end(),
+		[](const auto& request) { return request[0] == 0x1e && request[1] == 0; }));
+	const auto sent = misordered.requests.size();
+	assert(!interrupted.LoadCartridge(gb_rom, &gb_backup, 100).ok());
+	assert(!interrupted.ReadBackup(&saved, 100).ok() && misordered.requests.size() == sent);
 	puts("MiSTer cartridge identity, transfer, input and interrupted transfer passed");
 }

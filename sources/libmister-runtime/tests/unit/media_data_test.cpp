@@ -230,6 +230,11 @@ int main()
     assert(DecodeMediaData(backup, cartridge.identity, &restored).ok());
     assert(restored.bytes == cartridge.bytes && restored.layout == cartridge.layout);
     assert(!DecodeMediaData(backup, megadrive, &restored).ok());
+    auto different_rom = cartridge.identity;
+    different_rom.base_media_id[0] = different_rom.base_media_id[0] == 'a' ? 'b' : 'a';
+    assert(DecodeMediaData(backup, different_rom, &restored).code == ErrorCode::incompatible_data);
+    backup.back() ^= 1;
+    assert(DecodeMediaData(backup, cartridge.identity, &restored).code == ErrorCode::corrupt_data);
     cartridge.bytes.pop_back();
     assert(!EncodeMediaData(cartridge, &backup).ok());
     MediaDiskRecord tape; tape.identity=id; tape.layout=MediaDataLayout::zx81_tape;
