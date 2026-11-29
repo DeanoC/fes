@@ -1,5 +1,5 @@
-// PVR display registers and scan generator. All state stays in the SH-4
-// clock domain. The board supplies the nominal 27 MHz reference as enables.
+// PVR display registers and scan generator in the Holly clock domain.
+// The nominal 27 MHz reference is supplied as a clock enable.
 module fes_dreamcast_pvr_display (
     input  logic        clk, reset, reference_tick,
     input  logic        reg_valid,
@@ -86,7 +86,7 @@ module fes_dreamcast_pvr_display (
             VO_STARTX: reg_rdata <= {22'b0, video_start_x};
             VO_STARTY: reg_rdata <= {6'b0, video_start2, 6'b0, video_start1};
             SCALER_CTL: reg_rdata <= scaler_control;
-            SPG_STATUS: reg_rdata <= {18'b0, vblank, sync_h, hblank || vblank, field_number, raster_y};
+            SPG_STATUS: reg_rdata <= {18'b0, sync_v, sync_h, hblank || vblank, field_number, raster_y};
             FB_BURSTCTRL: reg_rdata <= fb_burst_control;
             FB_C_SOF: reg_rdata <= {8'b0, fb_read_address};
             default: reg_rdata <= 0;

@@ -12,7 +12,7 @@ RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test
+.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
@@ -43,7 +43,13 @@ bios-gdrom-test:
 	$(CXX) $(CXXFLAGS) -std=c++17 -UNDEBUG bios_gdrom_test.cpp -o "$(BUILD)/bios_gdrom_test"
 	"$(BUILD)/bios_gdrom_test"
 
-test: bios-gdrom-test
+pvr-display-test:
+	mkdir -p "$(BUILD)/display"
+	$(VERILATOR) --cc --exe --build -Wall --top-module fes_dreamcast_pvr_display -CFLAGS "-UNDEBUG" \
+		--Mdir "$(BUILD)/display" fes_dreamcast_pvr_display.sv "$(abspath pvr_display_test.cpp)"
+	"$(BUILD)/display/Vfes_dreamcast_pvr_display"
+
+test: bios-gdrom-test pvr-display-test
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) --binary --timing --assert -Wall --top-module fes_sh4_tb \
 		--Mdir "$(BUILD)/sim" $(RTL) $(HOLLY_RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv
