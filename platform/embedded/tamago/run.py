@@ -918,7 +918,10 @@ def main():
                             ota_activated.get("tries_remaining") != 3):
                         raise RuntimeError(f"unexpected guest /v1/ota/activate response: {ota_activated}")
                     (_, pkg_a_id, pkg_a_bytes), (_, pkg_b_id, pkg_b_bytes) = tenfoot_package_archives
-                    with urlopen(f"{agent_base}/v1/core-packages", timeout=args.timeout) as resp:
+                    with urlopen(Request(
+                        f"{agent_base}/v1/core-packages",
+                        headers={"Authorization": "Bearer " + agent_token},
+                    ), timeout=args.timeout) as resp:
                         pkgs_initial = json.load(resp)
                     existing_pkg_ids = {p["package_id"] for p in pkgs_initial.get("packages", [])}
                     current_pkg_sel = next(
@@ -929,7 +932,8 @@ def main():
                         f"{agent_base}/v1/core-packages",
                         data=pkg_a_bytes,
                         method="POST",
-                        headers={"Content-Type": "application/octet-stream"},
+                        headers={"Authorization": "Bearer " + agent_token,
+                                 "Content-Type": "application/octet-stream"},
                     )
                     with urlopen(pkg_a_req, timeout=args.timeout) as resp:
                         pkg_a_status = resp.status
@@ -947,7 +951,8 @@ def main():
                         f"{agent_base}/v1/core-packages",
                         data=pkg_b_bytes,
                         method="POST",
-                        headers={"Content-Type": "application/octet-stream"},
+                        headers={"Authorization": "Bearer " + agent_token,
+                                 "Content-Type": "application/octet-stream"},
                     )
                     with urlopen(pkg_b_req, timeout=args.timeout) as resp:
                         pkg_b_install = json.load(resp)
@@ -961,7 +966,8 @@ def main():
                         f"{agent_base}/v1/core-selections/fes.pong",
                         data=json.dumps({"expected_package_id": stale_expected, "package_id": target_pkg_id}).encode(),
                         method="PUT",
-                        headers={"Content-Type": "application/json"},
+                        headers={"Authorization": "Bearer " + agent_token,
+                                 "Content-Type": "application/json"},
                     )
                     try:
                         with urlopen(stale_sel_req, timeout=args.timeout):
@@ -974,14 +980,14 @@ def main():
                         f"{agent_base}/v1/core-selections/fes.pong",
                         data=json.dumps({"expected_package_id": current_pkg_sel, "package_id": target_pkg_id}).encode(),
                         method="PUT",
-                        headers={"Content-Type": "application/json"},
+                        headers={"Authorization": "Bearer " + agent_token,
+                                 "Content-Type": "application/json"},
                     )
                     with urlopen(cas_sel_req, timeout=args.timeout) as resp:
                         sel_updated = json.load(resp)
                     if sel_updated != {"core_id": "fes.pong", "package_id": target_pkg_id}:
                         raise RuntimeError(f"unexpected PUT /v1/core-selections response: {sel_updated}")
-                    with urlopen(f"{agent_base}/v1/diagnostics", timeout=args.timeout) as resp:
-                        pkg_diag = json.load(resp)
+                    pkg_diag = read_agent("/v1/diagnostics")
                     pkg_stats = pkg_diag.get("packages") or {}
                     if (pkg_stats.get("packages", 0) < 2 or
                             pkg_stats.get("selections", 0) < 1 or
@@ -1063,12 +1069,18 @@ def main():
                     ready(guest, expected)
                     if "FES_PACKAGES_READY " not in guest.text:
                         raise RuntimeError("boot-2 missing FES_PACKAGES_READY startup marker")
-                    with urlopen(f"http://127.0.0.1:{boot2_port}/v1/core-packages", timeout=args.timeout) as resp:
+                    with urlopen(Request(
+                        f"http://127.0.0.1:{boot2_port}/v1/core-packages",
+                        headers={"Authorization": "Bearer " + agent_token},
+                    ), timeout=args.timeout) as resp:
                         boot2_pkgs = json.load(resp)
                     boot2_pkg_ids = {p["package_id"] for p in boot2_pkgs.get("packages", [])}
                     if not {pkg_a_id, pkg_b_id}.issubset(boot2_pkg_ids):
                         raise RuntimeError(f"boot-2 did not retain uploaded core packages: {boot2_pkgs}")
-                    with urlopen(f"http://127.0.0.1:{boot2_port}/v1/core-selections", timeout=args.timeout) as resp:
+                    with urlopen(Request(
+                        f"http://127.0.0.1:{boot2_port}/v1/core-selections",
+                        headers={"Authorization": "Bearer " + agent_token},
+                    ), timeout=args.timeout) as resp:
                         boot2_sels = json.load(resp)
                     if {"core_id": "fes.pong", "package_id": target_pkg_id} not in boot2_sels:
                         raise RuntimeError(f"boot-2 did not retain selected core package {target_pkg_id}: {boot2_sels}")

@@ -502,7 +502,10 @@ func run() (result error) {
 			Controller:           agentCtrl,
 			Packages:             pkgStore,
 			KitLease:             remoteFrontendLease{},
-			ReadOnly:             true,
+			// Package installs and selections are authenticated target API writes.
+			// Keep the observation-only surface when packages are disabled, but
+			// expose those writes when the package store is explicitly enabled.
+			ReadOnly:             !config.AgentPackages,
 			OTA:                  otaMgr,
 			HDMI:                 hdmiCtrl,
 			Storage:              diskMetrics,
