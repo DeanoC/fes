@@ -31,7 +31,10 @@ store. The v4 shell removed that memory (#1956) and the 520ST now fits in 172
 blocks, which leaves room for a 192 KiB block-RAM ROM again; the ROM is still
 in SDRAM. `derive.py` gives
 `st_memory`'s CPU port a ROM region; a ROM read takes the CPU's phase slot as
-a RAM read does. Firmware is written there while the machine is held, when the
+a RAM read does. It also has `st_machine` launch a ROM read on the edge that
+sees the address strobe and complete it as a RAM read, as it does for RAM;
+launched a clock later from the latched cycle, a ROM read missed its slot and
+waited a whole bus slot for the next (#2437). Firmware is written there while the machine is held, when the
 memory's phase slots turn on a free count because the raster stands still.
 
 The expansion and video sockets are vacant. RAM (512 KiB) and the floppy image
