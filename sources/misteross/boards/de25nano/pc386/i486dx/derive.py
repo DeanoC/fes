@@ -30,7 +30,7 @@ TOP = "fes_i486dx_cpu"
 UPSTREAM_TOP = "fes_i386_cpu"
 CPU_UPSTREAM = I386 + "fes_i386_cpu.sv"
 CPU_FILE = TOP + ".sv"
-QUEUE_DEPTH = 2
+QUEUE_DEPTH = 4
 
 # Each fork records its upstream path and the upstream bytes at the fork point.
 FORKS = {
