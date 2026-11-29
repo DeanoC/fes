@@ -10,7 +10,7 @@ Part of [#2329](https://github.com/DeanoC/fes/issues/2329): the Spectrum family'
 | C2 | 48K, `fes.spectrum` | Bubble Bobble, `.tzx` (Firebird turbo) | Kempston, Sinclair | **pass**: round 1 cleared in both | `c2r1`, `c2r2` |
 | C3 | 128K/+2, `fes.spectrum128` | Arkanoid II: Revenge of Doh, 128K `.tzx` | keyboard, two key sets | **pass** | `c3r1` (#2453 black frames), `c3r2` |
 | C4 | +2A/+3, `fes.spectrum-plus3` | Renegade, `.dsk` | Kempston, keyboard | **pass**: first stage fought in both | `c4r1`, `c4r2` |
-| C5 | Pentagon, `fes.pentagon` | Bomb Jack 2 (TR-DOS), `.scl` | keyboard, Kempston | **pass** | `c5r1`, `c5r2` |
+| C5 | Pentagon, `fes.pentagon` | Bomb Jack 2 (TR-DOS), `.scl` | keyboard, Kempston | **pass**: scores 700 and 900, above the movement-only 400 | `c5r1`, `c5r2` |
 
 Each run's step scripts, timings, counts, audio and Fuse comparisons are in [`kit-runs.json`](kit-runs.json).
 
@@ -62,7 +62,9 @@ The ROMs, firmware and game media are not in the repo, and their hashes aren't r
 - `c4r2` set its keys through the game's own Define Keys first, then scored up to about 1,600.
 - The menu and Define Keys screens match Fuse (768 of 768).
 
-**C5 Bomb Jack 2.** Both runs booted the TR-DOS disk, set infinite lives off, chose the control and played (`c5r1` keyboard, `c5r2` Kempston), with lives lost, game over and restart.
+**C5 Bomb Jack 2.** Both runs booted the TR-DOS disk, answered N to infinite lives, chose the control and played (`c5r1` keyboard with K, `c5r2` Kempston with J), with lives lost, game over and restart. The objective is to move, jump and fight, and the evidence for the fight is the one the DE10 record used: the 15 s grabs don't catch a punch, so a game must score above what movement alone earns. In Fuse, the keyboard pattern with its fire presses replaced by pauses scored at most 400.
+- `c5r1` scored 300–700 per game, peaking at 700.
+- `c5r2` scored 200–900 per game, peaking at 900.
 - The lives screen matches Fuse (768 of 768).
 - The menu matches 509 of 768: its pillars cycle colour while the text is identical.
 

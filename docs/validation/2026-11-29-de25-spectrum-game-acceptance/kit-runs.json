@@ -897,7 +897,7 @@
    "title": "Bomb Jack 2 (Elite 1987, TR-DOS release), .scl",
    "controls": "keyboard",
    "objective": "met",
-   "objective_evidence": "plays, lives lost, game over and restart",
+   "objective_evidence": "Jack moves and scores 300-700 per game (peak 700 in play frame 10), loses lives, game over and restart; 700 is above the 400 that the movement-only pattern reached in Fuse (DE10 record), so fire presses scored",
    "fuse_cells": {
     "10-lives": "768/768",
     "11-menu": "509/768 (colour-cycling pillars; text identical)",
@@ -1005,7 +1005,7 @@
    "title": "Bomb Jack 2 (Elite 1987, TR-DOS release), .scl",
    "controls": "Kempston (controller 0)",
    "objective": "met",
-   "objective_evidence": "plays, lives lost, game over and restart",
+   "objective_evidence": "Jack moves on Kempston and scores 200-900 per game (peak 900 in play frame 23), loses lives, game over and restart; 900 is above the 400 that the movement-only pattern reached in Fuse (DE10 record), so fire presses scored",
    "fuse_cells": {
     "10-lives": "768/768",
     "11-menu": "509/768 (colour-cycling pillars; text identical)",
