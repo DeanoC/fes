@@ -185,14 +185,15 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 		return {ErrorCode::invalid_request, "invalid cartridge backup size"};
 	if (bytes.empty())
 		return {ErrorCode::invalid_request, "empty MiSTer cartridge"};
+	const bool color = gameboy && bytes.size() == kGameBoyRomOnlyBytes && bytes[0x143] == 0xc0;
 	if (gameboy) {
-		const bool rom_only = bytes.size() == kGameBoyRomOnlyBytes && !(bytes[0x143] & 0x80) &&
+		const bool rom_only = bytes.size() == kGameBoyRomOnlyBytes && (color || !(bytes[0x143] & 0x80)) &&
 			bytes[0x147] == 0 && bytes[0x148] == 0 && bytes[0x149] == 0;
 		if ((backup && !IsGameBoyMbc1BatteryCartridge(bytes)) || (!backup && !rom_only))
-			return {ErrorCode::invalid_request, "expected a monochrome 32 KiB ROM or a bound 64 KiB MBC1 cartridge with 8 KiB battery RAM"};
+			return {ErrorCode::invalid_request, "expected a 32 KiB DMG or CGB-only ROM, or a bound 64 KiB DMG MBC1 cartridge with 8 KiB battery RAM"};
 	}
-	// GBC is the first extension in the Game Boy slot and GB is the second.
-	const std::uint16_t index = gameboy ? 0x41 : 1;
+	// GBC is the first extension in slot 1. The second extension selects DMG.
+	const std::uint16_t index = gameboy && !color ? 0x41 : 1;
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	// MiSTer identifies SMS slot 1 with the .SMS extension. Its file
 	// port consumes one byte per strobe, while Mega Drive consumes words.
