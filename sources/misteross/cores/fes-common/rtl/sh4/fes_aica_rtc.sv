@@ -1,6 +1,8 @@
 // AICA's battery-domain counter counts seconds since 1950-01-01.
-// FPGA configuration models an empty battery. A system reset only locks writes.
-module fes_aica_rtc (
+// By default, FPGA configuration models an empty battery. System reset only locks writes.
+module fes_aica_rtc #(
+    parameter logic [31:0] POWER_ON_SECONDS = 0
+) (
     input logic clk, reset, rtc_tick,
     input logic valid, write,
     input logic [28:2] address,
@@ -11,7 +13,7 @@ module fes_aica_rtc (
 );
     localparam logic [28:2] HIGH = 27'h01c4000,
                             LOW  = HIGH + 1, CONTROL = LOW + 1;
-    logic [31:0] seconds = 0;
+    logic [31:0] seconds = POWER_ON_SECONDS;
     logic [14:0] divider = 0;
     logic unlocked;
     logic set_time;

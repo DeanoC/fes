@@ -68,7 +68,7 @@ def instance(module, name, connections, parameters=""):
         f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
 
 
-def prepare_system(directory):
+def prepare_system(directory, rtc_power_on_seconds=0):
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
@@ -88,9 +88,12 @@ def prepare_system(directory):
 """
     for name in sorted(OVERRIDE - {"pvr_mem_valid", "pvr_mem_ready", "pvr_mem_rdata"}):
         text += f"    assign {name} = core_{name};\n"
+    parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1)"
+    if rtc_power_on_seconds:
+        parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     text += instance(CORE, "machine", {
         name: "core_" + name if name in OVERRIDE else name for name in core
-    }, " #(.EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1))")
+    }, f" #({parameters})")
     text += instance(AXI, "vram", {
         "clk": "clk", "reset": "reset", "memory_ready": "memory_ready",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
@@ -287,12 +290,18 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--vendor-archive", type=Path)
     parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
+    parser.add_argument("--rtc-power-on-seconds", type=int, default=0,
+                        help="Initial AICA RTC value for simulation, in seconds since 1950-01-01")
     args = parser.parse_args()
+    if not 0 <= args.rtc_power_on_seconds <= 0xffffffff:
+        parser.error("--rtc-power-on-seconds must fit in 32 unsigned bits")
     output = args.output.resolve()
     if args.action == "sim":
         output.mkdir(parents=True, exist_ok=True)
-        prepare_system(output)
+        prepare_system(output, args.rtc_power_on_seconds)
         return
+    if args.rtc_power_on_seconds:
+        parser.error("--rtc-power-on-seconds is only supported in simulation")
     if args.vendor_archive is None:
         parser.error("--vendor-archive is required for a board project")
     output.mkdir(parents=True, exist_ok=False)

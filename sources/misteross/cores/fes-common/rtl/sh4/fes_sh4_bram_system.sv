@@ -4,7 +4,8 @@ module fes_sh4_bram_system #(
     parameter bit STOP_ON_RESET_EXCEPTION = 0,
     parameter bit EXTERNAL_MEMORY = 0,
     parameter bit INTERNAL_HOLLY = 0,
-    parameter bit DOUBLE_CPU_CLOCK = 0
+    parameter bit DOUBLE_CPU_CLOCK = 0,
+    parameter logic [31:0] AICA_RTC_POWER_ON_SECONDS = 0
 ) (
     input  logic        clk, cpu_clk,
     input  logic        reset, rtc_tick,
@@ -292,7 +293,7 @@ module fes_sh4_bram_system #(
     assign g2_dma_fifo_status = g2_dma_write_pending ? 4'b0001 << g2_dma_channel : 4'b0;
     assign g2_fifo_status = {g2_pio_write_pending || g2_dma_write_pending,
                              g2_dma_fifo_status | {3'b0, g2_pio_write_pending && aica_address(g2_address[24:2])}};
-    fes_aica_rtc aica_rtc (
+    fes_aica_rtc #(.POWER_ON_SECONDS(AICA_RTC_POWER_ON_SECONDS)) aica_rtc (
         .clk, .reset, .rtc_tick, .valid(g2_bus_valid), .write(g2_write),
         .address(g2_address[28:2]), .mask(g2_mask), .wdata(g2_wdata),
         .selected(rtc_selected), .rdata(rtc_rdata)
