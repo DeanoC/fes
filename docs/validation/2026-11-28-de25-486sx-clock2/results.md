@@ -131,8 +131,12 @@ hold, recovery, removal, MPW and CDC all pass at C0 = 24.
   [L4](g2-l4-905243251.txt)). From `905243251` to `158415d91` only the SX PLL
   IP, `model_clocks.py` and two tests changed. Neither lockstep script reads
   those files, so the `905243251` result is carried forward to `158415d91`.
-  A rerun at `158415d91` is in progress and will be added here once it has
-  finished.
+  Three reruns at `158415d91` never reached a comparison. Each failed while
+  downloading the 941 MOO test files for an L3 run: twice with "Network is
+  unreachable" and once on a TLS handshake timeout. The base side's L3 and L4
+  passed on the third attempt before the candidate's L3 download failed. No
+  rerun comparison exists, so G2 at `158415d91` rests on the carried-forward
+  `905243251` result.
 - **G4, DOOM and 3DBench:** PASS at C0 = 26 ([games-c26.json](games-c26.json),
   `158415d91` against the control `17cbddbec`). Both workloads ran their
   windows. 3DBench captured frames and stopped at its intended 11.5 s limit.
