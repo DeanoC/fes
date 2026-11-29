@@ -9,9 +9,11 @@ namespace mister {
 namespace native {
 
 // The upstream shell serializes file and user I/O on the same HPS pins.
-class MegaDriveDriver final : public CoreDriver {
+enum class SegaCartridge { megadrive, master_system };
+
+class MisterSegaDriver final : public CoreDriver {
 public:
-	explicit MegaDriveDriver(Spi& spi) : spi_(spi) {}
+	explicit MisterSegaDriver(Spi& spi, SegaCartridge cartridge) : spi_(spi), cartridge_(cartridge) {}
 	void BeginSession() override;
 	CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
 	CoreDriverResult Quiesce(const CoreDriverContext&, std::uint64_t) override;
@@ -19,8 +21,15 @@ public:
 	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
 	CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
 	Error LoadMedia(const std::vector<std::uint8_t>&, std::uint64_t) override;
+	// Each image is the fixed-width virtual SD disk exported by this core.
+	static constexpr std::size_t BackupBytes = 128 * 512;
+	Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>* backup,
+		std::uint64_t deadline);
+	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline);
 private:
+	Error TransferBackup(bool load, std::vector<std::uint8_t>&, std::uint64_t deadline);
 	Spi& spi_;
+	const SegaCartridge cartridge_;
 	std::mutex mutex_;
 	bool identified_ = false;
 	bool transfer_failed_ = false;

@@ -8,7 +8,7 @@
 #include "native/core_driver.hpp"
 #include "native/fes_gp.hpp"
 #include "native/de25_core_driver.hpp"
-#include "native/megadrive.hpp"
+#include "native/mister_sega.hpp"
 #include "native/linux/de25_computer_mmio.hpp"
 #include "native/linux/de25_fpga_manager.hpp"
 #include "native/linux/de25_menu.hpp"
@@ -145,7 +145,8 @@ public:
             i2c_.reset(new native::LinuxI2c(clock_));
             fes_gp_.reset(new native::FesGp(mmio_, clock_));
             spi_.reset(new native::LinuxSpi(mmio_, clock_));
-            megadrive_.reset(new native::MegaDriveDriver(*spi_));
+            megadrive_.reset(new native::MisterSegaDriver(*spi_, native::SegaCartridge::megadrive));
+            sms_.reset(new native::MisterSegaDriver(*spi_, native::SegaCartridge::master_system));
             fes_gp_driver_.reset(new native::FesGpCoreDriver(*fes_gp_));
             menu_display_.reset(new native::MenuDisplayDriver(*fes_gp_, clock_));
             menu_window_.reset(new native::MenuWindow);
@@ -185,7 +186,7 @@ public:
             MISTER_RUNTIME_IDLE_RBF, timeouts_, fes_gp_driver_.get(),
             package_roots,
             native::SplashIdle(), display, memory, disk_window_.get(), platform,
-            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get()));
+            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get()));
         hardware_->SetHpsWindow(de25_window_.get());
     }
     Error PrepareDe25()
@@ -214,6 +215,7 @@ public:
  Error PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlot(slot,draw,info);}
 	Error FlushSave() override { return hardware_->FlushSave(); }
 	Error FlushFaultSave() override { return hardware_->FlushFaultSave(); }
+	bool HasPersistentCartridge() const override { return hardware_->HasPersistentCartridge(); }
 	Error RestoreInput(std::uint64_t generation) override
 	{
 		return hardware_->RestoreInput(generation);
@@ -328,9 +330,9 @@ public:
 	{
 		return hardware_->ClearComputerMedia();
 	}
-	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size) override
+	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge) override
 	{
-		return hardware_->LoadComputerMediaStream(path, size);
+		return hardware_->LoadComputerMediaStream(path, size, cartridge);
 	}
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override
 	{
@@ -371,7 +373,8 @@ private:
     std::unique_ptr<native::LinuxI2c> i2c_;
     std::unique_ptr<native::FesGp> fes_gp_;
     std::unique_ptr<native::LinuxSpi> spi_;
-    std::unique_ptr<native::MegaDriveDriver> megadrive_;
+    std::unique_ptr<native::MisterSegaDriver> megadrive_;
+    std::unique_ptr<native::MisterSegaDriver> sms_;
     std::unique_ptr<native::FesGpCoreDriver> fes_gp_driver_;
     std::unique_ptr<native::MenuDisplayDriver> menu_display_;
     std::unique_ptr<native::MenuWindow> menu_window_;

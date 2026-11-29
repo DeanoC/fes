@@ -22,17 +22,17 @@ var (
 	expectedWatchdogClockHz string
 )
 
-func startProgramWatchdog(ctx context.Context, lease *sdcontrol.Session) (func(), error) {
+func startProgramWatchdog(ctx context.Context, lease *sdcontrol.Session) (*wdt.Supervisor, func(), error) {
 	spec, enabled, err := wdt.ParseKeepaliveSpec(expectedWatchdogTimeout, expectedWatchdogClockHz)
 	if err != nil {
-		return nil, err
+		return nil, func() {}, err
 	}
 	if !enabled {
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	dev, _, err := de25nano.OpenWatchdog(0, spec.ClockHz)
 	if err != nil {
-		return nil, err
+		return nil, func() {}, err
 	}
 	check := wdt.CompositeCheck(
 		wdt.HealthProbe{
@@ -63,12 +63,12 @@ func startProgramWatchdog(ctx context.Context, lease *sdcontrol.Session) (func()
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, func() {}, err
 	}
 	actual, err := sup.Start(ctx)
 	if err != nil {
-		return nil, err
+		return nil, func() {}, err
 	}
 	fmt.Printf("FES_NATIVE_WATCHDOG_ARMED timeout=%s interval=%s clock_hz=%d\n", actual, sup.Interval(), spec.ClockHz)
-	return sup.Stop, nil
+	return sup, sup.Stop, nil
 }
