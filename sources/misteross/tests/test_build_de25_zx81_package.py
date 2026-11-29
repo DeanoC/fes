@@ -100,8 +100,7 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertIn("parameter [31:0] UNIT0_MAX", core)
         self.assertIn(".UNIT0_MAX(UNIT0_MAX)", core)
         wrapper = (root / "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v").read_text()
-        self.assertIn(".UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)", wrapper)
-        self.assertNotIn(".UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES)", wrapper)
+        self.assertIn("`ifdef ZX81_MODEL_ZX80\n        .UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES)\n`else\n        .UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)\n`endif", wrapper)
 
     def test_each_model_is_its_own_package_identity_and_contract(self):
 

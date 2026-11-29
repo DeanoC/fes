@@ -515,9 +515,12 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 // Zx81TapeMaxBytesFor binds the declared limit to the known DE25 BRAM target;
 // other implementations retain the shared computer ABI's full-size window.
 func Zx81TapeMaxBytesFor(descriptor corepackage.Descriptor) int64 {
-	if descriptor.Target.Platform == "de25_nano" && descriptor.Target.Device == "A5EB013BB23BE4SCS" &&
-		(descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" ||
-			descriptor.Target.ProgrammingProfile == "de25-linux-computer-v1") {
+	de25 := descriptor.Target.Platform == "de25_nano" && descriptor.Target.Device == "A5EB013BB23BE4SCS"
+	if de25 && descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" && descriptor.Core.ID == "fes.zx81" {
+		return int64(generated.FesDe25ComputerZx81TapeMaxBytes)
+	}
+	if de25 && descriptor.Target.ProgrammingProfile == "de25-linux-computer-v1" &&
+		(descriptor.Core.ID == "fes.zx81" || descriptor.Core.ID == "fes.ts1000" || descriptor.Core.ID == "fes.ts1500") {
 		return int64(generated.FesDe25ComputerZx81TapeMaxBytes)
 	}
 	return Zx81TapeMaxBytes

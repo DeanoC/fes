@@ -389,7 +389,7 @@ func TestDE25Zx81TapeProjectionAndReportedLimit(t *testing.T) {
 }
 
 func TestDE25TimexZx81TapeProjectionAndReportedLimit(t *testing.T) {
-	for _, coreID := range []string{"fes.ts1000", "fes.ts1500"} {
+	for _, coreID := range []string{"fes.zx81", "fes.ts1000", "fes.ts1500"} {
 		t.Run(coreID, func(t *testing.T) {
 			descriptor := apple2Descriptor(corepackage.Interface{ID: "fes.media.zx81-tape", Major: 1, Required: true})
 			descriptor.Core.ID = coreID
@@ -434,6 +434,33 @@ func TestZx80TapeProjection(t *testing.T) {
 	}
 	if role, ok := ZX81FamilyTapeSelectionRole(got); !ok || role != CassetteRole {
 		t.Fatalf("tape-unit role = %q ok=%v", role, ok)
+	}
+}
+
+func TestDE25Zx80TapeProjectionAndReportedLimit(t *testing.T) {
+	descriptor := apple2Descriptor(corepackage.Interface{ID: "fes.media.zx81-tape", Major: 1, Required: true})
+	descriptor.Core.ID = "fes.zx80"
+	descriptor.Target = corepackage.Target{Platform: "de25_nano", Device: "A5EB013BB23BE4SCS", ProgrammingProfile: "de25-linux-computer-v1"}
+	capabilities := DeclaredCoreMediaCapabilities(descriptor)
+	if len(capabilities) != 1 || capabilities[0].MaxBytes != 16384 || Zx81TapeMaxBytesFor(descriptor) != 16384 {
+		t.Fatalf("DE25 ZX80 library admission lost the full raw tape window: %+v", capabilities)
+	}
+	unit := MediaUnitStatus{Unit: Zx81TapeUnit, Interface: Zx81TapeInterface(), MinBytes: 1,
+		MaxBytes: 16384, ChunkBytes: 512, State: MediaUnitReady}
+	if !unit.Valid() {
+		t.Fatal("DE25 ZX80 generic ABI tape limit was rejected")
+	}
+	for _, size := range []uint32{16376, 16377, 16378, 16379, 16380, 16381, 16382, 16383} {
+		if !AdmitZx81TapeSize(int64(size)) {
+			t.Fatalf("valid raw ZX80 tape payload rejected: %d", size)
+		}
+		unit.MaxBytes = size
+		if unit.Valid() {
+			t.Fatalf("non-contract tape capacity accepted as reported maximum: %d", size)
+		}
+	}
+	if !AdmitZx81TapeSize(16384) {
+		t.Fatal("generic ABI maximum ZX80 tape payload rejected")
 	}
 }
 
