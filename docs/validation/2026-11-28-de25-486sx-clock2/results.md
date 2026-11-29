@@ -7,10 +7,11 @@ Method: [method.md](method.md), committed at `619a0f0e9` before any fit.
 C0 = 24 fails on all four seeds, so the ladder stops there. The `486dx` is
 unchanged at C0 = 28.
 
-This record covers fits and host simulation only. Hardware qualification is
-pending: under AGENTS.md's merge gate, the exact head needs a Kit D25
-(`de25-j8g`) HIL PASS with the restore verified. The method excluded kit
-actions, so none was run here.
+The fits and host simulation are below. Hardware qualification passed on Kit
+D25 (`de25-j8g`) with the restore verified ([hil-j8g.md](hil-j8g.md)). The
+package was built at `fd8575e6f`, and it boots FreeDOS with a live HDMI
+picture and runs DOOM to E1M1. The method excluded kit actions. Deano added
+this run to the scope and approved it separately.
 
 | C0 | Machine MHz | Candidate | Result |
 | ---: | ---: | :-- | :-- |
