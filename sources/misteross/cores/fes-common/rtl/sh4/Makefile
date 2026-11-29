@@ -41,7 +41,7 @@ bios: bios-model
 bios-gdrom-test:
 	mkdir -p "$(BUILD)"
 	$(CXX) $(CXXFLAGS) -std=c++17 -UNDEBUG bios_gdrom_test.cpp -o "$(BUILD)/bios_gdrom_test"
-	"$(BUILD)/bios_gdrom_test"
+	"$(BUILD)/bios_gdrom_test" "$(BUILD)/gdrom_task_file.img"
 
 pvr-display-test:
 	mkdir -p "$(BUILD)/display"
@@ -65,3 +65,10 @@ fit fit-holly:
 	cd "$(FIT_DIR)" && FES_QUARTUS_RUN_DIR="$(FIT_DIR)" \
 		python3 "$(QUARTUS_JOBS)" run --edition pro --label agilex5-sh4-$@ --cap-minutes 25 -- \
 		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)
+
+CROSS_COMPILE ?= sh4-linux-gnu-
+.PHONY: gdrom-read-test
+gdrom-read-test: bios-lpddr4-model
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_read.o" gdrom_read.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_read.o" "$(BUILD)/gdrom_read.bin"
+	python3 gdrom_read_test.py "$(BUILD)" "$(CROSS_COMPILE)nm"

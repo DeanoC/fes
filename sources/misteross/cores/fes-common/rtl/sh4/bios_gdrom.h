@@ -4,11 +4,12 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <limits>
 
-// Programmed I/O for the BIOS probe with a closed, empty drive.
+// BIOS probe task file and read-only, single-track Mode 1 disc endpoint.
 class BiosGdrom {
-    enum class Phase { idle, resetting, command_busy, receive_packet, send_reply };
+    enum class Phase { idle, resetting, command_busy, receive_packet, send_reply, dma_read };
     static constexpr uint32_t base = 0x005f7000;
     static constexpr uint8_t ready = 0x40, busy = 0x80, request = 8, check = 1;
     static constexpr uint8_t no_disc = 7, not_ready = 2;
@@ -21,11 +22,21 @@ class BiosGdrom {
     uint16_t count_ = 0xeb14;
     bool irq_ = false, unsupported_ = false;
     std::array<uint8_t, 12> packet_{};
-    std::array<uint8_t, 10> reply_{};
+    std::array<uint8_t, 408> reply_{};
     unsigned position_ = 0, reply_size_ = 0;
 
-    void complete(uint8_t sense = 0, uint8_t error = 0) {
+    static constexpr unsigned first_fad = 150, sector_size = 2048;
+    std::ifstream image_;
+    uint32_t leadout_ = 0, fad_ = first_fad, remaining_ = 0;
+    std::array<uint8_t, sector_size> sector_{};
+    unsigned offset_ = 0;
+    uint8_t features_ = 0, asc_ = 0;
+
+    uint8_t drive_status() const { return leadout_ ? 1 : no_disc; } // Paused or empty.
+
+    void complete(uint8_t sense = 0, uint8_t error = 0, uint8_t asc = 0) {
         sense_ = sense;
+        asc_ = asc;
         error_ = (sense << 4) | error;
         status_ = ready | ((sense || error) ? check : 0);
         reason_ = 3; // I/O and command completion.
@@ -39,7 +50,7 @@ class BiosGdrom {
         reason_ = 1;
         device_ = 0xa0;
         count_ = 0xeb14;
-        sense_ = 0;
+        sense_ = features_ = asc_ = 0;
         irq_ = false;
         phase_ = Phase::idle;
     }
@@ -57,18 +68,83 @@ class BiosGdrom {
         phase_ = Phase::send_reply;
     }
 
+    void put_fad(unsigned offset, uint32_t fad) {
+        reply_[offset] = fad >> 16;
+        reply_[offset + 1] = fad >> 8;
+        reply_[offset + 2] = fad;
+    }
+
+    void load_sector() {
+        offset_ = 0;
+        if (!image_.read(reinterpret_cast<char*>(sector_.data()), sector_size))
+            complete(3, 0, 0x11); // Unrecovered read error.
+    }
+
+    void start_read() {
+        // FAD addressing, user data only, any sector type or Mode 1.
+        if (!(features_ & 1) || (packet_[1] != 0x20 && packet_[1] != 0x24)) {
+            complete(5, 0, 0x24);
+            return;
+        }
+        const uint32_t start = (packet_[2] << 16) | (packet_[3] << 8) | packet_[4];
+        remaining_ = (packet_[8] << 16) | (packet_[9] << 8) | packet_[10];
+        if (start < first_fad || start >= leadout_ || remaining_ > leadout_ - start) {
+            complete(5, 0, 0x21);
+            return;
+        }
+        if (!remaining_) {
+            complete();
+            return;
+        }
+        fad_ = start;
+        image_.clear();
+        image_.seekg(std::streamoff(start - first_fad) * sector_size);
+        phase_ = Phase::dma_read;
+        reason_ = 2;
+        status_ = busy;
+        load_sector();
+    }
+
     void packet_command() {
+        const auto opcode = packet_[0];
+        if (!leadout_ && (opcode == 0x00 || opcode == 0x14 || opcode == 0x15 ||
+                          opcode == 0x30 || opcode == 0x31)) {
+            complete(not_ready, 0, 0x3a); // Medium not present.
+            return;
+        }
         reply_.fill(0);
         switch (packet_[0]) {
         case 0x00: // TEST UNIT READY
-        case 0x14: // GET TOC
+            complete();
+            break;
+        case 0x14: // GET TOC, single density.
+            if (packet_[1] != 0) { complete(5, 0, 0x24); break; }
+            reply_.fill(0xff);
+            reply_[0] = reply_[396] = reply_[400] = reply_[404] = 0x41;
+            put_fad(1, first_fad);
+            put_fad(397, 1u << 16); // First and last track numbers.
+            put_fad(401, 1u << 16);
+            put_fad(405, leadout_);
+            reply(std::min<unsigned>((packet_[3] << 8) | packet_[4], reply_.size()));
+            break;
         case 0x15: // REQUEST SESSION
-        case 0x30: // READ
-        case 0x31: // READ2
-            complete(not_ready);
+            if (packet_[2] > 1) { complete(5, 0, 0x24); break; }
+            reply_[0] = drive_status();
+            reply_[2] = 1;
+            put_fad(3, packet_[2] ? first_fad : leadout_);
+            reply(std::min<unsigned>(packet_[4], 6));
+            break;
+        case 0x30: // CD READ
+            start_read();
+            break;
+        case 0x31: // CD READ2
+            complete(5, 0, 0x24);
             break;
         case 0x10: { // REQUEST STATUS
-            constexpr std::array<uint8_t, 10> status{no_disc};
+            std::array<uint8_t, 10> status{drive_status()};
+            if (leadout_)
+                status = {drive_status(), 0x10, 0x41, 1, 1, uint8_t(fad_ >> 16),
+                          uint8_t(fad_ >> 8), uint8_t(fad_), 0, 0};
             const unsigned offset = std::min<unsigned>(packet_[2], status.size());
             const unsigned size = std::min<unsigned>(packet_[4], status.size() - offset);
             std::copy_n(status.begin() + offset, size, reply_.begin());
@@ -78,8 +154,8 @@ class BiosGdrom {
         case 0x13: // REQUEST ERROR
             reply_[0] = 0xf0;
             reply_[2] = sense_;
-            reply_[8] = sense_ == not_ready ? 0x3a : 0; // Medium not present.
-            reply(std::min<unsigned>(packet_[4], reply_.size()));
+            reply_[8] = asc_;
+            reply(std::min<unsigned>(packet_[4], 10));
             break;
         default:
             std::printf("Unmodeled GD-ROM packet %02x\n", unsigned(packet_[0]));
@@ -89,6 +165,31 @@ class BiosGdrom {
     }
 
 public:
+    bool mount(const char* path) {
+        image_.open(path, std::ios::binary | std::ios::ate);
+        const std::streamoff size = image_.tellg();
+        if (size <= 0 || size % sector_size || size / sector_size > 0xffffff - first_fad)
+            return false;
+        leadout_ = first_fad + size / sector_size;
+        return true;
+    }
+
+    bool dma_valid() const { return phase_ == Phase::dma_read; }
+    uint32_t dma_word() const {
+        const auto* p = sector_.data() + offset_;
+        return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+    }
+    void accept_word() {
+        offset_ += 4;
+        if (offset_ == sector_size) {
+            ++fad_;
+            if (--remaining_)
+                load_sector();
+            else
+                complete();
+        }
+    }
+
     void tick(uint64_t cycle) {
         if ((phase_ != Phase::resetting && phase_ != Phase::command_busy) || cycle < deadline_)
             return;
@@ -158,13 +259,14 @@ public:
             read = status_;
             return true;
         case base + 0x84: // Features writes select how a read payload is transferred.
+            if (write) features_ = value;
             read = error_;
             return true;
         case base + 0x88:
             read = reason_;
             return true;
         case base + 0x8c:
-            read = no_disc;
+            read = (leadout_ ? 0x10 : 0) | drive_status();
             return true;
         case base + 0x90:
             if (write)
