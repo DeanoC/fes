@@ -6988,7 +6988,7 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
  manifest.erase(manifest.find("[[interfaces]]"),manifest.find("[build]")-manifest.find("[[interfaces]]"));
  for(const auto& interface:d.interfaces)
   manifest+="\n[[interfaces]]\nid=\""+interface.id+"\"\nmajor="+std::to_string(interface.major)+
-   "\nminor="+std::to_string(interface.minor)+"\nrequired=true\n";
+   "\nminor="+std::to_string(interface.minor)+"\nrequired="+(interface.required?"true":"false")+"\n";
  const auto payload=ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
  const std::string map="{\"format\":1,\"device\":\"A5EB013BB23BE4SCS\",\"encoding\":\""+
   std::string(trial==FirmwareTrial::held_rom_map?"cpu-csr-v1":"gp-firmware-upload-v1")+

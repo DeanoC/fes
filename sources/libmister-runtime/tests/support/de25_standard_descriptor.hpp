@@ -26,10 +26,20 @@ inline void De25FirmwareRequirement(mister::CoreDescriptor* d,std::uint64_t byte
  d->rom.file="rom-map.json";d->rom.size=1;d->rom.sha256=std::string(64,'1');
  d->interfaces.push_back({"fes.fabric.firmware-upload",1,0,true});
 }
+// The optional snapshot formats a Spectrum model's cassette unit restores, as
+// on DE10: 48K ones on every model, 128K ones on the paged models and +2A/+3
+// ones on the +3.
+inline void De25SpectrumSnapshots(mister::CoreDescriptor* d) {
+ const std::string id=d->core.id;
+ d->interfaces.push_back({"fes.media.spectrum-snapshot",1,0,false});
+ if(id!="fes.spectrum")d->interfaces.push_back({"fes.media.spectrum-snapshot-128",1,0,false});
+ if(id=="fes.spectrum-plus3")d->interfaces.push_back({"fes.media.spectrum-snapshot-plus3",1,0,false});
+}
 // Live capability word 0x202f (boards/de25nano/spectrum/standard_tb.cpp).
-inline mister::CoreDescriptor De25SpectrumDescriptor(std::uint64_t bytes=16384) {
- auto d=De25StandardShellDescriptor("fes.spectrum");
+inline mister::CoreDescriptor De25SpectrumDescriptor(std::uint64_t bytes=16384,const char* id="fes.spectrum") {
+ auto d=De25StandardShellDescriptor(id);
  d.interfaces.push_back({"fes.media.spectrum-tape",2,0,true});
+ De25SpectrumSnapshots(&d);
  De25FirmwareRequirement(&d,bytes);return d;
 }
 // Live capability word 0xa02f: the Spectrum's with the disk (bit 15), media
@@ -37,6 +47,7 @@ inline mister::CoreDescriptor De25SpectrumDescriptor(std::uint64_t bytes=16384) 
 inline mister::CoreDescriptor De25SpectrumDiskDescriptor(const char* id,std::uint64_t bytes) {
  auto d=De25StandardShellDescriptor(id);
  d.interfaces.push_back({"fes.media.spectrum-tape",2,0,true});
+ De25SpectrumSnapshots(&d);
  d.interfaces.push_back({"fes.media.spectrum-disk",1,0,true});
  // The optional controller names the disk's image format, as on DE10.
  d.interfaces.push_back({std::string(id)=="fes.pentagon"?"fes.media.spectrum-disk-trdos":"fes.media.spectrum-disk-plus3",
