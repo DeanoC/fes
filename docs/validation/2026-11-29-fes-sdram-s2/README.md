@@ -77,6 +77,13 @@ A single pad-to-controller capture missed the half-clock transfer by
 
 ### Quartus Lite 17.0.2, close-page (tree `53a39cadc`)
 
+For comparison, main's tester (`b2ba29ab6`, the old controller) at 100 MHz
+on the same Quartus: memory-clock Fmax 111.77 MHz, worst setup +1.053 ns.
+The new tester reaches 117.92 MHz on Quartus. Main's own diagnostic script
+then rejects its 100 MHz report ("lacks required memory endpoint clocks"),
+because it requires `general[0]`, the unused 75 MHz clock; this PR's gate
+replaces that check.
+
 | Rate | Memory setup | Capture setup | Worst hold | Result |
 | --- | ---: | ---: | ---: | --- |
 | 50 MHz | +3.141 ns | +12.391 ns | +0.119 ns | pass |
@@ -91,16 +98,36 @@ paths are mostly the existing latency statistics (208), with 58 in
 `fes_sdram`. Above 120 MHz the capture clock's hop from the pad register to
 the fabric register (up to 7.3 ns for some bits) fails first.
 
-### nextpnr at 100 MHz (memory clock Fmax, MHz)
+### nextpnr at 100 MHz, the producer (memory clock Fmax, MHz)
+
+`make build-fes-ramtest-100` at `94f793f42`, with its own stamped `BUILD_ID`,
+the locked toolchain and the production recipe:
+
+| Seed | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Memory clock | 91.47 | 94.35 | 89.03 | 85.64 | 89.07 | 88.67 | 86.49 | 59.04 |
+
+Every seed fails, so the seal fails and no package exists.
+
+### nextpnr at 100 MHz on a zero-ID netlist (memory clock Fmax, MHz)
+
+These routes used a frozen `synth.json` with `BUILD_ID` all zeros (the sweep
+harness default), not the producer's stamped identity. On main's controller,
+four identities with nothing functional changed gave best-seed memory clocks
+of 100.02 to 102.38 MHz, a 2.36 MHz spread
+([#1926](https://github.com/DeanoC/fes/issues/1926)). These routes are
+therefore a proxy for the seal, not the seal.
 
 | Seed | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Locked `bec82e36`, producer search | 92.55 | 94.46 | 91.79 | 95.63 | 97.73 | 89.37 | 90.38 | 66.82 |
 | `91b12cde` (nextpnr main), direct | 95.42 | 90.65 | 92.56 | 97.29 | 98.57 | 88.10 | 93.96 | 97.52 |
-| Locked, with the queue-advance experiment | 91.31 | 90.14 | — | 78.49 | 97.12 | 94.71 | 88.63 | — |
+| Locked, with the queue-advance experiment | 91.31 | 90.14 | 75.88 | 78.49 | 97.12 | 94.71 | 88.63 | 98.28 |
 
-Every seed fails 100 MHz; the pixel clock passes on all of them. The old
-controller's sealed build met 100 MHz by 0.02 MHz.
+Every seed fails 100 MHz; the pixel clock passes on all of them. Seeds on
+one netlist span 66.8 to 98.6 MHz, so eight seeds cannot resolve a change of
+a few percent. No control of main's RTL on the same tools and identity has
+been run yet, so these rows do not measure what the new controller costs.
 
 - **Where the paths are.** On the locked nextpnr the worst path moves
   between `fes_sdram` (refresh accounting and the queue head), the HPS DDR
@@ -110,8 +137,9 @@ controller's sealed build met 100 MHz by 0.02 MHz.
   no classified CLI schema for its option set. Those runs are experiments,
   not evidence.
 - **Queue-advance experiment.** It moved the queue's advance one clock after
-  the column command ([patch](queue-advance-variant.patch)). It did not help
-  and was reverted.
+  the column command ([patch](queue-advance-variant.patch)). It did not close
+  timing and was reverted. Given the seed spread, the result says nothing
+  either way about whether it helps.
 
 ## Not established
 
