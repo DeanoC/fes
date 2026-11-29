@@ -172,7 +172,7 @@ binding drive-by:
 | `ui/tenfoot/input.go` | `CommandFromButton`, hold-gate, long-press map |
 | `ui/tenfoot/keyboard.go` | `CommandFromKey` |
 | `ui/tenfoot/sdl_keys.go` | `SDL_GAMEPAD_BUTTON_GUIDE` → `CmdSettings` |
-| `ui/tenfoot/room.go` | room delivery; Home vs unconsumed Back |
+| `ui/tenfoot/room.go`, `ui/tenfoot/room_actions.go` | room delivery; Home vs unconsumed Back |
 | `ui/tenfoot/pointer.go` | compact destination strip hit → Details |
 | `ui/tenfoot/hints.go` | affinity prompt words (A / B / GUIDE / Enter / Esc) |
 | `ui/inputmap` | a kit pad's saved profile: the `swap-ab` preset and single-control bindings |

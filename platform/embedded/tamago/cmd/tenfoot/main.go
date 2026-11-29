@@ -16,6 +16,7 @@ import (
 	"errors"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
+	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board"
@@ -42,6 +43,10 @@ type bootConfig struct {
 	AgentInstance string `json:"agent_instance"`
 	AgentHost     string `json:"agent_host"`
 	AgentOTA      bool   `json:"agent_ota"`
+	HDMIBus       *int   `json:"hdmi_bus"`
+	HDMIClockHz   uint64 `json:"hdmi_clock_hz"`
+	HDMIAddr      uint8  `json:"hdmi_addr"`
+	HDMIAudio     bool   `json:"hdmi_audio"`
 }
 
 type observedTransport struct{ base http.RoundTripper }
@@ -295,7 +300,11 @@ func run() (result error) {
 			}
 		}
 	}
-	cachedDisk, err := block.NewCache(disk, block.CacheConfig{Capacity: 128})
+	diskMetrics, err := block.NewMetrics(disk)
+	if err != nil {
+		return err
+	}
+	cachedDisk, err := block.NewCache(diskMetrics, block.CacheConfig{Capacity: 128})
 	if err != nil {
 		return err
 	}
@@ -408,7 +417,54 @@ func run() (result error) {
 		st := otaMgr.Status()
 		fmt.Printf("FES_OTA_READY active_slot=%s phase=%s generation=%d\n", st.ActiveSlot, st.Phase, st.Generation)
 	}
+	var hdmiCtrl *adv7513.HDMIController
+	if config.HDMIBus != nil {
+		spec, err := adv7513.ValidateHDMISpec(adv7513.HDMISpec{
+			Bus:            *config.HDMIBus,
+			ClockHz:        config.HDMIClockHz,
+			MainAddr:       config.HDMIAddr,
+			EnableAudio48k: config.HDMIAudio,
+		})
+		if err != nil {
+			return fmt.Errorf("invalid HDMI configuration: %w", err)
+		}
+		hdmiDev, err := board.OpenHDMI(spec.Bus, spec.ClockHz, adv7513.Config{MainAddr: spec.MainAddr})
+		if err != nil {
+			return fmt.Errorf("open HDMI TX: %w", err)
+		}
+		hdmiCtrl, err = adv7513.NewHDMIController(hdmiDev, adv7513.BringUpConfig{EnableAudio48k: spec.EnableAudio48k})
+		if err != nil {
+			return fmt.Errorf("init HDMI controller: %w", err)
+		}
+		hdmiCtx, hdmiCancel := context.WithTimeout(ctx, 2*time.Second)
+		summary, err := hdmiCtrl.BringUp(hdmiCtx)
+		hdmiCancel()
+		if err != nil {
+			return fmt.Errorf("HDMI bring-up: %w", err)
+		}
+		fmt.Printf("FES_HDMI_READY bus=%d chip_rev=0x%02x hpd=%t sense=%t pll=%t vic=%d edid=%t monitor=%q preferred=%q audio=%t\n",
+			spec.Bus, summary.ChipRevision, summary.Status.HPD, summary.Status.MonitorSense,
+			summary.Status.PLLLocked, summary.VIC, summary.EDIDValid, summary.MonitorName, summary.PreferredMode, summary.AudioEnabled)
+		stopHDMIPoll := hdmiCtrl.StartPolling(ctx, 500*time.Millisecond, func(s adv7513.DisplaySummary, pollErr error) {
+			if pollErr != nil {
+				fmt.Printf("FES_HDMI_ERROR err=%q\n", pollErr)
+				return
+			}
+			fmt.Printf("FES_HDMI_HOTPLUG hpd=%t sense=%t pll=%t edid=%t monitor=%q preferred=%q audio=%t\n",
+				s.Status.HPD, s.Status.MonitorSense, s.Status.PLLLocked, s.EDIDValid, s.MonitorName, s.PreferredMode, s.AudioEnabled)
+		})
+		defer func() {
+			stopHDMIPoll()
+			qCtx, qCancel := context.WithTimeout(context.Background(), time.Second)
+			defer qCancel()
+			_ = hdmiCtrl.Quiesce(qCtx)
+		}()
+	}
 	if iface != nil && config.AgentPort != 0 {
+		var diagGIC *gic.Controller
+		if gicActive {
+			diagGIC = g
+		}
 		agentCtrl := agentapi.NewStateController(agentapi.StateControllerConfig{
 			Board:   board.Name,
 			Address: iface.Address(),
@@ -424,6 +480,10 @@ func run() (result error) {
 			MDNSHost:             config.AgentHost,
 			Controller:           agentCtrl,
 			OTA:                  otaMgr,
+			HDMI:                 hdmiCtrl,
+			Storage:              diskMetrics,
+			Clock:                board.WallClock(),
+			GIC:                  diagGIC,
 			OnError: func(err error) {
 				fmt.Printf("FES_AGENT_ERROR err=%q\n", err)
 			},

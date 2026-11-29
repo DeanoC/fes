@@ -151,3 +151,51 @@ before restore. Legacy 737280-byte behavior and minor-0 bytes are unchanged.
 This extension has software coverage; no new hardware acceptance is claimed.
 
 The selected DE25 MENU profile and CoreDriver use the shared NativeHardware start/stop lifecycle. A sealed startup MENU is the first programmed idle image. MENU/computer overlay changes verify the outgoing configuration; a retained peer mapping prevents replacement. The later managed ABI3 diagnostic deploys these paths and passes the named catalog, BASIC/media, software replacement and ordinary reboot checks. Current stock-tuple runtime-loss checks above pass verified inherited-configuration retirement and fresh MENU/ZX81. Arbitrary failed-upload recovery, broader unexpected-death cases and full normal-kit acceptance remain open.
+
+The experimental DE10-Nano profile `mister-megadrive-v1` accepts the pinned
+20260603 Mega Drive release. Its cartridge trial uses a single gamepad and a
+linear cartridge up to 4 MiB through the media stream interface. Hardware acceptance is tracked in FES #2403.
+
+On 2026-11-28, Kit A passed a Tenfoot save, Stop to MENU, relaunch and in-game
+load with *Duke Nukem 3D* (Brazil), a 4 MiB RA F8 20 parallel SRAM cartridge.
+The cartridge digest was `5bf6f73fe1d7af1d79d995936adbcb11b2cdfb4d664e77616a3c37a010c12c14`.
+Runtime source `74bc2342a8af7be4f04fc40afdeb279cdad627d1` ran in kit
+bundle `f359d737c574469f145ff31a3edfc597cc2045458dd71eeca25c878099f5a1fe`
+with package `df7ad4eb534510c16095ec9c67f2e4869a361d60cb23a21e3fe5823ff6ad67d4`.
+
+The first launch had no saved record and the game's Load command reported no save.
+The player moved, fired and saved at 39 rounds. Stop published the 64 KiB
+SRAM payload with SHA-256 `e0e4578b9552bd58b6b3126b66de53e6ca8af1902e2feb47c7d7a312f9f478d2`.
+The runtime reported idle with MENU available. A fresh Tenfoot launch across a
+private host restart restored the same room view, 100 health, zero armor and
+39 rounds through Load Game. One further shot reduced ammunition to 38. HDMI
+video, stereo audio and remote gamepad input were observed on physical hardware.
+
+*Triple Play '96* also booted and accepted input. Its season changes produced
+no durable SRAM record on this core. Its matching header alone does not establish
+mapper compatibility. EEPROM and other cartridge save protocols remain unqualified.
+
+Runtime recovery also attempts to save bound cartridge SRAM after an input
+fault. A save visible after a directory sync failure can be retried. The
+hardware run below exercised ordinary Stop and relaunch.
+
+Kit A evidence includes the [run receipt](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/receipt.json),
+[Save confirmation](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/game-saved.jpg),
+[loaded position](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/game-loaded.jpg)
+and [gameplay with audio after Load](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/after-load.mp4).
+
+The experimental DE10-Nano profile `mister-sms-v1` selects the pinned
+upstream SMS_20260823 release. It provides one controller and a raw SMS
+cartridge stream up to 512 KiB.
+
+On 2026-11-29, Kit A ran the upstream binary from Tenfoot with the FES
+interactive SMS test cartridge. HDMI showed the controller indicators and
+carried the 440 Hz diagnostic tone on both channels. The indicators changed
+in response to remote directions and both Fire buttons. Stop returned the
+runtime to MENU, and Tenfoot launched native FES Pong on the same bundle.
+The baseline was restored and the kit was released.
+[Kit receipt](../../../docs/validation/mister-sms-kit-a-2026-11-29/receipt.json) ·
+[HDMI capture](../../../docs/validation/mister-sms-kit-a-2026-11-29/sms-video-audio.mp4) ·
+[Controller held](../../../docs/validation/mister-sms-kit-a-2026-11-29/sms-buttons-held.jpg) ·
+[Controller released](../../../docs/validation/mister-sms-kit-a-2026-11-29/sms-buttons-released.jpg) ·
+[Native Pong](../../../docs/validation/mister-sms-kit-a-2026-11-29/native-pong.jpg)

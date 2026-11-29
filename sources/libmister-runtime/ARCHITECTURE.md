@@ -1,5 +1,48 @@
 # Architecture
 
+## Overview and board delegation
+
+`mister-runtime` is the C++14 local daemon that owns physical FPGA
+programming, reset/quiescence, input/media delivery, display planes, and
+recovery behind local Unix-socket protocol 2. `CreateProductionHardware`
+identifies the board once at startup and wires the board-specific adapters
+under one shared `NativeHardware` lifecycle.
+
+```mermaid
+flowchart TD
+  Factory["CreateProductionHardware\n(startup board/CPU identity gate ->\nProductionHardware)"]
+  Agent["FogCast mister-agent\n(local Unix socket, protocol 2)"]
+  RT["Runtime\n(serialized lifecycle, random instance ID,\ngeneration-bound fault worker)"]
+  NH["NativeHardware\n(src/native/hardware.cpp:\nadmission, staging, LoadIdle, Play, Stop)"]
+
+  subgraph DE10["DE10-Nano (ARMv7 Cyclone V)"]
+    D10Mgr["Cyclone V FPGA Manager\n& Splash / MENU idle"]
+    D10Drv["FesGpCoreDriver (fes-gp-v1)\n& fixed DDR fes-window"]
+    D10Vid["Linux I2C / ADV7513\n& menu_display"]
+  end
+
+  subgraph DE25["DE25-Nano (AArch64 Agilex 5)"]
+    D25Mgr["ConfigFS Worker + /run/fes-de25-computer.lock\n(permanent-owner kernel, matched receipt)"]
+    D25Drv["De25ComputerCoreDriver (BRAM),\nDe25MenuCoreDriver (MENU) & FesGpCoreDriver (standard)\nover DE25 Avalon (0x20010300, de25_core_contract.hpp)"]
+    D25Mem["de25-dma ABI 3 (8 MiB 2-slot scanout)\n+ De25HpsWindow ABI 1 (window machines)"]
+  end
+
+  Factory -. "constructs & wires" .-> NH
+  Factory -. "Cyclone V" .-> DE10
+  Factory -. "Agilex 5 DE25-Nano" .-> DE25
+  Agent <-->|"Protocol 2"| RT --> NH
+  NH -->|"selected board adapters"| DE10
+  NH -->|"selected board adapters"| DE25
+```
+
+| Area | Primary files (`src/native/`) | Responsibility |
+| --- | --- | --- |
+| Lifecycle & admission | `hardware.cpp`, `core_package.cpp`, `core_composition.cpp`, `menu_admission.hpp` | Format-2/3/4/5 package verification, static/ROM/part composition, `.fes_menu_interfaces` export, and serialized load/stop/recovery. |
+| Shared GP & media drivers | `fes_gp.cpp`, `core_driver.cpp`, `input.cpp`, `media_data.cpp`, `ata_disk.cpp`, `core_data.cpp` | `fes.computer` / `fes.application` / `fes.simple-*` mailbox transport, HID/controller matrix, tape/disk/ATA media, and persistence. |
+| Display & video | `menu_display.cpp`, `video.cpp`, `video_recipe.cpp`, `adv7513.hpp`, `menu_underflow.hpp` | Idle MENU scanout, in-session display planes, video recipes, and DE10 ADV7513 control. |
+| DE25-Nano adapters | `de25_computer.cpp`, `de25_core_driver.cpp`, `de25_core_contract.hpp`, `de25_hps_window.cpp`, `de25_pr_control.cpp` | Resource-relative Avalon MMIO (`0x20010300`), per-core DE25 contracts, kernel-owned HPS DDR window (`WINDOW_REVOKE`), and PR diagnostics. |
+| Generated contracts | `generated/` | C++14 headers generated from `sources/mister-packages/` via `make generate`. |
+
 ## Ownership and production construction
 
 `Runtime` owns one serialized lifecycle and generation-bound fault worker.
@@ -1416,3 +1459,34 @@ The DE25 `fes.ramtest` descriptor uses the ordinary computer shell and its
 existing allocation and lifecycle. It adds no HPS memory or window authority;
 its scoped SDRAM result is displayed by the package rather than a new runtime
 ABI. A descriptor match does not establish hardware acceptance.
+
+### DE10-Nano MiSTer Mega Drive cartridge trial
+
+The explicit `mister-megadrive-v1` profile selects one SHA-256-pinned upstream
+RBF and presents an application driver to protocol 2. After programming, the
+driver checks the single-SDRAM MiSTer signature and configuration name, holds
+the guest in reset and sends the scaler timing. Port release still requires
+the boot-latched layout and matching live SDR controller mirrors. Package
+status reports the descriptor and observed core name. The upstream core has
+no FES ABI or build-ID registers. The driver serializes controller and
+cartridge transactions and releases reset after the slot-1 file transfer ends.
+
+Tenfoot library cartridge streams can carry the library game ID and immutable
+ROM digest. The runtime verifies the digest against the uploaded bytes. A
+cartridge with the RA F8 20 parallel SRAM header binds a target media record
+under that game, ROM digest and core. During upload the driver mounts the
+core's virtual backup disk and services 128 sector requests before CPU release.
+An absent record starts with erased RAM. Stop reads the same 64 KiB bank
+through the core's save command before replacement with MENU. Publication uses
+the media store's revision check and atomic rename. Input-fault cleanup also
+captures a bound cartridge before returning to MENU. If a directory sync fails
+after rename, Stop reports the error and remembers the matching published
+revision so a retry can make the save durable.
+
+### DE10-Nano MiSTer Master System cartridge trial
+
+The experimental `mister-sms-v1` profile pins MiSTer's SMS_20260823 RBF.
+Its driver checks the SMS configuration signature, initializes the scaler
+and audio, and holds reset through the slot-1 byte-wide SMS upload. The
+application package supports one controller and raw SMS cartridges up to
+512 KiB. Stop quiesces the core and restores the native MENU package.

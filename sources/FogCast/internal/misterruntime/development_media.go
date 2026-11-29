@@ -39,12 +39,16 @@ type protocol2MediaControl interface {
 }
 
 type protocol2MediaStreamControl interface {
-	LoadMediaStream(context.Context, string, string, uint64, uint32) (Protocol2Response, error)
+	LoadMediaStream(context.Context, string, protocol.DevelopmentMediaBinding, uint32) (Protocol2Response, error)
 }
 
-func (c *Client) LoadMediaStream(ctx context.Context, path, packageID string, generation uint64, size uint32) (Protocol2Response, error) {
-	if !validRuntimePath(path) || protocol.ValidateDigest(packageID) != nil || generation == 0 || size < 1 || int64(size) > protocol.MaxDeclaredMediaStreamBytes {
+func (c *Client) LoadMediaStream(ctx context.Context, path string, b protocol.DevelopmentMediaBinding, size uint32) (Protocol2Response, error) {
+	if !validRuntimePath(path) || !b.Valid() || size < 1 || int64(size) > protocol.MaxMediaStreamBytes {
 		return Protocol2Response{}, errInvalidRuntimeRequest
+	}
+	root := ""
+	if b.GameID != "" {
+		root = MediaDataRoot
 	}
 	line, _, err := c.callRawTracked(ctx, struct {
 		Protocol           int    `json:"protocol"`
@@ -53,7 +57,10 @@ func (c *Client) LoadMediaStream(ctx context.Context, path, packageID string, ge
 		ExpectedPackageID  string `json:"expected_package_id"`
 		ExpectedGeneration uint64 `json:"expected_generation"`
 		Size               uint32 `json:"size"`
-	}{2, "load_media_stream", path, packageID, generation, size})
+		DataRoot           string `json:"data_root,omitempty"`
+		GameID             string `json:"game_id,omitempty"`
+		BaseMediaID        string `json:"base_media_id,omitempty"`
+	}{2, "load_media_stream", path, b.PackageID, b.Generation, size, root, b.GameID, b.BaseMediaID})
 	if err != nil {
 		return Protocol2Response{}, err
 	}
@@ -84,7 +91,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		return protocol.DevelopmentMediaRequestError()
 	}
 	if b.Stream {
-		if size < 1 || size > protocol.MaxDeclaredMediaStreamBytes || body == nil {
+		if size < 1 || size > protocol.MaxMediaStreamBytes || body == nil {
 			return protocol.DevelopmentMediaRequestError()
 		}
 	} else {
@@ -179,7 +186,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		ctx, cancel = context.WithTimeout(owner, 135*time.Second)
 		defer cancel()
 		operation = "load_media_stream"
-		response, err = streamControl.LoadMediaStream(ctx, path, b.PackageID, b.Generation, uint32(size))
+		response, err = streamControl.LoadMediaStream(ctx, path, b, uint32(size))
 	} else {
 		response, err = control.LoadMedia(ctx, path)
 	}

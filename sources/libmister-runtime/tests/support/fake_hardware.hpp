@@ -112,6 +112,8 @@ public:
  }
  unsigned keyboard_calls=0;
  std::uint64_t keyboard_matrix=0;
+	bool persistent_cartridge = false;
+	bool HasPersistentCartridge() const override { return persistent_cartridge; }
 	mister::Error FlushSave() override { ++flush_calls; if (on_flush) on_flush(); return flush_result; }
 	mister::Error RestoreInput(std::uint64_t generation) override
 	{
@@ -202,7 +204,7 @@ public:
 	std::uint8_t eject_media_unit = 0xff;
 	std::function<void()> on_eject_media;
 	mister::Error eject_media_result;
-	mister::Error LoadComputerMediaStream(const std::string& path, std::uint32_t size) override
+	mister::Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const mister::MediaDataQuery&) override
 	{
 		++media_stream_calls;
 		media_stream_path = path;

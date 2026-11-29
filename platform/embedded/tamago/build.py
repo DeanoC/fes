@@ -55,7 +55,8 @@ def validate_native_elf(data, start, size, link_address):
 def profile_constants(profile):
     """Validate firmware memory and platform readiness, not a board default."""
     expected = {"schema", "firmware", "ram_start", "ram_size", "entry", "reserved", "sd_input_clock_hz", "usb_phy_clock_hz", "uart_index", "network", "display", "fpga_probe", "sd_control", "handoff"}
-    if not isinstance(profile, dict) or set(profile) != expected or type(profile["schema"]) is not int or profile["schema"] != 8:
+    optional = {"hdmi_i2c"}
+    if not isinstance(profile, dict) or not (expected <= set(profile) <= expected | optional) or type(profile["schema"]) is not int or profile["schema"] != 8:
         raise ValueError("expected exact schema-8 handoff fields")
     if not isinstance(profile["firmware"], str) or not profile["firmware"].strip():
         raise ValueError("firmware identity is required")
@@ -105,6 +106,7 @@ def profile_constants(profile):
             raise ValueError("SD requires the explicit owned PIO/DMA service and qualified 200 MHz input")
         if (profile["usb_phy_clock_hz"] != 0 or profile["network"] is not None or
                 profile["display"] is not None or profile["fpga_probe"] is not None or
+                profile.get("hdmi_i2c") is not None or
                 any(handoff[k] for k in ("usb_platform_ready", "ethernet_platform_ready", "display_platform_ready"))):
             raise ValueError("initial closed-bridge SD ownership excludes other active device profiles")
     usb_frequency = number("usb_phy_clock_hz")
@@ -187,6 +189,13 @@ def profile_constants(profile):
             raise ValueError("FPGA probe overlaps Ethernet DMA")
         if display is not None and base < display["base"] + display["size"] and display["base"] < base + amount:
             raise ValueError("FPGA probe overlaps display window")
+    hdmi_i2c = profile.get("hdmi_i2c")
+    if hdmi_i2c is not None:
+        hdmi_fields = {"owner", "bus", "fpga_i2c_excluded"}
+        if (not isinstance(hdmi_i2c, dict) or set(hdmi_i2c) != hdmi_fields or
+                hdmi_i2c["owner"] != "hps-i2c" or type(hdmi_i2c["bus"]) is not int or
+                not 0 <= hdmi_i2c["bus"] <= 4 or hdmi_i2c["fpga_i2c_excluded"] is not True):
+            raise ValueError("invalid hdmi_i2c profile fields")
     return start, size, entry, frequency, usb_frequency, network, display, fpga, uart_index
 
 
@@ -246,6 +255,86 @@ def watchdog_option(program, selected, tenfoot, timeout_sec, clock_hz):
     if timeout_sec * clock_hz > (1 << 31):
         raise ValueError(f'--watchdog-timeout {timeout_sec}s at {clock_hz} Hz exceeds DesignWare WDT 2^31-cycle maximum')
     return timeout_sec, clock_hz
+
+
+def hdmi_profile_constants(profile):
+    """Return generated profile.go constants encoding firmware hdmi_i2c routing."""
+    hdmi_i2c = profile.get("hdmi_i2c") if isinstance(profile, dict) else None
+    if (isinstance(hdmi_i2c, dict) and
+            set(hdmi_i2c) == {"owner", "bus", "fpga_i2c_excluded"} and
+            hdmi_i2c.get("owner") == "hps-i2c" and
+            type(hdmi_i2c.get("bus")) is int and
+            0 <= hdmi_i2c["bus"] <= 4 and
+            hdmi_i2c.get("fpga_i2c_excluded") is True):
+        return {
+            "profileHDMII2CEnabled": True,
+            "profileHDMII2COwner": "hps-i2c",
+            "profileHDMII2CBus": hdmi_i2c["bus"],
+            "profileHDMII2CFPGAExcluded": True,
+        }
+    return {
+        "profileHDMII2CEnabled": False,
+        "profileHDMII2COwner": "",
+        "profileHDMII2CBus": -1,
+        "profileHDMII2CFPGAExcluded": False,
+    }
+
+
+def hdmi_option(program, profile, selected, tenfoot, bus, clock_hz=0, addr='', audio=False):
+    """Validate opt-in DE25-Nano HDMI TX / HPS I2C flags; dormant on shipped fpgaload SD profiles.
+
+    Requires the firmware/profile metadata to explicitly declare an `hdmi_i2c`
+    capability binding the selected bus (`owner: "hps-i2c"`, matching `bus`,
+    and `fpga_i2c_excluded: True`) so an unrouted controller cannot probe pins
+    still driven by the FPGA HDMI_I2C_SCL/HDMI_I2C_SDA initializer.
+
+    `fpgaload` builds only from the byte-exact shipped `nano/sd-profile.json` or
+    `nano/sd-dma-profile.json` (both omit `hdmi_i2c`), and `profile_constants`
+    excludes `hdmi_i2c` alongside closed-bridge `sd_control` (matching
+    `network_runtime_options`), so every `fpgaload --hdmi-*` opt-in is
+    intentionally dormant and refused until a source-derived HPS-I2C routed SD
+    profile ships. `display --hdmi-*` requires a display-enabled schema-8
+    profile declaring `hdmi_i2c`. `tests/test_tamago_hdmi_build.py` pins this
+    dormancy; see `adv7513/README.md`.
+    """
+    if clock_hz is None:
+        clock_hz = 0
+    if addr is None:
+        addr = ''
+    if audio is None:
+        audio = False
+    if bus is None and not clock_hz and not addr and not audio:
+        return None, 0, '', False
+    if type(clock_hz) is not int or type(audio) is not bool or not isinstance(addr, str):
+        raise ValueError('HDMI options have invalid types')
+    if bus is None:
+        raise ValueError('--hdmi-bus is required when any --hdmi-* option is set')
+    if type(bus) is not int:
+        raise ValueError('--hdmi-bus must be an integer in [0, 4]')
+    if program != 'display' and (program != 'fpgaload' or selected is not True or tenfoot is not True):
+        raise ValueError('--hdmi-bus requires Nano display or fpgaload with --selected-programs and --tenfoot-serial')
+    if program == 'display' and (not isinstance(profile, dict) or not isinstance(profile.get('display'), dict)):
+        raise ValueError('--hdmi-bus with display requires a display-enabled firmware profile')
+    if not 0 <= bus <= 4:
+        raise ValueError('--hdmi-bus must be integer index in [0, 4]')
+    if clock_hz != 0 and not 2_000_000 <= clock_hz <= 400_000_000:
+        raise ValueError('--hdmi-clock-hz must be Hz in [2000000, 400000000]')
+    norm_addr = ''
+    if addr != '':
+        try:
+            parsed_addr = int(addr, 0)
+        except ValueError as error:
+            raise ValueError(f'--hdmi-addr invalid: {addr}') from error
+        if parsed_addr not in (0x39, 0x3d):
+            raise ValueError('--hdmi-addr must be 0x39 or 0x3d')
+        norm_addr = f'0x{parsed_addr:02x}'
+    hdmi_profile = profile.get('hdmi_i2c') if isinstance(profile, dict) else None
+    if not isinstance(hdmi_profile, dict) or hdmi_profile.get('owner') != 'hps-i2c' or hdmi_profile.get('bus') != bus or hdmi_profile.get('fpga_i2c_excluded') is not True:
+        raise ValueError(
+            '--hdmi-* opt-in flags are dormant: the firmware profile must declare '
+            'hdmi_i2c with owner="hps-i2c", matching bus, and fpga_i2c_excluded=true'
+        )
+    return bus, clock_hz, norm_addr, audio
 
 
 def network_runtime_options(
@@ -318,6 +407,80 @@ def network_runtime_options(
             raise ValueError(f'--network-sntp-server cannot be unspecified or multicast: {addr}')
         sntp_server = str(addr)
     return dhcp, hostname, sntp_server, sntp_port, allow_100m, recover_link_flap
+
+
+def _validate_agent_mdns_name(flag, value, max_len):
+    if len(value) > max_len or any(ord(c) < 0x21 or ord(c) > 0x7e or c in "'\"\\" for c in value):
+        raise ValueError(f'{flag} must be printable non-whitespace ASCII <= {max_len} bytes without quotes or backslashes')
+
+
+def agent_runtime_options(
+    program,
+    profile,
+    selected,
+    tenfoot,
+    writable_storage_plan,
+    port=0,
+    target_id="",
+    allow_unauthenticated=False,
+    mdns=False,
+    instance="",
+    host="",
+    ota=False,
+):
+    """Validate opt-in fpgaload agentapi/mDNS/OTA flags; dormant on every shipped profile.
+
+    fpgaload builds only from the byte-exact nano/sd-profile.json (network: null),
+    and profile_constants refuses a network block beside sd_control, so every
+    opt-in is refused here or by that pin. tests/test_tamago_build_agent.py
+    pins this; see agentapi/README.md.
+    """
+    if port is None:
+        port = 0
+    if target_id is None:
+        target_id = ""
+    if allow_unauthenticated is None:
+        allow_unauthenticated = False
+    if mdns is None:
+        mdns = False
+    if instance is None:
+        instance = ""
+    if host is None:
+        host = ""
+    if ota is None:
+        ota = False
+    if type(port) is not int:
+        raise ValueError('--agent-port must be an integer')
+    if any(type(v) is not bool for v in (allow_unauthenticated, mdns, ota)):
+        raise ValueError('agentapi boolean options must be booleans')
+    if any(not isinstance(v, str) for v in (target_id, instance, host)):
+        raise ValueError('agentapi string options must be strings')
+    target_id = target_id.strip()
+    instance = instance.strip()
+    host = host.strip()
+    if port == 0 and not target_id and not allow_unauthenticated and not mdns and not instance and not host and not ota:
+        return 0, "", False, False, "", "", False
+    if program != 'fpgaload' or selected is not True or tenfoot is not True:
+        raise ValueError('--agent-* opt-in flags require Nano fpgaload with --selected-programs and --tenfoot-serial')
+    if not isinstance(profile, dict) or profile.get('network') is None:
+        raise ValueError('--agent-* opt-in flags are dormant: they need a network-enabled firmware profile, '
+                         'but fpgaload builds only from nano/sd-profile.json (network: null), whose closed-bridge '
+                         'SD ownership excludes Ethernet')
+    if not 1 <= port <= 65535:
+        raise ValueError('--agent-port must be an integer in [1, 65535]')
+    if target_id and not re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', target_id):
+        raise ValueError('--agent-target-id must be a lowercase UUID')
+    if mdns and not target_id:
+        raise ValueError('--agent-mdns requires --agent-target-id')
+    if (instance or host) and not mdns:
+        raise ValueError('--agent-instance and --agent-host require --agent-mdns')
+    if instance:
+        _validate_agent_mdns_name('--agent-instance', instance, 63)
+    if host:
+        _validate_agent_mdns_name('--agent-host', host, 253)
+    if ota and writable_storage_plan is None:
+        raise ValueError('--agent-ota requires --writable-storage-plan')
+    return port, target_id, allow_unauthenticated, mdns, instance, host, ota
 
 
 def writable_storage_option(program,path,profile,selected,tenfoot):
@@ -616,11 +779,23 @@ def build(args):
         args.program, selected_programs, tenfoot_serial,
         getattr(args, 'watchdog_timeout', 0), getattr(args, 'watchdog_clock_hz', 0),
     )
+    hdmi_bus, hdmi_clock_hz, hdmi_addr, hdmi_audio = hdmi_option(
+        args.program, profile, selected_programs, tenfoot_serial,
+        getattr(args, 'hdmi_bus', None), getattr(args, 'hdmi_clock_hz', 0),
+        getattr(args, 'hdmi_addr', ''), getattr(args, 'hdmi_audio', False),
+    )
     network_dhcp, network_dhcp_hostname, network_sntp_server, network_sntp_port, network_allow_100m, network_recover_link_flap = network_runtime_options(
         args.program, profile, selected_programs, tenfoot_serial,
         getattr(args, 'network_dhcp', False), getattr(args, 'network_dhcp_hostname', ''),
         getattr(args, 'network_sntp_server', ''), getattr(args, 'network_sntp_port', 0),
         getattr(args, 'network_allow_100m', False), getattr(args, 'network_recover_link_flap', False),
+    )
+    agent_port, agent_target_id, agent_allow_unauthenticated, agent_mdns, agent_instance, agent_host, agent_ota = agent_runtime_options(
+        args.program, profile, selected_programs, tenfoot_serial, writable_storage_plan,
+        getattr(args, 'agent_port', 0), getattr(args, 'agent_target_id', ''),
+        getattr(args, 'agent_allow_unauthenticated', False), getattr(args, 'agent_mdns', False),
+        getattr(args, 'agent_instance', ''), getattr(args, 'agent_host', ''),
+        getattr(args, 'agent_ota', False),
     )
     configuration_retained=getattr(args,'retain_configuration',False)
     if type(configuration_retained) is not bool or (configuration_retained and not (selected_programs and tenfoot_serial)):
@@ -848,6 +1023,9 @@ def build(args):
                          "profileDisplayArtifact": display["firmware_artifact_sha256"] if display else ""}
     with generated.open("a") as stream:
         stream.write("const (\n" + "".join(key + " = " + json.dumps(value) + "\n" for key, value in display_constants.items()) + ")\n")
+    hdmi_constants = hdmi_profile_constants(profile)
+    with generated.open("a") as stream:
+        stream.write("const (\n" + "".join(key + " = " + json.dumps(value) + "\n" for key, value in hdmi_constants.items()) + ")\n")
     serial_generated = output / "serial-profile.go"
     serial_generated.write_text("//go:build tamago && arm64 && de25nano\n\npackage serial\n" +
                                 f"const profileConsoleUARTBase = {uart_base}\n")
@@ -923,6 +1101,14 @@ def build(args):
     if lifecycle_trace:link_flags+=' -X main.expectedLifecycleTrace=1'
     if watchdog_timeout:
         link_flags += f' -X main.expectedWatchdogTimeout={watchdog_timeout} -X main.expectedWatchdogClockHz={watchdog_clock_hz}'
+    if hdmi_bus is not None:
+        link_flags += f' -X main.expectedHDMIBus={hdmi_bus}'
+        if hdmi_clock_hz:
+            link_flags += f' -X main.expectedHDMIClockHz={hdmi_clock_hz}'
+        if hdmi_addr:
+            link_flags += f' -X main.expectedHDMIAddr={hdmi_addr}'
+        if hdmi_audio:
+            link_flags += ' -X main.expectedHDMIAudio=1'
     if network_dhcp:
         link_flags += ' -X main.expectedNetworkDHCP=1'
         if network_dhcp_hostname:
@@ -935,6 +1121,20 @@ def build(args):
         link_flags += ' -X main.expectedNetworkAllow100M=1'
     if network_recover_link_flap:
         link_flags += ' -X main.expectedNetworkRecoverLinkFlap=1'
+    if agent_port:
+        link_flags += f' -X main.expectedAgentPort={agent_port}'
+        if agent_target_id:
+            link_flags += f' -X main.expectedAgentTargetID={agent_target_id}'
+        if agent_allow_unauthenticated:
+            link_flags += ' -X main.expectedAgentAllowUnauthenticated=1'
+        if agent_mdns:
+            link_flags += ' -X main.expectedAgentMDNS=1'
+        if agent_instance:
+            link_flags += f' -X main.expectedAgentInstance={agent_instance}'
+        if agent_host:
+            link_flags += f' -X main.expectedAgentHost={agent_host}'
+        if agent_ota:
+            link_flags += ' -X main.expectedAgentOTA=1'
     if initial_tape:link_flags+=' -X main.expectedInitialTape=1'
     if computer_map is not None:link_flags+=' -X main.expectedComputerMap='+base64.b64encode(hps.encode(computer_map)).decode()
     if context is not None and context['programming_profile']==hps.COMPUTER_PROFILE:link_flags+=' -X main.expectedNativeComputer=1'
@@ -1000,6 +1200,15 @@ def build(args):
         raise ValueError('selected SD multi-block/CMD23/ADMA2 setting was not linked')
     if watchdog_timeout and (str(watchdog_timeout).encode() not in data or str(watchdog_clock_hz).encode() not in data):
         raise ValueError('selected watchdog settings were not linked')
+    if hdmi_bus is not None:
+        if str(hdmi_bus).encode() not in data:
+            raise ValueError('selected HDMI I2C bus was not linked')
+        if hdmi_clock_hz and str(hdmi_clock_hz).encode() not in data:
+            raise ValueError('selected HDMI I2C clock was not linked')
+        if hdmi_addr and hdmi_addr.encode() not in data:
+            raise ValueError('selected HDMI I2C address was not linked')
+        if hdmi_audio and b'1' not in data:
+            raise ValueError('selected HDMI audio setting was not linked')
     if network_dhcp and b'1' not in data:
         raise ValueError('selected network DHCP setting was not linked')
     if network_dhcp_hostname and network_dhcp_hostname.encode() not in data:
@@ -1010,6 +1219,17 @@ def build(args):
         raise ValueError('selected network SNTP port was not linked')
     if (network_allow_100m or network_recover_link_flap) and b'1' not in data:
         raise ValueError('selected network 100M/link-flap setting was not linked')
+    if agent_port:
+        if str(agent_port).encode() not in data:
+            raise ValueError('selected agentapi port was not linked')
+        if agent_target_id and agent_target_id.encode() not in data:
+            raise ValueError('selected agentapi target ID was not linked')
+        if agent_instance and agent_instance.encode() not in data:
+            raise ValueError('selected agentapi mDNS instance was not linked')
+        if agent_host and agent_host.encode() not in data:
+            raise ValueError('selected agentapi mDNS host was not linked')
+        if (agent_allow_unauthenticated or agent_mdns or agent_ota) and b'1' not in data:
+            raise ValueError('selected agentapi mDNS/OTA/auth setting was not linked')
     if writable_storage_plan is not None and (writable_storage_option(args.program,args.writable_storage_plan,profile,args.selected_programs,args.tenfoot_serial)!=writable_storage_plan or writable_storage_encoded.encode() not in data):
         raise ValueError('writable storage plan changed or was not linked')
     report = {"status": "cross-built", "board": "de25-nano", "program": args.program,
@@ -1021,9 +1241,13 @@ def build(args):
               "sd_adma2":sd_adma2,"sd_dma_base":sd_dma_base,"sd_dma_bytes":sd_dma_bytes,
               "lifecycle_trace":lifecycle_trace,
               "watchdog_timeout_seconds":watchdog_timeout,"watchdog_clock_hz":watchdog_clock_hz,
+              "hdmi_bus":hdmi_bus,"hdmi_clock_hz":hdmi_clock_hz,"hdmi_addr":hdmi_addr,"hdmi_audio":hdmi_audio,
               "network_dhcp":network_dhcp,"network_dhcp_hostname":network_dhcp_hostname,
               "network_sntp_server":network_sntp_server,"network_sntp_port":network_sntp_port,
               "network_allow_100m":network_allow_100m,"network_recover_link_flap":network_recover_link_flap,
+              "agent_port":agent_port,"agent_target_id":agent_target_id,
+              "agent_allow_unauthenticated":agent_allow_unauthenticated,"agent_mdns":agent_mdns,
+              "agent_instance":agent_instance,"agent_host":agent_host,"agent_ota":agent_ota,
               "writable_storage_plan":writable_storage_plan,
               "sd_scratch_inspect":sd_scratch_inspect,
               "arm64_features":arm64_features,"cpu_feature_overlay":cpu_feature_overlay,

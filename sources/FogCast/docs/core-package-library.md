@@ -18,8 +18,11 @@ storage policy, not a claim about any core's cartridge size.
 The target media role is `blob`: legacy delivery accepts 1..16384 bytes with
 `fes.simple-computer` 1.0 and `fes.media.blob` 1.0. Packages declaring both
 required blob 1.0 and required `fes.media.blob-stream` 1.0 have an offline safe
-guarantee of 1..32768 bytes (32 KiB). Launch also requires the runtime's actual
-observed endpoint limits and matching package generation.
+guarantee of 1..32768 bytes (32 KiB), except that the pinned
+`mister-megadrive-v1` programming profile declares 1..4194304 bytes (4 MiB)
+for linear cartridges. Launch also requires the runtime's actual observed
+endpoint limits and matching package generation, and uses the smaller of the
+declared guarantee and the observed maximum.
 Transport is never inferred from a core ID or descriptive system field.
 Beyond that guarantee, larger media and new roles need additional support; this is not a retail-media
 compatibility claim. Original catalog Pong and standalone FES Pong remain separate.
@@ -185,7 +188,8 @@ Larger core delivery needs a separately implemented, versioned transport and
 an advertised capacity; increasing host storage policy does not enable it.
 
 For a package declaring both required blob interfaces, the offline capability
-query instead reports `max_bytes:32768`, interface
+query instead reports `max_bytes:32768` (`max_bytes:4194304` for the pinned
+`mister-megadrive-v1` profile), interface
 `{"id":"fes.media.blob-stream","major":1,"minor":0}` and transport
 `fes-simple-computer-mailbox-stream-v1`. `compatibility` remains `unknown`:
 this is the declared safe guarantee, not a live endpoint query or mapper promise.
@@ -201,7 +205,9 @@ Use the returned `game_id` with the normal session launch API. The host selects
 the explicit target `/v1/development/media-stream` operation, not a widened
 legacy endpoint. The runtime observation must report min=1, max in
 32768..33554432, and chunk=512; missing support rejects launch with cleanup.
-Host delivery remains capped at 32768 even when the endpoint advertises more.
+Host delivery remains capped at 32768 even when the endpoint advertises more,
+except for the pinned `mister-megadrive-v1` profile, which is capped at
+4194304 bytes (4 MiB) or the endpoint's observed maximum, whichever is smaller.
 The raw development command `core-media PATH` still accepts only 1..16384
 bytes; use `core-media-install` and a library entry for stream delivery.
 Software tests and serializer fixtures do not establish SMS hardware acceptance.

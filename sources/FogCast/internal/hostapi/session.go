@@ -465,6 +465,11 @@ func developmentMustStopError() error {
 }
 
 func sessionCore(st protocol.Status) string {
+	// The target binds a package input lease to the descriptor identity.
+	// An upstream core can report a different name on its hardware bus.
+	if st.CorePackage != nil && st.CorePackage.CoreID != "" {
+		return st.CorePackage.CoreID
+	}
 	if st.ObservedCore != nil {
 		return *st.ObservedCore
 	}

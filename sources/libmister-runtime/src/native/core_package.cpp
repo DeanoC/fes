@@ -926,6 +926,27 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
   return descriptor.abi.id == FesApplicationABIID ?
    CheckDe25MenuContract(descriptor) : CheckDe25ComputerContract(descriptor);
  }
+	const bool sms = descriptor.target.programming_profile == "mister-sms-v1";
+	if (sms || descriptor.target.programming_profile == "mister-megadrive-v1") {
+		const char* core_id = sms ? "mister.sms" : "mister.megadrive";
+		const char* digest = sms ? "8dc408b050a709ecb951503f203b5c2e165c04e565895fdc7b62d07471981f6d" :
+			"0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839";
+		if (descriptor.format != 2 || descriptor.core.id != core_id || descriptor.payload.sha256 != digest ||
+			descriptor.payload.size != (sms ? 4073288u : 4296864u) || descriptor.abi.minor != 0)
+			return CompatibilityError(ErrorCode::unsupported_abi, "unsupported MiSTer Sega release");
+		const std::set<std::string> expected = {"fes.audio.pcm-s16-stereo-48k", "fes.gamepad",
+			"fes.media.blob", "fes.video.fixed-720p60"};
+		std::set<std::string> observed;
+		for (const auto& item : descriptor.interfaces) {
+			if (!item.required || item.major != 1 || item.minor != 0 || !observed.insert(item.id).second)
+				return CompatibilityError(ErrorCode::unsupported_interface, "invalid MiSTer Sega interface");
+		}
+		// The original package declares only the legacy blob endpoint.
+		const bool streams = observed.erase("fes.media.blob-stream") != 0;
+		if (observed != expected || (sms && !streams))
+			return CompatibilityError(ErrorCode::unsupported_interface, "incomplete MiSTer Sega contract");
+		return {};
+	}
 	unsigned video_socket_count = 0;
 	bool native_pixels_socket = false;
 	for (const auto& interface : descriptor.interfaces) {

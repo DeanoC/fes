@@ -1,5 +1,57 @@
 # FogCast architecture
 
+## Overview and delegation
+
+FogCast owns the user interfaces, game library, launch composition, network
+APIs, and target agent on Linux kits (and supplies the portable `ui/tenfoot`
+and `corepackage` packages reused by the Linux-free TamaGo base under
+`platform/embedded/`). Physical FPGA transitions stay in `libmister-runtime`.
+
+```mermaid
+flowchart LR
+  subgraph Clients["Clients (Loopback on Kit or LAN Desktop)"]
+    TF["fogcast-tenfoot\n(ui/tenfoot + ui/gfx)"]
+    Web["Browser UI / CLI\n(cmd/fogcast)"]
+  end
+
+  subgraph Host["FogCast Host (fogcast-api / fogcast-kit host)"]
+    HAPI["internal/hostapi\n(loopback API + authenticated\nLAN launcher listener)"]
+    Svc["fogcast\n(service, catalog, launch\ncomposition, media & leases)"]
+    Pkg["corepackage +\nbundledfirmware"]
+  end
+
+  subgraph Target["Kit Target (mister-agent)"]
+    TAPI["internal/httpapi\n(0.0.0.0:8182 — LAN target\nor 127.0.0.1 from kit host)"]
+    Agent["internal/agent\n(leases, staging, recovery)"]
+    Input["internal/input\n(TargetController,\nlocal-input.sock)"]
+    RClient["internal/misterruntime\n(protocol 2 client)"]
+  end
+
+  RT["mister-runtime\n(local Unix socket -> FPGA)"]
+  Source["Read-only LAN Library Source\n(/api/v1/library/core-entries,\n/api/v1/mesh/content/*)"]
+
+  TF <-->|"HTTP"| HAPI
+  TF -->|"ui/localfeed\n(/run/fogcast/local-input.sock)"| Input
+  Web <-->|"HTTP"| HAPI
+  HAPI --> Svc
+  Svc --> Pkg
+  Svc -->|"Index & fetch"| Source
+  Svc <-->|"HTTP (LAN or kit loopback)"| TAPI
+  TAPI --> Agent --> RClient
+  RClient <-->|"Protocol 2"| RT
+```
+
+| Area | Primary packages | Responsibility |
+| --- | --- | --- |
+| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, appliance/software update tools, and bundle packer. |
+| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
+| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `protocol`, `targethttp` | HTTP/launcher/source listeners, catalog/library indexing, launch composition, remote library sources, and session coordination. |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, and live media conversion/delivery. |
+| Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
+| Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
+
+## Core package formats and static composition
+
 The corepackage reader also recognizes format5's three closed members:
 `manifest.toml`, the full `core.rbf` base and default empty `persona.rbf`.
 Archive, directory, streamed listing and private staging paths bind both images
@@ -141,12 +193,21 @@ remain unqualified.
 
 `App.SetBluetooth` attaches an optional local `BluetoothController` before
 startup, surfacing a Settings › Bluetooth section only on platforms that provide
-one (for example the bare-metal DE25-Nano multi-input USB/Bluetooth hub).
+one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
+talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair controller` requires confirmation before opening a bounded 30-second SSP
-pairing window. The bare-metal adapter connects only to Peripheral-class
-joystick and gamepad candidates; paired controllers use a two-press Forget
-confirmation with bond-save state surfaced in the Settings footer.
+`Pair controller` requires confirmation before opening a bounded 30-second
+pairing window (SSP on DE25-Nano; BlueZ discovery and gamepad-policy pairing in
+`fes-bluetooth` on Linux kits, where bonded pads still auto-reconnect when idle).
+Both adapters admit only controller/gamepad candidates, and paired controllers
+use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
+during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
+bond-save state surfaced in the Settings footer on DE25-Nano). On Linux kits,
+`fes-bluetooth` also handles Switch 2 Pro Controllers (`057e:2069`) directly via
+BlueZ `0x0553` `ManufacturerData` discovery, raw L2CAP ATT (`BT_SECURITY_LOW`)
+OOB bonding persisted in `/var/lib/bluetooth/fes-switch2.json`, and a
+`BUS_BLUETOOTH` `/dev/uinput` gamepad because Switch 2 pads disconnect if standard
+SMP pairing is attempted.
 
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
@@ -274,11 +335,21 @@ observed package, generation, core and input capabilities. It does not rotate
 that stream or accept an old binding after a package change. The host resolves installed package entries and explicitly binds library
 persistence. The runtime validates the package and declared interfaces before
 programming. Bare legacy game records remain browseable but unlaunchable.
+For a Tenfoot Mega Drive library launch, the host sends the library game ID
+and the cartridge digest with the stream. The target agent forwards both to
+the runtime, which verifies the uploaded bytes and binds matching parallel SRAM
+to that library entry and cartridge. A new launch restores the bound SRAM.
+Stop captures and publishes it before the core returns to MENU. Anonymous
+development uploads omit the library binding.
 Installed FPGA `core_package` rows, and any row on the `fpga` catalog
 platform, stay `launchable` even when a cartridge platform such as Coleco
 has no host-emulator mapping. Rooms treat those titles as Ready once
 composition flags such as `firmware_ready` pass; raw Coleco library carts
 remain browse-only.
+The experimental MiSTer Master System profile accepts a pinned upstream RBF
+and routes raw SMS cartridges through the same generation-bound library stream.
+The runtime uses the upstream byte-wide file port and maps Fire 1, Fire 2 and
+Pause to A, B and Start.
 The kit host uses an agent-held local grant, available only to authenticated
 loopback requests. The agent gives that grant a ten-minute expiry window, so
 the game survives a host restart while the agent remains running. A restarted
@@ -750,6 +821,11 @@ A/B/C/X/Y/L/R/Select/Start, signed X/Y axes, and synchronized event reports cons
 native runtime. Authenticated input leases only gate delivery to that retained
 device: detach releases held state without destroying it, and agent shutdown
 destroys it once. Package interface and generation checks gate delivery.
+When the runtime observer is configured, a remote input attachment also
+requires an active core; if the runtime identifies its core, that identity
+must match the requested one. A failed load therefore cannot create or confirm
+an input attachment while the runtime is idle. Lease cleanup still neutralizes
+input and reports any failure instead of assuming it is safe.
 Exact-artifact hardware acceptance remains a separate integration gate.
 
 Remote input retains Select wire code 107 and MD C code 108; X/Y/L/R append
@@ -1482,7 +1558,9 @@ still fail the refresh. Optional rear-socket bus 1.0 and
 2.0 are supported; expansion readiness uses the same exact-package/version
 admission as library selection and launch. The projection validates each
 expansion against its exact installed shell, and includes ordinary session
-status separately. `expansion_selection` on that response says whether this
+status separately. The empty expansion shelf and import action follow the
+selected package's socket support; a package without a socket shows expansions
+as unavailable. `expansion_selection` on that response says whether this
 listener accepts the single-entry next-start PUT. Fit/remove use the existing
 compare-and-swap expansion selection API, including from a paired kit when
 the flag is true. An older paired host omits the flag and the kit stays
@@ -3526,8 +3604,8 @@ hardware refreshes requested while a previous read is pending coalesce into
 one fresh read after its callback. Home discards the superseded response and
 clears old host admission if the fresh read fails. The
 default scope shows the ZX81 and Spectrum families, Atari ST, C64, PC/XT and
-PC 386. The PC families use `example.system`, retaining each package's disk
-and launch checks. Welcome and the setup-completion summary include all six.
+PC 386. PC/XT uses its core screen; PC 386 uses `example.system`. Both retain
+each package's disk and launch checks. Welcome and the setup-completion summary include all six.
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
@@ -3538,9 +3616,9 @@ complete in either scope.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 family's core screen (`example.core`), or the matching workbench for a family
-outside v1, with a machine entry's `game_id` and `core_id`; it never
-launches a core directly. Add firmware enters the same workbench when a family
-has no ready model. Details groups the models by state and shows the library
+without a core screen, with a machine entry's `game_id` and `core_id`; it never
+launches a core directly. When a family needs firmware, Open enters that same
+screen or workbench, where setup and firmware controls are available. Details groups the models by state and shows the library
 count. Recently played launches its selected title directly. On compact Home,
 the recent row is hidden and the family tiles use a list layout.
 
@@ -3571,7 +3649,10 @@ Initial and data-changed Home pictures add one family tile per draw callback.
 Machine admission remains independent in `hardware.computers`; catalog rows,
 cache refreshes and editions never establish that readiness. A refresh discards
 unfinished batches from the prior read. On refresh, prior library and kit results give way
-to Checking until fresh reads finish. A failed kit inventory says it cannot be
+to Checking until fresh reads finish. Once the host machine and library reads
+have answered, an admitted ready host machine can be opened while kit inventory
+is still warming. A family without a ready host machine stays Checking until
+that inventory answers, so it is not falsely labelled missing. A failed kit inventory says it cannot be
 checked rather than claiming a model is not installed, and hides the installed
 count while it is unknown.
 The opening selection waits for the recent titles, admitted host machines,
@@ -3845,6 +3926,9 @@ bits are Up, Down, Left, Right, A, B, Select, Start; keypad bits are 0–9, `*`,
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.
+The agent serializes its local socket binds when temporarily changing the
+process umask, so concurrent input, control and software socket startup cannot
+restore another listener's temporary mask as the agent's permanent mask.
 For observed `fes.coleco`, `fes.sms` and `fes.sg1000` with active `fes.keyboard`
 1.0, the agent maps kit-local pad directions, left stick and A (plus Coleco B)
 onto that keyboard matrix. Each physical pad retains its own buttons and axes;
@@ -3912,7 +3996,12 @@ lifecycle lock, and holds the admission until the write ends. The owning host
 requests keyboard admission against the attached input session and its exact
 runtime instance, package and core generation using the execution lease token.
 The instance is carried from the attachment offer; a later runtime cannot
-inherit an admission even if its package and generation match. The host retries
+inherit an admission even if its package and generation match. For a kit-local
+host lease (which has no remote input attachment), v2 `BEGIN` admits the local
+lease directly and binds the observed HID generation on the target unless an
+uncertain local HID contribution is still awaiting retirement; non-local hosts
+still require `/v1/input/attach` and `/v1/input/local-keyboard` to bind and
+admit the HID sink. The host retries
 that idempotent request within a bounded interval and reports `local_keyboard`
 as `ready` or `unavailable` in input status. Admission survives remote input
 disconnect or detach for the same execution lease and core; Stop, replacement
@@ -4103,8 +4192,11 @@ media transport; they do not change the selected transport or its size limit.
 A package with
 both required `fes.media.blob` 1.0 and required `fes.media.blob-stream` 1.0
 uses the explicit stream transport. Its offline declared safe range is
-1..32768 bytes (32 KiB), not the host's 32 MiB import capacity. No core-ID
-allowlist selects this behavior. Unknown stream versions do not widen legacy
+1..32768 bytes (32 KiB), not the host's 32 MiB import capacity. The one
+exception is the pinned `mister-megadrive-v1` programming profile, whose
+declared range is 1..4194304 bytes (4 MiB) for linear cartridges. The limit
+follows the package's programming profile, never its core ID; every other
+profile keeps the 32 KiB guarantee. No core-ID allowlist selects this behavior. Unknown stream versions do not widen legacy
 delivery. The raw `core-media PATH` CLI and its host development endpoint
 retain their original 16 KiB limit.
 
@@ -4126,7 +4218,10 @@ activation. Status snapshots deep-copy it so callers cannot mutate retained
 media admission through a returned capability pointer. Admission
 requires min=1, max=32768..33554432, chunk=512 and both active interfaces;
 missing or invalid observation fails closed. FogCast still caps selection and
-delivery at the declared 32768-byte guarantee even if an endpoint reports more.
+delivery at the declared guarantee even if an endpoint reports more: 32768
+bytes by default, or 4194304 bytes (4 MiB) for the pinned `mister-megadrive-v1`
+profile. The effective limit is the smaller of that profile guarantee and the
+endpoint's observed maximum.
 The runtime owns the actual endpoint query and physical transaction. Generated
 constants live in `protocol/internal/generated/fes_simple_computer.go`, retaining
 the shared emitter's `generated` package. The runtime serializer fixture at
@@ -4860,8 +4955,10 @@ snapshot. Capture keeps the FPGA snapshot frozen and dirty until that
 generation-bound acknowledgement succeeds. Capture, import, catalog, or
 acknowledgement failure returns `save_failed` and leaves the play active so Stop
 can be retried; the runtime independently refuses Stop while an unacknowledged
-SAVE remains. The selected core ID is retained with the launched play, so a
-known non-ZX81 library core skips this bookkeeping without another catalog read.
+SAVE remains. The capture directory is set to owner-only mode 0700 before it is
+passed to the runtime, even under a restrictive process umask. The selected core
+ID is retained with the launched play, so a known non-ZX81 library core skips
+this bookkeeping without another catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write
 capability mismatches return `save_failed` with structured expected and observed
 values in the host log. An empty capture means no SAVE is pending. When the

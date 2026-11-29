@@ -52,8 +52,9 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 		}
 	}
 	if legacyRequired && streamRequired {
+		maximum := mediaStreamProfileMaximum(descriptor.Target.ProgrammingProfile)
 		return append(result, CoreMediaCapability{Role: "blob", Format: "raw", MinBytes: 1,
-			MaxBytes: MaxDeclaredMediaStreamBytes, Interface: MediaStreamInterface(),
+			MaxBytes: maximum, Interface: MediaStreamInterface(),
 			Transport: transport + "-stream-v1"})
 	}
 	for _, contract := range descriptor.Interfaces {
