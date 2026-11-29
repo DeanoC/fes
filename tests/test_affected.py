@@ -264,6 +264,21 @@ class AffectedTests(unittest.TestCase):
                 for producer, roots in closures.items():
                     self.assertFalse(any(path == root or path.startswith(root + '/') for root in roots),
                                      producer)
+        # DE25 and Quartus producers bind literal roots plus the files their
+        # board builders name, so a consumer has to name the controller.
+        misteross = Path(__file__).resolve().parents[1] / 'sources/misteross'
+        allowed = {'scripts/sim_fes_sdram.py'}
+        for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
+            relative = path.decode()
+            if (not relative or relative in allowed or relative.startswith(('cores/fes-common/rtl/sdram/',
+                                                                           'cores/fes-common/sim/sdram/'))
+                    or Path(relative).suffix not in ('.py', '.tcl', '.qsf', '.sdc', '.toml', '.v', '.sv', '.vh',
+                                                     '.lock', '.json', '.f', '.qip')):
+                continue
+            text = (misteross / relative).read_text(errors='replace')
+            with self.subTest(consumer=relative):
+                self.assertNotIn('fes-common/rtl/sdram', text)
+                self.assertNotRegex(text, r'\bfes_sdram\b')
 
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',

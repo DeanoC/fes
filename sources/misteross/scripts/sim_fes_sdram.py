@@ -113,6 +113,9 @@ def cases(tier):
             continue
         out.append(case(f'checker-{tag}', 'de10-addon', 'de10-addon', 7000, out_regs=1,
                         in_regs=1, expect='violation', override=override, ops=4000))
+    # The addon's shared DQM pins corrupt data unless the controller knows.
+    out.append(case('checker-shared-dqm', 'de10-addon', 'de10-addon', 7000, burst=4, out_regs=1,
+                    in_regs=1, expect='mismatch', override={'DQM_ON_ADDR': 0}, ops=4000))
     out.append(case('checker-phy-depth', 'de25-board', 'de25-board', 10000, out_regs=1, in_regs=1,
                     expect='mismatch', override={'PHY_ERR': 1}, ops=2000))
     # Chip faults are seen as data errors.
@@ -135,7 +138,8 @@ def parameters(spec, parts, boards):
         'CLK_PS': clk, 'CAS': cas, 'BURST': spec['burst'], 'OPEN_ROW': spec['open_row'],
         'ROW_W': geometry['row_w'], 'COL_W': geometry['col_w'], 'BANK_W': geometry['bank_w'],
         'CS_COUNT': board['cs_count'], 'CS_BROADCAST': board['cs_broadcast'],
-        'ENCODED_CS': board['encoded_cs'], 'OUT_REGS': spec['out_regs'],
+        'ENCODED_CS': board['encoded_cs'], 'DQM_ON_ADDR': board['dqm_on_addr'],
+        'SHARED_DQM': board['dqm_on_addr'], 'OUT_REGS': spec['out_regs'],
         'IN_REGS': spec['in_regs'],
         'T_RCD_PS': part['t_rcd_ps'], 'T_RP_PS': part['t_rp_ps'], 'T_RAS_PS': part['t_ras_ps'],
         'T_RC_PS': part['t_rc_ps'], 'T_RRD_PS': part['t_rrd_ps'], 'T_WR_PS': part['t_wr_ps'],

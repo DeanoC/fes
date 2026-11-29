@@ -9,8 +9,7 @@ primitive. Each board supplies a PHY wrapper in its shell, which:
 
 - forwards the SDRAM clock;
 - registers or packs the pins;
-- captures read data and drives DQ;
-- on the MiSTer addon, puts DQM on A11/A12.
+- captures read data and drives DQ.
 
 The wrapper tells the controller how many register stages it adds between the
 controller's command registers and `sd_dq_in` (output plus input stages)
@@ -50,6 +49,7 @@ until Kit D25's fitted grade is read.
 | `OPEN_ROW` | 1 keeps one row open per bank per chip: a row hit costs only the column command, and other banks' commands overlap. 0 closes each access with auto-precharge. |
 | `CS_COUNT`, `CS_BROADCAST` | One or two chips. `CS_BROADCAST=1` precharges and refreshes both chips with one command (separate chip-select pins, DE25). 0 refreshes one chip at a time (one encoded pin, MiSTer addon). |
 | `INIT_CKE_LOW`, `INIT_REFRESH_BEFORE`/`AFTER`, `EMRS*` | Power-up sequence. The defaults refresh both before and after the mode register, so either datasheet order is met. |
+| `DQM_ON_ADDR` | For the MiSTer addon, whose chip DQML/DQMH pins are A11/A12. The controller drives the mask on A11/A12 on every clock except ACT and MRS, and holds ACT off while the mask matters: during the read data's two-clock DQM latency and the later beats of a write burst. `sd_dqm` carries the same mask for separate pins. |
 | `REFRESH_POSTPONE` | Refreshes owed before refresh takes priority over requests. Owed refreshes otherwise run when no request waits. |
 
 ### Timing rules the controller keeps
@@ -70,15 +70,16 @@ until Kit D25's fitted grade is read.
 
 ## Tests
 
-`make sim-fes-sdram` (full tier, 60 cases) and `make sim-fes-sdram-smoke`
-(13 cases, the CI pull-request tier) run
+`make sim-fes-sdram` (full tier, 61 cases) and `make sim-fes-sdram-smoke`
+(14 cases, the CI pull-request tier) run
 [`scripts/sim_fes_sdram.py`](../../../../scripts/sim_fes_sdram.py). It builds
 [`fes_sdram_bench.v`](../../sim/sdram/fes_sdram_bench.v) once per case, with:
 
 - the controller;
 - one or two [timing-checking chip models](../../sim/sdram/fes_sdram_chip.v);
 - PHY output and input register stages;
-- for DE10, the addon's single chip-select pin, with chip 1's select inverted.
+- for DE10, the addon's single chip-select pin, with chip 1's select inverted,
+  and the chips' DQM pins wired to A11/A12.
 
 The [C++ driver](../../sim/sdram/fes_sdram_tb.cpp) checks every read against a
 scoreboard. It runs, in order:
@@ -97,7 +98,8 @@ There are three kinds of case:
   timing violation, no data mismatch and no lost request.
 - **Checker cases** give the controller wrong numbers: short tRCD, tRP, tRAS,
   tRFC or tWR, a long refresh interval, broadcast commands on an encoded
-  chip-select pin, or a wrong PHY depth. The model or the scoreboard must catch
+  chip-select pin, separate-DQM scheduling on the addon's shared pins, or a
+  wrong PHY depth. The model or the scoreboard must catch
   each one.
 - **Fault cases** damage the chip model: a stuck data bit, an ignored row bit,
   ignored DQM, an ignored column bit, or lost writes. Each must show up as data

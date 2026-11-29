@@ -17,6 +17,10 @@ module fes_sdram_bench #(
     parameter integer CS_COUNT = 1,
     parameter integer CS_BROADCAST = 1,
     parameter integer ENCODED_CS = 0,
+    // The chips' DQM pins are A11/A12 (MiSTer addon). DQM_ON_ADDR tells the
+    // controller; SHARED_DQM wires the models that way.
+    parameter integer DQM_ON_ADDR = 0,
+    parameter integer SHARED_DQM = 0,
     parameter integer OUT_REGS = 0,
     parameter integer IN_REGS = 0,
     // Tells the controller a wrong PHY depth, for checking the bench.
@@ -85,7 +89,7 @@ module fes_sdram_bench #(
     assign rd_data = {{(128 - DATA_W){1'b0}}, rdata};
 
     fes_sdram #(
-        .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
+        .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW), .DQM_ON_ADDR(DQM_ON_ADDR),
         .ROW_W(ROW_W), .COL_W(COL_W), .BANK_W(BANK_W), .CS_COUNT(CS_COUNT),
         .CS_BROADCAST(CS_BROADCAST), .PHY_READ_EXTRA(OUT_REGS + IN_REGS - PHY_ERR),
         .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS), .T_RC_PS(T_RC_PS),
@@ -159,7 +163,8 @@ module fes_sdram_bench #(
                 .INIT_ORDER(M_INIT_ORDER), .EXPECT_EMRS(EMRS)
             ) model (
                 .clk(clk), .cke(p_cke), .cs_n(chip_cs_n[c]), .ras_n(p_ras_n),
-                .cas_n(p_cas_n), .we_n(p_we_n), .ba(p_ba), .a(p_a), .dqm(p_dqm),
+                .cas_n(p_cas_n), .we_n(p_we_n), .ba(p_ba), .a(p_a),
+                .dqm(SHARED_DQM ? p_a[12:11] : p_dqm),
                 .dq_in(p_dq), .dq_in_oe(p_dq_oe),
                 .fault(fault_chip == c ? fault : 4'd0),
                 .dq_out(chip_dq[c]), .drive(chip_drive[c]),

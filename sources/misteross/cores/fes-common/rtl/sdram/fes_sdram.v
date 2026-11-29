@@ -32,12 +32,20 @@
 //
 // stop refuses new requests; anything already accepted completes. busy is
 // high while any accepted request or its data is still in flight.
+//
+// DQM_ON_ADDR=1 is for boards whose chip DQML/DQMH pins are wired to A11/A12
+// (the MiSTer addon). The controller then drives the mask on A11/A12 on
+// every clock except ACT and MRS, where those pins carry row or mode bits,
+// and holds ACT off while a mask matters: through the read data's two-clock
+// DQM latency and the later beats of a write burst. sd_dqm still carries the
+// mask for a PHY with separate pins.
 module fes_sdram #(
     parameter integer CLK_PS = 10000,
     parameter integer CAS = 2,
     parameter integer BURST = 1,
     parameter integer OPEN_ROW = 1,
     parameter integer BANK_LOW = 0,
+    parameter integer DQM_ON_ADDR = 0,
     parameter integer ROW_W = 13,
     parameter integer COL_W = 10,
     parameter integer BANK_W = 2,
@@ -190,6 +198,8 @@ module fes_sdram #(
     // A read from the other chip waits one more clock, so the last chip's
     // output release never meets the next chip's first beat.
     reg [CW-1:0] rd_x_wait = 0;
+    // Clocks during which A11/A12 must carry DQM (DQM_ON_ADDR only).
+    reg [CW-1:0] dqm_wait = 0;
     reg [CS_W:0] last_rd_cs = 0;
 
     wire q0_open = open_v[q0_bi];
@@ -200,7 +210,8 @@ module fes_sdram #(
                      (q0_w ? wr_wait == 0 :
                       (q0_cs == last_rd_cs ? rd_wait == 0 : rd_x_wait == 0));
     wire q0_pre_ok = pre_wait == 0;
-    wire q0_act_ok = act_wait[q0_bi*CW +: CW] == 0 && rrd_wait == 0;
+    wire q0_act_ok = act_wait[q0_bi*CW +: CW] == 0 && rrd_wait == 0 &&
+                     (!DQM_ON_ADDR || dqm_wait == 0);
 
     // ------------------------------------------------------------------
     // Refresh accounting.
@@ -266,7 +277,8 @@ module fes_sdram #(
 
     reg [NB*CW-1:0] act_n;
     reg [CW-1:0] col_n, pre_n;
-    reg [CW-1:0] rrd_n, rd_n, wr_n, rd_x_n;
+    reg [CW-1:0] rrd_n, rd_n, wr_n, rd_x_n, dqm_n;
+    reg [1:0] dqm_v;
     reg [NB-1:0] open_n;
     reg [NB*ROW_W-1:0] row_n;
     reg [2:0] cmd;
@@ -287,6 +299,7 @@ module fes_sdram #(
         rd_n = rd_wait == 0 ? 0 : rd_wait - 1'b1;
         wr_n = wr_wait == 0 ? 0 : wr_wait - 1'b1;
         rd_x_n = rd_x_wait == 0 ? 0 : rd_x_wait - 1'b1;
+        dqm_n = dqm_wait == 0 ? 0 : dqm_wait - 1'b1;
         open_n = open_v;
         row_n = open_row;
         cmd = CMD_NOP;
@@ -412,6 +425,8 @@ module fes_sdram #(
                     consume = 1'b1;
                     if (q0_w) begin
                         issue_write = 1'b1;
+                        // The later beats' masks travel on A11/A12.
+                        dqm_n = later(dqm_n, BURST);
                         pre_n = later(pre_n, C_WR_PRE);
                         wr_n = later(wr_n, BURST);
                         rd_n = later(rd_n, BURST);
@@ -422,6 +437,8 @@ module fes_sdram #(
                         end
                     end else begin
                         issue_read = 1'b1;
+                        // DQM two clocks before each beat must stay low.
+                        dqm_n = later(dqm_n, CAS + BURST - 1);
                         last_rd_cs <= q0_cs;
                         pre_n = later(pre_n, BURST);
                         rd_n = later(rd_n, BURST);
@@ -500,7 +517,7 @@ module fes_sdram #(
         if (issue_write) begin
             sd_dq_out <= q0_d[15:0];
             sd_dq_oe <= 1'b1;
-            sd_dqm <= ~q0_be[1:0];
+            dqm_v = ~q0_be[1:0];
             wr_shift <= q0_d >> 16;
             wr_be_shift <= q0_be >> 2;
             wr_left <= BURST - 1;
@@ -508,15 +525,18 @@ module fes_sdram #(
         end else if (wr_left != 0) begin
             sd_dq_out <= wr_shift[15:0];
             sd_dq_oe <= 1'b1;
-            sd_dqm <= ~wr_be_shift[1:0];
+            dqm_v = ~wr_be_shift[1:0];
             wr_shift <= wr_shift >> 16;
             wr_be_shift <= wr_be_shift >> 2;
             wr_left <= wr_left - 1'b1;
         end else begin
             sd_dq_oe <= 1'b0;
             // Masks high until initialization ends, as the parts recommend.
-            sd_dqm <= ready ? 2'b00 : 2'b11;
+            dqm_v = ready ? 2'b00 : 2'b11;
         end
+        sd_dqm <= dqm_v;
+        if (DQM_ON_ADDR && cmd != CMD_ACT && cmd != CMD_MRS)
+            a[12:11] = dqm_v;
 
         // ---------------- read data ----------------
         rd_pipe <= {rd_pipe[RD_LAT-2:0], issue_read};
@@ -544,6 +564,7 @@ module fes_sdram #(
         rd_wait <= rd_n;
         wr_wait <= wr_n;
         rd_x_wait <= rd_x_n;
+        dqm_wait <= dqm_n;
         open_v <= open_n;
         open_row <= row_n;
 
@@ -569,6 +590,7 @@ module fes_sdram #(
             rd_wait <= 0;
             wr_wait <= 0;
             rd_x_wait <= 0;
+            dqm_wait <= 0;
             refi_count <= 0;
             owed <= 4'd0;
             ref_active <= 1'b0;

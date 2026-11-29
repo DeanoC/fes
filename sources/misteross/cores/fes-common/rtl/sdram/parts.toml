@@ -187,10 +187,12 @@ part = "de10-addon"
 cs_count = 2
 cs_broadcast = 0
 encoded_cs = 1
-comment = "One chip-select pin; the second chip's select is inverted on the module."
+dqm_on_addr = 1
+comment = "One chip-select pin; the second chip's select is inverted on the module. Chip DQML/DQMH are wired to A11/A12."
 
 [boards.de25-board]
 part = "de25-board"
 cs_count = 2
 cs_broadcast = 1
 encoded_cs = 0
+dqm_on_addr = 0

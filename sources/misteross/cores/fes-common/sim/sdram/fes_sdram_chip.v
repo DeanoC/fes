@@ -15,6 +15,8 @@
 // cycles dq_out carries a poison word, so a capture on the wrong edge fails.
 // The chip also counts as driving for one cycle after the last beat (output
 // release); `drive` and the controller's output enable must never overlap.
+// DQM masks write bytes on the same edge and read bytes two edges later, as
+// the datasheets specify; a masked read byte comes back as poison.
 //
 // `fault` injects defects for checking that a tester sees them:
 // 1 data bit 7 reads as one, 2 the top row bit is ignored, 3 DQM is ignored on
@@ -69,6 +71,8 @@ module fes_sdram_chip #(
     reg [15:0] mem [0:WORDS-1];
 
     reg [63:0] cycle = 0;
+    reg [1:0] dqm_prev = 2'b11;
+    reg [15:0] beat_data;
     wire [63:0] now = cycle * CLK_PS;
     reg cke_q = 1'b0;
 
@@ -166,8 +170,13 @@ module fes_sdram_chip #(
 
         // ---- read data output for the cycle after this edge ----
         slot = cycle[3:0];
+        dqm_prev <= dqm;
         if (sched_valid[slot]) begin
-            dq_out <= mem[sched_addr[slot]] | (fault == 4'd1 ? 16'h0080 : 16'h0000);
+            beat_data = mem[sched_addr[slot]] | (fault == 4'd1 ? 16'h0080 : 16'h0000);
+            // DQM registered on the previous edge masks the word taken on the next.
+            if (dqm_prev[0]) beat_data[7:0] = 8'had ^ cycle[7:0];
+            if (dqm_prev[1]) beat_data[15:8] = 8'hde ^ cycle[15:8];
+            dq_out <= beat_data;
             drive <= 1'b1;
         end else if (sched_release[slot]) begin
             dq_out <= 16'hdead ^ cycle[15:0];
