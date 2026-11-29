@@ -485,6 +485,7 @@ MACHINE_ROM_EDITS = (
      b"        (!cpu_uds_n || !cpu_lds_n) && cpu_fc != 3'b111 &&\n"
      b"        ((supervisor && (~|live_address[23:3])) ||\n"
      b"         (live_address >= 24'hfc0000 && live_address < 24'hff0000));\n"
+     b"    assign completion_rdata = target == ROM ? rom_rdata : ram_rdata;\n"
      b"    wire [23:0] rom_address = early_rom_read ? live_address : address;\n"
      b"    assign rom_req = !reset && (early_rom_read || (state == WAITING && target == ROM));\n"
      b"    assign rom_addr = rom_address < 24'd8 ? rom_address[17:1] :\n"
@@ -492,8 +493,11 @@ MACHINE_ROM_EDITS = (
     (b"        target == RAM && (!writing || EARLY_RAM_WRITE_COMPLETION) && ram_ready &&\n",
      b"        ((target == RAM && (!writing || EARLY_RAM_WRITE_COMPLETION) && ram_ready) ||\n"
      b"         (target == ROM && rom_ready)) &&\n"),
+    # The processor's port list precedes the bus state's declarations, so the
+    # early completion's word is a wire declared there and assigned below them.
+    (b"    wire ram_completion;\n", b"    wire ram_completion;\n    wire [15:0] completion_rdata;\n"),
     (b"        .rdata(ram_completion ? ram_rdata : cpu_rdata),\n",
-     b"        .rdata(ram_completion ? (target == ROM ? rom_rdata : ram_rdata) : cpu_rdata),\n"),
+     b"        .rdata(ram_completion ? completion_rdata : cpu_rdata),\n"),
 )
 
 
