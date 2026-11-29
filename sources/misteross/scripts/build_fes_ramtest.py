@@ -186,7 +186,7 @@ def build_commands(root: Path, build_id: str, tools: dict[str, Path], *,
     output = Path(output).as_posix()
     program = (
         "read_verilog -sv "
-        + f"-D RAM_MHZ={int(memory_mhz)} "
+        + f"-D RAM_MHZ={int(memory_mhz)} -D RAM_MHZ_{int(memory_mhz)} "
         + "-I cores/fes-common/generated "
         + " ".join(RTL_SOURCES + (RAM_PLL,))
         + f"; chparam -set BUILD_ID 128'h{build_id} top; "

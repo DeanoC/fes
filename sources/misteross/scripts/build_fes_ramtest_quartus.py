@@ -116,6 +116,7 @@ def project_qsf(root: Path, project: Path, lock: QuartusLock) -> str:
         f'set_global_assignment -name SEARCH_PATH "{rel}/cores/fes-common/generated"',
         'set_global_assignment -name VERILOG_MACRO "QUARTUS"',
         f'set_global_assignment -name VERILOG_MACRO "RAM_MHZ={MHZ}"',
+        f'set_global_assignment -name VERILOG_MACRO "RAM_MHZ_{MHZ}"',
         f'set_global_assignment -name VERILOG_MACRO "RAMTEST_BUILD_ID=128\'h{BUILD_ID}"',
         'set_global_assignment -name SDC_FILE "clocks.sdc"',
         (
