@@ -158,7 +158,7 @@ counted from the first board frame, a few seconds earlier per game.
 DE10 record's checked player: session 1 types
 [`kit/lh-script.txt`](kit/lh-script.txt) to SAVE `FES1528.SAV`; sessions 2 and
 3 each Stop, relaunch, open the drive window, RESTORE and type
-[`kit/lh-play2.txt`](kit/lh-play2.txt) (18 commands ending in `score`).
+[`kit/lh-play2.txt`](kit/lh-play2.txt) and the identical [`kit/lh-play3.txt`](kit/lh-play3.txt) (18 commands ending in `score`).
 
 - **`C1`, 02:11–02:40 EET.**
   1. Session 1 (02:12:23–02:16:31): every command passed its typed-row check
