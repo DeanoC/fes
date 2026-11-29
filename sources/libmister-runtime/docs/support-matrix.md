@@ -215,4 +215,6 @@ MENU-to-Pong and battery save/reload.
 
 The experimental DE10-Nano `mister-nes-v1` profile pins NES_20260823.
 The adapter accepts a bounded NTSC NROM and NES 2.0 MMC1 battery path.
-Kit A acceptance is pending.
+Kit A verified HDMI color and stereo audio, all eight controller inputs,
+Stop to MENU and native Pong on one bundle, and an 8 KiB MMC1 save and reload
+using the two 40 KiB PRG-plus-CHR diagnostics on source `b548c0ca5`.
