@@ -3660,6 +3660,50 @@ module fes_sh4_tb;
                         bram.system_cpu.cpu.gpr[12], bram.system_cpu.cpu.gpr[13]);
         bram_reset = 1;
 
+        // The BIOS accesses the AICA clock with longwords. Exercise both
+        // aliases, the write latch, and carry across the two timestamp halves.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 8, 'h50);
+        emit('h02, 'he001);
+        emit('h04, 'h1802);     // Enable timestamp writes
+        emit('h06, 'he0ff);
+        emit('h08, 'h1801);     // Low = ffff
+        literal('h0a, 0, 'h54);
+        emit('h0c, 'h1800);     // High = 1234, lock again
+        emit('h0e, 'h1801);     // Locked low write must be ignored
+        literal('h10, 8, 'h58);
+        emit('h12, 'h5982);     // Write-enable reads as zero
+        emit('h14, 'h5a80);     // Read high
+        emit('h16, 'h5b81);     // Read low
+        emit('h18, 'haffc);     // Repeat reads starting at 0x14
+        emit('h1a, 'h0009);
+        image['h50 >> 2] = 'ha271_0000;
+        image['h54 >> 2] = 'h1234;
+        image['h58 >> 2] = 'ha071_0000;
+        for (int word = 0; word <= 'h58 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        wait (bram_retired && bram_retired_pc == 'h18);
+        @(negedge clk);
+        assert (bram.system_cpu.cpu.gpr[9] == 0 && bram.system_cpu.cpu.gpr[10] == 'h1234 &&
+                bram.system_cpu.cpu.gpr[11] == 'hffff) else $fatal(1, "AICA RTC latch/readback");
+        bram_rtc_tick = 1;
+        repeat (32768) @(negedge clk);
+        bram_rtc_tick = 0;
+        repeat (2) begin
+            @(negedge clk);
+            wait (bram_retired && bram_retired_pc == 'h18);
+        end
+        assert (bram.system_cpu.cpu.gpr[10] == 'h1235 && bram.system_cpu.cpu.gpr[11] == 0)
+            else $fatal(1, "AICA RTC seconds rollover");
+        bram_reset = 1;
+
         // Texture-memory configuration is retained across Area-0 mirrors.
         // Programmed VRAM, palette and fog traffic uses the shared memory port.
         image = '{default:32'hfffd_fffd};
