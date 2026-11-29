@@ -49,6 +49,7 @@ lint_off -rule PROCASSINIT -file "*/fes-common/rtl/fes_z80_ce.sv"
 lint_off -rule PROCASSINIT -file "*/fes-common/rtl/z80/fes_z80_nmos.sv"
 // Dreamcast simulations use initialized clocks and counters. The RTC
 // calendar also has a power-on value and persists across processor resets.
+lint_off -rule PROCASSINIT -file "*fes_aica_rtc.sv"
 lint_off -rule PROCASSINIT -file "*fes_holly_framebuffer_tb.sv"
 lint_off -rule PROCASSINIT -file "*fes_holly_gouraud_tb.sv"
 lint_off -rule PROCASSINIT -file "*fes_holly_opaque_tb.sv"
