@@ -697,6 +697,7 @@ public:
 			if (rom_link) activated.active_package.rom_link = *rom_link;
 			if (rom_links) activated.active_package.rom_links = *rom_links;
 			if (info.descriptor.target.programming_profile != "mister-megadrive-v1" &&
+				info.descriptor.target.programming_profile != "mister-sms-v1" &&
 				(info.descriptor.abi.id == "fes.simple-game" ||
 				info.descriptor.abi.id == "fes.simple-computer" ||
 				info.descriptor.abi.id == "fes.application" ||
@@ -1006,7 +1007,7 @@ public:
 	}
 
 	Error LoadComputerMediaStream(const std::string& path, const std::string& package_id,
-		std::uint64_t generation, std::uint32_t size)
+		std::uint64_t generation, std::uint32_t size, const MediaDataQuery& cartridge)
 	{
 		if (!ValidAbsolutePath(path) || !ValidPackageId(package_id) || generation == 0 ||
 			size < native::generated::FesSimpleComputerMediaStreamMinBytes ||
@@ -1027,7 +1028,7 @@ public:
 				return Invalid("media exceeds observed endpoint capacity");
 			busy_ = true;
 		}
-		const Error error = hardware_.LoadComputerMediaStream(path, size);
+		const Error error = hardware_.LoadComputerMediaStream(path, size, cartridge);
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			status_.error = error;
@@ -1631,8 +1632,9 @@ public:
 				core = status_.core;
 				// A persistent fes.computer record (the pc386 machine) is
 				// captured too; Pong progress keeps its Stop-only boundary.
-				durable_state = status_.core_data.mode == "persistent" &&
-					status_.active_package.descriptor.abi.id == native::generated::FesComputerABIID;
+				durable_state = hardware_.HasPersistentCartridge() ||
+					(status_.core_data.mode == "persistent" &&
+					 status_.active_package.descriptor.abi.id == native::generated::FesComputerABIID);
 				for (const auto& media : status_.capabilities.media_units)
 					if (media.persistence_mode == "persistent") durable_state = true;
 				if (durable_state) retained = status_;
@@ -1890,9 +1892,9 @@ Error Runtime::ClearComputerMedia(const std::string& expected_package_id,
 }
 
 Error Runtime::LoadComputerMediaStream(const std::string& path,
-	const std::string& package_id, std::uint64_t generation, std::uint32_t size)
+	const std::string& package_id, std::uint64_t generation, std::uint32_t size, const MediaDataQuery& cartridge)
 {
-	return impl_->LoadComputerMediaStream(path, package_id, generation, size);
+	return impl_->LoadComputerMediaStream(path, package_id, generation, size, cartridge);
 }
 Error Runtime::SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 	std::int16_t dx, std::int16_t dy, std::uint8_t buttons)

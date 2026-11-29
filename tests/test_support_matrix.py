@@ -793,6 +793,8 @@ class SupportMatrixTests(unittest.TestCase):
         cells = {cid: m['cells'] for m in data['de25_tier1']['machines'] for cid in m['cells']}
         cells['fes.c64']['fes.c64'] = 'none'
         cells['fes.atari-st']['fes.atari-st'] = 'kit-accepted'
+        # The ST row records its accepted package; without it the state has no evidence.
+        next(m for m in data['de25_tier1']['machines'] if 'fes.atari-st' in m['cells']).pop('packages')
         cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'shipped'
         # Every tier 1 cell has a DE25 producer now; drop one to see builds refused.
         original = SUPPORT_MATRIX.de25_core_ids
@@ -836,6 +838,7 @@ class SupportMatrixTests(unittest.TestCase):
         data = SUPPORT_MATRIX.load_json(ROOT)
         machine = next(m for m in data['de25_tier1']['machines'] if 'fes.atari-st' in m['cells'])
         machine['cells']['fes.atari-st'] = 'sealed'
+        machine.pop('packages')
         errors = SUPPORT_MATRIX.validate(ROOT, data)
         self.assertIn('de25_tier1 fes.atari-st says sealed without the package that ran on Kit D25', errors)
 

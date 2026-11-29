@@ -52,10 +52,7 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 		}
 	}
 	if legacyRequired && streamRequired {
-		maximum := MaxDeclaredMediaStreamBytes
-		if descriptor.Target.ProgrammingProfile == "mister-megadrive-v1" {
-			maximum = 4 << 20
-		}
+		maximum := mediaStreamProfileMaximum(descriptor.Target.ProgrammingProfile)
 		return append(result, CoreMediaCapability{Role: "blob", Format: "raw", MinBytes: 1,
 			MaxBytes: maximum, Interface: MediaStreamInterface(),
 			Transport: transport + "-stream-v1"})

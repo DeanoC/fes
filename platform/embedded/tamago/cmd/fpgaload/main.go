@@ -19,8 +19,10 @@ import (
 	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
 	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
 	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
+	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
 	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
 	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
 	"github.com/DeanoC/fes/platform/embedded/tamago/storagepolicy"
 )
 
@@ -41,6 +43,16 @@ var programWritableStorageSelected bool
 var programService *nativefabric.ProgramService
 var retained *nativefabric.ConfigurationTransfer
 var programClockTarget interface{ SetClock(func() time.Time) }
+var programBlockMetrics *block.Metrics
+var programVolume fs.FS
+var programOTAFS ota.FileSystem
+
+type meteredSDDevice struct {
+	*block.Metrics
+	identity func() sdhci.Identity
+}
+
+func (d meteredSDDevice) Identity() sdhci.Identity { return d.identity() }
 
 func decoded(s string, limit int) []byte {
 	if len(s) == 0 || len(s) > limit {
@@ -176,6 +188,9 @@ func main() {
 	if err := prepareProgramNetwork(v); err != nil {
 		panic(err)
 	}
+	if err := prepareProgramAgent(writablePlan != nil); err != nil {
+		panic(err)
+	}
 	if err := openProgramUSB(v); err != nil {
 		panic(err)
 	}
@@ -205,17 +220,26 @@ func main() {
 	if err := lease.EnableCache(block.CacheConfig{Capacity: 2048}); err != nil {
 		panic(err)
 	}
+	programBlockMetrics, err = block.NewMetrics(disk)
+	if err != nil {
+		panic(err)
+	}
 	var volume fs.FS
 	if writablePlan != nil {
 		check, done := context.WithTimeout(context.Background(), 100*time.Second)
-		volume, err = storagepolicy.Mount(check, lease, *writablePlan)
+		writableVol, mountErr := storagepolicy.Mount(check, meteredSDDevice{Metrics: programBlockMetrics, identity: lease.Identity}, *writablePlan)
 		done()
+		volume, err = writableVol, mountErr
+		if err == nil {
+			programOTAFS = writableVol
+		}
 	} else {
-		volume, err = fat.Mount(disk)
+		volume, err = fat.Mount(programBlockMetrics)
 	}
 	if err != nil {
 		panic(err)
 	}
+	programVolume = volume
 	if setter, ok := volume.(interface{ SetClock(func() time.Time) }); ok {
 		programClockTarget = setter
 	}

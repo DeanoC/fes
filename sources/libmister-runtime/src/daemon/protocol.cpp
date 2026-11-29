@@ -1579,8 +1579,18 @@ Error ParseRequest(const std::string& line, Request* request)
 				static_cast<std::uint64_t>(matrix->integer_value);
 		} else if (operation->string_value == "load_media_stream") {
 			const char* const fields[] = {"protocol", "operation", "path",
-				"expected_package_id", "expected_generation", "size"};
-			if (!HasOnly(root, fields, 6, &error)) return error;
+				"expected_package_id", "expected_generation", "size", "game_id", "base_media_id", "data_root"};
+			if (!HasOnly(root, fields, 9, &error)) return error;
+			if (Find(root,"game_id") || Find(root,"base_media_id") || Find(root,"data_root")) {
+				const std::string *game = nullptr, *base = nullptr, *directory = nullptr;
+				if (!StringMember(root,"game_id",&game,&error) || !StringMember(root,"base_media_id",&base,&error) ||
+					!StringMember(root,"data_root",&directory,&error)) return error;
+				if (!native::ValidLibraryGameID(*game) || !PackageID(*base) || !Path(*directory))
+					return Invalid("invalid library cartridge binding");
+				parsed.media_query.game_id = *game;
+				parsed.media_query.base_media_id = *base;
+				parsed.media_query.data_root = *directory;
+			}
 			const std::string* path = nullptr;
 			const std::string* package = nullptr;
 			if (!StringMember(root, "path", &path, &error) ||

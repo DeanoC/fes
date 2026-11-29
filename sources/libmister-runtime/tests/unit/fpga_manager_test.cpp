@@ -403,6 +403,8 @@ void TestEveryProfileLeavesSdrPortsInReset()
 {
 	const mister::native::ProgrammingProfile profiles[] = {
 		mister::native::ProgrammingProfile::fes_gp_v1,
+		mister::native::ProgrammingProfile::megadrive_mister,
+		mister::native::ProgrammingProfile::sms_mister,
 		mister::native::ProgrammingProfile::development_contained_v1,
 	};
 	for (const auto profile : profiles) {
