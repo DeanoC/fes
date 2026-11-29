@@ -9,6 +9,7 @@ from pathlib import Path
 from scripts import export_core_package as exporter
 from scripts import build_fes_pcxt_quartus as pcxt_quartus
 from boards.de25nano.package import export_core_package as de25
+from scripts.input_identity import DESIGN_V1, DESIGN_V2, input_role
 from scripts.input_identity import (
     PACKAGING_INPUTS, TOOLCHAIN_INPUTS, TOOLCHAIN_PARAMETERS, identities,
     functional_key, with_identities,
@@ -70,7 +71,7 @@ class InputIdentityTests(unittest.TestCase):
             def record():
                 result = fields()
                 result['source_inputs'] = exporter.source_input_closure(root, list(recipe_files))
-                return with_identities(result)
+                return with_identities(result, policy=DESIGN_V2)
             before = record()
             coordinator = root / 'scripts/bootstrap.sh'
             coordinator.write_text(coordinator.read_text().replace(
@@ -102,6 +103,34 @@ class InputIdentityTests(unittest.TestCase):
             after = with_identities(after, policy=policy)
             self.assertEqual(before['identities']['design'], after['identities']['design'])
             self.assertNotEqual(before['identities']['toolchain'], after['identities']['toolchain'])
+
+    def test_isolated_build_drivers_are_v2_toolchain_only(self):
+        for path in ('scripts/bootstrap-build.sh', 'scripts/bootstrap-build.py'):
+            with self.subTest(path=path):
+                self.assertEqual(input_role(path, DESIGN_V1), 'design')
+                self.assertEqual(input_role(path, DESIGN_V2), 'toolchain')
+                before = fields()
+                before['source_inputs'][path] = '0' * 64
+                before = with_identities(before, policy=DESIGN_V1)
+                after_v1 = copy.deepcopy(before)
+                after_v1['source_inputs'][path] = '1' * 64
+                after_v1 = with_identities(after_v1, policy=DESIGN_V1)
+                self.assertNotEqual(before['identities']['design'], after_v1['identities']['design'])
+
+                v2_fields = fields()
+                v2_fields['source_inputs'] = {
+                    key: value for key, value in v2_fields['source_inputs'].items()
+                    if key not in ('scripts/build_pc386_firmware.py',
+                                   'cores/fes-pc386/firmware/firmware.lock')
+                }
+                before_v2 = with_identities(v2_fields, policy=DESIGN_V2)
+                before_v2['source_inputs'][path] = '0' * 64
+                before_v2 = with_identities(before_v2, policy=DESIGN_V2)
+                after_v2 = copy.deepcopy(before_v2)
+                after_v2['source_inputs'][path] = '1' * 64
+                after_v2 = with_identities(after_v2, policy=DESIGN_V2)
+                self.assertEqual(before_v2['identities']['design'], after_v2['identities']['design'])
+                self.assertNotEqual(before_v2['identities']['toolchain'], after_v2['identities']['toolchain'])
 
     def test_pc386_evidence_and_capture_roles_do_not_hide_design_inputs(self):
         before = self.record()
