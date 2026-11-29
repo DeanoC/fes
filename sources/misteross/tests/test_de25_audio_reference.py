@@ -62,6 +62,21 @@ class AudioReferenceTests(unittest.TestCase):
             self.record = original
             self.write_record()
 
+    def test_zx81_family_models_are_eligible_only_with_their_own_model(self):
+        for core, model in audio.STANDARD_MODELS.items():
+            self.record['parameters'].update(core_id=core, model=model)
+            self.write_record()
+            with self.subTest(core=core):
+                self.assertIn('golden_top.v', audio.eligible(self.fit))
+        for core, model in (('fes.zx80', 'zx81'), ('fes.ts1000', 'ts1500'), ('fes.zx81', 'zx80'),
+                            ('fes.zx80', None), ('fes.ts1500', None)):
+            self.record['parameters'].update(core_id=core, model=model)
+            if model is None:
+                del self.record['parameters']['model']
+            self.write_record()
+            with self.subTest(core=core, model=model), self.assertRaises(audio.BuildError):
+                audio.eligible(self.fit)
+
     def test_machine_pll_cores_are_eligible_with_their_own_pll(self):
         wiring = '''wire [15:0] standard_audio_sample;
         machine_pll fes_machine_pll (

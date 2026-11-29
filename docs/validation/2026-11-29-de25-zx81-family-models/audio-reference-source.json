@@ -1,0 +1,52 @@
+{
+  "status": "source review passes; approved by Deano 2026-11-29 (option a on #2433); each model's fresh fit and its fitted clock/path review remain required",
+  "pr": 2433,
+  "control_revision": "d6d4aae7969a0c029aafebfe92e31d0dae0f2393",
+  "previous_builder_sha256": "0a3ad7bee409e656c6206115e12c4ec81e4a45d9274151308fac13e44681bb97",
+  "current_builder_sha256": "13c9da3f916aebe3e8fa9f247fea243354fb1e02f8fbf6d1bf6dc8a72f7fdfbb",
+  "reviewed_audio_source_sha256": {
+    "boards/de25nano/zx81-hps/fes_de25_audio.v": "9f2d1436b75ef1fe489a55ea4139b2f5dcd922072528b6f68d344d851cca6f33",
+    "cores/fes-common/rtl/fes_audio_output.v": "e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd",
+    "cores/fes-common/rtl/fes_audio_i2s.v": "14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4",
+    "boards/de25nano/shared-rtl/fes_zx81_core.v": "79c070b837a6b455a4a4a64fcbef4d76ac3ca7c467ab692a16af7610bed42970",
+    "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v": "66600e79818b75ae50d11fa003fe93537153869c3b4e68f11488f9177d7bceab",
+    "boards/de25nano/zx81-hps/fes_de25_zx81_standard_hw.tcl": "571eda4cd7e291e70c3604251c175e87c2023b66dc2dfb86410fe31f70ce4e23",
+    "boards/de25nano/zx81-hps/standard-clocks.sdc": "b7a528ac1a1bf0b147c269e83078a405b523698cfd16c1fe62cf028858b431d0"
+  },
+  "unchanged_audio_implementation_files": 7,
+  "integration_functions": {
+    "standard_audio_paths": "identical AST",
+    "capture_standard_board": "identical AST",
+    "standard_staged_sources": "identical AST",
+    "generate_standard_board": "identical AST",
+    "prepare_standard_board": "changed: validates the model, appends its zx81_model.vh VERILOG_MACRO to the QSF, stages the model's open ROM, records the model",
+    "verify_standard_board": "changed: requires the QSF model define to equal the recorded model"
+  },
+  "compiled_top_composition_reads_model": false,
+  "exception_scope": {
+    "policy": "de25-standard-stock-audio-clocks-v1",
+    "core_ids": {
+      "fes.zx81": "zx81",
+      "fes.zx80": "zx80",
+      "fes.ts1000": "ts1000",
+      "fes.ts1500": "ts1500"
+    },
+    "added": [
+      "fes.zx80",
+      "fes.ts1000",
+      "fes.ts1500"
+    ],
+    "unchanged_requirements": [
+      "programming_profile de25-linux-computer-v1",
+      "standard_core",
+      "expansion_socket false",
+      "internal_ram_kib 16",
+      "seven audio payload hashes",
+      "compiled audio file hashes",
+      "compiled audio wrapper and constant-PCM wiring",
+      "per-fit fitted clock/path review"
+    ]
+  },
+  "timing_or_exception_scope_changed": "scope extended to the three models only; no timing bound changed",
+  "physical_acceptance": false
+}
