@@ -346,6 +346,10 @@ platform, stay `launchable` even when a cartridge platform such as Coleco
 has no host-emulator mapping. Rooms treat those titles as Ready once
 composition flags such as `firmware_ready` pass; raw Coleco library carts
 remain browse-only.
+The experimental MiSTer Master System profile accepts a pinned upstream RBF
+and routes raw SMS cartridges through the same generation-bound library stream.
+The runtime uses the upstream byte-wide file port and maps Fire 1, Fire 2 and
+Pause to A, B and Start.
 The kit host uses an agent-held local grant, available only to authenticated
 loopback requests. The agent gives that grant a ten-minute expiry window, so
 the game survives a host restart while the agent remains running. A restarted

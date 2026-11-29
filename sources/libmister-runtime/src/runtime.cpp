@@ -697,6 +697,7 @@ public:
 			if (rom_link) activated.active_package.rom_link = *rom_link;
 			if (rom_links) activated.active_package.rom_links = *rom_links;
 			if (info.descriptor.target.programming_profile != "mister-megadrive-v1" &&
+				info.descriptor.target.programming_profile != "mister-sms-v1" &&
 				(info.descriptor.abi.id == "fes.simple-game" ||
 				info.descriptor.abi.id == "fes.simple-computer" ||
 				info.descriptor.abi.id == "fes.application" ||

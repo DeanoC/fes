@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "native/megadrive.hpp"
+#include "native/mister_sega.hpp"
 #include "native/video_recipe.hpp"
 #include "native/diagnostic.hpp"
 #include <algorithm>
@@ -9,10 +9,10 @@ namespace native {
 namespace {
 Error Unidentified()
 {
-	return {ErrorCode::core_mismatch, "Mega Drive identity has not been verified"};
+	return {ErrorCode::core_mismatch, "MiSTer Sega core identity has not been verified"};
 }
 // Capture the upstream video_calc counters at lifecycle boundaries.
-void ObserveVideo(Spi& spi, const char* phase, std::uint64_t deadline)
+void ObserveVideo(Spi& spi, const char* core, const char* phase, std::uint64_t deadline)
 {
 	std::vector<std::uint16_t> request(14), timing, frame;
 	request.front() = 0x23;
@@ -22,8 +22,8 @@ void ObserveVideo(Spi& spi, const char* phase, std::uint64_t deadline)
 		return;
 	if (!(frame[0] & 0x100)) return;
 	auto pair = [&](unsigned i) { return timing[i] | (std::uint32_t(timing[i+1]) << 16); };
-	EmitDiagnostic(kDiagnosticLayerFpga, "megadrive.video", "info",
-		{DiagnosticString("phase", phase), DiagnosticInt("frame_count", frame[0] & 0xff),
+	EmitDiagnostic(kDiagnosticLayerFpga, "mister_sega.video", "info",
+		{DiagnosticString("core", core), DiagnosticString("phase", phase), DiagnosticInt("frame_count", frame[0] & 0xff),
 		DiagnosticInt("width", pair(2)), DiagnosticInt("height", pair(4)),
 		DiagnosticInt("line_ticks", pair(6)), DiagnosticInt("frame_ticks", pair(8)),
 		DiagnosticInt("hdmi_ticks", pair(12))});
@@ -31,19 +31,19 @@ void ObserveVideo(Spi& spi, const char* phase, std::uint64_t deadline)
 
 }
 
-void MegaDriveDriver::BeginSession()
+void MisterSegaDriver::BeginSession()
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	identified_ = cartridge_loaded_ = transfer_failed_ = false;
 }
 
-Error MegaDriveDriver::Status(bool reset, std::uint64_t deadline)
+Error MisterSegaDriver::Status(bool reset, std::uint64_t deadline)
 {
 	return spi_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(reset), 0, 0, 0, 0, 0, 0, 0},
 		nullptr, deadline);
 }
 
-CoreDriverResult MegaDriveDriver::Identify(const CoreDriverContext&, std::uint64_t deadline)
+CoreDriverResult MisterSegaDriver::Identify(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	identified_ = cartridge_loaded_ = transfer_failed_ = false;
@@ -52,7 +52,7 @@ CoreDriverResult MegaDriveDriver::Identify(const CoreDriverContext&, std::uint64
 	request[0] = 0x14;
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, request, &response, deadline);
 	if (!error.ok()) return {error, true, {}};
-	const std::string name = "MegaDrive;";
+	const std::string name = cartridge_ == SegaCartridge::megadrive ? "MegaDrive;" : "SMS;";
 	if (response.size() != request.size() || !std::equal(name.begin(), name.end(),
 		response.begin() + 1, [](char ch, std::uint16_t word) { return ch == (word & 255); }))
 		return {{ErrorCode::core_mismatch, "unexpected MiSTer configuration string"}, true, {}};
@@ -64,31 +64,31 @@ CoreDriverResult MegaDriveDriver::Identify(const CoreDriverContext&, std::uint64
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x01, 0}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x26, 0}, nullptr, deadline);
 	if (!error.ok()) identified_ = false;
-	return {error, true, "MegaDrive", true};
+	return {error, true, name.substr(0, name.size() - 1), true};
 }
 
-CoreDriverResult MegaDriveDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
+CoreDriverResult MisterSegaDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (cartridge_loaded_) ObserveVideo(spi_, "stop", deadline);
+	if (cartridge_loaded_) ObserveVideo(spi_, cartridge_ == SegaCartridge::megadrive ? "MegaDrive" : "SMS", "stop", deadline);
 	cartridge_loaded_ = false;
 	if (!identified_) return {Unidentified(), false, {}};
 	return {Status(true, deadline), true, {}};
 }
 
-CoreDriverResult MegaDriveDriver::NeutralizeButtons(const CoreDriverContext& context, std::uint64_t deadline)
+CoreDriverResult MisterSegaDriver::NeutralizeButtons(const CoreDriverContext& context, std::uint64_t deadline)
 {
 	return SetButtons(context, 0, deadline);
 }
 
-CoreDriverResult MegaDriveDriver::SetButtons(const CoreDriverContext&, std::uint16_t map, std::uint64_t deadline)
+CoreDriverResult MisterSegaDriver::SetButtons(const CoreDriverContext&, std::uint16_t map, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return {Unidentified(), false, {}};
 	return {spi_.Exchange(kUserIoTarget, {2, map}, nullptr, deadline), true, {}};
 }
 
-CoreDriverResult MegaDriveDriver::Start(const CoreDriverContext&, std::uint64_t)
+CoreDriverResult MisterSegaDriver::Start(const CoreDriverContext&, std::uint64_t)
 {
 	// The ordinary package lifecycle delivers cartridge media after activation.
 	// Keep reset asserted until every word and the file-end command succeed.
@@ -96,7 +96,7 @@ CoreDriverResult MegaDriveDriver::Start(const CoreDriverContext&, std::uint64_t)
 	return {identified_ ? Error{} : Unidentified(), false, {}};
 }
 
-Error MegaDriveDriver::TransferBackup(bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
+Error MisterSegaDriver::TransferBackup(bool load, std::vector<std::uint8_t>& image, std::uint64_t deadline)
 {
 	for (unsigned sector = 0; sector < 128; ++sector) {
 		std::vector<std::uint16_t> status;
@@ -131,10 +131,10 @@ Error MegaDriveDriver::TransferBackup(bool load, std::vector<std::uint8_t>& imag
 	return {};
 }
 
-Error MegaDriveDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64_t deadline)
+Error MisterSegaDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (!image || !cartridge_loaded_) return {ErrorCode::save_failed, "no running cartridge"};
+	if (cartridge_ != SegaCartridge::megadrive || !image || !cartridge_loaded_) return {ErrorCode::save_failed, "no running cartridge"};
 	std::vector<std::uint8_t> snapshot(BackupBytes);
 	Error error = spi_.Exchange(kUserIoTarget, {0x1e, 0, 2}, nullptr, deadline);
 	if (error.ok()) error = TransferBackup(false, snapshot, deadline);
@@ -145,30 +145,38 @@ Error MegaDriveDriver::ReadBackup(std::vector<std::uint8_t>* image, std::uint64_
 	return {};
 }
 
-Error MegaDriveDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
+Error MisterSegaDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
 {
 	return LoadCartridge(bytes, nullptr, deadline);
 }
 
-Error MegaDriveDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
+Error MisterSegaDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
 	std::vector<std::uint8_t>* backup, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (transfer_failed_) return {ErrorCode::io_failed, "cartridge transfer requires a new session"};
 	if (cartridge_loaded_) return {ErrorCode::invalid_request, "cartridge already loaded"};
-	if (backup && backup->size() != BackupBytes)
+	const bool wide = cartridge_ == SegaCartridge::megadrive;
+	if (backup && (!wide || backup->size() != BackupBytes))
 		return {ErrorCode::invalid_request, "invalid Mega Drive backup size"};
 	if (bytes.empty())
-		return {ErrorCode::invalid_request, "empty Mega Drive cartridge"};
+		return {ErrorCode::invalid_request, "empty MiSTer cartridge"};
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, 1}, nullptr, deadline);
+	// MiSTer identifies SMS slot 1 with the .SMS extension. Its file
+	// port consumes one byte per strobe, while Mega Drive consumes words.
+	if (error.ok() && !wide)
+		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e53, 0x4d53}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	for (std::size_t offset = 0; error.ok() && offset < bytes.size();) {
 		std::vector<std::uint16_t> words{0x54};
 		const auto end = std::min(bytes.size(), offset + 4096);
-		words.reserve(1 + (end - offset) / 2);
-		for (; offset < end; offset += 2)
-			words.push_back(bytes[offset] | (offset + 1 < end ? std::uint16_t(bytes[offset + 1]) << 8 : 0));
+		words.reserve(1 + (end - offset + (wide ? 1 : 0)) / (wide ? 2 : 1));
+		while (offset < end) {
+			std::uint16_t word = bytes[offset++];
+			if (wide && offset < end) word |= std::uint16_t(bytes[offset++]) << 8;
+			words.push_back(word);
+		}
 		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
 	if (error.ok() && backup) {
@@ -177,7 +185,7 @@ Error MegaDriveDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
 	}
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	if (error.ok() && backup) error = TransferBackup(true, *backup, deadline);
-	if (error.ok()) ObserveVideo(spi_, "before_release", deadline);
+	if (error.ok()) ObserveVideo(spi_, wide ? "MegaDrive" : "SMS", "before_release", deadline);
 	if (error.ok()) error = Status(false, deadline);
 	cartridge_loaded_ = error.ok();
 	transfer_failed_ = !error.ok();

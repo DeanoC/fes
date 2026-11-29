@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "native/megadrive.hpp"
+#include "native/mister_sega.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -9,6 +9,7 @@ namespace {
 class Wire final : public Spi {
 public:
 	bool match = true, fail_data = false;
+	std::string core_name = "MegaDrive;";
 	std::vector<std::vector<std::uint16_t>> requests;
 	std::vector<std::uint16_t> ram = std::vector<std::uint16_t>(32768);
 	unsigned sector = 0, direction = 1;
@@ -17,13 +18,14 @@ public:
 		std::vector<std::uint16_t>* response, std::uint64_t) override
 	{
 		requests.push_back(words);
-		assert(target == (words[0] >= 0x53 && words[0] <= 0x55 ? kFileIoTarget : kUserIoTarget));
+		assert(target == (words[0] >= 0x53 && words[0] <= 0x56 ? kFileIoTarget : kUserIoTarget));
 		if (response && words[0] != 0x14) {
 			response->assign(words.size(), 0);
 		} else if (response) {
-			const std::string name = match ? "MegaDrive;" : "OtherCore;";
+			const std::string name = match ? core_name : "OtherCore;";
 			response->assign(1, 0);
 			response->insert(response->end(), name.begin(), name.end());
+			response->resize(words.size());
 		}
 		if (words[0] == 0x1e && words.size() > 2 && words[2] == 2) {
 			direction = 2;
@@ -48,7 +50,7 @@ public:
 int main()
 {
 	Wire wire;
-	MegaDriveDriver driver(wire);
+	MisterSegaDriver driver(wire, SegaCartridge::megadrive);
 	CoreDriverContext context;
 	wire.match = false;
 	assert(!driver.Identify(context, 100).error.ok());
@@ -83,7 +85,7 @@ int main()
 	assert(!driver.LoadMedia({1, 2}, 100).ok());
 	driver.BeginSession();
 	assert(driver.Identify(context, 100).error.ok());
-	std::vector<std::uint8_t> image(MegaDriveDriver::BackupBytes);
+	std::vector<std::uint8_t> image(MisterSegaDriver::BackupBytes);
 	for (unsigned i = 0; i < image.size(); ++i) image[i] = (i >> 8) ^ i;
 	assert(driver.LoadCartridge({0,1}, &image, 100).ok());
 	assert(wire.sector == 128);
@@ -93,5 +95,16 @@ int main()
 	std::vector<std::uint8_t> saved;
 	assert(driver.ReadBackup(&saved, 100).ok());
 	assert(saved == image && wire.sector == 128);
+	Wire sms_wire;
+	sms_wire.core_name = "SMS;";
+	MisterSegaDriver sms(sms_wire, SegaCartridge::master_system);
+	assert(sms.Identify(context, 100).error.ok());
+	assert(!sms.LoadCartridge({0x12}, &image, 100).ok());
+	sms_wire.requests.clear();
+	assert(sms.LoadMedia({0x12, 0x34, 0xab}, 100).ok());
+	assert((sms_wire.requests[1] == std::vector<std::uint16_t>{0x56, 0x2e53, 0x4d53}));
+	assert((sms_wire.requests[3] == std::vector<std::uint16_t>{0x54, 0x12, 0x34, 0xab}));
+	assert((sms_wire.requests[4] == std::vector<std::uint16_t>{0x53, 0}));
+	assert(!sms.ReadBackup(&saved, 100).ok());
 	puts("Mega Drive identity, transfer, input and interrupted transfer passed");
 }

@@ -183,3 +183,7 @@ Kit A evidence includes the [run receipt](../../../docs/validation/megadrive-sra
 [Save confirmation](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/game-saved.jpg),
 [loaded position](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/game-loaded.jpg)
 and [gameplay with audio after Load](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/after-load.mp4).
+
+The experimental DE10-Nano profile `mister-sms-v1` selects the pinned
+upstream SMS_20260823 release. It provides one controller and a raw SMS
+cartridge stream up to 512 KiB.

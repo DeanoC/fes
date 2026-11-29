@@ -160,7 +160,8 @@ namespace {
 // Applications and simple computers share the boot-latched DDR port layout.
 bool RequiresHpsDdr(const CoreDescriptor& descriptor)
 {
-	if (descriptor.target.programming_profile == "mister-megadrive-v1") return true;
+	if (descriptor.target.programming_profile == "mister-megadrive-v1" ||
+		descriptor.target.programming_profile == "mister-sms-v1") return true;
 	if (descriptor.abi.id != generated::FesApplicationABIID &&
 		descriptor.abi.id != generated::FesSimpleComputerABIID &&
 		descriptor.abi.id != generated::FesComputerABIID) return false;
@@ -241,8 +242,9 @@ Error CoreIoError(Error error, const char* phase = "transport")
 
 // Standard linear 68000 cartridge address window, without bank switching.
 constexpr std::uint32_t kMegaDriveCartridgeBytes = 4u << 20;
+constexpr std::uint32_t kSmsCartridgeBytes = 512u << 10;
 
-InputRecipe GamepadRecipe(bool megadrive)
+InputRecipe GamepadRecipe(ProgrammingProfile profile)
 {
 	InputRecipe recipe;
 	recipe.player_count = 1;
@@ -256,10 +258,15 @@ InputRecipe GamepadRecipe(bool megadrive)
 	recipe.b = generated::FesGpButtonB;
 	recipe.select = generated::FesGpButtonSelect;
 	recipe.start = generated::FesGpButtonStart;
-	if (megadrive) {
+	if (profile == ProgrammingProfile::megadrive_mister || profile == ProgrammingProfile::sms_mister) {
 		recipe.player_command = 2;
 		recipe.up = 8; recipe.down = 4; recipe.left = 2; recipe.right = 1;
-		recipe.c = 0x40; recipe.select = 0;
+		recipe.select = 0;
+		if (profile == ProgrammingProfile::sms_mister) {
+			recipe.a = 0x10; recipe.b = 0x20; recipe.start = 0x40;
+		} else {
+			recipe.c = 0x40;
+		}
 	}
 	return recipe;
 }
@@ -310,15 +317,15 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
 	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
 	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
-	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver)
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver)
 	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
 	  game_video_(game_video), input_(input), input_identity_(input_identity),
 	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
 	  idle_recipe_(std::move(idle_recipe)),
 	  timeouts_(timeouts),
 	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
-	  megadrive_driver_(megadrive_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
-	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_),
+	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_),
 	  package_roots_(std::move(package_roots)),
 	  active_driver_(nullptr), active_context_(), active_package_(),
 	  fault_sink_mutex_(), fault_sink_(nullptr),
@@ -1034,6 +1041,8 @@ Capabilities NativeHardware::capabilities() const
 	result.programming_profiles = {"development-contained-v1"};
 	if (megadrive_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-megadrive-v1");
+	if (sms_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-sms-v1");
 	if (fes_gp_driver_ != nullptr) {
 		result.programming_profiles.insert(result.programming_profiles.begin() + 1,
 			"fes-gp-v1");
@@ -1204,12 +1213,13 @@ Capabilities NativeHardware::capabilities() const
 				if (a.id != b.id) return a.id < b.id;
 				if (a.major != b.major) return a.major < b.major;
 				return a.minor < b.minor; });
-		if (megadrive_driver_ && active_driver_ == megadrive_driver_ && active_package_) {
+		const bool sms = sms_driver_ && active_driver_ == sms_driver_;
+		if ((sms || (megadrive_driver_ && active_driver_ == megadrive_driver_)) && active_package_) {
 			for (const auto& item : active_package_->info().descriptor.interfaces) {
 				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
 					result.media_stream.interface = {item.id, 1, 0};
 					result.media_stream.min_bytes = 1;
-					result.media_stream.max_bytes = kMegaDriveCartridgeBytes;
+					result.media_stream.max_bytes = sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes;
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
 			}
@@ -1327,16 +1337,18 @@ Error NativeHardware::ClearComputerMedia()
 Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
 	const bool megadrive = megadrive_driver_ && active_driver_ == megadrive_driver_;
+	const bool sms = sms_driver_ && active_driver_ == sms_driver_;
+	const bool mister_cartridge = megadrive || sms;
 	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
 	if (!cartridge.game_id.empty() && (!megadrive || active_package_->info().descriptor.core.id != "mister.megadrive"))
 		return {ErrorCode::invalid_request, "library cartridge requires Mega Drive", "media_data"};
-	if (!megadrive && !driver)
+	if (!mister_cartridge && !driver)
 		return {ErrorCode::unsupported_interface, "computer stream is not active", "request"};
 	MediaStreamInfo info{};
 	Error error;
-	if (megadrive) {
+	if (mister_cartridge) {
 		info.minimum = 1;
-		info.maximum = kMegaDriveCartridgeBytes;
+		info.maximum = sms ? kSmsCartridgeBytes : kMegaDriveCartridgeBytes;
 	} else {
 		error = driver->StreamInfo(&info);
 	}
@@ -1350,7 +1362,7 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	if (!error.ok()) return WithPhase(error, "request");
 	if (snapshot.size() != size)
 		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	if (megadrive) {
+	if (mister_cartridge) {
 		std::vector<std::uint8_t> bytes(size);
 		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
 		if (!error.ok()) return WithPhase(error, "request");
@@ -2410,10 +2422,11 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	if (!error.ok()) return {error, false, ""};
 	const bool fes_gp = admitted->profile_ == ProgrammingProfile::fes_gp_v1 ||
   admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 || static_load;
-	const bool megadrive = admitted->profile_ == ProgrammingProfile::megadrive_mister;
-	const bool managed = megadrive || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
+	const bool mister_cartridge = admitted->profile_ == ProgrammingProfile::megadrive_mister ||
+		admitted->profile_ == ProgrammingProfile::sms_mister;
+	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1;
-	const bool fes_gamepad = (fes_gp || megadrive) &&
+	const bool fes_gamepad = (fes_gp || mister_cartridge) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	log_.Write({"load_core", admitted->opened_.descriptor.core.system,
@@ -2427,7 +2440,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		CoreDriver* const input_driver = admitted->driver_;
 		CoreDriverContext input_context;
 		input_context.generation = generation;
-		error = input_.Open(input_identity_, GamepadRecipe(megadrive),
+		error = input_.Open(input_identity_, GamepadRecipe(admitted->profile_),
 			Deadline(clock_, timeouts_.core_io_ms),
 			[input_driver, input_context, identity_verified, input_delivery_enabled](std::uint16_t map,
 				std::uint64_t deadline) {
@@ -2720,7 +2733,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		}
 	}
 	if (fes_gamepad) {
-		active_input_recipe_ = GamepadRecipe(megadrive);
+		active_input_recipe_ = GamepadRecipe(admitted->profile_);
 		has_active_input_recipe_ = true;
 	} else {
 		has_active_input_recipe_ = false;
