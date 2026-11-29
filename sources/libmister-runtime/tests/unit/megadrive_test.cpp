@@ -10,6 +10,8 @@ class Wire final : public Spi {
 public:
 	bool match = true, fail_data = false;
 	std::vector<std::vector<std::uint16_t>> requests;
+	std::vector<std::uint16_t> ram = std::vector<std::uint16_t>(32768);
+	unsigned sector = 0, direction = 1;
 	Error SynchronizeCore(std::uint64_t) override { return {}; }
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& words,
 		std::vector<std::uint16_t>* response, std::uint64_t) override
@@ -22,6 +24,20 @@ public:
 			const std::string name = match ? "MegaDrive;" : "OtherCore;";
 			response->assign(1, 0);
 			response->insert(response->end(), name.begin(), name.end());
+		}
+		if (words[0] == 0x1e && words.size() > 2 && words[2] == 2) {
+			direction = 2;
+			sector = 0;
+		}
+		if (words[0] == 0x16) {
+			assert(response && sector < 128);
+			*response = {std::uint16_t(0x8000 | direction), 0, std::uint16_t(sector), 0};
+		}
+		if (words[0] == 0x17 || words[0] == 0x18) {
+			assert(words.size() == 257 && sector < 128);
+			auto data = ram.begin() + 256 * sector++;
+			if (words[0] == 0x17) std::copy(words.begin()+1, words.end(), data);
+			else std::copy(data, data+256, response->begin()+1);
 		}
 		if (fail_data && words.front() == 0x54) return {ErrorCode::io_failed, "timeout"};
 		return {};
@@ -65,5 +81,17 @@ int main()
 	assert(driver.SetButtons(context, 1, 100).error.ok());
 	assert((wire.requests.back() == std::vector<std::uint16_t>{2, 1}));
 	assert(!driver.LoadMedia({1, 2}, 100).ok());
+	driver.BeginSession();
+	assert(driver.Identify(context, 100).error.ok());
+	std::vector<std::uint8_t> image(MegaDriveDriver::BackupBytes);
+	for (unsigned i = 0; i < image.size(); ++i) image[i] = (i >> 8) ^ i;
+	assert(driver.LoadCartridge({0,1}, &image, 100).ok());
+	assert(wire.sector == 128);
+	wire.ram[19413] = 0x95ab;
+	image[38826] = 0xab;
+	image[38827] = 0x95;
+	std::vector<std::uint8_t> saved;
+	assert(driver.ReadBackup(&saved, 100).ok());
+	assert(saved == image && wire.sector == 128);
 	puts("Mega Drive identity, transfer, input and interrupted transfer passed");
 }

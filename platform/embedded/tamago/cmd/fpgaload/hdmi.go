@@ -23,27 +23,27 @@ var (
 	expectedHDMIAudio   string
 )
 
-func startProgramHDMI(ctx context.Context) (func(), error) {
+func startProgramHDMI(ctx context.Context) (*adv7513.HDMIController, func(), error) {
 	spec, enabled, err := adv7513.ParseHDMISpec(expectedHDMIBus, expectedHDMIClockHz, expectedHDMIAddr, expectedHDMIAudio)
 	if err != nil {
-		return nil, err
+		return nil, func() {}, err
 	}
 	if !enabled {
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	dev, err := de25nano.OpenHDMI(spec.Bus, spec.ClockHz, adv7513.Config{MainAddr: spec.MainAddr})
 	if err != nil {
-		return nil, err
+		return nil, func() {}, err
 	}
 	ctrl, err := adv7513.NewHDMIController(dev, adv7513.BringUpConfig{EnableAudio48k: spec.EnableAudio48k})
 	if err != nil {
-		return nil, err
+		return nil, func() {}, err
 	}
 	hdmiCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	summary, err := ctrl.BringUp(hdmiCtx)
 	cancel()
 	if err != nil {
-		return nil, err
+		return nil, func() {}, err
 	}
 	fmt.Printf("FES_NATIVE_HDMI_READY bus=%d chip_rev=0x%02x hpd=%t sense=%t pll=%t vic=%d edid=%t monitor=%q preferred=%q audio=%t\n",
 		spec.Bus, summary.ChipRevision, summary.Status.HPD, summary.Status.MonitorSense,
@@ -57,7 +57,7 @@ func startProgramHDMI(ctx context.Context) (func(), error) {
 		fmt.Printf("FES_NATIVE_HDMI_HOTPLUG hpd=%t sense=%t pll=%t edid=%t monitor=%q preferred=%q audio=%t\n",
 			s.Status.HPD, s.Status.MonitorSense, s.Status.PLLLocked, s.EDIDValid, s.MonitorName, s.PreferredMode, s.AudioEnabled)
 	})
-	return func() {
+	return ctrl, func() {
 		pollCancel()
 		stopPoll()
 		qCtx, qCancel := context.WithTimeout(context.Background(), time.Second)

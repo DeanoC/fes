@@ -125,6 +125,7 @@ public:
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
+	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }
 	Error RestoreInput(std::uint64_t generation) override;
 	Error AdmitCorePackage(const std::string&, const std::string&,
 		std::unique_ptr<AdmittedCorePackage>*) override;
@@ -163,7 +164,7 @@ public:
 	Error LoadComputerMedia(const std::string& path) override;
 	Error LoadComputerMediaLive(const std::string& path) override;
 	Error ClearComputerMedia() override;
-	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size) override;
+	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge = {}) override;
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override;
 	Error SetKeyboardHid(const KeyboardHidRows& rows) override;
 	Error InsertComputerMedia(std::uint8_t unit, const std::string& path,
@@ -273,6 +274,9 @@ private:
 	void ReportAtaDisk(std::vector<MediaUnitCapability>*) const;
 	void ReportDurableMedia(std::vector<MediaUnitCapability>* units) const;
     std::unique_ptr<MediaDataFile> media_data_file_;
+    std::unique_ptr<MediaDataFile> cartridge_backup_;
+    MediaDiskRecord cartridge_record_;
+    bool cartridge_sync_pending_ = false;
     MediaDiskRecord durable_media_;
     std::vector<unsigned char> media_snapshot_;
     std::uint32_t media_base_size_ = 0;
