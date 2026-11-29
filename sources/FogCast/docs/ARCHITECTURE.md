@@ -350,7 +350,8 @@ The experimental MiSTer Master System profile accepts a pinned upstream RBF
 and routes raw SMS cartridges through the same generation-bound library stream.
 The runtime uses the upstream byte-wide file port and maps Fire 1, Fire 2 and
 Pause to A, B and Start.
-The experimental MiSTer Game Boy package accepts a 32 KiB monochrome ROM-only
+The experimental MiSTer Game Boy package accepts a 64 KiB MBC1 battery cartridge
+or a 32 KiB monochrome ROM-only
 cartridge through the library stream and uses the upstream core’s bundled boot ROM.
 The kit host uses an agent-held local grant, available only to authenticated
 loopback requests. The agent gives that grant a ten-minute expiry window, so
@@ -4198,7 +4199,8 @@ uses the explicit stream transport. Its offline declared safe range is
 exception is the pinned `mister-megadrive-v1` programming profile, whose
 declared range is 1..4194304 bytes (4 MiB) for linear cartridges. The limit
 follows the package's programming profile, never its core ID; every other
-profile keeps the 32 KiB guarantee. No core-ID allowlist selects this behavior. Unknown stream versions do not widen legacy
+profile declares 32..64 KiB. Game Boy library launches bind the ROM digest
+and game ID for battery RAM; runtime checks the exact cartridge header. No core-ID allowlist selects this behavior. Unknown stream versions do not widen legacy
 delivery. The raw `core-media PATH` CLI and its host development endpoint
 retain their original 16 KiB limit.
 

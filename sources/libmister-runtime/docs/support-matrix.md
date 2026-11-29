@@ -202,4 +202,6 @@ The baseline was restored and the kit was released.
 
 The experimental DE10-Nano profile `mister-gameboy-v1` selects the pinned
 upstream Gameboy_20260603 release. It accepts a 32 KiB monochrome ROM-only
-cartridge and one gamepad through Tenfoot.
+cartridge and one gamepad through Tenfoot. The MBC1 battery path accepts the
+64 KiB monochrome ROM geometry with 8 KiB RAM for bound library launches.
+It restores the ROM-bound battery RAM on launch and persists changes on Stop.

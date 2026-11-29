@@ -11,6 +11,11 @@ namespace native {
 // The upstream shell serializes file and user I/O on the same HPS pins.
 enum class MisterCartridge { megadrive, master_system, gameboy };
 
+constexpr std::size_t kGameBoyRomOnlyBytes = 32u << 10;
+constexpr std::size_t kGameBoyMbc1RomBytes = 64u << 10;
+constexpr std::size_t kGameBoyBackupBytes = 8u << 10;
+bool IsGameBoyMbc1BatteryCartridge(const std::vector<std::uint8_t>&);
+
 class MisterCartridgeDriver final : public CoreDriver {
 public:
 	explicit MisterCartridgeDriver(Spi& spi, MisterCartridge cartridge) : spi_(spi), cartridge_(cartridge) {}
@@ -34,8 +39,9 @@ private:
 	bool identified_ = false;
 	bool transfer_failed_ = false;
 	bool cartridge_loaded_ = false;
+	bool backup_mounted_ = false;
 	const char* CoreName() const;
-	Error Status(bool reset, std::uint64_t deadline);
+	Error Status(bool reset, std::uint64_t deadline, std::uint32_t flags = 0);
 };
 
 } // namespace native
