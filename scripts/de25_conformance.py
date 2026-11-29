@@ -9,7 +9,8 @@ FogCast CLI commands (a fixture:<name> argument is that fixture's path),
 and reads from the host API.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
-tesseract reads off the screen, or sound on the kit's HDMI audio capture
+tesseract reads off the screen, the core's boot screen recognised by its
+layout (de25_boot_screen.py, the check a fresh machine passes), or sound on the kit's HDMI audio capture
 (non-silent, and at a stated tone frequency when the step plays a known
 tone, which checks the machine's audio rate).
 
@@ -42,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pcxt_game_audio_capture import AudioError, AudioRecorder  # noqa: E402
+import de25_boot_screen  # noqa: E402
 
 SPEC = Path(__file__).resolve().parent.parent / "config" / "de25-conformance.json"
 MISTEROSS = SPEC.parent.parent / "sources" / "misteross"
@@ -368,8 +370,11 @@ def load_spec(path: Path = SPEC) -> dict:
                     raise ValueError(f"{core}: unknown fixture {arg}")
             expect = step.get("expect", {})
             if set(expect) - {"idle_max", "change", "ocr", "audio", "units", "shelf_kept", "saved_tape",
-                               "saved_tapes_now"}:
+                               "saved_tapes_now", "boot_screen"}:
                 raise ValueError(f"{core}: unknown expectation in {name}")
+            if "boot_screen" in expect and (expect["boot_screen"] is not True
+                                            or core not in de25_boot_screen.CHECKS):
+                raise ValueError(f"{core}: boot_screen is true, for a core de25_boot_screen.py knows")
             audio = expect.get("audio")
             if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms"} or "min_rms" not in audio):
                 raise ValueError(f"{core}: audio expectation in {name} needs min_rms, and only tone_hz/tolerance besides")
@@ -379,7 +384,8 @@ def load_spec(path: Path = SPEC) -> dict:
                 tapes_read = True
             if "saved_tape" in expect and not tapes_read:
                 raise ValueError(f"{core}: saved_tape needs an earlier saved_tapes_now step")
-            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now"} and not name:
+            if set(expect) & {"change", "ocr", "audio", "units", "shelf_kept", "saved_tape", "saved_tapes_now",
+                              "boot_screen"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
 
@@ -785,6 +791,14 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     found = normalise(expect["ocr"]) in normalise(text)
                     ok = ok and found
                     detail.append(f"ocr {expect['ocr']!r} {'found' if found else 'missing'}")
+                if expect.get("boot_screen"):
+                    try:
+                        seen, note = (de25_boot_screen.CHECKS[core](de25_boot_screen.decode(str(after)))
+                                      if grabbed else (False, "no frame"))
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                        seen, note = False, f"frame not read: {exc}"
+                    ok = ok and seen
+                    detail.append(f"boot screen {note}")
             except FixtureError as exc:
                 ok = False
                 detail.append(str(exc))
