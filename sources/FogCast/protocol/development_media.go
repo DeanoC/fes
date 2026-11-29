@@ -16,15 +16,19 @@ const HostTargetIDHeader = "X-FogCast-Target-ID"
 // DevelopmentMediaBinding names the already active target package generation.
 // It is checked by FogCast; the local runtime load_media wire shape is unchanged.
 type DevelopmentMediaBinding struct {
-	Stream     bool // Selected explicitly by the stream endpoint, never inferred from size.
-	Role       string
-	PackageID  string
-	Generation uint64
-	Target     string // Host-only binding; not sent to the local runtime.
-	TargetID   string
+	GameID, BaseMediaID string
+	Stream              bool // Selected explicitly by the stream endpoint, never inferred from size.
+	Role                string
+	PackageID           string
+	Generation          uint64
+	Target              string // Host-only binding; not sent to the local runtime.
+	TargetID            string
 }
 
 func (b DevelopmentMediaBinding) Valid() bool {
+	if (b.GameID != "" || b.BaseMediaID != "") && (!ValidMediaGameID(b.GameID) || ValidateDigest(b.BaseMediaID) != nil) {
+		return false
+	}
 	if len(b.PackageID) != 64 || b.Generation == 0 {
 		return false
 	}
@@ -57,6 +61,10 @@ func DevelopmentMediaCapable(p *CorePackageStatus) bool {
 	return false
 }
 func (b DevelopmentMediaBinding) SetHeaders(h http.Header) {
+	if b.GameID != "" {
+		h.Set(MediaGameHeader, b.GameID)
+		h.Set(MediaBaseHeader, b.BaseMediaID)
+	}
 	h.Set(CorePackageIDHeader, b.PackageID)
 	h.Set(CoreGenerationHeader, strconv.FormatUint(b.Generation, 10))
 	if b.Target != "" {
