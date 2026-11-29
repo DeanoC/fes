@@ -610,5 +610,5 @@ hardware checks belong to libmister-runtime.
 The DE10-Nano `mister-gameboy-v1` profile pairs with the runtime's
 `fes.application` 1 adapter for the pinned Game Boy 20260603 upstream RBF.
 The adapter uses the profile's MiSTer bridge sequence and supports 32 KiB
-monochrome ROM-only cartridges and stream delivery for 64 KiB MBC1 battery
+DMG and CGB-only ROM-only cartridges and stream delivery for 64 KiB MBC1 battery
 cartridges with 8 KiB RAM.
