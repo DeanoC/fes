@@ -1,0 +1,112 @@
+# fes_sdram
+
+A small, fast, vendor-neutral controller for 16-bit SDR SDRAM, shared by the
+boards: slice S1 of the shared memory controller plan,
+[#2451](https://github.com/DeanoC/fes/issues/2451). No core uses it yet. The DE10 RAM tester adopts it in S2 and the DE25 tester in S3.
+
+[`fes_sdram.v`](fes_sdram.v) is only the command scheduler. It contains no FPGA
+primitive. Each board supplies a PHY wrapper in its shell, which:
+
+- forwards the SDRAM clock;
+- registers or packs the pins;
+- captures read data and drives DQ.
+
+The wrapper tells the controller how many register stages it adds between the
+controller's command registers and `sd_dq_in` (output plus input stages)
+through `PHY_READ_EXTRA`.
+
+## Interface
+
+| Port | Meaning |
+| --- | --- |
+| `req_valid`/`req_ready` | One request per handshake. `ready` is a register plus `stop`, never a combinational function of `req_valid`. |
+| `req_write`, `req_addr`, `req_wdata`, `req_be` | A request moves `BURST` consecutive halfwords. Beat 0 is `[15:0]`; `req_be` has two bits per beat. |
+| `rd_valid`, `rd_data` | Read data, in request order. |
+| `wr_ack` | A write's column command has issued; its data is committed to the pins. |
+| `stop`, `busy` | `stop` refuses new requests and everything already accepted completes. `busy` is high while any accepted request or its data is in flight. |
+| `ready` | Initialization is complete. |
+
+The address is in `BURST`-halfword units. It is `{chip, row, bank, column}` by
+default, so a linear stream fills a row in each bank in turn. With
+`BANK_LOW=1` it is `{chip, row, column, bank}`, so consecutive requests rotate
+through the banks.
+
+## Parameters
+
+Timing comes from the datasheet, in picoseconds. The controller turns it into
+clock counts at elaboration, rounding up, so a rate change is a parameter
+change. `CLK_PS` is the clock period rounded down. [`parts.toml`](parts.toml)
+holds the part tables. Each entry cites its datasheet by SHA-256 and table:
+the ISSI IS42/45VM16320G on the DE25, and the Etron EM63B165TS and Alliance
+AS4C32M16SB on DE10 addons. A composite entry takes the most demanding value
+of its members: `de10-addon` for any reviewed addon part, and `de25-board`
+until Kit D25's fitted grade is read.
+
+| Parameter | Use |
+| --- | --- |
+| `CAS` | CAS latency 2 or 3. The part's `tck_min_ps` gives the shortest period for each. |
+| `BURST` | 1, 2, 4 or 8 halfwords per request. |
+| `OPEN_ROW` | 1 keeps one row open per bank per chip: a row hit costs only the column command, and other banks' commands overlap. 0 closes each access with auto-precharge. |
+| `CS_COUNT`, `CS_BROADCAST` | One or two chips. `CS_BROADCAST=1` precharges and refreshes both chips with one command (separate chip-select pins, DE25). 0 refreshes one chip at a time (one encoded pin, MiSTer addon). |
+| `INIT_CKE_LOW`, `INIT_REFRESH_BEFORE`/`AFTER`, `EMRS*` | Power-up sequence. The defaults refresh both before and after the mode register, so either datasheet order is met. |
+| `DQM_ON_ADDR` | For the MiSTer addon, whose chip DQML/DQMH pins are A11/A12. The controller drives the mask on A11/A12 on every clock except ACT and MRS, and holds ACT off while the mask matters: during the read data's two-clock DQM latency and the later beats of a write burst. `sd_dqm` carries the same mask for separate pins. |
+| `REFRESH_POSTPONE` | Refreshes owed before refresh takes priority over requests. Owed refreshes otherwise run when no request waits. |
+
+### Timing rules the controller keeps
+
+- **Shared column and precharge counters.** Requests run in order from one
+  queue head, so a column command or a precharge waits on the newest ACT,
+  write or read to *any* bank. That is never earlier than the per-bank rule
+  allows, and it saves a counter set per bank.
+- **Per-bank activate counter.** Activates keep their own counter per bank
+  (tRP, tRC, tRFC, auto-precharge), so commands to other banks still overlap.
+- **Read to write.** A write after a read waits CAS + BURST + 1 clocks: the
+  chip's output, plus one release clock.
+- **Reads across chips.** A read from the other chip waits one more clock, so
+  one chip's output release never meets the other's first beat.
+- **Auto-precharge and tRAS.** Close-page accesses never start an
+  auto-precharge before tRAS; the controller does not rely on the part to
+  delay it.
+
+## Tests
+
+`make sim-fes-sdram` (full tier, 61 cases) and `make sim-fes-sdram-smoke`
+(14 cases, the CI pull-request tier) run
+[`scripts/sim_fes_sdram.py`](../../../../scripts/sim_fes_sdram.py). It builds
+[`fes_sdram_bench.v`](../../sim/sdram/fes_sdram_bench.v) once per case, with:
+
+- the controller;
+- one or two [timing-checking chip models](../../sim/sdram/fes_sdram_chip.v);
+- PHY output and input register stages;
+- for DE10, the addon's single chip-select pin, with chip 1's select inverted,
+  and the chips' DQM pins wired to A11/A12.
+
+The [C++ driver](../../sim/sdram/fes_sdram_tb.cpp) checks every read against a
+scoreboard. It runs, in order:
+
+1. an address-bit walk;
+2. random mixed traffic with partial byte enables;
+3. timed sequential and random streams;
+4. idle refresh;
+5. stop under load;
+6. a final read-back.
+
+There are three kinds of case:
+
+- **Pass cases** cover every board rate the part tables allow, both row
+  policies, BL1 and BL4, and BL2/BL8 PHY corners. Each must finish with no
+  timing violation, no data mismatch and no lost request.
+- **Checker cases** give the controller wrong numbers: short tRCD, tRP, tRAS,
+  tRFC or tWR, a long refresh interval, broadcast commands on an encoded
+  chip-select pin, separate-DQM scheduling on the addon's shared pins, or a
+  wrong PHY depth. The model or the scoreboard must catch
+  each one.
+- **Fault cases** damage the chip model: a stuck data bit, an ignored row bit,
+  ignored DQM, an ignored column bit, or lost writes. Each must show up as data
+  mismatches.
+
+The results are in the
+[S1 validation record](../../../../../../docs/validation/2026-11-29-fes-sdram-s1/README.md).
+These are digital simulations. They do not establish fitting, FPGA timing, the
+external IO window or board operation: S2 and S3 supply those per board and
+backend.

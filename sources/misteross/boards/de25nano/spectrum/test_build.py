@@ -74,17 +74,11 @@ class Derivations(unittest.TestCase):
         native = load("native_hps")
         source = (HERE.parent / "scanout/clocks.sdc").read_text()
         matched = native.matched_video_sdc(source)
-        original_clocks = [line for line in source.splitlines() if not line.startswith("#")]
-        matched_clocks = [line for line in matched.splitlines() if not line.startswith("#")]
-        self.assertEqual(original_clocks, [
-            line.replace("-max 1.800", "-max 1.000").replace("-min -1.300", "-min -0.700")
-            if line.startswith("set_output_delay -clock HDMI_TX_CLK ") else line
-            for line in matched_clocks
-        ])
+        self.assertEqual(matched, source)
         self.assertIn("set_output_delay -clock HDMI_TX_CLK -max 1.800", matched)
         self.assertIn("set_output_delay -clock HDMI_TX_CLK -min -1.300", matched)
         with self.assertRaises(ValueError):
-            native.matched_video_sdc(matched)
+            native.matched_video_sdc(source.replace("-min -1.300", "-min -0.700"))
 
     def test_component_lists_every_staged_file(self):
         build = load("build")

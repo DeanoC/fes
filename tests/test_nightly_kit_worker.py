@@ -49,6 +49,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.queue = self.home / "lander-hilq"
         self.clock = SimulatedClock()
         self.driver_calls = []
+        self.driver_envs = []
         self.driver_effect = self.pass_driver
         self.request = None
         self.binding = None
@@ -144,11 +145,16 @@ class NightlyKitWorkerTest(unittest.TestCase):
     def subprocess_run(self, argv, **kwargs):
         if argv[0] == "git":
             return subprocess.CompletedProcess(argv, 0)
-        self.assertIn("hil-", str(argv[0]))
-        kit = argv[1]
-        evidence = Path(argv[5])
+        self.assertIn("hil-", str(argv[0] if argv[0] != "bash" else argv[1]))
+        kit_index = 2 if argv[0] == "bash" else 1
+        kit = argv[kit_index]
+        env = kwargs.get("env", {})
+        self.driver_envs.append(env)
+        evidence = Path(argv[kit_index + 4])
         self.driver_calls.append(kit)
         returncode = self.driver_effect(kit, evidence, len(self.driver_calls))
+        if env.get("FES_NIGHTLY_CHECKER") and returncode == 0:
+            (evidence / "out/hil-check.json").write_text('{"verdict":"PASS"}\n')
         return subprocess.CompletedProcess(argv, returncode)
 
     def write_driver_result(self, evidence, verdict="PASS", returncode=0, identity=None):
@@ -319,7 +325,14 @@ class NightlyKitWorkerTest(unittest.TestCase):
                 self.assertEqual(self.clock.sleeps, [])
 
     def test_d25_reads_serial_bound_ledger_and_accepts_d25_heading(self):
-        self.configure(board="de25-nano", kits=("TRWU8J8G",), core="fes.menu")
+        folder, _build = self.configure(board="de25-nano", kits=("TRWU8J8G",), core="fes.menu")
+        self.request["hil"]["check"] = "scripts/pcxt_dos_hil_acceptance.py"
+        self.request["hil"]["sha256"] = "f" * 64
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        # The host test exercises hook dispatch without staging/running a kit
+        # checker or invoking either hardware driver.
+        self._patch(worker, "stage_hil_check", return_value=Path("/frozen/checker.py"))
         path = self.ledger_paths["D25"]
         self.assertEqual(path.name, "de25-TRWU8J8G-STATUS.md")
         self.set_status("D25", "## KIT D25 FREE")
@@ -327,6 +340,12 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8J8G")
         self.assertEqual(self.driver_calls, ["D25"])
+        env = self.driver_envs[0]
+        self.assertEqual(env["FES_NIGHTLY_CORE"], "fes.menu")
+        self.assertEqual(env["C_KIT"], "D25")
+        self.assertEqual(env["FES_NIGHTLY_CHECKER"], "/frozen/checker.py")
+        self.assertEqual(Path(env["FES_NIGHTLY_HIL_DE25_CORE"]).name, "hil-de25-core.sh")
+        self.assertTrue(str(env["C_PKG"]).endswith(self.request["package_id"] + ".fcore"))
         self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
 
 

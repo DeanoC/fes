@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"errors"
+	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
@@ -43,6 +44,7 @@ type bootConfig struct {
 	AgentInstance string `json:"agent_instance"`
 	AgentHost     string `json:"agent_host"`
 	AgentOTA      bool   `json:"agent_ota"`
+	AgentPackages bool   `json:"agent_packages"`
 	HDMIBus       *int   `json:"hdmi_bus"`
 	HDMIClockHz   uint64 `json:"hdmi_clock_hz"`
 	HDMIAddr      uint8  `json:"hdmi_addr"`
@@ -465,6 +467,16 @@ func run() (result error) {
 		if gicActive {
 			diagGIC = g
 		}
+		var pkgStore targethttp.PackageStore
+		if config.AgentPackages {
+			openedStore, err := agentapi.OpenFATPackageStore(ctx, volume, agentapi.FATPackageStoreConfig{})
+			if err != nil {
+				return fmt.Errorf("open core package store: %w", err)
+			}
+			pkgStats := openedStore.Stats()
+			fmt.Printf("FES_PACKAGES_READY packages=%d selections=%d\n", pkgStats.Packages, pkgStats.Selections)
+			pkgStore = openedStore
+		}
 		agentCtrl := agentapi.NewStateController(agentapi.StateControllerConfig{
 			Board:   board.Name,
 			Address: iface.Address(),
@@ -479,6 +491,7 @@ func run() (result error) {
 			MDNSInstance:         config.AgentInstance,
 			MDNSHost:             config.AgentHost,
 			Controller:           agentCtrl,
+			Packages:             pkgStore,
 			OTA:                  otaMgr,
 			HDMI:                 hdmiCtrl,
 			Storage:              diskMetrics,
@@ -499,7 +512,7 @@ func run() (result error) {
 			defer stopCancel()
 			_ = agentSvc.Stop(stopCtx)
 		}()
-		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS)
+		fmt.Printf("FES_AGENT_READY addr=%s target_id=%s mdns=%t packages=%t\n", agentSvc.Addr(), config.AgentTargetID, config.AgentMDNS, config.AgentPackages)
 	}
 	var keyboard *input.USBKeyboard
 	uartIRQ := false

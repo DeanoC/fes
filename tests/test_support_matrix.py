@@ -828,7 +828,7 @@ class SupportMatrixTests(unittest.TestCase):
         data = SUPPORT_MATRIX.load_json(ROOT)
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
         self.assertIn('## DE25 tier 1 progress', rendered)
-        self.assertIn('| pc386 | sealed: `fes.pc386` |', rendered)
+        self.assertIn('| pc386 | kit-accepted: `fes.pc386` |', rendered)
         self.assertIn('| ZX81 family | builds: `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500` |', rendered)
         data['de25_tier1']['machines'][0]['cells']['fes.zx80'] = 'none'
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))

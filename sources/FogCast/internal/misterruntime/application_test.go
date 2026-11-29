@@ -93,3 +93,26 @@ func TestGameBoyActivationRequiresPinnedRBFAndStandardStream(t *testing.T) {
 		t.Fatal("unpinned Game Boy payload accepted")
 	}
 }
+
+func TestSNESActivationRequiresPinnedRBF(t *testing.T) {
+	response, err := decodeProtocol2Response([]byte(fixtureLines(t, "protocol-v2-application-responses.jsonl")[2]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := "SNES"
+	response.Core = &core
+	response.Capabilities.ProgrammingProfiles = append(response.Capabilities.ProgrammingProfiles, "mister-snes-v1")
+	p := response.ActivePackage
+	p.Descriptor.Core.ID = "mister.snes"
+	p.Descriptor.Target.ProgrammingProfile = "mister-snes-v1"
+	p.Descriptor.Payload.Size = 4446024
+	p.Descriptor.Payload.SHA256 = "0c13347c0939f597ead5f1f835532d4508b10613e82e7316e902eabe712a9c83"
+	p.Observed.ABI, p.Observed.BuildID = nil, nil
+	if !validProtocol2Response(response) {
+		t.Fatal("pinned SNES activation rejected")
+	}
+	p.Descriptor.Payload.SHA256 = "f" + p.Descriptor.Payload.SHA256[1:]
+	if validProtocol2Response(response) {
+		t.Fatal("unpinned SNES payload accepted")
+	}
+}

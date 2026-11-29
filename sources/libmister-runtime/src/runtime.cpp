@@ -699,6 +699,7 @@ public:
 			if (info.descriptor.target.programming_profile != "mister-megadrive-v1" &&
 				info.descriptor.target.programming_profile != "mister-sms-v1" &&
 				info.descriptor.target.programming_profile != "mister-gameboy-v1" &&
+				info.descriptor.target.programming_profile != "mister-snes-v1" &&
 				(info.descriptor.abi.id == "fes.simple-game" ||
 				info.descriptor.abi.id == "fes.simple-computer" ||
 				info.descriptor.abi.id == "fes.application" ||

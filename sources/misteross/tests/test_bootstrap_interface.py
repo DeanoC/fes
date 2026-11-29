@@ -36,7 +36,8 @@ def _prepare_isolated_bootstrap(root):
     scripts = root / "scripts"
     scripts.mkdir(parents=True)
     shutil.copy2(BOOTSTRAP, scripts / "bootstrap.sh")
-    shutil.copy2(ROOT / "scripts" / "lockfile.py", scripts / "lockfile.py")
+    for name in ("bootstrap-build.sh", "bootstrap-build.py", "lockfile.py", "toolchain_cache.py"):
+        shutil.copy2(ROOT / "scripts" / name, scripts / name)
     shutil.copy2(ROOT / "toolchain.lock", root / "toolchain.lock")
     (scripts / "bootstrap.sh").chmod(0o755)
 
@@ -190,7 +191,8 @@ class BootstrapInterfaceTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             shutil.copy2(BOOTSTRAP, scripts / "bootstrap.sh")
-            shutil.copy2(ROOT / "scripts" / "lockfile.py", scripts / "lockfile.py")
+            for name in ("bootstrap-build.sh", "bootstrap-build.py", "lockfile.py", "toolchain_cache.py"):
+                shutil.copy2(ROOT / "scripts" / name, scripts / name)
             lock_path = root / "coleco.lock"
             shutil.copy2(ROOT / "toolchain.lock", lock_path)
             toolchain_root = root / "coleco-toolchain"

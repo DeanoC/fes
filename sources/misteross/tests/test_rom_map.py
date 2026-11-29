@@ -182,7 +182,7 @@ class ROMMapTests(unittest.TestCase):
         import re
         from pathlib import Path
         from scripts import rom_map, toolchain_cache
-        bootstrap = Path(rom_map.__file__).with_name('bootstrap.sh').read_text(encoding='utf-8')
+        bootstrap = Path(rom_map.__file__).with_name('bootstrap-build.sh').read_text(encoding='utf-8')
         recipe = toolchain_cache.tool_recipe(bootstrap, 'mistral')
         files = re.search(r'for file in ([^;]+); do', recipe)
         self.assertIsNotNone(files)

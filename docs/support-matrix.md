@@ -65,6 +65,7 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | `cpu6502` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/cpu6502/README.md) |
 | `fx68k` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/fx68k/README.md) |
 | TV80 | Shared | — | — | — | [alignment](core-alignment.md) |
+| `fes_sdram` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sdram/README.md) |
 
 ## Release scope
 
@@ -95,14 +96,14 @@ A cell is sealed only when its exact package SHA-256 is recorded with an in-repo
 | Atari ST | kit-accepted: `fes.atari-st` | #2042 |
 | C64 | builds: `fes.c64` | #2262 |
 | PC/XT | sealed: `fes.pcxt-dos` | #2182 |
-| pc386 | sealed: `fes.pc386` | #2029, #2245 |
+| pc386 | kit-accepted: `fes.pc386` | #2029, #2245 |
 
 - **ZX81 family.** Proven on Kit D25: MENU and ZX81 baseline promotion; launch, F12 to the media selector, Stop and verified restore (`docs/validation/2026-11-16-de25-kit-parity/`). Missing for tier 1: a Kit D25 run of the ZX80, TS1000 and TS1500 packages, which `build_zx81_package.py --model` now builds; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions.
 - **Spectrum family.** Proven on Kit D25: 48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046). Missing for tier 1: keyboard input on the +3 and Pentagon; the Pentagon ROM in the HILQ firmware table; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus.
 - **Atari ST.** Proven on Kit D25: exact-main (`e40c41731`) Quartus Pro 26.3 `520st` package (`aad66eed...`, `.fcore` SHA-256 `2f42ff77...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus twice: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified (`docs/validation/2026-11-29-de25-atari-st-game-acceptance/`). Missing for tier 1: a long board SDRAM run, which waits on F6; the audio-clock review (F5).
 - **C64.** Proven on Kit D25: HDMI frame and D64 mount (#2234). Missing for tier 1: typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review.
 - **PC/XT.** Proven on Kit D25: the +1.5 ns DQ capture package (`0f30e763...`, `.fcore` SHA-256 `c1c1c584...`, main `e40c41731`) passed the Kit D25 smoke with GLaBIOS POST and FreeDOS loading, and a 21/21 verified restore (`docs/validation/2026-11-29-de25-pcxt-sealed/smoke-receipt.json`); on it FreeDOS reaches `A:\>`, takes `md fes`, and the floppy save is kept, with every `fes.pcxt-dos` conformance step passing (`docs/validation/2026-11-29-de25-pcxt-conformance/conformance-receipt.json`); the Kit D25 qualification set passed its DOS, save, reset, Paratrooper, Alley Cat and Rogue save cases and the Paratrooper speed and pitch against MAME, and Rogue reached Level 2; the Rogue play and MAME pitch cases are partial (the eight-direction check and the Alley Cat tone-bin comparison are inconclusive), as is the Alley Cat window objective (`docs/validation/2026-11-29-de25-pcxt-qualification/qualification-receipt.json`). Missing for tier 1: raw (unbound) insert and repeated relaunch from the TV menu (not run); the Alley Cat window objective (inconclusive); a reproducible Quartus compile; SDRAM at 100 MHz under load; power loss and cold power cycle; a like-for-like Alley Cat tone-bin comparison with MAME; a key-by-key Rogue eight-direction check.
-- **pc386.** Proven on Kit D25: warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke with HDMI audio, 0 new SMMU faults, and 21/21 verified restore (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`). Missing for tier 1: the pc386 acceptance corpus on Kit D25; conformance; the `fes.persistence.words` save round-trip; `486dx` Kit D25 smoke and acceptance (#2264).
+- **pc386.** Proven on Kit D25: warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`) and full Kit D25 hardware acceptance (`docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json`: `fes.persistence.words` / `fes.pc386.machine` round-trip with `409` optimistic lock check, `fes.rtc.wall-clock`, `fes.media.ata-disk` Gen-2 write/relaunch, `scripts/de25_conformance.py --core fes.pc386`, full `2026-11-06-pc386-game-acceptance` corpus including U7 BG/SI FLEX saves + U6 286-12 lute + DOOM E1M1->E1M2 + Wolf3D E1L1->Floor 2, checked-in WfW 3.11 `ms2109` mouse/DOS/Notepad/save runner, `0` new SMMU faults, and `21/21` verified restore). Missing for tier 1: `486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`.
 
 ## Quality tier and checks
 
@@ -138,7 +139,7 @@ The levels never lower a gate on work being done to a core: a netlist that is no
 
 - **Full checks:** `fes.menu`, splash / idle, `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.c64`, C64 early NTSC, C64 PAL-N, C64C PAL, C64C NTSC, `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`, `fes.atari-st`, `fes.pcxt-dos`, `fes.pc386`
 - **Reduced checks:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`, `fes.riscv`
-- **Via consumer checks:** `fes_i386_cpu`, `fes_z80_nmos` / `fes_z80_fast`, `cpu6502`, `fx68k`, TV80
+- **Via consumer checks:** `fes_i386_cpu`, `fes_z80_nmos` / `fes_z80_fast`, `cpu6502`, `fx68k`, TV80, `fes_sdram`
 - **None checks:** C64 NTSC, Atari STE, `cores/pong` simulation
 
 ## Open

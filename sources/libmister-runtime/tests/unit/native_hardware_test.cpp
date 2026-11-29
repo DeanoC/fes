@@ -1505,11 +1505,11 @@ void TestMisterCartridgeCapabilitiesAreSorted()
 		kit.game_video, kit.input, kit.input_identity, kit.clock, kit.log, kit.idle,
 		{30000, 10000, 10000}, &driver, {"/tmp"}, mister::native::SplashIdle(),
 		nullptr, nullptr, &kit.disk_window, mister::native::NativePlatform::de10_nano,
-		nullptr, nullptr, &driver, &driver, &driver);
+		nullptr, nullptr, &driver, &driver, &driver, &driver);
 	kit.fpga.boot_hps_ddr_layout = true;
 	assert(hardware.capabilities().programming_profiles == std::vector<std::string>({
 		"development-contained-v1", "fes-gp-v1", "mister-gameboy-v1",
-		"mister-megadrive-v1", "mister-sms-v1"}));
+		"mister-megadrive-v1", "mister-sms-v1", "mister-snes-v1"}));
 }
 
 void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
