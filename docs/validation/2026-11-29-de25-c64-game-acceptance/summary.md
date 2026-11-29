@@ -46,8 +46,8 @@ the DE10 plan, and the driver checked each file's digest when it uploaded it.
 - The audible content matches VICE in every case. Counting 1 s windows where
   the sound moves, Metal Warrior 4 is at 81.2 %, inside the 5-point tolerance
   the DE10 record declared against VICE's 82.2 %.
-- No samples are lost on the D25 audio path: every recording is within 0.03 %
-  of its wall time.
+- Every recording is within 0.03 % of its wall time. That bounds the net
+  drift; it doesn't by itself rule out single lost or repeated samples.
 - The DE10 dropout rule does not transfer to this capture: it flags thousands
   of events in Metal Warrior 4 where DE10 had 0. They are the core's own output
   (pulse-wave plateaus and held waveforms), not transport loss. See
@@ -58,7 +58,11 @@ fps. The 240 s cadence captures show 0 black frames in 7200 frames per launch.
 
 **Kit.** J8G was claimed through its status file and both D25 locks for each
 case. Each restore was checked by `scripts/de25_restore.py` (passed) and by
-OCR of the HDMI menu, then logged `KIT D25 FREE (baseline verified)`:
+OCR of the HDMI menu, then logged `KIT D25 FREE (baseline verified)`. The runs
+used a looser menu OCR test than the conformance runner's. Each run's saved
+OCR (`restore-menu.txt`) shows the FES Home page ("FES Home Settings", the
+Computers shelf) with no error overlay, and the wrapper now uses the runner's
+test. Claim and release times:
 
 - Kikstart: claimed 06:56:39, released 07:32:59.
 - Lode Runner: claimed 07:32:59, released 08:03:41.
@@ -174,8 +178,8 @@ this capture. The flagged runs have three sources.
   have no flagged run. At Metal Warrior 4's rate of non-edge events (about
   1.3 per second), a transport fault would have shown about 10 there.
 
-So no audio loss on the D25 path was found. Audio continuity at the sample
-level against VICE is not proven by this record. It would need the core's PCM
+So nothing here shows audio loss on the D25 path, but this record doesn't
+prove sample-level continuity against VICE either. It would need the core's PCM
 compared with VICE's for the same input, not an HDMI capture.
 
 **Core finding: DC is not removed.** The package's SID output has no output

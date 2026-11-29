@@ -85,8 +85,8 @@ PY
          --after "$OUT/baseline-after.json" > "$OUT/restore-verification.json"; then
       for attempt in 1 2 3 4 5; do
         timeout -k 3s 15s ffmpeg -nostdin -loglevel error -y -f v4l2 -i "$VID" -vf 'select=gte(n\,10)' -frames:v 1 "$OUT/frames/hdmi-after-restore.png"
-        tesseract "$OUT/frames/hdmi-after-restore.png" stdout --psm 6 > "$OUT/restore-menu.txt" 2>/dev/null
-        grep -qiE 'FES|Home|Computers' "$OUT/restore-menu.txt" && { RESTORE_OK=1; break; }
+        tesseract "$OUT/frames/hdmi-after-restore.png" stdout --psm 11 > "$OUT/restore-menu.txt" 2>/dev/null
+        menu_restored "$OUT/restore-menu.txt" && { RESTORE_OK=1; break; }
         sleep 2
       done
     fi
@@ -118,6 +118,13 @@ software_settled(){ # BUNDLE SNAPSHOT STATUS: the kit reports BUNDLE active and 
   [ "$(jq -r '.host_health.target.software.active_bundle // empty' "$2" 2>/dev/null)" = "$1" ] &&
   [ "$(jq -r '.selected // empty' "$3" 2>/dev/null)" = "$1" ] &&
   [ "$(jq -r 'if .pending == null then "clear" else "pending" end' "$3" 2>/dev/null)" = clear ]
+}
+menu_restored(){ # OCR: the MENU's Home page, as scripts/powerboat/hil-de25-core.sh checks it; never the room error overlay
+  local screen; screen=$(<"$1")
+  grep -Eiq '\bRoom[[:space:]]+failed\b' <<< "${screen//$'\n'/ }" && return 1
+  { grep -iwq FES "$1" && grep -Eiq '^[[:space:]]*Home[[:space:]]*$' "$1"; } ||
+    { grep -Eiq '^[[:space:]]*FES[[:space:]|]+Library[[:space:]]*$' "$1" && grep -iwq Home "$1"; } ||
+    grep -Eiq '\bWelcome[[:space:]]+to[[:space:]]+FES\b' "$1"
 }
 stop_host(){ [ -n "$HOSTPID" ] && { kill "$HOSTPID" 2>/dev/null; wait "$HOSTPID" 2>/dev/null; HOSTPID=; }; return 0; }
 trap cleanup EXIT
