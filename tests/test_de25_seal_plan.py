@@ -137,6 +137,40 @@ class SelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(sp.PlanError, 'has no model pentagon'):
             sp.plan(recipes, head, [('fes.spectrum', 'pentagon')])
 
+    def test_plan_carries_the_per_model_package_core_id(self):
+        head = probed(**{'fes.zx81': {'zx81': ids(), 'zx80': ids(), 'ts1000': ids(), 'ts1500': ids()},
+                         'fes.spectrum': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
+        head['fes.zx81']['package_core_ids'] = {
+            'zx81': 'fes.zx81', 'zx80': 'fes.zx80', 'ts1000': 'fes.ts1000', 'ts1500': 'fes.ts1500'}
+        head['fes.spectrum']['package_core_ids'] = {'48': 'fes.spectrum', '128': 'fes.spectrum128'}
+        recipes = {k: self.recipes[k] for k in head}
+        jobs = sp.plan(recipes, head, [('fes.zx81', None), ('fes.spectrum', '128'), ('fes.menu', None)])
+        self.assertEqual([(j['slug'], j['core_id'], j['package_core_id']) for j in jobs], [
+            ('fes.zx81-zx81', 'fes.zx81', 'fes.zx81'),
+            ('fes.zx81-zx80', 'fes.zx81', 'fes.zx80'),
+            ('fes.zx81-ts1000', 'fes.zx81', 'fes.ts1000'),
+            ('fes.zx81-ts1500', 'fes.zx81', 'fes.ts1500'),
+            ('fes.spectrum-128', 'fes.spectrum', 'fes.spectrum128'),
+            ('fes.menu', 'fes.menu', 'fes.menu')])
+
+    def test_package_core_id_follows_producer_mappings(self):
+        import sys
+        misteross = str(ROOT / 'sources/misteross')
+        sys.path.insert(0, misteross)
+        try:
+            from boards.de25nano.producers import build_zx81_package as zx81
+            from boards.de25nano.producers import build_spectrum_package as spectrum
+            from boards.de25nano.producers import build_menu_package as menu
+            self.assertEqual(sp.package_core_id(zx81, 'fes.zx81', 'ts1000'), 'fes.ts1000')
+            self.assertEqual(sp.package_core_id(zx81, 'fes.zx81', 'zx80'), 'fes.zx80')
+            self.assertEqual(sp.package_core_id(spectrum, 'fes.spectrum', '48'), 'fes.spectrum')
+            self.assertEqual(sp.package_core_id(spectrum, 'fes.spectrum', '128'), 'fes.spectrum128')
+            self.assertEqual(sp.package_core_id(spectrum, 'fes.spectrum', 'plus3'), 'fes.spectrum-plus3')
+            self.assertEqual(sp.package_core_id(menu, 'fes.menu', None), 'fes.menu')
+        finally:
+            if sys.path[0] == misteross:
+                sys.path.pop(0)
+
     def test_auto_requires_a_base(self):
         head = probed(**{'fes.menu': {None: ids()}})
         with self.assertRaisesRegex(sp.PlanError, 'merge-base'):
@@ -195,6 +229,17 @@ class PowerboatScriptTests(unittest.TestCase):
         self.assertNotIn('build_menu_package.py', sealer)
         self.assertIn('build-summary.json', sealer)
         self.assertIn('git -C "$R" merge-base', sealer)
+
+    def test_sealer_admits_the_planned_per_model_core_id(self):
+        sealer = (self.dir / 'de25-seal-auto.sh').read_text()
+        self.assertIn('read -r SLUG SRC MODEL CORE PACKAGE_CORE', sealer)
+        self.assertIn('"$OUT/manifest.toml"', sealer)
+        self.assertIn("summary.get('core_id') == package_core", sealer)
+        self.assertIn("exported manifest core id differs from plan", sealer)
+        self.assertIn("exported package core id differs from plan", sealer)
+        self.assertIn('MODEL_CORE_IDS', sp.PROBE)
+        self.assertIn('core_id_for', sp.PROBE)
+        self.assertIn('package_core_ids', sp.PROBE)
 
     def test_runner_checks_and_smokes_every_package(self):
         runner = (self.dir / 'hil-de25-core.sh').read_text()
