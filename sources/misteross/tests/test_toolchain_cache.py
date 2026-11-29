@@ -494,7 +494,7 @@ class ToolchainCacheContractTests(unittest.TestCase):
                 self.assertEqual(sorted(resolution.tools), sorted(toolchain_cache.TOOLS))
                 for tool, path in locks.items():
                     self.assertGreater(path.stat().st_mtime, 1)
-                self.assertFalse(toolchain_cache_maintenance._lock_is_free(path), tool)
+                    self.assertFalse(toolchain_cache_maintenance._lock_is_free(path), tool)
                 # A second resolve reuses the held descriptor.
                 held = dict(toolchain_cache._READER_LOCKS)
                 toolchain_cache.resolve_ready(request)
