@@ -1,0 +1,106 @@
+module fes_holly_gouraud_tb;
+    logic clk = 0, reset = 1;
+    always #5 clk <= !clk;
+
+    logic ta_reset = 0, list_init = 0, start = 0, ta_valid = 0, ta_last = 0;
+    logic [3:0] list_context = 0, render_context = 0;
+    logic ta_ready;
+    logic [31:0] ta_data = 0;
+    logic [4:0] list_done;
+    logic parameter_progress;
+    logic [31:0] parameter_bytes;
+    logic [9:0] primitive_count;
+    logic frame_begin, frame_valid, frame_done, fault;
+    logic frame_ready, texture_half_offset = 1, texture_valid, texture_ready;
+    logic texture_invalidate = 0, texture_write = 0;
+    logic [22:2] texture_write_word = '0;
+    logic [28:0] texture_address;
+    logic [31:0] texture_data;
+    logic [9:0] frame_x;
+    logic [8:0] frame_y;
+    logic [15:0] frame_color;
+    int cycle = 0, written = 0, progress = 0, lists = 0;
+    logic seen[2][32][32];
+    logic unused;
+    assign unused = &{1'b0, texture_address, frame_begin};
+    assign texture_ready = 0;
+    assign texture_data = 0;
+    assign frame_ready = cycle % 5 != 0;
+    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.*);
+
+    // One continuous RGB888 plane over the two triangles of a strip.
+    function automatic logic [23:0] rgb(input int x, y);
+        return {8'(17+6*x), 8'(13+12*y), 8'(235-3*x-6*y)};
+    endfunction
+
+    localparam logic [31:0] COLOR_0 = {8'hff, rgb(0,0)};
+    localparam logic [31:0] COLOR_1 = {8'hff, rgb(32,0)};
+    localparam logic [31:0] COLOR_2 = {8'hff, rgb(0,16)};
+    localparam logic [31:0] COLOR_3 = {8'hff, rgb(32,16)};
+    always_ff @(posedge clk) begin
+        cycle <= cycle + 1;
+        assert (cycle < 50000);
+        if (!reset) begin
+            assert (!fault && !texture_valid);
+            if (parameter_progress) begin
+                progress <= progress + 1;
+                assert (parameter_bytes == (progress+1)*60);
+            end
+            if (|list_done) begin
+                assert (list_done == 1);
+                lists <= lists + 1;
+            end
+            if (frame_valid && frame_ready) begin
+                int x, y, red, green, blue;
+                logic [15:0] expected;
+                x = int'(frame_x) - 16;
+                y = int'(frame_y);
+                expected = 0;
+                if (x >= 0 && x < 32 && y < 16) begin
+                    red = 17 + 6*x + 3;
+                    green = 13 + 12*y + 6;
+                    blue = 235 - 3*x - 6*y - 5;
+                    expected = {5'(red >> 3), 6'(green >> 2), 5'(blue >> 3)};
+                end
+                assert (frame_color == expected)
+                    else $fatal(1, "(%d,%d) got %h expected %h", frame_x, frame_y, frame_color, expected);
+                assert (frame_x < 64 && frame_y < 32 && !seen[frame_x[5]][frame_y[4:0]][frame_x[4:0]]);
+                seen[frame_x[5]][frame_y[4:0]][frame_x[4:0]] <= 1;
+                written <= written + 1;
+            end
+        end
+    end
+
+    task automatic packet(input logic [31:0] words[8]);
+        for (int i = 0; i < 8; ++i) begin
+            @(negedge clk);
+            ta_valid = 1;
+            ta_last = i == 7;
+            ta_data = words[i];
+            do @(posedge clk); while (!ta_ready);
+        end
+        @(negedge clk);
+        ta_valid = 0;
+        ta_last = 0;
+    endtask
+
+    initial begin
+        repeat (3) @(negedge clk);
+        reset = 0;
+        // Three-vertex group limit forces the TA to retain the last two vertices.
+        packet('{32'h80800002, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, COLOR_0, 0});
+        packet('{32'he0000000, 32'h42400000, 0, 32'h3f800000, 0, 0, COLOR_1, 0});
+        packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800000, 0, 0, COLOR_2, 0});
+        packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800000, 0, 0, COLOR_3, 0});
+        packet('{default:0});
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        wait (frame_done);
+        @(negedge clk);
+        assert (progress == 2 && lists == 1 && primitive_count == 2 && written == 2048);
+        $display("Packed Gouraud strip across two tiles PASS");
+        $finish;
+    end
+endmodule
