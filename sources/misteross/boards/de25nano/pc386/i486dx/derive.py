@@ -1,20 +1,18 @@
 """The DE25's i486DX CPU (#2135, plan docs/validation/2026-11-22-i486dx-core-plan).
 
-The DX is fes_i386_cpu with the 387 on, the 486 identity, and round 2's cuts
-(docs/validation/2026-11-23-i486dx-cuts): both L1s at 8 KiB 2-way, and no load
-forwarding. It is DE25 only. Nothing here is read by a DE10 build: the DE10's
+The DX is fes_i386_cpu with the 387 on and the 486 identity. It uses
+an 8 KiB two-way L1I and the shared 16 KiB four-way L1D, with load
+forwarding disabled. It is DE25 only. Nothing here is read by a DE10 build: the DE10's
 CPU closure is scripts/yosys_netlist.py's CPU_SOURCES, and this tree is
 outside it, so the DE10 netlist and BUILD_ID do not move (the plan's "Fork
 and sync").
 
 Two kinds of difference from the integer core, as the plan sets out:
-- **Forked** modules, rewritten: fes_i486dx_l1i.sv and fes_i486dx_l1d.sv, the
-  L1s at two ways. Each names its upstream file, and FORKS pins the upstream
-  bytes it was forked from, so an upstream change fails test_de25_i486dx.py
-  until the fork is synced or the change is recorded as not applicable.
+- **Forked** instruction cache: fes_i486dx_l1i.sv. FORKS pins its upstream
+  bytes so an upstream change requires checking the fork.
 - **Derived**: fes_i486dx_cpu is fes_i386_cpu with anchored edits (CPU_EDITS):
-  the module renamed so no tool sees two fes_i386_cpu modules, the two L1
-  instances retargeted to the forks, and load forwarding off. An anchor that
+  the module renamed so no tool sees two fes_i386_cpu modules, the L1I
+  instance retargeted to its fork, and load forwarding off. An anchor that
   moves fails the build.
 
 The decoder, the microcode, the x87 unit and every other CPU file are shared
@@ -38,8 +36,6 @@ CPU_FILE = TOP + ".sv"
 FORKS = {
     I386 + "fes_i386_l1i.sv": (BOARD + "fes_i486dx_l1i.sv",
                                "f839aab032854e8304a98ea6681ea4b3affaec5ba2fed552660a0010a18822e7"),
-    I386 + "fes_i386_l1d.sv": (BOARD + "fes_i486dx_l1d.sv",
-                               "6affddd2733a0bb1a957518fb46f030466abcbcf595ac462323ec5237111ab6b"),
 }
 
 LDFWD_BEFORE = (b"        d_out.ldfwd = u.cls == fes_i386_pkg::UOP_ALU && (u.op == 5'(fes_i386_pkg::ALU_MOV)"
@@ -52,7 +48,7 @@ LDFWD_AFTER = (b"        // i486DX: no load forwarding (#2146 decision 3: 360 AL
 HEADER_BEFORE = b"// SPDX-License-Identifier: MIT\n"
 HEADER_AFTER = (b"// SPDX-License-Identifier: MIT\n"
                 b"// GENERATED: fes_i486dx_cpu, the DE25's i486DX, is fes_i386_cpu with the edits\n"
-                b"// boards/de25nano/pc386/i486dx/derive.py makes (the L1s at two ways, no load\n"
+                b"// boards/de25nano/pc386/i486dx/derive.py makes (the L1I at two ways, no load\n"
                 b"// forwarding). Edit fes_i386_cpu.sv or derive.py, not this file.\n")
 RENAME = (b"module fes_i386_cpu #(", b"module fes_i486dx_cpu #(", 1)
 # (before, after, count in the upstream file).
@@ -60,7 +56,6 @@ CPU_EDITS = (
     (HEADER_BEFORE, HEADER_AFTER, 1),
     RENAME,
     (b"    fes_i386_l1i l1i (\n", b"    fes_i486dx_l1i l1i (\n", 1),
-    (b"    fes_i386_l1d l1d (\n", b"    fes_i486dx_l1d l1d (\n", 1),
     (LDFWD_BEFORE, LDFWD_AFTER, 1),
 )
 

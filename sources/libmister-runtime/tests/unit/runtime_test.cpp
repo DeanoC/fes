@@ -423,6 +423,20 @@ void TestPackageSaveFailurePreventsProgrammingAndRetainsActiveGeneration()
 	assert(WaitForState(fixture.runtime, State::idle));
 }
 
+void TestInputFaultFlushesBoundCartridge()
+{
+	Fixture fixture;
+	Start(fixture);
+	const std::string id(64, 'a');
+	assert(fixture.runtime.LoadCore("/packages/custom", id).ok());
+	fixture.hardware.persistent_cartridge = true;
+	fixture.hardware.ReportFault(fixture.runtime.status().generation,
+		{ErrorCode::io_failed, "cartridge input fault", "input"});
+	assert(fixture.hardware.WaitForIdleCalls(2));
+	assert(WaitForState(fixture.runtime, State::idle));
+	assert(fixture.hardware.flush_calls == 1);
+}
+
 void TestPackageGenerationsRejectOldFaultsAndAcceptTheActiveFault()
 {
 	Fixture fixture;
@@ -2291,6 +2305,7 @@ int main()
 	TestFailedStartRequiresReboot();
 	TestUnsupportedPackageLeavesRunningSessionExactlyUntouched();
 	TestPackageSaveFailurePreventsProgrammingAndRetainsActiveGeneration();
+	TestInputFaultFlushesBoundCartridge();
 	TestPackageGenerationsRejectOldFaultsAndAcceptTheActiveFault();
 	TestDevelopmentPathRejectsEmbeddedNulBeforeHardwareMutation();
 	TestBlockedLaunchPublishesStarting();

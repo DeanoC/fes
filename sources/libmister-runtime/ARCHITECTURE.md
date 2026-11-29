@@ -1470,3 +1470,23 @@ the boot-latched layout and matching live SDR controller mirrors. Package
 status reports the descriptor and observed core name. The upstream core has
 no FES ABI or build-ID registers. The driver serializes controller and
 cartridge transactions and releases reset after the slot-1 file transfer ends.
+
+Tenfoot library cartridge streams can carry the library game ID and immutable
+ROM digest. The runtime verifies the digest against the uploaded bytes. A
+cartridge with the RA F8 20 parallel SRAM header binds a target media record
+under that game, ROM digest and core. During upload the driver mounts the
+core's virtual backup disk and services 128 sector requests before CPU release.
+An absent record starts with erased RAM. Stop reads the same 64 KiB bank
+through the core's save command before replacement with MENU. Publication uses
+the media store's revision check and atomic rename. Input-fault cleanup also
+captures a bound cartridge before returning to MENU. If a directory sync fails
+after rename, Stop reports the error and remembers the matching published
+revision so a retry can make the save durable.
+
+### DE10-Nano MiSTer Master System cartridge trial
+
+The experimental `mister-sms-v1` profile pins MiSTer's SMS_20260823 RBF.
+Its driver checks the SMS configuration signature, initializes the scaler
+and audio, and holds reset through the slot-1 byte-wide SMS upload. The
+application package supports one controller and raw SMS cartridges up to
+512 KiB. Stop quiesces the core and restores the native MENU package.

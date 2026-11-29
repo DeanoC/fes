@@ -1,0 +1,542 @@
+------------------------------------------------------------
+Timing Analyzer Summary
+------------------------------------------------------------
+
+Type  : Setup 'fes_machine_pll|machine_pll_outclk4'
+Slack : 0.347
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Setup 'DRAM_CLK'
+Slack : 1.895
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Setup 'fes_machine_pll|machine_pll_outclk0'
+Slack : 3.210
+TNS   : 0.000
+Corner: Slow fix4a 0C Model
+
+Type  : Setup 'fes_video_inst|video_clock|iopll_0_outclk0'
+Slack : 3.629
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Setup 'pll_inst|iopll_0_outclk0'
+Slack : 5.460
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Setup 'fes_machine_pll|machine_pll_outclk3'
+Slack : 6.678
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Setup 'HDMI_TX_CLK'
+Slack : 7.197
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Setup 'fes_machine_pll|machine_pll_outclk1'
+Slack : 8.754
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Setup 'fes_video_inst|video_clock|iopll_0_refclk'
+Slack : 17.264
+TNS   : 0.000
+Corner: Slow fix4a 0C Model
+
+Type  : Setup 'adv7513_config'
+Slack : 18.155
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Setup 'de25_i2s_bit_clock_output'
+Slack : 77.871
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Hold 'pll_inst|iopll_0_outclk0'
+Slack : 0.000
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Hold 'fes_video_inst|video_clock|iopll_0_outclk0'
+Slack : 0.001
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Hold 'adv7513_config'
+Slack : 0.006
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Hold 'fes_machine_pll|machine_pll_outclk0'
+Slack : 0.006
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Hold 'fes_machine_pll|machine_pll_outclk1'
+Slack : 0.038
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Hold 'fes_video_inst|video_clock|iopll_0_refclk'
+Slack : 0.100
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Hold 'DRAM_CLK'
+Slack : 0.326
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Hold 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_phy_clk_0'
+Slack : 0.376
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Hold 'HDMI_TX_CLK'
+Slack : 0.468
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Hold 'fes_machine_pll|machine_pll_outclk4'
+Slack : 0.550
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Hold 'fes_machine_pll|machine_pll_outclk3'
+Slack : 0.596
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Recovery 'pll_inst|iopll_0_outclk0'
+Slack : 7.131
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Recovery 'fes_machine_pll|machine_pll_outclk0'
+Slack : 8.112
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Recovery 'fes_video_inst|video_clock|iopll_0_outclk0'
+Slack : 11.358
+TNS   : 0.000
+Corner: Slow fix4a 0C Model
+
+Type  : Recovery 'fes_video_inst|video_clock|iopll_0_refclk'
+Slack : 17.617
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Recovery 'adv7513_config'
+Slack : 17.619
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Recovery 'fes_machine_pll|machine_pll_outclk1'
+Slack : 80.128
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Removal 'adv7513_config'
+Slack : 0.105
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Removal 'pll_inst|iopll_0_outclk0'
+Slack : 0.159
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Removal 'fes_machine_pll|machine_pll_outclk0'
+Slack : 0.208
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Removal 'fes_video_inst|video_clock|iopll_0_outclk0'
+Slack : 0.231
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Removal 'fes_video_inst|video_clock|iopll_0_refclk'
+Slack : 0.251
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Removal 'fes_machine_pll|machine_pll_outclk1'
+Slack : 0.331
+TNS   : 0.000
+Corner: Fast fix4 0C Model
+
+Type  : Setup Data Delay 'fes_machine_pll|machine_pll_outclk0'
+Slack : 5.730
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Setup Data Delay 'fes_video_inst|video_clock|iopll_0_outclk0'
+Slack : 5.986
+TNS   : 0.000
+Corner: Slow fix4a 0C Model
+
+Type  : Setup Data Delay 'pll_inst|iopll_0_outclk0'
+Slack : 7.892
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Setup Data Delay 'fes_machine_pll|machine_pll_outclk1'
+Slack : 9.095
+TNS   : 0.000
+Corner: Slow fix4a 0C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_vco_clk_periph_0'
+Slack : 0.220
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_vco_base_0'
+Slack : 0.272
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_phy_clk_0'
+Slack : 0.419
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'EMIF_REF_CLOCK'
+Slack : 2.220
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'fes_machine_pll|machine_pll_outclk2'
+Slack : 4.078
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'DRAM_CLK'
+Slack : 4.098
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'pll_inst|iopll_0_outclk0'
+Slack : 4.406
+TNS   : 0.000
+Corner: Slow fix4a 0C Model
+
+Type  : Minimum Pulse Width 'fes_machine_pll|machine_pll_outclk0'
+Slack : 4.426
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'fes_machine_pll|machine_pll_outclk3'
+Slack : 4.489
+TNS   : 0.000
+Corner: Slow fix4a 0C Model
+
+Type  : Minimum Pulse Width 'fes_machine_pll|machine_pll_outclk4'
+Slack : 4.506
+TNS   : 0.000
+Corner: Slow fix4a 0C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_lane_0_rxclk_gated'
+Slack : 4.905
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_lane_1_rxclk_gated'
+Slack : 4.905
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_lane_2_rxclk_gated'
+Slack : 4.905
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_lane_3_rxclk_gated'
+Slack : 4.905
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_lane_4_rxclk_gated'
+Slack : 4.905
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'soc_inst|subsys_hps|emif_hps|emif_io96b_hps|emif_0_lpddr4|emif_0_lpddr4_0_lane_5_rxclk_gated'
+Slack : 4.905
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'HDMI_TX_CLK'
+Slack : 5.859
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'fes_video_inst|video_clock|iopll_0_outclk0'
+Slack : 5.859
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'pll_inst|iopll_0|tennm_ph2_iopll|ref_clk0'
+Slack : 8.313
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'fes_machine_pll|machine_pll|tennm_ph2_iopll|ref_clk0'
+Slack : 8.469
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll|ref_clk0'
+Slack : 8.584
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'fes_machine_pll|machine_pll_refclk'
+Slack : 9.231
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'pll_inst|iopll_0_refclk'
+Slack : 9.231
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'fes_video_inst|video_clock|iopll_0_refclk'
+Slack : 9.600
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'fes_machine_pll|machine_pll_outclk1'
+Slack : 39.444
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'fes_video_inst|video_clock|iopll_0_n_cnt_clk'
+Slack : 49.563
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'de25_i2s_bit_clock'
+Slack : 161.808
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'de25_i2s_bit_clock_output'
+Slack : 161.808
+TNS   : 0.000
+Corner: Slow fix4 100C Model
+
+Type  : Minimum Pulse Width 'de25_i2s_word_clock'
+Slack : 10409.499
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'de25_i2s_word_clock_output'
+Slack : 10409.499
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Minimum Pulse Width 'adv7513_config'
+Slack : 50018.726
+TNS   : 0.000
+Corner: Slow fix4 0C Model
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 7.635
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 7.682
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 7.686
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 7.725
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 8.577
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 8.639
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 8.787
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 9.141
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 9.233
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 9.665
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 10.408
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 10.413
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 10.463
+
+Type  : Slow fix4 100C Model Max Skew 'set_max_skew'
+Slack : 10.479
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 7.586
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 7.630
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 7.640
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 7.683
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 8.260
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 8.280
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 8.458
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 8.941
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 9.081
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 9.605
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 10.364
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 10.367
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 10.427
+
+Type  : Slow fix4 0C Model Max Skew 'set_max_skew'
+Slack : 10.453
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 7.586
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 7.631
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 7.638
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 7.685
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 8.257
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 8.281
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 8.460
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 8.938
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 9.078
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 9.603
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 10.363
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 10.364
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 10.430
+
+Type  : Slow fix4a 0C Model Max Skew 'set_max_skew'
+Slack : 10.454
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 7.750
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 7.775
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 7.785
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 7.806
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 8.944
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 8.978
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 9.075
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 9.366
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 9.444
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 9.758
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 10.510
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 10.517
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 10.552
+
+Type  : Fast fix4 0C Model Max Skew 'set_max_skew'
+Slack : 10.563
+
+Type  : Net Delay 'set_net_delay'
+Slack : 5.730
+
+Type  : Net Delay 'set_net_delay'
+Slack : 5.986
+
+Type  : Net Delay 'set_net_delay'
+Slack : 6.041
+
+Type  : Net Delay 'set_net_delay'
+Slack : 7.487
+
+Type  : Net Delay 'set_net_delay'
+Slack : 7.588
+
+Type  : Net Delay 'set_net_delay'
+Slack : 7.588
+
+Type  : Net Delay 'set_net_delay'
+Slack : 7.892
+
+Type  : Net Delay 'set_net_delay'
+Slack : 9.095
+
+------------------------------------------------------------

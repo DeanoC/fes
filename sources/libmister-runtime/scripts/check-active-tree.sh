@@ -105,9 +105,9 @@ input.o
 json.o
 linux_input.o
 media_data.o
-megadrive.o
 menu_display.o
 menu_window.o
+mister_sega.o
 mmio.o
 production_hardware.o
 runtime.o

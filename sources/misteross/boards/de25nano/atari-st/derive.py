@@ -465,9 +465,49 @@ def retarget_system(source):
     return _edits(source, SYSTEM_RESET_EDITS, "ST system reset")
 
 
+# The DE10's st_rom answers in five clocks from its request, inside a CPU
+# cycle. Here the ROM is in SDRAM and a read waits for the CPU's phase slot.
+# A RAM read launches on the edge that sees the address strobe; a ROM read
+# launched a clock later, from the latched transaction, and missed that slot,
+# costing every ROM word a whole four-cycle bus slot (#2437). A ROM read now
+# launches on the same edge and completes as a RAM read does, so ROM and RAM
+# reads take the same time, as on the ST. The early decode is the normal
+# decoder's ROM branch: the supervisor reset-vector overlay and fc0000-feffff.
+MACHINE_ROM_EDITS = (
+    (b"    assign rom_req = state == WAITING && target == ROM && !reset;\n"
+     b"    assign rom_addr = address < 24'd8 ? address[17:1] :\n"
+     b"                     17'((address - 24'hfc0000) >> 1);\n", b""),
+    (b"        live_bank0 && (supervisor || (|live_address[23:11])) &&\n"
+     b"        !(supervisor && (~|live_address[23:3]));\n",
+     b"        live_bank0 && (supervisor || (|live_address[23:11])) &&\n"
+     b"        !(supervisor && (~|live_address[23:3]));\n"
+     b"    wire early_rom_read = state == IDLE && !reset && !cpu_as_n && cpu_rw &&\n"
+     b"        (!cpu_uds_n || !cpu_lds_n) && cpu_fc != 3'b111 &&\n"
+     b"        ((supervisor && (~|live_address[23:3])) ||\n"
+     b"         (live_address >= 24'hfc0000 && live_address < 24'hff0000));\n"
+     b"    assign completion_rdata = target == ROM ? rom_rdata : ram_rdata;\n"
+     b"    wire [23:0] rom_address = early_rom_read ? live_address : address;\n"
+     b"    assign rom_req = !reset && (early_rom_read || (state == WAITING && target == ROM));\n"
+     b"    assign rom_addr = rom_address < 24'd8 ? rom_address[17:1] :\n"
+     b"                     17'((rom_address - 24'hfc0000) >> 1);\n"),
+    (b"        target == RAM && (!writing || EARLY_RAM_WRITE_COMPLETION) && ram_ready &&\n",
+     b"        ((target == RAM && (!writing || EARLY_RAM_WRITE_COMPLETION) && ram_ready) ||\n"
+     b"         (target == ROM && rom_ready)) &&\n"),
+    # The processor's port list precedes the bus state's declarations, so the
+    # early completion's word is a wire declared there and assigned below them.
+    (b"    wire ram_completion;\n", b"    wire ram_completion;\n    wire [15:0] completion_rdata;\n"),
+    (b"        .rdata(ram_completion ? ram_rdata : cpu_rdata),\n",
+     b"        .rdata(ram_completion ? completion_rdata : cpu_rdata),\n"),
+)
+
+
 def retarget_machine(source):
-    """Reset the processor from a port of its own."""
-    return _edits(source, MACHINE_RESET_EDITS, "ST machine reset")
+    """Reset the processor from a port of its own, and launch ROM reads in the CPU's phase slot."""
+    result, record = _edits(source, MACHINE_RESET_EDITS, "ST machine reset")
+    result, rom = _edits(result, MACHINE_ROM_EDITS, "ST machine ROM read")
+    record["changes"] += rom["changes"]
+    record["derived_sha256"] = rom["derived_sha256"]
+    return result, record
 
 
 def retarget_io(source):

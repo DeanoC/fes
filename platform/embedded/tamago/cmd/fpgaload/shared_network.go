@@ -14,7 +14,6 @@ import (
 	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
 	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
 	"github.com/DeanoC/fes/platform/embedded/tamago/xgmac"
 )
 
@@ -39,7 +38,6 @@ var (
 // This owner is captured under the original accepted cold context, before USB,
 // SD or menu ownership. A source/catalogue cannot select or replace it.
 var programNetworkBootOwner uint64
-var programWallClock *rtc.Clock
 
 func parseProgramNetworkSpec() (network.StartupSpec, error) {
 	return network.ParseStartupFlags(network.StartupFlags{
@@ -77,13 +75,13 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller) (func(), error) {
+func startProgramNetwork(g *gic.Controller) (*network.Interface, func(), error) {
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
-		return func() {}, err
+		return nil, func() {}, err
 	}
 	if !de25nano.NetworkEnabled() {
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	startupTimeout := 5 * time.Second
 	if spec.DHCP {
@@ -117,7 +115,7 @@ func startProgramNetwork(g *gic.Controller) (func(), error) {
 		return control, err
 	})
 	if err != nil {
-		return func() {}, err
+		return nil, func() {}, err
 	}
 
 	var cleanups []func()
@@ -131,7 +129,7 @@ func startProgramNetwork(g *gic.Controller) (func(), error) {
 		if err := iface.EnableIRQ(g); err != nil {
 			if !errors.Is(err, gic.ErrUnsupported) {
 				runCleanups()
-				return func() {}, err
+				return nil, func() {}, err
 			}
 		} else {
 			cleanups = append(cleanups, func() { iface.DisableIRQ(g) })
@@ -155,13 +153,13 @@ func startProgramNetwork(g *gic.Controller) (func(), error) {
 		})
 		if err != nil {
 			runCleanups()
-			return func() {}, err
+			return nil, func() {}, err
 		}
 		renCtx, renCancel := context.WithCancel(context.Background())
 		if err := ren.Start(renCtx); err != nil {
 			renCancel()
 			runCleanups()
-			return func() {}, err
+			return nil, func() {}, err
 		}
 		activeRenewer.Store(ren)
 		cleanups = append(cleanups, func() {
@@ -183,14 +181,14 @@ func startProgramNetwork(g *gic.Controller) (func(), error) {
 		if err != nil {
 			fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", spec.SNTPServer, err)
 		} else {
-			programWallClock = rtc.NewClock(res.Time, nil)
+			de25nano.SyncWallTime(res.Time)
 			if programClockTarget != nil {
-				programClockTarget.SetClock(programWallClock.Now)
+				programClockTarget.SetClock(de25nano.WallClock().Now)
 			}
 			fmt.Printf("FES_NATIVE_NETWORK_SNTP server=%s stratum=%d unix=%d rtt_ms=%d\n",
 				res.Server, res.Stratum, res.Time.Unix(), res.RTT.Milliseconds())
 		}
 	}
 
-	return runCleanups, nil
+	return iface, runCleanups, nil
 }
