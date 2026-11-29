@@ -20,13 +20,13 @@ module fes_sh4_fp_arithmetic (
     output logic [5:0]  causes, // E V Z O U I
     output logic        normal_operands
 );
-    typedef enum logic [4:0] {
+    typedef enum logic [5:0] {
         IDLE, CLASSIFY, ORDER, ALIGN_COARSE, ALIGN_FINE, SUM,
         SHIFT_CARRY, NORMALIZE, ROUND, PACK, DONE,
         PRODUCT, DIAGONALS, MIDDLE, COLUMN_1, COLUMN_2, COLUMN_3,
         COLUMN_4, PRODUCT_NORMALIZE, DIVIDE_PREP, ROOT_PREP,
         DIGIT_TEST, DIGIT_NEXT, DIGIT_RESULT,
-        CONVERT, COMPARE, INTEGER_RESULT,
+        CONVERT, COMPARE, INTEGER_FINE, INTEGER_RESULT,
         MAC_CLASSIFY, MAC_PRODUCT, MAC_ORDER, MAC_ALIGN, RECIPROCAL_PREP
     } state_t;
     state_t state;
@@ -38,9 +38,9 @@ module fes_sh4_fp_arithmetic (
     logic [63:0] a_bits, b_bits;
     logic input_wide, result_wide;
     logic [10:0] input_max_exponent;
-    logic [31:0] integer_magnitude;
+    logic [31:0] integer_magnitude, integer_truncated;
     logic signed [12:0] single_exponent;
-    logic [5:0] integer_shift;
+    logic [4:0] integer_shift;
     logic [62:0] compare_a, compare_b;
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
@@ -124,14 +124,13 @@ module fes_sh4_fp_arithmetic (
     assign mac_product_first = mac_delta > 0 || (mac_delta == 0 && mac_significand >= addend_significand);
     assign integer_magnitude = a_bits[31] ? -a_bits[31:0] : a_bits[31:0];
     assign single_exponent = $signed({2'b0, a_exponent}) - 13'sd896;
-    assign integer_shift = bias[5:0] + 6'd52 - a_exponent[5:0];
     assign compare_equal = compare_a_sign == compare_b_sign && compare_a == compare_b;
     assign compare_greater = compare_a_sign != compare_b_sign ? !compare_a_sign :
                              compare_a_sign ? compare_a < compare_b : compare_a > compare_b;
 
     assign b_larger = b_exponent_greater || (exponents_equal && b_fraction_greater);
     assign exp_distance = b_larger ? b_exponent - a_exponent : a_exponent - b_exponent;
-    assign fine_shifted = distance == 0 || transfer == TO_INT ? small_sig >> distance[2:0] : (small_sig >> distance[2:0]) |
+    assign fine_shifted = distance == 0 ? small_sig : (small_sig >> distance[2:0]) |
                           {55'b0, |(small_sig[7:0] & (8'hff >> (4'd8 - {1'b0, distance[2:0]})))};
 
     // Nine unsigned 18-bit products fit the FPGA's DSP lanes. Diagonal
@@ -219,6 +218,9 @@ module fes_sh4_fp_arithmetic (
                 b_exponent_greater <= b_exponent > a_exponent;
                 exponents_equal <= b_exponent == a_exponent;
                 b_fraction_greater <= b_sig[51:0] > a_sig[51:0];
+                // FTRC only shifts normal values with unbiased exponents
+                // 0 through 31. The shift below is relative to bit 21.
+                integer_shift <= bias[4:0] + 5'd31 - a_exponent[4:0];
                 normal_operands <= digit_root ? a_class == NORMAL && !a_sign :
                                    transfer == FROM_INT || (transfer == TO_SINGLE && a_class == NORMAL) ||
                                    (transfer == ARITHMETIC && a_class == NORMAL && b_class == NORMAL);
@@ -381,9 +383,10 @@ module fes_sh4_fp_arithmetic (
                             value <= 0;
                         else begin
                             negative <= a_sign;
-                            small_sig <= {3'b0, a_sig};
-                            distance <= integer_shift;
-                            state <= ALIGN_COARSE;
+                            // Bits below 21 are fractional even at exponent 31.
+                            // Truncation needs no sticky bit or FP normalization.
+                            integer_truncated <= a_sig[52:21] >> {integer_shift[4:3], 3'b0};
+                            state <= INTEGER_FINE;
                         end
                     end
                     TO_DOUBLE, TO_SINGLE: begin
@@ -413,12 +416,16 @@ module fes_sh4_fp_arithmetic (
                 value <= {63'b0, transfer == CMP_EQ ? compare_equal : compare_greater};
                 state <= DONE;
             end
+            INTEGER_FINE: begin
+                integer_truncated <= integer_truncated >> integer_shift[2:0];
+                state <= INTEGER_RESULT;
+            end
             INTEGER_RESULT: begin
-                if (norm_sig[31] && (!negative || norm_sig[30:0] != 0)) begin
+                if (integer_truncated[31] && (!negative || integer_truncated[30:0] != 0)) begin
                     value <= negative ? 64'h8000_0000 : 64'h7fff_ffff;
                     causes[4] <= 1'b1;
                 end else
-                    value <= {32'b0, negative ? -norm_sig[31:0] : norm_sig[31:0]};
+                    value <= {32'b0, negative ? -integer_truncated : integer_truncated};
                 state <= DONE;
             end
             ORDER: begin
@@ -433,8 +440,7 @@ module fes_sh4_fp_arithmetic (
             ALIGN_COARSE: begin
                 // Iterative eight-bit shifts fold each group into sticky.
                 if (distance >= 8) begin
-                    small_sig <= transfer == TO_INT ? small_sig >> 8 :
-                                 {8'b0, small_sig[55:9], |small_sig[8:0]};
+                    small_sig <= {8'b0, small_sig[55:9], |small_sig[8:0]};
                     distance <= distance - 6'd8;
                 end else
                     state <= ALIGN_FINE;
@@ -442,9 +448,7 @@ module fes_sh4_fp_arithmetic (
             ALIGN_FINE: begin
                 small_sig <= fine_shifted;
                 norm_sig <= fine_shifted;
-                if (transfer == TO_INT)
-                    state <= INTEGER_RESULT;
-                else if (multiply || divide || transfer == TO_SINGLE)
+                if (multiply || divide || transfer == TO_SINGLE)
                     state <= ROUND;
                 else
                     state <= SUM;

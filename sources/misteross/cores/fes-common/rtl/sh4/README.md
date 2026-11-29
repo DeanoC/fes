@@ -150,8 +150,9 @@ FCMP/EQ and FCMP/GT write SR.T. FLOAT converts a signed integer in FPUL
 to the selected floating-point precision. FTRC truncates to a signed
 integer in FPUL. FCNVSD widens a single-precision value in FPUL into a
 double register, and FCNVDS rounds a double into a single in FPUL.
-These instructions share the arithmetic unit's classification, rounding,
-or alignment stages.
+These instructions share the arithmetic unit's classification and, where
+needed, rounding. FTRC shifts the 32 potentially integral bits in separate
+coarse and fine stages before applying sign and saturation.
 
 FMAC uses the single-precision multiply datapath, aligns the full product
 with the old FRn value, and rounds once after addition. FIPR and FTRV
