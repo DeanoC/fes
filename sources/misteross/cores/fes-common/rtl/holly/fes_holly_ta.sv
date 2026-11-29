@@ -7,8 +7,8 @@ module fes_holly_ta (
     output logic triangle_valid,
     input  logic triangle_ready,
     output logic [184:0] triangle,
-    output logic [63:0] material,
-    output logic [2:0][23:0] triangle_rgb,
+    output logic [64:0] material,
+    output logic [2:1][31:0] triangle_argb,
     output logic signed [2:0][17:0] triangle_u, triangle_v,
     output logic [4:0] list_done,
     output logic fault,
@@ -18,7 +18,7 @@ module fes_holly_ta (
     typedef struct packed {
         logic signed [15:0] x, y;
         logic [23:0] z;
-        logic [23:0] rgb;
+        logic [31:0] argb;
         logic signed [17:0] u, v;
         logic [8:0] intensity;
     } vertex_t;
@@ -30,7 +30,7 @@ module fes_holly_ta (
     logic [3:0] strip_size, strip_limit, next_strip_limit, emit_index;
     vertex_t vertices [8], decoded;
     logic signed [25:0] scaled_x, scaled_y, scaled_z;
-    logic [23:0] decoded_rgb;
+    logic [31:0] decoded_argb;
     logic gouraud;
     logic position_valid, opaque_mode, texture_mode, textured;
     logic signed [17:0] decoded_u, decoded_v;
@@ -102,9 +102,9 @@ module fes_holly_ta (
                         (words[1][31:29] inside {3'd4, 3'd6}) &&
                         words[1][28:27] <= 1 && !words[1][26] &&
                         (words[2] & 32'hfff0_0000) == 32'h2080_0000;
-    // 32-bit UV intensity polygons, ARGB4444 twiddled, modulate alpha,
+    // 32-bit UV intensity or packed Gouraud polygons, ARGB4444 twiddled, modulate alpha,
     // source-alpha / inverse-source-alpha into the primary tile buffer.
-    assign texture_mode = list == 2 && (words[0] & 32'h0003_00ff) == 32'h28 &&
+    assign texture_mode = list == 2 && ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a}) &&
                           (words[1][31:29] inside {3'd4, 3'd6}) &&
                           words[1][28:27] <= 1 && !words[1][26] &&
                           (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
@@ -123,7 +123,7 @@ module fes_holly_ta (
     assign position_valid = scaled_x == 26'($signed(scaled_x[15:0])) &&
                             scaled_y == 26'($signed(scaled_y[15:0])) &&
                             scaled_z[25:24] == 0;
-    assign decoded = {scaled_x[15:0], scaled_y[15:0], scaled_z[23:0], decoded_rgb, decoded_u, decoded_v, decoded_intensity};
+    assign decoded = {scaled_x[15:0], scaled_y[15:0], scaled_z[23:0], decoded_argb, decoded_u, decoded_v, decoded_intensity};
 
     always_ff @(posedge clk) begin
         list_done <= 0;
@@ -183,7 +183,7 @@ module fes_holly_ta (
                     // Dummy headers in empty lists do not need renderable modes.
                     submit_mode <= opaque_mode || texture_mode;
                     textured <= texture_mode;
-                    gouraud <= opaque_mode && words[0][1];
+                    gouraud <= words[0][1];
                     texture_mode_bits <= {words[2][13], words[2][18:15], words[2][5:0], words[3][19:0]};
                     face_color <= {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
                     depth_equal <= words[1][31:29] == 6;
@@ -197,9 +197,9 @@ module fes_holly_ta (
                     decoded_v <= uv_fixed(words[5]);
                     decoded_intensity <= words[6][31] ? 9'd0 :
                                          (|scaled_intensity[24:8] ? 9'd256 : {1'b0, scaled_intensity[7:0]});
-                    decoded_rgb <= float_color_mode ?
-                        {channel(words[5]), channel(words[6]), channel(words[7])} :
-                        words[6][23:0];
+                    decoded_argb <= float_color_mode ?
+                        {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])} :
+                        words[6];
                     state <= VERTEX;
                 end
                 VERTEX: if (!position_valid) begin
@@ -221,22 +221,24 @@ module fes_holly_ta (
                     end else state <= RECEIVE;
                 end
                 PREPARE: begin
-                    triangle <= {depth_equal, pack_rgb(vertices[emit_index[2:0]].rgb),
+                    triangle <= {depth_equal, pack_rgb(vertices[emit_index[2:0]].argb[23:0]),
                                  vertices[emit_index[2:0]].z, vertices[3'(emit_index-1)].z,
                                  vertices[3'(emit_index-2)].z,
                                  vertices[emit_index[2:0]].y, vertices[3'(emit_index-1)].y,
                                  vertices[3'(emit_index-2)].y,
                                  vertices[emit_index[2:0]].x, vertices[3'(emit_index-1)].x,
                                  vertices[3'(emit_index-2)].x};
-                    material <= {textured, textured ? texture_mode_bits[30] : gouraud, texture_mode_bits[29:20], flat_color, texture_mode_bits[19:0]};
+                    material <= {textured && gouraud, textured, textured ? texture_mode_bits[30] : gouraud, texture_mode_bits[29:20],
+                                 gouraud ? vertices[vertex_index[0]].argb : flat_color, texture_mode_bits[19:0]};
+                    for (int i = 1; i < 3; ++i)
+                        triangle_argb[i] <= vertices[vertex_index[i]].argb;
                     for (int i = 0; i < 3; ++i) begin
-                        triangle_rgb[i] <= vertices[vertex_index[i]].rgb;
                         triangle_u[i] <= vertices[vertex_index[i]].u;
                         triangle_v[i] <= vertices[vertex_index[i]].v;
                     end
                     // Preserve the flat decoder's constant RGB565 check.
-                    if (!textured && !gouraud && (pack_rgb(vertices[vertex_index[2]].rgb) != pack_rgb(vertices[vertex_index[1]].rgb) ||
-                                      pack_rgb(vertices[vertex_index[2]].rgb) != pack_rgb(vertices[vertex_index[0]].rgb)))
+                    if (!textured && !gouraud && (pack_rgb(vertices[vertex_index[2]].argb[23:0]) != pack_rgb(vertices[vertex_index[1]].argb[23:0]) ||
+                                      pack_rgb(vertices[vertex_index[2]].argb[23:0]) != pack_rgb(vertices[vertex_index[0]].argb[23:0])))
                         fault <= 1;
                     state <= EMIT;
                 end

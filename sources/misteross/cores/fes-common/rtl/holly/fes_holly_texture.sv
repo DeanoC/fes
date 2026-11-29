@@ -10,7 +10,8 @@ module fes_holly_texture (
     input  logic [2:0][23:0] depth,
     input  logic signed [2:0][17:0] u, v,
     input  logic [62:0] material,
-    input  logic half_offset,
+    input  logic packed_gouraud, half_offset,
+    input  logic [2:0][31:0] vertex_colors,
     output logic read_valid,
     input  logic read_ready,
     output logic [28:0] read_address,
@@ -97,7 +98,39 @@ module fes_holly_texture (
     assign width_mask = (10'b1 << width_log) - 1'b1;
     assign height_mask = (10'b1 << height_log) - 1'b1;
     assign minor_mask = (10'b1 << minor_log) - 1'b1;
-    assign face = material[51:20];
+    logic [31:0] interpolated_color;
+    // Use the normalized reciprocal-depth weights from the UV pipeline.
+    // During the last eight divider cycles, accumulate one ARGB bit per lane.
+    for (genvar c = 0; c < 4; ++c) begin : gouraud_channel
+        logic [19:0] remainder;
+        logic [21:0] sum, divisor;
+        logic [7:0] quotient;
+        assign divisor = {2'b0, denominator};
+        always_comb begin
+            sum = {1'b0, remainder, 1'b0};
+            for (int i = 0; i < 3; ++i)
+                if (vertex_colors[i][8*c + int'(divide_bit[2:0])])
+                    sum += {4'b0, weighted[i][58:41]};
+        end
+        always_ff @(posedge clk) begin
+            if (perspective_state == DIVIDE_LOAD) begin
+                remainder <= 0;
+                quotient <= 0;
+            end else if (perspective_state == DIVIDE && packed_gouraud && divide_bit < 8) begin
+                if (sum >= (divisor << 1)) begin
+                    remainder <= 20'(sum - (divisor << 1));
+                    quotient <= (quotient << 1) + 8'd2;
+                end else if (sum >= divisor) begin
+                    remainder <= 20'(sum - divisor);
+                    quotient <= (quotient << 1) + 8'd1;
+                end else begin
+                    remainder <= sum[19:0];
+                    quotient <= quotient << 1;
+                end
+            end
+        end
+        assign interpolated_color[8*c+:8] = quotient;
+    end
     assign fragment_ready = perspective_state == IDLE && !reset;
     assign color_valid = sample_state == OUTPUT_COLOR && !reset;
 
@@ -268,6 +301,7 @@ module fes_holly_texture (
         end else begin
             case (sample_state)
                 WAIT_UV: if (perspective_state == COORDINATES) begin
+                    face <= packed_gouraud && denominator != 0 ? interpolated_color : material[51:20];
                     {sample_u, fraction_u} <= tex_u - (bilinear && half_offset ? 20'd16 : 20'd0);
                     {sample_v, fraction_v} <= tex_v - (bilinear && half_offset ? 20'd16 : 20'd0);
                     response_tap <= 0;

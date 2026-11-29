@@ -22,7 +22,7 @@ module fes_holly_texture_tb;
     logic [15:0] pixels[32][32];
     int cycles = 0, reads = 0, written = 0;
     int cold_reads;
-    logic overwrite_word = 0;
+    logic overwrite_word = 0, white_texture = 0;
     localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
     logic stalled = 0;
     logic [28:0] stalled_address;
@@ -41,6 +41,8 @@ module fes_holly_texture_tb;
         y = {index[4], index[2], index[0]};
         texture_data = {4'h8, 1'b0, x, 1'b0, (y + 3'd1), 4'h0,
                         4'h8, 1'b0, x, 1'b0, y, 4'h0};
+        if (white_texture)
+            texture_data = 32'hffff_ffff;
         if (overwrite_word && texture_address == CHANGED_WORD)
             texture_data = 0;
     end
@@ -173,6 +175,37 @@ module fes_holly_texture_tb;
         texture_invalidate = 0;
         render_frame();
         assert (reads == 2*cold_reads + 1 && written == 3072 && pixels[1][1] == expected(1, 1));
+        // Packed ARGB triangle: depth at the green vertex is twice that
+        // of the red and blue vertices. Sample white to isolate modulation.
+        list_context = 0;
+        list_init = 1;
+        texture_invalidate = 1;
+        white_texture = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h828c000a, 32'hc8800000, 32'h949000c0, 32'h10000020, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h00ff0000, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 0, 0, 32'hff00ff00, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'h800000ff, 0});
+        packet('{default:0});
+        render_frame();
+        assert (primitive_count == 1 && written == 4096);
+        for (int y = 0; y < 7; y++) begin
+            for (int x = 0; x < 7-y; x++) begin
+                int w0, w1, w2, total, a, r, g, b;
+                w0 = 14 - 2*x - 2*y;
+                w1 = (2*x + 1) * 2;
+                w2 = 2*y + 1;
+                total = w0 + w1 + w2;
+                a = (255*w1 + 128*w2) / total;
+                r = ((255*w0/total)*255/256)*a/256;
+                g = ((255*w1/total)*255/256)*a/256;
+                b = ((255*w2/total)*255/256)*a/256;
+                assert (pixels[y][x] == {5'(r>>3), 6'(g>>2), 5'(b>>3)})
+                    else $fatal(1, "packed Gouraud pixel (%d,%d) got %h", x, y, pixels[y][x]);
+            end
+        end
         $display("Holly textured translucent frame and cache invalidation PASS");
         $finish;
     end

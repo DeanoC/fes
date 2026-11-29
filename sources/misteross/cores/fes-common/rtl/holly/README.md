@@ -28,11 +28,11 @@ The setup is a fixed-point subset. The PowerVR's edge and depth setup
 precision, additional depth modes and tile lists require further work. Native FP32 DSPs are suitable
 for setup operations where their result matches the PowerVR behavior.
 The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
-the channel-2 and Sort-DMA streams. Two M20K parameter buffers retain
+the SH-4 store queues, channel-2 and Sort-DMA streams. Two M20K parameter buffers retain
 the scenes for the TA's ISP write context and the core's independently
 selected render context. TA soft reset clears the parser while the
 completed parameter buffers remain available to the rasterizer. Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
-flat intensity polygons with floating-point UVs in the translucent list,
+flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
 twiddled ARGB4444 textures, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. Parallel U/V dividers
@@ -42,9 +42,12 @@ from the 64-bit VRAM aperture. Accepted VRAM writes invalidate their cache
 set through either aperture. Raw TA uploads invalidate all lines. The cache
 registers the hit decision after checking concurrent writes. It can accept
 the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The scene
-entry stores three RGB888 values in the space used for textured UVs. For each
+entry retains the UVs and three vertex colors, with the first color in the
+material’s modulation-color field. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights
-before RGB565 conversion. The translucent path processes triangles in
+before RGB565 conversion. For textured Gouraud polygons, the sampler uses
+the normalized reciprocal-depth weights to interpolate ARGB during UV division,
+then modulates the filtered texel and blends it into the tile. The translucent path processes triangles in
 submission order.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port
