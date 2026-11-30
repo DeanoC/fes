@@ -7,7 +7,7 @@ BUILD := $(abspath $(BUILD_DIR))
 JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 
-.PHONY: project fit sim readback-images test-readback test-loader
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -17,6 +17,13 @@ fit:
 	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
 		--label de25-dreamcast-lpddr4 --cap-minutes 35 -- \
 		$(PYTHON) build.py build --output "$(BUILD)/fit" \
+		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)"
+
+fit-managed:
+	mkdir -p "$(BUILD)"
+	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
+		--label de25-dreamcast-managed --cap-minutes 35 -- \
+		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)"
 
 sim:

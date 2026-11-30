@@ -73,6 +73,16 @@ puts [de25dreamcast::readback $loader_service /absolute/build/vram_readback.bin 
 Set `VENDOR_ARCHIVE` to the locked Terasic ZIP if it is stored elsewhere.
 The board build keeps the generated project, version, Quartus logs and reports
 under `BUILD_DIR`. Use TimeQuest's setup and hold results for the clock target.
-Physical PHY calibration and board readback require J8G programming and
-baseline restore evidence. Retail GDI boot also requires board device
-endpoints for the BIOS and GD-ROM path.
+
+## Managed HPS-first build
+
+Use `make fit-managed` from a clean commit to fit the Dreamcast diagnostic
+alongside the regular DE25 MENU and its HPS boot and scanout logic. Linux uses
+the existing MENU interfaces. The Dreamcast bus and JTAG loader reach only
+FPGA-side LPDDR4 bank B. The HPS and its Linux-managed DMA routes come from
+the standard managed shell.
+
+The build retains the fitted SOF, HPS-first split, core RBF and reports under
+`BUILD_DIR/fit-managed/managed/combined/hps`. The Kit D25 trial requires
+package admission and a verified return to the recorded MENU baseline.
+Retail GDI boot also requires board endpoints for the BIOS and GD-ROM path.

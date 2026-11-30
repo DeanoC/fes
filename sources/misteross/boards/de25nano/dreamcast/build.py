@@ -143,18 +143,23 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
     return core, {**extras, **host}
 
 
-def board_top(directory, core, extras, vendor):
+def board_top(directory, core, extras, vendor, *, managed=False):
     emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
     lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
                             vendor["golden_top.v"]))
     if len(lpddr) != 12:
         raise ValueError("FPGA LPDDR4 port map changed")
     physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
-    virtual = {name: spec for name, spec in core.items() if spec[0] == "output"}
-    virtual["vram_fault"] = ("output", "")
+    outputs = {name: spec for name, spec in core.items() if spec[0] == "output"}
+    outputs["vram_fault"] = ("output", "")
+    virtual = {} if managed else outputs
+    if managed:
+        physical["ninit_done"] = ("input", "")
     text = header(PROJECT, {**physical, **virtual})
+    if not managed:
+        text += "    wire ninit_done;\n    agilex_reset_release configuration_reset (.ninit_done(ninit_done));\n"
     text += """
-    wire ninit_done, clk, cpu_clk, pll_locked, fabric_reset_n, calibration_reset_n;
+    wire clk, cpu_clk, pll_locked, fabric_reset_n, calibration_reset_n;
     wire calibrated, controller_ready;
     (* async_reg = "true" *) reg [1:0] calibration_sync;
     (* async_reg = "true" *) reg [1:0] controller_sync;
@@ -175,7 +180,6 @@ def board_top(directory, core, extras, vendor):
     end
     wire memory_ready = calibration_sync[1] && controller_sync[1];
 
-    agilex_reset_release configuration_reset (.ninit_done(ninit_done));
     machine_pll fabric_pll (.refclk(CLOCK0_50), .rst(ninit_done), .outclk_0(cpu_clk), .outclk_1(clk), .locked(pll_locked));
     fes_de25_top_reset fabric_reset (
         .clk(clk), .ninit_done(ninit_done), .pll_locked(pll_locked), .reset_n(fabric_reset_n)
@@ -192,6 +196,8 @@ def board_top(directory, core, extras, vendor):
     console_ports = {name: "'0" for name, (direction, _) in core.items() if direction == "input"}
     for name in ("gpio_in", "sci_rxd", "scif_rxd", "scif_cts_n", "holly_frame_ready"):
         console_ports[name] = "'1"
+    if managed:
+        console_ports.update({name: "" for name in outputs})
     text += instance(SYSTEM, "console", {
         **console_ports,
         "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",
@@ -239,7 +245,7 @@ def field_for_lite(name, prefix):
     return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
 
 
-def prepare(directory, archive):
+def prepare(directory, archive, *, managed=False):
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
@@ -284,7 +290,8 @@ def prepare(directory, archive):
     script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
     (directory / "prepare-emif.tcl").write_text(script)
     shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
-    physical, virtual = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()})
+    physical, virtual = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
+                                  managed=managed)
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
@@ -302,7 +309,8 @@ def prepare(directory, archive):
         match = re.search(r" -to (\w+)(?:\[\d+\])?(?:\s|$)", line)
         if match and match[1] in physical:
             pins.append(line)
-    if not all(any(re.search(rf" -to {pin}(?:\[|\s|$)", line) for line in pins) for pin in physical):
+    if not all(any(re.search(rf" -to {pin}(?:\[|\s|$)", line) for line in pins)
+               for pin in physical if pin != "ninit_done"):
         raise ValueError("Missing pinned DE25 LPDDR4 pin assignments")
     b_ip = ramtest.emif_b_ip(directory / "EMIF_Qsys.qsys")
     qsf = [
@@ -329,10 +337,10 @@ def prepare(directory, archive):
         "vendor_sha256": hps.digest(archive),
         "reference": ramtest.VENDOR_PREFIX,
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
-                          for name in (*files, *rtl_files, "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
+                          for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
                                        "machine_pll.ip", PROJECT + ".qsf")},
     }, indent=2) + "\n")
-    return hps
+    return hps, physical
 
 
 def main():
@@ -357,7 +365,7 @@ def main():
     if args.vendor_archive is None:
         parser.error("--vendor-archive is required for a board project")
     output.mkdir(parents=True, exist_ok=False)
-    hps = prepare(output, args.vendor_archive)
+    hps, _ = prepare(output, args.vendor_archive)
     if args.action == "build":
         with quartus_lease("pro", label=PROJECT):
             tools = load(HERE.parent / "build.py", "de25_quartus_tools")
