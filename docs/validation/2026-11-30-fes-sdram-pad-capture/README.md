@@ -60,3 +60,61 @@ holds a D − C of −1 to +1 ns at every corner. The read is unchanged from the
 pin-window record (its capture was already in the pad on Quartus): across all
 four corners it tolerates a round trip of 5.982 to 7.260 ns at the current
 capture, so the capture has to move about 6 ns earlier.
+
+## Stage B: the read capture from timing (gates written before the change)
+
+Deano declared the board round trip C + R as 0.2 to 1.4 ns (30 November
+2026), and chose to keep the 120 to 167 MHz sweep rates as diagnostics with
+captures from the same rule, to be measured on kits (slice 3).
+
+### The rule
+
+From the stage A fit, a zero-flight sample S ns after the chip edge that
+launches the word (the memory clock's falling edge, CAS + 0.5 clocks after
+the READ edge) is inside the datasheet window at all four corners when
+
+    6.740 + tAC  <=  S  <=  CLK + 1.518 + tOH
+
+(at the current S = 20 ns this is the tolerated 5.982 to 7.260 ns round trip
+read the other way). The 143 MHz stage A fit predicts and measures the same
+constants: its read tolerates 7.482 (hold) and 5.760 ns (setup) at S = 18.5
+ns, a window 1.722 ns negative (`stage-b/w143-groups.tsv`). Each rate's S is
+the window's centre plus the declared round trip's centre (0.8 ns); at 100
+MHz it is snapped to the PLL's 0.417 ns phase step (22 steps, 9167 ps phase,
+S = 14.167 ns). The other rates take the exact value and Quartus rounds the
+phase. Only 50 and 100 MHz have a window: 120 to 167 MHz are diagnostics
+that do not meet the datasheet window at all four corners.
+
+`BOARD_RETURN_PS` and its derived read return are deleted. The PHY takes S
+(`READ_SAMPLE_PS`). A capture phase later than `CLK_PS - HOP_PS` passes the
+word through a register on the memory clock's falling edge instead of the
+capture clock, so both hops stay at least `HOP_PS`; in both cases the
+controller takes the word two clocks after the capture edge.
+
+### Gates
+
+B1. **Sims.** `make sim-fes-sdram` and `make sim-fes-ramtest` pass at every
+    rate. The benches' board model places the word one clock wide, centred on
+    the rule's S, so they check the capture edge and read depth, not the
+    window. At 100 MHz a core built one clock early (S − 10 ns) must fail the
+    byte preflight with a read mismatch. A core built one clock late (S + 10
+    ns) is expected to fail as well; if the bus model's held value lets it
+    pass, that is reported, not tuned away.
+B2. **Unit tests.** The per-rate S and PLL phases in `top.v`, `ram_pll.v`
+    and both benches equal the rule.
+B3. **Quartus window, 100 MHz.** `ramtest_board_timing.py` on the stage B
+    check fit, with C, R and D each declared 0.1 to 0.7 ns (C + R from 0.2 to
+    1.4 ns): every read, write and command group meets setup and hold at all
+    four corners. This covers the Quartus fit only.
+B4. **Quartus internal timing.** The check fit passes its own timing gate,
+    including the new capture-to-memory-clock hops.
+B5. **Same phase on both flows.** The Quartus fit and the producer's PLL
+    both realise a 9167 ps capture phase (22 steps of the 300 MHz VCO).
+B6. **Seal.** `make build-fes-ramtest-100` over its 8 seeds, first pass,
+    with the pad check from stage A. All 8 missing is a fail and is
+    reported.
+B7. **Kits A and B.** The sealed package passes the byte preflight, the
+    full scan with zero errors and HPS DDR ports 0-2.
+B8. **Replay of the new seal** (reported, not a gate). `replay_sealed.py`'s
+    method with the fork's pad profile on DQ as well as `SDRAM_CLK`, for the
+    nextpnr view of the same window.
