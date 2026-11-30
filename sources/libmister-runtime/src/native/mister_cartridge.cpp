@@ -360,6 +360,9 @@ Error MisterCartridgeDriver::LoadCartridgeMedia(const std::vector<std::uint8_t>&
 	if (pce_external_sdram_) {
 		error = spi_.Exchange(kUserIoTarget, {0x31, 0x8001}, nullptr, deadline);
 		if (error.ok()) error = Status(true, deadline);
+		// Match MiSTer's default audio startup. AFILTER resets the
+		// shell audio pipeline and selects its default coefficients.
+		if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x39, 0}, nullptr, deadline);
 	}
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	// MiSTer identifies SMS slot 1 with the .SMS extension. Its file
