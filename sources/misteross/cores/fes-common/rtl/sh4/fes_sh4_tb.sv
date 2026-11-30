@@ -1,4 +1,4 @@
-module fes_sh4_tb;
+module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [9:0] unused_count_high;
     logic unused_ddt_ready, unused_device_valid, unused_device_write, unused_device_last;
     logic [1:0] unused_device_channel;
@@ -122,7 +122,8 @@ module fes_sh4_tb;
     logic check_warm_loop = 0, check_alias_load = 1;
 
     logic unused_restart_pending, unused_restart;
-    fes_sh4 #(.RESET_PC(0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(1)) dut (
+    fes_sh4 #(.RESET_PC(0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(1),
+              .ONE_HOT_STAGE(ONE_HOT_STAGE)) dut (
         .clk, .reset, .peripheral_restart_ready(1'b1),
         .peripheral_restart_pending(unused_restart_pending), .peripheral_restart(unused_restart), .standby(1'b0), .standby_ready(1'b0),
         .sleeping(unused_sleeping), .standby_wake(unused_standby_wake), .manual_reset(1'b0), .irq_level, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
@@ -133,7 +134,7 @@ module fes_sh4_tb;
     );
 
     logic [49:0] unused_holly_outputs;
-    fes_sh4_bram_system bram (
+    fes_sh4_bram_system #(.ONE_HOT_STAGE(ONE_HOT_STAGE)) bram (
         .ddt_valid(1'b0), .ddt_kind(2'b0), .ddt_command(64'b0), .ddt_ready(unused_ddt_ready),
         .device_valid(unused_device_valid), .device_write(unused_device_write), .device_last(unused_device_last),
         .device_channel(unused_device_channel), .device_mask(unused_device_mask),

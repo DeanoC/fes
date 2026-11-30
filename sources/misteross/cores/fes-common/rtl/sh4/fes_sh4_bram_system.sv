@@ -5,6 +5,7 @@ module fes_sh4_bram_system #(
     parameter bit EXTERNAL_MEMORY = 0,
     parameter bit INTERNAL_HOLLY = 0,
     parameter bit DOUBLE_CPU_CLOCK = 0,
+    parameter bit ONE_HOT_STAGE = 0,
     parameter logic [31:0] AICA_RTC_POWER_ON_SECONDS = 0
 ) (
     input  logic        clk, cpu_clk,
@@ -601,7 +602,8 @@ module fes_sh4_bram_system #(
     fes_sh7091 #(
         .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
         .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
-        .DOUBLE_CPU_CLOCK(DOUBLE_CPU_CLOCK), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION)
+        .DOUBLE_CPU_CLOCK(DOUBLE_CPU_CLOCK), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION),
+        .ONE_HOT_STAGE(ONE_HOT_STAGE)
     ) system_cpu (
         .clk, .cpu_clk, .reset, .bus_tick(EXTERNAL_MEMORY ? bus_tick : 1'b1),
         .watchdog_tick(EXTERNAL_MEMORY ? watchdog_tick : 1'b1), .watchdog_reset(unused_watchdog_reset),

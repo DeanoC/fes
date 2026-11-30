@@ -1,7 +1,8 @@
 module fes_sh4 #(
     parameter logic [31:0] RESET_PC = 32'ha000_0000,
     parameter logic [15:0] RESET_CCR = 16'b0,
-    parameter bit STOP_ON_RESET_EXCEPTION = 0
+    parameter bit STOP_ON_RESET_EXCEPTION = 0,
+    parameter bit ONE_HOT_STAGE = 0
 ) (
     input  logic        clk,
     input  logic        reset, manual_reset,
@@ -51,7 +52,19 @@ module fes_sh4 #(
                            FPU_DISABLED = 4'd11, SLOT_FPU_DISABLED = 4'd12, FPU_EXCEPTION = 4'd13;
     localparam logic [31:0] SR_MASK = 32'h7000_83f3;
 
-    stage_t stage;
+    localparam int STAGE_COUNT = int'(STOP) + 1;
+    typedef logic [(ONE_HOT_STAGE ? STAGE_COUNT : $bits(stage_t))-1:0] stage_bits_t;
+    stage_bits_t stage;
+
+    // The board can use registered stage selects on the feedback and
+    // write-enable paths. Both encodings advance on the same clock edge.
+    function automatic stage_bits_t stage_code(input stage_t value);
+        return ONE_HOT_STAGE ? stage_bits_t'(1) << value : stage_bits_t'(value);
+    endfunction
+
+    function automatic logic in_stage(input stage_bits_t current, input stage_t value);
+        return ONE_HOT_STAGE ? current[int'(value)] : current == stage_bits_t'(value);
+    endfunction
     logic [31:0] gpr [0:15];
     logic [31:0] gpr_storage [0:23];
     logic [31:0] pc, pr, delay_target, delay_branch_pc, pre_slot_pr;
@@ -168,13 +181,13 @@ module fes_sh4 #(
     end
 
     fes_sh4_integer integer_extra (
-        .clk, .capture(stage == DECODE), .ir, .recognized(alu_recognized), .use_r0(alu_r0),
+        .clk, .capture(in_stage(stage, DECODE)), .ir, .recognized(alu_recognized), .use_r0(alu_r0),
         .lhs(a), .rhs(b), .flags({sr[9:8], sr[0]}),
         .result(alu_result), .write_gpr(alu_write), .flag_mask(alu_flag_mask), .flag_value(alu_flag_value)
     );
 
     fes_sh4_multiplier multiplier (
-        .clk, .launch(stage == MUL_PRODUCTS), .sum_products(stage == MUL_SUM), .finish(stage == MUL_RESULT),
+        .clk, .launch(in_stage(stage, MUL_PRODUCTS)), .sum_products(in_stage(stage, MUL_SUM)), .finish(in_stage(stage, MUL_RESULT)),
         .word_operands(ir[15:12] == 4'h2 || (op == MAC && mac_word)),
         .signed_operands(ir[3:0] == 4'hd || ir[3:0] == 4'hf),
         .lhs(a), .rhs(b), .product
@@ -562,19 +575,19 @@ module fes_sh4 #(
                          fp_decoded == FLOAT_ARITH ? fpscr[19] :
                          ir[3:0] == 4'hd ? (ir[7:4] inside {4'h4, 4'h5}) && fpscr[19] : fpscr[20];
     always_comb begin
-        case (stage)
-            FP_VECTOR_LHS: fp_read_number = {ir[11:10], fp_vector_lane};
-            FP_VECTOR_RHS: fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_vector_row} :
+        unique case (1'b1)
+            in_stage(stage, FP_VECTOR_LHS): fp_read_number = {ir[11:10], fp_vector_lane};
+            in_stage(stage, FP_VECTOR_RHS): fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_vector_row} :
                                            {ir[9:8], fp_vector_lane};
-            FP_LHS: fp_read_number = fp_transfer == 7 ? 4'b0 : n;
-            FP_ADDEND: fp_read_number = n;
+            in_stage(stage, FP_LHS): fp_read_number = fp_transfer == 7 ? 4'b0 : n;
+            in_stage(stage, FP_ADDEND): fp_read_number = n;
             default: fp_read_number = ir[3:0] == 4'hd ? n : m;
         endcase
     end
     // These modes are consumed after decode, so their capture does not
     // need the shared exception and interrupt write-enable path.
     always_ff @(posedge clk) begin
-        if (stage == DECODE) begin
+        if (in_stage(stage, DECODE)) begin
             fp_pair <= dec_fp_pair;
             fp_transfer <= dec_fp_transfer;
         end
@@ -582,9 +595,9 @@ module fes_sh4 #(
     assign fp_vector_matrix = ir[4];
     assign fp_causes = op == FLOAT_TRIG ? 6'b1 :
                        op == FLOAT_VECTOR ? fp_vector_causes : fp_scalar_causes;
-    assign fp_write_number = stage == FP_VECTOR_WRITE ?
+    assign fp_write_number = in_stage(stage, FP_VECTOR_WRITE) ?
                              {ir[11:10], fp_vector_matrix ? fp_vector_row : 2'b11} : n;
-    assign fp_write_value = stage == FP_VECTOR_WRITE ? {32'b0, fp_vector_value[fp_vector_row]} : fp_result;
+    assign fp_write_value = in_stage(stage, FP_VECTOR_WRITE) ? {32'b0, fp_vector_value[fp_vector_row]} : fp_result;
     assign fp_system = (ir[7:4] inside {4'h5, 4'h6}) &&
                        ((ir[15:12] == 4'h0 && ir[3:0] == 4'ha) ||
                         (ir[15:12] == 4'h4 && (ir[3:0] inside {4'h2, 4'h6, 4'ha})));
@@ -618,28 +631,28 @@ module fes_sh4 #(
                                (fp_decoded == FLOAT_OP && ir[3:0] == 4'hd &&
                                 ((ir[7:4] inside {4'h8, 4'h9, 4'hf}) ||
                                  ((ir[7:4] inside {4'h4, 4'h5}) && n[0])))));
-    assign fp_write_register = stage == FP_VECTOR_WRITE || (stage == COMMIT && ((op == LOAD && fp_mem) || op == FLOAT_TRIG ||
+    assign fp_write_register = in_stage(stage, FP_VECTOR_WRITE) || (in_stage(stage, COMMIT) && ((op == LOAD && fp_mem) || op == FLOAT_TRIG ||
                                (op == FLOAT_ARITH && !fp_compare && !fp_to_fpul) ||
                                (op == FLOAT_OP && !(ir[3:0] == 4'hd && (ir[7:4] inside {4'h1, 4'hf})))));
-    assign fp_write_fpul = stage == COMMIT && (fp_to_fpul || (op == FLOAT_OP && ir[7:0] == 8'h1d) ||
+    assign fp_write_fpul = in_stage(stage, COMMIT) && (fp_to_fpul || (op == FLOAT_OP && ir[7:0] == 8'h1d) ||
                            (fp_system && ir[7:4] == 4'h5 && ((op == LDS) || (op == LOAD && sys_load))));
-    assign fp_write_fpscr = stage == COMMIT && fp_system && ir[7:4] == 4'h6 &&
+    assign fp_write_fpscr = in_stage(stage, COMMIT) && fp_system && ir[7:4] == 4'h6 &&
                             ((op == LDS) || (op == LOAD && sys_load));
     assign fp_system_value = fp_to_fpul ? fp_result[31:0] : op == FLOAT_OP ? fp_source[31:0] : op == LDS ? a : wb_value;
 
     fes_sh4_fpu_regs fpu_regs (
         .clk, .reset(core_reset), .read_number(fp_read_number), .read_pair(dec_fp_pair), .read_value(fp_read_value),
-        .read_other_bank(stage == FP_VECTOR_RHS && fp_vector_matrix),
+        .read_other_bank(in_stage(stage, FP_VECTOR_RHS) && fp_vector_matrix),
         .write_register(fp_write_register), .write_number(fp_write_number), .write_pair(fp_pair), .write_value(fp_write_value),
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
-        .change_bank(stage == COMMIT && op == FLOAT_OP && ir == 16'hfbfd),
-        .change_size(stage == COMMIT && op == FLOAT_OP && ir == 16'hf3fd),
-        .update_exceptions(stage == FP_RETIRE), .causes(fp_causes),
+        .change_bank(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hfbfd),
+        .change_size(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hf3fd),
+        .update_exceptions(in_stage(stage, FP_RETIRE)), .causes(fp_causes),
         .system_value(fp_system_value), .fpul, .fpscr
     );
 
     fes_sh4_fp_arithmetic fp_arithmetic (
-        .clk, .reset(core_reset), .start(stage == FP_START && op == FLOAT_ARITH), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
+        .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_ARITH), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
         .multiply(ir[3:0] == 4'h2), .divide(ir[3:0] == 4'h3), .square_root(ir[7:0] == 8'h6d),
         .reciprocal_root(ir[7:0] == 8'h7d), .transfer(fp_transfer),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]), .lhs(fp_lhs), .rhs(fp_source), .addend(fp_addend),
@@ -647,14 +660,14 @@ module fes_sh4 #(
     );
 
     fes_sh4_fp_dot fp_dot (
-        .clk, .reset(core_reset), .start(stage == FP_START && op == FLOAT_VECTOR), .lane(fp_vector_lane),
+        .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_VECTOR), .lane(fp_vector_lane),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]),
         .lhs(fp_lhs[31:0]), .rhs(fp_source[31:0]),
         .done(fp_dot_done), .value(fp_dot_value), .causes(fp_dot_causes)
     );
 
     fes_sh4_fsca fp_trig (
-        .clk, .reset(core_reset), .start(stage == FP_START && op == FLOAT_TRIG),
+        .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_TRIG),
         .toward_zero(fpscr[0]), .angle(fpul[15:0]), .done(fp_trig_done), .value(fp_trig_value)
     );
 
@@ -669,12 +682,12 @@ module fes_sh4 #(
         exception_cause = 4'b0;
         address_exception = 1'b0;
         fault_address = pc;
-        case (stage)
-            ISSUE: begin
+        unique case (1'b1)
+            in_stage(stage, ISSUE): begin
                 exception_cause = fetch_issue_cause;
                 address_exception = pc[0] || bad_fetch_region;
             end
-            EXECUTE: begin
+            in_stage(stage, EXECUTE): begin
                 if (fp_instruction && sr[15])
                     exception_cause = in_slot ? SLOT_FPU_DISABLED : FPU_DISABLED;
                 else if (op == BAD || (!supervisor && privileged_op) ||
@@ -687,22 +700,22 @@ module fes_sh4 #(
                 end else if (op == TRAPA)
                     exception_cause = TRAP;
             end
-            FP_RETIRE: if (fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) ||
+            in_stage(stage, FP_RETIRE): if (fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) ||
                            fp_completion_trap)
                 exception_cause = FPU_EXCEPTION;
-            MAC_READ: if (!mac_second && (mac_second_addr[0] || (!mac_word && mac_second_addr[1]))) begin
+            in_stage(stage, MAC_READ): if (!mac_second && (mac_second_addr[0] || (!mac_word && mac_second_addr[1]))) begin
                 exception_cause = DATA_ALIGN;
                 address_exception = 1'b1;
                 fault_address = mac_second_addr;
             end
-            DATA_TRANSLATE: if (!plain_prefetch && (bad_data_region ||
+            in_stage(stage, DATA_TRANSLATE): if (!plain_prefetch && (bad_data_region ||
                 ((mmu_register || ccn_status_register || ccr_register || qacr_register || mmu_array || cache_array) && size != LONGWORD) ||
                 (sq_region && (!sq_store && op != PREF || (!mmu_enabled && !supervisor && sqmd))))) begin
                 exception_cause = ADDRESS_ERROR;
                 address_exception = 1'b1;
                 fault_address = {area7_access ? area7_virtual_addr : data_addr, data_addr_lane};
             end
-            DATA_TLB_WAIT: if (mmu_response && !plain_prefetch) begin
+            in_stage(stage, DATA_TLB_WAIT): if (mmu_response && !plain_prefetch) begin
                 exception_cause = cache_assoc && mmu_fault != TLB_MULTIPLE ? 4'b0 : mmu_fault;
                 if (sq_region && mmu_fault == 0 && !supervisor && sqmd) begin
                     exception_cause = ADDRESS_ERROR;
@@ -718,10 +731,10 @@ module fes_sh4 #(
             SLOT_ILLEGAL:      exception_event = 12'h1a0;
             FETCH_ALIGN:       exception_event = 12'h0e0;
             DATA_ALIGN,
-            ADDRESS_ERROR:     exception_event = stage != ISSUE && is_store ? 12'h100 : 12'h0e0;
-            TLB_MISS:          exception_event = stage != ISSUE && is_store ? 12'h060 : 12'h040;
+            ADDRESS_ERROR:     exception_event = !in_stage(stage, ISSUE) && is_store ? 12'h100 : 12'h0e0;
+            TLB_MISS:          exception_event = !in_stage(stage, ISSUE) && is_store ? 12'h060 : 12'h040;
             TLB_MULTIPLE:      exception_event = 12'h140;
-            TLB_PROTECT:       exception_event = stage != ISSUE && is_store ? 12'h0c0 : 12'h0a0;
+            TLB_PROTECT:       exception_event = !in_stage(stage, ISSUE) && is_store ? 12'h0c0 : 12'h0a0;
             TLB_INITIAL_WRITE: exception_event = 12'h080;
             TRAP:              exception_event = 12'h160;
             FPU_DISABLED:      exception_event = 12'h800;
@@ -742,10 +755,10 @@ module fes_sh4 #(
 
     // Acknowledge between instructions, after any delayed branch slot and
     // after an outstanding instruction translation has supplied its result.
-    assign sleeping = stage == ASLEEP;
+    assign sleeping = in_stage(stage, ASLEEP);
     assign standby_wake = standby && interrupt_pending;
     assign nmi_edge = nmi && !nmi_previous;
-    assign nmi_ready = (nmi_pending || nmi_edge) && (!sr[28] || nmi_while_blocked || stage == ASLEEP);
+    assign nmi_ready = (nmi_pending || nmi_edge) && (!sr[28] || nmi_while_blocked || in_stage(stage, ASLEEP));
     assign irq_unmasked = irq_level > sr[7:4];
     assign irq_ready = (!sr[28] || standby) && irq_unmasked;
     assign interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_ready);
@@ -755,12 +768,12 @@ module fes_sh4 #(
     assign sleep_interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_unmasked);
     assign take_interrupt = !ubc_wait && !ubc_trap &&
                             ((sleeping && sleep_interrupt_pending && (!standby || standby_ready)) ||
-                             (stage == ISSUE && interrupt_pending && fetch_issue_cause == 0));
+                             (in_stage(stage, ISSUE) && interrupt_pending && fetch_issue_cause == 0));
 
     // These instructions serialize fetch at retirement. Decode them before
     // entering the execution and memory stages.
     always_ff @(posedge clk) begin
-        if (stage == DECODE) begin
+        if (in_stage(stage, DECODE)) begin
             casez (ir)
                 16'h001b, 16'h0038, 16'h4?0e, 16'h4?07: serialize_fetch <= 1'b1;
                 default: serialize_fetch <= 1'b0;
@@ -768,15 +781,15 @@ module fes_sh4 #(
         end
     end
 
-    assign redirect = stage == COMMIT && fetch_pc != next_pc;
-    assign privilege_write = stage == COMMIT && writes_sr;
-    assign mmu_ldtlb = stage == COMMIT && op == LDTLB;
+    assign redirect = in_stage(stage, COMMIT) && fetch_pc != next_pc;
+    assign privilege_write = in_stage(stage, COMMIT) && writes_sr;
+    assign mmu_ldtlb = in_stage(stage, COMMIT) && op == LDTLB;
     assign bad_fetch_region = (!fetch_supervisor && fetch_pc[31]) || fetch_pc[31:29] == 3'b111 ||
                               (oc_enable && oc_ram_mode && fetch_pc[31:26] == 6'b011111);
     assign sq_region = data_addr[31:26] == 6'b111000;
     assign plain_prefetch = op == PREF && !sq_region;
     assign sq_store = ordinary_store && (size inside {LONGWORD, QUADWORD});
-    assign sq_request = stage == SQ_SEND;
+    assign sq_request = in_stage(stage, SQ_SEND);
     assign mem_sq = bus_sq;
     assign bad_data_region = !supervisor && data_addr[31] && !sq_region && !area7_access;
     logic ubc_enabled, ubc_selected, ubc_rvalid, ubc_dbr;
@@ -790,19 +803,19 @@ module fes_sh4 #(
 
     // Observe the architectural PC, never a speculative cache lookup.
     // Check a delayed branch's slot before the branch changes registers.
-    assign ubc_probe_pc = ubc_enabled && stage == ISSUE && !ubc_checked && (in_slot || !ubc_after);
-    assign ubc_probe_slot = ubc_enabled && stage == EXECUTE && control && delayed &&
+    assign ubc_probe_pc = ubc_enabled && in_stage(stage, ISSUE) && !ubc_checked && (in_slot || !ubc_after);
+    assign ubc_probe_slot = ubc_enabled && in_stage(stage, EXECUTE) && control && delayed &&
                             op != RTE && !ubc_checked;
     assign ubc_wait = ubc_probe_pc || ubc_probe_slot;
     assign ubc_management = cache_maintenance || op == PREF;
-    assign ubc_access = (stage == DATA_TRANSLATE && ubc_management && exception_cause == 0) ||
-                        (stage == DATA_WAIT && data_complete && !ic_array && !ubc_selected && !ubc_management);
-    assign ubc_retired_matches = stage == COMMIT ? ubc_pending_matches | ubc_matches : 2'b0;
-    assign ubc_trap = !sr[28] && (ubc_before || (ubc_after && stage == ISSUE && !in_slot));
+    assign ubc_access = (in_stage(stage, DATA_TRANSLATE) && ubc_management && exception_cause == 0) ||
+                        (in_stage(stage, DATA_WAIT) && data_complete && !ic_array && !ubc_selected && !ubc_management);
+    assign ubc_retired_matches = in_stage(stage, COMMIT) ? ubc_pending_matches | ubc_matches : 2'b0;
+    assign ubc_trap = !sr[28] && (ubc_before || (ubc_after && in_stage(stage, ISSUE) && !in_slot));
 
     fes_sh7091_ubc ubc (
         .clk, .reset(reset || peripheral_restart), .power_reset(reset && !manual_reset),
-        .request(stage == DATA_TRANSLATE && exception_cause == 0 && !plain_prefetch),
+        .request(in_stage(stage, DATA_TRANSLATE) && exception_cause == 0 && !plain_prefetch),
         .address(data_addr), .rmask(operand_read_mask), .wstrb(data_wstrb), .wdata(data_wdata),
         .selected(ubc_selected), .rvalid(ubc_rvalid), .rdata(ubc_rdata),
         .observed(ubc_wait || ubc_operand_valid), .allow_pre(!in_slot), .allow_post(!ubc_probe_slot),
@@ -816,7 +829,7 @@ module fes_sh4 #(
     );
 
     always_ff @(posedge clk) begin
-        if (core_reset || stage == EXCEPTION) begin
+        if (core_reset || in_stage(stage, EXCEPTION)) begin
             ubc_checked <= 0;
             ubc_before <= 0;
             ubc_after <= 0;
@@ -825,21 +838,21 @@ module fes_sh4 #(
         end else begin
             if (ubc_wait)
                 ubc_checked <= 1;
-            else if (stage != ISSUE || fetch_consume || take_interrupt || exception_cause != 0)
+            else if (!in_stage(stage, ISSUE) || fetch_consume || take_interrupt || exception_cause != 0)
                 ubc_checked <= 0;
             ubc_before <= ubc_pre_hit;
-            if (stage == COMMIT)
+            if (in_stage(stage, COMMIT))
                 ubc_after <= ubc_after || ubc_commit_hit;
-            if (ubc_trap || (ubc_after && stage == ISSUE && !in_slot))
+            if (ubc_trap || (ubc_after && in_stage(stage, ISSUE) && !in_slot))
                 ubc_after <= 0;
-            if (exception_cause != 0 || take_interrupt || ubc_trap || stage == COMMIT)
+            if (exception_cause != 0 || take_interrupt || ubc_trap || in_stage(stage, COMMIT))
                 ubc_pending_matches <= 0;
             else
                 ubc_pending_matches <= ubc_pending_matches | ubc_matches;
 
-            if (stage == EXECUTE && !ubc_wait)
+            if (in_stage(stage, EXECUTE) && !ubc_wait)
                 ubc_virtual_addr <= effective_addr;
-            if (stage == MAC_READ && !mac_second)
+            if (in_stage(stage, MAC_READ) && !mac_second)
                 ubc_virtual_addr <= mac_second_addr;
             ubc_operand_valid <= ubc_enabled && ubc_access;
             if (ubc_access) begin
@@ -854,13 +867,13 @@ module fes_sh4 #(
     assign fetch_mapped = mmu_enabled && (!fetch_pc[31] || fetch_pc[31:29] == 3'b110);
     assign data_mapped = mmu_enabled && !operand_ram && (!data_addr[31] || data_addr[31:29] == 3'b110 || sq_region);
     assign fetch_cacheable = ic_enable && (fetch_mapped ? fetch_page_cacheable : fetch_pc[31:29] != 3'b101);
-    assign fetch_lookup = stage != STOP && stage != EXCEPTION && stage != ASLEEP && !fetch_pc[0] && !bad_fetch_region && !ic_array_active &&
-                          (fetch_mapped ? fetch_tlb_valid : fetch_cacheable || stage == ISSUE);
+    assign fetch_lookup = !in_stage(stage, STOP) && !in_stage(stage, EXCEPTION) && !in_stage(stage, ASLEEP) && !fetch_pc[0] && !bad_fetch_region && !ic_array_active &&
+                          (fetch_mapped ? fetch_tlb_valid : fetch_cacheable || in_stage(stage, ISSUE));
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
                          privilege_write || exception_cause != 0 || take_interrupt || ubc_trap ||
-                         (stage == COMMIT && op == SLEEP) || stage == EXCEPTION || stage == STOP;
-    assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((stage == ISSUE && fetch_issue_cause == 0 && !interrupt_pending) ||
-                                           (stage == COMMIT && !ubc_enabled && !redirect && !serialize_fetch &&
+                         (in_stage(stage, COMMIT) && op == SLEEP) || in_stage(stage, EXCEPTION) || in_stage(stage, STOP);
+    assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((in_stage(stage, ISSUE) && fetch_issue_cause == 0 && !interrupt_pending) ||
+                                           (in_stage(stage, COMMIT) && !ubc_enabled && !redirect && !serialize_fetch &&
                                             !irq_ready && !nmi_ready));
     assign store_accepted = mem_valid && mem_ready && mem_wstrb != 0;
 
@@ -871,34 +884,34 @@ module fes_sh4 #(
     assign ic_array = cache_array && !data_addr[26];
     assign cache_data_array = data_addr[24];
     assign cache_assoc = cache_array && !cache_data_array && data_addr[3] && is_store;
-    assign ic_array_active = ic_array && (stage inside {DATA_TRANSLATE, DATA_TLB_WAIT, DATA_REQ, DATA_WAIT});
-    assign cache_array_barrier = stage == DATA_TRANSLATE && ic_array && !plain_prefetch;
+    assign ic_array_active = ic_array && (in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_TLB_WAIT) || in_stage(stage, DATA_REQ) || in_stage(stage, DATA_WAIT));
+    assign cache_array_barrier = in_stage(stage, DATA_TRANSLATE) && ic_array && !plain_prefetch;
     assign mmu_array = data_addr[31:24] inside {8'hf2, 8'hf3, 8'hf6, 8'hf7};
-    assign mmu_array_write = stage == DATA_TLB_WAIT && mmu_response && mmu_array && is_store;
+    assign mmu_array_write = in_stage(stage, DATA_TLB_WAIT) && mmu_response && mmu_array && is_store;
     assign qacr_register = data_addr[31:3] == 29'h1fe0_0007;
     assign operand_ram = oc_enable && oc_ram_mode && data_addr[31:26] == 6'b011111;
     assign ccr_register = data_addr == 30'h3fc0_0007;
-    assign ccr_write = stage == DATA_TRANSLATE && !bad_data_region && ccr_register &&
+    assign ccr_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && ccr_register &&
                        size == LONGWORD && is_store;
     assign ccn_status_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
                             (mmu_register_index inside {4'd8, 4'd9, 4'd10, 4'd12});
-    assign mmu_reg_write = stage == DATA_TRANSLATE && !bad_data_region && mmu_register &&
+    assign mmu_reg_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && mmu_register &&
                            size == LONGWORD && is_store;
-    assign mmu_request = (stage == DATA_TRANSLATE && !bad_data_region &&
+    assign mmu_request = (in_stage(stage, DATA_TRANSLATE) && !bad_data_region &&
                           ((mmu_array || (cache_assoc && mmu_enabled)) ? size == LONGWORD : data_mapped) &&
                           (!plain_prefetch || oc_enable) && (!sq_region || sq_store || op == PREF)) ||
-                         (stage == ISSUE && fetch_mapped && !fetch_tlb_pending && !fetch_tlb_valid && !take_interrupt && !ubc_wait && !ubc_trap &&
+                         (in_stage(stage, ISSUE) && fetch_mapped && !fetch_tlb_pending && !fetch_tlb_valid && !take_interrupt && !ubc_wait && !ubc_trap &&
                           !bad_fetch_region && !fetch_pc[0]);
-    assign mmu_va = stage != DATA_TRANSLATE ? fetch_pc :
+    assign mmu_va = !in_stage(stage, DATA_TRANSLATE) ? fetch_pc :
                     cache_assoc ? {data_wdata[31:10], 10'b0} : {data_addr, data_addr_lane};
 
     fes_sh4_mmu mmu (
         .clk, .reset(core_reset), .preserve_fault(peripheral_restart && !reset), .request(mmu_request), .ready(mmu_ready),
-        .instruction(stage == ISSUE || (stage == DATA_TRANSLATE && cache_assoc && ic_array)),
-        .array_access(stage == DATA_TRANSLATE && mmu_array), .tag_probe(stage == DATA_TRANSLATE && cache_assoc),
-        .write(stage == DATA_TRANSLATE && is_store),
-        .quiet(stage == DATA_TRANSLATE && (plain_prefetch || cache_assoc)), .sqmd,
-        .supervisor(stage == ISSUE ? fetch_supervisor : supervisor),
+        .instruction(in_stage(stage, ISSUE) || (in_stage(stage, DATA_TRANSLATE) && cache_assoc && ic_array)),
+        .array_access(in_stage(stage, DATA_TRANSLATE) && mmu_array), .tag_probe(in_stage(stage, DATA_TRANSLATE) && cache_assoc),
+        .write(in_stage(stage, DATA_TRANSLATE) && is_store),
+        .quiet(in_stage(stage, DATA_TRANSLATE) && (plain_prefetch || cache_assoc)), .sqmd,
+        .supervisor(in_stage(stage, ISSUE) ? fetch_supervisor : supervisor),
         .address_exception, .fault_address, .virtual_addr(mmu_va), .response(mmu_response), .physical_addr(mmu_pa),
         .cacheable(mmu_cacheable), .write_through(mmu_write_through), .fault(mmu_fault), .enabled(mmu_enabled),
         .reg_select(mmu_register_index), .reg_write(mmu_reg_write), .reg_wdata(data_wdata),
@@ -909,7 +922,7 @@ module fes_sh4 #(
         .clk, .reset(core_reset), .flush(fetch_flush), .invalidate_all(ccr_write && data_wdata[11]),
         .invalidate(store_accepted), .invalidate_index(bus_ic_index),
         .lookup(fetch_lookup), .lookup_pc(fetch_mapped ? physical_fetch_pc : fetch_pc), .lookup_index({ic_index_mode ? fetch_pc[25] : fetch_pc[12], fetch_pc[11:5]}),
-        .array_request(stage == DATA_REQ && ic_array), .array_data(cache_data_array),
+        .array_request(in_stage(stage, DATA_REQ) && ic_array), .array_data(cache_data_array),
         .array_assoc(cache_assoc), .array_write(is_store), .array_address(data_index[12:2]),
         .array_wdata(data_wdata), .array_ready(ic_array_ready), .array_complete(ic_array_complete),
         .array_rdata(ic_array_rdata), .cacheable(fetch_cacheable),
@@ -919,7 +932,7 @@ module fes_sh4 #(
     );
 
     fes_sh4_dcache dcache (
-        .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(stage == DATA_REQ && !ic_array), .ready(data_ready),
+        .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(in_stage(stage, DATA_REQ) && !ic_array), .ready(data_ready),
         .address(data_addr), .index(dc_index),
         .array_access(cache_array || operand_ram), .array_data(cache_data_array || operand_ram), .array_assoc(cache_assoc), .address_cacheable(data_cacheable), .address_copyback(data_copyback),
         .purge_before_read(op == TAS), .maintenance(cache_command), .allocate_without_read(op == MOVCA),
@@ -935,7 +948,7 @@ module fes_sh4 #(
     assign mem_valid = !reset && bus_state == BUS_SEND;
     assign data_bus_ready = mem_valid && mem_ready && !bus_fetch && !bus_sq;
     assign data_bus_response = bus_state == BUS_REPLY && mem_rvalid && !bus_fetch && !bus_sq;
-    assign fetch_read_ready = bus_state == BUS_IDLE && !data_bus_request && !(stage inside {SQ_WORD, SQ_SEND}) && !mem_lock;
+    assign fetch_read_ready = bus_state == BUS_IDLE && !data_bus_request && !(in_stage(stage, SQ_WORD) || in_stage(stage, SQ_SEND)) && !mem_lock;
     assign fetch_response = bus_state == BUS_REPLY && mem_rvalid && bus_fetch;
     assign load_word = data_read_word >> {data_addr_lane, 3'b000};
     always_comb begin
@@ -1014,7 +1027,7 @@ module fes_sh4 #(
         if (core_reset) begin
             restart_pending <= 1'b0;
             peripheral_restart_pending <= 1'b0;
-            stage <= ISSUE;
+            stage <= stage_code(ISSUE);
             qacr[0] <= '0;
             qacr[1] <= '0;
             {ic_enable, p1_copyback, direct_write_through, oc_enable} <= {RESET_CCR[8], RESET_CCR[2:0]};
@@ -1067,19 +1080,19 @@ module fes_sh4 #(
 
             if (fetch_flush || fetch_consume)
                 fetch_tlb_valid <= 1'b0;
-            else if (stage == ISSUE && fetch_tlb_pending && mmu_response && mmu_fault == 0) begin
+            else if (in_stage(stage, ISSUE) && fetch_tlb_pending && mmu_response && mmu_fault == 0) begin
                 physical_fetch_pc <= mmu_pa;
                 fetch_page_cacheable <= mmu_cacheable;
                 fetch_tlb_valid <= 1'b1;
             end
-            if (stage == ISSUE) begin
+            if (in_stage(stage, ISSUE)) begin
                 if (mmu_request && mmu_ready)
                     fetch_tlb_pending <= 1'b1;
                 else if (mmu_response)
                     fetch_tlb_pending <= 1'b0;
             end
 
-            if (stage == EXCEPTION) begin
+            if (in_stage(stage, EXCEPTION)) begin
                 // Acceptance stopped retirement. The faulting context is
                 // still live, with the entry type and vector now registered.
                 ssr <= sr;
@@ -1094,13 +1107,13 @@ module fes_sh4 #(
                 in_slot <= 0;
                 pc <= vector_pc;
                 fetch_pc <= vector_pc;
-                stage <= ISSUE;
+                stage <= stage_code(ISSUE);
             end else if (ubc_trap) begin
                 expevt <= 12'h1e0;
                 exception_from_trap <= 0;
                 exception_from_debug <= 1;
                 vector_pc <= ubc_dbr ? dbr : vbr + 32'h100;
-                stage <= EXCEPTION;
+                stage <= stage_code(EXCEPTION);
             end else if (!ubc_wait && (exception_cause != 0 || take_interrupt)) begin
                 if (take_interrupt)
                     intevt <= nmi_ready ? 12'h1c0 : irq_event;
@@ -1111,7 +1124,7 @@ module fes_sh4 #(
                     exception_from_debug <= 0;
                     vector_pc <= vbr + (take_interrupt ? 32'h600 :
                                         exception_cause == TLB_MISS ? 32'h400 : 32'h100);
-                    stage <= EXCEPTION;
+                    stage <= stage_code(EXCEPTION);
                 end else begin
                     if (STOP_ON_RESET_EXCEPTION) begin
                         fault <= exception_cause;
@@ -1120,12 +1133,12 @@ module fes_sh4 #(
                         restart_pending <= 1'b1;
                         peripheral_restart_pending <= exception_cause == TLB_MULTIPLE;
                     end
-                    stage <= STOP;
+                    stage <= stage_code(STOP);
                 end
-            end else case (stage)
-                ISSUE: if (fetch_consume)
-                    stage <= DECODE;
-                DECODE: begin
+            end else unique case (1'b1)
+                in_stage(stage, ISSUE): if (fetch_consume)
+                    stage <= stage_code(DECODE);
+                in_stage(stage, DECODE): begin
                     op <= fp_format_error ? BAD : decoded;
                     fp_instruction <= fp_opcode;
                     trap_imm <= ir[7:0];
@@ -1146,9 +1159,9 @@ module fes_sh4 #(
                            dec_control_transfer && dec_control_reg == CR_BANK && (decoded inside {LDC, LOAD}) ?
                                {1'b0, ir[6:4]} : dest_r0 ? 4'd0 : n;
                     base_reg <= decoded == LOAD && !dec_sys_load && !dec_control_transfer ? m : n;
-                    stage <= EXECUTE;
+                    stage <= stage_code(EXECUTE);
                 end
-                EXECUTE: if (!ubc_wait) begin
+                in_stage(stage, EXECUTE): if (!ubc_wait) begin
                     next_pc <= in_slot ? delay_target : control && taken && !delayed ? target : pc + 32'd2;
                     start_slot <= control && delayed;
                     if (control && delayed)
@@ -1176,77 +1189,77 @@ module fes_sh4 #(
                             WORD: data_wstrb <= ordinary_store ? 4'b0011 << effective_addr[1:0] : 4'b0;
                             default: data_wstrb <= ordinary_store ? 4'b1111 : 4'b0;
                         endcase
-                        stage <= DATA_TRANSLATE;
+                        stage <= stage_code(DATA_TRANSLATE);
                     end else if (op == FLOAT_OP) begin
-                        stage <= FP_RESULT;
+                        stage <= stage_code(FP_RESULT);
                     end else if (op == FLOAT_VECTOR) begin
                         fp_vector_lane <= 0;
                         fp_vector_row <= 0;
                         fp_vector_causes <= 0;
-                        stage <= FP_VECTOR_LHS;
+                        stage <= stage_code(FP_VECTOR_LHS);
                     end else if (op == FLOAT_TRIG) begin
-                        stage <= FP_START;
+                        stage <= stage_code(FP_START);
                     end else if (op == FLOAT_ARITH) begin
-                        stage <= FP_LHS;
+                        stage <= stage_code(FP_LHS);
                     end else if (op == INTEGER) begin
-                        stage <= INTEGER_RESULT;
+                        stage <= stage_code(INTEGER_RESULT);
                     end else if (op == MULTIPLY) begin
-                        stage <= MUL_PRODUCTS;
+                        stage <= stage_code(MUL_PRODUCTS);
                     end else begin
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                     end
                 end
-                FP_LHS: begin
+                in_stage(stage, FP_LHS): begin
                     fp_lhs <= (fp_transfer inside {3'd3, 3'd5}) ? {32'b0, fpul} : fp_read_value;
-                    stage <= fp_transfer == 7 ? FP_ADDEND : FP_START;
+                    stage <= fp_transfer == 7 ? stage_code(FP_ADDEND) : stage_code(FP_START);
                 end
-                FP_ADDEND: begin
+                in_stage(stage, FP_ADDEND): begin
                     fp_addend <= fp_read_value[31:0];
-                    stage <= FP_START;
+                    stage <= stage_code(FP_START);
                 end
-                FP_VECTOR_LHS: begin
+                in_stage(stage, FP_VECTOR_LHS): begin
                     fp_lhs <= fp_read_value;
-                    stage <= FP_VECTOR_RHS;
+                    stage <= stage_code(FP_VECTOR_RHS);
                 end
-                FP_VECTOR_RHS: begin
+                in_stage(stage, FP_VECTOR_RHS): begin
                     fp_source <= fp_read_value;
-                    stage <= FP_START;
+                    stage <= stage_code(FP_START);
                 end
-                FP_START: stage <= FP_WAIT;
-                FP_WAIT: begin
+                in_stage(stage, FP_START): stage <= stage_code(FP_WAIT);
+                in_stage(stage, FP_WAIT): begin
                     if (op == FLOAT_VECTOR) begin
                         if (fp_dot_done) begin
                             fp_vector_lane <= fp_vector_lane + 2'd1;
-                            stage <= FP_VECTOR_LHS;
+                            stage <= stage_code(FP_VECTOR_LHS);
                             if (fp_vector_lane == 3) begin
                                 fp_vector_value[fp_vector_row] <= fp_dot_value;
                                 fp_vector_causes <= fp_vector_causes | fp_dot_causes;
                                 fp_vector_row <= fp_vector_row + 2'd1;
                                 if (!fp_vector_matrix || fp_vector_row == 3)
-                                    stage <= FP_RETIRE;
+                                    stage <= stage_code(FP_RETIRE);
                             end
                         end
                     end else if (op == FLOAT_TRIG) begin
                         if (fp_trig_done) begin
                             fp_result <= fp_trig_value;
-                            stage <= FP_RETIRE;
+                            stage <= stage_code(FP_RETIRE);
                         end
                     end else if (fp_arith_done) begin
                         fp_result <= fp_arith_value;
-                        stage <= FP_RETIRE;
+                        stage <= stage_code(FP_RETIRE);
                     end
                 end
-                FP_RETIRE: begin
+                in_stage(stage, FP_RETIRE): begin
                     fp_vector_row <= 0;
-                    stage <= op == FLOAT_VECTOR ? FP_VECTOR_WRITE : COMMIT;
+                    stage <= op == FLOAT_VECTOR ? stage_code(FP_VECTOR_WRITE) : stage_code(COMMIT);
                 end
-                FP_VECTOR_WRITE: begin
+                in_stage(stage, FP_VECTOR_WRITE): begin
                     // Read all sources and resolve exceptions before publishing any row.
                     fp_vector_row <= fp_vector_row + 2'd1;
                     if (!fp_vector_matrix || fp_vector_row == 3)
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                 end
-                FP_RESULT: begin
+                in_stage(stage, FP_RESULT): begin
                     fp_result <= fp_source;
                     if (ir[3:0] == 4'hd) begin
                         case (ir[7:4])
@@ -1260,27 +1273,27 @@ module fes_sh4 #(
                             default: ;
                         endcase
                     end
-                    stage <= COMMIT;
+                    stage <= stage_code(COMMIT);
                 end
-                FP_SECOND: begin
+                in_stage(stage, FP_SECOND): begin
                     data_addr <= data_addr + 30'd1;
                     data_index[2] <= 1'b1;
                     dc_index[2] <= 1'b1;
                     data_wdata <= fp_source[63:32];
                     fp_second <= 1'b1;
-                    stage <= sq_region ? SQ_ACCESS : DATA_REQ;
+                    stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
                 end
-                INTEGER_RESULT: begin
+                in_stage(stage, INTEGER_RESULT): begin
                     wb_value <= alu_result;
                     wb_gpr <= alu_write;
                     wb_t <= alu_flag_mask[0];
                     wb_t_value <= alu_flag_value[0];
-                    stage <= COMMIT;
+                    stage <= stage_code(COMMIT);
                 end
-                MUL_PRODUCTS: stage <= MUL_SUM;
-                MUL_SUM: stage <= MUL_RESULT;
-                MUL_RESULT: stage <= op == MAC ? MAC_LOW : COMMIT;
-                MAC_READ: begin
+                in_stage(stage, MUL_PRODUCTS): stage <= stage_code(MUL_SUM);
+                in_stage(stage, MUL_SUM): stage <= stage_code(MUL_RESULT);
+                in_stage(stage, MUL_RESULT): stage <= op == MAC ? stage_code(MAC_LOW) : stage_code(COMMIT);
+                in_stage(stage, MAC_READ): begin
                     if (!mac_second) begin
                         a <= wb_value;
                         {data_addr, data_addr_lane} <= mac_second_addr;
@@ -1289,18 +1302,18 @@ module fes_sh4 #(
                         data_va25 <= mac_second_addr[25];
                         offset <= mac_second_addr + (32'd1 << size);
                         mac_second <= 1'b1;
-                        stage <= DATA_TRANSLATE;
+                        stage <= stage_code(DATA_TRANSLATE);
                     end else begin
                         b <= wb_value;
-                        stage <= MUL_PRODUCTS;
+                        stage <= stage_code(MUL_PRODUCTS);
                     end
                 end
-                MAC_LOW: begin
+                in_stage(stage, MAC_LOW): begin
                     mac_low_sum <= {1'b0, macl} + {1'b0, product[31:0]};
                     mac_word_signs <= {macl[31], product[31]};
-                    stage <= MAC_HIGH;
+                    stage <= stage_code(MAC_HIGH);
                 end
-                MAC_HIGH: begin
+                in_stage(stage, MAC_HIGH): begin
                     mac_high_sum <= mac_addend_hi + mac_product_hi + {32'b0, mac_low_sum[32]};
                     if (n == m)
                         writeback_base <= offset;
@@ -1308,32 +1321,32 @@ module fes_sh4 #(
                         wb_value <= offset;
                         wb_gpr <= 1'b1;
                     end
-                    stage <= COMMIT;
+                    stage <= stage_code(COMMIT);
                 end
-                DATA_TRANSLATE: begin
+                in_stage(stage, DATA_TRANSLATE): begin
                     // In RAM mode, entry bit 7 separates the cache and RAM
                     // halves. The index MSB still selects either half's bank.
                     dc_index <= cache_array ? data_index :
                                 {oc_index_mode ? data_va25 : data_index[13],
                                  oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
                     if (operand_ram && (plain_prefetch || cache_command != 0))
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                     else if (plain_prefetch && (!oc_enable || bad_data_region ||
                                           (data_addr[31:29] inside {3'b101, 3'b111}))) begin
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                     end else if (cache_array) begin
                         if (!cache_assoc || !mmu_enabled)
-                            stage <= DATA_REQ;
+                            stage <= stage_code(DATA_REQ);
                         else if (mmu_ready)
-                            stage <= DATA_TLB_WAIT;
+                            stage <= stage_code(DATA_TLB_WAIT);
                     end else if (ubc_selected) begin
-                        stage <= is_store ? COMMIT : DATA_WAIT;
+                        stage <= is_store ? stage_code(COMMIT) : stage_code(DATA_WAIT);
                     end else if (qacr_register) begin
                         if (ordinary_store)
                             qacr[data_addr[2]] <= data_wdata[4:2];
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= {27'b0, qacr[data_addr[2]], 2'b0};
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                     end else if (mmu_register || ccn_status_register || ccr_register) begin
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= ccr_register ? {16'b0, ic_index_mode, 6'b0, ic_enable, oc_index_mode,
@@ -1347,76 +1360,76 @@ module fes_sh4 #(
                                 default: ;
                             endcase
                         end
-                        stage <= op == MAC ? MAC_READ : COMMIT;
+                        stage <= op == MAC ? stage_code(MAC_READ) : stage_code(COMMIT);
                     end else if (data_mapped || mmu_array) begin
                         if (mmu_ready)
-                            stage <= DATA_TLB_WAIT;
+                            stage <= stage_code(DATA_TLB_WAIT);
                     end else if (sq_region) begin
                         sq_line_addr <= {qacr[data_addr[5]], data_addr[25:5]};
-                        stage <= SQ_ACCESS;
+                        stage <= stage_code(SQ_ACCESS);
                     end else begin
                         data_cacheable <= oc_enable && op != TAS && data_addr[31:29] != 3'b101 &&
                                           data_addr[31:29] != 3'b111;
                         data_copyback <= data_addr[31:29] == 3'b100 ? p1_copyback : !direct_write_through;
-                        stage <= DATA_REQ;
+                        stage <= stage_code(DATA_REQ);
                     end
                 end
-                DATA_TLB_WAIT: if (mmu_response) begin
+                in_stage(stage, DATA_TLB_WAIT): if (mmu_response) begin
                     if (cache_assoc) begin
                         if (mmu_fault == 0) begin
                             data_wdata[28:10] <= mmu_pa[28:10];
-                            stage <= DATA_REQ;
+                            stage <= stage_code(DATA_REQ);
                         end else
-                            stage <= COMMIT;
+                            stage <= stage_code(COMMIT);
                     end else if (mmu_array) begin
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= mmu_array_rdata;
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                     end else if (sq_region) begin
                         sq_line_addr <= mmu_pa[28:5];
-                        stage <= SQ_ACCESS;
+                        stage <= stage_code(SQ_ACCESS);
                     end else if (plain_prefetch && (mmu_fault != 0 || !mmu_cacheable)) begin
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                     end else if (mmu_pa[28:24] == 5'h1f && !mmu_cacheable) begin
                         // An uncached mapping into area 7 can reach the P4
                         // control registers with the privileges of that page.
                         area7_access <= 1;
                         area7_virtual_addr <= data_addr;
                         data_addr <= {3'b111, mmu_pa[28:2]};
-                        stage <= DATA_TRANSLATE;
+                        stage <= stage_code(DATA_TRANSLATE);
                     end else begin
                         data_addr <= mmu_pa[31:2];
                         data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
                         data_copyback <= !mmu_write_through;
-                        stage <= DATA_REQ;
+                        stage <= stage_code(DATA_REQ);
                     end
                 end
-                SQ_ACCESS: begin
+                in_stage(stage, SQ_ACCESS): begin
                     if (op == PREF) begin
                         sq_select <= data_addr[5];
                         sq_word_index <= 3'b0;
-                        stage <= SQ_WORD;
+                        stage <= stage_code(SQ_WORD);
                     end else begin
                         sq_words[data_addr[5:2]] <= data_wdata;
-                        stage <= fp_mem && fp_pair && !fp_second ? FP_SECOND : COMMIT;
+                        stage <= fp_mem && fp_pair && !fp_second ? stage_code(FP_SECOND) : stage_code(COMMIT);
                     end
                 end
-                SQ_WORD: begin
+                in_stage(stage, SQ_WORD): begin
                     sq_wdata <= sq_words[{sq_select, sq_word_index}];
-                    stage <= SQ_SEND;
+                    stage <= stage_code(SQ_SEND);
                 end
-                SQ_SEND: if (mem_valid && mem_ready && bus_sq) begin
+                in_stage(stage, SQ_SEND): if (mem_valid && mem_ready && bus_sq) begin
                     sq_word_index <= sq_word_index + 3'd1;
-                    stage <= sq_word_index == 3'd7 ? COMMIT : SQ_WORD;
+                    stage <= sq_word_index == 3'd7 ? stage_code(COMMIT) : stage_code(SQ_WORD);
                 end
-                DATA_REQ: if (ic_array ? ic_array_ready : data_ready)
-                    stage <= DATA_WAIT;
-                DATA_WAIT: if (ubc_selected) begin
+                in_stage(stage, DATA_REQ): if (ic_array ? ic_array_ready : data_ready)
+                    stage <= stage_code(DATA_WAIT);
+                in_stage(stage, DATA_WAIT): if (ubc_selected) begin
                     if (ubc_rvalid) begin
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= size == BYTE ? {{24{ubc_rdata[7]}}, ubc_rdata[7:0]} :
                                     size == WORD ? {{16{ubc_rdata[15]}}, ubc_rdata[15:0]} : ubc_rdata;
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                     end
                 end else if (ic_array ? ic_array_complete : data_complete) begin
                     if (op == LOAD && fp_mem) begin
@@ -1429,10 +1442,10 @@ module fes_sh4 #(
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= ic_array ? ic_array_rdata : load_value;
                     end
-                    stage <= fp_mem && fp_pair && !fp_second ? FP_SECOND :
-                             op == MAC ? MAC_READ : byte_access && data_wstrb == 0 ? BYTE_MODIFY : COMMIT;
+                    stage <= fp_mem && fp_pair && !fp_second ? stage_code(FP_SECOND) :
+                             op == MAC ? stage_code(MAC_READ) : byte_access && data_wstrb == 0 ? stage_code(BYTE_MODIFY) : stage_code(COMMIT);
                 end
-                BYTE_MODIFY: begin
+                in_stage(stage, BYTE_MODIFY): begin
                     if (op == TAS || !byte_writes) begin
                         wb_t <= 1'b1;
                         wb_t_value <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
@@ -1440,11 +1453,11 @@ module fes_sh4 #(
                     if (byte_writes) begin
                         data_wstrb <= operand_read_mask;
                         data_wdata <= {4{byte_result}};
-                        stage <= DATA_REQ;
+                        stage <= stage_code(DATA_REQ);
                     end else
-                        stage <= COMMIT;
+                        stage <= stage_code(COMMIT);
                 end
-                COMMIT: begin
+                in_stage(stage, COMMIT): begin
                     if (wb_base)
                         gpr_storage[base_index] <= writeback_base;
                     if (wb_gpr)
@@ -1499,10 +1512,10 @@ module fes_sh4 #(
                     in_slot <= start_slot;
                     retired <= 1'b1;
                     retired_pc <= pc;
-                    stage <= op == SLEEP && !ubc_commit_hit ? ASLEEP : fetch_consume ? DECODE : ISSUE;
+                    stage <= op == SLEEP && !ubc_commit_hit ? stage_code(ASLEEP) : fetch_consume ? stage_code(DECODE) : stage_code(ISSUE);
                 end
-                ASLEEP, STOP: ;
-                default: stage <= STOP;
+                in_stage(stage, ASLEEP), in_stage(stage, STOP): ;
+                default: stage <= stage_code(STOP);
             endcase
         end
     end

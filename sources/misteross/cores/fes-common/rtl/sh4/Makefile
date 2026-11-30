@@ -9,6 +9,7 @@ TOP := fes_sh4_bram_system
 BIOS_HOLLY ?= 0
 BIOS_RTC_POWER_ON_SECONDS ?= 0
 BIOS_BOARD_LOADER ?= 0
+TEST_ONE_HOT_STAGE ?= 0
 LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
 LPDDR4_TOP := fes_de25_dreamcast_system
 HOLLY_RTL := $(addprefix ../holly/fes_holly_,tile.sv triangle.sv opaque.sv texture.sv texture_cache.sv coords.sv bin.sv region.sv ta.sv frame.sv framebuffer.sv)
@@ -58,7 +59,7 @@ pvr-display-test:
 
 test: bios-gdrom-test pvr-display-test
 	mkdir -p "$(BUILD)"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall --top-module fes_sh4_tb \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall --top-module fes_sh4_tb "-GONE_HOT_STAGE=1'b$(TEST_ONE_HOT_STAGE)" \
 		--Mdir "$(BUILD)/sim" $(RTL) $(HOLLY_RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv
 	"$(BUILD)/sim/Vfes_sh4_tb"
 

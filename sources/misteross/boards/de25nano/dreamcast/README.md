@@ -14,7 +14,9 @@ completes a write after the AXI write response. It reports AXI errors through
 a sticky fault. The FPGA-only board diagnostic uses the pinned Terasic B
 pin map, EMIF memory and PHY settings, and calibration sequence. An I/O PLL
 drives the SH-4 core at 200 MHz and Holly, the external bus, and the AXI
-user port at 100 MHz from CLOCK0_50. Bus transfers occur on the shared
+user port at 100 MHz from CLOCK0_50. The board loader configuration uses
+one-hot SH-4 execution stages to reduce feedback through the state decoder.
+Bus transfers occur on the shared
 rising edge. A divide-by-two enable supplies the 50 MHz peripheral tick. The calibration
 register port uses CLOCK0_50. The core starts after calibration and controller
 readiness. The SH-4 and Holly arbitrate for one AXI master, alternating when both have a

@@ -107,6 +107,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
                  "pvr_mem_pio", "pvr_mem_last"):
         text += f"    assign {name} = core_{name};\n"
     parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1)"
+    if board_loader:
+        parameters += ", .ONE_HOT_STAGE(1)"
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
