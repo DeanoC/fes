@@ -64,7 +64,6 @@ private:
 	std::uint64_t next_sector_ = 0;
 	bool ready_for_sector_ = false;
 	bool status_due_ = false;
-	bool reply_due_ = false;
 	bool logged_read_wait_ = false;
 	std::uint8_t request_ = 0;
 	std::uint8_t sense_key_ = 0;

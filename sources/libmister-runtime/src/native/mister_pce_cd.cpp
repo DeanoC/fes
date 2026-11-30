@@ -307,7 +307,7 @@ void MisterPceCd::Reset()
 	next_sector_ = 0;
 	audio_ = Audio::stopped;
 	audio_interrupt_ = false;
-	ready_for_sector_ = status_due_ = reply_due_ = false;
+	ready_for_sector_ = status_due_ = false;
 }
 
 Error MisterPceCd::SendStatus(std::uint16_t value, std::uint64_t deadline, bool request_data)
@@ -350,9 +350,13 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 	const std::uint8_t op = words[1] & 0xff;
 	const std::uint8_t arg = words[1] >> 8;
 	const std::uint8_t track = words[2] & 0xff;
-	EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.command", "info",
-		{DiagnosticInt("opcode", op), DiagnosticInt("argument", arg),
-		 DiagnosticInt("sector_low", words[2]), DiagnosticInt("count", words[3] & 0xff)});
+	// Directory and sub-Q calls can repeat at video rate during play.
+	// Keep them off the synchronous diagnostic path for a full disc.
+	if (raw_fd_ < 0 || (op != 0xdd && op != 0xde)) {
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.command", "info",
+			{DiagnosticInt("opcode", op), DiagnosticInt("argument", arg),
+			 DiagnosticInt("sector_low", words[2]), DiagnosticInt("count", words[3] & 0xff)});
+	}
 	std::array<std::uint8_t, 18> response{};
 	std::size_t length = 0;
 	switch (op) {
@@ -378,7 +382,7 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		remaining_ = count;
 		next_sector_ = now + kReadTickMs + seek * 1000 / 75;
 		ready_for_sector_ = true;
-		status_due_ = reply_due_ = logged_read_wait_ = false;
+		status_due_ = logged_read_wait_ = false;
 		return {};
 	}
 	case 0x15: // MODE SELECT(6)
@@ -455,14 +459,6 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 	if (length) {
 		Error error = SendData(response.data(), length, deadline);
 		if (!error.ok()) return error;
-		if (raw_fd_ >= 0) {
-			// Give the guest time to read the reply. A guest that only
-			// reads part of it still gets status on the next drive tick.
-			reply_due_ = true;
-			ready_for_sector_ = false;
-			next_sector_ = now + kReadTickMs;
-			return {};
-		}
 	}
 	return SendStatus(0, deadline);
 }
@@ -495,10 +491,6 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 		}
 	}
 	if (!error.ok()) return error;
-	if (reply_due_ && (ready_for_sector_ || now >= next_sector_)) {
-		ready_for_sector_ = reply_due_ = false;
-		return SendStatus(0, deadline);
-	}
 	if (!remaining_ && !status_due_) return PollAudio(now, deadline);
 	if (now < next_sector_) return {};
 	if (status_due_) {
@@ -521,10 +513,9 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 		}
 		return {};
 	}
-	// Keep the raw stream paced per sector until the final burst. The
-	// stock FIFO can hold the final two sectors together, so completion
-	// does not depend on a separate drain event between those sectors.
-	const unsigned sectors = raw_fd_ >= 0 && remaining_ > 2 ? 1u : std::min(remaining_, 2u);
+	// Normal raw reads follow the stock drive's one sector per ready
+	// request. Keep the two-sector burst for the cooked boot diagnostic.
+	const unsigned sectors = raw_fd_ >= 0 ? 1u : std::min(remaining_, 2u);
 	std::array<std::uint8_t, 2 * kPceCdSectorBytes> data{};
 	for (unsigned i = 0; i < sectors; ++i) {
 		if (!ReadSector(lba_ + i, false, data.data() + i * kPceCdSectorBytes))

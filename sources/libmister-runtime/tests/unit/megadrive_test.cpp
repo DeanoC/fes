@@ -198,9 +198,6 @@ void TestPceRawDisc()
 	wire.cd_request = {1, 0x02de, 2, 0, 0, 0, 0, 0};
 	assert(cd->Poll(0, 100).ok());
 	assert(wire.requests[3] == Words({0x54, 0x8004, 0x0200, 0x0401}));
-	assert(wire.requests.back() == Words({0x53, 0}));
-	wire.cd_request = {2, 0, 0, 0, 0, 0, 0, 2};
-	assert(cd->Poll(1, 100).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 
 	wire.cd_request = {3, 0x08, 0x0100, 3, 0, 0, 0, 0x8000};
@@ -213,18 +210,20 @@ void TestPceRawDisc()
 	wire.cd_request = {4, 0, 0, 0, 0, 0, 0, 2};
 	assert(cd->Poll(35, 100).ok());
 	const auto& second = wire.requests[wire.requests.size() - 2];
-	assert(second.size() == 2050 && second[1] == 0x9000 && second[2] == 0x32 && second[1026] == 0x43);
-	// A game can wait for status after consuming part of the final
-	// sector. No second drain event arrives in that case.
-	assert(cd->Poll(51, 100).ok());
+	assert(second.size() == 1026 && second[1] == 0x8800 && second[2] == 0x32);
+	wire.cd_request = {5, 0, 0, 0, 0, 0, 0, 2};
+	assert(cd->Poll(51, 200).ok());
+	const auto& third = wire.requests[wire.requests.size() - 2];
+	assert(third.size() == 1026 && third[1] == 0x8800 && third[2] == 0x43);
+	assert(cd->Poll(67, 200).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 
 	// Play track three. The first tick primes the stock core with two
 	// un-swapped 2352-byte audio sectors, each followed by subcode.
 	wire.cd_request = {6, 0x03d8, 3, 0, 0, 0x8000, 0, 0x8000};
-	assert(cd->Poll(52, 100).ok());
+	assert(cd->Poll(68, 200).ok());
 	wire.requests.clear();
-	assert(cd->Poll(66, 100).ok());
+	assert(cd->Poll(82, 200).ok());
 	assert(wire.requests.size() == 17);
 	assert(wire.requests[1] == Words({0x55, 3}));
 	assert(wire.requests[3].size() == 1178 && wire.requests[3][1] == sector && wire.requests[3][2] == 0x1234);
@@ -234,14 +233,14 @@ void TestPceRawDisc()
 
 	wire.cd_request = {7, 0xda, 0, 0, 0, 0, 0, 0};
 	wire.requests.clear();
-	assert(cd->Poll(70, 200).ok());
+	assert(cd->Poll(86, 200).ok());
 	assert(wire.requests.size() == 2 && wire.requests.back() == Words({0x35, 0, 0}));
 	wire.cd_request = {8, 0x08, 0x0300, 1, 0, 0, 0, 0};
-	assert(cd->Poll(71, 200).ok());
+	assert(cd->Poll(87, 200).ok());
 	wire.requests.clear();
-	assert(cd->Poll(112, 200).ok());
+	assert(cd->Poll(128, 200).ok());
 	assert(wire.requests.size() == 1);
-	assert(cd->Poll(113, 200).ok());
+	assert(cd->Poll(129, 200).ok());
 	assert(wire.requests[wire.requests.size() - 2][2] == 0x43);
 }
 
