@@ -15,7 +15,10 @@ type KitStoreInstaller struct {
 	Store *kitpackages.Store
 }
 
-func (k KitStoreInstaller) InstallAndSelect(ctx context.Context, coreID string, archive []byte, inspection corepackage.Inspection) error {
+func (k KitStoreInstaller) InstallAndSelect(ctx context.Context, coreID string, archive []byte, inspection corepackage.Inspection, videoParts []corepackage.FactoryVideoPart) error {
+	if len(videoParts) > 0 {
+		return errors.New("catalog manager: kit store installer does not support video part companions")
+	}
 	if k.Store == nil {
 		return errors.New("catalog manager: missing core package store")
 	}

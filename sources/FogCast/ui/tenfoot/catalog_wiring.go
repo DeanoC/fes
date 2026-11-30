@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/corepackage"
@@ -35,18 +37,26 @@ type hostCoreInstaller struct {
 	client *hostclient.Client
 }
 
-func (h hostCoreInstaller) InstallAndSelect(ctx context.Context, _ string, archive []byte, inspection corepackage.Inspection) error {
+func (h hostCoreInstaller) InstallAndSelect(ctx context.Context, coreID string, archive []byte, inspection corepackage.Inspection, videoParts []corepackage.FactoryVideoPart) error {
 	if h.client == nil {
 		return errors.New("host client unavailable")
 	}
-	installed, err := h.client.ImportCorePackage(ctx, archive)
+	parts := make([]hostclient.CoreVideoPartArchive, 0, len(videoParts))
+	for _, vp := range videoParts {
+		parts = append(parts, hostclient.CoreVideoPartArchive{
+			Profile: vp.Reference.Profile,
+			Archive: vp.Archive,
+		})
+	}
+	installed, err := h.client.ImportCorePackageWithVideoParts(ctx, archive, parts)
 	if err != nil {
 		return err
 	}
 	if installed.PackageID != inspection.PackageID {
 		return fmt.Errorf("catalog install: installed package %q does not match %q", installed.PackageID, inspection.PackageID)
 	}
-	return nil
+	_, err = h.client.SelectTargetCorePackage(ctx, coreID, installed.PackageID)
+	return err
 }
 
 func (a *App) configureCatalogService(opts Options) {
@@ -77,7 +87,10 @@ func (a *App) configureCatalogService(opts Options) {
 		hc = a.client.Client
 	}
 	mgr, err := catalogmanager.New(catalogmanager.Config{
-		Remote:    &corecatalog.RemoteClient{CacheDir: cacheDir},
+		Remote: &corecatalog.RemoteClient{
+			HTTPClient: &http.Client{Timeout: 15 * time.Second},
+			CacheDir:   cacheDir,
+		},
 		Cores:     hostCoreInstaller{client: hc},
 		RoomsDir:  opts.RoomsDir,
 		ThemesDir: opts.ThemesDir,
@@ -88,41 +101,37 @@ func (a *App) configureCatalogService(opts Options) {
 		return
 	}
 
-	platform := strings.TrimSpace(os.Getenv("FOGCAST_PLATFORM"))
-	if platform == "" {
-		platform = "de10_nano"
-	}
-
 	adapter := &catalogmanager.RoomsAdapter{
 		Manager: mgr,
-		Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+		Capabilities: func(ctx context.Context) (corecatalog.RuntimeCapabilities, error) {
+			if a.client == nil {
+				return corecatalog.RuntimeCapabilities{}, errors.New("host client unavailable")
+			}
+			live, err := a.client.TargetCapabilities(ctx)
+			if err != nil {
+				return corecatalog.RuntimeCapabilities{}, err
+			}
+			abis := make([]corecatalog.ABIContract, 0, len(live.ABIs))
+			seenIfaces := make(map[string]bool)
+			ifaces := make([]string, 0)
+			for _, abi := range live.ABIs {
+				abis = append(abis, corecatalog.ABIContract{
+					ID:    abi.ID,
+					Major: int64(abi.Major),
+					Minor: int64(abi.Minor),
+				})
+				for _, iface := range abi.Interfaces {
+					if iface.ID != "" && !seenIfaces[iface.ID] {
+						seenIfaces[iface.ID] = true
+						ifaces = append(ifaces, iface.ID)
+					}
+				}
+			}
 			return corecatalog.RuntimeCapabilities{
-				Platform: platform,
-				ProgrammingProfiles: []string{
-					"fes-gp-v1",
-					"mister-gameboy-v1",
-					"mister-sms-v1",
-					"mister-megadrive-v1",
-					"mister-arcade-v1",
-				},
-				ABIs: []corecatalog.ABIContract{
-					{ID: "fes.application", Major: 1, Minor: 0},
-					{ID: "fes.computer", Major: 1, Minor: 1},
-					{ID: "fes.simple-computer", Major: 1, Minor: 0},
-					{ID: "fes.simple-game", Major: 1, Minor: 0},
-				},
-				Interfaces: []string{
-					"fes.audio.pcm-s16-stereo-48k",
-					"fes.gamepad",
-					"fes.gamepad.ports",
-					"fes.keyboard",
-					"fes.keyboard.hid",
-					"fes.media.blob",
-					"fes.media.blob-stream",
-					"fes.memory.hps-ddr",
-					"fes.persistence.words",
-					"fes.video.fixed-720p60",
-				},
+				Platform:            live.Platform,
+				ProgrammingProfiles: live.ProgrammingProfiles,
+				ABIs:                abis,
+				Interfaces:          ifaces,
 			}, nil
 		},
 		InstalledCores: func(ctx context.Context) (map[string]string, error) {
@@ -142,6 +151,13 @@ func (a *App) configureCatalogService(opts Options) {
 			for _, entry := range lib.Entries {
 				if entry.CoreID != "" && entry.PackageID != "" {
 					out[entry.CoreID] = entry.PackageID
+				}
+			}
+			if selections, err := a.client.TargetCoreSelections(ctx); err == nil {
+				for _, sel := range selections {
+					if sel.CoreID != "" && sel.PackageID != "" {
+						out[sel.CoreID] = sel.PackageID
+					}
 				}
 			}
 			return out, nil
@@ -196,22 +212,25 @@ func (a *App) configureCatalogService(opts Options) {
 }
 
 func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, error) {
+	chFallback := normalizeUpdateChannel(defaultChannel)
+	official := corecatalog.DefaultOfficialSource(chFallback)
 	if strings.TrimSpace(path) == "" {
-		return nil, nil
+		return []corecatalog.Source{official}, nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return []corecatalog.Source{official}, nil
 		}
-		return nil, err
+		return []corecatalog.Source{official}, err
 	}
 	var entries []catalogSourceFileEntry
 	if err := json.Unmarshal(raw, &entries); err != nil {
-		return nil, err
+		return []corecatalog.Source{official}, err
 	}
-	chFallback := normalizeUpdateChannel(defaultChannel)
-	sources := make([]corecatalog.Source, 0, len(entries))
+	sources := make([]corecatalog.Source, 0, 1+len(entries))
+	hasOfficial := false
+	parsed := make([]corecatalog.Source, 0, len(entries))
 	for _, entry := range entries {
 		keyBytes, err := hex.DecodeString(strings.TrimSpace(entry.PublicKeyHex))
 		if err != nil || len(keyBytes) != ed25519.PublicKeySize {
@@ -221,7 +240,7 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 		if ch == "" {
 			ch = chFallback
 		}
-		sources = append(sources, corecatalog.Source{
+		src := corecatalog.Source{
 			ID:          strings.TrimSpace(entry.ID),
 			Label:       strings.TrimSpace(entry.Label),
 			BaseURL:     strings.TrimSpace(entry.BaseURL),
@@ -230,7 +249,15 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 			PublicKey:   ed25519.PublicKey(keyBytes),
 			Official:    entry.Official,
 			Enabled:     entry.Enabled,
-		})
+		}
+		if src.ID == corecatalog.OfficialSourceID || src.Official {
+			hasOfficial = true
+		}
+		parsed = append(parsed, src)
 	}
+	if !hasOfficial {
+		sources = append(sources, official)
+	}
+	sources = append(sources, parsed...)
 	return sources, nil
 }

@@ -79,6 +79,21 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		setRequestState(r, status)
 		writeJSON(w, http.StatusOK, status)
 	})))
+	mux.Handle("GET /v1/capabilities", authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		provider, ok := controller.(interface {
+			Capabilities(context.Context) (protocol.TargetCapabilities, *protocol.APIError)
+		})
+		if !ok {
+			writeAPIError(w, http.StatusNotImplemented, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "target capabilities are unavailable"})
+			return
+		}
+		caps, apiErr := provider.Capabilities(r.Context())
+		if apiErr != nil {
+			writeAPIError(w, statusForError(apiErr.Code), apiErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, caps)
+	})))
 	mux.Handle("POST /v1/stop", authenticate(token, stopHandler(controller)))
 	if settings.launcherPairingPath != "" && settings.targetID != "" && settings.kitLease != nil {
 		mux.Handle("POST /v1/launcher/pairing", authenticate(token, launcherPairingHandler(controller, token, settings)))

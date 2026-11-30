@@ -1,7 +1,6 @@
 package corecatalog
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -434,19 +433,28 @@ func (c *RemoteClient) FetchAndWrapCore(ctx context.Context, src Source, entry C
 		if onProgress != nil {
 			onProgress("verifying", entry.Artifact.Size, entry.Artifact.Size)
 		}
+		absTempDir, err := filepath.Abs(tempDir)
+		if err != nil {
+			return nil, corepackage.Inspection{}, err
+		}
 		archive, err := os.ReadFile(dest)
 		if err != nil {
 			return nil, corepackage.Inspection{}, err
 		}
-		retained, err := corepackage.RetainArchive(ctx, int64(len(archive)), bytes.NewReader(archive))
+		staged, err := corepackage.StageBytes(ctx, absTempDir, archive)
 		if err != nil {
 			return nil, corepackage.Inspection{}, err
 		}
-		ins := retained.Inspection()
+		defer staged.Cleanup()
+		canonical, err := corepackage.CanonicalArchive(staged.Directory)
+		if err != nil {
+			return nil, corepackage.Inspection{}, err
+		}
+		ins := corepackage.Inspection{PackageID: staged.PackageID, Descriptor: staged.Descriptor}
 		if err := verifyFCoreDescriptor(ins, entry); err != nil {
 			return nil, corepackage.Inspection{}, err
 		}
-		return archive, ins, nil
+		return canonical, ins, nil
 
 	case ArtifactMiSTerRBFRecipe:
 		dest := filepath.Join(tempDir, entry.Artifact.RBFSHA256+".rbf")
@@ -482,6 +490,48 @@ func (c *RemoteClient) FetchAndWrapCore(ctx context.Context, src Source, entry C
 	default:
 		return nil, corepackage.Inspection{}, errors.New("catalog v2: unsupported artifact kind")
 	}
+}
+
+// FetchAndAdmitVideoParts downloads every companion declared in
+// entry.Artifact.VideoParts and admits each one against canonicalShell before
+// any package or video part is published to the store.
+func (c *RemoteClient) FetchAndAdmitVideoParts(ctx context.Context, src Source, entry CoreV2, canonicalShell []byte, tempDir string, onProgress func(stage string, downloaded, total int64)) ([]corepackage.FactoryVideoPart, error) {
+	if ctx == nil {
+		return nil, errors.New("catalog v2: missing context")
+	}
+	if entry.Artifact.Kind != ArtifactFCore || len(entry.Artifact.VideoParts) == 0 {
+		return nil, nil
+	}
+	if strings.TrimSpace(tempDir) == "" {
+		return nil, errors.New("catalog v2: missing temp directory")
+	}
+	if err := validateVideoReferences(entry.Artifact.VideoParts); err != nil {
+		return nil, err
+	}
+	parts := make([]corepackage.FactoryVideoPart, 0, len(entry.Artifact.VideoParts))
+	for _, ref := range entry.Artifact.VideoParts {
+		dest := filepath.Join(tempDir, "video-"+ref.PartID+".tar")
+		if err := c.DownloadBlob(ctx, src.ResolvedBaseURL(), ref.ArchivePath, ref.ArchiveSHA256, ref.ArchiveSize, dest, func(d, tot int64) {
+			if onProgress != nil {
+				onProgress("downloading", d, tot)
+			}
+		}); err != nil {
+			return nil, err
+		}
+		if onProgress != nil {
+			onProgress("verifying", ref.ArchiveSize, ref.ArchiveSize)
+		}
+		archive, err := os.ReadFile(dest)
+		if err != nil {
+			return nil, err
+		}
+		part, err := corepackage.AdmitFactoryVideoPart(ctx, entry.Artifact.PackageID, ref, archive, canonicalShell)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, part)
+	}
+	return parts, nil
 }
 
 func verifyFCoreDescriptor(ins corepackage.Inspection, entry CoreV2) error {

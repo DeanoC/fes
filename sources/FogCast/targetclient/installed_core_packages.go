@@ -42,6 +42,19 @@ func (c *Client) InstalledCorePackages(ctx context.Context) (protocol.KitCorePac
 	return result, nil
 }
 
+// Capabilities reads the target runtime's live board, programming profiles, and ABI contracts.
+func (c *Client) Capabilities(ctx context.Context) (protocol.TargetCapabilities, error) {
+	var result protocol.TargetCapabilities
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/capabilities", nil, &result); err != nil {
+		return protocol.TargetCapabilities{}, err
+	}
+	if result.Platform == "" || result.ProgrammingProfiles == nil || result.ABIs == nil {
+		return protocol.TargetCapabilities{}, fmt.Errorf("incomplete target capabilities response")
+	}
+	return result, nil
+}
+
+// CoreSelections reads the target's durable per-core selections.
 func (c *Client) CoreSelections(ctx context.Context) ([]protocol.KitCoreSelection, error) {
 	var result []protocol.KitCoreSelection
 	if err := c.doJSON(ctx, http.MethodGet, "/v1/core-selections", nil, &result); err != nil {

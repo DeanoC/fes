@@ -2,6 +2,7 @@ package corecatalog
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/DeanoC/misteross/expansion"
 )
 
 func buildRemoteTestFCore(t *testing.T, coreID string, payload []byte) ([]byte, corepackage.Inspection, string) {
@@ -410,5 +413,172 @@ func TestRemoteClientRejectsMismatchedFCoreMetadata(t *testing.T) {
 				t.Fatalf("expected metadata mismatch error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func buildRemoteTestVideoShellAndPart(t *testing.T) ([]byte, corepackage.Inspection, []byte, corepackage.FactoryVideoReference) {
+	t.Helper()
+	packed, err := os.ReadFile("../corepackage/testdata/expansion-shell.rbf.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(packed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloadSum := sha256.Sum256(payload)
+	payloadSHA := hex.EncodeToString(payloadSum[:])
+	manifest, err := os.ReadFile("../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(manifest), "fes.simple-game", "fes.application")
+	text = strings.ReplaceAll(text, "fes.pong", "fes.coleco")
+	text = strings.ReplaceAll(text, "size = 12", fmt.Sprintf("size = %d", len(payload)))
+	text = strings.ReplaceAll(text, "e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", payloadSHA)
+	text += "\n[[interfaces]]\nid = \"fes.expansion.coleco-bus\"\nmajor = 2\nminor = 0\nrequired = false\n\n[[interfaces]]\nid = \"fes.fabric.video.raster-rgb888\"\nmajor = 1\nminor = 0\nrequired = false\n"
+
+	staged, err := corepackage.StageBytes(context.Background(), t.TempDir(), buildTarBytes(t, map[string][]byte{
+		"manifest.toml": []byte(text),
+		"core.rbf":      payload,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer staged.Cleanup()
+	canonical, err := corepackage.CanonicalArchive(staged.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ins := corepackage.Inspection{PackageID: staged.PackageID, Descriptor: staged.Descriptor}
+
+	asset, err := expansion.NewAsset(expansion.Manifest{
+		CartSHA256:     payloadSHA,
+		CartSize:       int64(len(payload)),
+		Device:         expansion.Device,
+		Format:         1,
+		Map:            expansion.ColecoVideoMap,
+		RecipeSHA256:   strings.Repeat("a", 64),
+		Revision:       strings.Repeat("c", 40),
+		ShellBuildID:   staged.Descriptor.Build.ID,
+		ShellPackageID: staged.PackageID,
+		ShellSHA256:    payloadSHA,
+		Slot:           expansion.VideoSlot,
+		SlotMajor:      1,
+	}, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var partBuf bytes.Buffer
+	if err := asset.Write(&partBuf); err != nil {
+		t.Fatal(err)
+	}
+	partBytes := partBuf.Bytes()
+	partSum := sha256.Sum256(partBytes)
+	ref := corepackage.FactoryVideoReference{
+		Profile:       "direct",
+		PartID:        asset.ID,
+		ArchivePath:   "video/" + asset.ID + ".tar",
+		ArchiveSHA256: hex.EncodeToString(partSum[:]),
+		ArchiveSize:   int64(len(partBytes)),
+	}
+	return canonical, ins, partBytes, ref
+}
+
+func buildTarBytes(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	for _, name := range []string{"manifest.toml", "core.rbf"} {
+		data := files[name]
+		h := make([]byte, 512)
+		copy(h, name)
+		copy(h[100:], "0000644\x00")
+		copy(h[108:], "0000000\x00")
+		copy(h[116:], "0000000\x00")
+		copy(h[124:], fmt.Sprintf("%011o\x00", len(data)))
+		copy(h[136:], "00000000000\x00")
+		copy(h[148:], "        ")
+		h[156] = '0'
+		copy(h[257:], "ustar\x00")
+		copy(h[263:], "00")
+		sum := 0
+		for _, value := range h {
+			sum += int(value)
+		}
+		copy(h[148:], fmt.Sprintf("%06o\x00 ", sum))
+		out.Write(h)
+		out.Write(data)
+		out.Write(make([]byte, (512-len(data)%512)%512))
+	}
+	out.Write(make([]byte, 1024))
+	return out.Bytes()
+}
+
+func TestDefaultOfficialSourceAndChannelURLs(t *testing.T) {
+	stable := DefaultOfficialSource("")
+	if stable.ID != OfficialSourceID || !stable.Official || !stable.Enabled || stable.Channel != "stable" {
+		t.Fatalf("stable source = %+v", stable)
+	}
+	if len(stable.PublicKey) != ed25519.PublicKeySize {
+		t.Fatalf("public key len = %d", len(stable.PublicKey))
+	}
+	if got := stable.ResolvedBaseURL(); got != "https://catalog.fes-project.org/v2/stable" {
+		t.Fatalf("stable URL = %q", got)
+	}
+	if got := DefaultOfficialSource("experimental").ResolvedBaseURL(); got != "https://catalog.fes-project.org/v2/experimental" {
+		t.Fatalf("experimental URL = %q", got)
+	}
+	if got := DefaultOfficialSource("NIGHTLY").ResolvedBaseURL(); got != "https://catalog.fes-project.org/v2/nightly" {
+		t.Fatalf("nightly URL = %q", got)
+	}
+}
+
+func TestFetchAndAdmitVideoPartsValidAndReject(t *testing.T) {
+	canonical, ins, partBytes, ref := buildRemoteTestVideoShellAndPart(t)
+	var serveCorrupt atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+ref.ArchivePath {
+			http.NotFound(w, r)
+			return
+		}
+		if serveCorrupt.Load() {
+			corrupt := bytes.Clone(partBytes)
+			corrupt[len(corrupt)-1] ^= 0xff
+			_, _ = w.Write(corrupt)
+			return
+		}
+		_, _ = w.Write(partBytes)
+	}))
+	defer srv.Close()
+
+	client := &RemoteClient{HTTPClient: srv.Client()}
+	src := Source{ID: "official", BaseURL: srv.URL}
+	entry := CoreV2{
+		CoreID:  ins.Descriptor.Core.ID,
+		System:  ins.Descriptor.Core.System,
+		Version: ins.Descriptor.Core.Version,
+		Artifact: ArtifactV2{
+			Kind:       ArtifactFCore,
+			PackageID:  ins.PackageID,
+			VideoParts: []corepackage.FactoryVideoReference{ref},
+		},
+	}
+
+	parts, err := client.FetchAndAdmitVideoParts(context.Background(), src, entry, canonical, t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("FetchAndAdmitVideoParts(valid): %v", err)
+	}
+	if len(parts) != 1 || parts[0].PackageID != ins.PackageID || parts[0].Reference.PartID != ref.PartID {
+		t.Fatalf("unexpected admitted video parts: %+v", parts)
+	}
+
+	serveCorrupt.Store(true)
+	if _, err := client.FetchAndAdmitVideoParts(context.Background(), src, entry, canonical, t.TempDir(), nil); err == nil {
+		t.Fatal("expected corrupted video part download to fail admission")
 	}
 }

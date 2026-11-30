@@ -3,12 +3,15 @@ package catalogmanager
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +27,7 @@ import (
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/DeanoC/misteross/expansion"
 )
 
 func buildRoomZip(t *testing.T, id, title string) ([]byte, string) {
@@ -474,5 +478,200 @@ func TestManagerSetChannelSwitchesEndpointsAndClearsStaleIndex(t *testing.T) {
 	st = mgr.RefreshSources(context.Background())
 	if len(st) != 1 || st[0].Index != nil || st[0].Error == "" {
 		t.Fatalf("failing experimental refresh = %+v, want nil Index and Error", st)
+	}
+}
+
+type recordingVideoInstaller struct {
+	calls int
+	parts []corepackage.FactoryVideoPart
+}
+
+func (r *recordingVideoInstaller) InstallAndSelect(_ context.Context, _ string, _ []byte, _ corepackage.Inspection, videoParts []corepackage.FactoryVideoPart) error {
+	r.calls++
+	r.parts = append([]corepackage.FactoryVideoPart(nil), videoParts...)
+	return nil
+}
+
+func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
+	packed, err := os.ReadFile("../../corepackage/testdata/expansion-shell.rbf.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(packed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := io.ReadAll(gr)
+	_ = gr.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloadSum := sha256.Sum256(payload)
+	payloadSHA := hex.EncodeToString(payloadSum[:])
+	manifest, err := os.ReadFile("../../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ReplaceAll(string(manifest), "fes.simple-game", "fes.application")
+	text = strings.ReplaceAll(text, "fes.pong", "fes.coleco")
+	text = strings.ReplaceAll(text, "version = \"0.1.0\"", "version = \"0.1.0\"\nsystem = \"coleco\"")
+	text = strings.ReplaceAll(text, "size = 12", fmt.Sprintf("size = %d", len(payload)))
+	text = strings.ReplaceAll(text, "e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", payloadSHA)
+	text += "\n[[interfaces]]\nid = \"fes.expansion.coleco-bus\"\nmajor = 2\nminor = 0\nrequired = false\n\n[[interfaces]]\nid = \"fes.fabric.video.raster-rgb888\"\nmajor = 1\nminor = 0\nrequired = false\n"
+
+	var tarBuf bytes.Buffer
+	for _, item := range []struct {
+		name string
+		data []byte
+	}{{"manifest.toml", []byte(text)}, {"core.rbf", payload}} {
+		h := make([]byte, 512)
+		copy(h, item.name)
+		copy(h[100:], "0000644\x00")
+		copy(h[108:], "0000000\x00")
+		copy(h[116:], "0000000\x00")
+		copy(h[124:], fmt.Sprintf("%011o\x00", len(item.data)))
+		copy(h[136:], "00000000000\x00")
+		copy(h[148:], "        ")
+		h[156] = '0'
+		copy(h[257:], "ustar\x00")
+		copy(h[263:], "00")
+		sum := 0
+		for _, v := range h {
+			sum += int(v)
+		}
+		copy(h[148:], fmt.Sprintf("%06o\x00 ", sum))
+		tarBuf.Write(h)
+		tarBuf.Write(item.data)
+		tarBuf.Write(make([]byte, (512-len(item.data)%512)%512))
+	}
+	tarBuf.Write(make([]byte, 1024))
+	staged, err := corepackage.StageBytes(context.Background(), t.TempDir(), tarBuf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer staged.Cleanup()
+	fcoreBytes, err := corepackage.CanonicalArchive(staged.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fcoreSum := sha256.Sum256(fcoreBytes)
+
+	asset, err := expansion.NewAsset(expansion.Manifest{
+		CartSHA256:     payloadSHA,
+		CartSize:       int64(len(payload)),
+		Device:         expansion.Device,
+		Format:         1,
+		Map:            expansion.ColecoVideoMap,
+		RecipeSHA256:   strings.Repeat("a", 64),
+		Revision:       strings.Repeat("c", 40),
+		ShellBuildID:   staged.Descriptor.Build.ID,
+		ShellPackageID: staged.PackageID,
+		ShellSHA256:    payloadSHA,
+		Slot:           expansion.VideoSlot,
+		SlotMajor:      1,
+	}, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var partBuf bytes.Buffer
+	if err := asset.Write(&partBuf); err != nil {
+		t.Fatal(err)
+	}
+	partBytes := partBuf.Bytes()
+	partSum := sha256.Sum256(partBytes)
+	ref := corepackage.FactoryVideoReference{
+		Profile:       "direct",
+		PartID:        asset.ID,
+		ArchivePath:   "video/" + asset.ID + ".tar",
+		ArchiveSHA256: hex.EncodeToString(partSum[:]),
+		ArchiveSize:   int64(len(partBytes)),
+	}
+
+	var failPart bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/core.fcore":
+			_, _ = w.Write(fcoreBytes)
+		case "/" + ref.ArchivePath:
+			if failPart {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(partBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	entry := corecatalog.CoreV2{
+		CoreID:    staged.Descriptor.Core.ID,
+		System:    "coleco",
+		FamilyID:  "coleco",
+		Label:     "ColecoVision",
+		CoreClass: corecatalog.ClassConsole,
+		Origin:    corecatalog.OriginFESNative,
+		Standing:  corecatalog.StandingTier1,
+		Version:   staged.Descriptor.Core.Version,
+		License:   "MIT",
+		Compatibility: corecatalog.CompatibilityV2{
+			Platform:           staged.Descriptor.Target.Platform,
+			ProgrammingProfile: staged.Descriptor.Target.ProgrammingProfile,
+			ABI:                corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
+			RequiredInterfaces: []string{"fes.gamepad", "fes.video.fixed-720p60"},
+		},
+		Artifact: corecatalog.ArtifactV2{
+			Kind:       corecatalog.ArtifactFCore,
+			URL:        "core.fcore",
+			SHA256:     hex.EncodeToString(fcoreSum[:]),
+			Size:       int64(len(fcoreBytes)),
+			PackageID:  staged.PackageID,
+			VideoParts: []corepackage.FactoryVideoReference{ref},
+		},
+	}
+
+	installer := &recordingVideoInstaller{}
+	mgr, err := New(Config{
+		Remote: &corecatalog.RemoteClient{HTTPClient: srv.Client(), CacheDir: t.TempDir()},
+		Cores:  installer,
+		Sources: []corecatalog.Source{{
+			ID:        "official",
+			BaseURL:   srv.URL,
+			PublicKey: pub,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	failPart = true
+	jFail, err := mgr.EnqueueCore("official", entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitForJob(t, mgr, jFail.ID); snap.Phase != PhaseFailed {
+		t.Fatalf("failed video part job phase = %s, want failed", snap.Phase)
+	}
+	if installer.calls != 0 {
+		t.Fatalf("expected core installer not to be called when video part fails, got %d", installer.calls)
+	}
+
+	failPart = false
+	jOK, err := mgr.EnqueueCore("official", entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitForJob(t, mgr, jOK.ID); snap.Phase != PhaseReady {
+		t.Fatalf("video part job = %+v, want PhaseReady", snap)
+	}
+	if installer.calls != 1 || len(installer.parts) != 1 || installer.parts[0].Reference.PartID != ref.PartID {
+		t.Fatalf("expected 1 video part passed to core installer, got calls=%d parts=%+v", installer.calls, installer.parts)
+	}
+
+	if err := (kitinstaller.KitStoreInstaller{}).InstallAndSelect(context.Background(), staged.Descriptor.Core.ID, fcoreBytes, corepackage.Inspection{PackageID: staged.PackageID}, installer.parts); err == nil {
+		t.Fatal("expected KitStoreInstaller to reject non-empty video parts")
 	}
 }

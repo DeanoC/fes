@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,9 +190,22 @@ func TestConfiguredAppWiresCatalogServiceAndAppliesTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var uploaded atomic.Bool
+	var uploaded, selected atomic.Bool
 	hostSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/target/capabilities":
+			_, _ = w.Write([]byte(`{"platform":"de10_nano","programming_profiles":["fes-gp-v1"],"abis":[{"id":"fes.application","major":1,"minor":0,"interfaces":[]}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/target/core-selections":
+			_, _ = w.Write([]byte(`{"selections":[]}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/target/core-selections/fes.pong":
+			var req struct {
+				PackageID string `json:"package_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PackageID != fcoreIns.PackageID {
+				t.Errorf("unexpected target selection body: err=%v pkg=%q", err, req.PackageID)
+			}
+			selected.Store(true)
+			_, _ = fmt.Fprintf(w, `{"core_id":"fes.pong","package_id":%q}`, fcoreIns.PackageID)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/core-packages":
 			_, _ = w.Write([]byte(`{"packages":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/core-entries":
@@ -302,5 +316,8 @@ func TestConfiguredAppWiresCatalogServiceAndAppliesTheme(t *testing.T) {
 	waitJob(coreJob.ID)
 	if !uploaded.Load() {
 		t.Fatal("expected core upload to POST /api/v1/core-packages")
+	}
+	if !selected.Load() {
+		t.Fatal("expected target core selection via PUT /api/v1/target/core-selections/fes.pong")
 	}
 }

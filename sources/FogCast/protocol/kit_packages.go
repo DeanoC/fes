@@ -45,3 +45,19 @@ type KitCoreDeselectResult struct {
 type KitCorePruneResult struct {
 	RemovedPackageIDs []string `json:"removed_package_ids"`
 }
+
+// RuntimeABI describes one ABI and its supported runtime interfaces.
+type RuntimeABI struct {
+	ID         string             `json:"id"`
+	Major      uint16             `json:"major"`
+	Minor      uint16             `json:"minor"`
+	Interfaces []RuntimeInterface `json:"interfaces"`
+}
+
+// TargetCapabilities reports the board platform, programming profiles, and
+// ABI/interface contracts supported by the connected target runtime.
+type TargetCapabilities struct {
+	Platform            string       `json:"platform"`
+	ProgrammingProfiles []string     `json:"programming_profiles"`
+	ABIs                []RuntimeABI `json:"abis"`
+}

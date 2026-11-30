@@ -1,0 +1,222 @@
+package fogcast
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DeanoC/FogCast/catalog"
+	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/DeanoC/FogCast/protocol"
+	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/DeanoC/misteross/expansion"
+)
+
+func TestImportCorePackageWithVideoPartsStoresVideoBeforeCoreAndFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	raw, assets := libraryVideoFixtureLayout(t, expansion.ColecoNativeVideoLayout)
+	root := t.TempDir()
+	store, err := catalog.OpenContext(ctx, filepath.Join(root, "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	packages, err := corepackage.NewStore(filepath.Join(root, "packages"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &fakeServiceClient{statusResult: protocol.Status{State: protocol.StateIdle}}
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: 5 * time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
+	s.corePackages = packages
+
+	var badBuf bytes.Buffer
+	if err := assets[2].Write(&badBuf); err != nil { // Wrong slot (CPU bus, not video)
+		t.Fatal(err)
+	}
+	if _, _, err := s.ImportCorePackageWithVideoParts(ctx, raw, []CoreVideoPartUpload{{Profile: "direct", Archive: badBuf.Bytes()}}); err == nil {
+		t.Fatal("expected incompatible video part to be rejected before installing core")
+	}
+	if pkgs, err := packages.List(ctx); err != nil || len(pkgs) != 0 {
+		t.Fatalf("expected 0 installed packages after failed video part, got %d (err=%v)", len(pkgs), err)
+	}
+
+	var directBuf, scanlinesBuf bytes.Buffer
+	if err := assets[0].Write(&directBuf); err != nil {
+		t.Fatal(err)
+	}
+	if err := assets[1].Write(&scanlinesBuf); err != nil {
+		t.Fatal(err)
+	}
+	ins, created, err := s.ImportCorePackageWithVideoParts(ctx, raw, []CoreVideoPartUpload{
+		{Profile: "direct", Archive: directBuf.Bytes()},
+		{Profile: "scanlines", Archive: scanlinesBuf.Bytes()},
+	})
+	if err != nil || !created {
+		t.Fatalf("ImportCorePackageWithVideoParts: created=%v err=%v", created, err)
+	}
+	parts, err := s.CoreVideoParts(ctx)
+	if err != nil || len(parts) != 2 {
+		t.Fatalf("CoreVideoParts = %+v, err=%v", parts, err)
+	}
+	pkgs, err := packages.List(ctx)
+	if err != nil || len(pkgs) != 1 || pkgs[0].PackageID != ins.PackageID {
+		t.Fatalf("installed packages = %+v, err=%v", pkgs, err)
+	}
+}
+
+func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
+	ctx := context.Background()
+	raw := libraryPackageFixture(t, "1.0.0")
+	staged, err := corepackage.StageBytes(ctx, t.TempDir(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgID := staged.PackageID
+	coreID := staged.Descriptor.Core.ID
+	staged.Cleanup()
+
+	raw2 := libraryPackageFixture(t, "2.0.0")
+	staged2, err := corepackage.StageBytes(ctx, t.TempDir(), raw2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgID2 := staged2.PackageID
+	staged2.Cleanup()
+
+	root := t.TempDir()
+	store, err := catalog.OpenContext(ctx, filepath.Join(root, "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	packages, err := corepackage.NewStore(filepath.Join(root, "packages"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := packages.Import(ctx, int64(len(raw)), bytes.NewReader(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := packages.Import(ctx, int64(len(raw2)), bytes.NewReader(raw2)); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	installedOnTarget := map[string]bool{}
+	selectedOnTarget := map[string]string{}
+	wantCaps := protocol.TargetCapabilities{
+		Platform:            "de25_nano",
+		ProgrammingProfiles: []string{"de25-linux-menu-v1", "de25-linux-computer-v1"},
+		ABIs: []protocol.RuntimeABI{{
+			ID:         "fes.computer",
+			Major:      1,
+			Minor:      1,
+			Interfaces: []protocol.RuntimeInterface{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}},
+		}},
+	}
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/capabilities":
+			_ = json.NewEncoder(w).Encode(wantCaps)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/core-packages":
+			var buf bytes.Buffer
+			_, _ = buf.ReadFrom(r.Body)
+			st, err := corepackage.StageBytes(r.Context(), t.TempDir(), buf.Bytes())
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			id := st.PackageID
+			desc := st.Descriptor
+			st.Cleanup()
+			mu.Lock()
+			created := !installedOnTarget[id]
+			installedOnTarget[id] = true
+			mu.Unlock()
+			if created {
+				w.WriteHeader(http.StatusCreated)
+			}
+			_ = json.NewEncoder(w).Encode(protocol.KitCoreInstall{
+				Package: corepackage.Inspection{PackageID: id, Descriptor: desc},
+				Created: created,
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/core-selections":
+			mu.Lock()
+			sels := make([]protocol.KitCoreSelection, 0, len(selectedOnTarget))
+			for c, p := range selectedOnTarget {
+				sels = append(sels, protocol.KitCoreSelection{CoreID: c, PackageID: p})
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(sels)
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/core-selections/"):
+			cID := strings.TrimPrefix(r.URL.Path, "/v1/core-selections/")
+			var req protocol.KitCoreSelectionRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			if cur := selectedOnTarget[cID]; cur != req.ExpectedPackageID {
+				mu.Unlock()
+				http.Error(w, "stale expected", http.StatusConflict)
+				return
+			}
+			if !installedOnTarget[req.PackageID] {
+				mu.Unlock()
+				http.Error(w, "missing package", http.StatusNotFound)
+				return
+			}
+			selectedOnTarget[cID] = req.PackageID
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(protocol.KitCoreSelection{CoreID: cID, PackageID: req.PackageID})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer targetSrv.Close()
+
+	targetURL, err := url.Parse(targetSrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := targetclient.NewClient(targetURL, "token", targetSrv.Client())
+	s := newService(Config{
+		RequestTimeout: time.Second,
+		UploadTimeout:  5 * time.Second,
+		Targets:        []TargetConfig{{Name: "kit", Enabled: true, TargetID: "kit-id", Address: targetSrv.URL}},
+		SelectedTarget: "kit",
+	}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, tc)
+	s.corePackages = packages
+
+	caps, err := s.TargetCapabilities(ctx)
+	if err != nil || !reflect.DeepEqual(caps, wantCaps) {
+		t.Fatalf("TargetCapabilities = %+v, err=%v", caps, err)
+	}
+
+	sel1, err := s.SelectTargetCorePackage(ctx, coreID, pkgID)
+	if err != nil || sel1.CoreID != coreID || sel1.PackageID != pkgID {
+		t.Fatalf("SelectTargetCorePackage(1) = %+v, err=%v", sel1, err)
+	}
+	// Repeating the same selection is an idempotent no-op.
+	selAgain, err := s.SelectTargetCorePackage(ctx, coreID, pkgID)
+	if err != nil || selAgain.PackageID != pkgID {
+		t.Fatalf("SelectTargetCorePackage(idempotent) = %+v, err=%v", selAgain, err)
+	}
+	// Upgrading to pkgID2 sends expected_package_id == pkgID.
+	sel2, err := s.SelectTargetCorePackage(ctx, coreID, pkgID2)
+	if err != nil || sel2.PackageID != pkgID2 {
+		t.Fatalf("SelectTargetCorePackage(2) = %+v, err=%v", sel2, err)
+	}
+	gotSels, err := s.TargetCoreSelections(ctx)
+	if err != nil || len(gotSels) != 1 || gotSels[0].PackageID != pkgID2 {
+		t.Fatalf("TargetCoreSelections = %+v, err=%v", gotSels, err)
+	}
+}

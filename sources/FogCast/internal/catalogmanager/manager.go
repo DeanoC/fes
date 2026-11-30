@@ -66,7 +66,7 @@ type SourceState struct {
 }
 
 type CoreInstaller interface {
-	InstallAndSelect(ctx context.Context, coreID string, archive []byte, inspection corepackage.Inspection) error
+	InstallAndSelect(ctx context.Context, coreID string, archive []byte, inspection corepackage.Inspection, videoParts []corepackage.FactoryVideoPart) error
 }
 
 type Config struct {
@@ -271,8 +271,21 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 		if err != nil {
 			return err
 		}
+		var videoParts []corepackage.FactoryVideoPart
+		if len(entry.Artifact.VideoParts) > 0 {
+			videoParts, err = m.remote.FetchAndAdmitVideoParts(ctx, src, entry, archive, tmpDir, func(stage string, d, tot int64) {
+				phase := PhaseDownloading
+				if stage == "verifying" {
+					phase = PhaseVerifying
+				}
+				m.updateJobProgress(id, phase, d, tot)
+			})
+			if err != nil {
+				return err
+			}
+		}
 		m.updateJobProgress(id, PhaseInstalling, ins.Descriptor.Payload.Size, ins.Descriptor.Payload.Size)
-		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins); err != nil {
+		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins, videoParts); err != nil {
 			return err
 		}
 		m.setJobPackageID(id, ins.PackageID)
@@ -312,7 +325,7 @@ func (m *Manager) EnqueueLocalRBF(platform string, rbf []byte) (JobSnapshot, err
 			return err
 		}
 		m.updateJobProgress(id, PhaseInstalling, int64(len(rbfCopy)), int64(len(rbfCopy)))
-		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins); err != nil {
+		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins, nil); err != nil {
 			return err
 		}
 		m.setJobPackageID(id, ins.PackageID)
