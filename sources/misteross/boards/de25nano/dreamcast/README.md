@@ -18,8 +18,9 @@ user port at 100 MHz from CLOCK0_50. Bus transfers occur on the shared
 rising edge. A divide-by-two enable supplies the 50 MHz peripheral tick. The calibration
 register port uses CLOCK0_50. The core starts after calibration and controller
 readiness. The SH-4 and Holly arbitrate for one AXI master, alternating when both have a
-pending request. The diagnostic still exposes unmapped device accesses on its
-external bus.
+pending request. The headless board top gives unused external device inputs
+idle values. The system simulation still exposes these interfaces to the
+peripheral models.
 
 | Contents | SH-4 physical address | LPDDR4 bank B byte offset |
 | --- | --- | --- |
@@ -32,8 +33,7 @@ The simulator preloads BIOS and settings bytes into the LPDDR4 model before
 reset release. Fetches, settings reads, byte programming, erases, and RAM reads
 and writes pass through RTL. The BIOS window ignores writes. The flash command
 decoder preserves the protected factory sector. Settings live in volatile
-LPDDR4 for the session. A physical boot requires a board loader to populate the
-two image ranges before releasing the SH-4.
+LPDDR4 for the session.
 
 ```sh
 make -C sources/misteross/boards/de25nano/dreamcast sim fit
@@ -48,8 +48,31 @@ erase, and both VRAM aliases with byte strobes at the end of the 8 MiB window. C
 by channel-2 DMA, and use `BIOS_FRAMES` and `BIOS_FRAME_OUT` to record and verify
 framebuffer output.
 
+## Headless board readback
+
+The JTAG-to-Avalon master stages the diagnostic ROM and settings in bank B
+after LPDDR4 calibration. The SH-4 remains in reset until the host verifies
+both images and the cleared result word. After launch, JTAG can read firmware
+and work RAM. The readback guest writes `0x44435244` to SH-4 address
+`0xac040000` after its RAM, flash and VRAM checks pass.
+
+Use `make test-loader` to exercise staging, reset release, and the guest result
+through the board loader and the simulated LPDDR4 interface. It also checks
+that host writes cannot change firmware or the result after launch. Use
+`make readback-images` to assemble the standalone inputs for System Console.
+
+On the claimed board, link System Console to the loaded diagnostic and select
+its `loader_jtag` master service. Pass the exact service path from the linked
+design and the two files from `readback-images`.
+
+```tcl
+source /absolute/path/to/dreamcast/boot.tcl
+puts [de25dreamcast::readback $loader_service /absolute/build/vram_readback.bin /absolute/build/readback-flash.bin]
+```
+
 Set `VENDOR_ARCHIVE` to the locked Terasic ZIP if it is stored elsewhere.
 The board build keeps the generated project, version, Quartus logs and reports
 under `BUILD_DIR`. Use TimeQuest's setup and hold results for the clock target.
-The fit and functional AXI model provide diagnostic evidence. PHY calibration,
-board readback, and a physical boot require hardware validation.
+Physical PHY calibration and board readback require J8G programming and
+baseline restore evidence. Retail GDI boot also requires board device
+endpoints for the BIOS and GD-ROM path.

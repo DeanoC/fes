@@ -20,6 +20,10 @@ using BiosSystem = Vfes_sh4_bram_system;
 #include <string_view>
 #include <vector>
 
+#ifndef FES_BIOS_BOARD_LOADER
+#define FES_BIOS_BOARD_LOADER 0
+#endif
+
 namespace {
 constexpr uint32_t rom_capacity = 2 * 1024 * 1024;
 constexpr uint32_t flash_base = 0x00200000;
@@ -165,11 +169,12 @@ public:
                     vram.access(aperture + write_base_ + word * 4, true,
                                 (write_mask_ >> (4 * word)) & 15, write_line_[word]);
             } else {
-                if (write_base_ < flash_offset)
+                const bool bios = write_base_ < flash_offset;
+                if (bios && !FES_BIOS_BOARD_LOADER)
                     return false;
                 const bool work_ram = write_base_ >= ram_offset;
-                auto& bytes = work_ram ? ram_ : flash_;
-                const uint32_t offset = write_base_ - (work_ram ? ram_offset : flash_offset);
+                auto& bytes = bios ? rom_ : work_ram ? ram_ : flash_;
+                const uint32_t offset = write_base_ - (bios ? bios_offset : work_ram ? ram_offset : flash_offset);
                 for (unsigned byte = 0; byte < 32; ++byte)
                     if ((write_mask_ >> byte) & 1)
                         bytes[offset + byte] = uint8_t(write_line_[byte / 4] >> (8 * (byte % 4)));
@@ -207,6 +212,94 @@ public:
         return true;
     }
 };
+
+#if FES_BIOS_BOARD_LOADER
+bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit,
+                       const std::vector<uint8_t>& rom, const std::vector<uint8_t>& flash) {
+    constexpr uint32_t result_address = 0x01040000, pass = 0x44435244;
+    PvrMemory vram;
+    uint64_t cycle = 0;
+    bool retired = false;
+    bool waiting = false;
+    const auto tick = [&] {
+        cpu.clk = 0;
+        cpu.cpu_clk = 0;
+        cpu.eval();
+        cpu.cpu_clk = 1;
+        cpu.eval();
+        retired |= cpu.retired;
+        cpu.cpu_clk = 0;
+        cpu.bus_tick = 1;
+        cpu.peripheral_tick = cycle % 2;
+        memory.drive(cpu, cycle++);
+        cpu.eval();
+        waiting = cpu.host_waitrequest;
+        if (!memory.accept(cpu, vram))
+            return false;
+        cpu.clk = 1;
+        cpu.cpu_clk = 1;
+        cpu.eval();
+        retired |= cpu.retired;
+        return cpu.fault == 0;
+    };
+    const auto access = [&](uint32_t address, bool write, uint32_t& data) -> bool {
+        cpu.host_address = address;
+        cpu.host_read = !write;
+        cpu.host_write = write;
+        cpu.host_byteenable = 15;
+        cpu.host_writedata = data;
+        for (unsigned wait = 0; wait < 1024; ++wait) {
+            if (!tick())
+                return false;
+            if (waiting)
+                continue;
+            cpu.host_read = cpu.host_write = 0;
+            if (write)
+                return true;
+            data = cpu.host_readdata;
+            return cpu.host_readdatavalid;
+        }
+        return false;
+    };
+    const auto write = [&](uint32_t address, uint32_t value) { return access(address, true, value); };
+    const auto matches = [&](uint32_t address, uint32_t expected) {
+        uint32_t value = 0;
+        return access(address, false, value) && value == expected;
+    };
+    const auto stage = [&](uint32_t base, const std::vector<uint8_t>& image) {
+        for (size_t offset = 0; offset < image.size(); offset += 4) {
+            uint32_t word = 0;
+            for (unsigned byte = 0; byte < 4; ++byte)
+                word |= uint32_t(image[offset + byte]) << (8 * byte);
+            if (!write(base + offset, word) || !matches(base + offset, word))
+                return false;
+        }
+        return true;
+    };
+
+    if (!matches(0, 0x44434c31) || !write(8, 0x52554e21) || !matches(4, 0))
+        return false;
+    for (unsigned wait = 0; wait < 16; ++wait)
+        if (!tick())
+            return false;
+    uint32_t reset_word = 0;
+    if (!matches(4, 1) || !stage(0x00800000, rom) || !stage(0x00a00000, flash) ||
+        !write(result_address, 0) || !write(result_address + 4, 0x12345678) ||
+        !matches(result_address, 0) || !matches(result_address + 4, 0) || retired ||
+        !access(0x00800000, false, reset_word) || !write(8, 0x52554e21) || !matches(4, 3) ||
+        !write(0x00800000, ~reset_word) || !matches(0x00800000, reset_word))
+        return false;
+
+    for (uint64_t run = 0; run < limit; run += cpu_clocks_per_bus) {
+        if (!tick())
+            return false;
+        if (run % 256 == 0 && matches(result_address, pass)) {
+            return retired && write(result_address, 0) && matches(result_address, pass) && matches(4, 3);
+        }
+    }
+    return false;
+}
+#endif
 #endif
 
 class HollyOutput {
@@ -541,6 +634,13 @@ int main(int argc, char** argv) {
 
     BiosSystem cpu;
 #if FES_BIOS_AXI_VRAM
+#if FES_BIOS_BOARD_LOADER
+    const auto rom_image = rom;
+    const auto flash_image = flash;
+    rom.assign(rom_capacity, 0);
+    std::fill(flash.begin(), flash.end(), 0);
+    cpu.host_read = cpu.host_write = 0;
+#endif
     rom.resize(rom_capacity, 0xff);
     AxiMemory axi_vram(rom, flash, ram);
     axi_vram.drive(cpu, 0);
@@ -601,6 +701,15 @@ int main(int argc, char** argv) {
     cpu.clk = 1;
     cpu.eval();
     cpu.reset = 0;
+
+#if FES_BIOS_BOARD_LOADER
+    if (!test_board_loader(cpu, axi_vram, limit, rom_image, flash_image)) {
+        std::fputs("DE25 Dreamcast boot loader/readback failed\n", stderr);
+        return 3;
+    }
+    std::puts("DE25 Dreamcast boot loader staged firmware and read back guest signature 0x44435244");
+    return 0;
+#endif
 
     bool read_pending = false;
     uint32_t read_word = 0;

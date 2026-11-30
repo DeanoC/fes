@@ -8,6 +8,7 @@ BIOS_CYCLES ?= 82000000
 TOP := fes_sh4_bram_system
 BIOS_HOLLY ?= 0
 BIOS_RTC_POWER_ON_SECONDS ?= 0
+BIOS_BOARD_LOADER ?= 0
 LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
 LPDDR4_TOP := fes_de25_dreamcast_system
 HOLLY_RTL := $(addprefix ../holly/fes_holly_,tile.sv triangle.sv opaque.sv texture.sv texture_cache.sv coords.sv bin.sv region.sv ta.sv frame.sv framebuffer.sv)
@@ -26,11 +27,14 @@ bios-model:
 bios-lpddr4-model:
 	mkdir -p "$(BUILD)/bios-lpddr4"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
-	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" --rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)"
+	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" \
+		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module $(LPDDR4_TOP) \
-		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1" \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER)" \
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
-		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" "$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
+		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" \
+		$(if $(filter 1,$(BIOS_BOARD_LOADER)),"$(LPDDR4_BOARD)/fes_dreamcast_loader.sv") \
+		"$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
 
 bios: bios-model
 	rom="$(BIOS_ROM)"; flash="$(BIOS_FLASH)"; \

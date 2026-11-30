@@ -115,6 +115,7 @@ limit_checks:
     write 0xa4800000,0x0badfeed
     check 0xa5800000,0xffffffff
     check 0xa47ffffc,0xc001d00d
+    write 0xac040000,0x44435244
     sett
     .global pass
 pass:

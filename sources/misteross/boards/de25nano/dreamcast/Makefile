@@ -7,7 +7,7 @@ BUILD := $(abspath $(BUILD_DIR))
 JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 
-.PHONY: project fit sim test-readback
+.PHONY: project fit sim readback-images test-readback test-loader
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -22,9 +22,15 @@ fit:
 sim:
 	$(MAKE) -C "$(SH4)" bios-lpddr4-model BUILD_DIR="$(BUILD)"
 
-test-readback: sim
+readback-images:
+	mkdir -p "$(BUILD)"
 	$(CROSS_COMPILE)as -little -o "$(BUILD)/vram_readback.o" vram_readback.s
 	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/vram_readback.o" "$(BUILD)/vram_readback.bin"
+	PYTHONPATH="$(SH4)" PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -c \
+		'from pathlib import Path; from gdrom_boot_test import make_flash; import sys; Path(sys.argv[1]).write_bytes(make_flash(0))' \
+		"$(BUILD)/readback-flash.bin"
+
+test-readback: sim readback-images
 	@set -e; \
 	offset=$$($(CROSS_COMPILE)nm "$(BUILD)/vram_readback.o" | awk '$$3 == "pass" {print $$1}'); \
 	pass_pc=$$(printf '%08x' "$$((0xa0000000 + 0x$$offset))"); \
@@ -34,3 +40,8 @@ test-readback: sim
 	cat ../readback.log; \
 	test "$$status" -eq 5; \
 	grep -Eq "last PC $$pass_pc, " ../readback.log
+
+test-loader: readback-images
+	$(MAKE) -C "$(SH4)" bios-lpddr4-model BIOS_BOARD_LOADER=1 BUILD_DIR="$(BUILD)/loader"
+	cd "$(BUILD)/loader/bios-lpddr4" && \
+		./Vfes_de25_dreamcast_system "$(BUILD)/vram_readback.bin" 250000 "$(BUILD)/readback-flash.bin"

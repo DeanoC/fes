@@ -21,6 +21,7 @@ RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
 SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
+LOADER = "fes_dreamcast_loader"
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
 OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
@@ -69,12 +70,14 @@ def instance(module, name, connections, parameters=""):
         f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
 
 
-def prepare_system(directory, rtc_power_on_seconds=0):
+def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
+    loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
+    host = {name: spec for name, spec in loader.items() if name.startswith("host_")}
     extras = {"memory_ready": ("input", ""), "vram_fault": ("output", ""), **exposed_axi}
-    text = header(SYSTEM, {**core, **extras})
+    text = header(SYSTEM, {**core, **extras, **host})
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
     text += """
@@ -104,11 +107,29 @@ def prepare_system(directory, rtc_power_on_seconds=0):
     parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1)"
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
-    text += instance(CORE, "machine", {
-        name: "core_" + name if name in OVERRIDE else name for name in core
-    }, f" #({parameters})")
+    machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
+    loader_ports = {name: "'0" for name in adapter if name.startswith("loader_")}
+    loader_ports["loader_ready"] = "unused_loader_ready"
+    if board_loader:
+        loader_memory = {"memory_valid": "loader_valid", "memory_write": "loader_write",
+                         "memory_word": "loader_word", "memory_mask": "loader_mask",
+                         "memory_wdata": "loader_wdata", "memory_done": "loader_ready"}
+        loader_ports = {name: name for name in loader_memory.values()}
+        for name in loader_ports:
+            text += wire(name, adapter[name])
+        text += "    wire running;\n"
+        machine_ports["reset"] = "reset || !memory_ready || !running"
+        text += instance(LOADER, "boot_loader", {
+            "clk": "clk", "reset": "reset", "memory_ready": "memory_ready", "memory_fault": "vram_fault",
+            "running": "running", "memory_rdata": "vram_rdata", **loader_memory,
+            **{name: name for name in host},
+        })
+    else:
+        text += "    wire unused_loader_ready;\n"
+    text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
-        "clk": "clk", "reset": "reset", "memory_ready": "memory_ready",
+        "clk": "clk", "reset": "reset || !memory_ready" if board_loader else "reset",
+        "memory_ready": "memory_ready",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
@@ -116,10 +137,10 @@ def prepare_system(directory, rtc_power_on_seconds=0):
         "sys_mask": "ext_mem_wstrb", "sys_wdata": "ext_mem_wdata",
         "sys_ready": "system_ready", "sys_rvalid": "system_rvalid", "sys_rdata": "system_rdata",
         "ready": "vram_ready", "fault": "vram_fault", "rdata": "vram_rdata",
-        **{name: name for name in exposed_axi},
+        **loader_ports, **{name: name for name in exposed_axi},
     })
     (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
-    return core, extras
+    return core, {**extras, **host}
 
 
 def board_top(directory, core, extras, vendor):
@@ -129,7 +150,7 @@ def board_top(directory, core, extras, vendor):
     if len(lpddr) != 12:
         raise ValueError("FPGA LPDDR4 port map changed")
     physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
-    virtual = {name: spec for name, spec in core.items() if name not in {"clk", "cpu_clk", "reset", "bus_tick", "peripheral_tick", "watchdog_tick"}}
+    virtual = {name: spec for name, spec in core.items() if spec[0] == "output"}
     virtual["vram_fault"] = ("output", "")
     text = header(PROJECT, {**physical, **virtual})
     text += """
@@ -164,14 +185,20 @@ def board_top(directory, core, extras, vendor):
     );
 """
     for name, spec in extras.items():
-        if name.startswith("axi_"):
+        if name.startswith(("axi_", "host_")):
             text += wire(name, spec)
+    # The headless readback guest uses no external devices. Give idle inputs
+    # defined levels until the board has media, video and controller endpoints.
+    console_ports = {name: "'0" for name, (direction, _) in core.items() if direction == "input"}
+    for name in ("gpio_in", "sci_rxd", "scif_rxd", "scif_cts_n", "holly_frame_ready"):
+        console_ports[name] = "'1"
     text += instance(SYSTEM, "console", {
+        **console_ports,
         "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",
         "peripheral_tick": "peripheral_tick", "watchdog_tick": "peripheral_tick",
-        "reset": "!fabric_reset_n || !memory_ready",
+        "reset": "!fabric_reset_n",
         "memory_ready": "memory_ready", **{name: name for name in virtual},
-        **{name: name for name in extras if name.startswith("axi_")},
+        **{name: name for name in extras if name.startswith(("axi_", "host_"))},
     })
     axi_prefix = PREFIX + "s0_axi4_"
     lite_prefix = PREFIX + "s0_axi4lite_"
@@ -181,7 +208,8 @@ def board_top(directory, core, extras, vendor):
     emif_ports = {"fabric100_clk": "clk", "control50_clk": "CLOCK0_50",
                   "reset_reset_n": "fabric_reset_n",
                   lite_prefix + "reset_n_reset_n": "calibration_reset_n",
-                  axi_prefix + "ctrl_ready_reset_n": "controller_ready", **lpddr}
+                  axi_prefix + "ctrl_ready_reset_n": "controller_ready", **lpddr,
+                  **{"loader_" + name.removeprefix("host_"): name for name in extras if name.startswith("host_")}}
     cal_ports = {"axil_driver_clk": "CLOCK0_50", "axil_driver_rst_n": "calibration_reset_n",
                  "cal_done_rst_n": "calibrated"}
     for name, (direction, width) in emif.items():
@@ -217,7 +245,7 @@ def prepare(directory, archive):
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
     if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
         raise ValueError("Vendor archive differs from the locked DE25 reference")
-    core, extras = prepare_system(directory)
+    core, extras = prepare_system(directory, board_loader=True)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -252,12 +280,16 @@ def prepare(directory, archive):
             data = data.replace(b"&gt;310000000&lt;", b"&gt;100000000&lt;")
         output.write_bytes(data)
     script = (HERE.parent / "ramtest/emif-b.tcl").read_text()
+    script = script.replace("save_system @EMIF_SYSTEM@", "source loader-jtag.tcl\nsave_system @EMIF_SYSTEM@")
     script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
     (directory / "prepare-emif.tcl").write_text(script)
+    shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     physical, virtual = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()})
-    files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
+    files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv",
+             "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
+    shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
     shutil.copyfile(HERE.parent / "hps/fes_de25_top_reset.v", directory / "fes_de25_top_reset.v")
     shutil.copyfile(HERE / "clocks.sdc", directory / "clocks.sdc")
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$",
@@ -297,7 +329,8 @@ def prepare(directory, archive):
         "vendor_sha256": hps.digest(archive),
         "reference": ramtest.VENDOR_PREFIX,
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
-                          for name in (*files, *rtl_files, "clocks.sdc", "prepare-emif.tcl", "machine_pll.ip", PROJECT + ".qsf")},
+                          for name in (*files, *rtl_files, "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
+                                       "machine_pll.ip", PROJECT + ".qsf")},
     }, indent=2) + "\n")
     return hps
 
@@ -310,13 +343,14 @@ def main():
     parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
     parser.add_argument("--rtc-power-on-seconds", type=int, default=0,
                         help="Initial AICA RTC value for simulation, in seconds since 1950-01-01")
+    parser.add_argument("--board-loader", action="store_true", help="Include the board loader in simulation")
     args = parser.parse_args()
     if not 0 <= args.rtc_power_on_seconds <= 0xffffffff:
         parser.error("--rtc-power-on-seconds must fit in 32 unsigned bits")
     output = args.output.resolve()
     if args.action == "sim":
         output.mkdir(parents=True, exist_ok=True)
-        prepare_system(output, args.rtc_power_on_seconds)
+        prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader)
         return
     if args.rtc_power_on_seconds:
         parser.error("--rtc-power-on-seconds is only supported in simulation")
