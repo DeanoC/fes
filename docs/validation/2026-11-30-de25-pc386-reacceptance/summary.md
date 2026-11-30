@@ -108,7 +108,9 @@ failed.
 | A1 stills | 45 | 5 | all first boot polls |
 | A1 Serpent Isle recording, 480 s in the world | 14,401 | 0 | |
 
-The Serpent Isle recording starts once the opening dialogue is cleared. Water, sparkles, NPCs
+The Serpent Isle recording starts once the opening dialogue is cleared. A1's hold log shows
+`sirec rc=0` and a 480 s recording. As run, the hold returned only Phase A's status; the
+committed [kit/pc386-reseal-hold-a.sh](kit/pc386-reseal-hold-a.sh) now fails on either. Water, sparkles, NPCs
 and the pointer move throughout ([t=120 s](frames/sirec-t120.png),
 [t=300 s](frames/sirec-t300.png), [t=470 s](frames/sirec-t470.png)), but the Avatar mostly
 stays by the ship, so this is in-world play with little walking.

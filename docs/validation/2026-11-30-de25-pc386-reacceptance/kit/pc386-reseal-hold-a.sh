@@ -17,4 +17,5 @@ env FES_PC386_DRIVES=/home/deano/fes-drives/pc386 HOLD_WAD=$R/tmp/DOOM.WAD PYTHO
     --package "$HOLD_PKG" --video /dev/v4l/by-id/fes-ms2109-hil --out "$S" --kssh /home/deano/lander-hilq/kits/kssh --seconds 480
 src=$?
 echo "sirec rc=$src"
-exit "$rc"
+# Either failure fails the hold, so a lost recording cannot leave a PASS verdict.
+[ "$rc" = 0 ] && [ "$src" = 0 ]
