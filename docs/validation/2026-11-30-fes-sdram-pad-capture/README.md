@@ -163,13 +163,17 @@ BUILD_ID `1cfd100b57c29d8dfc51c6707d039369`, package
 `b005861a…`. Its pad evidence: 38 pads, 22 `MISTRAL_SDROUT` and 16
 `MISTRAL_SDRIO` (`seal-build-summary.json`).
 
-**B7. Kits.** Kit B: byte preflight 0x80 cases / 0x200 reads, full scan six
+**B7. Kits: pass.** Kit B: byte preflight 0x80 cases / 0x200 reads, full scan six
 patterns through `03ffffff` with `ERR 00000000`, HPS DDR ports 0-2 PASS
 ([frame](kitB-4696b58a-pass.png)). SDRAM latency 12 clocks first word, 222
 for the line's last, as before this slice. Kit B restored: same boot,
 baseline image 179affbb and bundle 81dbb68f, idle, lease free, usb-storage
 quirk present. Receipts: `~/fes-hil/fes-sdram-s2-hil/ramtest-kitB-20261130T214503Z/`.
-Kit A: pending (claimed by another agent when Kit B ran).
+Kit A, run when it next read FREE: the same results, byte preflight 0x80 /
+0x200, full scan six patterns with `ERR 00000000`, HPS DDR ports 0-2 PASS,
+latency 12 / 222 ([frame](kitA-4696b58a-pass.png)). Kit A restored: same
+boot, baseline image 179affbb and bundle b21b5e1f, idle, lease free.
+Receipts: `~/fes-hil/fes-sdram-s2-hil/ramtest-kitA-20261130T220547Z/`.
 
 **B8. nextpnr replay of the seal (reported).** `replay_pad_seal.py`, the
 `replay_sealed.py` method with the fork's registered-pad profile on all 16
