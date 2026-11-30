@@ -16,6 +16,7 @@ public:
 	std::vector<std::vector<std::uint16_t>> requests;
 	std::vector<std::uint16_t> ram = std::vector<std::uint16_t>(32768);
 	unsigned sector = 0, direction = 1;
+	std::vector<std::uint16_t> cd_request = std::vector<std::uint16_t>(8);
 	unsigned wrong_lba_sector = ~0u, short_read_sector = ~0u;
 	Error SynchronizeCore(std::uint64_t) override { return {}; }
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& words,
@@ -31,6 +32,7 @@ public:
 			response->insert(response->end(), name.begin(), name.end());
 			response->resize(words.size());
 		}
+		if (words[0] == 0x34) *response = cd_request;
 		if (words[0] == 0x1e && words.size() > 2 && (words[2] == 2 || (words[1] & (0x80 | 0x400 | 0x2000)))) {
 			direction = 2;
 			sector = 0;
@@ -55,8 +57,53 @@ public:
 };
 }
 
+void TestPceCd()
+{
+	using Words = std::vector<std::uint16_t>;
+	Wire wire;
+	std::vector<std::uint8_t> image(kPceCdDiscOffset + 2 * kPceCdSectorBytes);
+	const std::uint8_t header[] = {'F', 'E', 'S', 'P', 'C', 'D', '1', 0};
+	std::copy(std::begin(header), std::end(header), image.begin());
+	assert(IsPceCdMedia(image));
+	image.push_back(0);
+	assert(!IsPceCdMedia(image));
+	image.pop_back();
+	image[kPceCdDiscOffset] = 0x12;
+	image[kPceCdDiscOffset + 1] = 0x34;
+	image[kPceCdDiscOffset + kPceCdSectorBytes] = 0x56;
+	MisterPceCd cd(wire, image);
+
+	wire.cd_request = {1, 0x02de, 1, 0, 0, 0, 0, 0};
+	assert(cd.Poll(0, 100).ok());
+	assert(wire.requests[1] == Words({0x55, 2}));
+	assert(wire.requests[3] == Words({0x54, 0x8004, 0x0200, 0x0400}));
+	assert(wire.requests.back() == Words({0x35, 0, 0}));
+
+	wire.cd_request = {2, 0x08, 0, 2, 0, 0, 0, 0};
+	assert(cd.Poll(1, 100).ok());
+	assert(wire.requests[wire.requests.size() - 2].size() == 1026);
+	assert(wire.requests[wire.requests.size() - 2][1] == 0x8800);
+	assert(wire.requests[wire.requests.size() - 2][2] == 0x3412);
+	assert(cd.Poll(20, 100).ok());
+	assert(wire.requests.back().front() == 0x34);
+
+	wire.cd_request = {3, 0, 0, 0, 0, 0, 0, 2};
+	assert(cd.Poll(21, 100).ok());
+	assert(wire.requests[wire.requests.size() - 2][2] == 0x56);
+	assert(cd.Poll(37, 100).ok());
+	assert(wire.requests.back() == Words({0x35, 0, 0}));
+	wire.cd_request = {4, 0x08, 0x0100, 2, 0, 0, 0, 0};
+	assert(cd.Poll(38, 100).ok());
+	assert(wire.requests.back() == Words({0x35, 1, 0}));
+	wire.cd_request = {5, 0x03, 0, 0, 0, 0, 0, 0};
+	assert(cd.Poll(39, 100).ok());
+	const auto& sense = wire.requests[wire.requests.size() - 3];
+	assert(sense[3] == 5 && sense[8] == 0x21);
+}
+
 int main()
 {
+	TestPceCd();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;

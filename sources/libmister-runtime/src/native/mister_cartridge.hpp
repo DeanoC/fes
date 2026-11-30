@@ -2,7 +2,9 @@
 #pragma once
 
 #include "native/core_driver.hpp"
-#include "native/linux/spi.hpp"
+#include "native/mister_pce_cd.hpp"
+#include <atomic>
+#include <thread>
 #include <mutex>
 
 namespace mister {
@@ -32,7 +34,9 @@ constexpr std::size_t kPceBackupBytes = 2u << 10;
 
 class MisterCartridgeDriver final : public CoreDriver {
 public:
-	explicit MisterCartridgeDriver(Spi& spi, MisterCartridge cartridge) : spi_(spi), cartridge_(cartridge) {}
+	MisterCartridgeDriver(Spi& spi, MisterCartridge cartridge, Clock* clock = nullptr)
+		: spi_(spi), cartridge_(cartridge), clock_(clock) {}
+	~MisterCartridgeDriver() override;
 	void BeginSession() override;
 	CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
 	CoreDriverResult Quiesce(const CoreDriverContext&, std::uint64_t) override;
@@ -47,9 +51,16 @@ public:
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline);
 private:
 	Error TransferBackup(bool load, std::vector<std::uint8_t>&, std::uint64_t deadline);
+	void RunDisc();
+	void StopDisc();
 	Spi& spi_;
 	const MisterCartridge cartridge_;
+	Clock* const clock_;
 	std::mutex mutex_;
+	std::unique_ptr<MisterPceCd> disc_;
+	std::thread disc_thread_;
+	std::atomic<bool> poll_disc_{false};
+	Error disc_error_;
 	bool identified_ = false;
 	bool transfer_failed_ = false;
 	bool cartridge_loaded_ = false;

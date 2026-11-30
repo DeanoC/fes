@@ -288,5 +288,7 @@ marker_addr_lo:
 marker_addr_hi:
     .hibytes 14*32+5,14*32+10,14*32+15,14*32+20,17*32+5,17*32+10,17*32+15,17*32+20
 
+.ifndef TEST_CD
 .segment "VECTORS"
     .word interrupt, interrupt, interrupt, interrupt, reset
+.endif
