@@ -228,28 +228,37 @@ def manifest(record: bytes, evidence: dict, repository: str, revision: str, iden
     })
 
 
-def sdram_output_register_evidence(design: dict) -> dict:
-    """Require each SDRAM command/address pad to be driven by a packed output FF."""
+def sdram_pad_register_evidence(design: dict) -> dict:
+    """Require every SDRAM data, command, address and mask register in its pad.
+
+    Each command, address and mask pin is driven directly by a MISTRAL_SDROUT.
+    Each DQ pin is one MISTRAL_SDRIO with its input, output and output-enable
+    registers packed; every DQ input register shares one clock, which is not
+    the memory clock that the command registers and every DQ output and
+    output-enable register share.
+    """
     modules = design.get("modules") if isinstance(design, dict) else None
     top = modules.get("top") if isinstance(modules, dict) else None
     if not isinstance(top, dict) or not isinstance(top.get("ports"), dict) or not isinstance(top.get("cells"), dict):
-        raise board.BuildError("routed design lacks top ports or cells for SDRAM output registers")
+        raise board.BuildError("routed design lacks top ports or cells for SDRAM pad registers")
     ports, cells = top["ports"], top["cells"]
-    widths = {"SDRAM_A": 13, "SDRAM_BA": 2, "SDRAM_CKE": 1, "SDRAM_nCS": 1,
-              "SDRAM_nRAS": 1, "SDRAM_nCAS": 1, "SDRAM_nWE": 1}
+    widths = {"SDRAM_A": (13, "output"), "SDRAM_BA": (2, "output"), "SDRAM_CKE": (1, "output"),
+              "SDRAM_nCS": (1, "output"), "SDRAM_nRAS": (1, "output"), "SDRAM_nCAS": (1, "output"),
+              "SDRAM_nWE": (1, "output"), "SDRAM_DQML": (1, "output"), "SDRAM_DQMH": (1, "output"),
+              "SDRAM_DQ": (16, "inout")}
     expected = {}
-    for name, width in widths.items():
+    for name, (width, direction) in widths.items():
         port = ports.get(name)
-        if not isinstance(port, dict) or port.get("direction") != "output":
-            raise board.BuildError(f"routed SDRAM output port missing or invalid: {name}")
+        if not isinstance(port, dict) or port.get("direction") != direction:
+            raise board.BuildError(f"routed SDRAM port missing or invalid: {name}")
         bits = port.get("bits")
         if not isinstance(bits, list) or len(bits) != width or any(type(bit) is not int for bit in bits):
-            raise board.BuildError(f"routed SDRAM output port has invalid bits: {name}")
+            raise board.BuildError(f"routed SDRAM port has invalid bits: {name}")
         for index, bit in enumerate(bits):
             label = f"{name}[{index}]" if width != 1 else name
             if bit in expected:
-                raise board.BuildError(f"routed SDRAM pads share net: {expected[bit]} and {label}")
-            expected[bit] = label
+                raise board.BuildError(f"routed SDRAM pads share net: {expected[bit][0]} and {label}")
+            expected[bit] = (label, direction)
 
     drivers = {bit: [] for bit in expected}
     for cell_name, cell in cells.items():
@@ -265,22 +274,42 @@ def sdram_output_register_evidence(design: dict) -> dict:
                     if type(bit) is int and bit in drivers:
                         drivers[bit].append((cell_name, cell, port_name, bits))
 
-    pads = {}
-    for bit, label in expected.items():
+    def one_net(label, kind, cell, signal):
+        nets = cell["connections"].get(signal)
+        if cell["port_directions"].get(signal) != "input" or not isinstance(nets, list) or len(nets) != 1 or type(nets[0]) is not int:
+            raise board.BuildError(f"{label} has an invalid {kind} {signal}")
+        return nets[0]
+
+    pads, output_clocks, capture_clocks = {}, set(), set()
+    for bit, (label, direction) in expected.items():
         found = drivers[bit]
         if len(found) != 1:
-            raise board.BuildError(f"{label} requires one routed output driver, got {len(found)}")
+            raise board.BuildError(f"{label} requires one routed pad driver, got {len(found)}")
         cell_name, cell, port_name, bits = found[0]
-        if cell.get("type") != "MISTRAL_SDROUT" or port_name != "PAD" or bits != [bit]:
-            raise board.BuildError(f"{label} is not driven directly by a MISTRAL_SDROUT PAD")
-        if cell["port_directions"].get("PAD") != "output":
-            raise board.BuildError(f"{label} has an invalid MISTRAL_SDROUT PAD direction")
-        for signal in ("I", "CLK"):
-            nets = cell["connections"].get(signal)
-            if cell["port_directions"].get(signal) != "input" or not isinstance(nets, list) or len(nets) != 1 or type(nets[0]) is not int:
-                raise board.BuildError(f"{label} has an invalid MISTRAL_SDROUT {signal}")
+        kind = "MISTRAL_SDROUT" if direction == "output" else "MISTRAL_SDRIO"
+        if cell.get("type") != kind or port_name != "PAD" or bits != [bit]:
+            raise board.BuildError(f"{label} is not driven directly by a {kind} PAD")
+        if cell["port_directions"].get("PAD") != direction:
+            raise board.BuildError(f"{label} has an invalid {kind} PAD direction")
+        one_net(label, kind, cell, "I")
+        output_clocks.add(one_net(label, kind, cell, "CLK"))
+        if kind == "MISTRAL_SDRIO":
+            parameters = cell.get("parameters")
+            if not isinstance(parameters, dict):
+                raise board.BuildError(f"{label} lacks MISTRAL_SDRIO parameters")
+            for register in ("IOREG_IN", "IOREG_OUT", "IOREG_OE"):
+                value = parameters.get(register)
+                if not isinstance(value, str) or not value or set(value) - {"0", "1"} or int(value, 2) != 1:
+                    raise board.BuildError(f"{label} does not pack its {register} register")
+            one_net(label, kind, cell, "OE")
+            capture_clocks.add(one_net(label, kind, cell, "CLKIN"))
         pads[label] = cell_name
-    return {"count": len(pads), "pads": pads}
+    if len(output_clocks) != 1:
+        raise board.BuildError("SDRAM output and output-enable pad registers do not share one clock")
+    if len(capture_clocks) != 1 or capture_clocks == output_clocks:
+        raise board.BuildError("SDRAM DQ input pad registers do not share one capture clock apart from the memory clock")
+    return {"count": len(pads), "outputs": sum(1 for _, d in expected.values() if d == "output"),
+            "dq": sum(1 for _, d in expected.values() if d == "inout"), "pads": pads}
 
 
 def require_clean_source(root, pinned_inputs):
@@ -329,7 +358,7 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
             ordinary_resources=ORDINARY_RESOURCES, required_resources=REQUIRED_RESOURCES,
             forbidden_resources=FORBIDDEN_RESOURCES, required_zero_resources=REQUIRED_ZERO_RESOURCES,
             gpu_backend=gpu_choice(gpu_router)[0])
-        evidence["sdram_output_registers"] = sdram_output_register_evidence(
+        evidence["sdram_pad_registers"] = sdram_pad_register_evidence(
             board._read_json(output / "routed.json", "routed design"))
         evidence["hps_ddr"] = board_evidence.hps_ddr_layout_evidence(
             board._read_json(output / "synth.json", "synthesis evidence"), "synthesized", root, idle=False)

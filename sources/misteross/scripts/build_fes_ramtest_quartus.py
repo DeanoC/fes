@@ -124,14 +124,17 @@ def project_qsf(root: Path, project: Path, lock: QuartusLock) -> str:
             f"{I2C_SITE} -entity {TOP} -to hdmi_i2c"
         ),
     ]
-    # fes_sdram_de10 samples each DQ pad on the capture clock in one plain
-    # register; Quartus places it in the input cell.
-    lines.extend(f'set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[{i}]'
-                 for i in range(16))
+    # Every SDRAM register is in its IO cell, as in the nextpnr build: each DQ
+    # pin's capture, output and output-enable registers, and the command,
+    # address and mask output registers.
+    for i in range(16):
+        lines.extend(f"set_instance_assignment -name {name} ON -to SDRAM_DQ[{i}]"
+                     for name in ("FAST_INPUT_REGISTER", "FAST_OUTPUT_REGISTER",
+                                  "FAST_OUTPUT_ENABLE_REGISTER"))
     lines.extend(
         f"set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to {pin}"
         for pin in ("SDRAM_CKE", "SDRAM_nCS", "SDRAM_nRAS", "SDRAM_nCAS",
-                    "SDRAM_nWE", "SDRAM_BA*", "SDRAM_A*")
+                    "SDRAM_nWE", "SDRAM_BA*", "SDRAM_A*", "SDRAM_DQML", "SDRAM_DQMH")
     )
     lines.extend(assignment("VERILOG_FILE", source) for source in VERILOG_SOURCES)
     pins = (root / QSF_PINS).read_text(encoding="utf-8")
