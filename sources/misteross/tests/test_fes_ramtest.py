@@ -166,7 +166,7 @@ class RamTestAbiTest(unittest.TestCase):
             self.assertNotIn(removed, top)
         pll = (CORE / "rtl" / "ram_pll.v").read_text()
         self.assertIn('`define RAM_PLL_FREQ "100.0 MHz"', pll)
-        self.assertIn('`define RAM_PLL_CAPTURE "5000 ps"', pll)
+        self.assertIn('`define RAM_PLL_CAPTURE "9167 ps"', pll)
         # One PLL instance at a fixed path, which the producer's evidence
         # check names (ram_clock.pll), for every rate.
         self.assertEqual(pll.count("altera_pll #("), 1)
