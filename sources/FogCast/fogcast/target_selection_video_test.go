@@ -229,3 +229,68 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 		t.Fatalf("TargetCoreSelections = %+v, err=%v", gotSels, err)
 	}
 }
+
+func TestTargetReadHoldsLifecycleThroughRPC(t *testing.T) {
+	inRPC := make(chan struct{})
+	releaseRPC := make(chan struct{})
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
+			_ = json.NewEncoder(w).Encode(protocol.Health{Ready: true, APIVersion: "v1", AgentVersion: "test"})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/capabilities":
+			close(inRPC)
+			<-releaseRPC
+			_ = json.NewEncoder(w).Encode(protocol.TargetCapabilities{
+				Platform:            "de10_nano",
+				ProgrammingProfiles: []string{"fes-gp-v1"},
+				ABIs:                []protocol.RuntimeABI{},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer targetSrv.Close()
+
+	targetURL, err := url.Parse(targetSrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := targetclient.NewClient(targetURL, "token", targetSrv.Client())
+	root := t.TempDir()
+	store, err := catalog.OpenContext(context.Background(), filepath.Join(root, "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	s := newService(Config{
+		RequestTimeout: 5 * time.Second,
+		Targets:        []TargetConfig{{Name: "kit", Enabled: true, Address: targetSrv.URL}},
+		SelectedTarget: "kit",
+	}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, tc)
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := s.TargetCapabilities(context.Background())
+		errCh <- err
+	}()
+
+	<-inRPC
+	probeCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if rel, err := s.acquireLifecycle(probeCtx); err == nil {
+		rel()
+		close(releaseRPC)
+		t.Fatal("expected acquireLifecycle to block while TargetCapabilities RPC is in flight")
+	}
+
+	close(releaseRPC)
+	if err := <-errCh; err != nil {
+		t.Fatalf("TargetCapabilities: %v", err)
+	}
+	rel, err := s.acquireLifecycle(context.Background())
+	if err != nil {
+		t.Fatalf("expected acquireLifecycle to succeed after TargetCapabilities returned, got %v", err)
+	}
+	rel()
+}

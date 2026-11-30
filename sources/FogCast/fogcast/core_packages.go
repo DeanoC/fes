@@ -645,7 +645,7 @@ type targetCoreSelectionClient interface {
 
 var targetCoreIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,95}$`)
 
-func (s *Service) resolveTargetClientRead(parent context.Context) (context.Context, context.CancelFunc, serviceClient, error) {
+func (s *Service) resolveTargetClientRead(parent context.Context) (context.Context, func(), serviceClient, error) {
 	ctx, cancel := serviceTimeout(parent, s.requestTimeout)
 	if targetID := PairedTargetFromContext(ctx); targetID != "" {
 		client, ok := s.pairedTargetClient(targetID)
@@ -660,10 +660,13 @@ func (s *Service) resolveTargetClientRead(parent context.Context) (context.Conte
 		cancel()
 		return ctx, nil, nil, err
 	}
-	defer release()
+	cleanup := func() {
+		release()
+		cancel()
+	}
 	if SessionTargetFromContext(ctx) != "" || s.protocolAdmissionEnabled() {
 		if _, err = s.refreshTargetAdmission(ctx); err != nil {
-			cancel()
+			cleanup()
 			return ctx, nil, nil, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 		}
 	}
@@ -671,10 +674,10 @@ func (s *Service) resolveTargetClientRead(parent context.Context) (context.Conte
 	client, ok := s.clientForSessionContextLocked(ctx)
 	s.targetMu.RUnlock()
 	if !ok {
-		cancel()
+		cleanup()
 		return ctx, nil, nil, canonicalError(protocol.CodeMiSTerUnavailable, nil)
 	}
-	return ctx, cancel, client, nil
+	return ctx, cleanup, client, nil
 }
 
 // TargetCapabilities returns the connected target runtime's live board and contract capabilities.
