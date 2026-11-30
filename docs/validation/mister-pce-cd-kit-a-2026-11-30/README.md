@@ -21,3 +21,8 @@ Its local System Card firmware and IPL sector are input files to
 `scripts/mister_pce_cd_diagnostic.py` under `sources/misteross`.
 The test covers the CD boot path and in-game sound. Multi-track images,
 CD audio playback, CHD, and direct BIN/CUE import remain outside this path.
+
+- [System Card boot](system-card.jpg) and [program loaded from disc](cd-diagnostic.jpg)
+- [HDMI video and stereo sound](cd-hdmi.mp4)
+- [First pad group held](controller-first-held.jpg), [second group held](controller-second-held.jpg), and [all buttons released](controller-released.jpg)
+- [Native MENU after Stop](native-menu.jpg) and [native Pong through Tenfoot](native-pong.jpg)

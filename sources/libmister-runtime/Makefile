@@ -456,8 +456,8 @@ archive-audit: $(ARCHIVE)
 		exit 1; \
 	}; \
 	member_count="$$(printf '%s\n' "$$actual_members" | sed '/^$$/d' | wc -l | tr -d ' ')"; \
-	[[ "$$member_count" == 30 ]] || { \
-		echo "canonical archive must contain exactly 30 production members" >&2; \
+	[[ "$$member_count" == 33 ]] || { \
+		echo "canonical archive must contain exactly 33 production members" >&2; \
 		exit 1; \
 	}; \
 	archive_list="$$(find "$(BUILD_DIR)" -maxdepth 1 -type f -name '*.a' | sed 's|^.*/||' | LC_ALL=C sort)"; \
@@ -474,7 +474,7 @@ archive-audit: $(ARCHIVE)
 	for required in runtime.o artifacts.o core_composition.o core_data.o media_data.o core_package.o core_driver.o fes_gp.o de25_computer.o de25_hps_window.o de25_core_driver.o de25_fpga_manager.o de25_menu.o de25_pr_control.o json.o \
 		diagnostic.o sha256.o input.o hardware.o \
 		fpga_manager.o mmio.o production_hardware.o video_recipe.o \
-		video.o i2c.o linux_input.o; do \
+		video.o i2c.o linux_input.o mister_pce_cd.o; do \
 		grep -Fx "$$required" <<<"$$actual_members" >/dev/null || { \
 			echo "archive omits required native member: $$required" >&2; \
 			exit 1; \
