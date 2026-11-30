@@ -2119,6 +2119,21 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         assert (dut.gpr[15] == 'h200 && dut.sr == 'h7000_00f0)
             else $fatal(1, "Slot-illegal LDC.L changed architectural state");
 
+        // Enter the next trap with the newly committed VBR. The vector
+        // addition wraps at 32 bits and preserves the low VBR bits.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        emit('h02, 'h412e); // LDC R1,VBR
+        emit('h04, 'he000);
+        emit('h06, 'h400e); // Clear BL
+        emit('h08, 'hc317); // TRAPA #0x17
+        emit('hfe, 'he37d); // Handler at (VBR + 0x100) modulo 2^32
+        image['h80 >> 2] = 'hffff_fffe;
+        start_bus();
+        expect_stop(1, 'h100);
+        assert (dut.gpr[3] == 'h7d && dut.vbr == 'hffff_fffe && dut.spc == 'ha && dut.tra == 'h17)
+            else $fatal(1, "Trap did not select the updated, wrapped VBR vector");
+
         // Equal-priority interrupts remain masked. Raising the priority as
         // the branch retires must defer acknowledgement until after its slot.
         image = '{default:32'hfffd_fffd};

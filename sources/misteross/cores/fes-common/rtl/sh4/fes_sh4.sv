@@ -69,6 +69,7 @@ module fes_sh4 #(
     logic [31:0] gpr_storage [0:23];
     logic [31:0] pc, pr, delay_target, delay_branch_pc, pre_slot_pr;
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
+    logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
@@ -1044,6 +1045,9 @@ module fes_sh4 #(
             spc <= '0;
             sgr <= '0;
             vbr <= '0;
+            vector_general <= 24'h1;
+            vector_tlb_miss <= 24'h4;
+            vector_interrupt <= 24'h6;
             if (reset || !peripheral_restart)
                 expevt <= manual_reset || restart ? 12'h020 : 12'b0;
             intevt <= '0;
@@ -1112,7 +1116,7 @@ module fes_sh4 #(
                 expevt <= 12'h1e0;
                 exception_from_trap <= 0;
                 exception_from_debug <= 1;
-                vector_pc <= ubc_dbr ? dbr : vbr + 32'h100;
+                vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
                 stage <= stage_code(EXCEPTION);
             end else if (!ubc_wait && (exception_cause != 0 || take_interrupt)) begin
                 if (take_interrupt)
@@ -1122,8 +1126,8 @@ module fes_sh4 #(
                 if (take_exception || take_interrupt) begin
                     exception_from_trap <= exception_cause == TRAP;
                     exception_from_debug <= 0;
-                    vector_pc <= vbr + (take_interrupt ? 32'h600 :
-                                        exception_cause == TLB_MISS ? 32'h400 : 32'h100);
+                    vector_pc <= {take_interrupt ? vector_interrupt :
+                                  exception_cause == TLB_MISS ? vector_tlb_miss : vector_general, vbr[7:0]};
                     stage <= stage_code(EXCEPTION);
                 end else begin
                     if (STOP_ON_RESET_EXCEPTION) begin
@@ -1474,7 +1478,14 @@ module fes_sh4 #(
                         case (control_reg)
                             CR_SR:  sr <= control_write_value & SR_MASK;
                             CR_GBR: gbr <= control_write_value;
-                            CR_VBR: vbr <= control_write_value;
+                            CR_VBR: begin
+                                // Only the upper bits change when adding a vector offset.
+                                // Capture the sums with VBR so entry only selects a vector.
+                                vbr <= control_write_value;
+                                vector_general <= control_write_value[31:8] + 24'h1;
+                                vector_tlb_miss <= control_write_value[31:8] + 24'h4;
+                                vector_interrupt <= control_write_value[31:8] + 24'h6;
+                            end
                             CR_SSR: ssr <= control_write_value & SR_MASK;
                             CR_SPC: spc <= control_write_value;
                             CR_DBR: dbr <= control_write_value;
