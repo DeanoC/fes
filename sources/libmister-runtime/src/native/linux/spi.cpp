@@ -41,6 +41,18 @@ Error LinuxSpi::Exchange(std::uint8_t target,
 	const std::vector<std::uint16_t>& request,
 	std::vector<std::uint16_t>* output, std::uint64_t deadline)
 {
+	return ExchangeWords(target, request, output, deadline, false);
+}
+
+Error LinuxSpi::WriteFileBurst(const std::vector<std::uint16_t>& request, std::uint64_t deadline)
+{
+	return ExchangeWords(kFileIoTarget, request, nullptr, deadline, true);
+}
+
+Error LinuxSpi::ExchangeWords(std::uint8_t target,
+	const std::vector<std::uint16_t>& request, std::vector<std::uint16_t>* output,
+	std::uint64_t deadline, bool burst)
+{
 	if (request.empty()) return {ErrorCode::io_failed, "empty SPI request"};
 	std::uint32_t select = 0;
 	if (target == kFileIoTarget) select = kSpiFileSelectMask;
@@ -57,40 +69,41 @@ Error LinuxSpi::Exchange(std::uint8_t target,
 	error = mmio_.Write32(kSpiGpoAddress, selected);
 	if (!error.ok()) return error;
 	std::vector<std::uint16_t> response;
-	response.reserve(request.size());
+	if (output) response.reserve(request.size());
+	auto await_ack = [&](bool high, std::uint32_t* observed) -> Error {
+		// In the burst path the first read often has the new ACK already.
+		// Every retry still checks the clock, so a held ACK has its
+		// original deadline.
+		if (!burst && clock_.NowMs() >= deadline) return Deadline();
+		for (;;) {
+			Error read = mmio_.Read32(kSpiGpiAddress, observed);
+			if (!read.ok() || bool(*observed & kSpiStrobeMask) == high) return read;
+			if (clock_.NowMs() >= deadline) return Deadline();
+		}
+	};
+	std::size_t index = 0;
 	for (std::uint16_t word : request) {
-		if (clock_.NowMs() >= deadline) {
+		// Limit deadline-check amortization to 16 consecutive words.
+		if ((!burst || (index & 15u) == 0) && clock_.NowMs() >= deadline) {
 			error = Deadline();
 			break;
 		}
+		++index;
 		const std::uint32_t low = selected | word;
 		error = mmio_.Write32(kSpiGpoAddress, low);
 		if (!error.ok()) break;
 		error = mmio_.Write32(kSpiGpoAddress, low | kSpiStrobeMask);
 		if (!error.ok()) break;
 		std::uint32_t observed = 0;
-		for (;;) {
-			if (clock_.NowMs() >= deadline) {
-				error = Deadline();
-				break;
-			}
-			error = mmio_.Read32(kSpiGpiAddress, &observed);
-			if (!error.ok() || (observed & kSpiStrobeMask) != 0) break;
-		}
+		error = await_ack(true, &observed);
 		if (!error.ok()) break;
-		response.push_back(static_cast<std::uint16_t>(observed));
+		if (output) response.push_back(static_cast<std::uint16_t>(observed));
 		error = mmio_.Write32(kSpiGpoAddress, low);
 		if (!error.ok()) break;
-		for (;;) {
-			if (clock_.NowMs() >= deadline) {
-				error = Deadline();
-				break;
-			}
-			error = mmio_.Read32(kSpiGpiAddress, &observed);
-			if (!error.ok() || (observed & kSpiStrobeMask) == 0) break;
-		}
+		error = await_ack(false, &observed);
 		if (!error.ok()) break;
 	}
+	if (burst && error.ok() && clock_.NowMs() >= deadline) error = Deadline();
 	const Error deselect = mmio_.Write32(kSpiGpoAddress, original & ~owned);
 	if (error.ok() && !deselect.ok()) error = deselect;
 	if (!error.ok()) return error;

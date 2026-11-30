@@ -84,7 +84,8 @@ Error MisterPceCd::SendData(const std::uint8_t* bytes, std::size_t length, std::
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, kCdDataIndex}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	if (!error.ok()) return error;
-	error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
+	error = length >= kPceCdSectorBytes ? spi_.WriteFileBurst(words, deadline) :
+		spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	const Error ended = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;
 }
