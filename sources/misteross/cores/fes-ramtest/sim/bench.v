@@ -152,12 +152,16 @@ module bench (
         .dq_out(chip_dq), .drive(chip_drive),
         .violations(sdram_violations), .refreshes(), .activates(), .columns()
     );
-    // The board's read return, independent of the one the core assumes: the
-    // Kit A measurement (fes_sdram_de10.v) for this rate's part.
-    localparam integer BOARD_READ_RETURN_PS = 10750 + ((ETRON_6 ? 5400 : 6000) + 2500) / 2;
+    // The board model holds the chip's word one clock, centred on top.v's read
+    // sample time for this rate, to the half clock at or before it. It is
+    // fixed here, so a core built for another sample time misses it.
+    localparam integer READ_SAMPLE_PS =
+        MHZ == 50 ? 19179 : MHZ == 100 ? 14167 : MHZ == 120 ? 13345 :
+        MHZ == 133 ? 12929 : MHZ == 143 ? 12679 : MHZ == 167 ? 11879 : 0;
+    localparam integer BOARD_HALF_CLOCKS = (2 * READ_SAMPLE_PS - CLK_PS) / CLK_PS;
     wire [15:0] board_dq;
     wire board_drive;
-    sdram_board_return #(.HALF_CLOCKS(2 * BOARD_READ_RETURN_PS / CLK_PS)) board (
+    sdram_board_return #(.HALF_CLOCKS(BOARD_HALF_CLOCKS)) board (
         .clk(FPGA_CLK1_50), .chip_dq(chip_dq), .chip_drive(chip_drive), .fpga_drive(dq_oe),
         .bus(sdram_dq), .dq(board_dq), .drive(board_drive)
     );

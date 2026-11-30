@@ -118,3 +118,30 @@ B7. **Kits A and B.** The sealed package passes the byte preflight, the
 B8. **Replay of the new seal** (reported, not a gate). `replay_sealed.py`'s
     method with the fork's pad profile on DQ as well as `SDRAM_CLK`, for the
     nextpnr view of the same window.
+
+### Design iterations
+
+1. **Falling-edge register straight from the pad.** B1 passed (all rates;
+   both negative controls fail with read mismatches). The Quartus fit
+   realised the 9.167 ns phase (330°) but failed B4: memory setup −1.763 ns,
+   on the pad-capture to falling-edge hop (5.833 ns relationship), three DQ
+   bits under zero (`stage-b/design1-worst-setup.rpt`). The phase stays.
+2. **A full capture clock out of the pad, then the falling edge.** The pad
+   register feeds a fabric register on the capture clock, and the falling-edge
+   register takes it from there; the controller takes the word three clocks
+   after the capture edge, the read latency the tester had before this slice.
+   The gates above are unchanged.
+
+### Results before the seal (design 2)
+
+| Gate | Result |
+| --- | --- |
+| B1. Sims | **pass**: `sim-fes-sdram` 67 cases; `sim-fes-ramtest` at all six rates; a core built to sample a clock early (4.167 ns) or late (24.167 ns) fails the byte preflight in both benches (`step=3 expected=3c5a got=3cc7` and `step=1 expected=a55a got=90da` in the byte bench). |
+| B2. Unit tests | **pass**: `test_fes_sdram_de10` recomputes every rate's sample time and PLL phase and finds only 50 and 100 MHz with a window. |
+| B3. Quartus window, 100 MHz | **pass**: C, R and D each 0.1 to 0.7 ns; every group meets setup and hold at all four corners (`stage-b/window.json`). Worst read setup +0.027 ns (slow 100C, DQ12), worst read hold +0.051 ns (fast −40C, DQ2). The one-clock-early binding is also excluded at every corner now. Quartus fit only. |
+| B4. Quartus internal timing | **pass**: worst memory setup +0.983 ns, hold +0.100 ns; pixel passes. |
+| B5. Same phase | Quartus: 9.167 ns, 330° (`top.sta.rpt` clock table). The producer's PLL parameters ask for 9167 ps; its realised phase is read from the seal. |
+
+Tolerated round trip C + R at each corner, zero declared flight: slow 100C
+−1.799 to 1.427, slow −40C −1.545 to 1.858, fast 100C −0.276 to 3.938, fast
+−40C 0.149 to 4.346 ns; together 0.149 to 1.427 ns, as the rule predicted.

@@ -89,7 +89,7 @@ MEMORY_PLL_100 = {
     "output_clock_frequency0": "100.0 MHz",
     "output_clock_frequency1": "100.0 MHz",
     "phase_shift0": "0 ps",
-    "phase_shift1": "5000 ps",
+    "phase_shift1": "9167 ps",
     "reference_clock_frequency": "50.0 MHz",
 }
 

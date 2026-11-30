@@ -34,35 +34,24 @@ TOP = ROOT / "cores/fes-ramtest/rtl/top.v"
 CLK_PS = 10000
 CAS = 2
 T_AC_NS, T_OH_NS, T_IS_NS, T_IH_NS = 6.0, 2.5, 1.5, 0.8
-HOP_PS = 3000
 GROUPS = ("read", "write_data", "write_oe", "command", "ncs")
 CORNERS = 4
 PORT_ROW = re.compile(r"^; ([A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?)\s*; No (?:input|output) delay", re.M)
 
 
-def read_binding(clk_ps: int, cas: int, board_return_ps: int, t_ac_ps: int, t_oh_ps: int) -> int:
-    """Capture edges from the chip edge that launches the first word to the
-    pad capture, as fes_sdram_de10 places it (TimeQuest's setup multicycle).
-
-    The READ is registered at edge 0 and the chip samples it at 0.5 clocks
-    later than edge 1. A CL word is launched tAC after chip edge CAS - 1
-    after that (Etron figure 20): 0.5 + CAS clocks after edge 0. The pad
-    samples at (CAS + 1 + READ_RETURN // CLK) clocks plus the capture phase.
-    """
-    read_return = board_return_ps + (t_ac_ps + t_oh_ps) // 2
-    target = read_return % clk_ps
-    capture = clk_ps - HOP_PS if target > clk_ps - HOP_PS else target
-    t_capture = (cas + 1 + read_return // clk_ps) * clk_ps + capture
-    t_launch2 = (2 * cas + 1) * clk_ps  # twice the launch time, in ps
-    return math.ceil((2 * t_capture - t_launch2) / (2 * clk_ps))
+def read_binding(clk_ps: int, read_sample_ps: int) -> int:
+    """Capture edges from the chip edge that launches a word to the pad
+    capture (TimeQuest's setup multicycle): the capture-clock edges after the
+    launch, up to and including the one READ_SAMPLE_PS after it."""
+    return -(-read_sample_ps // clk_ps)
 
 
 def tester_binding() -> int:
     text = TOP.read_text(encoding="utf-8")
-    match = re.search(r"localparam integer RAM_BOARD_RETURN_PS = (\d+);", text)
+    match = re.search(r"RAM_RATE_MHZ == 100 \? (\d+) :", text[text.index("RAM_READ_SAMPLE_PS ="):])
     if match is None:
-        raise SystemExit("top.v: RAM_BOARD_RETURN_PS not found")
-    return read_binding(CLK_PS, CAS, int(match.group(1)), int(T_AC_NS * 1000), int(T_OH_NS * 1000))
+        raise SystemExit("top.v: the 100 MHz RAM_READ_SAMPLE_PS not found")
+    return read_binding(CLK_PS, int(match.group(1)))
 
 
 def run_sta(out: Path, read_mc: int, c: tuple[float, float], d: tuple[float, float],
@@ -133,7 +122,14 @@ def table(result: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output", type=Path)
+    for name in ("clock", "out", "return"):
+        parser.add_argument(f"--{name}-flight", nargs=2, type=float, default=(0.0, 1.0), metavar=("MIN", "MAX"),
+                            help=f"declared {name} flight in ns for gate 4 (default 0 to 1)")
     args = parser.parse_args()
+    for name in ("clock", "out", "return"):
+        lo, hi = getattr(args, f"{name}_flight")
+        if not (math.isfinite(lo) and math.isfinite(hi) and 0 <= lo <= hi):
+            raise SystemExit(f"--{name}-flight must be finite, nonnegative and ordered")
     out = args.output.resolve()
     rbf = PROJECT / "output_files/top.rbf"
     if not rbf.is_file():
@@ -141,7 +137,7 @@ def main() -> int:
     kept = tester_binding()
     (out / "result.json").unlink(missing_ok=True)
     zero = (0.0, 0.0)
-    declared = (0.0, 1.0)
+    flights = {name: tuple(getattr(args, f"{name}_flight")) for name in ("clock", "out", "return")}
 
     base = run_sta(out / "zero-flight", kept, zero, zero, zero)
     early = run_sta(out / "one-edge-early", kept - 1, zero, zero, zero)
@@ -160,7 +156,7 @@ def main() -> int:
     write_slack, write_corner = worst(base, "write_data", "setup")
     bump_r, bump_d = read_slack + 0.1, write_slack + 0.1
     bite = run_sta(out / "bite", kept, zero, (0.0, bump_d), (0.0, bump_r))
-    window = run_sta(out / "declared-flight", kept, declared, declared, declared)
+    window = run_sta(out / "declared-flight", kept, flights["clock"], flights["out"], flights["return"])
 
     coverage_ok = all(covered(result) for result in (base, early, bite, window))
     read_bite = bite["rows"][(read_corner, "read", "setup")]["slack_ns"]
@@ -196,7 +192,7 @@ def main() -> int:
             "3_word_binding_control": {"result": "pass" if binding_ok else "fail",
                                        "one_edge_early_round_trip_ns": early_windows},
             "4_declared_flight_window": {"result": "pass" if window_ok else "fail",
-                                         "flights_ns": {"clock": declared, "out": declared, "return": declared},
+                                         "flights_ns": flights,
                                          "ncs_inverter_allowance_ns": ncs_room},
         },
         "tolerated_flight_ns": {"note": "read: C + R; writes, command and nCS: D - C; zero-flight run",
