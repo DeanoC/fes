@@ -323,6 +323,20 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         wait (irq[3]);
         for (int i = 0; i < 4; i++)
             assert (memory['h68+i] == 32'h1234_0100 + 32'(i));
+
+        // Holly cannot drain a direct request accepted by a disabled
+        // channel or one whose final transfer is setting TE.
+        ddt_kind = 2;
+        #1;
+        assert (!ddt_ready);
+        channel(2, 'h40, 0, 1, 'h12c1);
+        demand_request(2, 0);
+        for (int i = 0; i < 8; i++)
+            check_device_write(2, 'hf, 32'h1234_0100 + 32'(i), i == 7);
+        #1;
+        assert (!ddt_ready);
+        wait (unused_idle);
+        assert (!ddt_ready && dma.ddt_queued[2] == 0);
         finished = 1;
     end
 endmodule

@@ -63,7 +63,7 @@ module fes_sh7091_dmac (
     logic [2:0] ddt_queued [1:3];
     logic [1:0] ddt_channel, ddt_prior_channel, ddt_mode;
     logic [2:0] dtr_size, dtr_chcr_size;
-    logic ddt_prior_valid, ddt_pending, ddt_accept, ddt_setup, ddt_end, ddt_reg_command;
+    logic ddt_prior_valid, ddt_pending, ddt_accept, ddt_setup, ddt_end, ddt_reg_command, ddt_direct_ready;
     logic ddt_device_to_mem, single_read, single_write, stop_unit, start_unit;
     logic [3:0] external_request, external_enabled;
     logic [15:0] unused_dtr_reserved;
@@ -90,8 +90,13 @@ module fes_sh7091_dmac (
     assign ddt_reg_command = ddt_kind == DTR && ddt_channel == 0 && ddt_mode != 0;
     assign ddt_setup = ddt_accept && ddt_reg_command && dtr_size < 5;
     assign ddt_end = ddt_accept && ddt_reg_command && dtr_size == 7;
+    // Holly waits for each accepted unit to drain when SB_C2DST is cleared.
+    // Recheck channel 2 after retirement, when CHCR2 may set transfer end.
+    assign ddt_direct_ready = dmaor[0] && dmaor[2:1] == 0 && chcr[2][0] && !chcr[2][1] &&
+                              external_enabled[2] && !(state == RETIRE && channel == 2);
     assign ddt_ready = dmaor[15] && !stopped && !write_reg &&
-                       (ddt_kind inside {DTR, DIRECT} || (ddt_kind == REPEAT && ddt_prior_valid)) &&
+                       (ddt_kind == DTR || (ddt_kind == DIRECT && ddt_direct_ready) ||
+                        (ddt_kind == REPEAT && ddt_prior_valid)) &&
                        (ddt_channel == 0 ? !ddt_pending && !(channel == 0 && !idle) &&
                         (ddt_reg_command || (chcr[0][0] && !chcr[0][1])) :
                         ddt_queued[ddt_channel] < 4);
