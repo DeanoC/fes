@@ -60,6 +60,12 @@ FILE "last.bin" BINARY
 		!bytes.Equal(raw[len(raw)-pceSectorBytes:], last) {
 		t.Fatal("raw sectors escaped their track or pregap")
 	}
+	if err := disc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := disc.Close(); err != nil {
+		t.Fatalf("launch cleanup after closing the upload failed: %v", err)
+	}
 }
 
 func TestPceCueRejectsEscapingCompanion(t *testing.T) {

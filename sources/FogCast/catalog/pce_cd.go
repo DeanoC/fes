@@ -14,6 +14,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/DeanoC/FogCast/protocol"
 )
@@ -32,17 +33,21 @@ type pceCueTrack struct {
 // sections in disc order, preceded by a FESPCD2 header, TOC and System Card.
 type PceCDImage struct {
 	io.Reader
-	Size   int64
-	Digest string
-	files  []*os.File
+	Size      int64
+	Digest    string
+	files     []*os.File
+	closeOnce sync.Once
+	closeErr  error
 }
 
+// The HTTP request and the launch owner can both close the stream.
 func (d *PceCDImage) Close() error {
-	var err error
-	for _, f := range d.files {
-		err = errors.Join(err, f.Close())
-	}
-	return err
+	d.closeOnce.Do(func() {
+		for _, f := range d.files {
+			d.closeErr = errors.Join(d.closeErr, f.Close())
+		}
+	})
+	return d.closeErr
 }
 
 func cueSector(value string) (int64, error) {
