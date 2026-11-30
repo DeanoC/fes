@@ -173,7 +173,10 @@ def main() -> None:
             anchor = "RAM_BOARD_RETURN_PS = 10750;"
             if text.count(anchor) != 1:
                 raise RuntimeError("cannot construct the board-return negative control")
-            mutated = build / top_source.name
+            # Keep the copy's path ending fes-ramtest/rtl/top.v, so the lint
+            # waivers that name top.v apply to it as to the original.
+            mutated = build / "fes-ramtest" / "rtl" / top_source.name
+            mutated.parent.mkdir(parents=True, exist_ok=True)
             mutated.write_text(text.replace(anchor, f"RAM_BOARD_RETURN_PS = {negative[0]};"))
             build_sources = [mutated if source == top_source else source for source in sources]
         test_env = os.environ.copy()
