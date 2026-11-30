@@ -105,3 +105,13 @@ the window.
 
 The SDRAM read latency row reads `L 174 174 178 178` clocks at 50 MHz; that
 figure is not yet explained and is checked before the fix is accepted.
+
+## Re-confirmation gate after the capture fix (written before the run)
+
+The capture fix (86a4201d8, merged as a92b256e7) adds a clock of read depth
+at 100 MHz, so the netlist and BUILD_ID change. The gate is unchanged:
+`make build-fes-ramtest-100` at weight 300 / critexp 5, first-pass over its
+8 seeds, passes if one seed meets every clock at signoff. If all 8 miss,
+that is a fail and is reported; the identity is not re-rolled and no other
+pair is tried without Deano's OK. The sealed package then needs the full
+scan on Kits A and B.
