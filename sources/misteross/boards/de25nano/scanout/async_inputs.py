@@ -162,6 +162,7 @@ def bindings(directory):
     hps = directory / 'combined/hps'
     record = (directory.parent / 'build-inputs.json').read_bytes()
     fields = json.loads(record)
+    params = fields['parameters']
     selection = {'fes.menu': ('scanout', 'boards/de25nano/producers/build_menu_package.py'),
                  'fes.zx81': ('computer', 'boards/de25nano/producers/build_zx81_package.py'),
                  'fes.spectrum': ('computer', 'boards/de25nano/producers/build_spectrum_package.py'),
@@ -173,9 +174,12 @@ def bindings(directory):
                  'fes.c64': ('computer', 'boards/de25nano/producers/build_c64_package.py'),
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
-                 }.get(fields['parameters']['core_id'])
+                 }.get(params['core_id'])
+    if (params['core_id'], fields['recipe'], params.get('diagnostic'), params.get('hps_initialization')) == (
+            'fes.menu', 'boards/de25nano/dreamcast/managed.py', 'dreamcast-lpddr4-readback', 'HPS FIRST'):
+        selection = ('scanout', fields['recipe'])
     require(selection is not None and fields['recipe'] == selection[1], 'unsupported canonical input-review core/recipe')
-    profile = 'standard_zx81' if fields['parameters'].get('standard_core') is True else selection[0]
+    profile = 'standard_zx81' if params.get('standard_core') is True else selection[0]
     inputs = json.loads((hps / 'inputs.json').read_text())
     if profile == 'standard_zx81':
         require((fields['parameters'].get('programming_profile') == 'de25-linux-computer-v1' or

@@ -3,6 +3,7 @@ CROSS_COMPILE ?= sh4-linux-gnu-
 QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 VENDOR_ARCHIVE ?= /data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
 MANAGED_PACKAGE ?= 0
+MANAGED_SEED ?= 1
 BUILD_DIR ?= ../../../../../out/de25-dreamcast
 BUILD := $(abspath $(BUILD_DIR))
 JOBS := ../../../scripts/quartus_jobs.py
@@ -25,7 +26,7 @@ fit-managed:
 	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
 		--label de25-dreamcast-managed --cap-minutes 35 -- \
 		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
-		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" \
+		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
 		$(if $(filter 1,$(MANAGED_PACKAGE)),--package)
 
 sim:
