@@ -28,6 +28,7 @@ bool IsNesMmc1BatteryCartridge(const std::vector<std::uint8_t>&);
 
 constexpr std::size_t kPceRomBankBytes = 8u << 10;
 constexpr std::size_t kPceMaximumRomBytes = 1u << 20;
+constexpr std::size_t kPceBackupBytes = 2u << 10;
 
 class MisterCartridgeDriver final : public CoreDriver {
 public:

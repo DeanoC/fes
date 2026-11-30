@@ -228,11 +228,12 @@ Error MisterCartridgeDriver::ReadBackup(std::vector<std::uint8_t>* image, std::u
 	const bool gameboy = cartridge_ == MisterCartridge::gameboy;
 	const bool snes = cartridge_ == MisterCartridge::snes;
 	const bool nes = cartridge_ == MisterCartridge::nes;
-	const auto expected = nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes);
+	const bool pce = cartridge_ == MisterCartridge::pce;
+	const auto expected = pce ? kPceBackupBytes : nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes);
 	if (!image || !cartridge_loaded_ || !backup_mounted_)
 		return {ErrorCode::save_failed, "no running battery-backed cartridge"};
 	std::vector<std::uint8_t> snapshot(expected);
-	Error error = Status(false, deadline, nes ? 1u << 7 : snes ? 1u << 13 : (gameboy ? 1u << 10 : 1u << 17));
+	Error error = Status(false, deadline, (pce || nes) ? 1u << 7 : snes ? 1u << 13 : (gameboy ? 1u << 10 : 1u << 17));
 	if (error.ok()) error = TransferBackup(false, snapshot, deadline);
 	const Error cleared = Status(false, deadline);
 	if (!error.ok()) return error;
@@ -258,8 +259,8 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	const bool nes = cartridge_ == MisterCartridge::nes;
 	const bool pce = cartridge_ == MisterCartridge::pce;
 	const bool wide = !nes && cartridge_ != MisterCartridge::master_system;
-	if (backup && (pce || cartridge_ == MisterCartridge::master_system ||
-		backup->size() != (nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes))))
+	if (backup && (cartridge_ == MisterCartridge::master_system ||
+		backup->size() != (pce ? kPceBackupBytes : nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes))))
 		return {ErrorCode::invalid_request, "invalid cartridge backup size"};
 	if (bytes.empty())
 		return {ErrorCode::invalid_request, "empty MiSTer cartridge"};
@@ -302,12 +303,20 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 		}
 		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
 	}
+	// TGFX16 loads all 260 sectors, even with Memory Base 128 disabled.
+	// Its ordinary save writes only the first four internal BRAM sectors.
+	std::vector<std::uint8_t> pce_restore;
+	if (error.ok() && pce && backup) {
+		pce_restore = *backup;
+		pce_restore.resize(kPceBackupBytes + (128u << 10), 0xff);
+	}
 	if (error.ok() && backup) {
-		error = spi_.Exchange(kUserIoTarget, {0x1d, std::uint16_t(backup->size()), std::uint16_t(backup->size() >> 16), 0, 0}, nullptr, deadline);
+		const auto mount_size = pce ? pce_restore.size() : backup->size();
+		error = spi_.Exchange(kUserIoTarget, {0x1d, std::uint16_t(mount_size), std::uint16_t(mount_size >> 16), 0, 0}, nullptr, deadline);
 		if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1c, 1}, nullptr, deadline);
 	}
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
-	if (error.ok() && backup) error = TransferBackup(true, *backup, deadline);
+	if (error.ok() && backup) error = TransferBackup(true, pce ? pce_restore : *backup, deadline);
 	if (error.ok()) ObserveVideo(spi_, CoreName(), "before_release", deadline);
 	if (error.ok()) error = Status(false, deadline);
 	cartridge_loaded_ = error.ok();

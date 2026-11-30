@@ -11,6 +11,8 @@ VCE_DATA = $0404
 PSG = $0800
 JOY = $1000
 IRQ_MASK = $1402
+BRAM_CONTROL = $1807
+BRAM = $6000
 
 tile_x = $20
 tile_y = $21
@@ -20,8 +22,8 @@ buttons = $24
 
 .macro vdc_write reg, value
     st0 #reg
-    st1 #<value
-    st2 #>value
+    st1 #<(value)
+    st2 #>(value)
 .endmacro
 
 .macro palette_color slot, color
@@ -68,6 +70,9 @@ reset:
     palette_color $0031, $0007
     palette_color $0041, $00db
     palette_color $0051, $01ff
+.ifdef TEST_BRAM
+    palette_color $0061, $01f8
+.endif
 
     ; Tiles 64 and 65 sit after the 1 Kiword background table.
     vdc_write $00, $0400
@@ -119,7 +124,7 @@ map_column:
     asl
     tax
     st1 #65
-    stx VDC_HI
+    stx a:VDC_HI
     bra next_tile
 background:
     st1 #64
@@ -134,7 +139,13 @@ next_tile:
     cmp #32
     bne map_row
 
-    vdc_write $05, $0080
+.ifdef TEST_BRAM
+    vdc_write $00, 22*32+10
+    vdc_write $02, $4041
+    vdc_write $00, 22*32+14
+    vdc_write $02, $4041
+.endif
+    vdc_write $05, $0088
 
     stz PSG
     lda #$ff
@@ -158,7 +169,7 @@ wave_sample:
     sta PSG+4
 
 poll:
-    lda VDC
+    lda a:VDC
     and #$20
     beq poll
     lda #1
@@ -182,7 +193,12 @@ marker:
     lda #$40
     sta palette
     ldy input_group,x
-    lda directions,y
+    beq direction_mask
+    lda buttons
+    bra test_mask
+direction_mask:
+    lda directions
+test_mask:
     and input_mask,x
     bne draw_marker
     lda #$50
@@ -190,17 +206,75 @@ marker:
 draw_marker:
     st0 #$00
     lda marker_addr_lo,x
-    sta VDC_LO
+    sta a:VDC_LO
     lda marker_addr_hi,x
-    sta VDC_HI
+    sta a:VDC_HI
     st0 #$02
     st1 #65
     lda palette
-    sta VDC_HI
+    sta a:VDC_HI
     inx
     cpx #8
     bne marker
+.ifdef TEST_BRAM
+    jsr backup_markers
+.endif
     bra poll
+
+.ifdef TEST_BRAM
+; Button I writes four bytes in two different BRAM sectors.
+; Button II checks them. The first read after relaunch needs no new write.
+backup_markers:
+    lda buttons
+    and #1
+    bne check_read
+    jsr enable_bram
+    lda #$6d
+    sta BRAM+$10
+    lda #$b3
+    sta BRAM+$11
+    lda #$29
+    sta BRAM+$7fe
+    lda #$c5
+    sta BRAM+$7ff
+    stz BRAM_CONTROL
+    vdc_write $00, 22*32+10
+    vdc_write $02, $6041
+check_read:
+    lda buttons
+    and #2
+    bne backup_done
+    jsr enable_bram
+    ldx #$30
+    lda BRAM+$10
+    cmp #$6d
+    bne report_read
+    lda BRAM+$11
+    cmp #$b3
+    bne report_read
+    lda BRAM+$7fe
+    cmp #$29
+    bne report_read
+    lda BRAM+$7ff
+    cmp #$c5
+    bne report_read
+    ldx #$20
+report_read:
+    stz BRAM_CONTROL
+    vdc_write $00, 22*32+14
+    st0 #$02
+    st1 #65
+    stx a:VDC_HI
+backup_done:
+    rts
+
+enable_bram:
+    lda #$f7
+    tam #$08
+    lda #$80
+    sta BRAM_CONTROL
+    rts
+.endif
 
 interrupt:
     rti

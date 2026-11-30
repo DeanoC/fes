@@ -1371,7 +1371,7 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	const bool pce = pce_driver_ && active_driver_ == pce_driver_;
 	const bool mister_cartridge = megadrive || sms || gameboy || snes || nes || pce;
 	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
-	if (!cartridge.game_id.empty() && !megadrive && !gameboy && !snes && !nes)
+	if (!cartridge.game_id.empty() && !megadrive && !gameboy && !snes && !nes && !pce)
 		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
 	if (!mister_cartridge && !driver)
 		return {ErrorCode::unsupported_interface, "computer stream is not active", "request"};
@@ -1404,9 +1404,9 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
 		// RA F8 20 denotes ordinary battery-backed, odd-byte parallel SRAM.
 		// EEPROM and other mapper-specific formats require their own admission.
-		const bool battery = nes ? IsNesMmc1BatteryCartridge(bytes) : snes ? IsSnesBatteryCartridge(bytes) : gameboy ? IsGameBoyMbc1BatteryCartridge(bytes) :
+		const bool battery = pce || (nes ? IsNesMmc1BatteryCartridge(bytes) : snes ? IsSnesBatteryCartridge(bytes) : gameboy ? IsGameBoyMbc1BatteryCartridge(bytes) :
 			bytes.size() >= 0x1bc && bytes[0x1b0] == 'R' && bytes[0x1b1] == 'A' &&
-			bytes[0x1b2] == 0xf8 && bytes[0x1b3] == 0x20;
+			bytes[0x1b2] == 0xf8 && bytes[0x1b3] == 0x20);
 		if (!battery)
 			return active_driver_->LoadMedia(bytes, deadline);
 
@@ -1417,7 +1417,14 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 		if (error.ok()) error = file->Read(&record);
 		if (error.ok()) error = file->CheckWritable();
 		if (!error.ok()) return error;
-		if (record.revision == "absent") record.bytes.assign(nes ? kNesBackupBytes : (snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes)), 0xff);
+		if (record.revision == "absent") {
+			record.bytes.assign(pce ? kPceBackupBytes : nes ? kNesBackupBytes : (snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes)), 0xff);
+			if (pce) {
+				// Normal HuCards see a freshly formatted internal BRAM directory.
+				const std::uint8_t header[] = {'H', 'U', 'B', 'M', 0x00, 0x88, 0x10, 0x80, 0, 0};
+				std::copy(std::begin(header), std::end(header), record.bytes.begin());
+			}
+		}
 		error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
 		if (error.ok()) {
 			cartridge_backup_ = std::move(file);
