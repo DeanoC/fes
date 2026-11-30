@@ -233,6 +233,9 @@ its baseline image and software bundle.
 
 The CD diagnostic uses the same stock RBF and an explicitly assembled
 library blob containing one Mode 1 data track and local Japanese System
-Card firmware. Source support covers the boot-time command subset.
-Physical CD acceptance is pending. CD audio tracks, multi-track discs,
-BIN/CUE import, and CHD are outside this diagnostic path.
+Card firmware. Kit A verified System Card boot, RGB video, stereo sound, pad
+inputs, Stop to MENU, and native Pong on the same bundle.
+[Kit A CD evidence](../../../docs/validation/mister-pce-cd-kit-a-2026-11-30/README.md)
+
+CD audio tracks, multi-track discs, BIN/CUE import, and CHD are outside this
+diagnostic path.
