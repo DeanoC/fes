@@ -165,7 +165,9 @@ def main() -> int:
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps({k: receipt[k] for k in ("gates", "model", "late_clock_outside_model", "baseline_fmax",
                                               "read_run_fmax", "clock_at_pad_ns")}, indent=2))
-    return 0
+    # The receipt is written either way; the exit status says whether every
+    # gate passed (R4 fails on the sealed package under the model).
+    return 0 if all(result == "pass" for result in receipt["gates"].values()) else 1
 
 
 if __name__ == "__main__":
