@@ -43,13 +43,14 @@ private:
 
 int main(int argc, char* argv[]) {
     const std::string_view image = argc == 2 ? argv[1] : "";
-    if (image.size() < 4 || image.substr(image.size() - 4) != ".gdi") {
-        std::fprintf(stderr, "usage: gdrom-hps <read-only .gdi>\n");
+    const bool empty_drive = image == "--no-disc";
+    if (!empty_drive && (image.size() < 4 || image.substr(image.size() - 4) != ".gdi")) {
+        std::fprintf(stderr, "usage: gdrom-hps <read-only .gdi | --no-disc>\n");
         return 2;
     }
     try {
         DreamcastGdromHost drive;
-        if (!drive.mount(argv[1], true))
+        if (!empty_drive && !drive.mount(argv[1], true))
             throw std::runtime_error("could not mount GDI");
         MediaRegisters registers;
         if (registers.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id)

@@ -402,6 +402,18 @@ bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit, uint6
         !matches(result_address, pass) || !matches(4, 3))
         return false;
 
+    for (const uint32_t offset : {0x80u, 0x7ffffcu}) {
+        const uint32_t expected = vram.access(0x05000000 + offset, false, 0, 0);
+        const uint32_t address = 0x02000000 + offset;
+        if (!matches(address, expected) || !write(address, ~expected) || !matches(address, expected))
+            return false;
+    }
+    if (!matches(0x02800000, 0xffffffff))
+        return false;
+    const uint32_t framebuffer_size = cpu.pvr_fb_read_size;
+    if (!matches(12, cpu.pvr_fb_read_control) || !matches(16, framebuffer_size))
+        return false;
+
     memory.calibrated = false;
     if (!tick())
         return false;

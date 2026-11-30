@@ -42,6 +42,41 @@ proc de25dreamcast::await_word {master address expected timeout_ms} {
     }
 }
 
+proc de25dreamcast::capture_field {service path} {
+    set master [claim_service master $service de25dreamcast-video]
+    try {
+        if {[read_word $master 0] != 0x44434c31 || [read_word $master 4] != 3} {
+            error "Dreamcast loader does not identify a healthy running guest"
+        }
+        lassign [master_read_32 $master 12 3] control size field_address
+        if {$field_address eq {} || !($control & 1)} {error "no active Dreamcast framebuffer"}
+        set depth [expr {($control >> 2) & 3}]
+        set row_words [expr {($size & 0x3ff) + 1}]
+        set rows [expr {(($size >> 10) & 0x3ff) + 1}]
+        set stride [expr {4 * ($row_words + (($size >> 20) & 0x3ff) - 1)}]
+        set base [expr {$field_address & 0xffffff}]
+        if {$depth > 1 || $stride < $row_words * 4 ||
+            $base + ($rows - 1) * $stride + $row_words * 4 > 0x800000} {
+            error "unsupported Dreamcast framebuffer layout"
+        }
+        set channel [open $path wb]
+        try {
+            for {set y 0} {$y < $rows} {incr y} {
+                for {set offset 0} {$offset < $row_words} {incr offset 256} {
+                    set count [expr {min(256, $row_words - $offset)}]
+                    set address [expr {0x02000000 + $base + $y * $stride + $offset * 4}]
+                    set words [master_read_32 $master $address $count]
+                    if {[llength $words] != $count} {error "short Dreamcast framebuffer read"}
+                    puts -nonewline $channel [binary format iu* $words]
+                }
+            }
+        } finally {close $channel}
+        if {[read_word $master 4] != 3} {error "Dreamcast memory fault during framebuffer read"}
+        return [dict create width [expr {2 * $row_words}] height $rows depth $depth \
+                    field [expr {$field_address >> 24}] address $base stride $stride]
+    } finally {close_service master $master}
+}
+
 proc de25dreamcast::readback {service rom_path flash_path {payload_path {}}} {
     set rom [words $rom_path]
     set flash [words $flash_path]

@@ -164,6 +164,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         text += instance(LOADER, "boot_loader", {
             "clk": "clk", "reset": "reset", "memory_reset": "memory_reset",
             "memory_ready": "memory_ready", "memory_fault": "vram_fault",
+            "fb_control": "pvr_fb_read_control", "fb_size": "pvr_fb_read_size",
+            "fb_address": "pvr_fb_read_address", "fb_field": "pvr_field_number",
             "running": "running", "memory_rdata": "vram_rdata", **loader_memory,
             **{name: name for name in host},
         })

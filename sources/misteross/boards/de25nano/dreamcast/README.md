@@ -82,6 +82,12 @@ source /absolute/path/to/dreamcast/boot.tcl
 puts [de25dreamcast::readback $loader_service /absolute/build/vram_readback.bin /absolute/build/readback-flash.bin]
 ```
 
+After the guest enables its framebuffer, `de25dreamcast::capture_field`
+reads the active 16-bit field into a raw little-endian file and returns its
+dimensions, pixel depth, field number, and source stride. It samples the
+display registers in the Holly clock domain and reads VRAM through the
+loader's read-only window at `0x02000000–0x027fffff`.
+
 Set `VENDOR_ARCHIVE` to the locked Terasic ZIP if it is stored elsewhere.
 The board build keeps the generated project, version, Quartus logs and reports
 under `BUILD_DIR`. Use TimeQuest's setup and hold results for the clock target.
@@ -122,7 +128,8 @@ used by the retail BIOS. The board supplies the headless PVR and RTC ticks.
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
 reads after an interrupted transfer. Use `make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
-with the DE25 SDK to build the static Linux service.
+with the DE25 SDK to build the static Linux service. Pass `--no-disc` to
+serve the BIOS menu with an empty drive while still servicing AICA and G2.
 
 On the claimed kit, confirm the exact GD-ROM diagnostic package is active
 before starting `gdrom-hps` with the generated diagnostic `.gdi` descriptor
