@@ -113,7 +113,7 @@ module fes_sh4 #(
 
     logic [3:0] n, m, dst, base_reg;
     logic [4:0] dst_index, base_index;
-    op_t decoded, fp_decoded, op;
+    op_t decoded, fetched_fp_op, fp_decoded, op;
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
     logic [31:0] dec_a, dec_b, dec_offset, a, b, offset, store_value;
@@ -559,19 +559,20 @@ module fes_sh4 #(
             3: byte_result = wb_value[7:0] | ir[7:0];
         endcase
     end
-    // Keep the FPR port mode on the opcode-only decode path.
+    // Capture the opcode class with the instruction so the FPR read path
+    // only combines that class with the current FPSCR format bits.
     always_comb begin
-        casez (ir)
-            16'hf??6, 16'hf??8, 16'hf??9: fp_decoded = LOAD;
-            16'hf??7, 16'hf??a, 16'hf??b: fp_decoded = STORE;
+        casez (fetch_instruction)
+            16'hf??6, 16'hf??8, 16'hf??9: fetched_fp_op = LOAD;
+            16'hf??7, 16'hf??a, 16'hf??b: fetched_fp_op = STORE;
             16'hf??0, 16'hf??1, 16'hf??2, 16'hf??3, 16'hf??4, 16'hf??5, 16'hf??e,
-            16'hf?2d, 16'hf?3d, 16'hf?6d, 16'hf?7d, 16'hf?ad, 16'hf?bd: fp_decoded = FLOAT_ARITH;
+            16'hf?2d, 16'hf?3d, 16'hf?6d, 16'hf?7d, 16'hf?ad, 16'hf?bd: fetched_fp_op = FLOAT_ARITH;
             16'hf0fd, 16'hf2fd, 16'hf4fd, 16'hf6fd,
-            16'hf8fd, 16'hfafd, 16'hfcfd, 16'hfefd: fp_decoded = FLOAT_TRIG;
-            16'hf?ed, 16'hf1fd, 16'hf5fd, 16'hf9fd, 16'hfdfd: fp_decoded = FLOAT_VECTOR;
+            16'hf8fd, 16'hfafd, 16'hfcfd, 16'hfefd: fetched_fp_op = FLOAT_TRIG;
+            16'hf?ed, 16'hf1fd, 16'hf5fd, 16'hf9fd, 16'hfdfd: fetched_fp_op = FLOAT_VECTOR;
             16'hf??c, 16'hf?0d, 16'hf?1d, 16'hf?4d, 16'hf?5d, 16'hf?8d, 16'hf?9d,
-            16'hf3fd, 16'hfbfd: fp_decoded = FLOAT_OP;
-            default: fp_decoded = BAD;
+            16'hf3fd, 16'hfbfd: fetched_fp_op = FLOAT_OP;
+            default: fetched_fp_op = BAD;
         endcase
     end
     assign dec_fp_pair = fp_decoded == FLOAT_TRIG ? 1'b1 :
@@ -1087,6 +1088,7 @@ module fes_sh4 #(
             else if (fetch_consume) begin
                 fetch_pc <= fetch_pc + 32'd2;
                 ir <= fetch_instruction;
+                fp_decoded <= fetched_fp_op;
             end
 
             if (fetch_flush || fetch_consume)
@@ -1103,7 +1105,73 @@ module fes_sh4 #(
                     fetch_tlb_pending <= 1'b0;
             end
 
-            if (in_stage(stage, EXCEPTION)) begin
+            // Synchronous faults are resolved before COMMIT, and interrupts
+            // are accepted between instructions. Decode retirement from
+            // its stage and the debug trap check directly.
+            if (in_stage(stage, COMMIT) && !ubc_trap) begin
+                if (wb_base)
+                    gpr_storage[base_index] <= writeback_base;
+                if (wb_gpr)
+                    gpr_storage[dst_index] <= wb_value;
+                if (fp_compare)
+                    sr[0] <= fp_result[0];
+                else if (wb_t)
+                    sr[0] <= wb_t_value;
+                if (wb_pr) begin
+                    pre_slot_pr <= pr;
+                    pr <= link_value;
+                end
+                if (control_write) begin
+                    case (control_reg)
+                        CR_SR:  sr <= control_write_value & SR_MASK;
+                        CR_GBR: gbr <= control_write_value;
+                        CR_VBR: begin
+                            // Only the upper bits change when adding a vector offset.
+                            // Capture the sums with VBR so entry only selects a vector.
+                            vbr <= control_write_value;
+                            vector_general <= control_write_value[31:8] + 24'h1;
+                            vector_tlb_miss <= control_write_value[31:8] + 24'h4;
+                            vector_interrupt <= control_write_value[31:8] + 24'h6;
+                        end
+                        CR_SSR: ssr <= control_write_value & SR_MASK;
+                        CR_SPC: spc <= control_write_value;
+                        CR_DBR: dbr <= control_write_value;
+                        default: ;
+                    endcase
+                end
+                case (op)
+                    RTE: sr <= ssr;
+                    INTEGER: begin
+                        if (alu_flag_mask[3]) sr[9] <= alu_flag_value[3];
+                        if (alu_flag_mask[2]) sr[8] <= alu_flag_value[2];
+                        if (alu_flag_mask[1]) sr[1] <= alu_flag_value[1];
+                    end
+                    CLRMAC: {mach, macl} <= 64'b0;
+                    MAC: {mach, macl} <= mac_result;
+                    MULTIPLY: begin
+                        macl <= product[31:0];
+                        if (ir[15:12] == 4'h3)
+                            mach <= product[63:32];
+                    end
+                    LDS, LOAD: if ((op == LDS || sys_load) && !fp_system) begin
+                        case (ir[5:4])
+                            0: mach <= op == LDS ? a : wb_value;
+                            1: macl <= op == LDS ? a : wb_value;
+                            default: pr <= op == LDS ? a : wb_value;
+                        endcase
+                    end
+                    default: ;
+                endcase
+                if (start_slot)
+                    delay_branch_pc <= pc;
+                slot_wrote_pr <= wb_pr;
+                rte_slot <= op == RTE;
+                pc <= next_pc;
+                in_slot <= start_slot;
+                retired <= 1'b1;
+                retired_pc <= pc;
+                stage <= op == SLEEP && !ubc_commit_hit ? stage_code(ASLEEP) : fetch_consume ? stage_code(DECODE) : stage_code(ISSUE);
+            end else if (in_stage(stage, EXCEPTION)) begin
                 // Acceptance stopped retirement. The faulting context is
                 // still live, with the entry type and vector now registered.
                 ssr <= sr;
@@ -1475,70 +1543,6 @@ module fes_sh4 #(
                         stage <= stage_code(DATA_REQ);
                     end else
                         stage <= stage_code(COMMIT);
-                end
-                in_stage(stage, COMMIT): begin
-                    if (wb_base)
-                        gpr_storage[base_index] <= writeback_base;
-                    if (wb_gpr)
-                        gpr_storage[dst_index] <= wb_value;
-                    if (fp_compare)
-                        sr[0] <= fp_result[0];
-                    else if (wb_t)
-                        sr[0] <= wb_t_value;
-                    if (wb_pr) begin
-                        pre_slot_pr <= pr;
-                        pr <= link_value;
-                    end
-                    if (control_write) begin
-                        case (control_reg)
-                            CR_SR:  sr <= control_write_value & SR_MASK;
-                            CR_GBR: gbr <= control_write_value;
-                            CR_VBR: begin
-                                // Only the upper bits change when adding a vector offset.
-                                // Capture the sums with VBR so entry only selects a vector.
-                                vbr <= control_write_value;
-                                vector_general <= control_write_value[31:8] + 24'h1;
-                                vector_tlb_miss <= control_write_value[31:8] + 24'h4;
-                                vector_interrupt <= control_write_value[31:8] + 24'h6;
-                            end
-                            CR_SSR: ssr <= control_write_value & SR_MASK;
-                            CR_SPC: spc <= control_write_value;
-                            CR_DBR: dbr <= control_write_value;
-                            default: ;
-                        endcase
-                    end
-                    case (op)
-                        RTE: sr <= ssr;
-                        INTEGER: begin
-                            if (alu_flag_mask[3]) sr[9] <= alu_flag_value[3];
-                            if (alu_flag_mask[2]) sr[8] <= alu_flag_value[2];
-                            if (alu_flag_mask[1]) sr[1] <= alu_flag_value[1];
-                        end
-                        CLRMAC: {mach, macl} <= 64'b0;
-                        MAC: {mach, macl} <= mac_result;
-                        MULTIPLY: begin
-                            macl <= product[31:0];
-                            if (ir[15:12] == 4'h3)
-                                mach <= product[63:32];
-                        end
-                        LDS, LOAD: if ((op == LDS || sys_load) && !fp_system) begin
-                            case (ir[5:4])
-                                0: mach <= op == LDS ? a : wb_value;
-                                1: macl <= op == LDS ? a : wb_value;
-                                default: pr <= op == LDS ? a : wb_value;
-                            endcase
-                        end
-                        default: ;
-                    endcase
-                    if (start_slot)
-                        delay_branch_pc <= pc;
-                    slot_wrote_pr <= wb_pr;
-                    rte_slot <= op == RTE;
-                    pc <= next_pc;
-                    in_slot <= start_slot;
-                    retired <= 1'b1;
-                    retired_pc <= pc;
-                    stage <= op == SLEEP && !ubc_commit_hit ? stage_code(ASLEEP) : fetch_consume ? stage_code(DECODE) : stage_code(ISSUE);
                 end
                 in_stage(stage, ASLEEP), in_stage(stage, STOP): ;
                 default: stage <= stage_code(STOP);

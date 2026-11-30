@@ -21,7 +21,7 @@ module fes_sh4_fp_arithmetic (
     output logic        normal_operands
 );
     typedef enum logic [5:0] {
-        IDLE, CLASSIFY, ORDER, ALIGN_COARSE, ALIGN_FINE, SUM,
+        IDLE, CLASSIFY, RESOLVE_CLASS, ORDER, ALIGN_COARSE, ALIGN_FINE, SUM,
         SHIFT_CARRY, NORMALIZE, ROUND, PACK, DONE,
         PRODUCT, DIAGONALS, MIDDLE, COLUMN_1, COLUMN_2, COLUMN_3,
         COLUMN_4, PRODUCT_NORMALIZE, DIVIDE_PREP, ROOT_PREP,
@@ -116,9 +116,6 @@ module fes_sh4_fp_arithmetic (
     assign b_sig = {1'b1, input_wide ? b_bits[51:0] : {b_bits[22:0], 29'b0}};
     assign a_sign = input_wide ? a_bits[63] : a_bits[31];
     assign b_sign = (input_wide ? b_bits[63] : b_bits[31]) ^ subtract;
-    assign a_class = classify(a_exponent, input_max_exponent, a_sig[51:0]);
-    assign b_class = classify(b_exponent, input_max_exponent, b_sig[51:0]);
-    assign addend_class = classify({3'b0, addend[30:23]}, 11'd255, {addend[22:0], 29'b0});
     assign addend_significand = {1'b1, addend[22:0], 32'b0};
     assign mac_product_sign = a_sign ^ b_sign;
     assign mac_product_first = mac_delta > 0 || (mac_delta == 0 && mac_significand >= addend_significand);
@@ -213,6 +210,9 @@ module fes_sh4_fp_arithmetic (
                 state <= CLASSIFY;
             end
             CLASSIFY: begin
+                a_class <= classify(a_exponent, input_max_exponent, a_sig[51:0]);
+                b_class <= classify(b_exponent, input_max_exponent, b_sig[51:0]);
+                addend_class <= classify({3'b0, addend[30:23]}, 11'd255, {addend[22:0], 29'b0});
                 // Register the independent magnitude comparisons before
                 // selecting the operand and exponent for alignment.
                 b_exponent_greater <= b_exponent > a_exponent;
@@ -221,6 +221,9 @@ module fes_sh4_fp_arithmetic (
                 // FTRC only shifts normal values with unbiased exponents
                 // 0 through 31. The shift below is relative to bit 21.
                 integer_shift <= bias[4:0] + 5'd31 - a_exponent[4:0];
+                state <= RESOLVE_CLASS;
+            end
+            RESOLVE_CLASS: begin
                 normal_operands <= digit_root ? a_class == NORMAL && !a_sign :
                                    transfer == FROM_INT || (transfer == TO_SINGLE && a_class == NORMAL) ||
                                    (transfer == ARITHMETIC && a_class == NORMAL && b_class == NORMAL);
