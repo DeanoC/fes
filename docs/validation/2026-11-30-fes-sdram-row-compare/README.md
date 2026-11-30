@@ -47,3 +47,83 @@ register and its logic is unchanged.
    is reported, not re-rolled. The sealed package then needs the byte
    preflight, the full scan with zero errors and HPS DDR ports 0-2 passing on
    Kits A and B.
+
+## Design iterations
+
+The gates above were written for the first design. Three designs were
+measured; the branch keeps the third. Every design passed gates 1 and 2.
+
+1. **One registered bit, two compares** (`f0ce56368`). `q0_same` loaded from
+   q1 or the client's request, each picking its row out of the table and
+   comparing. Quartus check: worst memory setup **−0.627 ns**; every failing
+   path ended at `q0_same`, from the tester's request address or `q1_a`
+   through the table select and compare. Area: up to +110 LUTs (DE10
+   open-row BL4).
+2. **One registered bit, one shared compare** (`e1d4569da`). The same with
+   one compare on `q1_v ? q1_a : req_addr`. Area only (it adds a select in
+   front of the path that failed, so it was not built on Quartus).
+3. **One bit per bank** (`a50404701`, kept). Each clock compares the next
+   head's row against every bank's next row and registers `q0_eq[NB]`; the
+   decision selects `q0_eq[q0_bi]` as it selects `open_v[q0_bi]`. The bank
+   address leaves the compare path, and comparing against the next row
+   table keeps it exact with no special cases.
+
+The negative controls changed with the design: each now takes the wrong row
+for the next head, on a pop from q1 (577 mismatches) and on a fill of the
+empty head (21 mismatches over 40000 operations; that case is rare in the
+traffic). Both are in `sim_fes_sdram.py`.
+
+## Results (design 3)
+
+| Gate | Result |
+| --- | --- |
+| 1. Simulation | **pass**: 63 cases, both negative controls caught |
+| 2. Throughput | **pass**: all 61 non-checker cases equal main's `seq_read`, `seq_write` and `random_read` |
+| 3. Close-page area identical | **fail**: see below |
+| 4. Area band | **fail**: DE10 open-row BL4 and DE25 open-row BL1 over the ceiling |
+| 5. Quartus timing | **pass**: worst memory setup +0.043 ns, hold +0.121 ns |
+| 6. Consumer reseal and kits | not run: needs #2504 on main |
+
+### Area (LUTs, `area_band.py`, Yosys `d273c1cb`)
+
+| Configuration | Main | Design 1 | Design 2 | Design 3 | Ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DE10, two chips, open-row, BL1 | 705 | 730 | 701 | 721 | 728 |
+| DE10, two chips, open-row, BL4 | 784 | 894 | 843 | **850** | 842 |
+| DE10, two chips, close-page, BL1 | 568 | 554 | 565 | 558 | 580 |
+| DE25, two chips, open-row, BL1 | 686 | 726 | 697 | **774** | 678 |
+| One chip, close-page, BL1 | 391 | 391 | 391 | 399 | 405 |
+
+FFs move by at most one in every configuration (design 3 adds the `NB`-bit
+vector and drops `q0_same`). All ten line-shift variants agree in every
+cell, as on main. Main was re-measured in this session with the same script
+and gave the pipeline record's counts. JSON: `area-main.json`,
+`area-two-compares.json`, `area-shared-compare.json`,
+`area-per-bank-compare.json`.
+
+Gate 3 fails as written: the close-page counts moved (568 to 558, 391 to
+399). Yosys proves both close-page configurations sequentially equivalent
+to main (`equiv_close.sh`, 423 and 382 `$equiv` cells, all proven:
+`equiv-*.txt`), so the logic is unchanged and the counts moved in mapping.
+The gate stays failed; the proof says why.
+
+Gate 4: DE10 open-row BL4 is 8 LUTs over and DE25 open-row BL1 is 96 over
+(88 more than main). The per-bank compares are what design 3 adds; design
+1's single compare missed timing.
+
+### Quartus Lite 17.0.2, the S2 tester with `OPEN_ROW=1`, 100 MHz
+
+Check branches, not for merge: S2 (`deano/fes-sdram-s2`) with the tester's
+`OPEN_ROW(0)` set to 1, with and without this change.
+
+| Build | Worst memory setup | Worst memory hold | Memory Fmax (slow 100C / -40C) |
+| --- | ---: | ---: | --- |
+| Control, main's controller | −2.550 ns | — | build stops at the first failing corner |
+| Design 1 | −0.627 ns | — | build stops at the first failing corner |
+| Design 3 | **+0.043 ns** | +0.121 ns | 104.21 / 100.43 MHz |
+
+All four corners pass for design 3 (`quartus-*-slacks.txt`). Its worst
+paths (`worst_paths.tcl`, slow 100C) run from `iss_bi` through the next
+row table into `q0_eq`, the ACT-apply side of the compare. The pixel clock
+keeps +3.305 ns. This is Quartus only; it does not establish open-row on
+nextpnr.
