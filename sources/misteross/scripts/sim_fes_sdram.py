@@ -122,14 +122,18 @@ def cases(tier):
     # The addon's shared DQM pins corrupt data unless the controller knows.
     out.append(case('checker-shared-dqm', 'de10-addon', 'de10-addon', 7000, burst=4, out_regs=1,
                     in_regs=1, expect='mismatch', override={'DQM_ON_ADDR': 0}, ops=4000))
-    # A head row compare taken from the wrong entry, when q0 takes q1 or when
-    # a request fills the head directly, reads or writes another row of the
-    # bank: the bench must reach both.
-    selector = 'wire [ADDR_W-1:0] next_a = q1_v ? q1_a : req_addr;'
-    for tag, mutate in (('q1', (selector, 'wire [ADDR_W-1:0] next_a = req_addr;', 1)),
-                        ('fill', (selector, 'wire [ADDR_W-1:0] next_a = q1_a;', 1))):
+    # A head row compare taken from the wrong row, when q0 takes q1 or when a
+    # request fills the empty head, reads or writes another row of the bank:
+    # the bench must reach both.
+    take_q1 = 'col_apply && q1_v ? q1_a[COLB + BANK_W +: ROW_W] :'
+    fill = 'col_apply || !q0_v ? req_addr[COLB + BANK_W +: ROW_W] : q0_row;'
+    # The traffic fills an empty head on a row miss rarely, so that case runs
+    # longer.
+    for tag, mutate, ops in (('q1', (take_q1, 'col_apply && q1_v ? q0_row :', 1), 4000),
+                             ('fill', (fill, 'col_apply ? req_addr[COLB + BANK_W +: ROW_W] : q0_row;', 1),
+                              40000)):
         out.append(case(f'checker-stale-row-{tag}', 'de10-addon', 'de10-addon', 10000, out_regs=1,
-                        in_regs=1, expect='mismatch', ops=4000, mutate=mutate))
+                        in_regs=1, expect='mismatch', ops=ops, mutate=mutate))
     out.append(case('checker-phy-depth', 'de25-board', 'de25-board', 10000, out_regs=1, in_regs=1,
                     expect='mismatch', override={'PHY_ERR': 1}, ops=2000))
     # Chip faults are seen as data errors.

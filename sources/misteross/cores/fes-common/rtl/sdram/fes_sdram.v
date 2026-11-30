@@ -189,21 +189,6 @@ module fes_sdram #(
     endgenerate
     wire [CS_W+BANK_W:0] q0_bi = {q0_cs, q0_bank};
 
-    // An address's table index (laid out as q0_bi) and row, for the entries
-    // that are about to become the queue head.
-    function [CS_W+BANK_W:0] addr_bi;
-        input [ADDR_W-1:0] addr;
-        begin
-            addr_bi = 0;
-            addr_bi[BANK_W-1:0] = BANK_LOW ? addr[BANK_W-1:0] : addr[COLB +: BANK_W];
-            if (CS_COUNT > 1) addr_bi[BANK_W] = addr[ADDR_W-1];
-        end
-    endfunction
-    function [ROW_W-1:0] addr_row;
-        input [ADDR_W-1:0] addr;
-        addr_row = addr[COLB + BANK_W +: ROW_W];
-    endfunction
-
     // ------------------------------------------------------------------
     // Bank state. Each wait counter must be zero before its command.
     // Requests run in order from one queue head, so a column command or a
@@ -225,21 +210,14 @@ module fes_sdram #(
     reg [CS_W:0] last_rd_cs = 0;
 
     wire q0_open = open_v[q0_bi];
-    // Open-row: q0_same holds "the head's row is its bank's open row", so the
-    // decision never waits on the row table. It is written when q0 loads, by
-    // comparing the incoming entry against open_row, and set on an ACT's
-    // apply clock, which opens the head's own row. That keeps it exact:
-    // open_row changes only on an ACT's apply clock, an ACT is only issued for
-    // the head, and the head never loads on that clock. Close-page: only the
-    // head opens a bank, and its own auto-precharge or a refresh closes it,
-    // so no row compare is needed.
-    reg q0_same = 1'b0;
-    wire q0_hit = q0_open && (!OPEN_ROW || q0_same);
-    // The next head is q1 when q1 holds a request, and otherwise the client's
-    // request (q1 is empty whenever a request fills the head directly), so
-    // one compare serves both.
-    wire [ADDR_W-1:0] next_a = q1_v ? q1_a : req_addr;
-    wire next_same = open_row[addr_bi(next_a)*ROW_W +: ROW_W] == addr_row(next_a);
+    // Open-row: q0_eq[b] holds "the head's row is bank b's open row", for
+    // every bank, so the decision only selects a bit by the head's bank, as
+    // q0_open does, and never waits on the row table. Each clock compares the
+    // next head's row against the next row table, so it is exact without
+    // special cases. Close-page: only the head opens a bank, and its own
+    // auto-precharge or a refresh closes it, so no row compare is needed.
+    reg [NB-1:0] q0_eq = {NB{1'b0}};
+    wire q0_hit = q0_open && (!OPEN_ROW || q0_eq[q0_bi]);
     wire q0_col_ok = col_wait == 0 &&
                      (q0_w ? wr_wait == 0 :
                       (q0_cs == last_rd_cs ? rd_wait == 0 : rd_x_wait == 0));
@@ -335,6 +313,12 @@ module fes_sdram #(
     reg [CS_W+BANK_W:0] iss_bi = 0;
     wire [CS_W:0] iss_cs = iss_bi[CS_W+BANK_W:BANK_W];
     wire iss_last_ref = CS_BROADCAST || CS_COUNT == 1 || ref_cs == CS_COUNT - 1;
+    // The head's row after this clock: q1 or the client's request when the
+    // head moves on or is empty (an empty head that stays empty does not
+    // matter), otherwise its own.
+    wire col_apply = iss && (iss_cmd == CMD_READ || iss_cmd == CMD_WRITE);
+    wire [ROW_W-1:0] q0_row_n = col_apply && q1_v ? q1_a[COLB + BANK_W +: ROW_W] :
+                                col_apply || !q0_v ? req_addr[COLB + BANK_W +: ROW_W] : q0_row;
 
     reg [NB*CW-1:0] act_n;
     reg [CW-1:0] col_n, pre_n;
@@ -558,12 +542,9 @@ module fes_sdram #(
 
         // ---------------- queue ----------------
         // A column command's request leaves on its apply clock.
-        if (iss && iss_cmd == CMD_ACT)
-            q0_same <= 1'b1;
         if (iss && (iss_cmd == CMD_READ || iss_cmd == CMD_WRITE)) begin
             if (q1_v) begin
                 q0_w <= q1_w; q0_a <= q1_a; q0_d <= q1_d; q0_be <= q1_be;
-                q0_same <= next_same;
                 q1_v <= accept;
             end else begin
                 q0_v <= accept;
@@ -573,14 +554,12 @@ module fes_sdram #(
                     q1_w <= req_write; q1_a <= req_addr; q1_d <= req_wdata; q1_be <= req_be;
                 end else begin
                     q0_w <= req_write; q0_a <= req_addr; q0_d <= req_wdata; q0_be <= req_be;
-                    q0_same <= next_same;
-                end
+                    end
             end
         end else if (accept) begin
             if (!q0_v) begin
                 q0_v <= 1'b1;
                 q0_w <= req_write; q0_a <= req_addr; q0_d <= req_wdata; q0_be <= req_be;
-                q0_same <= next_same;
             end else begin
                 q1_v <= 1'b1;
                 q1_w <= req_write; q1_a <= req_addr; q1_d <= req_wdata; q1_be <= req_be;
@@ -651,6 +630,8 @@ module fes_sdram #(
         dqm_wait <= dqm_n;
         open_v <= open_n;
         open_row <= row_n;
+        for (b = 0; b < NB; b = b + 1)
+            q0_eq[b] <= q0_row_n == row_n[b*ROW_W +: ROW_W];
 
         if (reset) begin
             ready <= 1'b0;
