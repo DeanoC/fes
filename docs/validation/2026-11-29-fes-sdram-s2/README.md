@@ -3,9 +3,12 @@
 Tracker: [#2451](https://github.com/DeanoC/fes/issues/2451), slice S2. Base
 `b2ba29ab6`; RTL at `b08bdc123`, Quartus sweep at `53a39cadc`.
 
-**Status: in progress.** `fes.ramtest` does not yet meet 100 MHz on the
-registered producer (nextpnr). No package is sealed, so no kit run has
-happened. The internal-timing results so far are recorded here.
+**Status: ready for review.** On the pipelined controller (#2503) and the
+timing playbook's recipe (weight 300, critexp 5), the registered producer
+sealed package `704cad05…` at 100 MHz, and it passes the full scan on Kits A
+and B. That run, the read-capture fix it needed and the kit evidence are in
+[the playbook record](../2026-11-30-fes-ramtest-timing-playbook/README.md).
+The runs below are the earlier ones, on the controller before #2503.
 
 ## What changed
 
@@ -37,8 +40,11 @@ datasheet interval, refresh or command violation. It covers:
 - five physical-mask faults;
 - two PHY-depth controls, which must fail.
 
-The bench's clocks are ideal and its delays zero. It does not test the
-capture phase or board timing.
+The bench's clocks are ideal. Its read data comes back through a board
+model (`sdram_board_return.v`): the chip's word is delayed by the board read
+return to the nearest half clock, and an undriven bus holds the last word
+written. A core built for the wrong round trip fails as Kit A did (two
+controls per bench: 0.75 ns and 20.75 ns).
 
 ## Area
 
@@ -73,7 +79,9 @@ close-page for S2 and a separate PR to pipeline the row compare.
 ### Read capture
 
 A single pad-to-controller capture missed the half-clock transfer by
-1.9 ns. The PHY now uses two capture-clock registers (`PHY_READ_EXTRA=2`).
+1.9 ns, so the PHY uses two capture-clock registers. The read depth and
+capture phase are now derived from the board read return
+(`BOARD_RETURN_PS`, the part's tAC and tOH); see the playbook record.
 
 ### Quartus Lite 17.0.2, close-page (tree `53a39cadc`)
 
@@ -143,8 +151,9 @@ been run yet, so these rows do not measure what the new controller costs.
 
 ## Not established
 
-- **Internal timing on nextpnr at 100 MHz.** Fails; see above.
 - **The external IO window.** The nextpnr fork's SDRAM model does not cover
   the PHY's fabric DQ registers (the packer cannot place them in a
-  bidirectional pad).
-- **Kit behaviour.** No package is sealed yet.
+  bidirectional pad), and no SDC input or output delays constrain it. The
+  board read return is bounded only by kit results (7.5 to 14 ns).
+- **Rates other than 100 MHz on kits.** Only 50 MHz (Quartus) and 100 MHz
+  have run on a kit.
