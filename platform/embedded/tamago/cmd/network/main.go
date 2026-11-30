@@ -109,11 +109,19 @@ func run() error {
 		}
 	}
 	if config.SNTPServer != "" {
-		sntpRes, err := iface.QuerySNTP(ctx, network.SNTPConfig{
-			Servers:       []string{config.SNTPServer},
-			ServerPort:    config.SNTPPort,
-			RetryInterval: 250 * time.Millisecond,
+		sntpSyncer, err := iface.NewSNTPSyncer(network.SNTPSyncConfig{
+			SNTP: network.SNTPConfig{
+				Servers:       []string{config.SNTPServer},
+				ServerPort:    config.SNTPPort,
+				RetryInterval: 250 * time.Millisecond,
+			},
+			Sink: board.WallClock(),
 		})
+		if err != nil {
+			return fmt.Errorf("network probe configure SNTP syncer: %w", err)
+		}
+		defer sntpSyncer.Stop()
+		sntpRes, err := sntpSyncer.SyncOnce(ctx)
 		if err != nil {
 			return fmt.Errorf("network probe SNTP query failed: %w", err)
 		}
