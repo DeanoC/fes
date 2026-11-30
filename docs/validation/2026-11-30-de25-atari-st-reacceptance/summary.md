@@ -114,7 +114,7 @@ A frame counts as black when its peak luma is 7 or below, the rule on
 [#2453](https://github.com/DeanoC/fes/issues/2453).
 [`kit/blackcount.sh`](kit/blackcount.sh) counts every still: the smoke,
 conformance and hold grabs. It also counts every frame of every hold
-recording. A capture ffmpeg cannot read fails the count; all 323 stills and
+recording. Any ffmpeg decode error in a capture fails the count; all 323 stills and
 every recording here were read. [`kit/blackclass.py`](kit/blackclass.py) splits the black runs in
 each recording two ways:
 - runs within 600 frames of a run of 60 or more frames, which is a launch or
