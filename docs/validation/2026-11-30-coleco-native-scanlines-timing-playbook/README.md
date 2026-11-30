@@ -19,7 +19,7 @@ The original native Scanlines route at weight 300, criticality exponent 2, seed 
 | 1000 | 2 | isolated-lut-placement | 76.523 | 75.850 | 74.856 | 3/3 |
 | 1000 | 2 | arrival-pin-assignment + isolated-lut-placement | 76.476 | 76.057 | 77.652 | 3/3 |
 
-The proposed bounded candidate changes native Scanlines criticality exponent from 2 to 5 at weight 300 while retaining production seed 13 and leaving native Direct unchanged. Against this historical shell, that unflagged pair passed 3/3 seeds: 78.217, 76.687 and 75.284 MHz. This does not qualify the proposed source change. Build a fresh current-source native shell and the exact normal production Scanlines part; require its full timing, route, CRAM, seal and applicable kit HIL checks. Do not waive or loosen any constraint.
+The historical-shell result initially motivated a bounded native Scanlines exponent-5 candidate. On the freshly built current-source shell that candidate failed its normal production seed; the unchanged exponent-2 policy subsequently passed a normal-producer control on that shell. These findings do not justify a timing-recipe change or a kit HIL run for the discarded candidate. The control is not hardware acceptance; see the current-shell record below.
 
 ## Evidence and budget
 
@@ -28,3 +28,26 @@ The proposed bounded candidate changes native Scanlines criticality exponent fro
 The raw per-route logs and original artifacts remain in the private worktree recorded by their absolute `route_log_path` and SHA-256 in each row. The original campaign JSONL SHA-256 is `c8d4db9222e077cf74ad8328e4e6f7a506da2d70f44fc92e110e4ecd91b1bc02`. These paths are retained evidence locations, not portable source files; preserve that worktree until the evidence is deliberately archived. No raw campaign records or logs were modified by this summary.
 
 The campaign conservatively charged 600 seconds for the original observer, denied trace preflight and successful replay; retained creation/end timestamps bound those full wall intervals to 329 + 11 + 156 = 496 seconds. Each later sequential route's full elapsed time, including CPU work and GPU queue wait, counted against the budget. The final incident accounting was 4419.23 seconds, below the six-hour (21,600-second) limit. A completed route means the diagnostic router returned and its clock data was validated; it does not imply a sealed part or kit PASS.
+
+
+## Current-shell incident and unchanged-policy control
+
+The shell built at `c6f90f73c4467b12266cb965d5b9447588c2450f` has build ID `c7f057854095f36bb94aff8d0b6fefa9`, package ID `af500961eb924a4cb1c4e13a1ad1a042a80c72d295fa134f40d0568c8929ecab`, and RBF SHA-256 `2f4a504cd8fc917ac811e9fc341408cce09ed0ac94394d69561c4077b69a556e`. Its normal shell build passed its own timing and seal checks; this does not establish hardware acceptance.
+
+| Current-shell run | Outcome | Pixel MHz | System MHz | Audio MHz |
+| --- | --- | ---: | ---: | ---: |
+| 300/5 seed 13, normal producer | Rejected: analogue-repair route ERROR; timing miss | 70.472 | 53.028 | 151.057 |
+| 300/5 seed 13, exact replay | Same route ERROR and identical timing/RBF/routed hashes | 70.472 | 53.028 | 151.057 |
+| 300/5 seed 14 | Valid route, timing miss | 68.752 | 53.028 | 151.057 |
+| 300/5 seed 15 | Valid diagnostic route, timing pass | 77.736 | 53.028 | 151.057 |
+| 300/2 seed 13 | Valid diagnostic route, timing pass | 76.348 | 53.028 | 151.057 |
+| 300/2 seed 14 | Producer-rejected analogue-repair ERROR; diagnostic clocks only | 71.256 | 53.028 | 151.057 |
+| 300/2 seed 15 | Valid diagnostic route, timing pass | 76.092 | 53.028 | 151.057 |
+| 1000/5 seed 13 | Producer-rejected analogue-repair ERROR; diagnostic clocks only | 71.813 | 53.028 | 151.057 |
+| 300/2 seed 13, normal producer control | Route, timing, CRAM and seal checks passed | 76.348 | 53.028 | 151.057 |
+
+The original and replayed 300/5 route emitted a failed VRAM-address arc during analogue repair; the runner returned normally but the producer correctly rejected the ERROR. The two other ERROR-bearing routes were also excluded from timing candidates. The control was built from local control revision `5ece8e51d8f1fc6a1ec7f70ae101c28c03ef3506` against the same shell from `c6f90f73c4467b12266cb965d5b9447588c2450f`; it retained the existing 300/2 seed-13 policy. Its sealed Scanlines part ID is `4da1d8f2445cf36f2a8ae3fd4f3a0c6d7a1f8816908db8739d1b668f8be53883` and archive SHA-256 is `ec3dee7628b62fe0fedbe6ed1ceecf79e2a708d68cb3b3b49045735923fd686f`. Strict-rectangle CRAM recorded zero outside bits and the linked preview matched the routed CRAM. This is a host production-path control, not a kit HIL pass.
+
+`current-shell-runs.jsonl` preserves nine records and each complete raw route log with SHA-256, source/shell IDs, frozen input and output hashes, all clocks, GPU backend/grants and contention uncertainty. Search records include their original start and finish receipts. Original production and control route argv are reconstructed from the matching producer and replay; ambient lease configuration was not recorded. No recorded fields or logs were sanitized; HOME was already normalized in the original receipts.
+
+The stopped search accounted 5473.82 seconds including the earlier historical-shell campaign and both current-shell original/replay attempts. The control's full wall interval is conservatively bounded by 149 seconds from retained directory/status timestamps. The combined upper-bound accounting is therefore 5622.82 seconds, below the same six-hour limit. No extra timing sweep, production rebuild or HIL is implied by these results.
