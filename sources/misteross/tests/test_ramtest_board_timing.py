@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.ramtest_board_timing import read_binding, tester_binding
+from scripts.ramtest_board_timing import GROUPS, covered, read_binding, tester_binding
 
 
 class ReadBindingTest(unittest.TestCase):
@@ -17,6 +17,22 @@ class ReadBindingTest(unittest.TestCase):
         # 50 MHz: chip edges at 10 ns phase, capture at 15 ns; edges after
         # the 50 ns launch are 55 and 75 ns.
         self.assertEqual(read_binding(20000, 2, 10750, 6000, 2500), 2)
+
+
+class CoverageTest(unittest.TestCase):
+    def result(self, paths=1, unconstrained=()):
+        rows = {("c", g, k): {"paths": paths, "slack_ns": 1.0 if paths else None}
+                for g in GROUPS for k in ("setup", "hold")}
+        return {"corners": ["c"], "rows": rows, "unconstrained_sdram": list(unconstrained)}
+
+    def test_every_group_timed(self):
+        self.assertTrue(covered(self.result()))
+
+    def test_a_group_without_paths_fails_coverage(self):
+        self.assertFalse(covered(self.result(paths=0)))
+
+    def test_an_unconstrained_sdram_port_fails_coverage(self):
+        self.assertFalse(covered(self.result(unconstrained=["SDRAM_A[0]"])))
 
 
 if __name__ == "__main__":

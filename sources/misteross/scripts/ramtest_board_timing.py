@@ -119,6 +119,12 @@ def worst(result: dict, group: str, kind: str) -> tuple[float, str]:
     return min(slacks)
 
 
+def covered(result: dict) -> bool:
+    return not result["unconstrained_sdram"] and all(
+        result["rows"][(c, g, k)]["paths"] > 0
+        for c in result["corners"] for g in GROUPS for k in ("setup", "hold"))
+
+
 def table(result: dict) -> dict:
     return {f"{corner} | {group} | {kind}": value
             for (corner, group, kind), value in sorted(result["rows"].items())}
@@ -133,22 +139,30 @@ def main() -> int:
     if not rbf.is_file():
         raise SystemExit(f"no retained fit at {PROJECT}; run make build-fes-ramtest-quartus")
     kept = tester_binding()
+    (out / "result.json").unlink(missing_ok=True)
     zero = (0.0, 0.0)
     declared = (0.0, 1.0)
 
     base = run_sta(out / "zero-flight", kept, zero, zero, zero)
     early = run_sta(out / "one-edge-early", kept - 1, zero, zero, zero)
+    if not (covered(base) and covered(early)):
+        # A missing group has no slack to move, so the later runs and gates
+        # cannot be computed: record the coverage failure and stop.
+        record = {"read_multicycle": kept, "gates": {"1_coverage": "fail"},
+                  "unconstrained_sdram_ports": {"zero": base["unconstrained_sdram"],
+                                                "early": early["unconstrained_sdram"]},
+                  "runs": {"zero_flight": table(base), "one_edge_early": table(early)}}
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "result.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps(record["gates"], indent=2))
+        return 1
     read_slack, read_corner = worst(base, "read", "setup")
     write_slack, write_corner = worst(base, "write_data", "setup")
     bump_r, bump_d = read_slack + 0.1, write_slack + 0.1
     bite = run_sta(out / "bite", kept, zero, (0.0, bump_d), (0.0, bump_r))
     window = run_sta(out / "declared-flight", kept, declared, declared, declared)
 
-    coverage_ok = all(
-        not result["unconstrained_sdram"]
-        and all(result["rows"][(c, g, k)]["paths"] > 0
-                for c in result["corners"] for g in GROUPS for k in ("setup", "hold"))
-        for result in (base, early, bite, window))
+    coverage_ok = all(covered(result) for result in (base, early, bite, window))
     read_bite = bite["rows"][(read_corner, "read", "setup")]["slack_ns"]
     write_bite = bite["rows"][(write_corner, "write_data", "setup")]["slack_ns"]
     bite_ok = abs(read_bite + 0.1) <= 0.005 and abs(write_bite + 0.1) <= 0.005
