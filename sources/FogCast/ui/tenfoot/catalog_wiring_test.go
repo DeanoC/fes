@@ -162,7 +162,7 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 		t.Fatalf("expected multipart upload and target selection (multipart=%v selected=%v)", gotMultipart.Load(), gotSelected.Load())
 	}
 
-	// Verify DE25 live capabilities filter out DE10-only cores and fail closed when target is unreachable.
+	// Verify DE25 live capabilities filter out DE10-only cores and omit cores when target is unreachable.
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	idx := corecatalog.IndexV2{
 		SchemaVersion: corecatalog.SchemaVersionV2,
@@ -248,8 +248,12 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 	}
 
 	statusCode.Store(http.StatusServiceUnavailable)
-	if _, err := app2.catalogSvc.Snapshot(context.Background(), false); err == nil {
-		t.Fatal("expected Snapshot to fail closed when target capabilities fail")
+	snapUnavailable, err := app2.catalogSvc.Snapshot(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Snapshot when target capabilities are unavailable: %v", err)
+	}
+	if len(snapUnavailable.Cores) != 0 {
+		t.Fatalf("expected no cores when target capabilities are unavailable, got %+v", snapUnavailable.Cores)
 	}
 }
 
