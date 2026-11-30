@@ -52,6 +52,7 @@ private:
 	Spi& spi_;
 	std::uint32_t lba_ = 0;
 	unsigned remaining_ = 0;
+	std::uint32_t read_start_ = 0;
 	enum class Audio { stopped, playing, paused };
 	Audio audio_ = Audio::stopped;
 	unsigned audio_mode_ = 0;

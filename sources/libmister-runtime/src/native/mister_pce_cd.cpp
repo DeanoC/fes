@@ -338,7 +338,7 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		audio_interrupt_ = false;
 		if (!DataRange(address, count))
 			return ReportSense(5, 0x21, deadline);
-		lba_ = address;
+		lba_ = read_start_ = address;
 		remaining_ = count;
 		// The stock host first services a read on its next disc tick.
 		next_sector_ = now + kReadTickMs;
@@ -458,13 +458,14 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 		if (!ready_for_sector_) return {};
 		status_due_ = ready_for_sector_ = false;
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_complete", "info",
-			{DiagnosticInt("next_lba", lba_)});
+			{DiagnosticInt("start_lba", read_start_), DiagnosticInt("next_lba", lba_),
+			 DiagnosticInt("sectors", lba_ - read_start_)});
 		return SendStatus(0, deadline);
 	}
 	if (!remaining_ || !ready_for_sector_) return {};
-	// The stock core's SCSI FIFO holds 4096 bytes. Keep the two boot
-	// sectors in one data phase, with no host scheduling gap between them.
-	const unsigned sectors = std::min(remaining_, 2u);
+	// Use a single FIFO phase per raw sector, as the stock CD host does.
+	// Keep the verified two-sector boot burst for the cooked diagnostic.
+	const unsigned sectors = raw_fd_ >= 0 ? 1u : std::min(remaining_, 2u);
 	std::array<std::uint8_t, 2 * kPceCdSectorBytes> data{};
 	for (unsigned i = 0; i < sectors; ++i) {
 		if (!ReadSector(lba_ + i, false, data.data() + i * kPceCdSectorBytes))
@@ -472,8 +473,10 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	}
 	error = SendData(data.data(), sectors * kPceCdSectorBytes, deadline);
 	if (!error.ok()) return error;
-	EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_data", "info",
-		{DiagnosticInt("lba", lba_), DiagnosticInt("sectors", sectors)});
+	if (raw_fd_ < 0 || lba_ == read_start_) {
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_data", "info",
+			{DiagnosticInt("lba", lba_), DiagnosticInt("sectors", sectors)});
+	}
 	lba_ += sectors;
 	remaining_ -= sectors;
 	ready_for_sector_ = false;
