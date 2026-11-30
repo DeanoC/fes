@@ -99,7 +99,8 @@ MEMORY_PLL_100 = {
 # the seeds in turn and keeps the first that meets every clock at signoff.
 PNR = pnr_recipe.recipe_for("fes.ramtest")
 PLACER_SEEDS = tuple(PNR["seeds"])
-# nextpnr's HeAP defaults, so the search places as a plain run does
+# Timing weight 300 and criticality exponent 5 from the 30 Nov 2026 playbook
+# matrix (docs/validation/2026-11-30-fes-ramtest-timing-playbook).
 PLACER_TIMING_WEIGHT = PNR["timing_weights"][0]
 PLACER_CRITICALITY_EXPONENT = PNR["critexp"]
 ROUTE_TIMEOUT_SECONDS = PNR["timeout_s"]

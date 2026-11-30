@@ -1,0 +1,51 @@
+# fes.ramtest timing playbook, 100 MHz, 30 Nov 2026
+
+The DE10 RAM tester (S2 of #2451) on the pipelined `fes_sdram` misses the
+100 MHz memory clock on nextpnr bec82e36 (locked). The last real producer
+build (tree cfb4e6347, synth.json `0b184f7f…`) failed all 8 seeds at the
+production recipe (timing weight 10, critexp 2): best seed 7 at 99.30 MHz.
+Deano chose the AGENTS.md timing playbook (30 Nov 2026) and allowed GPU time
+past the 6 GPU-hour guideline.
+
+Every route reuses that frozen synth.json and the producer's own nextpnr argv
+(from its `qor-ranking.json`), changing only seed, weight, critexp and fork
+flags (`playbook_route.py`). HIP on Powerboat, one exclusive `gpu-run` lease
+per route, two at a time. Seeds are the production seed (2) plus the next two
+in the recipe list (6, 1). A run passes only when every clock meets its
+constraint (memory 100, pixel 74.25).
+
+## Control
+
+The harness replayed the producer's seed 7 at weight 10 / critexp 2 and wrote
+the same `core.rbf` byte for byte (`1f153f52…`), at 99.30 MHz, so the rows
+below are producer-equivalent routes of that netlist. `runs.jsonl` also holds
+the producer's own eight production-recipe rows as stage 1, the GPU router
+time and an upper bound on route time for every run.
+
+## Stage 2: weight x critexp
+
+| weight | critexp | seed 2 | seed 6 | seed 1 | closes |
+|---|---|---|---|---|---|
+| 10 (prod) | 2 (prod) | producer: all 8 seeds 94.77-99.30 | | | 0/8 |
+| 300 | 2 | 94.70 | **101.78** | 95.55 | 1/3 |
+| 1000 | 2 | 90.80 | 79.30 | **100.15** | 1/3 |
+| 2000 | 2 | 92.29 | **100.24** | 96.86 | 1/3 |
+| 10 | 5 | 97.53 | 96.29 | 87.07 | 0/3 |
+| 300 | 5 | **102.69** | **104.21** | 98.26 | 2/3 |
+| 1000 | 5 | 97.86 | **100.40** | **100.12** | 2/3 |
+| 2000 | 5 | **104.64** | 93.01 | **100.77** | 2/3 |
+
+Memory-clock MHz; bold rows meet every clock. Three pairs close on 2 of 3
+seeds. Weight 300 / critexp 5 is taken forward: its miss is the nearest
+(98.26) and both passes clear the ~2.4 MHz identity swing (#1926), where the
+1000/5 passes clear by 0.1-0.4 MHz. The flag stage was not run: a candidate
+needs no fork flag.
+
+## Confirmation gate (written before the run)
+
+The recipe change moves `BUILD_ID`, so the producer synthesises a new
+netlist. The gate is the producer's own seal: `make build-fes-ramtest-100`
+with the recipe at weight 300 / critexp 5, first-pass over its 8 seeds,
+passes if one seed meets every clock at signoff. If all 8 miss, that is a
+fail and is reported; the identity is not re-rolled and no other pair is
+tried without Deano's OK.
