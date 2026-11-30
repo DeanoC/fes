@@ -194,16 +194,63 @@ int main(int argc, char** argv) {
     for (unsigned i = 0; i < gdi_pio.size(); ++i)
         assert(gdi_pio[i] == uint8_t(i ^ 0xa7));
 
-    send_packet(1, {0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2});
-    for (unsigned pattern : {0xa7u, 0x3cu}) {
-        for (unsigned i = 0; i < 2048; i += 4) {
-            uint32_t expected = 0;
-            for (unsigned lane = 0; lane < 4; ++lane)
-                expected |= uint32_t(uint8_t((i + lane) ^ pattern)) << (8 * lane);
-            assert(drive.dma_valid() && !drive.interrupt() && drive.dma_word() == expected);
+    constexpr std::array<uint8_t, 12> read_two_tracks{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
+    constexpr unsigned sector_size = 2048;
+    const auto check_gdi_word = [&](bool dma, unsigned offset) {
+        const unsigned width = dma ? 4 : 2;
+        const unsigned pattern = offset < sector_size ? 0xa7 : 0x3c;
+        uint32_t expected = 0;
+        for (unsigned lane = 0; lane < width; ++lane)
+            expected |= uint32_t(uint8_t((offset + lane) ^ pattern)) << (8 * lane);
+        assert(drive.dma_valid() == dma);
+        if (dma) {
+            assert(!drive.interrupt() && drive.dma_word() == expected);
             drive.accept_word();
+        } else {
+            assert(access(0x80, 3, false) == expected);
         }
+    };
+
+    const auto assert_reset = [&] {
+        assert(access(0x18, 1, false) == 0x80);
+        assert(!drive.dma_valid() && !drive.interrupt());
+        assert(access(0x80, 3, false) == 0);
+    };
+    for (bool dma : {false, true}) {
+        const unsigned width = dma ? 4 : 2;
+        send_packet(dma, read_two_tracks);
+        // Cross the track boundary before aborting so the retry must restart at the first FAD.
+        for (unsigned offset = 0; offset < sector_size + 12; offset += width)
+            check_gdi_word(dma, offset);
+        assert(access(0x18, 1, false) == (dma ? 0x80u : 0x48u));
+        assert(drive.interrupt() == !dma);
+
+        // Assert SRST without masking interrupts so a stale IRQ would be visible.
+        access(0x18, 1, true, 4);
+        assert_reset();
+        drive.tick(cycle += 128);
+        assert_reset();
+        access(0x18, 1, true, 0);
+        drive.tick(cycle += 127);
+        assert_reset();
+        drive.tick(++cycle);
+        assert(access(0x18, 1, false) == 0);
+        assert(!drive.dma_valid() && !drive.interrupt());
+        assert(access(0x80, 3, false) == 0);
+        assert(access(0x8c, 1, false) == 0x81); // The GDI is still mounted.
+
+        send_packet(dma, read_two_tracks);
+        for (unsigned offset = 0; offset < 2 * sector_size; offset += width) {
+            if (!dma && offset % sector_size == 0) {
+                assert(drive.interrupt());
+                assert(access(0x9c, 1, false) == 0x48);
+                assert(!drive.interrupt());
+                assert((access(0x94, 1, false) << 8 | access(0x90, 1, false)) == sector_size);
+            }
+            check_gdi_word(dma, offset);
+        }
+        assert(!drive.dma_valid() && drive.interrupt() && access(0x9c, 1, false) == 0x40);
+        assert(access(0x88, 1, false) == 3 && !drive.interrupt());
     }
-    assert(!drive.dma_valid() && drive.interrupt() && access(0x9c, 1, false) == 0x40);
-    puts("GD-ROM GDI TOC, sessions, PIO and DMA PASS");
+    puts("GD-ROM GDI TOC, sessions, PIO and DMA reset-and-retry PASS");
 }
