@@ -63,7 +63,8 @@ All 23 dark frames in the FreeDOS capture fall in eight bursts, one per
   frames.
 - Paratrooper, which doesn't scroll text, has none in 1800 frames.
 
-So no HDMI black frame was seen on this package.
+So the package shows no HDMI dropout. The 23 frames are expected black
+frames the guest asked for, not the #2453 fault.
 
 ## Restore
 
