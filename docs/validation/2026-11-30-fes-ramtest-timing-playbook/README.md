@@ -49,3 +49,23 @@ with the recipe at weight 300 / critexp 5, first-pass over its 8 seeds,
 passes if one seed meets every clock at signoff. If all 8 miss, that is a
 fail and is reported; the identity is not re-rolled and no other pair is
 tried without Deano's OK.
+
+## Confirmation result: pass
+
+`make build-fes-ramtest-100` at tree 58230b846 (this recipe), BUILD_ID
+`cbc881874244cea13b78ffe9bff41bc4`, new synth.json `7c7927f5…`. The seal's
+first seed, 2, met every clock and the producer stopped there:
+
+| clock | before (10 / 2, best of 8) | after (300 / 5, seed 2) | target |
+|---|---|---|---|
+| ram_clock.clocks[0] (memory) | 99.30 | 104.44 | 100.0 |
+| display.pixel_clk | 76.37 | 79.66 | 74.25 |
+| ram_clock.clocks[1] (capture) | 269.83 | 258.93 | 100.0 |
+
+Package `f797be72ccd20fbbbe1292721085a6944ddba040e1371495fe3e2a02ec48cdf7`,
+core.rbf `6e1b6604…`. This is one build identity; it is timing evidence for
+this package, not a guarantee for every later identity. HIL on Kits A/B is
+still owed before merge.
+
+GPU: about 3.3 GPU-hours for this campaign (22 sweep routes, the control and
+the producer), on top of about 7.3 earlier in S2.
