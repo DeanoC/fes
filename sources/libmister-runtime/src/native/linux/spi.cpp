@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/linux/spi.hpp"
-#include <chrono>
 
 namespace mister {
 namespace native {
@@ -100,16 +99,14 @@ Error LinuxSpi::ExchangeWords(std::uint8_t target,
 			if (clock_.NowMs() >= deadline) return Deadline();
 		}
 	};
-	std::size_t index = 0;
-	for (std::uint16_t word : request) {
+	for (std::size_t index = 0; index < request.size(); ++index) {
 		// Limit deadline-check amortization to 16 consecutive words.
 		if ((!burst || (index & 15u) == 0) && clock_.NowMs() >= deadline) {
 			error = Deadline();
 			break;
 		}
-		++index;
-		const std::uint32_t low = selected | word;
-		error = write(low);
+		const std::uint32_t low = selected | request[index];
+		if (!gpo || index == 0) error = write(low);
 		if (!error.ok()) break;
 		error = write(low | kSpiStrobeMask);
 		if (!error.ok()) break;
@@ -117,15 +114,11 @@ Error LinuxSpi::ExchangeWords(std::uint8_t target,
 		error = await_ack(true, &observed);
 		if (!error.ok()) break;
 		if (output) response.push_back(static_cast<std::uint16_t>(observed));
-		if (gpo) {
-			// The PCE CD core emits two byte strobes per word, without
-			// asserting file wait for this conversion. Keep the next
-			// word off the bus until those strobes can complete.
-			const auto settle = std::chrono::steady_clock::now() +
-				std::chrono::microseconds(1);
-			while (std::chrono::steady_clock::now() < settle) {}
-		}
-		error = write(low);
+		// Stage the next word on the falling edge. This removes one
+		// Device write per word while still observing both ACK edges.
+		const auto following = gpo && index + 1 < request.size() ?
+			selected | request[index + 1] : low;
+		error = write(following);
 		if (!error.ok()) break;
 		error = await_ack(false, &observed);
 		if (!error.ok()) break;
