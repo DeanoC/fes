@@ -157,3 +157,40 @@ differently; they do not show a write fault on the kits.
   is a declared assumption.
 - **Clock pulse width at the chip, loading, slew and turnaround (tHZ against
   the next write).** Not checked.
+
+## The sealed package: checkpoint replay (gates written before the replay)
+
+Deano chose this next (30 November 2026). The package that passes on Kits A
+and B at this commit's parent is `f85abf29` (BUILD_ID `98a3cdb2…`, `core.rbf`
+`fe61aa92…`, #2512). Its routed checkpoint is retained, so its read window
+can be measured without a kit or a new build.
+
+Method, following the fork's `mistral/tests/ramtest-io` replays:
+
+- The locked nextpnr binary the seal recorded (`176964ee…`, bec82e36)
+  reloads the checkpoint with no pack, place or route, and must emit the
+  same `core.rbf`, so every delay is the shipped route.
+- A probe run sets the fork's `QUARTUS_17_0_2_RAMTEST` pad profile on the
+  `SDRAM_CLK` DDR output only (AD20, 30 pF declared) and a zero output delay
+  on it, to read the forwarded clock's arrival at its pad (C) for the chip's
+  rising edge.
+- The read run puts input delays on the 16 DQ ports against the memory
+  clock's falling edge: `max = Cmax + tAC + IBmax − T`, `min = Cmin + tOH +
+  IBmin − T`. IB is the DQ input buffer, which the fork's fabric-IO boundary
+  leaves out, taken from the Quartus fit's slow corners (0.549 to 1.117 ns,
+  all 16 pins, same pins and IO standard). Subtracting one period T makes
+  nextpnr's default edge pairing check the PHY's capture two edges after the
+  launch, as `set_multicycle_path -setup 2` does on Quartus.
+- nextpnr has one, slow-corner analogue model, and the fork's forwarded-clock
+  envelope has a zero early bound (its README: conservative). A hold result
+  is therefore pessimistic; the record also gives the hold slack with C's
+  early bound set to its late bound, labelled as outside the model.
+
+R1. **Replay integrity.** Every run emits a `core.rbf` byte-identical to
+    `fe61aa92…`, with final analogue timing.
+R2. **Coverage.** All 16 DQ read paths have a setup and a hold check.
+R3. **The constraint bites.** Raising the input max by the worst read setup
+    slack plus 0.100 ns gives −0.100 ns (±0.005).
+R4. **Window.** With zero board flight, under the model as stated, read
+    setup and hold are both ≥ 0 for the kept binding. The tolerated C + R
+    interval is reported either way.
