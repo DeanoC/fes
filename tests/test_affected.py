@@ -256,37 +256,46 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
 
-    def test_shared_sdram_controller_selects_only_its_simulation(self):
-        # No packaged core reads fes_sdram yet (#2451 S1): it must stay out of
-        # every producer's source closure, and its bench runs on its own.
+    def test_shared_sdram_controller_selects_its_bench_and_consumers(self):
+        # Since #2451 S2 the DE10 RAM tester compiles fes_sdram through its
+        # DE10 PHY, so a change runs both simulations, and only the files the
+        # tester's producer reads are in its source closure.
         import json
         closures = json.loads((Path(__file__).resolve().parents[1] /
                                'sources/misteross/scripts/source_closures.json').read_text())
         for path in ('cores/fes-common/rtl/sdram/fes_sdram.v',
+                     'cores/fes-common/rtl/sdram/fes_sdram_de10.v',
                      'cores/fes-common/rtl/sdram/parts.toml',
                      'cores/fes-common/sim/sdram/fes_sdram_chip.v',
-                     'cores/fes-common/sim/sdram/fes_sdram_tb.cpp',
-                     'scripts/sim_fes_sdram.py'):
+                     'cores/fes-common/sim/sdram/fes_sdram_tb.cpp'):
             with self.subTest(path=path):
-                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['sdram'])
-                for producer, roots in closures.items():
-                    self.assertFalse(any(path == root or path.startswith(root + '/') for root in roots),
-                                     producer)
-        # DE25 and Quartus producers bind literal roots plus the files their
-        # board builders name, so a consumer has to name the controller.
+                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['ramtest', 'sdram'])
+        self.assertEqual(plan(['sources/misteross/scripts/sim_fes_sdram.py'])['cores'], ['sdram'])
+        compiled = {'cores/fes-common/rtl/sdram/fes_sdram.v', 'cores/fes-common/rtl/sdram/fes_sdram_de10.v'}
+        for producer, roots in closures.items():
+            covered = {path for path in compiled | {'cores/fes-common/rtl/sdram/parts.toml',
+                                                     'cores/fes-common/rtl/sdram/README.md'}
+                       if any(path == root or path.startswith(root + '/') for root in roots)}
+            with self.subTest(producer=producer):
+                self.assertEqual(covered, compiled if producer == 'build_fes_ramtest' else set())
+        # No other tracked build file instantiates the controller or names its
+        # sources: a new consumer must add itself to the CI and HIL plans.
         misteross = Path(__file__).resolve().parents[1] / 'sources/misteross'
-        allowed = {'scripts/sim_fes_sdram.py'}
+        consumers = {'cores/fes-ramtest/rtl/top.v', 'scripts/build_fes_ramtest.py',
+                     'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
+                     'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py'}
         for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
             relative = path.decode()
-            if (not relative or relative in allowed or relative.startswith(('cores/fes-common/rtl/sdram/',
-                                                                           'cores/fes-common/sim/sdram/'))
+            if (not relative or relative in consumers or relative.startswith(('cores/fes-common/rtl/sdram/',
+                                                                             'cores/fes-common/sim/sdram/',
+                                                                             'cores/fes-ramtest/sim/', 'tests/'))
                     or Path(relative).suffix not in ('.py', '.tcl', '.qsf', '.sdc', '.toml', '.v', '.sv', '.vh',
                                                      '.lock', '.json', '.f', '.qip')):
                 continue
             text = (misteross / relative).read_text(errors='replace')
             with self.subTest(consumer=relative):
                 self.assertNotIn('fes-common/rtl/sdram', text)
-                self.assertNotRegex(text, r'\bfes_sdram\b')
+                self.assertNotRegex(text, r'\bfes_sdram(_de10)?\s*(#|\()')
 
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',

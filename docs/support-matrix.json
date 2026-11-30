@@ -271,7 +271,7 @@
       },
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA`, defaulting to HIP (`scripts/build_fes_ramtest.py`); `make` forwards `GPU_ROUTER=`.",
-      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-ramtest-quartus` is Quartus 17.0.2 at 130 MHz (`RAMTEST_MHZ=100` selects 100 MHz). The catalog utility is the one OSS 100 MHz package; the separately sealed OSS 130 MHz package was removed. The OSS-versus-Quartus 130 MHz gap is #264.",
+      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-ramtest-quartus` is Quartus 17.0.2 at 100 MHz; `RAMTEST_MHZ` selects a sweep rate (50, 120, 133, 143 or 167 MHz). The catalog utility is the one OSS 100 MHz package. No build compiles 130 MHz.",
       "features": "Media: ROM-less utility. Input: `fes.gamepad`. HDMI: fixed 720p60. Memory: SDRAM addon and `fes.memory.hps-ddr`. Display plane is Planned in `docs/display-pipeline.md`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "Library standing `supported`. Not in the bootstrap image. No exact-image hardware acceptance is claimed in core status.",
       "evidence": [
@@ -2193,8 +2193,8 @@
       "board": "none",
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
       "quartus": "No Quartus flow for the shared controller. Each consumer qualifies it in its own build.",
-      "features": "Not a system package. Vendor-neutral 16-bit SDR SDRAM command scheduler with part tables for the DE10 addon and DE25 board SDRAM (#2451 S1). No core instantiates it yet; the DE10 and DE25 RAM testers adopt it in S2 and S3.",
-      "notes": "Shared RTL under `cores/fes-common/rtl/sdram`, checked by `make -C sources/misteross sim-fes-sdram`. No toolchain lock of its own. Each consumer needs its own timing, external IO and hardware qualification.",
+      "features": "Not a system package. Vendor-neutral 16-bit SDR SDRAM command scheduler with part tables for the DE10 addon and DE25 board SDRAM (#2451 S1), and the DE10 addon PHY `fes_sdram_de10` (S2). `fes.ramtest` uses it close-page; the open-row policy does not meet 100 MHz on Cyclone V yet. The DE25 RAM tester adopts it in S3.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/sdram`, checked by `make -C sources/misteross sim-fes-sdram` and, through `fes.ramtest`, by `make -C sources/misteross sim-fes-ramtest`. No toolchain lock of its own. Each consumer needs its own timing, external IO and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/sdram/README.md",
         "docs/validation/2026-11-29-fes-sdram-s1/README.md"

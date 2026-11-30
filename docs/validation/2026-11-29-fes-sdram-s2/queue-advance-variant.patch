@@ -1,0 +1,59 @@
+diff --git a/sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v b/sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v
+index 27533ed30..8fec41405 100644
+--- a/sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v
++++ b/sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v
+@@ -296,6 +296,10 @@ module fes_sdram #(
+     reg [BANK_W-1:0] ba;
+     reg [ROW_W-1:0] a;
+     reg consume, issue_read, issue_write;
++    // The queue advances on the clock after the head's column command, so
++    // the command decision never feeds the queue registers in one clock.
++    // The spent head waits that clock without being scheduled again.
++    reg pop = 1'b0;
+     integer b;
+ 
+     always @(posedge clk) begin
+@@ -422,7 +426,7 @@ module fes_sdram #(
+             end
+         end else if (want_refresh) begin
+             ref_active <= 1'b1;
+-        end else if (q0_v) begin
++        end else if (q0_v && !pop) begin
+             // ---------------- request ----------------
+             if (q0_hit) begin
+                 if (q0_col_ok) begin
+@@ -499,7 +503,8 @@ module fes_sdram #(
+         end
+ 
+         // ---------------- queue ----------------
+-        if (consume) begin
++        pop <= consume;
++        if (pop) begin
+             if (q1_v) begin
+                 q0_w <= q1_w; q0_a <= q1_a; q0_d <= q1_d; q0_be <= q1_be;
+                 q1_v <= accept;
+@@ -596,6 +601,7 @@ module fes_sdram #(
+             sd_dqm <= 2'b11;
+             q0_v <= 1'b0;
+             q1_v <= 1'b0;
++            pop <= 1'b0;
+             open_v <= {NB{1'b0}};
+             col_wait <= 0;
+             pre_wait <= 0;
+diff --git a/sources/misteross/scripts/sim_fes_sdram.py b/sources/misteross/scripts/sim_fes_sdram.py
+index 181cfe10c..e0eebdcff 100644
+--- a/sources/misteross/scripts/sim_fes_sdram.py
++++ b/sources/misteross/scripts/sim_fes_sdram.py
+@@ -111,7 +111,11 @@ def cases(tier):
+     for tag, override in checker:
+         if tier == 'smoke' and tag not in ('trcd', 'refi', 'broadcast'):
+             continue
+-        out.append(case(f'checker-{tag}', 'de10-addon', 'de10-addon', 7000, out_regs=1,
++        # tWR binds after a burst's last beat. At BL1 the queue's advance
++        # clock already spaces a write's precharge two clocks after it, which
++        # is the part's tWR at this rate, so a short tWR could not show.
++        out.append(case(f'checker-{tag}', 'de10-addon', 'de10-addon', 7000,
++                        burst=4 if tag == 'twr' else 1, out_regs=1,
+                         in_regs=1, expect='violation', override=override, ops=4000))
+     # The addon's shared DQM pins corrupt data unless the controller knows.
+     out.append(case('checker-shared-dqm', 'de10-addon', 'de10-addon', 7000, burst=4, out_regs=1,

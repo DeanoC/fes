@@ -20,7 +20,14 @@
 //
 // `fault` injects defects for checking that a tester sees them:
 // 1 data bit 7 reads as one, 2 the top row bit is ignored, 3 DQM is ignored on
-// writes, 4 the top column bit is ignored, 5 writes to bank 3 are lost.
+// writes, 4 the top column bit is ignored, 5 writes to bank 3 are lost. Faults
+// 6-9 are the RAM tester's other write-mask defects: 6 DQML and DQMH swapped,
+// 7 the lower byte never written, 8 the upper byte never written, 9 neither.
+// Timing and widths are integer parameters, so the arithmetic below mixes
+// 32-bit integers with sized counters on purpose; every counter is sized
+// for its largest value at elaboration.
+/* verilator lint_off WIDTHEXPAND */
+/* verilator lint_off WIDTHTRUNC */
 module fes_sdram_chip #(
     parameter integer CHIP = 0,
     parameter integer ROW_W = 13,
@@ -105,6 +112,22 @@ module fes_sdram_chip #(
     reg sched_valid [0:SLOTS-1];
     reg sched_release [0:SLOTS-1];
     reg [BANK_W+ROW_W+COL_W-1:0] sched_addr [0:SLOTS-1];
+
+    reg [1:0] wmask;
+    // The write mask the faulted chip applies.
+    function [1:0] write_mask;
+        input [1:0] mask;
+        begin
+            case (fault)
+                4'd3: write_mask = 2'b00;
+                4'd6: write_mask = {mask[0], mask[1]};
+                4'd7: write_mask = mask | 2'b01;
+                4'd8: write_mask = mask | 2'b10;
+                4'd9: write_mask = 2'b11;
+                default: write_mask = mask;
+            endcase
+        end
+    endfunction
 
     integer i;
     initial begin
@@ -197,8 +220,9 @@ module fes_sdram_chip #(
             waddr = word(wr_bank, wr_row, wr_col + wr_beat);
             old = mem[waddr];
             merged = old;
-            if (!dqm[0] || fault == 4'd3) merged[7:0] = dq_in[7:0];
-            if (!dqm[1] || fault == 4'd3) merged[15:8] = dq_in[15:8];
+            wmask = write_mask(dqm);
+            if (!wmask[0]) merged[7:0] = dq_in[7:0];
+            if (!wmask[1]) merged[15:8] = dq_in[15:8];
             if (!(fault == 4'd5 && wr_bank == 3)) mem[waddr] = merged;
             if (wr_beat == bl - 1) wr_active <= 1'b0;
             wr_beat <= wr_beat + 1'b1;
@@ -268,8 +292,9 @@ module fes_sdram_chip #(
                     waddr = word(ba, bank_row[ba], col);
                     old = mem[waddr];
                     merged = old;
-                    if (!dqm[0] || fault == 4'd3) merged[7:0] = dq_in[7:0];
-                    if (!dqm[1] || fault == 4'd3) merged[15:8] = dq_in[15:8];
+                    wmask = write_mask(dqm);
+                    if (!wmask[0]) merged[7:0] = dq_in[7:0];
+                    if (!wmask[1]) merged[15:8] = dq_in[15:8];
                     if (!(fault == 4'd5 && ba == 3)) mem[waddr] = merged;
                     wr_end_ps[ba] = now + (bl - 1) * CLK_PS;
                     if (bl > 1) begin
@@ -337,3 +362,5 @@ module fes_sdram_chip #(
         endcase
     end
 endmodule
+/* verilator lint_on WIDTHTRUNC */
+/* verilator lint_on WIDTHEXPAND */

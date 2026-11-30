@@ -59,7 +59,8 @@ RTL_SOURCES = (
     "cores/fes-ramtest/rtl/pattern_latch.v",
     "cores/fes-ramtest/rtl/ram_font.v",
     "cores/fes-ramtest/rtl/ram_display.v",
-    "cores/fes-ramtest/rtl/sdram_addon_port.v",
+    "cores/fes-common/rtl/sdram/fes_sdram.v",
+    "cores/fes-common/rtl/sdram/fes_sdram_de10.v",
     "cores/fes-ramtest/rtl/ddr_rates.v",
     "cores/fes-ramtest/rtl/ddr_channel.v",
     "cores/fes-ramtest/rtl/lat_stats.v",
@@ -98,7 +99,8 @@ MEMORY_PLL_100 = {
 # the seeds in turn and keeps the first that meets every clock at signoff.
 PNR = pnr_recipe.recipe_for("fes.ramtest")
 PLACER_SEEDS = tuple(PNR["seeds"])
-# nextpnr's HeAP defaults, so the search places as a plain run does
+# Timing weight 300 and criticality exponent 5 from the 30 Nov 2026 playbook
+# matrix (docs/validation/2026-11-30-fes-ramtest-timing-playbook).
 PLACER_TIMING_WEIGHT = PNR["timing_weights"][0]
 PLACER_CRITICALITY_EXPONENT = PNR["critexp"]
 ROUTE_TIMEOUT_SECONDS = PNR["timeout_s"]
@@ -174,15 +176,18 @@ def create_build_record(root, repository, revision, identities, *, identity_vers
         execution, pinned_inputs=inputs_for()))
 
 
-def build_commands(root: Path, build_id: str, tools: dict[str, Path]):
+def build_commands(root: Path, build_id: str, tools: dict[str, Path], *,
+                   memory_mhz: int = MEMORY_MHZ, output: Path = OUTPUT_100):
+    """Yosys and nextpnr commands. The seal builds MEMORY_MHZ only; a rate
+    sweep passes its own rate and output directory and never seals."""
     if board.HEX32_RE.fullmatch(build_id) is None:
         raise board.BuildError("build ID must be 32 lowercase hexadecimal characters")
     if set(tools) != {"yosys", "nextpnr-mistral"}:
         raise board.BuildError("build commands require authenticated tool paths")
-    output = OUTPUT_100.as_posix()
+    output = Path(output).as_posix()
     program = (
         "read_verilog -sv "
-        + "-D RAM_RATE_SWEEP=1 -D RAM_100_ONLY=1 -D RAM_OSS_HIGH_SPEED=1 "
+        + f"-D RAM_MHZ={int(memory_mhz)} -D RAM_MHZ_{int(memory_mhz)} "
         + "-I cores/fes-common/generated "
         + " ".join(RTL_SOURCES + (RAM_PLL,))
         + f"; chparam -set BUILD_ID 128'h{build_id} top; "
