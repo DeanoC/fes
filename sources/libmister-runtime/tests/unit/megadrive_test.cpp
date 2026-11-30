@@ -11,6 +11,7 @@ namespace {
 class Wire final : public Spi {
 public:
 	bool match = true, fail_data = false;
+	bool narrow_backup = false;
 	std::string core_name = "MegaDrive;";
 	std::vector<std::vector<std::uint16_t>> requests;
 	std::vector<std::uint16_t> ram = std::vector<std::uint16_t>(32768);
@@ -30,7 +31,7 @@ public:
 			response->insert(response->end(), name.begin(), name.end());
 			response->resize(words.size());
 		}
-		if (words[0] == 0x1e && words.size() > 2 && (words[2] == 2 || (words[1] & (0x400 | 0x2000)))) {
+		if (words[0] == 0x1e && words.size() > 2 && (words[2] == 2 || (words[1] & (0x80 | 0x400 | 0x2000)))) {
 			direction = 2;
 			sector = 0;
 		}
@@ -39,11 +40,12 @@ public:
 			*response = {std::uint16_t(0x8000 | direction), 0, std::uint16_t(sector + (sector == wrong_lba_sector)), 0};
 		}
 		if (words[0] == 0x17 || words[0] == 0x18) {
-			assert(words.size() == 257 && sector < 128);
-			auto data = ram.begin() + 256 * sector++;
+			const auto count = narrow_backup ? 512 : 256;
+			assert(words.size() == 1u + count && sector < ram.size() / count);
+			auto data = ram.begin() + count * sector++;
 			if (words[0] == 0x17) std::copy(words.begin()+1, words.end(), data);
 			else {
-				std::copy(data, data+256, response->begin()+1);
+				std::copy(data, data+count, response->begin()+1);
 				if (sector - 1 == short_read_sector) response->pop_back();
 			}
 		}
@@ -234,5 +236,37 @@ int main()
 	snes_backup[1] = 0xb3;
 	assert(snes.ReadBackup(&saved, 100).ok() && saved == snes_backup);
 	assert(snes_wire.sector == 16 && snes_wire.requests.back()[1] == 0);
+	Wire nes_wire;
+	nes_wire.core_name = "NES;";
+	nes_wire.narrow_backup = true;
+	MisterCartridgeDriver nes(nes_wire, MisterCartridge::nes);
+	assert(nes.Identify(context, 100).error.ok());
+	std::vector<std::uint8_t> ines(kNesMaximumRomBytes);
+	const std::vector<std::uint8_t> header{'N', 'E', 'S', 0x1a, 2, 1};
+	std::copy(header.begin(), header.end(), ines.begin());
+	nes_wire.requests.clear();
+	ines[6] = 4;
+	assert(!nes.LoadMedia(ines, 100).ok() && nes_wire.requests.empty());
+	ines[6] = 0;
+	assert(nes.LoadMedia(ines, 100).ok());
+	assert((nes_wire.requests[0] == std::vector<std::uint16_t>{0x55, 0x40}));
+	assert((nes_wire.requests[1] == std::vector<std::uint16_t>{0x56, 0x2e4e, 0x4553}));
+	assert(nes_wire.requests[3][1] == 'N' && nes_wire.requests[3][2] == 'E');
+	assert(!nes.ReadBackup(&saved, 100).ok());
+	nes.BeginSession();
+	assert(nes.Identify(context, 100).error.ok());
+	ines[6] = 0x12;
+	ines[7] = 8;
+	ines[10] = 0x70;
+	assert(IsNesMmc1BatteryCartridge(ines));
+	assert(!nes.LoadMedia(ines, 100).ok());
+	std::vector<std::uint8_t> nes_backup(kNesBackupBytes, 0xff);
+	nes_backup.back() = 0xa7;
+	assert(nes.LoadCartridge(ines, &nes_backup, 100).ok());
+	assert(nes_wire.sector == 16 && nes_wire.ram[8191] == 0xa7);
+	nes_wire.ram[512] = 0x6d;
+	nes_backup[512] = 0x6d;
+	assert(nes.ReadBackup(&saved, 100).ok() && saved == nes_backup);
+	assert(nes_wire.sector == 16 && nes_wire.requests.back()[1] == 0);
 	puts("MiSTer cartridge identity, transfer, input and interrupted transfer passed");
 }

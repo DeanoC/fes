@@ -11,9 +11,9 @@
 # Paths under /data/de25-c64-t1 and the kssh wrapper are Powerboat's: a receipt of what ran, not a portable tool.
 set -Eeuo pipefail
 RUN=$1 SCRIPT=$2
-G=/data/de25-c64-t1/corpus
+G=/data/de25-c64-t1/corpus2
 OUT=$G/runs/$RUN-$(date +%Y%m%d-%H%M%S)
-FES_SRC=/data/de25-c64-t1/src
+FES_SRC=/data/de25-c64-t1/corpus2/src
 KS=/home/deano/kit-status
 STATUS=$KS/de25-TRWU8J8G-STATUS.md
 LOCK1=$KS/de25-TRWU8J8G-STATUS.lock

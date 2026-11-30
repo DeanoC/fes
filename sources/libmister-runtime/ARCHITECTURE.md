@@ -1522,3 +1522,15 @@ mounts the 8 KiB virtual disk during upload and serves the core's load
 requests after its RAM clear. Stop uses the SNES backup command and
 publishes the complete ROM-bound SRAM record before replacing the core
 with MENU.
+
+### DE10-Nano MiSTer NES cartridge trial
+
+The `mister-nes-v1` profile pins MiSTer's NES_20260823 RBF. The application
+driver keeps reset asserted during byte-wide slot `0x40` delivery and maps one
+controller. It admits NTSC iNES NROM with 16 or 32 KiB PRG and 8 KiB CHR, and
+the 32 KiB PRG, 8 KiB CHR NES 2.0 MMC1 cartridge with 8 KiB battery NVRAM.
+
+The MMC1 cartridge requires a Tenfoot library binding. The NES 2.0 NVRAM
+field makes the core issue sixteen byte-wide sector requests during restore
+and backup. Stop requests backup before replacing the core with MENU. The
+runtime publishes the SRAM under the library game and ROM digest.
