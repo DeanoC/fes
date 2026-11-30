@@ -2419,15 +2419,15 @@
         },
         "packages": {
           "fes.atari-st": {
-            "sha256": "2f42ff77f8ba34c5cdd59362c0013ba2b6f986b5770622a6165075f6f46a8009",
-            "evidence": "docs/validation/2026-11-29-de25-atari-st-game-acceptance/smoke-receipt.json",
-            "acceptance": "docs/validation/2026-11-29-de25-atari-st-game-acceptance/acceptance-receipt.json"
+            "sha256": "f276c797c1d4d84961459fc287a7920113d1620e1be1a920378d68c01af27ea8",
+            "evidence": "docs/validation/2026-11-30-de25-atari-st-reacceptance/smoke-receipt.json",
+            "acceptance": "docs/validation/2026-11-30-de25-atari-st-reacceptance/acceptance-receipt.json"
           }
         },
         "issues": [
           2042
         ],
-        "proven": "exact-main (`e40c41731`) Quartus Pro 26.3 `520st` package (`aad66eed...`, `.fcore` SHA-256 `2f42ff77...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus twice: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified (`docs/validation/2026-11-29-de25-atari-st-game-acceptance/`).",
+        "proven": "exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`).",
         "missing": "a long board SDRAM run, which waits on F6; the audio-clock review (F5)."
       },
       {
