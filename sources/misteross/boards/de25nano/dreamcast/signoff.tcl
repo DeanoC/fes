@@ -27,6 +27,15 @@ dict for {name pattern} $chains {
 }
 close $loads
 
+set divider {dreamcast_guest|console|machine|renderer.frame|raster|texture_raster.sampler|perspective_state.DIVIDE_LOAD}
+set driver [get_registers $divider]
+if {[get_collection_size $driver] != 1} {error "unexpected divider stage register"}
+set fanout [open [file join $output divider.tsv] w]
+foreach_in_collection load [get_fanouts $driver] {
+    puts $fanout [join [list [get_node_info -name $driver] [get_node_info -name $load]] "\t"]
+}
+close $fanout
+
 proc paths_to_tsv {stream model name kind paths limit} {
     set size [get_collection_size $paths]
     if {$size == 0 || $size >= $limit} {error "empty or truncated $kind coverage for $name at $model"}
