@@ -137,3 +137,32 @@ the 16-read line, the line the latency monitor times; the 50 MHz figures
 
 This is a Quartus diagnostic of the fix, not the nextpnr package; the
 producer re-confirmation follows under the gate above.
+
+## Re-confirmation result: PASS, and the sealed package passes on Kits A and B
+
+`make build-fes-ramtest-100` at eac3de002, weight 300 / critexp 5. The
+first run met every clock on seed 4 but stopped before sealing with "source
+identity changed during build": a docs commit was made in the same worktree
+during the run. It was re-run at the same revision, in the same worktree
+path, untouched; synth.json `bfcf58c3…` matched the first run byte for byte
+and the seeds repeated exactly, so this is the same identity, not a re-roll.
+
+| seed | memory | pixel | capture | result |
+|---|---|---|---|---|
+| 2 | 93.88 | 75.98 | 213.58 | fail |
+| 6 | 98.67 | 88.49 | 284.58 | fail |
+| 1 | 93.16 | 86.64 | 365.76 | fail |
+| 3 | 93.41 | 83.32 | 287.52 | fail |
+| 4 | **101.15** | **84.04** | **280.43** | **pass, sealed** |
+
+BUILD_ID `ab450941b996af34a60b6f6b037b7706`, package
+`704cad058179076a86695f3053edf67b18d3c8c667f6d52fdb13b7ec60606ae4`, core.rbf
+`1566f578…`, fcore `f0a40093…`.
+
+On Kits A and B, as development cores at the same time: byte preflight 128
+cases / 512 reads, full scan six patterns through halfword `03ffffff` with
+zero errors, HPS DDR ports 0-2 PASS ([Kit A](kitA-704cad05-pass.png),
+[Kit B](kitB-704cad05-pass.png)). SDRAM read latency 12 clocks first word,
+222 for the line's last. Both kits restored: same boot, baseline image
+179affbb and bundle, idle, lease free; Kit B's usb-storage quirk present.
+Receipts: Powerboat `~/fes-hil/fes-sdram-s2-hil/ramtest-kit{A,B}-20261130T113723Z/`.
