@@ -78,7 +78,8 @@ class NativeVideoProducerTest(unittest.TestCase):
                 route_argv = commands[1]
                 if expect_critexp:
                     self.assertIn("--placer-heap-critexp", route_argv)
-                    self.assertEqual(route_argv[route_argv.index("--placer-heap-critexp") + 1], "2")
+                    self.assertEqual(route_argv[route_argv.index("--placer-heap-critexp") + 1],
+                                     "5" if variant == "scanlines" else "2")
                 else:
                     self.assertNotIn("--placer-heap-critexp", route_argv)
                 invocation.verify.assert_not_called()
