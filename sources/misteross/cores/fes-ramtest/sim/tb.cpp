@@ -317,9 +317,10 @@ int main() {
     if (!both) {
         const uint32_t expected = byte_field(top, 16, 16);
         const uint32_t actual = byte_field(top, 0, 16);
-        if (top.bench->dut->byte_fail && !byte_field(top, 103, 1) &&
-            expected == 0xa55a && actual != expected)
-            std::cerr << "RAMTEST_BYTE_PREFLIGHT_READ_MISMATCH\n";
+        if (top.bench->dut->byte_fail && !byte_field(top, 103, 1) && actual != expected)
+            std::cerr << "RAMTEST_BYTE_PREFLIGHT_READ_MISMATCH addr=" << std::hex
+                      << byte_field(top, 53, 26) << " step=" << byte_field(top, 50, 3)
+                      << " expected=" << expected << " got=" << actual << std::dec << '\n';
         report(top);
     }
     require(both, "memory scan did not pass");

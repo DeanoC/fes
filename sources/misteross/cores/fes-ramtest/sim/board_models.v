@@ -46,12 +46,13 @@ endmodule
 
 // The integrated bench advances one memory-clock period per tick; the rate's
 // timing comes from the controller and chip parameters, not from this clock.
-// The capture clock is the memory clock inverted: half a period later, as the
-// board PLL shifts it, so it rises with the forwarded SDRAM_CLK. With ideal
-// clocks and zero delays the chip's word is valid for a whole clock, so this
-// bench checks the read depth in clocks, not the capture phase.
+// The capture clock is placed to the nearest half period at or before the
+// PLL's phase. sdram_board_return delays the chip's word by the board's read
+// return to the same half-period grid, so the bench checks that the capture
+// edge and the read depth meet the word where the board delivers it.
 module ram_pll #(
-    parameter integer MHZ = 100
+    parameter integer MHZ = 100,
+    parameter integer CAPTURE_PS = 5000
 ) (
     input wire refclk,
     input wire rst,
@@ -59,8 +60,11 @@ module ram_pll #(
     output wire outclk_cap,
     output wire locked
 );
+    localparam integer CLK_PS =
+        MHZ == 50 ? 20000 : MHZ == 100 ? 10000 : MHZ == 120 ? 8333 :
+        MHZ == 133 ? 7500 : MHZ == 143 ? 7000 : MHZ == 167 ? 6000 : 0;
     assign outclk_mem = refclk;
-    assign outclk_cap = ~refclk;
+    assign outclk_cap = 2 * CAPTURE_PS >= CLK_PS ? ~refclk : refclk;
     assign locked = ~rst;
 endmodule
 

@@ -152,7 +152,16 @@ module bench (
         .dq_out(chip_dq), .drive(chip_drive),
         .violations(sdram_violations), .refreshes(), .activates(), .columns()
     );
-    assign sdram_dq = chip_drive ? chip_dq : 16'hzzzz;
+    // The board's read return, independent of the one the core assumes: the
+    // Kit A measurement (fes_sdram_de10.v) for this rate's part.
+    localparam integer BOARD_READ_RETURN_PS = 10750 + ((ETRON_6 ? 5400 : 6000) + 2500) / 2;
+    wire [15:0] board_dq;
+    wire board_drive;
+    sdram_board_return #(.HALF_CLOCKS(2 * BOARD_READ_RETURN_PS / CLK_PS)) board (
+        .clk(FPGA_CLK1_50), .chip_dq(chip_dq), .chip_drive(chip_drive), .fpga_drive(dq_oe),
+        .bus(sdram_dq), .dq(board_dq), .drive(board_drive)
+    );
+    assign sdram_dq = board_drive ? board_dq : 16'hzzzz;
 
     // Byte-lane coverage, decoded from the pins as the chip samples them.
     reg [12:0] open_row [0:3];
