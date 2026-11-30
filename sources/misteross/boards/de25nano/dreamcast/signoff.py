@@ -60,7 +60,7 @@ SOURCES = {
 }
 GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': '6caf6f07fd387d05c85c7fb2fa9bbd0d0fac26b979a37ae59e2ead8108163ba0',
-    'dreamcast/fes_de25_dreamcast_system.sv': '8a712ff47e5335067f75be29b17f3e7a8d596faf7dc9c2e87fbe13a05fafd648',
+    'dreamcast/fes_de25_dreamcast_system.sv': '97fada95e47ed483e148f15fd202e3339cf09825381371fd28920a70ca9e70a4',
 }
 
 ROWS = (
