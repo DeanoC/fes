@@ -103,7 +103,8 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertIn("parameter [31:0] UNIT0_MAX", core)
         self.assertIn(".UNIT0_MAX(UNIT0_MAX)", core)
         wrapper = (root / "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v").read_text()
-        self.assertIn('`include "generated/fes_computer.vh"', wrapper)
+        self.assertIn('`include "fes_computer.vh"', wrapper)
+        self.assertNotIn('`include "generated/fes_computer.vh"', wrapper)
         zx80_branch = re.search(r"`ifdef ZX81_MODEL_ZX80(?P<branch>.*?)`else", wrapper, re.S)
         self.assertIsNotNone(zx80_branch)
         self.assertIn("`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES", zx80_branch["branch"])
@@ -153,10 +154,14 @@ class ZX81ProducerTests(unittest.TestCase):
                     self.assertEqual(evaluate_unit0_max(expression[1]), expected)
                     if verilator is None:
                         continue
+                    generated = tmp_path / "generated"
+                    generated.mkdir()
+                    shutil.copy2(tape_header, tmp_path / "fes_computer.vh")
+                    shutil.copy2(de25_header, generated / "fes_de25_computer.vh")
                     source = tmp_path / "unit0_max_probe.sv"
                     source.write_text(
                         '`include "generated/fes_de25_computer.vh"\n'
-                        '`include "generated/fes_computer.vh"\n'
+                        '`include "fes_computer.vh"\n'
                         + ("`define ZX81_MODEL_ZX80 1\n" if model_define else "")
                         + (guard[0] + "\n" if guard else "")
                         + "module unit0_max_probe;\n"
@@ -165,7 +170,7 @@ class ZX81ProducerTests(unittest.TestCase):
                     xml = tmp_path / "unit0_max.xml"
                     subprocess.run([verilator, "--xml-only", "--xml-output", str(xml),
                                     "--top-module", "unit0_max_probe", "-Wno-fatal",
-                                    "-I" + str(root / "boards/de25nano/zx81-hps"), str(source)],
+                                    "-I" + str(tmp_path), str(source)],
                                    check=True, capture_output=True, text=True)
                     values = []
                     for var in ElementTree.parse(xml).getroot().iter("var"):

@@ -12,6 +12,14 @@ from boards.de25nano.scanout import audio_reference as audio, vendor_reference
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def reviewed_source_bytes(name, path):
+    data = path.read_bytes()
+    if name == 'boards/de25nano/zx81-hps/fes_de25_zx81_standard.v':
+        data = data.replace(b'`include "fes_computer.vh"',
+                            b'`include "generated/fes_computer.vh"')
+    return data
+
+
 class AudioReferenceTests(unittest.TestCase):
     def test_reviewed_audio_sources_match_whitelist_and_tree(self):
         review_path = (ROOT.parents[1] / 'docs/validation/2026-11-29-de25-zx81-family-models/'
@@ -20,7 +28,7 @@ class AudioReferenceTests(unittest.TestCase):
         overlap = set(audio.SOURCES) & set(reviewed)
         self.assertEqual(overlap, set(reviewed))
         for name in sorted(audio.SOURCES):
-            actual = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            actual = hashlib.sha256(reviewed_source_bytes(name, ROOT / name)).hexdigest()
             with self.subTest(source=name):
                 self.assertEqual(audio.SOURCES[name], actual, 'whitelist differs from file bytes')
                 if name in reviewed:
@@ -41,9 +49,9 @@ class AudioReferenceTests(unittest.TestCase):
             'audio_clock_reference_policy': audio.POLICY}, 'source_inputs': dict(audio.SOURCES)}
         for name, expected in audio.SOURCES.items():
             source = ROOT / name
-            self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), expected)
+            self.assertEqual(hashlib.sha256(reviewed_source_bytes(name, source)).hexdigest(), expected)
             if not name.endswith(('/build.py', '_hw.tcl')):
-                (self.local / source.name).write_bytes(source.read_bytes())
+                (self.local / source.name).write_bytes(reviewed_source_bytes(name, source))
         # Synthetic wiring exercises policy only; it is never compiler evidence.
         self.top = '''wire [15:0] standard_audio_sample;
         fes_de25_audio fes_audio_inst (

@@ -3,7 +3,7 @@
 // Board integration supplies qualified clocks, HDMI serialization, memory
 // crossing/guard and expansion placement. No Cyclone V primitive belongs here.
 `include "generated/fes_de25_computer.vh"
-`include "generated/fes_computer.vh"
+`include "fes_computer.vh"
 
 module fes_de25_zx81_standard #(
     parameter [127:0] BUILD_ID = 128'd0,
