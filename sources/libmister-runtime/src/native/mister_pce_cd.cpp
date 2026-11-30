@@ -272,7 +272,7 @@ void MisterPceCd::Reset()
 	next_sector_ = 0;
 	audio_ = Audio::stopped;
 	audio_interrupt_ = false;
-	ready_for_sector_ = status_due_ = false;
+	ready_for_sector_ = status_due_ = reply_due_ = false;
 }
 
 Error MisterPceCd::SendStatus(std::uint16_t value, std::uint64_t deadline, bool request_data)
@@ -343,7 +343,7 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		// The stock host first services a read on its next disc tick.
 		next_sector_ = now + kReadTickMs;
 		ready_for_sector_ = true;
-		status_due_ = false;
+		status_due_ = reply_due_ = logged_read_wait_ = false;
 		return {};
 	}
 	case 0x15: // MODE SELECT(6)
@@ -418,6 +418,13 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 	if (length) {
 		Error error = SendData(response.data(), length, deadline);
 		if (!error.ok()) return error;
+		if (raw_fd_ >= 0) {
+			// A status phase can take priority over an unread reply in
+			// the stock SCSI FIFO. Let the guest drain the reply first.
+			reply_due_ = true;
+			ready_for_sector_ = false;
+			return {};
+		}
 	}
 	return SendStatus(0, deadline);
 }
@@ -443,11 +450,17 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 			ready_for_sector_ = true;
 			break;
 		default:
+			if (raw_fd_ >= 0)
+				EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.reset", "info", {});
 			Reset();
 			break;
 		}
 	}
 	if (!error.ok()) return error;
+	if (reply_due_ && ready_for_sector_) {
+		ready_for_sector_ = reply_due_ = false;
+		return SendStatus(0, deadline);
+	}
 	if (!remaining_ && !status_due_) return PollAudio(now, deadline);
 	if (now < next_sector_) return {};
 	if (status_due_) {
@@ -462,7 +475,15 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 			 DiagnosticInt("sectors", lba_ - read_start_)});
 		return SendStatus(0, deadline);
 	}
-	if (!remaining_ || !ready_for_sector_) return {};
+	if (!ready_for_sector_) {
+		if (raw_fd_ >= 0 && !logged_read_wait_ && now > next_sector_ + 300) {
+			logged_read_wait_ = true;
+			EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.waiting_for_drain", "info",
+				{DiagnosticInt("next_lba", lba_), DiagnosticInt("remaining", remaining_),
+				 DiagnosticInt("request", request_)});
+		}
+		return {};
+	}
 	// Use a single FIFO phase per raw sector, as the stock CD host does.
 	// Keep the verified two-sector boot burst for the cooked diagnostic.
 	const unsigned sectors = raw_fd_ >= 0 ? 1u : std::min(remaining_, 2u);
