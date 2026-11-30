@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"io/fs"
+	"strings"
 	"sync"
 	"time"
 
@@ -172,6 +173,12 @@ type App struct {
 	controllers       controllersState
 	repeat            Repeater
 	theme             theme.Theme
+	themeSpec         string
+	themesDir         string
+	updateChannel     string
+	catalogSvc        rooms.CatalogService
+	catalogClose      func() error
+	catalogSetChannel func(string)
 	jobs              chan workItem
 	results           chan workResult
 	maxGames          int
@@ -586,6 +593,36 @@ func (a *App) SetTheme(th theme.Theme) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.theme = th.Complete()
+	if strings.TrimSpace(a.themeSpec) == "" || strings.TrimSpace(th.Name) != "" {
+		a.themeSpec = a.theme.Name
+	}
+}
+
+func (a *App) SetThemesDir(dir string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.themesDir = strings.TrimSpace(dir)
+}
+
+func (a *App) SetCatalogService(svc rooms.CatalogService) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.catalogSvc = svc
+}
+
+func (a *App) SetUpdateChannel(ch string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.updateChannel = normalizeUpdateChannel(ch)
 }
 
 // padProfile reads the profile tenfoot.json saves for a pad's GUID: the
@@ -726,8 +763,13 @@ func (a *App) Stop() {
 	a.localFeed = nil
 	installCancel := a.localInstallCancel
 	a.localInstallCancel = nil
+	catalogClose := a.catalogClose
+	a.catalogClose = nil
 	cancel := a.cancel
 	a.mu.Unlock()
+	if catalogClose != nil {
+		_ = catalogClose()
+	}
 	if installCancel != nil {
 		installCancel()
 	}

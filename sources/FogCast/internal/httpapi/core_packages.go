@@ -31,7 +31,7 @@ var (
 	kitPackageIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-func registerCorePackageRoutes(mux *http.ServeMux, token string, store *kitpackages.Store, inspect CorePackageInspector) {
+func registerCorePackageRoutes(mux *http.ServeMux, token string, store *kitpackages.Store, inspect CorePackageInspector, protected func() map[string]struct{}) {
 	mux.Handle("GET /v1/core-packages", authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if store == nil {
 			corePackageStoreUnavailable(w)
@@ -163,6 +163,70 @@ func registerCorePackageRoutes(mux *http.ServeMux, token string, store *kitpacka
 		}
 		writeJSON(w, http.StatusOK, protocol.KitCoreSelection{CoreID: selection.CoreID, PackageID: selection.PackageID})
 	})))
+	mux.Handle("DELETE /v1/core-selections/{core_id}", authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if store == nil {
+			corePackageStoreUnavailable(w)
+			return
+		}
+		coreID := r.PathValue("core_id")
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		var request protocol.KitCoreDeselectRequest
+		if !kitCoreIDPattern.MatchString(coreID) || !exactContentType(r, "application/json") || decoder.Decode(&request) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+			writeBadRequest(w, r, "core deselection requires a core ID and one request object")
+			return
+		}
+		if request.ExpectedPackageID != "" && !kitPackageIDPattern.MatchString(request.ExpectedPackageID) {
+			writeBadRequest(w, r, "deselection requires a valid expected package identity")
+			return
+		}
+		removed, err := store.Deselect(r.Context(), coreID, request.ExpectedPackageID)
+		if err != nil {
+			corePackageError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, protocol.KitCoreDeselectResult{CoreID: coreID, Removed: removed})
+	})))
+	mux.Handle("DELETE /v1/core-packages/{package_id}", authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if store == nil {
+			corePackageStoreUnavailable(w)
+			return
+		}
+		packageID := r.PathValue("package_id")
+		if !kitPackageIDPattern.MatchString(packageID) {
+			writeBadRequest(w, r, "core package removal requires a valid package identity")
+			return
+		}
+		var protectedIDs map[string]struct{}
+		if protected != nil {
+			protectedIDs = protected()
+		}
+		if err := store.Remove(r.Context(), packageID, protectedIDs); err != nil {
+			corePackageError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	mux.Handle("POST /v1/core-packages/prune", authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if store == nil {
+			corePackageStoreUnavailable(w)
+			return
+		}
+		var protectedIDs map[string]struct{}
+		if protected != nil {
+			protectedIDs = protected()
+		}
+		pruned, err := store.PruneUnselected(r.Context(), protectedIDs)
+		if err != nil {
+			corePackageError(w, err)
+			return
+		}
+		if pruned == nil {
+			pruned = []string{}
+		}
+		writeJSON(w, http.StatusOK, protocol.KitCorePruneResult{RemovedPackageIDs: pruned})
+	})))
 }
 
 func corePackageStoreUnavailable(w http.ResponseWriter) {
@@ -173,6 +237,10 @@ func corePackageError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, kitpackages.ErrSelectionConflict):
 		writeError(w, http.StatusConflict, string(protocol.CodeCoreSelectionConflict), "core selection changed; refresh before selecting")
+	case errors.Is(err, kitpackages.ErrPackageSelected):
+		writeError(w, http.StatusConflict, string(protocol.CodeCorePackageSelected), "core package is currently selected")
+	case errors.Is(err, kitpackages.ErrPackageInUse):
+		writeError(w, http.StatusConflict, string(protocol.CodeCorePackageInUse), "core package is currently in use")
 	case errors.Is(err, corepackage.ErrPackageNotFound):
 		writeError(w, http.StatusNotFound, string(protocol.CodeCorePackageNotFound), "core package is not installed")
 	case errors.Is(err, kitpackages.ErrCoreMismatch), errors.Is(err, corepackage.ErrInvalidPackage), errors.Is(err, corepackage.ErrInvalidPackageID):

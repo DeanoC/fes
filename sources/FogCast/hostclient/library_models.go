@@ -501,6 +501,24 @@ type GamePage struct {
 	CoreEntryKind string `json:"core_entry_kind,omitempty"`
 }
 
+// GameWindowQuery requests one random-access slice from GET /api/v1/games/window.
+type GameWindowQuery struct {
+	Query         GameListQuery
+	Offset        int
+	Letter        string
+	FavoritesOnly bool
+	PlayedOnly    bool
+	Grouped       bool
+}
+
+// GameWindowPage is one GET /api/v1/games/window response.
+type GameWindowPage struct {
+	Games         []Game         `json:"games"`
+	Total         int            `json:"total"`
+	Offset        int            `json:"offset"`
+	LetterOffsets map[string]int `json:"letter_offsets"`
+}
+
 // FacetValues is GET /api/v1/library/facets. The host does not return regions.
 type FacetValues struct {
 	Genres []string `json:"genres"`

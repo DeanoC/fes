@@ -38,6 +38,9 @@ if not room.release_only then
     { id = "settings", label = "Settings" },
   }
 end
+if room.has_catalog then
+  MENU[#MENU + 1] = { id = "catalog", label = "Get More" }
+end
 
 local RECENT_MAX = 3
 local recents = {}
@@ -65,6 +68,7 @@ end
 -- hero's actions; body is the row under the hero's actions.
 local row, body = "family", "family"
 local recent_i, family_i, menu_i = 1, 1, 1
+local consoles, console_i = {}, 1
 local settled = F.settled
 
 local function machine_label(g)
@@ -80,6 +84,8 @@ local function publish()
       destination.set{ kind = "library", label = "Library" }
     elseif item.id == "systems" then
       destination.set{ kind = "room", room_id = SYSTEMS, label = "Systems" }
+    elseif item.id == "catalog" then
+      destination.set{ kind = "room", room_id = "example.catalog", label = "Get More" }
     else
       destination.set{ kind = "action", action = "settings", label = "Settings" }
     end
@@ -93,6 +99,19 @@ local function publish()
   if which == "recent" and recents[recent_i] then
     local g = recents[recent_i]
     destination.set{ kind = "game", label = g.title, game_id = g.id, system = g.system, kicker = "Recently played" }
+    return
+  end
+  if which == "console" and consoles[console_i] then
+    local c = consoles[console_i]
+    destination.set{
+      kind = "family",
+      label = c.label,
+      room_id = c.room_id,
+      core_id = c.core_id,
+      availability = c.launchable and "ready" or "unavailable",
+      status = c.launchable and "Ready" or (c.block ~= "" and c.block or "Unavailable"),
+      explain = "Open to browse and play games.",
+    }
     return
   end
   local f = families[family_i]
@@ -143,6 +162,25 @@ end
 local opened, moved = false, false
 local function changed()
   generation = generation + 1
+  local ec, ea = F.extra_cores()
+  if #ea > 0 then
+    ec[#ec + 1] = {
+      core_id = "arcade",
+      label = "Arcade",
+      room_id = "example.arcade",
+      launchable = true,
+      block = "",
+      art = { mark = "ARC", short = "Arcade", ground = "#D9B45A" },
+    }
+  end
+  consoles = ec
+  if #consoles == 0 then
+    if row == "console" then row = "family" end
+    if body == "console" then body = "family" end
+    console_i = 1
+  elseif console_i > #consoles then
+    console_i = #consoles
+  end
   if not opened and not moved and settled() then
     opened = true
     choose_opening()
@@ -235,6 +273,11 @@ local function move(dx, dy)
     return true
   end
   if dy < 0 then
+    if row == "console" then
+      row, body = "family", "family"
+      remember()
+      return true
+    end
     if row == "family" and top_row() then
       row, body = top_row(), top_row()
       remember()
@@ -247,6 +290,8 @@ local function move(dx, dy)
     if row == "recent" or row == "banner" then
       row, body = "family", "family"
       remember()
+    elseif row == "family" and #consoles > 0 then
+      row, body = "console", "console"
     end
     return true
   end
@@ -254,6 +299,9 @@ local function move(dx, dy)
     if row == "banner" then return true end
     if row == "recent" then
       recent_i = math.max(1, math.min(#recents, recent_i + dx))
+    elseif row == "console" then
+      console_i = math.max(1, math.min(#consoles, console_i + dx))
+      return true
     else
       family_i = math.max(1, math.min(#families, family_i + dx))
     end
@@ -291,6 +339,8 @@ local function focus_hit(id)
   elseif kind == "family" and families[n] then
     row, body, family_i = "family", "family", n
     remember()
+  elseif kind == "console" and consoles[n] then
+    row, body, console_i = "console", "console", n
   else
     return false
   end
@@ -421,6 +471,12 @@ local function menu_art(id, x, y, w, h)
       gfx.rect(dx, y + h * 0.25, w * 0.18, h * 0.55, i == 1 and C.accent or C.dark)
       gfx.rect(dx + w * 0.13, y + h * 0.52, w * 0.025, h * 0.04, C.surface)
     end
+  elseif id == "catalog" then
+    for i = 0, 2 do
+      local dx = x + w * (0.14 + i * 0.26)
+      gfx.rect(dx, y + h * 0.24, w * 0.20, h * 0.52, i == 0 and C.accent or C.raised)
+      outline(dx, y + h * 0.24, w * 0.20, h * 0.52, 2, C.divider)
+    end
   else
     for i = 0, 2 do
       local ly = y + h * (0.28 + i * 0.22)
@@ -464,6 +520,7 @@ local function hero_shows()
   local which = row == "actions" and body or row
   if which == "banner" then return "banner", 1 end
   if which == "recent" and recents[recent_i] then return "recent", recent_i end
+  if which == "console" and consoles[console_i] then return "console", console_i end
   if families[family_i] then return "family", family_i end
   return "none", 0
 end
@@ -479,6 +536,8 @@ local function draw_hero(h, shows, i)
     menu_art("settings", a.x, a.y, a.w, a.h)
   elseif shows == "recent" then
     title_art(recents[i], a.x, a.y, a.w, a.h)
+  elseif shows == "console" then
+    F.plain_mark(consoles[i], a.x, a.y, a.w, a.h, 24)
   elseif shows == "family" then
     F.mark(families[i], a.x, a.y, a.w, a.h)
   else
@@ -653,12 +712,75 @@ local function draw_labels(s, label_size)
   end
 end
 
+-- Shelf with installed Console/Handheld/Arcade tiles below Computers.
+local function draw_consoles(s, top, ch)
+  local n = #consoles
+  local shown = math.max(1, math.min(n, TILE_MOST, math.floor((s.w + TILE_GAP) / (TILE_MIN + TILE_GAP))))
+  local cw = (s.w - TILE_GAP * (shown - 1)) / shown
+  local first = math.max(1, math.min(console_i, n - shown + 1))
+  for slot = 0, shown - 1 do
+    local i = first + slot
+    local c = consoles[i]
+    if not c then break end
+    local x = s.x + slot * (cw + TILE_GAP)
+    local focused = row == "console" and console_i == i
+    if focused then
+      gfx.rect(x - 4, top - 4, cw + 8, ch + 8, C.accent)
+      gfx.rect(x, top, cw, ch, C.surface)
+    else
+      gfx.rect(x, top, cw, ch, C.divider)
+      gfx.rect(x + 1, top + 1, cw - 2, ch - 2, C.surface)
+    end
+    local pad = 8
+    local mh = math.max(18, ch - pad * 3 - 22)
+    local mw = math.min(math.floor(cw * 0.36), math.floor(mh * 1.6))
+    gfx.clip(x + pad, top + pad, mw, mh)
+    F.plain_mark(c, x + pad, top + pad, mw, mh, 12)
+    gfx.unclip()
+    local tx = x + pad + mw + 10
+    local tw = cw - (tx - x) - pad
+    text(c.art.short, tx, top + pad, 16, focused, C.text, tw)
+    F.chip(c.launchable and "Ready" or "Unavailable", x + pad, top + ch - pad - 22, 13)
+    gfx.hit("console:" .. i, x, top, cw, ch)
+  end
+end
+
+local function draw_shelf_with_consoles(h, label_size, lh)
+  local s = h.shelf
+  local y = s.y
+  local above = top_row()
+  if above then
+    local rh = math.floor((s.h - (lh + 8) * 3 - 18) * 0.30)
+    text(above == "banner" and "Get started" or "Recently played", s.x, y, label_size, true, C.text)
+    if above == "banner" then
+      local focused = row == "banner"
+      gfx.segment("banner:" .. flag(focused), draw_banner, s, y + lh + 6, rh, focused)
+    else
+      draw_recents(s, y + lh + 6, rh)
+    end
+    y = y + lh + 6 + rh + 10
+  end
+  local rem = (s.y + s.h) - y - (lh + 6) * 2 - 12
+  local fam_h = math.max(48, math.floor(rem * 0.50))
+  text("Computers", s.x, y, label_size, true, C.text)
+  draw_families(s, y + lh + 6, fam_h, true, nil)
+  y = y + lh + 6 + fam_h + 12
+  text("Consoles & Handhelds", s.x, y, label_size, true, C.text)
+  draw_consoles(s, y + lh + 6, (s.y + s.h) - (y + lh + 6))
+end
+
 -- The shelf. only_slot -1 draws the labels and the row above; a slot from 0
 -- draws that family tile.
 local function draw_shelf(h, only_slot)
   local s = h.shelf
   local label_size = s.h >= 240 and 24 or 20
   local _, lh = measure("Computers", label_size, true)
+  if #consoles > 0 then
+    if only_slot == nil or only_slot == -1 then
+      draw_shelf_with_consoles(h, label_size, lh)
+    end
+    return
+  end
   local y = s.y
   local above = top_row()
   local labels = only_slot == nil or only_slot == -1
@@ -754,14 +876,14 @@ local opening = 0
 
 local function remember_scene(t)
   t.ok, t.generation, t.row, t.body = true, generation, row, body
-  t.recent_i, t.family_i, t.menu_i = recent_i, family_i, menu_i
+  t.recent_i, t.family_i, t.console_i, t.menu_i = recent_i, family_i, console_i, menu_i
   t.width, t.height, t.title = room.width, room.height, room.title
 end
 
 local function same_scene(t)
   return t.ok and t.generation == generation and t.row == row
     and t.body == body and t.recent_i == recent_i
-    and t.family_i == family_i and t.menu_i == menu_i
+    and t.family_i == family_i and t.console_i == console_i and t.menu_i == menu_i
     and t.width == room.width and t.height == room.height and t.title == room.title
 end
 
@@ -773,7 +895,7 @@ function draw()
   -- Build an initial, data-changed or resized picture across callbacks. Each extension copies the
   -- presented prefix, so one callback draws at most one family tile.
   -- Restart when an async answer, input or resize changes that prefix.
-  if h and (not painted.ok or painted.generation ~= generation
+  if h and #consoles == 0 and (not painted.ok or painted.generation ~= generation
       or painted.width ~= room.width or painted.height ~= room.height) then
     if not room.presented or not same_scene(opening_scene) then opening = 0 end
     if opening == 0 then
