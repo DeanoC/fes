@@ -21,13 +21,14 @@ import (
 )
 
 type catalogSourceFileEntry struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	BaseURL      string `json:"base_url"`
-	Channel      string `json:"channel"`
-	PublicKeyHex string `json:"public_key_hex"`
-	Official     bool   `json:"official"`
-	Enabled      bool   `json:"enabled"`
+	ID           string            `json:"id"`
+	Label        string            `json:"label"`
+	BaseURL      string            `json:"base_url"`
+	ChannelURLs  map[string]string `json:"channel_urls,omitempty"`
+	Channel      string            `json:"channel"`
+	PublicKeyHex string            `json:"public_key_hex"`
+	Official     bool              `json:"official"`
+	Enabled      bool              `json:"enabled"`
 }
 
 type hostCoreInstaller struct {
@@ -110,6 +111,18 @@ func (a *App) configureCatalogService(opts Options) {
 					{ID: "fes.simple-computer", Major: 1, Minor: 0},
 					{ID: "fes.simple-game", Major: 1, Minor: 0},
 				},
+				Interfaces: []string{
+					"fes.audio.pcm-s16-stereo-48k",
+					"fes.gamepad",
+					"fes.gamepad.ports",
+					"fes.keyboard",
+					"fes.keyboard.hid",
+					"fes.media.blob",
+					"fes.media.blob-stream",
+					"fes.memory.hps-ddr",
+					"fes.persistence.words",
+					"fes.video.fixed-720p60",
+				},
 			}, nil
 		},
 		InstalledCores: func(ctx context.Context) (map[string]string, error) {
@@ -133,9 +146,7 @@ func (a *App) configureCatalogService(opts Options) {
 			}
 			return out, nil
 		},
-		RemoveCoreByID: func(context.Context, string) error {
-			return errors.New("core package removal is managed by the target agent")
-		},
+		RemoveCoreByID: nil,
 		ActiveThemeName: func() string {
 			a.mu.Lock()
 			defer a.mu.Unlock()
@@ -211,13 +222,14 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 			ch = chFallback
 		}
 		sources = append(sources, corecatalog.Source{
-			ID:        strings.TrimSpace(entry.ID),
-			Label:     strings.TrimSpace(entry.Label),
-			BaseURL:   strings.TrimSpace(entry.BaseURL),
-			Channel:   ch,
-			PublicKey: ed25519.PublicKey(keyBytes),
-			Official:  entry.Official,
-			Enabled:   entry.Enabled,
+			ID:          strings.TrimSpace(entry.ID),
+			Label:       strings.TrimSpace(entry.Label),
+			BaseURL:     strings.TrimSpace(entry.BaseURL),
+			ChannelURLs: entry.ChannelURLs,
+			Channel:     ch,
+			PublicKey:   ed25519.PublicKey(keyBytes),
+			Official:    entry.Official,
+			Enabled:     entry.Enabled,
 		})
 	}
 	return sources, nil

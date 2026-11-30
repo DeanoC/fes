@@ -145,10 +145,14 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 			return
 		}
 	}
+	if queryFlag(values.Get("has_save")) {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "has_save filter is unsupported")
+		return
+	}
 	if query.Collection == "" {
 		if queryFlag(values.Get("favorites_only")) {
 			query.Collection = "favorites"
-		} else if queryFlag(values.Get("played_only")) || queryFlag(values.Get("has_save")) {
+		} else if queryFlag(values.Get("played_only")) {
 			query.Collection = "played"
 		}
 	}

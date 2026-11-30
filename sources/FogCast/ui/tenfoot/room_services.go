@@ -99,7 +99,6 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Letter:        q.Letter,
 		FavoritesOnly: q.FavoritesOnly,
 		PlayedOnly:    q.PlayedOnly,
-		HasSaveOnly:   q.HasSaveOnly,
 		Grouped:       true,
 	})
 	if err != nil {

@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestCatalogRoomRendersFiltersAndTriggersActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Wait until initial catalog.snapshot has arrived and populated list rows.
-	stepUntil(t, inst, func(f Frame) bool { return len(f.Ops) >= 18 })
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
 
 	// Move down to Game Boy (second item) and trigger install.
 	if !inst.Input("down") || !inst.Input("select") {

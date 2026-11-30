@@ -508,7 +508,6 @@ type GameWindowQuery struct {
 	Letter        string
 	FavoritesOnly bool
 	PlayedOnly    bool
-	HasSaveOnly   bool
 	Grouped       bool
 }
 

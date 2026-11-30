@@ -324,9 +324,6 @@ func (c *Client) ListGamesWindow(ctx context.Context, wq GameWindowQuery) (GameW
 	if wq.PlayedOnly {
 		values.Set("played_only", "1")
 	}
-	if wq.HasSaveOnly {
-		values.Set("has_save", "1")
-	}
 	var page GameWindowPage
 	if err := c.getJSON(ctx, "/api/v1/games/window?"+values.Encode(), &page); err != nil {
 		return GameWindowPage{}, err

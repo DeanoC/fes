@@ -59,7 +59,7 @@ func TestGamesWindowEndpointScalesBeyondTwoThousandRows(t *testing.T) {
 	}
 
 	cfgPath := filepath.Join(dir, "config.toml")
-	if err := os.WriteFile(cfgPath, []byte("request_timeout_seconds=7\nupload_timeout_seconds=60\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte("selected_target='kit'\nrequest_timeout_seconds=7\nupload_timeout_seconds=60\n[[targets]]\nname='kit'\nenabled=false\naddress='http://127.0.0.1:1'\nagent='private-secret'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	svc, err := fogcast.Open(ctx, fogcast.Paths{

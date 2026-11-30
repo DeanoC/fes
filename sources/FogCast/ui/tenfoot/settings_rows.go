@@ -353,7 +353,7 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 		{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
 	}
 	if v := settingsVersionsValue(); v != "" {
-		rows = append(rows, SettingsRow{ID: "versions", Label: "System & software", Value: v})
+		rows = append(rows, SettingsRow{ID: "update-versions", Label: "System & software", Value: v})
 	}
 	rows = append(rows,
 		SettingsRow{ID: "rooms-installed", Label: "Rooms", Value: fmt.Sprintf("%d installed", a.publicRoomCountLocked())},

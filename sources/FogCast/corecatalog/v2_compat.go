@@ -87,14 +87,12 @@ func evaluateCore(c CoreV2, software []SoftwareV2, caps RuntimeCapabilities, pro
 		}
 	}
 
-	if len(caps.Interfaces) > 0 {
-		for _, req := range c.Compatibility.RequiredInterfaces {
-			if !ifaces[req] {
-				return CoreCompatibility{
-					Core:   c,
-					Status: CompatIncompatibleRuntime,
-					Reason: fmt.Sprintf("missing runtime interface %s", req),
-				}
+	for _, req := range c.Compatibility.RequiredInterfaces {
+		if !ifaces[req] {
+			return CoreCompatibility{
+				Core:   c,
+				Status: CompatIncompatibleRuntime,
+				Reason: fmt.Sprintf("missing runtime interface %s", req),
 			}
 		}
 	}

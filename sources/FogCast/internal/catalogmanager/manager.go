@@ -17,7 +17,6 @@ import (
 
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
 	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/theme"
 )
@@ -68,37 +67,6 @@ type SourceState struct {
 
 type CoreInstaller interface {
 	InstallAndSelect(ctx context.Context, coreID string, archive []byte, inspection corepackage.Inspection) error
-}
-
-// KitStoreInstaller installs and selects verified archives in a kitpackages.Store.
-type KitStoreInstaller struct {
-	Store *kitpackages.Store
-}
-
-func (k KitStoreInstaller) InstallAndSelect(ctx context.Context, coreID string, archive []byte, inspection corepackage.Inspection) error {
-	if k.Store == nil {
-		return errors.New("catalog manager: missing core package store")
-	}
-	installed, _, err := k.Store.Install(ctx, int64(len(archive)), bytes.NewReader(archive))
-	if err != nil {
-		return err
-	}
-	if installed.PackageID != inspection.PackageID {
-		return errors.New("catalog manager: installed package identity mismatch")
-	}
-	selections, err := k.Store.Selections(ctx)
-	if err != nil {
-		return err
-	}
-	expectedID := ""
-	for _, sel := range selections {
-		if sel.CoreID == coreID {
-			expectedID = sel.PackageID
-			break
-		}
-	}
-	_, err = k.Store.Select(ctx, coreID, expectedID, installed.PackageID)
-	return err
 }
 
 type Config struct {
@@ -196,6 +164,7 @@ func (m *Manager) RefreshSources(ctx context.Context) []SourceState {
 		if err != nil {
 			st.Error = err.Error()
 			st.FromCache = false
+			st.Index = nil
 			continue
 		}
 		idxCopy := idx
@@ -238,6 +207,9 @@ func (m *Manager) SetChannel(channel string) {
 	m.mu.Lock()
 	for i := range m.sources {
 		m.sources[i].Source.Channel = ch
+		m.sources[i].Index = nil
+		m.sources[i].FromCache = false
+		m.sources[i].Error = ""
 	}
 	m.mu.Unlock()
 }
@@ -365,7 +337,7 @@ func (m *Manager) EnqueueRoom(sourceID string, room corecatalog.RoomV2) (JobSnap
 		defer os.RemoveAll(tmpDir)
 
 		zipPath := filepath.Join(tmpDir, room.ID+".zip")
-		err = m.remote.DownloadBlob(ctx, src.BaseURL, room.URL, room.SHA256, room.Size, zipPath, func(d, tot int64) {
+		err = m.remote.DownloadBlob(ctx, src.ResolvedBaseURL(), room.URL, room.SHA256, room.Size, zipPath, func(d, tot int64) {
 			m.updateJobProgress(id, PhaseDownloading, d, tot)
 		})
 		if err != nil {
@@ -398,7 +370,7 @@ func (m *Manager) EnqueueTheme(sourceID string, th corecatalog.ThemeV2) (JobSnap
 			ext = ".toml"
 		}
 		themePath := filepath.Join(tmpDir, th.ID+ext)
-		err = m.remote.DownloadBlob(ctx, src.BaseURL, th.URL, th.SHA256, th.Size, themePath, func(d, tot int64) {
+		err = m.remote.DownloadBlob(ctx, src.ResolvedBaseURL(), th.URL, th.SHA256, th.Size, themePath, func(d, tot int64) {
 			m.updateJobProgress(id, PhaseDownloading, d, tot)
 		})
 		if err != nil {

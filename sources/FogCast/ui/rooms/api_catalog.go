@@ -68,11 +68,12 @@ type CatalogJobItem struct {
 }
 
 type CatalogSnapshot struct {
-	Sources []CatalogSourceItem
-	Cores   []CatalogCoreItem
-	Rooms   []CatalogPackItem
-	Themes  []CatalogPackItem
-	Jobs    []CatalogJobItem
+	CanRemoveCore bool
+	Sources       []CatalogSourceItem
+	Cores         []CatalogCoreItem
+	Rooms         []CatalogPackItem
+	Themes        []CatalogPackItem
+	Jobs          []CatalogJobItem
 }
 
 type CatalogService interface {
@@ -212,6 +213,7 @@ func (r *Instance) runCatalogJobAsync(api string, cb *lua.LFunction, fn func(Cat
 func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 	L := r.L
 	t := L.NewTable()
+	t.RawSetString("can_remove_core", lua.LBool(snap.CanRemoveCore))
 
 	sources := L.NewTable()
 	for _, s := range snap.Sources {

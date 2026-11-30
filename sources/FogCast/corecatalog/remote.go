@@ -23,13 +23,30 @@ import (
 const maxSigBytes = 4096
 
 type Source struct {
-	ID        string
-	Label     string
-	BaseURL   string
-	Channel   string
-	PublicKey ed25519.PublicKey
-	Official  bool
-	Enabled   bool
+	ID          string
+	Label       string
+	BaseURL     string
+	ChannelURLs map[string]string
+	Channel     string
+	PublicKey   ed25519.PublicKey
+	Official    bool
+	Enabled     bool
+}
+
+// ResolvedBaseURL returns the channel-specific feed URL when configured via
+// ChannelURLs or a {channel} template placeholder, otherwise BaseURL.
+func (s Source) ResolvedBaseURL() string {
+	ch := strings.TrimSpace(s.Channel)
+	if ch != "" && len(s.ChannelURLs) > 0 {
+		if u := strings.TrimSpace(s.ChannelURLs[ch]); u != "" {
+			return u
+		}
+	}
+	base := strings.TrimSpace(s.BaseURL)
+	if ch != "" && strings.Contains(base, "{channel}") {
+		return strings.ReplaceAll(base, "{channel}", ch)
+	}
+	return base
 }
 
 type RemoteClient struct {
@@ -59,7 +76,7 @@ func (c *RemoteClient) FetchIndex(ctx context.Context, src Source) (IndexV2, boo
 		return IndexV2{}, false, errors.New("catalog v2: invalid source public key")
 	}
 
-	raw, sig, fetchErr := c.readRemoteIndex(ctx, src.BaseURL)
+	raw, sig, fetchErr := c.readRemoteIndex(ctx, src.ResolvedBaseURL())
 	if fetchErr == nil {
 		idx, verifyErr := VerifyIndexV2(raw, string(sig), src.PublicKey)
 		if verifyErr != nil {
@@ -406,7 +423,7 @@ func (c *RemoteClient) FetchAndWrapCore(ctx context.Context, src Source, entry C
 	switch entry.Artifact.Kind {
 	case ArtifactFCore:
 		dest := filepath.Join(tempDir, entry.Artifact.PackageID+".fcore")
-		err := c.DownloadBlob(ctx, src.BaseURL, entry.Artifact.URL, entry.Artifact.SHA256, entry.Artifact.Size, dest, func(d, tot int64) {
+		err := c.DownloadBlob(ctx, src.ResolvedBaseURL(), entry.Artifact.URL, entry.Artifact.SHA256, entry.Artifact.Size, dest, func(d, tot int64) {
 			if onProgress != nil {
 				onProgress("downloading", d, tot)
 			}
@@ -438,7 +455,7 @@ func (c *RemoteClient) FetchAndWrapCore(ctx context.Context, src Source, entry C
 		urls = append(urls, entry.Artifact.MirrorURLs...)
 		var lastErr error
 		for _, u := range urls {
-			lastErr = c.DownloadBlob(ctx, src.BaseURL, u, entry.Artifact.RBFSHA256, entry.Artifact.RBFSize, dest, func(d, tot int64) {
+			lastErr = c.DownloadBlob(ctx, src.ResolvedBaseURL(), u, entry.Artifact.RBFSHA256, entry.Artifact.RBFSize, dest, func(d, tot int64) {
 				if onProgress != nil {
 					onProgress("downloading", d, tot)
 				}

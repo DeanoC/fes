@@ -25,7 +25,6 @@ type GameWindowQuery struct {
 	Letter        string
 	FavoritesOnly bool
 	PlayedOnly    bool
-	HasSaveOnly   bool
 }
 
 // GameWindowPage is the host response returned by WindowedServices.QueryWindow.
@@ -140,7 +139,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 }
 
 // library.window({platform, core_ids, q, sort, genre, year, region, hide_prerelease,
-// hide_hacks, offset, limit, letter, favorites_only, played_only, has_save},
+// hide_hacks, offset, limit, letter, favorites_only, played_only},
 // function(page, err, transient) end) returns a cancellation function.
 func (r *Instance) libraryWindow(L *lua.LState) int {
 	opts := L.OptTable(1, nil)
@@ -172,7 +171,6 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		Letter:        optString(opts, "letter"),
 		FavoritesOnly: optBool(opts, "favorites_only"),
 		PlayedOnly:    optBool(opts, "played_only"),
-		HasSaveOnly:   optBool(opts, "has_save"),
 	}
 	if r.opts.Services == nil {
 		r.deliver(asyncResult{api: "library.window", cb: cb, err: errNoServices})
@@ -230,9 +228,6 @@ func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, 
 			continue
 		}
 		if wq.PlayedOnly && !GameHistory(g).Played {
-			continue
-		}
-		if wq.HasSaveOnly && g.PlayCount <= 0 && g.LastPlayedAt <= 0 {
 			continue
 		}
 		if needle != "" && !strings.Contains(strings.ToLower(g.Title), needle) {

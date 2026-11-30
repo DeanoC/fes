@@ -144,7 +144,7 @@ local function refresh(force)
 end
 
 function load()
-  refresh(false)
+  refresh(true)
   publish_destination()
 end
 
@@ -261,7 +261,7 @@ local function trigger_secondary()
       refresh(false)
       return
     end
-    if item.installed then
+    if item.installed and snap.can_remove_core then
       catalog.remove_core(item.core_id, function(_, err)
         status_msg = err ~= nil and err or ("Removed " .. (item.label or item.core_id))
         refresh(false)
@@ -491,7 +491,7 @@ function draw()
       end
       local primary_hint = sel.installed and "A Reinstall / Update" or "A Install"
       if sel.status ~= "ready" then primary_hint = "Unavailable on current runtime" end
-      local sec_hint = sel.installed and "  ·  X Remove" or ""
+      local sec_hint = (sel.installed and snap.can_remove_core) and "  ·  X Remove" or ""
       gfx.text(primary_hint .. sec_hint .. "  ·  B Back", dx, content_y + list_h - 36, { size = 14, bold = true, color = C.accent })
     elseif tab == "themes" then
       gfx.text("by " .. (sel.author or "") .. "  ·  " .. fmt_size(sel.size), dx, dy, { size = 14, color = C.secondary })

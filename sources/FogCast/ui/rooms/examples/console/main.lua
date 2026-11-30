@@ -82,15 +82,11 @@ local edition_modal = nil -- { game = ..., variants = { ... }, idx = 1, err = ni
 local chosen_editions = {}
 
 local function active_filters()
-  local list = {
+  return {
     { id = "all", label = "All" },
     { id = "favorites", label = "Favorites" },
     { id = "played", label = "Played" },
   }
-  if meta.supports_saves then
-    list[#list + 1] = { id = "has_save", label = "Has Save" }
-  end
-  return list
 end
 
 local function rebuild_sorted_letters()
@@ -232,7 +228,6 @@ local function fetch_window(opts)
     letter = opts and opts.letter or nil,
     favorites_only = f.id == "favorites",
     played_only = f.id == "played",
-    has_save = f.id == "has_save",
   }
   cancel_win = library.window(req, function(page, err)
     cancel_win = nil

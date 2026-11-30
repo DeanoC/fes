@@ -450,3 +450,24 @@ func TestWrapMiSTerRBFAndMatchLocalRBF(t *testing.T) {
 		t.Fatal("expected sha256 mismatch error")
 	}
 }
+
+func TestEmptyInterfacesRejectsRequiredInterfaces(t *testing.T) {
+	raw, _ := sampleIndexV2JSON(t)
+	idx, err := DecodeIndexV2(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := RuntimeCapabilities{
+		Platform:            "de10_nano",
+		ProgrammingProfiles: []string{"mister-gameboy-v1", "mister-arcade-v1"},
+		ABIs:                []ABIContract{{ID: "fes.application", Major: 1, Minor: 2}},
+		Interfaces:          nil,
+	}
+	byID := map[string]CoreCompatibility{}
+	for _, c := range FilterCoresForRuntime(idx, caps, false) {
+		byID[c.Core.CoreID] = c
+	}
+	if byID["mister.gameboy"].Status != CompatIncompatibleRuntime {
+		t.Fatalf("gameboy with empty interfaces = %+v, want CompatIncompatibleRuntime", byID["mister.gameboy"])
+	}
+}

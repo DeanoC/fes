@@ -19,6 +19,7 @@ import (
 
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
 	"github.com/DeanoC/FogCast/internal/kitpackages"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -269,7 +270,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 			HTTPClient: srv.Client(),
 			CacheDir:   filepath.Join(tmpBase, "cache"),
 		},
-		Cores:     KitStoreInstaller{Store: kitStore},
+		Cores:     kitinstaller.KitStoreInstaller{Store: kitStore},
 		RoomsDir:  roomsDir,
 		ThemesDir: themesDir,
 		Sources: []corecatalog.Source{{
@@ -363,5 +364,115 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 
 	if len(mgr.Jobs()) != 5 || strings.TrimSpace(mgr.Jobs()[0].ID) == "" {
 		t.Fatalf("unexpected Jobs() list: %+v", mgr.Jobs())
+	}
+}
+
+func TestManagerSetChannelSwitchesEndpointsAndClearsStaleIndex(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeSigned := func(channel, coreID, label string) ([]byte, string) {
+		idx := corecatalog.IndexV2{
+			SchemaVersion: corecatalog.SchemaVersionV2,
+			PublisherID:   "org.fes.official",
+			Channel:       channel,
+			PublishedAt:   "2026-11-30T00:00:00Z",
+			Cores: []corecatalog.CoreV2{{
+				CoreID:    coreID,
+				System:    "pong",
+				FamilyID:  "pong",
+				Label:     label,
+				CoreClass: corecatalog.ClassConsole,
+				Origin:    corecatalog.OriginFESNative,
+				Standing:  corecatalog.StandingTier1,
+				Version:   "1.0.0",
+				License:   "MIT",
+				Compatibility: corecatalog.CompatibilityV2{
+					Platform:           "de10_nano",
+					ProgrammingProfile: "fes-gp-v1",
+					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+				},
+				Artifact: corecatalog.ArtifactV2{
+					Kind:      corecatalog.ArtifactFCore,
+					URL:       "blobs/pong.fcore",
+					SHA256:    strings.Repeat("a", 64),
+					Size:      16,
+					PackageID: strings.Repeat("b", 64),
+				},
+			}},
+		}
+		raw, _ := json.Marshal(idx)
+		sig, signErr := corecatalog.SignIndexV2(raw, priv)
+		if signErr != nil {
+			t.Fatal(signErr)
+		}
+		return raw, sig
+	}
+
+	stableRaw, stableSig := makeSigned("stable", "fes.pong", "Pong Stable")
+	nightlyRaw, nightlySig := makeSigned("nightly", "fes.pong", "Pong Nightly")
+	serveBetaError := true
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stable/index.json":
+			_, _ = w.Write(stableRaw)
+		case "/stable/index.json.sig":
+			_, _ = w.Write([]byte(stableSig))
+		case "/nightly/index.json":
+			_, _ = w.Write(nightlyRaw)
+		case "/nightly/index.json.sig":
+			_, _ = w.Write([]byte(nightlySig))
+		case "/experimental/index.json":
+			if serveBetaError {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mgr, err := New(Config{
+		Remote: &corecatalog.RemoteClient{HTTPClient: srv.Client(), CacheDir: t.TempDir()},
+		Sources: []corecatalog.Source{{
+			ID:      "official",
+			Label:   "FES",
+			BaseURL: srv.URL + "/{channel}",
+			ChannelURLs: map[string]string{
+				"nightly": srv.URL + "/nightly",
+			},
+			Channel:   "stable",
+			PublicKey: pub,
+			Official:  true,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	st := mgr.RefreshSources(context.Background())
+	if len(st) != 1 || st[0].Index == nil || st[0].Index.Cores[0].Label != "Pong Stable" {
+		t.Fatalf("stable refresh = %+v", st)
+	}
+
+	mgr.SetChannel("nightly")
+	if _, ok := mgr.IndexFor("official"); ok {
+		t.Fatal("expected SetChannel to clear cached in-memory index immediately")
+	}
+	st = mgr.RefreshSources(context.Background())
+	if len(st) != 1 || st[0].Index == nil || st[0].Index.Cores[0].Label != "Pong Nightly" {
+		t.Fatalf("nightly refresh = %+v", st)
+	}
+
+	// Switch to failing channel: old nightly index must not reappear on refresh failure.
+	mgr.SetChannel("experimental")
+	st = mgr.RefreshSources(context.Background())
+	if len(st) != 1 || st[0].Index != nil || st[0].Error == "" {
+		t.Fatalf("failing experimental refresh = %+v, want nil Index and Error", st)
 	}
 }

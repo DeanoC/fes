@@ -27,6 +27,14 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 	if a == nil || a.Manager == nil {
 		return rooms.CatalogSnapshot{}, errors.New("catalog manager unavailable")
 	}
+	if !refresh {
+		for _, st := range a.Manager.Sources() {
+			if st.Source.Enabled && st.Index == nil && st.Error == "" {
+				refresh = true
+				break
+			}
+		}
+	}
 	if refresh {
 		a.Manager.RefreshSources(ctx)
 	}
@@ -73,10 +81,11 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 
 	states := a.Manager.Sources()
 	snap := rooms.CatalogSnapshot{
-		Sources: make([]rooms.CatalogSourceItem, 0, len(states)),
-		Cores:   make([]rooms.CatalogCoreItem, 0),
-		Rooms:   make([]rooms.CatalogPackItem, 0),
-		Themes:  make([]rooms.CatalogPackItem, 0),
+		CanRemoveCore: a.RemoveCoreByID != nil,
+		Sources:       make([]rooms.CatalogSourceItem, 0, len(states)),
+		Cores:         make([]rooms.CatalogCoreItem, 0),
+		Rooms:         make([]rooms.CatalogPackItem, 0),
+		Themes:        make([]rooms.CatalogPackItem, 0),
 	}
 
 	for _, st := range states {

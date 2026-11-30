@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
 	"github.com/DeanoC/FogCast/internal/kitpackages"
 )
 
@@ -104,7 +105,7 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 	}
 	mgr, err := New(Config{
 		Remote:    &corecatalog.RemoteClient{HTTPClient: srv.Client()},
-		Cores:     KitStoreInstaller{Store: kitStore},
+		Cores:     kitinstaller.KitStoreInstaller{Store: kitStore},
 		RoomsDir:  filepath.Join(tmpBase, "rooms"),
 		ThemesDir: filepath.Join(tmpBase, "themes"),
 		Sources: []corecatalog.Source{{
@@ -152,8 +153,8 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 		ApplyThemeByName: func(id string) error { applied = id; return nil },
 	}
 
-	snap, err := adapter.Snapshot(context.Background(), true)
-	if err != nil || len(snap.Cores) != 1 || snap.Cores[0].Installed || len(snap.Themes) != 1 {
+	snap, err := adapter.Snapshot(context.Background(), false)
+	if err != nil || !snap.CanRemoveCore || len(snap.Cores) != 1 || snap.Cores[0].Installed || len(snap.Themes) != 1 {
 		t.Fatalf("Snapshot = %+v, %v", snap, err)
 	}
 
