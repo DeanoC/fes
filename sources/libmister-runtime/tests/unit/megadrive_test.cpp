@@ -242,6 +242,18 @@ void TestPceRawDisc()
 	assert(wire.requests.size() == 1);
 	assert(cd->Poll(129, 200).ok());
 	assert(wire.requests[wire.requests.size() - 2][2] == 0x43);
+
+	// Setting the end immediately after a silent start leaves the
+	// original seek period in effect before the first sound sector.
+	wire.cd_request = {9, 0x00d8, 3, 0, 0, 0x8000, 0, 0};
+	assert(cd->Poll(130, 500).ok());
+	wire.cd_request = {10, 0x03d9, 4, 0, 0, 0x8000, 0, 0};
+	assert(cd->Poll(145, 500).ok());
+	wire.requests.clear();
+	assert(cd->Poll(356, 500).ok());
+	assert(wire.requests.size() == 1);
+	assert(cd->Poll(357, 500).ok());
+	assert(wire.requests.size() == 18 && wire.requests[2] == Words({0x55, 3}));
 }
 
 void TestPceCdLifecycle()

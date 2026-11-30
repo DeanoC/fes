@@ -272,7 +272,8 @@ Error MisterPceCd::PollAudio(std::uint64_t now, std::uint64_t deadline)
 		} else {
 			audio_ = Audio::stopped;
 			EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.audio_complete", "info",
-				{DiagnosticInt("next_lba", lba_)});
+				{DiagnosticInt("next_lba", lba_), DiagnosticInt("max_gap_ms", audio_max_gap_ms_),
+				 DiagnosticInt("late_ticks", audio_late_ticks_)});
 			if (audio_interrupt_) {
 				audio_interrupt_ = false;
 				return SendStatus(0, deadline);
@@ -280,6 +281,11 @@ Error MisterPceCd::PollAudio(std::uint64_t now, std::uint64_t deadline)
 			return {};
 		}
 	}
+	if (last_audio_poll_) {
+		audio_max_gap_ms_ = std::max(audio_max_gap_ms_, now - last_audio_poll_);
+		if (now * 75 >= next_audio_tick_ + 1000) ++audio_late_ticks_;
+	}
+	last_audio_poll_ = now;
 	std::array<std::uint8_t, kRawSectorBytes> sector{};
 	const unsigned count = audio_prime_ ? 2 : 1;
 	for (unsigned i = 0; i < count; ++i) {
@@ -400,6 +406,7 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		audio_prime_ = true;
 		audio_interrupt_ = false;
 		next_audio_tick_ = now * 75 + (seek + 1) * 1000;
+		last_audio_poll_ = audio_max_gap_ms_ = audio_late_ticks_ = 0;
 		break;
 	}
 	case 0xd9: { // SET AUDIO PLAY END
@@ -408,7 +415,8 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 			return ReportSense(5, 0x21, deadline);
 		audio_end_ = address;
 		audio_mode_ = arg & 3;
-		if (audio_ != Audio::playing) next_audio_tick_ = now * 75 + 1000;
+		if (audio_ != Audio::playing)
+			next_audio_tick_ = std::max(next_audio_tick_, now * 75 + 1000);
 		audio_ = audio_mode_ ? Audio::playing : Audio::stopped;
 		audio_interrupt_ = audio_mode_ == 2;
 		if (audio_interrupt_) return {};

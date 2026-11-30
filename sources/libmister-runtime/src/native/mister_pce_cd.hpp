@@ -59,6 +59,9 @@ private:
 	std::uint32_t audio_start_ = 0;
 	std::uint32_t audio_end_ = 0; // Exclusive.
 	std::uint64_t next_audio_tick_ = 0; // In units of 1/75 ms.
+	std::uint64_t last_audio_poll_ = 0;
+	std::uint64_t audio_max_gap_ms_ = 0;
+	unsigned audio_late_ticks_ = 0;
 	bool audio_prime_ = false;
 	bool audio_interrupt_ = false;
 	std::uint64_t next_sector_ = 0;
