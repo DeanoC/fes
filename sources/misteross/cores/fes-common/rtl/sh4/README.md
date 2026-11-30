@@ -686,7 +686,13 @@ and discarding a post-execution match when the instruction is abandoned.
 
 The probe runs the same SH7091 and Holly DMA bridge with an external memory
 model and the architectural reset PC. It accepts a local, read-only ROM file
-and models 16 MiB of mirrored main RAM and four disconnected Maple ports.
+and models 16 MiB of mirrored main RAM. The four Maple ports start disconnected.
+Set `BIOS_MAPLE_BUTTONS` to the path of a text file to connect a standard
+controller on port A. Each GETCOND reads one hexadecimal button mask from
+the file. Use `0000` for released, `0004` for A, `0008` for Start, or
+`0080` for Right. Replace the file atomically when changing buttons during
+a live boot. The probe logs changes when the guest requests a condition
+report. The Holly Maple DMA writes DEVINFO and GETCOND responses to guest RAM.
 The GPIO model includes the VA0 board's shared A0/A1 pull-up, which the boot
 ROM tests using PORT0 and PORT1. The probe stops at the first access to an
 unmodeled device and reports the retirement count and memory traffic.

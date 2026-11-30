@@ -6,6 +6,7 @@ using BiosSystem = Vfes_de25_dreamcast_system;
 using BiosSystem = Vfes_sh4_bram_system;
 #endif
 #include "bios_gdrom.h"
+#include "bios_maple_pad.h"
 
 #include <algorithm>
 #include <array>
@@ -570,7 +571,7 @@ int main(int argc, char** argv) {
     cpu.pvr_mem_ready = 0;
     cpu.pvr_reference_tick = 0;
     cpu.pvr_mem_rdata = 0;
-    cpu.maple_tx_ready = 1; // Leave all four ports disconnected.
+    cpu.maple_tx_ready = 1;
     cpu.maple_rx_valid = 0;
     cpu.maple_rx_last = 0;
     cpu.maple_rx_data = 0;
@@ -635,6 +636,7 @@ int main(int argc, char** argv) {
         if (!expected_payload.empty() && (pc & physical_mask) == ram_base + 0x10000)
             payload_entered = true;
     };
+    BiosMaplePad pad(std::getenv("BIOS_MAPLE_BUTTONS"));
     OfflineModem modem;
     AicaStartup aica;
     PvrMemory pvr_memory;
@@ -717,6 +719,7 @@ int main(int argc, char** argv) {
         cpu.holly_external_level = (aica.interrupt() ? 2 : 0) | gdrom.interrupt();
         cpu.ext_mem_rvalid = read_pending;
         cpu.ext_mem_rdata = read_word;
+        pad.drive(cpu);
         cpu.g2_ready = 0;
         cpu.pvr_mem_ready = 0;
 #if FES_BIOS_AXI_VRAM
@@ -849,6 +852,7 @@ int main(int argc, char** argv) {
             report(cycle);
             return 0;
         }
+        if (!pad.accept(cpu, frames)) return 3;
         if (cpu.gd_rx_valid && cpu.gd_rx_ready && gdrom.dma_valid())
             gdrom.accept_word();
         cpu.cpu_clk = 1;
