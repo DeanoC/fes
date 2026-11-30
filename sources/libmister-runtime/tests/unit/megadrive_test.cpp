@@ -254,6 +254,19 @@ void TestPceRawDisc()
 	assert(wire.requests.size() == 1);
 	assert(cd->Poll(357, 500).ok());
 	assert(wire.requests.size() == 18 && wire.requests[2] == Words({0x55, 3}));
+
+	// The raw FIFO can hold the tail sector while the previous one
+	// finishes. A lost drain hint cannot block a command indefinitely.
+	wire.cd_request = {11, 0x08, 0x0200, 2, 0, 0, 0, 0x8000};
+	assert(cd->Poll(400, 600).ok());
+	assert(cd->Poll(416, 600).ok());
+	wire.requests.clear();
+	assert(cd->Poll(471, 600).ok());
+	assert(wire.requests.size() == 1);
+	assert(cd->Poll(472, 600).ok());
+	assert(wire.requests[4][2] == 0x43);
+	assert(cd->Poll(488, 600).ok());
+	assert(wire.requests.back() == Words({0x35, 0, 0}));
 }
 
 void TestPceCdLifecycle()

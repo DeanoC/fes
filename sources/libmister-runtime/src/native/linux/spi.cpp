@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/linux/spi.hpp"
+#include <chrono>
 
 namespace mister {
 namespace native {
@@ -107,10 +108,6 @@ Error LinuxSpi::ExchangeWords(std::uint8_t target,
 			break;
 		}
 		++index;
-		// PC Engine CD converts each accepted SPI word into two byte
-		// strobes in the core clock domain. Preserve the stock host's
-		// GPO read between words before presenting the next pair.
-		if (gpo) static_cast<void>(*gpo);
 		const std::uint32_t low = selected | word;
 		error = write(low);
 		if (!error.ok()) break;
@@ -120,6 +117,14 @@ Error LinuxSpi::ExchangeWords(std::uint8_t target,
 		error = await_ack(true, &observed);
 		if (!error.ok()) break;
 		if (output) response.push_back(static_cast<std::uint16_t>(observed));
+		if (gpo) {
+			// The PCE CD core emits two byte strobes per word, without
+			// asserting file wait for this conversion. Keep the next
+			// word off the bus until those strobes can complete.
+			const auto settle = std::chrono::steady_clock::now() +
+				std::chrono::microseconds(1);
+			while (std::chrono::steady_clock::now() < settle) {}
+		}
 		error = write(low);
 		if (!error.ok()) break;
 		error = await_ack(false, &observed);

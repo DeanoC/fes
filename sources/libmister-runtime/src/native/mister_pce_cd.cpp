@@ -52,6 +52,7 @@ std::uint8_t CommandByte(const std::vector<std::uint16_t>& words, unsigned index
 }
 constexpr std::uint16_t kCheckCondition = 1;
 constexpr std::uint64_t kReadTickMs = 16;
+constexpr std::uint64_t kFinalSectorWaitMs = 40;
 
 // Approximate the original drive's seek time in 75 Hz ticks. Sectors per
 // revolution grow across the disc, so the same LBA jump travels farther
@@ -512,7 +513,12 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 			 DiagnosticInt("sectors", lba_ - read_start_)});
 		return SendStatus(0, deadline);
 	}
-	if (!ready_for_sector_) {
+	// The SCSI FIFO holds two data sectors. With one sector left,
+	// sending it after a bounded wait is safe even if the previous
+	// sector is still queued and its drain notification never arrived.
+	const bool queue_final_sector = raw_fd_ >= 0 && remaining_ == 1 &&
+		now >= next_sector_ + kFinalSectorWaitMs;
+	if (!ready_for_sector_ && !queue_final_sector) {
 		if (raw_fd_ >= 0 && !logged_read_wait_ && now > next_sector_ + 300) {
 			logged_read_wait_ = true;
 			EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.waiting_for_drain", "info",
