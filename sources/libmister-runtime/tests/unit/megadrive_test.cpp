@@ -203,7 +203,7 @@ void TestPceRawDisc()
 	assert(cd->Poll(1, 100).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 
-	wire.cd_request = {3, 0x08, 0x0100, 3, 0, 0, 0, 0};
+	wire.cd_request = {3, 0x08, 0x0100, 3, 0, 0, 0, 0x8000};
 	assert(cd->Poll(2, 100).ok());
 	assert(cd->Poll(18, 100).ok());
 	const auto& first = wire.requests[wire.requests.size() - 2];
@@ -221,7 +221,7 @@ void TestPceRawDisc()
 
 	// Play track three. The first tick primes the stock core with two
 	// un-swapped 2352-byte audio sectors, each followed by subcode.
-	wire.cd_request = {6, 0x03d8, 3, 0, 0, 0x8000, 0, 0};
+	wire.cd_request = {6, 0x03d8, 3, 0, 0, 0x8000, 0, 0x8000};
 	assert(cd->Poll(52, 100).ok());
 	wire.requests.clear();
 	assert(cd->Poll(66, 100).ok());
@@ -234,8 +234,15 @@ void TestPceRawDisc()
 
 	wire.cd_request = {7, 0xda, 0, 0, 0, 0, 0, 0};
 	wire.requests.clear();
-	assert(cd->Poll(70, 100).ok());
+	assert(cd->Poll(70, 200).ok());
 	assert(wire.requests.size() == 2 && wire.requests.back() == Words({0x35, 0, 0}));
+	wire.cd_request = {8, 0x08, 0x0300, 1, 0, 0, 0, 0};
+	assert(cd->Poll(71, 200).ok());
+	wire.requests.clear();
+	assert(cd->Poll(112, 200).ok());
+	assert(wire.requests.size() == 1);
+	assert(cd->Poll(113, 200).ok());
+	assert(wire.requests[wire.requests.size() - 2][2] == 0x43);
 }
 
 void TestPceCdLifecycle()

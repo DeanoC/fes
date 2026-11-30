@@ -53,6 +53,41 @@ std::uint8_t CommandByte(const std::vector<std::uint16_t>& words, unsigned index
 constexpr std::uint16_t kCheckCondition = 1;
 constexpr std::uint64_t kReadTickMs = 16;
 
+// Approximate the original drive's seek time in 75 Hz ticks. Sectors per
+// revolution grow across the disc, so the same LBA jump travels farther
+// on the inner tracks. The stock host allows the guest to request fast seek.
+unsigned SeekTicks(unsigned current, unsigned target)
+{
+	const unsigned distance = current > target ? current - target : target - current;
+	if (distance <= 3) return 2;
+	const std::array<unsigned, 13> zone_ends{{
+		12572, 30244, 49523, 70408, 92900, 116998, 142703,
+		170014, 198932, 229456, 261587, 295324, 330668
+	}};
+	unsigned target_zone = 0;
+	auto position = [&](unsigned lba, unsigned& zone) {
+		unsigned start = 0;
+		unsigned tracks = 0;
+		for (auto end : zone_ends) {
+			if (lba <= end) break;
+			tracks += (end + 1 - start) / (10 + zone);
+			start = end + 1;
+			++zone;
+		}
+		return tracks + (lba - start) / (10 + zone);
+	};
+	unsigned current_zone = 0;
+	const unsigned from = position(current, current_zone);
+	const unsigned to = position(target, target_zone);
+	const unsigned tracks = from > to ? from - to : to - from;
+	const unsigned rotation_ticks = 10 + target_zone;
+	if (distance < 7) return (9 * 5 + rotation_ticks * 3) / 4;
+	if (tracks <= 80) return (17 * 5 + rotation_ticks * 3) / 4;
+	if (tracks <= 160) return (22 * 5 + rotation_ticks * 3) / 4;
+	if (tracks <= 644) return (22 * 5 + rotation_ticks * 3) / 4 + (tracks - 161) / 64;
+	return (36 * 5 + rotation_ticks * 2) / 4 + (tracks - 644) / 156;
+}
+
 std::uint8_t Bcd(unsigned value)
 {
 	return ((value / 10) << 4) | (value % 10);
@@ -338,10 +373,10 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		audio_interrupt_ = false;
 		if (!DataRange(address, count))
 			return ReportSense(5, 0x21, deadline);
+		const auto seek = raw_fd_ >= 0 && !(words[7] & 0x8000) ? SeekTicks(lba_, address) : 0u;
 		lba_ = read_start_ = address;
 		remaining_ = count;
-		// The stock host first services a read on its next disc tick.
-		next_sector_ = now + kReadTickMs;
+		next_sector_ = now + kReadTickMs + seek * 1000 / 75;
 		ready_for_sector_ = true;
 		status_due_ = reply_due_ = logged_read_wait_ = false;
 		return {};
@@ -352,13 +387,15 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		std::uint32_t address;
 		if (!AudioAddress(words, &address) || address >= sectors_)
 			return ReportSense(5, 0x21, deadline);
+		const std::uint64_t seek = raw_fd_ >= 0 && !(words[7] & 0x8000) ?
+			std::max(16u, SeekTicks(lba_, address)) : 0u;
 		lba_ = audio_start_ = address;
 		audio_end_ = sectors_;
 		audio_mode_ = arg & 3;
 		audio_ = audio_mode_ ? Audio::playing : Audio::paused;
 		audio_prime_ = true;
 		audio_interrupt_ = false;
-		next_audio_tick_ = now * 75 + 1000;
+		next_audio_tick_ = now * 75 + (seek + 1) * 1000;
 		break;
 	}
 	case 0xd9: { // SET AUDIO PLAY END
