@@ -31,6 +31,22 @@ int main(int argc, char** argv) {
             access(0x80, 3, true, bytes[i] | (bytes[i+1] << 8));
     };
 
+    const auto set_features = [&](unsigned feature, unsigned mode, bool supported) {
+        access(0x84, 1, true, feature);
+        access(0x88, 1, true, mode);
+        assert(access(0x9c, 1, true, 0xef) == 0x80);
+        cycle += 128;
+        drive.tick(cycle);
+        assert(drive.interrupt() && !drive.unsupported());
+        assert(access(0x84, 1, false) == (supported ? 0u : 4u));
+        assert(access(0x9c, 1, false) == (supported ? 0x40u : 0x41u));
+        assert(!drive.interrupt());
+    };
+    set_features(3, 0x0b, true);
+    set_features(3, 0x22, true);
+    set_features(3, 0xff, false);
+    set_features(0xff, 0x22, false);
+
     for (unsigned opcode : {0x30u, 0x31u}) {
         send_packet(1, {uint8_t(opcode)});
         assert(!drive.dma_valid());
