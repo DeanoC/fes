@@ -1,0 +1,133 @@
+----------------
+; Command Info ;
+----------------
+Report Timing: Found 1 setup paths (0 violated).  Worst case slack is 2.417 
+
+Tcl Command:
+    report_timing -setup -file /home/deano/fes-scratch/fes-sdram-io-window-out/detail-nras.rpt -to [get_ports {SDRAM_nRAS}] -npaths 1 -detail full_path
+
+Options:
+    -to [get_ports {SDRAM_nRAS}] 
+    -setup 
+    -npaths 1 
+    -detail full_path 
+    -file {/home/deano/fes-scratch/fes-sdram-io-window-out/detail-nras.rpt} 
+
+Delay Model:
+    Slow 1100mV 100C Model
+
++-------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+; Summary of Paths                                                                                                                                                  ;
++-------+-----------------------------+------------+---------------------------------------------------------+-------------+--------------+------------+------------+
+; Slack ; From Node                   ; To Node    ; Launch Clock                                            ; Latch Clock ; Relationship ; Clock Skew ; Data Delay ;
++-------+-----------------------------+------------+---------------------------------------------------------+-------------+--------------+------------+------------+
+; 2.417 ; fes_sdram_de10:sdram|nras_p ; SDRAM_nRAS ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; sdram_clk   ; 5.000        ; 2.224      ; 3.067      ;
++-------+-----------------------------+------------+---------------------------------------------------------+-------------+--------------+------------+------------+
+
+Path #1: Setup slack is 2.417 
+===============================================================================
++------------------------------------------------------------------------------+
+; Path Summary                                                                 ;
++--------------------+---------------------------------------------------------+
+; Property           ; Value                                                   ;
++--------------------+---------------------------------------------------------+
+; From Node          ; fes_sdram_de10:sdram|nras_p                             ;
+; To Node            ; SDRAM_nRAS                                              ;
+; Launch Clock       ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ;
+; Latch Clock        ; sdram_clk                                               ;
+; Data Arrival Time  ; 8.079                                                   ;
+; Data Required Time ; 10.496                                                  ;
+; Slack              ; 2.417                                                   ;
++--------------------+---------------------------------------------------------+
+
++-------------------------------------------------------------------------------------+
+; Statistics                                                                          ;
++------------------------+-------+-------+-------------+------------+--------+--------+
+; Property               ; Value ; Count ; Total Delay ; % of Total ; Min    ; Max    ;
++------------------------+-------+-------+-------------+------------+--------+--------+
+; Setup Relationship     ; 5.000 ;       ;             ;            ;        ;        ;
+; Clock Skew             ; 2.224 ;       ;             ;            ;        ;        ;
+; Data Delay             ; 3.067 ;       ;             ;            ;        ;        ;
+; Number of Logic Levels ;       ; 0     ;             ;            ;        ;        ;
+; Physical Delays        ;       ;       ;             ;            ;        ;        ;
+;  Arrival Path          ;       ;       ;             ;            ;        ;        ;
+;   Clock                ;       ;       ;             ;            ;        ;        ;
+;    IC                  ;       ; 6     ; 5.289       ; 56         ; 0.000  ; 3.241  ;
+;    Cell                ;       ; 5     ; 4.076       ; 44         ; 0.318  ; 1.746  ;
+;    PLL Compensation    ;       ; 1     ; -4.353      ; 0          ; -4.353 ; -4.353 ;
+;   Data                 ;       ;       ;             ;            ;        ;        ;
+;    IC                  ;       ; 1     ; 0.000       ; 0          ; 0.000  ; 0.000  ;
+;    Cell                ;       ; 3     ; 3.067       ; 100        ; 0.000  ; 2.480  ;
+;    uTco                ;       ; 1     ; 0.000       ; 0          ; 0.000  ; 0.000  ;
+;  Required Path         ;       ;       ;             ;            ;        ;        ;
+;   Clock                ;       ;       ;             ;            ;        ;        ;
+;    IC                  ;       ; 7     ; 4.206       ; 38         ; 0.000  ; 2.402  ;
+;    Cell                ;       ; 7     ; 6.834       ; 62         ; 0.000  ; 2.454  ;
+;    PLL Compensation    ;       ; 1     ; -5.571      ; 0          ; -5.571 ; -5.571 ;
++------------------------+-------+-------+-------------+------------+--------+--------+
+Note: Negative delays are omitted from totals when calculating percentages
+
++------------------------------------------------------------------------------------------------------------------------------------+
+; Data Arrival Path                                                                                                                  ;
++----------+----------+----+------+--------+----------------------------+------------------------------------------------------------+
+; Total    ; Incr     ; RF ; Type ; Fanout ; Location                   ; Element                                                    ;
++----------+----------+----+------+--------+----------------------------+------------------------------------------------------------+
+; 0.000    ; 0.000    ;    ;      ;        ;                            ; launch edge time                                           ;
+; 5.012    ; 5.012    ;    ;      ;        ;                            ; clock path                                                 ;
+;   0.000  ;   0.000  ;    ;      ;        ;                            ; source latency                                             ;
+;   0.000  ;   0.000  ;    ;      ; 1      ; PIN_V11                    ; FPGA_CLK1_50                                               ;
+;   0.000  ;   0.000  ; RR ; IC   ; 1      ; IOIBUF_X32_Y0_N1           ; FPGA_CLK1_50~input|i                                       ;
+;   0.761  ;   0.761  ; RR ; CELL ; 2      ; IOIBUF_X32_Y0_N1           ; FPGA_CLK1_50~input|o                                       ;
+;   2.188  ;   1.427  ; RR ; IC   ; 1      ; PLLREFCLKSELECT_X0_Y21_N0  ; ram_clock|pll|general[0].gpll~PLL_REFCLK_SELECT|clkin[0]   ;
+;   2.521  ;   0.333  ; RR ; CELL ; 1      ; PLLREFCLKSELECT_X0_Y21_N0  ; ram_clock|pll|general[0].gpll~PLL_REFCLK_SELECT|clkout     ;
+;   2.521  ;   0.000  ; RR ; IC   ; 10     ; FRACTIONALPLL_X0_Y15_N0    ; ram_clock|pll|general[0].gpll~FRACTIONAL_PLL|refclkin      ;
+;   -1.832 ;   -4.353 ; RR ; COMP ; 2      ; FRACTIONALPLL_X0_Y15_N0    ; ram_clock|pll|general[0].gpll~FRACTIONAL_PLL|vcoph[0]      ;
+;   -1.832 ;   0.000  ; RR ; IC   ; 1      ; PLLOUTPUTCOUNTER_X0_Y20_N1 ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|vco0ph[0] ;
+;   -0.086 ;   1.746  ; RR ; CELL ; 1      ; PLLOUTPUTCOUNTER_X0_Y20_N1 ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk    ;
+;   0.535  ;   0.621  ; RR ; IC   ; 1      ; CLKCTRL_G1                 ; ram_clock|pll|outclk_wire[0]~CLKENA0|inclk                 ;
+;   0.853  ;   0.318  ; RR ; CELL ; 10140  ; CLKCTRL_G1                 ; ram_clock|pll|outclk_wire[0]~CLKENA0|outclk                ;
+;   4.094  ;   3.241  ; RR ; IC   ; 1      ; DDIOOUTCELL_X60_Y0_N10     ; sdram|nras_p|clk                                           ;
+;   5.012  ;   0.918  ; RR ; CELL ; 1      ; DDIOOUTCELL_X60_Y0_N10     ; fes_sdram_de10:sdram|nras_p                                ;
+; 8.079    ; 3.067    ;    ;      ;        ;                            ; data path                                                  ;
+;   5.012  ;   0.000  ;    ; uTco ; 1      ; DDIOOUTCELL_X60_Y0_N10     ; fes_sdram_de10:sdram|nras_p                                ;
+;   5.599  ;   0.587  ; FF ; CELL ; 1      ; DDIOOUTCELL_X60_Y0_N10     ; sdram|nras_p|q                                             ;
+;   5.599  ;   0.000  ; FF ; IC   ; 1      ; IOOBUF_X60_Y0_N2           ; SDRAM_nRAS~output|i                                        ;
+;   8.079  ;   2.480  ; FF ; CELL ; 1      ; IOOBUF_X60_Y0_N2           ; SDRAM_nRAS~output|o                                        ;
+;   8.079  ;   0.000  ; FF ; CELL ; 0      ; PIN_W14                    ; SDRAM_nRAS                                                 ;
++----------+----------+----+------+--------+----------------------------+------------------------------------------------------------+
+
++------------------------------------------------------------------------------------------------------------------------------------+
+; Data Required Path                                                                                                                 ;
++----------+----------+----+------+--------+----------------------------+------------------------------------------------------------+
+; Total    ; Incr     ; RF ; Type ; Fanout ; Location                   ; Element                                                    ;
++----------+----------+----+------+--------+----------------------------+------------------------------------------------------------+
+; 5.000    ; 5.000    ;    ;      ;        ;                            ; latch edge time                                            ;
+; 12.236   ; 7.236    ;    ;      ;        ;                            ; clock path                                                 ;
+;   5.000  ;   0.000  ;    ;      ;        ;                            ; source latency                                             ;
+;   5.000  ;   0.000  ;    ;      ; 1      ; PIN_V11                    ; FPGA_CLK1_50                                               ;
+;   5.000  ;   0.000  ; RR ; IC   ; 1      ; IOIBUF_X32_Y0_N1           ; FPGA_CLK1_50~input|i                                       ;
+;   5.761  ;   0.761  ; RR ; CELL ; 2      ; IOIBUF_X32_Y0_N1           ; FPGA_CLK1_50~input|o                                       ;
+;   7.019  ;   1.258  ; RR ; IC   ; 1      ; PLLREFCLKSELECT_X0_Y21_N0  ; ram_clock|pll|general[0].gpll~PLL_REFCLK_SELECT|clkin[0]   ;
+;   7.327  ;   0.308  ; RR ; CELL ; 1      ; PLLREFCLKSELECT_X0_Y21_N0  ; ram_clock|pll|general[0].gpll~PLL_REFCLK_SELECT|clkout     ;
+;   7.327  ;   0.000  ; RR ; IC   ; 10     ; FRACTIONALPLL_X0_Y15_N0    ; ram_clock|pll|general[0].gpll~FRACTIONAL_PLL|refclkin      ;
+;   1.756  ;   -5.571 ; RR ; COMP ; 2      ; FRACTIONALPLL_X0_Y15_N0    ; ram_clock|pll|general[0].gpll~FRACTIONAL_PLL|vcoph[0]      ;
+;   1.756  ;   0.000  ; RR ; IC   ; 1      ; PLLOUTPUTCOUNTER_X0_Y20_N1 ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|vco0ph[0] ;
+;   3.224  ;   1.468  ; RR ; CELL ; 1      ; PLLOUTPUTCOUNTER_X0_Y20_N1 ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk    ;
+;   3.770  ;   0.546  ; FF ; IC   ; 1      ; CLKCTRL_G1                 ; ram_clock|pll|outclk_wire[0]~CLKENA0|inclk                 ;
+;   4.079  ;   0.309  ; FF ; CELL ; 10140  ; CLKCTRL_G1                 ; ram_clock|pll|outclk_wire[0]~CLKENA0|outclk                ;
+;   6.481  ;   2.402  ; FF ; IC   ; 1      ; DDIOOUTCELL_X70_Y0_N27     ; sdram|clock_out|auto_generated|ddio_outa[0]|muxsel         ;
+;   8.015  ;   1.534  ; FR ; CELL ; 1      ; DDIOOUTCELL_X70_Y0_N27     ; sdram|clock_out|auto_generated|ddio_outa[0]|dataout        ;
+;   8.015  ;   0.000  ; RR ; IC   ; 1      ; IOOBUF_X70_Y0_N19          ; SDRAM_CLK~output|i                                         ;
+;   10.469 ;   2.454  ; RR ; CELL ; 1      ; IOOBUF_X70_Y0_N19          ; SDRAM_CLK~output|o                                         ;
+;   10.469 ;   0.000  ; RR ; CELL ; 0      ; PIN_AD20                   ; SDRAM_CLK                                                  ;
+;   12.236 ;   1.767  ;    ;      ;        ;                            ; clock pessimism removed                                    ;
+; 11.996   ; -0.240   ;    ;      ;        ;                            ; clock uncertainty                                          ;
+; 10.496   ; -1.500   ; F  ; oExt ; 0      ; PIN_W14                    ; SDRAM_nRAS                                                 ;
++----------+----------+----+------+--------+----------------------------+------------------------------------------------------------+
+
+----------------------------
+; Extra Fitter Information ;
+----------------------------
+HTML report is unavailable in plain text report export.
+
+

@@ -75,3 +75,84 @@ all four corners.
 
 A gate that fails is reported as failed. No flight, margin or binding is
 changed after the measurement to make one pass.
+
+## Results
+
+One Quartus 17.0.2 fit of `origin/main` at `af9d79f79` (the fit used the worktree's `origin/main` base; this branch changes no fit input) (`make
+build-fes-ramtest-quartus`, 100 MHz, under the lease; RBF `0a4ffc5a…`, STA
+report `b46baf81…`), then `scripts/ramtest_board_timing.py` under the lease.
+Every number is in [result.json](result.json) and the four `groups-*.tsv`.
+
+| Gate | Result |
+| --- | --- |
+| 1. Coverage | **pass**: no `SDRAM_*` port unconstrained in any run; every group has paths (16 read, 16 write data, 16 write enable, 21 command/address, 1 nCS) at every corner |
+| 2. The constraints bite | **pass**: Rmax raised to 7.360 ns gives read setup −0.100 ns, Dmax raised to −4.265 ns gives write-data setup −0.100 ns, both at slow 100C |
+| 3. Word binding control | **fail**: the one-edge-early binding excludes 0 to 2 ns at three corners, but at fast −40C it tolerates C + R from −4.018 to +0.179 ns |
+| 4. Window, flights 0 to 1 ns | **fail**: read hold, write data, write enable and command setup fail at every corner |
+
+The first run's port count was wrong (22 command/address ports expected;
+there are 21) and its unconstrained-port parse matched nothing. Both were
+fixed before the run recorded here; the parse now requires the HDMI outputs,
+which carry no output delay, to appear in each report.
+
+### Tolerated flight with zero declared flight
+
+Interval of flight the interface tolerates at each corner: C + R for the
+read, D − C for the outputs.
+
+| Corner | Read | Write data | Write enable | Command | nCS |
+| --- | --- | --- | --- | --- | --- |
+| slow 100C | 4.034 to 7.260 | −4.318 to −4.365 | −7.558 to −6.121 | −3.132 to −2.111 | −3.418 to 3.296 |
+| slow −40C | 4.288 to 7.691 | −4.206 to −3.969 | −7.215 to −5.561 | −3.194 to −1.803 | −3.495 to 3.284 |
+| fast 100C | 5.557 to 9.771 | −4.341 to −1.505 | −6.055 to −2.305 | −3.612 to 0.125 | −3.781 to 3.284 |
+| fast −40C | 5.982 to 10.179 | −4.226 to −0.640 | −5.683 to −1.385 | −3.652 to 0.639 | −3.800 to 3.267 |
+
+With flights of 0 to 1 ns, nCS leaves 2.267 to 2.296 ns for the second chip's
+inverter.
+
+### What the failures say
+
+**Read (placement does not move it).** The DQ capture registers are packed
+into the DDIO input cells (`detail-read-*.rpt`), and the forwarded clock's
+path is fixed by its pad, so this result belongs to the pins and the PHY's
+capture phase rather than to this fit's placement. At slow 100C the chip's
+rising edge reaches its pin 5.469 ns after the launch edge; the word is
+guaranteed from tAC (6 ns) after one edge to tOH (2.5 ns) after the next. The
+pad register samples 4.034 ns after that guarantee ends with zero flight. The
+read only meets the datasheet window if the round-trip board flight is 4.0
+to 7.3 ns (slow 100C) and 6.0 to 7.3 ns across all corners, far more than the
+addon's traces plausibly add.
+
+So the 4.5-clock capture that passes on Kits A and B sits after the
+guaranteed output hold. A likely reason it works is that each tester read is
+one word (BL1) with no word behind it: the chip stops driving by tHZ, and the
+undriven bus keeps the last value, which `sdram_board_return.v` already models.
+The datasheet does not guarantee that, and nothing here measures it.
+
+Read against the kit results, the model puts the datasheet window between
+the two captures tried on Kit A: the one-edge-early binding needs C + R from
+−6.0 to −2.3 ns at the slow corners (impossible), and the kept one needs 4.0
+ns or more. Gate 3 fails only at fast −40C, where the early binding tolerates
+C + R up to +0.179 ns.
+
+**Write data, write enable and DQML/DQMH (this fit's placement).** These are
+fabric registers, and the fit had no IO constraints to pull them toward their
+pins: `dq_out_p[11]` sits at X55_Y29 with a 7.681 ns route to its pad
+(`detail-write-setup.rpt`). The worst command rows are all `dqml_p`, also a
+fabric register (the addon wires the chips' masks to A11/A12; DQML/DQMH are
+mirrors). The pad-register commands meet tIS with room: nRAS setup +2.416 ns
+at slow 100C with zero flight (`detail-nras.rpt`). These failures are a
+property of this fit, and the shipped nextpnr package places these registers
+differently; they do not show a write fault on the kits.
+
+## Not established
+
+- **The nextpnr package.** Its read capture registers are in the fabric, not
+  the pad, and its write paths are routed differently. None of these slacks
+  carry over.
+- **Board flights.** No flight is measured. The 0 to 1 ns interval in gate 4
+  is a declared assumption.
+- **Clock pulse width at the chip, loading, slew and turnaround (tHZ against
+  the next write).** Not checked.
+- **Retention after tOH.** The explanation for the kept capture passing is
+  a hypothesis.
