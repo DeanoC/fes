@@ -75,13 +75,13 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller) (*network.Interface, func(), error) {
+func startProgramNetwork(g *gic.Controller) (*network.Interface, *network.SNTPSyncer, func(), error) {
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
-		return nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
 	if !de25nano.NetworkEnabled() {
-		return nil, func() {}, nil
+		return nil, nil, func() {}, nil
 	}
 	startupTimeout := 5 * time.Second
 	if spec.DHCP {
@@ -115,7 +115,7 @@ func startProgramNetwork(g *gic.Controller) (*network.Interface, func(), error) 
 		return control, err
 	})
 	if err != nil {
-		return nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
 
 	var cleanups []func()
@@ -129,7 +129,7 @@ func startProgramNetwork(g *gic.Controller) (*network.Interface, func(), error) 
 		if err := iface.EnableIRQ(g); err != nil {
 			if !errors.Is(err, gic.ErrUnsupported) {
 				runCleanups()
-				return nil, func() {}, err
+				return nil, nil, func() {}, err
 			}
 		} else {
 			cleanups = append(cleanups, func() { iface.DisableIRQ(g) })
@@ -153,13 +153,13 @@ func startProgramNetwork(g *gic.Controller) (*network.Interface, func(), error) 
 		})
 		if err != nil {
 			runCleanups()
-			return nil, func() {}, err
+			return nil, nil, func() {}, err
 		}
 		renCtx, renCancel := context.WithCancel(context.Background())
 		if err := ren.Start(renCtx); err != nil {
 			renCancel()
 			runCleanups()
-			return nil, func() {}, err
+			return nil, nil, func() {}, err
 		}
 		activeRenewer.Store(ren)
 		cleanups = append(cleanups, func() {
@@ -169,26 +169,51 @@ func startProgramNetwork(g *gic.Controller) (*network.Interface, func(), error) 
 		})
 	}
 
+	var sntpSyncer *network.SNTPSyncer
 	if spec.SNTPServer != "" && iface != nil {
-		// SNTP failures warn rather than aborting startup so an offline NTP
-		// server never prevents local native execution.
-		sntpCtx, sntpCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		res, err := iface.QuerySNTP(sntpCtx, network.SNTPConfig{
-			Servers:    []string{spec.SNTPServer},
-			ServerPort: spec.SNTPPort,
+		syncer, err := iface.NewSNTPSyncer(network.SNTPSyncConfig{
+			SNTP: network.SNTPConfig{
+				Servers:    []string{spec.SNTPServer},
+				ServerPort: spec.SNTPPort,
+			},
+			Sink:             de25nano.WallClock(),
+			DeferInitialSync: true,
+			OnSync: func(res network.SNTPResult) {
+				fmt.Printf("FES_NATIVE_NETWORK_SNTP server=%s stratum=%d unix=%d rtt_ms=%d\n",
+					res.Server, res.Stratum, res.Time.Unix(), res.RTT.Milliseconds())
+			},
+			OnError: func(syncErr error) {
+				fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", spec.SNTPServer, syncErr)
+			},
 		})
-		sntpCancel()
 		if err != nil {
-			fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", spec.SNTPServer, err)
-		} else {
-			de25nano.SyncWallTime(res.Time)
-			if programClockTarget != nil {
-				programClockTarget.SetClock(de25nano.WallClock().Now)
-			}
-			fmt.Printf("FES_NATIVE_NETWORK_SNTP server=%s stratum=%d unix=%d rtt_ms=%d\n",
-				res.Server, res.Stratum, res.Time.Unix(), res.RTT.Milliseconds())
+			runCleanups()
+			return nil, nil, func() {}, err
 		}
+		if programClockTarget != nil {
+			programClockTarget.SetClock(func() time.Time {
+				t, _ := de25nano.WallTime()
+				return t
+			})
+		}
+		// SNTP failures warn rather than aborting startup so an offline NTP
+		// server never prevents local native execution; periodic retries continue.
+		sntpCtx, sntpCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _ = syncer.SyncOnce(sntpCtx)
+		sntpCancel()
+		syncCtx, syncCancel := context.WithCancel(context.Background())
+		if err := syncer.Start(syncCtx); err != nil {
+			syncCancel()
+			syncer.Stop()
+			runCleanups()
+			return nil, nil, func() {}, err
+		}
+		sntpSyncer = syncer
+		cleanups = append(cleanups, func() {
+			syncCancel()
+			syncer.Stop()
+		})
 	}
 
-	return iface, runCleanups, nil
+	return iface, sntpSyncer, runCleanups, nil
 }

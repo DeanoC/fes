@@ -66,6 +66,42 @@ directory only if all tracked files below that directory were read or listed.
 Simulation and testbench directories need investigation rather than automatic
 inclusion.
 
+## Observe broad video-part producers
+
+The Coleco raster/native and Atari ST video-part producers still use their
+original broad source roots. The separate observation driver runs their
+unchanged entry points and records Python read attempts and directory
+listings alongside the existing successful compiler trace events. It lives
+outside the producer source roots, so the observer itself does not change a
+video-part recipe key. For example, from a clean private FES worktree:
+
+```sh
+cd sources/misteross
+python3 tools/audit_video_part_reads.py --producer coleco --root "$PWD" \
+  --output /path/to/new/observation -- --shell /path/to/sealed-shell-output \
+  --package /path/to/sealed-shell-package --variant direct --cache-root /path/to/cache
+```
+
+This runs a real part build, including the normal authenticated toolchain and
+GPU lease. Use isolated build and artifact locations. Run direct and
+scanlines for both Coleco profiles and for Atari ST (`--producer atari-st`).
+`python-reads.jsonl` contains attempted operations, including failed opens;
+`compiler-reads.jsonl` contains events from the existing compiler tracer.
+Reads made by `source_input_closure` through `read_execution_data` carry the
+`identity-enumeration` purpose; they remain in the log and must not be
+automatically discarded as irrelevant to every future producer path.
+`result.json` records the producer, arguments, source revision, script hash and
+whether the entry point completed. It records package and shell paths, not
+their immutable identities: retain and verify the selected package and shell
+receipts separately before interpreting a profile's logs. The observer does
+not see arbitrary native
+syscalls, and Python's audit event does not expose `dir_fd` for relative
+opens; aliases and unresolved paths therefore need separate investigation.
+These observations are not exhaustive and do not justify narrowing roots by
+themselves. A migration still needs fail-closed enforcement for each variant,
+factory-inspector alignment, historical sealed-record tests, and the normal
+qualification of any changed part.
+
 ## Nightly comparison
 
 On a clean Powerboat checkout, run the parent comparison under the existing

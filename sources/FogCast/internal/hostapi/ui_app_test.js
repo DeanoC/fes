@@ -131,6 +131,13 @@ for (const entry of launchEligibilityCases) {
 }
 
 const readAsset = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
+const APP_ASSETS = ['ui_app_model.js', 'ui_app_controller.js', 'ui_app.js'];
+const readAppAssets = () => APP_ASSETS.map(readAsset).join('\n');
+const runAppInContext = context => {
+  for (const name of APP_ASSETS) {
+    vm.runInNewContext(readAsset(name), context, { filename: name });
+  }
+};
 const readFixture = name => JSON.parse(readAsset(path.join('testdata', 'ui', name)));
 
 function jsonResponse(payload, status = 200) {
@@ -533,7 +540,7 @@ async function runBrowserApp({ adapter, responses, sessionResponses, globals, at
     ...(globals || {}),
   };
   if (adapter !== undefined) context.FogCastMetadata = adapter;
-  vm.runInNewContext(readAsset('ui_app.js'), context, { filename: 'ui_app.js' });
+  runAppInContext(context);
   await settleBrowser();
   if (!keepHome && document.nodes.get('nav-all')) {
     document.nodes.get('nav-all').click();
@@ -583,7 +590,7 @@ async function runCollectionEditorApp({ collections = [], writeResponses = [], o
     setTimeout,
     clearTimeout,
   };
-  vm.runInNewContext(readAsset('ui_app.js'), context, { filename: 'ui_app.js' });
+  runAppInContext(context);
   await settleBrowser();
   await waitForCondition(
     () => (collections.length === 0 ? true : document.nodes.get('collection-list').children.length === collections.length),
@@ -1903,7 +1910,7 @@ test('launchRequest preserves the exact live game ID contract', () => {
 
 test('detail rendering owns the prompt and preserves the labelled active heading', () => {
   const shell = readAsset('ui_shell.html');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(shell, /<div id="detail-content"><\/div>/, 'the shell must leave the replaceable detail subtree empty');
   assert.match(shell, /aria-labelledby="detail-heading"/);
   assert.doesNotMatch(shell, /class="detail-empty"/);
@@ -1916,7 +1923,7 @@ test('detail rendering owns the prompt and preserves the labelled active heading
 
 test('launch states announce through a dedicated polite live region', () => {
   const shell = readAsset('ui_shell.html');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(shell, /id="launch-status"[^>]*aria-live="polite"/);
   assert.deepEqual(launchStatus('idle'), { text: '', role: 'status' });
   assert.deepEqual(launchStatus('launching'), {
@@ -1934,7 +1941,7 @@ test('launch states announce through a dedicated polite live region', () => {
 });
 
 test('selected catalog cards expose pressed state while retaining live IDs', () => {
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.equal(isSelectedGame({ id: 'live-id' }, { id: 'live-id' }), true);
   assert.equal(isSelectedGame({ id: 'live-id' }, { id: 'other-id' }), false);
   assert.equal(isSelectedGame(null, { id: 'live-id' }), false);
@@ -1944,13 +1951,13 @@ test('selected catalog cards expose pressed state while retaining live IDs', () 
 });
 
 test('card labels remain text descendants rather than dynamic user-string attributes', () => {
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.doesNotMatch(app, /setAttribute\('aria-label', `Select \$\{game\.title\}`\)/);
   assert.match(app, /card\.appendChild\(element\('h3', '', cardTitle\(game\)\)\);/);
 });
 
 test('catalog cards defer unreliable execution compatibility data', () => {
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.doesNotMatch(app, /game\.execution/);
   assert.match(app, /game\.state/);
   assert.match(app, /source\.content_prepared/);
@@ -4024,7 +4031,7 @@ async function runKeyboardApp({ pages, railPages, platforms, launchResponse, glo
     clearTimeout,
     ...(globals || {}),
   };
-  vm.runInNewContext(readAsset('ui_app.js'), context, { filename: 'ui_app.js' });
+  runAppInContext(context);
   await settleBrowser();
   return { document, calls };
 }
@@ -5056,7 +5063,7 @@ test('rich detail stacks hero cover with backdrop and skips video under reduced 
   assert.equal(video.attributes.get('muted'), '');
   assert.equal(video.attributes.get('controls'), '');
   assert.equal(video.attributes.get('playsinline'), '');
-  assert.match(readAsset('ui_app.js'), /video\.setAttribute\('controls', ''\);/);
+  assert.match(readAppAssets(), /video\.setAttribute\('controls', ''\);/);
 });
 
 test('cover-card variant meta is independently classed so fallback cannot overlap it', async () => {
@@ -8298,7 +8305,7 @@ test('cover hover includes region and list rows do not add a dump line', async (
 
 test('Cover and Home show non-hover favorite offline and playing marks', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(css, /\.card-mark\s*\{[^}]*opacity:\s*1/);
   assert.doesNotMatch(css, /\.card-mark[^{]*\{[^}]*opacity:\s*0/);
   assert.doesNotMatch(css, /\.game-card h3, \.game-card \.game-meta, \.game-card \.fallback-note, \.game-card \.card-mark/);
@@ -8688,7 +8695,7 @@ test('invalid catalog cover handles use the missing-art placeholder instead of t
 });
 
 test('cover wall spacers still use cardWidth * 1.5 for a 2-col window', async () => {
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /rows \* Math\.round\(metrics\.cardWidth \* 1\.5 \+ metrics\.gap\)/);
   const games = [];
   for (let index = 0; index < 90; index += 1) {
@@ -8710,7 +8717,7 @@ test('cover wall spacers still use cardWidth * 1.5 for a 2-col window', async ()
 });
 
 test('narrow catalog wallMetrics follows min(100%, --wall-min-track) for spacers and arrows', async () => {
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const trackMin = Math\.min\(minTrack, available\)/);
   assert.doesNotMatch(app, /Math\.max\(minTrack, width - padding\)/);
   const games = [];
@@ -8811,7 +8818,7 @@ const SPEEDRUNS = { id: 'speedruns', name: 'Speedruns' };
 
 test('Cover shows one collection chip and optional +N without changing hover', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(css, /\.card-mark-collection\s*\{[^}]*color:\s*var\(--accent-cool\)/);
   assert.match(css, /\.card-mark-collection\s*\{[^}]*max-width:/);
   assert.match(css, /\.card-mark-collection\s*\{[^}]*text-overflow:\s*ellipsis/);
@@ -9071,7 +9078,7 @@ test('catalogStudio omits empty fallback em-dash and FogCast demo', () => {
 
 test('Cover shows hover studio in the fallback-note slot and never both', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /function catalogStudio\(view\)/);
   assert.match(app, /\[catalogStudio\(gameView\), 'Studio'\]/);
   assert.match(css, /\.game-card \.fallback-note, \.game-card \.game-studio \{[^}]*top:\s*10px/);
@@ -9355,14 +9362,14 @@ test('prefetch applyCatalogPresentation emit shows studio without a catalog relo
 });
 
 test('WALL_WINDOW spacer math stays cardWidth times 1.5', () => {
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const WALL_WINDOW = 80/);
   assert.match(app, /rows \* Math\.round\(metrics\.cardWidth \* 1\.5 \+ metrics\.gap\)/);
 });
 
 test('Cover and Home keep studio below card-marks', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(css, /\.game-card \.fallback-note, \.game-card \.game-studio \{[^}]*top:\s*10px/);
   assert.match(css, /\.game-card:not\(\.game-row\):has\(\.card-marks\)\s*\{[^}]*--card-marks-row:\s*calc\(0\.62rem \* 1\.15 \+ 14px\)/);
   assert.match(css, /\.game-card:not\(\.game-row\):has\(\.card-marks\) \.fallback-note,\s*\.game-card:not\(\.game-row\):has\(\.card-marks\) \.game-studio\s*\{[^}]*top:\s*calc\(8px \+ var\(--card-marks-clearance, calc\(var\(--card-marks-row\) \* 2\)\) \+ 8px\)/);
@@ -9516,7 +9523,7 @@ test('catalogPlayers omits empty fallback em-dash Unknown and Unknown players', 
 
 test('Cover shows studio and players in one game-studio slot and never both with fallback-note', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /function catalogPlayers\(view\)/);
   assert.match(app, /\[catalogStudio\(view\), catalogPlayers\(view\)\]\.filter\(Boolean\)\.join\(' · '\)/);
   assert.match(app, /\[catalogPlayers\(gameView\), 'Players'\]/);
@@ -9872,7 +9879,7 @@ test('Cover List and detail format numeric catalogPlayers', async () => {
 
 test('WALL_WINDOW spacer math and marks clearance stay unchanged with players subtitle', () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const WALL_WINDOW = 80/);
   assert.match(app, /rows \* Math\.round\(metrics\.cardWidth \* 1\.5 \+ metrics\.gap\)/);
   assert.match(css, /\.card-mark-favorite\s*\{[^}]*margin-left:\s*auto/);
@@ -9923,7 +9930,7 @@ test('catalogGenre omits empty fallback em-dash and Unknown', () => {
 
 test('Cover hover stays system region year status and omits genre', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /function catalogGenre\(view\)/);
   assert.match(app, /const genre = catalogGenre\(view\)/);
   assert.match(app, /\[catalogGenre\(gameView\), 'Genre'\]/);
@@ -10267,7 +10274,7 @@ test('prefetch applyCatalogPresentation emit shows List genre without a catalog 
 
 test('WALL_WINDOW spacer math and marks clearance stay unchanged with catalogGenre', () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const WALL_WINDOW = 80/);
   assert.match(app, /rows \* Math\.round\(metrics\.cardWidth \* 1\.5 \+ metrics\.gap\)/);
   assert.match(css, /\.card-mark-favorite\s*\{[^}]*margin-left:\s*auto/);
@@ -10320,7 +10327,7 @@ test('catalogYear omits empty em-dash and curated fallback years', () => {
 
 test('Cover hover stays system region year status and omits year from studio', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /function catalogYear\(view\)/);
   assert.match(app, /\(game && game\.year\) \|\| catalogYear\(view\)/);
   assert.match(app, /\[catalogYear\(gameView\), 'Year'\]/);
@@ -10665,7 +10672,7 @@ test('prefetch applyCatalogPresentation emit shows List year without a catalog r
 
 test('WALL_WINDOW spacer math and marks clearance stay unchanged with catalogYear', () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const WALL_WINDOW = 80/);
   assert.match(app, /rows \* Math\.round\(metrics\.cardWidth \* 1\.5 \+ metrics\.gap\)/);
   assert.match(css, /\.card-mark-favorite\s*\{[^}]*margin-left:\s*auto/);
@@ -10731,7 +10738,7 @@ test('catalogSummary omits missing fallback em-dash and curated demo blurbs', ()
 
 test('Cover hover XOR stays system region year status and omits overview', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /function catalogSummary\(view\)/);
   assert.match(app, /const summary = catalogSummary\(gameView\)/);
   assert.match(app, /if \(summary\) nodes\.detailContent\.appendChild\(element\('p', 'detail-summary', summary\)\)/);
@@ -11074,7 +11081,7 @@ test('prefetch applyCatalogPresentation emit fills ready overview without a cata
 
 test('WALL_WINDOW spacer math and marks clearance stay unchanged with catalogSummary', () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const WALL_WINDOW = 80/);
   assert.match(app, /rows \* Math\.round\(metrics\.cardWidth \* 1\.5 \+ metrics\.gap\)/);
   assert.match(css, /\.card-mark-favorite\s*\{[^}]*margin-left:\s*auto/);
@@ -11091,7 +11098,7 @@ test('WALL_WINDOW spacer math and marks clearance stay unchanged with catalogSum
 
 test('Cover and Home idle titles stay visible with a persistent scrim', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /card\.appendChild\(element\('h3', '', cardTitle\(game\)\)\);/);
   assert.match(css, /\.game-card h3\s*\{[^}]*opacity:\s*1/);
   assert.match(css, /\.game-card h3\s*\{[^}]*white-space:\s*nowrap/);
@@ -11405,7 +11412,7 @@ test('grouped wall cards use the representative cardTitle only', async () => {
 
 test('WALL_WINDOW spacer math and marks clearance stay unchanged with idle titles', () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const WALL_WINDOW = 80/);
   assert.match(app, /rows \* Math\.round\(metrics\.cardWidth \* 1\.5 \+ metrics\.gap\)/);
   assert.match(css, /\.card-mark-favorite\s*\{[^}]*margin-left:\s*auto/);
@@ -11424,7 +11431,7 @@ test('WALL_WINDOW spacer math and marks clearance stay unchanged with idle title
 
 test('detail facts show Source ZIP or ROM and omit unknown kind', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /function sourceKindLabel\(game\)/);
   assert.match(app, /\[sourceKindLabel\(liveGame \|\| game\), 'Source'\]/);
   assert.match(app, /\[shownPlay\.label, 'Status'\]/);
@@ -11770,7 +11777,7 @@ test('Cover hover Home rails and List omit source kind', async () => {
 
 test('WALL_WINDOW spacer math and marks clearance stay unchanged with source kind', () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const WALL_WINDOW = 80/);
   assert.match(app, /rows \* Math\.round\(metrics\.cardWidth \* 1\.5 \+ metrics\.gap\)/);
   assert.match(css, /\.card-mark-favorite\s*\{[^}]*margin-left:\s*auto/);
@@ -11853,7 +11860,7 @@ function assertDetailCollectionMembership(document, game, collections, ready = t
 
 test('detail dump identity Status and Collections follow the selected variant before and after hydrate', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const detailGame = liveGame \|\| game/);
   assert.match(app, /dumpIdentityFacts\(detailGame\)/);
   assert.match(app, /const shownPlay = playAvailability\(resolvedPlay\.game \|\| detailGame,[\s\S]*?resolutionError: state\.playOptionError/);
@@ -12217,7 +12224,7 @@ test('Cover hover Home rails and List keep representative dump identity', async 
 });
 
 test('variantLabel distinguishes same-region dumps by title and ZIP/ROM', () => {
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /function variantLabel\(game, variants\)/);
   assert.match(app, /game\.canonical_title/);
   assert.match(app, /title !== canonical/);
@@ -12289,7 +12296,7 @@ test('variantLabel distinguishes same-region dumps by title and ZIP/ROM', () => 
 
 test('same-region Version options stay distinct while Cover Home List stay representative', async () => {
   const css = readAsset('ui.css');
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /const option = element\('option', '', variantLabel\(variant, variants\)\)/);
   assert.match(app, /\[sourceKindLabel\(liveGame \|\| game\), 'Source'\]/);
   assert.match(app, /const detailGame = liveGame \|\| game/);
@@ -12429,7 +12436,7 @@ test('same-region Version options stay distinct while Cover Home List stay repre
 });
 
 test('case-folded Sonic vs SONIC Version options keep dump titles while Cover Home List stay representative', async () => {
-  const app = readAsset('ui_app.js');
+  const app = readAppAssets();
   assert.match(app, /function variantLabel\(game, variants\)/);
   assert.match(app, /function variantLabelText\(game, keepMatchingTitle\)/);
   assert.match(app, /const option = element\('option', '', variantLabel\(variant, variants\)\)/);

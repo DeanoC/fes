@@ -225,3 +225,7 @@ payload. The checksum and revision cover the same fields as the disk record.
 The MiSTer SNES trial stores the complete 8 KiB LoROM battery RAM under
 the library game ID and immutable ROM digest for core `mister.snes`.
 The record uses magic `FESSNRM1` and layout `mister.snes.sram` 1.0.
+
+The MiSTer NES trial uses magic `FESNERM1` and layout `mister.nes.sram` 1.0
+for the complete 8 KiB MMC1 battery NVRAM, bound to the core, library game
+and immutable ROM digest.
