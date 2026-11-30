@@ -65,7 +65,7 @@ int main(int argc, char* argv[]) {
             const auto elapsed = Clock::now() - start;
             if (elapsed >= 10min)
                 throw std::runtime_error("diagnostic exceeded its 10 minute cap");
-            const uint64_t cycle = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count() / 10;
+            const uint64_t cycle = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count() / 5;
             if (!drive.poll(registers, cycle))
                 throw std::runtime_error("unexpected Dreamcast GD-ROM transaction");
             if (!(registers.read(DreamcastGdromHost::Status) & 1))

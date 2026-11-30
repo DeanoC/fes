@@ -9,30 +9,41 @@ module fes_dreamcast_gdrom (
     output logic host_readdatavalid, host_writeresponsevalid,
     output logic [31:0] host_readdata,
     input  logic pio_valid,
-    input  logic [7:0] pio_address,
+    input  logic [28:0] pio_address,
     input  logic [3:0] pio_mask,
     input  logic pio_write,
     input  logic [31:0] pio_wdata,
     output logic pio_ready, pio_rvalid,
     output logic [31:0] pio_rdata,
-    output logic irq, dma_valid,
+    input  logic g2_valid, g2_pio, g2_write,
+    input  logic [28:0] g2_address,
+    input  logic [3:0] g2_mask,
+    input  logic [31:0] g2_wdata,
+    output logic g2_ready,
+    output logic [31:0] g2_rdata,
+    output logic [1:0] irq,
+    output logic dma_valid,
     input  logic dma_ready,
     output logic [31:0] dma_data
 );
     typedef enum logic [1:0] {IDLE, REQUEST, RESPONSE} pio_state_t;
     pio_state_t state;
-    logic was_running, dma_pending, irq_pending;
+    logic was_running, dma_pending;
+    logic [1:0] irq_pending;
     logic [15:0] epoch, request_token;
-    logic [12:0] request_info;
+    logic [6:0] request_info;
+    logic [28:0] request_address;
     logic [31:0] request_data, pio_reply, dma_staging, consumed;
     wire host_full_write = host_write && host_byteenable == 4'hf;
     wire current_epoch = host_writedata[31:16] == epoch;
 
-    assign pio_ready = running && state == RESPONSE;
-    assign irq = running && irq_pending;
+    assign pio_ready = running && state == RESPONSE && !request_info[6];
+    assign g2_ready = running && state == RESPONSE && request_info[6];
+    assign g2_rdata = pio_reply;
+    assign irq = running ? irq_pending : 2'b00;
     // Fence the DMA queue during a task-file access so the software drive
     // observes already-accepted words before changing the command or resetting.
-    assign dma_valid = running && dma_pending && state == IDLE && !pio_valid;
+    assign dma_valid = running && dma_pending && state == IDLE && !pio_valid && !g2_valid;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -46,9 +57,10 @@ module fes_dreamcast_gdrom (
                 case (host_address)
                     'h00: host_readdata <= 32'h44434731; // DCG1
                     'h04: host_readdata <= {epoch, 13'b0, dma_pending, state == REQUEST, running};
-                    'h08: host_readdata <= {request_token, 3'b0, request_info};
+                    'h08: host_readdata <= {request_token, 9'b0, request_info};
                     'h0c: host_readdata <= request_data;
                     'h1c: host_readdata <= consumed;
+                    'h28: host_readdata <= {3'b0, request_address};
                     default: host_readdata <= 0;
                 endcase
             end
@@ -62,6 +74,7 @@ module fes_dreamcast_gdrom (
             epoch <= 0;
             request_token <= 0;
             request_info <= 0;
+            request_address <= 0;
             request_data <= 0;
             pio_reply <= 0;
             pio_rvalid <= 0;
@@ -82,21 +95,23 @@ module fes_dreamcast_gdrom (
                 irq_pending <= 0;
             end else begin
                 case (state)
-                    IDLE: if (pio_valid) begin
+                    IDLE: if (pio_valid || g2_valid) begin
                         request_token <= request_token + 1'b1;
-                        request_info <= {pio_write, pio_mask, pio_address};
-                        request_data <= pio_wdata;
+                        request_info <= pio_valid ? {2'b01, pio_write, pio_mask} :
+                                                    {1'b1, g2_pio, g2_write, g2_mask};
+                        request_address <= pio_valid ? pio_address : g2_address;
+                        request_data <= pio_valid ? pio_wdata : g2_wdata;
                         state <= REQUEST;
                     end
                     REQUEST: if (host_full_write && host_address == 'h14 &&
                                  host_writedata[31:16] == request_token) begin
-                        irq_pending <= host_writedata[0];
-                        if (host_writedata[1])
+                        irq_pending <= host_writedata[1:0];
+                        if (host_writedata[2])
                             dma_pending <= 0;
                         state <= RESPONSE;
                     end
-                    RESPONSE: if (pio_valid) begin
-                        pio_rvalid <= !request_info[12];
+                    RESPONSE: if (request_info[6] ? g2_valid : pio_valid) begin
+                        pio_rvalid <= !request_info[6] && !request_info[4];
                         pio_rdata <= pio_reply;
                         state <= IDLE;
                     end
@@ -106,12 +121,12 @@ module fes_dreamcast_gdrom (
                     case (host_address)
                         'h10: pio_reply <= host_writedata;
                         'h18: dma_staging <= host_writedata;
-                        'h20: if (current_epoch && !dma_pending && state == IDLE && !pio_valid) begin
+                        'h20: if (current_epoch && !dma_pending && state == IDLE && !pio_valid && !g2_valid) begin
                             dma_pending <= 1;
                             dma_data <= dma_staging;
                         end
                         'h24: if (current_epoch)
-                            irq_pending <= host_writedata[0];
+                            irq_pending <= host_writedata[1:0];
                         default: ;
                     endcase
                 end

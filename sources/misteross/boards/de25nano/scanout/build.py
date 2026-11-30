@@ -758,9 +758,12 @@ def managed_fabric_helper(directory):
 
 
 def verify_managed_fabric(directory, hps):
-    selected = json.loads((directory / "inputs.json").read_text())["scanout"].get("linux_dma") or {}
-    window = selected.get("master_ownership") == "scanout+window"
-    return managed_fabric_helper(directory).verify_managed_fabric(directory / "project", hps, window=window)
+    inputs = json.loads((directory / "inputs.json").read_text())
+    selected = inputs["scanout"].get("linux_dma") or {}
+    options = {"window": selected.get("master_ownership") == "scanout+window"}
+    if "gdrom_integration_sha256" in inputs.get("dreamcast", {}):
+        options["gdrom"] = True
+    return managed_fabric_helper(directory).verify_managed_fabric(directory / "project", hps, **options)
 
 
 def shared_reset_helper(directory):

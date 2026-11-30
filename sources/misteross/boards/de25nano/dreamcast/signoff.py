@@ -59,8 +59,8 @@ SOURCES = {
         '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
 }
 GDROM_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '3f098af9fdbdf3f6fcc2cd858953f378e27d70bae1ecffa47c251e0f25788f5c',
-    'dreamcast/fes_de25_dreamcast_system.sv': '2b2ffecd6969056e5c9268108eab4c6b8a8656b0f255ab2af6d832ba173da74c',
+    'dreamcast/de25nano_dreamcast.sv': 'e04ee513b4dc05f6ed328e389566485c9c389302bf98f61770c683e087238693',
+    'dreamcast/fes_de25_dreamcast_system.sv': '8a4f3e3dfbd8a4f9653804ae84ef560ce1c5743c417c7e4c98832cf2f45fdf1b',
 }
 
 ROWS = (
@@ -215,7 +215,11 @@ def bindings(directory):
         'dreamcast/fes_dreamcast_vram_axi.sv': 'boards/de25nano/dreamcast/fes_dreamcast_vram_axi.sv',
     }
     if gdrom:
-        board_inputs['dreamcast/fes_dreamcast_gdrom.sv'] = 'boards/de25nano/dreamcast/fes_dreamcast_gdrom.sv'
+        board_inputs.update({
+            'dreamcast/fes_dreamcast_gdrom.sv': 'boards/de25nano/dreamcast/fes_dreamcast_gdrom.sv',
+            'fes_mailbox/fes_dreamcast_gdrom_port.v': 'boards/de25nano/dreamcast/fes_dreamcast_gdrom_port.v',
+            'fes_mailbox/fes_dreamcast_gdrom_port_hw.tcl': 'boards/de25nano/dreamcast/fes_dreamcast_gdrom_port_hw.tcl',
+        })
     for compiled, source in board_inputs.items():
         path = project / compiled
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),

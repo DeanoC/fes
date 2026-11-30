@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bios_gdrom.h"
+#include "bios_g2_devices.h"
 
 #include <cstdint>
 
@@ -13,7 +14,7 @@ public:
     enum Register : unsigned {
         Id = 0x00, Status = 0x04, Request = 0x08, WriteData = 0x0c,
         Reply = 0x10, Complete = 0x14, DmaData = 0x18, Consumed = 0x1c,
-        DmaPush = 0x20, Interrupt = 0x24,
+        DmaPush = 0x20, Interrupt = 0x24, Address = 0x28,
     };
 
     bool mount(const char* path, bool trace = false) {
@@ -24,16 +25,25 @@ public:
     template<class Io> bool poll(Io& io, uint64_t cycle) {
         const uint32_t status = io.read(Status);
         const uint32_t epoch = status & 0xffff0000;
+        const uint64_t sample = cycle * 44100 / 200000000;
         if (epoch != epoch_) {
             epoch_ = epoch;
-            issued_ = irq_ = false;
+            issued_ = false;
+            irq_ = 0;
             consumed_ = io.read(Consumed);
             drive_.reset();
+            aica_ = AicaStartup{};
+            modem_ = OfflineModem{};
+            sample_ = sample;
         }
         if (!(status & 1))
             return true;
 
         drive_.tick(cycle);
+        while (sample_ < sample) {
+            aica_.tick();
+            ++sample_;
+        }
         const uint32_t consumed = io.read(Consumed);
         if (consumed != consumed_) {
             if (!issued_ || consumed != consumed_ + 1 || !drive_.dma_valid())
@@ -45,21 +55,31 @@ public:
 
         if (status & 2) {
             const uint32_t request = io.read(Request);
+            const uint32_t address = io.read(Address);
             const bool had_dma = drive_.dma_valid();
             uint32_t reply = 0;
-            const bool write = (request & 0x1000) != 0;
-            if (!drive_.access(0x005f7000 | (request & 0xff), cycle,
-                               (request >> 8) & 0xf, write, write ? io.read(WriteData) : 0, reply))
+            const bool write = (request & 0x10) != 0;
+            const bool pio = (request & 0x20) != 0;
+            const bool g2 = (request & 0x40) != 0;
+            const uint8_t mask = request & 0xf;
+            const uint32_t data = write ? io.read(WriteData) : 0;
+            const bool accepted = g2 ? (aica_.access(address, pio, write, mask, data, reply) ||
+                                        (pio && modem_.access(cycle, address, write, mask, data, reply))) :
+                                       drive_.access(address, cycle, mask, write, data, reply);
+            if (!accepted) {
+                std::fprintf(stderr, "Unsupported %s %s at %08x (mask %x)\n",
+                             g2 ? "G2" : "GD-ROM", write ? "write" : "read", unsigned(address), unsigned(mask));
                 return false;
+            }
             const bool discard = had_dma && !drive_.dma_valid();
             if (discard)
                 issued_ = false;
-            irq_ = drive_.interrupt();
+            irq_ = interrupts();
             io.write(Reply, reply);
-            io.write(Complete, (request & 0xffff0000) | (discard ? 2 : 0) | irq_);
+            io.write(Complete, (request & 0xffff0000) | (discard ? 4 : 0) | irq_);
         } else {
-            if (irq_ != drive_.interrupt()) {
-                irq_ = drive_.interrupt();
+            if (irq_ != interrupts()) {
+                irq_ = interrupts();
                 io.write(Interrupt, epoch | irq_);
             }
             if (!(status & 4) && drive_.dma_valid() && !issued_) {
@@ -74,7 +94,12 @@ public:
     }
 
 private:
+    uint32_t interrupts() const { return (aica_.interrupt() ? 2u : 0u) | drive_.interrupt(); }
+
     BiosGdrom drive_;
-    uint32_t epoch_ = ~0u, consumed_ = 0;
-    bool issued_ = false, irq_ = false;
+    AicaStartup aica_;
+    OfflineModem modem_;
+    uint64_t sample_ = 0;
+    uint32_t epoch_ = ~0u, consumed_ = 0, irq_ = 0;
+    bool issued_ = false;
 };

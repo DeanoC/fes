@@ -115,8 +115,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : ext_mem_rdata;
 """, """\
     wire select_gdrom = ext_mem_addr[28:8] == 21'h005f70;
-    wire gd_pio_ready, gd_pio_rvalid, gd_irq, gd_input_valid, gd_input_ready;
-    wire [31:0] gd_pio_rdata, gd_input_data;
+    wire gd_pio_ready, gd_pio_rvalid, gd_input_valid, gd_input_ready, gd_g2_ready;
+    wire [1:0] gd_irq;
+    wire [31:0] gd_pio_rdata, gd_input_data, gd_g2_rdata;
     assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom;
     assign core_ext_mem_ready = select_system ? system_ready : select_gdrom ? gd_pio_ready : ext_mem_ready;
     assign core_ext_mem_rvalid = system_rvalid || gd_pio_rvalid || ext_mem_rvalid;
@@ -157,13 +158,16 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             raise ValueError("The board GD-ROM endpoint needs the firmware loader")
         machine_ports.update(gd_dmarq="gd_input_valid", gd_rx_valid="gd_input_valid",
                              gd_rx_data="gd_input_data", gd_rx_ready="gd_input_ready",
-                             holly_external_level="{holly_external_level[3:1], holly_external_level[0] || gd_irq}")
+                             g2_ready="gd_g2_ready", g2_rdata="gd_g2_rdata",
+                             holly_external_level="holly_external_level | {2'b0, gd_irq}")
         text += instance(GDROM, "gdrom", {
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
-            "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr[7:0]",
+            "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr",
             "pio_mask": "(|ext_mem_wstrb) ? ext_mem_wstrb : ext_mem_rmask",
             "pio_write": "|ext_mem_wstrb", "pio_wdata": "ext_mem_wdata",
             "pio_ready": "gd_pio_ready", "pio_rvalid": "gd_pio_rvalid", "pio_rdata": "gd_pio_rdata",
+            **{name: name for name in ("g2_valid", "g2_pio", "g2_write", "g2_address", "g2_mask", "g2_wdata")},
+            "g2_ready": "gd_g2_ready", "g2_rdata": "gd_g2_rdata",
             "irq": "gd_irq", "dma_valid": "gd_input_valid", "dma_ready": "gd_input_ready", "dma_data": "gd_input_data",
             **{"host_" + name.removeprefix("gdrom_"): name for name in media},
         })
@@ -233,7 +237,24 @@ def board_top(directory, core, extras, vendor, *, managed=False):
     );
 """
     if media:
-        text += "    assign gdrom_clk = clk;\n    assign gdrom_reset_n = fabric_reset_n;\n"
+        text += """
+    assign gdrom_clk = clk;
+    assign gdrom_reset_n = fabric_reset_n;
+    reg [6:0] pvr_phase;
+    reg [26:0] rtc_phase;
+    wire pvr_reference_tick = pvr_phase >= 7'd73;
+    wire rtc_tick = rtc_phase >= 27'd99967232;
+    // Preserve video timing and the AICA RTC reference while headless.
+    always @(posedge clk) begin
+        if (!fabric_reset_n) begin
+            pvr_phase <= 0;
+            rtc_phase <= 0;
+        end else begin
+            pvr_phase <= pvr_reference_tick ? pvr_phase - 7'd73 : pvr_phase + 7'd27;
+            rtc_phase <= rtc_tick ? rtc_phase - 27'd99967232 : rtc_phase + 27'd32768;
+        end
+    end
+"""
     for name, spec in extras.items():
         if name.startswith(("axi_", "host_")):
             text += wire(name, spec)
@@ -244,6 +265,8 @@ def board_top(directory, core, extras, vendor, *, managed=False):
         console_ports[name] = "'1"
     if managed:
         console_ports.update({name: "" for name in outputs})
+    if media:
+        console_ports.update(pvr_reference_tick="pvr_reference_tick", rtc_tick="rtc_tick")
     text += instance(SYSTEM, "console", {
         **console_ports,
         "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",

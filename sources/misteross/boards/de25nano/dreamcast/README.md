@@ -110,6 +110,8 @@ at `0x20010400`. Platform Designer crosses the MMIO transactions into the
 updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
+The same mailbox serves the AICA startup and disconnected modem registers
+used by the retail BIOS. The board supplies the headless PVR and RTC ticks.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector

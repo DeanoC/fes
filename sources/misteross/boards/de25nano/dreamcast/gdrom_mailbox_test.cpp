@@ -15,6 +15,7 @@ public:
         dut_.host_writedata = 0;
         dut_.host_byteenable = 15;
         dut_.pio_valid = dut_.pio_address = dut_.pio_mask = dut_.pio_write = 0;
+        dut_.g2_valid = dut_.g2_pio = dut_.g2_write = dut_.g2_address = dut_.g2_mask = dut_.g2_wdata = 0;
         dut_.pio_wdata = dut_.dma_ready = 0;
         tick();
         dut_.reset = 0;
@@ -46,7 +47,7 @@ public:
 
     uint32_t access(unsigned address, unsigned mask, bool write = false, uint32_t value = 0) {
         dut_.pio_valid = 1;
-        dut_.pio_address = address;
+        dut_.pio_address = 0x005f7000 | address;
         dut_.pio_mask = mask;
         dut_.pio_write = write;
         dut_.pio_wdata = value;
@@ -62,6 +63,24 @@ public:
         dut_.pio_valid = 0;
         dut_.eval();
         const auto reply = dut_.pio_rdata;
+        tick();
+        return reply;
+    }
+
+    uint32_t g2(unsigned address, bool write, uint32_t value = 0) {
+        dut_.g2_valid = dut_.g2_pio = 1;
+        dut_.g2_address = address;
+        dut_.g2_mask = 15;
+        dut_.g2_write = write;
+        dut_.g2_wdata = value;
+        tick();
+        assert(!dut_.g2_ready && !dut_.pio_ready);
+        poll();
+        assert(dut_.g2_ready && !dut_.pio_ready);
+        const auto reply = dut_.g2_rdata;
+        tick();
+        dut_.g2_valid = 0;
+        assert(!dut_.pio_rvalid);
         tick();
         return reply;
     }
@@ -149,6 +168,9 @@ int main(int argc, char** argv) {
     Test test;
     test.mount(argv[1]);
     assert(test.access(0x8c, 1) == 0x81);
+    test.g2(0x00702800, true, 0x010d);
+    assert(test.g2(0x00702800, false) == 0x010d);
+    assert(test.g2(0x00600004, false) == 0x10);
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {
         test.send(dma, read_sectors);

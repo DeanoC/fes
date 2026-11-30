@@ -1,4 +1,4 @@
-# The private diagnostic MMIO window only exports a host-to-fabric master.
+# The private diagnostic MMIO window only exports a fabric-side conduit.
 # The standard managed shell owns all traffic into HPS DDR.
 add_instance fes_gdrom_clock altera_clock_bridge 19.2.0
 set_instance_parameter_value fes_gdrom_clock EXPLICIT_CLOCK_RATE 100000000
@@ -23,9 +23,14 @@ add_connection fes_gdrom_clock.out_clk fes_gdrom_cdc.m0_clk
 add_connection fes_gdrom_reset.out_reset fes_gdrom_cdc.m0_reset
 add_connection pb_cpu_0.m0 fes_gdrom_cdc.s0
 set_connection_parameter_value pb_cpu_0.m0/fes_gdrom_cdc.s0 baseAddress 0x10400
+add_instance fes_gdrom_port fes_dreamcast_gdrom_port 1.0
+add_connection fes_gdrom_clock.out_clk fes_gdrom_port.clk
+add_connection fes_gdrom_reset.out_reset fes_gdrom_port.reset
+add_connection fes_gdrom_cdc.m0 fes_gdrom_port.avs
+set_connection_parameter_value fes_gdrom_cdc.m0/fes_gdrom_port.avs baseAddress 0
 add_interface fes_gdrom_clk clock sink
 set_interface_property fes_gdrom_clk EXPORT_OF fes_gdrom_clock.in_clk
 add_interface fes_gdrom_reset reset sink
 set_interface_property fes_gdrom_reset EXPORT_OF fes_gdrom_reset.in_reset
-add_interface fes_gdrom_media avalon start
-set_interface_property fes_gdrom_media EXPORT_OF fes_gdrom_cdc.m0
+add_interface fes_gdrom_media conduit end
+set_interface_property fes_gdrom_media EXPORT_OF fes_gdrom_port.endpoint

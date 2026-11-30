@@ -50,6 +50,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
 
 def integrate_gdrom(scanout, hps, project, top, media):
     path = project / "integrate-mailbox.tcl"
+    for name in ("fes_dreamcast_gdrom_port.v", "fes_dreamcast_gdrom_port_hw.tcl"):
+        shutil.copyfile(dreamcast.HERE / name, project / "fes_mailbox" / name)
     child = (dreamcast.HERE / "gdrom-integrate.tcl").read_text()
     script = scanout.replace_once(path.read_text(), "save_system $peripheral_system\n\n# Refresh",
                                   child + "\nsave_system $peripheral_system\n\n# Refresh")
@@ -68,7 +70,7 @@ add_interface fes_gdrom_clk clock sink
 set_interface_property fes_gdrom_clk EXPORT_OF fes_gdrom_top_clock.in_clk
 add_interface fes_gdrom_reset reset sink
 set_interface_property fes_gdrom_reset EXPORT_OF fes_gdrom_top_reset.in_reset
-add_interface fes_gdrom_media avalon start
+add_interface fes_gdrom_media conduit end
 set_interface_property fes_gdrom_media EXPORT_OF subsys_periph.fes_gdrom_media
 """
     anchor = "save_system " + hps.tcl_word(project / "qsys_top.qsys") + "\n"
@@ -77,23 +79,23 @@ set_interface_property fes_gdrom_media EXPORT_OF subsys_periph.fes_gdrom_media
     nets = "".join(dreamcast.wire(name, spec) for name, spec in media.items())
     ports = {f"fes_gdrom_media_{name.removeprefix('gdrom_')}": name
              for name in media if name not in ("gdrom_clk", "gdrom_reset_n")}
-    ports.update(fes_gdrom_clk_clk="gdrom_clk", fes_gdrom_reset_reset_n="gdrom_reset_n",
-                 fes_gdrom_media_waitrequest="1'b0", fes_gdrom_media_response="2'b00")
+    ports.update(fes_gdrom_clk_clk="gdrom_clk", fes_gdrom_reset_reset_n="gdrom_reset_n")
     connection = "".join(f"    .{port}({net}),\n" for port, net in ports.items())
     return scanout.replace_once(top, "qsys_top soc_inst (\n", nets + "qsys_top soc_inst (\n" + connection)
 
 
 def verify_gdrom_route(project, hps):
     sopc = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
-    slave = "subsys_periph_fes_gdrom_cdc.s0"
-    routes = [c for c in sopc.findall("connection") if c.get("end") == slave]
-    if (len(routes) != 1 or routes[0].get("kind") != "avalon" or
-            routes[0].get("start") != "subsys_periph_pb_cpu_0.m0" or
-            int(routes[0].findtext("parameter[@name='baseAddress']/value") or "-1", 0) != 0x10400):
-        raise ValueError("Dreamcast GD-ROM LW bridge route differs")
+    for master, slave, offset in (
+            ("subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_gdrom_cdc.s0", 0x10400),
+            ("subsys_periph_fes_gdrom_cdc.m0", "subsys_periph_fes_gdrom_port.avs", 0)):
+        routes = [c for c in sopc.findall("connection") if c.get("end") == slave]
+        if (len(routes) != 1 or routes[0].get("kind") != "avalon" or routes[0].get("start") != master or
+                int(routes[0].findtext("parameter[@name='baseAddress']/value") or "-1", 0) != offset):
+            raise ValueError("Dreamcast GD-ROM LW bridge route differs")
     handoff = hps.verify_scanout_memory_handoff(project)
     regions = [r for r in handoff["peripheral_slave_map"] if r["base"] == 0x10400]
-    if (len(regions) != 1 or regions[0]["name"] != "subsys_periph.fes_gdrom_cdc.s0" or
+    if (len(regions) != 1 or regions[0]["name"] != "subsys_periph.fes_gdrom_port.avs" or
             regions[0]["span"] != 64):
         raise ValueError("Dreamcast GD-ROM HPS-visible range differs")
 
