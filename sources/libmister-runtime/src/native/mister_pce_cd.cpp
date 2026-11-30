@@ -484,9 +484,10 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 		}
 		return {};
 	}
-	// Use a single FIFO phase per raw sector, as the stock CD host does.
-	// Keep the verified two-sector boot burst for the cooked diagnostic.
-	const unsigned sectors = raw_fd_ >= 0 ? 1u : std::min(remaining_, 2u);
+	// Keep the raw stream paced per sector until the final burst. The
+	// stock FIFO can hold the final two sectors together, so completion
+	// does not depend on a separate drain event between those sectors.
+	const unsigned sectors = raw_fd_ >= 0 && remaining_ > 2 ? 1u : std::min(remaining_, 2u);
 	std::array<std::uint8_t, 2 * kPceCdSectorBytes> data{};
 	for (unsigned i = 0; i < sectors; ++i) {
 		if (!ReadSector(lba_ + i, false, data.data() + i * kPceCdSectorBytes))

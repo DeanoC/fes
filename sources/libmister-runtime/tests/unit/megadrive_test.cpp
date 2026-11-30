@@ -158,20 +158,21 @@ void TestPceRawDisc()
 {
 	constexpr unsigned sector = 2352;
 	constexpr unsigned offset = 16 + 3 * 12 + kPceCdBiosBytes;
-	std::vector<std::uint8_t> image(offset + 5 * sector);
+	std::vector<std::uint8_t> image(offset + 6 * sector);
 	const std::uint8_t header[] = {
 		'F', 'E', 'S', 'P', 'C', 'D', '2', 0,
-		3, 0, 0, 0, 5, 0, 0, 0,
+		3, 0, 0, 0, 6, 0, 0, 0,
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
-		3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+		4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
 	};
 	std::copy(std::begin(header), std::end(header), image.begin());
 	image[offset + sector + 16] = 0x52;
 	image[offset + 2 * sector + 16] = 0x32;
-	image[offset + 3 * sector] = 0x34;
-	image[offset + 3 * sector + 1] = 0x12;
-	image[offset + 4 * sector] = 0x56;
+	image[offset + 3 * sector + 16] = 0x43;
+	image[offset + 4 * sector] = 0x34;
+	image[offset + 4 * sector + 1] = 0x12;
+	image[offset + 5 * sector] = 0x56;
 	char path[] = "/tmp/fes-test-pce-disc-XXXXXX";
 	const auto fd = mkstemp(path);
 	assert(fd >= 0);
@@ -202,7 +203,7 @@ void TestPceRawDisc()
 	assert(cd->Poll(1, 100).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 
-	wire.cd_request = {3, 0x08, 0x0100, 2, 0, 0, 0, 0};
+	wire.cd_request = {3, 0x08, 0x0100, 3, 0, 0, 0, 0};
 	assert(cd->Poll(2, 100).ok());
 	assert(cd->Poll(18, 100).ok());
 	const auto& first = wire.requests[wire.requests.size() - 2];
@@ -212,7 +213,7 @@ void TestPceRawDisc()
 	wire.cd_request = {4, 0, 0, 0, 0, 0, 0, 2};
 	assert(cd->Poll(35, 100).ok());
 	const auto& second = wire.requests[wire.requests.size() - 2];
-	assert(second.size() == 1026 && second[1] == 0x8800 && second[2] == 0x32);
+	assert(second.size() == 2050 && second[1] == 0x9000 && second[2] == 0x32 && second[1026] == 0x43);
 	// A game can wait for status after consuming part of the final
 	// sector. No second drain event arrives in that case.
 	assert(cd->Poll(51, 100).ok());
