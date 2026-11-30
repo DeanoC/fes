@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -368,6 +369,102 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 
 	if len(mgr.Jobs()) != 5 || strings.TrimSpace(mgr.Jobs()[0].ID) == "" {
 		t.Fatalf("unexpected Jobs() list: %+v", mgr.Jobs())
+	}
+}
+
+func TestManagerRetryResumesPartialThemeDownload(t *testing.T) {
+	themeBytes := []byte(`{"name":"Paper Light","background":"#f4f0e8","highlight":"#235a46"}`)
+	sum := sha256.Sum256(themeBytes)
+	sha := hex.EncodeToString(sum[:])
+	var requests atomic.Int64
+	partialSent := make(chan struct{}, 1)
+	rangeSeen := make(chan string, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(themeBytes)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(themeBytes[:20])
+			w.(http.Flusher).Flush()
+			partialSent <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+
+		rangeHeader := r.Header.Get("Range")
+		rangeSeen <- rangeHeader
+		var offset int
+		if !strings.HasPrefix(rangeHeader, "bytes=") {
+			http.Error(w, "retry did not resume", http.StatusBadRequest)
+			return
+		}
+		if _, err := fmt.Sscanf(rangeHeader, "bytes=%d-", &offset); err != nil || offset <= 0 || offset >= len(themeBytes) {
+			http.Error(w, "invalid range", http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, len(themeBytes)-1, len(themeBytes)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(themeBytes[offset:])
+	}))
+	defer srv.Close()
+
+	workDir := t.TempDir()
+	mgr, err := New(Config{
+		Remote:    &corecatalog.RemoteClient{HTTPClient: srv.Client()},
+		ThemesDir: filepath.Join(t.TempDir(), "themes"),
+		WorkDir:   workDir,
+		Sources: []corecatalog.Source{{
+			ID: "test", BaseURL: srv.URL, Channel: "stable", Enabled: true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	themeEntry := corecatalog.ThemeV2{
+		ID: "paper-light", Title: "Paper Light", URL: "paper-light.json",
+		SHA256: sha, Size: int64(len(themeBytes)),
+	}
+	first, err := mgr.EnqueueTheme("test", themeEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-partialSent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first download did not reach its partial response")
+	}
+	progressDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(progressDeadline) {
+		if snap, ok := mgr.Job(first.ID); ok && snap.Downloaded >= 20 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if snap, _ := mgr.Job(first.ID); snap.Downloaded < 20 {
+		t.Fatalf("first download progress = %d, want at least 20 bytes", snap.Downloaded)
+	}
+	if !mgr.Cancel(first.ID) {
+		t.Fatal("expected partial theme download to cancel")
+	}
+	if canceled := waitForJob(t, mgr, first.ID); canceled.Phase != PhaseCanceled {
+		t.Fatalf("first theme job = %+v, want canceled", canceled)
+	}
+
+	retry, err := mgr.EnqueueTheme("test", themeEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready := waitForJob(t, mgr, retry.ID); ready.Phase != PhaseReady {
+		t.Fatalf("retried theme job = %+v, want ready", ready)
+	}
+	select {
+	case got := <-rangeSeen:
+		if got != "bytes=20-" {
+			t.Fatalf("retry Range = %q, want bytes=20-", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry did not issue a range request")
 	}
 }
 

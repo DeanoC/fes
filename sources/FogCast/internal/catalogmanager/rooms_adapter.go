@@ -111,6 +111,11 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		}
 		for _, cc := range compatCores {
 			c := cc.Core
+			origin, standing := "", ""
+			if st.Source.Official {
+				origin = string(c.Origin)
+				standing = string(c.Standing)
+			}
 			pkgID, installed := installedCores[c.CoreID]
 			updateAvail := false
 			if installed && c.Artifact.Kind == corecatalog.ArtifactFCore && c.Artifact.PackageID != "" && pkgID != c.Artifact.PackageID {
@@ -129,8 +134,8 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 				Description:        c.Description,
 				CoreClass:          string(c.CoreClass),
 				SystemGroup:        c.SystemGroup,
-				Origin:             string(c.Origin),
-				Standing:           string(c.Standing),
+				Origin:             origin,
+				Standing:           standing,
 				Version:            c.Version,
 				License:            c.License,
 				Size:               size,

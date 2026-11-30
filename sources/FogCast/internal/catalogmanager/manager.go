@@ -5,6 +5,8 @@ package catalogmanager
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -86,6 +88,11 @@ type jobEntry struct {
 	cancel context.CancelFunc
 }
 
+type stagingLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type Manager struct {
 	remote      *corecatalog.RemoteClient
 	cores       CoreInstaller
@@ -105,6 +112,9 @@ type Manager struct {
 	sources []SourceState
 	jobs    map[string]*jobEntry
 	closed  bool
+
+	stageMu    sync.Mutex
+	stageLocks map[string]*stagingLock
 }
 
 func New(cfg Config) (*Manager, error) {
@@ -145,6 +155,7 @@ func New(cfg Config) (*Manager, error) {
 		sem:         make(chan struct{}, conc),
 		sources:     states,
 		jobs:        make(map[string]*jobEntry),
+		stageLocks:  make(map[string]*stagingLock),
 	}, nil
 }
 
@@ -254,11 +265,11 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 		return JobSnapshot{}, fmt.Errorf("catalog manager: unknown source %q", sourceID)
 	}
 	return m.startJob(JobCore, sourceID, entry.CoreID, entry.Label, func(ctx context.Context, id string) error {
-		tmpDir, err := os.MkdirTemp(m.workDir, "core-*")
+		tmpDir, releaseStage, err := m.acquireStagingDir(JobCore, sourceID, entry.CoreID, coreArtifactDigest(entry))
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(tmpDir)
+		defer releaseStage()
 
 		archive, ins, err := m.remote.FetchAndWrapCore(ctx, src, entry, tmpDir, func(stage string, d, tot int64) {
 			phase := PhaseDownloading
@@ -291,8 +302,50 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 			return err
 		}
 		m.setJobPackageID(id, ins.PackageID)
+		_ = os.RemoveAll(tmpDir)
 		return nil
 	})
+}
+
+func coreArtifactDigest(entry corecatalog.CoreV2) string {
+	if entry.Artifact.Kind == corecatalog.ArtifactMiSTerRBFRecipe {
+		return entry.Artifact.RBFSHA256
+	}
+	return entry.Artifact.SHA256
+}
+
+func (m *Manager) acquireStagingDir(kind JobKind, sourceID, targetID, digest string) (string, func(), error) {
+	identity := sha256.Sum256([]byte(string(kind) + "\x00" + sourceID + "\x00" + targetID + "\x00" + digest))
+	key := hex.EncodeToString(identity[:])
+	dir := filepath.Join(m.workDir, "downloads", key)
+
+	m.stageMu.Lock()
+	if m.stageLocks == nil {
+		m.stageLocks = make(map[string]*stagingLock)
+	}
+	lock := m.stageLocks[key]
+	if lock == nil {
+		lock = &stagingLock{}
+		m.stageLocks[key] = lock
+	}
+	lock.refs++
+	m.stageMu.Unlock()
+
+	lock.mu.Lock()
+	release := func() {
+		lock.mu.Unlock()
+		m.stageMu.Lock()
+		lock.refs--
+		if lock.refs == 0 {
+			delete(m.stageLocks, key)
+		}
+		m.stageMu.Unlock()
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		release()
+		return "", nil, fmt.Errorf("catalog manager: create download staging directory: %w", err)
+	}
+	return dir, release, nil
 }
 
 // EnqueueLocalRBF matches raw .rbf bytes against known mister-rbf-recipe
@@ -345,11 +398,11 @@ func (m *Manager) EnqueueRoom(sourceID string, room corecatalog.RoomV2) (JobSnap
 		return JobSnapshot{}, fmt.Errorf("catalog manager: unknown source %q", sourceID)
 	}
 	return m.startJob(JobRoom, sourceID, room.ID, room.Title, func(ctx context.Context, id string) error {
-		tmpDir, err := os.MkdirTemp(m.workDir, "room-*")
+		tmpDir, releaseStage, err := m.acquireStagingDir(JobRoom, sourceID, room.ID, room.SHA256)
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(tmpDir)
+		defer releaseStage()
 
 		zipPath := filepath.Join(tmpDir, room.ID+".zip")
 		err = m.remote.DownloadBlob(ctx, src.ResolvedBaseURL(), room.URL, room.SHA256, room.Size, zipPath, func(d, tot int64) {
@@ -360,6 +413,9 @@ func (m *Manager) EnqueueRoom(sourceID string, room corecatalog.RoomV2) (JobSnap
 		}
 		m.updateJobProgress(id, PhaseInstalling, room.Size, room.Size)
 		_, err = rooms.Install(m.roomsDir, zipPath)
+		if err == nil {
+			_ = os.RemoveAll(tmpDir)
+		}
 		return err
 	})
 }
@@ -374,11 +430,11 @@ func (m *Manager) EnqueueTheme(sourceID string, th corecatalog.ThemeV2) (JobSnap
 		return JobSnapshot{}, fmt.Errorf("catalog manager: unknown source %q", sourceID)
 	}
 	return m.startJob(JobTheme, sourceID, th.ID, th.Title, func(ctx context.Context, id string) error {
-		tmpDir, err := os.MkdirTemp(m.workDir, "theme-*")
+		tmpDir, releaseStage, err := m.acquireStagingDir(JobTheme, sourceID, th.ID, th.SHA256)
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(tmpDir)
+		defer releaseStage()
 
 		urlPath := th.URL
 		if parsed, err := url.Parse(th.URL); err == nil {
@@ -401,6 +457,9 @@ func (m *Manager) EnqueueTheme(sourceID string, th corecatalog.ThemeV2) (JobSnap
 			return err
 		}
 		_, err = theme.InstallTheme(m.themesDir, th.ID, data, ext)
+		if err == nil {
+			_ = os.RemoveAll(tmpDir)
+		}
 		return err
 	})
 }

@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,30 @@ import (
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/localcores"
 )
+
+type signalingLocalCores struct {
+	cores   []localcores.Core
+	started chan struct{}
+}
+
+func (f *signalingLocalCores) List(context.Context) ([]localcores.Core, error) {
+	f.started <- struct{}{}
+	return append([]localcores.Core(nil), f.cores...), nil
+}
+
+type gatedCatalogService struct {
+	*fakeCatalogSvc
+	release <-chan struct{}
+}
+
+func (f *gatedCatalogService) Snapshot(ctx context.Context, refresh bool) (CatalogSnapshot, error) {
+	select {
+	case <-f.release:
+		return f.fakeCatalogSvc.Snapshot(ctx, refresh)
+	case <-ctx.Done():
+		return CatalogSnapshot{}, ctx.Err()
+	}
+}
 
 func TestConsoleRoomWindowedGridListJumpAndFilters(t *testing.T) {
 	var games []hostclient.Game
@@ -123,14 +148,17 @@ func TestConsoleRoomSaturnBIOSAndEditionPickerAndEmptyFolders(t *testing.T) {
 	})
 
 	// Wait for windowed game list to render alongside the synthetic BIOS entry, then move right to NiGHTS.
-	stepUntil(t, r, func(f Frame) bool {
+	f := stepUntil(t, r, func(f Frame) bool {
 		return strings.Contains(frameText(f), "NiGHTS into Dreams")
 	})
 	r.Input("right")
 	stepUntil(t, r, func(Frame) bool {
 		return r.Destination().Kind == KindGame && r.Destination().GameID == "sat-nights"
 	})
-	f := r.Step(time.Now())
+	f = r.Step(time.Now())
+	if !strings.Contains(frameText(f), "Core supports battery SRAM") {
+		t.Fatalf("expected core capability wording, got %q", frameText(f))
+	}
 	if !strings.Contains(frameText(f), "2 editions") {
 		t.Fatalf("expected '2 editions' badge, got %q", frameText(f))
 	}
@@ -157,4 +185,48 @@ func TestConsoleRoomSaturnBIOSAndEditionPickerAndEmptyFolders(t *testing.T) {
 	stepUntil(t, empty, func(f Frame) bool {
 		return strings.Contains(frameText(f), "Genesis, MegaDrive, MD")
 	})
+}
+
+func TestConsoleCatalogCompatibilityDoesNotBlockInstalledKitCore(t *testing.T) {
+	local := &signalingLocalCores{
+		cores: []localcores.Core{{
+			CoreID: "mister.saturn", PackageID: coreZXID,
+			Name: "Installed Saturn", Launchable: true,
+		}},
+		started: make(chan struct{}, 1),
+	}
+	releaseCatalog := make(chan struct{})
+	catalog := &gatedCatalogService{
+		fakeCatalogSvc: &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{{
+			SourceID: "official", CoreID: "mister.saturn", System: "saturn",
+			Label: "Published Saturn", SupportsSaves: true, RequiresMedia: false,
+			SystemMenuLabel: "Start Sega Saturn System Menu", Status: "incompatible-runtime",
+			Installed: true, InstalledPackageID: coreZXID,
+		}}}},
+		release: releaseCatalog,
+	}
+	r := newRoom(t, examplePack(t, "example.console"), Options{
+		Local: local, Catalog: catalog, InitialCoreID: "mister.saturn",
+		Width: 1280, Height: 720,
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-local.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("kit core inventory did not start")
+	}
+	stepUntil(t, r, func(Frame) bool {
+		d := r.Destination()
+		return d.Kind == KindCore && d.CoreLaunchable && d.PackageID == coreZXID
+	})
+	close(releaseCatalog)
+	stepUntil(t, r, func(Frame) bool {
+		d := r.Destination()
+		return d.Kind == KindCore && d.Kicker == "Published Saturn"
+	})
+	if d := r.Destination(); !d.CoreLaunchable || d.PackageID != coreZXID {
+		t.Fatalf("catalog status blocked installed kit package: %+v", d)
+	}
 }

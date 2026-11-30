@@ -1,7 +1,6 @@
 package systems
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,38 +89,4 @@ func MatchExistingFolders(rootDir string, system protocol.System, extra []string
 		}
 	}
 	return matched
-}
-
-// SaveDir binds battery SRAM / save-memory storage to the logical system ID,
-// never to an individual core_id so swapping e.g. mister.gameboy -> fes.gameboy
-// preserves every save file automatically.
-func SaveDir(savesRoot string, system protocol.System) (string, error) {
-	if strings.TrimSpace(savesRoot) == "" {
-		return "", fmt.Errorf("saves root is required")
-	}
-	sys := strings.TrimSpace(string(system))
-	if !safeSegment(sys) {
-		return "", fmt.Errorf("invalid system id %q", system)
-	}
-	return filepath.Join(filepath.Clean(savesRoot), sys), nil
-}
-
-// SavePath returns the system-bound battery SRAM file path for gameID.
-func SavePath(savesRoot string, system protocol.System, gameID string) (string, error) {
-	dir, err := SaveDir(savesRoot, system)
-	if err != nil {
-		return "", err
-	}
-	gid := strings.TrimSpace(gameID)
-	if !safeSegment(gid) {
-		return "", fmt.Errorf("invalid game id %q", gameID)
-	}
-	return filepath.Join(dir, gid+".sav"), nil
-}
-
-func safeSegment(v string) bool {
-	if v == "" || v == "." || v == ".." {
-		return false
-	}
-	return !strings.ContainsAny(v, `/\`) && !strings.Contains(v, "..")
 }

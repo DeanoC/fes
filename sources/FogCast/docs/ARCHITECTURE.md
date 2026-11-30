@@ -5175,11 +5175,17 @@ isolates cached manifests per `sources/<source_id>/<channel>`, and checks full
 programming profile, ABI, and required interfaces) on downloaded `.fcore`
 archives alongside SHA-256 and byte-size checks on every blob. `WrapMiSTerRBF`
 and `MatchLocalRBF` wrap verified MiSTer `.rbf` files into Format-2 `.fcore`
-archives for install into the durable package store.
+archives for install into the durable package store. Tenfoot presents catalog
+origin and standing claims only when their configured source is marked
+official; other signed publishers cannot assign themselves FES provenance.
 
 `internal/catalogmanager` coordinates source refreshes and bounded background
 installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
-`rooms.CatalogService`. In native builds (`!wasip1 && !tamago`),
+`rooms.CatalogService`. Downloads use a stable staging directory keyed by
+source, item and digest, retaining partial bytes across failed or canceled
+jobs so HTTPS retries can resume; successful installs remove their staging
+files.
+In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`), uploading core
 archives to the host via `hostclient.Client.ImportCorePackage`

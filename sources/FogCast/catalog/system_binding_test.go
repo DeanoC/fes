@@ -11,10 +11,10 @@ import (
 	"github.com/DeanoC/FogCast/protocol"
 )
 
-// TestSystemBoundLibraryAndSavesSurviveCoreSwap verifies that ROM catalog
-// entries, GameIDs, windowed queries, and battery SRAM save paths bind to
-// the logical system ID (e.g. "gb") rather than any specific core_id.
-func TestSystemBoundLibraryAndSavesSurviveCoreSwap(t *testing.T) {
+// TestSystemBoundLibrarySurvivesCoreSwap verifies that ROM catalog entries
+// and GameIDs bind to the logical system ID (e.g. "gb") rather than any
+// specific core_id.
+func TestSystemBoundLibrarySurvivesCoreSwap(t *testing.T) {
 	ctx := context.Background()
 	store := openStore(t)
 	romsRoot := t.TempDir()
@@ -48,18 +48,4 @@ func TestSystemBoundLibraryAndSavesSurviveCoreSwap(t *testing.T) {
 		t.Fatalf("game = %+v", win.Games[0])
 	}
 
-	// Simulate swapping core_id from "mister.gameboy" to "fes.gameboy":
-	// system-bound SavePath and catalog GameID are completely invariant.
-	savesRoot := t.TempDir()
-	saveUnderMiSTer, err := systems.SavePath(savesRoot, win.Games[0].System, win.Games[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	saveUnderFES, err := systems.SavePath(savesRoot, protocol.SystemGameBoy, gid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saveUnderMiSTer != saveUnderFES {
-		t.Fatalf("save paths diverged: %q vs %q", saveUnderMiSTer, saveUnderFES)
-	}
 }

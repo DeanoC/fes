@@ -257,12 +257,14 @@ local function fetch_window(opts)
 end
 
 local function load_core_metadata()
+  local kit_package_id = ""
   if kit and kit.cores then
     kit.cores(function(rows, err)
       if err or not rows then return end
       for _, c in ipairs(rows) do
         if c.core_id == core_id then
-          meta.package_id = c.package_id or ""
+          kit_package_id = c.package_id or ""
+          meta.package_id = kit_package_id
           meta.launchable = c.launchable == true
           if c.name and c.name ~= "" then meta.label = c.name end
           publish_destination()
@@ -288,7 +290,9 @@ local function load_core_metadata()
           end
           if c.installed and c.installed_package_id and c.installed_package_id ~= "" then
             meta.package_id = c.installed_package_id
-            meta.launchable = (c.status == "ready")
+            if kit_package_id ~= "" and kit_package_id ~= c.installed_package_id then
+              meta.launchable = false
+            end
           end
           publish_destination()
           return
@@ -580,7 +584,7 @@ local function draw_hero(x, y, w, h, item)
     ty = ty + 24
   end
   if meta.supports_saves then
-    draw_text("Battery SRAM saves active", x + 16, ty, 14, { color = C.accent, max_w = w - 32 })
+    draw_text("Core supports battery SRAM", x + 16, ty, 14, { color = C.accent, max_w = w - 32 })
     ty = ty + 22
   end
   if (item.variant_count or 1) > 1 then

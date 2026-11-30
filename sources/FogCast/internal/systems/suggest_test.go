@@ -33,30 +33,3 @@ func TestMatchExistingFoldersCaseInsensitive(t *testing.T) {
 		t.Fatalf("expected empty slice for missing root, got %v", none)
 	}
 }
-
-func TestSaveDirAndPathBindToSystemAndRejectTraversal(t *testing.T) {
-	root := t.TempDir()
-	p, err := SavePath(root, protocol.SystemGameBoy, "gb-links-awakening-a1b2c3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := filepath.Join(root, "gb", "gb-links-awakening-a1b2c3.sav")
-	if p != want {
-		t.Fatalf("SavePath = %q, want %q", p, want)
-	}
-	for _, tc := range []struct {
-		sys  protocol.System
-		game string
-	}{
-		{"", "ok"},
-		{"../gb", "ok"},
-		{"gb/sub", "ok"},
-		{"gb", ""},
-		{"gb", "../escape"},
-		{"gb", "a\\b"},
-	} {
-		if _, err := SavePath(root, tc.sys, tc.game); err == nil {
-			t.Fatalf("expected error for (%q, %q)", tc.sys, tc.game)
-		}
-	}
-}

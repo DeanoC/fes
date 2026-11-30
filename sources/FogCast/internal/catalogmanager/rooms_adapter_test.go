@@ -217,3 +217,58 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 		t.Fatalf("RemoveCore: %v", err)
 	}
 }
+
+func TestRoomsAdapterShowsOriginAndStandingOnlyForConfiguredTrustedSource(t *testing.T) {
+	idx := corecatalog.IndexV2{
+		PublisherID: "org.fes.official",
+		Cores: []corecatalog.CoreV2{{
+			CoreID: "fes.pong", System: "pong", FamilyID: "pong", Label: "Pong",
+			CoreClass: corecatalog.ClassConsole,
+			Origin:    corecatalog.OriginFESNative, Standing: corecatalog.StandingTier1,
+			Compatibility: corecatalog.CompatibilityV2{
+				Platform: "de10_nano", ProgrammingProfile: "fes-gp-v1",
+				ABI: corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+			},
+		}},
+	}
+	caps := corecatalog.RuntimeCapabilities{
+		Platform: "de10_nano", ProgrammingProfiles: []string{"fes-gp-v1"},
+		ABIs: []corecatalog.ABIContract{{ID: "fes.application", Major: 1, Minor: 0}},
+	}
+	for _, tc := range []struct {
+		name     string
+		official bool
+		want     bool
+	}{
+		{name: "configured trusted source", official: true, want: true},
+		{name: "untrusted publisher claim", official: false, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := &Manager{
+				sources: []SourceState{{
+					Source: corecatalog.Source{ID: "source", Label: "Source", Official: tc.official, Enabled: true},
+					Index:  &idx,
+				}},
+				jobs: map[string]*jobEntry{},
+			}
+			adapter := &RoomsAdapter{
+				Manager: mgr,
+				Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+					return caps, nil
+				},
+			}
+			snap, err := adapter.Snapshot(context.Background(), false)
+			if err != nil || len(snap.Cores) != 1 {
+				t.Fatalf("Snapshot = %+v, %v", snap, err)
+			}
+			core := snap.Cores[0]
+			if tc.want {
+				if core.Origin != string(corecatalog.OriginFESNative) || core.Standing != string(corecatalog.StandingTier1) {
+					t.Fatalf("trusted provenance = origin %q standing %q", core.Origin, core.Standing)
+				}
+			} else if core.Origin != "" || core.Standing != "" {
+				t.Fatalf("untrusted provenance was displayed: origin %q standing %q", core.Origin, core.Standing)
+			}
+		})
+	}
+}
