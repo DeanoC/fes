@@ -161,7 +161,7 @@ differently; they do not show a write fault on the kits.
 ## The sealed package: checkpoint replay (gates written before the replay)
 
 Deano chose this next (30 November 2026). The package that passes on Kits A
-and B at this commit's parent is `f85abf29` (BUILD_ID `98a3cdb2…`, `core.rbf`
+and B with the row-compare change (#2512) is `f85abf29` (BUILD_ID `98a3cdb2…`, `core.rbf`
 `fe61aa92…`, #2512). Its routed checkpoint is retained, so its read window
 can be measured without a kit or a new build.
 
@@ -194,3 +194,52 @@ R3. **The constraint bites.** Raising the input max by the worst read setup
 R4. **Window.** With zero board flight, under the model as stated, read
     setup and hold are both ≥ 0 for the kept binding. The tolerated C + R
     interval is reported either way.
+
+### Replay results
+
+`replay_sealed.py` ran every run below in one pass; its receipt, constraints
+and logs are in [replay/](replay/). The Quartus input-buffer figures are in
+`ibuf.json` (`ibuf.tcl`).
+
+| Gate | Result |
+| --- | --- |
+| R1. Replay integrity | **pass**: all five runs emit `fe61aa92…` with final analogue timing. The baseline, with the recipe's SDC and no IO delays, gives the seal's 102.16 / 267.09 / 81.20 MHz |
+| R2. Coverage | **pass**: 16 of 16 DQ read paths have setup and hold checks |
+| R3. The constraint bites | **pass**: input max 3.904 to 7.143 ns moves the worst read setup from +3.139 to −0.100 ns |
+| R4. Window, under the model | **fail**: worst read setup +3.139 ns, worst read hold −5.281 ns, so no round trip satisfies both |
+
+The forwarded clock reaches `SDRAM_CLK` 1.245 to 6.787 ns after the memory
+clock's falling edge. The early bound is the profile's zero early bound on
+the 5.38 ns mux-to-pad arc; the late bound is that arc plus the routed clock.
+That 5.542 ns spread falls entirely on read hold.
+
+**Outside the model**, with the clock's early bound set to its late bound
+(input min −0.164 ns instead of −5.706 ns), the worst read hold is +0.261 ns
+and setup +3.139 ns. The shipped package's read then tolerates a round-trip
+flight of −0.261 to +3.139 ns, which contains 0 to 2 ns. This is not a model
+result: the fork gives no correlated early bound for the clock pad, and its
+analogue model is slow-corner only. On the Quartus fit, read hold needs 1.27
+to 1.95 ns more round trip at the fast corners than at the slow ones (4.034
+and 4.288 against 5.557 and 5.982 ns). A shift like that would turn +0.261 ns
+of hold into a failure at a fast corner, so the shipped package's fast-corner
+hold is not established.
+
+Side effect: switching IO delays on changes internal timing in the same
+checkpoint (memory clock 102.16 to 99.44 MHz, pixel 81.20 to 79.63 MHz, with
+the RBF byte-identical). The fork takes routed rather than predicted delays
+for some arcs when `timing/io_delays` is set (`common/kernel/timing.cc`
+line 425, `mistral/critical_cohort_model.cc` line 175). Only the read endpoints
+above are used from those runs.
+
+### What the two flows say together
+
+- On the shipped nextpnr package, the DQ capture registers are in the fabric
+  behind a routed path, and under a correlated clock the slow-corner read
+  window contains the PHY's sample with about 0.26 ns of hold margin at zero
+  flight. On the Quartus fit, with pad capture, the same RTL samples 4.0 ns
+  past the hold. So `BOARD_RETURN_PS` = 10.75 ns, set from kit results on
+  nextpnr packages, describes those packages' routes as well as the board.
+  One value does not fit both flows, and a reroute can move it.
+- Neither flow establishes the read window at all corners. The nextpnr
+  result rests on an assumption outside the model, and its hold margin is
+  thin.
