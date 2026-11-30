@@ -91,14 +91,14 @@ A cell is sealed only when its exact package SHA-256 is recorded with an in-repo
 
 | Machine | DE25 state | Issues |
 | --- | --- | --- |
-| ZX81 family | builds: `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500` | #2262, #1568, #1875 |
+| ZX81 family | sealed: `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500` | #2262, #1568, #1875 |
 | Spectrum family | builds: `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon` | #2042, #2262 |
 | Atari ST | kit-accepted: `fes.atari-st` | #2042 |
 | C64 | builds: `fes.c64` | #2262 |
 | PC/XT | sealed: `fes.pcxt-dos` | #2182 |
 | pc386 | kit-accepted: `fes.pc386` | #2029, #2245 |
 
-- **ZX81 family.** Proven on Kit D25: MENU and ZX81 baseline promotion; launch, F12 to the media selector, Stop and verified restore (`docs/validation/2026-11-16-de25-kit-parity/`). Missing for tier 1: a Kit D25 run of the ZX80, TS1000 and TS1500 packages, which `build_zx81_package.py --model` now builds; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions.
+- **ZX81 family.** Proven on Kit D25: exact-main (`ca42c480`) Quartus Pro 26.3 packages for all four models, built after the HDMI timing fix (#2481), passed the lifecycle smoke and conformance on Kit D25 at main `13eff0c0`: ZX81, TS1000 and TS1500 load a `.p` tape, SAVE a BASIC program to the shelf, and load and list it after Stop and relaunch; the ZX80 loads a `.o` tape selected as the entry's cassette, again after relaunch. Boot screens checked, restore verified, and no black frame in 121 stills (#2453) (`docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/`). Earlier: MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`). Missing for tier 1: the ZX81 game corpus with EightyOne as the reference (`docs/plans/zx81-game-corpus.md`), which kit acceptance needs. Zon X and 16K carts wait on expansions.
 - **Spectrum family.** Proven on Kit D25: 48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046). Missing for tier 1: keyboard input on the +3 and Pentagon; the Pentagon ROM in the HILQ firmware table; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus.
 - **Atari ST.** Proven on Kit D25: exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`). Missing for tier 1: a long board SDRAM run, which waits on F6; the audio-clock review (F5).
 - **C64.** Proven on Kit D25: HDMI frame and D64 mount (#2234). Missing for tier 1: typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review.
