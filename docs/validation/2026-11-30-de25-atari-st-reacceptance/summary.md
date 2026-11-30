@@ -105,7 +105,8 @@ The players, scripts and disks are those of the
     same session in 14.7 s and 16.1 s. Each launch then had 11 minutes of
     play with the enemies moving, and the score went to 50.
   - `R1` launch 1 shows the same prompt, an insert accepted in 15.0 s, and
-    3.5 minutes of play before the recorder failed.
+    3.5 minutes of play before the recorder failed. The receipt records `R1` as partial for this
+    case; `R2` carries it.
 
 ## Black frames (#2453)
 
@@ -113,7 +114,8 @@ A frame counts as black when its peak luma is 7 or below, the rule on
 [#2453](https://github.com/DeanoC/fes/issues/2453).
 [`kit/blackcount.sh`](kit/blackcount.sh) counts every still: the smoke,
 conformance and hold grabs. It also counts every frame of every hold
-recording. [`kit/blackclass.py`](kit/blackclass.py) splits the black runs in
+recording. A capture ffmpeg cannot read fails the count; all 323 stills and
+every recording here were read. [`kit/blackclass.py`](kit/blackclass.py) splits the black runs in
 each recording two ways:
 - runs within 600 frames of a run of 60 or more frames, which is a launch or
   Stop;

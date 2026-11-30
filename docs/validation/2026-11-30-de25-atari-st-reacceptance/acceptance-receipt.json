@@ -58,7 +58,7 @@
       "disk_differs_only_in": "FES1528.SAV directory time byte"
     },
     "terramex_swap": {
-      "R1": "PASS (launch 1 seen; recorder crash, see summary)",
+      "R1": "PARTIAL: launch 1 swap and 3.5 min of play seen, then the recorder failed; R2 carries the case",
       "R2": "PASS",
       "insert_seconds": {
         "R1": [
