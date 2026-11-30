@@ -9,7 +9,9 @@ module fes_zx81_core #(
     parameter HPS_DDR_WINDOW = 1,
     parameter FIRMWARE_INIT = "",
     parameter integer CLOCK_NUMERATOR = 1625,
-    parameter integer CLOCK_DENOMINATOR = 13056
+    parameter integer CLOCK_DENOMINATOR = 13056,
+    // Override on DE25: a generic 0x4000 .p wraps into RAM at tape_addr+8.
+    parameter [31:0] UNIT0_MAX = `FES_COMPUTER_ZX81_TAPE_MAX_BYTES
 ) (
     input wire clk_sys, pixel_clk, reset_hold,
     input wire [31:0] gpo,
@@ -64,7 +66,7 @@ module fes_zx81_core #(
 `endif
         .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(HPS_DDR_WINDOW), .MEDIA_AW(14),
         .UNIT0_MIN(`FES_COMPUTER_ZX81_TAPE_MIN_BYTES),
-        .UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES)
+        .UNIT0_MAX(UNIT0_MAX)
     ) gp_mailbox (
         .clk(clk_sys), .gpo(gpo), .build_id(BUILD_ID), .gpi(gpi),
         .exec_reset(exec_reset), .keyboard_rows(keyboard_rows),

@@ -14,6 +14,14 @@ from scripts.affected import native_compatibility_input
 
 
 class AffectedTests(unittest.TestCase):
+    def test_video_read_observer_selects_software_without_core_simulations(self):
+        result = plan(['sources/misteross/tools/audit_video_part_reads.py'])
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+        # Only this exact diagnostic is exempt; unknown tools stay broad.
+        unknown = plan(['sources/misteross/tools/audit_video_part_reads_extra.py'])
+        self.assertEqual(set(unknown['cores']), set(CORES))
+
     def test_identity_report_selects_software_without_core_simulations(self):
         result = plan(['sources/misteross/tools/identity.py'])
         self.assertTrue(result['lanes']['fpga'])

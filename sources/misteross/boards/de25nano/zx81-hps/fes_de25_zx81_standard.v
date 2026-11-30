@@ -2,6 +2,9 @@
 // Standard FES machine with the DE25 atomic control and allocated display path.
 // Board integration supplies qualified clocks, HDMI serialization, memory
 // crossing/guard and expansion placement. No Cyclone V primitive belongs here.
+`include "generated/fes_de25_computer.vh"
+`include "fes_computer.vh"
+
 module fes_de25_zx81_standard #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter EXPANSION_SOCKET = 1,
@@ -88,7 +91,16 @@ module fes_de25_zx81_standard #(
     );
     fes_zx81_core #(.BUILD_ID(BUILD_ID), .EXPANSION_SOCKET(EXPANSION_SOCKET),
         .HPS_DDR_WINDOW(0), .FIRMWARE_INIT(FIRMWARE_INIT),
-        .CLOCK_NUMERATOR(13), .CLOCK_DENOMINATOR(200)) core (
+        .CLOCK_NUMERATOR(13), .CLOCK_DENOMINATOR(200),
+`ifdef ZX81_MODEL_ZX80
+`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES
+`error "FES_COMPUTER_ZX81_TAPE_MAX_BYTES is not defined; UNIT0_MAX would underflow"
+`endif
+        .UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1)
+`else
+        .UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)
+`endif
+    ) core (
         .clk_sys(clk_sys), .pixel_clk(pixel_clk),
         .reset_hold(core_reset_hold),
         .gpo(gpo), .gpi(gpi), .exec_reset(exec_reset), .machine_video(machine_video),

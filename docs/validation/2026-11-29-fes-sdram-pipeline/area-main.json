@@ -1,0 +1,365 @@
+{
+ "yosys": "Yosys 0.70+ (git sha1 d273c1cb7, Release, GNU /usr/bin/c++ 14.2.0) [github.com/DeanoC/yosys at HEAD]",
+ "source": "/tmp/claude-1000/-home-deano-fes--claude-worktrees-sdram-ddr-controller-tester-864793/120a30f6-b93d-4eb4-87af-c26a999d939a/scratchpad/main_fes_sdram.v",
+ "configs": {
+  "de10-open-bl1": {
+   "params": {
+    "CLK_PS": 7000,
+    "CAS": 3,
+    "CS_COUNT": 2,
+    "CS_BROADCAST": 0,
+    "DQM_ON_ADDR": 1,
+    "T_RCD_PS": 21000,
+    "T_RP_PS": 21000,
+    "T_RC_PS": 63000,
+    "T_RRD_PS": 14000,
+    "T_WR_PS": 14000,
+    "T_RFC_PS": 63000,
+    "T_MRD_PS": 14000,
+    "T_MRD_CK": 0
+   },
+   "runs": [
+    {
+     "k": 0,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 1,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 2,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 3,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 4,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 5,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 6,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 7,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 8,
+     "luts": 693,
+     "ffs": 383
+    },
+    {
+     "k": 9,
+     "luts": 693,
+     "ffs": 383
+    }
+   ],
+   "luts_max": 693,
+   "ffs_max": 383,
+   "luts_median": 693.0,
+   "ffs_median": 383.0
+  },
+  "de10-open-bl4": {
+   "params": {
+    "CLK_PS": 7000,
+    "CAS": 3,
+    "BURST": 4,
+    "CS_COUNT": 2,
+    "CS_BROADCAST": 0,
+    "DQM_ON_ADDR": 1,
+    "T_RCD_PS": 21000,
+    "T_RP_PS": 21000,
+    "T_RC_PS": 63000,
+    "T_RRD_PS": 14000,
+    "T_WR_PS": 14000,
+    "T_RFC_PS": 63000,
+    "T_MRD_PS": 14000,
+    "T_MRD_CK": 0
+   },
+   "runs": [
+    {
+     "k": 0,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 1,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 2,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 3,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 4,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 5,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 6,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 7,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 8,
+     "luts": 801,
+     "ffs": 637
+    },
+    {
+     "k": 9,
+     "luts": 801,
+     "ffs": 637
+    }
+   ],
+   "luts_max": 801,
+   "ffs_max": 637,
+   "luts_median": 801.0,
+   "ffs_median": 637.0
+  },
+  "de10-close-bl1": {
+   "params": {
+    "CLK_PS": 7000,
+    "CAS": 3,
+    "OPEN_ROW": 0,
+    "BANK_LOW": 1,
+    "CS_COUNT": 2,
+    "CS_BROADCAST": 0,
+    "DQM_ON_ADDR": 1,
+    "T_RCD_PS": 21000,
+    "T_RP_PS": 21000,
+    "T_RC_PS": 63000,
+    "T_RRD_PS": 14000,
+    "T_WR_PS": 14000,
+    "T_RFC_PS": 63000,
+    "T_MRD_PS": 14000,
+    "T_MRD_CK": 0
+   },
+   "runs": [
+    {
+     "k": 0,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 1,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 2,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 3,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 4,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 5,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 6,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 7,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 8,
+     "luts": 552,
+     "ffs": 279
+    },
+    {
+     "k": 9,
+     "luts": 552,
+     "ffs": 279
+    }
+   ],
+   "luts_max": 552,
+   "ffs_max": 279,
+   "luts_median": 552.0,
+   "ffs_median": 279.0
+  },
+  "de25-open-bl1": {
+   "params": {
+    "CLK_PS": 7500,
+    "CAS": 3,
+    "CS_COUNT": 2,
+    "CS_BROADCAST": 1,
+    "INIT_CKE_LOW": 0,
+    "EMRS": 1,
+    "T_RCD_PS": 22500,
+    "T_RP_PS": 22500,
+    "T_RAS_PS": 45000,
+    "T_RC_PS": 67500,
+    "T_RRD_PS": 15000,
+    "T_INIT_PS": 100000000
+   },
+   "runs": [
+    {
+     "k": 0,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 1,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 2,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 3,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 4,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 5,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 6,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 7,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 8,
+     "luts": 645,
+     "ffs": 375
+    },
+    {
+     "k": 9,
+     "luts": 645,
+     "ffs": 375
+    }
+   ],
+   "luts_max": 645,
+   "ffs_max": 375,
+   "luts_median": 645.0,
+   "ffs_median": 375.0
+  },
+  "one-chip-close-bl1-100mhz": {
+   "params": {
+    "CLK_PS": 10000,
+    "CAS": 2,
+    "OPEN_ROW": 0,
+    "BANK_LOW": 1,
+    "CS_COUNT": 1
+   },
+   "runs": [
+    {
+     "k": 0,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 1,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 2,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 3,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 4,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 5,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 6,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 7,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 8,
+     "luts": 385,
+     "ffs": 241
+    },
+    {
+     "k": 9,
+     "luts": 385,
+     "ffs": 241
+    }
+   ],
+   "luts_max": 385,
+   "ffs_max": 241,
+   "luts_median": 385.0,
+   "ffs_median": 241.0
+  }
+ }
+}

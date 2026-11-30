@@ -2385,9 +2385,9 @@
         "label": "ZX81 family",
         "cells": {
           "fes.zx81": "builds",
-          "fes.zx80": "none",
-          "fes.ts1000": "none",
-          "fes.ts1500": "none"
+          "fes.zx80": "builds",
+          "fes.ts1000": "builds",
+          "fes.ts1500": "builds"
         },
         "issues": [
           2262,
@@ -2395,7 +2395,7 @@
           1875
         ],
         "proven": "MENU and ZX81 baseline promotion; launch, F12 to the media selector, Stop and verified restore (`docs/validation/2026-11-16-de25-kit-parity/`).",
-        "missing": "ZX80, TS1000 and TS1500 models in the DE25 producer and `kDe25StandardCores`; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions."
+        "missing": "a Kit D25 run of the ZX80, TS1000 and TS1500 packages, which `build_zx81_package.py --model` now builds; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions."
       },
       {
         "label": "Spectrum family",

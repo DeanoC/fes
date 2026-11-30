@@ -15,6 +15,12 @@ var uiStyles string
 //go:embed ui_metadata.js
 var uiMetadata string
 
+//go:embed ui_app_model.js
+var uiAppModel string
+
+//go:embed ui_app_controller.js
+var uiAppController string
+
 //go:embed ui_app.js
 var uiApp string
 
@@ -32,7 +38,7 @@ func assembleUI() string {
 		"{{FOGCAST_METADATA}}":     "<script>" + uiMetadata + "</script>",
 		"{{FOGCAST_STORAGE}}":      "<script>" + uiStorage + "</script>",
 		"{{FOGCAST_CORE_LIBRARY}}": "<script>" + uiCoreLibrary + "</script>",
-		"{{FOGCAST_APP}}":          "<script>globalThis.FogCastPresentationEnabled = true;globalThis.FogCastPrefetchVisibleCovers = true;globalThis.FogCastConnectionPollingEnabled = true;</script><script>" + uiApp + "</script>",
+		"{{FOGCAST_APP}}":          "<script>globalThis.FogCastPresentationEnabled = true;globalThis.FogCastPrefetchVisibleCovers = true;globalThis.FogCastConnectionPollingEnabled = true;</script><script>" + uiAppModel + "</script><script>" + uiAppController + "</script><script>" + uiApp + "</script>",
 	}
 	result := uiShell
 	for placeholder, asset := range assets {

@@ -42,7 +42,7 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | splash / idle | Firmware | OSS | — | HDMI | [README](../sources/misteross/cores/fes-splash/README.md) |
 | `fes.pong` | Stale | OSS | — | pad, HDMI | [cores](../sources/misteross/docs/cores.md) |
 | `fes.ramtest` | Current | OSS | Quartus | pad, HDMI | [README](../sources/misteross/cores/fes-ramtest/README.md) |
-| ZX81 (ZX81, ZX80, TS1000, TS1500) | Current | Quartus | Quartus (fes.zx81 only) | tape, keys, HDMI | [cores](../sources/misteross/docs/cores.md) |
+| ZX81 (ZX81, ZX80, TS1000, TS1500) | Current | Quartus | Quartus | tape, keys, HDMI | [cores](../sources/misteross/docs/cores.md) |
 | `fes.coleco` | Aging | OSS | — | cart, pad, HDMI | [README](../sources/misteross/cores/fes-coleco/README.md) |
 | `fes.sms` | Aging | OSS | — | cart, keys, HDMI | [README](../sources/misteross/cores/fes-sms/README.md) |
 | `fes.sg1000` | Aging | OSS | — | cart, pad, HDMI | [README](../sources/misteross/cores/fes-sg1000/README.md) |
@@ -91,14 +91,14 @@ A cell is sealed only when its exact package SHA-256 is recorded with an in-repo
 
 | Machine | DE25 state | Issues |
 | --- | --- | --- |
-| ZX81 family | none: `fes.zx80`, `fes.ts1000`, `fes.ts1500`; builds: `fes.zx81` | #2262, #1568, #1875 |
+| ZX81 family | builds: `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500` | #2262, #1568, #1875 |
 | Spectrum family | builds: `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon` | #2042, #2262 |
 | Atari ST | kit-accepted: `fes.atari-st` | #2042 |
 | C64 | builds: `fes.c64` | #2262 |
 | PC/XT | sealed: `fes.pcxt-dos` | #2182 |
 | pc386 | kit-accepted: `fes.pc386` | #2029, #2245 |
 
-- **ZX81 family.** Proven on Kit D25: MENU and ZX81 baseline promotion; launch, F12 to the media selector, Stop and verified restore (`docs/validation/2026-11-16-de25-kit-parity/`). Missing for tier 1: ZX80, TS1000 and TS1500 models in the DE25 producer and `kDe25StandardCores`; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions.
+- **ZX81 family.** Proven on Kit D25: MENU and ZX81 baseline promotion; launch, F12 to the media selector, Stop and verified restore (`docs/validation/2026-11-16-de25-kit-parity/`). Missing for tier 1: a Kit D25 run of the ZX80, TS1000 and TS1500 packages, which `build_zx81_package.py --model` now builds; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions.
 - **Spectrum family.** Proven on Kit D25: 48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046). Missing for tier 1: keyboard input on the +3 and Pentagon; the Pentagon ROM in the HILQ firmware table; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus.
 - **Atari ST.** Proven on Kit D25: exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`). Missing for tier 1: a long board SDRAM run, which waits on F6; the audio-clock review (F5).
 - **C64.** Proven on Kit D25: HDMI frame and D64 mount (#2234). Missing for tier 1: typed keyboard input; conformance; the corpus from `docs/validation/2026-11-07-c64-game-acceptance/`; the audio-clock review.

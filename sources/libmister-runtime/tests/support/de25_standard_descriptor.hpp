@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "libmister-runtime/runtime.h"
+#include <string>
 namespace mister_test {
 // The shell every standard machine declares, without its media.
 inline mister::CoreDescriptor De25StandardShellDescriptor(const char* core) {
@@ -13,10 +14,13 @@ inline mister::CoreDescriptor De25StandardShellDescriptor(const char* core) {
   d.interfaces.push_back({id,1,0,true});
  d.interfaces.push_back({"fes.fabric.de25-scanout",1,3,true});return d;
 }
-inline mister::CoreDescriptor De25StandardDescriptor() {
- auto d=De25StandardShellDescriptor("fes.zx81");
- // The ZX81 package lists its cassette between audio and the session plane.
- d.interfaces.insert(d.interfaces.begin()+4,{{"fes.media.zx81-tape",1,0,true},{"fes.media.zx81-tape-write",1,0,true}});
+// A ZX81-family package (boards/de25nano/producers/build_zx81_package.py)
+// lists its cassette between audio and the session plane; the ZX80 has no
+// tape write.
+inline mister::CoreDescriptor De25StandardDescriptor(const char* core="fes.zx81") {
+ auto d=De25StandardShellDescriptor(core);
+ if(std::string(core)=="fes.zx80")d.interfaces.insert(d.interfaces.begin()+4,{"fes.media.zx81-tape",1,0,true});
+ else d.interfaces.insert(d.interfaces.begin()+4,{{"fes.media.zx81-tape",1,0,true},{"fes.media.zx81-tape-write",1,0,true}});
  return d;
 }
 // A firmware machine is format 3: the sealed ROM requirement names the image

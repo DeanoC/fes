@@ -496,7 +496,7 @@ class SupportMatrixTests(unittest.TestCase):
             with self.subTest(core_id=core_id):
                 self.assertEqual('Quartus', SUPPORT_MATRIX.de25_cell([by_id[core_id]], ids))
         rendered = SUPPORT_MATRIX.render(data, ids)
-        self.assertIn('| ZX81 (ZX81, ZX80, TS1000, TS1500) | Current | Quartus | Quartus (fes.zx81 only) |', rendered)
+        self.assertIn('| ZX81 (ZX81, ZX80, TS1000, TS1500) | Current | Quartus | Quartus |', rendered)
         self.assertIn('| Spectrum (48K, 128K, +2, +2A/+3, Pentagon) | Current | OSS | Quartus |', rendered)
 
     def test_de25_ids_follow_registry_and_literal_machine_models(self):
@@ -517,6 +517,22 @@ class SupportMatrixTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'malformed producer core IDs'):
                 SUPPORT_MATRIX.de25_core_ids(root)
             producer.write_text("MACHINE = Machine(core_id=dynamic_id)\n")
+            with self.assertRaisesRegex(ValueError, 'producer core IDs must be literal'):
+                SUPPORT_MATRIX.de25_core_ids(root)
+            # A producer without a Machine names its models' core IDs literally;
+            # its base is the registered recipe that runs it.
+            producer.unlink()
+            (root / 'config/core-recipes.toml').write_text(
+                '[[recipes]]\ncore_id = "fam"\nboard = "de25-nano"\n'
+                'producer_script = "boards/de25nano/producers/build_family_package.py"\n')
+            family = producers / 'build_family_package.py'
+            family.write_text("MODEL_CORE_IDS = {'a': 'fam', 'b': 'fam.b'}\n")
+            self.assertEqual({'fam', 'fam.b'}, SUPPORT_MATRIX.de25_core_ids(root))
+            self.assertEqual({'fam', 'fam.b'}, SUPPORT_MATRIX.de25_registered_ids(root))
+            family.write_text("MODEL_CORE_IDS = {'b': 'fam.b'}\n")
+            with self.assertRaisesRegex(ValueError, 'malformed producer core IDs'):
+                SUPPORT_MATRIX.de25_core_ids(root)
+            family.write_text("MODEL_CORE_IDS = dict(a=dynamic)\n")
             with self.assertRaisesRegex(ValueError, 'producer core IDs must be literal'):
                 SUPPORT_MATRIX.de25_core_ids(root)
 
@@ -775,13 +791,18 @@ class SupportMatrixTests(unittest.TestCase):
     def test_de25_progress_state_must_match_producers_and_recipes(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         cells = {cid: m['cells'] for m in data['de25_tier1']['machines'] for cid in m['cells']}
-        cells['fes.zx80']['fes.zx80'] = 'builds'
         cells['fes.c64']['fes.c64'] = 'none'
         cells['fes.atari-st']['fes.atari-st'] = 'kit-accepted'
         # The ST row records its accepted package; without it the state has no evidence.
         next(m for m in data['de25_tier1']['machines'] if 'fes.atari-st' in m['cells']).pop('packages')
         cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'shipped'
-        errors = SUPPORT_MATRIX.validate(ROOT, data)
+        # Every tier 1 cell has a DE25 producer now; drop one to see builds refused.
+        original = SUPPORT_MATRIX.de25_core_ids
+        SUPPORT_MATRIX.de25_core_ids = lambda root: original(root) - {'fes.zx80'}
+        try:
+            errors = SUPPORT_MATRIX.validate(ROOT, data)
+        finally:
+            SUPPORT_MATRIX.de25_core_ids = original
         self.assertIn('de25_tier1 fes.zx80 says builds but no DE25 producer builds it', errors)
         self.assertIn('de25_tier1 fes.c64 says none but a DE25 producer builds it', errors)
         self.assertIn('de25_tier1 fes.atari-st says kit-accepted without the package that ran on Kit D25', errors)
@@ -808,7 +829,10 @@ class SupportMatrixTests(unittest.TestCase):
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
         self.assertIn('## DE25 tier 1 progress', rendered)
         self.assertIn('| pc386 | kit-accepted: `fes.pc386` |', rendered)
-        self.assertIn('none: `fes.zx80`, `fes.ts1000`, `fes.ts1500`; builds: `fes.zx81`', rendered)
+        self.assertIn('| ZX81 family | builds: `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500` |', rendered)
+        data['de25_tier1']['machines'][0]['cells']['fes.zx80'] = 'none'
+        rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
+        self.assertIn('none: `fes.zx80`; builds: `fes.zx81`, `fes.ts1000`, `fes.ts1500`', rendered)
 
     def test_de25_sealed_needs_the_exact_package_in_a_smoke_record(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
