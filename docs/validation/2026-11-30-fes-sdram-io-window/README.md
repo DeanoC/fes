@@ -198,7 +198,7 @@ R4. **Window.** With zero board flight, under the model as stated, read
 ### Replay results
 
 `replay_sealed.py` ran every run below in one pass; its receipt, constraints
-and logs are in [replay/](replay/). The Quartus input-buffer figures are in
+and logs are in [replay/](replay/). It exits 1 because R4 fails. The Quartus input-buffer figures are in
 `ibuf.json` (`ibuf.tcl`).
 
 | Gate | Result |

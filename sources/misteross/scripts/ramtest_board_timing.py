@@ -3,10 +3,10 @@
 
 Runs scripts/ramtest_board_timing.tcl over build/fes-ramtest-quartus-100
 (make build-fes-ramtest-quartus) with the de10-addon composite's datasheet
-window and declared board flights. Run it under the Quartus lease:
+window and declared board flights. It authenticates the locked Quartus and
+takes the Quartus lease itself:
 
-    python3 scripts/quartus_jobs.py run --edition lite -- \\
-        python3 scripts/ramtest_board_timing.py OUTPUT_DIR
+    QUARTUS_ROOTDIR=... python3 scripts/ramtest_board_timing.py OUTPUT_DIR
 
 It does not refit, and it changes no producer input. Flights are
 assumptions, not measurements.
@@ -24,10 +24,16 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.quartus_tools import load_quartus_lock, locate_quartus
+
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "build/fes-ramtest-quartus-100/project"
 TCL = ROOT / "scripts/ramtest_board_timing.tcl"
 TOP = ROOT / "cores/fes-ramtest/rtl/top.v"
+QUARTUS_LOCK = "cores/fes-ramtest/quartus.lock"
 
 # 100 MHz, CAS latency 2, the de10-addon composite (parts.toml; Etron
 # EM63B165TS Rev. 2.4 and Alliance AS4C32M16SB Rev. 1.4, Table 16, -6/-7).
@@ -57,9 +63,9 @@ def tester_binding() -> int:
 def run_sta(out: Path, read_mc: int, c: tuple[float, float], d: tuple[float, float],
             r: tuple[float, float]) -> dict:
     out.mkdir(parents=True, exist_ok=True)
-    quartus = os.environ.get("QUARTUS_ROOTDIR")
-    if not quartus:
-        raise SystemExit("QUARTUS_ROOTDIR is not set")
+    # locate_quartus authenticates the locked Quartus and takes the lease.
+    quartus, _shell, _version = locate_quartus(os.environ.get("QUARTUS_ROOTDIR", ""), ROOT,
+                                               load_quartus_lock(ROOT, QUARTUS_LOCK))
     args = [str(out.resolve()), str(read_mc), *(f"{v:g}" for v in (T_AC_NS, T_OH_NS, T_IS_NS, T_IH_NS, *c, *d, *r))]
     log = out / "quartus_sta.log"
     with log.open("w", encoding="utf-8") as handle:
