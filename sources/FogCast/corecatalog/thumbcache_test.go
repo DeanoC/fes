@@ -1,0 +1,86 @@
+package corecatalog
+
+import (
+	"image"
+	"image/color"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func solidRectImage(w, h int, c color.RGBA) *image.RGBA {
+	im := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			im.SetRGBA(x, y, c)
+		}
+	}
+	return im
+}
+
+func TestThumbnailCacheDownscalesHitsHealsAndPrunesLRU(t *testing.T) {
+	dir := t.TempDir()
+	cache := NewThumbnailCache(dir, 0)
+
+	// Aspect-preserving downscale: 800x400 into 200x200 -> 200x100.
+	wide := solidRectImage(800, 400, color.RGBA{R: 35, G: 90, B: 70, A: 255})
+	scaled, err := cache.Put("cover_alpha", 200, 200, wide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scaled.Bounds().Dx() != 200 || scaled.Bounds().Dy() != 100 {
+		t.Fatalf("scaled dims = %dx%d, want 200x100", scaled.Bounds().Dx(), scaled.Bounds().Dy())
+	}
+
+	got, ok := cache.Get("cover_alpha", 200, 200)
+	if !ok || got.Bounds().Dx() != 200 || got.Bounds().Dy() != 100 {
+		t.Fatalf("cache.Get = ok=%v bounds=%v", ok, got)
+	}
+
+	// Corrupt cache file self-heals on Get.
+	corruptPath := filepath.Join(dir, "thumbnails", "cover_alpha_200x200.png")
+	if err := os.WriteFile(corruptPath, []byte("not-a-png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.Get("cover_alpha", 200, 200); ok {
+		t.Fatal("expected corrupt png to fail Get")
+	}
+	if _, err := os.Stat(corruptPath); !os.IsNotExist(err) {
+		t.Fatalf("expected corrupt file removal, stat err = %v", err)
+	}
+
+	// LRU pruning under tight MaxBytes.
+	tightDir := t.TempDir()
+	a := solidRectImage(160, 160, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	b := solidRectImage(160, 160, color.RGBA{R: 40, G: 50, B: 60, A: 255})
+	for i := 0; i < len(a.Pix); i += 4 {
+		a.Pix[i] = uint8(i)
+		b.Pix[i+1] = uint8(i * 3)
+	}
+	unbounded := NewThumbnailCache(tightDir, -1)
+	if _, err := unbounded.Put("oldest", 160, 160, a); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(tightDir, "thumbnails", "oldest_160x160.png")
+	past := time.Now().Add(-10 * time.Minute)
+	if err := os.Chtimes(oldPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Cap at exact size of one file so adding "newest" evicts "oldest".
+	tight := NewThumbnailCache(tightDir, info.Size()+32)
+	if _, err := tight.Put("newest", 160, 160, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tight.Get("oldest", 160, 160); ok {
+		t.Fatal("expected oldest thumbnail to be pruned by LRU")
+	}
+	if _, ok := tight.Get("newest", 160, 160); !ok {
+		t.Fatal("expected newest thumbnail to remain cached")
+	}
+}

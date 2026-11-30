@@ -106,6 +106,8 @@ type tenfootPrefs struct {
 	Layout         string  `json:"layout"`
 	AttractEnabled *bool   `json:"attract_enabled,omitempty"`
 	Theme          string  `json:"theme,omitempty"`
+	ThemesDir      string  `json:"themes_dir,omitempty"`
+	UpdateChannel  string  `json:"update_channel,omitempty"`
 	DebugHUD       bool    `json:"debug_hud,omitempty"`
 	// Home is "library" or "rooms": the screen shown at start.
 	Home string `json:"home,omitempty"`

@@ -1,0 +1,185 @@
+package catalogmanager
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/DeanoC/FogCast/internal/kitpackages"
+)
+
+func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fcoreBytes, fcoreIns, fcoreSHA := buildFCoreFixture(t, "fes.pong", []byte("pong-rbf"))
+	themeBytes := []byte("name = \"Paper Light\"\nbackground = \"#f4f0e8\"\nhighlight = \"#235a46\"\n")
+	themeSum := sha256.Sum256(themeBytes)
+
+	idx := corecatalog.IndexV2{
+		SchemaVersion: 2,
+		PublisherID:   "org.fes.official",
+		Channel:       "stable",
+		PublishedAt:   "2026-11-29T22:00:00Z",
+		Cores: []corecatalog.CoreV2{{
+			CoreID:    "fes.pong",
+			System:    "pong",
+			FamilyID:  "pong",
+			Label:     "Pong",
+			CoreClass: corecatalog.ClassConsole,
+			Origin:    corecatalog.OriginFESNative,
+			Standing:  corecatalog.StandingTier1,
+			Version:   "1.0.0",
+			License:   "MIT",
+			Compatibility: corecatalog.CompatibilityV2{
+				Platform:           "de10_nano",
+				ProgrammingProfile: "fes-gp-v1",
+				ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+				RequiredInterfaces: []string{"fes.gamepad"},
+			},
+			Artifact: corecatalog.ArtifactV2{
+				Kind:      corecatalog.ArtifactFCore,
+				URL:       "blobs/pong.fcore",
+				SHA256:    fcoreSHA,
+				Size:      int64(len(fcoreBytes)),
+				PackageID: fcoreIns.PackageID,
+			},
+		}},
+		Themes: []corecatalog.ThemeV2{{
+			ID:          "paper-light",
+			Title:       "Paper Light",
+			Author:      "FogCast",
+			Version:     "1.0.0",
+			MinUIAPI:    1,
+			Description: "Warm paper",
+			URL:         "blobs/paper.toml",
+			SHA256:      hex.EncodeToString(themeSum[:]),
+			Size:        int64(len(themeBytes)),
+		}},
+	}
+	rawIdx, _ := json.Marshal(idx)
+	sig, err := corecatalog.SignIndexV2(rawIdx, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			_, _ = w.Write(rawIdx)
+		case "/index.json.sig":
+			_, _ = w.Write([]byte(sig))
+		case "/blobs/pong.fcore":
+			_, _ = w.Write(fcoreBytes)
+		case "/blobs/paper.toml":
+			_, _ = w.Write(themeBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	tmpBase := t.TempDir()
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(tmpBase, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				return os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+
+	kitStore, err := kitpackages.New(filepath.Join(tmpBase, "core-library"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := New(Config{
+		Remote:    &corecatalog.RemoteClient{HTTPClient: srv.Client()},
+		Cores:     KitStoreInstaller{Store: kitStore},
+		RoomsDir:  filepath.Join(tmpBase, "rooms"),
+		ThemesDir: filepath.Join(tmpBase, "themes"),
+		Sources: []corecatalog.Source{{
+			ID:        "official",
+			Label:     "FES",
+			BaseURL:   srv.URL,
+			Channel:   "stable",
+			PublicKey: pub,
+			Official:  true,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	applied := ""
+	adapter := &RoomsAdapter{
+		Manager: mgr,
+		Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+			return corecatalog.RuntimeCapabilities{
+				Platform:            "de10_nano",
+				ProgrammingProfiles: []string{"fes-gp-v1"},
+				ABIs:                []corecatalog.ABIContract{{ID: "fes.application", Major: 1, Minor: 0}},
+				Interfaces:          []string{"fes.gamepad"},
+			}, nil
+		},
+		InstalledCores: func(ctx context.Context) (map[string]string, error) {
+			sels, err := kitStore.Selections(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := map[string]string{}
+			for _, s := range sels {
+				out[s.CoreID] = s.PackageID
+			}
+			return out, nil
+		},
+		RemoveCoreByID: func(ctx context.Context, coreID string) error {
+			_, err := kitStore.Deselect(ctx, coreID, fcoreIns.PackageID)
+			return err
+		},
+		ActiveThemeName:  func() string { return applied },
+		ApplyThemeByName: func(id string) error { applied = id; return nil },
+	}
+
+	snap, err := adapter.Snapshot(context.Background(), true)
+	if err != nil || len(snap.Cores) != 1 || snap.Cores[0].Installed || len(snap.Themes) != 1 {
+		t.Fatalf("Snapshot = %+v, %v", snap, err)
+	}
+
+	job, err := adapter.InstallCore(context.Background(), "official", "fes.pong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := waitForJob(t, mgr, job.ID); done.Phase != PhaseReady {
+		t.Fatalf("core job = %+v", done)
+	}
+	thJob, err := adapter.InstallTheme(context.Background(), "official", "paper-light")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := waitForJob(t, mgr, thJob.ID); done.Phase != PhaseReady {
+		t.Fatalf("theme job = %+v", done)
+	}
+	if err := adapter.ApplyTheme(context.Background(), "paper-light"); err != nil || applied != "paper-light" {
+		t.Fatalf("ApplyTheme = %v, applied=%q", err, applied)
+	}
+
+	snap2, err := adapter.Snapshot(context.Background(), false)
+	if err != nil || !snap2.Cores[0].Installed || !snap2.Themes[0].Installed || !snap2.Themes[0].Active {
+		t.Fatalf("Snapshot2 = %+v, %v", snap2, err)
+	}
+	if err := adapter.RemoveCore(context.Background(), "fes.pong"); err != nil {
+		t.Fatalf("RemoveCore: %v", err)
+	}
+}

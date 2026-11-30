@@ -96,6 +96,10 @@ type Options struct {
 	// AllCores lists cores outside the v1 release. It is also set by
 	// FOGCAST_TENFOOT_ALL_CORES or tenfoot.json all_cores.
 	AllCores bool
+	// ThemesDir overrides the installed theme pack directory.
+	ThemesDir string
+	// UpdateChannel selects stable, experimental, or nightly catalog feeds.
+	UpdateChannel string
 }
 
 // RoomInstallDirectory resolves the same room directory as the running launcher.
@@ -196,6 +200,19 @@ func (o Options) normalized() Options {
 	if strings.TrimSpace(o.RoomsDir) == "" {
 		o.RoomsDir = defaultRoomsDir(o.prefsPath())
 	}
+	if strings.TrimSpace(o.ThemesDir) == "" && prefsErr == nil {
+		o.ThemesDir = strings.TrimSpace(prefs.ThemesDir)
+	}
+	if strings.TrimSpace(o.ThemesDir) == "" {
+		o.ThemesDir = strings.TrimSpace(os.Getenv("FOGCAST_THEMES"))
+	}
+	if strings.TrimSpace(o.ThemesDir) == "" && strings.TrimSpace(o.prefsPath()) != "" {
+		o.ThemesDir = filepath.Join(filepath.Dir(o.prefsPath()), "themes")
+	}
+	if strings.TrimSpace(o.UpdateChannel) == "" && prefsErr == nil {
+		o.UpdateChannel = strings.TrimSpace(prefs.UpdateChannel)
+	}
+	o.UpdateChannel = normalizeUpdateChannel(o.UpdateChannel)
 	if !o.HomeSet && prefsErr == nil {
 		if _, ok := parseHomePref(prefs.Home); ok {
 			o.Home = strings.ToLower(strings.TrimSpace(prefs.Home))
@@ -339,11 +356,18 @@ func configuredApp(opts Options) (*App, error) {
 		app.hostPresentsPaused = true
 		app.hostAwaitStatus = true
 	}
-	look, err := theme.Resolve(opts.Theme)
+	app.SetThemesDir(opts.ThemesDir)
+	app.SetUpdateChannel(opts.UpdateChannel)
+	look, err := theme.ResolveWithDir(opts.ThemesDir, opts.Theme)
 	if err != nil {
 		return nil, fmt.Errorf("theme: %w", err)
 	}
 	app.SetTheme(look)
+	if strings.TrimSpace(opts.Theme) != "" {
+		app.mu.Lock()
+		app.themeSpec = strings.TrimSpace(opts.Theme)
+		app.mu.Unlock()
+	}
 	roomIndex, roomErr := loadRoomIndex(opts)
 	if roomErr != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: %v\n", roomErr)

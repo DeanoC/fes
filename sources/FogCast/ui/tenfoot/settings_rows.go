@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/DeanoC/FogCast/ui/theme"
 )
 
 func (a *App) settingsSnapshotLocked() SettingsSnapshot {
@@ -71,7 +73,7 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 	case settingsSectionNetwork:
 		return a.settingsNetworkRowsLocked()
 	case settingsSectionUpdates:
-		return []SettingsRow{{ID: "systems", Label: "Cores", Value: "Install cores and add games"}}
+		return a.settingsUpdatesRowsLocked()
 	case settingsSectionAbout:
 		return a.settingsAboutRowsLocked()
 	case settingsSectionDiagnostics:
@@ -145,7 +147,7 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 		}
 		return "1 kit"
 	case settingsSectionUpdates:
-		return "Install cores"
+		return "Get More, cores, channel"
 	case settingsSectionAbout:
 		return "Version, setup, diagnostics, reset"
 	case settingsSectionBrowse:
@@ -199,6 +201,7 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 	rows := []SettingsRow{
 		{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionLocked()},
 		{ID: "safe-area", Label: "Safe area", Value: settingsSafeAreaValue(a.safeAreaPct)},
+		{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked()},
 		{ID: "reduced-motion", Label: "Reduced motion", Value: motion},
 		{ID: "surround", Label: "TV surround · kit HDMI", Value: surround},
 	}
@@ -341,6 +344,60 @@ func (a *App) settingsBrowseRowsLocked() []SettingsRow {
 		)
 	}
 	return rows
+}
+
+func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
+	rows := []SettingsRow{
+		{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"},
+		{ID: "systems", Label: "Installed cores", Value: "Install cores and add games"},
+		{ID: "update-channel", Label: "Update channel", Value: a.settingsUpdateChannelValueLocked()},
+	}
+	if v := settingsVersionsValue(); v != "" {
+		rows = append(rows, SettingsRow{ID: "versions", Label: "System & software", Value: v})
+	}
+	rows = append(rows,
+		SettingsRow{ID: "rooms-installed", Label: "Rooms", Value: fmt.Sprintf("%d installed", a.publicRoomCountLocked())},
+		SettingsRow{ID: "themes-installed", Label: "Themes", Value: a.settingsThemesSummaryLocked()},
+	)
+	return rows
+}
+
+func (a *App) settingsThemeValueLocked() string {
+	if label := strings.TrimSpace(a.theme.Name); label != "" {
+		return label
+	}
+	if spec := strings.TrimSpace(a.themeSpec); spec != "" {
+		return spec
+	}
+	return theme.NameDefault
+}
+
+func (a *App) settingsThemesSummaryLocked() string {
+	count := 4 // built-in: default, paper, arcade, night
+	if installed, err := theme.ListInstalled(a.themesDir); err == nil {
+		count += len(installed)
+	}
+	return fmt.Sprintf("%s  ·  %d available", a.settingsThemeValueLocked(), count)
+}
+
+func (a *App) settingsUpdateChannelValueLocked() string {
+	switch normalizeUpdateChannel(a.updateChannel) {
+	case "experimental":
+		return "Experimental"
+	case "nightly":
+		return "Nightly"
+	default:
+		return "Stable"
+	}
+}
+
+func normalizeUpdateChannel(ch string) string {
+	switch strings.ToLower(strings.TrimSpace(ch)) {
+	case "experimental", "nightly":
+		return strings.ToLower(strings.TrimSpace(ch))
+	default:
+		return "stable"
+	}
 }
 
 // settingsVersionsValue names the kit software bundle and base image the

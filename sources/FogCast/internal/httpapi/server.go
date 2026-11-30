@@ -84,7 +84,14 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		mux.Handle("POST /v1/launcher/pairing", authenticate(token, launcherPairingHandler(controller, token, settings)))
 	}
 	if settings.corePackagesEnabled {
-		registerCorePackageRoutes(mux, token, settings.corePackages, settings.corePackageInspect)
+		protected := func() map[string]struct{} {
+			st := controller.Status()
+			if st.CorePackage != nil && st.CorePackage.PackageID != "" {
+				return map[string]struct{}{st.CorePackage.PackageID: {}}
+			}
+			return nil
+		}
+		registerCorePackageRoutes(mux, token, settings.corePackages, settings.corePackageInspect, protected)
 	}
 	if settings.content != nil {
 		registerContentRoutes(mux, token, settings.content)

@@ -229,10 +229,12 @@ func (r *Instance) SetOverlay(on bool) {
 }
 
 // coreShown reports whether the room lists a core: every core unless
-// ReleaseOnly, then a planned release core or the core the room was opened for, such as a
-// running held-back machine's setup room.
+// ReleaseOnly, then a planned release core, a user-installed external core
+// (mister.* / community.*), or the core the room was opened for.
 func (r *Instance) coreShown(coreID string) bool {
-	return !r.opts.ReleaseOnly || release.Shown(coreID, false) || coreID != "" && coreID == r.opts.InitialCoreID
+	return !r.opts.ReleaseOnly || release.Shown(coreID, false) ||
+		strings.HasPrefix(coreID, "mister.") || strings.HasPrefix(coreID, "community.") ||
+		(coreID != "" && coreID == r.opts.InitialCoreID)
 }
 
 // ReleaseOnly reports whether the room was opened hiding held-back cores.

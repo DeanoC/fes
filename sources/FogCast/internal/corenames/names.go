@@ -43,6 +43,19 @@ var models = map[string]model{
 	"fes.riscv":          {"RISC-V", nil},
 }
 
+var externalNames = map[string]string{
+	"mister.megadrive": "Sega Mega Drive",
+	"mister.sms":       "Sega Master System",
+	"mister.gameboy":   "Game Boy",
+	"mister.gbc":       "Game Boy Color",
+	"mister.gba":       "Game Boy Advance",
+	"mister.nes":       "NES",
+	"mister.snes":      "SNES",
+	"mister.pce":       "PC Engine",
+	"mister.saturn":    "Sega Saturn",
+	"mister.psx":       "PlayStation",
+}
+
 // Name uses an exact registered core ID, preserving unknown package names.
 func Name(coreID, fallback string) string {
 	if m, ok := models[coreID]; ok {
@@ -50,6 +63,9 @@ func Name(coreID, fallback string) string {
 	}
 	if fallback != "" {
 		return fallback
+	}
+	if name, ok := externalNames[coreID]; ok {
+		return name
 	}
 	return coreID
 }

@@ -150,6 +150,10 @@ func (a *App) persistPrefsLocked(field string) error {
 	case "setup":
 		existing.SetupDone = a.setup.done
 		existing.SetupSkipped = append([]string(nil), a.setup.skipped...)
+	case "theme":
+		existing.Theme = strings.TrimSpace(a.themeSpec)
+	case "update-channel":
+		existing.UpdateChannel = normalizeUpdateChannel(a.updateChannel)
 	default:
 		return nil
 	}

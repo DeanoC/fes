@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/DeanoC/FogCast/ui/theme"
 )
 
 // Settings sections, in the v1 order (docs/ux/references/v1/README.md,
@@ -400,6 +401,13 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		case CmdSelect:
 			a.goHomeNowLocked()
 		}
+	case "theme":
+		switch cmd {
+		case CmdLeft:
+			a.cycleThemeLocked(-1)
+		case CmdRight, CmdSelect:
+			a.cycleThemeLocked(1)
+		}
 	case "reduced-motion":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
@@ -557,6 +565,27 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.openCoreLibraryLocked()
 		}
+	case "get-more":
+		if cmd == CmdSelect {
+			a.openCatalogRoomLocked()
+		}
+	case "update-channel":
+		switch cmd {
+		case CmdLeft:
+			a.cycleUpdateChannelLocked(-1)
+		case CmdRight, CmdSelect:
+			a.cycleUpdateChannelLocked(1)
+		}
+	case "rooms-installed":
+		if cmd == CmdSelect {
+			a.settingsOpen = false
+			a.openRoomPickerLocked()
+		}
+	case "themes-installed":
+		if cmd == CmdSelect {
+			a.openSettingsSectionLocked(settingsSectionDisplay)
+			a.focusSettingsRowLocked("theme")
+		}
 	case "release-kit":
 		if cmd == CmdSelect {
 			a.startReleaseIdleLeaseLocked()
@@ -591,6 +620,66 @@ func (a *App) clampSettingsIndexLocked() {
 	if a.settingsIndex >= n {
 		a.settingsIndex = n - 1
 	}
+}
+
+func (a *App) cycleThemeLocked(delta int) {
+	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight}
+	seen := map[string]bool{}
+	for _, c := range choices {
+		seen[c] = true
+	}
+	if installed, err := theme.ListInstalled(a.themesDir); err == nil {
+		for _, item := range installed {
+			if !seen[item.ID] {
+				choices = append(choices, item.ID)
+				seen[item.ID] = true
+			}
+		}
+	}
+	current := strings.ToLower(strings.TrimSpace(a.themeSpec))
+	if current == "" {
+		current = strings.ToLower(strings.TrimSpace(a.theme.Name))
+	}
+	idx := indexOfString(choices, current)
+	if idx < 0 {
+		idx = 0
+	}
+	nextSpec := choices[(idx+delta+len(choices))%len(choices)]
+	th, err := theme.ResolveWithDir(a.themesDir, nextSpec)
+	if err != nil {
+		a.settingsStatus = err.Error()
+		a.status = a.settingsStatus
+		return
+	}
+	a.theme = th.Complete()
+	a.themeSpec = nextSpec
+	a.persistPrefsLocked("theme")
+	a.status = "theme " + a.settingsThemeValueLocked()
+	if a.room != nil && a.roomsIndex != nil {
+		a.openRoomLocked(a.room.ID())
+	}
+}
+
+func (a *App) cycleUpdateChannelLocked(delta int) {
+	channels := []string{"stable", "experimental", "nightly"}
+	cur := normalizeUpdateChannel(a.updateChannel)
+	idx := indexOfString(channels, cur)
+	if idx < 0 {
+		idx = 0
+	}
+	a.updateChannel = channels[(idx+delta+len(channels))%len(channels)]
+	a.persistPrefsLocked("update-channel")
+	a.status = "update channel " + a.settingsUpdateChannelValueLocked()
+}
+
+func (a *App) openCatalogRoomLocked() {
+	if a.roomsIndex == nil {
+		a.settingsStatus = "catalog room is unavailable"
+		a.status = a.settingsStatus
+		return
+	}
+	a.settingsOpen = false
+	a.openRoomLocked("example.catalog")
 }
 
 func prevLayout(mode LayoutKind) LayoutKind {
