@@ -23,6 +23,7 @@ SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
 LOADER = "fes_dreamcast_loader"
 GDROM = "fes_dreamcast_gdrom"
+AICA_TRACE = "fes_dreamcast_aica_trace"
 GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
@@ -162,6 +163,17 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                              holly_external_level="holly_external_level | {2'b0, gd_irq}")
         text += instance(GDROM, "gdrom", {
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
+            "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
+            "trace_fault": "fault", "trace_bus_address": "ext_mem_addr", "trace_bus_rdata": "core_ext_mem_rdata",
+            "trace_bus_flags": "{" + ", ".join((
+                "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
+                "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
+                "axi_rready", "axi_rvalid", "axi_arready && axi_arvalid", "axi_arvalid",
+                "system_rvalid", "system_ready", "core_ext_mem_valid && select_gdrom",
+                "core_ext_mem_valid && select_flash", "core_ext_mem_valid && select_system",
+                "g2_valid && g2_write", "g2_valid && g2_pio", "gd_g2_ready", "g2_valid",
+                "core_ext_mem_rvalid", "core_ext_mem_valid && core_ext_mem_ready", "core_ext_mem_valid",
+            )) + "}",
             "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr",
             "pio_mask": "(|ext_mem_wstrb) ? ext_mem_wstrb : ext_mem_rmask",
             "pio_write": "|ext_mem_wstrb", "pio_wdata": "ext_mem_wdata",
@@ -371,8 +383,10 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False):
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
-        files.append(GDROM + ".sv")
-        shutil.copyfile(HERE / (GDROM + ".sv"), directory / (GDROM + ".sv"))
+        for module in (GDROM, AICA_TRACE):
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(HERE / name, directory / name)
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))

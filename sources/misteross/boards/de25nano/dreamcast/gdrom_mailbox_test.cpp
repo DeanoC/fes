@@ -17,6 +17,8 @@ public:
         dut_.pio_valid = dut_.pio_address = dut_.pio_mask = dut_.pio_write = 0;
         dut_.g2_valid = dut_.g2_pio = dut_.g2_write = dut_.g2_address = dut_.g2_mask = dut_.g2_wdata = 0;
         dut_.pio_wdata = dut_.dma_ready = 0;
+        dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
+        dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
         tick();
         dut_.reset = 0;
         assert(read(DreamcastGdromHost::Id) == DreamcastGdromHost::id);
@@ -132,14 +134,68 @@ public:
         assert(access(0x8c, 1) == 0x81);
     }
 
+    void check_aica_trace() {
+        assert(read(0x34) == 0 && read(0x38) == 0xa1ca0000);
+        g2(0x00702c00, true, 0x301);
+        assert(read(0x34) == 0);
+
+        dut_.trace_retired_pc = 0x8c00b9ac;
+        g2(0x00702c00, true, 0x300);
+        const auto token = read(0x08) >> 16;
+        assert(read(0x38) == (0xa1ca0000 | token));
+        assert(trace(0, 0) == 0x8c00b9ac && trace(0, 3) == 0x78);
+        assert(trace(0, 5) == 0x00702c00 && trace(0, 6) == 0x300 && trace(0, 7) == 0);
+        assert(trace(1, 7) == 1);
+
+        dut_.trace_retired_pc = 0x8c00b9b2;
+        dut_.trace_bus_address = 0x0021a000;
+        dut_.trace_bus_flags = 0x03080181;
+        while (cycle_ < 1049000)
+            tick();
+        assert(read(0x34) == 0x00010039);
+        assert(trace(2, 2) == 0x0021a000 && trace(2, 3) == 0x03080181);
+        assert(trace(12, 7) == 32 && trace(13, 7) == 1024);
+        assert(trace(14, 7) == 32768 && trace(15, 7) == 1048576);
+        assert(trace(15, 0) == 0x8c00b9b2 && trace(15, 2) == 0x0021a000);
+
+        assert(trace(16, 0) == 0x8c00b9b2);
+        dut_.trace_bus_address = 0x0021a004;
+        dut_.trace_fault_pc = 0x8c00b9b4;
+        dut_.trace_fault = 2;
+        tick();
+        tick();
+        assert(trace(16, 2) == 0x0021a000);
+        assert(trace(16, 0) == 0x8c00b9b2 && trace(16, 2) == 0x0021a004);
+        assert(trace(16, 1) == 0x8c00b9b4 && trace(16, 3) == 0x23080181);
+
+        g2(0x00702c00, true, 0x300);
+        assert(read(0x34) >> 16 == 2 && trace(15, 7) == 0);
+        assert(trace(0, 2) == 0x0021a004 && trace(0, 7) == 0);
+        dut_.trace_bus_flags = dut_.trace_fault = 0;
+    }
+
 private:
     Vfes_dreamcast_gdrom dut_;
     DreamcastGdromHost drive_;
     uint64_t cycle_ = 0;
 
+    uint32_t trace(unsigned slot, unsigned word) {
+        write(0x2c, slot * 8 + word);
+        return read(0x30);
+    }
+
     void tick() {
         dut_.clk = 0;
+        dut_.cpu_clk = 0;
         dut_.eval();
+        dut_.trace_bus_flags &= ~0x78;
+        if (dut_.g2_valid)
+            dut_.trace_bus_flags |= 8 | (dut_.g2_ready << 4) | (dut_.g2_pio << 5) | (dut_.g2_write << 6);
+        dut_.cpu_clk = 1;
+        dut_.eval();
+        dut_.cpu_clk = 0;
+        dut_.eval();
+        dut_.cpu_clk = 1;
         dut_.clk = 1;
         dut_.eval();
         ++cycle_;
@@ -171,6 +227,7 @@ int main(int argc, char** argv) {
     test.g2(0x00702800, true, 0x010d);
     assert(test.g2(0x00702800, false) == 0x010d);
     assert(test.g2(0x00600004, false) == 0x10);
+    test.check_aica_trace();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {
         test.send(dma, read_sectors);

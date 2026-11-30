@@ -37,7 +37,7 @@ test-gdrom-mailbox:
 	mkdir -p "$(BUILD)/gdrom-mailbox"
 	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_dreamcast_gdrom \
 		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(abspath $(SH4))" \
-		fes_dreamcast_gdrom.sv "$(abspath gdrom_mailbox_test.cpp)"
+		fes_dreamcast_gdrom.sv fes_dreamcast_aica_trace.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox/diagnostic.gdi"
 
 gdrom-hps:
