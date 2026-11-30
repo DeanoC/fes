@@ -52,6 +52,11 @@ REPORTS = {'clocks.tsv', 'paths.tsv'} | {
 # ZX80, TS1000 and TS1500 packages. Each model's fit still needs its own fitted
 # clock/path review; see
 # docs/validation/2026-11-29-de25-zx81-family-models/audio-reference-source.json.
+# The 2026-11-30 source refresh also records the tape upload cap follow-up:
+# ZX80 uses 16383 bytes, ZX81/Timex use 16375, and the required generated
+# macro is guarded against an undefined value. This does not change audio,
+# clocks or compiled audio wiring; the dated record binds these exact RTL
+# hashes and the test cross-checks it against SOURCES and the source bytes.
 # The standard packages the exception covers, and the model each one selects.
 STANDARD_MODELS = {'fes.zx81': 'zx81', 'fes.zx80': 'zx80', 'fes.ts1000': 'ts1000', 'fes.ts1500': 'ts1500'}
 SOURCES = {
