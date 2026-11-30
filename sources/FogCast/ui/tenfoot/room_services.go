@@ -76,11 +76,42 @@ type roomServices struct {
 	client *Client
 }
 
+var _ rooms.WindowedServices = roomServices{}
+
 var errNoHostClient = errors.New("no host connection")
 
 // connected is false without a host client: the room's library calls then
 // answer with an error.
 func (s roomServices) connected() bool { return s.client != nil && s.client.Client != nil }
+
+func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) (rooms.GameWindowPage, error) {
+	if !s.connected() {
+		return rooms.GameWindowPage{}, errNoHostClient
+	}
+	query := q.Query
+	query.Limit = q.Limit
+	if strings.TrimSpace(query.Availability) == "" {
+		query.Availability = "all"
+	}
+	page, err := s.client.ListGamesWindow(ctx, hostclient.GameWindowQuery{
+		Query:         query,
+		Offset:        q.Offset,
+		Letter:        q.Letter,
+		FavoritesOnly: q.FavoritesOnly,
+		PlayedOnly:    q.PlayedOnly,
+		HasSaveOnly:   q.HasSaveOnly,
+		Grouped:       true,
+	})
+	if err != nil {
+		return rooms.GameWindowPage{}, err
+	}
+	return rooms.GameWindowPage{
+		Games:         page.Games,
+		Total:         page.Total,
+		Offset:        page.Offset,
+		LetterOffsets: page.LetterOffsets,
+	}, nil
+}
 
 func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
 	if !s.connected() {

@@ -5151,3 +5151,70 @@ The agent overlaps that recovery with independent boot-image byte verification.
 It joins recovery before exposing HTTP admission or serving any request, and
 joins it on every early startup failure as well. This uses the same integrity
 checks and does not advertise readiness ahead of verification.
+
+## Core Catalog v2, Target Package Removal, Themes, and Windowed Game Rooms
+
+### Target package deselect, remove, and prune
+`internal/kitpackages` adds `Store.Deselect`, `Store.Remove`, and
+`Store.PruneUnreferenced` under the durable store lock. `Deselect` clears a
+core's selected `package_id` only when its expected digest matches (CAS) and no
+session holds it active; `Remove` deletes an unselected package by SHA-256
+digest; `PruneUnreferenced` reclaims unreferenced packages not selected or
+running. `internal/httpapi` exposes these target agent endpoints as
+`POST /v1/core-packages/deselect`, `DELETE /v1/core-packages/{package_id}`,
+and `POST /v1/core-packages/prune`, with typed wrappers on
+`targetclient.Client` (`DeselectCorePackage`, `RemoveCorePackage`,
+`PruneCorePackages`).
+
+### Catalog v2, MiSTer RBF wrapping, and Tenfoot wiring
+`corecatalog` defines the signed Catalog v2 manifest (`IndexV2`, `CoreV2`,
+`RoomV2`, `ThemeV2`, `SoftwareV2`) verified by Ed25519 signature
+(`VerifyIndexV2`). `RemoteClient` enforces `idx.Channel == src.Channel`,
+isolates cached manifests per `sources/<source_id>/<channel>`, and checks full
+`CoreV2` metadata (`PackageID`, core ID, version, system, platform,
+programming profile, ABI, and required interfaces) on downloaded `.fcore`
+archives alongside SHA-256 and byte-size checks on every blob. `WrapMiSTerRBF`
+and `MatchLocalRBF` wrap verified MiSTer `.rbf` files into Format-2 `.fcore`
+archives for install into the durable package store.
+
+`internal/catalogmanager` coordinates source refreshes and bounded background
+installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
+`rooms.CatalogService`. In native builds (`!wasip1 && !tamago`),
+`ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
+`catalog-sources.json` (or `Options.CatalogSourcesPath`), uploading core
+archives to the host via `hostclient.Client.ImportCorePackage`
+(`POST /api/v1/core-packages`), managing installed themes through `ui/theme`
+with `tenfoot.json` persistence, and updating source channels live when
+**Settings › Updates › Update channel** cycles. Embedded `wasip1 || tamago`
+builds keep a no-op catalog wiring stub so SQLite, `kitpackages`, and
+`catalogmanager` stay excluded from bare-metal images.
+
+### Unified themes and built-in game-core rooms
+`ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
+with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot
+via **Settings › Display & sound › Theme** and **Settings › Updates › Themes**
+as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
+built-in game rooms (`example.console` and `example.arcade` using
+`core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
+options alongside `example.fes-cores`), `internal/systems/suggest.go` maps core
+extensions to library folder suggestions, and `internal/corenames` normalizes
+core/system family metadata.
+
+### Windowed game queries
+Large game-core libraries paginate server-side rather than fetching full lists
+into Lua memory:
+
+```text
+ui/rooms (library.window)
+  -> ui/tenfoot roomServices.QueryWindow (rooms.WindowedServices)
+  -> hostclient.Client.ListGamesWindow (GET /api/v1/games/window)
+  -> internal/hostapi handleGamesWindow
+  -> fogcast.Service.QueryWindow
+  -> catalog.Store.QueryWindow
+```
+
+Each response returns the bounded game slice, total matching row count, and
+A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
+`ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
+changing the `tamago` build boundary.
+

@@ -297,3 +297,118 @@ func TestFetchAndWrapCoreAndPruneCache(t *testing.T) {
 	// Ensure json import stays used if sampleIndexV2JSON changes.
 	_ = json.Valid
 }
+
+func TestRemoteClientRejectsWrongChannelAndIsolatesChannelCache(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stableRaw, _ := sampleIndexV2JSON(t)
+	stableSig, err := SignIndexV2(stableRaw, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nightlyRaw := bytes.Replace(stableRaw, []byte(`"channel": "stable"`), []byte(`"channel": "nightly"`), 1)
+	nightlySig, err := SignIndexV2(nightlyRaw, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var serveNightly atomic.Bool
+	var offline atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		raw, sig := stableRaw, stableSig
+		if serveNightly.Load() {
+			raw, sig = nightlyRaw, nightlySig
+		}
+		switch r.URL.Path {
+		case "/index.json":
+			_, _ = w.Write(raw)
+		case "/index.json.sig":
+			_, _ = w.Write([]byte(sig))
+		}
+	}))
+	defer srv.Close()
+
+	client := &RemoteClient{HTTPClient: srv.Client(), CacheDir: t.TempDir()}
+	stableSrc := Source{ID: "official", BaseURL: srv.URL, Channel: "stable", PublicKey: pub}
+	nightlySrc := Source{ID: "official", BaseURL: srv.URL, Channel: "nightly", PublicKey: pub}
+
+	// Cache stable index cleanly.
+	if idx, fromCache, err := client.FetchIndex(context.Background(), stableSrc); err != nil || fromCache || idx.Channel != "stable" {
+		t.Fatalf("stable FetchIndex = %v, fromCache=%v", err, fromCache)
+	}
+
+	// Serving a signed nightly index at a stable source must fail (even though signature is valid),
+	// and must not overwrite stable's cache.
+	serveNightly.Store(true)
+	if _, _, err := client.FetchIndex(context.Background(), stableSrc); err == nil {
+		t.Fatal("expected channel mismatch error when server returns nightly for stable source")
+	}
+
+	// Switching source to nightly caches nightly separately; going offline never leaks stable's cache into nightly.
+	offline.Store(true)
+	if _, _, err := client.FetchIndex(context.Background(), nightlySrc); err == nil {
+		t.Fatal("expected nightly offline fetch to miss rather than reusing stable cache")
+	}
+	if idx, fromCache, err := client.FetchIndex(context.Background(), stableSrc); err != nil || !fromCache || idx.Channel != "stable" {
+		t.Fatalf("stable offline cache = %v, fromCache=%v", err, fromCache)
+	}
+}
+
+func TestRemoteClientRejectsMismatchedFCoreMetadata(t *testing.T) {
+	fcoreBytes, fcoreIns, fcoreArchiveSHA := buildRemoteTestFCore(t, "fes.pong", []byte("pong-rbf"))
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(fcoreBytes)
+	}))
+	defer srv.Close()
+
+	client := &RemoteClient{HTTPClient: srv.Client()}
+	src := Source{ID: "official", BaseURL: srv.URL}
+	valid := CoreV2{
+		CoreID:  "fes.pong",
+		System:  "pong",
+		Version: "1.0.0",
+		Compatibility: CompatibilityV2{
+			Platform:           "de10_nano",
+			ProgrammingProfile: "fes-gp-v1",
+			ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+			RequiredInterfaces: []string{"fes.gamepad"},
+		},
+		Artifact: ArtifactV2{
+			Kind:      ArtifactFCore,
+			URL:       "blobs/pong.fcore",
+			SHA256:    fcoreArchiveSHA,
+			Size:      int64(len(fcoreBytes)),
+			PackageID: fcoreIns.PackageID,
+		},
+	}
+	if _, _, err := client.FetchAndWrapCore(context.Background(), src, valid, t.TempDir(), nil); err != nil {
+		t.Fatalf("expected valid metadata to pass, got %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*CoreV2)
+	}{
+		{"platform", func(c *CoreV2) { c.Compatibility.Platform = "de25_nano" }},
+		{"profile", func(c *CoreV2) { c.Compatibility.ProgrammingProfile = "other-profile" }},
+		{"abi", func(c *CoreV2) { c.Compatibility.ABI.Minor = 1 }},
+		{"version", func(c *CoreV2) { c.Version = "9.9.9" }},
+		{"system", func(c *CoreV2) { c.System = "sms" }},
+		{"interfaces", func(c *CoreV2) { c.Compatibility.RequiredInterfaces = []string{"fes.gamepad", "fes.extra"} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := valid
+			tc.mutate(&entry)
+			if _, _, err := client.FetchAndWrapCore(context.Background(), src, entry, t.TempDir(), nil); err == nil {
+				t.Fatalf("expected metadata mismatch error for %s", tc.name)
+			}
+		})
+	}
+}

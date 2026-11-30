@@ -11,6 +11,7 @@ func TestTenfootKitRequestPathsMatchLauncherPolicy(t *testing.T) {
 		allowed      bool
 	}{
 		{"GET", "/api/v1/games", true},
+		{"GET", "/api/v1/games/window", true},
 		{"GET", "/api/v1/games/fpga-zx81", true},
 		{"GET", "/api/v1/games/../settings", false},
 		{"GET", "/api/v1/platforms", true},
@@ -73,6 +74,7 @@ func TestTenfootKitRequestPathsMatchLauncherPolicy(t *testing.T) {
 		{"PUT", "/api/v1/library/core-entries/fpga-zx81/extra", false},
 		{"POST", "/api/v1/library/core-entries/fpga-zx81", false},
 		{"GET", "/api/v1/core-packages", true},
+		{"POST", "/api/v1/core-packages", true},
 		{"GET", "/api/v1/core-packages/" + tenfootTestArtworkID, true},
 		{"GET", "/api/v1/core-packages/" + tenfootTestArtworkID + "/media-capabilities", true},
 		{"GET", "/api/v1/core-packages/" + tenfootTestArtworkID + "/compatibility", false},

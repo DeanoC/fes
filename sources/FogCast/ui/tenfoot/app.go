@@ -177,6 +177,8 @@ type App struct {
 	themesDir         string
 	updateChannel     string
 	catalogSvc        rooms.CatalogService
+	catalogClose      func() error
+	catalogSetChannel func(string)
 	jobs              chan workItem
 	results           chan workResult
 	maxGames          int
@@ -761,8 +763,13 @@ func (a *App) Stop() {
 	a.localFeed = nil
 	installCancel := a.localInstallCancel
 	a.localInstallCancel = nil
+	catalogClose := a.catalogClose
+	a.catalogClose = nil
 	cancel := a.cancel
 	a.mu.Unlock()
+	if catalogClose != nil {
+		_ = catalogClose()
+	}
 	if installCancel != nil {
 		installCancel()
 	}

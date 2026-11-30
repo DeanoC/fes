@@ -65,8 +65,11 @@ func (c *RemoteClient) FetchIndex(ctx context.Context, src Source) (IndexV2, boo
 		if verifyErr != nil {
 			return IndexV2{}, false, verifyErr
 		}
+		if err := checkIndexChannel(idx, src.Channel); err != nil {
+			return IndexV2{}, false, err
+		}
 		if c != nil && strings.TrimSpace(c.CacheDir) != "" {
-			if err := c.writeCachedIndex(src.ID, raw, sig); err != nil {
+			if err := c.writeCachedIndex(src.ID, src.Channel, raw, sig); err != nil {
 				return IndexV2{}, false, err
 			}
 		}
@@ -74,14 +77,22 @@ func (c *RemoteClient) FetchIndex(ctx context.Context, src Source) (IndexV2, boo
 	}
 
 	if c != nil && strings.TrimSpace(c.CacheDir) != "" {
-		if cachedRaw, cachedSig, cacheErr := c.readCachedIndex(src.ID); cacheErr == nil {
+		if cachedRaw, cachedSig, cacheErr := c.readCachedIndex(src.ID, src.Channel); cacheErr == nil {
 			idx, verifyErr := VerifyIndexV2(cachedRaw, string(cachedSig), src.PublicKey)
-			if verifyErr == nil {
+			if verifyErr == nil && checkIndexChannel(idx, src.Channel) == nil {
 				return idx, true, nil
 			}
 		}
 	}
 	return IndexV2{}, false, fetchErr
+}
+
+func checkIndexChannel(idx IndexV2, wantChannel string) error {
+	want := strings.TrimSpace(wantChannel)
+	if want != "" && idx.Channel != want {
+		return fmt.Errorf("catalog v2: signed index channel %q does not match source channel %q", idx.Channel, want)
+	}
+	return nil
 }
 
 func (c *RemoteClient) readRemoteIndex(ctx context.Context, baseURL string) ([]byte, []byte, error) {
@@ -156,8 +167,16 @@ func readRootBounded(root *os.Root, rel string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func (c *RemoteClient) writeCachedIndex(sourceID string, raw, sig []byte) error {
-	dir := filepath.Join(c.CacheDir, "sources", sourceID)
+func (c *RemoteClient) cachedIndexDir(sourceID, channel string) string {
+	ch := strings.TrimSpace(channel)
+	if ch == "" {
+		return filepath.Join(c.CacheDir, "sources", sourceID)
+	}
+	return filepath.Join(c.CacheDir, "sources", sourceID, ch)
+}
+
+func (c *RemoteClient) writeCachedIndex(sourceID, channel string, raw, sig []byte) error {
+	dir := c.cachedIndexDir(sourceID, channel)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -167,8 +186,8 @@ func (c *RemoteClient) writeCachedIndex(sourceID string, raw, sig []byte) error 
 	return writeFileAtomic(filepath.Join(dir, "index.json.sig"), sig, 0o644)
 }
 
-func (c *RemoteClient) readCachedIndex(sourceID string) ([]byte, []byte, error) {
-	dir := filepath.Join(c.CacheDir, "sources", sourceID)
+func (c *RemoteClient) readCachedIndex(sourceID, channel string) ([]byte, []byte, error) {
+	dir := c.cachedIndexDir(sourceID, channel)
 	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
 	if err != nil {
 		return nil, nil, err
@@ -407,8 +426,8 @@ func (c *RemoteClient) FetchAndWrapCore(ctx context.Context, src Source, entry C
 			return nil, corepackage.Inspection{}, err
 		}
 		ins := retained.Inspection()
-		if ins.PackageID != entry.Artifact.PackageID || ins.Descriptor.Core.ID != entry.CoreID {
-			return nil, corepackage.Inspection{}, errors.New("catalog v2: downloaded fcore identity does not match catalog")
+		if err := verifyFCoreDescriptor(ins, entry); err != nil {
+			return nil, corepackage.Inspection{}, err
 		}
 		return archive, ins, nil
 
@@ -446,6 +465,53 @@ func (c *RemoteClient) FetchAndWrapCore(ctx context.Context, src Source, entry C
 	default:
 		return nil, corepackage.Inspection{}, errors.New("catalog v2: unsupported artifact kind")
 	}
+}
+
+func verifyFCoreDescriptor(ins corepackage.Inspection, entry CoreV2) error {
+	d := ins.Descriptor
+	if ins.PackageID != entry.Artifact.PackageID || d.Core.ID != entry.CoreID {
+		return errors.New("catalog v2: downloaded fcore identity does not match catalog")
+	}
+	if entry.Version != "" && d.Core.Version != entry.Version {
+		return fmt.Errorf("catalog v2: downloaded fcore version %q does not match catalog %q", d.Core.Version, entry.Version)
+	}
+	if entry.System != "" && d.Core.System != entry.System {
+		return fmt.Errorf("catalog v2: downloaded fcore system %q does not match catalog %q", d.Core.System, entry.System)
+	}
+	if entry.Compatibility.Platform != "" && d.Target.Platform != entry.Compatibility.Platform {
+		return fmt.Errorf("catalog v2: downloaded fcore platform %q does not match catalog %q", d.Target.Platform, entry.Compatibility.Platform)
+	}
+	if entry.Compatibility.ProgrammingProfile != "" && d.Target.ProgrammingProfile != entry.Compatibility.ProgrammingProfile {
+		return fmt.Errorf("catalog v2: downloaded fcore profile %q does not match catalog %q", d.Target.ProgrammingProfile, entry.Compatibility.ProgrammingProfile)
+	}
+	if entry.Compatibility.ABI.ID != "" {
+		if d.ABI.ID != entry.Compatibility.ABI.ID || d.ABI.Major != entry.Compatibility.ABI.Major || d.ABI.Minor != entry.Compatibility.ABI.Minor {
+			return fmt.Errorf("catalog v2: downloaded fcore ABI %s %d.%d does not match catalog %s %d.%d",
+				d.ABI.ID, d.ABI.Major, d.ABI.Minor,
+				entry.Compatibility.ABI.ID, entry.Compatibility.ABI.Major, entry.Compatibility.ABI.Minor)
+		}
+	}
+	if entry.Compatibility.Platform != "" || len(entry.Compatibility.RequiredInterfaces) > 0 {
+		reqSet := make(map[string]bool, len(d.Interfaces))
+		for _, iface := range d.Interfaces {
+			if iface.Required {
+				reqSet[iface.ID] = true
+			}
+		}
+		wantSet := make(map[string]bool, len(entry.Compatibility.RequiredInterfaces))
+		for _, id := range entry.Compatibility.RequiredInterfaces {
+			wantSet[id] = true
+		}
+		if len(reqSet) != len(wantSet) {
+			return errors.New("catalog v2: downloaded fcore required interfaces do not match catalog")
+		}
+		for id := range wantSet {
+			if !reqSet[id] {
+				return fmt.Errorf("catalog v2: downloaded fcore missing required interface %q", id)
+			}
+		}
+	}
+	return nil
 }
 
 // PruneCache evicts the oldest cached files under blobs/ and thumbnails/ inside

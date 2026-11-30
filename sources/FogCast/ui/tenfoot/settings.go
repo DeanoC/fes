@@ -668,8 +668,13 @@ func (a *App) cycleUpdateChannelLocked(delta int) {
 		idx = 0
 	}
 	a.updateChannel = channels[(idx+delta+len(channels))%len(channels)]
+	setCatalogChannel := a.catalogSetChannel
+	nextChannel := a.updateChannel
 	a.persistPrefsLocked("update-channel")
 	a.status = "update channel " + a.settingsUpdateChannelValueLocked()
+	if setCatalogChannel != nil {
+		setCatalogChannel(nextChannel)
+	}
 }
 
 func (a *App) openCatalogRoomLocked() {

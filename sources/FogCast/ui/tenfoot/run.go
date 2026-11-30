@@ -100,6 +100,10 @@ type Options struct {
 	ThemesDir string
 	// UpdateChannel selects stable, experimental, or nightly catalog feeds.
 	UpdateChannel string
+	// CatalogSourcesPath overrides catalog-sources.json for remote Catalog v2 feeds.
+	CatalogSourcesPath string
+	// CatalogCacheDir overrides the signed Catalog v2 index and blob cache directory.
+	CatalogCacheDir string
 }
 
 // RoomInstallDirectory resolves the same room directory as the running launcher.
@@ -387,6 +391,7 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetSurround(opts.Surround)
 	app.SetAllCores(opts.AllCores)
 	app.ConfigureAttract(opts.NoAttract, opts.attractForced())
+	app.configureCatalogService(opts)
 	// menu-display is the kit entry.
 	if backend, err := gfx.ParseBackend(opts.GFX); err == nil && backend == gfx.BackendMenuDisplay {
 		// A rooms Home on the kit opens first-run setup until it is

@@ -232,8 +232,7 @@ func (c *Client) ListGames(ctx context.Context, query GameListQuery) ([]Game, st
 	return page.Games, page.NextCursor, nil
 }
 
-// ListGamePage fetches one catalog page, including an optional shelf notice.
-func (c *Client) ListGamePage(ctx context.Context, query GameListQuery) (GamePage, error) {
+func encodeGameListQuery(query GameListQuery) url.Values {
 	limit := query.Limit
 	if limit <= 0 {
 		limit = defaultPageLimit
@@ -284,6 +283,12 @@ func (c *Client) ListGamePage(ctx context.Context, query GameListQuery) (GamePag
 	if strings.TrimSpace(query.Cursor) != "" {
 		values.Set("cursor", query.Cursor)
 	}
+	return values
+}
+
+// ListGamePage fetches one catalog page, including an optional shelf notice.
+func (c *Client) ListGamePage(ctx context.Context, query GameListQuery) (GamePage, error) {
+	values := encodeGameListQuery(query)
 	var page GamePage
 	if err := c.getJSON(ctx, "/api/v1/games?"+values.Encode(), &page); err != nil {
 		return GamePage{}, err
@@ -297,6 +302,43 @@ func (c *Client) ListGamePage(ctx context.Context, query GameListQuery) (GamePag
 	for i, game := range page.Games {
 		page.Games[i] = preferLaunchable(game)
 		page.Games[i].CoreEntryKind = query.CoreEntryKind
+	}
+	return page, nil
+}
+
+// ListGamesWindow fetches one random-access slice plus total count and A–Z letter buckets.
+func (c *Client) ListGamesWindow(ctx context.Context, wq GameWindowQuery) (GameWindowPage, error) {
+	values := encodeGameListQuery(wq.Query)
+	if !wq.Grouped {
+		values.Set("grouped", "0")
+	}
+	if wq.Offset > 0 {
+		values.Set("offset", strconv.Itoa(wq.Offset))
+	}
+	if letter := strings.TrimSpace(wq.Letter); letter != "" {
+		values.Set("letter", letter)
+	}
+	if wq.FavoritesOnly {
+		values.Set("favorites_only", "1")
+	}
+	if wq.PlayedOnly {
+		values.Set("played_only", "1")
+	}
+	if wq.HasSaveOnly {
+		values.Set("has_save", "1")
+	}
+	var page GameWindowPage
+	if err := c.getJSON(ctx, "/api/v1/games/window?"+values.Encode(), &page); err != nil {
+		return GameWindowPage{}, err
+	}
+	if page.Games == nil {
+		page.Games = []Game{}
+	}
+	for i, game := range page.Games {
+		page.Games[i] = preferLaunchable(game)
+	}
+	if page.LetterOffsets == nil {
+		page.LetterOffsets = map[string]int{}
 	}
 	return page, nil
 }

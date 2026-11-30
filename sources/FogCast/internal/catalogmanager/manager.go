@@ -224,6 +224,24 @@ func (m *Manager) Sources() []SourceState {
 	return m.copySourcesLocked()
 }
 
+// SetChannel updates the active release channel across configured catalog sources.
+func (m *Manager) SetChannel(channel string) {
+	if m == nil {
+		return
+	}
+	ch := strings.ToLower(strings.TrimSpace(channel))
+	switch ch {
+	case "experimental", "nightly":
+	default:
+		ch = "stable"
+	}
+	m.mu.Lock()
+	for i := range m.sources {
+		m.sources[i].Source.Channel = ch
+	}
+	m.mu.Unlock()
+}
+
 func (m *Manager) copySourcesLocked() []SourceState {
 	out := make([]SourceState, len(m.sources))
 	copy(out, m.sources)

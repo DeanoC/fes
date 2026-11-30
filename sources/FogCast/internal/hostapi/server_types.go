@@ -74,6 +74,13 @@ type gamesResult struct {
 	Notice string `json:"notice,omitempty"`
 }
 
+type gameWindowResult struct {
+	Games         []gameResult   `json:"games"`
+	Total         int            `json:"total"`
+	Offset        int            `json:"offset"`
+	LetterOffsets map[string]int `json:"letter_offsets"`
+}
+
 type collectionResult struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`

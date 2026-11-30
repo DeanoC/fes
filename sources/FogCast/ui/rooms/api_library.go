@@ -12,7 +12,6 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"github.com/DeanoC/FogCast/catalog"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/corenames"
 	"github.com/DeanoC/FogCast/protocol"
@@ -258,7 +257,7 @@ func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, 
 	})
 	letterOffsets := make(map[string]int, 27)
 	for idx, g := range filtered {
-		bucket := catalog.LetterBucket(g.Title)
+		bucket := letterBucket(g.Title)
 		if _, exists := letterOffsets[bucket]; !exists {
 			letterOffsets[bucket] = idx
 		}
@@ -268,7 +267,7 @@ func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, 
 		offset = 0
 	}
 	if letter := strings.TrimSpace(wq.Letter); letter != "" {
-		if idx, ok := letterOffsets[catalog.LetterBucket(letter)]; ok {
+		if idx, ok := letterOffsets[letterBucket(letter)]; ok {
 			offset = idx
 		} else {
 			offset = 0
@@ -293,6 +292,21 @@ func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, 
 		Offset:        offset,
 		LetterOffsets: letterOffsets,
 	}, nil
+}
+
+func letterBucket(title string) string {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return "#"
+	}
+	c := trimmed[0]
+	if c >= 'a' && c <= 'z' {
+		c -= 'a' - 'A'
+	}
+	if c >= 'A' && c <= 'Z' {
+		return string(c)
+	}
+	return "#"
 }
 
 func (r *Instance) windowPageTable(page GameWindowPage) *lua.LTable {
