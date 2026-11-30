@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import tomllib
+import xml.etree.ElementTree as ET
 
 import build as dreamcast
 
@@ -28,7 +29,7 @@ RESET_SDCS = (
 )
 
 
-def build_record(scanout, repository, revision, tools, execution, seed):
+def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False):
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
@@ -42,14 +43,66 @@ def build_record(scanout, repository, revision, tools, execution, seed):
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
                                 holly_clock_hz=100000000, seed=seed)
+    if gdrom:
+        fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     return encode_build_record(with_identities(fields, root=ROOT))
 
 
-def prepare(scanout, output, archive, revision, seed, package_build_id=None):
+def integrate_gdrom(scanout, hps, project, top, media):
+    path = project / "integrate-mailbox.tcl"
+    child = (dreamcast.HERE / "gdrom-integrate.tcl").read_text()
+    script = scanout.replace_once(path.read_text(), "save_system $peripheral_system\n\n# Refresh",
+                                  child + "\nsave_system $peripheral_system\n\n# Refresh")
+    parent = """
+add_instance fes_gdrom_top_clock altera_clock_bridge 19.2.0
+set_instance_parameter_value fes_gdrom_top_clock EXPLICIT_CLOCK_RATE 100000000
+add_instance fes_gdrom_top_reset altera_reset_bridge 19.2.0
+set_instance_parameter_value fes_gdrom_top_reset ACTIVE_LOW_RESET 1
+set_instance_parameter_value fes_gdrom_top_reset SYNCHRONOUS_EDGES none
+set_instance_parameter_value fes_gdrom_top_reset O_SYNCHRONOUS_EDGES none
+set_instance_parameter_value fes_gdrom_top_reset NUM_RESET_OUTPUTS 1
+set_instance_parameter_value fes_gdrom_top_reset USE_RESET_REQUEST 0
+add_connection fes_gdrom_top_clock.out_clk subsys_periph.fes_gdrom_clk
+add_connection fes_gdrom_top_reset.out_reset subsys_periph.fes_gdrom_reset
+add_interface fes_gdrom_clk clock sink
+set_interface_property fes_gdrom_clk EXPORT_OF fes_gdrom_top_clock.in_clk
+add_interface fes_gdrom_reset reset sink
+set_interface_property fes_gdrom_reset EXPORT_OF fes_gdrom_top_reset.in_reset
+add_interface fes_gdrom_media avalon start
+set_interface_property fes_gdrom_media EXPORT_OF subsys_periph.fes_gdrom_media
+"""
+    anchor = "save_system " + hps.tcl_word(project / "qsys_top.qsys") + "\n"
+    path.write_text(scanout.replace_once(script, anchor, parent + anchor))
+
+    nets = "".join(dreamcast.wire(name, spec) for name, spec in media.items())
+    ports = {f"fes_gdrom_media_{name.removeprefix('gdrom_')}": name
+             for name in media if name not in ("gdrom_clk", "gdrom_reset_n")}
+    ports.update(fes_gdrom_clk_clk="gdrom_clk", fes_gdrom_reset_reset_n="gdrom_reset_n",
+                 fes_gdrom_media_waitrequest="1'b0", fes_gdrom_media_response="2'b00")
+    connection = "".join(f"    .{port}({net}),\n" for port, net in ports.items())
+    return scanout.replace_once(top, "qsys_top soc_inst (\n", nets + "qsys_top soc_inst (\n" + connection)
+
+
+def verify_gdrom_route(project, hps):
+    sopc = ET.parse(project / "qsys_top/qsys_top.sopcinfo")
+    slave = "subsys_periph_fes_gdrom_cdc.s0"
+    routes = [c for c in sopc.findall("connection") if c.get("end") == slave]
+    if (len(routes) != 1 or routes[0].get("kind") != "avalon" or
+            routes[0].get("start") != "subsys_periph_pb_cpu_0.m0" or
+            int(routes[0].findtext("parameter[@name='baseAddress']/value") or "-1", 0) != 0x10400):
+        raise ValueError("Dreamcast GD-ROM LW bridge route differs")
+    handoff = hps.verify_scanout_memory_handoff(project)
+    regions = [r for r in handoff["peripheral_slave_map"] if r["base"] == 0x10400]
+    if (len(regions) != 1 or regions[0]["name"] != "subsys_periph.fes_gdrom_cdc.s0" or
+            regions[0]["span"] != 64):
+        raise ValueError("Dreamcast GD-ROM HPS-visible range differs")
+
+
+def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
-    _, ports = dreamcast.prepare(staging, archive, managed=True)
+    _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -68,7 +121,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None):
     # the managed shell's assignments and connect its existing reset-release IP.
     top_path = project / "golden_top.v"
     top = scanout.replace_once(top_path.read_text(), "//`define ENABLE_LPDDR4B", "`define ENABLE_LPDDR4B")
-    sidecar = dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest", {name: name for name in ports})
+    if gdrom:
+        top = integrate_gdrom(scanout, hps, project, top, media)
+    sidecar = dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest", {name: name for name in ports | media})
     top_path.write_text(scanout.replace_once(top, "\nendmodule", "\n" + sidecar + "\nendmodule"))
     qsf_path = project / "golden_top.qsf"
     qsf = scanout.replace_once(qsf_path.read_text(), "set_global_assignment -name SEED 1\n",
@@ -98,6 +153,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None):
                             "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
+    if gdrom:
+        receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     return scanout, selected, combined, hps, display, local
 
@@ -111,17 +168,21 @@ def build(args, scanout, archive, output):
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
-        record = build_record(scanout, repository, revision, identities, execution, args.seed)
+        record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom)
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
-                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record))
+                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record), gdrom=args.gdrom)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
             hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
                            local.parent, output / "emif-generation.log")
             scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
+            if args.gdrom:
+                verify_gdrom_route(local.parent, hps)
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
+            if args.gdrom:
+                verify_gdrom_route(local.parent, hps)
             timing_path = output / "timing.json"
             timing = menu.timing_evidence(selected)
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
@@ -140,7 +201,7 @@ def build(args, scanout, archive, output):
         if not timing["package_timing_admission"]:
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
-                build_record(scanout, repository, revision, identities, execution, args.seed) != record):
+                build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
@@ -159,6 +220,7 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
+    parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     args = parser.parse_args()
     if not 1 <= args.seed < 2**31:
         parser.error("the fitter seed must be a positive 32-bit signed integer")
@@ -168,7 +230,7 @@ def main():
         build(args, scanout, archive, output)
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
-        prepare(scanout, output, archive, revision, args.seed)
+        prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom)
 
 
 if __name__ == "__main__":

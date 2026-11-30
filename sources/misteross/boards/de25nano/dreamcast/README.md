@@ -100,4 +100,27 @@ their recovery and removal at all four corners, and the Bank B hard-IP
 setup and hold reports to the fitted database. The review also checks the
 listed calibration and divider advisories against their compiled sources.
 Changed rows and unreviewed findings block package export.
-Retail GDI boot also requires board endpoints for the BIOS and GD-ROM path.
+
+## Headless GDI boot
+
+Set `MANAGED_GDROM=1` for an opt-in managed diagnostic with a read-only
+GD-ROM endpoint. The HPS lightweight bridge maps a private 64-byte window
+at `0x20010400`. Platform Designer crosses the MMIO transactions into the
+100 MHz Holly domain. The endpoint orders the external task-file accesses,
+updates the drive interrupt, and presents one G1 DMA word at a time.
+The host advances the mounted image only after Holly accepts the word.
+Device reset discards staged DMA data and keeps the disc mounted.
+
+`make test-gdrom-mailbox` drives the Verilated endpoint from the same
+GDI reader used in the diagnostic service and checks PIO and DMA sector
+reads after an interrupted transfer. Use `make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
+with the DE25 SDK to build the static Linux service.
+
+On the claimed kit, confirm the exact GD-ROM diagnostic package is active
+before starting `gdrom-hps` with the generated diagnostic `.gdi` descriptor
+and its three tracks. System Console's `de25dreamcast::readback` accepts the
+expected disc payload as an optional fourth argument after the service,
+retail BIOS and flash paths. It stages the caller's firmware, releases the
+guest, then checks signature `0x46455344` and the loaded payload bytes.
+Use the flash settings from `gdrom-boot-test`, which match the diagnostic
+RTC at power-on. The BIOS and generated media remain local user inputs.

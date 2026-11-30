@@ -58,6 +58,10 @@ SOURCES = {
     'dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/emif_io96b_lpddr4_510/synth/' + BANK_SDC:
         '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
 }
+GDROM_WRAPPERS = {
+    'dreamcast/de25nano_dreamcast.sv': '3f098af9fdbdf3f6fcc2cd858953f378e27d70bae1ecffa47c251e0f25788f5c',
+    'dreamcast/fes_de25_dreamcast_system.sv': '2b2ffecd6969056e5c9268108eab4c6b8a8656b0f255ab2af6d832ba173da74c',
+}
 
 ROWS = (
     (BUS, '4', {GUEST + 'fabric_reset|sync_regs[0]', CONTROLLER + 'altera_reset_synchronizer_int_chain[1]',
@@ -197,22 +201,26 @@ def bindings(directory):
     require(a.managed_dreamcast(directory), 'review requested outside the managed diagnostic recipe')
     directory = Path(directory)
     project = directory / 'combined/hps/project'
-    for name, expected in SOURCES.items():
+    record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
+    gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
+    sources = SOURCES | (GDROM_WRAPPERS if gdrom else {})
+    for name, expected in sources.items():
         path = project / name
         require(path.is_file() and not path.is_symlink() and a.sha(path) == expected,
                 'reviewed compiled source changed: ' + name)
-    record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
     inputs = record['source_inputs']
     board_inputs = {
         'dreamcast/fes_de25_top_reset.v': 'boards/de25nano/hps/fes_de25_top_reset.v',
         'dreamcast/fes_dreamcast_loader.sv': 'boards/de25nano/dreamcast/fes_dreamcast_loader.sv',
         'dreamcast/fes_dreamcast_vram_axi.sv': 'boards/de25nano/dreamcast/fes_dreamcast_vram_axi.sv',
     }
+    if gdrom:
+        board_inputs['dreamcast/fes_dreamcast_gdrom.sv'] = 'boards/de25nano/dreamcast/fes_dreamcast_gdrom.sv'
     for compiled, source in board_inputs.items():
         path = project / compiled
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),
                 'compiled reset/transfer RTL differs from the build record: ' + compiled)
-    return {'fit': a.bindings(directory), 'sources': SOURCES, 'policy_sha256': a.sha(__file__),
+    return {'fit': a.bindings(directory), 'sources': sources, 'policy_sha256': a.sha(__file__),
             'tcl_sha256': a.sha(HERE / 'signoff.tcl')}
 
 

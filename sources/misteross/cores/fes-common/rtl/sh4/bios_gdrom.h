@@ -256,6 +256,12 @@ public:
         return true;
     }
 
+    void reset() {
+        reset_task_file();
+        control_ = 0;
+        unsupported_ = false;
+    }
+
     void trace(bool enabled) { trace_ = enabled; }
 
     bool dma_valid() const { return phase_ == Phase::dma_read; }

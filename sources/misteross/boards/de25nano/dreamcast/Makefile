@@ -4,12 +4,16 @@ QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 VENDOR_ARCHIVE ?= /data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
 MANAGED_PACKAGE ?= 0
 MANAGED_SEED ?= 1
+MANAGED_GDROM ?= 0
+HPS_CXX ?= aarch64-linux-g++
+VERILATOR ?= verilator
 BUILD_DIR ?= ../../../../../out/de25-dreamcast
 BUILD := $(abspath $(BUILD_DIR))
 JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
+RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-gdrom-mailbox gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -27,7 +31,20 @@ fit-managed:
 		--label de25-dreamcast-managed --cap-minutes 35 -- \
 		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
-		$(if $(filter 1,$(MANAGED_PACKAGE)),--package)
+		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom)
+
+test-gdrom-mailbox:
+	mkdir -p "$(BUILD)/gdrom-mailbox"
+	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_dreamcast_gdrom \
+		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(abspath $(SH4))" \
+		fes_dreamcast_gdrom.sv "$(abspath gdrom_mailbox_test.cpp)"
+	"$(BUILD)/gdrom-mailbox/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox/diagnostic.gdi"
+
+gdrom-hps:
+	mkdir -p "$(BUILD)"
+	$(HPS_CXX) -std=c++17 -O2 -static -Wall -Wextra -Werror -I"$(abspath $(SH4))" \
+		-I"$(RUNTIME)/src" -I"$(RUNTIME)/include" gdrom_hps.cpp "$(RUNTIME)/src/native/linux/mmio.cpp" \
+		-o "$(BUILD)/gdrom-hps"
 
 sim:
 	$(MAKE) -C "$(SH4)" bios-lpddr4-model BUILD_DIR="$(BUILD)"

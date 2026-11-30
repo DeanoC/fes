@@ -42,7 +42,7 @@ proc de25dreamcast::await_word {master address expected timeout_ms} {
     }
 }
 
-proc de25dreamcast::readback {service rom_path flash_path} {
+proc de25dreamcast::readback {service rom_path flash_path {payload_path {}}} {
     set rom [words $rom_path]
     set flash [words $flash_path]
     if {[llength $rom] == 0 || [llength $rom] > 524288 || [llength $flash] != 32768} {
@@ -58,6 +58,21 @@ proc de25dreamcast::readback {service rom_path flash_path} {
         if {[read_word $master 4] != 1} {error "unexpected loader status before launch"}
         master_write_32 $master 8 {0x52554e21}
         await_word $master 4 3 5000
+        if {$payload_path ne {}} {
+            await_word $master 0x01040000 0x46455344 180000
+            set payload [words $payload_path]
+            if {[llength $payload] == 0 || [llength $payload] > 4096} {
+                error "unexpected diagnostic disc payload size"
+            }
+            for {set offset 0} {$offset < [llength $payload]} {incr offset 256} {
+                set chunk [lrange $payload $offset [expr {$offset + 255}]]
+                set observed [master_read_32 $master [expr {0x01010000 + 4 * $offset}] [llength $chunk]]
+                if {[lmap value $observed {expr {$value & 0xffffffff}}] ne $chunk} {
+                    error "retail BIOS diagnostic payload differs in work RAM"
+                }
+            }
+            return "PASS Dreamcast retail GDI boot, guest signature 0x46455344, [expr {4 * [llength $payload]}] payload bytes verified"
+        }
         await_word $master 0x01040000 0x44435244 5000
         return "PASS Dreamcast LPDDR4 readback, guest signature 0x44435244"
     } finally {

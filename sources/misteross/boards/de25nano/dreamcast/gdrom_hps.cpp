@@ -1,0 +1,78 @@
+// Private exact-package diagnostic client. Run on the leased DE25 HPS after
+// the volatile package is active, before releasing the Dreamcast guest.
+#include "gdrom_host.h"
+#include "native/linux/mmio.hpp"
+
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <stdexcept>
+#include <string_view>
+#include <thread>
+
+namespace {
+volatile std::sig_atomic_t stop = 0;
+
+void request_stop(int) { stop = 1; }
+
+class MediaRegisters {
+public:
+    uint32_t read(DreamcastGdromHost::Register reg) {
+        uint32_t result = 0;
+        __sync_synchronize();
+        const auto error = mmio_.Read32(DreamcastGdromHost::cpu_base + reg, &result);
+        __sync_synchronize();
+        if (!error.ok())
+            throw std::runtime_error("GD-ROM register read failed");
+        return result;
+    }
+
+    void write(DreamcastGdromHost::Register reg, uint32_t data) {
+        __sync_synchronize();
+        const auto error = mmio_.Write32(DreamcastGdromHost::cpu_base + reg, data);
+        __sync_synchronize();
+        if (!error.ok())
+            throw std::runtime_error("GD-ROM register write failed");
+    }
+
+private:
+    mister::native::LinuxMmio mmio_;
+};
+}
+
+int main(int argc, char* argv[]) {
+    const std::string_view image = argc == 2 ? argv[1] : "";
+    if (image.size() < 4 || image.substr(image.size() - 4) != ".gdi") {
+        std::fprintf(stderr, "usage: gdrom-hps <read-only .gdi>\n");
+        return 2;
+    }
+    try {
+        DreamcastGdromHost drive;
+        if (!drive.mount(argv[1], true))
+            throw std::runtime_error("could not mount GDI");
+        MediaRegisters registers;
+        if (registers.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id)
+            throw std::runtime_error("the active FPGA does not expose the Dreamcast GD-ROM endpoint");
+        std::signal(SIGINT, request_stop);
+        std::signal(SIGTERM, request_stop);
+        std::puts("READY Dreamcast HPS GD-ROM");
+        std::fflush(stdout);
+        using Clock = std::chrono::steady_clock;
+        using namespace std::chrono_literals;
+        const auto start = Clock::now();
+        while (!stop) {
+            const auto elapsed = Clock::now() - start;
+            if (elapsed >= 10min)
+                throw std::runtime_error("diagnostic exceeded its 10 minute cap");
+            const uint64_t cycle = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count() / 10;
+            if (!drive.poll(registers, cycle))
+                throw std::runtime_error("unexpected Dreamcast GD-ROM transaction");
+            if (!(registers.read(DreamcastGdromHost::Status) & 1))
+                std::this_thread::sleep_for(1ms);
+        }
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
+}

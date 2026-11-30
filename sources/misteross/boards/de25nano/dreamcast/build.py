@@ -22,6 +22,8 @@ PROJECT = "de25nano_dreamcast"
 SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
 LOADER = "fes_dreamcast_loader"
+GDROM = "fes_dreamcast_gdrom"
+GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
 OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
@@ -70,7 +72,7 @@ def instance(module, name, connections, parameters=""):
         f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
 
 
-def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
+def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False):
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
@@ -79,7 +81,10 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
     extras = {"memory_ready": ("input", ""), "vram_fault": ("output", ""), **exposed_axi}
     if board_loader:
         extras["memory_reset"] = ("input", "")
-    text = header(SYSTEM, {**core, **extras, **host})
+    gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
+    media = {"gdrom_" + name.removeprefix("host_"): spec
+             for name, spec in gdrom.items() if name.startswith("host_")}
+    text = header(SYSTEM, {**core, **extras, **host, **media})
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
     text += """
@@ -103,6 +108,20 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
     assign core_pvr_mem_ready = select_vram ? vram_ready : pvr_mem_ready;
     assign core_pvr_mem_rdata = select_vram ? vram_rdata : pvr_mem_rdata;
 """
+    if board_gdrom:
+        text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system;
+    assign core_ext_mem_ready = select_system ? system_ready : ext_mem_ready;
+    assign core_ext_mem_rvalid = system_rvalid || ext_mem_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : ext_mem_rdata;
+""", """\
+    wire select_gdrom = ext_mem_addr[28:8] == 21'h005f70;
+    wire gd_pio_ready, gd_pio_rvalid, gd_irq, gd_input_valid, gd_input_ready;
+    wire [31:0] gd_pio_rdata, gd_input_data;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom;
+    assign core_ext_mem_ready = select_system ? system_ready : select_gdrom ? gd_pio_ready : ext_mem_ready;
+    assign core_ext_mem_rvalid = system_rvalid || gd_pio_rvalid || ext_mem_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : gd_pio_rvalid ? gd_pio_rdata : ext_mem_rdata;
+""")
     for name in ("pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_write",
                  "pvr_mem_pio", "pvr_mem_last"):
         text += f"    assign {name} = core_{name};\n"
@@ -133,6 +152,21 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
         for name in ("loader_started", "loader_ready", "idle"):
             loader_ports[name] = "unused_" + name
             text += wire(loader_ports[name], adapter[name])
+    if board_gdrom:
+        if not board_loader:
+            raise ValueError("The board GD-ROM endpoint needs the firmware loader")
+        machine_ports.update(gd_dmarq="gd_input_valid", gd_rx_valid="gd_input_valid",
+                             gd_rx_data="gd_input_data", gd_rx_ready="gd_input_ready",
+                             holly_external_level="{holly_external_level[3:1], holly_external_level[0] || gd_irq}")
+        text += instance(GDROM, "gdrom", {
+            "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
+            "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr[7:0]",
+            "pio_mask": "(|ext_mem_wstrb) ? ext_mem_wstrb : ext_mem_rmask",
+            "pio_write": "|ext_mem_wstrb", "pio_wdata": "ext_mem_wdata",
+            "pio_ready": "gd_pio_ready", "pio_rvalid": "gd_pio_rvalid", "pio_rdata": "gd_pio_rdata",
+            "irq": "gd_irq", "dma_valid": "gd_input_valid", "dma_ready": "gd_input_ready", "dma_data": "gd_input_data",
+            **{"host_" + name.removeprefix("gdrom_"): name for name in media},
+        })
     text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
@@ -147,7 +181,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
         **loader_ports, **{name: name for name in exposed_axi},
     })
     (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
-    return core, {**extras, **host}
+    return core, {**extras, **host, **media}
 
 
 def board_top(directory, core, extras, vendor, *, managed=False):
@@ -162,7 +196,10 @@ def board_top(directory, core, extras, vendor, *, managed=False):
     virtual = {} if managed else outputs
     if managed:
         physical["ninit_done"] = ("input", "")
-    text = header(PROJECT, {**physical, **virtual})
+    media = {name: spec for name, spec in extras.items() if name.startswith("gdrom_")}
+    if media:
+        media.update(gdrom_clk=("output", ""), gdrom_reset_n=("output", ""))
+    text = header(PROJECT, {**physical, **virtual, **media})
     if not managed:
         text += "    wire ninit_done;\n    agilex_reset_release configuration_reset (.ninit_done(ninit_done));\n"
     text += """
@@ -195,6 +232,8 @@ def board_top(directory, core, extras, vendor, *, managed=False):
         .clk(CLOCK0_50), .ninit_done(ninit_done), .pll_locked(1'b1), .reset_n(calibration_reset_n)
     );
 """
+    if media:
+        text += "    assign gdrom_clk = clk;\n    assign gdrom_reset_n = fabric_reset_n;\n"
     for name, spec in extras.items():
         if name.startswith(("axi_", "host_")):
             text += wire(name, spec)
@@ -212,7 +251,7 @@ def board_top(directory, core, extras, vendor, *, managed=False):
         "reset": "!fabric_reset_n",
         "memory_ready": "memory_ready", "memory_reset": "!controller_sync[1]",
         **{name: name for name in virtual},
-        **{name: name for name in extras if name.startswith(("axi_", "host_"))},
+        **{name: name for name in extras if name.startswith(("axi_", "host_", "gdrom_"))},
     })
     axi_prefix = PREFIX + "s0_axi4_"
     lite_prefix = PREFIX + "s0_axi4lite_"
@@ -246,20 +285,21 @@ def board_top(directory, core, extras, vendor, *, managed=False):
     text += instance("dreamcast_emif_b", "memory", emif_ports)
     text += instance("axil_driver_calibration", "calibration", cal_ports, " #(.AXIL_DRIVER_ADDRESS_WIDTH(27))")
     (directory / (PROJECT + ".sv")).write_text(text + "endmodule\n")
-    return physical, virtual
+    return physical, virtual, media
 
 
 def field_for_lite(name, prefix):
     return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
 
 
-def prepare(directory, archive, *, managed=False):
+def prepare(directory, archive, *, managed=False, board_gdrom=False):
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
     if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
         raise ValueError("Vendor archive differs from the locked DE25 reference")
-    core, extras = prepare_system(directory, board_loader=True)
+    core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
+                                  board_loader=True, board_gdrom=board_gdrom)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -298,10 +338,13 @@ def prepare(directory, archive, *, managed=False):
     script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
     (directory / "prepare-emif.tcl").write_text(script)
     shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
-    physical, virtual = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
+    physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
                                   managed=managed)
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
+    if board_gdrom:
+        files.append(GDROM + ".sv")
+        shutil.copyfile(HERE / (GDROM + ".sv"), directory / (GDROM + ".sv"))
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
@@ -348,7 +391,7 @@ def prepare(directory, archive, *, managed=False):
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
                                        "machine_pll.ip", PROJECT + ".qsf")},
     }, indent=2) + "\n")
-    return hps, physical
+    return hps, physical, media
 
 
 def main():
@@ -373,7 +416,7 @@ def main():
     if args.vendor_archive is None:
         parser.error("--vendor-archive is required for a board project")
     output.mkdir(parents=True, exist_ok=False)
-    hps, _ = prepare(output, args.vendor_archive)
+    hps, _, _ = prepare(output, args.vendor_archive)
     if args.action == "build":
         with quartus_lease("pro", label=PROJECT):
             tools = load(HERE.parent / "build.py", "de25_quartus_tools")
