@@ -307,6 +307,18 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
                          list(test_changed.affected.FPGA_SOFTWARE_TESTS))
 
+    def test_cache_maintenance_runs_producer_tests_without_rtl_simulations(self):
+        self.change("sources/misteross/scripts/toolchain_cache_maintenance.py")
+        result = self.plan()
+        fpga = [c for c in result["commands"] if c["lane"] == "fpga"]
+        self.assertTrue(result["impact"]["lanes"]["parent"])
+        self.assertTrue(result["impact"]["lanes"]["fpga"])
+        self.assertEqual(result["impact"]["cores"], [])
+        self.assertTrue(fpga)
+        self.assertFalse(any(c["argv"][0] == "make" for c in fpga))
+        self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
+                         list(test_changed.affected.FPGA_SOFTWARE_TESTS))
+
     def test_vdp_change_runs_each_shared_consumer_and_oss_lane(self):
         self.change("sources/misteross/cores/fes-common/rtl/coleco_vdp.sv")
         result = self.plan()
