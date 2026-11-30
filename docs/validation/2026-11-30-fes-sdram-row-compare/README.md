@@ -79,8 +79,8 @@ traffic). Both are in `sim_fes_sdram.py`.
 | --- | --- |
 | 1. Simulation | **pass**: 63 cases, both negative controls caught |
 | 2. Throughput | **pass**: all 61 non-checker cases equal main's `seq_read`, `seq_write` and `random_read` |
-| 3. Close-page area identical | **fail**: see below |
-| 4. Area band | **fail**: DE10 open-row BL4 and DE25 open-row BL1 over the ceiling |
+| 3. Close-page area identical | **fail**, accepted: see below |
+| 4. Area band | **fail**, accepted: DE10 open-row BL4 and DE25 open-row BL1 over the ceiling |
 | 5. Quartus timing | **pass**: worst memory setup +0.043 ns, hold +0.121 ns |
 | 6. Consumer reseal and kits | not run: needs #2504 on main |
 
@@ -110,6 +110,17 @@ The gate stays failed; the proof says why.
 Gate 4: DE10 open-row BL4 is 8 LUTs over and DE25 open-row BL1 is 96 over
 (88 more than main). The per-bank compares are what design 3 adds; design
 1's single compare missed timing.
+
+**Accepted (Deano, 30 November 2026).** Gates 3 and 4 are accepted as
+measured. The gates and the band stay as committed and record these
+results as failures; no ceiling moves. The reasons:
+
+- Gate 3: the close-page logic is proven sequentially equivalent to main in
+  both close-page configurations, so the moved counts are mapping, not
+  logic.
+- Gate 4: the per-bank compares are what moves the row compare out of the
+  decision. The single compare (design 1) cost less area and missed 100 MHz
+  on Quartus by 0.627 ns; design 3 meets it, with throughput unchanged.
 
 ### Quartus Lite 17.0.2, the S2 tester with `OPEN_ROW=1`, 100 MHz
 
