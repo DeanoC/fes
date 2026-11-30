@@ -122,11 +122,12 @@ def cases(tier):
     # The addon's shared DQM pins corrupt data unless the controller knows.
     out.append(case('checker-shared-dqm', 'de10-addon', 'de10-addon', 7000, burst=4, out_regs=1,
                     in_regs=1, expect='mismatch', override={'DQM_ON_ADDR': 0}, ops=4000))
-    # A head row compare that goes stale when q0 takes q1, or that assumes a
-    # hit when a request fills the head directly, reads or writes another row
-    # of the bank: the bench must reach both.
-    for tag, mutate in (('q1', ('q0_same <= q1_same;', '', 1)),
-                        ('fill', ('q0_same <= req_same;', "q0_same <= 1'b1;", 2))):
+    # A head row compare taken from the wrong entry, when q0 takes q1 or when
+    # a request fills the head directly, reads or writes another row of the
+    # bank: the bench must reach both.
+    selector = 'wire [ADDR_W-1:0] next_a = q1_v ? q1_a : req_addr;'
+    for tag, mutate in (('q1', (selector, 'wire [ADDR_W-1:0] next_a = req_addr;', 1)),
+                        ('fill', (selector, 'wire [ADDR_W-1:0] next_a = q1_a;', 1))):
         out.append(case(f'checker-stale-row-{tag}', 'de10-addon', 'de10-addon', 10000, out_regs=1,
                         in_regs=1, expect='mismatch', ops=4000, mutate=mutate))
     out.append(case('checker-phy-depth', 'de25-board', 'de25-board', 10000, out_regs=1, in_regs=1,

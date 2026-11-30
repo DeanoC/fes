@@ -235,8 +235,11 @@ module fes_sdram #(
     // so no row compare is needed.
     reg q0_same = 1'b0;
     wire q0_hit = q0_open && (!OPEN_ROW || q0_same);
-    wire q1_same = open_row[addr_bi(q1_a)*ROW_W +: ROW_W] == addr_row(q1_a);
-    wire req_same = open_row[addr_bi(req_addr)*ROW_W +: ROW_W] == addr_row(req_addr);
+    // The next head is q1 when q1 holds a request, and otherwise the client's
+    // request (q1 is empty whenever a request fills the head directly), so
+    // one compare serves both.
+    wire [ADDR_W-1:0] next_a = q1_v ? q1_a : req_addr;
+    wire next_same = open_row[addr_bi(next_a)*ROW_W +: ROW_W] == addr_row(next_a);
     wire q0_col_ok = col_wait == 0 &&
                      (q0_w ? wr_wait == 0 :
                       (q0_cs == last_rd_cs ? rd_wait == 0 : rd_x_wait == 0));
@@ -560,7 +563,7 @@ module fes_sdram #(
         if (iss && (iss_cmd == CMD_READ || iss_cmd == CMD_WRITE)) begin
             if (q1_v) begin
                 q0_w <= q1_w; q0_a <= q1_a; q0_d <= q1_d; q0_be <= q1_be;
-                q0_same <= q1_same;
+                q0_same <= next_same;
                 q1_v <= accept;
             end else begin
                 q0_v <= accept;
@@ -570,14 +573,14 @@ module fes_sdram #(
                     q1_w <= req_write; q1_a <= req_addr; q1_d <= req_wdata; q1_be <= req_be;
                 end else begin
                     q0_w <= req_write; q0_a <= req_addr; q0_d <= req_wdata; q0_be <= req_be;
-                    q0_same <= req_same;
+                    q0_same <= next_same;
                 end
             end
         end else if (accept) begin
             if (!q0_v) begin
                 q0_v <= 1'b1;
                 q0_w <= req_write; q0_a <= req_addr; q0_d <= req_wdata; q0_be <= req_be;
-                q0_same <= req_same;
+                q0_same <= next_same;
             end else begin
                 q1_v <= 1'b1;
                 q1_w <= req_write; q1_a <= req_addr; q1_d <= req_wdata; q1_be <= req_be;
