@@ -171,6 +171,63 @@ func TestRemoteFetchIndexSurvivesCacheWriteFailure(t *testing.T) {
 	}
 }
 
+func TestRemoteBlobUsesUnboundedClientWhileIndexKeepsTimeout(t *testing.T) {
+	blob := []byte("slow artifact body")
+	sum := sha256.Sum256(blob)
+	var indexRequests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/blobs/slow.bin":
+			_, _ = w.Write(blob[:5])
+			w.(http.Flusher).Flush()
+			time.Sleep(250 * time.Millisecond)
+			_, _ = w.Write(blob[5:])
+		case "/index.json":
+			indexRequests.Add(1)
+			time.Sleep(500 * time.Millisecond)
+			_, _ = w.Write([]byte("{}"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	metadataClient := *srv.Client()
+	metadataClient.Timeout = 100 * time.Millisecond
+	blobClient := metadataClient
+	blobClient.Timeout = 0
+	client := &RemoteClient{HTTPClient: &metadataClient, BlobHTTPClient: &blobClient}
+
+	dest := filepath.Join(t.TempDir(), "slow.bin")
+	start := time.Now()
+	if err := client.DownloadBlob(context.Background(), srv.URL, "blobs/slow.bin", hex.EncodeToString(sum[:]), int64(len(blob)), dest, nil); err != nil {
+		t.Fatalf("DownloadBlob(slow body): %v", err)
+	}
+	if elapsed := time.Since(start); elapsed < 200*time.Millisecond {
+		t.Fatalf("DownloadBlob completed before delayed body arrived: %v", elapsed)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || !bytes.Equal(got, blob) {
+		t.Fatalf("downloaded blob mismatch: err=%v, got=%q", err, got)
+	}
+
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start = time.Now()
+	_, _, err = client.FetchIndex(context.Background(), Source{ID: "official", BaseURL: srv.URL, PublicKey: pub})
+	if err == nil {
+		t.Fatal("FetchIndex(stalled index) succeeded")
+	}
+	if elapsed := time.Since(start); elapsed > 400*time.Millisecond {
+		t.Fatalf("FetchIndex exceeded short metadata timeout: %v", elapsed)
+	}
+	if indexRequests.Load() != 1 {
+		t.Fatalf("stalled index requests = %d, want 1", indexRequests.Load())
+	}
+}
+
 func TestDownloadBlobRangeResumeAndFallback(t *testing.T) {
 	blob := bytes.Repeat([]byte("0123456789abcdef"), 512)
 	sum := sha256.Sum256(blob)

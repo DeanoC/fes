@@ -86,10 +86,13 @@ func (a *App) configureCatalogService(opts Options) {
 	if a.client != nil {
 		hc = a.client.Client
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 15 * time.Second
 	mgr, err := catalogmanager.New(catalogmanager.Config{
 		Remote: &corecatalog.RemoteClient{
-			HTTPClient: &http.Client{Timeout: 15 * time.Second},
-			CacheDir:   cacheDir,
+			HTTPClient:     &http.Client{Transport: transport, Timeout: 15 * time.Second},
+			BlobHTTPClient: &http.Client{Transport: transport},
+			CacheDir:       cacheDir,
 		},
 		Cores:     hostCoreInstaller{client: hc},
 		RoomsDir:  opts.RoomsDir,

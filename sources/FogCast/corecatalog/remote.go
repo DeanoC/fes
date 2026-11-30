@@ -49,8 +49,9 @@ func (s Source) ResolvedBaseURL() string {
 }
 
 type RemoteClient struct {
-	HTTPClient *http.Client
-	CacheDir   string
+	HTTPClient     *http.Client
+	BlobHTTPClient *http.Client
+	CacheDir       string
 }
 
 func (c *RemoteClient) httpClient() *http.Client {
@@ -58,6 +59,22 @@ func (c *RemoteClient) httpClient() *http.Client {
 		return c.HTTPClient
 	}
 	return http.DefaultClient
+}
+
+func (c *RemoteClient) blobHTTPClient() *http.Client {
+	if c != nil && c.BlobHTTPClient != nil {
+		return c.BlobHTTPClient
+	}
+	client := c.httpClient()
+	if client == http.DefaultClient {
+		return client
+	}
+	// A whole-response timeout suitable for small metadata responses can cut
+	// off large artifact bodies. Keep the caller's transport and other client
+	// settings, but let the download context control the transfer lifetime.
+	clone := *client
+	clone.Timeout = 0
+	return &clone
 }
 
 // FetchIndex downloads and verifies a signed Catalog v2 index from HTTPS or a
@@ -336,7 +353,7 @@ func (c *RemoteClient) downloadHTTPBlob(ctx context.Context, rawURL string, expe
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
-	resp, err := c.httpClient().Do(req)
+	resp, err := c.blobHTTPClient().Do(req)
 	if err != nil {
 		return err
 	}
