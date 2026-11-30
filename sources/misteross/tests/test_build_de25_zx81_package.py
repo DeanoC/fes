@@ -116,10 +116,31 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertRegex(de25_header.read_text(), r"`define FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES 32'h00003ff7\b")
         self.assertIn(".UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)", wrapper)
 
+        def defined_hex(path, name):
+            match = re.search(rf"`define {name} 32'h([0-9a-fA-F]+)\b", path.read_text())
+            self.assertIsNotNone(match, f"{name} must be a 32-bit hex define in {path}")
+            return int(match[1], 16)
+
+        macros = {
+            "FES_COMPUTER_ZX81_TAPE_MAX_BYTES": defined_hex(
+                tape_header, "FES_COMPUTER_ZX81_TAPE_MAX_BYTES"),
+            "FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES": defined_hex(
+                de25_header, "FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES"),
+        }
+
+        def evaluate_unit0_max(expression):
+            rewritten = expression
+            for name, value in macros.items():
+                rewritten = rewritten.replace("`" + name, str(value))
+            if re.search(r"[^0-9+\-*/()\s]", rewritten):
+                self.fail(f"UNIT0_MAX expression is not a closed macro form: {expression}")
+            return eval(rewritten, {"__builtins__": {}}, {})
+
+        # Elaborated numeric values, not just the source expressions.
+        # Evaluate the included defines here so fpga-producer CI (no Verilator)
+        # still gates 16383 (ZX80) and 16375 (ZX81/Timex). When Verilator is
+        # present, also elaborate the exact wrapper expressions to XML.
         verilator = shutil.which("verilator")
-        self.assertIsNotNone(verilator, "Verilator is required to elaborate DE25 UNIT0_MAX")
-        # Elaborate the exact guarded ZX80 source expression against the generated header.
-        # The two assertions below check the resulting numeric localparam, not a source string.
         for model_define, expected in (("ZX81_MODEL_ZX80", 16383), (None, 16375)):
             with self.subTest(model=model_define or "zx81-timex"):
                 with tempfile.TemporaryDirectory(prefix="de25-zx81-unit0-max-") as tmp:
@@ -129,6 +150,9 @@ class ZX81ProducerTests(unittest.TestCase):
                     guard = re.search(r"`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES.*?`endif", branch, re.S)
                     expression = re.search(r"\.UNIT0_MAX\(([^)]+)\)", branch)
                     self.assertIsNotNone(expression)
+                    self.assertEqual(evaluate_unit0_max(expression[1]), expected)
+                    if verilator is None:
+                        continue
                     source = tmp_path / "unit0_max_probe.sv"
                     source.write_text(
                         '`include "generated/fes_de25_computer.vh"\n'
