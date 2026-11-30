@@ -66,7 +66,7 @@ public:
 namespace {
 std::vector<std::uint8_t> PceCdImage()
 {
-	std::vector<std::uint8_t> image(kPceCdDiscOffset + 2 * kPceCdSectorBytes);
+	std::vector<std::uint8_t> image(kPceCdDiscOffset + 3 * kPceCdSectorBytes);
 	const std::uint8_t header[] = {'F', 'E', 'S', 'P', 'C', 'D', '1', 0};
 	std::copy(std::begin(header), std::end(header), image.begin());
 	return image;
@@ -87,6 +87,7 @@ void TestPceCd()
 	image[kPceCdDiscOffset] = 0x12;
 	image[kPceCdDiscOffset + 1] = 0x34;
 	image[kPceCdDiscOffset + kPceCdSectorBytes] = 0x56;
+	image[kPceCdDiscOffset + 2 * kPceCdSectorBytes] = 0x78;
 	MisterPceCd cd(wire, image);
 
 	wire.cd_request = {1, 0x02de, 1, 0, 0, 0, 0, 0};
@@ -95,27 +96,28 @@ void TestPceCd()
 	assert(wire.requests[3] == Words({0x54, 0x8004, 0x0200, 0x0400}));
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 
-	wire.cd_request = {2, 0x08, 0, 2, 0, 0, 0, 0};
+	wire.cd_request = {2, 0x08, 0, 3, 0, 0, 0, 0};
 	assert(cd.Poll(1, 200).ok());
 	assert(wire.requests.back().front() == 0x34);
 	assert(cd.Poll(16, 200).ok());
 	assert(wire.requests.back().front() == 0x34);
 	assert(cd.Poll(17, 200).ok());
-	assert(wire.requests[wire.requests.size() - 2].size() == 1026);
-	assert(wire.requests[wire.requests.size() - 2][1] == 0x8800);
-	assert(wire.requests[wire.requests.size() - 2][2] == 0x3412);
+	const auto& pair = wire.requests[wire.requests.size() - 2];
+	assert(pair.size() == 2050 && pair[1] == 0x9000);
+	assert(pair[2] == 0x3412 && pair[1026] == 0x56);
 	assert(cd.Poll(38, 200).ok());
 	assert(wire.requests.back().front() == 0x34);
 
 	wire.cd_request = {3, 0, 0, 0, 0, 0, 0, 2};
 	assert(cd.Poll(39, 200).ok());
-	assert(wire.requests[wire.requests.size() - 2][2] == 0x56);
+	const auto& final = wire.requests[wire.requests.size() - 2];
+	assert(final.size() == 1026 && final[1] == 0x8800 && final[2] == 0x78);
 	assert(cd.Poll(55, 200).ok());
 	assert(wire.requests.back().front() == 0x34);
 	wire.cd_request = {4, 0, 0, 0, 0, 0, 0, 2};
 	assert(cd.Poll(56, 200).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
-	wire.cd_request = {5, 0x08, 0x0100, 2, 0, 0, 0, 0};
+	wire.cd_request = {5, 0x08, 0x0200, 2, 0, 0, 0, 0};
 	assert(cd.Poll(57, 200).ok());
 	assert(wire.requests.back() == Words({0x35, 1, 0}));
 	wire.cd_request = {6, 0x03, 0, 0, 0, 0, 0, 0};
@@ -124,7 +126,7 @@ void TestPceCd()
 	assert(sense[3] == 5 && sense[8] == 0x21);
 
 	// Reset cancels an outstanding multi-sector read and its completion.
-	wire.cd_request = {7, 0x08, 0, 2, 0, 0, 0, 0};
+	wire.cd_request = {7, 0x08, 0, 3, 0, 0, 0, 0};
 	assert(cd.Poll(70, 200).ok());
 	assert(cd.Poll(86, 200).ok());
 	wire.cd_request = {8, 0, 0, 0, 0, 0, 0, 0xff};

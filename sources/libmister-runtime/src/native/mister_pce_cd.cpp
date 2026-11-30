@@ -199,12 +199,18 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 		return SendStatus(0, deadline);
 	}
 	if (!remaining_ || !ready_for_sector_) return {};
+	// The stock core's SCSI FIFO holds 4096 bytes. Keep the two boot
+	// sectors in one data phase, with no host scheduling gap between them.
+	const unsigned sectors = std::min(remaining_, 2u);
 	error = SendData(disc_.data() + std::size_t(lba_) * kPceCdSectorBytes,
-		kPceCdSectorBytes, deadline);
+		sectors * kPceCdSectorBytes, deadline);
 	if (!error.ok()) return error;
-	++lba_;
+	EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_data", "info",
+		{DiagnosticInt("lba", lba_), DiagnosticInt("sectors", sectors)});
+	lba_ += sectors;
+	remaining_ -= sectors;
 	ready_for_sector_ = false;
-	status_due_ = --remaining_ == 0;
+	status_due_ = remaining_ == 0;
 	next_sector_ = now + kReadTickMs;
 	return {};
 }
