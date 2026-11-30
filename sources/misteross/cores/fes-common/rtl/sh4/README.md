@@ -733,7 +733,18 @@ date in the diagnostic flash settings for automatic boot through the
 retail BIOS.
 It uses the caller's ROM for the license block and its own assembly bootstrap
 and program. The simulator checks retirement at the program's entry
-address, all 3,076 loaded bytes, and the program's RAM signature. The
+address, all 3,076 loaded bytes and the program's RAM signature. The payload
+draws horizontal red, green and blue bands directly into the 32-bit VRAM
+aperture. The probe checks all 307,200 pixels in LPDDR4 and saves their
+little-endian RGB565 values in `gdrom-boot.rgb565`.
+
+Add `BIOS_BOARD_GDROM=1` to either GDI test to stage the firmware through
+the DE25 loader and route the CPU task file, G2 accesses, G1 DMA and
+interrupts through the board mailbox. The simulator runs the same polling
+logic and GDI reader as the HPS service. Each host MMIO read or write takes
+a Holly bus edge. Use `BUILD_DIR` to keep this model and its captures together.
+
+The
 descriptor and its track files are generated under `BUILD_DIR` and include
 bytes from the local ROM. For flat images, `BIOS_GDROM_HIGH_DENSITY=1`
 selects the synthetic GD-ROM track layout. A flat image indexes 2,048-byte

@@ -135,7 +135,8 @@ def main():
     flash.write_bytes(make_flash(args.rtc_seconds))
     model = build / "bios-lpddr4"
     env = {**os.environ, "BIOS_GDROM_IMAGE": str(image),
-           "BIOS_GDROM_TRACE": "1", "BIOS_BOOT_PAYLOAD": str(payload), "BIOS_FRAMES": "0"}
+           "BIOS_GDROM_TRACE": "1", "BIOS_BOOT_PAYLOAD": str(payload), "BIOS_FRAMES": "0",
+           "BIOS_BOOT_FRAME": str(build / "gdrom-boot.rgb565")}
     status = subprocess.run([model / "Vfes_de25_dreamcast_system", bios, args.cycles, flash],
                             cwd=model, env=env, check=False)
     raise SystemExit(status.returncode)

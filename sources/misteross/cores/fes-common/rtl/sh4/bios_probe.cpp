@@ -6,6 +6,9 @@ using BiosSystem = Vfes_de25_dreamcast_system;
 #include "Vfes_sh4_bram_system.h"
 using BiosSystem = Vfes_sh4_bram_system;
 #endif
+#if FES_BIOS_BOARD_GDROM
+#include "gdrom_host.h"
+#endif
 #include "bios_scene_capture.h"
 #include "bios_gdrom.h"
 #include "bios_g2_devices.h"
@@ -22,6 +25,10 @@ using BiosSystem = Vfes_sh4_bram_system;
 #include <string>
 #include <string_view>
 #include <vector>
+
+#ifndef FES_BIOS_BOARD_GDROM
+#define FES_BIOS_BOARD_GDROM 0
+#endif
 
 #ifndef FES_BIOS_BOARD_LOADER
 #define FES_BIOS_BOARD_LOADER 0
@@ -243,12 +250,11 @@ public:
 };
 
 #if FES_BIOS_BOARD_LOADER
-bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit,
+bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit, uint64_t& bus_clocks,
                        const std::vector<uint8_t>& rom, const std::vector<uint8_t>& flash) {
     constexpr uint32_t result_address = 0x01040000, pass = 0x44435244;
     constexpr uint32_t scratch = 0x00800100, first_word = 0x13579bdf, second_word = 0x2468ace0;
     PvrMemory vram;
-    uint64_t cycle = 0;
     bool retired = false;
     bool waiting = false;
     const auto tick = [&] {
@@ -260,8 +266,8 @@ bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit,
         retired |= cpu.retired;
         cpu.cpu_clk = 0;
         cpu.bus_tick = 1;
-        cpu.peripheral_tick = cycle % 2;
-        memory.drive(cpu, cycle++);
+        cpu.peripheral_tick = bus_clocks % 2;
+        memory.drive(cpu, bus_clocks++);
         cpu.eval();
         waiting = cpu.host_waitrequest;
         if (!memory.accept(cpu, vram))
@@ -385,6 +391,7 @@ bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit,
         !write(0x00800000, ~reset_word) || !matches(0x00800000, reset_word))
         return false;
 
+    if (FES_BIOS_BOARD_GDROM) return true; // Firmware staged and guest released.
     for (uint64_t run = 0; run < limit; run += cpu_clocks_per_bus) {
         if (!tick())
             return false;
@@ -540,6 +547,7 @@ int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
 
     BiosSystem cpu;
+    uint64_t loader_bus_clocks = 0;
 #if FES_BIOS_AXI_VRAM
 #if FES_BIOS_BOARD_LOADER
     const auto rom_image = rom;
@@ -610,12 +618,16 @@ int main(int argc, char** argv) {
     cpu.reset = 0;
 
 #if FES_BIOS_BOARD_LOADER
-    if (!test_board_loader(cpu, axi_vram, limit, rom_image, flash_image)) {
+    if (!test_board_loader(cpu, axi_vram, limit, loader_bus_clocks, rom_image, flash_image)) {
         std::fputs("DE25 Dreamcast boot loader/readback failed\n", stderr);
         return 3;
     }
+#if FES_BIOS_BOARD_GDROM
+    std::puts("DE25 firmware staged, using the FPGA GD-ROM/G2 mailbox");
+#else
     std::puts("DE25 Dreamcast boot loader staged firmware and read back guest signature 0x44435244");
     return 0;
+#endif
 #endif
 
     bool read_pending = false;
@@ -630,12 +642,18 @@ int main(int argc, char** argv) {
     uint64_t rom_reads = 0;
     uint64_t ram_writes = 0;
 #endif
+#if FES_BIOS_BOARD_GDROM
+    DreamcastGdromHost media;
+    const char* image = std::getenv("BIOS_GDROM_IMAGE");
+    if (!image || !media.mount(image, std::getenv("BIOS_GDROM_TRACE") != nullptr)) return 2;
+#else
     BiosGdrom gdrom;
     if (const char* path = std::getenv("BIOS_GDROM_IMAGE"); path && !gdrom.mount(path, std::getenv("BIOS_GDROM_HIGH_DENSITY") != nullptr)) {
         std::fprintf(stderr, "Expected a readable GDI disc with track files or a flat image of 2048-byte sectors: %s\n", path);
         return 2;
     }
     gdrom.trace(std::getenv("BIOS_GDROM_TRACE") != nullptr);
+#endif
     std::vector<uint8_t> expected_payload;
     if (const char* path = std::getenv("BIOS_BOOT_PAYLOAD")) {
         std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -690,6 +708,12 @@ int main(int argc, char** argv) {
     };
     uint64_t cycle = 0;
 #if FES_BIOS_AXI_VRAM
+#if FES_BIOS_BOARD_GDROM
+    if (std::getenv("BIOS_SAVE") || std::getenv("BIOS_RESTORE")) {
+        std::fputs("Mailbox simulation does not serialize in-flight host polls\n", stderr);
+        return 2;
+    }
+#else
     const char* save_path = std::getenv("BIOS_SAVE");
     const char* load_path = std::getenv("BIOS_RESTORE");
     unsigned save_frame = 0;
@@ -735,8 +759,9 @@ int main(int argc, char** argv) {
         std::printf("Restored after frame %u at cycle %" PRIu64 "\n", frames, cycle);
     }
 #endif
-    for (; cycle < limit; cycle += cpu_clocks_per_bus) {
-#if FES_BIOS_AXI_VRAM
+#endif
+    auto tick = [&]() -> int {
+#if FES_BIOS_AXI_VRAM && !FES_BIOS_BOARD_GDROM
         if (save_path && frames == save_frame) {
             const std::string temporary = std::string(save_path) + "." + std::to_string(::getpid()) + ".tmp";
             SaveHost writer;
@@ -784,6 +809,7 @@ int main(int argc, char** argv) {
         cpu.rtc_tick = rtc_phase >= cpu_hz;
         if (cpu.rtc_tick)
             rtc_phase -= cpu_hz;
+#if !FES_BIOS_BOARD_GDROM
         aica_phase += aica_sample_hz * cpu_clocks_per_bus;
         if (aica_phase >= cpu_hz) {
             aica_phase -= cpu_hz;
@@ -797,13 +823,14 @@ int main(int argc, char** argv) {
             return 3;
         }
         cpu.holly_external_level = (aica.interrupt() ? 2 : 0) | gdrom.interrupt();
+#endif
         cpu.ext_mem_rvalid = read_pending;
         cpu.ext_mem_rdata = read_word;
         pad.drive(cpu);
         cpu.g2_ready = 0;
         cpu.pvr_mem_ready = 0;
 #if FES_BIOS_AXI_VRAM
-        axi_vram.drive(cpu, cycle / cpu_clocks_per_bus);
+        axi_vram.drive(cpu, loader_bus_clocks + cycle / cpu_clocks_per_bus);
 #endif
         cpu.eval();
         read_pending = false;
@@ -817,6 +844,7 @@ int main(int argc, char** argv) {
             const bool flash_read = !write && address >= flash_base && address < flash_base + flash_size;
             const bool main_ram = address >= ram_base && address < ram_end;
 #endif
+#if !FES_BIOS_BOARD_GDROM
             const bool aligned = (address & 3) == 0;
             if (aligned && gdrom.access(address, cycle, write ? cpu.ext_mem_wstrb : cpu.ext_mem_rmask,
                                         write, cpu.ext_mem_wdata, read_word)) {
@@ -841,7 +869,9 @@ int main(int argc, char** argv) {
                     highest_rom_word = std::max(highest_rom_word, address);
                 }
 #endif
-            } else {
+            } else
+#endif
+            {
                 std::printf("First unmodeled %s at %08" PRIx32 ", mask %x, data %08" PRIx32 "\n",
                             write ? "write" : "read", cpu.ext_mem_addr,
                             unsigned(write ? cpu.ext_mem_wstrb : cpu.ext_mem_rmask), cpu.ext_mem_wdata);
@@ -901,7 +931,7 @@ int main(int argc, char** argv) {
             cpu.pvr_mem_ready = 1;
             cpu.eval();
         }
-        if (cpu.g2_valid) {
+        if (!FES_BIOS_BOARD_GDROM && cpu.g2_valid) {
             uint32_t data = 0;
             if (!aica.access(cpu.g2_address, cpu.g2_pio, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data) &&
                 (!cpu.g2_pio || !modem.access(cycle, cpu.g2_address, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data))) {
@@ -929,12 +959,33 @@ int main(int argc, char** argv) {
             }
             std::printf("Diagnostic disc payload executed, %zu bytes verified at 8c010000, last PC %08" PRIx32 "\n",
                         expected_payload.size(), last_retired);
+            if (const char* path = std::getenv("BIOS_BOOT_FRAME")) {
+                std::ofstream frame(path, std::ios::binary);
+                const uint32_t bands[] = {0xf800f800, 0x07e007e0, 0x001f001f};
+                for (unsigned y = 0; y < frame_height; ++y) {
+                    for (unsigned x = 0; x < frame_width; x += 2) {
+                        const uint32_t address = 0x05000000 + 2 * (y * frame_width + x);
+                        const uint32_t pixels = pvr_memory.access(address, false, 0, 0);
+                        if (pixels != bands[y / 160]) {
+                            std::fprintf(stderr, "Payload framebuffer mismatch at (%u,%u): %08x\n", x, y, pixels);
+                            return 3;
+                        }
+                        for (unsigned lane = 0; lane < 4; ++lane)
+                            frame.put(static_cast<char>(pixels >> (8 * lane)));
+                    }
+                }
+                frame.close();
+                if (!frame) return 3;
+                std::puts("Payload framebuffer PASS: 307200 RGB565 pixels verified in LPDDR4 VRAM");
+            }
             report(cycle);
             return 0;
         }
         if (!pad.accept(cpu, frames)) return 3;
+#if !FES_BIOS_BOARD_GDROM
         if (cpu.gd_rx_valid && cpu.gd_rx_ready && gdrom.dma_valid())
             gdrom.accept_word();
+#endif
         cpu.cpu_clk = 1;
         cpu.clk = 1;
         cpu.eval();
@@ -948,7 +999,54 @@ int main(int argc, char** argv) {
             report(cycle);
             return 4;
         }
+        cycle += cpu_clocks_per_bus;
+        return -1;
+    };
+#if FES_BIOS_BOARD_GDROM
+    // Each HPS MMIO transaction advances the entire machine by one bus edge.
+    // A terminal guest result during a transaction exits the polling call.
+    struct Stop { int result; };
+    auto edge = [&] {
+        if (cycle >= limit) throw Stop{5};
+        const int result = tick();
+        if (result >= 0) throw Stop{result};
+    };
+    struct Registers {
+        BiosSystem& cpu;
+        decltype(edge)& advance;
+        uint32_t read(unsigned reg) {
+            cpu.gdrom_address = reg;
+            cpu.gdrom_read = 1;
+            advance();
+            cpu.gdrom_read = 0;
+            if (!cpu.gdrom_readdatavalid) throw Stop{3};
+            return cpu.gdrom_readdata;
+        }
+        void write(unsigned reg, uint32_t value) {
+            cpu.gdrom_address = reg;
+            cpu.gdrom_byteenable = 15;
+            cpu.gdrom_writedata = value;
+            cpu.gdrom_write = 1;
+            advance();
+            cpu.gdrom_write = 0;
+            if (!cpu.gdrom_writeresponsevalid) throw Stop{3};
+        }
+    } registers{cpu, edge};
+    try {
+        if (registers.read(media.Id) != media.id) return 3;
+        while (cycle < limit) {
+            if (!media.poll(registers, cycle)) { report(cycle); return 3; }
+            for (unsigned idle = 0; idle < 16; ++idle) edge();
+        }
+    } catch (const Stop& stop) {
+        if (stop.result != 5) return stop.result;
     }
+#else
+    while (cycle < limit) {
+        const int result = tick();
+        if (result >= 0) return result;
+    }
+#endif
     std::puts("Reached the cycle limit");
     report(limit);
     return 5;
