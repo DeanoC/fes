@@ -240,6 +240,10 @@ def board_top(directory, core, extras, vendor, *, managed=False):
         text += """
     assign gdrom_clk = clk;
     assign gdrom_reset_n = fabric_reset_n;
+    // The retail BIOS tests the shared pull-up on VA0 PORT0/PORT1.
+    wire [19:0] gpio_out, gpio_oe;
+    wire va0_gpio_pair_low = |(gpio_oe[1:0] & ~gpio_out[1:0]);
+    wire [19:0] gpio_in = {18'h3ffff, {2{!va0_gpio_pair_low}}};
     reg [6:0] pvr_phase;
     reg [26:0] rtc_phase;
     wire pvr_reference_tick = pvr_phase >= 7'd73;
@@ -266,7 +270,8 @@ def board_top(directory, core, extras, vendor, *, managed=False):
     if managed:
         console_ports.update({name: "" for name in outputs})
     if media:
-        console_ports.update(pvr_reference_tick="pvr_reference_tick", rtc_tick="rtc_tick")
+        console_ports.update(pvr_reference_tick="pvr_reference_tick", rtc_tick="rtc_tick",
+                             gpio_in="gpio_in", gpio_out="gpio_out", gpio_oe="gpio_oe")
     text += instance(SYSTEM, "console", {
         **console_ports,
         "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",

@@ -59,7 +59,7 @@ SOURCES = {
         '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
 }
 GDROM_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': 'e04ee513b4dc05f6ed328e389566485c9c389302bf98f61770c683e087238693',
+    'dreamcast/de25nano_dreamcast.sv': '6caf6f07fd387d05c85c7fb2fa9bbd0d0fac26b979a37ae59e2ead8108163ba0',
     'dreamcast/fes_de25_dreamcast_system.sv': '8a4f3e3dfbd8a4f9653804ae84ef560ce1c5743c417c7e4c98832cf2f45fdf1b',
 }
 
