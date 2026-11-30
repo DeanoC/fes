@@ -6,6 +6,7 @@
 #include <chrono>
 #include <system_error>
 #include <algorithm>
+#include <pthread.h>
 
 namespace mister {
 namespace native {
@@ -108,6 +109,16 @@ MisterCartridgeDriver::~MisterCartridgeDriver()
 
 void MisterCartridgeDriver::RunDisc()
 {
+	if (pce_external_sdram_) {
+		// The System Card reads an entire sector without checking REQ
+		// between bytes. Keep normal userspace scheduling from pausing
+		// the drive mid-burst. SPI transfers retain their bounded deadlines.
+		sched_param priority{};
+		priority.sched_priority = 1;
+		const int result = pthread_setschedparam(pthread_self(), SCHED_FIFO, &priority);
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.scheduler", "info",
+			{DiagnosticInt("result", result)});
+	}
 	while (poll_disc_.load()) {
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
