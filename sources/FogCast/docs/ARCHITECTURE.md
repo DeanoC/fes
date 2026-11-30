@@ -5199,7 +5199,8 @@ reading live target capabilities, installed packages, and selections
 `GET /api/v1/target/core-selections`), selecting/deselecting/deleting/pruning
 target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
-`POST /api/v1/target/core-packages/prune`), managing installed themes through
+`POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
+to the paired target, managing installed themes through
 `ui/theme` with `tenfoot.json` persistence, and updating source channels live when
 **Settings › Updates › Update channel** cycles. Embedded `wasip1 || tamago`
 builds keep a no-op catalog wiring stub so SQLite, `kitpackages`, and
