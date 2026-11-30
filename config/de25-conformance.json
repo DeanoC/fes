@@ -219,6 +219,85 @@
               "min_rms": 500
             }
           }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "tape_pulses_mounts",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "spectrum-fes-tape-pulses.pzx"
+          ]
+        },
+        {
+          "name": "tape_pulses_loads",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "settle": 30,
+          "keys": [
+            "j",
+            "ctrl+p",
+            "ctrl+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE PULSES OK"
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "tape_blocks_mounts",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "spectrum-fes-tape-blocks.tzx"
+          ]
+        },
+        {
+          "name": "tape_blocks_loads",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "settle": 30,
+          "keys": [
+            "j",
+            "ctrl+p",
+            "ctrl+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE BLOCKS OK"
+          }
+        },
+        {
+          "name": "snapshot_48_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-48.sna"
+          ],
+          "expect": {
+            "ocr": "FES SNAPSHOT OK"
+          }
         }
       ]
     },
@@ -252,6 +331,101 @@
               "tolerance": 0.03,
               "min_rms": 500
             }
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "tape_pulses_mounts",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "spectrum-fes-tape-pulses.pzx"
+          ]
+        },
+        {
+          "name": "tape_pulses_loads",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "settle": 30,
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "ctrl+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE PULSES OK"
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "tape_blocks_mounts",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "spectrum-fes-tape-blocks.tzx"
+          ]
+        },
+        {
+          "name": "tape_blocks_loads",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "settle": 30,
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "ctrl+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE BLOCKS OK"
+          }
+        },
+        {
+          "name": "snapshot_48_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-48.sna"
+          ],
+          "expect": {
+            "ocr": "FES SNAPSHOT OK"
+          }
+        },
+        {
+          "name": "snapshot_128_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot",
+            "fes.media.spectrum-snapshot-128"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-128.z80"
+          ],
+          "expect": {
+            "ocr": "FES PAGED SNAPSHOT OK"
           }
         }
       ]
@@ -748,6 +922,135 @@
               "min_rms": 500
             }
           }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "t",
+            "ctrl+z",
+            "ctrl+p",
+            "enter"
+          ],
+          "settle": 3
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "tape_pulses_mounts",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "spectrum-fes-tape-pulses.pzx"
+          ]
+        },
+        {
+          "name": "tape_pulses_loads",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "settle": 30,
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "ctrl+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE PULSES OK"
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "tape_blocks_mounts",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "spectrum-fes-tape-blocks.tzx"
+          ]
+        },
+        {
+          "name": "tape_blocks_loads",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "settle": 30,
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "ctrl+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE BLOCKS OK"
+          }
+        },
+        {
+          "name": "snapshot_48_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-48.sna"
+          ],
+          "expect": {
+            "ocr": "FES SNAPSHOT OK"
+          }
+        },
+        {
+          "name": "snapshot_128_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot",
+            "fes.media.spectrum-snapshot-128"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-128.z80"
+          ],
+          "expect": {
+            "ocr": "FES PAGED SNAPSHOT OK"
+          }
+        },
+        {
+          "name": "snapshot_plus3_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot",
+            "fes.media.spectrum-snapshot-128",
+            "fes.media.spectrum-snapshot-plus3"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-plus3.z80"
+          ],
+          "expect": {
+            "ocr": "FES PLUS SNAPSHOT OK"
+          }
         }
       ]
     },
@@ -800,6 +1103,70 @@
           }
         },
         {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "tape_pulses_mounts",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "spectrum-fes-tape-pulses.pzx"
+          ]
+        },
+        {
+          "name": "tape_pulses_loads",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "settle": 30,
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "ctrl+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE PULSES OK"
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "tape_blocks_mounts",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "media": [
+            "change-cassette",
+            "spectrum-fes-tape-blocks.tzx"
+          ]
+        },
+        {
+          "name": "tape_blocks_loads",
+          "covers": [
+            "fes.media.spectrum-tape"
+          ],
+          "settle": 30,
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "ctrl+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE BLOCKS OK"
+          }
+        },
+        {
           "media": [
             "eject-cassette"
           ]
@@ -840,6 +1207,37 @@
           ],
           "expect": {
             "ocr": "FES TEST"
+          }
+        },
+        {
+          "name": "snapshot_48_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-48.sna"
+          ],
+          "expect": {
+            "ocr": "FES SNAPSHOT OK"
+          }
+        },
+        {
+          "name": "snapshot_128_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot",
+            "fes.media.spectrum-snapshot-128"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-128.z80"
+          ],
+          "expect": {
+            "ocr": "FES PAGED SNAPSHOT OK"
           }
         }
       ]

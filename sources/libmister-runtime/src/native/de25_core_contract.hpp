@@ -67,7 +67,8 @@ struct De25StandardInterface {
 };
 // One machine the standard shell runs. Every listed interface is declared at
 // exactly this version, beside the shell's own, and required unless the entry
-// says otherwise (a disk controller is optional, as on DE10). `firmware_bytes` are the
+// says otherwise (a disk controller and the Spectrum snapshot
+// formats are optional, as on DE10). `firmware_bytes` are the
 // image sizes its upload endpoint takes; a machine without one is format 2.
 struct De25StandardCore {
 	const char* id;
@@ -104,18 +105,24 @@ constexpr std::array<De25StandardCore, 10> kDe25StandardCores = {{
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
 			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
+		  {"fes.media.spectrum-snapshot", 1, 0, false},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
 		{{16384, 32768}}, nullptr, 0},
 	{"fes.spectrum128",
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
 			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
+		  {"fes.media.spectrum-snapshot", 1, 0, false},
+		  {"fes.media.spectrum-snapshot-128", 1, 0, false},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
 		{{32768, 0}}, nullptr, 0},
 	{"fes.spectrum-plus3",
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
 			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
+		  {"fes.media.spectrum-snapshot", 1, 0, false},
+		  {"fes.media.spectrum-snapshot-128", 1, 0, false},
+		  {"fes.media.spectrum-snapshot-plus3", 1, 0, false},
 		  {generated::FesComputerInterfaceMediaSpectrumDiskID,
 			generated::FesComputerInterfaceMediaSpectrumDiskMajor,
 			generated::FesComputerInterfaceMediaSpectrumDiskMinor},
@@ -126,6 +133,8 @@ constexpr std::array<De25StandardCore, 10> kDe25StandardCores = {{
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
 			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
+		  {"fes.media.spectrum-snapshot", 1, 0, false},
+		  {"fes.media.spectrum-snapshot-128", 1, 0, false},
 		  {generated::FesComputerInterfaceMediaSpectrumDiskID,
 			generated::FesComputerInterfaceMediaSpectrumDiskMajor,
 			generated::FesComputerInterfaceMediaSpectrumDiskMinor},
