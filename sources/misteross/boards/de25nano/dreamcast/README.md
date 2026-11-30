@@ -83,6 +83,9 @@ FPGA-side LPDDR4 bank B. The HPS and its Linux-managed DMA routes come from
 the standard managed shell.
 
 The build retains the fitted SOF, HPS-first split, core RBF and reports under
-`BUILD_DIR/fit-managed/managed/combined/hps`. The Kit D25 trial requires
-package admission and a verified return to the recorded MENU baseline.
+`BUILD_DIR/fit-managed/managed/combined/hps`. With `MANAGED_PACKAGE=1` and
+`BUILD_DIR` inside `sources/misteross`, the standard MENU timing and signoff
+gate controls export of the private diagnostic package. The Kit D25 trial
+loads that package through the volatile MENU path and verifies return to the
+recorded baseline.
 Retail GDI boot also requires board endpoints for the BIOS and GD-ROM path.

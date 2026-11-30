@@ -6,24 +6,57 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
+import tomllib
 
 import build as dreamcast
 
+from boards.de25nano.package.core_package import encode_manifest  # noqa: E402
+from boards.de25nano.package.export_core_package import (  # noqa: E402
+    build_identity, encode_build_record, export_package,
+)
+from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
+from scripts.input_identity import with_identities  # noqa: E402
 
-def prepare(output, archive, revision):
-    scanout = dreamcast.load(dreamcast.HERE.parent / "scanout/build.py", "dreamcast_managed_scanout")
+ROOT = dreamcast.MISTEROSS
+BOARD = "boards/de25nano/"
+RECIPE = BOARD + "dreamcast/managed.py"
+
+
+def build_record(scanout, repository, revision, tools, execution):
+    captured = scanout.capture(revision)
+    fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
+    sh4 = dreamcast.RTL / "sh4"
+    core_qsf = sh4 / (dreamcast.CORE + ".qsf")
+    rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$", core_qsf.read_text(), re.M)
+    rtl_paths = [dreamcast.RTL / ("holly" if name.startswith("fes_holly") else "sh4") / name for name in rtl_files]
+    source_roots = [*menu.SOURCE_ROOTS, BOARD + "dreamcast", BOARD + "ramtest/build.py", BOARD + "ramtest/emif-b.tcl",
+                    BOARD + "machine/machine_pll.ip",
+                    *(str(path.relative_to(ROOT)) for path in (*rtl_paths, core_qsf, sh4 / "fes_sh4_fsca.hex"))]
+    roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
+    fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
+    fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000, holly_clock_hz=100000000)
+    return encode_build_record(with_identities(fields, root=ROOT))
+
+
+def prepare(scanout, output, archive, revision, package_build_id=None):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
     _, ports = dreamcast.prepare(staging, archive, managed=True)
     inputs = (staging / "inputs.json").read_bytes()
-    build_id = hashlib.sha256(revision.encode() + inputs).hexdigest()[:32]
+    build_id = package_build_id or hashlib.sha256(revision.encode() + inputs).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
     directory = selected / "combined/hps"
     project = directory / "project"
     local = project / "dreamcast"
     staging.rename(local)
+    emif_script = local / "prepare-emif.tcl"
+    script = emif_script.read_text()
+    for filename in ("EMIF_Qsys.qsys", "loader-jtag.tcl", "dreamcast_emif_b.qsys"):
+        script = scanout.replace_once(script, filename, hps.tcl_word(local / filename))
+    emif_script.write_text(script)
 
     # Both top-level designs use the pinned board clock and bank B pins. Use
     # the managed shell's assignments and connect its existing reset-release IP.
@@ -55,10 +88,49 @@ def prepare(output, archive, revision):
     receipt = json.loads(receipt_path.read_text())
     receipt["scanout"]["compiled_top_sha256"] = hps.digest(top_path)
     receipt["dreamcast"] = {"board_inputs": json.loads(inputs), "clock_constraints_sha256": hps.digest(local / "clocks.sdc"),
+                            "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     return scanout, selected, combined, hps, display, local
+
+
+def build(args, scanout, archive, output):
+    repository, revision = menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI))
+    if args.package and not output.is_relative_to(ROOT):
+        raise ValueError("a diagnostic package build must remain inside misteross")
+    with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), TemporaryDirectory(
+            prefix="dreamcast-build-home-", dir=output.parent) as home:
+        tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
+        env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
+        execution = menu.execution_inputs(tools, env)
+        record = build_record(scanout, repository, revision, identities, execution)
+        with menu.controlled_environment(env):
+            scanout, selected, combined, hps, display, local = prepare(
+                scanout, output, archive, revision, package_build_id=build_identity(record))
+            (output / "build-inputs.json").write_bytes(record)
+            (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
+            version = identities["quartus"].split(" sha256:")[0]
+            hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
+                           local.parent, output / "emif-generation.log")
+            scanout.generate(selected, combined, hps, display, tools["quartus"], version)
+            scanout.compile_project(selected, hps, display, tools["quartus"])
+            review = menu.async_inputs.collect(selected, tools["quartus"].with_name("quartus_sta"), vendor_archive=archive)
+            timing = menu.timing_evidence(selected, async_review=review)
+        (output / "timing.json").write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
+        if not args.package:
+            return
+        if not timing["package_timing_admission"]:
+            raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
+        if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
+                build_record(scanout, repository, revision, identities, execution) != record):
+            raise ValueError("Dreamcast build source changed during fitting")
+        payload = output / "core.rbf"
+        shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
+        manifest = tomllib.loads(menu.manifest(record, payload).decode())
+        manifest["core"].update(name="FES Menu Display with Dreamcast Diagnostic",
+                                description="Managed DE25 MENU with a headless Dreamcast LPDDR4 readback diagnostic")
+        print(export_package(encode_manifest(manifest), payload, output / "packages"), flush=True)
 
 
 def main():
@@ -67,21 +139,16 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--vendor-archive", required=True, type=Path)
     parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
+    parser.add_argument("--license-file", type=Path)
+    parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
     args = parser.parse_args()
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
-    if args.action == "build" and subprocess.check_output(
-            ["git", "status", "--porcelain"], cwd=dreamcast.HERE, text=True):
-        parser.error("the managed fit requires a clean committed checkout")
-    scanout, selected, combined, hps, display, local = prepare(args.output.resolve(), args.vendor_archive.resolve(), revision)
+    scanout = menu.scanout(ROOT)
+    output, archive = args.output.resolve(), args.vendor_archive.resolve()
     if args.action == "build":
-        tools = dreamcast.load(dreamcast.HERE.parent / "build.py", "dreamcast_managed_quartus")
-        with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"):
-            tool, version = tools.locate_quartus(args.quartus_root)
-            hps.run_logged([tool.parents[2] / "qsys/bin/qsys-script",
-                            "--quartus-project=../golden_top", "--script=prepare-emif.tcl"],
-                           local, selected.parent / "emif-generation.log")
-            scanout.generate(selected, combined, hps, display, tool, version)
-            scanout.compile_project(selected, hps, display, tool)
+        build(args, scanout, archive, output)
+    else:
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
+        prepare(scanout, output, archive, revision)
 
 
 if __name__ == "__main__":
