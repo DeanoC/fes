@@ -1392,9 +1392,10 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // with multiple (possibly faulting) operand accesses keeps the original
     // issue and WB protocol. With all exceptions masked an accepted older
     // operation cannot raise the board's asynchronous BUSY# latch.
-    logic q_candidate, q_work, q_idle, q_can_bypass, q_normal32;
+    logic q_candidate, q_work, q_idle, q_can_bypass, q_normal32, q_early_pop;
     assign q_candidate = iss_first && iss_last && !iss_wait && (&cw[5:0])
                       && ((iss_op[10:8] == 3'b000 && (iss_dec == X87_ARITH || iss_dec == X87_DIV))
+                          || iss_op[10:4] == 7'h6c  // DE C0..CF: FADDP/FMULP ST(i), ST
                           || iss_dec == X87_XCH
                           || (iss_dec == X87_LD_M && iss_op[10:8] == 3'b001 && iss_fmt == X87F_F32));
     assign q_accept = present && iss && q_candidate && !latched && nw == 0
@@ -1414,6 +1415,10 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign q_work = q_head != q_wbptr || q_commit;
     assign q_idle = !busy && !started && nw == 0;
     assign q_can_bypass = q_active && q_captured;
+    // Only a retired, masked DE operation with two occupied operands can pop
+    // during capture. Empty operands take the scalar stack-fault path.
+    assign q_early_pop = q_active && seq == A_CAP && cur_op_raw[10]
+                      && !empty[top] && !empty[top + cur_i];
     assign q_swap_slot = top + head_op[2:0];
     assign q_swap = q_work && (q_idle || q_can_bypass) && head_op[10:3] == 8'h39
                  && !empty[top] && !empty[q_swap_slot];
@@ -1422,6 +1427,9 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign q_normal32 = (head_mem[30:23] != 0 && head_mem[30:23] != 8'hff)
                      || head_mem[30:0] == 0;
     assign q_push = q_work && (q_idle || q_can_bypass) && !rw_en && seq != S_APPLY
+                 // DE ST(0),ST writes the very physical cell it pops. A push
+                 // may reuse that cell only after the pending write lands.
+                 && !(q_can_bypass && cur_op_raw[10] && cur_i == 0)
                  && head_op[10:8] == 3'd1 && head_op[7:6] != 2'b11
                  && head_op[5:3] == 0 && q_normal32 && empty[push_i];
     assign q_rename_while_arith = q_swap && q_can_bypass;
@@ -1453,24 +1461,23 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             if (flush) q_tail <= q_wbptr;
             if (q_pop) q_head <= q_head + q_ptr_t'(1);
 
-            // A queued D8 arithmetic instruction always writes ST(0) and
-            // never pops. After A_CAP has captured its operands the scalar
-            // execution has no further read dependency on the stack map.
-            // Retain the physical destination throughout its execution.
+            // Retain the physical result destination across younger stack
+            // operations. D8 writes ST(0); the DE register forms write ST(i)
+            // relative to the original TOP, before their pop.
             if (q_start) begin
                 q_active <= 1;
-                q_arith_tag <= reg_name[top];
+                q_arith_tag <= reg_name[head_op[10] ? q_swap_slot : top];
                 q_captured <= 0;
                 q_clear_c1 <= 0;
             end
-            if (q_active && seq == A_CAP && cur_op_raw[10:8] == 0 && !empty[top])
+            if ((q_active && seq == A_CAP && cur_op_raw[10:8] == 0 && !empty[top]) || q_early_pop)
                 q_captured <= 1;
             if (q_can_bypass && (q_push || q_swap)) q_clear_c1 <= 1;
             if (q_active && seq == S_APPLY) begin
                 q_active <= 0;
                 q_captured <= 0;
             end
-            tag_override <= q_push || (q_active && seq == S_APPLY && cur_op_raw[10:8] == 0);
+            tag_override <= q_push || (q_active && seq == S_APPLY && bk_form);
             if (q_push) write_tag <= reg_name[push_i];
             else write_tag <= q_arith_tag;
         end
@@ -2746,7 +2753,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             // divide returned its dividend".
                             v = ares;
                             wr = 1'b1;
-                            pop = a_pop1;
+                            pop = a_pop1 && !(q_active && q_captured);
                         end
                         X87_TRANS: begin
                             // The trigonometric forms write C2: clear where
@@ -2961,7 +2968,11 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             // A popping form whose destination is ST(0) --
                             // FADDP ST(0),ST -- writes the register and pops
                             // it: the pop wins, so it reads empty.
-                            if (!(pop && a_dst == top)) empty[a_dst] <= 1'b0;
+                            // Bypassed arithmetic started with an occupied
+                            // destination. Its logical slot may have moved
+                            // or been popped; only its physical value changes.
+                            if (!(q_active && q_captured) && !(pop && a_dst == top))
+                                empty[a_dst] <= 1'b0;
                         end
                         if (cur == X87_XTRACT || (cur == X87_TRANS && t_push && !tr_nowr)) begin
                             // A push form's stack underflow leaves the indefinite
@@ -2990,6 +3001,10 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             // faults or is squashed leaves it alone.
             if (scalar_wb && wb_last && started && !cur_ctrl) opcode <= cur_op_raw;
             if (q_commit) opcode <= q_op[q_slot_t'(q_wbptr)];
+            if (q_early_pop) begin
+                empty[top] <= 1'b1;
+                top <= top + 3'd1;
+            end
             if (q_push) begin
                 top <= push_i;
                 empty[push_i] <= 1'b0;
