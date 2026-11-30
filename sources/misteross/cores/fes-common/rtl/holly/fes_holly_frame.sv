@@ -36,6 +36,7 @@ module fes_holly_frame #(
     logic ta_idle, decoder_ready, decoder_valid;
     logic [184:0] stored;
     logic [2:1][31:0] stored_argb;
+    logic [2:0][23:0] stored_offset;
     logic [107:0] stored_uv;
     logic [67:0] stored_material;
     logic [3:0] pending_render_context;
@@ -95,7 +96,7 @@ module fes_holly_frame #(
         .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .six_words(pending_six),.valid(region_valid),.address(region_address),.ready(scene_ready),
         .rdata(scene_rdata),.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
-        .accepted,.tile_x,.tile_y,.triangle(stored),.material(stored_material),.argb(stored_argb),
+        .accepted,.tile_x,.tile_y,.triangle(stored),.material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
     assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready) ||
@@ -130,7 +131,7 @@ module fes_holly_frame #(
         .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[183:168] : 16'd0),
         .clear_depth(24'd0), .cmd_depth_equal(stored[184]),
         .tri_x(local_x16), .tri_y(local_y16), .tri_depth(stored[167:96]),
-        .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .material(stored_material),
+        .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
         .texture_valid, .texture_ready, .texture_address, .texture_data,
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),

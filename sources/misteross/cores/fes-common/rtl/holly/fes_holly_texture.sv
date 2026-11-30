@@ -13,6 +13,7 @@ module fes_holly_texture (
     input  logic [1:0] texture_format,
     input  logic linear_texture, packed_gouraud, half_offset,
     input  logic [2:0][31:0] vertex_colors,
+    input  logic [2:0][23:0] vertex_offsets,
     output logic read_valid,
     input  logic read_ready,
     output logic [28:0] read_address,
@@ -99,18 +100,27 @@ module fes_holly_texture (
     assign width_mask = (10'b1 << width_log) - 1'b1;
     assign height_mask = (10'b1 << height_log) - 1'b1;
     assign minor_mask = (10'b1 << minor_log) - 1'b1;
-    logic [31:0] interpolated_color;
+    logic [55:0] interpolated_color;
+    logic [23:0] sample_offset;
     // Use the normalized reciprocal-depth weights from the UV pipeline.
     // During the last eight divider cycles, accumulate one ARGB bit per lane.
-    for (genvar c = 0; c < 4; ++c) begin : gouraud_channel
+    for (genvar c = 0; c < 7; ++c) begin : gouraud_channel
         logic [19:0] remainder;
         logic [21:0] sum, divisor;
         logic [7:0] quotient;
+        logic [2:0][7:0] vertex_channel;
+        for (genvar vertex = 0; vertex < 3; ++vertex) begin : input_channel
+            if (c < 4) begin : base_color
+                assign vertex_channel[vertex] = vertex_colors[vertex][8*c+:8];
+            end else begin : offset_color
+                assign vertex_channel[vertex] = vertex_offsets[vertex][8*(c-4)+:8];
+            end
+        end
         assign divisor = {2'b0, denominator};
         always_comb begin
             sum = {1'b0, remainder, 1'b0};
             for (int i = 0; i < 3; ++i)
-                if (vertex_colors[i][8*c + int'(divide_bit[2:0])])
+                if (vertex_channel[i][divide_bit[2:0]])
                     sum += {4'b0, weighted[i][58:41]};
         end
         always_ff @(posedge clk) begin
@@ -211,6 +221,12 @@ module fes_holly_texture (
         assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
         assign channel_a = {1'b0, filtered[8*i+:8]} + 9'(i == 3 && (&filtered[8*i+:8]));
         assign channel_b = {1'b0, face[8*i+:8]} + 9'(i == 3 && (&face[8*i+:8]));
+        logic [8:0] shaded;
+        if (i < 3) begin : rgb
+            assign shaded = {1'b0, shade_product[i][15:8]} + {1'b0, sample_offset[8*i+:8]};
+        end else begin : alpha
+            assign shaded = shade_product[i][16:8];
+        end
         always_ff @(posedge clk) begin
             if (sample_state == FILTER_PRODUCTS) begin
                 filter_product_a[i] <= filter_a[8*i+:8] * inverse_fraction;
@@ -219,7 +235,7 @@ module fes_holly_texture (
             if (sample_state == MODULATE)
                 shade_product[i] <= channel_a * channel_b;
             if (sample_state == SHADE)
-                color[8*i+:8] <= shade_product[i][16] ? 8'hff : shade_product[i][15:8];
+                color[8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
         end
     end
 
@@ -314,7 +330,8 @@ module fes_holly_texture (
         end else begin
             case (sample_state)
                 WAIT_UV: if (perspective_state == COORDINATES) begin
-                    face <= packed_gouraud && denominator != 0 ? interpolated_color : material[51:20];
+                    face <= packed_gouraud && denominator != 0 ? interpolated_color[31:0] : material[51:20];
+                    sample_offset <= packed_gouraud && denominator != 0 ? interpolated_color[55:32] : vertex_offsets[0];
                     {sample_u, fraction_u} <= tex_u - (bilinear && half_offset ? 20'd16 : 20'd0);
                     {sample_v, fraction_v} <= tex_v - (bilinear && half_offset ? 20'd16 : 20'd0);
                     response_tap <= 0;

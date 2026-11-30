@@ -14,6 +14,7 @@ module fes_holly_region (
     output logic [184:0] triangle,
     output logic [67:0] material,
     output logic [2:1][31:0] argb,
+    output logic [2:0][23:0] offset_rgb,
     output logic [2:0][17:0] u,v
 );
     import fes_holly_coords::*;
@@ -37,6 +38,8 @@ module fes_holly_region (
     assign material = {tcw[28:27],tcw[26],list_word == 3 && (!isp[25] || isp[23]),
                        isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
+    logic [2:0][23:0] offsets;
+    assign offset_rgb = isp[24] && skip == 4 ? offsets : '0;
     assign argb = colors[2:1];
     assign clear_tile = state == CLEAR;
     assign draw = state == DRAW;
@@ -77,7 +80,7 @@ module fes_holly_region (
                 if (rdata[31:29] == 7) begin
                     object_ptr <= rdata[22:0];
                     if (rdata[28]) state <= NEXT_LIST;
-                end else if (!rdata[31] && (list_word inside {1,3}) && (rdata[23:21] inside {1,3})) begin
+                end else if (!rdata[31] && (list_word inside {1,3}) && (rdata[23:21] inside {1,3,4})) begin
                     object_ptr <= object_ptr + 4;
                     mask_bits <= rdata[30:25];
                     skip <= rdata[23:21];
@@ -117,7 +120,9 @@ module fes_holly_region (
                     3: if (isp[25]) u[vertex_index] <= uv_fixed(rdata);
                        else colors[vertex_index] <= rdata;
                     4: v[vertex_index] <= uv_fixed(rdata);
-                    default: colors[vertex_index] <= rdata;
+                    5: colors[vertex_index] <= rdata;
+                    6: offsets[vertex_index] <= rdata[23:0];
+                    default: ;
                 endcase
                 if (field_index == skip+3'd2) begin
                     field_index <= 0;

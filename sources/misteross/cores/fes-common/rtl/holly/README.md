@@ -49,7 +49,10 @@ covered pixel, the rasterizer interpolates the channels with the edge weights
 before RGB565 conversion. Translucent flat untextured strips blend the last vertex’s packed ARGB for each triangle. Translucent untextured packed Gouraud strips also
 interpolate vertex alpha and blend the ARGB result directly into the tile. For textured Gouraud polygons, the sampler uses
 the normalized reciprocal-depth weights to interpolate ARGB during UV division,
-then modulates the filtered texel and blends it into the tile. The translucent path processes triangles in
+then modulates the filtered texel. For packed offset-color header `0x828c000e`,
+the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
+RGB channels, adds them to the modulated RGB with saturation, and blends the
+result into the tile using the modulated alpha. The translucent path processes triangles in
 submission order.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port

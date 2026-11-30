@@ -13,6 +13,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic signed [2:0][17:0] tri_u, tri_v,
     input  logic [67:0] material,
     input  logic [2:1][31:0] tri_argb,
+    input  logic [2:0][23:0] tri_offset,
     input  logic texture_half_offset, texture_invalidate, texture_write,
     input  logic [22:2] texture_write_word,
     output logic texture_valid,
@@ -104,6 +105,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         // Process RGB MSB first. After each bit, quotient and remainder give
         // the exact weighted channel prefix divided by the triangle area.
         logic [2:1][31:0] other_colors;
+        logic [2:0][23:0] offsets;
         logic [2:0][31:0] colors;
         assign colors = {other_colors, active_material[51:20]};
         logic [3:0] step;
@@ -114,8 +116,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         assign rgb_valid = step == 8;
         assign rgb565 = {channel[2][7:3], channel[1][7:2], channel[0][7:3]};
         always_ff @(posedge clk) begin
-            if (submit_triangle)
+            if (submit_triangle) begin
                 other_colors <= tri_argb;
+                offsets <= tri_offset;
+            end
             if (reset || !fragment_valid || fragment_ready)
                 step <= 0;
             else if (gouraud && !rgb_valid)
@@ -153,14 +157,14 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             .fragment_ready(sampler_ready), .weights(fragment_weights),
             .depth, .u, .v, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
             .material(active_material[62:0]), .packed_gouraud(active_material[64]),
-            .vertex_colors(colors), .half_offset,
+            .vertex_colors(colors), .vertex_offsets(offsets), .half_offset,
             .read_valid(texture_valid), .read_ready(texture_ready),
             .read_address(texture_address), .read_data(texture_data),
             .color_valid(shaded_valid), .color_ready(draw && tile_ready), .color(shaded_color)
         );
     end else begin : opaque_only
         logic unused;
-        assign unused = &{1'b0, fragment_weights, triangle_area, tri_argb, tri_u, tri_v, material, texture_half_offset,
+        assign unused = &{1'b0, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word};
         assign {untextured_argb, blend_untextured, gouraud, rgb_valid, rgb565, textured, shaded_valid, shaded_color, texture_valid, texture_address,
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;

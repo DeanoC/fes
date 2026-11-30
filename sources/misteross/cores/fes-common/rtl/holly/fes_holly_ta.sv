@@ -27,7 +27,7 @@ module fes_holly_ta (
     logic [8:0] vertex_intensity;
     logic [24:0] scaled_intensity;
     logic [31:0] face_color, decoded_argb, intensity_color;
-    logic [5:0][31:0] vertices [8];
+    logic [6:0][31:0] vertices [8];
     assign vertex_word = vertices[read_vertex][read_field];
 
     import fes_holly_coords::*;
@@ -66,7 +66,7 @@ module fes_holly_ta (
                               (words[2] & 32'hfff0_0000) == 32'h9490_0000;
     // 32-bit UV intensity or packed Gouraud polygons, direct 16-bit texels, modulate alpha,
     // source-alpha / inverse-source-alpha into the primary tile buffer.
-    assign texture_mode = list == 2 && ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a}) &&
+    assign texture_mode = list == 2 && ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a, 32'h0e}) &&
                           (words[1][31:29] inside {3'd4, 3'd6}) &&
                           words[1][28:27] <= 1 && !words[1][26] &&
                           (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
@@ -162,7 +162,7 @@ module fes_holly_ta (
                     strip_size <= 0;
                     state <= RECEIVE;
                 end else begin
-                    vertices[strip_size[2:0]] <= {decoded_argb, words[5], textured ? words[4] : decoded_argb,
+                    vertices[strip_size[2:0]] <= {words[7], decoded_argb, words[5], textured ? words[4] : decoded_argb,
                                                    words[3], words[2], words[1]};
                     vx[strip_size[2:0]] <= scaled_x[15:0];
                     vy[strip_size[2:0]] <= scaled_y[15:0];

@@ -16,6 +16,7 @@ module fes_holly_opaque_tb;
     always @(posedge clk) cycles <= cycles + 1;
 
     logic [2:1][31:0] tri_argb = '0;
+    logic [2:0][23:0] tri_offset = '0;
     logic signed [2:0][17:0] tri_u = '0, tri_v = '0;
     logic [67:0] material = '0;
     logic texture_half_offset = 0, texture_ready = 0;

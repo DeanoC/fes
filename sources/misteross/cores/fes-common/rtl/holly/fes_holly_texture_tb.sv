@@ -216,32 +216,44 @@ module fes_holly_texture_tb;
         // of the red and blue vertices. Sample white to isolate modulation.
         list_context = 0;
         configure_context();
-        list_init = 1;
-        texture_invalidate = 1;
-        white_texture = 1;
-        @(negedge clk);
-        list_init = 0;
-        texture_invalidate = 0;
-        packet('{32'h828c000a, 32'hc8800000, 32'h949000c0, 32'h10000020, 0, 0, 0, 0});
-        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h00ff0000, 0});
-        packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 0, 0, 32'hff00ff00, 0});
-        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'h800000ff, 0});
-        packet('{default:0});
-        render_frame();
-        assert (primitive_count == 1 && written == 4096);
-        for (int y = 0; y < 7; y++) begin
-            for (int x = 0; x < 7-y; x++) begin
-                int w0, w1, w2, total, a, r, g, b;
-                w0 = 14 - 2*x - 2*y;
-                w1 = (2*x + 1) * 2;
-                w2 = 2*y + 1;
-                total = w0 + w1 + w2;
-                a = (255*w1 + 128*w2) / total;
-                r = ((255*w0/total)*255/256)*a/256;
-                g = ((255*w1/total)*255/256)*a/256;
-                b = ((255*w2/total)*255/256)*a/256;
-                assert (pixels[y][x] == {5'(r>>3), 6'(g>>2), 5'(b>>3)})
-                    else $fatal(1, "packed Gouraud pixel (%d,%d) got %h", x, y, pixels[y][x]);
+        // The offset mode adds interpolated RGB after modulation and saturates
+        // before alpha blending. Non-offset packets ignore their final word.
+        for (int offset_enabled = 0; offset_enabled <= 1; ++offset_enabled) begin
+            list_init = 1;
+            texture_invalidate = 1;
+            white_texture = 1;
+            @(negedge clk);
+            list_init = 0;
+            texture_invalidate = 0;
+            packet('{offset_enabled != 0 ? 32'h828c000e : 32'h828c000a, 32'hc8800000, 32'h949000c0, 32'h10000020, 0, 0, 0, 0});
+            packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h00ff0000, 32'hff804000});
+            packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 0, 0, 32'hff00ff00, 32'hffff00a0});
+            packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'h800000ff, 32'hff4000ff});
+            packet('{default:0});
+            render_frame();
+            assert (primitive_count == 1 && written == 4096 + offset_enabled*1024);
+            for (int y = 0; y < 7; y++) begin
+                for (int x = 0; x < 7-y; x++) begin
+                    int w0, w1, w2, total, a, r, g, b;
+                    w0 = 14 - 2*x - 2*y;
+                    w1 = (2*x + 1) * 2;
+                    w2 = 2*y + 1;
+                    total = w0 + w1 + w2;
+                    a = (255*w1 + 128*w2) / total;
+                    r = (255*w0/total)*255/256;
+                    g = (255*w1/total)*255/256;
+                    b = (255*w2/total)*255/256;
+                    if (offset_enabled != 0) begin
+                        r += (128*w0 + 255*w1 + 64*w2)/total;
+                        g += 64*w0/total;
+                        b += (160*w1 + 255*w2)/total;
+                    end
+                    r = (r > 255 ? 255 : r)*a/256;
+                    g = (g > 255 ? 255 : g)*a/256;
+                    b = (b > 255 ? 255 : b)*a/256;
+                    assert (pixels[y][x] == {5'(r>>3), 6'(g>>2), 5'(b>>3)})
+                        else $fatal(1, "packed Gouraud pixel (%d,%d) got %h", x, y, pixels[y][x]);
+                end
             end
         end
         for (int layout_index = 0; layout_index < 2; ++layout_index) begin
