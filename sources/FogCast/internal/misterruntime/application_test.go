@@ -145,3 +145,32 @@ func TestNESActivationRequiresPinnedRBF(t *testing.T) {
 		t.Fatal("unpinned NES payload accepted")
 	}
 }
+
+func TestPCERuntimeRequiresPinnedRBF(t *testing.T) {
+	response, err := decodeProtocol2Response([]byte(fixtureLines(t, "protocol-v2-application-responses.jsonl")[2]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := "TGFX16"
+	response.Core = &core
+	response.Capabilities.ProgrammingProfiles = append(response.Capabilities.ProgrammingProfiles, "mister-pce-v1")
+	p := response.ActivePackage
+	p.Descriptor.Core.ID = "mister.pce"
+	p.Descriptor.Target.ProgrammingProfile = "mister-pce-v1"
+	p.Descriptor.Payload.Size = 4226552
+	p.Descriptor.Payload.SHA256 = "06e07d5a73737d2b7a37c8b9a9fb95f6fe25acfde2a2a0e03b9936df66067988"
+	p.Observed.ABI, p.Observed.BuildID = nil, nil
+	response.Capabilities.MediaStream.MaxBytes = 1 << 20
+	if !validProtocol2Response(response) {
+		t.Fatal("pinned PC Engine activation rejected")
+	}
+	p.Descriptor.Payload.Size++
+	if validProtocol2Response(response) {
+		t.Fatal("PC Engine activation accepted a different payload size")
+	}
+	p.Descriptor.Payload.Size--
+	p.Descriptor.Payload.SHA256 = "f" + p.Descriptor.Payload.SHA256[1:]
+	if validProtocol2Response(response) {
+		t.Fatal("unpinned PC Engine payload accepted")
+	}
+}

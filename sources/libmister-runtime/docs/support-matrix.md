@@ -228,3 +228,5 @@ the same bundle. The separate 32 KiB HuCard backup diagnostic verified Stop,
 fresh Tenfoot launch and 2 KiB internal BRAM readback on source `485f05c0b`.
 Both cycles preserved byte-identical persisted BRAM and the kit returned to
 its baseline image and software bundle.
+
+[Kit A evidence](../../../docs/validation/mister-pce-kit-a-2026-11-30/README.md)
