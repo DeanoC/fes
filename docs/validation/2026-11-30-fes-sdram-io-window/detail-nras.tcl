@@ -1,3 +1,4 @@
+# Diagnostic: run with quartus_sta -t in the retained fit's project directory; reports land there.
 package require ::quartus::project
 package require ::quartus::sta
 project_open top
@@ -11,5 +12,5 @@ derive_clock_uncertainty
 update_timing_netlist
 set_operating_conditions 7_slow_1100mv_100c
 update_timing_netlist
-report_timing -setup -to [get_ports SDRAM_nRAS] -npaths 1 -detail full_path -file /home/deano/fes-scratch/fes-sdram-io-window-out/detail-nras.rpt
+report_timing -setup -to [get_ports SDRAM_nRAS] -npaths 1 -detail full_path -file detail-nras.rpt
 project_close
