@@ -18,6 +18,7 @@ from boards.de25nano.package.export_core_package import (  # noqa: E402
     build_identity, encode_build_record, export_package,
 )
 from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
+from boards.de25nano.scanout.shared_resets import instance_ports  # noqa: E402
 from scripts.input_identity import with_identities  # noqa: E402
 
 ROOT = dreamcast.MISTEROSS
@@ -60,10 +61,12 @@ add_instance fes_gdrom_top_clock altera_clock_bridge 19.2.0
 set_instance_parameter_value fes_gdrom_top_clock EXPLICIT_CLOCK_RATE 100000000
 add_instance fes_gdrom_top_reset altera_reset_bridge 19.2.0
 set_instance_parameter_value fes_gdrom_top_reset ACTIVE_LOW_RESET 1
-set_instance_parameter_value fes_gdrom_top_reset SYNCHRONOUS_EDGES none
-set_instance_parameter_value fes_gdrom_top_reset O_SYNCHRONOUS_EDGES none
+# The sidecar fabric_reset output already releases on its Holly clock.
+set_instance_parameter_value fes_gdrom_top_reset SYNCHRONOUS_EDGES deassert
+set_instance_parameter_value fes_gdrom_top_reset O_SYNCHRONOUS_EDGES deassert
 set_instance_parameter_value fes_gdrom_top_reset NUM_RESET_OUTPUTS 1
 set_instance_parameter_value fes_gdrom_top_reset USE_RESET_REQUEST 0
+add_connection fes_gdrom_top_clock.out_clk fes_gdrom_top_reset.clk
 add_connection fes_gdrom_top_clock.out_clk subsys_periph.fes_gdrom_clk
 add_connection fes_gdrom_top_reset.out_reset subsys_periph.fes_gdrom_reset
 add_interface fes_gdrom_clk clock sink
@@ -98,6 +101,19 @@ def verify_gdrom_route(project, hps):
     if (len(regions) != 1 or regions[0]["name"] != "subsys_periph.fes_gdrom_port.avs" or
             regions[0]["span"] != 64):
         raise ValueError("Dreamcast GD-ROM HPS-visible range differs")
+    top = (project / "qsys_top/synth/qsys_top.v").read_text()
+    periph = instance_ports(top, "subsys_periph")
+    if (periph.get("fes_scanout_pixel_reset_reset_n") != "~rst_controller_001_reset_out_reset" or
+            periph.get("fes_scanout_system_reset_reset_n") != "~rst_controller_002_reset_out_reset" or
+            periph.get("fes_gdrom_reset_reset_n") != "fes_gdrom_top_reset_out_reset_reset"):
+        raise ValueError("Dreamcast GD-ROM changed the generated reset controller bindings")
+    child = (project / "peripheral_subsys/peripheral_subsys/synth/peripheral_subsys.v").read_text()
+    bridge = instance_ports(child, "fes_gdrom_cdc")
+    port = instance_ports(child, "fes_gdrom_port")
+    signals = ("address", "read", "write", "byteenable", "writedata", "readdata", "readdatavalid",
+               "writeresponsevalid", "waitrequest", "response", "burstcount", "debugaccess")
+    if any(not port.get(name) or port[name] != bridge.get("m0_" + name) for name in signals):
+        raise ValueError("Dreamcast GD-ROM endpoint must attach directly to the clock bridge")
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False):
@@ -143,9 +159,12 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     clocks = scanout.replace_once(clocks, "foreach dc_reset_chain {fabric_reset calibration_reset}",
                                   "foreach dc_reset_chain {dreamcast_guest|fabric_reset dreamcast_guest|calibration_reset}")
     (local / "clocks.sdc").write_text(clocks)
-    qsf_path.write_text(qsf + "\n" + "\n".join(assignments) + "\n"
-                        "set_global_assignment -name SDC_FILE dreamcast/clocks.sdc\n"
-                        "set_global_assignment -name SDC_FILE jtag.sdc\n")
+    assignments.append("set_global_assignment -name SDC_FILE dreamcast/clocks.sdc")
+    if gdrom:
+        shutil.copyfile(dreamcast.HERE / "gdrom-resets.sdc", local / "gdrom-resets.sdc")
+        assignments.append("set_global_assignment -name SDC_FILE dreamcast/gdrom-resets.sdc")
+    assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
+    qsf_path.write_text(qsf + "\n" + "\n".join(assignments) + "\n")
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
 
     receipt_path = directory / "inputs.json"

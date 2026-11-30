@@ -4,6 +4,7 @@ module fes_dreamcast_gdrom_port (
     input wire clk, reset_n,
     input wire [5:0] address,
     input wire read, write,
+    input wire burstcount, debugaccess,
     input wire [3:0] byteenable,
     input wire [31:0] writedata,
     output wire [31:0] readdata,

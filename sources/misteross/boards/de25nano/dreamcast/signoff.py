@@ -84,6 +84,10 @@ RELEASES = {
     'jtag_fifo': (FIFO + 'altera_reset_synchronizer_int_chain_out', STREAM + 'sink_crosser|', BUS),
     'jtag_clock': (SENSE + 'dreg[6]', STREAM + 'jtag_streaming|', BUS),
 }
+GDROM_FABRIC = 'soc_inst|subsys_periph|'
+GDROM_CDC = GDROM_FABRIC + 'fes_gdrom_cdc|fes_gdrom_cdc|'
+GDROM_LOCAL_RELEASE = {GDROM_FABRIC + f'gdrom_holly_reset_sync|release_pipe[{stage}]' for stage in range(5)}
+GDROM_REMOTE_SAMPLE = GDROM_FABRIC + 'gdrom_periph_reset_sync|release_pipe[0]'
 JTAG_SYNC_INPUTS = {STREAM + path for path in (
     'jtag_streaming|reset_to_sample_synchronizer|din_s1',
     'sink_crosser|alt_rst_req_sync_out_rst|altera_reset_synchronizer_int_chain[0]',
@@ -115,10 +119,13 @@ def report_rows(reports, name, width):
     return rows
 
 
-def review_reports(reports):
+def review_reports(reports, gdrom=False):
     loads = {name: set() for name in RELEASES}
     for name, source, target in report_rows(reports, 'loads.tsv', 3):
-        require(name in RELEASES and source == RELEASES[name][0] and target.startswith(RELEASES[name][1]) and
+        gdrom_load = (gdrom and name == 'fabric' and
+                      (target.startswith(GDROM_CDC) or target in GDROM_LOCAL_RELEASE or target == GDROM_REMOTE_SAMPLE))
+        require(name in RELEASES and source == RELEASES[name][0] and
+                (target.startswith(RELEASES[name][1]) or gdrom_load) and
                 target not in loads[name], 'new or duplicate reset load ' + target)
         loads[name].add(target)
     require(all(loads.values()), 'empty reset fanout')
@@ -144,10 +151,19 @@ def review_reports(reports):
                 for name, targets in endpoints.items() for target in targets
                 for kind in (('setup', 'hold') if name == 'bank_b' else ('recovery', 'removal'))}
     require(all(endpoints.values()) and seen == expected, 'incomplete per-corner reset or Bank B timing')
+    fabric = endpoints['fabric']
+    emif = {ARCH + 'lock_sync_inst|' + name for name in ('din_s1', 'dreg[0]', 'dreg[1]')}
+    if gdrom:
+        fifo_endpoints = {target for target in fabric if target.startswith(GDROM_CDC)}
+        require(GDROM_REMOTE_SAMPLE in loads['fabric'] and GDROM_LOCAL_RELEASE <= fabric and
+                all(any(target.startswith(GDROM_CDC + fifo + '|') for target in fifo_endpoints)
+                    for fifo in ('cmd_fifo', 'rsp_fifo')),
+                'missing GD-ROM reset ingress or same-clock FIFO recovery and removal')
+        fabric = fabric - fifo_endpoints - GDROM_LOCAL_RELEASE
     require(endpoints['calibration'] == loads['calibration'] and endpoints['jtag_fifo'] == loads['jtag_fifo'] and
             endpoints['jtag_clock'] == loads['jtag_clock'] and
             loads['jtag_controller'] - endpoints['jtag_controller'] == JTAG_SYNC_INPUTS and
-            endpoints['fabric'] == {ARCH + 'lock_sync_inst|' + name for name in ('din_s1', 'dreg[0]', 'dreg[1]')},
+            fabric == emif,
             'incomplete local asynchronous-reset coverage')
     divider = report_rows(reports, 'divider.tsv', 2)
     require(len({target for _, target in divider}) == len(divider) and
@@ -217,15 +233,21 @@ def bindings(directory):
     if gdrom:
         board_inputs.update({
             'dreamcast/fes_dreamcast_gdrom.sv': 'boards/de25nano/dreamcast/fes_dreamcast_gdrom.sv',
+            'dreamcast/gdrom-resets.sdc': 'boards/de25nano/dreamcast/gdrom-resets.sdc',
             'fes_mailbox/fes_dreamcast_gdrom_port.v': 'boards/de25nano/dreamcast/fes_dreamcast_gdrom_port.v',
             'fes_mailbox/fes_dreamcast_gdrom_port_hw.tcl': 'boards/de25nano/dreamcast/fes_dreamcast_gdrom_port_hw.tcl',
         })
+        from boards.de25nano.scanout import shared_resets
+        shared_resets.verify(project.parent)
     for compiled, source in board_inputs.items():
         path = project / compiled
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),
                 'compiled reset/transfer RTL differs from the build record: ' + compiled)
-    return {'fit': a.bindings(directory), 'sources': sources, 'policy_sha256': a.sha(__file__),
-            'tcl_sha256': a.sha(HERE / 'signoff.tcl')}
+    binding = {'fit': a.bindings(directory), 'sources': sources, 'policy_sha256': a.sha(__file__),
+               'tcl_sha256': a.sha(HERE / 'signoff.tcl')}
+    if gdrom:
+        binding['gdrom_reset_derivation_sha256'] = a.sha(project.parent / 'shared-resets.json')
+    return binding
 
 
 def collect(directory, review, quartus_sta):
@@ -264,7 +286,8 @@ def verify(directory, review):
     require({p.name for p in reports.iterdir()} == REPORTS and
             all(p.is_file() and not p.is_symlink() for p in reports.iterdir()) and
             receipt['reports_sha256'] == {name: a.sha(reports / name) for name in REPORTS}, 'changed fitted reports')
-    loads, timing = review_reports(reports)
+    gdrom = 'gdrom_reset_derivation_sha256' in receipt['bindings']
+    loads, timing = review_reports(reports, gdrom)
     drc = (Path(directory) / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             'reset_rows': reset_rows(drc), 'findings': review_findings(drc, loads), 'worst_slack_ns': timing}

@@ -41,3 +41,6 @@ foreach {role direction width} {
 }
 add_interface_port avs response response Output 2
 add_interface_port avs waitrequest waitrequest Output 1
+# The clock bridge issues single-beat accesses and carries Avalon debugaccess.
+add_interface_port avs burstcount burstcount Input 1
+add_interface_port avs debugaccess debugaccess Input 1
