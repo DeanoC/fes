@@ -8,6 +8,12 @@ banks. The 32-bit aperture places those banks end to end. Both views share
 the same LPDDR4 bytes. The upper half of each aperture reads as all ones
 and discards writes.
 
+The PVR memory port also serves 128 fog-table entries at `0x005f8200–0x005f83fc`
+and 1,024 palette entries at `0x005f9000–0x005f9ffc` from local FPGA RAM. Both
+tables honor byte strobes. Fog entries store the low 16 bits and read back
+with zero in the upper halfword. The same endpoint serves the Area-0 mirror
+and PVR DMA.
+
 The adapter issues one aligned 256-bit AXI beat per PVR request. It preserves
 the byte strobes, handles independent address and data handshakes, and
 completes a write after the AXI write response. It reports AXI errors through
@@ -56,7 +62,7 @@ The JTAG-to-Avalon master stages the diagnostic ROM and settings in bank B
 after LPDDR4 calibration. The SH-4 remains in reset until the host verifies
 both images and the cleared result word. After launch, JTAG can read firmware
 and work RAM. The readback guest writes `0x44435244` to SH-4 address
-`0xac040000` after its RAM, flash and VRAM checks pass.
+`0xac040000` after its RAM, flash, VRAM and PVR table checks pass.
 
 Use `make test-loader` to exercise staging, reset release, and the guest result
 through the board loader and the simulated LPDDR4 interface. It withdraws
