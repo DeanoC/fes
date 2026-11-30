@@ -71,6 +71,7 @@ private:
 	bool transfer_failed_ = false;
 	bool cartridge_loaded_ = false;
 	bool backup_mounted_ = false;
+	bool pce_external_sdram_ = false;
 	const char* CoreName() const;
 	Error Status(bool reset, std::uint64_t deadline, std::uint32_t flags = 0);
 };

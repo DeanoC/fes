@@ -135,7 +135,7 @@ void MisterCartridgeDriver::BeginSession()
 {
 	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
-	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = false;
+	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
 	disc_error_ = {};
 }
 
@@ -156,7 +156,9 @@ Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline, std::uin
 {
 	// The bundled Game Boy boot ROM provides a short boot path for diagnostics.
 	const std::uint16_t fast_boot = cartridge_ == MisterCartridge::gameboy ? 0x0400 : 0;
-	if (cartridge_ == MisterCartridge::pce) flags |= 1u << 6; // DDR3 on the Lite configuration.
+	// Lite selects SDRAM through the status bit. The standard build
+	// uses the installed-memory notification instead.
+	if (cartridge_ == MisterCartridge::pce && !pce_external_sdram_) flags |= 1u << 6;
 	return spi_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(flags | reset), std::uint16_t(flags >> 16), fast_boot, 0, 0, 0, 0, 0},
 		nullptr, deadline);
 }
@@ -164,7 +166,7 @@ Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline, std::uin
 CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = false;
+	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
 	Error error = spi_.SynchronizeCore(deadline);
 	std::vector<std::uint16_t> request(11), response;
 	request[0] = 0x14;
@@ -340,7 +342,15 @@ Error MisterCartridgeDriver::LoadCartridgeMedia(const std::vector<std::uint8_t>&
 		return {ErrorCode::invalid_request, "expected a headerless PC Engine HuCard up to 1 MiB"};
 	// GBC is the first extension in slot 1. The second extension selects DMG.
 	const std::uint16_t index = cd ? 0 : pce || nes ? 0x40 : (gameboy && !color ? 0x41 : 1);
-	Error error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
+	// The full-disc lane uses the board's external SDRAM for the BIOS
+	// and CD expansion RAM. Announce it before loading BIOS bytes.
+	pce_external_sdram_ = pce && bool(disc);
+	Error error;
+	if (pce_external_sdram_) {
+		error = spi_.Exchange(kUserIoTarget, {0x31, 0x8001}, nullptr, deadline);
+		if (error.ok()) error = Status(true, deadline);
+	}
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	// MiSTer identifies SMS slot 1 with the .SMS extension. Its file
 	// port consumes one byte per strobe, while Mega Drive consumes words.
 	if (error.ok() && snes)
