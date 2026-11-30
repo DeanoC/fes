@@ -43,7 +43,7 @@ type protocol2MediaStreamControl interface {
 }
 
 func (c *Client) LoadMediaStream(ctx context.Context, path string, b protocol.DevelopmentMediaBinding, size uint32) (Protocol2Response, error) {
-	if !validRuntimePath(path) || !b.Valid() || size < 1 || int64(size) > protocol.MaxMediaStreamBytes {
+	if !validRuntimePath(path) || !b.Valid() || size < 1 || int64(size) > b.StreamTransportLimit() {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
 	root := ""
@@ -91,7 +91,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		return protocol.DevelopmentMediaRequestError()
 	}
 	if b.Stream {
-		if size < 1 || size > protocol.MaxMediaStreamBytes || body == nil {
+		if size < 1 || size > b.StreamTransportLimit() || body == nil {
 			return protocol.DevelopmentMediaRequestError()
 		}
 	} else {
@@ -136,7 +136,21 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	if b.Stream && !streamOK {
 		return unsupportedOperationError()
 	}
-	root, err := filepath.Abs(os.TempDir())
+	stageRoot := os.TempDir()
+	if b.Stream && size > protocol.MaxMediaStreamBytes {
+		if r.discStaging == nil {
+			return unavailableError()
+		}
+		var err error
+		stageRoot, err = r.discStaging(ctx)
+		if err != nil {
+			return &protocol.APIError{Code: protocol.CodeTransferFailed, Message: "disc staging needs mounted FESDATA3 storage", Phase: "admission", Cause: err}
+		}
+		if err := os.MkdirAll(stageRoot, 0700); err != nil {
+			return unavailableError()
+		}
+	}
+	root, err := filepath.Abs(stageRoot)
 	if err != nil {
 		return unavailableError()
 	}

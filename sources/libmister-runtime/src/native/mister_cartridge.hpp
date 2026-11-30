@@ -48,8 +48,14 @@ public:
 	static constexpr std::size_t BackupBytes = 128 * 512;
 	Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>* backup,
 		std::uint64_t deadline);
+	Error OpenRawPceCd(const std::string& path, std::uint32_t size, const std::string& digest,
+		Clock&, std::uint64_t deadline, std::vector<std::uint8_t>* bios, std::unique_ptr<MisterPceCd>*);
+	Error LoadRawPceCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<MisterPceCd>,
+		std::vector<std::uint8_t>* backup, std::uint64_t deadline);
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline);
 private:
+	Error LoadCartridgeMedia(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*,
+		std::uint64_t deadline, std::unique_ptr<MisterPceCd>);
 	Error TransferBackup(bool load, std::vector<std::uint8_t>&, std::uint64_t deadline);
 	void RunDisc();
 	void StopDisc();

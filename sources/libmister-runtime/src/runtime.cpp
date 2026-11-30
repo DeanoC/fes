@@ -1,6 +1,7 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "native/mister_pce_cd.hpp"
 #include "native/atari_st_geometry.hpp"
 
 #include "libmister-runtime/runtime.h"
@@ -1015,7 +1016,7 @@ public:
 	{
 		if (!ValidAbsolutePath(path) || !ValidPackageId(package_id) || generation == 0 ||
 			size < native::generated::FesSimpleComputerMediaStreamMinBytes ||
-			size > native::generated::FesSimpleComputerMediaStreamMaxBytes)
+			size > (cartridge.game_id.empty() ? native::generated::FesSimpleComputerMediaStreamMaxBytes : native::kPceCdMaximumBytes))
 			return Invalid("invalid media stream request");
 		{
 			std::lock_guard<std::mutex> lock(mutex_);

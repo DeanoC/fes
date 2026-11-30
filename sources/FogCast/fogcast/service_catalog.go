@@ -402,7 +402,7 @@ func (s *Service) QueryGames(ctx context.Context, query catalog.Query) (catalog.
 }
 
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
-	return system == catalog.CorePlatform
+	return system == catalog.CorePlatform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "")
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {

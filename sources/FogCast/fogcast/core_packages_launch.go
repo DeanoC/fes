@@ -16,7 +16,11 @@ import (
 )
 
 func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap launchSnapshot) (result protocol.CachedLaunchResponse, resultErr error) {
-	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
+	budget := s.uploadTimeout
+	if snap.pceCD != nil {
+		budget = max(budget, 5*time.Minute)
+	}
+	ctx, cancel := serviceTimeout(parent, budget)
 	defer cancel()
 	release, err := s.acquireLifecycle(ctx)
 	if err != nil {
@@ -51,11 +55,15 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 	}()
 	status, err := s.loadCoreLocked(ctx, parent, func(ctx context.Context) (coreLoadSource, error) {
-		selected, err := s.CoreEntry(ctx, gameID)
-		if err != nil {
-			return coreLoadSource{}, err
+		if snap.pceCD != nil {
+			entry = *snap.pceCD
+		} else {
+			selected, err := s.CoreEntry(ctx, gameID)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
+			entry = selected
 		}
-		entry = selected
 		inspection, data, err := s.readInstalledCore(ctx, entry.PackageID)
 		if err != nil {
 			return coreLoadSource{}, err
@@ -76,7 +84,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "a package with a hard disk or a pc386 machine record cannot link a ROM"}
 		}
-		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && entry.MediaID == "" {
+		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && entry.MediaID == "" && snap.pceCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
 		}
@@ -165,7 +173,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy}, nil
 		}
 		disk := s.pcxtStartDisk(inspection.Descriptor, entry)
-		media, err = s.readCoreEntryMedia(ctx, inspection.Descriptor, disk.MediaRole, disk.MediaID)
+		if snap.pceCD != nil {
+			var digest string
+			media, digest, err = s.readPceCD(ctx, entry.GameID)
+			entry.MediaID, entry.MediaRole = digest, "blob"
+		} else {
+			media, err = s.readCoreEntryMedia(ctx, inspection.Descriptor, disk.MediaRole, disk.MediaID)
+		}
 		if err != nil {
 			return coreLoadSource{}, err
 		}
@@ -287,7 +301,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		// Staging/package activation use the normal upload deadline. Stream
 		// delivery additionally covers the daemon's 120s owned media worker.
 		var mediaCancel context.CancelFunc
-		mediaCtx, mediaCancel = context.WithTimeout(parent, max(s.uploadTimeout, 150*time.Second))
+		mediaCtx, mediaCancel = context.WithTimeout(parent, max(budget, 150*time.Second))
 		defer mediaCancel()
 	}
 	mediaStatus, mediaErr := s.loadDevelopmentMediaReaderLocked(mediaCtx, media.size, media.ReadCloser, binding)

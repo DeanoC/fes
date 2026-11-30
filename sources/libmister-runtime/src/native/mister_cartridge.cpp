@@ -287,6 +287,25 @@ Error MisterCartridgeDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, s
 Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
 	std::vector<std::uint8_t>* backup, std::uint64_t deadline)
 {
+	return LoadCartridgeMedia(bytes, backup, deadline, nullptr);
+}
+
+Error MisterCartridgeDriver::OpenRawPceCd(const std::string& path, std::uint32_t size,
+	const std::string& digest, Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* bios,
+	std::unique_ptr<MisterPceCd>* disc)
+{
+	return MisterPceCd::OpenRaw(spi_, path, size, digest, clock, deadline, bios, disc);
+}
+
+Error MisterCartridgeDriver::LoadRawPceCd(const std::vector<std::uint8_t>& bios,
+	std::unique_ptr<MisterPceCd> disc, std::vector<std::uint8_t>* backup, std::uint64_t deadline)
+{
+	return LoadCartridgeMedia(bios, backup, deadline, std::move(disc));
+}
+
+Error MisterCartridgeDriver::LoadCartridgeMedia(const std::vector<std::uint8_t>& bytes,
+	std::vector<std::uint8_t>* backup, std::uint64_t deadline, std::unique_ptr<MisterPceCd> disc)
+{
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (transfer_failed_) return {ErrorCode::io_failed, "cartridge transfer requires a new session"};
@@ -296,7 +315,7 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	const bool nes = cartridge_ == MisterCartridge::nes;
 	const bool pce = cartridge_ == MisterCartridge::pce;
 	const bool cd = pce && HasPceCdHeader(bytes);
-	if (cd && (!IsPceCdMedia(bytes) || !clock_))
+	if (cd && ((!disc && !IsPceCdMedia(bytes)) || !clock_))
 		return {ErrorCode::invalid_request, "expected a Japanese System Card and complete Mode 1 CD sectors"};
 	const std::size_t rom_offset = cd ? 8 : 0;
 	const std::size_t rom_end = cd ? kPceCdDiscOffset : bytes.size();
@@ -366,7 +385,8 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	if (error.ok()) ObserveVideo(spi_, CoreName(), "before_release", deadline);
 	if (error.ok()) error = Status(false, deadline);
 	if (error.ok() && cd) {
-		disc_.reset(new MisterPceCd(spi_, bytes));
+		disc_ = std::move(disc);
+		if (!disc_) disc_.reset(new MisterPceCd(spi_, bytes));
 		poll_disc_.store(true);
 		try {
 			disc_thread_ = std::thread(&MisterCartridgeDriver::RunDisc, this);

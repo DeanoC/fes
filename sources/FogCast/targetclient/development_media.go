@@ -15,7 +15,7 @@ func (c *Client) LoadDevelopmentMedia(ctx context.Context, size int64, body io.R
 	}
 	path := "/v1/development/media"
 	if b.Stream {
-		if size < 1 || size > protocol.MaxMediaStreamBytes || body == nil {
+		if size < 1 || size > b.StreamTransportLimit() || body == nil {
 			return protocol.Status{}, protocol.DevelopmentMediaRequestError()
 		}
 		path = "/v1/development/media-stream"
