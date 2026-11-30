@@ -22,7 +22,9 @@ PROJECT = "de25nano_dreamcast"
 SYSTEM = "fes_de25_dreamcast_system"
 AXI = "fes_dreamcast_vram_axi"
 LOADER = "fes_dreamcast_loader"
+PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
+AICA_TRACE = "fes_dreamcast_aica_trace"
 GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
@@ -103,7 +105,23 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign core_ext_mem_rdata = system_rvalid ? system_rdata : ext_mem_rdata;
     wire vram_ready;
     wire [31:0] vram_rdata;
-
+"""
+    if board_loader:
+        text += """
+    wire select_pvr_table, pvr_table_ready;
+    wire [31:0] pvr_table_rdata;
+    assign pvr_mem_valid = core_pvr_mem_valid && !select_vram && !select_pvr_table;
+    assign core_pvr_mem_ready = select_vram ? vram_ready : select_pvr_table ? pvr_table_ready : pvr_mem_ready;
+    assign core_pvr_mem_rdata = select_vram ? vram_rdata : select_pvr_table ? pvr_table_rdata : pvr_mem_rdata;
+"""
+        text += instance(PVR_TABLES, "pvr_tables", {
+            "clk": "clk", "reset": "reset || memory_reset",
+            "valid": "core_pvr_mem_valid", "write": "core_pvr_mem_write",
+            "address": "core_pvr_mem_address[28:2]", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
+            "selected": "select_pvr_table", "ready": "pvr_table_ready", "rdata": "pvr_table_rdata",
+        })
+    else:
+        text += """
     assign pvr_mem_valid = core_pvr_mem_valid && !select_vram;
     assign core_pvr_mem_ready = select_vram ? vram_ready : pvr_mem_ready;
     assign core_pvr_mem_rdata = select_vram ? vram_rdata : pvr_mem_rdata;
@@ -164,6 +182,17 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         text += "    wire unused_external_devices = &{1'b0, gd_dmarq, gd_rx_valid, gd_rx_data, g2_ready, g2_rdata};\n"
         text += instance(GDROM, "gdrom", {
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
+            "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
+            "trace_fault": "fault", "trace_bus_address": "ext_mem_addr", "trace_bus_rdata": "core_ext_mem_rdata",
+            "trace_bus_flags": "{" + ", ".join((
+                "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
+                "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
+                "axi_rready", "axi_rvalid", "axi_arready && axi_arvalid", "axi_arvalid",
+                "system_rvalid", "system_ready", "core_ext_mem_valid && select_gdrom",
+                "core_ext_mem_valid && select_flash", "core_ext_mem_valid && select_system",
+                "g2_valid && g2_write", "g2_valid && g2_pio", "gd_g2_ready", "g2_valid",
+                "core_ext_mem_rvalid", "core_ext_mem_valid && core_ext_mem_ready", "core_ext_mem_valid",
+            )) + "}",
             "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr[28:0]",
             "pio_mask": "(|ext_mem_wstrb) ? ext_mem_wstrb : ext_mem_rmask",
             "pio_write": "|ext_mem_wstrb", "pio_wdata": "ext_mem_wdata",
@@ -370,14 +399,17 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False):
     shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
                                   managed=managed)
-    files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv",
+    files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
-        files.append(GDROM + ".sv")
-        shutil.copyfile(HERE / (GDROM + ".sv"), directory / (GDROM + ".sv"))
+        for module in (GDROM, AICA_TRACE):
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(HERE / name, directory / name)
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
+    shutil.copyfile(HERE / (PVR_TABLES + ".sv"), directory / (PVR_TABLES + ".sv"))
     shutil.copyfile(HERE.parent / "hps/fes_de25_top_reset.v", directory / "fes_de25_top_reset.v")
     shutil.copyfile(HERE / "clocks.sdc", directory / "clocks.sdc")
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$",

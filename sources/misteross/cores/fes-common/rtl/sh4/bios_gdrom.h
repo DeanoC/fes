@@ -294,7 +294,7 @@ public:
             reset_task_file();
             break;
         case 0xef: { // SET FEATURES, transfer mode in the sector-count latch.
-            const bool pio = sector_count_ == 0 || (sector_count_ >= 8 && sector_count_ <= 12);
+            const bool pio = sector_count_ <= 1 || (sector_count_ >= 8 && sector_count_ <= 12);
             const bool multiword_dma = sector_count_ >= 0x20 && sector_count_ <= 0x22;
             if (trace_)
                 std::printf("GD-ROM SET FEATURES %02x, mode %02x\n", unsigned(features_), unsigned(sector_count_));

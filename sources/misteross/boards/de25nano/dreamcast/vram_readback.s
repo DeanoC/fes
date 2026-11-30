@@ -115,6 +115,24 @@ limit_checks:
     write 0xa4800000,0x0badfeed
     check 0xa5800000,0xffffffff
     check 0xa47ffffc,0xc001d00d
+
+    ! The retail startup write uses the low halfword of the first fog entry.
+    write 0xa05f8200,0xdeadfffe
+    write_byte 0xa05f8201,0x7f
+    write_byte 0xa05f8202,0xa5
+    check 0xa25f8200,0x00007ffe
+    write 0xa25f83fc,0xabcd0123
+    check 0xa05f83fc,0x00000123
+
+    ! Palette entries are separate and preserve all four byte lanes.
+    write 0xa05f9000,0x89abcdef
+    write 0xa25f9ffc,0x12345678
+    write_byte 0xa05f9fff,0x9a
+    check 0xa25f9000,0x89abcdef
+    check 0xa05f9ffc,0x9a345678
+    check 0xa05f8200,0x00007ffe
+    check 0xa47ffffc,0xc001d00d
+
     write 0xac040000,0x44435244
     sett
     .global pass

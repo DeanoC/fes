@@ -8,6 +8,12 @@ banks. The 32-bit aperture places those banks end to end. Both views share
 the same LPDDR4 bytes. The upper half of each aperture reads as all ones
 and discards writes.
 
+The PVR memory port also serves 128 fog-table entries at `0x005f8200–0x005f83fc`
+and 1,024 palette entries at `0x005f9000–0x005f9ffc` from local FPGA RAM. Both
+tables honor byte strobes. Fog entries store the low 16 bits and read back
+with zero in the upper halfword. The same endpoint serves the Area-0 mirror
+and PVR DMA.
+
 The adapter issues one aligned 256-bit AXI beat per PVR request. It preserves
 the byte strobes, handles independent address and data handshakes, and
 completes a write after the AXI write response. It reports AXI errors through
@@ -56,7 +62,7 @@ The JTAG-to-Avalon master stages the diagnostic ROM and settings in bank B
 after LPDDR4 calibration. The SH-4 remains in reset until the host verifies
 both images and the cleared result word. After launch, JTAG can read firmware
 and work RAM. The readback guest writes `0x44435244` to SH-4 address
-`0xac040000` after its RAM, flash and VRAM checks pass.
+`0xac040000` after its RAM, flash, VRAM and PVR table checks pass.
 
 Use `make test-loader` to exercise staging, reset release, and the guest result
 through the board loader and the simulated LPDDR4 interface. It withdraws
@@ -126,3 +132,32 @@ retail BIOS and flash paths. It stages the caller's firmware, releases the
 guest, then checks signature `0x46455344` and the loaded payload bytes.
 Use the flash settings from `gdrom-boot-test`, which match the diagnostic
 RTC at power-on. The BIOS and generated media remain local user inputs.
+
+### AICA startup trace
+
+The mailbox records the latest completed G2 PIO word write of `0x300` to
+`0x00702c00`. Read offset `0x38` for the `0xa1ca` identifier and request token.
+Offset `0x34` holds the trigger count in bits 31–16, the number of event slots
+in bits 7–4, the number of timed slots in bits 3–1 and the trigger flag in bit 0.
+Write `(slot * 8) + word` to `0x2c`, then read `0x30`. Slot 0 is the trigger,
+slots 1–11 are the first bus changes and slots 12–15 sample after 32, 1,024,
+32,768 and 1,048,576 Holly clocks. Reading slot 16 in word order latches a
+single live snapshot when word 0 is selected.
+
+| Word | Value |
+| --- | --- |
+| 0 | Latest retired SH-4 PC sampled from the 200 MHz domain |
+| 1 | SH-4 fault PC |
+| 2 | External bus address while the request or response is asserted |
+| 3 | Bus signals and SH-4 fault code |
+| 4 | External bus read data while read-valid is asserted |
+| 5 | Active G2 address |
+| 6 | Active G2 write data |
+| 7 | Holly clocks since the trigger |
+
+Word 3 bits 0–6 carry external valid, ready and read-valid, then G2 valid,
+ready, PIO and write. Bits 7–11 carry system-memory, flash and GD-ROM selects,
+then system ready and read-valid. Bits 12–17 carry AXI ARVALID, accepted AR,
+RVALID and RREADY, then PVR valid and accepted. Bits 18–19 carry memory-ready
+and guest-running. Bits 20–23 and 24–27 carry the external write and read
+masks. Bits 28–31 carry the SH-4 fault code.
