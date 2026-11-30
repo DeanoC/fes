@@ -1556,6 +1556,7 @@ System Card and one track of 2048-byte Mode 1 sectors. The existing 1 MiB
 stream bound applies to the complete envelope. The driver sends the BIOS
 as a word-wide download, then signals disc presence. A session worker
 services the stock shell's CD request counter, directory and sense
-commands, and paced READ(6) transfers. Cartridge, pad, backup, and CD
+commands, and paced READ(6) transfers. Read completion waits for the FPGA
+to report that the guest drained the final sector. Cartridge, pad, backup, and CD
 transactions serialize on the same port. Stop joins the worker before
 asserting reset or reprogramming. No firmware or boot sector ships in FES.

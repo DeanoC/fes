@@ -19,7 +19,7 @@ public:
 	Error Poll(std::uint64_t now, std::uint64_t deadline);
 
 private:
-	Error Command(const std::vector<std::uint16_t>&, std::uint64_t);
+	Error Command(const std::vector<std::uint16_t>&, std::uint64_t now, std::uint64_t deadline);
 	Error SendStatus(std::uint16_t, std::uint64_t, bool request_data = false);
 	Error SendData(const std::uint8_t*, std::size_t, std::uint64_t);
 	Error ReportSense(std::uint8_t key, std::uint8_t code, std::uint64_t);

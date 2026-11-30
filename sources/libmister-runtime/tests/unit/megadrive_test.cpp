@@ -96,39 +96,48 @@ void TestPceCd()
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 
 	wire.cd_request = {2, 0x08, 0, 2, 0, 0, 0, 0};
-	assert(cd.Poll(1, 100).ok());
+	assert(cd.Poll(1, 200).ok());
+	assert(wire.requests.back().front() == 0x34);
+	assert(cd.Poll(16, 200).ok());
+	assert(wire.requests.back().front() == 0x34);
+	assert(cd.Poll(17, 200).ok());
 	assert(wire.requests[wire.requests.size() - 2].size() == 1026);
 	assert(wire.requests[wire.requests.size() - 2][1] == 0x8800);
 	assert(wire.requests[wire.requests.size() - 2][2] == 0x3412);
-	assert(cd.Poll(20, 100).ok());
+	assert(cd.Poll(38, 200).ok());
 	assert(wire.requests.back().front() == 0x34);
 
 	wire.cd_request = {3, 0, 0, 0, 0, 0, 0, 2};
-	assert(cd.Poll(21, 100).ok());
+	assert(cd.Poll(39, 200).ok());
 	assert(wire.requests[wire.requests.size() - 2][2] == 0x56);
-	assert(cd.Poll(37, 100).ok());
+	assert(cd.Poll(55, 200).ok());
+	assert(wire.requests.back().front() == 0x34);
+	wire.cd_request = {4, 0, 0, 0, 0, 0, 0, 2};
+	assert(cd.Poll(56, 200).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
-	wire.cd_request = {4, 0x08, 0x0100, 2, 0, 0, 0, 0};
-	assert(cd.Poll(38, 100).ok());
+	wire.cd_request = {5, 0x08, 0x0100, 2, 0, 0, 0, 0};
+	assert(cd.Poll(57, 200).ok());
 	assert(wire.requests.back() == Words({0x35, 1, 0}));
-	wire.cd_request = {5, 0x03, 0, 0, 0, 0, 0, 0};
-	assert(cd.Poll(39, 100).ok());
+	wire.cd_request = {6, 0x03, 0, 0, 0, 0, 0, 0};
+	assert(cd.Poll(58, 200).ok());
 	const auto& sense = wire.requests[wire.requests.size() - 3];
 	assert(sense[3] == 5 && sense[8] == 0x21);
 
 	// Reset cancels an outstanding multi-sector read and its completion.
-	wire.cd_request = {6, 0x08, 0, 2, 0, 0, 0, 0};
-	assert(cd.Poll(53, 200).ok());
-	wire.cd_request = {7, 0, 0, 0, 0, 0, 0, 0xff};
-	assert(cd.Poll(55, 200).ok());
-	wire.cd_request = {8, 0, 0, 0, 0, 0, 0, 2};
+	wire.cd_request = {7, 0x08, 0, 2, 0, 0, 0, 0};
+	assert(cd.Poll(70, 200).ok());
+	assert(cd.Poll(86, 200).ok());
+	wire.cd_request = {8, 0, 0, 0, 0, 0, 0, 0xff};
+	assert(cd.Poll(90, 200).ok());
+	wire.cd_request = {9, 0, 0, 0, 0, 0, 0, 2};
 	wire.requests.clear();
-	assert(cd.Poll(80, 200).ok());
+	assert(cd.Poll(105, 200).ok());
 	assert(wire.requests.size() == 1);
 
 	wire.fail_data = true;
-	wire.cd_request = {9, 0x08, 0, 1, 0, 0, 0, 0};
-	assert(!cd.Poll(81, 200).ok());
+	wire.cd_request = {10, 0x08, 0, 1, 0, 0, 0, 0};
+	assert(cd.Poll(110, 200).ok());
+	assert(!cd.Poll(126, 200).ok());
 	assert(wire.requests.back() == Words({0x53, 0}));
 }
 

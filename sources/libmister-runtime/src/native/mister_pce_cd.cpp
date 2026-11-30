@@ -14,6 +14,7 @@ constexpr std::uint16_t kCdReadRequest = 0x34;
 constexpr std::uint16_t kCdSendStatus = 0x35;
 constexpr std::uint16_t kCdDataIndex = 2;
 constexpr std::uint16_t kCheckCondition = 1;
+constexpr std::uint64_t kReadTickMs = 16;
 
 std::uint8_t Bcd(unsigned value)
 {
@@ -88,7 +89,7 @@ Error MisterPceCd::SendData(const std::uint8_t* bytes, std::size_t length, std::
 	return error.ok() ? ended : error;
 }
 
-Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_t deadline)
+Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_t now, std::uint64_t deadline)
 {
 	const std::uint8_t op = words[1] & 0xff;
 	const std::uint8_t arg = words[1] >> 8;
@@ -116,6 +117,8 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 			return ReportSense(5, 0x21, deadline);
 		lba_ = address;
 		remaining_ = count;
+		// The stock host first services a read on its next disc tick.
+		next_sector_ = now + kReadTickMs;
 		ready_for_sector_ = true;
 		status_due_ = false;
 		return {};
@@ -170,7 +173,7 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 		request_ = request;
 		switch (response[7] & 0xff) {
 		case 0:
-			error = Command(response, deadline);
+			error = Command(response, now, deadline);
 			break;
 		case 1:
 			error = SendStatus(0, deadline);
@@ -185,7 +188,14 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	}
 	if (!error.ok() || now < next_sector_) return error;
 	if (status_due_) {
-		status_due_ = false;
+		// CD_SET takes priority over an unread FIFO in the stock SCSI
+		// state machine. Return completion after the guest drains the
+		// final sector and the FPGA reports the same event as between
+		// sectors.
+		if (!ready_for_sector_) return {};
+		status_due_ = ready_for_sector_ = false;
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_complete", "info",
+			{DiagnosticInt("next_lba", lba_)});
 		return SendStatus(0, deadline);
 	}
 	if (!remaining_ || !ready_for_sector_) return {};
@@ -195,7 +205,7 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	++lba_;
 	ready_for_sector_ = false;
 	status_due_ = --remaining_ == 0;
-	next_sector_ = now + 16;
+	next_sector_ = now + kReadTickMs;
 	return {};
 }
 
