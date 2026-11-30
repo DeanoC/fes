@@ -796,14 +796,14 @@ class SupportMatrixTests(unittest.TestCase):
         # The ST row records its accepted package; without it the state has no evidence.
         next(m for m in data['de25_tier1']['machines'] if 'fes.atari-st' in m['cells']).pop('packages')
         cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'shipped'
-        # Every tier 1 cell has a DE25 producer now; drop one to see builds refused.
+        # Every tier 1 cell has a DE25 producer now; drop one to see its recorded state refused.
         original = SUPPORT_MATRIX.de25_core_ids
         SUPPORT_MATRIX.de25_core_ids = lambda root: original(root) - {'fes.zx80'}
         try:
             errors = SUPPORT_MATRIX.validate(ROOT, data)
         finally:
             SUPPORT_MATRIX.de25_core_ids = original
-        self.assertIn('de25_tier1 fes.zx80 says builds but no DE25 producer builds it', errors)
+        self.assertIn('de25_tier1 fes.zx80 says sealed but no DE25 producer builds it', errors)
         self.assertIn('de25_tier1 fes.c64 says none but a DE25 producer builds it', errors)
         self.assertIn('de25_tier1 fes.atari-st says kit-accepted without the package that ran on Kit D25', errors)
         self.assertIn("de25_tier1 fes.pcxt-dos state 'shipped' is not a DE25 state", errors)
@@ -829,10 +829,10 @@ class SupportMatrixTests(unittest.TestCase):
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
         self.assertIn('## DE25 tier 1 progress', rendered)
         self.assertIn('| pc386 | kit-accepted: `fes.pc386` |', rendered)
-        self.assertIn('| ZX81 family | builds: `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500` |', rendered)
+        self.assertIn('| ZX81 family | sealed: `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500` |', rendered)
         data['de25_tier1']['machines'][0]['cells']['fes.zx80'] = 'none'
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
-        self.assertIn('none: `fes.zx80`; builds: `fes.zx81`, `fes.ts1000`, `fes.ts1500`', rendered)
+        self.assertIn('none: `fes.zx80`; sealed: `fes.zx81`, `fes.ts1000`, `fes.ts1500`', rendered)
 
     def test_de25_sealed_needs_the_exact_package_in_a_smoke_record(self):
         data = SUPPORT_MATRIX.load_json(ROOT)

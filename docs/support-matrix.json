@@ -2384,18 +2384,36 @@
       {
         "label": "ZX81 family",
         "cells": {
-          "fes.zx81": "builds",
-          "fes.zx80": "builds",
-          "fes.ts1000": "builds",
-          "fes.ts1500": "builds"
+          "fes.zx81": "sealed",
+          "fes.zx80": "sealed",
+          "fes.ts1000": "sealed",
+          "fes.ts1500": "sealed"
+        },
+        "packages": {
+          "fes.zx81": {
+            "sha256": "c663984731e56e025dc01a0ad408716341287c13c5103e5320ae07b180e82de9",
+            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-zx81.json"
+          },
+          "fes.zx80": {
+            "sha256": "7d006b67595ea7fcfd990b7074c6aef55f026619c7bcd6b652b2f56258673f17",
+            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-zx80.json"
+          },
+          "fes.ts1000": {
+            "sha256": "93806b63b7f2fb9f8f1ed59f7ebc5ed81633e366df226b2ee4823b4308448ef7",
+            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-ts1000.json"
+          },
+          "fes.ts1500": {
+            "sha256": "3174846011c557a13034d2f438e768a696a54e83ff6a5f3e011c4cb2007cfee4",
+            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-ts1500.json"
+          }
         },
         "issues": [
           2262,
           1568,
           1875
         ],
-        "proven": "MENU and ZX81 baseline promotion; launch, F12 to the media selector, Stop and verified restore (`docs/validation/2026-11-16-de25-kit-parity/`).",
-        "missing": "a Kit D25 run of the ZX80, TS1000 and TS1500 packages, which `build_zx81_package.py --model` now builds; typed keyboard input; conformance; a ZX81 game corpus, which DE10 does not have either. Zon X and 16K carts wait on expansions."
+        "proven": "exact-main (`ca42c480`) Quartus Pro 26.3 packages for all four models, built after the HDMI timing fix (#2481), passed the lifecycle smoke and conformance on Kit D25 at main `13eff0c0`: ZX81, TS1000 and TS1500 load a `.p` tape, SAVE a BASIC program to the shelf, and load and list it after Stop and relaunch; the ZX80 loads a `.o` tape selected as the entry's cassette, again after relaunch. Boot screens checked, restore verified, and no black frame in 121 stills (#2453) (`docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/`). Earlier: MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
+        "missing": "the ZX81 game corpus with EightyOne as the reference (`docs/plans/zx81-game-corpus.md`), which kit acceptance needs. Zon X and 16K carts wait on expansions."
       },
       {
         "label": "Spectrum family",
