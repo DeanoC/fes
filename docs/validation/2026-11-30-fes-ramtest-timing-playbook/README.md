@@ -84,3 +84,24 @@ Kit A was restored (same boot, baseline image and bundle, idle, lease free).
 So weight 300 / critexp 5 is timing evidence only. The package is not
 accepted, and the recipe must be re-confirmed by the producer after the PHY
 fix.
+
+## Kit A, 50 MHz diagnostic: PASS (30 Nov 2026)
+
+One-variable check of the cause: the same tree (1966351c5) built by
+Quartus Lite 17.0.2 at 50 MHz (`RAMTEST_MHZ=50`, timing gate passed),
+package `ec44adc6…` (fcore `c671e21a…`), development load on Kit A. The
+byte preflight passed all 128 cases / 512 reads and the full scan passed all
+six patterns through halfword `03ffffff` with zero errors; HPS DDR ports 0-2
+passed ([final frame](kitA-quartus50-pass.png)). Kit A was restored (same
+boot, baseline image and bundle, idle, lease free).
+
+So the write masks, chip select, init and the scheduler work on the chips.
+The 100 MHz failure is the read capture window: S2's capture clock is at
++5000 ps, the chip clock's rising edge, which samples half a clock earlier
+than main's kit-proven 100 MHz builds (controller rising edge) and lands at
+the start of the data window at 100 MHz, where the tester reads the last
+word written still held on the bus. At 50 MHz the same edge is well inside
+the window.
+
+The SDRAM read latency row reads `L 174 174 178 178` clocks at 50 MHz; that
+figure is not yet explained and is checked before the fix is accepted.
