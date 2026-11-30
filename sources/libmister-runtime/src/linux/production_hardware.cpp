@@ -8,7 +8,7 @@
 #include "native/core_driver.hpp"
 #include "native/fes_gp.hpp"
 #include "native/de25_core_driver.hpp"
-#include "native/mister_sega.hpp"
+#include "native/mister_cartridge.hpp"
 #include "native/linux/de25_computer_mmio.hpp"
 #include "native/linux/de25_fpga_manager.hpp"
 #include "native/linux/de25_menu.hpp"
@@ -145,8 +145,11 @@ public:
             i2c_.reset(new native::LinuxI2c(clock_));
             fes_gp_.reset(new native::FesGp(mmio_, clock_));
             spi_.reset(new native::LinuxSpi(mmio_, clock_));
-            megadrive_.reset(new native::MisterSegaDriver(*spi_, native::SegaCartridge::megadrive));
-            sms_.reset(new native::MisterSegaDriver(*spi_, native::SegaCartridge::master_system));
+            megadrive_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::megadrive));
+            sms_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::master_system));
+            gameboy_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::gameboy));
+            snes_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::snes));
+            nes_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::nes));
             fes_gp_driver_.reset(new native::FesGpCoreDriver(*fes_gp_));
             menu_display_.reset(new native::MenuDisplayDriver(*fes_gp_, clock_));
             menu_window_.reset(new native::MenuWindow);
@@ -186,7 +189,7 @@ public:
             MISTER_RUNTIME_IDLE_RBF, timeouts_, fes_gp_driver_.get(),
             package_roots,
             native::SplashIdle(), display, memory, disk_window_.get(), platform,
-            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get()));
+            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get()));
         hardware_->SetHpsWindow(de25_window_.get());
     }
     Error PrepareDe25()
@@ -373,8 +376,11 @@ private:
     std::unique_ptr<native::LinuxI2c> i2c_;
     std::unique_ptr<native::FesGp> fes_gp_;
     std::unique_ptr<native::LinuxSpi> spi_;
-    std::unique_ptr<native::MisterSegaDriver> megadrive_;
-    std::unique_ptr<native::MisterSegaDriver> sms_;
+    std::unique_ptr<native::MisterCartridgeDriver> megadrive_;
+    std::unique_ptr<native::MisterCartridgeDriver> sms_;
+    std::unique_ptr<native::MisterCartridgeDriver> gameboy_;
+    std::unique_ptr<native::MisterCartridgeDriver> snes_;
+    std::unique_ptr<native::MisterCartridgeDriver> nes_;
     std::unique_ptr<native::FesGpCoreDriver> fes_gp_driver_;
     std::unique_ptr<native::MenuDisplayDriver> menu_display_;
     std::unique_ptr<native::MenuWindow> menu_window_;

@@ -210,3 +210,22 @@ at every Stop after a game install; the delta writes only changed chunks.
 golden vector: a 2,098,688-byte patterned base, chunks 0, 5, 31 and the
 1,536-byte tail chunk 32, the complete manifest, its revision and namespace,
 the restored image's SHA-256 and CRC-32, and rejected manifests.
+
+## Game Boy MBC1 battery RAM
+
+The pinned Game Boy profile admits a monochrome 64 KiB MBC1+RAM+battery
+cartridge with 8 KiB of RAM. Binding uses core ID `mister.gameboy`, the
+library game ID, unit 0, and the immutable ROM digest. An absent record
+restores an all-`FF` RAM image. Stop captures RAM before MENU replacement.
+
+The envelope retains the namespace and digest fields above. It uses magic
+`FESGBRM1`, layout `mister.gameboy.sram` 1.0, and an 8,192-byte complete RAM
+payload. The checksum and revision cover the same fields as the disk record.
+
+The MiSTer SNES trial stores the complete 8 KiB LoROM battery RAM under
+the library game ID and immutable ROM digest for core `mister.snes`.
+The record uses magic `FESSNRM1` and layout `mister.snes.sram` 1.0.
+
+The MiSTer NES trial uses magic `FESNERM1` and layout `mister.nes.sram` 1.0
+for the complete 8 KiB MMC1 battery NVRAM, bound to the core, library game
+and immutable ROM digest.

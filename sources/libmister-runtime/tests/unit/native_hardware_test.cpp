@@ -1497,6 +1497,21 @@ void TestUnavailableHardwareRemainsFailureOnly()
 		&inspection).code == mister::ErrorCode::io_failed);
 }
 
+void TestMisterCartridgeCapabilitiesAreSorted()
+{
+	Fixture kit;
+	RecordingDriver driver(kit.events);
+	mister::native::NativeHardware hardware(kit.opener, kit.fpga, kit.idle_video,
+		kit.game_video, kit.input, kit.input_identity, kit.clock, kit.log, kit.idle,
+		{30000, 10000, 10000}, &driver, {"/tmp"}, mister::native::SplashIdle(),
+		nullptr, nullptr, &kit.disk_window, mister::native::NativePlatform::de10_nano,
+		nullptr, nullptr, &driver, &driver, &driver, &driver, &driver);
+	kit.fpga.boot_hps_ddr_layout = true;
+	assert(hardware.capabilities().programming_profiles == std::vector<std::string>({
+		"development-contained-v1", "fes-gp-v1", "mister-gameboy-v1",
+		"mister-megadrive-v1", "mister-nes-v1", "mister-sms-v1", "mister-snes-v1"}));
+}
+
 void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 {
 	std::vector<std::string> gp_events;
@@ -6988,7 +7003,7 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
  manifest.erase(manifest.find("[[interfaces]]"),manifest.find("[build]")-manifest.find("[[interfaces]]"));
  for(const auto& interface:d.interfaces)
   manifest+="\n[[interfaces]]\nid=\""+interface.id+"\"\nmajor="+std::to_string(interface.major)+
-   "\nminor="+std::to_string(interface.minor)+"\nrequired=true\n";
+   "\nminor="+std::to_string(interface.minor)+"\nrequired="+(interface.required?"true":"false")+"\n";
  const auto payload=ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf");
  const std::string map="{\"format\":1,\"device\":\"A5EB013BB23BE4SCS\",\"encoding\":\""+
   std::string(trial==FirmwareTrial::held_rom_map?"cpu-csr-v1":"gp-firmware-upload-v1")+
@@ -7214,6 +7229,7 @@ int main(int argc,char** argv)
 	TestIdleFpgaFailureAfterQuiesceReportsHardwareMutation();
 	TestIdleVideoFailureIsAttemptedIoFailureWithoutCleanup();
 	TestUnavailableHardwareRemainsFailureOnly();
+	TestMisterCartridgeCapabilitiesAreSorted();
 	TestInspectionReportsActualDriverCompatibilityWithoutMutation();
 	TestCompositionProgramsRetainedLinkedArtifactAndRechecksBeforeMutation();
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();

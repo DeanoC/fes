@@ -631,7 +631,11 @@ The standard contract is a per-core table. Every machine declares the shell
 (video, HID, controller ports, PCM, session display, the display plane and
 scanout1.3) and exactly its own media: the ZX81, TS1000 and TS1500 cassette
 and SAVE; the ZX80 cassette without SAVE (no `fes.media.zx81-tape-write`); the
-Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0; the Atari ST's relative
+Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0, and the +3 and Pentagon
+the same plus the disk unit and its optional format controller; every Spectrum
+model also lists the optional snapshot classes its cassette unit restores
+(`spectrum-snapshot` on all, `-128` on the paged models, `-plus3` on the +3),
+and admission matches each entry's required flag; the Atari ST's relative
 mouse and floppy with write and geometry. Both Spectrum IDs and Atari ST also
 require `fes.fabric.firmware-upload` 1.0 and are format 3 with a sealed
 firmware requirement of their endpoint's image size (`fes.spectrum` accepts
@@ -1491,3 +1495,43 @@ Its driver checks the SMS configuration signature, initializes the scaler
 and audio, and holds reset through the slot-1 byte-wide SMS upload. The
 application package supports one controller and raw SMS cartridges up to
 512 KiB. Stop quiesces the core and restores the native MENU package.
+
+### DE10-Nano MiSTer Game Boy cartridge trial
+
+The `mister-gameboy-v1` profile pins the upstream Gameboy_20260603 RBF.
+The shared MiSTer cartridge driver checks the GAMEBOY identity and holds
+reset while sending the cartridge to the word-wide Game Boy file slot.
+Admission accepts 32 KiB DMG and CGB-only ROMs and the 64 KiB DMG MBC1
+battery cartridge. The cartridge header selects the MiSTer GBC or DMG
+file index. The bundled boot ROM uses fast boot. The MBC1 path binds 8 KiB of cartridge RAM to the library
+game and ROM digest. It mounts a writable virtual image while downloading,
+restores RAM before releasing reset, and captures it on Stop before returning
+to MENU. The Game Boy save trigger is separate from the Mega Drive trigger.
+The driver maps A, B, Select, Start and the D-pad. Stop restores native MENU.
+
+### DE10-Nano MiSTer SNES cartridge trial
+
+The `mister-snes-v1` profile pins MiSTer's SNES_20260823 RBF. The
+application driver sends a 512-byte MiSTer metadata block and the cartridge
+on the word-wide file port while the core is held in reset. It accepts
+headerless, power-of-two NTSC LoROM images from 32 KiB to 4 MiB with plain
+ROM or 8 KiB of battery RAM. One controller supplies the D-pad, face and
+shoulder buttons, Select and Start.
+
+Battery-backed cartridges require a Tenfoot library binding. The runtime
+mounts the 8 KiB virtual disk during upload and serves the core's load
+requests after its RAM clear. Stop uses the SNES backup command and
+publishes the complete ROM-bound SRAM record before replacing the core
+with MENU.
+
+### DE10-Nano MiSTer NES cartridge trial
+
+The `mister-nes-v1` profile pins MiSTer's NES_20260823 RBF. The application
+driver keeps reset asserted during byte-wide slot `0x40` delivery and maps one
+controller. It admits NTSC iNES NROM with 16 or 32 KiB PRG and 8 KiB CHR, and
+the 32 KiB PRG, 8 KiB CHR NES 2.0 MMC1 cartridge with 8 KiB battery NVRAM.
+
+The MMC1 cartridge requires a Tenfoot library binding. The NES 2.0 NVRAM
+field makes the core issue sixteen byte-wide sector requests during restore
+and backup. Stop requests backup before replacing the core with MENU. The
+runtime publishes the SRAM under the library game and ROM digest.

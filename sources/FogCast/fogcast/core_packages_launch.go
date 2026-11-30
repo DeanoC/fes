@@ -279,7 +279,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}
 	binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 	binding.Stream = media.stream
-	if media.stream && status.CorePackage.CoreID == "mister.megadrive" {
+	if media.stream && (status.CorePackage.CoreID == "mister.megadrive" || status.CorePackage.CoreID == "mister.gameboy" || status.CorePackage.CoreID == "mister.snes" || status.CorePackage.CoreID == "mister.nes") {
 		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
 	}
 	mediaCtx := ctx

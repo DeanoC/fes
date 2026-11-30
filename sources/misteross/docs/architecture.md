@@ -380,6 +380,17 @@ it does not change the physical-DDR, firmware or package-admission boundaries.
 
 ## DE25-Nano board diagnostic
 
+The standard DE25 pc386 build has separate 486SX and 486DX models. The SX
+disables x87; only the DX registers the derived `fes_i486dx_x87` source and
+enables it in the machine. Its production derivation selects a four-entry
+queue (the derivation also supports depth two). Register renaming lets a
+qualifying `FXCH` exchange names and an ordinary `FLD m32` push into an empty
+slot while older masked arithmetic runs. Younger arithmetic can wait in the
+queue for the single executor. Stores, synchronization and operations needing
+precise exception handling drain older work. This integrated stack queue is
+part of the 486DX lane and is separate from the standalone arithmetic backend
+described below.
+
 The standalone [DE25 x87 arithmetic backend](../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,
 with registered shared operand normalization, an iterative divide/square-root
@@ -598,8 +609,11 @@ finding for that chain and the cold-only DMA reset receiver. Exact chain heads,
 three reset sources, one pixel domain and26 terminal output/readiness consumers
 must match each fit, with208 nonnegative recovery/removal paths. It permits no
 additional reset consumer or warning. The forwarded HDMI clock explicitly
-derives from the pixel PLL output; its phase/rate and pin budget stay the same.
-Raw findings remain visible; the ADV7513 pin budget assumes zero board flight
+derives from the pixel PLL output at the same rate, inverted by 180°
+(`assign HDMI_TX_CLK = ~pixel_clk`, `-invert`) so ADV7513 samples near the
+center of the 74.25 MHz eye against the ADV7513 Rev. B receiver minima
+(`tVSU >= 1.8 ns`, `tVHLD >= 1.3 ns`).
+Raw findings remain visible; the ADV7513 pin budget still assumes zero board flight
 time, so independently derived PCB timing is not claimed. All85 signoff rules, every internal timing
 family, zero Quartus waivers and an independent identical RBF remain required;
 other output, reset or clock-crossing findings still block export. The shared report reader
@@ -1681,11 +1695,29 @@ install lives at `<cache>/tools/<tool>/<key>`. Its key reads:
 
 - the tool's pin (repo and commit only, through `scripts/lockfile.py`; the
   lock's rationale text and its bytes are not part of it);
-- the complete `scripts/bootstrap.sh`, so shared checkout, environment and
-  build orchestration changes cannot reuse an install made under older build
-  behavior. Any bootstrap edit conservatively changes every tool key;
-- the normalized host and compiler probes, without the kernel release or the
-  accelerator compiler.
+- the complete isolated build driver (`scripts/bootstrap-build.sh`), its
+  launcher and the lockfile reader. Shared checkout, environment preparation,
+  tool recipes and the helper that reads selected commits all remain in the
+  key. The cache coordinator (`scripts/bootstrap.sh`) no longer enters it;
+- the normalized host and compiler probes, including the resolved build
+  utilities, without the kernel release or the accelerator compiler.
+
+The coordinator may change cache bookkeeping without rebuilding compilers. It
+holds the per-install lock, but the isolated driver independently rechecks its
+planned key, lock and empty build roots, scrubs its build environment, builds,
+stages evidence and publishes before the coordinator resumes. Consumers verify
+the published closure again. A change of build driver or lockfile reader moves
+the key; a coordinator-only change does not. The first use of this split makes
+new keys. Historic committed refs still keep their old bootstrap digest for
+pruning, and exact binary-pinned Yosys selection continues to verify the full
+old install rather than silently selecting a replacement. Audited producer
+closures omit the coordinator; broad fallback closures still include it under the
+frozen identity policies, so those producer toolchain identities still change
+when it changes. The authenticated cache helper remains a producer toolchain
+input. Cache maintenance is a separate executable: it imports the verifier but
+producers do
+not import maintenance, so an eviction-only edit does not change their audited
+source identities. Broad fallback closures still include both files.
 
 Only nextpnr adds the OFF/HIP/CUDA configuration, the accelerator compiler
 and backend environment, and the Mistral pin it compiles against. The HIP,
@@ -1712,15 +1744,18 @@ intended lane rather than changing cache contents or accepting another key.
 A consumer that resolves an install holds a shared lock on it until the
 process exits and stamps the lock file's mtime as its last use; publishing a
 new install also stamps its lock file's mtime.
-`make toolchain-prune CACHE_ROOT=…` (`scripts/toolchain_cache.py prune`) reports
+`make toolchain-prune CACHE_ROOT=…` (`scripts/toolchain_cache_maintenance.py prune`) reports
 the installs that no `toolchain.lock` on `origin/main` pins for this host and
 nobody used in `KEEP_DAYS` (default 14), and removes them with `APPLY=1`.
 Passing `MAX_GB=…` (`--max-gb`) or setting `FES_TOOLCHAIN_CACHE_MAX_GB` adds a
 size cap in GiB: after age-based pruning, any remaining unpinned installs are
 evicted least-recently-used first until the retained cache is within the cap,
 and when `FES_TOOLCHAIN_CACHE_MAX_GB` is set during a build, `publish_install()`
-runs the same LRU eviction automatically after publication (logging evictions
-to stderr). Bootstrap scrubs the variable from its build environment and
+starts the maintenance executable after publication (logging evictions
+to stderr). The cap is validated before publication; the maintenance request
+carries the publisher’s selected keys and host/compiler identities. Failure to
+start or run maintenance warns without invalidating an already published install.
+Bootstrap scrubs the variable from its build environment and
 forwards it to the publish helper alone (`publish --max-gb`). Bootstrap
 releases each install's lock as soon as that tool is published or hit, so that
 eviction also keeps the installs pinned at `HEAD` and every install the lock

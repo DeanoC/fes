@@ -1,0 +1,95 @@
+{
+  "rgb_swatches": [
+    [
+      230,
+      0,
+      2
+    ],
+    [
+      17,
+      255,
+      6
+    ],
+    [
+      12,
+      157,
+      249
+    ]
+  ],
+  "pressed_tiles": [
+    [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    [
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false
+    ],
+    [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ],
+    [
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true
+    ],
+    [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  ],
+  "stereo_48khz": [
+    {
+      "samples": 240017,
+      "rms_dbfs": -33.41,
+      "spectral_peaks_hz": [
+        440,
+        440,
+        439,
+        440,
+        436
+      ]
+    },
+    {
+      "samples": 240017,
+      "rms_dbfs": -33.41,
+      "spectral_peaks_hz": [
+        440,
+        440,
+        439,
+        440,
+        440
+      ]
+    }
+  ]
+}

@@ -14,6 +14,14 @@ from scripts.affected import native_compatibility_input
 
 
 class AffectedTests(unittest.TestCase):
+    def test_video_read_observer_selects_software_without_core_simulations(self):
+        result = plan(['sources/misteross/tools/audit_video_part_reads.py'])
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+        # Only this exact diagnostic is exempt; unknown tools stay broad.
+        unknown = plan(['sources/misteross/tools/audit_video_part_reads_extra.py'])
+        self.assertEqual(set(unknown['cores']), set(CORES))
+
     def test_identity_report_selects_software_without_core_simulations(self):
         result = plan(['sources/misteross/tools/identity.py'])
         self.assertTrue(result['lanes']['fpga'])
@@ -247,6 +255,38 @@ class AffectedTests(unittest.TestCase):
         self.assertTrue(all(result['lanes'].values()))
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
+
+    def test_shared_sdram_controller_selects_only_its_simulation(self):
+        # No packaged core reads fes_sdram yet (#2451 S1): it must stay out of
+        # every producer's source closure, and its bench runs on its own.
+        import json
+        closures = json.loads((Path(__file__).resolve().parents[1] /
+                               'sources/misteross/scripts/source_closures.json').read_text())
+        for path in ('cores/fes-common/rtl/sdram/fes_sdram.v',
+                     'cores/fes-common/rtl/sdram/parts.toml',
+                     'cores/fes-common/sim/sdram/fes_sdram_chip.v',
+                     'cores/fes-common/sim/sdram/fes_sdram_tb.cpp',
+                     'scripts/sim_fes_sdram.py'):
+            with self.subTest(path=path):
+                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['sdram'])
+                for producer, roots in closures.items():
+                    self.assertFalse(any(path == root or path.startswith(root + '/') for root in roots),
+                                     producer)
+        # DE25 and Quartus producers bind literal roots plus the files their
+        # board builders name, so a consumer has to name the controller.
+        misteross = Path(__file__).resolve().parents[1] / 'sources/misteross'
+        allowed = {'scripts/sim_fes_sdram.py'}
+        for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
+            relative = path.decode()
+            if (not relative or relative in allowed or relative.startswith(('cores/fes-common/rtl/sdram/',
+                                                                           'cores/fes-common/sim/sdram/'))
+                    or Path(relative).suffix not in ('.py', '.tcl', '.qsf', '.sdc', '.toml', '.v', '.sv', '.vh',
+                                                     '.lock', '.json', '.f', '.qip')):
+                continue
+            text = (misteross / relative).read_text(errors='replace')
+            with self.subTest(consumer=relative):
+                self.assertNotIn('fes-common/rtl/sdram', text)
+                self.assertNotRegex(text, r'\bfes_sdram\b')
 
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',
@@ -573,7 +613,8 @@ class AffectedTests(unittest.TestCase):
                      'scripts/rom_map.py', 'scripts/rom_map_oracle.py', 'tests/test_rom_map.py',
                      'tests/test_core_package_v3.py', 'scripts/build_fes_atari_st_oss.py',
                      'tests/test_atari_st_producer.py', 'tests/test_atari_st_slot_card.py',
-                     'scripts/synth_fes_pc386.py', 'scripts/build_fes_pcxt_quartus.py'):
+                     'scripts/synth_fes_pc386.py', 'scripts/build_fes_pcxt_quartus.py',
+                     'scripts/toolchain_cache_maintenance.py'):
             with self.subTest(path=path):
                 result = plan(['sources/misteross/' + path])
                 self.assertTrue(result['lanes']['fpga'])
@@ -706,7 +747,7 @@ class AffectedTests(unittest.TestCase):
             producer_name = core.replace('-', '_')
             sources = [root / 'scripts' / ('build_fes_' + producer_name + '.py'),
                        root / 'scripts' / ('build_fes_' + producer_name + '_oss.py')]
-            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386'):
+            if core in ('application', 'menu', 'z80', 'riscv', 'pcxt', 'pc386', 'sdram'):
                 sources.append(root / ('scripts/sim_fes_' + core + '.py'))
             if core == 'zx81':
                 sources.append(root / 'scripts/sim_fes_zx81_session.py')

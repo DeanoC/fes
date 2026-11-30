@@ -93,6 +93,10 @@ MACHINES = {model.key: model for model in (
           'and cassette SAVE'))}
 # The --model choices de25_seal_plan.py builds, one package each.
 MODELS = tuple(MACHINES)
+# DE25 mailbox/library cap for ZX81-family .p images. Non-ZX80 tapes load at
+# tape_addr+8 in a 14-bit address, so the generic 16 KiB (0x4000) ABI window
+# wraps into the start of RAM. Same value as FesDe25ComputerZx81TapeMaxBytes.
+DE25_ZX81_TAPE_MAX_BYTES = 0x3FF7
 assert MODELS == tuple(MODEL_CORE_IDS)
 
 

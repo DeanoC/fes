@@ -152,13 +152,15 @@ func TestProtocol2DE25StandardComputerProfileAndTapeLimit(t *testing.T) {
 		t.Fatalf("allocated session mapping agreement lost: %+v", response.MenuDisplay)
 	}
 	binding := protocol.MediaUnitBinding{PackageID: active.PackageID, Generation: *response.Generation, Unit: 0}
-	if !binding.AcceptsSize(status, 16384) || binding.AcceptsSize(status, 16385) {
+	if !binding.AcceptsSize(status, 16375) || binding.AcceptsSize(status, 16376) {
 		t.Fatal("standard tape limit differs")
 	}
 	server.wait(t)
-	bad := strings.Replace(line, `"max_bytes":16384`, `"max_bytes":16375`, 1)
-	if _, err := decodeProtocol2Response([]byte(bad)); !errors.Is(err, errInvalidRuntimeResponse) {
-		t.Fatalf("BRAM limit accepted on standard profile: %v", err)
+	for _, limit := range []string{`"max_bytes":16384`, `"max_bytes":16376`} {
+		bad := strings.Replace(line, `"max_bytes":16375`, limit, 1)
+		if _, err := decodeProtocol2Response([]byte(bad)); !errors.Is(err, errInvalidRuntimeResponse) {
+			t.Fatalf("over-cap standard tape limit %s accepted: %v", limit, err)
+		}
 	}
 }
 

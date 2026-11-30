@@ -13,6 +13,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AudioReferenceTests(unittest.TestCase):
+    def test_reviewed_audio_sources_match_whitelist_and_tree(self):
+        review_path = (ROOT.parents[1] / 'docs/validation/2026-11-29-de25-zx81-family-models/'
+                       'audio-reference-source.json')
+        reviewed = json.loads(review_path.read_text())['reviewed_audio_source_sha256']
+        overlap = set(audio.SOURCES) & set(reviewed)
+        self.assertEqual(overlap, set(reviewed))
+        for name in sorted(audio.SOURCES):
+            actual = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            with self.subTest(source=name):
+                self.assertEqual(audio.SOURCES[name], actual, 'whitelist differs from file bytes')
+                if name in reviewed:
+                    self.assertEqual(reviewed[name], actual,
+                                     'dated source review differs from whitelist or file bytes')
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='de25-audio-reference-')
         self.addCleanup(temporary.cleanup)
@@ -151,7 +165,7 @@ class AudioReferenceTests(unittest.TestCase):
         pins = audio.PER_MODEL_PLLS['fes.pc386']
         sx_ip = ROOT / 'boards/de25nano/pc386/machine_pll_486sx.ip'
         # The 61.44 MHz IP is the one this file's history replaced: output 0 back at 61.437908, nothing else.
-        old_ip = sx_ip.read_bytes().replace(b'<ipxact:value>92.156863</ipxact:value>',
+        old_ip = sx_ip.read_bytes().replace(b'<ipxact:value>120.512821</ipxact:value>',
                                             b'<ipxact:value>61.437908</ipxact:value>', 1)
         self.assertNotEqual(old_ip, sx_ip.read_bytes())
         sha = lambda data: hashlib.sha256(data).hexdigest()

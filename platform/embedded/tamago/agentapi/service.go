@@ -193,6 +193,7 @@ type ServiceConfig struct {
 	Storage              *block.Metrics
 	Watchdog             *wdt.Supervisor
 	Clock                *rtc.Clock
+	SNTP                 *network.SNTPSyncer
 	GIC                  *gic.Controller
 
 	AdvertiseMDNS bool
@@ -204,17 +205,19 @@ type ServiceConfig struct {
 
 // DiagnosticsSnapshot summarizes HTTP, targethttp agent, mDNS, and driver telemetry for /v1/diagnostics.
 type DiagnosticsSnapshot struct {
-	TargetID string                       `json:"target_id,omitempty"`
-	Addr     string                       `json:"addr"`
-	HTTP     HTTPDiagnosticsSnapshot      `json:"http"`
-	Agent    targethttp.AgentStats        `json:"agent"`
-	MDNS     MDNSDiagnosticsSnapshot      `json:"mdns"`
-	OTA      *ota.State                   `json:"ota,omitempty"`
-	HDMI     *adv7513.DisplaySummary      `json:"hdmi,omitempty"`
-	Storage  *StorageDiagnosticsSnapshot  `json:"storage,omitempty"`
-	Watchdog *WatchdogDiagnosticsSnapshot `json:"watchdog,omitempty"`
-	Clock    *ClockDiagnosticsSnapshot    `json:"clock,omitempty"`
-	IRQ      *IRQDiagnosticsSnapshot      `json:"irq,omitempty"`
+	TargetID string                           `json:"target_id,omitempty"`
+	Addr     string                           `json:"addr"`
+	HTTP     HTTPDiagnosticsSnapshot          `json:"http"`
+	Agent    targethttp.AgentStats            `json:"agent"`
+	MDNS     MDNSDiagnosticsSnapshot          `json:"mdns"`
+	OTA      *ota.State                       `json:"ota,omitempty"`
+	Packages *PackageStoreDiagnosticsSnapshot `json:"packages,omitempty"`
+	HDMI     *adv7513.DisplaySummary          `json:"hdmi,omitempty"`
+	Storage  *StorageDiagnosticsSnapshot      `json:"storage,omitempty"`
+	Watchdog *WatchdogDiagnosticsSnapshot     `json:"watchdog,omitempty"`
+	Clock    *ClockDiagnosticsSnapshot        `json:"clock,omitempty"`
+	SNTP     *SNTPDiagnosticsSnapshot         `json:"sntp,omitempty"`
+	IRQ      *IRQDiagnosticsSnapshot          `json:"irq,omitempty"`
 }
 
 // HTTPDiagnosticsSnapshot reports lneto HTTPServer listener state.
@@ -490,6 +493,11 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 		cp := s.cfg.HDMI.Summary()
 		hdmiState = &cp
 	}
+	var pkgState *PackageStoreDiagnosticsSnapshot
+	if sp, ok := s.cfg.Packages.(packageStoreStatsProvider); ok {
+		cp := sp.Stats()
+		pkgState = &cp
+	}
 	return DiagnosticsSnapshot{
 		TargetID: targetID,
 		Addr:     st.Addr.String(),
@@ -510,10 +518,12 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 			ResponsesSent:   st.MDNS.ResponsesSent,
 		},
 		OTA:      otaState,
+		Packages: pkgState,
 		HDMI:     hdmiState,
 		Storage:  storageDiagnostics(s.cfg.Storage),
 		Watchdog: watchdogDiagnostics(s.cfg.Watchdog),
 		Clock:    clockDiagnostics(s.cfg.Clock),
+		SNTP:     sntpDiagnostics(s.cfg.SNTP),
 		IRQ:      irqDiagnostics(s.cfg.GIC),
 	}
 }

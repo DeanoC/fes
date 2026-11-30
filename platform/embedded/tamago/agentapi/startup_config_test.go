@@ -26,10 +26,11 @@ func TestParseStartupFlags(t *testing.T) {
 		MDNSInstance:         "FES-Nano",
 		MDNSHost:             "fes-nano.local",
 		OTA:                  "1",
+		Packages:             "1",
 	})
 	if err != nil || !enabled || spec.Port != 8080 || spec.TargetID != validUUID ||
 		spec.AllowUnauthenticated || !spec.MDNS || spec.MDNSInstance != "FES-Nano" ||
-		spec.MDNSHost != "fes-nano.local" || !spec.OTA {
+		spec.MDNSHost != "fes-nano.local" || !spec.OTA || !spec.Packages {
 		t.Fatalf("valid flags = (%+v, %v, %v)", spec, enabled, err)
 	}
 
@@ -41,6 +42,8 @@ func TestParseStartupFlags(t *testing.T) {
 		{Port: "8080", AllowUnauthenticated: "true"},
 		{Port: "8080", MDNS: "yes"},
 		{Port: "8080", OTA: "2"},
+		{Port: "8080", Packages: "2"},
+		{Packages: "1"},
 		{Port: "8080", TargetID: "not-a-uuid"},
 		{Port: "8080", TargetID: strings.ToUpper(validUUID)},
 		{Port: "8080", MDNS: "1"},

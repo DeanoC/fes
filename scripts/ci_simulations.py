@@ -39,11 +39,13 @@ TARGETS = {
               'sim-fes-pc386-speaker', 'sim-fes-pc386-cpu-profile'),
     'de25-x87': ('sim-fes-de25-x87',),
     'de25-ramtest': ('sim-fes-de25-ramtest',),
+    'sdram': ('sim-fes-sdram',),
 }
 
 # Slow families' PR-tier targets (each about 2.5 minutes or less on a runner).
 # Families not listed are already fast and run the same target in both tiers.
 SMOKE_TARGETS = {
+    'sdram': ('sim-fes-sdram-smoke',),
     'zx81': ('sim-fes-zx81-smoke',),
     'c64': ('sim-fes-c64-smoke',),
     'atari-st': ('sim-fes-atari-st-smoke',),

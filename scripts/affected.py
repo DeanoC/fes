@@ -48,8 +48,8 @@ def tamago_input(path):
 # Application, z80, pc386 and the DE25 x87 backend are simulation-only
 # families; PC/XT also has a package producer.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
-         'pc386', 'de25-x87', 'de25-ramtest')
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'de25-x87', 'de25-ramtest'})
+         'pc386', 'de25-x87', 'de25-ramtest', 'sdram')
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'de25-x87', 'de25-ramtest', 'sdram'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -239,6 +239,7 @@ FPGA_PRODUCER_HELPERS = {
     'fes_build_common.py', 'fes_de10nano_evidence.py', 'compiler_read_audit.py',
     'source_repository.py', 'source_provenance.py', 'functional_execution.py',
     'input_identity.py', 'source_closure.py', 'source_closures.json', 'build_fes_menu_package.py',
+    'toolchain_cache_maintenance.py',
     'core_package.py', 'export_core_package.py', 'search_placer_qor.py', 'pnr_recipe.py',
 }
 # Directory ownership includes cross-core consumers: RISC-V imports Pong
@@ -319,6 +320,8 @@ def fpga_cores(path):
     parts = relative.parts
     if relative.as_posix() == 'tools/identity.py':
         return (), 'read-only build record report; no compiler or RTL consumer'
+    if relative.as_posix() == 'tools/audit_video_part_reads.py':
+        return (), 'standalone video-part read observer; no RTL consumer'
     if path in EMBEDDED_CONTROL_INPUTS or embedded_producer_input(path) or embedded_board_control_input(path):
         return (), 'standalone embedded-control endpoint; no shipped core consumer'
     if len(parts) >= 3 and parts[:2] == ('boards', 'de25nano') and '..' not in parts:
@@ -450,6 +453,8 @@ def fpga_cores(path):
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
+            return ('sdram',), 'shared SDRAM controller and its bench; no core consumer yet'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386'), 'shared PIC and PIT imports'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
@@ -483,7 +488,7 @@ def fpga_cores(path):
         if producer or parts[1] in FPGA_PRODUCER_HELPERS:
             return (), 'FPGA producer/package software tests; RTL unchanged'
         if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_riscv.py', 'sim_fes_pcxt.py',
-                        'sim_fes_ramtest.py',
+                        'sim_fes_ramtest.py', 'sim_fes_sdram.py',
                         'sim_fes_pc386.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]
             return (core,), core + ' simulation recipe'

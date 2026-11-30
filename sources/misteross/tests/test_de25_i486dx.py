@@ -66,7 +66,16 @@ class I486dxDeriveTest(unittest.TestCase):
         self.assertIn('    fes_i386_l1d l1d (\n', text)
         self.assertNotIn('fes_i386_l1i l1i', text)
         self.assertIn("d_out.ldfwd = 1'b0;", text)
-        self.assertEqual(len(record['changes']), len(dx.CPU_EDITS))
+        self.assertEqual(text.count(f'fes_i486dx_x87 #(.QUEUE_DEPTH({dx.QUEUE_DEPTH})) x87'), 1)
+        self.assertEqual(len(record['changes']), len(dx.CPU_EDITS) + 1)
+
+    def test_queue_depth_is_bound_for_each_benchmark(self):
+        source = (ROOT / dx.CPU_UPSTREAM).read_bytes()
+        for depth in (2, 4):
+            data, _ = dx.derive_cpu(source, rename=False, queue_depth=depth)
+            self.assertIn(f'fes_i486dx_x87 #(.QUEUE_DEPTH({depth})) x87'.encode(), data)
+        with self.assertRaisesRegex(ValueError, 'queue depth'):
+            dx.derive_cpu(source, queue_depth=3)
 
     def test_the_benches_form_keeps_the_upstream_name_and_every_other_edit(self):
         source = (ROOT / dx.CPU_UPSTREAM).read_bytes()
@@ -88,10 +97,10 @@ class I486dxDeriveTest(unittest.TestCase):
             self.assertEqual(re.findall(r'^module (\w+)', text, re.M), [name])
             self.assertIn(upstream, text)  # the header names its upstream
 
-    def test_the_source_list_replaces_only_the_cpu_and_l1i(self):
+    def test_the_source_list_replaces_only_the_cpu_l1i_and_x87(self):
         swapped = dx.cpu_sources(yosys_netlist.CPU_SOURCES, '/derived/fes_i486dx_cpu.sv')
         changed = {old: new for old, new in zip(yosys_netlist.CPU_SOURCES, swapped) if old != new}
-        self.assertEqual(set(changed), {dx.CPU_UPSTREAM, dx.I386 + 'fes_i386_l1i.sv'})
+        self.assertEqual(set(changed), {dx.CPU_UPSTREAM, dx.I386 + 'fes_i386_l1i.sv', dx.I386 + 'fes_i386_x87.sv'})
         self.assertEqual(changed[dx.CPU_UPSTREAM], '/derived/fes_i486dx_cpu.sv')
 
     def test_the_de10_cpu_closure_names_no_dx_file(self):
@@ -148,10 +157,11 @@ class DE25ModelsTest(unittest.TestCase):
         self.assertEqual(re.findall(rb'^module (\w+)', cpu, re.M), [b'fes_i486dx_cpu'])
         self.assertEqual((parameters['I486'], parameters['X87_PRESENT']), (1, 1))
 
-    def test_the_models_differ_in_the_cpu_presenter_and_clock(self):
+    def test_the_models_differ_in_the_cpu_and_clock(self):
         sx, _, psx = self.model('486sx')
         dxf, _, pdx = self.model('486dx')
-        self.assertEqual(set(dxf) - set(sx), {'pc386_presenter.sv'})
+        self.assertEqual(set(dxf), set(sx))
+        self.assertIn('pc386_presenter.sv', sx)
         for name in sx:
             if name != 'pc386_system.sv':
                 self.assertEqual(sx[name], dxf[name], name)
@@ -161,7 +171,7 @@ class DE25ModelsTest(unittest.TestCase):
         sx, ddx = self.build.record_parameters(ROOT, '486sx'), self.build.record_parameters(ROOT, '486dx')
         self.assertEqual((sx['x87_present'], 'cpu' in sx), (False, False))
         self.assertEqual((ddx['x87_present'], ddx['cpu']), (True, 'fes_i486dx_cpu'))
-        self.assertNotIn('loaded_rearm_cycles', sx)
+        self.assertEqual(sx['loaded_rearm_cycles'], board.LOADED_REARM_CYCLES)
         self.assertEqual(ddx['loaded_rearm_cycles'], board.LOADED_REARM_CYCLES)
 
     def calls(self, model):
@@ -191,8 +201,8 @@ class DE25ModelsTest(unittest.TestCase):
         self.assertEqual(model, '486sx')
         self.assertIn(b'fes_i386_cpu #(', system)
         self.assertIsNone(cpu)
-        self.assertIsNone(presenter)
-        self.assertNotIn('pc386_presenter.sv', derived)
+        self.assertEqual(presenter, expected)
+        self.assertEqual(derived['pc386_presenter.sv'], record)
 
     def test_a_dx_is_never_elaborated_as_the_sx_nor_an_unknown_model_as_either(self):
         with self.assertRaisesRegex(ValueError, 'only it'):
@@ -233,11 +243,8 @@ class De25SystemBenchTest(unittest.TestCase):
             bench, call = self.bench_call(work, model)
             [presenter] = [path for path in call['rtl'] if path.name == 'pc386_presenter.sv']
             original = ROOT / board.PRESENTER_UPSTREAM
-            if model == '486dx':
-                expected, _ = board.retarget_presenter_loaded(original.read_bytes())
-                self.assertEqual(presenter.read_bytes(), expected)
-            else:
-                self.assertEqual(presenter, original)
+            expected, _ = board.retarget_presenter_loaded(original.read_bytes())
+            self.assertEqual(presenter.read_bytes(), expected)
             xml = work / 'bench.xml'
             # The bench's top, flags, sources, -G parameters and defines, elaborated only: -Wno-fatal leaves
             # lint to the bench's build, and a -G parameter the top does not declare is still an error.

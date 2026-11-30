@@ -261,7 +261,7 @@ func TestLoadProgrammingProfilesKeepsDiagnosticProfileUnpaired(t *testing.T) {
 	if profiles.Platform != "de10_nano" || profiles.Device != "5CSEBA6U23I7" {
 		t.Fatalf("registry target = %#v", profiles)
 	}
-	if len(profiles.Profiles) != 4 {
+	if len(profiles.Profiles) != 7 {
 		t.Fatalf("profiles = %#v", profiles.Profiles)
 	}
 	for _, profile := range profiles.Profiles {
@@ -282,9 +282,9 @@ func TestLoadProgrammingProfilesKeepsDiagnosticProfileUnpaired(t *testing.T) {
 			if profile.ABIs[3].ID != "fes.computer" || profile.ABIs[3].Major != 1 {
 				t.Fatalf("FES GP home-computer pairing = %#v", profile.ABIs[3])
 			}
-		case "mister-megadrive-v1", "mister-sms-v1":
+		case "mister-megadrive-v1", "mister-sms-v1", "mister-gameboy-v1", "mister-snes-v1", "mister-nes-v1":
 			if profile.DiagnosticOnly || len(profile.ABIs) != 1 || profile.ABIs[0].ID != "fes.application" || profile.ABIs[0].Major != 1 {
-				t.Fatalf("MiSTer Sega application pairing = %#v", profile)
+				t.Fatalf("MiSTer cartridge application pairing = %#v", profile)
 			}
 		case "development-contained-v1":
 			if !profile.DiagnosticOnly || len(profile.ABIs) != 0 {
