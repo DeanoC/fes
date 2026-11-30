@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "d5722edfc6c4a7a80c5debdce997727e248b802d",
+  "source_revision": "049cebf2d9c4e39897d10337922a02fc7d47af75",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -116,7 +116,7 @@
     "sources/libmister-runtime/src/native/artifacts.hpp": "1d1abad2c4bdbf02fe39e115b0b88cbc1c9ba7a66370d09a581d24955fcefeab",
     "sources/libmister-runtime/src/native/atari_st_geometry.hpp": "a00dedc42dd1bef6f9aeeeaf8557ddb6fd264e9a2670839c370d89a8c119c6cb",
     "sources/libmister-runtime/src/native/menu_underflow.hpp": "cc841db02aa3d5798e0a6470b6d23edcc4b2c0bc1ad9a9e4133ed7587b47cb1c",
-    "sources/libmister-runtime/src/native/mister_cartridge.hpp": "d2c0b9506cea6a4b89284a557c910f4b2707a33f1408cc74eb5c9ae5a756549c",
+    "sources/libmister-runtime/src/native/mister_cartridge.hpp": "9b850d121a4026ad444d4b33c57f35ef9fabc194147771920c6f726b0f61d33d",
     "sources/libmister-runtime/src/native/de25_core_contract.hpp": "b87cf4c71f154d4c20e84a560c5b787fc32f6ec0e604cf50bb6f1ab51d9ce17c",
     "sources/libmister-runtime/src/native/core_composition.hpp": "3f2df836517ed9cfdf2eaa484df3fba6fdabaf80212427b36e44ae4c0a6d8984",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "43838f9565b7bf220033e771626fc7c58c27d9a2c32c0dd89ef941c6033656e3",
@@ -357,7 +357,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "f76a7dc3a56817aaf7c36c27be7b643572c37f6e79391227b017ba0136ba9656",
-    "Vfes_de25_combined_sim": "3b08f94a0cb775b2b8a0bd1f43ad2d3af5711243b44acc7dfbd97f9982d3c7ff",
+    "Vfes_de25_combined_sim": "73849ed8242d57a0a347f453c6a220d3ed8142413006c437eda467675f5f70cc",
     "client-aarch64": "160163909fb297e2a1ab2aafcb475e03388d4292964dbea510b5146a5a0c43f6"
   },
   "physical_PR": "selection-mux-model-only",
