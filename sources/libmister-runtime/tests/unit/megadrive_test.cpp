@@ -213,7 +213,8 @@ void TestPceRawDisc()
 	assert(cd->Poll(35, 100).ok());
 	const auto& second = wire.requests[wire.requests.size() - 2];
 	assert(second.size() == 1026 && second[1] == 0x8800 && second[2] == 0x32);
-	wire.cd_request = {5, 0, 0, 0, 0, 0, 0, 2};
+	// A game can wait for status after consuming part of the final
+	// sector. No second drain event arrives in that case.
 	assert(cd->Poll(51, 100).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 

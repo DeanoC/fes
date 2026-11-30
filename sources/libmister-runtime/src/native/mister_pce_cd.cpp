@@ -419,10 +419,11 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 		Error error = SendData(response.data(), length, deadline);
 		if (!error.ok()) return error;
 		if (raw_fd_ >= 0) {
-			// A status phase can take priority over an unread reply in
-			// the stock SCSI FIFO. Let the guest drain the reply first.
+			// Give the guest time to read the reply. A guest that only
+			// reads part of it still gets status on the next drive tick.
 			reply_due_ = true;
 			ready_for_sector_ = false;
+			next_sector_ = now + kReadTickMs;
 			return {};
 		}
 	}
@@ -457,18 +458,17 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 		}
 	}
 	if (!error.ok()) return error;
-	if (reply_due_ && ready_for_sector_) {
+	if (reply_due_ && (ready_for_sector_ || now >= next_sector_)) {
 		ready_for_sector_ = reply_due_ = false;
 		return SendStatus(0, deadline);
 	}
 	if (!remaining_ && !status_due_) return PollAudio(now, deadline);
 	if (now < next_sector_) return {};
 	if (status_due_) {
-		// CD_SET takes priority over an unread FIFO in the stock SCSI
-		// state machine. Return completion after the guest drains the
-		// final sector and the FPGA reports the same event as between
-		// sectors.
-		if (!ready_for_sector_) return {};
+		// The stock host sends final READ(6) status on the tick after
+		// it queues the last raw sector. Some guests do not drain the
+		// entire final sector before waiting for that status.
+		if (raw_fd_ < 0 && !ready_for_sector_) return {};
 		status_due_ = ready_for_sector_ = false;
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_complete", "info",
 			{DiagnosticInt("start_lba", read_start_), DiagnosticInt("next_lba", lba_),
@@ -494,7 +494,7 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	}
 	error = SendData(data.data(), sectors * kPceCdSectorBytes, deadline);
 	if (!error.ok()) return error;
-	if (raw_fd_ < 0 || lba_ == read_start_) {
+	if (raw_fd_ < 0 || lba_ == read_start_ || remaining_ == sectors) {
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_data", "info",
 			{DiagnosticInt("lba", lba_), DiagnosticInt("sectors", sectors)});
 	}
