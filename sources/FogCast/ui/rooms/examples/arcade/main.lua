@@ -71,6 +71,8 @@ local function build_entries()
       source_id = c.source_id or "",
       title = title,
       description = c.description or "",
+      status = c.status or "",
+      status_reason = c.status_reason or "",
       installed = installed and pkg ~= "",
       package_id = pkg,
       launchable = launchable,
@@ -227,6 +229,11 @@ local function install_selected()
   local list = build_entries()
   local item = list[selected_i]
   if not item or item.installed or item.source_id == "" then return false end
+  if item.status ~= "ready" then
+    status_msg = item.status_reason ~= "" and item.status_reason or "This core is not ready for this system."
+    publish_destination()
+    return false
+  end
   if not (catalog and catalog.install_core) then return false end
   status_msg = "Starting " .. item.title .. " install..."
   catalog.install_core(item.source_id, item.core_id, function(job, err)

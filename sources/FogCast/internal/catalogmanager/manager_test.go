@@ -125,7 +125,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 	gbSHA := hex.EncodeToString(gbSum[:])
 
 	roomBytes, roomSHA := buildRoomZip(t, "example.console", "Console Shelf")
-	themeBytes := []byte("name = \"Paper Light\"\nbackground = \"#f4f0e8\"\nhighlight = \"#235a46\"\n")
+	themeBytes := []byte(`{"name":"Paper Light","background":"#f4f0e8","highlight":"#235a46"}`)
 	themeSum := sha256.Sum256(themeBytes)
 	themeSHA := hex.EncodeToString(themeSum[:])
 
@@ -151,7 +151,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 			_, _ = w.Write(gbRBF)
 		case "/blobs/console.zip":
 			_, _ = w.Write(roomBytes)
-		case "/blobs/paper-light.toml":
+		case "/blobs/paper-light.json":
 			_, _ = w.Write(themeBytes)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -238,7 +238,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 			Version:     "1.0.0",
 			MinUIAPI:    1,
 			Description: "Warm paper theme",
-			URL:         "blobs/paper-light.toml",
+			URL:         "blobs/paper-light.json?token=test#fragment",
 			SHA256:      themeSHA,
 			Size:        int64(len(themeBytes)),
 		}},

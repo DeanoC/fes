@@ -138,6 +138,39 @@ func TestRemoteFetchIndexCacheAndTamperRejection(t *testing.T) {
 	}
 }
 
+func TestRemoteFetchIndexSurvivesCacheWriteFailure(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := sampleIndexV2JSON(t)
+	sig, err := SignIndexV2(raw, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			_, _ = w.Write(raw)
+		case "/index.json.sig":
+			_, _ = w.Write([]byte(sig))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cachePath := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(cachePath, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := Source{ID: "official", BaseURL: srv.URL, Channel: "stable", PublicKey: pub}
+	idx, fromCache, err := (&RemoteClient{HTTPClient: srv.Client(), CacheDir: cachePath}).FetchIndex(context.Background(), src)
+	if err != nil || fromCache || len(idx.Cores) != 4 {
+		t.Fatalf("FetchIndex(cache write failure) = %v, fromCache=%v, cores=%d", err, fromCache, len(idx.Cores))
+	}
+}
+
 func TestDownloadBlobRangeResumeAndFallback(t *testing.T) {
 	blob := bytes.Repeat([]byte("0123456789abcdef"), 512)
 	sum := sha256.Sum256(blob)

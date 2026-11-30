@@ -77,3 +77,24 @@ func TestArcadeRoomMergesInstalledAndCatalogAndInstallsOnDemand(t *testing.T) {
 		t.Fatal(r.Err())
 	}
 }
+
+func TestArcadeRoomDoesNotInstallNonReadyCatalogCore(t *testing.T) {
+	catSvc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{{
+		SourceID: "official", CoreID: "mister.arcade.incompatible", Label: "Incompatible Arcade", CoreClass: "arcade",
+		Status: "incompatible", StatusReason: "required interface is unavailable",
+	}}}}
+	r := newRoom(t, examplePack(t, "example.arcade"), Options{Catalog: catSvc, Width: 1280, Height: 720})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Incompatible Arcade") })
+	// The room can report that no action was started while still consuming the
+	// selection; the key assertion is that the catalog service is not called.
+	_ = r.Input("select")
+	r.Step(time.Now())
+	catSvc.mu.Lock()
+	defer catSvc.mu.Unlock()
+	if len(catSvc.installed) != 0 {
+		t.Fatalf("InstallCore called for non-ready core: %v", catSvc.installed)
+	}
+}

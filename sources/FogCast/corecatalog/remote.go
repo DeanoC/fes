@@ -85,9 +85,8 @@ func (c *RemoteClient) FetchIndex(ctx context.Context, src Source) (IndexV2, boo
 			return IndexV2{}, false, err
 		}
 		if c != nil && strings.TrimSpace(c.CacheDir) != "" {
-			if err := c.writeCachedIndex(src.ID, src.Channel, raw, sig); err != nil {
-				return IndexV2{}, false, err
-			}
+			// The verified remote index remains usable even when persistence fails.
+			_ = c.writeCachedIndex(src.ID, src.Channel, raw, sig)
 		}
 		return idx, false, nil
 	}

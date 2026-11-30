@@ -176,13 +176,10 @@ func RemoveInstalled(dir, id string) error {
 	return nil
 }
 
-// ResolveWithDir resolves built-in themes first, then installed themes by ID in
-// dir (.toml then .json), and finally an explicit file path via Load.
+// ResolveWithDir resolves installed themes by ID in dir (.toml then .json)
+// before built-in themes, then an explicit file path via Load.
 func ResolveWithDir(dir, spec string) (Theme, error) {
 	spec = strings.TrimSpace(spec)
-	if t, ok := Builtin(spec); ok {
-		return t, nil
-	}
 	if strings.TrimSpace(dir) != "" && themeIDRE.MatchString(spec) {
 		for _, ext := range []string{".toml", ".json"} {
 			candidate := filepath.Join(dir, spec+ext)
@@ -190,6 +187,9 @@ func ResolveWithDir(dir, spec string) (Theme, error) {
 				return t, nil
 			}
 		}
+	}
+	if t, ok := Builtin(spec); ok {
+		return t, nil
 	}
 	return Load(spec)
 }

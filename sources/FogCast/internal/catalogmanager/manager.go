@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -378,7 +380,11 @@ func (m *Manager) EnqueueTheme(sourceID string, th corecatalog.ThemeV2) (JobSnap
 		}
 		defer os.RemoveAll(tmpDir)
 
-		ext := strings.ToLower(filepath.Ext(th.URL))
+		urlPath := th.URL
+		if parsed, err := url.Parse(th.URL); err == nil {
+			urlPath = parsed.Path
+		}
+		ext := strings.ToLower(path.Ext(urlPath))
 		if ext != ".json" {
 			ext = ".toml"
 		}

@@ -56,6 +56,13 @@ func TestThemeStoreInstallListResolveAndRemove(t *testing.T) {
 	if resolved, err := ResolveWithDir(dir, "neon"); err != nil || resolved.Name != NameArcade {
 		t.Fatalf("ResolveWithDir(builtin) = %+v, %v", resolved.Name, err)
 	}
+	installedBuiltin, err := InstallTheme(dir, "neon", []byte(`{"name":"Installed Neon","background":"#111111","highlight":"#00ff00"}`), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := ResolveWithDir(dir, "neon"); err != nil || resolved.Name != installedBuiltin.Name || resolved.Highlight != gfx.RGB(0x00, 0xff, 0x00) {
+		t.Fatalf("ResolveWithDir(installed builtin ID) = %+v, %v", resolved, err)
+	}
 	if resolved, err := ResolveWithDir(dir, "crt-amber"); err != nil || resolved.Highlight != gfx.RGB(0xff, 0xcc, 0x00) {
 		t.Fatalf("ResolveWithDir(installed) = %+v, %v", resolved, err)
 	}
