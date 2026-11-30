@@ -75,12 +75,15 @@ def run_sta(out: Path, read_mc: int, c: tuple[float, float], d: tuple[float, flo
             r: tuple[float, float]) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     # locate_quartus authenticates the locked Quartus and takes the lease.
-    quartus, _shell, _version = locate_quartus(os.environ.get("QUARTUS_ROOTDIR", ""), ROOT,
-                                               load_quartus_lock(ROOT, QUARTUS_LOCK))
+    _root, shell, _version = locate_quartus(os.environ.get("QUARTUS_ROOTDIR", ""), ROOT,
+                                            load_quartus_lock(ROOT, QUARTUS_LOCK))
+    # quartus_sta sits beside the authenticated quartus_sh, whichever root
+    # form QUARTUS_ROOTDIR took.
+    sta = shell.with_name("quartus_sta")
     args = [str(out.resolve()), str(read_mc), *(f"{v:g}" for v in (T_AC_NS, T_OH_NS, T_IS_NS, T_IH_NS, *c, *d, *r))]
     log = out / "quartus_sta.log"
     with log.open("w", encoding="utf-8") as handle:
-        result = subprocess.run([str(Path(quartus) / "bin/quartus_sta"), "-t", str(TCL), *args],
+        result = subprocess.run([str(sta), "-t", str(TCL), *args],
                                 cwd=PROJECT, stdout=handle, stderr=subprocess.STDOUT, check=False)
     if result.returncode != 0:
         raise SystemExit(f"quartus_sta failed (exit {result.returncode}); log: {log}")
