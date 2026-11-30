@@ -142,8 +142,7 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 			return corecatalog.RuntimeCapabilities{
 				Platform:            "de10_nano",
 				ProgrammingProfiles: []string{"fes-gp-v1"},
-				ABIs:                []corecatalog.ABIContract{{ID: "fes.application", Major: 1, Minor: 0}},
-				Interfaces:          []string{"fes.gamepad"},
+				ABIs:                []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []string{"fes.gamepad"}}},
 			}, nil
 		},
 		InstalledCores: func(ctx context.Context) (map[string]string, error) {
@@ -232,8 +231,9 @@ func TestRoomsAdapterShowsOriginAndStandingOnlyForConfiguredTrustedSource(t *tes
 		}},
 	}
 	caps := corecatalog.RuntimeCapabilities{
-		Platform: "de10_nano", ProgrammingProfiles: []string{"fes-gp-v1"},
-		ABIs: []corecatalog.ABIContract{{ID: "fes.application", Major: 1, Minor: 0}},
+		Platform:            "de10_nano",
+		ProgrammingProfiles: []string{"fes-gp-v1"},
+		ABIs:                []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0}},
 	}
 	for _, tc := range []struct {
 		name     string
@@ -270,5 +270,126 @@ func TestRoomsAdapterShowsOriginAndStandingOnlyForConfiguredTrustedSource(t *tes
 				t.Fatalf("untrusted provenance was displayed: origin %q standing %q", core.Origin, core.Standing)
 			}
 		})
+	}
+}
+
+func TestRoomsAdapterInstallCoreSelectsPlatformReadyEntry(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	de10Bytes, de10Ins, de10SHA := buildFCoreFixture(t, "fes.shared", []byte("de10-rbf"))
+	de25Bytes, de25Ins, de25SHA := buildFCoreFixtureForPlatform(t, "fes.shared", "de25_nano", "A5EB013BB23BE4SCS", "de25-linux-menu-v1", []byte("de25-rbf-distinct"))
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/de10.fcore":
+			_, _ = w.Write(de10Bytes)
+		case "/de25.fcore":
+			_, _ = w.Write(de25Bytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	idx := corecatalog.IndexV2{
+		PublisherID: "org.fes.official",
+		Channel:     "stable",
+		Cores: []corecatalog.CoreV2{
+			{
+				CoreID: "fes.shared", System: "pong", FamilyID: "pong", Label: "Shared DE10",
+				CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginFESNative, Standing: corecatalog.StandingTier1,
+				Version: "1.0.0", License: "MIT",
+				Compatibility: corecatalog.CompatibilityV2{
+					Platform: "de10_nano", ProgrammingProfile: "fes-gp-v1",
+					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+					RequiredInterfaces: []string{"fes.gamepad"},
+				},
+				Artifact: corecatalog.ArtifactV2{
+					Kind: corecatalog.ArtifactFCore, URL: "de10.fcore",
+					SHA256: de10SHA, Size: int64(len(de10Bytes)), PackageID: de10Ins.PackageID,
+				},
+			},
+			{
+				CoreID: "fes.shared", System: "pong", FamilyID: "pong", Label: "Shared DE25",
+				CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginFESNative, Standing: corecatalog.StandingTier1,
+				Version: "1.0.0", License: "MIT",
+				Compatibility: corecatalog.CompatibilityV2{
+					Platform: "de25_nano", ProgrammingProfile: "de25-linux-menu-v1",
+					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+					RequiredInterfaces: []string{"fes.gamepad"},
+				},
+				Artifact: corecatalog.ArtifactV2{
+					Kind: corecatalog.ArtifactFCore, URL: "de25.fcore",
+					SHA256: de25SHA, Size: int64(len(de25Bytes)), PackageID: de25Ins.PackageID,
+				},
+			},
+		},
+	}
+
+	tmpBase := t.TempDir()
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(tmpBase, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				return os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+
+	kitStore, err := kitpackages.New(filepath.Join(tmpBase, "core-library"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := New(Config{
+		Remote: &corecatalog.RemoteClient{HTTPClient: srv.Client()},
+		Cores:  kitinstaller.KitStoreInstaller{Store: kitStore},
+		Sources: []corecatalog.Source{{
+			ID: "official", Label: "FES", BaseURL: srv.URL, Channel: "stable", PublicKey: pub, Official: true, Enabled: true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	mgr.mu.Lock()
+	mgr.sources[0].Index = &idx
+	mgr.mu.Unlock()
+
+	capsErr := errors.New("target offline")
+	caps := corecatalog.RuntimeCapabilities{
+		Platform:            "de25_nano",
+		ProgrammingProfiles: []string{"de25-linux-menu-v1"},
+		ABIs:                []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0}},
+	}
+	adapter := &RoomsAdapter{
+		Manager: mgr,
+		Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+			if capsErr != nil {
+				return corecatalog.RuntimeCapabilities{}, capsErr
+			}
+			return caps, nil
+		},
+	}
+
+	if _, err := adapter.InstallCore(context.Background(), "official", "fes.shared"); err == nil {
+		t.Fatal("expected InstallCore to fail when capabilities are unavailable")
+	}
+
+	capsErr = nil
+	caps.ABIs = nil
+	if _, err := adapter.InstallCore(context.Background(), "official", "fes.shared"); err == nil {
+		t.Fatal("expected InstallCore to reject incompatible/not-ready core")
+	}
+
+	caps.ABIs = []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []string{"fes.gamepad"}}}
+	job, err := adapter.InstallCore(context.Background(), "official", "fes.shared")
+	if err != nil {
+		t.Fatalf("InstallCore(de25): %v", err)
+	}
+	done := waitForJob(t, mgr, job.ID)
+	if done.Phase != PhaseReady || done.PackageID != de25Ins.PackageID {
+		t.Fatalf("installed job = %+v, want DE25 PackageID %s", done, de25Ins.PackageID)
 	}
 }

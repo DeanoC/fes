@@ -58,6 +58,11 @@ func buildRoomZip(t *testing.T, id, title string) ([]byte, string) {
 
 func buildFCoreFixture(t *testing.T, coreID string, payload []byte) ([]byte, corepackage.Inspection, string) {
 	t.Helper()
+	return buildFCoreFixtureForPlatform(t, coreID, "de10_nano", "5CSEBA6U23I7", "fes-gp-v1", payload)
+}
+
+func buildFCoreFixtureForPlatform(t *testing.T, coreID, platform, device, profile string, payload []byte) ([]byte, corepackage.Inspection, string) {
+	t.Helper()
 	sum := sha256.Sum256(payload)
 	hexSum := hex.EncodeToString(sum[:])
 	recipeSum := sha256.Sum256([]byte(coreID))
@@ -71,9 +76,9 @@ func buildFCoreFixture(t *testing.T, coreID string, payload []byte) ([]byte, cor
 			System:      "pong",
 		},
 		Target: corepackage.Target{
-			Platform:           "de10_nano",
-			Device:             "5CSEBA6U23I7",
-			ProgrammingProfile: "fes-gp-v1",
+			Platform:           platform,
+			Device:             device,
+			ProgrammingProfile: profile,
 		},
 		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: hexSum},
 		ABI:     corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0},
@@ -770,5 +775,135 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 
 	if err := (kitinstaller.KitStoreInstaller{}).InstallAndSelect(context.Background(), staged.Descriptor.Core.ID, fcoreBytes, corepackage.Inspection{PackageID: staged.PackageID}, installer.parts); err == nil {
 		t.Fatal("expected KitStoreInstaller to reject non-empty video parts")
+	}
+}
+
+func TestManagerRefreshSourcesDiscardsStaleResultOnConcurrentSetChannel(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := corecatalog.IndexV2{
+		SchemaVersion: corecatalog.SchemaVersionV2,
+		PublisherID:   "org.fes.official",
+		Channel:       "stable",
+		PublishedAt:   "2026-11-30T00:00:00Z",
+	}
+	rawIdx, _ := json.Marshal(idx)
+	sig, err := corecatalog.SignIndexV2(rawIdx, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/stable/index.json":
+			close(inFlight)
+			<-release
+			_, _ = w.Write(rawIdx)
+		case "/stable/index.json.sig":
+			_, _ = w.Write([]byte(sig))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mgr, err := New(Config{
+		Remote: &corecatalog.RemoteClient{HTTPClient: srv.Client(), CacheDir: t.TempDir()},
+		Sources: []corecatalog.Source{{
+			ID:        "official",
+			BaseURL:   srv.URL + "/{channel}",
+			Channel:   "stable",
+			PublicKey: pub,
+			Official:  true,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	done := make(chan []SourceState, 1)
+	go func() {
+		done <- mgr.RefreshSources(context.Background())
+	}()
+
+	<-inFlight
+	mgr.SetChannel("nightly")
+	close(release)
+	<-done
+
+	sources := mgr.Sources()
+	if len(sources) != 1 || sources[0].Source.Channel != "nightly" || sources[0].Index != nil {
+		t.Fatalf("stale refresh overwrote SetChannel state: %+v", sources)
+	}
+}
+
+func TestManagerEnqueueRoomRejectsMismatchedManifestID(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomsDir := filepath.Join(t.TempDir(), "rooms")
+	existingDir := filepath.Join(t.TempDir(), "existing-room")
+	if err := os.MkdirAll(existingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(existingDir, "room.toml"), []byte("id = \"other.room\"\ntitle = \"Original Other\"\nmain = \"main.lua\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(existingDir, "main.lua"), []byte("function init() end\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rooms.Install(roomsDir, existingDir); err != nil {
+		t.Fatal(err)
+	}
+
+	mismatchedBytes, mismatchedSHA := buildRoomZip(t, "other.room", "Hijacked Other")
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/expected.zip":
+			_, _ = w.Write(mismatchedBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mgr, err := New(Config{
+		Remote:   &corecatalog.RemoteClient{HTTPClient: srv.Client()},
+		RoomsDir: roomsDir,
+		Sources:  []corecatalog.Source{{ID: "official", BaseURL: srv.URL, PublicKey: pub, Enabled: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	job, err := mgr.EnqueueRoom("official", corecatalog.RoomV2{
+		ID:     "expected.room",
+		Title:  "Expected Room",
+		URL:    "expected.zip",
+		SHA256: mismatchedSHA,
+		Size:   int64(len(mismatchedBytes)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitForJob(t, mgr, job.ID)
+	if done.Phase != PhaseFailed || !strings.Contains(done.Error, "expected.room") {
+		t.Fatalf("mismatched room job = %+v, want PhaseFailed mentioning expected.room", done)
+	}
+
+	packs, err := rooms.LoadDir(roomsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(packs) != 1 || packs[0].ID != "other.room" || packs[0].Title != "Original Other" {
+		t.Fatalf("unexpected rooms state after rejected install: %+v", packs)
 	}
 }

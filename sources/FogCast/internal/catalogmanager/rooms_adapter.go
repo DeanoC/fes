@@ -194,7 +194,7 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 	return snap, nil
 }
 
-func (a *RoomsAdapter) InstallCore(_ context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
+func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
 	if a == nil || a.Manager == nil {
 		return rooms.CatalogJobItem{}, errors.New("catalog manager unavailable")
 	}
@@ -202,16 +202,43 @@ func (a *RoomsAdapter) InstallCore(_ context.Context, sourceID, coreID string) (
 	if !ok {
 		return rooms.CatalogJobItem{}, fmt.Errorf("catalog source %q is not loaded", sourceID)
 	}
-	for _, c := range idx.Cores {
-		if c.CoreID == coreID {
-			j, err := a.Manager.EnqueueCore(sourceID, c)
+	if a.Capabilities != nil {
+		caps, err := a.Capabilities(ctx)
+		if err != nil {
+			return rooms.CatalogJobItem{}, fmt.Errorf("read target capabilities: %w", err)
+		}
+		for _, cc := range corecatalog.FilterCoresForRuntime(idx, caps, false) {
+			if cc.Core.CoreID != coreID {
+				continue
+			}
+			if cc.Status != corecatalog.CompatReady {
+				return rooms.CatalogJobItem{}, fmt.Errorf("core %q is not ready for platform %q (%s): %s", coreID, caps.Platform, cc.Status, cc.Reason)
+			}
+			j, err := a.Manager.EnqueueCore(sourceID, cc.Core)
 			if err != nil {
 				return rooms.CatalogJobItem{}, err
 			}
 			return jobToRoomItem(j), nil
 		}
+		return rooms.CatalogJobItem{}, fmt.Errorf("core %q is not available for platform %q in %q", coreID, caps.Platform, sourceID)
 	}
-	return rooms.CatalogJobItem{}, fmt.Errorf("core %q not found in %q", coreID, sourceID)
+	var matches []corecatalog.CoreV2
+	for _, c := range idx.Cores {
+		if c.CoreID == coreID {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) == 0 {
+		return rooms.CatalogJobItem{}, fmt.Errorf("core %q not found in %q", coreID, sourceID)
+	}
+	if len(matches) > 1 {
+		return rooms.CatalogJobItem{}, fmt.Errorf("target capabilities are required to select platform for core %q in %q", coreID, sourceID)
+	}
+	j, err := a.Manager.EnqueueCore(sourceID, matches[0])
+	if err != nil {
+		return rooms.CatalogJobItem{}, err
+	}
+	return jobToRoomItem(j), nil
 }
 
 func (a *RoomsAdapter) RemoveCore(ctx context.Context, coreID string) error {

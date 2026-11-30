@@ -108,10 +108,11 @@ type Manager struct {
 
 	nextID atomic.Uint64
 
-	mu      sync.RWMutex
-	sources []SourceState
-	jobs    map[string]*jobEntry
-	closed  bool
+	mu        sync.RWMutex
+	sourceGen uint64
+	sources   []SourceState
+	jobs      map[string]*jobEntry
+	closed    bool
 
 	stageMu    sync.Mutex
 	stageLocks map[string]*stagingLock
@@ -163,6 +164,7 @@ func New(cfg Config) (*Manager, error) {
 // the manager's in-memory index snapshot.
 func (m *Manager) RefreshSources(ctx context.Context) []SourceState {
 	m.mu.RLock()
+	gen := m.sourceGen
 	snapshot := make([]SourceState, len(m.sources))
 	copy(snapshot, m.sources)
 	m.mu.RUnlock()
@@ -187,11 +189,13 @@ func (m *Manager) RefreshSources(ctx context.Context) []SourceState {
 	}
 
 	m.mu.Lock()
-	for i := range m.sources {
-		for _, updated := range snapshot {
-			if m.sources[i].Source.ID == updated.Source.ID {
-				m.sources[i] = updated
-				break
+	if m.sourceGen == gen {
+		for i := range m.sources {
+			for _, updated := range snapshot {
+				if m.sources[i].Source.ID == updated.Source.ID && m.sources[i].Source.Channel == updated.Source.Channel {
+					m.sources[i] = updated
+					break
+				}
 			}
 		}
 	}
@@ -218,6 +222,7 @@ func (m *Manager) SetChannel(channel string) {
 		ch = "stable"
 	}
 	m.mu.Lock()
+	m.sourceGen++
 	for i := range m.sources {
 		m.sources[i].Source.Channel = ch
 		m.sources[i].Index = nil
@@ -412,11 +417,15 @@ func (m *Manager) EnqueueRoom(sourceID string, room corecatalog.RoomV2) (JobSnap
 			return err
 		}
 		m.updateJobProgress(id, PhaseInstalling, room.Size, room.Size)
-		_, err = rooms.Install(m.roomsDir, zipPath)
-		if err == nil {
-			_ = os.RemoveAll(tmpDir)
+		pack, err := rooms.InstallExpected(m.roomsDir, zipPath, room.ID)
+		if err != nil {
+			return err
 		}
-		return err
+		if pack.ID != room.ID {
+			return fmt.Errorf("installed room id %q does not match catalog id %q", pack.ID, room.ID)
+		}
+		_ = os.RemoveAll(tmpDir)
+		return nil
 	})
 }
 

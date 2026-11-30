@@ -114,27 +114,27 @@ func (a *App) configureCatalogService(opts Options) {
 			if err != nil {
 				return corecatalog.RuntimeCapabilities{}, err
 			}
-			abis := make([]corecatalog.ABIContract, 0, len(live.ABIs))
-			seenIfaces := make(map[string]bool)
-			ifaces := make([]string, 0)
+			abis := make([]corecatalog.RuntimeABI, 0, len(live.ABIs))
 			for _, abi := range live.ABIs {
-				abis = append(abis, corecatalog.ABIContract{
-					ID:    abi.ID,
-					Major: int64(abi.Major),
-					Minor: int64(abi.Minor),
-				})
+				seenIfaces := make(map[string]bool, len(abi.Interfaces))
+				ifaces := make([]string, 0, len(abi.Interfaces))
 				for _, iface := range abi.Interfaces {
 					if iface.ID != "" && !seenIfaces[iface.ID] {
 						seenIfaces[iface.ID] = true
 						ifaces = append(ifaces, iface.ID)
 					}
 				}
+				abis = append(abis, corecatalog.RuntimeABI{
+					ID:         abi.ID,
+					Major:      int64(abi.Major),
+					Minor:      int64(abi.Minor),
+					Interfaces: ifaces,
+				})
 			}
 			return corecatalog.RuntimeCapabilities{
 				Platform:            live.Platform,
 				ProgrammingProfiles: live.ProgrammingProfiles,
 				ABIs:                abis,
-				Interfaces:          ifaces,
 			}, nil
 		},
 		InstalledCores: func(ctx context.Context) (map[string]string, error) {

@@ -97,7 +97,7 @@ func archivePath(name string) bool {
 
 // Extract privately and completely before invoking the ordinary installer.
 // No selected room is changed by a truncated, corrupt or oversized archive.
-func installArchive(root, source string) (Pack, error) {
+func installArchive(root, source, expectedID string) (Pack, error) {
 	input, err := os.Open(source)
 	if err != nil {
 		return Pack{}, err
@@ -178,5 +178,5 @@ func installArchive(root, source string) (Pack, error) {
 			return Pack{}, errors.New("room archive member size mismatch")
 		}
 	}
-	return Install(root, temporary)
+	return installWithExpectedID(root, temporary, expectedID)
 }

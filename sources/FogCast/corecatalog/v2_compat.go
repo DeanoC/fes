@@ -1,12 +1,22 @@
 package corecatalog
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/DeanoC/FogCast/protocol"
+)
+
+type RuntimeABI struct {
+	ID         string
+	Major      int64
+	Minor      int64
+	Interfaces []string
+}
 
 type RuntimeCapabilities struct {
 	Platform            string
 	ProgrammingProfiles []string
-	ABIs                []ABIContract
-	Interfaces          []string
+	ABIs                []RuntimeABI
 }
 
 type CompatibilityStatus string
@@ -26,20 +36,16 @@ type CoreCompatibility struct {
 }
 
 // EvaluateCoreCompatibility classifies each catalog core against the kit's
-// live board, programming profiles, ABIs, and advertised interfaces.
+// live board, programming profiles, ABIs, and per-ABI advertised interfaces.
 func EvaluateCoreCompatibility(idx IndexV2, caps RuntimeCapabilities) []CoreCompatibility {
 	profiles := make(map[string]bool, len(caps.ProgrammingProfiles))
 	for _, p := range caps.ProgrammingProfiles {
 		profiles[p] = true
 	}
-	ifaces := make(map[string]bool, len(caps.Interfaces))
-	for _, id := range caps.Interfaces {
-		ifaces[id] = true
-	}
 
 	out := make([]CoreCompatibility, 0, len(idx.Cores))
 	for _, c := range idx.Cores {
-		out = append(out, evaluateCore(c, idx.KitSoftware, caps, profiles, ifaces))
+		out = append(out, evaluateCore(c, idx.KitSoftware, caps, profiles))
 	}
 	return out
 }
@@ -61,7 +67,25 @@ func FilterCoresForRuntime(idx IndexV2, caps RuntimeCapabilities, includeOtherBo
 	return filtered
 }
 
-func evaluateCore(c CoreV2, software []SoftwareV2, caps RuntimeCapabilities, profiles, ifaces map[string]bool) CoreCompatibility {
+func matchingRuntimeABI(abis []RuntimeABI, required ABIContract) *RuntimeABI {
+	for i := range abis {
+		candidate := &abis[i]
+		if required.ID == protocol.ComputerABIID {
+			if protocol.ComputerMediaABI(required.ID, required.Major, required.Minor) &&
+				protocol.ComputerMediaABI(candidate.ID, candidate.Major, candidate.Minor) &&
+				candidate.Minor >= required.Minor {
+				return candidate
+			}
+			continue
+		}
+		if candidate.ID == required.ID && candidate.Major == required.Major && candidate.Minor == required.Minor {
+			return candidate
+		}
+	}
+	return nil
+}
+
+func evaluateCore(c CoreV2, software []SoftwareV2, caps RuntimeCapabilities, profiles map[string]bool) CoreCompatibility {
 	if c.Compatibility.Platform != caps.Platform {
 		return CoreCompatibility{
 			Core:   c,
@@ -70,16 +94,8 @@ func evaluateCore(c CoreV2, software []SoftwareV2, caps RuntimeCapabilities, pro
 		}
 	}
 
-	abiOK := false
-	for _, supported := range caps.ABIs {
-		if supported.ID == c.Compatibility.ABI.ID &&
-			supported.Major == c.Compatibility.ABI.Major &&
-			supported.Minor >= c.Compatibility.ABI.Minor {
-			abiOK = true
-			break
-		}
-	}
-	if !abiOK {
+	matched := matchingRuntimeABI(caps.ABIs, c.Compatibility.ABI)
+	if matched == nil {
 		return CoreCompatibility{
 			Core:   c,
 			Status: CompatIncompatibleRuntime,
@@ -87,6 +103,10 @@ func evaluateCore(c CoreV2, software []SoftwareV2, caps RuntimeCapabilities, pro
 		}
 	}
 
+	ifaces := make(map[string]bool, len(matched.Interfaces))
+	for _, id := range matched.Interfaces {
+		ifaces[id] = true
+	}
 	for _, req := range c.Compatibility.RequiredInterfaces {
 		if !ifaces[req] {
 			return CoreCompatibility{

@@ -362,14 +362,18 @@ func TestCompatibilityFiltering(t *testing.T) {
 	caps := RuntimeCapabilities{
 		Platform:            "de10_nano",
 		ProgrammingProfiles: []string{"mister-gameboy-v1"},
-		ABIs:                []ABIContract{{ID: "fes.application", Major: 1, Minor: 2}},
-		Interfaces: []string{
-			"fes.audio.pcm-s16-stereo-48k",
-			"fes.gamepad",
-			"fes.media.blob",
-			"fes.media.blob-stream",
-			"fes.video.fixed-720p60",
-		},
+		ABIs: []RuntimeABI{{
+			ID:    "fes.application",
+			Major: 1,
+			Minor: 0,
+			Interfaces: []string{
+				"fes.audio.pcm-s16-stereo-48k",
+				"fes.gamepad",
+				"fes.media.blob",
+				"fes.media.blob-stream",
+				"fes.video.fixed-720p60",
+			},
+		}},
 	}
 
 	filtered := FilterCoresForRuntime(idx, caps, false)
@@ -460,8 +464,7 @@ func TestEmptyInterfacesRejectsRequiredInterfaces(t *testing.T) {
 	caps := RuntimeCapabilities{
 		Platform:            "de10_nano",
 		ProgrammingProfiles: []string{"mister-gameboy-v1", "mister-arcade-v1"},
-		ABIs:                []ABIContract{{ID: "fes.application", Major: 1, Minor: 2}},
-		Interfaces:          nil,
+		ABIs:                []RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0}},
 	}
 	byID := map[string]CoreCompatibility{}
 	for _, c := range FilterCoresForRuntime(idx, caps, false) {
@@ -469,5 +472,59 @@ func TestEmptyInterfacesRejectsRequiredInterfaces(t *testing.T) {
 	}
 	if byID["mister.gameboy"].Status != CompatIncompatibleRuntime {
 		t.Fatalf("gameboy with empty interfaces = %+v, want CompatIncompatibleRuntime", byID["mister.gameboy"])
+	}
+}
+
+func TestABIMinorRulesAndPerABIInterfaceScoping(t *testing.T) {
+	mkCore := func(id string, abi ABIContract, ifaces []string) CoreV2 {
+		return CoreV2{
+			CoreID: id, System: "sys", FamilyID: "sys", Label: id, CoreClass: ClassConsole,
+			Origin: OriginFESNative, Standing: StandingTier1, Version: "1.0.0", License: "MIT",
+			Compatibility: CompatibilityV2{
+				Platform:           "de10_nano",
+				ProgrammingProfile: "fes-gp-v1",
+				ABI:                abi,
+				RequiredInterfaces: ifaces,
+			},
+		}
+	}
+
+	idx := IndexV2{
+		Cores: []CoreV2{
+			mkCore("app.v1_0", ABIContract{ID: "fes.application", Major: 1, Minor: 0}, []string{"fes.gamepad"}),
+			mkCore("app.v1_1", ABIContract{ID: "fes.application", Major: 1, Minor: 1}, []string{"fes.gamepad"}),
+			mkCore("app.cross_iface", ABIContract{ID: "fes.application", Major: 1, Minor: 1}, []string{"fes.gamepad", "fes.video.fixed-720p60"}),
+			mkCore("comp.v1_0", ABIContract{ID: "fes.computer", Major: 1, Minor: 0}, []string{"fes.video.fixed-720p60"}),
+			mkCore("comp.v1_1", ABIContract{ID: "fes.computer", Major: 1, Minor: 1}, []string{"fes.video.fixed-720p60"}),
+			mkCore("comp.v1_2", ABIContract{ID: "fes.computer", Major: 1, Minor: 2}, nil),
+		},
+	}
+
+	caps := RuntimeCapabilities{
+		Platform:            "de10_nano",
+		ProgrammingProfiles: []string{"fes-gp-v1"},
+		ABIs: []RuntimeABI{
+			{ID: "fes.application", Major: 1, Minor: 1, Interfaces: []string{"fes.gamepad"}},
+			{ID: "fes.computer", Major: 1, Minor: 1, Interfaces: []string{"fes.video.fixed-720p60"}},
+		},
+	}
+
+	got := map[string]CompatibilityStatus{}
+	for _, c := range EvaluateCoreCompatibility(idx, caps) {
+		got[c.Core.CoreID] = c.Status
+	}
+
+	want := map[string]CompatibilityStatus{
+		"app.v1_0":        CompatIncompatibleRuntime, // non-computer ABI requires exact minor match
+		"app.v1_1":        CompatReady,
+		"app.cross_iface": CompatIncompatibleRuntime, // fes.video.fixed-720p60 is only on fes.computer
+		"comp.v1_0":       CompatReady,               // fes.computer accepts older supported minor
+		"comp.v1_1":       CompatReady,
+		"comp.v1_2":       CompatIncompatibleRuntime, // newer computer minor unsupported
+	}
+	for id, wantStatus := range want {
+		if got[id] != wantStatus {
+			t.Errorf("%s status = %q, want %q", id, got[id], wantStatus)
+		}
 	}
 }
