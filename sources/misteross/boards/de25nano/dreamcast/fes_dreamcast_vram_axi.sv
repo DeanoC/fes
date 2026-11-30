@@ -18,7 +18,7 @@ module fes_dreamcast_vram_axi (
     input  logic [24:2] loader_word,
     input  logic [3:0] loader_mask,
     input  logic [31:0] loader_wdata,
-    output logic loader_ready,
+    output logic loader_started, loader_ready, idle,
     output logic [24:0] axi_awaddr, axi_araddr,
     output logic axi_awvalid, axi_arvalid, axi_wvalid,
     input  logic axi_awready, axi_arready, axi_wready,
@@ -68,6 +68,8 @@ module fes_dreamcast_vram_axi (
     assign axi_bready = !reset && state == WRITE_REPLY;
     assign axi_arvalid = !reset && state == READ_ADDR;
     assign axi_rready = !reset && state == READ_REPLY;
+    assign idle = !reset && state == IDLE;
+    assign loader_started = idle && memory_ready && loader_valid;
     assign loader_ready = !reset && state == DONE && loader_owner;
     assign ready = !reset && state == DONE && !loader_owner && !system_owner;
     assign sys_ready = !reset && state == DONE && !loader_owner && system_owner;

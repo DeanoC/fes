@@ -77,6 +77,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
     loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
     host = {name: spec for name, spec in loader.items() if name.startswith("host_")}
     extras = {"memory_ready": ("input", ""), "vram_fault": ("output", ""), **exposed_axi}
+    if board_loader:
+        extras["memory_reset"] = ("input", "")
     text = header(SYSTEM, {**core, **extras, **host})
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
@@ -108,27 +110,30 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False):
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
-    loader_ports = {name: "'0" for name in adapter if name.startswith("loader_")}
-    loader_ports["loader_ready"] = "unused_loader_ready"
+    loader_ports = {name: "'0" for name in adapter if name.startswith("loader_") and adapter[name][0] == "input"}
     if board_loader:
         loader_memory = {"memory_valid": "loader_valid", "memory_write": "loader_write",
                          "memory_word": "loader_word", "memory_mask": "loader_mask",
-                         "memory_wdata": "loader_wdata", "memory_done": "loader_ready"}
+                         "memory_wdata": "loader_wdata", "memory_done": "loader_ready",
+                         "memory_started": "loader_started", "memory_idle": "idle"}
         loader_ports = {name: name for name in loader_memory.values()}
         for name in loader_ports:
             text += wire(name, adapter[name])
         text += "    wire running;\n"
-        machine_ports["reset"] = "reset || !memory_ready || !running"
+        machine_ports["reset"] = "reset || memory_reset || !memory_ready || !running"
         text += instance(LOADER, "boot_loader", {
-            "clk": "clk", "reset": "reset", "memory_ready": "memory_ready", "memory_fault": "vram_fault",
+            "clk": "clk", "reset": "reset", "memory_reset": "memory_reset",
+            "memory_ready": "memory_ready", "memory_fault": "vram_fault",
             "running": "running", "memory_rdata": "vram_rdata", **loader_memory,
             **{name: name for name in host},
         })
     else:
-        text += "    wire unused_loader_ready;\n"
+        for name in ("loader_started", "loader_ready", "idle"):
+            loader_ports[name] = "unused_" + name
+            text += wire(loader_ports[name], adapter[name])
     text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
-        "clk": "clk", "reset": "reset || !memory_ready" if board_loader else "reset",
+        "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
         "memory_ready": "memory_ready",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
@@ -203,7 +208,8 @@ def board_top(directory, core, extras, vendor, *, managed=False):
         "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",
         "peripheral_tick": "peripheral_tick", "watchdog_tick": "peripheral_tick",
         "reset": "!fabric_reset_n",
-        "memory_ready": "memory_ready", **{name: name for name in virtual},
+        "memory_ready": "memory_ready", "memory_reset": "!controller_sync[1]",
+        **{name: name for name in virtual},
         **{name: name for name in extras if name.startswith(("axi_", "host_"))},
     })
     axi_prefix = PREFIX + "s0_axi4_"

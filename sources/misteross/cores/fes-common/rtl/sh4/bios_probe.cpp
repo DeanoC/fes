@@ -133,12 +133,30 @@ public:
     AxiMemory(std::vector<uint8_t>& rom, std::vector<uint8_t>& flash, std::vector<uint8_t>& ram)
         : rom_(rom), flash_(flash), ram_(ram) {}
 
+#if FES_BIOS_BOARD_LOADER
+    bool calibrated = true, controller_reset = false, stall_write_data = false, stall_read_reply = false;
+    bool waiting_for_write_data() const { return have_address_ && !have_data_; }
+    bool waiting_for_read_reply() const { return read_reply_ && !read_visible_; }
+#endif
+
     void drive(BiosSystem& cpu, uint64_t cycle) {
         cpu.memory_ready = cycle >= 12;
         cpu.axi_awready = cpu.memory_ready && !have_address_ && !write_reply_ && cycle % 3 != 0;
         cpu.axi_wready = cpu.memory_ready && !have_data_ && !write_reply_ && cycle % 5 != 0;
         cpu.axi_arready = cpu.memory_ready && !read_reply_ && cycle % 4 != 0;
-        read_visible_ |= read_reply_ && cycle % 3 != 1;
+        bool allow_read_reply = true;
+#if FES_BIOS_BOARD_LOADER
+        cpu.memory_reset = controller_reset;
+        cpu.memory_ready &= calibrated && !controller_reset;
+        if (controller_reset) {
+            have_address_ = have_data_ = false;
+            read_reply_ = write_reply_ = read_visible_ = write_visible_ = false;
+            cpu.axi_awready = cpu.axi_wready = cpu.axi_arready = 0;
+        }
+        cpu.axi_wready &= !stall_write_data;
+        allow_read_reply = !stall_read_reply;
+#endif
+        read_visible_ |= read_reply_ && cycle % 3 != 1 && allow_read_reply;
         write_visible_ |= write_reply_ && cycle % 5 != 1;
         cpu.axi_rvalid = read_visible_;
         cpu.axi_bvalid = write_visible_;
@@ -227,6 +245,7 @@ public:
 bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit,
                        const std::vector<uint8_t>& rom, const std::vector<uint8_t>& flash) {
     constexpr uint32_t result_address = 0x01040000, pass = 0x44435244;
+    constexpr uint32_t scratch = 0x00800100, first_word = 0x13579bdf, second_word = 0x2468ace0;
     PvrMemory vram;
     uint64_t cycle = 0;
     bool retired = false;
@@ -286,14 +305,79 @@ bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit,
         }
         return true;
     };
+    const auto await_axi = [&](auto pending) {
+        for (unsigned wait = 0; wait < 32; ++wait) {
+            if (!tick() || !waiting || cpu.host_readdatavalid)
+                return false;
+            if ((memory.*pending)())
+                return true;
+        }
+        return false;
+    };
 
     if (!matches(0, 0x44434c31) || !write(8, 0x52554e21) || !matches(4, 0))
         return false;
     for (unsigned wait = 0; wait < 16; ++wait)
         if (!tick())
             return false;
+    if (!matches(4, 1) || !write(scratch + 4, second_word))
+        return false;
+
+    // Reset the Avalon master after AW has reached the target and before W.
+    // The accepted write must drain before an unrelated read can complete.
+    memory.stall_write_data = true;
+    cpu.host_address = scratch;
+    cpu.host_writedata = first_word;
+    cpu.host_write = 1;
+    if (!await_axi(&AxiMemory::waiting_for_write_data))
+        return false;
+    cpu.host_write = 0;
+    if (!tick() || cpu.host_readdatavalid)
+        return false;
+    memory.stall_write_data = false;
+    if (!matches(scratch + 4, second_word) || !matches(scratch, first_word))
+        return false;
+
+    // Reset the Avalon master after AR. Its stale R must never complete the
+    // next read, even when the next read is already waiting during the drain.
+    memory.stall_read_reply = true;
+    cpu.host_address = scratch;
+    cpu.host_read = 1;
+    if (!await_axi(&AxiMemory::waiting_for_read_reply))
+        return false;
+    cpu.host_read = 0;
+    if (!tick() || cpu.host_readdatavalid)
+        return false;
+    memory.stall_read_reply = false;
+    if (!matches(scratch + 4, second_word))
+        return false;
+
+    // A calibration-only drop leaves the AXI target live. A full controller
+    // reset flushes both sides instead. Keep the Avalon read asserted so it
+    // has to retry once the port is available in either case.
+    for (const bool reset_controller : {false, true}) {
+        memory.stall_read_reply = true;
+        cpu.host_address = scratch + 4;
+        cpu.host_read = 1;
+        if (!await_axi(&AxiMemory::waiting_for_read_reply))
+            return false;
+        const auto reads_before_retry = memory.bios_reads;
+        memory.calibrated = false;
+        memory.controller_reset = reset_controller;
+        memory.stall_read_reply = false;
+        for (unsigned wait = 0; wait < 12; ++wait) {
+            if (!tick() || !waiting || cpu.host_readdatavalid || retired)
+                return false;
+        }
+        memory.calibrated = true;
+        memory.controller_reset = false;
+        if (!matches(scratch + 4, second_word) || memory.bios_reads != reads_before_retry + 1 || retired)
+            return false;
+    }
+    std::puts("Board loader drained cancelled AW/W and AR/R, and retried after calibration and controller reset");
+
     uint32_t reset_word = 0;
-    if (!matches(4, 1) || !stage(0x00800000, rom) || !stage(0x00a00000, flash) ||
+    if (!stage(0x00800000, rom) || !stage(0x00a00000, flash) ||
         !write(result_address, 0) || !write(result_address + 4, 0x12345678) ||
         !matches(result_address, 0) || !matches(result_address + 4, 0) || retired ||
         !access(0x00800000, false, reset_word) || !write(8, 0x52554e21) || !matches(4, 3) ||
@@ -303,9 +387,28 @@ bool test_board_loader(BiosSystem& cpu, AxiMemory& memory, uint64_t limit,
     for (uint64_t run = 0; run < limit; run += cpu_clocks_per_bus) {
         if (!tick())
             return false;
-        if (run % 256 == 0 && matches(result_address, pass)) {
-            return retired && write(result_address, 0) && matches(result_address, pass) && matches(4, 3);
-        }
+        if (run % 256 == 0 && matches(result_address, pass))
+            break;
+    }
+    if (!retired || !matches(result_address, pass) || !write(result_address, 0) ||
+        !matches(result_address, pass) || !matches(4, 3))
+        return false;
+
+    memory.calibrated = false;
+    if (!tick())
+        return false;
+    retired = false;
+    if (!matches(4, 0) || !write(8, 0x52554e21))
+        return false;
+    memory.calibrated = true;
+    if (!matches(4, 1) || !write(result_address, 0) || !matches(result_address, 0) || retired ||
+        !write(8, 0x52554e21))
+        return false;
+    for (uint64_t run = 0; run < limit; run += cpu_clocks_per_bus) {
+        if (!tick())
+            return false;
+        if (run % 256 == 0 && matches(result_address, pass))
+            return retired && matches(4, 3);
     }
     return false;
 }
