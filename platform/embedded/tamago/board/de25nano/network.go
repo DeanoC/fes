@@ -97,7 +97,7 @@ func OpenNetworkWithControl(ctx, lifetime context.Context, bootOwner uint64) (*n
 // OpenNetworkWithControlOptions is the link-policy parameterized counterpart to
 // OpenNetworkWithControl for static IPv4 startup.
 func OpenNetworkWithControlOptions(ctx, lifetime context.Context, bootOwner uint64, opts NetworkOptions) (*network.Interface, *network.Controller, error) {
-	return openControlledNetwork(ctx, lifetime, bootOwner, opts, func(factory func() (network.Device, error)) (*network.Interface, error) {
+	return openControlledNetwork(ctx, lifetime, bootOwner, opts, false, func(_ context.Context, factory func() (network.Device, error)) (*network.Interface, error) {
 		return network.OpenDevice(lifetime, profileNetworkAddress, profileNetworkGateway, factory)
 	})
 }
@@ -120,8 +120,8 @@ func OpenNetworkWithControlDHCPOptions(ctx, lifetime context.Context, bootOwner 
 	if NetworkStartupTimeout(false) > defaultDeviceTimeout && (dhcpCfg.Timeout == 0 || dhcpCfg.Timeout > dhcpStartupBudget) {
 		dhcpCfg.Timeout = dhcpStartupBudget
 	}
-	return openControlledNetwork(ctx, lifetime, bootOwner, opts, func(factory func() (network.Device, error)) (*network.Interface, error) {
-		return network.OpenDeviceDHCPWithStartup(ctx, lifetime, factory, dhcpCfg)
+	return openControlledNetwork(ctx, lifetime, bootOwner, opts, true, func(startup context.Context, factory func() (network.Device, error)) (*network.Interface, error) {
+		return network.OpenDeviceDHCPWithStartup(startup, lifetime, factory, dhcpCfg)
 	})
 }
 
@@ -129,19 +129,28 @@ func openControlledNetwork(
 	ctx, lifetime context.Context,
 	bootOwner uint64,
 	opts NetworkOptions,
-	openIface func(factory func() (network.Device, error)) (*network.Interface, error),
+	dhcp bool,
+	openIface func(startup context.Context, factory func() (network.Device, error)) (*network.Interface, error),
 ) (*network.Interface, *network.Controller, error) {
 	if !profileNetworkEnabled || ctx == nil || lifetime == nil || bootOwner == 0 {
 		return nil, nil, fmt.Errorf("de25-nano: controlled Ethernet profile and trusted boot owner required")
 	}
-	// The device open has its own deadline even when the outer startup
-	// context also reserves time for subsequent DHCP acquisition.
-	if timeout := NetworkStartupTimeout(false); timeout > defaultDeviceTimeout {
+	// DHCP startup includes the device-open budget plus the lease-acquisition
+	// window. Keep device training on its own shorter deadline so it cannot
+	// consume that reserved acquisition time.
+	startupCtx := ctx
+	if timeout := NetworkStartupTimeout(dhcp); timeout > defaultDeviceTimeout {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		startupCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	if err := ctx.Err(); err != nil {
+	deviceCtx := ctx
+	if timeout := NetworkStartupTimeout(false); timeout > defaultDeviceTimeout {
+		var cancel context.CancelFunc
+		deviceCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	if err := startupCtx.Err(); err != nil {
 		return nil, nil, err
 	}
 	if err := lifetime.Err(); err != nil {
@@ -175,11 +184,11 @@ func openControlledNetwork(
 	ownedNetworkMemory = mem
 	irqID, _ := EMACIRQ(profileNetworkBase)
 	var control network.DMAControl
-	ownedNetworkInterface, err = openIface(func() (network.Device, error) {
-		if err := ctx.Err(); err != nil {
+	ownedNetworkInterface, err = openIface(startupCtx, func() (network.Device, error) {
+		if err := deviceCtx.Err(); err != nil {
 			return nil, err
 		}
-		ownedNetworkDevice, control, err = xgmac.OpenControlled(ctx, FabricCPUTransport{}, bootOwner, macRegisters{}, mem, xgmac.Config{
+		ownedNetworkDevice, control, err = xgmac.OpenControlled(deviceCtx, FabricCPUTransport{}, bootOwner, macRegisters{}, mem, xgmac.Config{
 			MAC:             station,
 			ExpectedVersion: profileNetworkMACVersion,
 			PHYAddress:      profileNetworkPHY,
@@ -196,11 +205,14 @@ func openControlledNetwork(
 			err = ownedNetworkDevice.SetMulticastMACs([]net.HardwareAddr{group[:]})
 		}
 		if err == nil {
-			err = ctx.Err()
+			err = deviceCtx.Err()
 		}
 		return ownedNetworkDevice, err
 	})
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := startupCtx.Err(); err != nil {
 		return nil, nil, err
 	}
 	control.ResumeTimeout = NetworkStartupTimeout(false)
