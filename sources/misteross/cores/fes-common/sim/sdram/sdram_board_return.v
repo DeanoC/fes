@@ -44,7 +44,8 @@ module sdram_board_return #(
             assign delayed = stage[HALF_CLOCKS - 1];
         end
     endgenerate
-    reg [15:0] keep = 16'd0;
+    reg [15:0] keep;
+    initial keep = 16'd0;
     always @(posedge clk or negedge clk) begin
         if (fpga_drive || delayed[16]) keep <= bus;
         if (fpga_drive && delayed[16]) $fatal(1, "SDRAM_BOARD_CONTENTION: chip read word meets an FPGA write");
