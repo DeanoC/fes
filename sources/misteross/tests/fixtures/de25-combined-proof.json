@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "b4865125462dfd15e17113deecf69a1a2c13d74d",
+  "source_revision": "c84f9597377f171550a872bea15b2e42b4fd3dbc",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -356,7 +356,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "a3c8d49d179e6a13dedc740fd2e181c2ba884ef9111d35d8e955820960bd35ea",
-    "Vfes_de25_combined_sim": "a967a350ec99b53077a71ddf3ac73625a91b91e0a605e9a8b91a517072c0fefa",
+    "Vfes_de25_combined_sim": "be2d79f933c5026b89cc5cb103e579b12aaa76baa6d2ef39bbb3a9d0e27e2caa",
     "client-aarch64": "cf763f001d257e257c8f2fcf56e74e76e296728abfdc624888a2a087236e34d4"
   },
   "physical_PR": "selection-mux-model-only",
