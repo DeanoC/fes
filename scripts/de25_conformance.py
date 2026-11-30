@@ -137,6 +137,31 @@ def zx81_p(message: str) -> bytes:
     return bytes(sv + display + b"\x80")
 
 
+def zx80_o(message: str) -> bytes:
+    """A ZX80 .o holding the program `1 REM message`.
+
+    The file is memory 0x4000..E_LINE-1: the system variables, the program
+    and the variables' end marker. The ZX80 saves no display: after LOAD the
+    ROM lists the program at the top of the screen, so the message shows.
+    Character codes are the ZX81's for space, digits and letters; REM is
+    token 0xFE (cores/fes-zx81/openrom-zx80/tables.asm).
+    """
+    program = struct.pack(">H", 1) + b"\xfe" + zx81_text(message) + b"\x76"
+    vars_ = 0x4028 + len(program)
+    e_line = vars_ + 1
+    sv = bytearray()
+    sv += bytes([0xFF, 0x04])                                      # ERR_NR (OK), FLAGS
+    sv += struct.pack("<HHH", 0xFFFE, e_line, 1)                   # PPC (command), P_PTR, E_PPC
+    sv += struct.pack("<HH", vars_, e_line)                        # VARS, E_LINE
+    sv += struct.pack("<HHH", e_line + 2, e_line + 2, e_line + 2)  # D_FILE, DF_EA, DF_END: rebuilt
+    sv += bytes([2]) + struct.pack("<HHH", 0, 0, 0)                # DF_SZ, S_TOP, X_PTR, OLDPPC
+    sv += bytes([0]) + struct.pack("<HHHH", 0, 0, 0, 0)            # FLAGX, T_ADDR, SEED, FRAMES, DEST
+    sv += struct.pack("<H", 0) + bytes([0x21, 0x17])               # RESULT, S_POSN, S_LINE
+    sv += struct.pack("<H", e_line)                                # CH_ADD
+    assert len(sv) == 0x4028 - 0x4000, len(sv)
+    return bytes(sv + program + b"\x80")
+
+
 def _tap_block(flag: int, body: bytes) -> bytes:
     data = bytes([flag]) + body
     check = 0
@@ -479,6 +504,7 @@ def pc386_freedos() -> bytes:
 
 FIXTURES = {
     "zx81-fes-tape-ok.p": lambda: zx81_p("FES TAPE OK"),
+    "zx80-fes-tape-ok.o": lambda: zx80_o("FES TAPE OK"),
     "spectrum-fes-tape-ok.tap": lambda: spectrum_tap("FES TAPE OK"),
     "spectrum-fes-tape-pulses.pzx": lambda: spectrum_pzx("FES TAPE PULSES OK"),
     "spectrum-fes-tape-blocks.tzx": lambda: spectrum_tzx("FES TAPE BLOCKS OK"),
@@ -500,6 +526,14 @@ def load_spec(path: Path = SPEC) -> dict:
     spec = json.loads(path.read_text())
     if spec.get("format") != 1 or not isinstance(spec.get("cores"), dict):
         raise ValueError("unsupported conformance spec")
+    # A model that runs another core's steps unchanged names it: {"same_as": core}.
+    declared = dict(spec["cores"])
+    for core, entry in declared.items():
+        if "same_as" in entry:
+            base = declared.get(entry["same_as"])
+            if set(entry) != {"same_as"} or not isinstance(base, dict) or "same_as" in base:
+                raise ValueError(f"{core}: same_as names one core with steps of its own, and nothing else")
+            spec["cores"][core] = base
     for core, entry in spec["cores"].items():
         for interface, reason in (entry.get("not_applicable") or {}).items():
             if not interface.startswith(COVERED_PREFIXES) or not isinstance(reason, str) or len(reason) < 20:
@@ -774,14 +808,16 @@ def media_unit_states(session: dict) -> dict[str, str]:
 
 
 def wait_units(host, value: dict, covers: list[str]) -> tuple[bool, str]:
-    """The covered media units read "ready", polling while one is "loading"."""
+    """The covered media units read "ready", polling while one is "loading"
+    or, after a launch, until the session lists it."""
     units = media_unit_states(value)
     wanted = [c for c in covers if c in units]
     for _ in range(20):
-        if not wanted or all(units[c] == "ready" for c in wanted):
+        if wanted and all(units[c] == "ready" for c in wanted):
             break
         time.sleep(1)
         units = media_unit_states(host.req("/api/v1/session"))
+        wanted = [c for c in covers if c in units]
     if not wanted:
         return False, f"no unit for {covers} in {sorted(units)}"
     return all(units[c] == "ready" for c in wanted), "units " + ", ".join(f"{c}={units[c]}" for c in wanted)
@@ -882,8 +918,14 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     value = host.req(path)
                     ok = isinstance(value, dict) and "error" not in value
                     for var, field in step.get("bind", {}).items():
-                        variables[var] = str(value.get(field, "")) if ok else ""
-                        ok = ok and bool(variables[var])
+                        bound = str(value.get(field, "")) if ok else ""
+                        if var == "expected_media_id":
+                            # core-media-select uses "none" for an empty current
+                            # selection; keep this exception scoped to its expected-ID bind.
+                            variables[var] = (bound or "none") if ok else ""
+                        else:
+                            variables[var] = bound
+                            ok = ok and bool(bound)
                     # A program captured by SAVE is listed as "saved-<media ID>",
                     # oldest first. The shelf is durable, so saved_tape binds the
                     # newest save that the last saved_tapes_now read did not list:
