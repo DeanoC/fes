@@ -25,7 +25,11 @@ func TestGamesWindowEndpointScalesBeyondTwoThousandRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	root := catalog.Root{ID: "md-main", System: protocol.SystemMegaDrive, Path: "/games/md"}
+	gamesDir := filepath.Join(dir, "games-md")
+	if err := os.MkdirAll(gamesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := catalog.Root{ID: "md-main", System: protocol.SystemMegaDrive, Path: gamesDir}
 	scan, err := cat.BeginRootScan(ctx, root)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +63,8 @@ func TestGamesWindowEndpointScalesBeyondTwoThousandRows(t *testing.T) {
 	}
 
 	cfgPath := filepath.Join(dir, "config.toml")
-	if err := os.WriteFile(cfgPath, []byte("selected_target='kit'\nrequest_timeout_seconds=7\nupload_timeout_seconds=60\n[[targets]]\nname='kit'\nenabled=false\naddress='http://127.0.0.1:1'\nagent='private-secret'\n"), 0o600); err != nil {
+	cfgTOML := fmt.Sprintf("selected_target='kit'\nrequest_timeout_seconds=7\nupload_timeout_seconds=60\n[[targets]]\nname='kit'\nenabled=false\naddress='http://127.0.0.1:1'\nagent='private-secret'\n[[libraries]]\nid='md-main'\nsystem='megadrive'\nroot=%q\n", gamesDir)
+	if err := os.WriteFile(cfgPath, []byte(cfgTOML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	svc, err := fogcast.Open(ctx, fogcast.Paths{

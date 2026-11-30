@@ -122,7 +122,10 @@ func TestConsoleRoomSaturnBIOSAndEditionPickerAndEmptyFolders(t *testing.T) {
 		return r.Destination().Kind == KindCore && r.Destination().Label == "Start Sega Saturn System Menu"
 	})
 
-	// Move right to NiGHTS, confirm variant badge, open edition picker, pick Japan edition.
+	// Wait for windowed game list to render alongside the synthetic BIOS entry, then move right to NiGHTS.
+	stepUntil(t, r, func(f Frame) bool {
+		return strings.Contains(frameText(f), "NiGHTS into Dreams")
+	})
 	r.Input("right")
 	stepUntil(t, r, func(Frame) bool {
 		return r.Destination().Kind == KindGame && r.Destination().GameID == "sat-nights"
