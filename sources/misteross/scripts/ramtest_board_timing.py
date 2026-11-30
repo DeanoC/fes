@@ -154,24 +154,29 @@ def main() -> int:
 
     base = run_sta(out / "zero-flight", kept, zero, zero, zero)
     early = run_sta(out / "one-edge-early", kept - 1, zero, zero, zero)
-    if not (covered(base) and covered(early)):
-        # A missing group has no slack to move, so the later runs and gates
-        # cannot be computed: record the coverage failure and stop.
+    def coverage_failure(runs: dict) -> int:
+        # A run missing a group has no slack to move or judge, so the later
+        # gates cannot be computed: record the coverage failure and stop.
         record = {"read_multicycle": kept, "gates": {"1_coverage": "fail"},
-                  "unconstrained_sdram_ports": {"zero": base["unconstrained_sdram"],
-                                                "early": early["unconstrained_sdram"]},
-                  "runs": {"zero_flight": table(base), "one_edge_early": table(early)}}
+                  "unconstrained_sdram_ports": {name: result["unconstrained_sdram"] for name, result in runs.items()},
+                  "runs": {name: table(result) for name, result in runs.items()}}
         out.mkdir(parents=True, exist_ok=True)
         (out / "result.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps(record["gates"], indent=2))
         return 1
+
+    if not (covered(base) and covered(early)):
+        return coverage_failure({"zero_flight": base, "one_edge_early": early})
     read_slack, read_corner = worst(base, "read", "setup")
     write_slack, write_corner = worst(base, "write_data", "setup")
     bump_r, bump_d = read_slack + 0.1, write_slack + 0.1
     bite = run_sta(out / "bite", kept, zero, (0.0, bump_d), (0.0, bump_r))
     window = run_sta(out / "declared-flight", kept, declared, declared, declared)
 
-    coverage_ok = all(covered(result) for result in (base, early, bite, window))
+    if not (covered(bite) and covered(window)):
+        return coverage_failure({"zero_flight": base, "one_edge_early": early, "bite": bite,
+                                 "declared_flight": window})
+    coverage_ok = True
     read_bite = bite["rows"][(read_corner, "read", "setup")]["slack_ns"]
     write_bite = bite["rows"][(write_corner, "write_data", "setup")]["slack_ns"]
     bite_ok = abs(read_bite + 0.1) <= 0.005 and abs(write_bite + 0.1) <= 0.005
