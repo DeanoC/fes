@@ -6,10 +6,13 @@ they are deliberately unqualified and never stand in for a compiled package.
 import importlib.util
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 import tomllib
 import unittest
+import xml.etree.ElementTree as ElementTree
 from unittest import mock
 from boards.de25nano.producers import build_zx81_package as producer
 from boards.de25nano.producers import build_zx81_static_package as static
@@ -100,7 +103,56 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertIn("parameter [31:0] UNIT0_MAX", core)
         self.assertIn(".UNIT0_MAX(UNIT0_MAX)", core)
         wrapper = (root / "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v").read_text()
-        self.assertIn("`ifdef ZX81_MODEL_ZX80\n        .UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1)\n`else\n        .UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)\n`endif", wrapper)
+        self.assertIn('`include "generated/fes_computer.vh"', wrapper)
+        zx80_branch = re.search(r"`ifdef ZX81_MODEL_ZX80(?P<branch>.*?)`else", wrapper, re.S)
+        self.assertIsNotNone(zx80_branch)
+        self.assertIn("`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES", zx80_branch["branch"])
+        self.assertIn("`error", zx80_branch["branch"])
+        self.assertIn("FES_COMPUTER_ZX81_TAPE_MAX_BYTES is not defined", zx80_branch["branch"])
+        self.assertIn(".UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1)", zx80_branch["branch"])
+        tape_header = root / "boards/de25nano/zx81-hps/generated/fes_computer.vh"
+        de25_header = root / "boards/de25nano/zx81-hps/generated/fes_de25_computer.vh"
+        self.assertRegex(tape_header.read_text(), r"`define FES_COMPUTER_ZX81_TAPE_MAX_BYTES 32'h00004000\b")
+        self.assertRegex(de25_header.read_text(), r"`define FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES 32'h00003ff7\b")
+        self.assertIn(".UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)", wrapper)
+
+        verilator = shutil.which("verilator")
+        self.assertIsNotNone(verilator, "Verilator is required to elaborate DE25 UNIT0_MAX")
+        # Elaborate the exact guarded ZX80 source expression against the generated header.
+        # The two assertions below check the resulting numeric localparam, not a source string.
+        for model_define, expected in (("ZX81_MODEL_ZX80", 16383), (None, 16375)):
+            with self.subTest(model=model_define or "zx81-timex"):
+                with tempfile.TemporaryDirectory(prefix="de25-zx81-unit0-max-") as tmp:
+                    tmp_path = Path(tmp)
+                    branch = (zx80_branch["branch"] if model_define else
+                              re.search(r"`else(?P<branch>.*?)`endif", wrapper, re.S)["branch"])
+                    guard = re.search(r"`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES.*?`endif", branch, re.S)
+                    expression = re.search(r"\.UNIT0_MAX\(([^)]+)\)", branch)
+                    self.assertIsNotNone(expression)
+                    source = tmp_path / "unit0_max_probe.sv"
+                    source.write_text(
+                        '`include "generated/fes_de25_computer.vh"\n'
+                        '`include "generated/fes_computer.vh"\n'
+                        + ("`define ZX81_MODEL_ZX80 1\n" if model_define else "")
+                        + (guard[0] + "\n" if guard else "")
+                        + "module unit0_max_probe;\n"
+                        + "localparam [31:0] UNIT0_MAX = " + expression[1] + ";\n"
+                        + "endmodule\n")
+                    xml = tmp_path / "unit0_max.xml"
+                    subprocess.run([verilator, "--xml-only", "--xml-output", str(xml),
+                                    "--top-module", "unit0_max_probe", "-Wno-fatal",
+                                    "-I" + str(root / "boards/de25nano/zx81-hps"), str(source)],
+                                   check=True, capture_output=True, text=True)
+                    values = []
+                    for var in ElementTree.parse(xml).getroot().iter("var"):
+                        if var.get("name") != "UNIT0_MAX":
+                            continue
+                        const = var.find("const")
+                        if const is not None:
+                            match = re.fullmatch(r"32'h([0-9a-fA-F_]+)", const.get("name", ""))
+                            if match:
+                                values.append(int(match[1].replace("_", ""), 16))
+                    self.assertIn(expected, values)
 
     def test_each_model_is_its_own_package_identity_and_contract(self):
 
