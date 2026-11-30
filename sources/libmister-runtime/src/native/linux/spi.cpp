@@ -107,6 +107,10 @@ Error LinuxSpi::ExchangeWords(std::uint8_t target,
 			break;
 		}
 		++index;
+		// PC Engine CD converts each accepted SPI word into two byte
+		// strobes in the core clock domain. Preserve the stock host's
+		// GPO read between words before presenting the next pair.
+		if (gpo) static_cast<void>(*gpo);
 		const std::uint32_t low = selected | word;
 		error = write(low);
 		if (!error.ok()) break;

@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "921747406cb1b527074400f60baa6e57d59d7245",
+  "source_revision": "dc206ecdc91de935c65ce960bd94e494a94d9b38",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -102,7 +102,7 @@
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/sim.hpp": "f0a6c1a98ab7822fcec7a1eb54e70da6a3082ff3f8b99a4820ae45799fe3e49f",
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/sim_top.v": "1626f02019a4be46227c8cba800db273dfc44d2e47ec3e2e9f2d80fd16c4a9ba",
     "sources/misteross/boards/de25nano/link-proof/zx81-computer/proof.py": "b29c5b535994b0b0a7ae52a3e7e866bd1f3fbd1e314ed16f85e7ce8e53e7661e",
-    "sources/libmister-runtime/src/native/mister_pce_cd.hpp": "6683613d69097c43fbcd2c5d094a568c6ac573ec0e9cd0b1e362518b3a9e959c",
+    "sources/libmister-runtime/src/native/mister_pce_cd.hpp": "fd74e73b877b6d43155bdcb188db79b78b9d72fb8e0b9cc108202cb73616d72a",
     "sources/libmister-runtime/src/native/menu_display.hpp": "68d501fd143daa309f4fbac96a12e474b9d7ea63ce2b6497c2ef6e31ee35ee65",
     "sources/libmister-runtime/src/native/idle_recipe.hpp": "743d820a3bdba213a5d806dc834236b0e149ed930982b5104cba732e47e62527",
     "sources/libmister-runtime/src/native/video_recipe.hpp": "b471a537d3ed136028465f5dd11db0e7fe52f2534a9762a28f63c8f89583e8c0",
@@ -357,7 +357,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "f76a7dc3a56817aaf7c36c27be7b643572c37f6e79391227b017ba0136ba9656",
-    "Vfes_de25_combined_sim": "60ae7b51de8d46847e417165bb1ca637c849c86b2ea70c55743b14b4ee577ebe",
+    "Vfes_de25_combined_sim": "a161a553597f980086e16f261e563c89c3554c8994e618bd6846865f73ffeaf0",
     "client-aarch64": "160163909fb297e2a1ab2aafcb475e03388d4292964dbea510b5146a5a0c43f6"
   },
   "physical_PR": "selection-mux-model-only",
