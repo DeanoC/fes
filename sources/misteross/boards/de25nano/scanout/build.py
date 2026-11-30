@@ -140,13 +140,16 @@ def timed_vendor_reset_sdc(original, *, timed_instances=TIMED_RESET_INSTANCES):
     return source.encode()
 
 
-def reset_sdc_files(project, *, no_debug=False):
+def reset_sdc_files(project, *, no_debug=False, extra_reset_sdcs=()):
     files = sorted(project.rglob("altera_reset_controller.sdc"))
+    names = {path.relative_to(project).as_posix() for path in files}
+    if len(set(extra_reset_sdcs)) != len(extra_reset_sdcs) or not set(extra_reset_sdcs) <= names:
+        raise ValueError("explicit additional reset SDC files differ from the generated project")
     if no_debug:
         owners = sorted(path.relative_to(project).parts[0] for path in files)
         if owners != ["hps_subsys", "peripheral_subsys", "qsys_top"]:
             raise ValueError("generated native reset SDC owners differ from the three reviewed subsystems")
-    if len(files) != (3 if no_debug else 6) or any(path.is_symlink() for path in files):
+    if len(files) != (3 if no_debug else 6) + len(extra_reset_sdcs) or any(path.is_symlink() for path in files):
         count = "three" if no_debug else "six"
         raise ValueError(f"generated reset SDC inventory differs from the reviewed {count} files")
     for path in files:
@@ -155,19 +158,19 @@ def reset_sdc_files(project, *, no_debug=False):
     return files
 
 
-def repair_generated_reset_timing(directory):
+def repair_generated_reset_timing(directory, *, extra_reset_sdcs=()):
     if not timed_reset_release(json.loads((directory / "inputs.json").read_text())):
         raise ValueError("same-clock reset repair requires canonical MENU")
-    write_vendor_reset_timing(directory)
-    return verify_generated_reset_timing(directory)
+    write_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
+    return verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
 
 
-def write_vendor_reset_timing(directory, *, no_debug=False):
+def write_vendor_reset_timing(directory, *, no_debug=False, extra_reset_sdcs=()):
     project = directory / "project"
     originals = directory / "reset-timing-originals"
     originals.mkdir(exist_ok=False)
     files = {}
-    for path in reset_sdc_files(project, no_debug=no_debug):
+    for path in reset_sdc_files(project, no_debug=no_debug, extra_reset_sdcs=extra_reset_sdcs):
         relative = path.relative_to(project).as_posix()
         original = path.read_bytes()
         changed = timed_vendor_reset_sdc(original)
@@ -181,7 +184,7 @@ def write_vendor_reset_timing(directory, *, no_debug=False):
     (directory / "reset-timing.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
 
 
-def verify_generated_reset_timing(directory):
+def verify_generated_reset_timing(directory, *, extra_reset_sdcs=()):
     inputs = json.loads((directory / "inputs.json").read_text())
     if not timed_reset_release(inputs):
         raise ValueError("same-clock reset verification requires canonical MENU")
@@ -192,13 +195,14 @@ def verify_generated_reset_timing(directory):
             inputs["scanout"]["source_sha256"]["clocks.sdc"] != sha(expected_sdc)):
         raise ValueError("canonical MENU same-clock reset SDC differs from captured source")
     verify_reset_synchronizers(project)
-    return verify_vendor_reset_timing(directory)
+    return verify_vendor_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
 
 
-def verify_vendor_reset_timing(directory, *, no_debug=False):
+def verify_vendor_reset_timing(directory, *, no_debug=False, extra_reset_sdcs=()):
     record = json.loads((directory / "reset-timing.json").read_text())
     project = directory / "project"
-    names = {p.relative_to(project).as_posix() for p in reset_sdc_files(project, no_debug=no_debug)}
+    names = {p.relative_to(project).as_posix() for p in
+             reset_sdc_files(project, no_debug=no_debug, extra_reset_sdcs=extra_reset_sdcs)}
     if (set(record) != {"policy", "clock", "timed_instances", "files"} or
             record["policy"] != TIMED_RESET_RELEASE or record["clock"] != "pll_inst|iopll_0_outclk0" or
             record["timed_instances"] != list(TIMED_RESET_INSTANCES) or set(record["files"]) != names):
@@ -704,16 +708,16 @@ def verify_handoff(project, hps):
         "runtime_admission": "not-qualified", "global_reset_ownership": "not-qualified"}
 
 
-def generate(output, combined, hps, display, tool, version):
+def generate(output, combined, hps, display, tool, version, *, extra_reset_sdcs=()):
     combined.generate(output / "combined", hps, display, tool, version)
     directory = output / "combined/hps"
     if timed_reset_release(json.loads((directory / "inputs.json").read_text())):
-        repair_generated_reset_timing(directory)
+        repair_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
         shared_reset_helper(directory).apply(directory)
-    verify_generated(output, hps)
+    verify_generated(output, hps, extra_reset_sdcs=extra_reset_sdcs)
 
 
-def verify_generated(output, hps, verifier_revision=None):
+def verify_generated(output, hps, verifier_revision=None, *, extra_reset_sdcs=()):
     directory = output / "combined/hps"
     path = directory / "generation.json"
     generation = json.loads(path.read_text())
@@ -721,7 +725,7 @@ def verify_generated(output, hps, verifier_revision=None):
     generation["scanout"] = verify_handoff(directory / "project", hps)
     inputs = json.loads((directory / "inputs.json").read_text())
     if timed_reset_release(inputs):
-        generation["scanout"]["reset_timing"] = verify_generated_reset_timing(directory)
+        generation["scanout"]["reset_timing"] = verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
         generation["scanout"]["shared_fifo_resets"] = shared_reset_helper(directory).verify(directory)
     generation["scanout"]["hdmi_inputs"] = verify_hdmi_inputs(directory / "project", inputs, hps)
     if timed_reset_release(inputs):
@@ -772,12 +776,12 @@ def shared_reset_helper(directory):
     return helper
 
 
-def compile_project(output, hps, display, tool):
+def compile_project(output, hps, display, tool, *, extra_reset_sdcs=()):
     directory = output / "combined/hps"
     inputs = json.loads((directory / "inputs.json").read_text())
     managed_fabric = None
     if timed_reset_release(inputs):
-        verify_generated_reset_timing(directory)
+        verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
         sharing = shared_reset_helper(directory).verify(directory)
         if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
             raise ValueError("shared FIFO reset wiring differs from the generated receipt")
@@ -786,7 +790,7 @@ def compile_project(output, hps, display, tool):
             raise ValueError("managed fabric differs from the generated receipt")
     artifact = hps.compile_project(directory, tool)
     if timed_reset_release(inputs):
-        checked = verify_generated_reset_timing(directory)
+        checked = verify_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
         if json.loads((directory / "generation.json").read_text())["scanout"]["reset_timing"] != checked:
             raise ValueError("compiled reset timing differs from the generated receipt")
         sharing = shared_reset_helper(directory).verify(directory)

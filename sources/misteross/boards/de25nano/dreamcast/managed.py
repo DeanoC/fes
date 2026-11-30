@@ -21,6 +21,10 @@ from scripts.input_identity import with_identities  # noqa: E402
 ROOT = dreamcast.MISTEROSS
 BOARD = "boards/de25nano/"
 RECIPE = BOARD + "dreamcast/managed.py"
+RESET_SDCS = (
+    "dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
+    "dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
+)
 
 
 def build_record(scanout, repository, revision, tools, execution):
@@ -113,8 +117,8 @@ def build(args, scanout, archive, output):
             version = identities["quartus"].split(" sha256:")[0]
             hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
                            local.parent, output / "emif-generation.log")
-            scanout.generate(selected, combined, hps, display, tools["quartus"], version)
-            scanout.compile_project(selected, hps, display, tools["quartus"])
+            scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
+            scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
             review = menu.async_inputs.collect(selected, tools["quartus"].with_name("quartus_sta"), vendor_archive=archive)
             timing = menu.timing_evidence(selected, async_review=review)
         (output / "timing.json").write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")

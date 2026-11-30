@@ -185,6 +185,24 @@ class ScanoutBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "three reviewed subsystems"):
             B.verify_vendor_reset_timing(directory, no_debug=True)
 
+    def test_reset_repair_checks_explicit_extra_vendor_files(self):
+        _, directory, _ = self.reset_timing_fixture()
+        project = directory / "project"
+        extra_name = "sidecar/altera_reset_controller.sdc"
+        sidecar = project / extra_name
+        sidecar.parent.mkdir()
+        sidecar.write_bytes((project / "generated-0/altera_reset_controller.sdc").read_bytes())
+        with self.assertRaisesRegex(ValueError, "six files"):
+            B.reset_sdc_files(project)
+        with self.assertRaisesRegex(ValueError, "explicit additional"):
+            B.reset_sdc_files(project, extra_reset_sdcs=("other/" + sidecar.name,))
+        record = B.repair_generated_reset_timing(directory, extra_reset_sdcs=(extra_name,))
+        self.assertIn(extra_name, record["files"])
+        self.assertEqual(record, B.verify_generated_reset_timing(directory, extra_reset_sdcs=(extra_name,)))
+        sidecar.write_bytes(sidecar.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "generated same-clock reset constraints changed"):
+            B.verify_generated_reset_timing(directory, extra_reset_sdcs=(extra_name,))
+
     def test_reset_repair_rejects_unknown_vendor_files_inventory_links_and_profile(self):
         _, directory, _ = self.reset_timing_fixture()
         path = directory / "project/generated-0/altera_reset_controller.sdc"
