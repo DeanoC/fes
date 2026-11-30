@@ -124,6 +124,15 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 	}
 	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
+			_ = json.NewEncoder(w).Encode(protocol.Health{
+				Ready:        true,
+				TargetID:     "kit-id",
+				APIVersion:   "v1",
+				AgentVersion: "test",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/status":
+			_ = json.NewEncoder(w).Encode(protocol.Status{State: protocol.StateIdle})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/capabilities":
 			_ = json.NewEncoder(w).Encode(wantCaps)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/core-packages":
@@ -191,7 +200,7 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 	s := newService(Config{
 		RequestTimeout: time.Second,
 		UploadTimeout:  5 * time.Second,
-		Targets:        []TargetConfig{{Name: "kit", Enabled: true, TargetID: "kit-id", Address: targetSrv.URL}},
+		Targets:        []TargetConfig{{Name: "kit", Enabled: true, Address: targetSrv.URL}},
 		SelectedTarget: "kit",
 	}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, tc)
 	s.corePackages = packages

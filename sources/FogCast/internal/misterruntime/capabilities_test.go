@@ -10,8 +10,6 @@ import (
 	"github.com/DeanoC/FogCast/protocol"
 )
 
-func strPtr(s string) *string { return &s }
-
 func TestRuntimeCapabilitiesDE10DE25AndFailClosed(t *testing.T) {
 	instance := "123456789abcdef0123456789abcdef0"
 	de10Status := misterruntime.Protocol2Response{
@@ -96,5 +94,4 @@ func TestRuntimeCapabilitiesDE10DE25AndFailClosed(t *testing.T) {
 	if _, apiErr := rt.Capabilities(context.Background()); apiErr == nil || apiErr.Code != protocol.CodeMiSTerUnavailable {
 		t.Fatalf("expected MISTER_UNAVAILABLE on error, got %+v", apiErr)
 	}
-	_ = strPtr
 }
