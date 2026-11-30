@@ -193,6 +193,7 @@ type ServiceConfig struct {
 	Storage              *block.Metrics
 	Watchdog             *wdt.Supervisor
 	Clock                *rtc.Clock
+	SNTP                 *network.SNTPSyncer
 	GIC                  *gic.Controller
 
 	AdvertiseMDNS bool
@@ -215,6 +216,7 @@ type DiagnosticsSnapshot struct {
 	Storage  *StorageDiagnosticsSnapshot      `json:"storage,omitempty"`
 	Watchdog *WatchdogDiagnosticsSnapshot     `json:"watchdog,omitempty"`
 	Clock    *ClockDiagnosticsSnapshot        `json:"clock,omitempty"`
+	SNTP     *SNTPDiagnosticsSnapshot         `json:"sntp,omitempty"`
 	IRQ      *IRQDiagnosticsSnapshot          `json:"irq,omitempty"`
 }
 
@@ -521,6 +523,7 @@ func (s *Service) DiagnosticsSnapshot() DiagnosticsSnapshot {
 		Storage:  storageDiagnostics(s.cfg.Storage),
 		Watchdog: watchdogDiagnostics(s.cfg.Watchdog),
 		Clock:    clockDiagnostics(s.cfg.Clock),
+		SNTP:     sntpDiagnostics(s.cfg.SNTP),
 		IRQ:      irqDiagnostics(s.cfg.GIC),
 	}
 }
