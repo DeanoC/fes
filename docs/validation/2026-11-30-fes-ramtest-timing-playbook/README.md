@@ -166,3 +166,21 @@ zero errors, HPS DDR ports 0-2 PASS ([Kit A](kitA-704cad05-pass.png),
 222 for the line's last. Both kits restored: same boot, baseline image
 179affbb and bundle, idle, lease free; Kit B's usb-storage quirk present.
 Receipts: Powerboat `~/fes-hil/fes-sdram-s2-hil/ramtest-kit{A,B}-20261130T113723Z/`.
+
+## Reseal gate after the recipe clock fix (written before the run)
+
+Review of PR #2504 found that the recipe's `clocks` list still named the
+deleted 130 MHz clock. The fix names the three clocks the design has
+(`display.pixel_clk` 74.25, `ram_clock.clocks[0]` and `ram_clock.clocks[1]`
+100 MHz); scored against the sealed run's seed reports, those matchers give
+the seal's own verdicts (seed 4 passes; seeds 1, 2, 3 and 6 fail). The list
+enters `pnr_design_sha256`, so `BUILD_ID` moves and package `704cad05` is no
+longer the package this tree produces (Deano chose to reseal and re-run the
+kits, 30 Nov 2026).
+
+The gate is the same as before: `make build-fes-ramtest-100` at weight 300 /
+critexp 5, first-pass over its 8 seeds, passes if one seed meets every clock
+at signoff. If all 8 miss, that is a fail and is reported; the identity is
+not re-rolled and no other pair is tried without Deano's OK. The sealed
+package then needs the byte preflight and the full scan with zero errors,
+and HPS DDR ports 0-2 passing, on Kits A and B.
