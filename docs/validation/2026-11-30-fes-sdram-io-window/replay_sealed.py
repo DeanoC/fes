@@ -94,6 +94,8 @@ def dq_sdc(maximum: float, minimum: float) -> str:
 
 def summary(rows: list[dict]) -> dict:
     checked = [r for r in rows if r["setup_checked"] and r["hold_checked"]]
+    if not checked:
+        return {"paths": len(rows), "checked": 0, "worst_setup_ns": None, "worst_hold_ns": None}
     return {"paths": len(rows), "checked": len(checked),
             "worst_setup_ns": round(min(r["setup_slack_ns"] for r in checked), 3),
             "worst_hold_ns": round(min(r["hold_slack_ns"] for r in checked), 3)}
@@ -112,6 +114,7 @@ def main() -> int:
         raise SystemExit("nextpnr is not the binary the seal recorded")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    (out / "receipt.json").unlink(missing_ok=True)
 
     baseline = replay(args, out, "baseline", None, None, recipe=True)
     probe = replay(args, out, "probe", profiled(args.build),
@@ -122,6 +125,16 @@ def main() -> int:
     read_min = round(c_min + T_OH + IB_MIN - PERIOD, 3)
     model = reads(replay(args, out, "read", profiled(args.build), dq_sdc(read_max, read_min)))
     base = summary(model)
+    if not base["checked"] == 16 == base["paths"]:
+        # Without every read path checked there is no slack to move: record
+        # the coverage failure and stop.
+        receipt = {"classification": "diagnostic replay of the sealed checkpoint; CPU, no route",
+                   "rbf_sha256": RBF_SHA256, "clock_at_pad_ns": [c_min, c_max],
+                   "gates": {"R1_integrity": "pass", "R2_coverage": "fail"},
+                   "model": base, "model_paths": model, "script_sha256": sha(Path(__file__))}
+        (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        print(json.dumps(receipt["gates"], indent=2))
+        return 1
     bite_max = round(read_max + base["worst_setup_ns"] + 0.1, 3)
     bite = summary(reads(replay(args, out, "bite", profiled(args.build), dq_sdc(bite_max, read_min))))
     late_min = round(c_max + T_OH + IB_MIN - PERIOD, 3)
@@ -138,14 +151,15 @@ def main() -> int:
         "input_delay_ns": {"model": [read_min, read_max], "bite": [read_min, bite_max], "late_clock": [late_min, read_max]},
         "gates": {
             "R1_integrity": "pass",
-            "R2_coverage": "pass" if base["checked"] == 16 == base["paths"] else "fail",
-            "R3_bite": "pass" if abs(bite["worst_setup_ns"] + 0.1) <= 0.005 else "fail",
-            "R4_window_model": "pass" if base["worst_setup_ns"] >= 0 and base["worst_hold_ns"] >= 0 else "fail",
+            "R2_coverage": "pass",
+            "R3_bite": "pass" if bite["worst_setup_ns"] is not None and abs(bite["worst_setup_ns"] + 0.1) <= 0.005 else "fail",
+            "R4_window_model": "pass" if min(base["worst_setup_ns"], base["worst_hold_ns"]) >= 0 else "fail",
         },
         "model": base, "model_paths": model, "bite": bite,
         "late_clock_outside_model": late,
         "tolerated_round_trip_ns": {"model": [-base["worst_hold_ns"], base["worst_setup_ns"]],
-                                    "late_clock_outside_model": [-late["worst_hold_ns"], late["worst_setup_ns"]]},
+                                    "late_clock_outside_model": None if late["checked"] != 16 else
+                                    [-late["worst_hold_ns"], late["worst_setup_ns"]]},
         "script_sha256": sha(Path(__file__)),
     }
     (out / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
