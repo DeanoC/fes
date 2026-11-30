@@ -1,0 +1,17 @@
+Info (332146): Worst-case setup slack is -0.627
+Info (332146): Worst-case hold slack is 0.254
+Info (332146): Worst-case minimum pulse width slack is 1.122
+Info (332146): Worst-case setup slack is -0.940
+Info (332146): Worst-case hold slack is 0.245
+Info (332146): Worst-case minimum pulse width slack is 1.122
+Info (332146): Worst-case setup slack is 2.502
+Info (332146): Worst-case hold slack is 0.137
+Info (332146): Worst-case minimum pulse width slack is 1.122
+Info (332146): Worst-case setup slack is 2.940
+Info (332146): Worst-case hold slack is 0.118
+Info (332146): Worst-case minimum pulse width slack is 1.122
+memory setup slack -0.627 ns
+    check_slack("memory" if "ram_clock" in line else "pixel", kind, line)
+  File "/home/deano/fes-scratch/fes-sdram-rowcmp-check/sources/misteross/scripts/build_fes_ramtest_quartus.py", line 165, in check_slack
+    raise BuildError(f"{domain} {kind} slack is {text} ns: {line.strip()}")
+BuildError: memory setup slack is -0.627 ns: ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; -0.627 ; -1.134        ;

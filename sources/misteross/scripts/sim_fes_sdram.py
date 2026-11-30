@@ -67,12 +67,13 @@ def cas_for(part, clk_ps):
 
 
 def case(name, board, part, clk_ps, burst=1, open_row=1, out_regs=0, in_regs=0, expect='pass',
-         fault=0, fault_chip=0, override=None, ops=None):
+         fault=0, fault_chip=0, override=None, ops=None, mutate=None):
     # Rates are named by their period in picoseconds, so a datasheet minimum
     # period is reached exactly rather than through rounding.
     return dict(name=name, board=board, part=part, clk_ps=clk_ps, burst=burst,
                 open_row=open_row, out_regs=out_regs, in_regs=in_regs, expect=expect,
-                fault=fault, fault_chip=fault_chip, override=override or {}, ops=ops)
+                fault=fault, fault_chip=fault_chip, override=override or {}, ops=ops,
+                mutate=mutate)
 
 
 def cases(tier):
@@ -126,6 +127,18 @@ def cases(tier):
     # The addon's shared DQM pins corrupt data unless the controller knows.
     out.append(case('checker-shared-dqm', 'de10-addon', 'de10-addon', 7000, burst=4, out_regs=1,
                     in_regs=1, expect='mismatch', override={'DQM_ON_ADDR': 0}, ops=4000))
+    # A head row compare taken from the wrong row, when q0 takes q1 or when a
+    # request fills the empty head, reads or writes another row of the bank:
+    # the bench must reach both.
+    take_q1 = 'col_apply && q1_v ? q1_a[COLB + BANK_W +: ROW_W] :'
+    fill = 'col_apply || !q0_v ? req_addr[COLB + BANK_W +: ROW_W] : q0_row;'
+    # The traffic fills an empty head on a row miss rarely, so that case runs
+    # longer.
+    for tag, mutate, ops in (('q1', (take_q1, 'col_apply && q1_v ? q0_row :', 1), 4000),
+                             ('fill', (fill, 'col_apply ? req_addr[COLB + BANK_W +: ROW_W] : q0_row;', 1),
+                              40000)):
+        out.append(case(f'checker-stale-row-{tag}', 'de10-addon', 'de10-addon', 10000, out_regs=1,
+                        in_regs=1, expect='mismatch', ops=ops, mutate=mutate))
     out.append(case('checker-phy-depth', 'de25-board', 'de25-board', 10000, out_regs=1, in_regs=1,
                     expect='mismatch', override={'PHY_ERR': 1}, ops=2000))
     # Chip faults are seen as data errors.
@@ -185,6 +198,17 @@ def run(spec, verilator, parts, boards, output_root):
     output = output_root / spec['name']
     output.mkdir(parents=True, exist_ok=True)
     cflags = '-std=c++17 -O2 ' + ' '.join(f'-D{k}={v}' for k, v in defines.items())
+    controller = RTL / 'fes_sdram.v'
+    if spec['mutate']:
+        old, new, count = spec['mutate']
+        text = controller.read_text()
+        if text.count(old) != count:
+            return spec, False, f'cannot construct the negative control: {old!r}', {}
+        # Keep the copy's path ending fes-common/rtl/sdram/fes_sdram.v, so the
+        # lint waivers that name the controller apply to it.
+        controller = output / 'fes-common' / 'rtl' / 'sdram' / 'fes_sdram.v'
+        controller.parent.mkdir(parents=True, exist_ok=True)
+        controller.write_text(text.replace(old, new))
     build = subprocess.run([
         verilator, *lint_config(verilator),
         *((str(SIM / 'verilator.vlt'),) if lint_config(verilator) else ()),
@@ -194,7 +218,7 @@ def run(spec, verilator, parts, boards, output_root):
         '-Wno-VARHIDDEN',
         '--Mdir', str(output), '-CFLAGS', cflags,
         *(f'-G{k}={v}' for k, v in params.items()),
-        str(RTL / 'fes_sdram.v'), str(SIM / 'fes_sdram_chip.v'), str(SIM / 'fes_sdram_bench.v'),
+        str(controller), str(SIM / 'fes_sdram_chip.v'), str(SIM / 'fes_sdram_bench.v'),
         str(SIM / 'fes_sdram_tb.cpp'),
     ], cwd=ROOT, capture_output=True, text=True)
     if build.returncode:
