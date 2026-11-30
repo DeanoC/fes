@@ -112,6 +112,7 @@ const char* MisterCartridgeDriver::CoreName() const
 	case MisterCartridge::gameboy: return "GAMEBOY";
 	case MisterCartridge::snes: return "SNES";
 	case MisterCartridge::nes: return "NES";
+	case MisterCartridge::pce: return "TGFX16";
 	}
 	return "";
 }
@@ -120,6 +121,7 @@ Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline, std::uin
 {
 	// The bundled Game Boy boot ROM provides a short boot path for diagnostics.
 	const std::uint16_t fast_boot = cartridge_ == MisterCartridge::gameboy ? 0x0400 : 0;
+	if (cartridge_ == MisterCartridge::pce) flags |= 1u << 6; // DDR3 on the Lite configuration.
 	return spi_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(flags | reset), std::uint16_t(flags >> 16), fast_boot, 0, 0, 0, 0, 0},
 		nullptr, deadline);
 }
@@ -138,7 +140,9 @@ CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::
 		response.begin() + 1, [](char ch, std::uint16_t word) { return ch == (word & 255); }))
 		return {{ErrorCode::core_mismatch, "unexpected MiSTer configuration string"}, true, {}};
 	identified_ = true;
-	error = Status(true, deadline);
+	// The standard TGFX16 build selects DDR3 when MiSTer advertises no SDRAM.
+	if (cartridge_ == MisterCartridge::pce) error = spi_.Exchange(kUserIoTarget, {0x31, 0}, nullptr, deadline);
+	if (error.ok()) error = Status(true, deadline);
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, Menu720p60Recipe().timing_words, nullptr, deadline);
 	// sys_top clears cfg_set during SET_VIDEOMODE. SET_CONFIG latches the
 	// PLL settings and enables scaler output. Audio powers up attenuated.
@@ -252,8 +256,9 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	const bool gameboy = cartridge_ == MisterCartridge::gameboy;
 	const bool snes = cartridge_ == MisterCartridge::snes;
 	const bool nes = cartridge_ == MisterCartridge::nes;
+	const bool pce = cartridge_ == MisterCartridge::pce;
 	const bool wide = !nes && cartridge_ != MisterCartridge::master_system;
-	if (backup && (cartridge_ == MisterCartridge::master_system ||
+	if (backup && (pce || cartridge_ == MisterCartridge::master_system ||
 		backup->size() != (nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes))))
 		return {ErrorCode::invalid_request, "invalid cartridge backup size"};
 	if (bytes.empty())
@@ -269,8 +274,10 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 		return {ErrorCode::invalid_request, "expected standard NTSC LoROM, with a library binding for 8 KiB battery RAM"};
 	if (nes && !(backup ? IsNesMmc1BatteryCartridge(bytes) : IsNesNromCartridge(bytes)))
 		return {ErrorCode::invalid_request, "expected NTSC iNES NROM or bound NES 2.0 MMC1 with 8 KiB battery RAM"};
+	if (pce && (bytes.size() > kPceMaximumRomBytes || bytes.size() % kPceRomBankBytes != 0))
+		return {ErrorCode::invalid_request, "expected a headerless PC Engine HuCard up to 1 MiB"};
 	// GBC is the first extension in slot 1. The second extension selects DMG.
-	const std::uint16_t index = nes ? 0x40 : (gameboy && !color ? 0x41 : 1);
+	const std::uint16_t index = pce || nes ? 0x40 : (gameboy && !color ? 0x41 : 1);
 	Error error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	// MiSTer identifies SMS slot 1 with the .SMS extension. Its file
 	// port consumes one byte per strobe, while Mega Drive consumes words.
@@ -278,6 +285,8 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e53, 0x4643}, nullptr, deadline);
 	if (error.ok() && nes)
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e4e, 0x4553}, nullptr, deadline);
+	if (error.ok() && pce)
+		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e50, 0x4345}, nullptr, deadline);
 	if (error.ok() && cartridge_ == MisterCartridge::master_system)
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e53, 0x4d53}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);

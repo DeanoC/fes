@@ -268,5 +268,22 @@ int main()
 	nes_backup[512] = 0x6d;
 	assert(nes.ReadBackup(&saved, 100).ok() && saved == nes_backup);
 	assert(nes_wire.sector == 16 && nes_wire.requests.back()[1] == 0);
+	Wire pce_wire;
+	pce_wire.core_name = "TGFX16;";
+	MisterCartridgeDriver pce(pce_wire, MisterCartridge::pce);
+	assert(pce.Identify(context, 100).error.ok());
+	assert((pce_wire.requests[1] == std::vector<std::uint16_t>{0x31, 0}));
+	assert(pce_wire.requests[2][0] == 0x1e && pce_wire.requests[2][1] == 0x41);
+	std::vector<std::uint8_t> hucard(kPceRomBankBytes + 512);
+	pce_wire.requests.clear();
+	assert(!pce.LoadMedia(hucard, 100).ok() && pce_wire.requests.empty());
+	hucard.resize(kPceRomBankBytes);
+	hucard[0] = 0x34;
+	hucard[1] = 0x12;
+	assert(pce.LoadMedia(hucard, 100).ok());
+	assert((pce_wire.requests[0] == std::vector<std::uint16_t>{0x55, 0x40}));
+	assert((pce_wire.requests[1] == std::vector<std::uint16_t>{0x56, 0x2e50, 0x4345}));
+	assert(pce_wire.requests[3].size() == 2049 && pce_wire.requests[3][1] == 0x1234);
+	assert(pce_wire.requests.back()[0] == 0x1e && pce_wire.requests.back()[1] == 0x40);
 	puts("MiSTer cartridge identity, transfer, input and interrupted transfer passed");
 }
