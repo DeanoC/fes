@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/mister_cartridge.hpp"
 #include "native/hardware.hpp"
+#include "native/sha256.hpp"
+#include <unistd.h>
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -152,6 +154,77 @@ public:
 	}
 };
 
+void TestPceRawDisc()
+{
+	constexpr unsigned sector = 2352;
+	constexpr unsigned offset = 16 + 3 * 12 + kPceCdBiosBytes;
+	std::vector<std::uint8_t> image(offset + 5 * sector);
+	const std::uint8_t header[] = {
+		'F', 'E', 'S', 'P', 'C', 'D', '2', 0,
+		3, 0, 0, 0, 5, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+		3, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+	};
+	std::copy(std::begin(header), std::end(header), image.begin());
+	image[offset + sector + 16] = 0x52;
+	image[offset + 2 * sector + 16] = 0x32;
+	image[offset + 3 * sector] = 0x34;
+	image[offset + 3 * sector + 1] = 0x12;
+	image[offset + 4 * sector] = 0x56;
+	char path[] = "/tmp/fes-test-pce-disc-XXXXXX";
+	const auto fd = mkstemp(path);
+	assert(fd >= 0);
+	assert(write(fd, image.data(), image.size()) == static_cast<ssize_t>(image.size()));
+	assert(close(fd) == 0);
+	Sha256 hash;
+	hash.Update(image.data(), image.size());
+
+	using Words = std::vector<std::uint16_t>;
+	Wire wire;
+	TestCdClock clock;
+	std::vector<std::uint8_t> bios;
+	std::unique_ptr<MisterPceCd> cd;
+	const auto deadline = clock.NowMs() + 2000;
+	assert(!MisterPceCd::OpenRaw(wire, path, image.size(), std::string(64, '0'),
+		clock, deadline, &bios, &cd).ok());
+	assert(!cd);
+	assert(MisterPceCd::OpenRaw(wire, path, image.size(), Sha256Hex(hash.Final()),
+		clock, deadline, &bios, &cd).ok());
+	assert(cd && bios.size() == kPceCdDiscOffset);
+	assert(unlink(path) == 0);
+
+	wire.cd_request = {1, 0x02de, 2, 0, 0, 0, 0, 0};
+	assert(cd->Poll(0, 100).ok());
+	assert(wire.requests[3] == Words({0x54, 0x8004, 0x0200, 0x0401}));
+
+	wire.cd_request = {2, 0x08, 0x0100, 2, 0, 0, 0, 0};
+	assert(cd->Poll(1, 100).ok());
+	assert(cd->Poll(17, 100).ok());
+	const auto& raw = wire.requests[wire.requests.size() - 2];
+	assert(raw.size() == 2050 && raw[1] == 0x9000 && raw[2] == 0x52 && raw[1026] == 0x32);
+	wire.cd_request = {3, 0, 0, 0, 0, 0, 0, 2};
+	assert(cd->Poll(33, 100).ok());
+
+	// Play track three. The first tick primes the stock core with two
+	// un-swapped 2352-byte audio sectors, each followed by subcode.
+	wire.cd_request = {4, 0x03d8, 3, 0, 0, 0x8000, 0, 0};
+	assert(cd->Poll(35, 100).ok());
+	wire.requests.clear();
+	assert(cd->Poll(49, 100).ok());
+	assert(wire.requests.size() == 17);
+	assert(wire.requests[1] == Words({0x55, 3}));
+	assert(wire.requests[3].size() == 1178 && wire.requests[3][1] == sector && wire.requests[3][2] == 0x1234);
+	assert(wire.requests[5] == Words({0x55, 4}));
+	assert(wire.requests[7][1] == 98 && wire.requests[7][2] == 0x8000);
+	assert(wire.requests[11][2] == 0x56);
+
+	wire.cd_request = {5, 0xda, 0, 0, 0, 0, 0, 0};
+	wire.requests.clear();
+	assert(cd->Poll(70, 100).ok());
+	assert(wire.requests.size() == 2 && wire.requests.back() == Words({0x35, 0, 0}));
+}
+
 void TestPceCdLifecycle()
 {
 	TestCdClock clock;
@@ -183,6 +256,7 @@ int main()
 {
 	TestPceCd();
 	TestPceCdLifecycle();
+	TestPceRawDisc();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;

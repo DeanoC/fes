@@ -129,7 +129,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	if _, err := rand.Read(mediaWitness.Operation[:]); err != nil || mediaWitness.Operation == ([16]byte{}) {
 		return &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "keyboard state cannot be tracked; media transfer cannot start", Phase: "input"}
 	}
-	if b.Stream && (!before.Capabilities.MediaStream.Valid() || size < int64(before.Capabilities.MediaStream.MinBytes) || size > int64(before.Capabilities.MediaStream.MaxBytes)) {
+	if b.Stream && (!before.Capabilities.MediaStream.ValidForProfile(before.ActivePackage.Descriptor.Target.ProgrammingProfile) || size < int64(before.Capabilities.MediaStream.MinBytes) || size > int64(before.Capabilities.MediaStream.MaxBytes)) {
 		return protocol.DevelopmentMediaRequestError()
 	}
 	streamControl, streamOK := r.control.(protocol2MediaStreamControl)
@@ -185,7 +185,7 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	if !mediaResponseMatches(before, b) || before.RuntimeInstance == nil || *before.RuntimeInstance != instance {
 		return protocol.DevelopmentMediaIdentityError()
 	}
-	if b.Stream && (!before.Capabilities.MediaStream.Valid() || size < int64(before.Capabilities.MediaStream.MinBytes) || size > int64(before.Capabilities.MediaStream.MaxBytes)) {
+	if b.Stream && (!before.Capabilities.MediaStream.ValidForProfile(before.ActivePackage.Descriptor.Target.ProgrammingProfile) || size < int64(before.Capabilities.MediaStream.MinBytes) || size > int64(before.Capabilities.MediaStream.MaxBytes)) {
 		return protocol.DevelopmentMediaRequestError()
 	}
 	if ctx.Err() != nil {

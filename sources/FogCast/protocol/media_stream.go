@@ -32,9 +32,20 @@ type MediaStreamCapability struct {
 }
 
 func (c *MediaStreamCapability) Valid() bool {
+	return c.validWithin(MaxMediaStreamBytes)
+}
+
+func (c *MediaStreamCapability) ValidForProfile(profile string) bool {
+	if profile == "mister-pce-v1" {
+		return c.validWithin(PceCDMaxBytes)
+	}
+	return c.Valid()
+}
+
+func (c *MediaStreamCapability) validWithin(maximum int64) bool {
 	return c != nil && c.Interface == MediaStreamInterface() &&
 		c.MinBytes == generated.FesSimpleComputerMediaStreamMinBytes &&
-		c.MaxBytes >= generated.FesSimpleComputerMediaStreamGuaranteedMaxBytes && int64(c.MaxBytes) <= PceCDMaxBytes &&
+		c.MaxBytes >= generated.FesSimpleComputerMediaStreamGuaranteedMaxBytes && int64(c.MaxBytes) <= maximum &&
 		c.ChunkBytes == generated.FesSimpleComputerMediaStreamChunkMaxBytes
 }
 
@@ -56,8 +67,7 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 }
 
 func MediaStreamCapable(p *CorePackageStatus) bool {
-	if !DevelopmentMediaCapable(p) || !p.MediaStream.Valid() ||
-		(int64(p.MediaStream.MaxBytes) > MaxMediaStreamBytes && p.ProgrammingProfile != "mister-pce-v1") {
+	if !DevelopmentMediaCapable(p) || !p.MediaStream.ValidForProfile(p.ProgrammingProfile) {
 		return false
 	}
 	for _, i := range p.ActiveInterfaces {
