@@ -27,6 +27,31 @@ dict for {name pattern} $chains {
 }
 close $loads
 
+# A fitted copy of the last GD-ROM Holly release stage must keep the original
+# stage's inputs and serve only the two CDC FIFOs. Record both nodes by name.
+set release_pipe {soc_inst|subsys_periph|gdrom_holly_reset_sync|release_pipe}
+set stage "$release_pipe\[4\]"
+set replica "$stage~DUPLICATE"
+set releases [dict create]
+foreach_in_collection reg [get_registers -nowarn "$release_pipe*"] {
+    set name [get_node_info -name $reg]
+    if {$name eq $stage || $name eq $replica} {
+        dict set releases $name $reg
+    }
+}
+set topology [open [file join $output gdrom-release-copy.tsv] w]
+if {[dict exists $releases $replica]} {
+    dict for {name reg} $releases {
+        foreach_in_collection node [get_fanins $reg] {
+            puts $topology [join [list $name from [get_node_info -name $node]] "\t"]
+        }
+        foreach_in_collection node [get_fanouts $reg] {
+            puts $topology [join [list $name to [get_node_info -name $node]] "\t"]
+        }
+    }
+}
+close $topology
+
 set divider {dreamcast_guest|console|machine|renderer.frame|raster|texture_raster.sampler|perspective_state.DIVIDE_LOAD}
 set driver [get_registers $divider]
 if {[get_collection_size $driver] != 1} {error "unexpected divider stage register"}
