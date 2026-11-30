@@ -120,33 +120,26 @@ operator loaded the original C64 image. C64 reached Ready with boot ID
 generation 1, and released all board handles.
 [C64 recovery and board release](tx12-c64-release.json)
 
-## First reply received by CBL
+## Bidirectional trial: one reply observed, zero qualified rounds
 
 At 15:58:07 UTC, Powerboat captured CBL's 60-byte request on the physical
 switch and sent the nonce-matched reply. CBL recorded the exact 60 reply
 bytes with a completed RX descriptor (`0x3007003c`). The TX descriptor
 completed and the channel reported the TX process-stopped bit. The receive
 shutdown check failed before the test could prove the DMA window was safe
-to revoke. The SPL requested cold recovery and withheld the second request.
-This establishes one physical round trip. Testing authenticated FogCast
-discovery still requires the native launcher.
+to revoke, so the SPL requested cold recovery and withheld the second request.
+The host and target receipt records `rx_stop_verified: false`,
+`dma_window_revoked: false`, and `second_request_sent: false`; the C64 return
+receipt records `qualified_rounds: 0` and `two_rounds_passed: false`. This
+observed exchange does not establish a qualified round trip. Testing
+authenticated FogCast discovery still requires the native launcher.
 [Target UART](bidi04-uart.gz) · [Request on the wire](bidi04-request.bin) ·
-[Host and target evidence](bidi04-wire.json)
+[Host and target evidence](bidi04-wire.json) ·
+[Qualification receipt](bidi04-c64-release.json)
 
 After a physical power cycle with the original 4 GB card, C64 reached Ready,
 accepted Quit and parked at generation 1. The operator verified the return
 and released CBL. [C64 recovery and board release](bidi04-c64-release.json)
-
-## Two request/reply rounds in one boot
-
-The standalone diagnostic completed two unicast request/reply exchanges
-across the physical switch during one boot. An independent receiver matched
-both requests and reported zero drops. After each reply the target verified
-the channel stop acknowledgements, drained the shared DMA path, restored the
-PHY configuration, revoked the grant and checked that the retired receive
-buffer remained unchanged. It completed the first retirement before creating
-the second grant. The original C64 launcher subsequently reached Ready and
-Park and the kit was released.
 
 The normal launcher still needs separate hardware acceptance for Ethernet
 alongside its MENU and core transitions and for authenticated FogCast discovery.
