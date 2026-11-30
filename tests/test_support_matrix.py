@@ -866,6 +866,17 @@ class SupportMatrixTests(unittest.TestCase):
                     self.assertEqual(1, len(errors), errors)
                     self.assertIn(f'has {key} {value!r}', errors[0])
 
+    def test_de25_pcxt_is_kit_accepted_on_its_sealed_package(self):
+        data = SUPPORT_MATRIX.load_json(ROOT)
+        machine = next(m for m in data['de25_tier1']['machines'] if 'fes.pcxt-dos' in m['cells'])
+        package = machine['packages']['fes.pcxt-dos']
+        self.assertEqual('kit-accepted', machine['cells']['fes.pcxt-dos'])
+        self.assertEqual('9bdd51815d305748f2699443b835290ea530320eb6047a7ffa11757da414c32a', package['sha256'])
+        self.assertEqual('docs/validation/2026-11-30-de25-pcxt-closure/acceptance-receipt.json', package['acceptance'])
+        self.assertEqual([], SUPPORT_MATRIX.de25_package_errors(ROOT, 'fes.pcxt-dos', 'kit-accepted', package, acceptance=True))
+        # The power-cycle cases are still owed and must stay on the record.
+        self.assertIn('power cycle', machine['missing'])
+
     def test_de25_kit_acceptance_needs_its_own_per_core_receipt(self):
         check = SUPPORT_MATRIX.de25_package_errors
         sha = 'ab' * 32
