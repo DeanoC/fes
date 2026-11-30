@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "c22ab598418bc433510398650c585935395a78c8",
+  "source_revision": "850047886bc3733a50295aa58964d6d8d40ffae6",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -107,7 +107,7 @@
     "sources/libmister-runtime/src/native/atari_st_geometry.hpp": "a00dedc42dd1bef6f9aeeeaf8557ddb6fd264e9a2670839c370d89a8c119c6cb",
     "sources/libmister-runtime/src/native/menu_underflow.hpp": "cc841db02aa3d5798e0a6470b6d23edcc4b2c0bc1ad9a9e4133ed7587b47cb1c",
     "sources/libmister-runtime/src/native/mister_cartridge.hpp": "93f774c651e90fe00757434244525def02cc43ba6b1e0e6b3498d80cd2929964",
-    "sources/libmister-runtime/src/native/de25_core_contract.hpp": "6c675f160f2eab637f1d3c09e9f15c835431461ea834bc17864b5eb712c2b531",
+    "sources/libmister-runtime/src/native/de25_core_contract.hpp": "09e076c4adab511f55d76430cd1d9aaa4a4e7ad597a2086c4f602813100162a4",
     "sources/libmister-runtime/src/native/core_composition.hpp": "3f2df836517ed9cfdf2eaa484df3fba6fdabaf80212427b36e44ae4c0a6d8984",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "43838f9565b7bf220033e771626fc7c58c27d9a2c32c0dd89ef941c6033656e3",
     "sources/libmister-runtime/src/native/fes_gp.hpp": "bdf74629af0006cb409b643bb6c348355eaa06407f7c6d0038db925d395f9e58",
@@ -333,7 +333,7 @@
   ],
   "tools": {
     "verilator": "Verilator 5.032 2025-01-01 rev (Debian 5.032-1+b2)",
-    "cxx": "c++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "cxx": "x86_64-linux-gnu-g++-14 (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
     "builder_image": "fes-build-base:12.11-pinned",
     "sdk_volume": "fes-pr2257-combined-21a776d3-sdk-LMT06q",
     "sdk_before": "e82814dae98497c53ce9488ee7ca92491020acfc8b1f2fa53853e4548b2261e0  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
@@ -347,7 +347,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "a3c8d49d179e6a13dedc740fd2e181c2ba884ef9111d35d8e955820960bd35ea",
-    "Vfes_de25_combined_sim": "acf3b4ea6e59ea834fe88382888026c639e01fb6c04af42edb656f69db49e552",
+    "Vfes_de25_combined_sim": "2e022e98a1f36a4ff467f8c0a969ed924ddb779a9a838c300ae338c2d8f40bc5",
     "client-aarch64": "cf763f001d257e257c8f2fcf56e74e76e296728abfdc624888a2a087236e34d4"
   },
   "physical_PR": "selection-mux-model-only",
