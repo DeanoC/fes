@@ -93,24 +93,41 @@ def main() -> None:
     output.mkdir(parents=True, exist_ok=True)
     controller = [COMMON / "rtl" / "sdram" / "fes_sdram.v",
                   COMMON / "rtl" / "sdram" / "fes_sdram_de10.v",
-                  COMMON / "sim" / "sdram" / "fes_sdram_chip.v"]
+                  COMMON / "sim" / "sdram" / "fes_sdram_chip.v",
+                  COMMON / "sim" / "sdram" / "sdram_board_return.v"]
     # fes_sdram's own waivers, for a Verilator that knows their rules.
     waivers = [COMMON / "sim" / "sdram" / "verilator.vlt"] if lint_config(VERILATOR) else []
     # The byte preflight through fes_sdram_de10 and a timing-checking chip at
-    # every rate the tester builds.
-    for mhz in RATES:
-        byte_output = output / f"byte-{mhz}"
+    # every rate the tester builds, with the board's read return modelled.
+    # At 100 MHz, a core built for a 0.75 ns round trip (the S2 build that
+    # failed on Kit A: capture 3.5 clocks after the READ) must fail as Kit A
+    # did, and one built a clock late must fail too.
+    byte_cases = [(mhz, None, None) for mhz in RATES] + [
+        (100, 750, "step=3 expected=3c5a got=3cc7"),
+        (100, 20750, "step="),
+    ]
+    for mhz, phy_return, signature in byte_cases:
+        byte_output = output / (f"byte-{mhz}" if phy_return is None else f"byte-{mhz}-phy-{phy_return}")
         byte_output.mkdir(exist_ok=True)
         subprocess.run([
             VERILATOR, *lint_config(VERILATOR), "--cc", "--exe", "--build", "--top-module", "byte_bench",
             "-Wall", "-Wno-DECLFILENAME", "-Wno-PINCONNECTEMPTY", "-Wno-UNUSEDSIGNAL",
             "-Wno-UNUSEDPARAM", "-Wno-BLKSEQ", f"+define+RAM_MHZ={mhz}", "-CFLAGS", f"-DRAM_MHZ={mhz}",
+            *(() if phy_return is None else (f"-GPHY_BOARD_RETURN_PS={phy_return}",)),
             "-Mdir", str(byte_output), "-o", "sim",
             *map(str, [*waivers, CORE / "rtl" / "sdram_byte_lane.v", *controller,
                        CORE / "sim" / "board_models.v", CORE / "sim" / "altiobuf_model.v",
                        CORE / "sim" / "byte_bench.v", CORE / "sim" / "byte_tb.cpp"]),
         ], check=True)
-        subprocess.run([str(byte_output / "sim")], check=True)
+        if phy_return is None:
+            subprocess.run([str(byte_output / "sim")], check=True)
+            continue
+        result = subprocess.run([str(byte_output / "sim")], capture_output=True, text=True)
+        if result.returncode == 0 or signature not in result.stderr:
+            raise RuntimeError(f"byte negative control ({phy_return} ps) did not fail as expected: "
+                               f"{result.stderr}")
+        print(f"PASS: a controller built for a {phy_return} ps round trip fails the byte "
+              f"preflight ({result.stderr.splitlines()[0]})", flush=True)
     sources = [
         *waivers,
         CORE / "rtl" / "top.v",
@@ -135,27 +152,30 @@ def main() -> None:
         CORE / "sim" / "tb.cpp",
     ]
     # The shipped 100 MHz rate (CAS 2) with the DDR fault matrix, a CAS 3
-    # rate, and the 100 MHz build with the controller told one PHY stage too
-    # few or too many, which must fail. The bench clocks are ideal: this
-    # checks the read depth, edge order and datasheet intervals, not physical
-    # timing or the capture phase.
-    wrapper = COMMON / "rtl" / "sdram" / "fes_sdram_de10.v"
+    # rate, and the 100 MHz build with the core built for the wrong board
+    # round trip, which must fail. The benches run on half clocks: they check
+    # that the capture edge and read depth meet the word where the modelled
+    # board delivers it, not the physical IO window.
+    top_source = CORE / "rtl" / "top.v"
     variants = (
         (output / "integrated-100", ("+define+RAM_MHZ=100",), "ddr-faults", None),
         (output / "integrated-143", ("+define+RAM_MHZ=143",), "pass", None),
-        (output / "integrated-100-phy-short", ("+define+RAM_MHZ=100",), "negative", 1),
-        (output / "integrated-100-phy-long", ("+define+RAM_MHZ=100",), "negative", 3),
+        (output / "integrated-100-phy-early", ("+define+RAM_MHZ=100",), "negative",
+         (750, "addr=0 step=3 expected=3c5a got=3cc7")),
+        (output / "integrated-100-phy-late", ("+define+RAM_MHZ=100",), "negative",
+         (20750, "RAMTEST_BYTE_PREFLIGHT_READ_MISMATCH")),
     )
-    for build, defines, mode, phy_depth in variants:
+    for build, defines, mode, negative in variants:
         build.mkdir(parents=True, exist_ok=True)
         build_sources = sources
-        if phy_depth is not None:
-            text = wrapper.read_text()
-            if text.count(".PHY_READ_EXTRA(2)") != 1:
-                raise RuntimeError("cannot construct the PHY-depth negative control")
-            mutated = build / wrapper.name
-            mutated.write_text(text.replace(".PHY_READ_EXTRA(2)", f".PHY_READ_EXTRA({phy_depth})"))
-            build_sources = [mutated if source == wrapper else source for source in sources]
+        if negative is not None:
+            text = top_source.read_text()
+            anchor = "RAM_BOARD_RETURN_PS = 10750;"
+            if text.count(anchor) != 1:
+                raise RuntimeError("cannot construct the board-return negative control")
+            mutated = build / top_source.name
+            mutated.write_text(text.replace(anchor, f"RAM_BOARD_RETURN_PS = {negative[0]};"))
+            build_sources = [mutated if source == top_source else source for source in sources]
         test_env = os.environ.copy()
         test_env.pop("RAMTEST_DDR_FAULT_CASES", None)
         if mode == "ddr-faults":
@@ -175,9 +195,10 @@ def main() -> None:
         )
         if mode == "negative":
             result = subprocess.run([str(build / "sim")], capture_output=True, text=True, env=test_env)
-            if result.returncode == 0 or "RAMTEST_BYTE_PREFLIGHT_READ_MISMATCH" not in result.stderr:
-                raise RuntimeError(f"capture-shift negative control did not fail as expected: {result.stderr}")
-            print(f"PASS: a controller told PHY_READ_EXTRA={phy_depth} fails the byte preflight", flush=True)
+            if result.returncode == 0 or negative[1] not in result.stderr:
+                raise RuntimeError(f"board-return negative control did not fail as expected: {result.stderr}")
+            print(f"PASS: a core built for a {negative[0]} ps round trip fails the byte preflight",
+                  flush=True)
         elif mode == "ddr-faults":
             result = subprocess.run([str(build / "sim")], capture_output=True, text=True, env=test_env)
             print(result.stdout, end="", flush=True)

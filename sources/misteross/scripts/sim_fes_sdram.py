@@ -45,6 +45,11 @@ def load_parts(path=PARTS):
         merged['refi_ps'] = min(member['refi_ps'] for member in members)
         merged['tck_min_ps'] = {cl: max(member['tck_min_ps'][cl] for member in members)
                                 for cl in members[0]['tck_min_ps']}
+        # Read-data validity: the latest access and the shortest hold.
+        if all('t_ac_ps' in member for member in members):
+            merged['t_ac_ps'] = {cl: max(member['t_ac_ps'][cl] for member in members)
+                                 for cl in members[0]['t_ac_ps']}
+            merged['t_oh_ps'] = min(member['t_oh_ps'] for member in members)
         for key in ('geometry', 'init_cke_low', 'init_order', 'emrs', 'refresh_period_ps',
                     'refresh_count'):
             values = {json.dumps(member.get(key), sort_keys=True) for member in members}

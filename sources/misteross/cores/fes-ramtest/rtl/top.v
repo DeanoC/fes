@@ -172,8 +172,19 @@ module top #(
     // 166.7 MHz is inside Etron EM63B165TS-6 only (parts.toml); the other
     // rates use the de10-addon composite, the fes_sdram_de10 defaults.
     localparam [0:0] RAM_ETRON_6 = RAM_RATE_MHZ == 167;
+    // Read capture: the PLL's capture phase is fes_sdram_de10's read return,
+    // its measured board round trip (BOARD_RETURN_PS, 10.75 ns) plus the
+    // middle of the part's tAC..tOH window, modulo the clock period. Both the
+    // PLL and the PHY check the value.
+    localparam integer RAM_BOARD_RETURN_PS = 10750;
+    localparam integer RAM_T_AC_PS = RAM_ETRON_6 ? 5400 : 6000;
+    localparam integer RAM_READ_RETURN_PS = RAM_BOARD_RETURN_PS + (RAM_T_AC_PS + 2500) / 2;
+    // fes_sdram_de10 moves a phase later than 3 ns before the next edge back
+    // to it, so its fabric hop to the controller keeps 3 ns.
+    localparam integer RAM_CAPTURE_PS = RAM_READ_RETURN_PS % RAM_CLK_PS > RAM_CLK_PS - 3000 ?
+        RAM_CLK_PS - 3000 : RAM_READ_RETURN_PS % RAM_CLK_PS;
     wire mem_clk, cap_clk, ram_locked;
-    ram_pll #(.MHZ(RAM_RATE_MHZ)) ram_clock (
+    ram_pll #(.MHZ(RAM_RATE_MHZ), .CAPTURE_PS(RAM_CAPTURE_PS)) ram_clock (
         .refclk(FPGA_CLK1_50), .rst(1'b0),
         .outclk_mem(mem_clk), .outclk_cap(cap_clk), .locked(ram_locked)
     );
@@ -261,7 +272,9 @@ module top #(
         .T_RCD_PS(RAM_ETRON_6 ? 18000 : 21000), .T_RP_PS(RAM_ETRON_6 ? 18000 : 21000),
         .T_RC_PS(RAM_ETRON_6 ? 60000 : 63000), .T_RRD_PS(RAM_ETRON_6 ? 12000 : 14000),
         .T_WR_PS(RAM_ETRON_6 ? 12000 : 14000), .T_RFC_PS(RAM_ETRON_6 ? 60000 : 63000),
-        .T_MRD_PS(RAM_ETRON_6 ? 12000 : 14000)
+        .T_MRD_PS(RAM_ETRON_6 ? 12000 : 14000),
+        .T_AC_PS(RAM_T_AC_PS), .BOARD_RETURN_PS(RAM_BOARD_RETURN_PS),
+        .CAPTURE_PS(RAM_CAPTURE_PS)
     ) sdram (
         .clk(mem_clk), .cap_clk(cap_clk), .reset(mem_reset_sync[1]), .ready(sdram_ready),
         .req_valid(sdram_req_valid), .req_ready(sdram_req_ready), .req_write(sdram_write),
