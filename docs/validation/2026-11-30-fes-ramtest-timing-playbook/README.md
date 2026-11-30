@@ -115,3 +115,25 @@ at 100 MHz, so the netlist and BUILD_ID change. The gate is unchanged:
 that is a fail and is reported; the identity is not re-rolled and no other
 pair is tried without Deano's OK. The sealed package then needs the full
 scan on Kits A and B.
+
+## Capture fix, Kit A at 100 MHz: PASS (30 Nov 2026)
+
+Fix 86a4201d8 (merged a92b256e7): the PHY derives its read depth from a
+15 ns board read return, which at 100 MHz is the earlier tester's proven
+point, capture 4.5 clocks after the READ edge (+5000 ps, one more clock of
+depth than the failing build). The RAM tester sims now model the board's
+read return with a bus keeper; a core built for the failing round trip
+fails exactly as Kit A did (step 3, expected `3c5a`, got `3cc7`).
+
+Quartus Lite 17.0.2 at 100 MHz on that tree (package `003c569d…`, fcore
+`a0472313…`): worst memory-clock setup +0.603 ns, hold +0.131 ns; capture
+clock setup at least +2.978 ns over the four corners. On Kit A the byte
+preflight passed 128 cases / 512 reads and the full scan passed all six
+patterns through halfword `03ffffff` with zero errors; HPS DDR ports 0-2
+passed ([final frame](kitA-quartus100-fix-pass.png)). SDRAM read latency
+reads 12 clocks (first word, median) and 222 clocks for the last word of
+the 16-read line, the line the latency monitor times; the 50 MHz figures
+(9 and 174) are the same line at that rate. Kit A was restored.
+
+This is a Quartus diagnostic of the fix, not the nextpnr package; the
+producer re-confirmation follows under the gate above.
