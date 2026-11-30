@@ -333,6 +333,10 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		return false
 	}
 	switch active.Descriptor.Target.ProgrammingProfile {
+	case "mister-pce-v1":
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.pce" && active.Descriptor.Payload.Size == 4226552 &&
+			active.Descriptor.Payload.SHA256 == "06e07d5a73737d2b7a37c8b9a9fb95f6fe25acfde2a2a0e03b9936df66067988"
 	case "mister-nes-v1":
 		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
 			active.Descriptor.Core.ID == "mister.nes" &&

@@ -24,6 +24,7 @@ enum class ProgrammingProfile {
 	gameboy_mister,
 	snes_mister,
 	nes_mister,
+	pce_mister,
 	development_contained_v1,
 	// Selected by the DE25-only shared programming-profile row.
 	de25_hps_first_v1,
@@ -122,7 +123,7 @@ public:
 	CoreDriverRegistry(CoreDriver* fes_gp,
 		CoreDriver& contained, CoreDriver* de25 = nullptr,
 		NativePlatform platform = NativePlatform::de10_nano,
-		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr, CoreDriver* gameboy = nullptr, CoreDriver* snes = nullptr, CoreDriver* nes = nullptr);
+		CoreDriver* de25_menu = nullptr, CoreDriver* megadrive = nullptr, CoreDriver* sms = nullptr, CoreDriver* gameboy = nullptr, CoreDriver* snes = nullptr, CoreDriver* nes = nullptr, CoreDriver* pce = nullptr);
 	Error Resolve(const CoreDescriptor&, ProgrammingProfile*, CoreDriver**) const;
 	CoreDriver* Resolve(ProgrammingProfile) const;
 
@@ -135,6 +136,7 @@ private:
 	CoreDriver* gameboy_;
 	CoreDriver* snes_;
 	CoreDriver* nes_;
+	CoreDriver* pce_;
 	CoreDriver* fes_gp_;
 	CoreDriver& contained_;
 };
@@ -143,7 +145,8 @@ inline bool IsMisterCartridgeProfile(ProgrammingProfile profile)
 {
 	return profile == ProgrammingProfile::megadrive_mister ||
 		profile == ProgrammingProfile::sms_mister || profile == ProgrammingProfile::gameboy_mister ||
-		profile == ProgrammingProfile::snes_mister || profile == ProgrammingProfile::nes_mister;
+		profile == ProgrammingProfile::snes_mister || profile == ProgrammingProfile::nes_mister ||
+		profile == ProgrammingProfile::pce_mister;
 }
 
 Error ParseProgrammingProfile(const std::string&, ProgrammingProfile*);

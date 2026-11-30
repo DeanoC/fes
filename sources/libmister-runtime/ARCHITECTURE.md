@@ -1535,3 +1535,16 @@ The MMC1 cartridge requires a Tenfoot library binding. The NES 2.0 NVRAM
 field makes the core issue sixteen byte-wide sector requests during restore
 and backup. Stop requests backup before replacing the core with MENU. The
 runtime publishes the SRAM under the library game and ROM digest.
+
+### DE10-Nano MiSTer PC Engine HuCard trial
+
+The `mister-pce-v1` profile pins the upstream TurboGrafx16_20260603 RBF.
+The driver advertises zero external SDRAM and selects the core's DDR3
+setting while reset is held. It checks the TGFX16 identity, sends a
+headerless HuCard in multiples of 8 KiB up to 1 MiB through the first
+word-wide cartridge slot, and maps one standard two-button controller.
+For bound library launches, the runtime mounts a ROM-bound backup image.
+The stock core requests internal BRAM and Memory Base 128 on load, so the
+runtime supplies the 2 KiB BRAM followed by an erased extension. Memory
+Base 128 is disabled. On Stop the core exports only the four internal
+BRAM sectors. The runtime publishes that record before reloading MENU.

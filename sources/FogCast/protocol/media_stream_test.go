@@ -50,6 +50,8 @@ func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 		{name: "standard clamps larger runtime maximum", profile: "fes-gp-v1", max: 4 << 20, size: 32768, want: true},
 		{name: "standard rejects beyond declared maximum", profile: "fes-gp-v1", max: 32 << 20, size: 32769, want: false},
 		{name: "missing profile stays bounded", max: 4 << 20, size: 32769, want: false},
+		{name: "PC Engine HuCard maximum", profile: "mister-pce-v1", max: 32 << 20, size: 1 << 20, want: true},
+		{name: "PC Engine rejects above HuCard maximum", profile: "mister-pce-v1", max: 32 << 20, size: (1 << 20) + 1, want: false},
 		{name: "NES cartridge maximum", profile: "mister-nes-v1", max: 32 << 20, size: 16 + 40*1024, want: true},
 		{name: "NES rejects above cartridge maximum", profile: "mister-nes-v1", max: 32 << 20, size: 17 + 40*1024, want: false},
 		{name: "Mega Drive exception", profile: "mister-megadrive-v1", max: 32 << 20, size: 4 << 20, want: true},

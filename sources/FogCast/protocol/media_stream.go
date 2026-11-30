@@ -60,6 +60,9 @@ func mediaStreamProfileMaximum(profile string) int64 {
 	if profile == "mister-gameboy-v1" {
 		return 64 << 10
 	}
+	if profile == "mister-pce-v1" {
+		return 1 << 20
+	}
 	if profile == "mister-nes-v1" {
 		return 16 + 40*1024
 	}

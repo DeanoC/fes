@@ -16,7 +16,7 @@ public:
 	std::vector<std::vector<std::uint16_t>> requests;
 	std::vector<std::uint16_t> ram = std::vector<std::uint16_t>(32768);
 	unsigned sector = 0, direction = 1;
-	unsigned wrong_lba_sector = 128, short_read_sector = 128;
+	unsigned wrong_lba_sector = ~0u, short_read_sector = ~0u;
 	Error SynchronizeCore(std::uint64_t) override { return {}; }
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& words,
 		std::vector<std::uint16_t>* response, std::uint64_t) override
@@ -36,7 +36,7 @@ public:
 			sector = 0;
 		}
 		if (words[0] == 0x16) {
-			assert(response && sector < 128);
+			assert(response && sector < ram.size() / (narrow_backup ? 512 : 256));
 			*response = {std::uint16_t(0x8000 | direction), 0, std::uint16_t(sector + (sector == wrong_lba_sector)), 0};
 		}
 		if (words[0] == 0x17 || words[0] == 0x18) {
@@ -268,5 +268,36 @@ int main()
 	nes_backup[512] = 0x6d;
 	assert(nes.ReadBackup(&saved, 100).ok() && saved == nes_backup);
 	assert(nes_wire.sector == 16 && nes_wire.requests.back()[1] == 0);
+	Wire pce_wire;
+	pce_wire.core_name = "TGFX16;";
+	MisterCartridgeDriver pce(pce_wire, MisterCartridge::pce);
+	assert(pce.Identify(context, 100).error.ok());
+	assert((pce_wire.requests[1] == std::vector<std::uint16_t>{0x31, 0}));
+	assert(pce_wire.requests[2][0] == 0x1e && pce_wire.requests[2][1] == 0x41);
+	std::vector<std::uint8_t> hucard(kPceRomBankBytes + 512);
+	pce_wire.requests.clear();
+	assert(!pce.LoadMedia(hucard, 100).ok() && pce_wire.requests.empty());
+	hucard.resize(kPceRomBankBytes);
+	hucard[0] = 0x34;
+	hucard[1] = 0x12;
+	assert(pce.LoadMedia(hucard, 100).ok());
+	assert((pce_wire.requests[0] == std::vector<std::uint16_t>{0x55, 0x40}));
+	assert((pce_wire.requests[1] == std::vector<std::uint16_t>{0x56, 0x2e50, 0x4345}));
+	assert(pce_wire.requests[3].size() == 2049 && pce_wire.requests[3][1] == 0x1234);
+	assert(pce_wire.requests.back()[0] == 0x1e && pce_wire.requests.back()[1] == 0x40);
+	pce.BeginSession();
+	pce_wire.ram.resize(260 * 256);
+	assert(pce.Identify(context, 100).error.ok());
+	std::vector<std::uint8_t> bram(kPceBackupBytes, 0xff);
+	bram[0] = 'H';
+	bram.back() = 0x93;
+	assert(pce.LoadCartridge(hucard, &bram, 100).ok());
+	assert(pce_wire.sector == 260 && pce_wire.ram[0] == 0xff48);
+	assert(pce_wire.ram[1023] == 0x93ff && pce_wire.ram[1024] == 0xffff);
+	pce_wire.ram[1023] = 0xc529;
+	bram[bram.size() - 2] = 0x29;
+	bram.back() = 0xc5;
+	assert(pce.ReadBackup(&saved, 100).ok() && saved == bram);
+	assert(pce_wire.sector == 4 && pce_wire.requests.back()[1] == 0x40);
 	puts("MiSTer cartridge identity, transfer, input and interrupted transfer passed");
 }

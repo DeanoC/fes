@@ -219,3 +219,14 @@ Kit A verified HDMI color and stereo audio, all eight controller inputs,
 Stop to MENU and native Pong on one bundle, and an 8 KiB MMC1 save and reload
 using the two 40 KiB PRG-plus-CHR diagnostics on source `b548c0ca5`.
 [Kit A evidence](../../../docs/validation/mister-nes-kit-a-2026-11-29/README.md)
+
+The experimental DE10-Nano `mister-pce-v1` profile selects
+TurboGrafx16_20260603. It accepts headerless PC Engine HuCards through
+Tenfoot and uses the kit's onboard DDR3. Kit A verified HDMI color and stereo
+audio, all eight standard pad inputs, Stop to native MENU and native Pong on
+the same bundle. The separate 32 KiB HuCard backup diagnostic verified Stop,
+fresh Tenfoot launch and 2 KiB internal BRAM readback on source `485f05c0b`.
+Both cycles preserved byte-identical persisted BRAM and the kit returned to
+its baseline image and software bundle.
+
+[Kit A evidence](../../../docs/validation/mister-pce-kit-a-2026-11-30/README.md)

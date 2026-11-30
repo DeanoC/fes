@@ -25,5 +25,6 @@ var De10NanoProgrammingProfilePairs = []ProgrammingProfilePair{
 	{Profile: "mister-gameboy-v1", ABI: "fes.application", Major: 1},
 	{Profile: "mister-snes-v1", ABI: "fes.application", Major: 1},
 	{Profile: "mister-nes-v1", ABI: "fes.application", Major: 1},
+	{Profile: "mister-pce-v1", ABI: "fes.application", Major: 1},
 	{Profile: "development-contained-v1", DiagnosticOnly: true},
 }
