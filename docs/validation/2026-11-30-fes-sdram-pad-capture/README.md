@@ -145,3 +145,49 @@ B8. **Replay of the new seal** (reported, not a gate). `replay_sealed.py`'s
 Tolerated round trip C + R at each corner, zero declared flight: slow 100C
 −1.799 to 1.427, slow −40C −1.545 to 1.858, fast 100C −0.276 to 3.938, fast
 −40C 0.149 to 4.346 ns; together 0.149 to 1.427 ns, as the rule predicted.
+
+### Seal, kits and the nextpnr replay
+
+**B5 (producer side).** The seal's `ram_clock.clocks[1]` has a 9.167 ns
+phase from the same 300 MHz VCO (M=12, N=2), matching Quartus: **pass**.
+
+**B6. Seal: pass.** `make build-fes-ramtest-100` at `b9820c136`, first-pass
+over the 8 seeds: seed 2 missed (memory 98.33 MHz), seed 6 sealed.
+
+| seed | memory | pixel | capture | result |
+|---|---|---|---|---|
+| 6 | **100.84** | **78.33** | **223.51** | **pass, sealed** |
+
+BUILD_ID `1cfd100b57c29d8dfc51c6707d039369`, package
+`4696b58a9594f6970f5ae4b3a7f94c39c8cefe35a3161441e7c0644ceca47de5`, `core.rbf`
+`b005861a…`. Its pad evidence: 38 pads, 22 `MISTRAL_SDROUT` and 16
+`MISTRAL_SDRIO` (`seal-build-summary.json`).
+
+**B7. Kits.** Kit B: byte preflight 0x80 cases / 0x200 reads, full scan six
+patterns through `03ffffff` with `ERR 00000000`, HPS DDR ports 0-2 PASS
+([frame](kitB-4696b58a-pass.png)). SDRAM latency 12 clocks first word, 222
+for the line's last, as before this slice. Kit B restored: same boot,
+baseline image 179affbb and bundle 81dbb68f, idle, lease free, usb-storage
+quirk present. Receipts: `~/fes-hil/fes-sdram-s2-hil/ramtest-kitB-20261130T214503Z/`.
+Kit A: pending (claimed by another agent when Kit B ran).
+
+**B8. nextpnr replay of the seal (reported).** `replay_pad_seal.py`, the
+`replay_sealed.py` method with the fork's registered-pad profile on all 16
+DQ pads as well as `SDRAM_CLK`, so each read is timed at the pad with its
+buffer. Byte-identical in every run; the baseline reproduces the seal's
+Fmax (`replay/receipt.json`).
+
+| View | Read setup | Read hold | Round trip tolerated |
+| --- | ---: | ---: | --- |
+| Under the model (clock early bound zero) | +0.691 | −1.596 | none |
+| Clock early bound = late bound (outside the model) | +0.691 | +3.950 | −3.950 to 0.691 |
+
+The forwarded clock reaches its pad 1.244 to 6.790 ns after the falling edge
+here, with the profile's declared 30 pF load; on the Quartus fit, with no
+board load, the slow 100C arrival is 5.469 ns. That 1.3 ns is in the clock's
+path to the chip, so the nextpnr view puts the read's setup limit about
+0.74 ns tighter than Quartus (0.691 against 1.427 ns of round trip at the
+slow corner). The addon's real clock load is not known, so neither view is
+the board. With the declared 0.2 to 1.4 ns round trip, the Quartus view
+closes at every corner and the nextpnr view, with its 30 pF clock load,
+closes only up to 0.69 ns.
