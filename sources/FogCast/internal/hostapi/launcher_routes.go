@@ -207,11 +207,14 @@ func launcherOperation(method, path string) bool {
 	if (method == http.MethodPut || method == http.MethodDelete) && launcherCoreEntryPath(path) {
 		return true
 	}
-	if method == http.MethodPut && launcherTargetCoreSelectionPath(path) {
+	if (method == http.MethodPut || method == http.MethodDelete) && launcherTargetCoreSelectionPath(path) {
+		return true
+	}
+	if method == http.MethodDelete && launcherTargetCorePackagePath(path) {
 		return true
 	}
 	switch method + " " + path {
-	case "GET /api/v1/core-catalog", "POST /api/v1/core-catalog/install", "POST /api/v1/core-catalog/entries", "POST /api/v1/library/atari-st-disks", "GET /api/v1/core-expansions", "POST /api/v1/core-expansions", "GET /api/v1/library/firmware/bundled", "GET /api/v1/kit/software/releases", "GET /api/v1/games", "GET /api/v1/games/window", "GET /api/v1/platforms", "GET /api/v1/health", "GET /api/v1/launcher/kit-lease", "GET /api/v1/status", "GET /api/v1/session", "GET /api/v1/session/input", "GET /api/v1/library/attract", "GET /api/v1/library/cache", "GET /api/v1/library/collections", "GET /api/v1/library/core-entries", "GET /api/v1/library/facets", "GET /api/v1/library/hardware", "GET /api/v1/library/titles", "GET /api/v1/library/zx81-tapes", "GET /api/v1/core-packages", "POST /api/v1/core-packages", "POST /api/v1/core-packages/with-video-parts", "GET /api/v1/target/capabilities", "GET /api/v1/target/core-selections", "GET /api/v1/mesh/content/source", "GET /api/v1/mesh/content/object", "POST /api/v1/session/launch", "POST /api/v1/session/stop", "POST /api/v1/core-media", "POST /api/v1/library/core-entries":
+	case "GET /api/v1/core-catalog", "POST /api/v1/core-catalog/install", "POST /api/v1/core-catalog/entries", "POST /api/v1/library/atari-st-disks", "GET /api/v1/core-expansions", "POST /api/v1/core-expansions", "GET /api/v1/library/firmware/bundled", "GET /api/v1/kit/software/releases", "GET /api/v1/games", "GET /api/v1/games/window", "GET /api/v1/platforms", "GET /api/v1/health", "GET /api/v1/launcher/kit-lease", "GET /api/v1/status", "GET /api/v1/session", "GET /api/v1/session/input", "GET /api/v1/library/attract", "GET /api/v1/library/cache", "GET /api/v1/library/collections", "GET /api/v1/library/core-entries", "GET /api/v1/library/facets", "GET /api/v1/library/hardware", "GET /api/v1/library/titles", "GET /api/v1/library/zx81-tapes", "GET /api/v1/core-packages", "POST /api/v1/core-packages", "POST /api/v1/core-packages/with-video-parts", "POST /api/v1/target/core-packages/prune", "GET /api/v1/target/capabilities", "GET /api/v1/target/core-selections", "GET /api/v1/mesh/content/source", "GET /api/v1/mesh/content/object", "POST /api/v1/session/launch", "POST /api/v1/session/stop", "POST /api/v1/core-media", "POST /api/v1/library/core-entries":
 		return true
 	}
 	return method == http.MethodGet && (launcherArtworkPath(path) || launcherPresentationGamePath(path) || launcherGamePath(path) || launcherCoreEntryPath(path) || launcherCorePackageReadPath(path) || launcherROMSelectionPath(path) || launcherExpansionReadPath(path) || launcherCoreCatalogSetupPath(path))
@@ -262,6 +265,23 @@ func launcherTargetCoreSelectionPath(path string) bool {
 	}
 	coreID := path[len(prefix):]
 	return coreID != "" && !strings.Contains(coreID, "/") && kitCoreIDRE.MatchString(coreID)
+}
+
+func launcherTargetCorePackagePath(path string) bool {
+	const prefix = "/api/v1/target/core-packages/"
+	if !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	id := path[len(prefix):]
+	if len(id) != 64 {
+		return false
+	}
+	for _, ch := range id {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // launcherCorePackageReadPath admits only the installed package descriptor and

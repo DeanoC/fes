@@ -74,6 +74,10 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 	})
 
 	var gotMultipart, gotSelected atomic.Bool
+	var pongSelected atomic.Bool
+	pongSelected.Store(true)
+	var deleteMode atomic.Int32 // 0=ok, 1=in_use, 2=not_found
+	var deletedPkg atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if code := statusCode.Load(); code != http.StatusOK && r.URL.Path == "/api/v1/target/capabilities" {
 			http.Error(w, "unavailable", int(code))
@@ -89,9 +93,37 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/core-entries":
 			_ = json.NewEncoder(w).Encode(map[string]any{"entries": []any{}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/target/core-selections":
-			_ = json.NewEncoder(w).Encode(map[string]any{"selections": []protocol.KitCoreSelection{
-				{CoreID: "fes.pong", PackageID: pkgSel},
-			}})
+			sels := []protocol.KitCoreSelection{}
+			if pongSelected.Load() {
+				sels = append(sels, protocol.KitCoreSelection{CoreID: "fes.pong", PackageID: pkgSel})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"selections": sels})
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/target/core-selections/fes.pong":
+			var req protocol.KitCoreDeselectRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.ExpectedPackageID != pkgSel || !pongSelected.Swap(false) {
+				http.Error(w, "conflict", http.StatusConflict)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(protocol.KitCoreDeselectResult{CoreID: "fes.pong", Removed: true})
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/target/core-packages/"+pkgSel:
+			switch deleteMode.Load() {
+			case 1:
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{
+					"code":    string(protocol.CodeCorePackageInUse),
+					"message": "core package is currently in use",
+				}})
+			case 2:
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{
+					"code":    string(protocol.CodeCorePackageNotFound),
+					"message": "core package is not installed",
+				}})
+			default:
+				deletedPkg.Store(true)
+				w.WriteHeader(http.StatusNoContent)
+			}
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/core-packages/with-video-parts":
 			_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil {
@@ -293,6 +325,38 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 	}
 	if de10ByID["fes.bad-iface-ver"] != string(corecatalog.CompatIncompatibleRuntime) {
 		t.Fatalf("expected interface version 2.0 vs 1.0 mismatch to be incompatible, got %q", de10ByID["fes.bad-iface-ver"])
+	}
+	if !snapDE10.CanRemoveCore {
+		t.Fatal("expected CanRemoveCore == true on Tenfoot catalog adapter")
+	}
+
+	// Removing fes.pong deselects + deletes on target and clears Installed even while host CoreLibrary retains pkgOld.
+	if err := app2.catalogSvc.RemoveCore(context.Background(), "fes.pong"); err != nil {
+		t.Fatalf("RemoveCore(fes.pong): %v", err)
+	}
+	if !deletedPkg.Load() {
+		t.Fatal("expected DeleteTargetCorePackage RPC to execute")
+	}
+	snapAfterRemove, err := app2.catalogSvc.Snapshot(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Snapshot after remove: %v", err)
+	}
+	for _, c := range snapAfterRemove.Cores {
+		if c.CoreID == "fes.pong" && c.Installed {
+			t.Fatalf("expected fes.pong Installed=false after target removal even with host pkgOld, got %+v", c)
+		}
+	}
+
+	// Verify CORE_PACKAGE_IN_USE yields an actionable error and CORE_PACKAGE_NOT_FOUND succeeds idempotently.
+	pongSelected.Store(true)
+	deleteMode.Store(1)
+	if err := app2.catalogSvc.RemoveCore(context.Background(), "fes.pong"); err == nil || !strings.Contains(err.Error(), "stop the running core") {
+		t.Fatalf("expected actionable CORE_PACKAGE_IN_USE error, got %v", err)
+	}
+	pongSelected.Store(true)
+	deleteMode.Store(2)
+	if err := app2.catalogSvc.RemoveCore(context.Background(), "fes.pong"); err != nil {
+		t.Fatalf("expected CORE_PACKAGE_NOT_FOUND to be idempotent, got %v", err)
 	}
 
 	statusCode.Store(http.StatusServiceUnavailable)

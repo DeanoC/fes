@@ -355,7 +355,9 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			a.routes.ServeHTTP(w, r)
 			return
 		}
-		if r.Method == http.MethodPut && launcherTargetCoreSelectionPath(r.URL.Path) {
+		if ((r.Method == http.MethodPut || r.Method == http.MethodDelete) && launcherTargetCoreSelectionPath(r.URL.Path)) ||
+			(r.Method == http.MethodDelete && launcherTargetCorePackagePath(r.URL.Path)) ||
+			(r.Method == http.MethodPost && r.URL.Path == "/api/v1/target/core-packages/prune") {
 			ctx := fogcast.WithPairedTarget(r.Context(), headerID)
 			if name != "" {
 				ctx = fogcast.WithSessionTarget(ctx, name)

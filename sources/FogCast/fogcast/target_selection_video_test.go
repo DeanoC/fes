@@ -186,6 +186,73 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 			selectedOnTarget[cID] = req.PackageID
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(protocol.KitCoreSelection{CoreID: cID, PackageID: req.PackageID})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/core-selections/"):
+			cID := strings.TrimPrefix(r.URL.Path, "/v1/core-selections/")
+			var req protocol.KitCoreDeselectRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			cur, ok := selectedOnTarget[cID]
+			if !ok {
+				mu.Unlock()
+				if req.ExpectedPackageID != "" {
+					http.Error(w, "selection conflict", http.StatusConflict)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(protocol.KitCoreDeselectResult{CoreID: cID, Removed: false})
+				return
+			}
+			if cur != req.ExpectedPackageID {
+				mu.Unlock()
+				http.Error(w, "selection conflict", http.StatusConflict)
+				return
+			}
+			delete(selectedOnTarget, cID)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(protocol.KitCoreDeselectResult{CoreID: cID, Removed: true})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/core-packages/"):
+			pID := strings.TrimPrefix(r.URL.Path, "/v1/core-packages/")
+			mu.Lock()
+			inUse := false
+			for _, sel := range selectedOnTarget {
+				if sel == pID {
+					inUse = true
+					break
+				}
+			}
+			if inUse {
+				mu.Unlock()
+				http.Error(w, "selected", http.StatusConflict)
+				return
+			}
+			if !installedOnTarget[pID] {
+				mu.Unlock()
+				http.Error(w, "missing", http.StatusNotFound)
+				return
+			}
+			delete(installedOnTarget, pID)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/core-packages/prune":
+			mu.Lock()
+			var pruned []string
+			for id := range installedOnTarget {
+				isSel := false
+				for _, sel := range selectedOnTarget {
+					if sel == id {
+						isSel = true
+						break
+					}
+				}
+				if !isSel {
+					delete(installedOnTarget, id)
+					pruned = append(pruned, id)
+				}
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(protocol.KitCorePruneResult{RemovedPackageIDs: pruned})
 		default:
 			http.NotFound(w, r)
 		}
@@ -227,6 +294,30 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 	gotSels, err := s.TargetCoreSelections(ctx)
 	if err != nil || len(gotSels) != 1 || gotSels[0].PackageID != pkgID2 {
 		t.Fatalf("TargetCoreSelections = %+v, err=%v", gotSels, err)
+	}
+
+	// Removing a still-selected package fails; pruning removes only unselected pkgID.
+	if err := s.RemoveTargetCorePackage(ctx, pkgID2); err == nil {
+		t.Fatal("expected removing selected package to fail")
+	}
+	pruned, err := s.PruneTargetCorePackages(ctx)
+	if err != nil || len(pruned.RemovedPackageIDs) != 1 || pruned.RemovedPackageIDs[0] != pkgID {
+		t.Fatalf("PruneTargetCorePackages = %+v, err=%v", pruned, err)
+	}
+
+	// Deselect with matching expectedPackageID allows RemoveTargetCorePackage(pkgID2).
+	if _, err := s.DeselectTargetCorePackage(ctx, "Bad Core!", pkgID2); err == nil {
+		t.Fatal("expected invalid coreID error")
+	}
+	if err := s.RemoveTargetCorePackage(ctx, "not-a-digest"); err == nil {
+		t.Fatal("expected invalid packageID error")
+	}
+	desel, err := s.DeselectTargetCorePackage(ctx, coreID, pkgID2)
+	if err != nil || !desel.Removed {
+		t.Fatalf("DeselectTargetCorePackage = %+v, err=%v", desel, err)
+	}
+	if err := s.RemoveTargetCorePackage(ctx, pkgID2); err != nil {
+		t.Fatalf("RemoveTargetCorePackage(pkgID2): %v", err)
 	}
 }
 
