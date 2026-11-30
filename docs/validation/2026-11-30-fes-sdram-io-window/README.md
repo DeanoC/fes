@@ -243,3 +243,8 @@ above are used from those runs.
 - Neither flow establishes the read window at all corners. The nextpnr
   result rests on an assumption outside the model, and its hold margin is
   thin.
+
+## Next
+
+The plan for setting the read capture from timing on both flows is in
+[capture-plan.md](capture-plan.md).
