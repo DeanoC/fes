@@ -27,7 +27,12 @@ GPU_CPU_FALLBACK_MARKERS = (
 )
 
 
+_facade = None
+
+
 def _gl():
+    if _facade is not None:
+        return _facade
     name = __package__ + '.gpu_lease' if __package__ else 'gpu_lease'
     mod = sys.modules.get(name)
     return mod if mod is not None else sys.modules[__name__]

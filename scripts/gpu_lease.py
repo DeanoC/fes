@@ -18,6 +18,8 @@ separate queue that is served only after every runnable main-queue ticket.
 """
 import argparse
 import getpass
+import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -25,298 +27,195 @@ import shlex
 import sys
 import time
 
-if __package__:
-    from .gpu_lease_exec import (
-        ACQUIRE_RE,
-        EXPECTED_BACKEND,
-        GPU_BACKEND_READY_RE,
-        GPU_CPU_FALLBACK_MARKERS,
-        GPU_MONITOR_INTERVAL,
-        GpuRouteOutput,
-        PHASE_REPLY_TIMEOUT,
-        PHASE_REQUEST_LIMIT,
-        PhaseConnection,
-        YIELDING_OWNERS,
-        acquire_job_slot,
-        child_env,
-        drain_route_output,
-        exec_command,
-        execute,
-        execute_phase_lease,
-        job_slot_directory,
-        phase_child_env,
-        route_status,
-    )
-    from .gpu_lease_platform import (
-        APPLE_CLIENT_DISCOVERY_WINDOW,
-        APPLE_CLIENT_POLL,
-        CTL_KERN,
-        DARWIN,
-        DEFAULT_JOB_SLOTS,
-        ID_RE,
-        IOUSERCLIENT_CREATOR_RE,
-        KERN_ARGMAX,
-        KERN_PROCARGS2,
-        KFD_NODES,
-        MAXCOMLEN,
-        MAXPATHLEN,
-        MAX_JOB_SLOTS,
-        MFSTYPENAMELEN,
-        MNT_LOCAL,
-        NVIDIA_RE,
-        PROC_PIDTBSDINFO,
-        PROC_PPID_ONLY,
-        PROC_ROOT,
-        ROCM_RE,
-        VENDORS,
-        _apple_accelerator_cache,
-        _darwin_libc,
-        apple_accelerators,
-        apple_device_names,
-        apple_gpu_clients,
-        darwin_bsdinfo,
-        darwin_child_pids,
-        darwin_libc,
-        darwin_process_args,
-        darwin_process_starttime,
-        darwin_statfs,
-        detect_amd_ids,
-        detect_apple_ids,
-        detect_nvidia_ids,
-        gpu_device_path,
-        id_key,
-        ids_from_kfd_nodes,
-        ids_from_kfd_sysfs,
-        job_slot_cap,
-        metal_device_name,
-        nextpnr_requires_gpu,
-        owner_cap,
-        parse_id_list,
-        parse_ioreg_accelerators,
-        parse_kfd_properties,
-        parse_nvidia_smi_l,
-        parse_rocm_smi,
-        process_cmdline,
-        process_cmdline_args,
-        process_fd_targets,
-        process_starttime,
-        process_tree_fd_targets,
-        process_tree_has_nextpnr,
-        process_tree_nextpnr_fd_targets,
-        process_tree_pids,
-        process_tree_requires_gpu,
-        process_tree_uses_gpu,
-        render_nodes_from_kfd_nodes,
-        render_nodes_from_kfd_sysfs,
-        resolve_inventory,
-        run_tool,
-        unique,
-        vendor_mask_variable,
-    )
-    from .gpu_lease_store import (
-        COMMAND_ARGUMENT_COUNT,
-        COMMAND_ARGUMENT_LIMIT,
-        DEFAULT_LEASE_DIR,
-        METADATA_LIMIT,
-        POLL_INITIAL,
-        POLL_MAX,
-        PRIVATE_DIR_MODE,
-        PRIVATE_FILE_MODE,
-        QUEUE,
-        REMOTE_FILESYSTEMS,
-        SECRET_ARGUMENT,
-        URL_USERINFO,
-        YIELD_QUEUE,
-        acquire,
-        assert_local_filesystem,
-        attempt,
-        create_private_dir,
-        earlier_ticket_gpu_ids,
-        enqueue,
-        ensure_lease_dir,
-        ensure_private_subdir,
-        existing_ancestor,
-        held_by_owner,
-        iter_tickets,
-        job_report,
-        known_gpu_ids,
-        lease_path,
-        lock_gpus,
-        mode_of,
-        mount_fstype,
-        next_seq,
-        open_private,
-        public_held,
-        public_ticket,
-        quiet_unlink,
-        read_fd_json,
-        read_holder,
-        read_json,
-        read_lease_state,
-        read_mounts,
-        redact_command,
-        release,
-        report,
-        restrict_path,
-        slot_jobs,
-        string_list,
-        ticket_blocked_by_own_cap,
-        ticket_cap,
-        ticket_eligible_ids,
-        ticket_live,
-        try_lock,
-        unescape_mount,
-        valid_ticket,
-        with_state_lock,
-        write_atomic,
-        write_fd_json,
-    )
-else:
-    from gpu_lease_exec import (
-        ACQUIRE_RE,
-        EXPECTED_BACKEND,
-        GPU_BACKEND_READY_RE,
-        GPU_CPU_FALLBACK_MARKERS,
-        GPU_MONITOR_INTERVAL,
-        GpuRouteOutput,
-        PHASE_REPLY_TIMEOUT,
-        PHASE_REQUEST_LIMIT,
-        PhaseConnection,
-        YIELDING_OWNERS,
-        acquire_job_slot,
-        child_env,
-        drain_route_output,
-        exec_command,
-        execute,
-        execute_phase_lease,
-        job_slot_directory,
-        phase_child_env,
-        route_status,
-    )
-    from gpu_lease_platform import (
-        APPLE_CLIENT_DISCOVERY_WINDOW,
-        APPLE_CLIENT_POLL,
-        CTL_KERN,
-        DARWIN,
-        DEFAULT_JOB_SLOTS,
-        ID_RE,
-        IOUSERCLIENT_CREATOR_RE,
-        KERN_ARGMAX,
-        KERN_PROCARGS2,
-        KFD_NODES,
-        MAXCOMLEN,
-        MAXPATHLEN,
-        MAX_JOB_SLOTS,
-        MFSTYPENAMELEN,
-        MNT_LOCAL,
-        NVIDIA_RE,
-        PROC_PIDTBSDINFO,
-        PROC_PPID_ONLY,
-        PROC_ROOT,
-        ROCM_RE,
-        VENDORS,
-        _apple_accelerator_cache,
-        _darwin_libc,
-        apple_accelerators,
-        apple_device_names,
-        apple_gpu_clients,
-        darwin_bsdinfo,
-        darwin_child_pids,
-        darwin_libc,
-        darwin_process_args,
-        darwin_process_starttime,
-        darwin_statfs,
-        detect_amd_ids,
-        detect_apple_ids,
-        detect_nvidia_ids,
-        gpu_device_path,
-        id_key,
-        ids_from_kfd_nodes,
-        ids_from_kfd_sysfs,
-        job_slot_cap,
-        metal_device_name,
-        nextpnr_requires_gpu,
-        owner_cap,
-        parse_id_list,
-        parse_ioreg_accelerators,
-        parse_kfd_properties,
-        parse_nvidia_smi_l,
-        parse_rocm_smi,
-        process_cmdline,
-        process_cmdline_args,
-        process_fd_targets,
-        process_starttime,
-        process_tree_fd_targets,
-        process_tree_has_nextpnr,
-        process_tree_nextpnr_fd_targets,
-        process_tree_pids,
-        process_tree_requires_gpu,
-        process_tree_uses_gpu,
-        render_nodes_from_kfd_nodes,
-        render_nodes_from_kfd_sysfs,
-        resolve_inventory,
-        run_tool,
-        unique,
-        vendor_mask_variable,
-    )
-    from gpu_lease_store import (
-        COMMAND_ARGUMENT_COUNT,
-        COMMAND_ARGUMENT_LIMIT,
-        DEFAULT_LEASE_DIR,
-        METADATA_LIMIT,
-        POLL_INITIAL,
-        POLL_MAX,
-        PRIVATE_DIR_MODE,
-        PRIVATE_FILE_MODE,
-        QUEUE,
-        REMOTE_FILESYSTEMS,
-        SECRET_ARGUMENT,
-        URL_USERINFO,
-        YIELD_QUEUE,
-        acquire,
-        assert_local_filesystem,
-        attempt,
-        create_private_dir,
-        earlier_ticket_gpu_ids,
-        enqueue,
-        ensure_lease_dir,
-        ensure_private_subdir,
-        existing_ancestor,
-        held_by_owner,
-        iter_tickets,
-        job_report,
-        known_gpu_ids,
-        lease_path,
-        lock_gpus,
-        mode_of,
-        mount_fstype,
-        next_seq,
-        open_private,
-        public_held,
-        public_ticket,
-        quiet_unlink,
-        read_fd_json,
-        read_holder,
-        read_json,
-        read_lease_state,
-        read_mounts,
-        redact_command,
-        release,
-        report,
-        restrict_path,
-        slot_jobs,
-        string_list,
-        ticket_blocked_by_own_cap,
-        ticket_cap,
-        ticket_eligible_ids,
-        ticket_live,
-        try_lock,
-        unescape_mount,
-        valid_ticket,
-        with_state_lock,
-        write_atomic,
-        write_fd_json,
-    )
+
+class _GlobalsProxy:
+    """Expose a file-loaded module's globals when sys.modules lacks its name."""
+
+    def __init__(self, namespace):
+        object.__setattr__(self, '_ns', namespace)
+
+    def __getattr__(self, name):
+        try:
+            return object.__getattribute__(self, '_ns')[name]
+        except KeyError as error:
+            raise AttributeError(name) from error
+
+    def __setattr__(self, name, value):
+        object.__getattribute__(self, '_ns')[name] = value
+
+
+_FACADE = sys.modules.get(__name__) or _GlobalsProxy(globals())
+
+
+def _load_sibling(name):
+    if __package__:
+        mod = importlib.import_module('.' + name, __package__)
+    elif __name__ == 'gpu_lease':
+        try:
+            mod = importlib.import_module(name)
+        except ModuleNotFoundError:
+            path = Path(__file__).resolve().parent / (name + '.py')
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+    else:
+        mod_name = f'{__name__}__{name}'
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            path = Path(__file__).resolve().parent / (name + '.py')
+            spec = importlib.util.spec_from_file_location(mod_name, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+    mod._facade = _FACADE
+    return mod
+
+
+_exec_mod = _load_sibling('gpu_lease_exec')
+_platform_mod = _load_sibling('gpu_lease_platform')
+_store_mod = _load_sibling('gpu_lease_store')
+
+ACQUIRE_RE = _exec_mod.ACQUIRE_RE
+EXPECTED_BACKEND = _exec_mod.EXPECTED_BACKEND
+GPU_BACKEND_READY_RE = _exec_mod.GPU_BACKEND_READY_RE
+GPU_CPU_FALLBACK_MARKERS = _exec_mod.GPU_CPU_FALLBACK_MARKERS
+GPU_MONITOR_INTERVAL = _exec_mod.GPU_MONITOR_INTERVAL
+GpuRouteOutput = _exec_mod.GpuRouteOutput
+PHASE_REPLY_TIMEOUT = _exec_mod.PHASE_REPLY_TIMEOUT
+PHASE_REQUEST_LIMIT = _exec_mod.PHASE_REQUEST_LIMIT
+PhaseConnection = _exec_mod.PhaseConnection
+YIELDING_OWNERS = _exec_mod.YIELDING_OWNERS
+acquire_job_slot = _exec_mod.acquire_job_slot
+child_env = _exec_mod.child_env
+drain_route_output = _exec_mod.drain_route_output
+exec_command = _exec_mod.exec_command
+execute = _exec_mod.execute
+execute_phase_lease = _exec_mod.execute_phase_lease
+job_slot_directory = _exec_mod.job_slot_directory
+phase_child_env = _exec_mod.phase_child_env
+route_status = _exec_mod.route_status
+
+APPLE_CLIENT_DISCOVERY_WINDOW = _platform_mod.APPLE_CLIENT_DISCOVERY_WINDOW
+APPLE_CLIENT_POLL = _platform_mod.APPLE_CLIENT_POLL
+CTL_KERN = _platform_mod.CTL_KERN
+DARWIN = _platform_mod.DARWIN
+DEFAULT_JOB_SLOTS = _platform_mod.DEFAULT_JOB_SLOTS
+ID_RE = _platform_mod.ID_RE
+IOUSERCLIENT_CREATOR_RE = _platform_mod.IOUSERCLIENT_CREATOR_RE
+KERN_ARGMAX = _platform_mod.KERN_ARGMAX
+KERN_PROCARGS2 = _platform_mod.KERN_PROCARGS2
+KFD_NODES = _platform_mod.KFD_NODES
+MAXCOMLEN = _platform_mod.MAXCOMLEN
+MAXPATHLEN = _platform_mod.MAXPATHLEN
+MAX_JOB_SLOTS = _platform_mod.MAX_JOB_SLOTS
+MFSTYPENAMELEN = _platform_mod.MFSTYPENAMELEN
+MNT_LOCAL = _platform_mod.MNT_LOCAL
+NVIDIA_RE = _platform_mod.NVIDIA_RE
+PROC_PIDTBSDINFO = _platform_mod.PROC_PIDTBSDINFO
+PROC_PPID_ONLY = _platform_mod.PROC_PPID_ONLY
+PROC_ROOT = _platform_mod.PROC_ROOT
+ROCM_RE = _platform_mod.ROCM_RE
+VENDORS = _platform_mod.VENDORS
+_apple_accelerator_cache = _platform_mod._apple_accelerator_cache
+_darwin_libc = _platform_mod._darwin_libc
+apple_accelerators = _platform_mod.apple_accelerators
+apple_device_names = _platform_mod.apple_device_names
+apple_gpu_clients = _platform_mod.apple_gpu_clients
+darwin_bsdinfo = _platform_mod.darwin_bsdinfo
+darwin_child_pids = _platform_mod.darwin_child_pids
+darwin_libc = _platform_mod.darwin_libc
+darwin_process_args = _platform_mod.darwin_process_args
+darwin_process_starttime = _platform_mod.darwin_process_starttime
+darwin_statfs = _platform_mod.darwin_statfs
+detect_amd_ids = _platform_mod.detect_amd_ids
+detect_apple_ids = _platform_mod.detect_apple_ids
+detect_nvidia_ids = _platform_mod.detect_nvidia_ids
+gpu_device_path = _platform_mod.gpu_device_path
+id_key = _platform_mod.id_key
+ids_from_kfd_nodes = _platform_mod.ids_from_kfd_nodes
+ids_from_kfd_sysfs = _platform_mod.ids_from_kfd_sysfs
+job_slot_cap = _platform_mod.job_slot_cap
+metal_device_name = _platform_mod.metal_device_name
+nextpnr_requires_gpu = _platform_mod.nextpnr_requires_gpu
+owner_cap = _platform_mod.owner_cap
+parse_id_list = _platform_mod.parse_id_list
+parse_ioreg_accelerators = _platform_mod.parse_ioreg_accelerators
+parse_kfd_properties = _platform_mod.parse_kfd_properties
+parse_nvidia_smi_l = _platform_mod.parse_nvidia_smi_l
+parse_rocm_smi = _platform_mod.parse_rocm_smi
+process_cmdline = _platform_mod.process_cmdline
+process_cmdline_args = _platform_mod.process_cmdline_args
+process_fd_targets = _platform_mod.process_fd_targets
+process_starttime = _platform_mod.process_starttime
+process_tree_fd_targets = _platform_mod.process_tree_fd_targets
+process_tree_has_nextpnr = _platform_mod.process_tree_has_nextpnr
+process_tree_nextpnr_fd_targets = _platform_mod.process_tree_nextpnr_fd_targets
+process_tree_pids = _platform_mod.process_tree_pids
+process_tree_requires_gpu = _platform_mod.process_tree_requires_gpu
+process_tree_uses_gpu = _platform_mod.process_tree_uses_gpu
+render_nodes_from_kfd_nodes = _platform_mod.render_nodes_from_kfd_nodes
+render_nodes_from_kfd_sysfs = _platform_mod.render_nodes_from_kfd_sysfs
+resolve_inventory = _platform_mod.resolve_inventory
+run_tool = _platform_mod.run_tool
+unique = _platform_mod.unique
+vendor_mask_variable = _platform_mod.vendor_mask_variable
+
+COMMAND_ARGUMENT_COUNT = _store_mod.COMMAND_ARGUMENT_COUNT
+COMMAND_ARGUMENT_LIMIT = _store_mod.COMMAND_ARGUMENT_LIMIT
+DEFAULT_LEASE_DIR = _store_mod.DEFAULT_LEASE_DIR
+METADATA_LIMIT = _store_mod.METADATA_LIMIT
+POLL_INITIAL = _store_mod.POLL_INITIAL
+POLL_MAX = _store_mod.POLL_MAX
+PRIVATE_DIR_MODE = _store_mod.PRIVATE_DIR_MODE
+PRIVATE_FILE_MODE = _store_mod.PRIVATE_FILE_MODE
+QUEUE = _store_mod.QUEUE
+REMOTE_FILESYSTEMS = _store_mod.REMOTE_FILESYSTEMS
+SECRET_ARGUMENT = _store_mod.SECRET_ARGUMENT
+URL_USERINFO = _store_mod.URL_USERINFO
+YIELD_QUEUE = _store_mod.YIELD_QUEUE
+acquire = _store_mod.acquire
+assert_local_filesystem = _store_mod.assert_local_filesystem
+attempt = _store_mod.attempt
+create_private_dir = _store_mod.create_private_dir
+earlier_ticket_gpu_ids = _store_mod.earlier_ticket_gpu_ids
+enqueue = _store_mod.enqueue
+ensure_lease_dir = _store_mod.ensure_lease_dir
+ensure_private_subdir = _store_mod.ensure_private_subdir
+existing_ancestor = _store_mod.existing_ancestor
+held_by_owner = _store_mod.held_by_owner
+iter_tickets = _store_mod.iter_tickets
+job_report = _store_mod.job_report
+known_gpu_ids = _store_mod.known_gpu_ids
+lease_path = _store_mod.lease_path
+lock_gpus = _store_mod.lock_gpus
+mode_of = _store_mod.mode_of
+mount_fstype = _store_mod.mount_fstype
+next_seq = _store_mod.next_seq
+open_private = _store_mod.open_private
+public_held = _store_mod.public_held
+public_ticket = _store_mod.public_ticket
+quiet_unlink = _store_mod.quiet_unlink
+read_fd_json = _store_mod.read_fd_json
+read_holder = _store_mod.read_holder
+read_json = _store_mod.read_json
+read_lease_state = _store_mod.read_lease_state
+read_mounts = _store_mod.read_mounts
+redact_command = _store_mod.redact_command
+release = _store_mod.release
+report = _store_mod.report
+restrict_path = _store_mod.restrict_path
+slot_jobs = _store_mod.slot_jobs
+string_list = _store_mod.string_list
+ticket_blocked_by_own_cap = _store_mod.ticket_blocked_by_own_cap
+ticket_cap = _store_mod.ticket_cap
+ticket_eligible_ids = _store_mod.ticket_eligible_ids
+ticket_live = _store_mod.ticket_live
+try_lock = _store_mod.try_lock
+unescape_mount = _store_mod.unescape_mount
+valid_ticket = _store_mod.valid_ticket
+with_state_lock = _store_mod.with_state_lock
+write_atomic = _store_mod.write_atomic
+write_fd_json = _store_mod.write_fd_json
 
 RUN_HELP = """\
 Hold a shared GPU lease and exec a command.
