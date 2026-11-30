@@ -31,6 +31,18 @@ class Fixtures(unittest.TestCase):
         nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
         self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
 
+    def test_zx80_o_layout(self):
+        data = conf.zx80_o("FES TAPE OK")
+        vars_, e_line = struct.unpack_from("<HH", data, 0x08)
+        self.assertEqual(0x4000 + len(data), e_line)
+        self.assertEqual(vars_ + 1, e_line)
+        self.assertEqual(data[-1], 0x80)
+        self.assertEqual(struct.unpack_from("<H", data, 0x04)[0], e_line, "P_PTR is the edit line")
+        program = data[0x28:vars_ - 0x4000]
+        self.assertEqual(program, b"\x00\x01\xfe" + conf.zx81_text("FES TAPE OK") + b"\x76")
+        self.assertEqual(data[0], 0xFF, "no report pending")
+        self.assertEqual(struct.unpack_from("<H", data, 0x02)[0], 0xFFFE, "a command, not a running line")
+
     def test_zx81_text_rejects_unmapped(self):
         with self.assertRaises(ValueError):
             conf.zx81_text("OK!")
@@ -55,6 +67,153 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(body[0], 0xFF)
         # 10 PRINT "FES TAPE OK": BEEP 2,9
         self.assertIn(b'\xF5"FES TAPE OK":\xD7' + b"2\x0E\x00\x00\x02\x00\x00," + b"9\x0E\x00\x00\x09\x00\x00\x0D", body)
+
+    def test_spectrum_tzx_and_pzx_carry_the_tap_blocks(self):
+        blocks = conf.spectrum_program_blocks("FES TAPE OK")
+        tap = conf.spectrum_tap("FES TAPE OK")
+        self.assertEqual(b"".join(struct.pack("<H", len(b)) + b for b in blocks), tap)
+        tzx = conf.spectrum_tzx("FES TAPE OK")
+        self.assertEqual(tzx[:10], b"ZXTape!\x1a\x01\x14")
+        offset, found = 10, []
+        while offset < len(tzx):
+            self.assertEqual(tzx[offset], 0x10)
+            pause, length = struct.unpack_from("<HH", tzx, offset + 1)
+            self.assertEqual(pause, 1000)
+            found.append(tzx[offset + 5:offset + 5 + length])
+            offset += 5 + length
+        self.assertEqual(found, blocks)
+        pzx = conf.spectrum_pzx("FES TAPE OK")
+        offset, tags, data = 0, [], []
+        while offset < len(pzx):
+            tag, (size,) = pzx[offset:offset + 4], struct.unpack_from("<I", pzx, offset + 4)
+            body = pzx[offset + 8:offset + 8 + size]
+            tags.append(tag)
+            if tag == b"PULS":
+                pilot, length, sync1, sync2 = struct.unpack("<HHHH", body)
+                self.assertEqual((pilot & 0x7FFF, length, sync1, sync2),
+                                 (8063 if not data else 3223, 2168, 667, 735))
+            if tag == b"DATA":
+                bits, tail, p0, p1, *pulses = struct.unpack_from("<IHBBHHHH", body)
+                block = body[16:]
+                self.assertEqual((bits, tail, p0, p1, pulses), (0x80000000 | 8 * len(block), 945, 2, 2,
+                                                                [855, 855, 1710, 1710]))
+                data.append(block)
+            offset += 8 + size
+        self.assertEqual(tags, [b"PZXT"] + [b"PULS", b"DATA", b"PAUS"] * 2)
+        self.assertEqual(data, blocks)
+
+    def test_spectrum_print_code_draws_with_the_rom_font(self):
+        # Interpret the few Z80 instructions the code uses, with a font whose
+        # glyph bytes are their character codes.
+        def run(mem, pc, sp):
+            r = dict(a=0, b=0, c=0, d=0, e=0, h=0, l=0)
+            ports = []
+            hl = lambda: r["h"] << 8 | r["l"]
+            def put_hl(v):
+                r["h"], r["l"] = v >> 8 & 0xFF, v & 0xFF
+            def rel(o):
+                return o - 256 if o > 127 else o
+            for _ in range(100000):
+                op = mem[pc]
+                if op == 0xF3:
+                    pc += 1
+                elif op in (0x01, 0x11, 0x21):
+                    hi, lo = {0x01: "bc", 0x11: "de", 0x21: "hl"}[op]
+                    r[lo], r[hi] = mem[pc + 1], mem[pc + 2]
+                    pc += 3
+                elif op in (0x3E, 0x06, 0x26):
+                    r[{0x3E: "a", 0x06: "b", 0x26: "h"}[op]] = mem[pc + 1]
+                    pc += 2
+                elif op == 0xED and mem[pc + 1] == 0x79:
+                    ports.append((r["b"] << 8 | r["c"], r["a"]))
+                    pc += 2
+                elif op == 0x7E:
+                    r["a"] = mem[hl()]
+                    pc += 1
+                elif op == 0xB7:
+                    pc += 1
+                elif op == 0x28:
+                    pc += 2 + (rel(mem[pc + 1]) if r["a"] == 0 else 0)
+                elif op == 0x18:
+                    if mem[pc + 1] == 0xFE:
+                        return ports
+                    pc += 2 + rel(mem[pc + 1])
+                elif op in (0xE5, 0xD5):
+                    hi, lo = ("h", "l") if op == 0xE5 else ("d", "e")
+                    sp -= 2
+                    mem[sp], mem[sp + 1] = r[lo], r[hi]
+                    pc += 1
+                elif op in (0xE1, 0xD1):
+                    hi, lo = ("h", "l") if op == 0xE1 else ("d", "e")
+                    r[lo], r[hi] = mem[sp], mem[sp + 1]
+                    sp += 2
+                    pc += 1
+                elif op == 0x6F:
+                    r["l"] = r["a"]
+                    pc += 1
+                elif op == 0x29:
+                    put_hl(hl() * 2)
+                    pc += 1
+                elif op == 0x09:
+                    put_hl(hl() + (r["b"] << 8 | r["c"]))
+                    pc += 1
+                elif op == 0x12:
+                    mem[r["d"] << 8 | r["e"]] = r["a"]
+                    pc += 1
+                elif op == 0x23:
+                    put_hl(hl() + 1)
+                    pc += 1
+                elif op in (0x14, 0x1C):
+                    reg = "d" if op == 0x14 else "e"
+                    r[reg] = (r[reg] + 1) & 0xFF
+                    pc += 1
+                elif op == 0x10:
+                    r["b"] = (r["b"] - 1) & 0xFF
+                    pc += 2 + (rel(mem[pc + 1]) if r["b"] else 0)
+                else:
+                    self.fail(f"opcode {op:#x} at {pc:#x}")
+            self.fail("the code never reached its loop")
+
+        def memory():
+            mem = bytearray(65536)
+            for ch in range(32, 128):
+                mem[0x3D00 + (ch - 32) * 8:0x3D00 + (ch - 31) * 8] = bytes([ch]) * 8
+            return mem
+
+        def row_text(mem):
+            # Character row 10: every pixel line holds the glyph byte.
+            base = 0x4000 | 0x0800 | 2 << 5
+            lines = {bytes(mem[base + (k << 8):base + (k << 8) + 32]) for k in range(8)}
+            self.assertEqual(len(lines), 1)
+            return lines.pop().strip(b"\x00")
+
+        sna = conf.spectrum_sna48("FES SNAPSHOT OK")
+        self.assertEqual(len(sna), 27 + 49152)
+        mem = memory()
+        mem[0x4000:] = sna[27:]
+        (sp,) = struct.unpack_from("<H", sna, 23)
+        pc = mem[sp] | mem[sp + 1] << 8
+        self.assertEqual(run(mem, pc, sp + 2), [(0x1FFD, 0x04), (0x7FFD, 0x10)])
+        self.assertEqual(row_text(mem), b"FES SNAPSHOT OK")
+        for machine, mode, p1ffd in (("128", 4, None), ("plus3", 7, 0x04)):
+            z80 = conf.spectrum_z80(machine, "FES PAGED SNAPSHOT OK")
+            (extra,) = struct.unpack_from("<H", z80, 30)
+            pc, hw, p7ffd = struct.unpack_from("<HBB", z80, 32)
+            self.assertEqual((extra, pc, hw, p7ffd), (55 if p1ffd else 54, 0xC000, mode, 0x17))
+            if p1ffd is not None:
+                self.assertEqual(z80[32 + 54], p1ffd)
+            pages, offset = {}, 32 + extra
+            while offset < len(z80):
+                length, page = struct.unpack_from("<HB", z80, offset)
+                self.assertEqual(length, 0xFFFF)
+                pages[page] = z80[offset + 3:offset + 3 + 16384]
+                offset += 3 + 16384
+            self.assertEqual(sorted(pages), list(range(3, 11)))
+            self.assertEqual(pages[8][0x1800:0x1B00], b"\x38" * 768)
+            mem = memory()
+            mem[0xC000:] = pages[10]  # bank 7, which $7FFD = $17 pages in
+            self.assertEqual(run(mem, 0xC000, 0xBF00), [])
+            self.assertEqual(row_text(mem), b"FES PAGED SNAPSHOT OK")
 
     def test_c64_d64_is_empty_and_formatted(self):
         data = conf.c64_blank_d64()
@@ -208,12 +367,18 @@ class Spec(unittest.TestCase):
         # What each sealed DE25 package declares (fes.media/mouse/audio only).
         declared = {
             "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
-            "fes.spectrum": [audio, "fes.media.spectrum-tape"],
-            "fes.spectrum128": [audio, "fes.media.spectrum-tape"],
+            "fes.ts1000": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.ts1500": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.zx80": [audio, "fes.media.zx81-tape"],
+            "fes.spectrum": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot"],
+            "fes.spectrum128": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot",
+                                "fes.media.spectrum-snapshot-128"],
             "fes.spectrum-plus3": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
-                                   "fes.media.spectrum-disk-plus3"],
+                                   "fes.media.spectrum-disk-plus3", "fes.media.spectrum-snapshot",
+                                   "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3"],
             "fes.pentagon": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
-                             "fes.media.spectrum-disk-trdos"],
+                             "fes.media.spectrum-disk-trdos", "fes.media.spectrum-snapshot",
+                             "fes.media.spectrum-snapshot-128"],
             "fes.c64": [audio, "fes.media.c64-disk"],
             "fes.atari-st": [audio, "fes.mouse.relative", "fes.media.atari-st-floppy",
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
@@ -229,6 +394,31 @@ class Spec(unittest.TestCase):
                                                      spec[core].get("not_applicable")),
                              pending.get(core, []), core)
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
+        self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
+        # The Timex models run the ZX81's steps, SAVE round trip included.
+        self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
+        self.assertIs(spec["fes.ts1500"], spec["fes.zx81"])
+        # The ZX80 has no tape write or SAVE listing; its only API read gets
+        # the entry's current cassette so selecting it remains retryable.
+        zx80_api = [step["api"] for step in spec["fes.zx80"]["steps"] if "api" in step]
+        self.assertEqual(zx80_api, ["/api/v1/library/core-entries/{game}"])
+        self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(step.get("expect", {}))
+                             for step in spec["fes.zx80"]["steps"]))
+        # Live change-tape takes only a ZX81 .p: a ZX80 .o is the entry's
+        # cassette, selected before launch as the tenfoot shelf does.
+        zx80 = [step.get("cli", step.get("media", [""]))[0] for step in spec["fes.zx80"]["steps"]]
+        self.assertNotIn("change-tape", zx80)
+        self.assertIn("core-media-select", zx80)
+
+    def test_same_as_names_one_core_with_its_own_steps(self):
+        steps = [{"name": "a", "keys": ["p"]}]
+        spec = conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}}))
+        self.assertEqual(spec["cores"]["fes.y"]["steps"], steps)
+        for cores in ({"fes.y": {"same_as": "fes.missing"}},
+                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "steps": steps}},
+                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}, "fes.z": {"same_as": "fes.y"}}):
+            with self.subTest(cores=cores), self.assertRaisesRegex(ValueError, "same_as"):
+                conf.load_spec(self.write(cores))
 
     def test_api_step_shape(self):
         for step in ({"name": "a", "api": "http://x/api/v1/session"},
@@ -522,6 +712,32 @@ class Run(unittest.TestCase):
             report = self.run_steps(steps, FakeHost(), [])
         self.assertFalse(report["checks"]["made"]["ok"])
         self.assertIn("no such image", report["checks"]["made"]["detail"])
+
+    def test_zx80_tape_selection_is_idempotent(self):
+        spec = conf.load_spec()["cores"]["fes.zx80"]["steps"]
+        named = {step.get("name"): step for step in spec if step.get("name")}
+        steps = [named[name] for name in ("session_game", "tape_imported",
+                                          "tape_selection_read", "tape_selected")]
+        tape_id = "a" * 64
+        for entry, expected in (({}, "none"), ({"media_id": tape_id}, tape_id)):
+            with self.subTest(current_media=entry):
+                host = FakeHost()
+                host.replies = {"status": {"game_id": "g1"},
+                                "core-media-install": {"media_id": tape_id}}
+                reads = []
+
+                def req(path):
+                    reads.append(path)
+                    return dict(entry)
+
+                host.req = req
+                with mock.patch.dict(conf.FIXTURES,
+                                     {"zx80-fes-tape-ok.o": lambda: b"ZX80 tape fixture"}):
+                    report = self.run_steps(steps, host, [], package_id="pkg")
+                self.assertEqual(report["verdict"], "PASS", report)
+                self.assertEqual(reads, ["/api/v1/library/core-entries/g1"])
+                self.assertIn(("core-media-select", "g1", "pkg", expected, tape_id, "cassette"),
+                              host.calls)
 
     def test_fesbeep_com_plays_the_tone_then_exits(self):
         com = conf.fesbeep_com()

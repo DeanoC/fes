@@ -121,7 +121,7 @@ s=s.replace(old_idle,new_idle,1)
 old_install = '    inst = cli("core-install", "core-install", str(PKG)); pid = inst.get("package_id"); R["package_id"] = pid'
 if old_install not in s: raise SystemExit('HIL smoke install declaration changed')
 s=s.replace(old_install, '    ramtest_deadline = time.monotonic() + 900\n' + old_install, 1)
-old_frames = '    s1 = grab("10-core", 1); s2 = grab("11-core", 10)'
+old_frames = '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-core", 10, settle_bad_shas=bad)'
 new_frames = old_frames + """
     tool = os.environ.get("C_BOOT_SCREEN_TOOL", "")
     core_id = os.environ.get("C_CORE_ID", "")

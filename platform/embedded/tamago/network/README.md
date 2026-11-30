@@ -71,8 +71,13 @@ driver using the pinned `lneto` TCP/IP stack
   syncs and pre-synchronized `WallClockSink` clocks (QEMU PL031) while allowing
   initial syncs when `WallClockSink.WallTime()` reports unsynced (DE25-Nano
   cold boot), polls on `PollInterval` with exponential backoff and `ErrPaused`
-  tolerance, delivers UTC epochs to `WallClockSink.Sync` (`board.WallClock()`),
-  and dispatches callbacks through a single bounded worker.
+  tolerance, supports `DeferInitialSync` so callers running an initial boot
+  `SyncOnce` can start background polling without an immediate duplicate query,
+  delivers UTC epochs to `WallClockSink.Sync` (`board.WallClock()`), and
+  dispatches callbacks through a single bounded worker. `cmd/network` and
+  DE25-Nano `cmd/fpgaload` both drive SNTP through `NewSNTPSyncer`, feeding
+  `WallClock()`, FAT32 timestamps, dynamic OTA metadata timestamps, and
+  `agentapi` `/v1/diagnostics` telemetry (`sntp`).
 - **`build.py` rejects all of these flags** against the shipped `nano/sd-profile.json` (`network: null`)
   because closed-bridge SD ownership excludes Ethernet
   (`tests/test_tamago_build_network.py` enforces this refusal). Even a

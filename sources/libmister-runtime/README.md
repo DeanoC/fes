@@ -77,7 +77,10 @@ HID, controller ports, fixed PCM, cassette/SAVE, session display, shared blend
 plane and allocated scanout1.3. It declares no reserved HPS DDR window. The
 existing BRAM profile remains separate; there is no automatic fallback.
 Software admission does not establish a sealed standard package or hardware
-acceptance.
+acceptance. The ZX81-family models use the same shell: `fes.ts1000` and
+`fes.ts1500` declare the ZX81 cassette and SAVE, and `fes.zx80` declares the
+cassette only, with no `fes.media.zx81-tape-write`. None of the three accepts a
+firmware upload or the static expansion profile.
 
 The same profile also admits the ROM-less DE25 `fes.ramtest` board-SDRAM
 test with the standard shell interfaces. This admission does not imply a
@@ -88,7 +91,11 @@ The same profile admits seven firmware machines from a per-core contract table
 (the shell plus `fes.media.spectrum-tape` 2.0), `fes.spectrum-plus3` and
 `fes.pentagon` (the same plus `fes.media.spectrum-disk` 1.0 and, optional as on DE10,
 the controller that names the disk format: `fes.media.spectrum-disk-plus3` 1.0 or
-`fes.media.spectrum-disk-trdos` 1.0), `fes.atari-st` (the shell
+`fes.media.spectrum-disk-trdos` 1.0); every Spectrum model also declares,
+optional as on DE10, the snapshot classes its cassette unit restores:
+`fes.media.spectrum-snapshot` 1.0 on all four, `fes.media.spectrum-snapshot-128`
+1.0 on the 128K, +3 and Pentagon, and `fes.media.spectrum-snapshot-plus3` 1.0
+on the +3, `fes.atari-st` (the shell
 plus relative mouse and the floppy with its write and geometry interfaces),
 `fes.c64` (the shell plus the read-only `fes.media.c64-disk` 1.0) and
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable

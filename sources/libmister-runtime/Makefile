@@ -78,8 +78,13 @@ LIB_SOURCES := src/native/mister_cartridge.cpp src/native/linux/spi.cpp \
 	src/linux/production_hardware.cpp
 LIB_OBJECTS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(LIB_SOURCES)) \
 	$(BUILD_DIR)/src/native/linux/linux_input.o
-DAEMON_SOURCES := \
+PROTOCOL_SOURCES := \
 	src/daemon/protocol.cpp \
+	src/daemon/protocol_parse_helpers.cpp \
+	src/daemon/protocol_requests_load.cpp \
+	src/daemon/protocol_encode.cpp
+DAEMON_SOURCES := \
+	$(PROTOCOL_SOURCES) \
 	src/daemon/controller.cpp \
 	src/daemon/server.cpp \
 	src/daemon/menu_frame_transport.cpp \
@@ -336,7 +341,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		src/linux/production_hardware.cpp src/native/mister_cartridge.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
 		src/native/linux/mmio.cpp src/native/linux/fpga_manager.cpp \
 		src/native/linux/i2c.cpp src/native/linux/input.cpp src/native/linux/window_driver.cpp \
-		src/daemon/json.cpp src/daemon/protocol.cpp
+		src/daemon/json.cpp $(PROTOCOL_SOURCES)
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) -DMISTER_RUNTIME_TESTING $(CXXFLAGS) \
 		-DMISTER_RUNTIME_IDLE_RBF=\"/definitely-missing/libmister-runtime/idle.rbf\" \
@@ -351,7 +356,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		src/linux/production_hardware.cpp src/native/mister_cartridge.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
 		src/native/linux/mmio.cpp src/native/linux/fpga_manager.cpp \
 		src/native/linux/i2c.cpp src/native/linux/input.cpp src/native/linux/window_driver.cpp \
-		src/daemon/json.cpp src/daemon/protocol.cpp \
+		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
 		 -o "$@"
 
 $(BUILD_DIR)/tests/unit/production_hardware_test: tests/unit/production_hardware_test.cpp \
@@ -362,12 +367,12 @@ $(BUILD_DIR)/tests/unit/production_hardware_test: tests/unit/production_hardware
 		$(filter %.cpp %.o,$^) -o "$@"
 
 $(BUILD_DIR)/tests/unit/protocol_test: tests/unit/protocol_test.cpp \
-		src/daemon/json.cpp src/daemon/protocol.cpp  src/runtime.cpp \
+		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp \
 		src/native/core_package.cpp src/native/artifacts.cpp src/native/sha256.cpp \
 		src/native/diagnostic.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/protocol_test.cpp \
-		src/daemon/json.cpp src/daemon/protocol.cpp  src/runtime.cpp \
+		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp \
 		src/native/core_package.cpp src/native/artifacts.cpp src/native/sha256.cpp \
 		src/native/diagnostic.cpp -o "$@"
 
@@ -375,7 +380,7 @@ $(BUILD_DIR)/tests/integration/daemon_server_test: \
 		tests/integration/daemon_server_test.cpp \
 		tests/support/fake_hardware.cpp \
 		src/daemon/controller.cpp src/daemon/server.cpp src/daemon/menu_frame_transport.cpp \
-		src/daemon/json.cpp src/daemon/protocol.cpp \
+		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
 		src/linux/stderr_log.cpp  src/runtime.cpp \
 		src/native/diagnostic.cpp
 	@mkdir -p "$(dir $@)"
@@ -384,7 +389,7 @@ $(BUILD_DIR)/tests/integration/daemon_server_test: \
 		tests/integration/daemon_server_test.cpp \
 		tests/support/fake_hardware.cpp \
 		src/daemon/controller.cpp src/daemon/server.cpp src/daemon/menu_frame_transport.cpp \
-		src/daemon/json.cpp src/daemon/protocol.cpp \
+		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
 		src/linux/stderr_log.cpp  src/runtime.cpp \
 		src/native/diagnostic.cpp -o "$@"
 

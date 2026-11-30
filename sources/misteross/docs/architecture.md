@@ -380,6 +380,17 @@ it does not change the physical-DDR, firmware or package-admission boundaries.
 
 ## DE25-Nano board diagnostic
 
+The standard DE25 pc386 build has separate 486SX and 486DX models. The SX
+disables x87; only the DX registers the derived `fes_i486dx_x87` source and
+enables it in the machine. Its production derivation selects a four-entry
+queue (the derivation also supports depth two). Register renaming lets a
+qualifying `FXCH` exchange names and an ordinary `FLD m32` push into an empty
+slot while older masked arithmetic runs. Younger arithmetic can wait in the
+queue for the single executor. Stores, synchronization and operations needing
+precise exception handling drain older work. This integrated stack queue is
+part of the 486DX lane and is separate from the standalone arithmetic backend
+described below.
+
 The standalone [DE25 x87 arithmetic backend](../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,
 with registered shared operand normalization, an iterative divide/square-root
@@ -4867,6 +4878,11 @@ is implied by the source change.
 
 The DE25 canonical ZX81 producer selects the standard shared computer core,
 allocated session display and fixed audio under `de25-linux-computer-v1`.
+It builds the ZX81 family as four models (`--model zx81|zx80|ts1000|ts1500`,
+packages `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`). A model changes only
+the `zx81_model.vh` define in the QSF and the open ROM in the MIF (the 4 KiB ZX80
+ROM, or the ZX81 ROM for the other three); `verify_standard_board` refuses a QSF
+whose define differs from the recorded model. The ZX80 package has no tape write.
 Its full captured closure feeds functional identity before generation. The board-local
 `producers/` and `package/` Python modules also enter that closure, including the
 common timing/authentication helpers and static producer; helper-only edits change

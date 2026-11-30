@@ -96,6 +96,8 @@ function assembleProductionHTML(metadataMode = 'normal', options = {}) {
   }
   const shell = readAsset('ui_shell.html');
   const styles = readAsset('ui.css');
+  const appModel = readAsset('ui_app_model.js');
+  const appController = readAsset('ui_app_controller.js');
   const app = readAsset('ui_app.js');
   const metadata = readAsset('ui_metadata.js');
   const attractDisabled = options.attractDisabled !== false;
@@ -109,7 +111,7 @@ function assembleProductionHTML(metadataMode = 'normal', options = {}) {
     '{{FOGCAST_STORAGE}}': `<script>${readAsset('ui_storage.js')}</script>`,
     '{{FOGCAST_CORE_LIBRARY}}': `<script>${readAsset('ui_core_library.js')}</script>`,
     '{{FOGCAST_STYLES}}': `<style>${styles}</style>`,
-    '{{FOGCAST_APP}}': `<script>globalThis.FogCastPresentationEnabled = true;${prefetch}globalThis.FogCastAttractDisabled = ${attractDisabled};${attractIdle}</script><script>${app}</script>`,
+    '{{FOGCAST_APP}}': `<script>globalThis.FogCastPresentationEnabled = true;${prefetch}globalThis.FogCastAttractDisabled = ${attractDisabled};${attractIdle}</script><script>${appModel}</script><script>${appController}</script><script>${app}</script>`,
   };
   if (mode === 'normal') {
     replacements['{{FOGCAST_METADATA}}'] = `<script>${metadata}</script>`;

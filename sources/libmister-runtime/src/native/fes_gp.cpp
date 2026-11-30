@@ -1758,7 +1758,7 @@ Error FesGpCoreDriver::EnsureRetainedComputerSaved(const CoreDescriptor& descrip
 		if (!registered.id) continue;
 		bool declared = false;
 		for (const auto& interface : descriptor.interfaces)
-			declared = declared || (interface.id == registered.id && interface.required &&
+			declared = declared || (interface.id == registered.id && interface.required == registered.required &&
 				interface.major == registered.major && interface.minor == registered.minor);
 		complete = declared;
 		if (std::string(registered.id) == FesComputerInterfaceMediaZx81TapeWriteID) tape = true;
