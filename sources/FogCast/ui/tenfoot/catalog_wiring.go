@@ -116,12 +116,20 @@ func (a *App) configureCatalogService(opts Options) {
 			}
 			abis := make([]corecatalog.RuntimeABI, 0, len(live.ABIs))
 			for _, abi := range live.ABIs {
-				seenIfaces := make(map[string]bool, len(abi.Interfaces))
-				ifaces := make([]string, 0, len(abi.Interfaces))
+				seenIfaces := make(map[corecatalog.InterfaceContract]bool, len(abi.Interfaces))
+				ifaces := make([]corecatalog.InterfaceContract, 0, len(abi.Interfaces))
 				for _, iface := range abi.Interfaces {
-					if iface.ID != "" && !seenIfaces[iface.ID] {
-						seenIfaces[iface.ID] = true
-						ifaces = append(ifaces, iface.ID)
+					if iface.ID == "" {
+						continue
+					}
+					contract := corecatalog.InterfaceContract{
+						ID:    iface.ID,
+						Major: int64(iface.Major),
+						Minor: int64(iface.Minor),
+					}
+					if !seenIfaces[contract] {
+						seenIfaces[contract] = true
+						ifaces = append(ifaces, contract)
 					}
 				}
 				abis = append(abis, corecatalog.RuntimeABI{

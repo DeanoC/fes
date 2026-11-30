@@ -56,18 +56,18 @@ func sampleIndexV2JSON(t *testing.T) ([]byte, []byte) {
 					SHA256: hex.EncodeToString(iconSum[:]),
 					Size:   128,
 				},
-				Compatibility: CompatibilityV2{
-					Platform:           "de10_nano",
-					ProgrammingProfile: "mister-gameboy-v1",
-					ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []string{
-						"fes.audio.pcm-s16-stereo-48k",
-						"fes.gamepad",
-						"fes.media.blob",
-						"fes.media.blob-stream",
-						"fes.video.fixed-720p60",
+					Compatibility: CompatibilityV2{
+						Platform:           "de10_nano",
+						ProgrammingProfile: "mister-gameboy-v1",
+						ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+						RequiredInterfaces: []InterfaceContract{
+							{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0},
+							{ID: "fes.gamepad", Major: 1, Minor: 0},
+							{ID: "fes.media.blob", Major: 1, Minor: 0},
+							{ID: "fes.media.blob-stream", Major: 1, Minor: 0},
+							{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
+						},
 					},
-				},
 				MediaProfile: MediaProfileV2{
 					Extensions:       []string{".gb", ".gbc"},
 					RequiresMedia:    true,
@@ -95,12 +95,12 @@ func sampleIndexV2JSON(t *testing.T) ([]byte, []byte) {
 				Standing:  StandingExperimental,
 				Version:   "2026.11.0",
 				License:   "GPL-2.0-or-later",
-				Compatibility: CompatibilityV2{
-					Platform:           "de10_nano",
-					ProgrammingProfile: "mister-saturn-v1",
-					ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []string{"fes.gamepad"},
-				},
+					Compatibility: CompatibilityV2{
+						Platform:           "de10_nano",
+						ProgrammingProfile: "mister-saturn-v1",
+						ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+						RequiredInterfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
+					},
 				MediaProfile: MediaProfileV2{
 					Extensions:       []string{".chd", ".cue"},
 					RequiresMedia:    false,
@@ -127,12 +127,12 @@ func sampleIndexV2JSON(t *testing.T) ([]byte, []byte) {
 				Standing:  StandingTier1,
 				Version:   "1.2.0",
 				License:   "GPL-3.0-only",
-				Compatibility: CompatibilityV2{
-					Platform:           "de25_nano",
-					ProgrammingProfile: "fes-de25-v1",
-					ABI:                ABIContract{ID: "fes.computer", Major: 1, Minor: 0},
-					RequiredInterfaces: []string{"fes.video.fixed-720p60"},
-				},
+					Compatibility: CompatibilityV2{
+						Platform:           "de25_nano",
+						ProgrammingProfile: "fes-de25-v1",
+						ABI:                ABIContract{ID: "fes.computer", Major: 1, Minor: 0},
+						RequiredInterfaces: []InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}},
+					},
 				MediaProfile: MediaProfileV2{
 					Extensions:       []string{".p"},
 					RequiresMedia:    false,
@@ -158,12 +158,12 @@ func sampleIndexV2JSON(t *testing.T) ([]byte, []byte) {
 				Standing:    StandingExperimental,
 				Version:     "0.9.1",
 				License:     "GPL-2.0-only",
-				Compatibility: CompatibilityV2{
-					Platform:           "de10_nano",
-					ProgrammingProfile: "mister-arcade-v1",
-					ABI:                ABIContract{ID: "fes.application", Major: 2, Minor: 0},
-					RequiredInterfaces: []string{"fes.gamepad"},
-				},
+					Compatibility: CompatibilityV2{
+						Platform:           "de10_nano",
+						ProgrammingProfile: "mister-arcade-v1",
+						ABI:                ABIContract{ID: "fes.application", Major: 2, Minor: 0},
+						RequiredInterfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
+					},
 				MediaProfile: MediaProfileV2{
 					Extensions:    []string{".mra"},
 					RequiresMedia: true,
@@ -292,6 +292,24 @@ func TestDecodeIndexV2RejectsInvalidDocuments(t *testing.T) {
 				c1["core_id"] = "mister.gameboy"
 			},
 		},
+		{
+			name: "bad-interface-major",
+			mutate: func(m map[string]any) {
+				cores := m["cores"].([]any)
+				compat := cores[1].(map[string]any)["compatibility"].(map[string]any)
+				ifaces := compat["required_interfaces"].([]any)
+				ifaces[0].(map[string]any)["major"] = 0
+			},
+		},
+		{
+			name: "bad-interface-minor",
+			mutate: func(m map[string]any) {
+				cores := m["cores"].([]any)
+				compat := cores[1].(map[string]any)["compatibility"].(map[string]any)
+				ifaces := compat["required_interfaces"].([]any)
+				ifaces[0].(map[string]any)["minor"] = -1
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -366,12 +384,12 @@ func TestCompatibilityFiltering(t *testing.T) {
 			ID:    "fes.application",
 			Major: 1,
 			Minor: 0,
-			Interfaces: []string{
-				"fes.audio.pcm-s16-stereo-48k",
-				"fes.gamepad",
-				"fes.media.blob",
-				"fes.media.blob-stream",
-				"fes.video.fixed-720p60",
+			Interfaces: []InterfaceContract{
+				{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0},
+				{ID: "fes.gamepad", Major: 1, Minor: 0},
+				{ID: "fes.media.blob", Major: 1, Minor: 0},
+				{ID: "fes.media.blob-stream", Major: 1, Minor: 0},
+				{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
 			},
 		}},
 	}
@@ -476,7 +494,7 @@ func TestEmptyInterfacesRejectsRequiredInterfaces(t *testing.T) {
 }
 
 func TestABIMinorRulesAndPerABIInterfaceScoping(t *testing.T) {
-	mkCore := func(id string, abi ABIContract, ifaces []string) CoreV2 {
+	mkCore := func(id string, abi ABIContract, ifaces []InterfaceContract) CoreV2 {
 		return CoreV2{
 			CoreID: id, System: "sys", FamilyID: "sys", Label: id, CoreClass: ClassConsole,
 			Origin: OriginFESNative, Standing: StandingTier1, Version: "1.0.0", License: "MIT",
@@ -491,11 +509,13 @@ func TestABIMinorRulesAndPerABIInterfaceScoping(t *testing.T) {
 
 	idx := IndexV2{
 		Cores: []CoreV2{
-			mkCore("app.v1_0", ABIContract{ID: "fes.application", Major: 1, Minor: 0}, []string{"fes.gamepad"}),
-			mkCore("app.v1_1", ABIContract{ID: "fes.application", Major: 1, Minor: 1}, []string{"fes.gamepad"}),
-			mkCore("app.cross_iface", ABIContract{ID: "fes.application", Major: 1, Minor: 1}, []string{"fes.gamepad", "fes.video.fixed-720p60"}),
-			mkCore("comp.v1_0", ABIContract{ID: "fes.computer", Major: 1, Minor: 0}, []string{"fes.video.fixed-720p60"}),
-			mkCore("comp.v1_1", ABIContract{ID: "fes.computer", Major: 1, Minor: 1}, []string{"fes.video.fixed-720p60"}),
+			mkCore("app.v1_0", ABIContract{ID: "fes.application", Major: 1, Minor: 0}, []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}}),
+			mkCore("app.v1_1", ABIContract{ID: "fes.application", Major: 1, Minor: 1}, []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}}),
+			mkCore("app.iface_v2_0", ABIContract{ID: "fes.application", Major: 1, Minor: 1}, []InterfaceContract{{ID: "fes.gamepad", Major: 2, Minor: 0}}),
+			mkCore("app.iface_v1_1", ABIContract{ID: "fes.application", Major: 1, Minor: 1}, []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 1}}),
+			mkCore("app.cross_iface", ABIContract{ID: "fes.application", Major: 1, Minor: 1}, []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}, {ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}}),
+			mkCore("comp.v1_0", ABIContract{ID: "fes.computer", Major: 1, Minor: 0}, []InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}}),
+			mkCore("comp.v1_1", ABIContract{ID: "fes.computer", Major: 1, Minor: 1}, []InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}}),
 			mkCore("comp.v1_2", ABIContract{ID: "fes.computer", Major: 1, Minor: 2}, nil),
 		},
 	}
@@ -504,8 +524,8 @@ func TestABIMinorRulesAndPerABIInterfaceScoping(t *testing.T) {
 		Platform:            "de10_nano",
 		ProgrammingProfiles: []string{"fes-gp-v1"},
 		ABIs: []RuntimeABI{
-			{ID: "fes.application", Major: 1, Minor: 1, Interfaces: []string{"fes.gamepad"}},
-			{ID: "fes.computer", Major: 1, Minor: 1, Interfaces: []string{"fes.video.fixed-720p60"}},
+			{ID: "fes.application", Major: 1, Minor: 1, Interfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}}},
+			{ID: "fes.computer", Major: 1, Minor: 1, Interfaces: []InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}}},
 		},
 	}
 
@@ -517,6 +537,8 @@ func TestABIMinorRulesAndPerABIInterfaceScoping(t *testing.T) {
 	want := map[string]CompatibilityStatus{
 		"app.v1_0":        CompatIncompatibleRuntime, // non-computer ABI requires exact minor match
 		"app.v1_1":        CompatReady,
+		"app.iface_v2_0":  CompatIncompatibleRuntime, // interface major mismatch (2.0 vs 1.0)
+		"app.iface_v1_1":  CompatIncompatibleRuntime, // interface minor mismatch (1.1 vs 1.0)
 		"app.cross_iface": CompatIncompatibleRuntime, // fes.video.fixed-720p60 is only on fes.computer
 		"comp.v1_0":       CompatReady,               // fes.computer accepts older supported minor
 		"comp.v1_1":       CompatReady,

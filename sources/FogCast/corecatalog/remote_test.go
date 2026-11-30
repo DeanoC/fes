@@ -345,7 +345,7 @@ func TestFetchAndWrapCoreAndPruneCache(t *testing.T) {
 			Platform:           "de10_nano",
 			ProgrammingProfile: "mister-gameboy-v1",
 			ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-			RequiredInterfaces: []string{"fes.gamepad"},
+			RequiredInterfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
 		},
 		Artifact: ArtifactV2{
 			Kind:            ArtifactMiSTerRBFRecipe,
@@ -470,7 +470,7 @@ func TestRemoteClientRejectsMismatchedFCoreMetadata(t *testing.T) {
 			Platform:           "de10_nano",
 			ProgrammingProfile: "fes-gp-v1",
 			ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-			RequiredInterfaces: []string{"fes.gamepad"},
+			RequiredInterfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
 		},
 		Artifact: ArtifactV2{
 			Kind:      ArtifactFCore,
@@ -493,7 +493,15 @@ func TestRemoteClientRejectsMismatchedFCoreMetadata(t *testing.T) {
 		{"abi", func(c *CoreV2) { c.Compatibility.ABI.Minor = 1 }},
 		{"version", func(c *CoreV2) { c.Version = "9.9.9" }},
 		{"system", func(c *CoreV2) { c.System = "sms" }},
-		{"interfaces", func(c *CoreV2) { c.Compatibility.RequiredInterfaces = []string{"fes.gamepad", "fes.extra"} }},
+		{"interfaces", func(c *CoreV2) {
+			c.Compatibility.RequiredInterfaces = []InterfaceContract{
+				{ID: "fes.gamepad", Major: 1, Minor: 0},
+				{ID: "fes.extra", Major: 1, Minor: 0},
+			}
+		}},
+		{"interface-version", func(c *CoreV2) {
+			c.Compatibility.RequiredInterfaces = []InterfaceContract{{ID: "fes.gamepad", Major: 2, Minor: 0}}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

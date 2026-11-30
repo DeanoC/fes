@@ -153,7 +153,10 @@ func TestPruneUnselectedAndMiSTerRBFWrapIntegration(t *testing.T) {
 			Platform:           "de10_nano",
 			ProgrammingProfile: "mister-gameboy-v1",
 			ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-			RequiredInterfaces: []string{"fes.gamepad", "fes.media.blob"},
+			RequiredInterfaces: []corecatalog.InterfaceContract{
+				{ID: "fes.gamepad", Major: 1, Minor: 0},
+				{ID: "fes.media.blob", Major: 1, Minor: 0},
+			},
 		},
 		Artifact: corecatalog.ArtifactV2{
 			Kind:            corecatalog.ArtifactMiSTerRBFRecipe,

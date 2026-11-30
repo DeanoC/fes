@@ -177,7 +177,7 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 				Compatibility: corecatalog.CompatibilityV2{
 					Platform: "de25_nano", ProgrammingProfile: "de25-linux-computer-v1",
 					ABI:                corecatalog.ABIContract{ID: "fes.computer", Major: 1, Minor: 1},
-					RequiredInterfaces: []string{"fes.video.fixed-720p60"},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}},
 				},
 				Artifact: corecatalog.ArtifactV2{
 					Kind: corecatalog.ArtifactFCore, URL: "zx81.fcore",
@@ -204,11 +204,25 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 				Compatibility: corecatalog.CompatibilityV2{
 					Platform: "de10_nano", ProgrammingProfile: "fes-gp-v1",
 					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []string{"fes.video.fixed-720p60"},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}},
 				},
 				Artifact: corecatalog.ArtifactV2{
 					Kind: corecatalog.ArtifactFCore, URL: "cross.fcore",
 					SHA256: strings.Repeat("d", 64), Size: 64, PackageID: strings.Repeat("e", 64),
+				},
+			},
+			{
+				CoreID: "fes.bad-iface-ver", System: "badver", FamilyID: "badver", Label: "Gamepad v2 DE10",
+				CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginFESNative, Standing: corecatalog.StandingTier1,
+				Version: "1.0.0", License: "MIT",
+				Compatibility: corecatalog.CompatibilityV2{
+					Platform: "de10_nano", ProgrammingProfile: "fes-gp-v1",
+					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 2, Minor: 0}},
+				},
+				Artifact: corecatalog.ArtifactV2{
+					Kind: corecatalog.ArtifactFCore, URL: "badver.fcore",
+					SHA256: strings.Repeat("f", 64), Size: 64, PackageID: strings.Repeat("0", 64),
 				},
 			},
 		},
@@ -252,7 +266,7 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 		Platform:            "de10_nano",
 		ProgrammingProfiles: []string{"fes-gp-v1"},
 		ABIs: []protocol.RuntimeABI{
-			{ID: "fes.application", Major: 1, Minor: 0},
+			{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []protocol.RuntimeInterface{{ID: "fes.gamepad", Major: 1, Minor: 0}}},
 			{ID: "fes.computer", Major: 1, Minor: 1, Interfaces: []protocol.RuntimeInterface{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}}},
 		},
 	})
@@ -260,8 +274,8 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot(de10): %v", err)
 	}
-	if len(snapDE10.Cores) != 2 {
-		t.Fatalf("expected 2 DE10 cores (pong + cross-abi test), got %+v", snapDE10.Cores)
+	if len(snapDE10.Cores) != 3 {
+		t.Fatalf("expected 3 DE10 cores (pong + cross-abi + bad-iface-ver), got %+v", snapDE10.Cores)
 	}
 	de10ByID := map[string]string{}
 	installedByID := map[string]bool{}
@@ -276,6 +290,9 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 	}
 	if de10ByID["fes.cross-iface"] != string(corecatalog.CompatIncompatibleRuntime) {
 		t.Fatalf("expected cross-ABI interface requirement to stay incompatible, got %q", de10ByID["fes.cross-iface"])
+	}
+	if de10ByID["fes.bad-iface-ver"] != string(corecatalog.CompatIncompatibleRuntime) {
+		t.Fatalf("expected interface version 2.0 vs 1.0 mismatch to be incompatible, got %q", de10ByID["fes.bad-iface-ver"])
 	}
 
 	statusCode.Store(http.StatusServiceUnavailable)

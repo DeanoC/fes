@@ -575,22 +575,22 @@ func verifyFCoreDescriptor(ins corepackage.Inspection, entry CoreV2) error {
 		}
 	}
 	if entry.Compatibility.Platform != "" || len(entry.Compatibility.RequiredInterfaces) > 0 {
-		reqSet := make(map[string]bool, len(d.Interfaces))
+		reqSet := make(map[InterfaceContract]bool, len(d.Interfaces))
 		for _, iface := range d.Interfaces {
 			if iface.Required {
-				reqSet[iface.ID] = true
+				reqSet[InterfaceContract{ID: iface.ID, Major: iface.Major, Minor: iface.Minor}] = true
 			}
 		}
-		wantSet := make(map[string]bool, len(entry.Compatibility.RequiredInterfaces))
-		for _, id := range entry.Compatibility.RequiredInterfaces {
-			wantSet[id] = true
+		wantSet := make(map[InterfaceContract]bool, len(entry.Compatibility.RequiredInterfaces))
+		for _, req := range entry.Compatibility.RequiredInterfaces {
+			wantSet[req] = true
 		}
 		if len(reqSet) != len(wantSet) {
 			return errors.New("catalog v2: downloaded fcore required interfaces do not match catalog")
 		}
-		for id := range wantSet {
-			if !reqSet[id] {
-				return fmt.Errorf("catalog v2: downloaded fcore missing required interface %q", id)
+		for req := range wantSet {
+			if !reqSet[req] {
+				return fmt.Errorf("catalog v2: downloaded fcore missing required interface %s %d.%d", req.ID, req.Major, req.Minor)
 			}
 		}
 	}

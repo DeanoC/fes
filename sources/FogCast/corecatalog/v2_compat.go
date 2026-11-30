@@ -10,7 +10,7 @@ type RuntimeABI struct {
 	ID         string
 	Major      int64
 	Minor      int64
-	Interfaces []string
+	Interfaces []InterfaceContract
 }
 
 type RuntimeCapabilities struct {
@@ -103,16 +103,16 @@ func evaluateCore(c CoreV2, software []SoftwareV2, caps RuntimeCapabilities, pro
 		}
 	}
 
-	ifaces := make(map[string]bool, len(matched.Interfaces))
-	for _, id := range matched.Interfaces {
-		ifaces[id] = true
+	ifaces := make(map[InterfaceContract]bool, len(matched.Interfaces))
+	for _, iface := range matched.Interfaces {
+		ifaces[iface] = true
 	}
 	for _, req := range c.Compatibility.RequiredInterfaces {
 		if !ifaces[req] {
 			return CoreCompatibility{
 				Core:   c,
 				Status: CompatIncompatibleRuntime,
-				Reason: fmt.Sprintf("missing runtime interface %s", req),
+				Reason: fmt.Sprintf("missing runtime interface %s %d.%d", req.ID, req.Major, req.Minor),
 			}
 		}
 	}

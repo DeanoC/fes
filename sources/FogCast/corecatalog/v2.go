@@ -86,11 +86,17 @@ type ABIContract struct {
 	Minor int64  `json:"minor"`
 }
 
+type InterfaceContract struct {
+	ID    string `json:"id"`
+	Major int64  `json:"major"`
+	Minor int64  `json:"minor"`
+}
+
 type CompatibilityV2 struct {
-	Platform           string      `json:"platform"`
-	ProgrammingProfile string      `json:"programming_profile"`
-	ABI                ABIContract `json:"abi"`
-	RequiredInterfaces []string    `json:"required_interfaces"`
+	Platform           string              `json:"platform"`
+	ProgrammingProfile string              `json:"programming_profile"`
+	ABI                ABIContract         `json:"abi"`
+	RequiredInterfaces []InterfaceContract `json:"required_interfaces"`
 }
 
 type MediaProfileV2 struct {
@@ -402,10 +408,10 @@ func validateCompatibilityV2(c CompatibilityV2) error {
 	}
 	seen := make(map[string]bool, len(c.RequiredInterfaces))
 	for _, iface := range c.RequiredInterfaces {
-		if !identRE.MatchString(iface) || seen[iface] {
+		if !identRE.MatchString(iface.ID) || iface.Major < 1 || iface.Major > 65535 || iface.Minor < 0 || iface.Minor > 65535 || seen[iface.ID] {
 			return errors.New("invalid or duplicate required_interface")
 		}
-		seen[iface] = true
+		seen[iface.ID] = true
 	}
 	return nil
 }

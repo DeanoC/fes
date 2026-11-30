@@ -48,7 +48,7 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 				Platform:           "de10_nano",
 				ProgrammingProfile: "fes-gp-v1",
 				ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-				RequiredInterfaces: []string{"fes.gamepad"},
+				RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
 			},
 			Artifact: corecatalog.ArtifactV2{
 				Kind:      corecatalog.ArtifactFCore,
@@ -142,7 +142,7 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 			return corecatalog.RuntimeCapabilities{
 				Platform:            "de10_nano",
 				ProgrammingProfiles: []string{"fes-gp-v1"},
-				ABIs:                []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []string{"fes.gamepad"}}},
+				ABIs:                []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}}}},
 			}, nil
 		},
 		InstalledCores: func(ctx context.Context) (map[string]string, error) {
@@ -304,7 +304,7 @@ func TestRoomsAdapterInstallCoreSelectsPlatformReadyEntry(t *testing.T) {
 				Compatibility: corecatalog.CompatibilityV2{
 					Platform: "de10_nano", ProgrammingProfile: "fes-gp-v1",
 					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []string{"fes.gamepad"},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
 				},
 				Artifact: corecatalog.ArtifactV2{
 					Kind: corecatalog.ArtifactFCore, URL: "de10.fcore",
@@ -318,7 +318,7 @@ func TestRoomsAdapterInstallCoreSelectsPlatformReadyEntry(t *testing.T) {
 				Compatibility: corecatalog.CompatibilityV2{
 					Platform: "de25_nano", ProgrammingProfile: "de25-linux-menu-v1",
 					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []string{"fes.gamepad"},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
 				},
 				Artifact: corecatalog.ArtifactV2{
 					Kind: corecatalog.ArtifactFCore, URL: "de25.fcore",
@@ -383,7 +383,7 @@ func TestRoomsAdapterInstallCoreSelectsPlatformReadyEntry(t *testing.T) {
 		t.Fatal("expected InstallCore to reject incompatible/not-ready core")
 	}
 
-	caps.ABIs = []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []string{"fes.gamepad"}}}
+	caps.ABIs = []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}}}}
 	job, err := adapter.InstallCore(context.Background(), "official", "fes.shared")
 	if err != nil {
 		t.Fatalf("InstallCore(de25): %v", err)

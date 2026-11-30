@@ -58,11 +58,11 @@ func WrapMiSTerRBF(entry CoreV2, rbf []byte) ([]byte, corepackage.Inspection, er
 	}
 
 	ifaces := make([]corepackage.Interface, 0, len(entry.Compatibility.RequiredInterfaces))
-	for _, id := range entry.Compatibility.RequiredInterfaces {
+	for _, req := range entry.Compatibility.RequiredInterfaces {
 		ifaces = append(ifaces, corepackage.Interface{
-			ID:       id,
-			Major:    1,
-			Minor:    0,
+			ID:       req.ID,
+			Major:    req.Major,
+			Minor:    req.Minor,
 			Required: true,
 		})
 	}

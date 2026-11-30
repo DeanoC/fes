@@ -186,7 +186,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 					Platform:           "de10_nano",
 					ProgrammingProfile: "fes-gp-v1",
 					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []string{"fes.gamepad"},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
 				},
 				MediaProfile: corecatalog.MediaProfileV2{RequiresMedia: false},
 				Artifact: corecatalog.ArtifactV2{
@@ -211,7 +211,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 					Platform:           "de10_nano",
 					ProgrammingProfile: "mister-gameboy-v1",
 					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []string{"fes.gamepad"},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
 				},
 				MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".gb"}, RequiresMedia: true, SupportsSaves: true},
 				Artifact: corecatalog.ArtifactV2{
@@ -720,8 +720,11 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 		Compatibility: corecatalog.CompatibilityV2{
 			Platform:           staged.Descriptor.Target.Platform,
 			ProgrammingProfile: staged.Descriptor.Target.ProgrammingProfile,
-			ABI:                corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
-			RequiredInterfaces: []string{"fes.gamepad", "fes.video.fixed-720p60"},
+			ABI: corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
+			RequiredInterfaces: []corecatalog.InterfaceContract{
+				{ID: "fes.gamepad", Major: 1, Minor: 0},
+				{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
+			},
 		},
 		Artifact: corecatalog.ArtifactV2{
 			Kind:       corecatalog.ArtifactFCore,

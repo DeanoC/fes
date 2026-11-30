@@ -146,11 +146,11 @@ Binding user data to `system` guarantees that when a user switches implementatio
         "programming_profile": "mister-gameboy-v1",
         "abi": { "id": "fes.application", "major": 1, "minor": 0 },
         "required_interfaces": [
-          "fes.audio.pcm-s16-stereo-48k",
-          "fes.gamepad",
-          "fes.media.blob",
-          "fes.media.blob-stream",
-          "fes.video.fixed-720p60"
+          { "id": "fes.audio.pcm-s16-stereo-48k", "major": 1, "minor": 0 },
+          { "id": "fes.gamepad", "major": 1, "minor": 0 },
+          { "id": "fes.media.blob", "major": 1, "minor": 0 },
+          { "id": "fes.media.blob-stream", "major": 1, "minor": 0 },
+          { "id": "fes.video.fixed-720p60", "major": 1, "minor": 0 }
         ]
       },
       "media_profile": {
