@@ -398,8 +398,12 @@ class Spec(unittest.TestCase):
         # The Timex models run the ZX81's steps, SAVE round trip included.
         self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
         self.assertIs(spec["fes.ts1500"], spec["fes.zx81"])
-        # The ZX80 has no tape write, so nothing of its saves.
-        self.assertFalse(any("api" in step for step in spec["fes.zx80"]["steps"]))
+        # The ZX80 has no tape write or SAVE listing; its only API read gets
+        # the entry's current cassette so selecting it remains retryable.
+        zx80_api = [step["api"] for step in spec["fes.zx80"]["steps"] if "api" in step]
+        self.assertEqual(zx80_api, ["/api/v1/library/core-entries/{game}"])
+        self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(step.get("expect", {}))
+                             for step in spec["fes.zx80"]["steps"]))
         # Live change-tape takes only a ZX81 .p: a ZX80 .o is the entry's
         # cassette, selected before launch as the tenfoot shelf does.
         zx80 = [step.get("cli", step.get("media", [""]))[0] for step in spec["fes.zx80"]["steps"]]
@@ -708,6 +712,32 @@ class Run(unittest.TestCase):
             report = self.run_steps(steps, FakeHost(), [])
         self.assertFalse(report["checks"]["made"]["ok"])
         self.assertIn("no such image", report["checks"]["made"]["detail"])
+
+    def test_zx80_tape_selection_is_idempotent(self):
+        spec = conf.load_spec()["cores"]["fes.zx80"]["steps"]
+        named = {step.get("name"): step for step in spec if step.get("name")}
+        steps = [named[name] for name in ("session_game", "tape_imported",
+                                          "tape_selection_read", "tape_selected")]
+        tape_id = "a" * 64
+        for entry, expected in (({}, "none"), ({"media_id": tape_id}, tape_id)):
+            with self.subTest(current_media=entry):
+                host = FakeHost()
+                host.replies = {"status": {"game_id": "g1"},
+                                "core-media-install": {"media_id": tape_id}}
+                reads = []
+
+                def req(path):
+                    reads.append(path)
+                    return dict(entry)
+
+                host.req = req
+                with mock.patch.dict(conf.FIXTURES,
+                                     {"zx80-fes-tape-ok.o": lambda: b"ZX80 tape fixture"}):
+                    report = self.run_steps(steps, host, [], package_id="pkg")
+                self.assertEqual(report["verdict"], "PASS", report)
+                self.assertEqual(reads, ["/api/v1/library/core-entries/g1"])
+                self.assertIn(("core-media-select", "g1", "pkg", expected, tape_id, "cassette"),
+                              host.calls)
 
     def test_fesbeep_com_plays_the_tone_then_exits(self):
         com = conf.fesbeep_com()

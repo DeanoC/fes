@@ -214,6 +214,13 @@
           }
         },
         {
+          "name": "tape_selection_read",
+          "api": "/api/v1/library/core-entries/{game}",
+          "bind": {
+            "expected_media_id": "media_id"
+          }
+        },
+        {
           "name": "tape_selected",
           "covers": [
             "fes.media.zx81-tape"
@@ -222,7 +229,7 @@
             "core-media-select",
             "{game}",
             "{package_id}",
-            "none",
+            "{expected_media_id}",
             "{tape}",
             "cassette"
           ]

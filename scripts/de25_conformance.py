@@ -918,8 +918,14 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     value = host.req(path)
                     ok = isinstance(value, dict) and "error" not in value
                     for var, field in step.get("bind", {}).items():
-                        variables[var] = str(value.get(field, "")) if ok else ""
-                        ok = ok and bool(variables[var])
+                        bound = str(value.get(field, "")) if ok else ""
+                        if var == "expected_media_id":
+                            # core-media-select uses "none" for an empty current
+                            # selection; keep this exception scoped to its expected-ID bind.
+                            variables[var] = (bound or "none") if ok else ""
+                        else:
+                            variables[var] = bound
+                            ok = ok and bool(bound)
                     # A program captured by SAVE is listed as "saved-<media ID>",
                     # oldest first. The shelf is durable, so saved_tape binds the
                     # newest save that the last saved_tapes_now read did not list:
