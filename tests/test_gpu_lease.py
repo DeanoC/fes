@@ -1561,6 +1561,19 @@ class GpuLeaseTests(unittest.TestCase):
         self.assertIn('never requested a GPU phase', completed.stderr)
         self.assertEqual(self.held_by(), {})
 
+    def test_file_based_spec_from_file_location_without_scripts_on_sys_path(self):
+        import importlib.util
+        without_scripts = [entry for entry in sys.path if Path(entry or '.').resolve() != (ROOT / 'scripts').resolve()]
+        spec = importlib.util.spec_from_file_location('fes_gpu_lease', ROOT / 'scripts' / 'gpu_lease.py')
+        module = importlib.util.module_from_spec(spec)
+        with patch.object(sys, 'path', without_scripts):
+            spec.loader.exec_module(module)
+        self.assertNotIn('fes_gpu_lease', sys.modules)
+        self.assertEqual(module.gpu_device_path('nvidia', '0'), '/dev/nvidia0')
+        self.assertEqual(module.vendor_mask_variable('amd'), 'ROCR_VISIBLE_DEVICES')
+        with self.assertRaises(module.LeaseError):
+            module.parse_id_list('..')
+
     def test_phase_lease_usage_errors(self):
         for args, env in ((['--phase-lease', '--no-wait', '--', TRUE], None),
                           (['--phase-lease', '--timeout', '1', '--', TRUE], None),
