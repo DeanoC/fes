@@ -27,7 +27,7 @@ RESET_SDCS = (
 )
 
 
-def build_record(scanout, repository, revision, tools, execution):
+def build_record(scanout, repository, revision, tools, execution, seed):
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
@@ -39,17 +39,18 @@ def build_record(scanout, repository, revision, tools, execution):
                     *(str(path.relative_to(ROOT)) for path in (*rtl_paths, core_qsf, sh4 / "fes_sh4_fsca.hex"))]
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
-    fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000, holly_clock_hz=100000000)
+    fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
+                                holly_clock_hz=100000000, seed=seed)
     return encode_build_record(with_identities(fields, root=ROOT))
 
 
-def prepare(scanout, output, archive, revision, package_build_id=None):
+def prepare(scanout, output, archive, revision, seed, package_build_id=None):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
     _, ports = dreamcast.prepare(staging, archive, managed=True)
     inputs = (staging / "inputs.json").read_bytes()
-    build_id = package_build_id or hashlib.sha256(revision.encode() + inputs).hexdigest()[:32]
+    build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
     directory = selected / "combined/hps"
@@ -69,7 +70,8 @@ def prepare(scanout, output, archive, revision, package_build_id=None):
     sidecar = dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest", {name: name for name in ports})
     top_path.write_text(scanout.replace_once(top, "\nendmodule", "\n" + sidecar + "\nendmodule"))
     qsf_path = project / "golden_top.qsf"
-    qsf = qsf_path.read_text()
+    qsf = scanout.replace_once(qsf_path.read_text(), "set_global_assignment -name SEED 1\n",
+                               f"set_global_assignment -name SEED {seed}\n")
     for name in ports:
         if name != "ninit_done" and not re.search(rf"-name.* -to {name}(?:\[|\s|$)", qsf, re.M):
             raise ValueError("managed board shell lacks a Dreamcast pin assignment: " + name)
@@ -108,10 +110,10 @@ def build(args, scanout, archive, output):
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
-        record = build_record(scanout, repository, revision, identities, execution)
+        record = build_record(scanout, repository, revision, identities, execution, args.seed)
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
-                scanout, output, archive, revision, package_build_id=build_identity(record))
+                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record))
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
@@ -119,15 +121,24 @@ def build(args, scanout, archive, output):
                            local.parent, output / "emif-generation.log")
             scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
+            timing_path = output / "timing.json"
+            timing = menu.timing_evidence(selected)
+            timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
+            dreamcast_clocks = {f"dreamcast_guest|fabric_pll|machine_pll_outclk{index}" for index in (0, 1)}
+            measured = {(check["clock"], check["type"]) for check in timing["timing_checks"]}
+            if not {(clock, kind) for clock in dreamcast_clocks for kind in ("Setup", "Hold")} <= measured:
+                raise ValueError("missing setup or hold for a Dreamcast clock; retained timing.json")
+            if args.package and not timing["all_reported_timing_pass"]:
+                raise ValueError("managed Dreamcast timing did not meet the clock targets; retained timing.json")
+            if not args.package:
+                return
             review = menu.async_inputs.collect(selected, tools["quartus"].with_name("quartus_sta"), vendor_archive=archive)
             timing = menu.timing_evidence(selected, async_review=review)
-        (output / "timing.json").write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
-        if not args.package:
-            return
+            timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
         if not timing["package_timing_admission"]:
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
-                build_record(scanout, repository, revision, identities, execution) != record):
+                build_record(scanout, repository, revision, identities, execution, args.seed) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
@@ -143,16 +154,19 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--vendor-archive", required=True, type=Path)
     parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
+    parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
     args = parser.parse_args()
+    if not 1 <= args.seed < 2**31:
+        parser.error("the fitter seed must be a positive 32-bit signed integer")
     scanout = menu.scanout(ROOT)
     output, archive = args.output.resolve(), args.vendor_archive.resolve()
     if args.action == "build":
         build(args, scanout, archive, output)
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
-        prepare(scanout, output, archive, revision)
+        prepare(scanout, output, archive, revision, args.seed)
 
 
 if __name__ == "__main__":
