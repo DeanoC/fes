@@ -8,18 +8,27 @@ this slice next (30 November 2026).
 
 ## The change
 
-The decision keeps the one-bit open lookup `open_v[q0_bi]` and replaces the
-row compare with a register, `q0_same`, that holds "the queue head's row is
-its bank's open row". It is written:
+The branch keeps design 3 of the three measured below. The decision keeps
+the one-bit open lookup `open_v[q0_bi]` and replaces the row compare with
+a selected register bit, `q0_eq[q0_bi]`. `q0_eq` has one bit per bank.
+Every clock, each bit `b` is written with "the next head's row equals bank
+`b`'s next open row":
 
-- when q0 loads, from the incoming head (q1, or the client's request)
-  against `open_row`;
-- to 1 on an ACT's apply clock, which opens the head's own row.
+- the next head's row, `q0_row_n`, is q1's row when a column command pops
+  q0 and q1 is valid; the client's request row when q0 is popped with q1
+  empty or q0 is empty; otherwise q0's own row;
+- the next row table, `row_n`, is `open_row` with an ACT's apply clock
+  already applied.
 
-It stays exact because `open_row` changes only on an ACT's apply clock, an
-ACT is only ever issued for q0, and q0 never loads on that clock. Row hits
-keep one column command per two clocks. `OPEN_ROW=0` does not use the
-register and its logic is unchanged.
+Comparing against the next values every clock keeps the bit exact without
+special cases for an ACT or a queue move, and the bank address is not on
+the compare path. Row hits keep one column command per two clocks.
+`OPEN_ROW=0` does not use `q0_eq`, and its logic is proven unchanged (gate
+3 below).
+
+The gates below were written for design 1, a single `q0_same` bit reloaded
+when q0 loads and forced to 1 on an ACT. They stay as written; the results
+section says how each applied to design 3.
 
 ## Gates (written before any measurement of the change)
 
@@ -77,7 +86,7 @@ traffic). Both are in `sim_fes_sdram.py`.
 
 | Gate | Result |
 | --- | --- |
-| 1. Simulation | **pass**: 63 cases, both negative controls caught |
+| 1. Simulation | **pass**: 63 cases before main was merged in, 67 after; both design-3 negative controls (the next head's row, not `q0_same`) caught |
 | 2. Throughput | **pass**: all 61 non-checker cases equal main's `seq_read`, `seq_write` and `random_read` |
 | 3. Close-page area identical | **fail**, accepted: see below |
 | 4. Area band | **fail**, accepted: DE10 open-row BL4 and DE25 open-row BL1 over the ceiling |
