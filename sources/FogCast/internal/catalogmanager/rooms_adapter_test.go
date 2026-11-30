@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
 	"github.com/DeanoC/FogCast/internal/kitpackages"
+	uitheme "github.com/DeanoC/FogCast/ui/theme"
 )
 
 func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
@@ -66,6 +68,13 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 			URL:         "blobs/paper.toml",
 			SHA256:      hex.EncodeToString(themeSum[:]),
 			Size:        int64(len(themeBytes)),
+		}, {
+			ID: "future-theme", Title: "Future Theme", Author: "FogCast", Version: "1.0.0", MinUIAPI: SupportedUIAPI + 1,
+			Description: "Future callbacks", URL: "blobs/paper.toml", SHA256: hex.EncodeToString(themeSum[:]), Size: int64(len(themeBytes)),
+		}},
+		Rooms: []corecatalog.RoomV2{{
+			ID: "future-room", Title: "Future Room", Author: "FogCast", Version: "1.0.0", MinUIAPI: SupportedUIAPI + 1,
+			Description: "Future callbacks", URL: "blobs/future.zip", SHA256: hex.EncodeToString(themeSum[:]), Size: int64(len(themeBytes)),
 		}},
 	}
 	rawIdx, _ := json.Marshal(idx)
@@ -122,6 +131,9 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mgr.Close()
+	if _, err := uitheme.InstallTheme(mgr.themesDir, "paper-light", []byte("name = \"Older Paper\"\n"), ".toml"); err != nil {
+		t.Fatal(err)
+	}
 
 	applied := ""
 	adapter := &RoomsAdapter{
@@ -154,8 +166,29 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 	}
 
 	snap, err := adapter.Snapshot(context.Background(), false)
-	if err != nil || !snap.CanRemoveCore || len(snap.Cores) != 1 || snap.Cores[0].Installed || len(snap.Themes) != 1 {
+	if err != nil || !snap.CanRemoveCore || len(snap.Cores) != 1 || snap.Cores[0].Installed || len(snap.Themes) != 1 || !snap.Themes[0].UpdateAvailable || len(snap.Rooms) != 0 {
 		t.Fatalf("Snapshot = %+v, %v", snap, err)
+	}
+	if _, err := adapter.InstallRoom(context.Background(), "official", "future-room"); err == nil {
+		t.Fatal("InstallRoom accepted a pack requiring a newer UI API")
+	}
+	if _, err := adapter.InstallTheme(context.Background(), "official", "future-theme"); err == nil {
+		t.Fatal("InstallTheme accepted a pack requiring a newer UI API")
+	}
+	withoutCaps := *adapter
+	withoutCaps.Capabilities = func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+		return corecatalog.RuntimeCapabilities{}, errors.New("target offline")
+	}
+	localSnap, err := withoutCaps.Snapshot(context.Background(), false)
+	if err != nil || len(localSnap.Themes) != 1 || len(localSnap.Cores) != 0 {
+		t.Fatalf("Snapshot without capabilities = %+v, %v", localSnap, err)
+	}
+	localThemeJob, err := withoutCaps.InstallTheme(context.Background(), "official", "paper-light")
+	if err != nil {
+		t.Fatalf("InstallTheme without capabilities: %v", err)
+	}
+	if done := waitForJob(t, mgr, localThemeJob.ID); done.Phase != PhaseReady {
+		t.Fatalf("theme job without capabilities = %+v", done)
 	}
 
 	job, err := adapter.InstallCore(context.Background(), "official", "fes.pong")
@@ -177,7 +210,7 @@ func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
 	}
 
 	snap2, err := adapter.Snapshot(context.Background(), false)
-	if err != nil || !snap2.Cores[0].Installed || !snap2.Themes[0].Installed || !snap2.Themes[0].Active {
+	if err != nil || !snap2.Cores[0].Installed || !snap2.Themes[0].Installed || snap2.Themes[0].UpdateAvailable || !snap2.Themes[0].Active {
 		t.Fatalf("Snapshot2 = %+v, %v", snap2, err)
 	}
 	if err := adapter.RemoveCore(context.Background(), "fes.pong"); err != nil {

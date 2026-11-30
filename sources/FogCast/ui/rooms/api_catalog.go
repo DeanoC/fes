@@ -44,15 +44,16 @@ type CatalogCoreItem struct {
 }
 
 type CatalogPackItem struct {
-	SourceID    string
-	ID          string
-	Title       string
-	Author      string
-	Version     string
-	Description string
-	Size        int64
-	Installed   bool
-	Active      bool
+	SourceID        string
+	ID              string
+	Title           string
+	Author          string
+	Version         string
+	Description     string
+	Size            int64
+	Installed       bool
+	Active          bool
+	UpdateAvailable bool
 }
 
 type CatalogJobItem struct {
@@ -282,6 +283,7 @@ func (r *Instance) catalogPacksTable(items []CatalogPackItem) *lua.LTable {
 		row.RawSetString("size", lua.LNumber(p.Size))
 		row.RawSetString("installed", lua.LBool(p.Installed))
 		row.RawSetString("active", lua.LBool(p.Active))
+		row.RawSetString("update_available", lua.LBool(p.UpdateAvailable))
 		t.Append(row)
 	}
 	return t

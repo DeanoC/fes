@@ -70,6 +70,31 @@ func TestCatalogRoomRendersFiltersAndTriggersActions(t *testing.T) {
 	}
 }
 
+func TestCatalogRoomDownloadsInstalledThemeUpdate(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{
+		Themes: []CatalogPackItem{{SourceID: "official", ID: "paper-light", Title: "Paper Light", Installed: true, UpdateAvailable: true}},
+	}}
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	inst.Input("page_right")
+	inst.Input("page_right")
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Paper Light") })
+	inst.Input("select")
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) == 1
+	})
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.installed[0] != "theme:official:paper-light" || svc.appliedTheme != "" {
+		t.Fatalf("theme update action: installed=%v applied=%q", svc.installed, svc.appliedTheme)
+	}
+}
+
 func TestFamiliesColorsFollowActiveTheme(t *testing.T) {
 	check := func(th theme.Theme, wantBG, wantDark string) {
 		t.Helper()

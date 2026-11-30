@@ -70,7 +70,7 @@ func TestCatalogLuaAPIAndNilFallback(t *testing.T) {
 			Sources: []CatalogSourceItem{{ID: "official", Label: "FES", Channel: "stable", Official: true}},
 			Cores:   []CatalogCoreItem{{SourceID: "official", CoreID: "mister.gameboy", Label: "Game Boy", CoreClass: "handheld", Status: "ready"}},
 			Rooms:   []CatalogPackItem{{SourceID: "official", ID: "example.console", Title: "Console"}},
-			Themes:  []CatalogPackItem{{SourceID: "official", ID: "paper-light", Title: "Paper Light"}},
+			Themes:  []CatalogPackItem{{SourceID: "official", ID: "paper-light", Title: "Paper Light", UpdateAvailable: true}},
 		},
 	}
 
@@ -86,6 +86,7 @@ got_cancel = false
 function load()
   catalog.snapshot(true, function(s, err)
     assert(err == nil and #s.cores == 1 and s.cores[1].core_id == "mister.gameboy")
+    assert(s.themes[1].update_available == true)
     got_snap = true
   end)
   catalog.install_core("official", "mister.gameboy", function(job, err)

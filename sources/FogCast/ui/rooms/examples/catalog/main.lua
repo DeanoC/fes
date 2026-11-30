@@ -224,7 +224,7 @@ local function trigger_primary()
       publish_destination()
     end)
   elseif tab == "themes" then
-    if item.installed and not item.active then
+    if item.installed and not item.active and not item.update_available then
       catalog.apply_theme(item.id, function(_, err)
         status_msg = err ~= nil and err or ("Applied theme " .. (item.title or item.id))
         refresh(false)
@@ -232,6 +232,9 @@ local function trigger_primary()
       return
     end
     if active_job_for("theme", item.id) then return end
+    if item.update_available then
+      status_msg = "Updating theme " .. (item.title or item.id) .. "..."
+    end
     catalog.install_theme(item.source_id, item.id, function(job, err)
       if err ~= nil then
         status_msg = err

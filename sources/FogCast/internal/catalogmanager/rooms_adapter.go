@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -23,6 +24,8 @@ type RoomsAdapter struct {
 
 var _ rooms.CatalogService = (*RoomsAdapter)(nil)
 
+const SupportedUIAPI = 1
+
 func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnapshot, error) {
 	if a == nil || a.Manager == nil {
 		return rooms.CatalogSnapshot{}, errors.New("catalog manager unavailable")
@@ -39,12 +42,14 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		a.Manager.RefreshSources(ctx)
 	}
 	var caps corecatalog.RuntimeCapabilities
+	capabilitiesAvailable := true
 	if a.Capabilities != nil {
 		c, err := a.Capabilities(ctx)
 		if err != nil {
-			return rooms.CatalogSnapshot{}, err
+			capabilitiesAvailable = false
+		} else {
+			caps = c
 		}
-		caps = c
 	}
 	installedCores := map[string]string{}
 	if a.InstalledCores != nil {
@@ -62,11 +67,11 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			}
 		}
 	}
-	installedThemes := map[string]bool{}
+	installedThemes := map[string]string{}
 	if a.Manager.themesDir != "" {
 		if ths, err := theme.ListInstalled(a.Manager.themesDir); err == nil {
 			for _, th := range ths {
-				installedThemes[th.ID] = true
+				installedThemes[th.ID] = th.SHA256
 			}
 		}
 	}
@@ -100,7 +105,10 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		if st.Index == nil {
 			continue
 		}
-		compatCores := corecatalog.FilterCoresForRuntime(*st.Index, caps, false)
+		compatCores := []corecatalog.CoreCompatibility{}
+		if capabilitiesAvailable {
+			compatCores = corecatalog.FilterCoresForRuntime(*st.Index, caps, false)
+		}
 		for _, cc := range compatCores {
 			c := cc.Core
 			pkgID, installed := installedCores[c.CoreID]
@@ -138,6 +146,9 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			})
 		}
 		for _, rm := range st.Index.Rooms {
+			if rm.MinUIAPI > SupportedUIAPI {
+				continue
+			}
 			snap.Rooms = append(snap.Rooms, rooms.CatalogPackItem{
 				SourceID:    st.Source.ID,
 				ID:          rm.ID,
@@ -151,16 +162,21 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			})
 		}
 		for _, th := range st.Index.Themes {
+			if th.MinUIAPI > SupportedUIAPI {
+				continue
+			}
+			installedDigest, installed := installedThemes[th.ID]
 			snap.Themes = append(snap.Themes, rooms.CatalogPackItem{
-				SourceID:    st.Source.ID,
-				ID:          th.ID,
-				Title:       th.Title,
-				Author:      th.Author,
-				Version:     th.Version,
-				Description: th.Description,
-				Size:        th.Size,
-				Installed:   installedThemes[th.ID],
-				Active:      activeTheme != "" && activeTheme == th.ID,
+				SourceID:        st.Source.ID,
+				ID:              th.ID,
+				Title:           th.Title,
+				Author:          th.Author,
+				Version:         th.Version,
+				Description:     th.Description,
+				Size:            th.Size,
+				Installed:       installed,
+				Active:          activeTheme != "" && activeTheme == th.ID,
+				UpdateAvailable: installed && !strings.EqualFold(installedDigest, th.SHA256),
 			})
 		}
 	}
@@ -210,6 +226,9 @@ func (a *RoomsAdapter) InstallRoom(_ context.Context, sourceID, roomID string) (
 	}
 	for _, rm := range idx.Rooms {
 		if rm.ID == roomID {
+			if rm.MinUIAPI > SupportedUIAPI {
+				return rooms.CatalogJobItem{}, fmt.Errorf("room %q requires UI API %d; supported API is %d", roomID, rm.MinUIAPI, SupportedUIAPI)
+			}
 			j, err := a.Manager.EnqueueRoom(sourceID, rm)
 			if err != nil {
 				return rooms.CatalogJobItem{}, err
@@ -230,6 +249,9 @@ func (a *RoomsAdapter) InstallTheme(_ context.Context, sourceID, themeID string)
 	}
 	for _, th := range idx.Themes {
 		if th.ID == themeID {
+			if th.MinUIAPI > SupportedUIAPI {
+				return rooms.CatalogJobItem{}, fmt.Errorf("theme %q requires UI API %d; supported API is %d", themeID, th.MinUIAPI, SupportedUIAPI)
+			}
 			j, err := a.Manager.EnqueueTheme(sourceID, th)
 			if err != nil {
 				return rooms.CatalogJobItem{}, err
