@@ -39,7 +39,7 @@ class BiosGdrom {
         '9', '9', '0', '4', '0', '8',
     };
     unsigned mode_end_ = 0;
-    uint8_t features_ = 0, asc_ = 0;
+    uint8_t features_ = 0, sector_count_ = 0, asc_ = 0;
 
     uint8_t drive_status() const { return media_.leadout() ? 1 : no_disc; } // Paused or empty.
 
@@ -61,7 +61,7 @@ class BiosGdrom {
         reason_ = 1;
         device_ = 0xa0;
         count_ = 0xeb14;
-        sense_ = features_ = asc_ = 0;
+        sense_ = features_ = sector_count_ = asc_ = 0;
         irq_ = false;
         phase_ = Phase::idle;
     }
@@ -247,7 +247,7 @@ public:
     template<class Archive> void checkpoint(Archive& a) {
         a(phase_, deadline_, status_, error_, reason_, device_, command_, control_, sense_, count_, irq_,
           unsupported_, packet_, reply_, position_, reply_size_, fad_, remaining_, sector_, offset_,
-          mode_, mode_end_, features_, asc_);
+          mode_, mode_end_, features_, sector_count_, asc_);
     }
     bool mount(const char* path, bool gd = false) {
         if (phase_ != Phase::idle || !media_.mount(path, gd))
@@ -293,6 +293,15 @@ public:
         case 0x08: // Soft reset.
             reset_task_file();
             break;
+        case 0xef: { // SET FEATURES, transfer mode in the sector-count latch.
+            const bool pio = sector_count_ <= 1 || (sector_count_ >= 8 && sector_count_ <= 12);
+            const bool multiword_dma = sector_count_ >= 0x20 && sector_count_ <= 0x22;
+            if (trace_)
+                std::printf("GD-ROM SET FEATURES %02x, mode %02x\n", unsigned(features_), unsigned(sector_count_));
+            // Functional transfers are paced by G1 handshakes in every mode.
+            complete(0, features_ == 3 && (pio || multiword_dma) ? 0 : 4);
+            break;
+        }
         case 0x90: // Execute diagnostics.
             complete(0, 1);
             break;
@@ -302,16 +311,6 @@ public:
             reason_ = 1;
             position_ = 0;
             break;
-        case 0xef: { // SET FEATURES: program the host transfer mode.
-            const auto mode = reason_; // Sector Count shares the Interrupt Reason address.
-            if (trace_)
-                std::fprintf(stderr, "GD-ROM SET FEATURES %02x, count %02x\n", unsigned(features_), unsigned(mode));
-            const bool pio = mode <= 1 || (mode >= 8 && mode <= 0x0c);
-            const bool dma = mode >= 0x20 && mode <= 0x22;
-            // G1 controls bus pacing. The packet feature byte still selects PIO or DMA for each read.
-            complete(0, features_ == 3 && (pio || dma) ? 0 : 4);
-            break;
-        }
         default:
             std::printf("Unmodeled GD-ROM ATA command %02x\n", unsigned(command_));
             unsupported_ = true;
@@ -373,9 +372,8 @@ public:
             if (write) features_ = value;
             read = error_;
             return true;
-        case base + 0x88: // Sector Count on writes, Interrupt Reason on reads.
-            if (write)
-                reason_ = value;
+        case base + 0x88:
+            if (write) sector_count_ = value;
             read = reason_;
             return true;
         case base + 0x8c:

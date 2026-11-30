@@ -178,6 +178,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                              gd_rx_data="gd_input_data", gd_rx_ready="gd_input_ready",
                              g2_ready="gd_g2_ready", g2_rdata="gd_g2_rdata",
                              holly_external_level="holly_external_level | {2'b0, gd_irq}")
+        text += "    assign gd_rx_ready = gd_input_ready;\n"
+        text += "    wire unused_external_devices = &{1'b0, gd_dmarq, gd_rx_valid, gd_rx_data, g2_ready, g2_rdata};\n"
         text += instance(GDROM, "gdrom", {
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
             "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
@@ -191,7 +193,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 "g2_valid && g2_write", "g2_valid && g2_pio", "gd_g2_ready", "g2_valid",
                 "core_ext_mem_rvalid", "core_ext_mem_valid && core_ext_mem_ready", "core_ext_mem_valid",
             )) + "}",
-            "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr",
+            "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr[28:0]",
             "pio_mask": "(|ext_mem_wstrb) ? ext_mem_wstrb : ext_mem_rmask",
             "pio_write": "|ext_mem_wstrb", "pio_wdata": "ext_mem_wdata",
             "pio_ready": "gd_pio_ready", "pio_rvalid": "gd_pio_rvalid", "pio_rdata": "gd_pio_rdata",
@@ -463,14 +465,18 @@ def main():
     parser.add_argument("--rtc-power-on-seconds", type=int, default=0,
                         help="Initial AICA RTC value for simulation, in seconds since 1950-01-01")
     parser.add_argument("--board-loader", action="store_true", help="Include the board loader in simulation")
+    parser.add_argument("--board-gdrom", action="store_true", help="Simulate the board GD-ROM mailbox and boot loader")
     args = parser.parse_args()
     if not 0 <= args.rtc_power_on_seconds <= 0xffffffff:
         parser.error("--rtc-power-on-seconds must fit in 32 unsigned bits")
     output = args.output.resolve()
     if args.action == "sim":
         output.mkdir(parents=True, exist_ok=True)
-        prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader)
+        prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
+                       board_gdrom=args.board_gdrom)
         return
+    if args.board_gdrom:
+        parser.error("--board-gdrom is only supported in simulation")
     if args.rtc_power_on_seconds:
         parser.error("--rtc-power-on-seconds is only supported in simulation")
     if args.vendor_archive is None:

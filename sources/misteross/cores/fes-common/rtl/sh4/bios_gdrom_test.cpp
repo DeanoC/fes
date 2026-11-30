@@ -42,6 +42,7 @@ int main(int argc, char** argv) {
         assert(!drive.interrupt());
     };
     set_features(3, 0, true);
+    set_features(3, 0x0b, true);
     set_features(3, 0x0c, true);
     set_features(3, 0x22, true);
     set_features(3, 0x7f, false);
