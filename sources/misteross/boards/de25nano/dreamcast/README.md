@@ -57,9 +57,13 @@ and work RAM. The readback guest writes `0x44435244` to SH-4 address
 `0xac040000` after its RAM, flash and VRAM checks pass.
 
 Use `make test-loader` to exercise staging, reset release, and the guest result
-through the board loader and the simulated LPDDR4 interface. It also checks
-that host writes cannot change firmware or the result after launch. Use
-`make readback-images` to assemble the standalone inputs for System Console.
+through the board loader and the simulated LPDDR4 interface. It withdraws
+Avalon requests after AXI accepts a write or read address, checks that the next
+request gets its own response, and retries across calibration loss and EMIF
+controller reset. After calibration recovers, the guest stays in reset until
+another launch command. The test checks that host writes cannot change
+firmware or the result after launch. Use `make readback-images` to assemble the
+standalone inputs for System Console.
 
 On the claimed board, link System Console to the loaded diagnostic and select
 its `loader_jtag` master service. Pass the exact service path from the linked
