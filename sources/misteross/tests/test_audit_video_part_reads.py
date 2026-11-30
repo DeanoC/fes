@@ -1,6 +1,7 @@
 """Host-only tests for the separate video-part read observer."""
 import json
 import hashlib
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +18,9 @@ from scripts.source_closure import covered
 
 ROOT = Path(__file__).resolve().parents[1]
 OBSERVER = ROOT / 'tools' / 'audit_video_part_reads.py'
+SPEC = importlib.util.spec_from_file_location('audit_video_part_reads', OBSERVER)
+OBSERVER_MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(OBSERVER_MODULE)
 
 
 class VideoPartReadObserverTests(unittest.TestCase):
@@ -80,6 +84,47 @@ Path(sys.argv[sys.argv.index('--capture') + 1]).write_text(json.dumps(sys.argv))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('diagnostic sentinel', result.stderr)
         self.assertEqual(json.loads((output / 'result.json').read_text())['status'], 'failed')
+
+    @unittest.skipUnless(Path('/proc/self/fd').is_dir(), 'requires Linux procfs fd links')
+    def test_pipe_and_socket_fds_are_not_reported_as_source_files(self):
+        self.script.write_text('''
+import os, socket
+fd, writer = os.pipe()
+with os.fdopen(fd, 'rb'):
+    pass
+os.close(writer)
+first, second = socket.socketpair()
+with os.fdopen(first.detach(), 'rb'):
+    pass
+second.close()
+fd = os.open('src/input.v', os.O_RDONLY)
+with os.fdopen(fd, 'rb') as source:
+    assert source.read()
+fd = os.open('src', os.O_RDONLY)
+try:
+    os.listdir(fd)
+finally:
+    os.close(fd)
+''')
+        result, output = self.run_observer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = [json.loads(line) for line in (output / 'python-reads.jsonl').read_text().splitlines()]
+        for prefix in ('pipe:[', 'socket:['):
+            self.assertTrue(any(row.get('event') == 'unresolved-fd' and
+                                row.get('target', '').startswith(prefix) and
+                                isinstance(row.get('fd'), int) for row in events), events)
+            self.assertFalse(any(row.get('path', '').startswith(prefix) for row in events), events)
+        self.assertIn({'event': 'read', 'path': 'src/input.v'}, events)
+        self.assertIn({'event': 'list', 'path': 'src'}, events)
+
+    def test_unresolved_fd_and_anonymous_target_are_retained(self):
+        with patch.object(OBSERVER_MODULE.os, 'readlink', side_effect=OSError):
+            self.assertEqual(OBSERVER_MODULE._source_event('open', (123, 'r', 0), self.root),
+                             {'event': 'unresolved-fd', 'fd': 123})
+        with patch.object(OBSERVER_MODULE.os, 'readlink', return_value='anon_inode:[eventpoll]'):
+            self.assertEqual(OBSERVER_MODULE._source_event('open', (123, 'r', 0), self.root),
+                             {'event': 'unresolved-fd', 'fd': 123,
+                              'target': 'anon_inode:[eventpoll]'})
 
     def test_existing_compiler_trace_recorder_writes_separate_log(self):
         for name in ('compiler_read_audit.py', 'input_identity.py'):
