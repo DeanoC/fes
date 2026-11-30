@@ -24,7 +24,6 @@ from urllib.request import urlopen
 
 from host_support import frames
 from run_args import parse_and_validate_args
-from run_suites import PROGRAM_RUNNERS, RunContext
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parents[2]
@@ -98,6 +97,7 @@ def main():
     args, output, disk = parse_and_validate_args(ROOT, require_experiment, __doc__)
     if args is None:
         return 0
+    from run_suites import PROGRAM_RUNNERS, RunContext
     output.mkdir(parents=True)
     compiler, qemu = args.compiler.resolve(), args.qemu.resolve()
     env = dict(os.environ, GOOS="tamago", GOARCH="arm64", CGO_ENABLED="0",
