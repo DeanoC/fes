@@ -59,10 +59,14 @@ def _source_event(event: str, args: tuple, root: Path) -> dict | None:
     else:
         return None
     if isinstance(path, int):
+        fd = path
         try:
-            path = os.readlink('/proc/self/fd/' + str(path))
+            path = os.readlink('/proc/self/fd/' + str(fd))
         except OSError:
-            return {'event': 'unresolved-fd', 'fd': path}
+            return {'event': 'unresolved-fd', 'fd': fd}
+        # Pipes, sockets and anonymous inodes are not filesystem paths.
+        if not os.path.isabs(path):
+            return {'event': 'unresolved-fd', 'fd': fd, 'target': path}
     try:
         lexical = Path(os.path.abspath(os.fsdecode(path or '.')))
         resolved = lexical.resolve()
