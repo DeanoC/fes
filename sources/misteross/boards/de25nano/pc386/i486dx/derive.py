@@ -8,15 +8,15 @@ outside it, so the DE10 netlist and BUILD_ID do not move (the plan's "Fork
 and sync").
 
 Two kinds of difference from the integer core, as the plan sets out:
-- **Forked** instruction cache: fes_i486dx_l1i.sv. FORKS pins its upstream
-  bytes so an upstream change requires checking the fork.
-- **Derived**: fes_i486dx_cpu is fes_i386_cpu with anchored edits (CPU_EDITS):
+- **Forked** instruction cache and x87 wrapper. FORKS pins their upstream
+  bytes so an upstream change requires checking each fork.
+- **Derived**: fes_i486dx_cpu is fes_i386_cpu with anchored edits:
   the module renamed so no tool sees two fes_i386_cpu modules, the L1I
-  instance retargeted to its fork, and load forwarding off. An anchor that
+  and x87 instances retargeted to their forks, and load forwarding off. An anchor that
   moves fails the build.
 
-The decoder, the microcode, the x87 unit and every other CPU file are shared
-verbatim. The 387 and the 486 identity are pc386_system's own top parameters
+The decoder, microcode and x87 arithmetic backend are shared verbatim.
+The 387 and the 486 identity are pc386_system's own top parameters
 (X87_PRESENT, I486), set by the DE25 producer (../build.py).
 """
 from pathlib import Path
@@ -30,12 +30,14 @@ TOP = "fes_i486dx_cpu"
 UPSTREAM_TOP = "fes_i386_cpu"
 CPU_UPSTREAM = I386 + "fes_i386_cpu.sv"
 CPU_FILE = TOP + ".sv"
+QUEUE_DEPTH = 4
 
-# Each fork: the upstream file, the fork, and the upstream's bytes when it was
-# forked (at 499c3c3ea1f0, the last commit to touch either L1).
+# Each fork records its upstream path and the upstream bytes at the fork point.
 FORKS = {
     I386 + "fes_i386_l1i.sv": (BOARD + "fes_i486dx_l1i.sv",
                                "f839aab032854e8304a98ea6681ea4b3affaec5ba2fed552660a0010a18822e7"),
+    I386 + "fes_i386_x87.sv": (BOARD + "fes_i486dx_x87.sv",
+                              "c9b17cbd482eff442e32bf33b3e109151924109cba053e48599a6d99db2623ca"),
 }
 
 LDFWD_BEFORE = (b"        d_out.ldfwd = u.cls == fes_i386_pkg::UOP_ALU && (u.op == 5'(fes_i386_pkg::ALU_MOV)"
@@ -48,8 +50,8 @@ LDFWD_AFTER = (b"        // i486DX: no load forwarding (#2146 decision 3: 360 AL
 HEADER_BEFORE = b"// SPDX-License-Identifier: MIT\n"
 HEADER_AFTER = (b"// SPDX-License-Identifier: MIT\n"
                 b"// GENERATED: fes_i486dx_cpu, the DE25's i486DX, is fes_i386_cpu with the edits\n"
-                b"// boards/de25nano/pc386/i486dx/derive.py makes (the L1I at two ways, no load\n"
-                b"// forwarding). Edit fes_i386_cpu.sv or derive.py, not this file.\n")
+                b"// boards/de25nano/pc386/i486dx/derive.py makes (two-way L1I, x87 queue and\n"
+                b"// no load forwarding). Edit fes_i386_cpu.sv or derive.py.\n")
 RENAME = (b"module fes_i386_cpu #(", b"module fes_i486dx_cpu #(", 1)
 # (before, after, count in the upstream file).
 CPU_EDITS = (
@@ -64,18 +66,23 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def derive_cpu(source, *, rename=True):
+def derive_cpu(source, *, rename=True, queue_depth=QUEUE_DEPTH):
     """fes_i486dx_cpu from fes_i386_cpu's bytes, and a record of the edits. With rename False, the
     benches' form: every edit but the module's name, so a bench that reads the CPU's hierarchy by
     fes_i386_cpu's name (lockstep_tb, machine_tb) runs the DX unchanged. The synthesis form is
     always renamed, since there the integer core's files are never read beside it."""
+    if queue_depth not in (2, 4):
+        raise ValueError(f"unsupported x87 queue depth: {queue_depth}")
+    x87 = (b"    fes_i386_x87 x87 (\n",
+           f"    fes_i486dx_x87 #(.QUEUE_DEPTH({queue_depth})) x87 (\n".encode(), 1)
+    edits = [edit for edit in (*CPU_EDITS, x87) if rename or edit != RENAME]
     result = source
-    for before, after, count in CPU_EDITS if rename else tuple(edit for edit in CPU_EDITS if edit != RENAME):
+    for before, after, count in edits:
         if source.count(before) != count:
             raise ValueError("fes_i386_cpu changed under an i486DX derivation anchor: " + before[:60].decode())
         result = result.replace(before, after)
     return result, {"source_sha256": sha(source), "derived_sha256": sha(result),
-                    "changes": [{"before": b.decode(), "after": a.decode(), "count": n} for b, a, n in CPU_EDITS]}
+                    "changes": [{"before": b.decode(), "after": a.decode(), "count": n} for b, a, n in edits]}
 
 
 def check_forks(root=ROOT):
@@ -96,10 +103,10 @@ def cpu_sources(cpu_sources, derived_cpu):
     return tuple(swap.get(path, path) for path in cpu_sources)
 
 
-def write_cpu(output, root=ROOT, *, rename=True):
+def write_cpu(output, root=ROOT, *, rename=True, queue_depth=QUEUE_DEPTH):
     """Write fes_i486dx_cpu.sv into output; its path and the derivation's record."""
     check_forks(root)
-    data, record = derive_cpu((Path(root) / CPU_UPSTREAM).read_bytes(), rename=rename)
+    data, record = derive_cpu((Path(root) / CPU_UPSTREAM).read_bytes(), rename=rename, queue_depth=queue_depth)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     # The file is named for its module, which the benches' lint requires (DECLFILENAME).
@@ -108,10 +115,10 @@ def write_cpu(output, root=ROOT, *, rename=True):
     return path, record
 
 
-def sim_sources(output, root=ROOT, *, rename=False):
+def sim_sources(output, root=ROOT, *, rename=False, queue_depth=QUEUE_DEPTH):
     """For a bench: the DX's CPU sources as absolute paths, fes_i486dx_cpu.sv written into output, by
     default in the benches' form (derive_cpu rename False: the top keeps fes_i386_cpu's name)."""
     from scripts import yosys_netlist  # the caller has sources/misteross on its path
-    cpu, _ = write_cpu(output, root, rename=rename)
+    cpu, _ = write_cpu(output, root, rename=rename, queue_depth=queue_depth)
     return tuple(Path(path) if Path(path).is_absolute() else Path(root) / path
                  for path in cpu_sources(yosys_netlist.CPU_SOURCES, cpu))
