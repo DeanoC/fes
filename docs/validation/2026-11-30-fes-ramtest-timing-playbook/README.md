@@ -184,3 +184,31 @@ at signoff. If all 8 miss, that is a fail and is reported; the identity is
 not re-rolled and no other pair is tried without Deano's OK. The sealed
 package then needs the byte preflight and the full scan with zero errors,
 and HPS DDR ports 0-2 passing, on Kits A and B.
+
+## Reseal result: PASS
+
+`make build-fes-ramtest-100` at 5c9f3f8c1 (the clock fix), synth.json
+`566682a1…`:
+
+| seed | memory | pixel | capture | result |
+|---|---|---|---|---|
+| 2 | 98.75 | 82.96 | 346.74 | fail |
+| 6 | **104.54** | **83.63** | **190.91** | **pass, sealed** |
+
+BUILD_ID `fb6507ea9c3bfd32594852a5f90968c3`, package
+`6790fed5642fc451e36502d971a050c06a2aa36338b0c458c71520e7ea2dfcae`, core.rbf
+`a43e16ac…`, fcore `e96ac196…`.
+
+On Kits A and B, as development cores at the same time: byte preflight 128
+cases / 512 reads, full scan six patterns through halfword `03ffffff` with
+zero errors, HPS DDR ports 0-2 PASS ([Kit A](kitA-6790fed5-pass.png),
+[Kit B](kitB-6790fed5-pass.png)). SDRAM read latency 12 clocks first word,
+222 for the line's last, as on `704cad05`. Both kits restored: same boot,
+baseline image 179affbb and bundle, idle, lease free; Kit B's usb-storage
+quirk present before and after. Receipts: Powerboat
+`~/fes-hil/fes-sdram-s2-hil/ramtest-kit{A,B}-20261130T150606Z/`. The trial
+driver's status-file lines name the source as `c42443490`, a fixed label in
+the driver; the package was built at 5c9f3f8c1.
+
+This package, `6790fed5…`, is the one this branch's tree produces; `704cad05`
+above is the evidence for the earlier identity.
