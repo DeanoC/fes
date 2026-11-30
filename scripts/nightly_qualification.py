@@ -199,7 +199,7 @@ def hil_requirements(recipe):
             adapters = (DE10_SMOKE_ADAPTER_PATH,)
         elif recipe.board == "de25-nano":
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
-        if recipe.core_id == "fes.menu":
+        if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
             adapters += (MENU_SMOKE_ADAPTER_PATH,)
         requirements["smoke_adapters"] = source_identities(adapters)
     return requirements

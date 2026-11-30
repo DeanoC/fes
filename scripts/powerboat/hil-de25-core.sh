@@ -406,7 +406,7 @@ PY
   # baseline software or releasing D25. Ordinary exact-head HIL leaves this
   # hook unset and follows the same smoke and restore path as before.
   if [ -n "${FES_NIGHTLY_CORE:-}" ]; then
-    if ! C_KIT=D25 C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" \
+    if ! C_KIT=D25 C_HEAD="$HEAD" C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_OUT="$OUT" \
       C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" \
       python3 "$POLICY_DIR/nightly-de25-smoke.py" \
       >"$D/logs/nightly-adapter-${SLUG}.log" 2>&1; then
