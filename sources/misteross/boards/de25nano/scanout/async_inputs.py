@@ -157,6 +157,16 @@ def native_upload_shell(params):
     return native_spectrum48(params) or native_c64(params)
 
 
+def managed_dreamcast(directory):
+    path = Path(directory).parent / 'build-inputs.json'
+    if not path.exists():
+        return False
+    fields = json.loads(path.read_bytes())
+    params = fields['parameters']
+    return (params['core_id'], fields['recipe'], params.get('diagnostic'), params.get('hps_initialization')) == (
+        'fes.menu', 'boards/de25nano/dreamcast/managed.py', 'dreamcast-lpddr4-readback', 'HPS FIRST')
+
+
 def bindings(directory):
     directory = Path(directory)
     hps = directory / 'combined/hps'
@@ -240,7 +250,7 @@ def collect(directory, quartus_sta, *, vendor_archive=None):
     return output
 
 
-def verify(directory, review):
+def verify(directory, review, *, dreamcast_reset_rows=()):
     receipt = json.loads((Path(review) / 'receipt.json').read_text())
     require(receipt['bindings'] == bindings(directory), 'fitted input binding changed')
     require(sha(receipt['tool']['path']) == receipt['tool']['sha256'], 'STA tool binding changed')
@@ -255,7 +265,9 @@ def verify(directory, review):
     if video_outputs.selected(directory):
         result['video_output_timing'] = video_outputs.verify(directory, Path(review) / 'video-outputs')
     if output_reset.selected(directory):
-        result['output_reset_review'] = output_reset.verify(directory, Path(review) / 'output-reset')
+        require(not dreamcast_reset_rows or managed_dreamcast(directory), 'Dreamcast reset rows on a different recipe')
+        result['output_reset_review'] = output_reset.verify(directory, Path(review) / 'output-reset',
+                                                            dreamcast_reset_rows=dreamcast_reset_rows)
     if bridge_reset.selected(directory):
         require('output_reset_review' in result, 'the window bridge review needs the output-reset review')
         result['window_bridge_reset_review'] = bridge_reset.verify(

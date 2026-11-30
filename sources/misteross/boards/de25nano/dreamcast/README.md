@@ -94,4 +94,10 @@ The build retains the fitted SOF, HPS-first split, core RBF and reports under
 gate controls export of the private diagnostic package. The Kit D25 trial
 loads that package through the volatile MENU path and verifies return to the
 recorded baseline.
+
+The sidecar signoff review binds the JTAG and calibration reset inventories,
+their recovery and removal at all four corners, and the Bank B hard-IP
+setup and hold reports to the fitted database. The review also checks the
+listed calibration and divider advisories against their compiled sources.
+Changed rows and unreviewed findings block package export.
 Retail GDI boot also requires board endpoints for the BIOS and GD-ROM path.

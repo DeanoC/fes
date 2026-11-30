@@ -12,6 +12,7 @@ import tomllib
 import build as dreamcast
 
 from boards.de25nano.package.core_package import encode_manifest  # noqa: E402
+from boards.de25nano.dreamcast import signoff  # noqa: E402
 from boards.de25nano.package.export_core_package import (  # noqa: E402
     build_identity, encode_build_record, export_package,
 )
@@ -133,6 +134,7 @@ def build(args, scanout, archive, output):
             if not args.package:
                 return
             review = menu.async_inputs.collect(selected, tools["quartus"].with_name("quartus_sta"), vendor_archive=archive)
+            signoff.collect(selected, review, tools["quartus"].with_name("quartus_sta"))
             timing = menu.timing_evidence(selected, async_review=review)
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
         if not timing["package_timing_admission"]:
