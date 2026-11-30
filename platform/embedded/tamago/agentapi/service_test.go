@@ -731,7 +731,7 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"storage"`, `"watchdog"`, `"clock"`, `"irq"`} {
+	for _, field := range []string{`"storage"`, `"watchdog"`, `"clock"`, `"sntp"`, `"irq"`} {
 		if bytes.Contains(rawBase, []byte(field)) {
 			t.Fatalf("baseline diagnostics should omit %s: %s", field, rawBase)
 		}
@@ -785,6 +785,26 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 	clk := rtc.NewClock(time.Unix(1_700_000_000, 0).UTC(), func() int64 { return monoNs })
 	monoNs += int64(250 * time.Millisecond)
 
+	sntpSyncer, err := network.NewSNTPSyncer(nil, network.SNTPSyncConfig{
+		Sink:         clk,
+		MinValidTime: time.Unix(1_690_000_000, 0).UTC(),
+		Query: func(_ context.Context, _ network.SNTPConfig) (network.SNTPResult, error) {
+			return network.SNTPResult{
+				Time:    time.Unix(1_700_000_000, 0).UTC().Add(400 * time.Millisecond),
+				Stratum: 2,
+				RTT:     12 * time.Millisecond,
+				Server:  "192.0.2.1",
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sntpSyncer.SyncOnce(context.Background()); err != nil {
+		t.Fatalf("SyncOnce: %v", err)
+	}
+	sntpSyncer.Stop()
+
 	diagSvc, err := agentapi.NewService(agentapi.ServiceConfig{
 		Endpoint:             agentapi.NewLinkEndpoint(linkSrv, macSrv),
 		Port:                 19095,
@@ -793,6 +813,7 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 		Storage:              metrics,
 		Watchdog:             sup,
 		Clock:                clk,
+		SNTP:                 sntpSyncer,
 		GIC:                  ctrl,
 	})
 	if err != nil {
@@ -808,8 +829,12 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 	if snap.Watchdog == nil || !snap.Watchdog.Started || !snap.Watchdog.Running || snap.Watchdog.PeriodMS != 300 {
 		t.Fatalf("unexpected watchdog telemetry: %+v", snap.Watchdog)
 	}
-	if snap.Clock == nil || !snap.Clock.Synced || snap.Clock.SyncCount != 1 || snap.Clock.LastSyncAgeMS != 250 {
+	if snap.Clock == nil || !snap.Clock.Synced || snap.Clock.SyncCount != 2 {
 		t.Fatalf("unexpected clock telemetry: %+v", snap.Clock)
+	}
+	if snap.SNTP == nil || !snap.SNTP.Synced || snap.SNTP.SyncCount != 1 || snap.SNTP.ErrorCount != 0 ||
+		snap.SNTP.LastServer != "192.0.2.1" || snap.SNTP.LastStratum != 2 || snap.SNTP.LastRTTMS != 12 || snap.SNTP.LastSyncUTC == "" {
+		t.Fatalf("unexpected sntp telemetry: %+v", snap.SNTP)
 	}
 	if snap.IRQ == nil || snap.IRQ.Lines != 128 || snap.IRQ.Handled != 1 || len(snap.IRQ.ActiveLines) != 1 ||
 		snap.IRQ.ActiveLines[0].ID != testSPI || snap.IRQ.ActiveLines[0].Count != 1 ||
