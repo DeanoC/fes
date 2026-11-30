@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "libmister-runtime/runtime.h"
+#include <string>
 namespace mister_test {
 // The shell every standard machine declares, without its media.
 inline mister::CoreDescriptor De25StandardShellDescriptor(const char* core) {
@@ -13,10 +14,13 @@ inline mister::CoreDescriptor De25StandardShellDescriptor(const char* core) {
   d.interfaces.push_back({id,1,0,true});
  d.interfaces.push_back({"fes.fabric.de25-scanout",1,3,true});return d;
 }
-inline mister::CoreDescriptor De25StandardDescriptor() {
- auto d=De25StandardShellDescriptor("fes.zx81");
- // The ZX81 package lists its cassette between audio and the session plane.
- d.interfaces.insert(d.interfaces.begin()+4,{{"fes.media.zx81-tape",1,0,true},{"fes.media.zx81-tape-write",1,0,true}});
+// A ZX81-family package (boards/de25nano/producers/build_zx81_package.py)
+// lists its cassette between audio and the session plane; the ZX80 has no
+// tape write.
+inline mister::CoreDescriptor De25StandardDescriptor(const char* core="fes.zx81") {
+ auto d=De25StandardShellDescriptor(core);
+ if(std::string(core)=="fes.zx80")d.interfaces.insert(d.interfaces.begin()+4,{"fes.media.zx81-tape",1,0,true});
+ else d.interfaces.insert(d.interfaces.begin()+4,{{"fes.media.zx81-tape",1,0,true},{"fes.media.zx81-tape-write",1,0,true}});
  return d;
 }
 // A firmware machine is format 3: the sealed ROM requirement names the image
@@ -26,10 +30,20 @@ inline void De25FirmwareRequirement(mister::CoreDescriptor* d,std::uint64_t byte
  d->rom.file="rom-map.json";d->rom.size=1;d->rom.sha256=std::string(64,'1');
  d->interfaces.push_back({"fes.fabric.firmware-upload",1,0,true});
 }
+// The optional snapshot formats a Spectrum model's cassette unit restores, as
+// on DE10: 48K ones on every model, 128K ones on the paged models and +2A/+3
+// ones on the +3.
+inline void De25SpectrumSnapshots(mister::CoreDescriptor* d) {
+ const std::string id=d->core.id;
+ d->interfaces.push_back({"fes.media.spectrum-snapshot",1,0,false});
+ if(id!="fes.spectrum")d->interfaces.push_back({"fes.media.spectrum-snapshot-128",1,0,false});
+ if(id=="fes.spectrum-plus3")d->interfaces.push_back({"fes.media.spectrum-snapshot-plus3",1,0,false});
+}
 // Live capability word 0x202f (boards/de25nano/spectrum/standard_tb.cpp).
-inline mister::CoreDescriptor De25SpectrumDescriptor(std::uint64_t bytes=16384) {
- auto d=De25StandardShellDescriptor("fes.spectrum");
+inline mister::CoreDescriptor De25SpectrumDescriptor(std::uint64_t bytes=16384,const char* id="fes.spectrum") {
+ auto d=De25StandardShellDescriptor(id);
  d.interfaces.push_back({"fes.media.spectrum-tape",2,0,true});
+ De25SpectrumSnapshots(&d);
  De25FirmwareRequirement(&d,bytes);return d;
 }
 // Live capability word 0xa02f: the Spectrum's with the disk (bit 15), media
@@ -37,6 +51,7 @@ inline mister::CoreDescriptor De25SpectrumDescriptor(std::uint64_t bytes=16384) 
 inline mister::CoreDescriptor De25SpectrumDiskDescriptor(const char* id,std::uint64_t bytes) {
  auto d=De25StandardShellDescriptor(id);
  d.interfaces.push_back({"fes.media.spectrum-tape",2,0,true});
+ De25SpectrumSnapshots(&d);
  d.interfaces.push_back({"fes.media.spectrum-disk",1,0,true});
  // The optional controller names the disk's image format, as on DE10.
  d.interfaces.push_back({std::string(id)=="fes.pentagon"?"fes.media.spectrum-disk-trdos":"fes.media.spectrum-disk-plus3",

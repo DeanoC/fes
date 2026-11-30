@@ -1064,7 +1064,7 @@ def build(args):
     forbidden_files = {"virtio.go", "xhci_tamago.go", "xhci_tamago.s", "ramfb.go", "nic_tamago.go"}
     if any(forbidden_files.intersection(p.get("GoFiles", []) + p.get("SFiles", [])) for p in packages):
         raise ValueError("Nano selected a QEMU controller implementation")
-    files = {APP.parent / "experiment.py", APP / "go.mod", APP / "go.sum", APP / "build.py", APP / "run.py", APP / "toolchain.lock.toml", APP.parent/'nano/smmu-profile.json'}
+    files = {APP.parent / "experiment.py", APP / "go.mod", APP / "go.sum", APP / "build.py", APP / "run.py", APP / "run_args.py", APP / "toolchain.lock.toml", APP.parent/'nano/smmu-profile.json'}
     if arm64_features:
         files.update({APP/'cpu_features.py', overlay})
         files.update(p for p in feature_sources if p.is_relative_to(ROOT))

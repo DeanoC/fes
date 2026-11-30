@@ -629,8 +629,13 @@ no standard DE25 hardware acceptance.
 
 The standard contract is a per-core table. Every machine declares the shell
 (video, HID, controller ports, PCM, session display, the display plane and
-scanout1.3) and exactly its own media: the ZX81 cassette and SAVE; the
-Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0; the Atari ST's relative
+scanout1.3) and exactly its own media: the ZX81, TS1000 and TS1500 cassette
+and SAVE; the ZX80 cassette without SAVE (no `fes.media.zx81-tape-write`); the
+Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0, and the +3 and Pentagon
+the same plus the disk unit and its optional format controller; every Spectrum
+model also lists the optional snapshot classes its cassette unit restores
+(`spectrum-snapshot` on all, `-128` on the paged models, `-plus3` on the +3),
+and admission matches each entry's required flag; the Atari ST's relative
 mouse and floppy with write and geometry. Both Spectrum IDs and Atari ST also
 require `fes.fabric.firmware-upload` 1.0 and are format 3 with a sealed
 firmware requirement of their endpoint's image size (`fes.spectrum` accepts
@@ -1518,3 +1523,15 @@ mounts the 8 KiB virtual disk during upload and serves the core's load
 requests after its RAM clear. Stop uses the SNES backup command and
 publishes the complete ROM-bound SRAM record before replacing the core
 with MENU.
+
+### DE10-Nano MiSTer NES cartridge trial
+
+The `mister-nes-v1` profile pins MiSTer's NES_20260823 RBF. The application
+driver keeps reset asserted during byte-wide slot `0x40` delivery and maps one
+controller. It admits NTSC iNES NROM with 16 or 32 KiB PRG and 8 KiB CHR, and
+the 32 KiB PRG, 8 KiB CHR NES 2.0 MMC1 cartridge with 8 KiB battery NVRAM.
+
+The MMC1 cartridge requires a Tenfoot library binding. The NES 2.0 NVRAM
+field makes the core issue sixteen byte-wide sector requests during restore
+and backup. Stop requests backup before replacing the core with MENU. The
+runtime publishes the SRAM under the library game and ROM digest.

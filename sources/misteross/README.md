@@ -153,6 +153,10 @@ their packages are format 3 with firmware uploaded at launch.
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
 The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_package.py`.
+Its `--model zx81|zx80|ts1000|ts1500` selects the ZX81-family machine; each model
+is its own package (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) with the
+model's open ROM linked and its `zx81_model.vh` define in the QSF. The ZX80 package
+declares no tape write, and the static expansion profile is ZX81 only.
 It selects the shared computer core, 16 KiB internal RAM, allocated session
 display and fixed audio under `de25-linux-computer-v1`. The board recipe binds
 actual Quartus tools and source before generation, keeps scanout as the sole

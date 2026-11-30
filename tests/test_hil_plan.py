@@ -33,6 +33,13 @@ def deployment(data):
 
 
 class HilPlanTest(unittest.TestCase):
+    def test_video_read_observer_has_no_deployed_consumer(self):
+        planner = hil_module()
+        self.assertEqual(planner.plan(['sources/misteross/tools/audit_video_part_reads.py'], texts={})['decision'],
+                         'NO_DEPLOY_CHANGE')
+        self.assertEqual(planner.plan(['sources/misteross/tools/audit_video_part_reads_extra.py'], texts={})['decision'],
+                         'FULL_IMAGE')
+
     def test_identity_report_has_no_deployed_consumer(self):
         planner = hil_module()
         self.assertEqual(planner.plan(['sources/misteross/tools/identity.py'], texts={})['decision'],
@@ -1270,6 +1277,33 @@ class HilPlanTest(unittest.TestCase):
         filename = self.work / 'paths.txt'
         filename.write_text(path + '\n')
         return filename
+
+    def test_split_modules_classify_none_and_isolated_spec_load_works(self):
+        import importlib.util
+        scripts_dir = str(ROOT / 'scripts')
+        removed = [p for p in sys.path if p == scripts_dir]
+        sys.path[:] = [p for p in sys.path if p != scripts_dir]
+        try:
+            spec = importlib.util.spec_from_file_location('isolated_hil_plan', SCRIPT)
+            planner = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(planner)
+        finally:
+            if removed:
+                sys.path.extend(removed)
+
+        split_paths = [
+            'scripts/hil_plan.py',
+            'scripts/hil_plan_rules.py',
+            'scripts/hil_plan_scripts.py',
+            'scripts/hil_plan_go.py',
+        ]
+        result = planner.plan(split_paths, texts={})
+        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
+        self.assertTrue(all(row['class'] == 'none' for row in result['rows']))
+        self.assertIn('.go', planner.GO_SOURCE_SUFFIXES)
+        inventory = planner.read_go_inventory()
+        self.assertIn('fes-update', inventory)
+        self.assertFalse(planner.matches_embed('nonexistent/path', {'embedded': [], 'embed_patterns': []}))
 
 
 if __name__ == '__main__':

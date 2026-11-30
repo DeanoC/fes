@@ -164,7 +164,8 @@ bool RequiresHpsDdr(const CoreDescriptor& descriptor)
 	if (descriptor.target.programming_profile == "mister-megadrive-v1" ||
 		descriptor.target.programming_profile == "mister-sms-v1" ||
 		descriptor.target.programming_profile == "mister-gameboy-v1" ||
-		descriptor.target.programming_profile == "mister-snes-v1") return true;
+		descriptor.target.programming_profile == "mister-snes-v1" ||
+		descriptor.target.programming_profile == "mister-nes-v1") return true;
 	if (descriptor.abi.id != generated::FesApplicationABIID &&
 		descriptor.abi.id != generated::FesSimpleComputerABIID &&
 		descriptor.abi.id != generated::FesComputerABIID) return false;
@@ -265,7 +266,7 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 		recipe.player_command = 2;
 		recipe.up = 8; recipe.down = 4; recipe.left = 2; recipe.right = 1;
 		recipe.select = 0;
-		if (profile == ProgrammingProfile::gameboy_mister) {
+		if (profile == ProgrammingProfile::gameboy_mister || profile == ProgrammingProfile::nes_mister) {
 			recipe.a = 0x10; recipe.b = 0x20; recipe.select = 0x40; recipe.start = 0x80;
 		} else if (profile == ProgrammingProfile::snes_mister) {
 			recipe.a = 0x10; recipe.b = 0x20; recipe.x = 0x40; recipe.y = 0x80;
@@ -325,15 +326,15 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
 	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
 	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
-	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver)
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver)
 	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
 	  game_video_(game_video), input_(input), input_identity_(input_identity),
 	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
 	  idle_recipe_(std::move(idle_recipe)),
 	  timeouts_(timeouts),
 	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
-	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), snes_driver_(snes_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
-	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_),
+	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), snes_driver_(snes_driver), nes_driver_(nes_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_),
 	  package_roots_(std::move(package_roots)),
 	  active_driver_(nullptr), active_context_(), active_package_(),
 	  fault_sink_mutex_(), fault_sink_(nullptr),
@@ -1052,6 +1053,8 @@ Capabilities NativeHardware::capabilities() const
 		result.programming_profiles.push_back("mister-gameboy-v1");
 	if (megadrive_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-megadrive-v1");
+	if (nes_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-nes-v1");
 	if (sms_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-sms-v1");
 	if (snes_driver_ && HpsDdrAvailable())
@@ -1229,14 +1232,15 @@ Capabilities NativeHardware::capabilities() const
 		const bool sms = sms_driver_ && active_driver_ == sms_driver_;
 		const bool gameboy = gameboy_driver_ && active_driver_ == gameboy_driver_;
 		const bool snes = snes_driver_ && active_driver_ == snes_driver_;
-		if ((snes || gameboy || sms || (megadrive_driver_ && active_driver_ == megadrive_driver_)) && active_package_) {
+		const bool nes = nes_driver_ && active_driver_ == nes_driver_;
+		if ((nes || snes || gameboy || sms || (megadrive_driver_ && active_driver_ == megadrive_driver_)) && active_package_) {
 			for (const auto& item : active_package_->info().descriptor.interfaces) {
 				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
 					result.media_stream.interface = {item.id, 1, 0};
 					// The streaming ABI advertises its transport minimum.
 					// The cartridge size is enforced when loading the payload.
 					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-					result.media_stream.max_bytes = gameboy ? kGameBoyMbc1RomBytes :
+					result.media_stream.max_bytes = nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
 						(sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
@@ -1358,17 +1362,18 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	const bool sms = sms_driver_ && active_driver_ == sms_driver_;
 	const bool gameboy = gameboy_driver_ && active_driver_ == gameboy_driver_;
 	const bool snes = snes_driver_ && active_driver_ == snes_driver_;
-	const bool mister_cartridge = megadrive || sms || gameboy || snes;
+	const bool nes = nes_driver_ && active_driver_ == nes_driver_;
+	const bool mister_cartridge = megadrive || sms || gameboy || snes || nes;
 	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
-	if (!cartridge.game_id.empty() && !megadrive && !gameboy && !snes)
+	if (!cartridge.game_id.empty() && !megadrive && !gameboy && !snes && !nes)
 		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
 	if (!mister_cartridge && !driver)
 		return {ErrorCode::unsupported_interface, "computer stream is not active", "request"};
 	MediaStreamInfo info{};
 	Error error;
 	if (mister_cartridge) {
-		info.minimum = gameboy ? kGameBoyRomOnlyBytes : (snes ? kSnesMinimumRomBytes : 1);
-		info.maximum = gameboy ? kGameBoyMbc1RomBytes : (sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
+		info.minimum = nes ? kNesMinimumRomBytes : gameboy ? kGameBoyRomOnlyBytes : (snes ? kSnesMinimumRomBytes : 1);
+		info.maximum = nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes : (sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
 	} else {
 		error = driver->StreamInfo(&info);
 	}
@@ -1393,7 +1398,7 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
 		// RA F8 20 denotes ordinary battery-backed, odd-byte parallel SRAM.
 		// EEPROM and other mapper-specific formats require their own admission.
-		const bool battery = snes ? IsSnesBatteryCartridge(bytes) : gameboy ? IsGameBoyMbc1BatteryCartridge(bytes) :
+		const bool battery = nes ? IsNesMmc1BatteryCartridge(bytes) : snes ? IsSnesBatteryCartridge(bytes) : gameboy ? IsGameBoyMbc1BatteryCartridge(bytes) :
 			bytes.size() >= 0x1bc && bytes[0x1b0] == 'R' && bytes[0x1b1] == 'A' &&
 			bytes[0x1b2] == 0xf8 && bytes[0x1b3] == 0x20;
 		if (!battery)
@@ -1406,7 +1411,7 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 		if (error.ok()) error = file->Read(&record);
 		if (error.ok()) error = file->CheckWritable();
 		if (!error.ok()) return error;
-		if (record.revision == "absent") record.bytes.assign(snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes), 0xff);
+		if (record.revision == "absent") record.bytes.assign(nes ? kNesBackupBytes : (snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes)), 0xff);
 		error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
 		if (error.ok()) {
 			cartridge_backup_ = std::move(file);
