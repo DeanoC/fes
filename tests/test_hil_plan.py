@@ -33,6 +33,13 @@ def deployment(data):
 
 
 class HilPlanTest(unittest.TestCase):
+    def test_video_read_observer_has_no_deployed_consumer(self):
+        planner = hil_module()
+        self.assertEqual(planner.plan(['sources/misteross/tools/audit_video_part_reads.py'], texts={})['decision'],
+                         'NO_DEPLOY_CHANGE')
+        self.assertEqual(planner.plan(['sources/misteross/tools/audit_video_part_reads_extra.py'], texts={})['decision'],
+                         'FULL_IMAGE')
+
     def test_identity_report_has_no_deployed_consumer(self):
         planner = hil_module()
         self.assertEqual(planner.plan(['sources/misteross/tools/identity.py'], texts={})['decision'],

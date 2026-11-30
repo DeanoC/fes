@@ -110,6 +110,15 @@ class TestChangedTest(unittest.TestCase):
     def plan(self):
         return test_changed.plan(self.root, self.base)
 
+    def test_video_read_observer_runs_software_without_core_simulations(self):
+        self.change('sources/misteross/tools/audit_video_part_reads.py')
+        result = self.plan()
+        fpga = [c for c in result['commands'] if c['lane'] == 'fpga']
+        self.assertEqual(result['impact']['cores'], [])
+        self.assertFalse(any(c['argv'][0] == 'make' for c in fpga))
+        self.assertEqual([c['argv'][c['argv'].index('-p') + 1] for c in fpga],
+                         list(test_changed.affected.FPGA_SOFTWARE_TESTS))
+
     def test_host_edits_run_shared_go_runner_and_ui_tests(self):
         self.change("sources/FogCast/fogcast/service.go", commit=True)
         browser_plan = {
