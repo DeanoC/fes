@@ -503,14 +503,15 @@ Error MisterPceCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	if (!remaining_ && !status_due_) return PollAudio(now, deadline);
 	if (now < next_sector_) return {};
 	if (status_due_) {
-		// The stock host sends final READ(6) status on the tick after
-		// it queues the last raw sector. Some guests do not drain the
-		// entire final sector before waiting for that status.
-		if (raw_fd_ < 0 && !ready_for_sector_) return {};
+		// Status has priority over FIFO data when the SCSI bus goes
+		// free. Let the guest drain the last sector before asserting
+		// status, with a bound for raw guests already waiting for it.
+		const bool drained = ready_for_sector_;
+		if (!drained && (raw_fd_ < 0 || now < next_sector_ + kFinalSectorWaitMs)) return {};
 		status_due_ = ready_for_sector_ = false;
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.read_complete", "info",
 			{DiagnosticInt("start_lba", read_start_), DiagnosticInt("next_lba", lba_),
-			 DiagnosticInt("sectors", lba_ - read_start_)});
+			 DiagnosticInt("sectors", lba_ - read_start_), DiagnosticInt("drain_seen", drained)});
 		return SendStatus(0, deadline);
 	}
 	// The SCSI FIFO holds two data sectors. With one sector left,

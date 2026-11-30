@@ -215,12 +215,13 @@ void TestPceRawDisc()
 	assert(cd->Poll(51, 200).ok());
 	const auto& third = wire.requests[wire.requests.size() - 2];
 	assert(third.size() == 1026 && third[1] == 0x8800 && third[2] == 0x43);
+	wire.cd_request = {6, 0, 0, 0, 0, 0, 0, 2};
 	assert(cd->Poll(67, 200).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 
 	// Play track three. The first tick primes the stock core with two
 	// un-swapped 2352-byte audio sectors, each followed by subcode.
-	wire.cd_request = {6, 0x03d8, 3, 0, 0, 0x8000, 0, 0x8000};
+	wire.cd_request = {7, 0x03d8, 3, 0, 0, 0x8000, 0, 0x8000};
 	assert(cd->Poll(68, 200).ok());
 	wire.requests.clear();
 	assert(cd->Poll(82, 200).ok());
@@ -231,33 +232,36 @@ void TestPceRawDisc()
 	assert(wire.requests[7][1] == 98 && wire.requests[7][2] == 0x8000);
 	assert(wire.requests[11][2] == 0x56);
 
-	wire.cd_request = {7, 0xda, 0, 0, 0, 0, 0, 0};
+	wire.cd_request = {8, 0xda, 0, 0, 0, 0, 0, 0};
 	wire.requests.clear();
 	assert(cd->Poll(86, 200).ok());
 	assert(wire.requests.size() == 2 && wire.requests.back() == Words({0x35, 0, 0}));
-	wire.cd_request = {8, 0x08, 0x0300, 1, 0, 0, 0, 0};
+	wire.cd_request = {9, 0x08, 0x0300, 1, 0, 0, 0, 0};
 	assert(cd->Poll(87, 200).ok());
 	wire.requests.clear();
 	assert(cd->Poll(128, 200).ok());
 	assert(wire.requests.size() == 1);
 	assert(cd->Poll(129, 200).ok());
 	assert(wire.requests[wire.requests.size() - 2][2] == 0x43);
+	wire.cd_request = {10, 0, 0, 0, 0, 0, 0, 2};
+	assert(cd->Poll(145, 500).ok());
+	assert(wire.requests.back() == Words({0x35, 0, 0}));
 
 	// Setting the end immediately after a silent start leaves the
 	// original seek period in effect before the first sound sector.
-	wire.cd_request = {9, 0x00d8, 3, 0, 0, 0x8000, 0, 0};
-	assert(cd->Poll(130, 500).ok());
-	wire.cd_request = {10, 0x03d9, 4, 0, 0, 0x8000, 0, 0};
-	assert(cd->Poll(145, 500).ok());
+	wire.cd_request = {11, 0x00d8, 3, 0, 0, 0x8000, 0, 0};
+	assert(cd->Poll(146, 500).ok());
+	wire.cd_request = {12, 0x03d9, 4, 0, 0, 0x8000, 0, 0};
+	assert(cd->Poll(160, 500).ok());
 	wire.requests.clear();
-	assert(cd->Poll(356, 500).ok());
+	assert(cd->Poll(372, 500).ok());
 	assert(wire.requests.size() == 1);
-	assert(cd->Poll(357, 500).ok());
+	assert(cd->Poll(373, 500).ok());
 	assert(wire.requests.size() == 18 && wire.requests[2] == Words({0x55, 3}));
 
 	// The raw FIFO can hold the tail sector while the previous one
 	// finishes. A lost drain hint cannot block a command indefinitely.
-	wire.cd_request = {11, 0x08, 0x0200, 2, 0, 0, 0, 0x8000};
+	wire.cd_request = {13, 0x08, 0x0200, 2, 0, 0, 0, 0x8000};
 	assert(cd->Poll(400, 600).ok());
 	assert(cd->Poll(416, 600).ok());
 	wire.requests.clear();
@@ -266,6 +270,8 @@ void TestPceRawDisc()
 	assert(cd->Poll(472, 600).ok());
 	assert(wire.requests[4][2] == 0x43);
 	assert(cd->Poll(488, 600).ok());
+	assert(wire.requests.back() == Words({0x34, 0, 0, 0, 0, 0, 0, 0}));
+	assert(cd->Poll(528, 600).ok());
 	assert(wire.requests.back() == Words({0x35, 0, 0}));
 }
 
