@@ -33,7 +33,7 @@ module fes_sh4 #(
     typedef enum logic [5:0] {
         ISSUE, DECODE, EXECUTE, DATA_TRANSLATE, DATA_TLB_WAIT, DATA_REQ, DATA_WAIT,
         COMMIT, EXCEPTION, INTEGER_RESULT, MUL_PRODUCTS, MUL_SUM, MUL_RESULT,
-        MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND, FP_RESULT, FP_SECOND, FP_LHS, FP_ADDEND, FP_START, FP_WAIT, FP_RETIRE,
+        MAC_READ, MAC_LOW, MAC_HIGH, BYTE_MODIFY, SQ_ACCESS, SQ_WORD, SQ_SEND, FP_RESULT, FP_SECOND, FP_LHS, FP_ADDEND, FP_START, FP_WAIT, FP_CHECK, FP_RETIRE,
         FP_VECTOR_LHS, FP_VECTOR_RHS, FP_VECTOR_WRITE, UBC_REG, UBC_FINISH, ASLEEP, STOP
     } stage_t;
     typedef enum logic [1:0] {BUS_IDLE, BUS_SEND, BUS_REPLY} bus_state_t;
@@ -79,12 +79,13 @@ module fes_sh4 #(
     logic [63:0] fp_lhs, fp_arith_value, fp_trig_value;
     logic fp_arith_done, fp_normal_operands, fp_trig_done;
     logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes, fp_vector_causes;
+    logic [5:0] fp_retire_causes;
     logic [1:0] fp_vector_lane, fp_vector_row;
     logic fp_vector_matrix, fp_dot_done;
     logic [31:0] fp_dot_value, fp_vector_value [0:3];
     logic [63:0] fp_write_value;
     logic [2:0] dec_fp_transfer, fp_transfer;
-    logic fp_compare, fp_to_fpul, fp_completion_trap;
+    logic fp_compare, fp_to_fpul, fp_completion_trap, fp_retire_trap;
     control_reg_t dec_control_reg, control_reg;
     logic dec_control_transfer, control_transfer, control_write, writes_sr, load_gpr;
     logic [31:0] control_read_value, control_write_value;
@@ -652,7 +653,7 @@ module fes_sh4 #(
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
         .change_bank(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hfbfd),
         .change_size(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hf3fd),
-        .update_exceptions(in_stage(stage, FP_RETIRE)), .causes(fp_causes),
+        .update_exceptions(in_stage(stage, FP_RETIRE)), .causes(fp_retire_causes),
         .system_value(fp_system_value), .fpul, .fpscr
     );
 
@@ -705,8 +706,7 @@ module fes_sh4 #(
                 end else if (op == TRAPA)
                     exception_cause = TRAP;
             end
-            in_stage(stage, FP_RETIRE): if (fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) ||
-                           fp_completion_trap)
+            in_stage(stage, FP_RETIRE): if (fp_retire_trap)
                 exception_cause = FPU_EXCEPTION;
             in_stage(stage, MAC_READ): if (!mac_second && (mac_second_addr[0] || (!mac_word && mac_second_addr[1]))) begin
                 exception_cause = DATA_ALIGN;
@@ -1245,18 +1245,24 @@ module fes_sh4 #(
                                 fp_vector_causes <= fp_vector_causes | fp_dot_causes;
                                 fp_vector_row <= fp_vector_row + 2'd1;
                                 if (!fp_vector_matrix || fp_vector_row == 3)
-                                    stage <= stage_code(FP_RETIRE);
+                                    stage <= stage_code(FP_CHECK);
                             end
                         end
                     end else if (op == FLOAT_TRIG) begin
                         if (fp_trig_done) begin
                             fp_result <= fp_trig_value;
-                            stage <= stage_code(FP_RETIRE);
+                            stage <= stage_code(FP_CHECK);
                         end
                     end else if (fp_arith_done) begin
                         fp_result <= fp_arith_value;
-                        stage <= stage_code(FP_RETIRE);
+                        stage <= stage_code(FP_CHECK);
                     end
+                end
+                in_stage(stage, FP_CHECK): begin
+                    // Resolve FPU exceptions before the shared retirement checks.
+                    fp_retire_causes <= fp_causes;
+                    fp_retire_trap <= fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) || fp_completion_trap;
+                    stage <= stage_code(FP_RETIRE);
                 end
                 in_stage(stage, FP_RETIRE): begin
                     fp_vector_row <= 0;

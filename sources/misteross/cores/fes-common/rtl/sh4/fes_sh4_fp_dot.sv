@@ -12,7 +12,7 @@ module fes_sh4_fp_dot (
     output logic [5:0]  causes
 );
     typedef enum logic [3:0] {
-        IDLE, CLASSIFY, MULTIPLY, PRODUCT_NORMALIZE, STORE, CHECK,
+        IDLE, CLASSIFY, MULTIPLY, CAPTURE_PRODUCT, PRODUCT_NORMALIZE, STORE, CHECK,
         SELECT_TERM, ALIGN_COARSE, ALIGN_FINE, ACCUMULATE, ABSOLUTE,
         NORMALIZE, ROUND, PACK, DONE
     } state_t;
@@ -22,7 +22,8 @@ module fes_sh4_fp_dot (
     logic a_zero, b_zero, a_inf, b_inf, invalid, quiet_nan;
     logic seen_invalid, seen_nan, seen_pos_inf, seen_neg_inf;
     logic [23:0] a_sig, b_sig;
-    (* multstyle = "dsp" *) logic [47:0] product;
+    (* multstyle = "dsp" *) logic [47:0] raw_product;
+    logic [47:0] product;
     logic signed [9:0] product_exp, max_exp, result_exp;
     logic [27:0] term_sig [0:3];
     logic signed [9:0] term_exp [0:3];
@@ -62,6 +63,11 @@ module fes_sh4_fp_dot (
     assign done = state == DONE;
 
     always_ff @(posedge clk) begin
+        if (state == MULTIPLY)
+            raw_product <= a_sig * b_sig;
+    end
+
+    always_ff @(posedge clk) begin
         if (reset)
             state <= IDLE;
         else case (state)
@@ -93,10 +99,13 @@ module fes_sh4_fp_dot (
                     state <= MULTIPLY;
             end
             MULTIPLY: begin
-                product <= a_sig * b_sig;
                 product_exp <= $signed({2'b0, a[30:23]}) + $signed({2'b0, b[30:23]}) -
                                10'sd126 + $signed({9'b0, a[30:23] == 0}) +
                                $signed({9'b0, b[30:23] == 0});
+                state <= CAPTURE_PRODUCT;
+            end
+            CAPTURE_PRODUCT: begin
+                product <= raw_product;
                 state <= PRODUCT_NORMALIZE;
             end
             PRODUCT_NORMALIZE: begin
