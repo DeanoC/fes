@@ -99,6 +99,5 @@ timing review, no reviewed input/output reference and no package identity.
   choose the disk format. Kit D25 conformance (`config/de25-conformance.json`)
   loads a `.pzx` and a `.tzx` tape and restores a snapshot of each declared
   class on every model, and loads the `.tap` on the 48K, 128K and Pentagon (the
-  +3 only mounts and ejects it before its disk steps). On hardware the 48K,
-  128K and +3 pass these checks; the Pentagon's tape checks stay open on the
-  kit's black HDMI captures (DeanoC/fes#2453).
+  +3 only mounts and ejects it before its disk steps). On hardware all four
+  models pass these checks.
