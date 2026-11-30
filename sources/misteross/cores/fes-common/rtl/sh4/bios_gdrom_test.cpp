@@ -30,6 +30,22 @@ int main(int argc, char** argv) {
         for (unsigned i = 0; i < bytes.size(); i += 2)
             access(0x80, 3, true, bytes[i] | (bytes[i+1] << 8));
     };
+    const auto set_features = [&](unsigned feature, unsigned mode, bool supported) {
+        access(0x84, 1, true, feature);
+        access(0x88, 1, true, mode);
+        assert(access(0x9c, 1, true, 0xef) == 0x80);
+        drive.tick(cycle += 128);
+        assert(drive.interrupt() && !drive.dma_valid() && !drive.unsupported());
+        assert(access(0x88, 1, false) == 3);
+        assert(access(0x84, 1, false) == (supported ? 0 : 4));
+        assert(access(0x9c, 1, false) == (supported ? 0x40 : 0x41));
+        assert(!drive.interrupt());
+    };
+    set_features(3, 0, true);
+    set_features(3, 0x0c, true);
+    set_features(3, 0x22, true);
+    set_features(3, 0x7f, false);
+    set_features(0xff, 0, false);
 
     for (unsigned opcode : {0x30u, 0x31u}) {
         send_packet(1, {uint8_t(opcode)});

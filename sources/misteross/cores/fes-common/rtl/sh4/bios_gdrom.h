@@ -302,6 +302,16 @@ public:
             reason_ = 1;
             position_ = 0;
             break;
+        case 0xef: { // SET FEATURES: program the host transfer mode.
+            const auto mode = reason_; // Sector Count shares the Interrupt Reason address.
+            if (trace_)
+                std::fprintf(stderr, "GD-ROM SET FEATURES %02x, count %02x\n", unsigned(features_), unsigned(mode));
+            const bool pio = mode <= 1 || (mode >= 8 && mode <= 0x0c);
+            const bool dma = mode >= 0x20 && mode <= 0x22;
+            // G1 controls bus pacing. The packet feature byte still selects PIO or DMA for each read.
+            complete(0, features_ == 3 && (pio || dma) ? 0 : 4);
+            break;
+        }
         default:
             std::printf("Unmodeled GD-ROM ATA command %02x\n", unsigned(command_));
             unsupported_ = true;
@@ -363,7 +373,9 @@ public:
             if (write) features_ = value;
             read = error_;
             return true;
-        case base + 0x88:
+        case base + 0x88: // Sector Count on writes, Interrupt Reason on reads.
+            if (write)
+                reason_ = value;
             read = reason_;
             return true;
         case base + 0x8c:
