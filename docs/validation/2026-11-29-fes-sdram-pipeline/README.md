@@ -1,7 +1,7 @@
 # fes_sdram: decide and apply on separate clocks, 29-30 November 2026
 
 Tracker: [#2451](https://github.com/DeanoC/fes/issues/2451). It fixes the
-timing miss the S2 RAM tester found. **Status: in progress.**
+timing miss the S2 RAM tester found. **Status: ready for review.**
 
 ## The change
 
@@ -30,8 +30,19 @@ merged with this one, all 65 cases and `make sim-fes-ramtest` pass.
 
 See [area-method.md](area-method.md). The method was committed before any
 measurement. Four of the five configurations are inside the new band. DE25
-open-row BL1 is over by 8 LUTs. The source file's path moves Yosys's counts,
-which the committed method does not capture.
+open-row BL1 is over by 8 LUTs (686 against a ceiling of 678). The source
+file's path moves Yosys's counts (DeanoC/yosys#80), which the committed
+method does not capture.
+
+**Accepted (Deano, 30 November 2026).** The DE25 open-row BL1 overage is
+accepted as measured, not trimmed. The band stays as committed and records
+this result as over it; the ceiling is not moved. The reasons:
+
+- No consumer selects open-row yet: the S2 RAM tester runs close-page, and
+  open-row still misses 100 MHz on Cyclone V until its row compare is
+  pipelined.
+- That follow-up changes the same open-row logic and is measured against
+  this band, so the open-row area is judged again there.
 
 ## Timing: the S2 RAM tester on this controller (close-page, 100 MHz)
 
@@ -47,3 +58,8 @@ tester dropped from 8.2 to 7.5 ns.
 
 The open-row tester still fails 100 MHz on Quartus (Fmax 82.9 to 86.7 MHz).
 Its row compare is still inside the decision.
+
+The remaining 1% on nextpnr was closed in S2 by the timing playbook (weight
+300, critexp 5) together with a read-capture fix in the DE10 PHY. The sealed
+S2 package on this controller passes the full scan on Kits A and B at
+100 MHz. That evidence, and the recipe change, belong to the S2 PR.
