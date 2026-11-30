@@ -1,10 +1,12 @@
 #if FES_BIOS_AXI_VRAM
 #include "Vfes_de25_dreamcast_system.h"
+#include "bios_checkpoint.h"
 using BiosSystem = Vfes_de25_dreamcast_system;
 #else
 #include "Vfes_sh4_bram_system.h"
 using BiosSystem = Vfes_sh4_bram_system;
 #endif
+#include "bios_scene_capture.h"
 #include "bios_gdrom.h"
 #include "bios_maple_pad.h"
 
@@ -70,6 +72,10 @@ class PvrMemory {
     std::array<std::array<uint8_t, 2>, 128> fog_{};
 
 public:
+    template<class Archive> void checkpoint(Archive& a) {
+        a(vram_, palette_, fog_);
+    }
+    const std::vector<uint8_t>& bytes() const { return vram_; }
     uint32_t access(uint32_t address, bool write, uint8_t mask, uint32_t wdata) {
         uint8_t* word;
         unsigned lanes = 4;
@@ -120,6 +126,10 @@ public:
     uint32_t highest_rom_word = 0;
     bool payload_marker = false;
 
+    template<class Archive> void checkpoint(Archive& a) {
+        a(have_address_, have_data_, read_reply_, write_reply_, read_visible_, write_visible_,
+          write_base_, write_mask_, write_line_, read_line_, bios_reads, flash_reads, ram_writes, highest_rom_word, payload_marker);
+    }
     AxiMemory(std::vector<uint8_t>& rom, std::vector<uint8_t>& flash, std::vector<uint8_t>& ram)
         : rom_(rom), flash_(flash), ram_(ram) {}
 
@@ -316,6 +326,9 @@ class HollyOutput {
     }
 
 public:
+    template<class Archive> void checkpoint(Archive& a) {
+        a(pixels_, programmed_, active_, count_);
+    }
     void reg(unsigned word, uint32_t data) {
         switch (word) {
         case 0x4c / 4: programmed_.stride = data * 8; break;
@@ -402,6 +415,10 @@ class AicaStartup {
     std::array<uint32_t, (0x45c8 - 0x4000) / 4> dsp_work_{};
 
 public:
+    template<class Archive> void checkpoint(Archive& a) {
+        a(wave_ram_, master_control_, arm_video_control_, timers_, dividers_, irq_enable_, irq_pending_,
+          voices_, effect_output_, coefficients_, addresses_, program_, dsp_work_);
+    }
     void tick() {
         uint32_t events = 1u << 10; // A sample period elapsed.
         for (unsigned i = 0; i < timers_.size(); ++i) {
@@ -550,6 +567,7 @@ class OfflineModem {
     }
 
 public:
+    template<class Archive> void checkpoint(Archive& a) { a(stage_, registers_, deadline_); }
     bool access(uint64_t cycle, uint32_t address, bool write, uint8_t mask, uint32_t wdata, uint32_t& rdata) {
         constexpr uint32_t modem_base = 0x00600000;
         if (address < modem_base || address >= modem_base + 0x800)
@@ -750,6 +768,7 @@ int main(int argc, char** argv) {
     AicaStartup aica;
     PvrMemory pvr_memory;
     HollyOutput holly_output;
+    BiosSceneCapture scene(std::getenv("BIOS_SCENE_OUT"));
     std::ofstream ta_capture;
     unsigned frames = 0, frame_limit = 1;
     if (internal_holly) {
@@ -780,7 +799,70 @@ int main(int argc, char** argv) {
                     cycle, retired, last_retired, rom_reads, highest_rom_word, ram_writes);
 #endif
     };
-    for (uint64_t cycle = 0; cycle < limit; cycle += cpu_clocks_per_bus) {
+    uint64_t cycle = 0;
+#if FES_BIOS_AXI_VRAM
+    const char* save_path = std::getenv("BIOS_SAVE");
+    const char* load_path = std::getenv("BIOS_RESTORE");
+    unsigned save_frame = 0;
+    if (save_path) {
+        const char* setting = std::getenv("BIOS_SAVE_FRAME");
+        std::string_view value(setting ? setting : "");
+        const auto result = std::from_chars(value.data(), value.data()+value.size(), save_frame);
+        if (result.ec != std::errc{} || result.ptr != value.data()+value.size() || !save_frame) {
+            std::fputs("BIOS_SAVE requires a positive BIOS_SAVE_FRAME\n", stderr);
+            return 2;
+        }
+    }
+    std::array<uint64_t, 4> identity{};
+    if (save_path || load_path) {
+        identity = {checkpoint_file_hash("/proc/self/exe"), checkpoint_hash(rom.data(), rom.size()),
+                    gdrom.media_identity(checkpoint_file_hash), uint64_t(std::getenv("BIOS_MAPLE_BUTTONS") != nullptr)};
+    }
+    auto host_state = [&](auto& archive) {
+        archive(cycle, frames, retired, last_retired, rtc_phase, aica_phase, pvr_phase,
+                read_pending, read_word, payload_entered, ram, flash);
+        axi_vram.checkpoint(archive);
+        pvr_memory.checkpoint(archive);
+        holly_output.checkpoint(archive);
+        aica.checkpoint(archive);
+        modem.checkpoint(archive);
+        pad.checkpoint(archive);
+        gdrom.checkpoint(archive);
+        scene.checkpoint(archive);
+    };
+    if (load_path) {
+        RestoreHost reader;
+        reader.stream.open(load_path);
+        if (!reader.stream.isOpen()) return 2;
+        decltype(identity) saved{};
+        reader(saved);
+        if (saved != identity) {
+            std::fputs("Checkpoint executable, BIOS, disc or controller configuration differs\n", stderr);
+            return 2;
+        }
+        host_state(reader);
+        reader.stream >> cpu;
+        reader.stream.close();
+        std::printf("Restored after frame %u at cycle %" PRIu64 "\n", frames, cycle);
+    }
+#endif
+    for (; cycle < limit; cycle += cpu_clocks_per_bus) {
+#if FES_BIOS_AXI_VRAM
+        if (save_path && frames == save_frame) {
+            const std::string temporary = std::string(save_path) + "." + std::to_string(::getpid()) + ".tmp";
+            SaveHost writer;
+            writer.stream.open(temporary);
+            if (!writer.stream.isOpen()) return 2;
+            writer(identity);
+            host_state(writer);
+            writer.stream << cpu;
+            writer.stream.close();
+            std::filesystem::rename(temporary, save_path);
+            std::printf("Saved after frame %u at cycle %" PRIu64 "\n", frames, cycle);
+            save_path = nullptr;
+        }
+#endif
+        if (frame_limit && frames >= frame_limit) return 0;
         if (cycle && cycle % 10000000 == 0)
             report(cycle);
 
@@ -892,10 +974,9 @@ int main(int argc, char** argv) {
                 report(cycle);
                 if (!complete)
                     return 3;
-                if (frames == frame_limit)
-                    return 0;
             }
             if (cpu.pvr_render_update) {
+                scene.reg(cpu.pvr_render_word, cpu.pvr_render_data, cycle, pvr_memory.bytes());
                 holly_output.reg(cpu.pvr_render_word, cpu.pvr_render_data);
                 if (cpu.pvr_render_word == 0x14 / 4)
                     std::printf("RTL Holly STARTRENDER at cycle %" PRIu64 "\n", cycle);
@@ -903,6 +984,7 @@ int main(int argc, char** argv) {
             if (cpu.pvr_accept) {
                 const unsigned window = cpu.pvr_address >> 23;
                 if (window == 0x20 || window == 0x24) {
+                    scene.ta(cycle, cpu.pvr_data, cpu.pvr_last);
                     if (ta_capture.is_open())
                         ta_capture << std::setw(8) << cpu.pvr_data << (cpu.pvr_last ? '\n' : ' ');
                 } else if (window != 0x22 && window != 0x23 && window != 0x26 && window != 0x27) {

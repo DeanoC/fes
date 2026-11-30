@@ -45,6 +45,9 @@ class BiosMaplePad {
     }
 
 public:
+    template<class Archive> void checkpoint(Archive& a) {
+        a(header_, request_words_, reply_, pos_, size_, previous_buttons_, enumerated_);
+    }
     explicit BiosMaplePad(const char* input) : input_(input) {}
 
     template<class System> void drive(System& cpu) const {

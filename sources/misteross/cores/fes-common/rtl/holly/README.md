@@ -86,3 +86,14 @@ for the bilinear half-texel offset.
 The fit uses the shared Quartus Pro lease and targets 200 MHz on
 `A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See
 `out/holly/fit/output_files` for utilization and internal timing.
+
+To isolate a fault during a partially submitted scene, run the combined BIOS
+probe with `BIOS_SCENE_OUT=scene`. Each TA_LIST_INIT replaces `scene.vram64`
+and `scene.events` with the initial VRAM and a new journal. The journal
+records the initial register settings and subsequent PVR register writes and
+accepted TA words with their SH-4 cycle numbers. External VRAM writes after
+list initialization are outside the journal. After the probe exits, replay
+the surviving submission using `Vfes_holly_frame --scene scene` from the
+`frame-replay-model` build. Exit code 2 and the Holly fault trace identify a
+reproduced renderer failure. Compare the fault flags, state and packet words
+with the original BIOS run.

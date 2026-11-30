@@ -218,4 +218,14 @@ module fes_holly_frame #(
         end
     end
     wire unused_fields = &{1'b0, reg_data[30:23]};
+`ifdef VERILATOR
+    // Report at the falling edge, before the host stops on the sticky fault.
+    always @(negedge clk) begin
+        if (!reset && fault)
+            $display("Holly fault ta=%0d bin=%0d region=%0d frame=%0d list=%0d strip=%0d submit=%0d isp=%08x tsp=%08x tcw=%08x packet=%08x %08x %08x %08x %08x %08x %08x %08x",
+                     ta_fault,bin_fault,region_fault,frame_fault,list,strip_size,decoder.submit_mode,
+                     isp,tsp,tcw,decoder.words[0],decoder.words[1],decoder.words[2],decoder.words[3],
+                     decoder.words[4],decoder.words[5],decoder.words[6],decoder.words[7]);
+    end
+`endif
 endmodule

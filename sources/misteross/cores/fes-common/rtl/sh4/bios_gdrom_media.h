@@ -173,6 +173,15 @@ public:
         return true;
     }
 
+    template<class Hash> uint64_t identity(Hash hash) const {
+        uint64_t value = gd_;
+        auto mix = [&](uint64_t word) { value = (value ^ word) * 1099511628211ull; };
+        for (const auto& track : tracks_) {
+            mix(track.start); mix(track.end); mix(track.control); mix(track.stride); mix(track.file); mix(track.offset);
+        }
+        for (const auto& file : files_) mix(hash(file.path));
+        return value;
+    }
     bool gd() const { return gd_; }
     unsigned track_count() const { return tracks_.size(); }
     uint32_t leadout() const { return tracks_.empty() ? 0 : tracks_.back().end; }

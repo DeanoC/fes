@@ -34,17 +34,90 @@ void tick(Vfes_holly_frame& renderer) {
     renderer.clk = 0;
     renderer.eval();
 }
+
+// A captured initialization may precede a STARTRENDER for the previous bank.
+// Service that render from the saved VRAM while the new TA stream waits.
+int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
+    std::ifstream events(prefix + ".events");
+    if (!events) throw std::runtime_error("Cannot open scene event log");
+    events >> std::hex;
+    r.frame_ready = 1;
+    r.texture_ready = 1;
+    unsigned words = 0;
+    auto advance = [&] {
+        r.eval();
+        if (r.texture_valid) {
+            if (r.texture_address < vram_base || r.texture_address >= vram_base + vram_size)
+                throw std::runtime_error("Invalid captured-scene texture address");
+            std::memcpy(&r.texture_data, &vram.at(r.texture_address-vram_base), 4);
+        }
+        tick(r);
+        if (r.fault)
+            throw std::runtime_error("Captured Holly fault after " + std::to_string(words) +
+                                     " TA words (" + std::to_string(words / 8) + " full packets)");
+    };
+    uint64_t previous_cycle = 0;
+    char tag;
+    while (events >> tag) {
+        uint64_t cycle = 0;
+        uint32_t a,b;
+        if (tag != 'S' && !(events >> cycle)) throw std::runtime_error("Missing event cycle");
+        if (!(events >> a >> b)) throw std::runtime_error("Incomplete scene event");
+        if (cycle && previous_cycle) {
+            if (cycle < previous_cycle || (cycle-previous_cycle)%2)
+                throw std::runtime_error("Invalid scene event timestamp");
+            // Live timestamps count SH-4 edges, two per Holly bus cycle.
+            for (uint64_t gap = (cycle-previous_cycle)/2; gap > 1; --gap) advance();
+        }
+        if (cycle) previous_cycle = cycle;
+        if (tag == 'S' || tag == 'R') {
+            if (a >= 128) throw std::runtime_error("Invalid scene register");
+            r.reg_valid = 1;
+            r.reg_word = a;
+            r.reg_data = b;
+            if (a == 8) r.render_context = (b >> 20) & 15;
+            if (a == 0x20) r.texture_half_offset = (b >> 2) & 1;
+            r.list_init = a == 0x51;
+            r.start = a == 5;
+            advance();
+            r.reg_valid = r.list_init = r.start = 0;
+        } else if (tag == 'T') {
+            if (b != (words%8 == 7)) throw std::runtime_error("Unexpected TA word boundary");
+            r.eval();
+            for (unsigned wait = 0; !r.ta_ready; ++wait) {
+                if (wait == 100000000) throw std::runtime_error("Scene ingress timeout");
+                advance();
+            }
+            r.ta_valid = 1;
+            r.ta_data = a;
+            r.ta_last = b;
+            ++words;
+            advance();
+            r.ta_valid = 0;
+        } else throw std::runtime_error("Unknown scene event");
+    }
+    if (!events.eof()) throw std::runtime_error("Malformed scene event");
+    for (unsigned wait=0; wait<100000000; ++wait) {
+        advance();
+        if (r.ta_ready && wait >= 32) {
+            std::cout << "Accepted " << words << " captured TA words without a fault\n";
+            return 0;
+        }
+    }
+    throw std::runtime_error("Scene drain timeout");
+}
 } // namespace
 
 int main(int argc, char** argv) {
     if (argc != 2 && argc != 3 && argc != 10) {
-        std::cerr << "Usage: frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc]] < packets.hex\n";
+        std::cerr << "Usage: frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc]] < packets.hex\n";
         return 1;
     }
 
     try {
+        const bool scene = argc == 3 && std::string(argv[1]) == "--scene";
         if (argc >= 3) {
-            std::ifstream input(argv[2], std::ios::binary);
+            std::ifstream input(scene ? std::string(argv[2])+".vram64" : argv[2], std::ios::binary);
             if (!input.read(reinterpret_cast<char*>(vram.data()), vram.size()) ||
                 input.peek() != std::char_traits<char>::eof())
                 throw std::runtime_error("Expected an 8 MiB VRAM image in 64-bit aperture order");
@@ -68,6 +141,8 @@ int main(int argc, char** argv) {
         tick(renderer);
         renderer.reset = 0;
         renderer.eval();
+
+        if (scene) return replay_scene(renderer, argv[2]);
 
         // Raw TA streams do not carry PVR register writes. A full capture can
         // supply the BIOS layout; packet-only fixtures use a single region per tile.

@@ -243,6 +243,12 @@ class BiosGdrom {
     }
 
 public:
+    template<class Hash> uint64_t media_identity(Hash hash) const { return media_.identity(hash); }
+    template<class Archive> void checkpoint(Archive& a) {
+        a(phase_, deadline_, status_, error_, reason_, device_, command_, control_, sense_, count_, irq_,
+          unsupported_, packet_, reply_, position_, reply_size_, fad_, remaining_, sector_, offset_,
+          mode_, mode_end_, features_, asc_);
+    }
     bool mount(const char* path, bool gd = false) {
         if (phase_ != Phase::idle || !media_.mount(path, gd))
             return false;

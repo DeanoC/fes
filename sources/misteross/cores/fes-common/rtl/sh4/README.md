@@ -789,3 +789,19 @@ lists in the same 8 MiB VRAM as textures, the BIOS region array and the
 framebuffer. On the DE25 this is FPGA-side LPDDR4. The TA reports its
 parameter and additional-block cursors through TA_ITP_CURRENT and
 TA_NEXT_OPB. See the Holly RTL README for supported polygon formats.
+
+The Linux LPDDR4 BIOS simulator can save the full machine immediately after
+a completed frame. Keep the executable alongside the checkpoint. For example,
+from its build directory, with the BIOS path in `rom`:
+
+```sh
+BIOS_SAVE=menu.sav BIOS_SAVE_FRAME=171 BIOS_FRAMES=171 ./Vfes_de25_dreamcast_system "$rom" 7500000000
+BIOS_RESTORE=menu.sav BIOS_FRAMES=0 BIOS_FRAME_OUT=resumed BIOS_SCENE_OUT=scene ./Vfes_de25_dreamcast_system "$rom" 7500000000
+```
+
+The cycle limit and frame numbers are absolute, including on restore.
+Use the same simulator binary, BIOS, disc contents and controller connection.
+The pad samples its external button file during resumed play, so repeat
+any input that happened after the checkpoint when comparing runs.
+The save includes guest RAM, flash, VRAM, host devices and in-flight RTL
+state. Keep saves and captures with your local ROM test data.
