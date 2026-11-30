@@ -69,3 +69,18 @@ still owed before merge.
 
 GPU: about 3.3 GPU-hours for this campaign (22 sweep routes, the control and
 the producer), on top of about 7.3 earlier in S2.
+
+## Kit A: FAIL (30 Nov 2026)
+
+The exact package `f797be72…` (fcore `c95e7a61…`) loaded on Kit A as a
+development core. HPS DDR ports 0-2 passed; the SDRAM byte preflight failed
+on its first case ([frame](kitA-f797be72-byte-fail.png)): address 0, step 3,
+BE 10, wrote `3CC7`, expected `3C5A`, read `3CC7`. The step-1 read of `A55A`
+had matched only the last word written, so no read on that screen is shown to
+have returned chip data: the mask, the read capture window or the chip not
+responding all fit. The full-span scan did not start. The run was stopped and
+Kit A was restored (same boot, baseline image and bundle, idle, lease free).
+
+So weight 300 / critexp 5 is timing evidence only. The package is not
+accepted, and the recipe must be re-confirmed by the producer after the PHY
+fix.
