@@ -380,6 +380,17 @@ it does not change the physical-DDR, firmware or package-admission boundaries.
 
 ## DE25-Nano board diagnostic
 
+The standard DE25 pc386 build has separate 486SX and 486DX models. The SX
+disables x87; only the DX registers the derived `fes_i486dx_x87` source and
+enables it in the machine. Its production derivation selects a four-entry
+queue (the derivation also supports depth two). Register renaming lets a
+qualifying `FXCH` exchange names and an ordinary `FLD m32` push into an empty
+slot while older masked arithmetic runs. Younger arithmetic can wait in the
+queue for the single executor. Stores, synchronization and operations needing
+precise exception handling drain older work. This integrated stack queue is
+part of the 486DX lane and is separate from the standalone arithmetic backend
+described below.
+
 The standalone [DE25 x87 arithmetic backend](../boards/de25nano/x87/README.md)
 accepts decoded 80-bit add/subtract/multiply/compare requests at one per clock,
 with registered shared operand normalization, an iterative divide/square-root

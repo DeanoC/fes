@@ -40,8 +40,13 @@ uploaded firmware, with its producer `producers/build_c64_package.py`. Its RAM,
 frame pages and D64 stay in block RAM as on the DE10, so it leaves the board
 SDRAM idle.
 
-The standard pc386 (`pc386/`) runs `fes_i386_cpu` with no 387 behind the same
-shell, with all of its memory in a window in HPS DDR. Its producer,
+The standard pc386 (`pc386/`) provides 486SX and 486DX models behind the same
+shell, with all of their memory in a window in HPS DDR. The SX runs
+`fes_i386_cpu` with x87 disabled. The DX registers a derived CPU and x87 fork;
+its four-entry queue renames stack registers so qualifying `FXCH` and ordinary
+`FLD m32` can proceed while older masked arithmetic runs. Younger arithmetic
+can queue for the single executor, while stores, synchronization and operations
+requiring precise exception handling drain older work. Its producer,
 `producers/build_pc386_package.py`, adds named signoff bases for the window
 bridge's reset synchronisers (`scanout/bridge_reset.py`) and the machine's
 findings (`scanout/machine_findings.py`). It packages a format-2 candidate
