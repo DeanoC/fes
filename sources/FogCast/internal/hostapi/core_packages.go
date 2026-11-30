@@ -326,6 +326,30 @@ func registerCoreLibrary(mux *http.ServeMux, service Service) {
 		}
 		writeJSON(w, http.StatusOK, caps)
 	})
+	mux.HandleFunc("GET /api/v1/target/core-packages", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) {
+			return
+		}
+		provider, ok := service.(interface {
+			TargetCorePackages(context.Context) (protocol.KitCorePackages, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core packages are unavailable")
+			return
+		}
+		packages, err := provider.TargetCorePackages(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		if packages.Packages == nil {
+			packages.Packages = []corepackage.Inspection{}
+		}
+		if packages.Selections == nil {
+			packages.Selections = []protocol.KitCoreSelection{}
+		}
+		writeJSON(w, http.StatusOK, packages)
+	})
 	mux.HandleFunc("GET /api/v1/target/core-selections", func(w http.ResponseWriter, r *http.Request) {
 		if rejectCoreLibraryBody(w, r) {
 			return

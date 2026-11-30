@@ -110,7 +110,7 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	installedOnTarget := map[string]bool{}
+	installedOnTarget := map[string]corepackage.Descriptor{}
 	selectedOnTarget := map[string]string{}
 	wantCaps := protocol.TargetCapabilities{
 		Platform:            "de25_nano",
@@ -147,8 +147,9 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 			desc := st.Descriptor
 			st.Cleanup()
 			mu.Lock()
-			created := !installedOnTarget[id]
-			installedOnTarget[id] = true
+			_, already := installedOnTarget[id]
+			created := !already
+			installedOnTarget[id] = desc
 			mu.Unlock()
 			if created {
 				w.WriteHeader(http.StatusCreated)
@@ -157,6 +158,18 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 				Package: corepackage.Inspection{PackageID: id, Descriptor: desc},
 				Created: created,
 			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/core-packages":
+			mu.Lock()
+			pkgs := make([]corepackage.Inspection, 0, len(installedOnTarget))
+			for id, desc := range installedOnTarget {
+				pkgs = append(pkgs, corepackage.Inspection{PackageID: id, Descriptor: desc})
+			}
+			sels := make([]protocol.KitCoreSelection, 0, len(selectedOnTarget))
+			for c, p := range selectedOnTarget {
+				sels = append(sels, protocol.KitCoreSelection{CoreID: c, PackageID: p})
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(protocol.KitCorePackages{Packages: pkgs, Selections: sels})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/core-selections":
 			mu.Lock()
 			sels := make([]protocol.KitCoreSelection, 0, len(selectedOnTarget))
@@ -178,7 +191,7 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 				http.Error(w, "stale expected", http.StatusConflict)
 				return
 			}
-			if !installedOnTarget[req.PackageID] {
+			if _, ok := installedOnTarget[req.PackageID]; !ok {
 				mu.Unlock()
 				http.Error(w, "missing package", http.StatusNotFound)
 				return
@@ -227,7 +240,7 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 				http.Error(w, "selected", http.StatusConflict)
 				return
 			}
-			if !installedOnTarget[pID] {
+			if _, ok := installedOnTarget[pID]; !ok {
 				mu.Unlock()
 				http.Error(w, "missing", http.StatusNotFound)
 				return
@@ -295,6 +308,10 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 	if err != nil || len(gotSels) != 1 || gotSels[0].PackageID != pkgID2 {
 		t.Fatalf("TargetCoreSelections = %+v, err=%v", gotSels, err)
 	}
+	inv, err := s.TargetCorePackages(ctx)
+	if err != nil || len(inv.Packages) != 2 || len(inv.Selections) != 1 {
+		t.Fatalf("TargetCorePackages = %+v, err=%v", inv, err)
+	}
 
 	// Removing a still-selected package fails; pruning removes only unselected pkgID.
 	if err := s.RemoveTargetCorePackage(ctx, pkgID2); err == nil {
@@ -318,6 +335,10 @@ func TestTargetCapabilitiesAndCoreSelectionProxy(t *testing.T) {
 	}
 	if err := s.RemoveTargetCorePackage(ctx, pkgID2); err != nil {
 		t.Fatalf("RemoveTargetCorePackage(pkgID2): %v", err)
+	}
+	invAfter, err := s.TargetCorePackages(ctx)
+	if err != nil || len(invAfter.Packages) != 0 || len(invAfter.Selections) != 0 {
+		t.Fatalf("TargetCorePackages after remove = %+v, err=%v", invAfter, err)
 	}
 }
 

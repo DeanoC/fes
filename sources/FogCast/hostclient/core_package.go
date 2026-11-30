@@ -146,6 +146,24 @@ func (c *Client) TargetCoreSelections(ctx context.Context) ([]protocol.KitCoreSe
 	return wire.Selections, nil
 }
 
+// TargetCorePackages returns installed packages and active selections on the connected target.
+func (c *Client) TargetCorePackages(ctx context.Context) (protocol.KitCorePackages, error) {
+	if c == nil {
+		return protocol.KitCorePackages{}, fmt.Errorf("host client is nil")
+	}
+	var result protocol.KitCorePackages
+	if err := c.getJSON(ctx, "/api/v1/target/core-packages", &result); err != nil {
+		return protocol.KitCorePackages{}, err
+	}
+	if result.Packages == nil {
+		result.Packages = []corepackage.Inspection{}
+	}
+	if result.Selections == nil {
+		result.Selections = []protocol.KitCoreSelection{}
+	}
+	return result, nil
+}
+
 // SelectTargetCorePackage installs (if needed) and selects packageID for coreID
 // on the connected target for future launches.
 func (c *Client) SelectTargetCorePackage(ctx context.Context, coreID, packageID string) (protocol.KitCoreSelection, error) {

@@ -57,6 +57,11 @@ func TestHostClientVideoPartsAndTargetSelectionEndpoints(t *testing.T) {
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/target/capabilities":
 			_ = json.NewEncoder(w).Encode(wantCaps)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/target/core-packages":
+			_ = json.NewEncoder(w).Encode(protocol.KitCorePackages{
+				Packages:   []corepackage.Inspection{{PackageID: pkgID, Descriptor: corepackage.Descriptor{Core: corepackage.Core{ID: "fes.coleco"}}}},
+				Selections: wantSelections,
+			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/target/core-selections":
 			_ = json.NewEncoder(w).Encode(map[string]any{"selections": wantSelections})
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/target/core-selections/fes.coleco":
@@ -105,6 +110,10 @@ func TestHostClientVideoPartsAndTargetSelectionEndpoints(t *testing.T) {
 	sels, err := c.TargetCoreSelections(ctx)
 	if err != nil || !reflect.DeepEqual(sels, wantSelections) {
 		t.Fatalf("TargetCoreSelections = %+v, err=%v", sels, err)
+	}
+	inv, err := c.TargetCorePackages(ctx)
+	if err != nil || len(inv.Packages) != 1 || inv.Packages[0].PackageID != pkgID || !reflect.DeepEqual(inv.Selections, wantSelections) {
+		t.Fatalf("TargetCorePackages = %+v, err=%v", inv, err)
 	}
 	sel, err := c.SelectTargetCorePackage(ctx, "fes.coleco", pkgID)
 	if err != nil || sel.CoreID != "fes.coleco" || sel.PackageID != pkgID {

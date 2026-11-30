@@ -637,6 +637,10 @@ type targetCapabilitiesClient interface {
 	Capabilities(context.Context) (protocol.TargetCapabilities, error)
 }
 
+type targetCorePackagesClient interface {
+	InstalledCorePackages(context.Context) (protocol.KitCorePackages, error)
+}
+
 type targetCoreSelectionClient interface {
 	CoreSelections(context.Context) ([]protocol.KitCoreSelection, error)
 	InstallCorePackage(context.Context, int64, io.Reader, string) (protocol.KitCoreInstall, error)
@@ -723,6 +727,30 @@ func (s *Service) TargetCoreSelections(parent context.Context) ([]protocol.KitCo
 		selections = []protocol.KitCoreSelection{}
 	}
 	return selections, nil
+}
+
+// TargetCorePackages returns the connected target's installed packages and active selections.
+func (s *Service) TargetCorePackages(parent context.Context) (protocol.KitCorePackages, error) {
+	ctx, cancel, client, err := s.resolveTargetClientRead(parent)
+	if err != nil {
+		return protocol.KitCorePackages{}, err
+	}
+	defer cancel()
+	pkgClient, ok := client.(targetCorePackagesClient)
+	if !ok {
+		return protocol.KitCorePackages{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	result, err := pkgClient.InstalledCorePackages(ctx)
+	if err != nil {
+		return protocol.KitCorePackages{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	}
+	if result.Packages == nil {
+		result.Packages = []corepackage.Inspection{}
+	}
+	if result.Selections == nil {
+		result.Selections = []protocol.KitCoreSelection{}
+	}
+	return result, nil
 }
 
 // SelectTargetCorePackage ensures packageID is durably installed on the selected

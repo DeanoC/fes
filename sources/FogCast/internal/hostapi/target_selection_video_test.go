@@ -20,6 +20,7 @@ import (
 type targetSelectionAndVideoService struct {
 	pairedPackageSelectionAPIService
 	caps             protocol.TargetCapabilities
+	packages         protocol.KitCorePackages
 	selections       []protocol.KitCoreSelection
 	uploadedCore     []byte
 	uploadedParts    []fogcast.CoreVideoPartUpload
@@ -52,6 +53,11 @@ func (s *targetSelectionAndVideoService) TargetCapabilities(ctx context.Context)
 func (s *targetSelectionAndVideoService) TargetCoreSelections(ctx context.Context) ([]protocol.KitCoreSelection, error) {
 	s.readTarget = fogcast.SessionTargetFromContext(ctx)
 	return s.selections, nil
+}
+
+func (s *targetSelectionAndVideoService) TargetCorePackages(ctx context.Context) (protocol.KitCorePackages, error) {
+	s.readTarget = fogcast.SessionTargetFromContext(ctx)
+	return s.packages, nil
 }
 
 func (s *targetSelectionAndVideoService) SelectTargetCorePackage(ctx context.Context, coreID, packageID string) (protocol.KitCoreSelection, error) {
@@ -94,6 +100,10 @@ func TestHostAPIVideoPartsImportAndPairedTargetSelection(t *testing.T) {
 			ProgrammingProfiles: []string{"de25-linux-menu-v1"},
 			ABIs:                []protocol.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0}},
 		},
+		packages: protocol.KitCorePackages{
+			Packages:   []corepackage.Inspection{{PackageID: pkgID, Descriptor: corepackage.Descriptor{Core: corepackage.Core{ID: "fes.coleco"}}}},
+			Selections: []protocol.KitCoreSelection{{CoreID: "fes.coleco", PackageID: pkgID}},
+		},
 		selections: []protocol.KitCoreSelection{{CoreID: "fes.coleco", PackageID: pkgID}},
 	}
 
@@ -132,6 +142,17 @@ func TestHostAPIVideoPartsImportAndPairedTargetSelection(t *testing.T) {
 	var gotCaps protocol.TargetCapabilities
 	if capRec.Code != http.StatusOK || json.Unmarshal(capRec.Body.Bytes(), &gotCaps) != nil || !reflect.DeepEqual(gotCaps, svc.caps) || svc.readTarget != "kit-b" {
 		t.Fatalf("capabilities code=%d target=%q caps=%+v body=%s", capRec.Code, svc.readTarget, gotCaps, capRec.Body.String())
+	}
+
+	svc.readTarget = ""
+	pkgsReq := launcherRequest(http.MethodGet, "http://192.0.2.1:8789/api/v1/target/core-packages", nil)
+	pkgsReq.Header.Set("Authorization", "Bearer "+launcherTokenB)
+	pkgsReq.Header.Set("X-FogCast-Target-ID", launcherIDB)
+	pkgsRec := httptest.NewRecorder()
+	handler.ServeHTTP(pkgsRec, pkgsReq)
+	var gotPkgs protocol.KitCorePackages
+	if pkgsRec.Code != http.StatusOK || json.Unmarshal(pkgsRec.Body.Bytes(), &gotPkgs) != nil || !reflect.DeepEqual(gotPkgs, svc.packages) || svc.readTarget != "kit-b" {
+		t.Fatalf("target core-packages code=%d target=%q pkgs=%+v body=%s", pkgsRec.Code, svc.readTarget, gotPkgs, pkgsRec.Body.String())
 	}
 
 	selReq := launcherRequest(http.MethodPut, "http://192.0.2.1:8789/api/v1/target/core-selections/fes.coleco", strings.NewReader(`{"package_id":"`+pkgID+`"}`))

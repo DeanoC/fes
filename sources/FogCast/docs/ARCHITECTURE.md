@@ -5194,7 +5194,8 @@ In native builds (`!wasip1 && !tamago`),
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
 uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
-reading live target capabilities and selections (`GET /api/v1/target/capabilities`,
+reading live target capabilities, installed packages, and selections
+(`GET /api/v1/target/capabilities`, `GET /api/v1/target/core-packages`,
 `GET /api/v1/target/core-selections`), selecting/deselecting/deleting/pruning
 target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
