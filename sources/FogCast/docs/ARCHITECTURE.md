@@ -5217,4 +5217,3 @@ Each response returns the bounded game slice, total matching row count, and
 A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
 `ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
 changing the `tamago` build boundary.
-
