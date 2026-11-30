@@ -263,6 +263,8 @@
     "cores/fes-common/rtl/fes_hps_ddr.v",
     "cores/fes-common/rtl/fes_hps_ddr_guard.v",
     "cores/fes-common/rtl/fes_video_720p.v",
+    "cores/fes-common/rtl/sdram/fes_sdram.v",
+    "cores/fes-common/rtl/sdram/fes_sdram_de10.v",
     "cores/fes-pong/constraints.qsf",
     "cores/fes-pong/generated",
     "cores/fes-pong/rtl",

@@ -2,7 +2,9 @@
 
 A small, fast, vendor-neutral controller for 16-bit SDR SDRAM, shared by the
 boards: slice S1 of the shared memory controller plan,
-[#2451](https://github.com/DeanoC/fes/issues/2451). No core uses it yet. The DE10 RAM tester adopts it in S2 and the DE25 tester in S3.
+[#2451](https://github.com/DeanoC/fes/issues/2451). The DE10 RAM tester
+(`fes.ramtest`) uses it through the DE10 PHY since S2; the DE25 tester adopts
+it in S3.
 
 [`fes_sdram.v`](fes_sdram.v) is only the command scheduler. It contains no FPGA
 primitive. Each board supplies a PHY wrapper in its shell, which:
@@ -14,6 +16,26 @@ primitive. Each board supplies a PHY wrapper in its shell, which:
 The wrapper tells the controller how many register stages it adds between the
 controller's command registers and `sd_dq_in` (output plus input stages)
 through `PHY_READ_EXTRA`.
+
+## DE10 PHY: `fes_sdram_de10`
+
+[`fes_sdram_de10.v`](fes_sdram_de10.v) is the MiSTer SDRAM addon's PHY around
+the controller:
+
+- **Pins.** Two chips on one chip-select pin (the second chip's select is
+  inverted on the module), DQM on A11/A12.
+- **Clock and commands.** `SDRAM_CLK` is forwarded from the falling edge of
+  `clk`. Command and address pins each have a pad output register.
+- **Read capture.** The pad input register samples on `cap_clk`, which the
+  board PLL shifts half a period after `clk`. A second `cap_clk` register
+  holds the word in the fabric, so `PHY_READ_EXTRA` is 2.
+- **Timing defaults.** The `de10-addon` composite in [`parts.toml`](parts.toml);
+  `tests/test_fes_sdram_de10.py` keeps them equal.
+
+On Cyclone V the open-row policy's one-clock row lookup does not meet 100 MHz
+(Quartus 17.0.2: Fmax 84 MHz in `fes.ramtest`). With `OPEN_ROW=0` the same
+build passes every corner. `fes.ramtest` therefore runs close-page until the
+lookup is pipelined.
 
 ## Interface
 
@@ -70,7 +92,7 @@ until Kit D25's fitted grade is read.
 
 ## Tests
 
-`make sim-fes-sdram` (full tier, 61 cases) and `make sim-fes-sdram-smoke`
+`make sim-fes-sdram` (full tier, 65 cases) and `make sim-fes-sdram-smoke`
 (14 cases, the CI pull-request tier) run
 [`scripts/sim_fes_sdram.py`](../../../../scripts/sim_fes_sdram.py). It builds
 [`fes_sdram_bench.v`](../../sim/sdram/fes_sdram_bench.v) once per case, with:
@@ -102,11 +124,14 @@ There are three kinds of case:
   wrong PHY depth. The model or the scoreboard must catch
   each one.
 - **Fault cases** damage the chip model: a stuck data bit, an ignored row bit,
-  ignored DQM, an ignored column bit, or lost writes. Each must show up as data
-  mismatches.
+  ignored DQM, an ignored column bit, lost writes, swapped DQML/DQMH, or a
+  byte lane that is never written (lower, upper or both). Each must show up as
+  data mismatches.
 
 The results are in the
 [S1 validation record](../../../../../../docs/validation/2026-11-29-fes-sdram-s1/README.md).
+`make sim-fes-ramtest` also runs the DE10 PHY and the controller inside
+`fes.ramtest` against the same chip model, at every rate the tester builds.
 These are digital simulations. They do not establish fitting, FPGA timing, the
 external IO window or board operation: S2 and S3 supply those per board and
 backend.

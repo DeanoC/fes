@@ -45,6 +45,11 @@ def load_parts(path=PARTS):
         merged['refi_ps'] = min(member['refi_ps'] for member in members)
         merged['tck_min_ps'] = {cl: max(member['tck_min_ps'][cl] for member in members)
                                 for cl in members[0]['tck_min_ps']}
+        # Read-data validity: the latest access and the shortest hold.
+        if all('t_ac_ps' in member for member in members):
+            merged['t_ac_ps'] = {cl: max(member['t_ac_ps'][cl] for member in members)
+                                 for cl in members[0]['t_ac_ps']}
+            merged['t_oh_ps'] = min(member['t_oh_ps'] for member in members)
         for key in ('geometry', 'init_cke_low', 'init_order', 'emrs', 'refresh_period_ps',
                     'refresh_count'):
             values = {json.dumps(member.get(key), sort_keys=True) for member in members}
@@ -137,7 +142,7 @@ def cases(tier):
     out.append(case('checker-phy-depth', 'de25-board', 'de25-board', 10000, out_regs=1, in_regs=1,
                     expect='mismatch', override={'PHY_ERR': 1}, ops=2000))
     # Chip faults are seen as data errors.
-    for fault in (1, 2, 3, 4, 5):
+    for fault in range(1, 10):
         if tier == 'smoke' and fault not in (2, 3):
             continue
         out.append(case(f'fault-{fault}', 'de10-addon', 'de10-addon', 10000, out_regs=1, in_regs=1,

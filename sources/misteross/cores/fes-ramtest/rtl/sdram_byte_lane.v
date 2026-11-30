@@ -3,6 +3,10 @@
 // BE[0] writes DQ[7:0]; BE[1] writes DQ[15:8]. Read every write back.
 module sdram_byte_lane (
     input wire clk, reset, stop,
+    // The controller has finished the chip's power-up sequence. A request's
+    // acknowledgement timeout starts when it is issued, so none is issued
+    // before; a stop is still taken at once.
+    input wire ready,
     output reg start, write,
     output reg [25:0] addr,
     output reg [15:0] wdata,
@@ -26,11 +30,12 @@ module sdram_byte_lane (
     reg [15:0] payload = 16'hA55A;
     reg [1:0] requested_be = 2'b11;
     // Both orders, all banks, columns 0-7, and rows 0/1/0800/1000.
-    // High row bits exercise the row/DQM shared pins; column bit 17 is above
-    // the old simulation span. High rows use columns 4-7, low rows 0-3.
+    // High row bits exercise the row/DQM shared pins (A11/A12). High rows use
+    // columns 4-7, low rows 0-3. The halfword address is fes_sdram's
+    // {chip, row, bank, column}.
     wire [12:0] row = sample[6] ? (sample[5] ? 13'h1000 : 13'h0800) :
                                       (sample[5] ? 13'h0001 : 13'h0000);
-    wire [25:0] location = {1'b0, 7'd0, sample[6], row, sample[2:1], sample[4:3]};
+    wire [25:0] location = {1'b0, row, sample[2:1], 7'd0, sample[6], sample[4:3]};
     // Long gaps cross refresh at every supported rate; zero is the minimal
     // request-low interval needed by the controller handshake.
     wire [15:0] gap = sample[6:5] == 2'd0 ? 16'd0 :
@@ -67,7 +72,7 @@ module sdram_byte_lane (
                 if (stop) begin
                     stopped <= 1'b1;
                     state <= FINISHED;
-                end else begin
+                end else if (ready) begin
                     start <= 1'b1;
                     write <= !step[0];
                     addr <= location;
