@@ -58,6 +58,7 @@ type SNTPSyncConfig struct {
 	MaxRetryInterval time.Duration    // Maximum exponential retry backoff (default max(PollInterval, RetryInterval))
 	MaxStep          time.Duration    // Max clock step allowed once syncer or Sink is synced (0 defaults to 5m unless DisableMaxStep)
 	DisableMaxStep   bool             // Disables MaxStep gating against synchronized clocks
+	DeferInitialSync bool             // Wait PollInterval/RetryInterval before the first background Start query
 	MinValidTime     time.Time        // Earliest accepted UTC sample (zero defaults to 2025-01-01 UTC)
 	MaxValidTime     time.Time        // Latest accepted UTC sample (zero defaults to 2100-01-01 UTC)
 	Query            SNTPQueryFunc    // Optional query override; nil uses QuerySNTP over port
@@ -489,6 +490,22 @@ func (s *SNTPSyncer) run(ctx context.Context) {
 	}()
 
 	backoff := s.retryInterval
+	if s.cfg.DeferInitialSync {
+		initialWait := s.retryInterval
+		if s.Status().Synced {
+			initialWait = s.pollInterval
+		}
+		timer := time.NewTimer(initialWait)
+		select {
+		case <-loopCtx.Done():
+			timer.Stop()
+			return
+		case <-s.stopCh:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 	for {
 		if loopCtx.Err() != nil {
 			return

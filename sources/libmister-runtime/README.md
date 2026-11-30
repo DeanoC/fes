@@ -88,7 +88,11 @@ The same profile admits seven firmware machines from a per-core contract table
 (the shell plus `fes.media.spectrum-tape` 2.0), `fes.spectrum-plus3` and
 `fes.pentagon` (the same plus `fes.media.spectrum-disk` 1.0 and, optional as on DE10,
 the controller that names the disk format: `fes.media.spectrum-disk-plus3` 1.0 or
-`fes.media.spectrum-disk-trdos` 1.0), `fes.atari-st` (the shell
+`fes.media.spectrum-disk-trdos` 1.0); every Spectrum model also declares,
+optional as on DE10, the snapshot classes its cassette unit restores:
+`fes.media.spectrum-snapshot` 1.0 on all four, `fes.media.spectrum-snapshot-128`
+1.0 on the 128K, +3 and Pentagon, and `fes.media.spectrum-snapshot-plus3` 1.0
+on the +3, `fes.atari-st` (the shell
 plus relative mouse and the floppy with its write and geometry interfaces),
 `fes.c64` (the shell plus the read-only `fes.media.c64-disk` 1.0) and
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable

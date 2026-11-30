@@ -1,0 +1,196 @@
+{
+  "board": "DE10-Nano Kit A",
+  "source_commit": "b548c0ca5362f65586151f5bf712a959d3ceda89",
+  "bundle": "4928f6a919b2f7768c4db54ce78c7e5f8069759d056ede207b97bf7c89fce446",
+  "image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "package": "2c2a4b7ecdfa18f5316c24e2ddf374f3847648bf86bf0f71e2d24bbf61e9410a",
+  "roms": {
+    "diagnostic": "8f6442908046ee563e372f5a771e2d0daacf1e00ad00a86bfa061cb2f542a4de",
+    "battery": "e157c1e343f6fdf59a22a2ab247acfcae2f37a81d21a7df2ad7d33ab61adc3b1"
+  },
+  "sram_sha256": "0bd20011ec575ad83374c646baf38df93955c7eeb005d1116cd24dc06f158578",
+  "cycles": [
+    "full/a866f407-2e51-4f17-b20d-c3ddca9f93fb-1",
+    "full/396601ec-23ba-44f1-8993-967f0259a994-2",
+    "full/92766b52-0b19-44e2-9475-a1ccbd9cfb94-3",
+    "full/2b6a46d4-9b73-4d7c-9bc4-d68c0b686630-4",
+    "full/c0de11bf-bd1b-41fa-a788-f61df62351c4-5",
+    "full/c336ed8f-6b68-40f8-843f-f1a1ef0c9673-6"
+  ],
+  "color": {
+    "rgb_bands": [
+      [
+        144,
+        52,
+        259,
+        127,
+        8816
+      ],
+      [
+        262,
+        52,
+        377,
+        128,
+        8920
+      ],
+      [
+        380,
+        52,
+        495,
+        128,
+        8930
+      ]
+    ],
+    "pressed": [
+      [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      [
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false
+      ],
+      [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      [
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true
+      ],
+      [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    ],
+    "stereo_48khz": [
+      {
+        "samples": 240001,
+        "rms_dbfs": -27.24108607700551,
+        "peak_hz": 499
+      },
+      {
+        "samples": 240001,
+        "rms_dbfs": -27.243282928497166,
+        "peak_hz": 499
+      }
+    ]
+  },
+  "save": {
+    "battery_result_tiles": [
+      [
+        "gray",
+        "gray"
+      ],
+      [
+        "gray",
+        "blue"
+      ],
+      [
+        "yellow",
+        "blue"
+      ],
+      [
+        "gray",
+        "gray"
+      ],
+      [
+        "gray",
+        "green"
+      ]
+    ],
+    "rgb": [
+      [
+        [
+          101,
+          101,
+          101
+        ],
+        [
+          101,
+          101,
+          101
+        ]
+      ],
+      [
+        [
+          101,
+          101,
+          101
+        ],
+        [
+          72,
+          55,
+          210
+        ]
+      ],
+      [
+        [
+          187,
+          191,
+          40
+        ],
+        [
+          72,
+          55,
+          210
+        ]
+      ],
+      [
+        [
+          101,
+          101,
+          101
+        ],
+        [
+          101,
+          101,
+          101
+        ]
+      ],
+      [
+        [
+          101,
+          101,
+          101
+        ],
+        [
+          115,
+          228,
+          103
+        ]
+      ]
+    ]
+  },
+  "baseline_restored": true
+}
