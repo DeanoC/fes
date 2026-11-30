@@ -210,9 +210,14 @@ module fes_sdram #(
     reg [CS_W:0] last_rd_cs = 0;
 
     wire q0_open = open_v[q0_bi];
-    // Close-page: only the request at the head opens a bank, and its own
+    // Open-row: q0_eq[b] holds "the head's row is bank b's open row", for
+    // every bank, so the decision only selects a bit by the head's bank, as
+    // q0_open does, and never waits on the row table. Each clock compares the
+    // next head's row against the next row table, so it is exact without
+    // special cases. Close-page: only the head opens a bank, and its own
     // auto-precharge or a refresh closes it, so no row compare is needed.
-    wire q0_hit = q0_open && (!OPEN_ROW || open_row[q0_bi*ROW_W +: ROW_W] == q0_row);
+    reg [NB-1:0] q0_eq = {NB{1'b0}};
+    wire q0_hit = q0_open && (!OPEN_ROW || q0_eq[q0_bi]);
     wire q0_col_ok = col_wait == 0 &&
                      (q0_w ? wr_wait == 0 :
                       (q0_cs == last_rd_cs ? rd_wait == 0 : rd_x_wait == 0));
@@ -308,6 +313,12 @@ module fes_sdram #(
     reg [CS_W+BANK_W:0] iss_bi = 0;
     wire [CS_W:0] iss_cs = iss_bi[CS_W+BANK_W:BANK_W];
     wire iss_last_ref = CS_BROADCAST || CS_COUNT == 1 || ref_cs == CS_COUNT - 1;
+    // The head's row after this clock: q1 or the client's request when the
+    // head moves on or is empty (an empty head that stays empty does not
+    // matter), otherwise its own.
+    wire col_apply = iss && (iss_cmd == CMD_READ || iss_cmd == CMD_WRITE);
+    wire [ROW_W-1:0] q0_row_n = col_apply && q1_v ? q1_a[COLB + BANK_W +: ROW_W] :
+                                col_apply || !q0_v ? req_addr[COLB + BANK_W +: ROW_W] : q0_row;
 
     reg [NB*CW-1:0] act_n;
     reg [CW-1:0] col_n, pre_n;
@@ -543,7 +554,7 @@ module fes_sdram #(
                     q1_w <= req_write; q1_a <= req_addr; q1_d <= req_wdata; q1_be <= req_be;
                 end else begin
                     q0_w <= req_write; q0_a <= req_addr; q0_d <= req_wdata; q0_be <= req_be;
-                end
+                    end
             end
         end else if (accept) begin
             if (!q0_v) begin
@@ -619,6 +630,8 @@ module fes_sdram #(
         dqm_wait <= dqm_n;
         open_v <= open_n;
         open_row <= row_n;
+        for (b = 0; b < NB; b = b + 1)
+            q0_eq[b] <= q0_row_n == row_n[b*ROW_W +: ROW_W];
 
         if (reset) begin
             ready <= 1'b0;
