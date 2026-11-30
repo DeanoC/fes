@@ -1172,8 +1172,7 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
  using namespace mister;using namespace mister::native;
  ContainedCoreDriver shared,contained,bram;
  CoreDriverRegistry registry(&shared,contained,&bram,NativePlatform::de25_nano);
- auto spectrum128=mister_test::De25SpectrumDescriptor(32768);
- spectrum128.core.id="fes.spectrum128";
+ auto spectrum128=mister_test::De25SpectrumDescriptor(32768,"fes.spectrum128");
  const CoreDescriptor machines[]={mister_test::De25SpectrumDescriptor(16384),
   mister_test::De25SpectrumDescriptor(32768),spectrum128,
   mister_test::De25SpectrumDiskDescriptor("fes.spectrum-plus3",65536),
@@ -1183,7 +1182,10 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   const bool st=d.core.id=="fes.atari-st", pcxt=d.core.id=="fes.pcxt-dos";
   const bool disk=d.core.id=="fes.spectrum-plus3"||d.core.id=="fes.pentagon";
   const bool c64=d.core.id=="fes.c64";
-  assert(d.interfaces.size()==(st||pcxt?12u:disk?11u:9u));
+  const bool spectrum=d.core.id.rfind("fes.spectrum",0)==0||d.core.id=="fes.pentagon";
+  const bool plus3=d.core.id=="fes.spectrum-plus3", paged=spectrum&&d.core.id!="fes.spectrum";
+  const unsigned snapshots=spectrum?1u+paged+plus3:0u;
+  assert(d.interfaces.size()==(st||pcxt?12u:disk?11u:9u)+snapshots);
   assert(CheckDe25StandardComputerContract(d).ok());
   assert(CheckCoreCompatibility(d,NativePlatform::de25_nano).ok());
   // Neither machine exists for the Cyclone V runtime under this target.
@@ -1191,7 +1193,7 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   ProgrammingProfile profile;CoreDriver* driver=nullptr;
   assert(registry.Resolve(d,&profile,&driver).ok()&&
    profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
-  for(unsigned failure=0;failure<19;++failure) {
+  for(unsigned failure=0;failure<21;++failure) {
    auto bad=d;
    if(failure==0)bad.interfaces.pop_back();                       // no firmware interface
    if(failure==1)bad.interfaces.back().required=false;
@@ -1230,6 +1232,16 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
      bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk",1,0,true});
      bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-plus3",1,0,false});
     }
+   }
+   // The snapshot formats stay optional and belong to their models: the
+   // first follows the cassette, and only the +3 restores +2A/+3 snapshots.
+   if(failure==19) {
+    if(spectrum)bad.interfaces[8].required=true;
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot",1,0,false});
+   }
+   if(failure==20) {
+    if(plus3)bad.interfaces.erase(bad.interfaces.begin()+10);
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot-plus3",1,0,false});
    }
    const Error error=CheckCoreCompatibility(bad,NativePlatform::de25_nano);
    if(error.ok())fprintf(stderr,"%s failure %u admitted\n",d.core.id.c_str(),failure);

@@ -3820,6 +3820,19 @@ void TestRetainedStandardMachineGuards()
 					(request.opcode == FesComputerOpcodeMediaSnapshotControl &&
 					 request.argument == FesComputerMediaSnapshotFreeze))));
 	}
+	// The Spectrum's optional snapshot formats are part of its registered
+	// contract as declared: optional, as the package declares them.
+	for (unsigned mode = 0; mode < 2; ++mode) {
+		FirmwareFixture f(kSpectrumCapabilities, kSpectrumTapeLimits,
+			mister_test::De25SpectrumDescriptor(), 16384);
+		assert(f.descriptor.interfaces[8].id == "fes.media.spectrum-snapshot" && !f.descriptor.interfaces[8].required);
+		if (mode == 1) f.descriptor.interfaces[8].required = true;
+		f.driver.BeginSession();
+		const auto error = f.driver.EnsureRetainedComputerSaved(f.descriptor, kComputerDeadline);
+		assert(error.ok() == (mode == 0));
+		if (mode == 1) assert(error.code == mister::ErrorCode::unsupported_interface &&
+			f.bridge.endpoint.requests.empty());
+	}
 	// A retained pc386 keeps its ATA disk in its window in HPS DDR; nothing
 	// here can tell whether the lost session stored it, so it is refused
 	// before any request, whatever its live state.

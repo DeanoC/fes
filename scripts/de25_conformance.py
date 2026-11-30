@@ -165,6 +165,120 @@ def spectrum_tap(message: str) -> bytes:
     return _tap_block(0x00, header) + _tap_block(0xFF, program)
 
 
+def spectrum_program_blocks(message: str) -> list[bytes]:
+    """The flagged, checksummed blocks of spectrum_tap(message), without
+    their .tap length words."""
+    tap, blocks = spectrum_tap(message), []
+    while tap:
+        size = struct.unpack("<H", tap[:2])[0]
+        blocks.append(tap[2:2 + size])
+        tap = tap[2 + size:]
+    return blocks
+
+
+def spectrum_tzx(message: str) -> bytes:
+    """spectrum_tap(message) as a TZX 1.20 of standard-speed (0x10) blocks."""
+    out = bytearray(b"ZXTape!\x1a\x01\x14")
+    for block in spectrum_program_blocks(message):
+        out += b"\x10" + struct.pack("<HH", 1000, len(block)) + block
+    return bytes(out)
+
+
+def _pzx_block(tag: bytes, body: bytes) -> bytes:
+    return tag + struct.pack("<I", len(body)) + body
+
+
+def spectrum_pzx(message: str) -> bytes:
+    """spectrum_tap(message) as a PZX 1.0 tape in ROM loader timings: a PULS
+    pilot and sync, then a DATA block, for each block, with a second's pause
+    after each."""
+    out = bytearray(_pzx_block(b"PZXT", b"\x01\x00"))
+    for block in spectrum_program_blocks(message):
+        pilot = 8063 if block[0] < 0x80 else 3223
+        out += _pzx_block(b"PULS", struct.pack("<HHHH", 0x8000 | pilot, 2168, 667, 735))
+        # An odd number of pulses leaves the level high for the data.
+        bits = 0x80000000 | 8 * len(block)
+        out += _pzx_block(b"DATA", struct.pack("<IHBBHHHH", bits, 945, 2, 2, 855, 855, 1710, 1710) + block)
+        out += _pzx_block(b"PAUS", struct.pack("<I", 3500000))
+    return bytes(out)
+
+
+def spectrum_print_code(origin: int, message: str, select_48_rom: bool = False, row: int = 10) -> bytes:
+    """Z80 code at origin that disables interrupts, prints message on a
+    character row with the 48 BASIC ROM's character set at $3D00 and loops.
+    The ROM, not the fixture, supplies the font, so the text is only right
+    when the 48 BASIC ROM is paged in at $0000.
+
+    select_48_rom first writes $04 to $1FFD and $10 to $7FFD, which selects
+    the 48 BASIC ROM on every model: the +2A/+3 takes both, the 128K and
+    the Pentagon decode $1FFD as $7FFD so the second write wins, and the 48K
+    ignores both."""
+    column = (32 - len(message)) // 2
+    screen = 0x4000 | (row & 0x18) << 8 | (row & 7) << 5 | column
+    paging = bytes([0x01, 0xFD, 0x1F, 0x3E, 0x04, 0xED, 0x79,   # ld bc,$1FFD; ld a,4; out (c),a
+                    0x06, 0x7F, 0x3E, 0x10, 0xED, 0x79])        # ld b,$7F; ld a,$10; out (c),a
+    code = bytearray([0xF3]) + (paging if select_48_rom else b"") + bytearray([
+        0x21, 0, 0,                    # ld hl,message
+        0x11, screen & 0xFF, screen >> 8,  # ld de,screen
+        0x7E, 0xB7, 0x28, 0x1A,        # next: ld a,(hl); or a; jr z,done
+        0xE5, 0xD5,                    # push hl; push de
+        0x6F, 0x26, 0x00,              # ld l,a; ld h,0
+        0x29, 0x29, 0x29,              # add hl,hl (x3): the glyph's offset
+        0x01, 0x00, 0x3C, 0x09,        # ld bc,$3D00-$100; add hl,bc
+        0x06, 0x08,                    # ld b,8
+        0x7E, 0x12, 0x23, 0x14, 0x10, 0xFA,  # line: ld a,(hl); ld (de),a; inc hl; inc d; djnz line
+        0xD1, 0xE1, 0x23, 0x1C,        # pop de; pop hl; inc hl; inc e
+        0x18, 0xE2,                    # jr next
+        0x18, 0xFE,                    # done: jr done
+    ])
+    hl = 2 + (len(paging) if select_48_rom else 0)
+    code[hl:hl + 2] = struct.pack("<H", origin + len(code))
+    return bytes(code) + message.encode("ascii") + b"\x00"
+
+
+def spectrum_sna48(message: str) -> bytes:
+    """A 48K .sna whose PC (popped from its stack) prints message: blank
+    white screen, code at $8000. A 48K restore leaves the paging as reset
+    set it, so the code selects the 48 BASIC ROM on the paged models."""
+    ram = bytearray(49152)
+    ram[0x1800:0x1B00] = b"\x38" * 768
+    code = spectrum_print_code(0x8000, message, select_48_rom=True)
+    ram[0x4000:0x4000 + len(code)] = code
+    ram[0x7EFE:0x7F00] = struct.pack("<H", 0x8000)
+    header = struct.pack("<BHHHHHHHHHBBHHBB", 0x3F, 0, 0, 0, 0, 0, 0, 0, 0x5C3A, 0, 0, 0, 0, 0x7EFE + 0x4000, 1, 7)
+    return header + bytes(ram)
+
+
+def spectrum_z80(machine: str, message: str) -> bytes:
+    """A version 3 .z80 for the 128K (hardware mode 4) or the +2A/+3 (mode 7)
+    whose code, in bank 7 at $C000, prints message. Only the snapshot's
+    paging puts the code there ($7FFD = $17: bank 7, ROM 1) and the 48 BASIC
+    ROM's font at $3D00: on the +2A/+3 that ROM is ROM 3, which also needs
+    $1FFD bit 2. With either port wrong the screen never shows the message."""
+    if machine == "128":
+        mode, p1ffd = 4, 0
+    elif machine == "plus3":
+        mode, p1ffd = 7, 0x04
+    else:
+        raise ValueError(machine)
+    banks = {b: bytearray(16384) for b in range(8)}
+    banks[5][0x1800:0x1B00] = b"\x38" * 768
+    code = spectrum_print_code(0xC000, message)
+    banks[7][0:len(code)] = code
+    header = bytearray(30)
+    # PC 0 in the base header selects version 2 or 3; SP is in bank 2.
+    struct.pack_into("<BBHHHHBBB", header, 0, 0, 0, 0, 0, 0, 0xBF00, 0x3F, 0, 7 << 1)
+    struct.pack_into("<HHHHBBHHBBB", header, 13, 0, 0, 0, 0, 0, 0, 0x5C3A, 0, 0, 0, 1)
+    extra = bytearray(55 if machine == "plus3" else 54)
+    struct.pack_into("<HBB", extra, 0, 0xC000, mode, 0x17)
+    if machine == "plus3":
+        extra[54] = p1ffd
+    out = bytearray(header) + struct.pack("<H", len(extra)) + extra
+    for b in range(8):
+        out += struct.pack("<HB", 0xFFFF, b + 3) + banks[b]
+    return bytes(out)
+
+
 C64_TRACK_SECTORS = [21] * 17 + [19] * 7 + [18] * 6 + [17] * 5
 
 
@@ -366,6 +480,11 @@ def pc386_freedos() -> bytes:
 FIXTURES = {
     "zx81-fes-tape-ok.p": lambda: zx81_p("FES TAPE OK"),
     "spectrum-fes-tape-ok.tap": lambda: spectrum_tap("FES TAPE OK"),
+    "spectrum-fes-tape-pulses.pzx": lambda: spectrum_pzx("FES TAPE PULSES OK"),
+    "spectrum-fes-tape-blocks.tzx": lambda: spectrum_tzx("FES TAPE BLOCKS OK"),
+    "spectrum-fes-snapshot-48.sna": lambda: spectrum_sna48("FES SNAPSHOT OK"),
+    "spectrum-fes-snapshot-128.z80": lambda: spectrum_z80("128", "FES PAGED SNAPSHOT OK"),
+    "spectrum-fes-snapshot-plus3.z80": lambda: spectrum_z80("plus3", "FES PLUS SNAPSHOT OK"),
     "c64-fes-blank.d64": c64_blank_d64,
     "c64-fes-program.d64": c64_program_d64,
     "atari-st-fes-blank.st": atari_st_blank,

@@ -2419,15 +2419,15 @@
         },
         "packages": {
           "fes.atari-st": {
-            "sha256": "2f42ff77f8ba34c5cdd59362c0013ba2b6f986b5770622a6165075f6f46a8009",
-            "evidence": "docs/validation/2026-11-29-de25-atari-st-game-acceptance/smoke-receipt.json",
-            "acceptance": "docs/validation/2026-11-29-de25-atari-st-game-acceptance/acceptance-receipt.json"
+            "sha256": "f276c797c1d4d84961459fc287a7920113d1620e1be1a920378d68c01af27ea8",
+            "evidence": "docs/validation/2026-11-30-de25-atari-st-reacceptance/smoke-receipt.json",
+            "acceptance": "docs/validation/2026-11-30-de25-atari-st-reacceptance/acceptance-receipt.json"
           }
         },
         "issues": [
           2042
         ],
-        "proven": "exact-main (`e40c41731`) Quartus Pro 26.3 `520st` package (`aad66eed...`, `.fcore` SHA-256 `2f42ff77...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus twice: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified (`docs/validation/2026-11-29-de25-atari-st-game-acceptance/`).",
+        "proven": "exact-main (`3f0965af`) Quartus Pro 26.3 `520st` package (`f3f45ca2...`, `.fcore` SHA-256 `f276c797...`) passed the lifecycle smoke and conformance on Kit D25 in two claims, and the DE10 Hatari corpus: Xenon, Gomoku with the mouse, The Lurking Horror disk save (the saved disk equals Hatari's on the same keystrokes except one directory time byte) and the Terramex disk swap, each restore verified, with no black frame during play (#2453) (`docs/validation/2026-11-30-de25-atari-st-reacceptance/`).",
         "missing": "a long board SDRAM run, which waits on F6; the audio-clock review (F5)."
       },
       {
@@ -2465,16 +2465,16 @@
         },
         "packages": {
           "fes.pc386": {
-            "sha256": "213e914b156a270aa641b06ab48a58fcfa4f42338ebb95d0ffcab310956fbd16",
-            "evidence": "docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json",
-            "acceptance": "docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json"
+            "sha256": "644e2362d2246f68175366c14d3606de0de90af2ab8141a8e55d44ba95ed9ac0",
+            "evidence": "docs/validation/2026-11-30-de25-pc386-reacceptance/smoke-receipt.json",
+            "acceptance": "docs/validation/2026-11-30-de25-pc386-reacceptance/acceptance-receipt.json"
           }
         },
         "issues": [
           2029,
           2245
         ],
-        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`e6f1d16e6`) Quartus Pro 26.3 `486sx` package (`96f14b26...`, `.fcore` SHA-256 `213e914b...`) passed Kit D25 lifecycle + DOOM E1M1 + in-lease/new-lease relaunch smoke (`docs/validation/2026-11-28-de25-pc386-sealed/smoke-receipt.json`) and full Kit D25 hardware acceptance (`docs/validation/2026-11-28-de25-pc386-kit-accepted/acceptance-receipt.json`: `fes.persistence.words` / `fes.pc386.machine` round-trip with `409` optimistic lock check, `fes.rtc.wall-clock`, `fes.media.ata-disk` Gen-2 write/relaunch, `scripts/de25_conformance.py --core fes.pc386`, full `2026-11-06-pc386-game-acceptance` corpus including U7 BG/SI FLEX saves + U6 286-12 lute + DOOM E1M1->E1M2 + Wolf3D E1L1->Floor 2, checked-in WfW 3.11 `ms2109` mouse/DOS/Notepad/save runner, `0` new SMMU faults, and `21/21` verified restore).",
+        "proven": "warm-reset SMMU fix (#2246); HDMI scanline display-priority/write-credit fix (#2344); relaunch CMOS 0Fh POST fix (#2353 / #2366); exact-main (`3f0965af`) Quartus Pro 26.3 `486sx` package (`2d525ff3...`, `.fcore` SHA-256 `644e2362...`), resealed after the #2481 HDMI clock change, passed the Kit D25 lifecycle + DOOM E1M1 + relaunch smoke in two claims, `scripts/de25_conformance.py --core fes.pc386` with nothing pending (FreeDOS ATA disk, speaker tone, `fes.mouse.relative`, write kept over Stop), the #2405 `fes.persistence.words` / `fes.pc386.machine` round-trip with the `409` stale-revision check, `fes.rtc.wall-clock` and the ATA write kept over relaunch, and the #2405 corpus (WfW 3.11 mouse/DOS/Notepad saves, U7 Black Gate and Serpent Isle FLEX saves, U6 286-12 lute against DE10, DOOM E1M1->E1M2, Wolf3D E1L1->Floor 2), each restore verified 21/21, with no black frame during play (#2453) including 8 minutes of recorded Serpent Isle (`docs/validation/2026-11-30-de25-pc386-reacceptance/`).",
         "missing": "`486dx` Kit D25 smoke and acceptance (#2264), plus release tag cut and DE25 update-recovery coverage for `released`."
       }
     ]

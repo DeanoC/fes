@@ -72,19 +72,18 @@ machine runs and stored big-endian in the media region without disturbing
 RAM, a mouse report, and that a hold keeps the firmware. The HPS, scanout
 memory master, PLLs, SDRAM pad timing and HDMI are not modeled.
 
+The exact-main package passes conformance and the DE10 game corpus under
+user-supplied TOS 1.04 UK on Kit D25
+([record](../../../../../docs/validation/2026-11-30-de25-atari-st-reacceptance/summary.md)).
+
 ## Open
 
 - The 520ST [passes signoff and packages](../../../docs/validation/2026-11-18-de25-machine-signoff/README.md).
-  It has booted on Kit D25 (below) but has no conformance or game-corpus
-  acceptance there yet, and its audio-clock review uses the new `de25-machine-pll-audio-clocks-v1` policy,
+  Its audio-clock review uses the new `de25-machine-pll-audio-clocks-v1` policy,
   which is unreviewed.
 - SDRAM on the board. The chips are mobile SDRAM: the ramtest controller
   programs their extended mode register and this controller does not. Pad
   timing at the machine clock meets the datasheet delays in analysis, with a
   falling-edge sample, and is unproven on the board.
-- Game acceptance under stock TOS. A user-supplied TOS 1.04 UK reaches the
-  GEM desktop on Kit D25 (#2042), and the timing disk of the cycle record
-  ran under it. The DE10 game corpus has been run on Kit D25 with the
-  exact-main package; its acceptance record is a separate PR and is pending.
 - Mono and medium resolution through the session display, and the picture
   rectangle the plane reports (the whole raster for now).

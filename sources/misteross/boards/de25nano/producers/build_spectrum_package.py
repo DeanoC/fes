@@ -30,11 +30,22 @@ MACHINE = Machine(
     model_core_ids={'128': 'fes.spectrum128', 'plus3': 'fes.spectrum-plus3', 'pentagon': 'fes.pentagon'},
     model_rom_ids={'128': 'spectrum128-firmware', 'plus3': 'spectrum-plus3-firmware',
                    'pentagon': 'pentagon-firmware'},
-    # The disk unit, and the controller that names its image format, as on DE10.
-    model_interfaces={'plus3': (('fes.media.spectrum-disk', 1, 0),
-                                ('fes.media.spectrum-disk-plus3', 1, 0, False)),
+    # The cassette unit also runs snapshot restore streams, as on DE10: 48K
+    # ones on every model, 128K ones on the paged models and +2A/+3 ones on
+    # the +2A/+3. The disk models add the disk unit and the controller that
+    # names its image format.
+    model_interfaces={'48': (('fes.media.spectrum-snapshot', 1, 0, False),),
+                      '128': (('fes.media.spectrum-snapshot', 1, 0, False),
+                              ('fes.media.spectrum-snapshot-128', 1, 0, False)),
+                      'plus3': (('fes.media.spectrum-disk', 1, 0),
+                                ('fes.media.spectrum-disk-plus3', 1, 0, False),
+                                ('fes.media.spectrum-snapshot', 1, 0, False),
+                                ('fes.media.spectrum-snapshot-128', 1, 0, False),
+                                ('fes.media.spectrum-snapshot-plus3', 1, 0, False)),
                       'pentagon': (('fes.media.spectrum-disk', 1, 0),
-                                   ('fes.media.spectrum-disk-trdos', 1, 0, False))},
+                                   ('fes.media.spectrum-disk-trdos', 1, 0, False),
+                                   ('fes.media.spectrum-snapshot', 1, 0, False),
+                                   ('fes.media.spectrum-snapshot-128', 1, 0, False))},
     model_profiles={'native48': 'de25-native-spectrum48-v1'})
 
 

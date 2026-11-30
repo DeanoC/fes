@@ -165,7 +165,7 @@ std::string RecoveryPackage(Fixture& f,bool menu,const std::string& suffix="",co
             machine=="fes.c64"?mister_test::De25C64Descriptor():mister_test::De25SpectrumDescriptor();
         interfaces.clear();
         for(const auto& i:d.interfaces)interfaces+="[[interfaces]]\nid = \""+i.id+"\"\nmajor = "+std::to_string(i.major)+
-            "\nminor = "+std::to_string(i.minor)+"\nrequired = true\n\n";
+            "\nminor = "+std::to_string(i.minor)+"\nrequired = "+(i.required?"true":"false")+"\n\n";
         Sha256 base;base.Update(payload.data(),payload.size());
         const std::string map="{\"format\":1,\"device\":\"A5EB013BB23BE4SCS\",\"encoding\":\"gp-firmware-upload-v1\",\"base_sha256\":\""+
             Sha256Hex(base.Final())+"\",\"source_size\":"+std::to_string(d.rom.source_size)+"}\n";
