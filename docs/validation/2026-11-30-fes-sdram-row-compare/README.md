@@ -82,7 +82,7 @@ traffic). Both are in `sim_fes_sdram.py`.
 | 3. Close-page area identical | **fail**, accepted: see below |
 | 4. Area band | **fail**, accepted: DE10 open-row BL4 and DE25 open-row BL1 over the ceiling |
 | 5. Quartus timing | **pass**: worst memory setup +0.043 ns, hold +0.121 ns |
-| 6. Consumer reseal and kits | not run: needs #2504 on main |
+| 6. Consumer reseal and kits | **pass**: see below |
 
 ### Area (LUTs, `area_band.py`, Yosys `d273c1cb`)
 
@@ -138,3 +138,29 @@ paths (`worst_paths.tcl`, slow 100C) run from `iss_bi` through the next
 row table into `q0_eq`, the ACT-apply side of the compare. The pixel clock
 keeps +3.305 ns. This is Quartus only; it does not establish open-row on
 nextpnr.
+
+### Gate 6: `fes.ramtest` reseal and Kits A/B
+
+After #2504 merged, main was merged in (`df81b8c2f`); `make sim-fes-sdram`
+(67 cases) and `make sim-fes-ramtest` pass there. `make
+build-fes-ramtest-100` at `df81b8c2f` sealed on its first seed:
+
+| seed | memory | pixel | capture | result |
+|---|---|---|---|---|
+| 2 | **102.16** | **81.20** | **267.09** | **pass, sealed** |
+
+BUILD_ID `98a3cdb2f223e5a060c5ce090126b7a3`, package
+`f85abf29edd757b858b21232723c3e54335ea0a7d83c606b7a2a21e8fcd67ef2`,
+synth.json `972a7dd6…`, core.rbf `fe61aa92…`, fcore `3404fdb6…`.
+
+On Kits A and B, as development cores at the same time: byte preflight 128
+cases / 512 reads, full scan six patterns through halfword `03ffffff` with
+zero errors, HPS DDR ports 0-2 PASS ([Kit A](kitA-f85abf29-pass.png),
+[Kit B](kitB-f85abf29-pass.png)). SDRAM read latency 12 clocks first word,
+222 for the line's last, as before this change. Both kits restored: same
+boot, baseline image 179affbb and bundle, idle, lease free; Kit B's
+usb-storage quirk present before and after. Receipts: Powerboat
+`~/fes-hil/fes-sdram-s2-hil/ramtest-kit{A,B}-20261130T165208Z/`.
+
+The tester runs close-page, so this run checks that the change leaves the
+shipped consumer working; it does not exercise open-row on a kit.
