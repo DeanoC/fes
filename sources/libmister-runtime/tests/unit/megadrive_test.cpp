@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/mister_cartridge.hpp"
+#include "native/hardware.hpp"
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <utility>
 
@@ -16,6 +18,8 @@ public:
 	std::vector<std::vector<std::uint16_t>> requests;
 	std::vector<std::uint16_t> ram = std::vector<std::uint16_t>(32768);
 	unsigned sector = 0, direction = 1;
+	std::atomic<unsigned> cd_polls{0};
+	std::vector<std::uint16_t> cd_request = std::vector<std::uint16_t>(8);
 	unsigned wrong_lba_sector = ~0u, short_read_sector = ~0u;
 	Error SynchronizeCore(std::uint64_t) override { return {}; }
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& words,
@@ -30,6 +34,10 @@ public:
 			response->assign(1, 0);
 			response->insert(response->end(), name.begin(), name.end());
 			response->resize(words.size());
+		}
+		if (words[0] == 0x34) {
+			*response = cd_request;
+			++cd_polls;
 		}
 		if (words[0] == 0x1e && words.size() > 2 && (words[2] == 2 || (words[1] & (0x80 | 0x400 | 0x2000)))) {
 			direction = 2;
@@ -55,8 +63,126 @@ public:
 };
 }
 
+namespace {
+std::vector<std::uint8_t> PceCdImage()
+{
+	std::vector<std::uint8_t> image(kPceCdDiscOffset + 3 * kPceCdSectorBytes);
+	const std::uint8_t header[] = {'F', 'E', 'S', 'P', 'C', 'D', '1', 0};
+	std::copy(std::begin(header), std::end(header), image.begin());
+	return image;
+}
+
+void TestPceCd()
+{
+	using Words = std::vector<std::uint16_t>;
+	Wire wire;
+	auto image = PceCdImage();
+	assert(IsPceCdMedia(image));
+	auto no_sectors = image;
+	no_sectors.resize(kPceCdDiscOffset);
+	assert(HasPceCdHeader(no_sectors) && !IsPceCdMedia(no_sectors));
+	image.push_back(0);
+	assert(!IsPceCdMedia(image));
+	image.pop_back();
+	image[kPceCdDiscOffset] = 0x12;
+	image[kPceCdDiscOffset + 1] = 0x34;
+	image[kPceCdDiscOffset + kPceCdSectorBytes] = 0x56;
+	image[kPceCdDiscOffset + 2 * kPceCdSectorBytes] = 0x78;
+	MisterPceCd cd(wire, image);
+
+	wire.cd_request = {1, 0x02de, 1, 0, 0, 0, 0, 0};
+	assert(cd.Poll(0, 100).ok());
+	assert(wire.requests[1] == Words({0x55, 2}));
+	assert(wire.requests[3] == Words({0x54, 0x8004, 0x0200, 0x0400}));
+	assert(wire.requests.back() == Words({0x35, 0, 0}));
+
+	wire.cd_request = {2, 0x08, 0, 3, 0, 0, 0, 0};
+	assert(cd.Poll(1, 200).ok());
+	assert(wire.requests.back().front() == 0x34);
+	assert(cd.Poll(16, 200).ok());
+	assert(wire.requests.back().front() == 0x34);
+	assert(cd.Poll(17, 200).ok());
+	const auto& pair = wire.requests[wire.requests.size() - 2];
+	assert(pair.size() == 2050 && pair[1] == 0x9000);
+	assert(pair[2] == 0x3412 && pair[1026] == 0x56);
+	assert(cd.Poll(38, 200).ok());
+	assert(wire.requests.back().front() == 0x34);
+
+	wire.cd_request = {3, 0, 0, 0, 0, 0, 0, 2};
+	assert(cd.Poll(39, 200).ok());
+	const auto& final = wire.requests[wire.requests.size() - 2];
+	assert(final.size() == 1026 && final[1] == 0x8800 && final[2] == 0x78);
+	assert(cd.Poll(55, 200).ok());
+	assert(wire.requests.back().front() == 0x34);
+	wire.cd_request = {4, 0, 0, 0, 0, 0, 0, 2};
+	assert(cd.Poll(56, 200).ok());
+	assert(wire.requests.back() == Words({0x35, 0, 0}));
+	wire.cd_request = {5, 0x08, 0x0200, 2, 0, 0, 0, 0};
+	assert(cd.Poll(57, 200).ok());
+	assert(wire.requests.back() == Words({0x35, 1, 0}));
+	wire.cd_request = {6, 0x03, 0, 0, 0, 0, 0, 0};
+	assert(cd.Poll(58, 200).ok());
+	const auto& sense = wire.requests[wire.requests.size() - 3];
+	assert(sense[3] == 5 && sense[8] == 0x21);
+
+	// Reset cancels an outstanding multi-sector read and its completion.
+	wire.cd_request = {7, 0x08, 0, 3, 0, 0, 0, 0};
+	assert(cd.Poll(70, 200).ok());
+	assert(cd.Poll(86, 200).ok());
+	wire.cd_request = {8, 0, 0, 0, 0, 0, 0, 0xff};
+	assert(cd.Poll(90, 200).ok());
+	wire.cd_request = {9, 0, 0, 0, 0, 0, 0, 2};
+	wire.requests.clear();
+	assert(cd.Poll(105, 200).ok());
+	assert(wire.requests.size() == 1);
+
+	wire.fail_data = true;
+	wire.cd_request = {10, 0x08, 0, 1, 0, 0, 0, 0};
+	assert(cd.Poll(110, 200).ok());
+	assert(!cd.Poll(126, 200).ok());
+	assert(wire.requests.back() == Words({0x53, 0}));
+}
+
+class TestCdClock final : public Clock {
+public:
+	std::uint64_t NowMs() const override
+	{
+		return std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+};
+
+void TestPceCdLifecycle()
+{
+	TestCdClock clock;
+	Wire wire;
+	wire.core_name = "TGFX16;";
+	MisterCartridgeDriver driver(wire, MisterCartridge::pce, &clock);
+	const CoreDriverContext context;
+	const auto deadline = clock.NowMs() + 2000;
+	driver.BeginSession();
+	assert(driver.Identify(context, deadline).error.ok());
+	assert(driver.LoadCartridge(PceCdImage(), nullptr, deadline).ok());
+	while (wire.cd_polls == 0 && clock.NowMs() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	assert(wire.cd_polls != 0);
+
+	assert(driver.Quiesce(context, clock.NowMs() + 2000).error.ok());
+	assert(wire.requests.back()[0] == 0x1e && (wire.requests.back()[1] & 1));
+	const auto stopped_polls = wire.cd_polls.load();
+	driver.BeginSession();
+	assert(driver.Identify(context, clock.NowMs() + 2000).error.ok());
+	assert(driver.LoadMedia(std::vector<std::uint8_t>(kPceRomBankBytes),
+		clock.NowMs() + 2000).ok());
+	assert(driver.Quiesce(context, clock.NowMs() + 2000).error.ok());
+	assert(wire.cd_polls == stopped_polls);
+}
+}
+
 int main()
 {
+	TestPceCd();
+	TestPceCdLifecycle();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;

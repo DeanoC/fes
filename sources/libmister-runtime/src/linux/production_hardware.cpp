@@ -150,7 +150,7 @@ public:
             gameboy_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::gameboy));
             snes_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::snes));
             nes_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::nes));
-            pce_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::pce));
+            pce_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::pce, &clock_));
             fes_gp_driver_.reset(new native::FesGpCoreDriver(*fes_gp_));
             menu_display_.reset(new native::MenuDisplayDriver(*fes_gp_, clock_));
             menu_window_.reset(new native::MenuWindow);

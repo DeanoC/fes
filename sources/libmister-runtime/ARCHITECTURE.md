@@ -1548,3 +1548,16 @@ The stock core requests internal BRAM and Memory Base 128 on load, so the
 runtime supplies the 2 KiB BRAM followed by an erased extension. Memory
 Base 128 is disabled. On Stop the core exports only the four internal
 BRAM sectors. The runtime publishes that record before reloading MENU.
+
+The same profile accepts an experimental PC Engine CD diagnostic envelope
+through its existing library blob stream. The envelope starts with eight
+bytes (`FESPCD1` and a zero), followed by a headerless 256 KiB Japanese
+System Card and one track of 2048-byte Mode 1 sectors. The existing 1 MiB
+stream bound applies to the complete envelope. The driver sends the BIOS
+as a word-wide download, then signals disc presence. A session worker
+services the stock shell's CD request counter, directory and sense
+commands, and paced READ(6) transfers in at most two-sector bursts that fit
+the stock SCSI FIFO. Read completion waits for the FPGA to report that the
+guest drained the final sector. Cartridge, pad, backup, and CD
+transactions serialize on the same port. Stop joins the worker before
+asserting reset or reprogramming. No firmware or boot sector ships in FES.
