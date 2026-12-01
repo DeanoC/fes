@@ -41,9 +41,9 @@ REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv'}
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '640bfe2671e927c12719eb075ee4af6f919f19980d037b0371d943f464d8a115',
-    'dreamcast/fes_de25_dreamcast_system.sv': '28435a5ea23c5b14f8ecac5eb5c6de4a3b8f5280e79793253e6dbba0af10184f',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'fb7c961a0a108d0dff0d614c2dc08236aaf601c395b9f1fbbeae046897ec5b19',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
-    'dreamcast/fes_holly_texture.sv': 'ea53e4017c4f6132833f8309e651562c5c6cde58f4988557a78b10657ad1b5ca',
+    'dreamcast/fes_holly_texture.sv': 'fc0edef80ec47b8b5544abcf5e098de630232201dce3b227c1d5f6cccf0fddb5',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
     JTAG_IP + 'synth/dreamcast_emif_b_loader_jtag.v': 'b90ba15ff9b9bbfd6800cde92a5a28a73d22875c2eba325d9c2c07a05016a232',
     JTAG_STREAM_IP + 'altera_jtag_streaming.v': 'd7c7e9dbccda46eb184c2570748ef0096a3645defeabc72ba048a1f8ce2799dc',
@@ -59,12 +59,12 @@ SOURCES = {
         '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
 }
 GDROM_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '6caf6f07fd387d05c85c7fb2fa9bbd0d0fac26b979a37ae59e2ead8108163ba0',
-    'dreamcast/fes_de25_dreamcast_system.sv': 'f4b631f00204eaf4f4bb77e7a5d5eaacacdfc9125f33369a3d42e77758e7779d',
+    'dreamcast/de25nano_dreamcast.sv': '04681fc51ad0ee38372a6ead73c887f2847039a27efa531ae5b4935b26e07d23',
+    'dreamcast/fes_de25_dreamcast_system.sv': '837003e67f7483a4348d46130fe2e10413633eccb206a0551d99e4508f4010a1',
 }
 
 LIVE_VIDEO_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': 'f78ea84509f7baea495654bc7df6edfa7aed3f13e42f15ea7ac65f09b5e77a52',
+    'dreamcast/de25nano_dreamcast.sv': '5d0e8b2a17100c7fb3408f3f09f764f2a9e43920c3436ef2825b5964541398d9',
 }
 
 ROWS = (
