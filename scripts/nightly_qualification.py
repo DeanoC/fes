@@ -26,6 +26,7 @@ DE10_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de10-smoke.py"
 DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
+DE25_MENU_SMOKE_PATH = "scripts/powerboat/hil-de25-menu.py"
 MENU_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-menu-smoke.py"
 ADMISSION_WORKER_PATH = "scripts/powerboat/nightly-release-admit.py"
 ADMISSION_POLICY_PATHS = (
@@ -199,7 +200,9 @@ def hil_requirements(recipe):
             adapters = (DE10_SMOKE_ADAPTER_PATH,)
         elif recipe.board == "de25-nano":
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
-        if recipe.core_id == "fes.menu":
+            if recipe.core_id == "fes.menu":
+                adapters += (DE25_MENU_SMOKE_PATH,)
+        if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
             adapters += (MENU_SMOKE_ADAPTER_PATH,)
         requirements["smoke_adapters"] = source_identities(adapters)
     return requirements
