@@ -201,6 +201,12 @@ glyphs are the same), so a cell is compared by its character code, not by its
 (`$1E00` on the ZX81, `$0E00` on the ZX80), and inverse codes stay apart from
 normal ones. The 95% rule for static screens applies to codes.
 
+**First kit run, 1 December 2026.** On Kit D25, Z1–Z4 failed: 1K Tetris and
+Slicer load on the open ROM but don't run, while EightyOne runs both on the
+Sinclair ROM. Z6 matched EightyOne in both runs. Z5 needs a rerun after a
+capture-tool fix. The ZX81 family stays `sealed` until
+[#2527](https://github.com/DeanoC/fes/issues/2527) is resolved.
+
 ## Comparison and pass rule
 
 The ZX81 picture is 32×24 character cells of 8×8 pixels, black on white. Each
