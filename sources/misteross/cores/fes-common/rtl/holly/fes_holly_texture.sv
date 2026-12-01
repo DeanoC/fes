@@ -25,14 +25,16 @@ module fes_holly_texture (
 );
     typedef enum logic [3:0] {
         IDLE, WEIGHT_GROUPS, GROUP_SELECT, GROUP_SHIFT, BIT_SELECT, BIT_SHIFT,
-        PRODUCTS, PARTIAL_SUM, SUM, DIVIDE_LOAD, DIVIDE, COORDINATES
+        PRODUCTS, PARTIAL_SUM, SUM, DIVIDE_LOAD
     } perspective_state_t;
     typedef enum logic [2:0] {
         WAIT_UV, FETCH, FILTER_PRODUCTS, FILTER_SUM, MODULATE, SHADE, OUTPUT_COLOR
     } sample_state_t;
     perspective_state_t perspective_state;
     sample_state_t sample_state;
-    assign perspective_dividing = perspective_state == DIVIDE;
+    typedef enum logic [1:0] {DIVIDER_IDLE, DIVIDING, COORDINATES} divider_state_t;
+    divider_state_t divider_state;
+    assign perspective_dividing = divider_state == DIVIDING;
     typedef logic signed [44:0] uv_sum_t;
     logic [2:0][58:0] weighted;
     logic [58:0] combined_weights;
@@ -42,7 +44,10 @@ module fes_holly_texture (
     (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
     uv_sum_t u_pair, v_pair, u_sum, v_sum;
     logic [25:0] denominator, weight_pair;
-    logic [4:0] divide_bit;
+    logic [3:0] divide_digit;
+    logic [25:0] divisor;
+    logic [27:0] triple_divisor;
+    logic [2:0][23:0] color_weights;
     logic signed [1:0][17:0] fixed_uv;
     logic signed [19:0] tex_u, tex_v;
     logic signed [14:0] sample_u, sample_v;
@@ -108,7 +113,7 @@ module fes_holly_texture (
     // During the last eight divider cycles, accumulate one ARGB bit per lane.
     for (genvar c = 0; c < 7; ++c) begin : gouraud_channel
         logic [25:0] remainder;
-        logic [27:0] sum, divisor;
+        logic [27:0] sum, color_divisor;
         logic [7:0] quotient;
         logic [2:0][7:0] vertex_channel;
         for (genvar vertex = 0; vertex < 3; ++vertex) begin : input_channel
@@ -118,23 +123,23 @@ module fes_holly_texture (
                 assign vertex_channel[vertex] = vertex_offsets[vertex][8*(c-4)+:8];
             end
         end
-        assign divisor = {2'b0, denominator};
+        assign color_divisor = {2'b0, divisor};
         always_comb begin
             sum = {1'b0, remainder, 1'b0};
             for (int i = 0; i < 3; ++i)
-                if (vertex_channel[i][divide_bit[2:0]])
-                    sum += {4'b0, weighted[i][58:35]};
+                if (vertex_channel[i][divide_digit[2:0]])
+                    sum += {4'b0, color_weights[i]};
         end
         always_ff @(posedge clk) begin
             if (perspective_state == DIVIDE_LOAD) begin
                 remainder <= 0;
                 quotient <= 0;
-            end else if (perspective_state == DIVIDE && packed_gouraud && divide_bit < 8) begin
-                if (sum >= (divisor << 1)) begin
-                    remainder <= 26'(sum - (divisor << 1));
+            end else if (perspective_dividing && packed_gouraud && divide_digit < 8) begin
+                if (sum >= (color_divisor << 1)) begin
+                    remainder <= 26'(sum - (color_divisor << 1));
                     quotient <= (quotient << 1) + 8'd2;
-                end else if (sum >= divisor) begin
-                    remainder <= 26'(sum - divisor);
+                end else if (sum >= color_divisor) begin
+                    remainder <= 26'(sum - color_divisor);
                     quotient <= (quotient << 1) + 8'd1;
                 end else begin
                     remainder <= sum[25:0];
@@ -162,12 +167,35 @@ module fes_holly_texture (
         logic negative;
         logic [17:0] quotient;
         logic [25:0] remainder;
-        logic [26:0] shifted_remainder, difference;
+        // Radix four emits two exact quotient bits per clock. The three
+        // trial subtractions run in parallel against registered multiples.
+        logic [27:0] shifted_remainder;
+        logic [28:0] minus_one, minus_two, minus_three;
+        wire unused_high = &{1'b0, minus_one[27:26], minus_two[27:26], minus_three[27:26]};
+        logic [1:0] digit;
+        logic [25:0] next_remainder;
 
         assign numerator = axis == 0 ? u_sum : v_sum;
         assign magnitude = numerator[44] ? -numerator : numerator;
-        assign shifted_remainder = {remainder, quotient[17]};
-        assign difference = shifted_remainder - {1'b0, denominator};
+        assign shifted_remainder = {remainder, quotient[17:16]};
+        assign minus_one = {1'b0, shifted_remainder} - {3'b0, divisor};
+        assign minus_two = {1'b0, shifted_remainder} - {2'b0, divisor, 1'b0};
+        assign minus_three = {1'b0, shifted_remainder} - {1'b0, triple_divisor};
+        always_comb begin
+            if (!minus_three[28]) begin
+                digit = 3;
+                next_remainder = minus_three[25:0];
+            end else if (!minus_two[28]) begin
+                digit = 2;
+                next_remainder = minus_two[25:0];
+            end else if (!minus_one[28]) begin
+                digit = 1;
+                next_remainder = minus_one[25:0];
+            end else begin
+                digit = 0;
+                next_remainder = shifted_remainder[25:0];
+            end
+        end
 
         always_ff @(posedge clk) begin
             if (perspective_state == DIVIDE_LOAD) begin
@@ -175,12 +203,12 @@ module fes_holly_texture (
                 quotient <= magnitude[17:0];
                 remainder <= 26'(magnitude >> 18);
             end
-            if (perspective_state == DIVIDE) begin
-                quotient <= {quotient[16:0], !difference[26]};
-                remainder <= difference[26] ? shifted_remainder[25:0] : difference[25:0];
+            if (perspective_dividing) begin
+                quotient <= {quotient[15:0], digit};
+                remainder <= next_remainder;
             end
         end
-        assign fixed_uv[axis] = denominator == 0 ? '0 : (negative ? -quotient : quotient);
+        assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -quotient : quotient);
     end
 
     assign tex_u = 20'((28'($signed(fixed_uv[0])) <<< width_log) >>> 9);
@@ -287,21 +315,34 @@ module fes_holly_texture (
                     u_sum <= u_pair + uv_sum_t'(u_product[2]);
                     v_sum <= v_pair + uv_sum_t'(v_product[2]);
                     denominator <= weight_pair + {2'b0, weighted[2][58:35]};
-                    perspective_state <= DIVIDE_LOAD;
+                    if (divider_state == DIVIDER_IDLE ||
+                        (divider_state == COORDINATES && sample_state == WAIT_UV))
+                        perspective_state <= DIVIDE_LOAD;
                 end
-                DIVIDE_LOAD: begin
-                    divide_bit <= 17;
-                    perspective_state <= DIVIDE;
-                end
-                DIVIDE: begin
-                    divide_bit <= divide_bit - 1'b1;
-                    if (divide_bit == 0)
-                        perspective_state <= COORDINATES;
-                end
-                COORDINATES: if (sample_state == WAIT_UV)
-                    perspective_state <= IDLE;
+                DIVIDE_LOAD: perspective_state <= IDLE;
                 default: perspective_state <= IDLE;
             endcase
+        end
+    end
+
+    // Capture a whole fragment at the boundary so normalization and DSP
+    // products can run on its successor while this quotient is in flight.
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            divider_state <= DIVIDER_IDLE;
+        end else if (perspective_state == DIVIDE_LOAD) begin
+            divisor <= denominator;
+            triple_divisor <= {2'b0, denominator} + {1'b0, denominator, 1'b0};
+            for (int i = 0; i < 3; i++)
+                color_weights[i] <= weighted[i][58:35];
+            divide_digit <= 8;
+            divider_state <= DIVIDING;
+        end else if (perspective_dividing) begin
+            divide_digit <= divide_digit - 1'b1;
+            if (divide_digit == 0)
+                divider_state <= COORDINATES;
+        end else if (divider_state == COORDINATES && sample_state == WAIT_UV) begin
+            divider_state <= DIVIDER_IDLE;
         end
     end
 
@@ -331,9 +372,9 @@ module fes_holly_texture (
             sample_state <= WAIT_UV;
         end else begin
             case (sample_state)
-                WAIT_UV: if (perspective_state == COORDINATES) begin
-                    face <= packed_gouraud && denominator != 0 ? interpolated_color[31:0] : material[51:20];
-                    sample_offset <= packed_gouraud && denominator != 0 ? interpolated_color[55:32] : vertex_offsets[0];
+                WAIT_UV: if (divider_state == COORDINATES) begin
+                    face <= packed_gouraud && divisor != 0 ? interpolated_color[31:0] : material[51:20];
+                    sample_offset <= packed_gouraud && divisor != 0 ? interpolated_color[55:32] : vertex_offsets[0];
                     {sample_u, fraction_u} <= tex_u - (bilinear && half_offset ? 20'd16 : 20'd0);
                     {sample_v, fraction_v} <= tex_v - (bilinear && half_offset ? 20'd16 : 20'd0);
                     response_tap <= 0;

@@ -46,9 +46,9 @@ STARTRENDER latches this setting for the frame. The TA accepts
 flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
 twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs
-from raster edge weights and reciprocal depth. Parallel U/V dividers
-feed texture addressing, filtering, and shading while the next fragment's
-perspective calculation runs. A 256-word M20K cache holds 32-bit words
+from raster edge weights and reciprocal depth. The normalization, division and sampling stages can each hold a fragment.
+Parallel radix-four U/V dividers emit two quotient bits per clock and finish
+in nine clocks. A 256-word M20K cache holds 32-bit words
 from the 64-bit VRAM aperture. Accepted VRAM writes invalidate their cache
 set through either aperture. Raw TA uploads invalidate all lines. The cache
 registers the hit decision after checking concurrent writes. It can accept
