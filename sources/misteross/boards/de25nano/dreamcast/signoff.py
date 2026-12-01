@@ -43,7 +43,7 @@ SOURCES = {
     'dreamcast/de25nano_dreamcast.sv': '640bfe2671e927c12719eb075ee4af6f919f19980d037b0371d943f464d8a115',
     'dreamcast/fes_de25_dreamcast_system.sv': '26a1d35d76da16b3976e0639d5e04e6d18373ada8be6733e5f6cc4a0904060f2',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
-    'dreamcast/fes_holly_texture.sv': '84052c1d7d76c0ca4718e04db10bbd7f1f3419fd64a5b755223ff770e965b971',
+    'dreamcast/fes_holly_texture.sv': 'ea53e4017c4f6132833f8309e651562c5c6cde58f4988557a78b10657ad1b5ca',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
     JTAG_IP + 'synth/dreamcast_emif_b_loader_jtag.v': 'b90ba15ff9b9bbfd6800cde92a5a28a73d22875c2eba325d9c2c07a05016a232',
     JTAG_STREAM_IP + 'altera_jtag_streaming.v': 'd7c7e9dbccda46eb184c2570748ef0096a3645defeabc72ba048a1f8ce2799dc',
@@ -64,7 +64,7 @@ GDROM_WRAPPERS = {
 }
 
 LIVE_VIDEO_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '244d28f7148df25541b449b08b005d26d5710ed8344ccabd8e014b22e7bb4076',
+    'dreamcast/de25nano_dreamcast.sv': '8ebe850d63e4104c42926e882c9a3e0132909e0118951017c31054a68f198a26',
 }
 
 ROWS = (

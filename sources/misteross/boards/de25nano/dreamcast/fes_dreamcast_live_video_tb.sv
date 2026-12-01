@@ -5,7 +5,7 @@ module fes_dreamcast_live_video_tb;
 
     logic memory_reset = 1, fb_enable = 1;
     logic [29:0] fb_size = 30'h00177d3f;
-    logic [23:0] fb_address = 0;
+    logic [23:0] fb_address = 24'h10;
     logic [10:0] h = 0;
     logic [9:0] v = 10'd724;
     wire hdmi_vs = v >= 10'd725 && v < 10'd730;
@@ -18,18 +18,25 @@ module fes_dreamcast_live_video_tb;
 
     wire video_read, video_ready, video_fault, video_select, video_de;
     wire [22:4] video_address;
+    wire [6:0] video_beats_after_first;
     wire [127:0] video_pixels;
     wire [23:0] video_rgb;
     wire [24:0] memory_address;
+    wire [7:0] memory_length;
     wire memory_valid, memory_response_ready;
     reg memory_response_valid = 0;
     reg [255:0] memory_data;
-    reg [3:0] memory_delay = 0;
-    wire memory_ready = memory_delay == 0 && !memory_response_valid;
+    logic [5:0] memory_delay = 0, cycle = 0;
+    logic [24:0] response_address = 0;
+    logic [7:0] beats_left = 0;
+    wire memory_ready = memory_delay == 0 && !memory_response_valid && cycle[2:0] != 3'b000;
+    wire last_response = beats_left == 0;
+    int video_bursts = 0, partial_bursts = 0;
     wire guest_ready, guest_response_valid;
     reg guest_outstanding = 0;
     int guest_returns = 0;
     always @(posedge memory_clk) begin
+        assert (!video_fault) else $fatal(1, "unexpected Bank B read fault");
         if (guest_ready) begin
             assert (!guest_outstanding) else $fatal(1, "duplicate guest address acceptance");
             guest_outstanding <= 1;
@@ -44,16 +51,17 @@ module fes_dreamcast_live_video_tb;
 
     fes_dreamcast_scanout scanout (
         .memory_clk, .memory_reset, .fb_enable, .fb_depth(2'b01), .fb_size, .fb_address,
-        .memory_read(video_read), .memory_address(video_address), .memory_ready(video_ready),
+        .memory_read(video_read), .memory_address(video_address),
+        .memory_beats_after_first(video_beats_after_first), .memory_ready(video_ready),
         .memory_fault(video_fault), .memory_pixels(video_pixels), .pixel_clk, .hdmi_vs,
         .pixel_stream_ready(1'b1), .video_select, .video_de, .video_rgb
     );
     fes_dreamcast_video_read reader (
         .clk(memory_clk), .reset(memory_reset), .guest_address(25'h1000020),
         .guest_valid(!memory_reset && !guest_outstanding), .guest_response_ready(1'b1),
-        .guest_ready, .guest_response_valid, .video_read, .video_address, .video_ready,
-        .video_fault, .video_pixels, .memory_address, .memory_valid, .memory_response_ready,
-        .memory_ready, .memory_response_valid, .memory_last(1'b1), .memory_response(2'b00), .memory_data
+        .guest_ready, .guest_response_valid, .video_read, .video_address, .video_beats_after_first, .video_ready,
+        .video_fault, .video_pixels, .memory_address, .memory_length, .memory_valid, .memory_response_ready,
+        .memory_ready, .memory_response_valid, .memory_last(last_response), .memory_response(2'b00), .memory_data
     );
 
     function automatic logic [15:0] pattern(input int picture, x, y);
@@ -69,11 +77,11 @@ module fes_dreamcast_live_video_tb;
             linear = (int'(address) >> 1) + ((p / 2) % 2) * 'h400000 + (p / 4) * 4 + (p % 2) * 2;
             if (linear >= 'h600000) begin
                 picture = 1;
-                offset = linear - 'h600000;
+                offset = linear - 'h600030;
                 pitch = 2560;
             end else begin
                 picture = 0;
-                offset = linear;
+                offset = linear - 'h10;
                 pitch = 1280;
             end
             beat[p * 16+:16] = pattern(picture, (offset % pitch) / 2, offset / pitch);
@@ -82,13 +90,32 @@ module fes_dreamcast_live_video_tb;
     endfunction
 
     always @(posedge memory_clk) begin
+        cycle <= cycle + 1'b1;
         if (memory_valid && memory_ready) begin
-            memory_data <= physical_beat(memory_address);
-            memory_delay <= 4'd7;
+            assert (memory_length <= 7 && (int'(memory_address[7:5]) + int'(memory_length)) <= 7)
+                else $fatal(1, "invalid AXI burst at %h length %0d", memory_address, memory_length);
+            if (memory_address == 25'h1000020) begin
+                assert (memory_length == 0) else $fatal(1, "guest read became a burst");
+            end else if (memory_length == 7) video_bursts <= video_bursts + 1;
+            else partial_bursts <= partial_bursts + 1;
+            response_address <= memory_address;
+            beats_left <= memory_length;
+            // Delays exceed the previous single-beat test by enough to miss a line.
+            memory_delay <= 6'd30 + {3'b0, cycle[2:0]};
         end else if (memory_delay != 0) begin
             memory_delay <= memory_delay - 1'b1;
-            if (memory_delay == 1) memory_response_valid <= 1;
-        end else if (memory_response_valid && memory_response_ready) memory_response_valid <= 0;
+            if (memory_delay == 1) begin
+                memory_data <= physical_beat(response_address);
+                memory_response_valid <= 1;
+            end
+        end else if (memory_response_valid && memory_response_ready) begin
+            memory_response_valid <= 0;
+            if (!last_response) begin
+                response_address <= response_address + 25'd32;
+                beats_left <= beats_left - 1'b1;
+                memory_delay <= 6'd1;
+            end
+        end
     end
 
     function automatic logic [23:0] expand(input logic [15:0] color);
@@ -112,7 +139,7 @@ module fes_dreamcast_live_video_tb;
                 else $fatal(1, "frame %0d pixel %0d,%0d got %h expected %h", picture, h, v, video_rgb, expected);
             if (picture == 0 && h == 40 && v == 230) begin
                 // Change the guest descriptor halfway through the displayed frame.
-                fb_address = 24'h600000;
+                fb_address = 24'h600030;
                 fb_size = 30'h1413b53f;
             end
             @(negedge pixel_clk);
@@ -130,8 +157,9 @@ module fes_dreamcast_live_video_tb;
         do @(negedge pixel_clk); while (h != 0 || v != 0);
         assert (!video_select && video_rgb == 0) else $fatal(1, "disabled framebuffer still owned HDMI");
         assert (guest_returns > 10000) else $fatal(1, "no contention on the memory port");
-        assert (!video_fault) else $fatal(1, "unexpected Bank B read fault");
-        $display("Dreamcast live HDMI progressive, frame-boundary flip, doubled field and guest arbitration PASS");
+        assert (video_bursts > 8000 && partial_bursts > 1000)
+            else $fatal(1, "missing aligned or partial scanout reads");
+        $display("Dreamcast live HDMI full raster under delayed bursts and guest contention PASS");
         $finish;
     end
     initial begin

@@ -127,11 +127,13 @@ configuration and uses idle MENU until an eligible guest framebuffer is
 available.
 
 The scanout uses a read-only client on the same Bank B AXI read channel as
-the guest. It alternates with guest reads under contention, keeps an
-accepted address stable, and decodes each beat into the selected linear
-VRAM bank. Guest writes retain their original path. Run
-`make test-live-video` for the two-clock test of progressive output, a
-framebuffer flip, the doubled field, and interleaved VRAM words.
+the guest. It fetches up to eight 32-byte beats per turn and alternates
+with waiting guest reads between bursts. Each burst stays within a
+256-byte block and decodes each beat into the selected linear VRAM bank.
+Guest writes retain their original path. Run `make test-live-video` for
+a full-raster check of progressive output and the doubled field with
+delayed memory responses, continuous guest read traffic, and a
+framebuffer flip.
 
 ## Headless GDI boot
 
