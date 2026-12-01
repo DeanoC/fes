@@ -1,6 +1,8 @@
 # ZX81 family game corpus (proposal)
 
-Status: **proposal**, not yet run. Part of [#2329](https://github.com/DeanoC/fes/issues/2329)
+Status: **approved** as written on 30 November 2026
+([#2329 comment](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290365195)), with the
+[reference amendment](#amendment-1-december-2026-reference-rom) below. Part of [#2329](https://github.com/DeanoC/fes/issues/2329)
 (Machines → ZX81 family). The ZX81 family has no game corpus on any board.
 DE10 doesn't have one either. A tier 1 cell needs "a precommitted game corpus
 [that] passes against a reference emulator" ([forward plan](forward-plan.md),
@@ -171,6 +173,34 @@ The gate must also show Z1 and Z2 loading and reaching their first playable
 screens on an EightyOne ZX81 configured with 1 KiB. If either needs more RAM,
 replace it with a verified 1 KiB title before the matrix freezes.
 
+## Amendment, 1 December 2026: reference ROM
+
+Approved by Deano on [#2329](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290649897)
+before any kit claim.
+
+**Gate result.** EightyOne 1.41 under Wine, on `Xvfb`, passed the gate on the
+Sinclair ROM. It started from a fixed configuration with the tape on the command
+line and no dialog. It played a logged key pattern, and it dumped 256×192 frames
+at given times. 1K Tetris and Slicer load and play on a 1 KiB ZX81. On the FES
+open ROMs the gate fails, because EightyOne loads nothing. Its tape hooks are
+keyed on the Sinclair ROM's bytes (ZX81 GET-BYTE at `$0356`, ZX80 at `$0222`).
+The open ROMs carry only the stub at `$0347` (ZX81) or `$0207` (ZX80) that the
+FES core's tape trap replaces while it copies the `.p` or `.o` into RAM. So
+`LOAD ""` on an open ROM in EightyOne ends with report `0/0` and nothing loaded.
+This is by design, not a core or ROM fault.
+
+**Change.** EightyOne running the Sinclair ROM (TS1500: the Timex ROM) is the
+game-behaviour reference for the DE25 runs too, not only DE10. The board keeps
+its own ROM: on DE25 that is the open ROM linked in the package. Each record
+states the ROM difference. The open ROM's BASIC, LOAD and SAVE stay covered by
+the per-model conformance on Kit D25 (`config/de25-conformance.json`).
+
+**Comparison.** The Sinclair and open character sets differ (12 of the 64
+glyphs are the same), so a cell is compared by its character code, not by its
+64 pixels. Each picture is reduced to codes with its own ROM's character set
+(`$1E00` on the ZX81, `$0E00` on the ZX80), and inverse codes stay apart from
+normal ones. The 95% rule for static screens applies to codes.
+
 ## Comparison and pass rule
 
 The ZX81 picture is 32×24 character cells of 8×8 pixels, black on white. Each
@@ -224,13 +254,18 @@ Kit rules are those of [AGENTS.md](../../AGENTS.md) and
 before a run, restore the baseline image and bundle afterwards, and log the
 verified restore. Never substitute a DE10 kit for D25 or the other way round.
 
-## Open items before the matrix freezes
+## Items closed before the first kit claim
 
-- The DE25 ZX80, TS1000 and TS1500 packages: the DE25 producer builds only
-  `fes.zx81` on main until [#2433](https://github.com/DeanoC/fes/pull/2433)
-  lands, and each needs its Kit D25 smoke before its cases can run.
-- The EightyOne feasibility gate above.
-- A second TS1500 and a second ZX80 title, if the library gets one.
-- Objective wording and keys for Z5 (Quack!) after reading its front end in
-  EightyOne. The library copy has no inlay.
-- Deano's approval of the matrix, posted on #2329 before the first kit claim.
+- The DE25 ZX80, TS1000 and TS1500 packages landed in
+  [#2433](https://github.com/DeanoC/fes/pull/2433). They were resealed and
+  passed smoke and conformance on Kit D25 in
+  [#2510](https://github.com/DeanoC/fes/pull/2510).
+- The EightyOne feasibility gate: see the amendment above.
+- Second TS1500 and ZX80 titles: not needed. Deano approved the matrix with
+  one title each.
+- Z5 (Quack!) keys: any key leaves the front end, and a tap at "TAP TO FLY"
+  starts the game. Each later tap flaps the duck. A game ends at the first
+  collision ("GAME OVER"), so "lose a life" and "game over" are the same event.
+  Left alone, the game goes back to the front end.
+- Deano's approval of the matrix:
+  [#2329](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290365195).
