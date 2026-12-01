@@ -41,7 +41,11 @@ CLK_PS = 10000
 CAS = 2
 T_AC_NS, T_OH_NS, T_IS_NS, T_IH_NS = 6.0, 2.5, 1.5, 0.8
 HOP_PS = 3000
-GROUPS = ("read", "write_data", "write_oe", "command", "ncs")
+# Paths each group must time: 16 DQ reads, 16 write data, 16 write
+# enables, 21 command/address pins (A[12:0], BA[1:0], CKE, nRAS, nCAS, nWE,
+# DQML, DQMH) and nCS.
+EXPECTED_PATHS = {"read": 16, "write_data": 16, "write_oe": 16, "command": 21, "ncs": 1}
+GROUPS = tuple(EXPECTED_PATHS)
 CORNERS = 4
 PORT_ROW = re.compile(r"^; ([A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?)\s*; No (?:input|output) delay", re.M)
 
@@ -130,7 +134,7 @@ def worst(result: dict, group: str, kind: str) -> tuple[float, str]:
 
 def covered(result: dict) -> bool:
     return not result["unconstrained_sdram"] and all(
-        result["rows"][(c, g, k)]["paths"] > 0
+        result["rows"][(c, g, k)]["paths"] == EXPECTED_PATHS[g]
         for c in result["corners"] for g in GROUPS for k in ("setup", "hold"))
 
 

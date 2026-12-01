@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.ramtest_board_timing import GROUPS, covered, read_binding, tester_binding
+from scripts.ramtest_board_timing import EXPECTED_PATHS, GROUPS, covered, read_binding, tester_binding
 
 
 class ReadBindingTest(unittest.TestCase):
@@ -20,8 +20,9 @@ class ReadBindingTest(unittest.TestCase):
 
 
 class CoverageTest(unittest.TestCase):
-    def result(self, paths=1, unconstrained=()):
-        rows = {("c", g, k): {"paths": paths, "slack_ns": 1.0 if paths else None}
+    def result(self, paths=None, unconstrained=()):
+        rows = {("c", g, k): {"paths": EXPECTED_PATHS[g] if paths is None else paths,
+                              "slack_ns": 1.0 if paths != 0 else None}
                 for g in GROUPS for k in ("setup", "hold")}
         return {"corners": ["c"], "rows": rows, "unconstrained_sdram": list(unconstrained)}
 
@@ -30,6 +31,15 @@ class CoverageTest(unittest.TestCase):
 
     def test_a_group_without_paths_fails_coverage(self):
         self.assertFalse(covered(self.result(paths=0)))
+
+    def test_a_group_missing_or_gaining_one_path_fails_coverage(self):
+        for group in GROUPS:
+            for kind in ("setup", "hold"):
+                for delta in (-1, 1):
+                    with self.subTest(group=group, kind=kind, delta=delta):
+                        result = self.result()
+                        result["rows"][("c", group, kind)]["paths"] += delta
+                        self.assertFalse(covered(result))
 
     def test_an_unconstrained_sdram_port_fails_coverage(self):
         self.assertFalse(covered(self.result(unconstrained=["SDRAM_A[0]"])))
