@@ -58,8 +58,11 @@ the normalized reciprocal-depth weights to interpolate ARGB during UV division,
 then modulates the filtered texel. For packed offset-color header `0x828c000e`,
 the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
 RGB channels, adds them to the modulated RGB with saturation, and blends the
-result into the tile using the modulated alpha. The translucent path processes triangles in
-submission order.
+result into the tile using the modulated alpha. Presorted translucent regions follow submission order. Autosorted regions
+draw triangles back to front by their minimum vertex reciprocal depth, with
+submission order breaking ties. The walker keeps 16 entries per batch and
+rescans the region’s VRAM list when another batch is needed. Intersecting
+translucent triangles can still require per-pixel ordering.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port
 with texture reads and CPU and DMA traffic. The host diagnostic backs

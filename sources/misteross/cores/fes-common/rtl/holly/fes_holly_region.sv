@@ -3,7 +3,7 @@ module fes_holly_region (
     input logic clk, reset, start,
     input logic [22:0] region_base,
     input logic [3:0] render_context,
-    input logic six_words,
+    input logic six_words, feed_presort,
     input logic [26:0] background_tag,
     input logic [23:0] background_depth,
     output logic valid,
@@ -21,7 +21,8 @@ module fes_holly_region (
 );
     import fes_holly_coords::*;
     typedef enum logic [4:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
-        HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED, BG_HEADER, BG_COLOR, BG_FIRST, BG_SECOND} state_t;
+        HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED, BG_HEADER, BG_COLOR, BG_FIRST, BG_SECOND,
+        SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_DISPATCH, SORT_VERTEX} state_t;
     state_t state;
     logic [22:0] region_ptr, object_ptr, block_ptr, word_ptr;
     logic [22:0] origin;
@@ -44,6 +45,30 @@ module fes_holly_region (
     wire bg = state inside {BG_FIRST, BG_SECOND};
     wire second = state == BG_SECOND;
     wire [31:0] bg_color0 = second ? bg_colors[1] : bg_colors[0];
+    // Sort translucent triangles back to front using their minimum vertex
+    // reciprocal depth. Keep equal keys in submission order. When a tile
+    // exceeds a batch, scan its OPB again for the next keys above the cutoff.
+    localparam int BATCH = 16;
+    typedef struct packed {
+        logic [31:0] depth;
+        logic [23:0] ordinal;
+    } sort_key_t;
+    typedef struct packed {
+        sort_key_t key;
+        logic [22:0] base;
+        logic [2:0] stride_skip, triangle_index;
+    } sort_entry_t;
+    sort_entry_t entries[BATCH];
+    sort_key_t cutoff, candidate;
+    logic [4:0] entry_count, output_index;
+    logic [3:0] insertion;
+    logic [2:0] candidate_triangle;
+    logic auto_sort, more_entries, have_cutoff, drawing_sorted;
+    logic [23:0] scan_ordinal;
+    logic [31:0] minimum_z;
+    wire scan = auto_sort && list_word == 3 && !drawing_sorted;
+    wire [22:0] stride = (23'(skip) + 3) << 2;
+    wire [22:0] first_vertex = block_ptr + 23'd12 + 23'(tri_index) * stride;
     logic [15:0] flat_rgb;
     assign flat_rgb = {colors[2][23:19],colors[2][15:10],colors[2][7:3]};
     // Screen-space corners of the untextured plane in signed 12.4.
@@ -64,7 +89,7 @@ module fes_holly_region (
     assign write_tile = state == WRITEOUT;
     assign done = state == FINISH;
     assign fault = state == FAILED;
-    assign valid = state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR};
+    assign valid = state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR, SORT_Z};
     always_comb case (state)
         REGION: address = region_ptr;
         POINTER: address = region_ptr + (23'(list_word)<<2);
@@ -103,6 +128,13 @@ module fes_holly_region (
             BG_FIRST: if (accepted) state <= BG_SECOND;
             BG_SECOND: if (accepted) state <= POINTER;
             REGION: if (ready) begin
+                auto_sort <= !(six ? rdata[29] : feed_presort);
+                entry_count <= 0;
+                output_index <= 0;
+                scan_ordinal <= 0;
+                have_cutoff <= 0;
+                more_entries <= 0;
+                drawing_sorted <= 0;
                 tile_x <= rdata[7:2];
                 tile_y <= rdata[13:8];
                 last_region <= rdata[31];
@@ -118,7 +150,7 @@ module fes_holly_region (
             OBJECT: if (ready) begin
                 if (rdata[31:29] == 7) begin
                     object_ptr <= rdata[22:0];
-                    if (rdata[28]) state <= NEXT_LIST;
+                    if (rdata[28]) state <= scan ? SORT_DISPATCH : NEXT_LIST;
                 end else if (!rdata[31] && (list_word inside {1,3}) && (rdata[23:21] inside {1,3,4})) begin
                     object_ptr <= object_ptr + 4;
                     mask_bits <= rdata[30:25];
@@ -127,7 +159,7 @@ module fes_holly_region (
                     block_ptr <= origin + {rdata[20:0],2'b00};
                     word_ptr <= origin + {rdata[20:0],2'b00};
                     header_word <= 0;
-                    state <= HEADER;
+                    state <= scan ? SELECT_TRI : HEADER;
                 end else state <= FAILED;
             end
             HEADER: if (ready) begin
@@ -138,14 +170,76 @@ module fes_holly_region (
                 endcase
                 word_ptr <= word_ptr + 4;
                 header_word <= header_word + 1'b1;
-                if (header_word == 2) state <= SELECT_TRI;
+                if (header_word == 2) state <= drawing_sorted ? SORT_VERTEX : SELECT_TRI;
             end
             SELECT_TRI: if (mask_bits == 0) state <= OBJECT;
             else if (!mask_bits[5]) begin
                 mask_bits <= mask_bits << 1;
                 tri_index <= tri_index + 1'b1;
             end else begin
-                word_ptr <= block_ptr + 23'd12 + 23'(tri_index) * ((23'(skip)+3)<<2);
+                word_ptr <= first_vertex + (scan ? 23'd8 : 23'd0);
+                vertex_index <= 0;
+                field_index <= 0;
+                minimum_z <= 32'h7f800000;
+                state <= scan ? SORT_Z : VERTEX;
+            end
+            SORT_Z: if (ready) begin
+                if (rdata < minimum_z) minimum_z <= rdata;
+                vertex_index <= vertex_index + 1'b1;
+                word_ptr <= word_ptr + stride;
+                if (vertex_index == 2) begin
+                    candidate_triangle <= tri_index;
+                    candidate <= {(rdata < minimum_z ? rdata : minimum_z),scan_ordinal};
+                    scan_ordinal <= scan_ordinal + 1'b1;
+                    state <= SORT_KEY;
+                end
+            end
+            SORT_KEY: begin
+                if (have_cutoff && candidate <= cutoff) state <= SELECT_TRI;
+                else if (entry_count == 5'(BATCH) && candidate >= entries[BATCH-1].key) begin
+                    more_entries <= 1;
+                    state <= SELECT_TRI;
+                end else begin
+                    insertion <= entry_count == 5'(BATCH) ? 4'(BATCH-1) : entry_count[3:0];
+                    if (entry_count == 5'(BATCH)) more_entries <= 1;
+                    else entry_count <= entry_count + 1'b1;
+                    state <= SORT_INSERT;
+                end
+                mask_bits <= mask_bits << 1;
+                tri_index <= tri_index + 1'b1;
+            end
+            SORT_INSERT: if (insertion != 0 && entries[insertion-1'b1].key > candidate) begin
+                entries[insertion] <= entries[insertion-1'b1];
+                insertion <= insertion - 1'b1;
+            end else state <= SORT_STORE;
+            SORT_STORE: begin
+                entries[insertion] <= {candidate,block_ptr,skip,candidate_triangle};
+                state <= SELECT_TRI;
+            end
+            SORT_DISPATCH: if (output_index < entry_count) begin
+                block_ptr <= entries[output_index[3:0]].base;
+                word_ptr <= entries[output_index[3:0]].base;
+                skip <= entries[output_index[3:0]].stride_skip;
+                tri_index <= entries[output_index[3:0]].triangle_index;
+                header_word <= 0;
+                drawing_sorted <= 1;
+                output_index <= output_index + 1'b1;
+                state <= HEADER;
+            end else if (more_entries) begin
+                cutoff <= entries[BATCH-1].key;
+                have_cutoff <= 1;
+                entry_count <= 0;
+                output_index <= 0;
+                scan_ordinal <= 0;
+                more_entries <= 0;
+                drawing_sorted <= 0;
+                state <= POINTER;
+            end else begin
+                drawing_sorted <= 0;
+                state <= NEXT_LIST;
+            end
+            SORT_VERTEX: begin
+                word_ptr <= first_vertex;
                 vertex_index <= 0;
                 field_index <= 0;
                 state <= VERTEX;
@@ -172,7 +266,7 @@ module fes_holly_region (
             DRAW: if (accepted) begin
                 mask_bits <= mask_bits << 1;
                 tri_index <= tri_index + 1'b1;
-                state <= SELECT_TRI;
+                state <= drawing_sorted ? SORT_DISPATCH : SELECT_TRI;
             end
             NEXT_LIST: if (list_word == (six ? 5 : 4))
                 state <= no_writeout ? NEXT_REGION : WRITEOUT;

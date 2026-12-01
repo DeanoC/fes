@@ -53,6 +53,7 @@ module fes_holly_frame #(
     logic [26:0] background_tag, pending_background_tag;
     logic [23:0] background_depth, pending_background_depth;
     logic [2:0] submit_context;
+    logic feed_presort, pending_feed_presort;
     logic six_words,pending_six,continuation,continue_pending;
     logic strip_valid, strip_ready, textured, bin_idle, bin_fault, bin_valid, bin_write;
     logic [2:0] list,read_vertex,read_field;
@@ -96,7 +97,7 @@ module fes_holly_frame #(
     );
     fes_holly_region regions (
         .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
-        .six_words(pending_six),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_ready),
+        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_ready),
         .rdata(scene_rdata),.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.tile_x,.tile_y,.triangle(stored),.material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .u(stored_uv[107:54]),.v(stored_uv[53:0])
@@ -148,6 +149,7 @@ module fes_holly_frame #(
             init_pending <= 0;
             continue_pending <= 0;
             six_words <= 0;
+            feed_presort <= 0;
             background_tag <= 0;
             background_depth <= 0;
             frame_fault <= 0;
@@ -158,6 +160,7 @@ module fes_holly_frame #(
                 7'h1f: six_words <= reg_data[21];
                 7'h22: background_depth <= 24'(fes_holly_coords::scaled(reg_data,16));
                 7'h23: background_tag <= reg_data[26:0];
+                7'h26: feed_presort <= reg_data[0];
                 7'h49: programmed.ol_base <= reg_data[22:0];
                 7'h4a: programmed.isp_base <= reg_data[22:0];
                 7'h4b: programmed.ol_limit <= reg_data[22:0];
@@ -174,6 +177,7 @@ module fes_holly_frame #(
                 pending_background_tag <= background_tag;
                 pending_background_depth <= background_depth;
                 pending_six <= six_words;
+                pending_feed_presort <= feed_presort;
             end
             if (reset_lists) begin
                 init_pending <= 0;
