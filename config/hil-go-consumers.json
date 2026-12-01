@@ -794,28 +794,12 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/internal/hostapi/ui.css",
-            "sources/FogCast/internal/hostapi/ui_app.js",
-            "sources/FogCast/internal/hostapi/ui_app_controller.js",
-            "sources/FogCast/internal/hostapi/ui_app_model.js",
-            "sources/FogCast/internal/hostapi/ui_core_library.js",
-            "sources/FogCast/internal/hostapi/ui_metadata.js",
-            "sources/FogCast/internal/hostapi/ui_shell.html",
-            "sources/FogCast/internal/hostapi/ui_storage.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/internal/hostapi/ui.css",
-            "sources/FogCast/internal/hostapi/ui_app.js",
-            "sources/FogCast/internal/hostapi/ui_app_controller.js",
-            "sources/FogCast/internal/hostapi/ui_app_model.js",
-            "sources/FogCast/internal/hostapi/ui_core_library.js",
-            "sources/FogCast/internal/hostapi/ui_metadata.js",
-            "sources/FogCast/internal/hostapi/ui_shell.html",
-            "sources/FogCast/internal/hostapi/ui_storage.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -902,28 +886,12 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/internal/hostapi/ui.css",
-            "sources/FogCast/internal/hostapi/ui_app.js",
-            "sources/FogCast/internal/hostapi/ui_app_controller.js",
-            "sources/FogCast/internal/hostapi/ui_app_model.js",
-            "sources/FogCast/internal/hostapi/ui_core_library.js",
-            "sources/FogCast/internal/hostapi/ui_metadata.js",
-            "sources/FogCast/internal/hostapi/ui_shell.html",
-            "sources/FogCast/internal/hostapi/ui_storage.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/internal/hostapi/ui.css",
-            "sources/FogCast/internal/hostapi/ui_app.js",
-            "sources/FogCast/internal/hostapi/ui_app_controller.js",
-            "sources/FogCast/internal/hostapi/ui_app_model.js",
-            "sources/FogCast/internal/hostapi/ui_core_library.js",
-            "sources/FogCast/internal/hostapi/ui_metadata.js",
-            "sources/FogCast/internal/hostapi/ui_shell.html",
-            "sources/FogCast/internal/hostapi/ui_storage.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -997,28 +965,12 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/internal/hostapi/ui.css",
-            "sources/FogCast/internal/hostapi/ui_app.js",
-            "sources/FogCast/internal/hostapi/ui_app_controller.js",
-            "sources/FogCast/internal/hostapi/ui_app_model.js",
-            "sources/FogCast/internal/hostapi/ui_core_library.js",
-            "sources/FogCast/internal/hostapi/ui_metadata.js",
-            "sources/FogCast/internal/hostapi/ui_shell.html",
-            "sources/FogCast/internal/hostapi/ui_storage.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/internal/hostapi/ui.css",
-            "sources/FogCast/internal/hostapi/ui_app.js",
-            "sources/FogCast/internal/hostapi/ui_app_controller.js",
-            "sources/FogCast/internal/hostapi/ui_app_model.js",
-            "sources/FogCast/internal/hostapi/ui_core_library.js",
-            "sources/FogCast/internal/hostapi/ui_metadata.js",
-            "sources/FogCast/internal/hostapi/ui_shell.html",
-            "sources/FogCast/internal/hostapi/ui_storage.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
