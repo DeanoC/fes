@@ -73,4 +73,35 @@ a late passing point does not establish tOH.
 
 ## Results
 
-(to follow)
+| Gate | Verdict |
+|---|---|
+| P1. Sealed tester unchanged | **pass**. The branch changes only `build_fes_ramtest_quartus.py`, its test and this record. None is in `build_fes_ramtest`'s source closure (`scripts/source_closures.json`), and `config/core-recipes.toml` is unchanged from `origin/main`. |
+| P2. The patch is exact | **pass**. `tests/test_ramtest_phase_sweep.py`: S = 14167 reproduces both files byte for byte. 13750 changes exactly the 100 MHz sample and the two phase lines. Missing, repeated or disagreeing anchors are refused. |
+| P3. Each point is the design it claims | **pass at all 25 points** (`p3-builds.json`). Every build passes the check build's timing gate. Worst memory slacks: setup +0.364 ns, hold +0.109 ns. Every build realises its expected phase. At k = +2 (S = 15.000 ns, phase 0) Quartus drives the capture registers from the memory clock's own counter and lists no capture clock, which is that phase. Kit first-word latency is 12 for k ≥ −5 and 11 for k ≤ −6, as 9 + PHY_READ_EXTRA predicts. 11 was read from the k = −6 sheet, and every lower point's latency row matches it on both kits. |
+| P4. No drift | **pass**. k = 0 passed on both kits first (`ramtest-kit{A,B}-20261201T110354Z`) and last ([sheet](sheet-k+0-last.png)). |
+| P5. Margin at the rule's S | **pass**. k = −1 and k = +1 pass on both kits. |
+
+**Passing range at 100 MHz, room temperature** (`walk.jsonl`; each frame's verdict and latency rows were compared with the k = 0 frame of the same kit, with crops kept for the points named here):
+
+| Kit | Early side | Late side |
+|---|---|---|
+| A | passes down to S = 10.417 ns (k = −9); **fails at 10.000 ns (k = −10)** with `ERR 00000001` at `00008000` ([sheet](sheet-k-10.png), top half) | passes to 19.167 ns (k = +12); no edge in the grid |
+| B | passes to 9.167 ns (k = −12); no edge in the grid ([sheet](sheet-k-12.png)) | passes to 19.167 ns (k = +12); no edge in the grid ([sheet](sheet-k+12.png)) |
+
+Kit A's early edge lies between 10.000 and 10.417 ns. That is 3.75 to 4.17 ns before the rule's S = 14.167 ns, and about 2.3 ns before the all-corner window opens (12.74 ns at zero flight). Kit B reads correctly earlier than the grid reaches. Neither kit has a late edge in the grid: S = 19.167 ns is one full clock past S = 9.167 ns. As the method says, a late pass is not a tOH measurement, because the tester's single-word reads leave the bus undriven after the word and the bus keeps it. On this silicon at room temperature the rule's S sits well inside the passing range. This does not say anything about other corners, board flights, or the nextpnr seal's own clock routes.
+
+**Rate diagnostics.** The first rate builds, at main's phases, did not fit at 50, 120, 133 or 143 MHz, because Quartus refused the off-grid capture phases. 167 MHz fitted but missed memory setup by 1.460 ns (`rate-builds-before-2551.json`). #2542 / PR #2551 puts every rate on the PLL grid. Its Quartus check builds at `d7c9b1207` ran once on each kit ([sheet](sheet-rates.png): for each rate, Kit A then Kit B, top rows and latency row):
+
+| Rate | Sample (#2551) | Kit A | Kit B | First-word latency |
+|---|---|---|---|---|
+| 50 MHz | 19.167 ns | pass | pass | 9 |
+| 120 MHz | 13.194 ns | pass | pass | 14 |
+| 133 MHz | 12.812 ns | pass | pass | 14 |
+| 143 MHz | 12.542 ns | not measurable | not measurable | — |
+| 167 MHz | 12.000 ns | not measurable | not measurable | — |
+
+At 143 and 167 MHz the build itself misses memory setup (−0.613 and −1.589 ns), with a memory-clock Fmax near 132 MHz on Quartus. That is the controller fabric's limit, so no kit run was made.
+
+So, on Deano's question "is it too conservative compared to what it actually achieves?": both kits run the full scan cleanly at 120 and 133 MHz, at the rule's centred sample. Those rates have no all-corner datasheet window, so a pass here is one room-temperature run, not margin. Above 133 MHz the limit is the controller's own logic, not the read capture. Every pass in the rate table is "pass" in the sense of the method: byte preflight 0x80/0x80 and the six-pattern scan with `ERR 00000000`.
+
+**Scripts.** `build_points.py` built the 25 points and the rates. The kit-side scripts are copied here as they ran: `sweep_point_2451.sh` (one point on one kit, waits for a FREE status line), `sweep_round_2451.sh` (copies the package once, runs both kits), `sweep_walk_2451.py` (the outward walk and the frame comparison) and `rate_diag_2451.sh`. Receipts are in `~/fes-hil/fes-sdram-s2-hil/ramtest-kit*-20261201T*/`. Every run restored the baseline image `179affbb` and bundles `b21b5e1f` (A) and `81dbb68f` (B), and left the lease free.
