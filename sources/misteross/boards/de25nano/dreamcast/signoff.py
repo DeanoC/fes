@@ -43,7 +43,7 @@ SOURCES = {
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
     'dreamcast/fes_de25_dreamcast_system.sv': '76e3cf2dd1de5a19323b648d6a3334ff3e1ccee46eba698fa7ef40ef86cc0d14',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
-    'dreamcast/fes_holly_texture.sv': 'fc0edef80ec47b8b5544abcf5e098de630232201dce3b227c1d5f6cccf0fddb5',
+    'dreamcast/fes_holly_texture.sv': '299f12af0e32d65c5671be5161a33d7b5357f71b4b34c1ac0cd8e1a9eefd01f9',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
     JTAG_IP + 'synth/dreamcast_emif_b_loader_jtag.v': 'b90ba15ff9b9bbfd6800cde92a5a28a73d22875c2eba325d9c2c07a05016a232',
     JTAG_STREAM_IP + 'altera_jtag_streaming.v': 'd7c7e9dbccda46eb184c2570748ef0096a3645defeabc72ba048a1f8ce2799dc',
