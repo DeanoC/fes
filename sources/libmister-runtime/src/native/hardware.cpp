@@ -2702,8 +2702,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	if (managed) {
 		if (identity_verified)
 			identity_verified->store(true);
-		// The MiSTer PC Engine shell supplies 48 kHz I2S independently of the FES ABI.
-		bool audio = admitted->profile_ == ProgrammingProfile::pce_mister;
+		bool audio = false;
 		// Application and computer audio are the same interface and contract.
 		const std::string& abi = admitted->opened_.descriptor.abi.id;
 		const char* const audio_id = abi == generated::FesComputerABIID ?
@@ -2718,8 +2717,10 @@ HardwareResult NativeHardware::LoadCoreInternal(
 					interface.required && interface.major == 1 && interface.minor == 0)
 					audio = true;
 		// Identity already proved the exact declared/live capability set.
-		const VideoResult video = game_video_.BringUpSelected(*admitted->driver_,
-			Deadline(clock_, timeouts_.video_ms), audio);
+		const auto video_deadline = Deadline(clock_, timeouts_.video_ms);
+		const VideoResult video = admitted->profile_ == ProgrammingProfile::pce_mister ?
+			game_video_.BringUpMister(video_deadline) :
+			game_video_.BringUpSelected(*admitted->driver_, video_deadline, audio);
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
 			identified.observed_core, "video", video.error});
 		if (!video.error.ok()) {
