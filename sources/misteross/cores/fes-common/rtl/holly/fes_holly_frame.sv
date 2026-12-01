@@ -34,7 +34,7 @@ module fes_holly_frame #(
     state_t state;
     logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
     logic ta_idle, decoder_ready, decoder_valid;
-    logic [232:0] stored;
+    logic [268:0] stored;
     logic [2:0][23:0] texture_depth;
     logic [2:1][31:0] stored_argb;
     logic [2:0][23:0] stored_offset;
@@ -52,7 +52,7 @@ module fes_holly_frame #(
     allocation_t programmed, pending;
     logic [22:0] region_base, pending_region;
     logic [26:0] background_tag, pending_background_tag;
-    logic [23:0] background_depth, pending_background_depth;
+    logic [31:0] background_depth, pending_background_depth;
     logic [2:0] submit_context;
     logic dither, pending_dither;
     logic feed_presort, pending_feed_presort;
@@ -66,11 +66,11 @@ module fes_holly_frame #(
     logic region_valid,clear_tile,draw,write_tile,region_done,region_fault,accepted;
     logic [2:0] x_below, x_above, y_below, y_above, in_range;
     logic outside_tile;
-    logic signed [2:0][25:0] local_x, local_y;
-    logic signed [2:0][23:0] local_x24, local_y24;
+    logic signed [2:0][27:0] local_x, local_y;
+    logic signed [2:0][25:0] tile_vertex_x, tile_vertex_y;
     logic tile_cmd_valid, tile_cmd_ready, tile_pixel_valid, tile_pixel_ready;
     logic [1:0] tile_cmd;
-    logic [23:0] unused_pixel_depth;
+    logic [31:0] unused_pixel_depth;
 
     assign continuation = reg_valid && reg_word == 7'h58 && reg_data[31];
     assign reset_lists = state == COLLECT && bin_idle && (init_pending || continue_pending);
@@ -110,17 +110,17 @@ module fes_holly_frame #(
 
     for (genvar i = 0; i < 3; ++i) begin : vertex
         always_ff @(posedge clk) if (state == POSITION) begin
-            local_x[i] <= 26'($signed(stored[24*i+:24])) - $signed({3'b0, tile_x, 17'b0});
-            local_y[i] <= 26'($signed(stored[72+24*i+:24])) - $signed({3'b0, tile_y, 17'b0});
+            local_x[i] <= 28'($signed(stored[26*i+:26])) - $signed({3'b0, tile_x, 19'b0});
+            local_y[i] <= 28'($signed(stored[78+26*i+:26])) - $signed({3'b0, tile_y, 19'b0});
         end
-        assign local_x24[i] = local_x[i][23:0];
-        assign local_y24[i] = local_y[i][23:0];
-        assign x_below[i] = $signed(local_x[i]) < 26'sd2048;
-        assign x_above[i] = $signed(local_x[i]) > 26'sd129024;
-        assign y_below[i] = $signed(local_y[i]) < 26'sd2048;
-        assign y_above[i] = $signed(local_y[i]) > 26'sd129024;
-        assign in_range[i] = local_x[i][25:23] inside {3'b000, 3'b111} &&
-                             local_y[i][25:23] inside {3'b000, 3'b111};
+        assign tile_vertex_x[i] = local_x[i][25:0];
+        assign tile_vertex_y[i] = local_y[i][25:0];
+        assign x_below[i] = $signed(local_x[i]) < 28'sd8192;
+        assign x_above[i] = $signed(local_x[i]) > 28'sd516096;
+        assign y_below[i] = $signed(local_y[i]) < 28'sd8192;
+        assign y_above[i] = $signed(local_y[i]) > 28'sd516096;
+        assign in_range[i] = local_x[i][27:25] inside {3'b000, 3'b111} &&
+                             local_y[i][27:25] inside {3'b000, 3'b111};
     end
     assign outside_tile = (&x_below) || (&x_above) || (&y_below) || (&y_above);
 
@@ -133,9 +133,9 @@ module fes_holly_frame #(
 
     fes_holly_opaque #(.TEXTURES(1)) raster (
         .clk, .reset, .dither(pending_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
-        .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[231:216] : 16'd0),
-        .clear_depth(24'd0), .cmd_depth_equal(stored[232]),
-        .tri_x(local_x24), .tri_y(local_y24), .tri_depth(stored[215:144]),
+        .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
+        .clear_depth(32'd0), .cmd_depth_equal(stored[268]),
+        .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]),
         .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
         .texture_valid, .texture_ready, .texture_address, .texture_data,
@@ -162,7 +162,7 @@ module fes_holly_frame #(
                 7'h0b: region_base <= reg_data[22:0];
                 7'h12: dither <= reg_data[3] && reg_data[2:0] == 1;
                 7'h1f: six_words <= reg_data[21];
-                7'h22: background_depth <= 24'(fes_holly_coords::scaled(reg_data,16));
+                7'h22: background_depth <= fes_holly_coords::depth_fixed(reg_data);
                 7'h23: background_tag <= reg_data[26:0];
                 7'h26: feed_presort <= reg_data[0];
                 7'h49: programmed.ol_base <= reg_data[22:0];

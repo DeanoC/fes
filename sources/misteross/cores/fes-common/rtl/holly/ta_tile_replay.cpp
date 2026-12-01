@@ -15,10 +15,14 @@ namespace {
 using Packet = std::array<uint32_t, 8>;
 
 struct Vertex {
-    int16_t x, y;
+    int32_t x, y;
     uint32_t depth;
     uint16_t color;
 };
+
+constexpr int screen_scale = 1 << 14;
+constexpr int half_pixel = screen_scale / 2;
+constexpr int screen_limit = 2048 * screen_scale;
 
 double scaled(uint32_t bits, double scale) {
     return std::trunc(double(std::bit_cast<float>(bits)) * scale);
@@ -34,18 +38,18 @@ unsigned float_color(uint32_t bits) {
 }
 
 Vertex decode_vertex(const Packet& words, int tile_x, int tile_y, bool float_colors) {
-    const double x = scaled(words[1], 16) - 16.0 * tile_x;
-    const double y = scaled(words[2], 16) - 16.0 * tile_y;
-    const double depth = scaled(words[3], 65536);
-    if (!(x >= -32768 && x <= 32767 && y >= -32768 && y <= 32767 &&
-          depth >= 0 && depth <= 0xffffff))
+    const double x = std::round(double(std::bit_cast<float>(words[1])) * screen_scale) - double(screen_scale) * tile_x;
+    const double y = std::round(double(std::bit_cast<float>(words[2])) * screen_scale) - double(screen_scale) * tile_y;
+    const double depth = scaled(words[3], 16777216);
+    if (!(x >= -screen_limit && x < screen_limit && y >= -screen_limit && y < screen_limit &&
+          depth >= 0 && depth <= UINT32_MAX))
         throw std::runtime_error("vertex outside fixed-point range");
     const uint32_t argb = words[6];
     const unsigned rgb565 = float_colors ?
         ((float_color(words[5]) >> 3) << 11) | ((float_color(words[6]) >> 2) << 5) |
         (float_color(words[7]) >> 3) :
         ((argb >> 8) & 0xf800) | ((argb >> 5) & 0x07e0) | ((argb >> 3) & 0x001f);
-    return {static_cast<int16_t>(x), static_cast<int16_t>(y),
+    return {static_cast<int32_t>(x), static_cast<int32_t>(y),
             static_cast<uint32_t>(depth), static_cast<uint16_t>(rgb565)};
 }
 
@@ -69,29 +73,35 @@ void command(Vfes_holly_opaque& tile, unsigned op) {
 }
 
 void triangle(Vfes_holly_opaque& tile, const std::array<Vertex, 3>& vertices) {
-    tile.tri_x = 0;
-    tile.tri_y = 0;
-    for (unsigned i = 0; i < vertices.size(); ++i) {
-        if (vertices[i].color != vertices[0].color)
+
+    for (const Vertex& vertex : vertices) {
+        if (vertex.color != vertices[0].color)
             throw std::runtime_error("triangle has nonuniform vertex color");
-        tile.tri_x |= uint64_t(uint16_t(vertices[i].x)) << (16 * i);
-        tile.tri_y |= uint64_t(uint16_t(vertices[i].y)) << (16 * i);
     }
-    tile.tri_depth[0] = vertices[0].depth | (vertices[1].depth << 24);
-    tile.tri_depth[1] = (vertices[1].depth >> 8) | (vertices[2].depth << 16);
-    tile.tri_depth[2] = vertices[2].depth >> 16;
+    auto pack_coordinates = [&](auto& port, auto field) {
+        const uint32_t a = uint32_t(vertices[0].*field) & 0x3ffffff;
+        const uint32_t b = uint32_t(vertices[1].*field) & 0x3ffffff;
+        const uint32_t c = uint32_t(vertices[2].*field) & 0x3ffffff;
+        port[0] = a | (b << 26);
+        port[1] = (b >> 6) | (c << 20);
+        port[2] = c >> 12;
+    };
+    pack_coordinates(tile.tri_x, &Vertex::x);
+    pack_coordinates(tile.tri_y, &Vertex::y);
+    for (unsigned i = 0; i < vertices.size(); ++i)
+        tile.tri_depth[i] = vertices[i].depth;
     tile.cmd_color = vertices[0].color;
     command(tile, 1);
 }
 
 bool touches_tile(const Vertex& a, const Vertex& b, const Vertex& c) {
-    return std::min({a.x, b.x, c.x}) <= 31 * 16 + 8 && std::max({a.x, b.x, c.x}) >= 8 &&
-           std::min({a.y, b.y, c.y}) <= 31 * 16 + 8 && std::max({a.y, b.y, c.y}) >= 8;
+    return std::min({a.x, b.x, c.x}) <= 31 * screen_scale + half_pixel && std::max({a.x, b.x, c.x}) >= half_pixel &&
+           std::min({a.y, b.y, c.y}) <= 31 * screen_scale + half_pixel && std::max({a.y, b.y, c.y}) >= half_pixel;
 }
 
 bool too_small(const Vertex& a, const Vertex& b, const Vertex& c, double area_limit) {
     const int64_t area = int64_t(b.x - a.x) * (c.y - a.y) - int64_t(b.y - a.y) * (c.x - a.x);
-    return std::abs(area) <= 256 * area_limit;
+    return std::abs(area) <= double(screen_scale) * screen_scale * area_limit;
 }
 } // namespace
 

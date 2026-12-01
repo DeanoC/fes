@@ -7,10 +7,10 @@ module fes_holly_tile_tb;
     logic [1:0] cmd_op;
     logic [4:0] cmd_x, cmd_y;
     logic [15:0] cmd_color, pixel_color;
-    logic [23:0] cmd_depth, pixel_depth;
+    logic [31:0] cmd_depth, pixel_depth;
     logic cmd_depth_equal = 0;
-    logic signed [23:0] cmd_dx, cmd_dy;
-    logic [39:0] expected [0:1023];
+    logic signed [31:0] cmd_dx, cmd_dy;
+    logic [47:0] expected [0:1023];
 
     logic cmd_blend = 0;
     logic [31:0] cmd_argb = '0;
@@ -20,8 +20,8 @@ module fes_holly_tile_tb;
         input logic [1:0] op,
         input logic [4:0] x, y,
         input logic [15:0] color,
-        input logic [23:0] depth,
-        input logic signed [23:0] dx, dy
+        input logic [31:0] depth,
+        input logic signed [31:0] dx, dy
     );
         do @(negedge clk); while (!cmd_ready);
         cmd_valid = 1;
@@ -37,7 +37,7 @@ module fes_holly_tile_tb;
         {cmd_op, cmd_x, cmd_y, cmd_color, cmd_depth, cmd_dx, cmd_dy} = '1;
     endtask
 
-    task automatic clear_tile(input logic [15:0] color, input logic [23:0] depth);
+    task automatic clear_tile(input logic [15:0] color, input logic [31:0] depth);
         command(0, 31, 31, color, depth, 0, 0);
         foreach (expected[i])
             expected[i] = {depth, color};
@@ -51,17 +51,17 @@ module fes_holly_tile_tb;
     task automatic fragment(
         input logic [4:0] x, y,
         input logic [15:0] color,
-        input logic [23:0] base_depth,
-        input logic signed [23:0] dx, dy
+        input logic [31:0] base_depth,
+        input logic signed [31:0] dx, dy
     );
-        int depth;
-        depth = int'({1'b0, base_depth}) + int'(x) * int'(dx) + int'(y) * int'(dy);
+        longint signed depth;
+        depth = longint'({1'b0, base_depth}) + longint'(x) * longint'(dx) + longint'(y) * longint'(dy);
         if (depth < 0)
             depth = 0;
-        else if (depth > 24'hff_ffff)
-            depth = 32'h00ff_ffff;
-        if (24'(depth) > expected[{y, x}][39:16])
-            expected[{y, x}] = {24'(depth), color};
+        else if (depth > 64'hffff_ffff)
+            depth = 64'hffff_ffff;
+        if (32'(depth) > expected[{y, x}][47:16])
+            expected[{y, x}] = {32'(depth), color};
         command(1, x, y, color, base_depth, dx, dy);
     endtask
 
@@ -96,16 +96,16 @@ module fes_holly_tile_tb;
         fragment(2, 3, 16'h07e0, 108, 0, 0); // Equal depth keeps the first fragment.
         fragment(2, 3, 16'h001f, 107, 0, 0);
         read_pixel(2, 3, 2);
-        fragment(31, 31, 16'hffff, 24'hff_fffe, 24'sh7f_ffff, 24'sh7f_ffff);
-        fragment(30, 31, 16'hffff, 8, -24'sd8388607, -24'sd8388607);
+        fragment(31, 31, 16'hffff, 32'hffff_fffe, 32'sh7fff_ffff, 32'sh7fff_ffff);
+        fragment(30, 31, 16'hffff, 8, -32'sd2147483647, -32'sd2147483647);
         read_pixel(31, 31, 0);
         read_pixel(30, 31, 0);
         repeat (400) begin
             x = 5'($urandom_range(5, 0));
             y = 5'($urandom_range(5, 0));
-            fragment(x, y, 16'($urandom), 24'($urandom_range(4095, 0)),
-                     24'($urandom_range(1023, 0)) - 24'd512,
-                     24'($urandom_range(1023, 0)) - 24'd512);
+            fragment(x, y, 16'($urandom), 32'($urandom_range(4095, 0)),
+                     32'($urandom_range(1023, 0)) - 32'd512,
+                     32'($urandom_range(1023, 0)) - 32'd512);
             read_pixel(x, y, int'($urandom_range(3, 0)));
         end
         clear_tile(16'h1234, 32);

@@ -19,13 +19,29 @@ package fes_holly_coords;
         return bits[31] ? -value : value;
     endfunction
 
-    // Quantize screen positions to the nearest 1/4096 pixel.
-    function automatic logic signed [23:0] screen_fixed(input logic [31:0] bits);
-        logic [24:0] twice_magnitude;
-        logic signed [23:0] rounded;
-        twice_magnitude = magnitude(bits[30:0], 13);
-        rounded = 24'((twice_magnitude + 1'b1) >> 1);
+    // Quantize the guest screen coordinate to signed Q12.14.
+    function automatic logic signed [25:0] screen_fixed(input logic [31:0] bits);
+        logic [7:0] exponent;
+        logic [26:0] twice_magnitude;
+        logic signed [25:0] rounded;
+        exponent = bits[30:23];
+        if (exponent < 112) return 0;
+        if (exponent >= 138) return bits[31] ? 26'sh2000000 : 26'sh1ffffff;
+        twice_magnitude = {1'b1, bits[22:0], 3'b0} >> (138 - exponent);
+        rounded = 26'((twice_magnitude + 1'b1) >> 1);
         return bits[31] ? -rounded : rounded;
+    endfunction
+
+    // Convert positive guest reciprocal W to unsigned Q8.24 for the depth plane.
+    function automatic logic [31:0] depth_fixed(input logic [31:0] bits);
+        logic [7:0] exponent;
+        logic [31:0] significand;
+        exponent = bits[30:23];
+        significand = {8'b0, 1'b1, bits[22:0]};
+        if (bits[31] || exponent < 103) return 0;
+        if (exponent > 134) return '1;
+        if (exponent >= 126) return significand << (exponent - 126);
+        return significand >> (126 - exponent);
     endfunction
 
     function automatic logic signed [17:0] uv_fixed(input logic [31:0] bits);

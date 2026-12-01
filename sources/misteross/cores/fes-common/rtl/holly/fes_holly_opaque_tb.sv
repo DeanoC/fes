@@ -7,11 +7,11 @@ module fes_holly_opaque_tb;
     logic [1:0] cmd_op;
     logic [4:0] cmd_x, cmd_y;
     logic [15:0] cmd_color, pixel_color;
-    logic [23:0] clear_depth, pixel_depth;
+    logic [31:0] clear_depth, pixel_depth;
     logic cmd_depth_equal = 0;
-    logic signed [2:0][23:0] tri_x, tri_y;
-    logic [2:0][23:0] tri_depth;
-    logic [39:0] reference_tile [32][32];
+    logic signed [2:0][25:0] tri_x, tri_y;
+    logic [2:0][31:0] tri_depth;
+    logic [47:0] reference_tile [32][32];
     int cycles = 0;
 
     always @(posedge clk) cycles <= cycles + 1;
@@ -28,12 +28,12 @@ module fes_holly_opaque_tb;
     logic [28:0] texture_address;
     logic unused_texture;
     assign unused_texture = &{1'b0, texture_valid, texture_address};
-    wire [2:0][23:0] texture_depth = tri_depth;
+    wire [2:0][23:0] texture_depth = 0;
     fes_holly_opaque dut (.*);
 
     typedef struct packed {
         logic signed [15:0] x, y;
-        logic [23:0] z;
+        logic [31:0] z;
     } vertex_t;
     typedef logic signed [95:0] wide_t;
 
@@ -53,9 +53,9 @@ module fes_holly_opaque_tb;
     endfunction
 
     function automatic wide_t numerator(vertex_t a, b, c, longint signed x, y);
-        return wide_t'(edge_at(b.x, b.y, c.x, c.y, x, y)) * int'(a.z) +
-               wide_t'(edge_at(c.x, c.y, a.x, a.y, x, y)) * int'(b.z) +
-               wide_t'(edge_at(a.x, a.y, b.x, b.y, x, y)) * int'(c.z);
+        return wide_t'(edge_at(b.x, b.y, c.x, c.y, x, y)) * wide_t'({1'b0,a.z}) +
+               wide_t'(edge_at(c.x, c.y, a.x, a.y, x, y)) * wide_t'({1'b0,b.z}) +
+               wide_t'(edge_at(a.x, a.y, b.x, b.y, x, y)) * wide_t'({1'b0,c.z});
     endfunction
 
     task automatic command(input logic [1:0] op);
@@ -70,11 +70,11 @@ module fes_holly_opaque_tb;
         longint signed area;
         vertex_t swap;
         wide_t origin, dx, dy, base_weight, depth;
-        logic [23:0] z;
+        logic [31:0] z;
         int accepted_cycle;
 
-        tri_x = {c.x, 8'b0, b.x, 8'b0, a.x, 8'b0};
-        tri_y = {c.y, 8'b0, b.y, 8'b0, a.y, 8'b0};
+        tri_x = {c.x, 10'b0, b.x, 10'b0, a.x, 10'b0};
+        tri_y = {c.y, 10'b0, b.y, 10'b0, a.y, 10'b0};
         tri_depth = {c.z, b.z, a.z};
         cmd_color = color;
         command(1);
@@ -100,9 +100,9 @@ module fes_holly_opaque_tb;
                         inside_edge(b.x, b.y, c.x, c.y, 16*x + 64'd8, 16*y + 64'd8) &&
                         inside_edge(c.x, c.y, a.x, a.y, 16*x + 64'd8, 16*y + 64'd8)) begin
                         depth = (origin + x * dx + y * dy) >>> 12;
-                        z = depth < 0 ? 0 : depth > 96'hffffff ? 24'hffffff : 24'(depth);
-                        if (z > reference_tile[y][x][39:16] ||
-                            (cmd_depth_equal && z == reference_tile[y][x][39:16]))
+                        z = depth < 0 ? 0 : depth > 96'hffffffff ? 32'hffffffff : 32'(depth);
+                        if (z > reference_tile[y][x][47:16] ||
+                            (cmd_depth_equal && z == reference_tile[y][x][47:16]))
                             reference_tile[y][x] = {z, color};
                     end
                 end
@@ -145,7 +145,7 @@ module fes_holly_opaque_tb;
         clear_depth = 0;
         command(0);
         foreach (reference_tile[y, x])
-            reference_tile[y][x] = {24'b0, 16'h1234};
+            reference_tile[y][x] = {32'b0, 16'h1234};
 
         // Two adjacent flat-depth triangles share an edge through pixel centers.
         submit('{0, 0, 500}, '{512, 0, 500}, '{0, 512, 500}, 16'hf800);
@@ -159,9 +159,9 @@ module fes_holly_opaque_tb;
         // Reverse winding, varying reciprocal depth, and clipping at tile edges.
         submit('{-144, 67, 701}, '{203, 664, 1400}, '{621, -39, 84}, 16'h001f);
         submit('{77, 68, 15}, '{113, 622, 2300}, '{378, 256, 3333}, 16'h7bef);
-        submit('{0, 0, 24'hffffff}, '{14, 14, 24'hffffff}, '{28, 28, 24'hffffff}, 16'hffff);
-        submit('{-32768, -32768, 1}, '{-32768, 32767, 24'hfffffe},
-               '{32767, -32768, 24'hffffff}, 16'h0fff);
+        submit('{0, 0, 32'hffffffff}, '{14, 14, 32'hffffffff}, '{28, 28, 32'hffffffff}, 16'hffff);
+        submit('{-32768, -32768, 1}, '{-32768, 32767, 32'hfffffffe},
+               '{32767, -32768, 32'hffffffff}, 16'h0fff);
         submit('{-32768, -16000, 1134}, '{32767, 79, 400},
                '{-32768, 32767, 23}, 16'habcd);
         verify_tile();

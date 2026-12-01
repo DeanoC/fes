@@ -2,10 +2,10 @@
 
 The opaque tile backend is the first part of a custom renderer for the
 DE25-Nano. It stores one 32×32 tile in synchronous M20K RAM, with a 16-bit
-RGB565 color and 24-bit unsigned reciprocal depth per pixel. Two registered
+RGB565 color and 32-bit unsigned reciprocal depth per pixel. Two registered
 DSP multipliers evaluate the depth plane at a covered pixel. Coordinates
 are tile-local integers from 0 through 31. The calculation is
-`clamp(depth + x * dx + y * dy, 0, 0xffffff)` with signed 24-bit gradients.
+`clamp(depth + x * dx + y * dy, 0, 0xffffffff)` with signed 32-bit gradients.
 A greater depth replaces the stored pixel. The command can also select
 greater-or-equal depth testing.
 
@@ -16,8 +16,8 @@ and a depth plane. It uses one RAM read and takes four clocks between
 accepted commands. Operation 2 reads a pixel. The read result stays valid
 until accepted. The backend accepts one command at a time.
 
-The opaque top accepts three screen-space vertices in signed 12.12 format,
-24-bit unsigned reciprocal depth, and one RGB565 color. It uses DSP products
+The opaque top accepts three screen-space vertices in signed 12.14 format,
+unsigned Q8.24 reciprocal depth, and one RGB565 color. It uses DSP products
 to set up three edge equations and a depth plane. Coverage samples pixel
 centers, uses a top-left edge rule, accepts either winding, and clips to the
 tile. Depth setup uses a shared iterative divider with 12 fractional bits.

@@ -125,28 +125,30 @@ module fes_holly_gouraud_tb;
         scene_ram['h20a] = 32'hfff00000;
         scene_ram['h20e] = 32'hfff00000;
         scene_ram['h212] = 32'hff0000f0;
-        reg_write('h22,32'h3e800000);
+        // The foreground is two float ULPs in front of Z=1. The strict
+        // greater-than test must keep these surfaces distinct through writeback.
+        reg_write('h22,32'h3f800000);
         reg_write('h23,32'h01001001);
         // Three-vertex group limit forces the TA to retain the last two vertices.
-        packet('{32'h80800002, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
-        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, COLOR_0, 0});
-        packet('{32'he0000000, 32'h42400000, 0, 32'h3f800000, 0, 0, COLOR_1, 0});
-        packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800000, 0, 0, COLOR_2, 0});
-        packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800000, 0, 0, COLOR_3, 0});
+        packet('{32'h80800002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800002, 0, 0, COLOR_0, 0});
+        packet('{32'he0000000, 32'h42400000, 0, 32'h3f800002, 0, 0, COLOR_1, 0});
+        packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800002, 0, 0, COLOR_2, 0});
+        packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800002, 0, 0, COLOR_3, 0});
         packet('{default:0});
         // Live BIOS translucent header. Colors vary across a 16x16
         // rectangle covering the left half of the opaque Gouraud strip.
         packet('{32'h828c0002, 32'hc8800000, 32'h949024db, 0, 0, 0, 0, 0});
-        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, 32'h10e01020, 0});
-        packet('{32'he0000000, 32'h42000000, 0, 32'h3f800000, 0, 0, 32'h90601060, 0});
-        packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800000, 0, 0, 32'h50e09060, 0});
-        packet('{32'hf0000000, 32'h42000000, 32'h41800000, 32'h3f800000, 0, 0, 32'hd06090a0, 0});
+        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800002, 0, 0, 32'h10e01020, 0});
+        packet('{32'he0000000, 32'h42000000, 0, 32'h3f800002, 0, 0, 32'h90601060, 0});
+        packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800002, 0, 0, 32'h50e09060, 0});
+        packet('{32'hf0000000, 32'h42000000, 32'h41800000, 32'h3f800002, 0, 0, 32'hd06090a0, 0});
         // Frame 95 header. Each triangle takes its newest vertex's ARGB.
         packet('{32'h828c0000, 32'hc8800000, 32'h949024db, 32'hbf4b96e5, 0, 0, 0, 0});
-        packet('{32'he0000000, 32'h42000000, 0, 32'h3f800000, 0, 0, 32'hffff0000, 0});
-        packet('{32'he0000000, 32'h42400000, 0, 32'h3f800000, 0, 0, 32'hff0000ff, 0});
-        packet('{32'he0000000, 32'h42000000, 32'h41800000, 32'h3f800000, 0, 0, 32'h4080e020, 0});
-        packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800000, 0, 0, 32'hc0105090, 0});
+        packet('{32'he0000000, 32'h42000000, 0, 32'h3f800002, 0, 0, 32'hffff0000, 0});
+        packet('{32'he0000000, 32'h42400000, 0, 32'h3f800002, 0, 0, 32'hff0000ff, 0});
+        packet('{32'he0000000, 32'h42000000, 32'h41800000, 32'h3f800002, 0, 0, 32'h4080e020, 0});
+        packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800002, 0, 0, 32'hc0105090, 0});
         packet('{default:0});
         reg_write('h12,9);
         start = 1;

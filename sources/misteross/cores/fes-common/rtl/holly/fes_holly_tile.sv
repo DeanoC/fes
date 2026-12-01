@@ -6,31 +6,31 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     input  logic [1:0]         cmd_op,
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
-    input  logic [23:0]        cmd_depth,
+    input  logic [31:0]        cmd_depth,
     input  logic               cmd_depth_equal, cmd_blend,
     input  logic [31:0]        cmd_argb,
-    input  logic signed [23:0] cmd_dx, cmd_dy,
+    input  logic signed [31:0] cmd_dx, cmd_dy,
     output logic               pixel_valid,
     input  logic               pixel_ready,
     output logic [15:0]        pixel_color,
-    output logic [23:0]        pixel_depth
+    output logic [31:0]        pixel_depth
 );
     localparam logic [1:0] CLEAR_TILE = 0, WRITE_FRAGMENT = 1, READ_PIXEL = 2;
     typedef enum logic [3:0] {IDLE, CLEAR, MULTIPLY, INTERPOLATE, DEPTH_TEST, READOUT, BLEND_PRODUCTS, BLEND_WRITE} state_t;
     state_t state;
 
     localparam int COLOR_WIDTH = BLENDING ? 32 : 16;
-    localparam int WIDTH = 24 + COLOR_WIDTH;
+    localparam int WIDTH = 32 + COLOR_WIDTH;
     (* ramstyle = "M20K, no_rw_check" *) logic [WIDTH-1:0] tile [0:1023];
     logic [WIDTH-1:0] tile_read;
     logic [9:0] address;
     logic [15:0] color;
-    logic [23:0] base_depth;
+    logic [31:0] base_depth;
     logic depth_equal;
-    logic signed [23:0] dx, dy;
-    (* multstyle = "dsp" *) logic signed [29:0] x_offset, y_offset;
-    logic signed [30:0] depth_sum;
-    logic [23:0] fragment_depth;
+    logic signed [31:0] dx, dy;
+    (* multstyle = "dsp" *) logic signed [37:0] x_offset, y_offset;
+    logic signed [38:0] depth_sum;
+    logic [31:0] fragment_depth;
     logic accepted, read_enable, write_enable;
     logic [WIDTH-1:0] write_data;
     logic depth_pass, blend;
@@ -107,10 +107,10 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
             y_offset <= $signed({1'b0, address[9:5]}) * dy;
         end
         if (state == INTERPOLATE)
-            depth_sum <= $signed({7'b0, base_depth}) + 31'(x_offset) + 31'(y_offset);
+            depth_sum <= $signed({7'b0, base_depth}) + 39'(x_offset) + 39'(y_offset);
     end
-    assign fragment_depth = depth_sum[30] ? 24'b0 :
-                            (|depth_sum[29:24] ? 24'hff_ffff : depth_sum[23:0]);
+    assign fragment_depth = depth_sum[38] ? 32'b0 :
+                            (|depth_sum[37:32] ? 32'hffff_ffff : depth_sum[31:0]);
 
     always_ff @(posedge clk) begin
         if (reset) begin

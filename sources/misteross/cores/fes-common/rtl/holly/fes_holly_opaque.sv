@@ -6,10 +6,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [1:0] cmd_op,
     input  logic [4:0] cmd_x, cmd_y,
     input  logic [15:0] cmd_color,
-    input  logic [23:0] clear_depth,
+    input  logic [31:0] clear_depth,
     input  logic cmd_depth_equal,
-    input  logic signed [2:0][23:0] tri_x, tri_y,
-    input  logic [2:0][23:0] tri_depth, texture_depth,
+    input  logic signed [2:0][25:0] tri_x, tri_y,
+    input  logic [2:0][31:0] tri_depth,
+    input  logic [2:0][23:0] texture_depth,
     input  logic signed [2:0][17:0] tri_u, tri_v,
     input  logic [68:0] material,
     input  logic [2:1][31:0] tri_argb,
@@ -23,12 +24,12 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     output logic pixel_valid,
     input  logic pixel_ready,
     output logic [15:0] pixel_color,
-    output logic [23:0] pixel_depth
+    output logic [31:0] pixel_depth
 );
     localparam logic [1:0] TRIANGLE = 1;
     logic draw, tri_ready, fragment_valid, tile_ready, tile_valid, submit_triangle;
     logic [4:0] fragment_x, fragment_y;
-    logic [23:0] fragment_depth;
+    logic [31:0] fragment_depth;
     logic [15:0] triangle_color;
     logic triangle_depth_equal;
     logic [2:0][34:0] fragment_weights;
@@ -38,7 +39,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic gouraud, rgb_valid;
     logic fragment_ready, shaded_valid, textured, texture_busy, texture_input_ready;
     logic [4:0] shaded_x, shaded_y;
-    logic [23:0] shaded_depth;
+    logic [31:0] shaded_depth;
 
     assign draw = (!tri_ready || texture_busy) && !reset;
     assign cmd_ready = !draw && tile_ready;
@@ -65,7 +66,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic half_offset, sampler_ready, enqueue, dequeue;
         logic [1:0] pending;
         logic read_slot, write_slot;
-        logic [33:0] positions [2];
+        logic [41:0] positions [2];
 
         // Keep coordinates in raster order while two sampler stages overlap.
         assign texture_busy = pending != 0;
@@ -177,7 +178,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         .cmd_depth_equal(draw && triangle_depth_equal),
         .cmd_blend(draw && blend_fragment),
         .cmd_argb(textured ? shaded_color : untextured_argb),
-        .cmd_depth(draw ? (textured ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(24'sd0), .cmd_dy(24'sd0),
+        .cmd_depth(draw ? (textured ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(32'sd0), .cmd_dy(32'sd0),
         .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth
     );
 endmodule
