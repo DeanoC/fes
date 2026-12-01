@@ -20,6 +20,7 @@ public:
         dut_.maple_tx_valid = dut_.maple_tx_last = dut_.maple_cancel = dut_.maple_rx_ready = 0;
         dut_.maple_port = dut_.maple_tx_operation = dut_.maple_tx_data = 0;
         dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
+        dut_.trace_render = dut_.scanout_latch = dut_.scanout_field = dut_.scanout_address = 0;
         dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
         for (unsigned word = 0; word < 3; ++word)
             dut_.trace_c2dma[word] = 0;
@@ -178,6 +179,34 @@ public:
         dut_.trace_bus_flags = dut_.trace_fault = 0;
     }
 
+    void check_frame_profile() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        assert(word(0x99) == 0x50524631);
+        dut_.trace_render = 1;
+        tick();
+        dut_.trace_render = 0x1c;
+        tick();
+        tick();
+        dut_.trace_render = 4;
+        tick();
+        dut_.trace_render = 2;
+        tick();
+        dut_.trace_render = 0;
+        dut_.scanout_latch = dut_.scanout_field = 1;
+        dut_.scanout_address = 0x4f6780;
+        tick();
+        dut_.scanout_latch = 0;
+        assert(word(0x90) == 1);
+        const uint32_t start = word(0x91);
+        assert(word(0x92) - start == 4);
+        assert(word(0x93) == 3 && word(0x94) == 2 && word(0x95) == 2);
+        dut_.scanout_latch = 1;
+        tick();
+        dut_.scanout_latch = 0;
+        assert(word(0x96) == 1 && word(0x97) - start == 5 && word(0x98) == 0x14f6780);
+        assert(word(0x90) == 1 && word(0x96) == 2);
+    }
+
     void check_c2_trace() {
         assert(trace(17, 3) == 0x43324431);
         dut_.trace_c2dma[0] = 0x04400072;
@@ -311,6 +340,7 @@ int main(int argc, char** argv) {
     assert(test.g2(0x00600004, false) == 0x10);
     test.check_aica_trace();
     test.check_c2_trace();
+    test.check_frame_profile();
     test.check_menu_controller();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {

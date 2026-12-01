@@ -111,6 +111,7 @@ module fes_sh4_bram_system #(
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
     output logic [31:0] fault_pc,
+    output logic [4:0] trace_render,
     output logic [95:0] trace_c2dma
 );
     // The private RAM has no competing master or read side effects.
@@ -549,7 +550,11 @@ module fes_sh4_bram_system #(
             end
         end
 
+        logic dividing;
+        assign trace_render = {dividing, texture_valid && !texture_ready,
+                               writer_valid && !writer_ready, holly_frame_done, frame_begin};
         fes_holly_frame frame (
+            .perspective_dividing(dividing),
             .clk, .reset, .ta_reset(pvr_soft_reset[0]),
             .list_init(pvr_render_update && pvr_render_word == 7'h51),
             .render_context,
@@ -578,6 +583,7 @@ module fes_sh4_bram_system #(
             .write_mask(writer_mask), .write_data(writer_data)
         );
     end else begin : external_renderer
+        assign trace_render = 0;
         logic unused_frame_ready;
         assign unused_frame_ready = holly_frame_ready;
         assign pvr_target_ready = pvr_ready;

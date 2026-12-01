@@ -29,7 +29,8 @@ module fes_holly_opaque_tb;
     logic unused_texture;
     assign unused_texture = &{1'b0, texture_valid, texture_address};
     wire [2:0][23:0] texture_depth = 0;
-    fes_holly_opaque dut (.*);
+    logic unused_dividing;
+    fes_holly_opaque dut (.perspective_dividing(unused_dividing), .*);
 
     typedef struct packed {
         logic signed [15:0] x, y;

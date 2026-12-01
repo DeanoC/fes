@@ -31,7 +31,8 @@ module fes_holly_texture_tb;
     logic unused;
     assign unused = &{1'b0, list_done, parameter_progress, 32'(itp), frame_begin};
 
-    fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.*);
+    logic unused_dividing;
+    fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.perspective_dividing(unused_dividing), .*);
 
     // Twiddled 8x8 texture: alpha 8, red follows X, green follows Y.
     // Adjacent halfwords are adjacent in Y in each Morton pair.

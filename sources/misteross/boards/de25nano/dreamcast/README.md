@@ -232,3 +232,24 @@ In `0x89`, bits 0–2 indicate unit start, address error in CHECK, and unit
 stop. Bits 3–6 hold the DMA state, 7–8 the selected channel, 9–11 the
 channel-2 queue depth, 12–14 DMAOR bits 0–2, 15 DMAOR bit 15, and 16–31
 CHCR2 bits 0–15.
+
+### Cube frame profiling
+
+On the leased kit, run `gdrom-hps --frame-profile` alongside the media service
+once the cube is rotating. It polls for 60 seconds and prints a CSV row when a
+render completes or the HDMI reader latches its source. It owns the diagnostic
+trace selector during sampling. Other trace clients must run before or afterwards.
+
+All times are unsigned 32-bit ticks of the 100 MHz Holly clock. Subtract modulo
+2³². Frame zero contains no completed render. A new frame number supplies the
+accepted render start, final framebuffer completion, cycles with an unaccepted
+framebuffer write, cycles with an unaccepted external texture read, and cycles
+in the perspective divider's iterative DIVIDE state. These three counters can
+overlap. The independent scan sequence and timestamp identify when HDMI acquired
+its source. Bits 23:0 of field_address are the actual VRAM address and bit 24
+is the guest field. Match both interlaced addresses of each cube buffer when
+counting flips. Sequence gaps identify missed observations.
+
+The private mailbox selector at 0x2c accepts 0x90 to freeze both records. Read
+0x30 after selecting each word 0x90–0x98 in CSV order. Selector 0x99 identifies
+this layout as PRF1.

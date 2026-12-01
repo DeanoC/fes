@@ -2,6 +2,7 @@
 // Texture coordinates are signed Q14. Weight each one by edge * reciprocal W
 // before dividing by the sum, so interpolation works on perspective geometry.
 module fes_holly_texture (
+    output logic perspective_dividing,
     input  logic clk, reset, invalidate_all, write_valid,
     input  logic [22:2] write_word,
     input  logic fragment_valid,
@@ -31,6 +32,7 @@ module fes_holly_texture (
     } sample_state_t;
     perspective_state_t perspective_state;
     sample_state_t sample_state;
+    assign perspective_dividing = perspective_state == DIVIDE;
     typedef logic signed [44:0] uv_sum_t;
     logic [2:0][58:0] weighted;
     logic [58:0] combined_weights;

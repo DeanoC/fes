@@ -12,6 +12,7 @@ module fes_dreamcast_scanout (
     input  logic memory_ready, memory_fault,
     input  logic [127:0] memory_pixels,
     input  logic pixel_clk, hdmi_vs, pixel_stream_ready,
+    output logic scanout_latch,
     output logic video_select, video_de,
     output logic [23:0] video_rgb
 );
@@ -50,6 +51,7 @@ module fes_dreamcast_scanout (
     wire supported = fb_enable && fb_address[3:0] == 0 && (rgb565_mode || rgb32_mode);
 
     logic loading = 0, frame_repeat = 0, frame_rgb32 = 0, line_has_source = 0;
+    assign scanout_latch = !memory_reset && !loading && frame_ack != memory_frame_sync[1] && supported;
     logic [8:0] next_row = 0, last_row = 0;
     logic [8:0] stride_beats = 0;
     logic [7:0] write_beat = 0;

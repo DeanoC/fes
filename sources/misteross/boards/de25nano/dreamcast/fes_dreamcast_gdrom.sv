@@ -8,6 +8,9 @@ module fes_dreamcast_gdrom (
     input  logic [27:0] trace_bus_flags,
     input  logic [31:0] trace_bus_address, trace_bus_rdata,
     input  logic [95:0] trace_c2dma,
+    input  logic [4:0] trace_render,
+    input  logic scanout_latch, scanout_field,
+    input  logic [23:0] scanout_address,
     input  logic [5:0] host_address,
     input  logic host_read, host_write,
     input  logic [3:0] host_byteenable,
@@ -66,12 +69,65 @@ module fes_dreamcast_gdrom (
         .data(trace_data), .status(trace_status), .identity(trace_identity)
     );
 
+    // Capture each HDMI source acquisition, including repeated fields. The host
+    // can distinguish interlace from game buffer flips using the field and address.
+    logic [31:0] ticks, started, frame_seq, write_stalls, texture_stalls, divisions;
+    logic active;
+    logic [24:0] last_address;
+    logic [31:0] scan_tick, scan_seq;
+    logic [5:0][31:0] completed;
+    logic [8:0][31:0] profile_snapshot;
+    always_ff @(posedge clk) begin
+        if (reset || !running) begin
+            ticks <= 0;
+            started <= 0;
+            frame_seq <= 0;
+            active <= 0;
+            completed <= '0;
+            write_stalls <= 0;
+            texture_stalls <= 0;
+            divisions <= 0;
+            last_address <= 0;
+            scan_tick <= 0;
+            scan_seq <= 0;
+        end else begin
+            ticks <= ticks + 1'b1;
+            if (trace_render[0]) begin
+                started <= ticks;
+                frame_seq <= frame_seq + 1'b1;
+                active <= 1;
+                write_stalls <= 0;
+                texture_stalls <= 0;
+                divisions <= 0;
+            end else if (active) begin
+                if (trace_render[2]) write_stalls <= write_stalls + 1'b1;
+                if (trace_render[3]) texture_stalls <= texture_stalls + 1'b1;
+                if (trace_render[4]) divisions <= divisions + 1'b1;
+                if (trace_render[1]) begin
+                    completed <= {divisions, texture_stalls, write_stalls, ticks, started, frame_seq};
+                    active <= 0;
+                end
+            end
+            if (scanout_latch) begin
+                scan_tick <= ticks;
+                scan_seq <= scan_seq + 1'b1;
+                last_address <= {scanout_field, scanout_address};
+            end
+        end
+        if (reset) profile_snapshot <= '0;
+        else if (select_trace && host_writedata[7:0] == 8'h90)
+            profile_snapshot <= {{7'b0,last_address}, scan_tick, scan_seq, completed};
+    end
+
     always_comb
         case (trace_index)
             8'h88: selected_trace = c2_snapshot[31:0];
             8'h89: selected_trace = c2_snapshot[63:32];
             8'h8a: selected_trace = c2_snapshot[95:64];
             8'h8b: selected_trace = 32'h43324431; // C2D1
+            8'h90,8'h91,8'h92,8'h93,8'h94,8'h95,8'h96,8'h97,8'h98:
+                selected_trace = profile_snapshot[trace_index[3:0]];
+            8'h99: selected_trace = 32'h50524631; // PRF1
             default: selected_trace = trace_data;
         endcase
 

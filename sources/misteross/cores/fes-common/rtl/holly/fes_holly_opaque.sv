@@ -1,5 +1,6 @@
 // Tile commands and one triangle at a time.
 module fes_holly_opaque #(parameter bit TEXTURES = 0) (
+    output logic perspective_dividing,
     input  logic clk, reset, dither,
     input  logic cmd_valid,
     output logic cmd_ready,
@@ -150,7 +151,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         end
         assign textured = active_material[63];
         fes_holly_texture sampler (
-            .clk, .reset, .invalidate_all(texture_invalidate),
+            .perspective_dividing, .clk, .reset, .invalidate_all(texture_invalidate),
             .write_valid(texture_write), .write_word(texture_write_word),
             .fragment_valid(fragment_valid && textured && !pending[1]),
             .fragment_ready(sampler_ready), .weights(fragment_weights),
@@ -162,6 +163,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             .color_valid(shaded_valid), .color_ready(draw && tile_ready), .color(shaded_color)
         );
     end else begin : opaque_only
+        assign perspective_dividing = 0;
         logic unused;
         assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word};

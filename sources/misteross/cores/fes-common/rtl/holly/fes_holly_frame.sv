@@ -2,6 +2,7 @@ module fes_holly_frame #(
     parameter int TILES_X = 20,
     parameter int TILES_Y = 15
 ) (
+    output logic perspective_dividing,
     input  logic clk, reset, ta_reset, list_init, start,
     input  logic [3:0] render_context,
     input  logic ta_valid, ta_last,
@@ -132,6 +133,7 @@ module fes_holly_frame #(
     assign tile_pixel_ready = state == OUTPUT_PIXEL && frame_ready;
 
     fes_holly_opaque #(.TEXTURES(1)) raster (
+        .perspective_dividing,
         .clk, .reset, .dither(pending_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .clear_depth(32'd0), .cmd_depth_equal(stored[268]),

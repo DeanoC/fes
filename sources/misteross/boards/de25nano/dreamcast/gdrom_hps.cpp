@@ -3,6 +3,7 @@
 #include "gdrom_host.h"
 #include "native/linux/mmio.hpp"
 
+#include <array>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -39,20 +40,50 @@ public:
 private:
     mister::native::LinuxMmio mmio_;
 };
+// Exclusive owner of the trace selector while sampling. GD-ROM service uses
+// independent registers and can run concurrently.
+void frame_profile(MediaRegisters& regs) {
+    using namespace std::chrono_literals;
+    auto word = [&](unsigned index) {
+        regs.write(DreamcastGdromHost::TraceIndex, index);
+        return regs.read(DreamcastGdromHost::TraceData);
+    };
+    if (word(0x99) != 0x50524631)
+        throw std::runtime_error("frame profiler is missing from the active bitstream");
+    std::puts("frame,start,done,write_stalls,texture_stalls,divisions,scan,scan_tick,field_address");
+    uint32_t prev_frame = ~0u, prev_scan = ~0u;
+    const auto end = std::chrono::steady_clock::now() + 60s;
+    while (!stop && std::chrono::steady_clock::now() < end) {
+        std::array<uint32_t, 9> data;
+        for (unsigned i = 0; i < data.size(); ++i)
+            data[i] = word(0x90 + i);
+        if (data[0] != prev_frame || data[6] != prev_scan) {
+            std::printf("%u,%u,%u,%u,%u,%u,%u,%u,%u\n", data[0], data[1], data[2],
+                        data[3], data[4], data[5], data[6], data[7], data[8]);
+            prev_frame = data[0];
+            prev_scan = data[6];
+        }
+        std::this_thread::sleep_for(2ms);
+    }
+}
 }
 
 int main(int argc, char* argv[]) {
     const std::string_view image = argc == 2 ? argv[1] : "";
     const bool empty_drive = image == "--no-disc";
-    if (!empty_drive && (image.size() < 4 || image.substr(image.size() - 4) != ".gdi")) {
-        std::fprintf(stderr, "usage: gdrom-hps <read-only .gdi | --no-disc>\n");
+    if (image != "--frame-profile" && !empty_drive && (image.size() < 4 || image.substr(image.size() - 4) != ".gdi")) {
+        std::fprintf(stderr, "usage: gdrom-hps <read-only .gdi | --no-disc | --frame-profile>\n");
         return 2;
     }
     try {
+        MediaRegisters registers;
+        if (image == "--frame-profile") {
+            frame_profile(registers);
+            return 0;
+        }
         DreamcastGdromHost drive;
         if (!empty_drive && !drive.mount(argv[1], true))
             throw std::runtime_error("could not mount GDI");
-        MediaRegisters registers;
         if (registers.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id)
             throw std::runtime_error("the active FPGA does not expose the Dreamcast GD-ROM endpoint");
         std::signal(SIGINT, request_stop);

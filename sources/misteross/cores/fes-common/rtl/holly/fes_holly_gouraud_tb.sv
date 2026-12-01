@@ -26,7 +26,8 @@ module fes_holly_gouraud_tb;
     assign texture_ready = 0;
     assign texture_data = 0;
     assign frame_ready = cycle % 5 != 0;
-    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.*);
+    logic unused_dividing;
+    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.perspective_dividing(unused_dividing), .*);
 
     // One continuous RGB888 plane over the two triangles of a strip.
     function automatic logic [23:0] rgb(input int x, y);

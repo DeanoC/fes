@@ -50,7 +50,9 @@ module fes_dreamcast_live_video_tb;
         end
     end
 
+    logic unused_scanout_latch;
     fes_dreamcast_scanout scanout (
+        .scanout_latch(unused_scanout_latch),
         .memory_clk, .memory_reset, .fb_enable, .fb_depth, .fb_size, .fb_address,
         .memory_read(video_read), .memory_address(video_address),
         .memory_beats_after_first(video_beats_after_first), .memory_ready(video_ready),

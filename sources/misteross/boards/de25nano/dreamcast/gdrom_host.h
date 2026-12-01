@@ -15,6 +15,7 @@ public:
         Id = 0x00, Status = 0x04, Request = 0x08, WriteData = 0x0c,
         Reply = 0x10, Complete = 0x14, DmaData = 0x18, Consumed = 0x1c,
         DmaPush = 0x20, Interrupt = 0x24, Address = 0x28,
+        TraceIndex = 0x2c, TraceData = 0x30,
     };
 
     bool mount(const char* path, bool trace = false) {
