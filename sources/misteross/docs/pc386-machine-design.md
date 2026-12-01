@@ -174,10 +174,11 @@ to 1 MiB region and single-beat DMA reads bypass it. The 2,048 × 128-bit
 data RAM fits the native depth of the DE25 M20K blocks. A tag becomes valid
 when both beats of its line have returned.
 
-CPU and DMA writes go to DDR. The cache checks the physical tag on the next
-clock and invalidates a matching line. A store to a different physical line at
-the same cache index preserves the cached line. Port reset, CPU reset and
-completed flushes clear the tags. Reads during the tag sweep use DDR.
+CPU and DMA writes go to DDR. For writes within one cacheable line, the cache
+checks the physical tag before forwarding the first beat and updates the
+enabled bytes as DDR accepts each beat. Write misses leave the cache alone.
+Writes that cross lines, port reset, CPU reset and completed flushes clear the
+tags. Reads during the tag sweep use DDR.
 
 **Upper RAM** is on by default, so a UMB driver can load DOS drivers high
 without V86, which the Ultima VII games forbid. UMBM from the Jemm package

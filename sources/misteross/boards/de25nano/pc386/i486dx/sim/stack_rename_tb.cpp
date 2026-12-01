@@ -32,6 +32,7 @@ constexpr Instruction fnstsw{0x73d, 4, 0, true}; // FNSTSW m16
 constexpr Instruction div_st1{0x0f1};
 Instruction fld(uint32_t bits) { return {0x105, 1, bits}; } // FLD m32real
 Instruction fxch(unsigned i) { return {0x1c8u + i}; }
+Instruction pop_arithmetic(bool multiply, unsigned i) { return {(multiply ? 0x6c8u : 0x6c0u) + i}; }
 
 struct Retirement {
     unsigned cycle;
@@ -193,6 +194,74 @@ void bypass() {
 #endif
 }
 
+void popping_arithmetic() {
+    for (bool multiply : {false, true}) {
+        for (unsigned i = 0; i < 8; ++i) {
+            Bus b("pop-" + std::to_string(multiply) + "-" + std::to_string(i));
+            for (unsigned k = 0; k < 8; ++k) {
+                b.issue(fld(0x3f800123u + k * 0x0140213u));
+                b.drain();
+            }
+            b.issue(pop_arithmetic(multiply, i));
+            b.issue(fxch(1));
+            b.issue(fld(0x41200000u)); // immediately reuses the popped slot
+            b.issue(fxch(3));
+            b.issue({0x0c2}); // consumes both the new map and the tagged result
+            b.issue(fstp);
+            b.snapshot();
+            std::printf("POP-BYPASS mul=%u i=%u swaps=%u pushes=%u\n",
+                        unsigned(multiply), i, b.swap_during_arithmetic, b.push_during_arithmetic);
+        }
+        // Empty ST(i) must take the original stack-fault behavior. Its
+        // masked result can occupy an empty destination; the TOP pop still
+        // happens exactly once. An unmasked fault preserves both slots.
+        for (bool masked : {false, true}) {
+            Bus b("pop-underflow-" + std::to_string(multiply) + "-" + std::to_string(masked));
+            b.issue(fld(0x40000000u));
+            b.drain();
+            if (!masked) { b.issue({0x12d, 4, 0x037eu}); b.drain(); }
+            b.issue(pop_arithmetic(multiply, 2));
+            b.snapshot();
+            if (!masked && !(b.top.error && b.top.latched))
+                throw std::runtime_error("unmasked pop failed to latch stack underflow");
+        }
+        Bus reset("pop-f1-" + std::to_string(multiply));
+        reset.setup();
+        reset.issue(pop_arithmetic(multiply, 3));
+        for (unsigned k = 0; k < Bus::wb_delay + 4; ++k) reset.tick();
+        reset.top.f1 = 1; reset.tick(); reset.top.f1 = 0;
+        for (unsigned k = 0; k < 32; ++k) reset.tick();
+        reset.issue(fld(0x41200000u));
+        reset.snapshot();
+
+        Bus fault("pop-no-top-" + std::to_string(multiply));
+        fault.issue(pop_arithmetic(multiply, 0));
+        fault.snapshot();
+        Bus flush("pop-squash-" + std::to_string(multiply));
+        flush.setup();
+        flush.issue(pop_arithmetic(multiply, 1));
+        for (unsigned k = 1; k < Bus::wb_delay; ++k) {
+            const auto wrong = fxch(2);
+            flush.tick(&wrong);
+        }
+        flush.squash(fxch(2), true);
+        flush.snapshot();
+        // A committed pop survives a younger flush. Sweep the capture,
+        // bypass and apply cycles with a pending speculative exchange.
+        for (unsigned delay = 0; delay < 16; ++delay) {
+            Bus b("pop-retired-flush-" + std::to_string(multiply) + "-" + std::to_string(delay));
+            b.setup();
+            b.issue(pop_arithmetic(multiply, 3));
+            for (unsigned k = 0; k < Bus::wb_delay + delay; ++k) b.tick();
+            const auto younger = fxch(2);
+            b.tick(&younger);
+            b.squash(younger);
+            b.issue(fld(0x41900000u));
+            b.snapshot();
+        }
+    }
+}
+
 void squashes() {
     for (unsigned offset = 0; offset < 12; ++offset) {
         Bus b("flush-" + std::to_string(offset));
@@ -265,8 +334,8 @@ void exceptions() {
     overflow.snapshot();
 }
 
-void mixed(unsigned seed) {
-    Bus b("mixed-" + std::to_string(seed));
+void mixed(unsigned seed, bool pops) {
+    Bus b(std::string(pops ? "mixed-pop-" : "mixed-") + std::to_string(seed));
     b.setup();
     std::mt19937 random(seed);
     unsigned used = 5;
@@ -275,7 +344,7 @@ void mixed(unsigned seed) {
     for (unsigned n = 0; n < 64; ++n) {
         const unsigned i = random() % used;
         const uint32_t value = values[random() % values.size()];
-        switch (random() % 10) {
+        switch (random() % (pops ? 12 : 10)) {
             case 0: case 1: b.issue(fxch(i)); break;
             case 2: if (used < 8) { b.issue(fld(value)); ++used; } break;
             case 3: if (used > 1) { b.issue(fstp); --used; } break;
@@ -285,6 +354,8 @@ void mixed(unsigned seed) {
             case 7: b.issue({0x00d, 1, value}); break; // FMUL m32
             case 8: b.issue({0x1e0}); break; // FCHS, serialized consumer
             case 9: b.issue(fnstsw); break;
+            case 10: if (used > 1) { b.issue(pop_arithmetic(false, i)); --used; } break;
+            case 11: if (used > 1) { b.issue(pop_arithmetic(true, i)); --used; } break;
         }
     }
     b.snapshot();
@@ -296,9 +367,10 @@ int main(int argc, char **argv) {
     try {
         burst();
         bypass();
+        popping_arithmetic();
         squashes();
         exceptions();
-        for (unsigned i = 1; i <= 64; ++i) mixed(i);
+        for (unsigned i = 1; i <= 64; ++i) { mixed(i, false); mixed(i, true); }
     } catch (const std::exception &error) {
         std::fprintf(stderr, "FAIL %s\n", error.what());
         return 1;
