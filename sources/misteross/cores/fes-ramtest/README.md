@@ -33,9 +33,11 @@ The PHY:
 - **Read data.** Each DQ pad is captured in its input register on a clock the
   PLL shifts so the sample sits in the chip's read window, as timing analysis
   of the pins places it: at 100 MHz, 14.167 ns after the chip edge that
-  launches the word (a 9167 ps phase). A second register holds the word in
-  the fabric for the controller, on the memory clock's falling edge at
-  100 MHz. Each rate's sample time follows one rule, recorded in
+  launches the word (a 9167 ps phase). A second register, a full capture
+  clock later, takes the word into the fabric. When the phase leaves too
+  little time before the next memory clock edge, as at 100 MHz, a third
+  register on the memory clock's falling edge hands it to the controller,
+  three clocks after the capture edge. Each rate's sample time follows one rule, recorded in
   `docs/validation/2026-11-30-fes-sdram-pad-capture`; only 50 and 100 MHz
   meet the datasheet window at all four corners.
 - **Write data.** Each DQ pad's output and output-enable registers are packed
