@@ -1,10 +1,12 @@
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -427,6 +429,109 @@ class STProducerEvidenceTests(RealProducerEvidenceTests):
                 self.inspect("direct")
         finally:
             summary.write_bytes(before)
+
+
+class HistoricalVideoPartTests(unittest.TestCase):
+    """Synthetic part evidence still binds the original committed sources."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix="fes-video-history-")
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.root = Path(cls.temp.name)
+        cls.repo = cls.root / "repo"
+        cls.repo.mkdir()
+        original = Path(__file__).resolve().parents[1]
+        archive = subprocess.run(
+            ["git", "-C", str(original), "archive", "HEAD", "sources/misteross",
+             "config/core-recipes.toml"],
+            check=True, stdout=subprocess.PIPE,
+        ).stdout
+        subprocess.run(["tar", "-xf", "-", "-C", str(cls.repo)],
+                       input=archive, check=True)
+        cls.source = cls.repo / "sources/misteross"
+        cls.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                       GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                       GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+        cls.git("init", "-q")
+        cls.git("add", "-f", "--", "sources/misteross", "config/core-recipes.toml")
+        cls.git("commit", "-qm", "fixture sources")
+        cls.original_revision = cls.git("rev-parse", "HEAD")
+
+        cls.cases = {}
+        for lane in ("raster", "native", "st"):
+            output = cls.root / lane
+            output.mkdir()
+            subprocess.run([sys.executable, "-I", "-B", "-c", _FIXTURE,
+                            str(cls.source), str(output), lane, "archives"],
+                           check=True, env=cls.env)
+            cls.cases[lane] = json.loads((output / "cases.json").read_bytes())
+
+        # A distinct HEAD whose selected module bytes still match the old part.
+        (cls.repo / "unrelated.txt").write_text("unrelated fixture change\n")
+        cls.git("add", "unrelated.txt")
+        cls.git("commit", "-qm", "unrelated fixture change")
+        cls.later_revision = cls.git("rev-parse", "HEAD")
+
+        # Keep a real commit with different selected bytes for the forged
+        # provenance check, then restore the working tree for inspection.
+        path = cls.source / "scripts/compiler_read_audit.py"
+        original_bytes = path.read_bytes()
+        path.write_bytes(original_bytes + b"\n# fixture source change\n")
+        cls.git("add", "sources/misteross/scripts/compiler_read_audit.py")
+        cls.git("commit", "-qm", "changed fixture source")
+        cls.changed_revision = cls.git("rev-parse", "HEAD")
+        path.write_bytes(original_bytes)
+        cls.git("add", "sources/misteross/scripts/compiler_read_audit.py")
+        cls.git("commit", "-qm", "restore fixture source")
+        cls.current_revision = cls.git("rev-parse", "HEAD")
+
+    @classmethod
+    def git(cls, *args):
+        return subprocess.check_output(["git", "-C", str(cls.repo), *args],
+                                       env=cls.env, text=True).strip()
+
+    def inspect(self, lane, profile, **changes):
+        args = copy.deepcopy(self.cases[lane][profile])
+        args["current"]["revision"] = self.current_revision
+        args.update(changes)
+        recipe = video.recipes.recipe_for("fes.atari-st" if lane == "st" else "fes.coleco")
+        return video._inspect(self.source, "part", args, recipe, {})
+
+    def archive_with_revision(self, lane, revision):
+        source = Path(self.cases[lane]["direct"]["archive"])
+        destination = self.root / (lane + "-" + revision + ".tar")
+        with tarfile.open(source, "r:") as old, tarfile.open(destination, "w", format=tarfile.USTAR_FORMAT) as new:
+            for entry in old:
+                data = old.extractfile(entry).read()
+                if entry.name == "manifest.json":
+                    manifest = json.loads(data)
+                    self.assertEqual(manifest["revision"], self.original_revision)
+                    manifest["revision"] = revision
+                    data = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+                entry.size = len(data)
+                new.addfile(entry, io.BytesIO(data))
+        return str(destination)
+
+    def test_original_revision_is_checked_after_head_advances(self):
+        self.assertNotEqual(self.original_revision, self.later_revision)
+        self.assertNotEqual(self.original_revision, self.current_revision)
+        self.assertEqual(self.current_revision, self.git("rev-parse", "HEAD"))
+        for lane in ("raster", "native", "st"):
+            for profile in ("direct", "scanlines"):
+                with self.subTest(lane=lane, profile=profile):
+                    result = self.inspect(lane, profile)
+                    self.assertEqual(result["profile"], profile)
+                    self.assertEqual(result["revision"], self.original_revision)
+
+    def test_forged_and_missing_historical_revision_fail_closed(self):
+        for lane in ("raster", "native", "st"):
+            for revision, expected in ((self.changed_revision, "differs from Git revision"),
+                                       ("f" * 40, "history is unavailable")):
+                with self.subTest(lane=lane, revision=revision):
+                    archive = self.archive_with_revision(lane, revision)
+                    with self.assertRaisesRegex(ValueError, expected):
+                        self.inspect(lane, "direct", archive=archive)
 
 
 class VideoShellAdmissionTests(unittest.TestCase):

@@ -428,6 +428,7 @@ def _synthetic_suite():
     suite = unittest.TestSuite()
     loader = unittest.defaultTestLoader
     for cls in (_synthetic('test_factory_video_parts', 'RealProducerEvidenceTests', True),
+                _synthetic('test_factory_video_parts', 'HistoricalVideoPartTests', True),
                 _synthetic('test_factory_video_parts', 'VideoIndexTests'),
                 _synthetic('test_factory_video_publication', 'FactoryVideoPublicationTests', True),
                 _synthetic('test_media_image', 'ContainerImageTests', True),
@@ -512,7 +513,7 @@ class ParentFilterTests(unittest.TestCase):
         result = unittest.TestResult()
         suite.run(result)
         self.assertTrue(result.wasSuccessful(), result.errors)
-        self.assertEqual(len(omitted), 5)
+        self.assertEqual(len(omitted), 6)
         self.assertTrue(all('VideoIndexTests' in i or 'RecipeRegistryTest' in i
                             for i in selected))
 
@@ -523,11 +524,11 @@ class ParentFilterTests(unittest.TestCase):
         self.assertTrue(all('test_media_image' in i or 'test_appliance' in i
                             for i in omitted))
         _, _, omitted = parent_tests.filter_suite(_synthetic_suite(), video=False, media=True)
-        self.assertEqual(len(omitted), 2)
+        self.assertEqual(len(omitted), 3)
         self.assertTrue(all('test_factory_video' in i for i in omitted))
         _, selected, omitted = parent_tests.filter_suite(_synthetic_suite())
         self.assertEqual(omitted, [])
-        self.assertEqual(len(selected), 7)
+        self.assertEqual(len(selected), 8)
 
     def test_qualified_modules_filter_and_failed_imports_survive(self):
         suite = unittest.TestSuite()
