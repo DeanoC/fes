@@ -76,8 +76,8 @@ func (c *ThumbnailCache) ttlPath(handle string, maxW, maxH int) (string, error) 
 	return filepath.Join(c.Dir, "thumb-ttl", name+".ttl"), nil
 }
 
-// Get loads a cached pre-scaled thumbnail, refreshes its mtime for LRU, and
-// deletes corrupt or expired files cleanly.
+// Get loads a cached pre-scaled thumbnail, refreshes its mtime for LRU when
+// doing so cannot extend expiry, and deletes corrupt or expired files cleanly.
 func (c *ThumbnailCache) Get(handle string, maxW, maxH int) (*image.RGBA, bool) {
 	path, err := c.thumbPath(handle, maxW, maxH)
 	if err != nil {
@@ -85,12 +85,16 @@ func (c *ThumbnailCache) Get(handle string, maxW, maxH int) (*image.RGBA, bool) 
 	}
 	ttlPath, _ := c.ttlPath(handle, maxW, maxH)
 	now := c.clock()
+	refreshLRU := true
 	if c.MaxAge > 0 {
 		var createdAt time.Time
 		if ttlInfo, err := os.Stat(ttlPath); err == nil {
 			createdAt = ttlInfo.ModTime()
 		} else if pngInfo, err := os.Stat(path); err == nil {
 			createdAt = pngInfo.ModTime()
+			// Without a TTL sidecar, the PNG mtime is the expiry timestamp.
+			// Preserve it so cache hits cannot extend the entry's lifetime.
+			refreshLRU = false
 		} else {
 			return nil, false
 		}
@@ -118,7 +122,9 @@ func (c *ThumbnailCache) Get(handle string, maxW, maxH int) (*image.RGBA, bool) 
 		}
 		return nil, false
 	}
-	_ = os.Chtimes(path, now, now)
+	if refreshLRU {
+		_ = os.Chtimes(path, now, now)
+	}
 	return toRGBA(img), true
 }
 

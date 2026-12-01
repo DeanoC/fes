@@ -118,3 +118,42 @@ func TestThumbnailCacheExpiresAfterMaxAgeWithoutSlidingOnReads(t *testing.T) {
 		t.Fatalf("expected expired thumbnail to be removed, stat err = %v", err)
 	}
 }
+
+func TestThumbnailCacheExpiresSidecarlessEntriesWithoutSlidingOnReads(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	cache := NewThumbnailCache(dir, 0)
+	cache.MaxAge = time.Hour
+	cache.now = func() time.Time { return now }
+
+	img := solidRectImage(64, 64, color.RGBA{R: 12, G: 34, B: 56, A: 255})
+	if _, err := cache.Put("cover_legacy_ttl", 256, 320, img); err != nil {
+		t.Fatal(err)
+	}
+	ttlPath, err := cache.ttlPath("cover_legacy_ttl", 256, 320)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ttlPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// A sidecarless entry uses the PNG mtime as its creation time. A hit must
+	// not refresh that timestamp and make the entry live indefinitely.
+	now = now.Add(45 * time.Minute)
+	if _, ok := cache.Get("cover_legacy_ttl", 256, 320); !ok {
+		t.Fatal("expected sidecarless entry to hit before MaxAge")
+	}
+
+	now = now.Add(16 * time.Minute)
+	if _, ok := cache.Get("cover_legacy_ttl", 256, 320); ok {
+		t.Fatal("expected sidecarless entry to expire after MaxAge despite an intermediate read")
+	}
+	pngPath, err := cache.thumbPath("cover_legacy_ttl", 256, 320)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pngPath); !os.IsNotExist(err) {
+		t.Fatalf("expected expired sidecarless thumbnail to be removed, stat err = %v", err)
+	}
+}
