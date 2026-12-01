@@ -60,7 +60,7 @@ SOURCES = {
 }
 GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': '6caf6f07fd387d05c85c7fb2fa9bbd0d0fac26b979a37ae59e2ead8108163ba0',
-    'dreamcast/fes_de25_dreamcast_system.sv': '0a4c77e6516342cc7253362ee06f30edc67f0c16369f2bf3b6c8f9d8a58f7a06',
+    'dreamcast/fes_de25_dreamcast_system.sv': '269be460eca7aa0ce5c9f4bc4ec7fb382a6b43550a92f74be77c9ce547cb2387',
 }
 
 ROWS = (
@@ -259,6 +259,7 @@ def bindings(directory):
     if gdrom:
         board_inputs.update({
             'dreamcast/fes_dreamcast_aica_trace.sv': 'boards/de25nano/dreamcast/fes_dreamcast_aica_trace.sv',
+            'dreamcast/fes_dreamcast_menu_controller.sv': 'boards/de25nano/dreamcast/fes_dreamcast_menu_controller.sv',
             'dreamcast/fes_dreamcast_gdrom.sv': 'boards/de25nano/dreamcast/fes_dreamcast_gdrom.sv',
             'dreamcast/gdrom-resets.sdc': 'boards/de25nano/dreamcast/gdrom-resets.sdc',
             'fes_mailbox/fes_dreamcast_gdrom_port.v': 'boards/de25nano/dreamcast/fes_dreamcast_gdrom_port.v',

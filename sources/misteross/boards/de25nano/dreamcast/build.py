@@ -25,6 +25,7 @@ LOADER = "fes_dreamcast_loader"
 PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
+MENU_CONTROLLER = "fes_dreamcast_menu_controller"
 GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
@@ -74,7 +75,8 @@ def instance(module, name, connections, parameters=""):
         f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
 
 
-def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False):
+def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
+                   menu_controller=False):
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
@@ -186,7 +188,21 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                              holly_external_level="holly_external_level | {2'b0, gd_irq}")
         text += "    assign gd_rx_ready = gd_input_ready;\n"
         text += "    wire unused_external_devices = &{1'b0, gd_dmarq, gd_rx_valid, gd_rx_data, g2_ready, g2_rdata};\n"
+        controller = {}
+        for port in ("maple_tx_ready", "maple_rx_valid", "maple_rx_last", "maple_rx_data"):
+            signal = "guest_" + port if menu_controller else "unused_" + port
+            text += wire(signal, gdrom[port])
+            controller[port] = signal
+            if menu_controller:
+                machine_ports[port] = signal
+        for port in ("maple_tx_valid", "maple_tx_last", "maple_cancel", "maple_port", "maple_tx_operation", "maple_tx_data", "maple_rx_ready"):
+            controller[port] = port if menu_controller else "'0"
+        if menu_controller:
+            text += """
+    wire unused_external_controller = &{1'b0, maple_tx_ready, maple_rx_valid, maple_rx_last, maple_rx_data};
+"""
         text += instance(GDROM, "gdrom", {
+            **controller,
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
             "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
             "trace_fault": "fault", "trace_bus_address": "ext_mem_addr", "trace_bus_rdata": "core_ext_mem_rdata",
@@ -365,7 +381,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False):
     if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
         raise ValueError("Vendor archive differs from the locked DE25 reference")
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
-                                  board_loader=True, board_gdrom=board_gdrom)
+                                  board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -409,7 +425,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False):
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
-        for module in (GDROM, AICA_TRACE):
+        for module in (GDROM, AICA_TRACE, MENU_CONTROLLER):
             name = module + ".sv"
             files.append(name)
             shutil.copyfile(HERE / name, directory / name)
@@ -473,14 +489,17 @@ def main():
                         help="Initial AICA RTC value for simulation, in seconds since 1950-01-01")
     parser.add_argument("--board-loader", action="store_true", help="Include the board loader in simulation")
     parser.add_argument("--board-gdrom", action="store_true", help="Simulate the board GD-ROM mailbox and boot loader")
+    parser.add_argument("--menu-controller", action="store_true", help="Use the physical shell's Maple endpoint in simulation")
     args = parser.parse_args()
+    if args.menu_controller and (args.action != "sim" or not args.board_gdrom):
+        parser.error("--menu-controller requires sim --board-gdrom")
     if not 0 <= args.rtc_power_on_seconds <= 0xffffffff:
         parser.error("--rtc-power-on-seconds must fit in 32 unsigned bits")
     output = args.output.resolve()
     if args.action == "sim":
         output.mkdir(parents=True, exist_ok=True)
         prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
-                       board_gdrom=args.board_gdrom)
+                       board_gdrom=args.board_gdrom, menu_controller=args.menu_controller)
         return
     if args.board_gdrom:
         parser.error("--board-gdrom is only supported in simulation")

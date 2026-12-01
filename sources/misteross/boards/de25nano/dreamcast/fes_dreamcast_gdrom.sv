@@ -30,7 +30,13 @@ module fes_dreamcast_gdrom (
     output logic [1:0] irq,
     output logic dma_valid,
     input  logic dma_ready,
-    output logic [31:0] dma_data
+    output logic [31:0] dma_data,
+    input  logic maple_tx_valid, maple_tx_last, maple_cancel, maple_rx_ready,
+    input  logic [1:0] maple_port,
+    input  logic [2:0] maple_tx_operation,
+    input  logic [31:0] maple_tx_data,
+    output logic maple_tx_ready, maple_rx_valid, maple_rx_last,
+    output logic [31:0] maple_rx_data
 );
     typedef enum logic [1:0] {IDLE, REQUEST, RESPONSE} pio_state_t;
     pio_state_t state;
@@ -45,6 +51,7 @@ module fes_dreamcast_gdrom (
     logic [7:0] trace_index;
     logic [95:0] c2_snapshot;
     logic [31:0] selected_trace;
+    logic [15:0] menu_buttons, last_menu_buttons;
     wire select_trace = host_full_write && host_address == 'h2c;
     wire [31:0] trace_data, trace_status, trace_identity;
     wire trace_trigger = g2_ready && g2_valid && request_info[5:0] == 6'h3f &&
@@ -67,6 +74,20 @@ module fes_dreamcast_gdrom (
             8'h8b: selected_trace = 32'h43324431; // C2D1
             default: selected_trace = trace_data;
         endcase
+
+    fes_dreamcast_menu_controller menu_controller (
+        .clk, .reset(reset || !running), .cancel(maple_cancel),
+        .tx_valid(maple_tx_valid), .tx_last(maple_tx_last), .port_number(maple_port),
+        .tx_operation(maple_tx_operation), .tx_data(maple_tx_data), .tx_ready(maple_tx_ready),
+        .rx_ready(maple_rx_ready), .rx_valid(maple_rx_valid), .rx_last(maple_rx_last), .rx_data(maple_rx_data),
+        .buttons(menu_buttons), .last_buttons(last_menu_buttons)
+    );
+
+    always_ff @(posedge clk)
+        if (reset || !running)
+            menu_buttons <= 0;
+        else if (host_full_write && host_address == 'h3c)
+            menu_buttons <= host_writedata[15:0];
 
     assign pio_ready = running && state == RESPONSE && !request_info[6];
     assign g2_ready = running && state == RESPONSE && request_info[6];
@@ -102,6 +123,7 @@ module fes_dreamcast_gdrom (
                     'h30: host_readdata <= selected_trace;
                     'h34: host_readdata <= trace_status;
                     'h38: host_readdata <= trace_identity;
+                    'h3c: host_readdata <= {last_menu_buttons, menu_buttons};
                     default: host_readdata <= 0;
                 endcase
             end

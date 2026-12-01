@@ -17,6 +17,8 @@ public:
         dut_.pio_valid = dut_.pio_address = dut_.pio_mask = dut_.pio_write = 0;
         dut_.g2_valid = dut_.g2_pio = dut_.g2_write = dut_.g2_address = dut_.g2_mask = dut_.g2_wdata = 0;
         dut_.pio_wdata = dut_.dma_ready = 0;
+        dut_.maple_tx_valid = dut_.maple_tx_last = dut_.maple_cancel = dut_.maple_rx_ready = 0;
+        dut_.maple_port = dut_.maple_tx_operation = dut_.maple_tx_data = 0;
         dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
         dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
         for (unsigned word = 0; word < 3; ++word)
@@ -195,7 +197,66 @@ public:
         assert(read(0x34) >> 16 == 2);
     }
 
+    void check_menu_controller() {
+        maple_request(0x00002001, true, 1);
+        assert(!dut_.maple_rx_valid);
+        maple_request(0x00002001, true);
+        assert(maple_reply(false) == 0x1c002005);
+        assert(maple_reply(false) == 0x01000000);
+        assert(maple_reply(false) == 0xfe060f00);
+        assert(maple_reply(false) == 0 && maple_reply(false) == 0);
+        assert(maple_reply(false) == 0x454600ff);
+        for (unsigned word = 6; word < 28; ++word)
+            maple_reply(false);
+        assert(maple_reply(true) == 0x01f401ae);
+        assert(!dut_.maple_rx_valid);
+
+        write(0x3c, 0x80);
+        assert(read(0x3c) == 0x00000080);
+        maple_request(0x01002009, false);
+        assert(!dut_.maple_rx_valid);
+        maple_request(0x01000000, true);
+        assert(maple_reply(false) == 0x03002008);
+        assert(read(0x3c) == 0x00800080);
+        write(0x3c, 0);
+        assert(maple_reply(false) == 0x01000000);
+        assert(maple_reply(false) == 0x0000ff7f);
+        assert(maple_reply(true) == 0x80808080);
+        maple_request(0x01002009, false);
+        dut_.maple_cancel = 1;
+        tick();
+        dut_.maple_cancel = 0;
+        maple_request(0x01002009, false);
+        maple_request(0x01000000, true);
+        assert(maple_reply(false) == 0x03002008);
+        assert(maple_reply(false) == 0x01000000);
+        assert(maple_reply(false) == 0x0000ffff);
+        assert(maple_reply(true) == 0x80808080);
+        assert(read(0x3c) == 0);
+    }
+
 private:
+    void maple_request(uint32_t word, bool last, unsigned port = 0) {
+        assert(dut_.maple_tx_ready);
+        dut_.maple_port = port;
+        dut_.maple_tx_data = word;
+        dut_.maple_tx_last = last;
+        dut_.maple_tx_valid = 1;
+        tick();
+        dut_.maple_tx_valid = 0;
+    }
+
+    uint32_t maple_reply(bool last) {
+        assert(dut_.maple_rx_valid && dut_.maple_rx_last == last && !dut_.maple_tx_ready);
+        const uint32_t word = dut_.maple_rx_data;
+        tick();
+        assert(dut_.maple_rx_valid && dut_.maple_rx_data == word);
+        dut_.maple_rx_ready = 1;
+        tick();
+        dut_.maple_rx_ready = 0;
+        return word;
+    }
+
     Vfes_dreamcast_gdrom dut_;
     DreamcastGdromHost drive_;
     uint64_t cycle_ = 0;
@@ -250,6 +311,7 @@ int main(int argc, char** argv) {
     assert(test.g2(0x00600004, false) == 0x10);
     test.check_aica_trace();
     test.check_c2_trace();
+    test.check_menu_controller();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {
         test.send(dma, read_sectors);

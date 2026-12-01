@@ -140,6 +140,21 @@ guest, then checks signature `0x46455344` and the loaded payload bytes.
 Use the flash settings from `gdrom-boot-test`, which match the diagnostic
 RTC at power-on. The BIOS and generated media remain local user inputs.
 
+### Diagnostic menu input
+
+The managed GD-ROM wrapper exposes a single Maple controller on port A.
+It consumes transmit frames for the disconnected ports and leaves them to
+time out normally. This endpoint handles enumeration and controller polling
+using a neutral stick and triggers. Use a full 32-bit HPS write to
+`0x2001043c` to set the active-high button mask in bits 15–0. Read the
+same word to check the requested mask in bits 15–0 and the mask sampled by
+the most recent valid GETCOND command in bits 31–16. The mask clears when
+the guest stops. For example, Right is `0x0080` and A is `0x0004`.
+
+The board model keeps its external Maple interface by default. Set
+`BIOS_BOARD_GDROM=1 BIOS_MENU_CONTROLLER=1` on the SH-4
+`bios-lpddr4-model` target to select the same endpoint as the managed kit.
+
 ### AICA startup trace
 
 The mailbox records the latest completed G2 PIO word write of `0x300` to
