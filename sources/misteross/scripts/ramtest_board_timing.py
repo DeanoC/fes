@@ -45,6 +45,9 @@ T_AC_NS, T_OH_NS, T_IS_NS, T_IH_NS = 6.0, 2.5, 1.5, 0.8
 # DQML, DQMH) and nCS.
 EXPECTED_PATHS = {"read": 16, "write_data": 16, "write_oe": 16, "command": 21, "ncs": 1}
 GROUPS = tuple(EXPECTED_PATHS)
+# Declared flight per leg (clock, out, return), ns: C + R of 0.2 to 1.4 ns,
+# as Deano set it for #2451 slice 1 (30 November 2026). Not measured.
+DECLARED_FLIGHT_NS = (0.1, 0.7)
 CORNERS = 4
 PORT_ROW = re.compile(r"^; ([A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?)\s*; No (?:input|output) delay", re.M)
 
@@ -136,8 +139,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output", type=Path)
     for name in ("clock", "out", "return"):
-        parser.add_argument(f"--{name}-flight", nargs=2, type=float, default=(0.0, 1.0), metavar=("MIN", "MAX"),
-                            help=f"declared {name} flight in ns for gate 4 (default 0 to 1)")
+        parser.add_argument(f"--{name}-flight", nargs=2, type=float, default=DECLARED_FLIGHT_NS,
+                            metavar=("MIN", "MAX"),
+                            help=f"declared {name} flight in ns for gate 4 (default {DECLARED_FLIGHT_NS[0]} "
+                                 f"to {DECLARED_FLIGHT_NS[1]})")
     args = parser.parse_args()
     for name in ("clock", "out", "return"):
         lo, hi = getattr(args, f"{name}_flight")
