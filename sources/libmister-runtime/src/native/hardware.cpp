@@ -2702,7 +2702,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	if (managed) {
 		if (identity_verified)
 			identity_verified->store(true);
-		bool audio = false;
+		// The MiSTer PC Engine shell supplies 48 kHz I2S independently of the FES ABI.
+		bool audio = admitted->profile_ == ProgrammingProfile::pce_mister;
 		// Application and computer audio are the same interface and contract.
 		const std::string& abi = admitted->opened_.descriptor.abi.id;
 		const char* const audio_id = abi == generated::FesComputerABIID ?

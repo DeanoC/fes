@@ -65,6 +65,7 @@ private:
 	bool audio_prime_ = false;
 	bool audio_interrupt_ = false;
 	std::uint64_t next_sector_ = 0;
+	std::uint64_t next_query_trace_ = 0;
 	bool ready_for_sector_ = false;
 	bool status_due_ = false;
 	bool logged_read_wait_ = false;

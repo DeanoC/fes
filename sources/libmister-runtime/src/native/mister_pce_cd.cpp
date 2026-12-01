@@ -311,7 +311,7 @@ Error MisterPceCd::PollAudio(std::uint64_t now, std::uint64_t deadline)
 void MisterPceCd::Reset()
 {
 	lba_ = remaining_ = sense_key_ = sense_code_ = 0;
-	next_sector_ = 0;
+	next_sector_ = next_query_trace_ = 0;
 	audio_ = Audio::stopped;
 	audio_interrupt_ = false;
 	ready_for_sector_ = status_due_ = false;
@@ -328,6 +328,10 @@ Error MisterPceCd::ReportSense(std::uint8_t key, std::uint8_t code, std::uint64_
 {
 	remaining_ = 0;
 	status_due_ = ready_for_sector_ = false;
+	if (raw_fd_ >= 0 && (sense_key_ != key || sense_code_ != code)) {
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.sense", "info",
+			{DiagnosticInt("key", key), DiagnosticInt("code", code)});
+	}
 	sense_key_ = key;
 	sense_code_ = code;
 	return SendStatus(kCheckCondition, deadline);
@@ -358,11 +362,14 @@ Error MisterPceCd::Command(const std::vector<std::uint16_t>& words, std::uint64_
 	const std::uint8_t arg = words[1] >> 8;
 	const std::uint8_t track = words[2] & 0xff;
 	// Directory and sub-Q calls can repeat at video rate during play.
-	// Keep them off the synchronous diagnostic path for a full disc.
-	if (raw_fd_ < 0 || (op != 0xdd && op != 0xde)) {
+	// Sample their activity without serializing every response.
+	const bool frequent_query = raw_fd_ >= 0 && (op == 0xdd || op == 0xde);
+	if (!frequent_query || now >= next_query_trace_) {
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.command", "info",
 			{DiagnosticInt("opcode", op), DiagnosticInt("argument", arg),
-			 DiagnosticInt("sector_low", words[2]), DiagnosticInt("count", words[3] & 0xff)});
+			 DiagnosticInt("sector_low", words[2]), DiagnosticInt("count", words[3] & 0xff),
+			 DiagnosticInt("lba", lba_)});
+		if (frequent_query) next_query_trace_ = now + 1000;
 	}
 	std::array<std::uint8_t, 18> response{};
 	std::size_t length = 0;
