@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -46,6 +47,8 @@ func encodeSolidTestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
 func TestThumbnailCacheWiredIntoArtworkLoaders(t *testing.T) {
 	coverBytes := encodeSolidTestPNG(t, 400, 500, color.RGBA{R: 20, G: 120, B: 220, A: 255})
 	shotBytes := encodeSolidTestPNG(t, 800, 450, color.RGBA{R: 200, G: 80, B: 40, A: 255})
+	coverHandle := strings.Repeat("a", 64)
+	shotHandle := strings.Repeat("b", 64)
 
 	var coverHits, shotHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,14 +58,14 @@ func TestThumbnailCacheWiredIntoArtworkLoaders(t *testing.T) {
 				GameID: "game-1",
 				State:  "ready",
 				Presentation: &hostclient.PresentationInfo{
-					CoverArtworkID: "cover_handle_1",
+					CoverArtworkID: coverHandle,
 				},
 			})
-		case "/api/v1/presentation/artwork/cover_handle_1":
+		case "/api/v1/presentation/artwork/" + coverHandle:
 			coverHits.Add(1)
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(coverBytes)
-		case "/api/v1/presentation/artwork/shot_handle_1":
+		case "/api/v1/presentation/artwork/" + shotHandle:
 			shotHits.Add(1)
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(shotBytes)
@@ -94,7 +97,7 @@ func TestThumbnailCacheWiredIntoArtworkLoaders(t *testing.T) {
 	coverRes := app1.doWork(context.Background(), workItem{
 		kind:   workArtwork,
 		gameID: "game-1",
-		handle: "cover_handle_1",
+		handle: coverHandle,
 	})
 	if coverRes.err != nil || coverRes.image == nil {
 		t.Fatalf("workArtwork miss failed: err=%v img=%v", coverRes.err, coverRes.image)
@@ -102,7 +105,7 @@ func TestThumbnailCacheWiredIntoArtworkLoaders(t *testing.T) {
 	shotRes := app1.doWork(context.Background(), workItem{
 		kind:   workScreenshot,
 		gameID: "game-1",
-		handle: "shot_handle_1",
+		handle: shotHandle,
 	})
 	if shotRes.err != nil || shotRes.image == nil {
 		t.Fatalf("workScreenshot miss failed: err=%v img=%v", shotRes.err, shotRes.image)
@@ -122,10 +125,10 @@ func TestThumbnailCacheWiredIntoArtworkLoaders(t *testing.T) {
 	if app2.catalogClose != nil {
 		defer app2.catalogClose()
 	}
-	if res := app2.doWork(context.Background(), workItem{kind: workArtwork, gameID: "game-1", handle: "cover_handle_1"}); res.err != nil || res.image == nil {
+	if res := app2.doWork(context.Background(), workItem{kind: workArtwork, gameID: "game-1", handle: coverHandle}); res.err != nil || res.image == nil {
 		t.Fatalf("cached workArtwork failed: %v", res.err)
 	}
-	if res := app2.doWork(context.Background(), workItem{kind: workScreenshot, gameID: "game-1", handle: "shot_handle_1"}); res.err != nil || res.image == nil {
+	if res := app2.doWork(context.Background(), workItem{kind: workScreenshot, gameID: "game-1", handle: shotHandle}); res.err != nil || res.image == nil {
 		t.Fatalf("cached workScreenshot failed: %v", res.err)
 	}
 	if roomImg, err := app2.fetchRoomCover(context.Background(), "game-1"); err != nil || roomImg == nil {
@@ -136,11 +139,11 @@ func TestThumbnailCacheWiredIntoArtworkLoaders(t *testing.T) {
 	}
 
 	// Corrupt cached thumbnail file recovers cleanly by refetching from HTTP and rewriting cache.
-	coverThumb := filepath.Join(cacheDir, "thumbnails", fmt.Sprintf("cover_handle_1_%dx%d.png", shared.CoverMaxWidth, shared.CoverMaxHeight))
+	coverThumb := filepath.Join(cacheDir, "thumbnails", fmt.Sprintf("%s_%dx%d.png", coverHandle, shared.CoverMaxWidth, shared.CoverMaxHeight))
 	if err := os.WriteFile(coverThumb, []byte("not-a-png"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if res := app2.doWork(context.Background(), workItem{kind: workArtwork, gameID: "game-1", handle: "cover_handle_1"}); res.err != nil || res.image == nil {
+	if res := app2.doWork(context.Background(), workItem{kind: workArtwork, gameID: "game-1", handle: coverHandle}); res.err != nil || res.image == nil {
 		t.Fatalf("corrupt cache fallback failed: %v", res.err)
 	}
 	if coverHits.Load() != 2 {
@@ -212,8 +215,23 @@ func TestCatalogFolderOnboardingWiringAndPairedIsolation(t *testing.T) {
 		Channel:       "stable",
 		PublishedAt:   "2026-12-01T00:00:00Z",
 		Cores: []corecatalog.CoreV2{{
-			CoreID: "mister.gameboy",
-			System: "gb",
+			CoreID:    "mister.gameboy",
+			System:    "gb",
+			FamilyID:  "gb",
+			Label:     "Game Boy",
+			CoreClass: corecatalog.ClassHandheld,
+			Origin:    corecatalog.OriginMiSTerRBF,
+			Standing:  corecatalog.StandingSupported,
+			Version:   "1.0.0",
+			License:   "GPL-2.0",
+			Compatibility: corecatalog.CompatibilityV2{
+				Platform: "de10_nano", ProgrammingProfile: "fes-gp-v1",
+				ABI: corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+			},
+			Artifact: corecatalog.ArtifactV2{
+				Kind: corecatalog.ArtifactFCore, URL: "gb.fcore",
+				SHA256: strings.Repeat("c", 64), Size: 64, PackageID: strings.Repeat("d", 64),
+			},
 			MediaProfile: corecatalog.MediaProfileV2{
 				SuggestedFolders: []string{"games/Gameboy", "games/gb"},
 				Extensions:       []string{".gb", ".gbc"},
