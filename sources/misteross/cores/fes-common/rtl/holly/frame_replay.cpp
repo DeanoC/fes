@@ -110,8 +110,8 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
 
 int main(int argc, char** argv) {
     const bool snapshot = argc == 4 && std::string(argv[1]) == "--snapshot";
-    if (!snapshot && argc != 2 && argc != 3 && argc != 10) {
-        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc]] < packets.hex\n";
+    if (!snapshot && argc != 2 && argc != 3 && argc != 10 && argc != 11) {
+        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc [fb_w_ctrl]]] < packets.hex\n";
         return 1;
     }
 
@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
             // supply the BIOS layout; packet-only fixtures use a single region per tile.
             uint32_t isp = 0x400000, region = 0x5e0000, ol = 0x580000;
             uint32_t ol_limit = 0x5dffff, isp_limit = 0x57ffff, overflow = 0x5a0000, alloc = 0x303;
-            if (argc == 10) {
+            if (argc >= 10) {
                 uint32_t* fields[] = {&isp,&region,&ol,&ol_limit,&isp_limit,&overflow,&alloc};
                 for (int i=0;i<7;++i) *fields[i] = std::stoul(argv[i+3], nullptr, 0);
             } else {
@@ -184,6 +184,8 @@ int main(int argc, char** argv) {
                     write_word(p+12, ol+(300+tile)*128);
                 }
             }
+            if (argc == 11)
+                reg(0x12, std::stoul(argv[10], nullptr, 0));
             reg(0x49,ol); reg(0x4a,isp); reg(0x4b,ol_limit); reg(0x4c,isp_limit);
             reg(0x59,overflow); reg(0x50,alloc); reg(0x4f,0xe0013);
             reg(0x0b,region); reg(0x1f,1<<21);

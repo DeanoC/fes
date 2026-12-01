@@ -34,11 +34,12 @@ module fes_holly_frame #(
     state_t state;
     logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
     logic ta_idle, decoder_ready, decoder_valid;
-    logic [184:0] stored;
+    logic [232:0] stored;
+    logic [2:0][23:0] texture_depth;
     logic [2:1][31:0] stored_argb;
     logic [2:0][23:0] stored_offset;
     logic [107:0] stored_uv;
-    logic [67:0] stored_material;
+    logic [68:0] stored_material;
     logic [3:0] pending_render_context;
     logic [19:0] counts [8];
     logic [5:0] tile_x, tile_y;
@@ -65,8 +66,8 @@ module fes_holly_frame #(
     logic region_valid,clear_tile,draw,write_tile,region_done,region_fault,accepted;
     logic [2:0] x_below, x_above, y_below, y_above, in_range;
     logic outside_tile;
-    logic signed [2:0][17:0] local_x, local_y;
-    logic signed [2:0][15:0] local_x16, local_y16;
+    logic signed [2:0][25:0] local_x, local_y;
+    logic signed [2:0][23:0] local_x24, local_y24;
     logic tile_cmd_valid, tile_cmd_ready, tile_pixel_valid, tile_pixel_ready;
     logic [1:0] tile_cmd;
     logic [23:0] unused_pixel_depth;
@@ -100,7 +101,7 @@ module fes_holly_frame #(
         .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_ready),
         .rdata(scene_rdata),.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
-        .accepted,.tile_x,.tile_y,.triangle(stored),.material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
+        .accepted,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
     assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready) ||
@@ -109,17 +110,17 @@ module fes_holly_frame #(
 
     for (genvar i = 0; i < 3; ++i) begin : vertex
         always_ff @(posedge clk) if (state == POSITION) begin
-            local_x[i] <= 18'($signed(stored[16*i+:16])) - $signed({3'b0, tile_x, 9'b0});
-            local_y[i] <= 18'($signed(stored[48+16*i+:16])) - $signed({3'b0, tile_y, 9'b0});
+            local_x[i] <= 26'($signed(stored[24*i+:24])) - $signed({3'b0, tile_x, 17'b0});
+            local_y[i] <= 26'($signed(stored[72+24*i+:24])) - $signed({3'b0, tile_y, 17'b0});
         end
-        assign local_x16[i] = local_x[i][15:0];
-        assign local_y16[i] = local_y[i][15:0];
-        assign x_below[i] = $signed(local_x[i]) < 18'sd8;
-        assign x_above[i] = $signed(local_x[i]) > 18'sd504;
-        assign y_below[i] = $signed(local_y[i]) < 18'sd8;
-        assign y_above[i] = $signed(local_y[i]) > 18'sd504;
-        assign in_range[i] = local_x[i][17:15] inside {3'b000, 3'b111} &&
-                             local_y[i][17:15] inside {3'b000, 3'b111};
+        assign local_x24[i] = local_x[i][23:0];
+        assign local_y24[i] = local_y[i][23:0];
+        assign x_below[i] = $signed(local_x[i]) < 26'sd2048;
+        assign x_above[i] = $signed(local_x[i]) > 26'sd129024;
+        assign y_below[i] = $signed(local_y[i]) < 26'sd2048;
+        assign y_above[i] = $signed(local_y[i]) > 26'sd129024;
+        assign in_range[i] = local_x[i][25:23] inside {3'b000, 3'b111} &&
+                             local_y[i][25:23] inside {3'b000, 3'b111};
     end
     assign outside_tile = (&x_below) || (&x_above) || (&y_below) || (&y_above);
 
@@ -132,10 +133,10 @@ module fes_holly_frame #(
 
     fes_holly_opaque #(.TEXTURES(1)) raster (
         .clk, .reset, .dither(pending_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
-        .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[183:168] : 16'd0),
-        .clear_depth(24'd0), .cmd_depth_equal(stored[184]),
-        .tri_x(local_x16), .tri_y(local_y16), .tri_depth(stored[167:96]),
-        .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .material(stored_material),
+        .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[231:216] : 16'd0),
+        .clear_depth(24'd0), .cmd_depth_equal(stored[232]),
+        .tri_x(local_x24), .tri_y(local_y24), .tri_depth(stored[215:144]),
+        .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
         .texture_valid, .texture_ready, .texture_address, .texture_data,
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),

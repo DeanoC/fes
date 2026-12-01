@@ -19,6 +19,15 @@ package fes_holly_coords;
         return bits[31] ? -value : value;
     endfunction
 
+    // Quantize screen positions to the nearest 1/4096 pixel.
+    function automatic logic signed [23:0] screen_fixed(input logic [31:0] bits);
+        logic [24:0] twice_magnitude;
+        logic signed [23:0] rounded;
+        twice_magnitude = magnitude(bits[30:0], 13);
+        rounded = 24'((twice_magnitude + 1'b1) >> 1);
+        return bits[31] ? -rounded : rounded;
+    endfunction
+
     function automatic logic signed [17:0] uv_fixed(input logic [31:0] bits);
         logic signed [25:0] value;
         value = scaled(bits, 14);

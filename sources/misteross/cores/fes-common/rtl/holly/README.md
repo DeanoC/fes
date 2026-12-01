@@ -16,7 +16,7 @@ and a depth plane. It uses one RAM read and takes four clocks between
 accepted commands. Operation 2 reads a pixel. The read result stays valid
 until accepted. The backend accepts one command at a time.
 
-The opaque top accepts three screen-space vertices in signed 12.4 format,
+The opaque top accepts three screen-space vertices in signed 12.12 format,
 24-bit unsigned reciprocal depth, and one RGB565 color. It uses DSP products
 to set up three edge equations and a depth plane. Coverage samples pixel
 centers, uses a top-left edge rule, accepts either winding, and clips to the
@@ -93,7 +93,7 @@ the 8 MiB VRAM image in 64-bit aperture order. The replay reports render
 cycles and accepted external texture read beats. After the VRAM path, seven
 optional integer arguments select the captured register layout in this order:
 TA_ISP_BASE, REGION_BASE, TA_OL_BASE, TA_OL_LIMIT, TA_ISP_LIMIT,
-TA_NEXT_OPB_INIT and TA_ALLOC_CTRL. Without those arguments the replay sets
+TA_NEXT_OPB_INIT and TA_ALLOC_CTRL. An eighth argument supplies FB_W_CTRL to reproduce guest framebuffer packing and dithering. Without those arguments the replay sets
 up a 20×15 region array in VRAM for a standalone packet fixture. It uses the reset setting
 for the bilinear half-texel offset.
 

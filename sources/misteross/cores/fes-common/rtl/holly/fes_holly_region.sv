@@ -13,8 +13,9 @@ module fes_holly_region (
     output logic clear_tile, draw, write_tile, done, fault,
     input logic accepted,
     output logic [5:0] tile_x, tile_y,
-    output logic [184:0] triangle,
-    output logic [67:0] material,
+    output logic [232:0] triangle,
+    output logic [68:0] material,
+    output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
     output logic [2:0][23:0] offset_rgb,
     output logic [2:0][17:0] u,v
@@ -33,8 +34,17 @@ module fes_holly_region (
     logic six, last_region, no_writeout;
     logic [31:0] isp,tsp,tcw;
     logic [2:0][31:0] colors;
-    logic [2:0][15:0] x,y;
+    logic [2:0][23:0] x,y;
     logic [2:0][23:0] z;
+    // A common binary exponent cancels in the perspective divide. Keep the
+    // SH-4 vertex precision independently of the tile depth-buffer format.
+    logic [2:0][7:0] exponent;
+    logic [2:0][23:0] significand;
+    wire [7:0] max_ab = exponent[0] > exponent[1] ? exponent[0] : exponent[1];
+    wire [7:0] max_exponent = max_ab > exponent[2] ? max_ab : exponent[2];
+    for (genvar vtx = 0; vtx < 3; vtx++) begin : perspective_depth
+        assign texture_depth[vtx] = significand[vtx] >> (max_exponent - exponent[vtx]);
+    end
     // The retail BIOS uses an untextured, packed-color background strip.
     // Fetch its three colors once per render and replay the plane before each
     // cleared tile's objects. A region that preserves its tile skips the plane.
@@ -71,14 +81,14 @@ module fes_holly_region (
     wire [22:0] first_vertex = block_ptr + 23'd12 + 23'(tri_index) * stride;
     logic [15:0] flat_rgb;
     assign flat_rgb = {colors[2][23:19],colors[2][15:10],colors[2][7:3]};
-    // Screen-space corners of the untextured plane in signed 12.4.
-    localparam logic [15:0] BG_LEFT = -16'sd4096, BG_RIGHT = 16'd14336, BG_BOTTOM = 16'd7680;
-    wire [47:0] bg_x = second ? {BG_RIGHT,BG_LEFT,BG_RIGHT} : {BG_LEFT,BG_RIGHT,BG_LEFT};
-    wire [47:0] bg_y = second ? {BG_BOTTOM,BG_BOTTOM,16'd0} : {BG_BOTTOM,16'd0,16'd0};
+    // Screen-space corners of the untextured plane in signed 12.12.
+    localparam logic [23:0] BG_LEFT = -24'sd1048576, BG_RIGHT = 24'd3670016, BG_BOTTOM = 24'd1966080;
+    wire [71:0] bg_x = second ? {BG_RIGHT,BG_LEFT,BG_RIGHT} : {BG_LEFT,BG_RIGHT,BG_LEFT};
+    wire [71:0] bg_y = second ? {BG_BOTTOM,BG_BOTTOM,24'd0} : {BG_BOTTOM,24'd0,24'd0};
     wire [15:0] bg_flat = {bg_colors[2][23:19],bg_colors[2][15:10],bg_colors[2][7:3]};
     assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
                          : {isp[31:29]==6,flat_rgb,z,y,x};
-    assign material = bg ? {5'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} : {tcw[28:27],tcw[26],list_word == 3 && (!isp[25] || isp[23]),
+    assign material = bg ? {6'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} : {list_word == 1 && isp[25],tcw[28:27],tcw[26],isp[25] ? isp[23] : list_word == 3,
                        isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][23:0] offsets;
@@ -247,9 +257,13 @@ module fes_holly_region (
             VERTEX: if (ready) begin
                 word_ptr <= word_ptr + 4;
                 case (field_index)
-                    0: x[vertex_index] <= 16'(scaled(rdata,4));
-                    1: y[vertex_index] <= 16'(scaled(rdata,4));
-                    2: z[vertex_index] <= 24'(scaled(rdata,16));
+                    0: x[vertex_index] <= screen_fixed(rdata);
+                    1: y[vertex_index] <= screen_fixed(rdata);
+                    2: begin
+                        z[vertex_index] <= 24'(scaled(rdata,16));
+                        exponent[vertex_index] <= rdata[30:23];
+                        significand[vertex_index] <= {|rdata[30:23], rdata[22:0]};
+                    end
                     3: if (isp[25]) u[vertex_index] <= uv_fixed(rdata);
                        else colors[vertex_index] <= rdata;
                     4: v[vertex_index] <= uv_fixed(rdata);

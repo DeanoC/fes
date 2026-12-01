@@ -31,15 +31,15 @@ module fes_holly_texture (
     } sample_state_t;
     perspective_state_t perspective_state;
     sample_state_t sample_state;
-    typedef logic signed [38:0] uv_sum_t;
+    typedef logic signed [44:0] uv_sum_t;
     logic [2:0][58:0] weighted;
     logic [58:0] combined_weights;
     logic [63:0] grouped_weights;
     logic [7:0] occupied_groups;
     logic [2:0] group_shift, bit_shift;
-    (* multstyle = "dsp" *) logic signed [36:0] u_product [3], v_product [3];
+    (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
     uv_sum_t u_pair, v_pair, u_sum, v_sum;
-    logic [19:0] denominator, weight_pair;
+    logic [25:0] denominator, weight_pair;
     logic [4:0] divide_bit;
     logic signed [1:0][17:0] fixed_uv;
     logic signed [19:0] tex_u, tex_v;
@@ -105,8 +105,8 @@ module fes_holly_texture (
     // Use the normalized reciprocal-depth weights from the UV pipeline.
     // During the last eight divider cycles, accumulate one ARGB bit per lane.
     for (genvar c = 0; c < 7; ++c) begin : gouraud_channel
-        logic [19:0] remainder;
-        logic [21:0] sum, divisor;
+        logic [25:0] remainder;
+        logic [27:0] sum, divisor;
         logic [7:0] quotient;
         logic [2:0][7:0] vertex_channel;
         for (genvar vertex = 0; vertex < 3; ++vertex) begin : input_channel
@@ -121,7 +121,7 @@ module fes_holly_texture (
             sum = {1'b0, remainder, 1'b0};
             for (int i = 0; i < 3; ++i)
                 if (vertex_channel[i][divide_bit[2:0]])
-                    sum += {4'b0, weighted[i][58:41]};
+                    sum += {4'b0, weighted[i][58:35]};
         end
         always_ff @(posedge clk) begin
             if (perspective_state == DIVIDE_LOAD) begin
@@ -129,13 +129,13 @@ module fes_holly_texture (
                 quotient <= 0;
             end else if (perspective_state == DIVIDE && packed_gouraud && divide_bit < 8) begin
                 if (sum >= (divisor << 1)) begin
-                    remainder <= 20'(sum - (divisor << 1));
+                    remainder <= 26'(sum - (divisor << 1));
                     quotient <= (quotient << 1) + 8'd2;
                 end else if (sum >= divisor) begin
-                    remainder <= 20'(sum - divisor);
+                    remainder <= 26'(sum - divisor);
                     quotient <= (quotient << 1) + 8'd1;
                 end else begin
-                    remainder <= sum[19:0];
+                    remainder <= sum[25:0];
                     quotient <= quotient << 1;
                 end
             end
@@ -159,23 +159,23 @@ module fes_holly_texture (
         uv_sum_t numerator, magnitude;
         logic negative;
         logic [17:0] quotient;
-        logic [19:0] remainder;
-        logic [20:0] shifted_remainder, difference;
+        logic [25:0] remainder;
+        logic [26:0] shifted_remainder, difference;
 
         assign numerator = axis == 0 ? u_sum : v_sum;
-        assign magnitude = numerator[38] ? -numerator : numerator;
+        assign magnitude = numerator[44] ? -numerator : numerator;
         assign shifted_remainder = {remainder, quotient[17]};
         assign difference = shifted_remainder - {1'b0, denominator};
 
         always_ff @(posedge clk) begin
             if (perspective_state == DIVIDE_LOAD) begin
-                negative <= numerator[38];
+                negative <= numerator[44];
                 quotient <= magnitude[17:0];
-                remainder <= 20'(magnitude >> 18);
+                remainder <= 26'(magnitude >> 18);
             end
             if (perspective_state == DIVIDE) begin
-                quotient <= {quotient[16:0], !difference[20]};
-                remainder <= difference[20] ? shifted_remainder[19:0] : difference[19:0];
+                quotient <= {quotient[16:0], !difference[26]};
+                remainder <= difference[26] ? shifted_remainder[25:0] : difference[25:0];
             end
         end
         assign fixed_uv[axis] = denominator == 0 ? '0 : (negative ? -quotient : quotient);
@@ -220,7 +220,7 @@ module fes_holly_texture (
         assign filter_sum_with_fraction = filter_product_a[i] + filter_product_b[i];
         assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
         assign channel_a = {1'b0, filtered[8*i+:8]} + 9'(i == 3 && (&filtered[8*i+:8]));
-        assign channel_b = {1'b0, face[8*i+:8]} + 9'(i == 3 && (&face[8*i+:8]));
+        assign channel_b = {1'b0, face[8*i+:8]} + 9'(&face[8*i+:8]);
         logic [8:0] shaded;
         if (i < 3) begin : rgb
             assign shaded = {1'b0, shade_product[i][15:8]} + {1'b0, sample_offset[8*i+:8]};
@@ -250,8 +250,8 @@ module fes_holly_texture (
             else if (perspective_state == BIT_SHIFT)
                 weighted[i] <= weighted[i] << bit_shift;
             if (perspective_state == PRODUCTS) begin
-                u_product[i] <= $signed({1'b0, weighted[i][58:41]}) * $signed(u[i]);
-                v_product[i] <= $signed({1'b0, weighted[i][58:41]}) * $signed(v[i]);
+                u_product[i] <= $signed({1'b0, weighted[i][58:35]}) * $signed(u[i]);
+                v_product[i] <= $signed({1'b0, weighted[i][58:35]}) * $signed(v[i]);
             end
         end
     end
@@ -278,13 +278,13 @@ module fes_holly_texture (
                 PARTIAL_SUM: begin
                     u_pair <= uv_sum_t'(u_product[0]) + uv_sum_t'(u_product[1]);
                     v_pair <= uv_sum_t'(v_product[0]) + uv_sum_t'(v_product[1]);
-                    weight_pair <= {2'b0, weighted[0][58:41]} + {2'b0, weighted[1][58:41]};
+                    weight_pair <= {2'b0, weighted[0][58:35]} + {2'b0, weighted[1][58:35]};
                     perspective_state <= SUM;
                 end
                 SUM: begin
                     u_sum <= u_pair + uv_sum_t'(u_product[2]);
                     v_sum <= v_pair + uv_sum_t'(v_product[2]);
-                    denominator <= weight_pair + {2'b0, weighted[2][58:41]};
+                    denominator <= weight_pair + {2'b0, weighted[2][58:35]};
                     perspective_state <= DIVIDE_LOAD;
                 end
                 DIVIDE_LOAD: begin

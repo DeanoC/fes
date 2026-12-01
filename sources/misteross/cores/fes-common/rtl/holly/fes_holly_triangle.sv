@@ -1,10 +1,10 @@
-// Generates covered fragments for one tile. Vertices use signed 12.4
+// Generates covered fragments for one tile. Vertices use signed 12.12
 // coordinates relative to the tile, with unsigned 24-bit reciprocal depth.
 module fes_holly_triangle (
     input  logic clk, reset,
     input  logic tri_valid,
     output logic tri_ready,
-    input  logic signed [2:0][15:0] tri_x, tri_y,
+    input  logic signed [2:0][23:0] tri_x, tri_y,
     input  logic [2:0][23:0] tri_depth,
     output logic fragment_valid,
     input  logic fragment_ready,
@@ -13,7 +13,7 @@ module fes_holly_triangle (
     output logic [34:0] triangle_area,
     output logic [2:0][34:0] fragment_weights
 );
-    typedef logic signed [34:0] edge_t;
+    typedef logic signed [38:0] edge_t;
     typedef logic signed [60:0] numerator_t;
     typedef logic signed [72:0] plane_t;
     typedef enum logic [3:0] {
@@ -22,17 +22,18 @@ module fes_holly_triangle (
     } state_t;
     state_t state;
 
-    logic signed [2:0][15:0] vx, vy;
+    logic signed [2:0][23:0] vx, vy;
     logic [2:0][23:0] vz;
-    logic signed [16:0] dx [3], dy [3], ox [3], oy [3];
-    logic signed [16:0] area_x, area_y;
-    (* multstyle = "dsp" *) logic signed [33:0] products_x [3], products_y [3];
-    (* multstyle = "dsp" *) logic signed [33:0] area_a, area_b;
+    logic signed [24:0] dx [3], dy [3], ox [3], oy [3];
+    logic signed [24:0] area_x, area_y;
+    (* multstyle = "dsp" *) logic signed [49:0] products_x [3], products_y [3];
+    (* multstyle = "dsp" *) logic signed [49:0] area_a, area_b;
+    typedef logic signed [50:0] setup_edge_t;
     edge_t area, edge_origin [3], edge_dx [3], edge_dy [3];
     logic [2:0] top_left, covered;
     edge_t edge_row [3], edge_value [3];
     logic [1:0] coefficient;
-    edge_t weight [3];
+    logic signed [34:0] weight [3];
     (* multstyle = "dsp" *) numerator_t depth_product [3];
     numerator_t depth_numerator;
 
@@ -44,7 +45,7 @@ module fes_holly_triangle (
     plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy, next_row_depth;
     logic advance, new_row;
 
-    assign triangle_area = area;
+    assign triangle_area = area[38:4];
     assign tri_ready = state == IDLE && !reset;
     assign fragment_valid = state == WALK && (&covered) && !reset;
     assign advance = state == WALK && (!fragment_valid || fragment_ready);
@@ -54,45 +55,45 @@ module fes_holly_triangle (
     assign fragment_depth = depth_value[72] ? 24'b0 :
                             (|depth_value[71:36] ? 24'hff_ffff : depth_value[35:12]);
     assign shifted_remainder = {remainder, quotient[72]};
-    assign trial_remainder = shifted_remainder - {1'b0, area};
+    assign trial_remainder = shifted_remainder - {1'b0, triangle_area};
     assign quotient_bit = !trial_remainder[35];
     assign signed_quotient = negative ? -plane_t'(quotient) : plane_t'(quotient);
 
     for (genvar i = 0; i < 3; ++i) begin : edges
         localparam int NEXT = (i + 1) % 3;
         localparam int OPPOSITE = (i + 2) % 3;
-        assign fragment_weights[OPPOSITE] = edge_value[i];
-        assign covered[i] = !edge_value[i][34] && (edge_value[i] != 0 || top_left[i]);
-        assign weight[i] = coefficient == 0 ? edge_origin[i] :
-                           coefficient == 1 ? edge_dx[i] : edge_dy[i];
+        assign fragment_weights[OPPOSITE] = edge_value[i][38:4];
+        assign covered[i] = !edge_value[i][38] && (edge_value[i] != 0 || top_left[i]);
+        assign weight[i] = coefficient == 0 ? edge_origin[i][38:4] :
+                           coefficient == 1 ? edge_dx[i][38:4] : edge_dy[i][38:4];
 
         always_ff @(posedge clk) begin
             if (state == EDGE_DELTA) begin
-                dx[i] <= 17'($signed(vx[NEXT])) - 17'($signed(vx[i]));
-                dy[i] <= 17'($signed(vy[NEXT])) - 17'($signed(vy[i]));
-                ox[i] <= 17'sd8 - 17'($signed(vx[i]));
-                oy[i] <= 17'sd8 - 17'($signed(vy[i]));
+                dx[i] <= 25'($signed(vx[NEXT])) - 25'($signed(vx[i]));
+                dy[i] <= 25'($signed(vy[NEXT])) - 25'($signed(vy[i]));
+                ox[i] <= 25'sd2048 - 25'($signed(vx[i]));
+                oy[i] <= 25'sd2048 - 25'($signed(vy[i]));
             end
             if (state == EDGE_PRODUCTS) begin
                 products_x[i] <= dx[i] * oy[i];
                 products_y[i] <= dy[i] * ox[i];
             end
             if (state == EDGE_COEFFICIENTS) begin
-                edge_origin[i] <= edge_t'(products_x[i]) - edge_t'(products_y[i]);
-                edge_dx[i] <= -(edge_t'(dy[i]) <<< 4);
-                edge_dy[i] <= edge_t'(dx[i]) <<< 4;
+                edge_origin[i] <= edge_t'((setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i])) >>> 12);
+                edge_dx[i] <= -edge_t'(dy[i]);
+                edge_dy[i] <= edge_t'(dx[i]);
                 // Y grows down; top and left edges include pixels on the edge.
                 top_left[i] <= dy[i] < 0 || (dy[i] == 0 && dx[i] > 0);
             end
             if (state == ORIENT) begin
-                if (area[34]) begin
+                if (area[38]) begin
                     edge_origin[i] <= -edge_origin[i];
                     edge_dx[i] <= -edge_dx[i];
                     edge_dy[i] <= -edge_dy[i];
                     top_left[i] <= !top_left[i];
                 end
-                edge_row[i] <= area[34] ? -edge_origin[i] : edge_origin[i];
-                edge_value[i] <= area[34] ? -edge_origin[i] : edge_origin[i];
+                edge_row[i] <= area[38] ? -edge_origin[i] : edge_origin[i];
+                edge_value[i] <= area[38] ? -edge_origin[i] : edge_origin[i];
             end
             if (state == DEPTH_PRODUCTS)
                 depth_product[i] <= weight[i] * $signed({1'b0, vz[OPPOSITE]});
@@ -109,16 +110,16 @@ module fes_holly_triangle (
 
     always_ff @(posedge clk) begin
         if (state == EDGE_DELTA) begin
-            area_x <= 17'($signed(vx[2])) - 17'($signed(vx[0]));
-            area_y <= 17'($signed(vy[2])) - 17'($signed(vy[0]));
+            area_x <= 25'($signed(vx[2])) - 25'($signed(vx[0]));
+            area_y <= 25'($signed(vy[2])) - 25'($signed(vy[0]));
         end
         if (state == EDGE_PRODUCTS) begin
             area_a <= dx[0] * area_y;
             area_b <= dy[0] * area_x;
         end
         if (state == EDGE_COEFFICIENTS)
-            area <= edge_t'(area_a) - edge_t'(area_b);
-        if (state == ORIENT && area[34])
+            area <= edge_t'((setup_edge_t'(area_a) - setup_edge_t'(area_b)) >>> 12);
+        if (state == ORIENT && area[38])
             area <= -area;
         if (state == DEPTH_SUM)
             depth_numerator <= depth_product[0] + depth_product[1] + depth_product[2];
@@ -175,7 +176,7 @@ module fes_holly_triangle (
                     coefficient <= 0;
                     fragment_x <= 0;
                     fragment_y <= 0;
-                    state <= area == 0 ? IDLE : DEPTH_PRODUCTS;
+                    state <= (area > -16 && area < 16) ? IDLE : DEPTH_PRODUCTS;
                 end
                 DEPTH_PRODUCTS: state <= DEPTH_SUM;
                 DEPTH_SUM: state <= DIVIDE_LOAD;

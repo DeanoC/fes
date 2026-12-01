@@ -66,10 +66,12 @@ module fes_holly_ta (
                               (words[2] & 32'hfff0_0000) == 32'h9490_0000;
     // 32-bit UV intensity or packed Gouraud polygons, direct 16-bit texels, modulate alpha,
     // source-alpha / inverse-source-alpha into the primary tile buffer.
-    assign texture_mode = list == 2 && ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a, 32'h0e}) &&
+    assign texture_mode = ((list == 2 && (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
+                            ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a, 32'h0e})) ||
+                           (list == 0 && (words[2] & 32'hfff8_1000) == 32'h2088_0000 &&
+                            (words[0] & 32'h0003_00ff) == 32'h0a)) &&
                           (words[1][31:29] inside {3'd4, 3'd6}) &&
                           words[1][28:27] <= 1 && !words[1][26] &&
-                          (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
                           words[2][14:13] <= 1 && words[2][7:6] == 3 &&
                           words[3][31:30] == 0 && words[3][29:27] <= 3'd2 &&
                           words[3][25:21] == 0;

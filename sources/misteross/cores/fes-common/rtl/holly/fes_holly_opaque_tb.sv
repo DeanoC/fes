@@ -9,7 +9,7 @@ module fes_holly_opaque_tb;
     logic [15:0] cmd_color, pixel_color;
     logic [23:0] clear_depth, pixel_depth;
     logic cmd_depth_equal = 0;
-    logic signed [2:0][15:0] tri_x, tri_y;
+    logic signed [2:0][23:0] tri_x, tri_y;
     logic [2:0][23:0] tri_depth;
     logic [39:0] reference_tile [32][32];
     int cycles = 0;
@@ -19,7 +19,7 @@ module fes_holly_opaque_tb;
     logic [2:1][31:0] tri_argb = '0;
     logic [2:0][23:0] tri_offset = '0;
     logic signed [2:0][17:0] tri_u = '0, tri_v = '0;
-    logic [67:0] material = '0;
+    logic [68:0] material = '0;
     logic texture_half_offset = 0, texture_ready = 0;
     logic [31:0] texture_data = '0;
     logic texture_invalidate = 0, texture_write = 0;
@@ -28,6 +28,7 @@ module fes_holly_opaque_tb;
     logic [28:0] texture_address;
     logic unused_texture;
     assign unused_texture = &{1'b0, texture_valid, texture_address};
+    wire [2:0][23:0] texture_depth = tri_depth;
     fes_holly_opaque dut (.*);
 
     typedef struct packed {
@@ -72,8 +73,8 @@ module fes_holly_opaque_tb;
         logic [23:0] z;
         int accepted_cycle;
 
-        tri_x = {c.x, b.x, a.x};
-        tri_y = {c.y, b.y, a.y};
+        tri_x = {c.x, 8'b0, b.x, 8'b0, a.x, 8'b0};
+        tri_y = {c.y, 8'b0, b.y, 8'b0, a.y, 8'b0};
         tri_depth = {c.z, b.z, a.z};
         cmd_color = color;
         command(1);
