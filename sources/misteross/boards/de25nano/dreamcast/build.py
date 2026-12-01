@@ -26,6 +26,14 @@ PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
 MENU_CONTROLLER = "fes_dreamcast_menu_controller"
+SCANOUT = "fes_dreamcast_scanout"
+VIDEO_READ = "fes_dreamcast_video_read"
+LIVE_VIDEO = {
+    "video_pixel_clk": ("input", ""), "video_vs": ("input", ""),
+    "video_stream_ready": ("input", ""),
+    "guest_video_select": ("output", ""), "guest_video_de": ("output", ""),
+    "guest_video_rgb": ("output", "[23:0]"),
+}
 GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
@@ -242,7 +250,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     return exposed_core, {**extras, **host, **media}
 
 
-def board_top(directory, core, extras, vendor, *, managed=False):
+def board_top(directory, core, extras, vendor, *, managed=False, live_video=False):
     emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
     lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
                             vendor["golden_top.v"]))
@@ -257,7 +265,8 @@ def board_top(directory, core, extras, vendor, *, managed=False):
     media = {name: spec for name, spec in extras.items() if name.startswith("gdrom_")}
     if media:
         media.update(gdrom_clk=("output", ""), gdrom_reset_n=("output", ""))
-    text = header(PROJECT, {**physical, **virtual, **media})
+    video = LIVE_VIDEO if live_video else {}
+    text = header(PROJECT, {**physical, **virtual, **media, **video})
     if not managed:
         text += "    wire ninit_done;\n    agilex_reset_release configuration_reset (.ninit_done(ninit_done));\n"
     text += """
@@ -326,6 +335,10 @@ def board_top(directory, core, extras, vendor, *, managed=False):
     if media:
         console_ports.update(pvr_reference_tick="pvr_reference_tick", rtc_tick="rtc_tick",
                              gpio_in="gpio_in", gpio_out="gpio_out", gpio_oe="gpio_oe")
+    if live_video:
+        for name in ("pvr_fb_read_control", "pvr_fb_read_size", "pvr_fb_read_address"):
+            text += wire(name, core[name])
+            console_ports[name] = name
     text += instance(SYSTEM, "console", {
         **console_ports,
         "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",
@@ -362,6 +375,42 @@ def board_top(directory, core, extras, vendor, *, managed=False):
             text += wire(signal, (direction, width))
             emif_ports[name] = signal
             cal_ports["axil_driver_" + field] = signal
+    if live_video:
+        # Keep the existing guest write channel and route only the AXI AR/R
+        # handshakes through the framebuffer reader's arbiter.
+        read_signals = {
+            "araddr": "memory_address", "arvalid": "memory_valid",
+            "arready": "memory_ready", "rvalid": "memory_response_valid",
+            "rready": "memory_response_ready",
+        }
+        for signal in read_signals:
+            net = "video_axi_" + signal
+            text += wire(net, extras["axi_" + signal])
+            emif_ports[axi_prefix + signal] = "{5'b0, " + net + "}" if signal == "araddr" else net
+        text += """\
+    wire video_read, video_ready, video_fault;
+    wire [22:4] video_address;
+    wire [127:0] video_pixels;
+    wire video_memory_reset = !fabric_reset_n || !controller_sync[1];
+"""
+        text += instance(VIDEO_READ, "video_read_port", {
+            "clk": "clk", "reset": "video_memory_reset",
+            "guest_address": "axi_araddr", "guest_valid": "axi_arvalid",
+            "guest_ready": "axi_arready", "guest_response_ready": "axi_rready",
+            "guest_response_valid": "axi_rvalid",
+            **{name: name for name in ("video_read", "video_address", "video_ready", "video_fault", "video_pixels")},
+            **{port: "video_axi_" + signal for signal, port in read_signals.items()},
+            "memory_last": "axi_rlast", "memory_response": "axi_rresp", "memory_data": "axi_rdata",
+        })
+        text += instance(SCANOUT, "scanout", {
+            "memory_clk": "clk", "memory_reset": "video_memory_reset",
+            "fb_enable": "pvr_fb_read_control[0]", "fb_depth": "pvr_fb_read_control[3:2]",
+            "fb_size": "pvr_fb_read_size[29:0]", "fb_address": "pvr_fb_read_address",
+            "memory_read": "video_read", "memory_address": "video_address",
+            "memory_ready": "video_ready", "memory_fault": "video_fault", "memory_pixels": "video_pixels",
+            "pixel_clk": "video_pixel_clk", "hdmi_vs": "video_vs", "pixel_stream_ready": "video_stream_ready",
+            "video_select": "guest_video_select", "video_de": "guest_video_de", "video_rgb": "guest_video_rgb",
+        })
     if len(cal_ports) != 22:
         raise ValueError(f"Unexpected calibration AXI-Lite port count {len(cal_ports)}")
     text += instance("dreamcast_emif_b", "memory", emif_ports)
@@ -374,7 +423,7 @@ def field_for_lite(name, prefix):
     return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
 
 
-def prepare(directory, archive, *, managed=False, board_gdrom=False):
+def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False):
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
@@ -421,11 +470,16 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False):
     (directory / "prepare-emif.tcl").write_text(script)
     shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
-                                  managed=managed)
+                                  managed=managed, live_video=live_video)
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
         for module in (GDROM, AICA_TRACE, MENU_CONTROLLER):
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(HERE / name, directory / name)
+    if live_video:
+        for module in (SCANOUT, VIDEO_READ):
             name = module + ".sv"
             files.append(name)
             shutil.copyfile(HERE / name, directory / name)

@@ -63,6 +63,10 @@ GDROM_WRAPPERS = {
     'dreamcast/fes_de25_dreamcast_system.sv': '269be460eca7aa0ce5c9f4bc4ec7fb382a6b43550a92f74be77c9ce547cb2387',
 }
 
+LIVE_VIDEO_WRAPPERS = {
+    'dreamcast/de25nano_dreamcast.sv': '244d28f7148df25541b449b08b005d26d5710ed8344ccabd8e014b22e7bb4076',
+}
+
 ROWS = (
     (BUS, '4', {GUEST + 'fabric_reset|sync_regs[0]', CONTROLLER + 'altera_reset_synchronizer_int_chain[1]',
                 FIFO + 'altera_reset_synchronizer_int_chain[1]', SENSE + 'din_s1'},
@@ -244,7 +248,8 @@ def bindings(directory):
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
-    sources = SOURCES | (GDROM_WRAPPERS if gdrom else {})
+    live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-720p-v1'
+    sources = SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {})
     for name, expected in sources.items():
         path = project / name
         require(path.is_file() and not path.is_symlink() and a.sha(path) == expected,
@@ -267,6 +272,9 @@ def bindings(directory):
         })
         from boards.de25nano.scanout import shared_resets
         shared_resets.verify(project.parent)
+    if live_video:
+        for name in ('fes_dreamcast_scanout.sv', 'fes_dreamcast_video_read.sv', 'live-video.sdc'):
+            board_inputs['dreamcast/' + name] = 'boards/de25nano/dreamcast/' + name
     for compiled, source in board_inputs.items():
         path = project / compiled
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),

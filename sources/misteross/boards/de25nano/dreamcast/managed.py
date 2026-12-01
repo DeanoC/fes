@@ -30,7 +30,7 @@ RESET_SDCS = (
 )
 
 
-def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False):
+def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False):
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
@@ -46,6 +46,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                                 holly_clock_hz=100000000, seed=seed)
     if gdrom:
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
+    if live_video:
+        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-720p-v1"
     return encode_build_record(with_identities(fields, root=ROOT))
 
 
@@ -116,11 +118,11 @@ def verify_gdrom_route(project, hps):
         raise ValueError("Dreamcast GD-ROM endpoint must attach directly to the clock bridge")
 
 
-def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False):
+def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
-    _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom)
+    _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -141,7 +143,24 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     top = scanout.replace_once(top_path.read_text(), "//`define ENABLE_LPDDR4B", "`define ENABLE_LPDDR4B")
     if gdrom:
         top = integrate_gdrom(scanout, hps, project, top, media)
-    sidecar = dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest", {name: name for name in ports | media})
+    video = {}
+    if live_video:
+        video = {
+            "video_pixel_clk": "scanout_pixel_clk", "video_vs": "scanout_vs",
+            "video_stream_ready": "scanout_stream_ready",
+        }
+        for name, spec in dreamcast.LIVE_VIDEO.items():
+            if spec[0] == "output":
+                video[name] = name
+        top = scanout.replace_once(top, "wire scanout_de, scanout_hs, scanout_vs;",
+                                  "wire scanout_de, scanout_hs, scanout_vs;\n" +
+                                  "".join(dreamcast.wire(name, dreamcast.LIVE_VIDEO[name])
+                                          for name in video if video[name] == name))
+        top = scanout.replace_once(top, ".video_rgb(scanout_rgb), .video_de(scanout_de),",
+                                  ".video_rgb(guest_video_select ? guest_video_rgb : scanout_rgb), "
+                                  ".video_de(guest_video_select ? guest_video_de : scanout_de),")
+    sidecar = dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest",
+                                  {**{name: name for name in ports | media}, **video})
     top_path.write_text(scanout.replace_once(top, "\nendmodule", "\n" + sidecar + "\nendmodule"))
     qsf_path = project / "golden_top.qsf"
     qsf = scanout.replace_once(qsf_path.read_text(), "set_global_assignment -name SEED 1\n",
@@ -163,6 +182,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if gdrom:
         shutil.copyfile(dreamcast.HERE / "gdrom-resets.sdc", local / "gdrom-resets.sdc")
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/gdrom-resets.sdc")
+    if live_video:
+        shutil.copyfile(dreamcast.HERE / "live-video.sdc", local / "live-video.sdc")
+        assignments.append("set_global_assignment -name SDC_FILE dreamcast/live-video.sdc")
     assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
     qsf_path.write_text(qsf + "\n" + "\n".join(assignments) + "\n")
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
@@ -189,10 +211,10 @@ def build(args, scanout, archive, output):
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
-        record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom)
+        record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video)
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
-                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record), gdrom=args.gdrom)
+                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record), gdrom=args.gdrom, live_video=args.live_video)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
@@ -222,13 +244,14 @@ def build(args, scanout, archive, output):
         if not timing["package_timing_admission"]:
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
-                build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom) != record):
+                build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
         manifest = tomllib.loads(menu.manifest(record, payload).decode())
         manifest["core"].update(name="FES Menu Display with Dreamcast Diagnostic",
-                                description="Managed DE25 MENU with a headless Dreamcast LPDDR4 readback diagnostic")
+                                description=("Managed DE25 MENU with live Dreamcast framebuffer scanout" if args.live_video else
+                                             "Managed DE25 MENU with a headless Dreamcast LPDDR4 readback diagnostic"))
         print(export_package(encode_manifest(manifest), payload, output / "packages"), flush=True)
 
 
@@ -242,7 +265,10 @@ def main():
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
+    parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     args = parser.parse_args()
+    if args.live_video and not args.gdrom:
+        parser.error("--live-video requires --gdrom for the guest display timing")
     if not 1 <= args.seed < 2**31:
         parser.error("the fitter seed must be a positive 32-bit signed integer")
     scanout = menu.scanout(ROOT)
@@ -251,7 +277,7 @@ def main():
         build(args, scanout, archive, output)
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
-        prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom)
+        prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video)
 
 
 if __name__ == "__main__":
