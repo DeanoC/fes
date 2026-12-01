@@ -1,0 +1,141 @@
+module fes_dreamcast_live_video_tb;
+    logic memory_clk = 0, pixel_clk = 0;
+    initial forever #5 memory_clk = !memory_clk;
+    initial forever #7 pixel_clk = !pixel_clk;
+
+    logic memory_reset = 1, fb_enable = 1;
+    logic [29:0] fb_size = 30'h00177d3f;
+    logic [23:0] fb_address = 0;
+    logic [10:0] h = 0;
+    logic [9:0] v = 10'd724;
+    wire hdmi_vs = v >= 10'd725 && v < 10'd730;
+    always @(posedge pixel_clk) begin
+        if (h == 11'd1649) begin
+            h <= 0;
+            v <= v == 10'd749 ? 10'd0 : v + 1'b1;
+        end else h <= h + 1'b1;
+    end
+
+    wire video_read, video_ready, video_fault, video_select, video_de;
+    wire [22:4] video_address;
+    wire [127:0] video_pixels;
+    wire [23:0] video_rgb;
+    wire [24:0] memory_address;
+    wire memory_valid, memory_response_ready;
+    reg memory_response_valid = 0;
+    reg [255:0] memory_data;
+    reg [3:0] memory_delay = 0;
+    wire memory_ready = memory_delay == 0 && !memory_response_valid;
+    wire guest_ready, guest_response_valid;
+    reg guest_outstanding = 0;
+    int guest_returns = 0;
+    always @(posedge memory_clk) begin
+        if (guest_ready) begin
+            assert (!guest_outstanding) else $fatal(1, "duplicate guest address acceptance");
+            guest_outstanding <= 1;
+        end
+        if (guest_response_valid) begin
+            assert (guest_outstanding && memory_data == {16{16'hdeaf}})
+                else $fatal(1, "guest did not receive its own read response");
+            guest_outstanding <= 0;
+            guest_returns <= guest_returns + 1;
+        end
+    end
+
+    fes_dreamcast_scanout scanout (
+        .memory_clk, .memory_reset, .fb_enable, .fb_depth(2'b01), .fb_size, .fb_address,
+        .memory_read(video_read), .memory_address(video_address), .memory_ready(video_ready),
+        .memory_fault(video_fault), .memory_pixels(video_pixels), .pixel_clk, .hdmi_vs,
+        .pixel_stream_ready(1'b1), .video_select, .video_de, .video_rgb
+    );
+    fes_dreamcast_video_read reader (
+        .clk(memory_clk), .reset(memory_reset), .guest_address(25'h1000020),
+        .guest_valid(!memory_reset && !guest_outstanding), .guest_response_ready(1'b1),
+        .guest_ready, .guest_response_valid, .video_read, .video_address, .video_ready,
+        .video_fault, .video_pixels, .memory_address, .memory_valid, .memory_response_ready,
+        .memory_ready, .memory_response_valid, .memory_last(1'b1), .memory_response(2'b00), .memory_data
+    );
+
+    function automatic logic [15:0] pattern(input int picture, x, y);
+        return {5'(x ^ (picture * 7)), 6'(y + (picture * 9)), 5'((x + y) ^ (picture * 11))};
+    endfunction
+
+    function automatic logic [255:0] physical_beat(input logic [24:0] address);
+        logic [255:0] beat;
+        int linear, picture, offset, pitch;
+        if (address == 25'h1000020) return {16{16'hdeaf}};
+        for (int p = 0; p < 16; p++) begin
+            // Alternate 32-bit words. Bits 1:0 within each word stay in order.
+            linear = (int'(address) >> 1) + ((p / 2) % 2) * 'h400000 + (p / 4) * 4 + (p % 2) * 2;
+            if (linear >= 'h600000) begin
+                picture = 1;
+                offset = linear - 'h600000;
+                pitch = 2560;
+            end else begin
+                picture = 0;
+                offset = linear;
+                pitch = 1280;
+            end
+            beat[p * 16+:16] = pattern(picture, (offset % pitch) / 2, offset / pitch);
+        end
+        return beat;
+    endfunction
+
+    always @(posedge memory_clk) begin
+        if (memory_valid && memory_ready) begin
+            memory_data <= physical_beat(memory_address);
+            memory_delay <= 4'd7;
+        end else if (memory_delay != 0) begin
+            memory_delay <= memory_delay - 1'b1;
+            if (memory_delay == 1) memory_response_valid <= 1;
+        end else if (memory_response_valid && memory_response_ready) memory_response_valid <= 0;
+    end
+
+    function automatic logic [23:0] expand(input logic [15:0] color);
+        return {color[15:11], color[15:13], color[10:5], color[10:9], color[4:0], color[4:2]};
+    endfunction
+
+    task automatic check_frame(input int picture);
+        logic [23:0] expected;
+        int pixels;
+        pixels = 0;
+        do @(negedge pixel_clk); while (h != 0 || v != 0 || !video_select);
+        do begin
+            assert (video_select && video_de == (h < 1280 && v < 720))
+                else $fatal(1, "HDMI raster disagrees at %0d,%0d", h, v);
+            if (h >= 320 && h < 960 && v >= 120 && v < (picture == 1 ? 596 : 600)) begin
+                expected = expand(pattern(picture, int'(h) - 320,
+                    picture == 1 ? (int'(v) - 120) / 2 : int'(v) - 120));
+                pixels++;
+            end else expected = 0;
+            assert (video_rgb == expected)
+                else $fatal(1, "frame %0d pixel %0d,%0d got %h expected %h", picture, h, v, video_rgb, expected);
+            if (picture == 0 && h == 40 && v == 230) begin
+                // Change the guest descriptor halfway through the displayed frame.
+                fb_address = 24'h600000;
+                fb_size = 30'h1413b53f;
+            end
+            @(negedge pixel_clk);
+        end while (h != 0 || v != 720);
+        assert (pixels == (picture == 1 ? 304640 : 307200))
+            else $fatal(1, "frame completed with %0d pixels", pixels);
+    endtask
+
+    initial begin
+        repeat (8) @(negedge memory_clk);
+        memory_reset = 0;
+        check_frame(0);
+        check_frame(1);
+        fb_enable = 0;
+        do @(negedge pixel_clk); while (h != 0 || v != 0);
+        assert (!video_select && video_rgb == 0) else $fatal(1, "disabled framebuffer still owned HDMI");
+        assert (guest_returns > 10000) else $fatal(1, "no contention on the memory port");
+        assert (!video_fault) else $fatal(1, "unexpected Bank B read fault");
+        $display("Dreamcast live HDMI progressive, frame-boundary flip, doubled field and guest arbitration PASS");
+        $finish;
+    end
+    initial begin
+        #100000000;
+        $fatal(1, "live scanout test timed out");
+    end
+endmodule

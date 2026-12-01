@@ -113,6 +113,26 @@ setup and hold reports to the fitted database. The review also checks the
 listed calibration and divider advisories against their compiled sources.
 Changed rows and unreviewed findings block package export.
 
+## Live HDMI diagnostic
+
+Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable
+the Dreamcast viewport in the managed 720p HDMI raster. The guest's RGB565
+framebuffer appears at its native 640-pixel width. The 480-line progressive
+layout is displayed directly. The BIOS's 238- or 240-line field is doubled
+vertically, with unused lines left black. The viewport samples the guest
+scanout base once per HDMI frame and uses two line buffers between the
+100 MHz memory and HDMI pixel clocks. A missed line blanks the remaining
+picture for that frame. The board keeps its existing HDMI transmitter
+configuration and uses idle MENU until an eligible guest framebuffer is
+available.
+
+The scanout uses a read-only client on the same Bank B AXI read channel as
+the guest. It alternates with guest reads under contention, keeps an
+accepted address stable, and decodes each beat into the selected linear
+VRAM bank. Guest writes retain their original path. Run
+`make test-live-video` for the two-clock test of progressive output, a
+framebuffer flip, the doubled field, and interleaved VRAM words.
+
 ## Headless GDI boot
 
 Set `MANAGED_GDROM=1` for an opt-in managed diagnostic with a read-only

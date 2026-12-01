@@ -5,6 +5,7 @@ VENDOR_ARCHIVE ?= /data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.z
 MANAGED_PACKAGE ?= 0
 MANAGED_SEED ?= 1
 MANAGED_GDROM ?= 0
+MANAGED_LIVE_VIDEO ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
 BUILD_DIR ?= ../../../../../out/de25-dreamcast
@@ -13,7 +14,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-gdrom-mailbox gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-gdrom-mailbox test-live-video gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -31,7 +32,14 @@ fit-managed:
 		--label de25-dreamcast-managed --cap-minutes 35 -- \
 		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
-		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom)
+		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
+		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video)
+
+test-live-video:
+	mkdir -p "$(BUILD)/live-video"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_live_video_tb \
+		--Mdir "$(BUILD)/live-video" fes_dreamcast_scanout.sv fes_dreamcast_video_read.sv fes_dreamcast_live_video_tb.sv
+	"$(BUILD)/live-video/Vfes_dreamcast_live_video_tb"
 
 test-gdrom-mailbox:
 	mkdir -p "$(BUILD)/gdrom-mailbox"
