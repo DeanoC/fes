@@ -1364,7 +1364,12 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // The forms the backend answers directly. FRNDINT, FSCALE, FXTRACT, FPREM
     // and FPREM1 run on the transcendental engine, which drives the backend
     // itself (#2027 slice 6).
-    assign bk_req_valid = seq == A_OP && bk_form;
+    logic bk_setup_arith;
+    // The usual finite add/subtract/multiply can offer its captured
+    // operands during setup. A missed handshake proceeds through A_OP.
+    assign bk_setup_arith = seq == A_SETUP && cur == X87_ARITH
+                          && !sp_hit && ca == C_NORM && cb == C_NORM;
+    assign bk_req_valid = (seq == A_OP && bk_form) || bk_setup_arith;
     // How many operations of each kind the backend has been offered and has
     // taken. Nothing reads these in hardware, so synthesis removes them; the
     // `verilator public_flat_rd` attribute is what lets a bench read them, and
@@ -2238,7 +2243,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             sh_ret <= A_PNB;
                             seq <= S_SHIFT;
                         end else
-                            seq <= A_OP;
+                            seq <= bk_setup_arith && bk_req_ready ? B_WAIT : A_OP;
                     end
                 end
                 // pa's pre-normalising shift has run; pb may need one too.
