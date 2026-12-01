@@ -8,6 +8,7 @@ module fes_dreamcast_scanout (
     input  logic [23:0] fb_address,
     output logic memory_read,
     output logic [22:4] memory_address,
+    output logic [6:0] memory_beats_after_first,
     input  logic memory_ready, memory_fault,
     input  logic [127:0] memory_pixels,
     input  logic pixel_clk, hdmi_vs, pixel_stream_ready,
@@ -54,6 +55,7 @@ module fes_dreamcast_scanout (
 
     assign memory_read = loading && line_has_source && !memory_reset;
     assign memory_address = beat_address;
+    assign memory_beats_after_first = LAST_BEAT - write_beat;
 
     // Banks are written only after the pixel side requests a replacement,
     // and acknowledged only after the last write crosses the RAM port.

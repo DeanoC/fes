@@ -379,17 +379,18 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         # Keep the existing guest write channel and route only the AXI AR/R
         # handshakes through the framebuffer reader's arbiter.
         read_signals = {
-            "araddr": "memory_address", "arvalid": "memory_valid",
+            "araddr": "memory_address", "arlen": "memory_length", "arvalid": "memory_valid",
             "arready": "memory_ready", "rvalid": "memory_response_valid",
             "rready": "memory_response_ready",
         }
         for signal in read_signals:
             net = "video_axi_" + signal
-            text += wire(net, extras["axi_" + signal])
+            text += wire(net, emif[axi_prefix + signal] if signal == "arlen" else extras["axi_" + signal])
             emif_ports[axi_prefix + signal] = "{5'b0, " + net + "}" if signal == "araddr" else net
         text += """\
     wire video_read, video_ready, video_fault;
     wire [22:4] video_address;
+    wire [6:0] video_beats_after_first;
     wire [127:0] video_pixels;
     wire video_memory_reset = !fabric_reset_n || !controller_sync[1];
 """
@@ -398,7 +399,7 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
             "guest_address": "axi_araddr", "guest_valid": "axi_arvalid",
             "guest_ready": "axi_arready", "guest_response_ready": "axi_rready",
             "guest_response_valid": "axi_rvalid",
-            **{name: name for name in ("video_read", "video_address", "video_ready", "video_fault", "video_pixels")},
+            **{name: name for name in ("video_read", "video_address", "video_beats_after_first", "video_ready", "video_fault", "video_pixels")},
             **{port: "video_axi_" + signal for signal, port in read_signals.items()},
             "memory_last": "axi_rlast", "memory_response": "axi_rresp", "memory_data": "axi_rdata",
         })
@@ -407,6 +408,7 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
             "fb_enable": "pvr_fb_read_control[0]", "fb_depth": "pvr_fb_read_control[3:2]",
             "fb_size": "pvr_fb_read_size[29:0]", "fb_address": "pvr_fb_read_address",
             "memory_read": "video_read", "memory_address": "video_address",
+            "memory_beats_after_first": "video_beats_after_first",
             "memory_ready": "video_ready", "memory_fault": "video_fault", "memory_pixels": "video_pixels",
             "pixel_clk": "video_pixel_clk", "hdmi_vs": "video_vs", "pixel_stream_ready": "video_stream_ready",
             "video_select": "guest_video_select", "video_de": "guest_video_de", "video_rgb": "guest_video_rgb",
