@@ -1,4 +1,4 @@
-# ZX81 family game corpus (proposal)
+# ZX81 family game corpus
 
 Status: **approved** as written on 30 November 2026
 ([#2329 comment](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290365195)), with the
@@ -65,12 +65,17 @@ their source pages and `PROVENANCE.json`. A free download is not a grant to
 redistribute, so nothing is committed: no media, no ROM, no frame. The run
 record pins each media file by SHA-256, as the Spectrum and C64 records do.
 
-Each run also binds the board and EightyOne to one ROM by digest:
+Each run also records which ROM the board and EightyOne each ran:
 
-- **DE25.** The open ROM is built from GPL source in this repository, so its
-  SHA-256 goes in `kit-runs.json`. It is the `rom_sha256` the package's
-  build writes to its `firmware.json` (`boards/de25nano/zx81/firmware.py`),
-  and the image EightyOne loads must hash the same.
+- **DE25.** The board runs the open ROM, built from GPL source in this
+  repository, so its SHA-256 goes in `kit-runs.json`. It is the `rom_sha256`
+  the package's build writes to its `firmware.json`
+  (`boards/de25nano/zx81/firmware.py`). EightyOne runs the model's Sinclair or
+  Timex ROM (see the [amendment](#amendment-1-december-2026-reference-rom)),
+  which is not committed and whose hash is not published. The private
+  evidence on Powerboat keeps the digest of the file EightyOne loaded.
+  `kit-runs.json` names the two ROMs as distinct, by model, and says where
+  that evidence is. They are not expected to be equal.
 - **DE10.** The user's ROM is not committed and its hash is not published.
   The private evidence on Powerboat keeps the DE10 launch's ROM-link receipt
   digest and the digest of the file EightyOne loaded. `kit-runs.json`
@@ -131,16 +136,14 @@ LOAD the saved tape, `LIST`). No corpus title saves to tape.
 
 The reference emulator is **EightyOne** (Windows; run under Wine on a host
 that is not the kit). Each case runs in EightyOne with the same media and the
-same ROM the board's package runs:
+model's Sinclair or Timex ROM, from the same private `~/roms` store HILQ uses,
+for both boards. On DE10 that is the ROM the board's package runs too. On DE25
+the board runs the FES open ROM instead; the
+[amendment](#amendment-1-december-2026-reference-rom) says why EightyOne
+cannot run the open ROM.
 
-- for a **DE10** run, the user's Sinclair or Timex ROM, from the same private
-  `~/roms` store HILQ uses;
-- for a **DE25** run, the FES open ROM: `build_zx81_openrom.py --model zx81`
-  (or `zx80`), the 8 or 4 KiB image the DE25 package links.
-
-Comparing each board with the emulator on its own ROM keeps a ROM difference
-apart from a machine difference. An open-ROM run that fails where the Sinclair
-ROM run passes is an open ROM finding against `cores/fes-zx81/openrom*`, not a
+On DE25 the reference therefore includes a ROM difference. An open-ROM run
+that fails where the Sinclair ROM run passes is an open ROM finding against `cores/fes-zx81/openrom*`, not a
 core defect. It still blocks the DE25 cell.
 
 EightyOne settings per model:
@@ -201,18 +204,19 @@ glyphs are the same), so a cell is compared by its character code, not by its
 (`$1E00` on the ZX81, `$0E00` on the ZX80), and inverse codes stay apart from
 normal ones. The 95% rule for static screens applies to codes.
 
-**First kit run, 1 December 2026.** On Kit D25, Z1–Z4 failed: 1K Tetris and
-Slicer load on the open ROM but don't run, while EightyOne runs both on the
-Sinclair ROM. Z6 matched EightyOne in both runs. Z5 needs a rerun after a
-capture-tool fix. The ZX81 family stays `sealed` until
-[#2527](https://github.com/DeanoC/fes/issues/2527) is resolved.
+The first Kit D25 run found an open-ROM blocker, tracked in
+[#2527](https://github.com/DeanoC/fes/issues/2527). Its results go in a dated
+validation record when the corpus is rerun, not in this plan.
 
 ## Comparison and pass rule
 
 The ZX81 picture is 32×24 character cells of 8×8 pixels, black on white. Each
-compared frame is reduced to that grid from the HDMI capture. A cell matches
-when its 64 pixels match after thresholding. Inverse characters are kept apart
-from normal ones. No brightness or "not black" check is used. Comparisons are
+compared frame is reduced to that grid from the HDMI capture or the
+EightyOne display. After thresholding, each cell is decoded to its character
+code with the character set of the ROM that drew it (`$1E00` on the ZX81, `$0E00`
+on the ZX80), and a cell matches when the codes are equal. The Sinclair and
+open character sets differ, so pixels are not compared. Inverse codes are kept
+apart from normal ones. No brightness or "not black" check is used. Comparisons are
 by game state, as in the other corpora:
 
 - the screens reached (front end, level, game over);
