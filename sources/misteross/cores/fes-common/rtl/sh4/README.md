@@ -169,7 +169,7 @@ FSCA uses the low 16 bits of FPUL as a fraction of a revolution. It
 interpolates one quarter-wave table for both sine and cosine and commits
 the register pair together. The high 27 bits of each ROM word hold
 the sample rounded from `2^26 * sin(pi * i / 2048)`. The low 17 bits hold
-the difference to the next rounded sample.
+the difference to the next rounded sample. A phase-dependent quadratic correction accounts for the curvature between samples before the final binary32 rounding.
 
 The arithmetic supports nearest-even and toward-zero rounding, FPSCR
 denormal handling, and the SH-4 NaN encodings. An arithmetic exception
@@ -845,8 +845,8 @@ BIOS_SAVE=menu.sav BIOS_SAVE_FRAME=171 BIOS_FRAMES=171 ./Vfes_de25_dreamcast_sys
 BIOS_RESTORE=menu.sav BIOS_FRAMES=0 BIOS_FRAME_OUT=resumed BIOS_SCENE_OUT=scene ./Vfes_de25_dreamcast_system "$rom" 7500000000
 ```
 
-The cycle limit and frame numbers are absolute, including on restore.
-Use the same simulator binary, BIOS, disc contents and controller connection.
+The cycle limit and frame numbers are absolute, including on restore. With `BIOS_APP_BINARY`, frame numbers count completed application renders. The board GD-ROM model saves at the first complete HPS poll boundary after the selected frame.
+Use the same simulator binary, BIOS, disc contents, application and controller connection.
 The pad samples its external button file during resumed play, so repeat
 any input that happened after the checkpoint when comparing runs.
 The save includes guest RAM, flash, VRAM, host devices and in-flight RTL

@@ -740,12 +740,6 @@ int main(int argc, char** argv) {
     };
     uint64_t cycle = 0;
 #if FES_BIOS_AXI_VRAM
-#if FES_BIOS_BOARD_GDROM
-    if (std::getenv("BIOS_SAVE") || std::getenv("BIOS_RESTORE")) {
-        std::fputs("Mailbox simulation does not serialize in-flight host polls\n", stderr);
-        return 2;
-    }
-#else
     const char* save_path = std::getenv("BIOS_SAVE");
     const char* load_path = std::getenv("BIOS_RESTORE");
     unsigned save_frame = 0;
@@ -758,21 +752,31 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    std::array<uint64_t, 4> identity{};
+    std::array<uint64_t, 6> identity{};
     if (save_path || load_path) {
         identity = {checkpoint_file_hash("/proc/self/exe"), checkpoint_hash(rom.data(), rom.size()),
-                    gdrom.media_identity(checkpoint_file_hash), uint64_t(std::getenv("BIOS_MAPLE_BUTTONS") != nullptr)};
+#if FES_BIOS_BOARD_GDROM
+                    media.media_identity(checkpoint_file_hash),
+#else
+                    gdrom.media_identity(checkpoint_file_hash),
+#endif
+                    uint64_t(std::getenv("BIOS_MAPLE_BUTTONS") != nullptr),
+                    uint64_t(app_binary != nullptr), checkpoint_hash(expected_payload.data(), expected_payload.size())};
     }
     auto host_state = [&](auto& archive) {
         archive(cycle, frames, application_frames, retired, last_retired, rtc_phase, aica_phase, pvr_phase,
-                read_pending, read_word, payload_entered, ram, flash);
+                read_pending, read_word, payload_entered, display_address, ram, flash);
         axi_vram.checkpoint(archive);
         pvr_memory.checkpoint(archive);
         holly_output.checkpoint(archive);
+#if FES_BIOS_BOARD_GDROM
+        media.checkpoint(archive);
+#else
         aica.checkpoint(archive);
         modem.checkpoint(archive);
-        pad.checkpoint(archive);
         gdrom.checkpoint(archive);
+#endif
+        pad.checkpoint(archive);
         scene.checkpoint(archive);
     };
     if (load_path) {
@@ -782,7 +786,7 @@ int main(int argc, char** argv) {
         decltype(identity) saved{};
         reader(saved);
         if (saved != identity) {
-            std::fputs("Checkpoint executable, BIOS, disc or controller configuration differs\n", stderr);
+            std::fputs("Checkpoint simulator, BIOS, disc, application or controller configuration differs\n", stderr);
             return 2;
         }
         host_state(reader);
@@ -791,10 +795,10 @@ int main(int argc, char** argv) {
         std::printf("Restored after frame %u at cycle %" PRIu64 "\n", frames, cycle);
     }
 #endif
-#endif
-    auto tick = [&]() -> int {
-#if FES_BIOS_AXI_VRAM && !FES_BIOS_BOARD_GDROM
-        if (save_path && frames == save_frame) {
+    auto frame_boundary = [&]() -> int {
+        const unsigned completed = app_binary ? application_frames : frames;
+#if FES_BIOS_AXI_VRAM
+        if (save_path && completed == save_frame) {
             const std::string temporary = std::string(save_path) + "." + std::to_string(::getpid()) + ".tmp";
             SaveHost writer;
             writer.stream.open(temporary);
@@ -808,7 +812,9 @@ int main(int argc, char** argv) {
             save_path = nullptr;
         }
 #endif
-        if (frame_limit && (app_binary ? application_frames : frames) >= frame_limit) return 0;
+        return frame_limit && completed >= frame_limit ? 0 : -1;
+    };
+    auto tick = [&]() -> int {
         if (cycle && cycle % 10000000 == 0)
             report(cycle);
 
@@ -1078,8 +1084,12 @@ int main(int argc, char** argv) {
         }
     } registers{cpu, edge};
     try {
-        if (registers.read(media.Id) != media.id) return 3;
+        // A restored snapshot resumes immediately before a new poll. An
+        // extra ID read here would advance the machine by a bus edge.
+        if (!load_path && registers.read(media.Id) != media.id) return 3;
         while (cycle < limit) {
+            const int boundary = frame_boundary();
+            if (boundary >= 0) return boundary;
             if (!media.poll(registers, cycle)) { report(cycle); return 3; }
             for (unsigned idle = 0; idle < 16; ++idle) edge();
         }
@@ -1088,6 +1098,8 @@ int main(int argc, char** argv) {
     }
 #else
     while (cycle < limit) {
+        const int boundary = frame_boundary();
+        if (boundary >= 0) return boundary;
         const int result = tick();
         if (result >= 0) return result;
     }

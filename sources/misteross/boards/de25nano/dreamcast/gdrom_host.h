@@ -22,6 +22,19 @@ public:
         return drive_.mount(path);
     }
 
+    template<class Hash> uint64_t media_identity(Hash hash) const {
+        return drive_.media_identity(hash);
+    }
+
+    // Called between complete host polls. Pending hardware DMA words have
+    // a corresponding issued/consumed position in the host drive state.
+    template<class Archive> void checkpoint(Archive& archive) {
+        archive(sample_, epoch_, consumed_, irq_, issued_);
+        drive_.checkpoint(archive);
+        aica_.checkpoint(archive);
+        modem_.checkpoint(archive);
+    }
+
     template<class Io> bool poll(Io& io, uint64_t cycle) {
         const uint32_t status = io.read(Status);
         const uint32_t epoch = status & 0xffff0000;
