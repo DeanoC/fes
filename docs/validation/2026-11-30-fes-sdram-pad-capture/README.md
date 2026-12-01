@@ -3,7 +3,7 @@
 Tracker: [#2451](https://github.com/DeanoC/fes/issues/2451). Slice 1 of
 [the capture plan](../2026-11-30-fes-sdram-io-window/capture-plan.md);
 Deano started it on 30 November 2026. Builds on #2515 (the pin-window
-script and record), whose branch this one is cut from.
+script and record, merged).
 
 ## Stage A: every SDRAM register in its pad
 
