@@ -96,12 +96,14 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
-    exposed_core = {name: spec for name, spec in core.items() if name not in ("trace_c2dma", "trace_render")}
+    exposed_core = {name: spec for name, spec in core.items() if name not in ("trace_c2dma", "trace_render", "framebuffer_write", "framebuffer_row_end")}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
     text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
+    for name in ("framebuffer_write", "framebuffer_row_end"):
+        text += wire(name, core[name])
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
     text += """
@@ -253,6 +255,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     text += instance(AXI, "vram", {
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
         "memory_ready": "memory_ready",
+        "framebuffer_write": "framebuffer_write", "framebuffer_row_end": "framebuffer_row_end",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
@@ -370,7 +373,7 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
     lite_prefix = PREFIX + "s0_axi4lite_"
     addr_constants = {"awaddr": "{5'b0, axi_awaddr}", "araddr": "{5'b0, axi_araddr}",
                       "awsize": "3'd5", "arsize": "3'd5", "awburst": "2'b01",
-                      "arburst": "2'b01", "wlast": "1'b1"}
+                      "arburst": "2'b01"}
     emif_ports = {"fabric100_clk": "clk", "control50_clk": "CLOCK0_50",
                   "reset_reset_n": "fabric_reset_n",
                   lite_prefix + "reset_n_reset_n": "calibration_reset_n",

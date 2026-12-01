@@ -14,7 +14,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-gdrom-mailbox test-live-video gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-gdrom-mailbox test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -34,6 +34,12 @@ fit-managed:
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
 		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
 		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video)
+
+test-frameburst:
+	mkdir -p "$(BUILD)/frameburst"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_frameburst_tb \
+		--Mdir "$(BUILD)/frameburst" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_frameburst_tb.sv
+	"$(BUILD)/frameburst/Vfes_dreamcast_frameburst_tb"
 
 test-live-video:
 	mkdir -p "$(BUILD)/live-video"

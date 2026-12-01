@@ -5,7 +5,7 @@ module fes_holly_framebuffer_tb;
     logic reset = 1, reg_valid = 0, frame_begin = 0, frame_end = 0;
     logic [6:0] reg_word;
     logic [25:0] reg_data;
-    logic frame_done, pixel_ready, write_valid;
+    logic frame_done, pixel_ready, write_valid, unused_row_end;
     logic pixel_valid = 0, write_ready = 0;
     logic [9:0] pixel_x;
     logic [8:0] pixel_y;
@@ -14,7 +14,7 @@ module fes_holly_framebuffer_tb;
     logic [3:0] write_mask;
     logic [31:0] write_data;
 
-    fes_holly_framebuffer dut (.*);
+    fes_holly_framebuffer dut (.write_row_end(unused_row_end), .*);
 
     task automatic config_write(logic [6:0] word_index, logic [25:0] value);
         reg_valid = 1;

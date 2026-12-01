@@ -1,0 +1,122 @@
+// Exercise the board adapter directly, independently backpressuring AW, W and B.
+module fes_dreamcast_frameburst_tb;
+    bit clk, reset, valid, row_end, fb, writing = 1, loader_valid;
+    always #5 clk <= !clk;
+    logic [28:0] address;
+    logic [3:0] mask;
+    logic [31:0] data, read_data;
+    logic ready, fault, awvalid, wvalid, wlast, bready, arvalid, rready;
+    logic [24:0] awaddr, araddr;
+    logic [7:0] awlen;
+    logic [255:0] wdata;
+    logic [31:0] wstrb;
+    bit awready, wready, bvalid, rvalid;
+    logic loader_started, loader_ready, idle;
+    logic unused_sys_ready, unused_sys_rvalid;
+    logic [31:0] unused_sys_data;
+    fes_dreamcast_vram_axi dut (
+        .clk, .reset, .memory_ready(1'b1), .valid, .write(writing),
+        .framebuffer_write(fb), .framebuffer_row_end(row_end), .address, .mask,
+        .wdata(data), .ready, .fault, .rdata(read_data),
+        .sys_valid(1'b0), .sys_ram(1'b0), .sys_flash(1'b0), .sys_address('0),
+        .sys_mask('0), .sys_wdata('0), .sys_ready(unused_sys_ready),
+        .sys_rvalid(unused_sys_rvalid), .sys_rdata(unused_sys_data),
+        .loader_valid, .loader_write(1'b0), .loader_word('0), .loader_mask('0),
+        .loader_wdata('0), .loader_started, .loader_ready, .idle,
+        .axi_awaddr(awaddr), .axi_awlen(awlen), .axi_araddr(araddr), .axi_awvalid(awvalid),
+        .axi_arvalid(arvalid), .axi_wvalid(wvalid), .axi_wlast(wlast), .axi_awready(awready),
+        .axi_arready(1'b1), .axi_wready(wready), .axi_wdata(wdata), .axi_wstrb(wstrb),
+        .axi_bvalid(bvalid), .axi_rvalid(rvalid), .axi_rlast(1'b1), .axi_bresp('0),
+        .axi_rresp('0), .axi_rdata({8{32'hcafe1234}}), .axi_bready(bready), .axi_rready(rready)
+    );
+
+    task automatic pixel(input bit bank, input int x, input bit last);
+        logic [15:0] color;
+        color = 16'hd000 + 16'(x);
+        address = 29'h05000000 + (bank ? 29'h400000 : 0) + 29'((x & ~1)*2);
+        data = {2{color}};
+        mask = x[0] ? 4'b1100 : 4'b0011;
+        valid = 1;
+        fb = 1;
+        row_end = last;
+        do @(posedge clk); while (!ready);
+        @(negedge clk);
+        valid = 0;
+    endtask
+
+    task automatic burst(input bit bank, input int first, last, input bit data_first);
+        int lo, hi;
+        lo = first / 8;
+        hi = last / 8;
+        wait (awvalid && wvalid);
+        assert (awaddr == 25'(32*lo) && awlen == 8'(hi-lo));
+        if (!data_first) begin
+            @(negedge clk); awready = 1;
+            @(negedge clk); awready = 0;
+        end
+        for (int beat=lo; beat<=hi; beat++) begin
+            logic [31:0] expected;
+            expected = 0;
+            for (int i=0; i<8; i++) begin
+                int x, lane;
+                x = beat*8+i;
+                lane = (i/2)*8 + (bank ? 4 : 0) + (i%2)*2;
+                if (x >= first && x <= last) begin
+                    expected[lane+:2] = 2'b11;
+                    assert (wdata[lane*8+:16] == 16'hd000 + 16'(x));
+                end
+            end
+            repeat (2) @(posedge clk);
+            assert (wvalid && wstrb == expected && wlast == (beat == hi));
+            @(negedge clk); wready = 1;
+            @(negedge clk); wready = 0;
+        end
+        if (data_first) begin
+            assert (awvalid && awaddr == 25'(32*lo) && awlen == 8'(hi-lo));
+            awready = 1;
+            @(negedge clk); awready = 0;
+        end
+        repeat (3) begin
+            @(posedge clk);
+            assert (!ready && !loader_started && !loader_ready && !arvalid);
+        end
+        @(negedge clk); bvalid = 1;
+        @(posedge clk); assert (bready);
+        @(negedge clk); bvalid = 0;
+    endtask
+
+    initial begin
+        reset = 1;
+        repeat (2) @(negedge clk);
+        reset = 0;
+        // Full row, then an unaligned clipped row crossing a 128-byte AXI group.
+        fork
+            begin
+                for (int i=0; i<32; i++) pixel(0,i,i==31);
+                for (int i=29; i<=38; i++) pixel(1,i,i==38);
+                pixel(0,2,0);
+                // A loader read through the alias must wait for the partial row.
+                loader_valid = 1;
+                do @(posedge clk); while (!loader_started);
+                do @(posedge clk); while (!arvalid);
+                assert (araddr == 0);
+                @(negedge clk); rvalid = 1;
+                @(posedge clk); assert (rready);
+                @(negedge clk); rvalid = 0;
+                wait (loader_ready);
+                assert (read_data == 32'hcafe1234 && !fault);
+                @(negedge clk); loader_valid = 0;
+            end
+            begin
+                burst(0,0,31,1);
+                burst(1,29,31,0);
+                burst(1,32,38,1);
+                burst(0,2,2,0);
+            end
+        join
+        @(negedge clk); assert (idle);
+        $display("PASS framebuffer AXI tile bursts, clipped strobes, alias fence and independent channels");
+        $finish;
+    end
+    initial #100000 $fatal(1,"framebuffer burst timeout");
+endmodule

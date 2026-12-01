@@ -12,7 +12,7 @@ module fes_holly_framebuffer (
     input  logic [9:0] pixel_x,
     input  logic [8:0] pixel_y,
     input  logic [15:0] pixel_color,
-    output logic write_valid,
+    output logic write_valid, write_row_end,
     input  logic write_ready,
     output logic [28:0] write_address,
     output logic [3:0] write_mask,
@@ -75,6 +75,7 @@ module fes_holly_framebuffer (
             case (state)
                 EMPTY: if (pixel_valid && inside_clip) begin
                     row_words <= pixel_y * active.stride;
+                    write_row_end <= (&pixel_x[4:0]) || pixel_x == active.x_max;
                     x <= pixel_x;
                     color <= pixel_color;
                     state <= OFFSET;

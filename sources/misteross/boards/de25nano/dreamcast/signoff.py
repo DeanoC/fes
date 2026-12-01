@@ -40,8 +40,8 @@ REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv'}
 # DIVIDE_LOAD initializes the divider and captures its sign on a clock edge.
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
-    'dreamcast/de25nano_dreamcast.sv': '640bfe2671e927c12719eb075ee4af6f919f19980d037b0371d943f464d8a115',
-    'dreamcast/fes_de25_dreamcast_system.sv': 'fb7c961a0a108d0dff0d614c2dc08236aaf601c395b9f1fbbeae046897ec5b19',
+    'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
+    'dreamcast/fes_de25_dreamcast_system.sv': '76e3cf2dd1de5a19323b648d6a3334ff3e1ccee46eba698fa7ef40ef86cc0d14',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': 'fc0edef80ec47b8b5544abcf5e098de630232201dce3b227c1d5f6cccf0fddb5',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
@@ -59,12 +59,12 @@ SOURCES = {
         '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
 }
 GDROM_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '04681fc51ad0ee38372a6ead73c887f2847039a27efa531ae5b4935b26e07d23',
-    'dreamcast/fes_de25_dreamcast_system.sv': '837003e67f7483a4348d46130fe2e10413633eccb206a0551d99e4508f4010a1',
+    'dreamcast/de25nano_dreamcast.sv': '2c2a0cf5a024d1282bd446cdcf86692c9649ebaa004dca6d2a6f81edd516e264',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'f7a82f510a62572fa890db8a2516be6d0f7856f38393cf3879c95c484a4fba7a',
 }
 
 LIVE_VIDEO_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '5d0e8b2a17100c7fb3408f3f09f764f2a9e43920c3436ef2825b5964541398d9',
+    'dreamcast/de25nano_dreamcast.sv': 'a98044eba917430ce5422f45f3fdf74e919c9989af1206a536a5c99abc7192e0',
 }
 
 ROWS = (

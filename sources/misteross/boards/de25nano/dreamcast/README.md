@@ -14,10 +14,14 @@ tables honor byte strobes. Fog entries store the low 16 bits and read back
 with zero in the upper halfword. The same endpoint serves the Area-0 mirror
 and PVR DMA.
 
-The adapter issues one aligned 256-bit AXI beat per PVR request. It preserves
-the byte strobes, handles independent address and data handshakes, and
-completes a write after the AXI write response. It reports AXI errors through
-a sticky fault. The FPGA-only board diagnostic uses the pinned Terasic B
+Holly framebuffer writes accumulate in a 32-pixel tile-row buffer. The AXI
+master emits one to four incrementing 256-bit beats, with byte strobes for
+the selected VRAM bank and clipped pixels. A row crossing a 128-byte physical
+group splits at the boundary. The last pixel of each row waits for the write
+response. A competing VRAM access or loader request first drains pending
+pixels. A quiet partial row also drains after 16 idle clocks. Other PVR
+requests use single aligned beats. The adapter handles independent address
+and data handshakes and reports AXI errors through a sticky fault. The FPGA-only board diagnostic uses the pinned Terasic B
 pin map, EMIF memory and PHY settings, and calibration sequence. An I/O PLL
 drives the SH-4 core at 200 MHz and Holly, the external bus, and the AXI
 user port at 100 MHz from CLOCK0_50. The board loader configuration uses

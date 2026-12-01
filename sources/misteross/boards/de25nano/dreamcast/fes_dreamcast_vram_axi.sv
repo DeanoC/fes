@@ -1,8 +1,8 @@
-// Shared Dreamcast system memory and VRAM in FPGA-side LPDDR4. Every AXI
-// transaction transfers one aligned 256-bit beat, with byte strobes for writes.
+// Shared Dreamcast memory in FPGA-side LPDDR4. Pack framebuffer tile rows
+// into AXI bursts of up to four physically interleaved 256-bit beats.
 module fes_dreamcast_vram_axi (
     input  logic clk, reset, memory_ready,
-    input  logic valid, write,
+    input  logic valid, write, framebuffer_write, framebuffer_row_end,
     input  logic [28:0] address,
     input  logic [3:0] mask,
     input  logic [31:0] wdata,
@@ -22,6 +22,8 @@ module fes_dreamcast_vram_axi (
     output logic [24:0] axi_awaddr, axi_araddr,
     output logic axi_awvalid, axi_arvalid, axi_wvalid,
     input  logic axi_awready, axi_arready, axi_wready,
+    output logic [7:0] axi_awlen,
+    output logic axi_wlast,
     output logic [255:0] axi_wdata,
     output logic [31:0] axi_wstrb,
     input  logic axi_bvalid, axi_rvalid, axi_rlast,
@@ -29,7 +31,7 @@ module fes_dreamcast_vram_axi (
     input  logic [255:0] axi_rdata,
     output logic axi_bready, axi_rready
 );
-    typedef enum logic [2:0] {IDLE, WRITE_BEAT, WRITE_REPLY, READ_ADDR, READ_REPLY, READ_WORD, DONE} state_t;
+    typedef enum logic [2:0] {IDLE, WRITE_BEAT, WRITE_REPLY, READ_ADDR, READ_REPLY, READ_WORD, DONE, ROW_START} state_t;
     state_t state;
     logic [22:2] vram_word;
     logic [24:2] word_address, captured_address;
@@ -38,6 +40,33 @@ module fes_dreamcast_vram_axi (
     logic [31:0] selected_data;
     logic aw_pending, w_pending;
     logic [255:0] read_line;
+
+    // Each 32-pixel row spans up to 64 linear bytes. Physical VRAM interleaves
+    // the two banks by 32-bit word: a beat carries eight pixels of this bank.
+    logic [3:0][7:0][15:0] row_pixels;
+    logic [3:0][7:0] row_mask;
+    logic [22:6] row_group;
+    logic [1:0] first_beat, last_beat, send_beat;
+    logic dirty, burst, finish_writer;
+    logic [3:0] quiet_cycles;
+    wire append_pixel = valid && framebuffer_write && !grant_system && !loader_valid;
+    wire drain = dirty && (loader_valid || (&quiet_cycles) ||
+                 (valid && !grant_system && (!framebuffer_write || address[22:6] != row_group)));
+    wire [2:0] pixel_lane = {address[3:2], mask[2]};
+
+    // WSTRB protects the opposite bank and clipped pixels. Replicating the
+    // payload into both bank lanes keeps the data path independent of bank.
+    function automatic logic [255:0] beat_data(input logic [1:0] index);
+        for (int i=0; i<4; i++)
+            beat_data[i*64+:64] = {2{{row_pixels[index][2*i+1], row_pixels[index][2*i]}}};
+    endfunction
+    function automatic logic [31:0] beat_mask(input logic [1:0] index);
+        for (int i=0; i<4; i++) begin
+            logic [3:0] bytes_enabled;
+            bytes_enabled = {{2{row_mask[index][2*i+1]}}, {2{row_mask[index][2*i]}}};
+            beat_mask[i*8+:8] = row_group[22] ? {bytes_enabled, 4'b0} : {4'b0, bytes_enabled};
+        end
+    endfunction
 
     logic flash_program, flash_erase, flash_id, programming, erasing;
     logic [11:0] first_line, last_line, erase_end;
@@ -63,12 +92,14 @@ module fes_dreamcast_vram_axi (
     assign selected_data = loader_valid ? loader_wdata : grant_system ? sys_wdata : wdata;
     assign axi_awaddr = {captured_address[24:5], 5'b0};
     assign axi_araddr = axi_awaddr;
+    assign axi_awlen = burst ? {6'b0, (last_beat - first_beat)} : 8'b0;
+    assign axi_wlast = !burst || send_beat == last_beat;
     assign axi_awvalid = !reset && state == WRITE_BEAT && aw_pending;
     assign axi_wvalid = !reset && state == WRITE_BEAT && w_pending;
     assign axi_bready = !reset && state == WRITE_REPLY;
     assign axi_arvalid = !reset && state == READ_ADDR;
     assign axi_rready = !reset && state == READ_REPLY;
-    assign idle = !reset && state == IDLE;
+    assign idle = !reset && state == IDLE && !dirty;
     assign loader_started = idle && memory_ready && loader_valid;
     assign loader_ready = !reset && state == DONE && loader_owner;
     assign ready = !reset && state == DONE && !loader_owner && !system_owner;
@@ -83,15 +114,37 @@ module fes_dreamcast_vram_axi (
             system_owner <= 0;
             loader_owner <= 0;
             fault <= 0;
+            dirty <= 0;
+            burst <= 0;
+            row_mask <= 0;
+            quiet_cycles <= 0;
         end else begin
+            if (!dirty || (state == IDLE && append_pixel && !drain))
+                quiet_cycles <= 0;
+            else if (!(&quiet_cycles))
+                quiet_cycles <= quiet_cycles + 1'b1;
             case (state)
-                IDLE: if ((valid || sys_valid || loader_valid) && memory_ready) begin
+                IDLE: if (memory_ready && drain) begin
+                    // Keep the conflicting request pending until its predecessor's B response.
+                    finish_writer <= 0;
+                    state <= ROW_START;
+                end else if ((valid || sys_valid || loader_valid) && memory_ready) begin
                     if (!loader_valid)
                         system_owner <= grant_system;
                     loader_owner <= loader_valid;
                     programming <= 0;
                     erasing <= 0;
-                    if (!loader_valid && grant_system && sys_flash && selected_write) begin
+                    if (append_pixel) begin
+                        dirty <= 1;
+                        row_group <= address[22:6];
+                        if (!dirty)
+                            first_beat <= address[5:4];
+                        last_beat <= address[5:4];
+                        row_pixels[address[5:4]][pixel_lane] <= wdata[15:0];
+                        row_mask[address[5:4]][pixel_lane] <= 1;
+                        finish_writer <= framebuffer_row_end;
+                        state <= framebuffer_row_end ? ROW_START : DONE;
+                    end else if (!loader_valid && grant_system && sys_flash && selected_write) begin
                         captured_address <= word_address;
                         state <= DONE;
                         if (flash_program) begin
@@ -130,17 +183,39 @@ module fes_dreamcast_vram_axi (
                         end
                     end
                 end
+                ROW_START: begin
+                    captured_address <= {2'b0, row_group[21:6], first_beat, 3'b0};
+                    burst <= 1;
+                    send_beat <= first_beat;
+                    axi_wdata <= beat_data(first_beat);
+                    axi_wstrb <= beat_mask(first_beat);
+                    aw_pending <= 1;
+                    w_pending <= 1;
+                    state <= WRITE_BEAT;
+                end
                 WRITE_BEAT: begin
                     if (axi_awready)
                         aw_pending <= 0;
-                    if (axi_wready)
-                        w_pending <= 0;
-                    if ((!aw_pending || axi_awready) && (!w_pending || axi_wready))
+                    if (axi_wready && w_pending) begin
+                        if (axi_wlast)
+                            w_pending <= 0;
+                        else begin
+                            send_beat <= send_beat + 1'b1;
+                            axi_wdata <= beat_data(send_beat + 1'b1);
+                            axi_wstrb <= beat_mask(send_beat + 1'b1);
+                        end
+                    end
+                    if ((!aw_pending || axi_awready) && (!w_pending || (axi_wready && axi_wlast)))
                         state <= WRITE_REPLY;
                 end
                 WRITE_REPLY: if (axi_bvalid) begin
                     fault <= fault || axi_bresp != 0;
-                    if (erasing && captured_address[16:5] != erase_end && axi_bresp == 0) begin
+                    if (burst) begin
+                        burst <= 0;
+                        dirty <= 0;
+                        row_mask <= 0;
+                        state <= finish_writer ? DONE : IDLE;
+                    end else if (erasing && captured_address[16:5] != erase_end && axi_bresp == 0) begin
                         // Chip erase skips the factory-protected 8 KiB sector.
                         captured_address[16:5] <= captured_address[16:5] == 12'hcff ?
                                                   12'he00 : captured_address[16:5] + 1'b1;

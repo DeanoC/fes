@@ -126,6 +126,8 @@ class AxiMemory {
     bool have_address_ = false, have_data_ = false;
     bool read_reply_ = false, write_reply_ = false;
     bool read_visible_ = false, write_visible_ = false;
+    unsigned write_beats_left_ = 0;
+    bool write_last_ = false;
     uint32_t write_base_ = 0, write_mask_ = 0;
     std::array<uint32_t, 8> write_line_{}, read_line_{};
 
@@ -136,7 +138,7 @@ public:
 
     template<class Archive> void checkpoint(Archive& a) {
         a(have_address_, have_data_, read_reply_, write_reply_, read_visible_, write_visible_,
-          write_base_, write_mask_, write_line_, read_line_, bios_reads, flash_reads, ram_writes, highest_rom_word, payload_marker);
+          write_beats_left_, write_last_, write_base_, write_mask_, write_line_, read_line_, bios_reads, flash_reads, ram_writes, highest_rom_word, payload_marker);
     }
     AxiMemory(std::vector<uint8_t>& rom, std::vector<uint8_t>& flash, std::vector<uint8_t>& ram)
         : rom_(rom), flash_(flash), ram_(ram) {}
@@ -189,6 +191,9 @@ public:
             read_reply_ = read_visible_ = false;
         if (cpu.axi_awvalid && cpu.axi_awready) {
             write_base_ = cpu.axi_awaddr;
+            write_beats_left_ = cpu.axi_awlen + 1u;
+            if ((write_base_ & 4095) + 32 * write_beats_left_ > 4096)
+                return false;
             if (!valid_line(write_base_))
                 return false;
             have_address_ = true;
@@ -197,9 +202,12 @@ public:
             for (unsigned word = 0; word < write_line_.size(); ++word)
                 write_line_[word] = cpu.axi_wdata[word];
             write_mask_ = cpu.axi_wstrb;
+            write_last_ = cpu.axi_wlast;
             have_data_ = true;
         }
         if (have_address_ && have_data_) {
+            if (write_last_ != (write_beats_left_ == 1) || !valid_line(write_base_))
+                return false;
             if (write_base_ < vram_size) {
                 for (unsigned word = 0; word < write_line_.size(); ++word)
                     vram.access(aperture + write_base_ + word * 4, true,
@@ -218,8 +226,13 @@ public:
                 payload_marker |= work_ram && offset == 0x40000 && (write_mask_ & 15) == 15 &&
                                   write_line_[0] == 0x46455344;
             }
-            have_address_ = have_data_ = false;
-            write_reply_ = true;
+            have_data_ = false;
+            if (--write_beats_left_ == 0) {
+                have_address_ = false;
+                write_reply_ = true;
+            } else {
+                write_base_ += 32;
+            }
         }
         if (cpu.axi_arvalid && cpu.axi_arready) {
             if (!valid_line(cpu.axi_araddr))

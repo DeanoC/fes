@@ -111,6 +111,7 @@ module fes_sh4_bram_system #(
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
     output logic [31:0] fault_pc,
+    output logic        framebuffer_write, framebuffer_row_end,
     output logic [4:0] trace_render,
     output logic [95:0] trace_c2dma
 );
@@ -503,6 +504,7 @@ module fes_sh4_bram_system #(
         assign pvr_mem_mask = select_scene ? 4'hf : select_writer ? writer_mask :
                               (select_texture || select_direct) ? 4'hf : pvr_port_mask;
         assign pvr_mem_wdata = select_scene ? scene_wdata : select_writer ? writer_data : select_direct ? pvr_data : pvr_port_wdata;
+        assign framebuffer_write = select_writer && writer_valid;
         assign writer_ready = select_writer && pvr_mem_ready;
         assign texture_ready = select_texture && pvr_mem_ready;
         assign direct_ready = select_direct && pvr_mem_ready;
@@ -579,10 +581,11 @@ module fes_sh4_bram_system #(
             .frame_begin, .frame_end, .frame_done(holly_frame_done),
             .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,
             .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color),
-            .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
+            .write_row_end(framebuffer_row_end), .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
             .write_mask(writer_mask), .write_data(writer_data)
         );
     end else begin : external_renderer
+        assign {framebuffer_write, framebuffer_row_end} = 0;
         assign trace_render = 0;
         logic unused_frame_ready;
         assign unused_frame_ready = holly_frame_ready;
