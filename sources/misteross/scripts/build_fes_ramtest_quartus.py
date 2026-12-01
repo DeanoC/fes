@@ -165,12 +165,38 @@ def check_slack(domain: str, kind: str, line: str) -> None:
         raise BuildError(f"{domain} {kind} slack is {text} ns: {line.strip()}")
 
 
-def validate_timing(sta_text: str) -> None:
+def requested_capture_ps(root: Path | None = None) -> int:
+    """The capture clock phase ram_pll.v asks for at this build's rate."""
+    pll = ((root or ROOT) / "cores/fes-ramtest/rtl/ram_pll.v").read_text(encoding="utf-8")
+    found = re.findall(rf"RAM_MHZ_{MHZ}\n(?:`define RAM_PLL_\w+ [^\n]*\n)*?"
+                       rf"`define RAM_PLL_CAPTURE_PS (\d+)\n", pll)
+    if len(found) != 1:
+        raise BuildError(f"ram_pll.v has no single {MHZ} MHz capture phase")
+    return int(found[0])
+
+
+def check_capture_phase(sta_text: str, requested_ps: int) -> None:
+    # Quartus fits a PLL phase it can make or refuses it, but check the
+    # clock table anyway: the PHY's read latency assumes this phase.
+    rises = re.findall(
+        r"^; ram_clock\|pll\|general\[1\]\.gpll~PLL_OUTPUT_COUNTER\|divclk\s*; Generated\s*;"
+        r"[^;]*;[^;]*; *([\d.]+) *;", sta_text, re.M)
+    if len(rises) != 1:
+        raise BuildError("timing report lacks a unique capture clock row")
+    realised_ps = float(rises[0]) * 1000
+    print(f"capture phase {realised_ps:.0f} ps (requested {requested_ps} ps)")
+    # The table prints nanoseconds to three places.
+    if abs(realised_ps - requested_ps) > 1:
+        raise BuildError(f"capture clock phase is {rises[0]} ns, ram_pll.v asks for {requested_ps} ps")
+
+
+def validate_timing(sta_text: str, capture_ps: int | None = None) -> None:
     for needle in ("74.27 MHz",):
         if needle not in sta_text:
             raise BuildError(f"timing report does not mention {needle}")
     if re.search(rf"\b{re.escape(RATES[MHZ])}\d* MHz", sta_text) is None:
         raise BuildError(f"timing report does not mention {RATES[MHZ]} MHz")
+    check_capture_phase(sta_text, requested_capture_ps() if capture_ps is None else capture_ps)
     # A constrained crossing can fail hold while every setup path passes.
     # Require setup and hold inventories at every reported device corner;
     # the forwarding-only clock need not have an endpoint slack row.
