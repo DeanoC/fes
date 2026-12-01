@@ -299,10 +299,10 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			return
 		}
 		if pairedRead {
-			if r.URL.Path == "/api/v1/health" || r.URL.Path == "/api/v1/status" || r.URL.Path == "/api/v1/session/input" || r.URL.Path == "/api/v1/games" || launcherGamePath(r.URL.Path) || launcherCoreEntryPath(r.URL.Path) || r.URL.Path == "/api/v1/library/cache" || r.URL.Path == "/api/v1/kit/software/releases" || r.URL.Path == "/api/v1/target/capabilities" || r.URL.Path == "/api/v1/target/core-selections" {
+			if r.URL.Path == "/api/v1/health" || r.URL.Path == "/api/v1/status" || r.URL.Path == "/api/v1/session/input" || r.URL.Path == "/api/v1/games" || launcherGamePath(r.URL.Path) || launcherCoreEntryPath(r.URL.Path) || r.URL.Path == "/api/v1/library/cache" || r.URL.Path == "/api/v1/kit/software/releases" || r.URL.Path == "/api/v1/target/capabilities" || r.URL.Path == "/api/v1/target/core-packages" || r.URL.Path == "/api/v1/target/core-selections" {
 				r = r.WithContext(fogcast.WithPairedTarget(r.Context(), headerID))
 			}
-			if (r.URL.Path == "/api/v1/target/capabilities" || r.URL.Path == "/api/v1/target/core-selections") && name != "" {
+			if (r.URL.Path == "/api/v1/target/capabilities" || r.URL.Path == "/api/v1/target/core-packages" || r.URL.Path == "/api/v1/target/core-selections") && name != "" {
 				r = r.WithContext(fogcast.WithSessionTarget(r.Context(), name))
 			}
 			r = r.WithContext(withLauncherTarget(r.Context(), name))
@@ -355,7 +355,9 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			a.routes.ServeHTTP(w, r)
 			return
 		}
-		if r.Method == http.MethodPut && launcherTargetCoreSelectionPath(r.URL.Path) {
+		if ((r.Method == http.MethodPut || r.Method == http.MethodDelete) && launcherTargetCoreSelectionPath(r.URL.Path)) ||
+			(r.Method == http.MethodDelete && launcherTargetCorePackagePath(r.URL.Path)) ||
+			(r.Method == http.MethodPost && r.URL.Path == "/api/v1/target/core-packages/prune") {
 			ctx := fogcast.WithPairedTarget(r.Context(), headerID)
 			if name != "" {
 				ctx = fogcast.WithSessionTarget(ctx, name)

@@ -353,8 +353,10 @@ for i in "${!PKGS[@]}"; do
     echo "smoke skipped because exact-head kit software was not verified" > "$SMOKE_LOG"
     SMOKE_RC=1
   elif [ "$CORE_ID" = fes.menu ]; then
+    MENU_SMOKE="$Q/hil-de25-menu.py"
+    if [ -n "${FES_NIGHTLY_CORE:-}" ]; then MENU_SMOKE="$POLICY_DIR/hil-de25-menu.py"; fi
     C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
-      timeout 1800 python3 "$Q/hil-de25-menu.py" >"$SMOKE_LOG" 2>&1
+      timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   elif [ "$CORE_ID" = fes.pc386 ]; then
     OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
@@ -406,7 +408,7 @@ PY
   # baseline software or releasing D25. Ordinary exact-head HIL leaves this
   # hook unset and follows the same smoke and restore path as before.
   if [ -n "${FES_NIGHTLY_CORE:-}" ]; then
-    if ! C_KIT=D25 C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" \
+    if ! C_KIT=D25 C_HEAD="$HEAD" C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_OUT="$OUT" \
       C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" \
       python3 "$POLICY_DIR/nightly-de25-smoke.py" \
       >"$D/logs/nightly-adapter-${SLUG}.log" 2>&1; then

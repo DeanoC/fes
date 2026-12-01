@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 from pathlib import Path
 import runpy
@@ -25,7 +27,13 @@ class NightlyDe25SmokeTest(unittest.TestCase):
             checker.write_text("# fixture\n")
             invocations = []
 
-            menu_adapter = ADAPTER.with_name("nightly-menu-smoke.py")
+            package = root / ("a" * 64 + ".fcore")
+            package.write_bytes(b"sealed MENU")
+            digest = hashlib.sha256(package.read_bytes()).hexdigest()
+            result = out / "menu-result.json"
+            smoke = dict(verdict="PASS", kit="D25", head="b" * 40, core_id="fes.menu",
+                         package_id=package.stem, package=str(package))
+            result.write_text(json.dumps(smoke))
 
             def fake_run(argv, **kwargs):
                 invocations.append((argv, kwargs))
@@ -33,10 +41,6 @@ class NightlyDe25SmokeTest(unittest.TestCase):
                     self.assertEqual(argv[1], "D25")
                     self.assertIn("active-$name", argv[2])
                     return subprocess.CompletedProcess(argv, 0, b"running-software\n", b"")
-                if Path(argv[1]) == menu_adapter:
-                    self.assertEqual(kwargs["env"]["C_API"], "http://127.0.0.1:19789")
-                    self.assertEqual(kwargs["env"]["C_KIT"], "D25")
-                    return subprocess.CompletedProcess(argv, 0)
                 self.assertEqual(Path(argv[1]), checker)
                 self.assertEqual(argv[2], "--output")
                 self.assertEqual(Path(argv[3]), out / "hil-check.json")
@@ -45,15 +49,23 @@ class NightlyDe25SmokeTest(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0)
 
             env = dict(C_KIT="D25", C_OUT=str(out), FES_NIGHTLY_CORE="fes.menu",
+                       C_HEAD=smoke["head"], C_PKG=str(package), C_PKG_SHA256=digest,
                        FES_NIGHTLY_CHECKER=str(checker))
             with (patch.dict(os.environ, env, clear=True),
                   patch.object(Path, "home", return_value=root),
                   patch("subprocess.run", side_effect=fake_run)):
                 runpy.run_path(str(ADAPTER))
 
-            self.assertEqual(len(invocations), 3)
+            self.assertEqual(len(invocations), 2)
+            self.assertEqual(json.loads(result.read_bytes()), dict(smoke, archive_sha256=digest))
             self.assertEqual((out / "release-software.txt").read_text(), "running-software\n")
             self.assertEqual((out / "hil-check.json").read_text(), '{"verdict":"PASS"}\n')
+
+            with (patch.dict(os.environ, dict(env, C_PKG_SHA256="0" * 64), clear=True),
+                  patch.object(Path, "home", return_value=root),
+                  patch("subprocess.run", side_effect=fake_run),
+                  self.assertRaisesRegex(SystemExit, "archive differs")):
+                runpy.run_path(str(ADAPTER))
 
 
 if __name__ == "__main__":

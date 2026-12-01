@@ -637,10 +637,20 @@ type targetCapabilitiesClient interface {
 	Capabilities(context.Context) (protocol.TargetCapabilities, error)
 }
 
+type targetCorePackagesClient interface {
+	InstalledCorePackages(context.Context) (protocol.KitCorePackages, error)
+}
+
 type targetCoreSelectionClient interface {
 	CoreSelections(context.Context) ([]protocol.KitCoreSelection, error)
 	InstallCorePackage(context.Context, int64, io.Reader, string) (protocol.KitCoreInstall, error)
 	SelectCorePackage(context.Context, string, string, string) (protocol.KitCoreSelection, error)
+}
+
+type targetCoreRemovalClient interface {
+	DeselectCorePackage(context.Context, string, string) (protocol.KitCoreDeselectResult, error)
+	RemoveCorePackage(context.Context, string) error
+	PruneCorePackages(context.Context) (protocol.KitCorePruneResult, error)
 }
 
 var targetCoreIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,95}$`)
@@ -719,6 +729,30 @@ func (s *Service) TargetCoreSelections(parent context.Context) ([]protocol.KitCo
 	return selections, nil
 }
 
+// TargetCorePackages returns the connected target's installed packages and active selections.
+func (s *Service) TargetCorePackages(parent context.Context) (protocol.KitCorePackages, error) {
+	ctx, cancel, client, err := s.resolveTargetClientRead(parent)
+	if err != nil {
+		return protocol.KitCorePackages{}, err
+	}
+	defer cancel()
+	pkgClient, ok := client.(targetCorePackagesClient)
+	if !ok {
+		return protocol.KitCorePackages{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	result, err := pkgClient.InstalledCorePackages(ctx)
+	if err != nil {
+		return protocol.KitCorePackages{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	}
+	if result.Packages == nil {
+		result.Packages = []corepackage.Inspection{}
+	}
+	if result.Selections == nil {
+		result.Selections = []protocol.KitCoreSelection{}
+	}
+	return result, nil
+}
+
 // SelectTargetCorePackage ensures packageID is durably installed on the selected
 // target and updates the target's future-launch selection for coreID.
 func (s *Service) SelectTargetCorePackage(parent context.Context, coreID, packageID string) (protocol.KitCoreSelection, error) {
@@ -784,4 +818,100 @@ func (s *Service) SelectTargetCorePackage(parent context.Context, coreID, packag
 		return protocol.KitCoreSelection{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 	}
 	return selected, nil
+}
+
+func (s *Service) resolveTargetClientMutation(parent context.Context, timeout time.Duration) (context.Context, func(), serviceClient, error) {
+	ctx, cancel := serviceTimeout(parent, timeout)
+	if SessionTargetFromContext(ctx) == "" {
+		if targetID := PairedTargetFromContext(ctx); targetID != "" {
+			if name := s.targetNameForID(targetID); name != "" {
+				ctx = WithSessionTarget(ctx, name)
+			}
+		}
+	}
+	release, err := s.acquireLifecycle(ctx)
+	if err != nil {
+		cancel()
+		return ctx, nil, nil, err
+	}
+	cleanup := func() {
+		release()
+		cancel()
+	}
+	if SessionTargetFromContext(ctx) != "" || s.protocolAdmissionEnabled() {
+		if _, err = s.refreshTargetAdmission(ctx); err != nil {
+			cleanup()
+			return ctx, nil, nil, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+		}
+	}
+	s.targetMu.RLock()
+	client, ok := s.clientForSessionContextLocked(ctx)
+	s.targetMu.RUnlock()
+	if !ok {
+		cleanup()
+		return ctx, nil, nil, canonicalError(protocol.CodeMiSTerUnavailable, nil)
+	}
+	return ctx, cleanup, client, nil
+}
+
+// DeselectTargetCorePackage removes coreID's future-launch selection on the target.
+func (s *Service) DeselectTargetCorePackage(parent context.Context, coreID, expectedPackageID string) (protocol.KitCoreDeselectResult, error) {
+	if !targetCoreIDPattern.MatchString(coreID) || (expectedPackageID != "" && !packageIDPattern.MatchString(expectedPackageID)) {
+		return protocol.KitCoreDeselectResult{}, canonicalError(protocol.CodeBadRequest, nil)
+	}
+	ctx, cleanup, client, err := s.resolveTargetClientMutation(parent, s.requestTimeout)
+	if err != nil {
+		return protocol.KitCoreDeselectResult{}, err
+	}
+	defer cleanup()
+	rmClient, ok := client.(targetCoreRemovalClient)
+	if !ok {
+		return protocol.KitCoreDeselectResult{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	res, err := rmClient.DeselectCorePackage(ctx, coreID, expectedPackageID)
+	if err != nil {
+		return protocol.KitCoreDeselectResult{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	}
+	return res, nil
+}
+
+// RemoveTargetCorePackage deletes an unselected, non-running durable core package from the target.
+func (s *Service) RemoveTargetCorePackage(parent context.Context, packageID string) error {
+	if !packageIDPattern.MatchString(packageID) {
+		return canonicalError(protocol.CodeBadRequest, nil)
+	}
+	ctx, cleanup, client, err := s.resolveTargetClientMutation(parent, s.requestTimeout)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	rmClient, ok := client.(targetCoreRemovalClient)
+	if !ok {
+		return canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	if err := rmClient.RemoveCorePackage(ctx, packageID); err != nil {
+		return canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	}
+	return nil
+}
+
+// PruneTargetCorePackages removes unselected, non-running durable core packages on the target.
+func (s *Service) PruneTargetCorePackages(parent context.Context) (protocol.KitCorePruneResult, error) {
+	ctx, cleanup, client, err := s.resolveTargetClientMutation(parent, s.requestTimeout)
+	if err != nil {
+		return protocol.KitCorePruneResult{}, err
+	}
+	defer cleanup()
+	rmClient, ok := client.(targetCoreRemovalClient)
+	if !ok {
+		return protocol.KitCorePruneResult{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	res, err := rmClient.PruneCorePackages(ctx)
+	if err != nil {
+		return protocol.KitCorePruneResult{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	}
+	if res.RemovedPackageIDs == nil {
+		res.RemovedPackageIDs = []string{}
+	}
+	return res, nil
 }

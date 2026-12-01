@@ -1,0 +1,1801 @@
+{"event": "list", "path": "."}
+{"event": "read", "path": "scripts/build_atari_st_video_part.py"}
+{"event": "read", "path": "scripts/build_atari_st_video_part.py"}
+{"event": "read", "path": "scripts/build_atari_st_video_part.py"}
+{"event": "list", "path": "scripts"}
+{"event": "read", "path": "scripts/__pycache__/build_atari_st_slot_card.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/atari_st_slot.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/build_fes_atari_st_oss.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/atari_st_video_parts.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/coleco_expansion.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/pnr_recipe.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/fes_build_common.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/source_repository.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/nextpnr_lease.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/functional_execution.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/compiler_read_audit.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/input_identity.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-menu/toolchain.lock"}
+{"event": "read", "path": "cores/fes-pong/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-coleco/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sms/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sg1000/toolchain.lock"}
+{"event": "read", "path": "cores/fes-apple2/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-riscv/toolchain.lock"}
+{"event": "read", "path": "cores/fes-ramtest/toolchain.lock"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "cores/fes-menu/toolchain.lock"}
+{"event": "read", "path": "cores/fes-pong/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-coleco/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sms/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sg1000/toolchain.lock"}
+{"event": "read", "path": "cores/fes-apple2/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-riscv/toolchain.lock"}
+{"event": "read", "path": "cores/fes-ramtest/toolchain.lock"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/__pycache__/rom_map.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/cyclonev_rbf.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/core_package.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/rfc3986_validator.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/export_core_package.cpython-313.pyc"}
+{"event": "read", "path": "scripts/__pycache__/search_placer_qor.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-menu/toolchain.lock"}
+{"event": "read", "path": "cores/fes-pong/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-coleco/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sms/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sg1000/toolchain.lock"}
+{"event": "read", "path": "cores/fes-apple2/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-riscv/toolchain.lock"}
+{"event": "read", "path": "cores/fes-ramtest/toolchain.lock"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "cores/fes-menu/toolchain.lock"}
+{"event": "read", "path": "cores/fes-pong/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-coleco/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sms/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sg1000/toolchain.lock"}
+{"event": "read", "path": "cores/fes-apple2/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-riscv/toolchain.lock"}
+{"event": "read", "path": "cores/fes-ramtest/toolchain.lock"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "manifest.toml"}
+{"event": "read", "path": "core.rbf"}
+{"event": "read", "path": "rom-map.json"}
+{"event": "read", "path": "scripts/__pycache__/source_provenance.cpython-313.pyc"}
+{"event": "read", "path": "pipe:[1007470279]"}
+{"event": "read", "path": "pipe:[1007470280]"}
+{"event": "read", "path": "pipe:[1007466426]"}
+{"event": "read", "path": "pipe:[1007466427]"}
+{"event": "read", "path": "pipe:[1007472222]"}
+{"event": "read", "path": "pipe:[1007472223]"}
+{"event": "read", "path": "pipe:[1007466442]"}
+{"event": "read", "path": "pipe:[1007466443]"}
+{"event": "read", "path": "pipe:[1007474876]"}
+{"event": "read", "path": "pipe:[1007474877]"}
+{"event": "read", "path": "pipe:[1007446699]"}
+{"event": "read", "path": "pipe:[1007446700]"}
+{"event": "read", "path": "pipe:[1007472958]"}
+{"event": "read", "path": "pipe:[1007472959]"}
+{"event": "read", "path": "pipe:[1007474000]"}
+{"event": "read", "path": "pipe:[1007474001]"}
+{"event": "read", "path": "pipe:[1007446705]"}
+{"event": "read", "path": "pipe:[1007446706]"}
+{"event": "read", "path": "pipe:[1007474005]"}
+{"event": "read", "path": "pipe:[1007474006]"}
+{"event": "read", "path": "pipe:[1007453112]"}
+{"event": "read", "path": "pipe:[1007453113]"}
+{"event": "read", "path": "pipe:[1007476744]"}
+{"event": "read", "path": "pipe:[1007476745]"}
+{"event": "read", "path": "pipe:[1007472237]"}
+{"event": "read", "path": "pipe:[1007472238]"}
+{"event": "read", "path": "pipe:[1007476475]"}
+{"event": "read", "path": "pipe:[1007476476]"}
+{"event": "read", "path": "pipe:[1007472253]"}
+{"event": "read", "path": "pipe:[1007472254]"}
+{"event": "read", "path": "pipe:[1007476486]"}
+{"event": "read", "path": "pipe:[1007476487]"}
+{"event": "read", "path": "pipe:[1007476492]"}
+{"event": "read", "path": "pipe:[1007476493]"}
+{"event": "read", "path": "pipe:[1007462903]"}
+{"event": "read", "path": "pipe:[1007462904]"}
+{"event": "read", "path": "pipe:[1007476500]"}
+{"event": "read", "path": "pipe:[1007476501]"}
+{"event": "read", "path": "pipe:[1007470307]"}
+{"event": "read", "path": "pipe:[1007470308]"}
+{"event": "read", "path": "pipe:[1007476756]"}
+{"event": "read", "path": "pipe:[1007476757]"}
+{"event": "read", "path": "pipe:[1007476759]"}
+{"event": "read", "path": "pipe:[1007476760]"}
+{"event": "read", "path": "pipe:[1007470314]"}
+{"event": "read", "path": "pipe:[1007470315]"}
+{"event": "read", "path": "pipe:[1007474885]"}
+{"event": "read", "path": "pipe:[1007474886]"}
+{"event": "read", "path": "pipe:[1007474892]"}
+{"event": "read", "path": "pipe:[1007474893]"}
+{"event": "read", "path": "pipe:[1007470323]"}
+{"event": "read", "path": "pipe:[1007470324]"}
+{"event": "read", "path": "pipe:[1007470326]"}
+{"event": "read", "path": "pipe:[1007470327]"}
+{"event": "read", "path": "pipe:[1007470333]"}
+{"event": "read", "path": "pipe:[1007470334]"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/__pycache__/toolchain_cache.cpython-313.pyc"}
+{"event": "read", "path": "pipe:[1007462918]"}
+{"event": "read", "path": "pipe:[1007470337]"}
+{"event": "read", "path": "pipe:[1007470338]"}
+{"event": "read", "path": "pipe:[1007470339]"}
+{"event": "read", "path": "pipe:[1007470350]"}
+{"event": "read", "path": "pipe:[1007476780]"}
+{"event": "read", "path": "pipe:[1007474083]"}
+{"event": "read", "path": "pipe:[1007476781]"}
+{"event": "read", "path": "pipe:[1007470351]"}
+{"event": "read", "path": "pipe:[1007470371]"}
+{"event": "read", "path": "pipe:[1007474094]"}
+{"event": "read", "path": "pipe:[1007456052]"}
+{"event": "read", "path": "pipe:[1007474949]"}
+{"event": "read", "path": "pipe:[1007473000]"}
+{"event": "read", "path": "pipe:[1007462923]"}
+{"event": "read", "path": "pipe:[1007462924]"}
+{"event": "read", "path": "pipe:[1007462925]"}
+{"event": "read", "path": "pipe:[1007462926]"}
+{"event": "read", "path": "pipe:[1007462927]"}
+{"event": "read", "path": "pipe:[1007462928]"}
+{"event": "read", "path": "pipe:[1007462929]"}
+{"event": "read", "path": "pipe:[1007462930]"}
+{"event": "read", "path": "pipe:[1007462931]"}
+{"event": "read", "path": "pipe:[1007462932]"}
+{"event": "read", "path": "pipe:[1007462933]"}
+{"event": "read", "path": "pipe:[1007462934]"}
+{"event": "read", "path": "pipe:[1007462935]"}
+{"event": "read", "path": "pipe:[1007462936]"}
+{"event": "read", "path": "pipe:[1007462937]"}
+{"event": "read", "path": "pipe:[1007462938]"}
+{"event": "read", "path": "pipe:[1007462939]"}
+{"event": "read", "path": "pipe:[1007462940]"}
+{"event": "read", "path": "pipe:[1007462941]"}
+{"event": "read", "path": "pipe:[1007472287]"}
+{"event": "read", "path": "pipe:[1007472288]"}
+{"event": "read", "path": "pipe:[1007474952]"}
+{"event": "read", "path": "pipe:[1007474953]"}
+{"event": "read", "path": "pipe:[1007474954]"}
+{"event": "read", "path": "pipe:[1007474955]"}
+{"event": "read", "path": "pipe:[1007470915]"}
+{"event": "read", "path": "pipe:[1007472306]"}
+{"event": "read", "path": "pipe:[1007470916]"}
+{"event": "read", "path": "pipe:[1007472307]"}
+{"event": "read", "path": "pipe:[1007470917]"}
+{"event": "read", "path": "pipe:[1007470918]"}
+{"event": "read", "path": "pipe:[1007470919]"}
+{"event": "read", "path": "pipe:[1007470920]"}
+{"event": "read", "path": "pipe:[1007456053]"}
+{"event": "read", "path": "pipe:[1007456054]"}
+{"event": "read", "path": "pipe:[1007456055]"}
+{"event": "read", "path": "pipe:[1007456056]"}
+{"event": "read", "path": "pipe:[1007456057]"}
+{"event": "read", "path": "pipe:[1007470921]"}
+{"event": "read", "path": "pipe:[1007470922]"}
+{"event": "read", "path": "pipe:[1007470923]"}
+{"event": "read", "path": "pipe:[1007470924]"}
+{"event": "read", "path": "pipe:[1007470925]"}
+{"event": "read", "path": "pipe:[1007470926]"}
+{"event": "read", "path": "pipe:[1007470927]"}
+{"event": "read", "path": "pipe:[1007470928]"}
+{"event": "read", "path": "pipe:[1007470929]"}
+{"event": "read", "path": "pipe:[1007470930]"}
+{"event": "read", "path": "pipe:[1007470931]"}
+{"event": "read", "path": "pipe:[1007470932]"}
+{"event": "read", "path": "pipe:[1007470933]"}
+{"event": "read", "path": "pipe:[1007476616]"}
+{"event": "read", "path": "pipe:[1007470934]"}
+{"event": "read", "path": "pipe:[1007470935]"}
+{"event": "read", "path": "pipe:[1007470936]"}
+{"event": "read", "path": "pipe:[1007470938]"}
+{"event": "read", "path": "pipe:[1007470939]"}
+{"event": "read", "path": "pipe:[1007470554]"}
+{"event": "read", "path": "pipe:[1007470581]"}
+{"event": "read", "path": "pipe:[1007465038]"}
+{"event": "read", "path": "pipe:[1007476621]"}
+{"event": "read", "path": "pipe:[1007476623]"}
+{"event": "read", "path": "pipe:[1007479865]"}
+{"event": "read", "path": "pipe:[1007470969]"}
+{"event": "read", "path": "pipe:[1007470970]"}
+{"event": "read", "path": "pipe:[1007470974]"}
+{"event": "read", "path": "pipe:[1007470975]"}
+{"event": "read", "path": "pipe:[1007470979]"}
+{"event": "read", "path": "pipe:[1007470981]"}
+{"event": "read", "path": "pipe:[1007479886]"}
+{"event": "read", "path": "pipe:[1007470982]"}
+{"event": "read", "path": "pipe:[1007470984]"}
+{"event": "read", "path": "pipe:[1007470985]"}
+{"event": "read", "path": "pipe:[1007479890]"}
+{"event": "read", "path": "pipe:[1007479891]"}
+{"event": "read", "path": "pipe:[1007474135]"}
+{"event": "read", "path": "pipe:[1007472324]"}
+{"event": "read", "path": "CMakeFiles"}
+{"event": "read", "path": "probe.dir"}
+{"event": "read", "path": "3.31.6"}
+{"event": "read", "path": "CompilerIdCXX"}
+{"event": "read", "path": "tmp"}
+{"event": "read", "path": "CMakeScratch"}
+{"event": "read", "path": "pkgRedirects"}
+{"event": "read", "path": "pipe:[1007472452]"}
+{"event": "read", "path": "pipe:[1007480055]"}
+{"event": "read", "path": "CMakeFiles"}
+{"event": "read", "path": "probe.dir"}
+{"event": "read", "path": "3.31.6"}
+{"event": "read", "path": "CompilerIdCXX"}
+{"event": "read", "path": "tmp"}
+{"event": "read", "path": "CMakeScratch"}
+{"event": "read", "path": "pkgRedirects"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "pipe:[1007477144]"}
+{"event": "read", "path": "pipe:[1007477145]"}
+{"event": "read", "path": "pipe:[1007477148]"}
+{"event": "read", "path": "pipe:[1007477149]"}
+{"event": "read", "path": "pipe:[1007477151]"}
+{"event": "read", "path": "pipe:[1007477152]"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "cores/fes-menu/toolchain.lock"}
+{"event": "read", "path": "cores/fes-pong/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-coleco/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sms/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sg1000/toolchain.lock"}
+{"event": "read", "path": "cores/fes-apple2/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-riscv/toolchain.lock"}
+{"event": "read", "path": "cores/fes-ramtest/toolchain.lock"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "pipe:[1007474652]"}
+{"event": "read", "path": "pipe:[1007474653]"}
+{"event": "read", "path": "cores/fes-menu/toolchain.lock"}
+{"event": "read", "path": "cores/fes-pong/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-coleco/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sms/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sg1000/toolchain.lock"}
+{"event": "read", "path": "cores/fes-apple2/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-riscv/toolchain.lock"}
+{"event": "read", "path": "cores/fes-ramtest/toolchain.lock"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "pipe:[1007471242]"}
+{"event": "read", "path": "pipe:[1007471243]"}
+{"event": "read", "path": "pipe:[1007471245]"}
+{"event": "read", "path": "pipe:[1007471246]"}
+{"event": "read", "path": "cores/fes-atari-st/constraints/clocks-oss.sdc", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/constraints/constraints-oss.qsf", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/data/GPL-2.0.txt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/data/source.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/data/ym2149_fixed_vol.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/diagnostic/firmware.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/expansions/probe_cart.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/expansions/st_probe.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/fes_atari_st_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_acia.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_cpu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_expansion_socket.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_floppy.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_floppy_writer.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ikbd.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_io.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_machine.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_media_port.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_media_writer.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_memory.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_mfp.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_native_border.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_native_low_video.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_rom.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_system.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_video.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_video_adapter.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_video_socket.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ym2149.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ym_filter.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ym_mix_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ym_mixer.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/boot_disk_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/boot_memory_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/boot_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/check_sources.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/floppy_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/floppy_write_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/input_audio_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/io_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/machine_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/media_lifecycle_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/media_port_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/media_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/memory_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/mfp_bus_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/mfp_iack_timing_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/mfp_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/mfp_wait_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/native_border_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/native_video_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/psg_wait_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/shifter_output_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/short_line_video_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_audio_capture.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_boot_disk_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_boot_memory_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_boot_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_input_audio_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_io_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_keyboard_stimulus.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_media_lifecycle_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_media_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_memory_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_native_video_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ram_write_trace.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_rendered_capture.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_shifter_output_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_video_adapter_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_video_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ym_counter_primary.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ym_counter_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ym_filter_reference.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ym_mix_reference.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/video_adapter_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/video_part_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/video_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/ym_counter_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/ym_filter_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/ym_mixer_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/tests/io_guest_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/tests/io_guest_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock", "purpose": "identity-enumeration"}
+{"event": "read", "path": "pipe:[1007472597]"}
+{"event": "read", "path": "pipe:[1007472598]"}
+{"event": "read", "path": "pipe:[1007472600]"}
+{"event": "read", "path": "pipe:[1007472601]"}
+{"event": "read", "path": "cores/fes-common/generated/computer-exchanges-1.1.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/computer-exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/controller-exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_application.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_atari_st_bus.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_computer.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_display_plane.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_embedded_control.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_native_video.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_pcxt_isa.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_video_part.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/menu-blitter-exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/stream-exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_dpram.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_native_video.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_vdp.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_video_720p.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_video_dpram.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/cpu6502/cpu6502.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/cpu6502/cpu6502_alu.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_application_gp.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_audio_i2s.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_audio_output.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_audio_pll.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_computer_gp.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_computer_mailbox.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_computer_mailbox_direct.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_computer_storage.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_display_cdc.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_display_plane.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_dma8237.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_embedded_control.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_hps_ddr.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_hps_ddr_atom.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_hps_ddr_guard.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_media_ddr.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_native_cdc.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_native_video.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_native_video_cart.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_sn76489.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_video_720p.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_cart.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_direct.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_scanlines.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_z80_ce.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/.gitattributes", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/LICENSE", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/fx68k.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/fx68k.txt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/fx68kAlu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/microrom.mem", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/nanorom.mem", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/source.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/uaddrPla.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_agu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_amode.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_biu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_btb.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_cpu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_decode.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_dfwd.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_dops.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_ex.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_exctl.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_fetchbuf.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_frontend.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_gov_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_gov_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_governor.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_l1d.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_l1i.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_lendec.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_lstage.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_muldiv.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_oplen.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_qalign.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_ras.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_seq.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_shflags.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_shift.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_tlb.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_ucode_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_ucode_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_x87.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_x87_mul.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_core.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_fast.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_pipe.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_round.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_slow.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_trans.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_trans_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_trans_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/governor.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/toolchain.lock", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/ucode.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/pixel_pll.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/riscv/fes_rv32_alu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/riscv/fes_rv32_cpu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/riscv/fes_rv32_csr.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/sdram/fes_sdram.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/sdram/fes_sdram_de10.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/sdram/parts.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/sys_pll.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/t80pa.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/tv80/tv80_alu.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/tv80/tv80_core.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/tv80/tv80_mcode.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/tv80/tv80_reg.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_alu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_bus.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_engine.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_fast.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_nmos.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/audio_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_interaction_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_interaction_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_pcxt_abi_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_pcxt_abi_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_pcxt_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_units_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_storage_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_storage_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/display_plane_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/display_plane_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/gp_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/hps_ddr_guard_tb.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/hps_ddr_media_model.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/biu_dma_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/bochs/flat-stack-limit.patch", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/bochs/instrument.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/bochs_oracle.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/case_audit.cpp.in", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/dag_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/dag_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/divergences.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/frontend_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/frontend_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/governor_bench.asm", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/governor_bench_486.asm", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/i386_oracle.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/i486-expected-stops-486sx.txt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/i486-expected-stops.txt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/i486_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/latency_bench.asm", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/lendec_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/lendec_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/lockstep_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/oracle_sources.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/reference_governor_tb.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/smc_stale.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/smc_stale_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike.qsf", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_cpu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_dag.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_frontend.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_m2.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_stimulus.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_x87.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_x87_unit.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/test386_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/vectors_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_built_form.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_built_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_built_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_trans_probe.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_trans_special.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_trans_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_trans_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_unit_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/mailbox_direct_compare_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/mailbox_direct_compare_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/native_socket_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/native_socket_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/native_video_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/native_video_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/riscv/alu_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/riscv/cpu_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/riscv/rv32_asm.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/riscv/rv32_model.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/fes_sdram_bench.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/fes_sdram_chip.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/fes_sdram_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/sdram_board_return.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/verilator.vlt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/video_part_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/video_part_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/alu_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/benchmark.qsf", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/benchmark_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/bus_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/cpu_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/nmos_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/pin-trace-smoke.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/pin_trace_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/route_c_semantics_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/vectors_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/.gitattributes", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/.gitignore", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/KF8253.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/KF8253_Control_Logic.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/KF8253_Counter.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/KF8253_Definitions.svh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/LICENSE", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/control_word_reset.patch", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/read_back.patch", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/source.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/terminal_count_wrap.patch", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/.gitignore", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Bus_Control_Logic.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Common_Package.svh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Control_Logic.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_In_Service.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Interrupt_Request.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Priority_Resolver.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/LICENSE", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/source.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "pipe:[1007450623]"}
+{"event": "read", "path": "pipe:[1007450624]"}
+{"event": "read", "path": "pipe:[1007450626]"}
+{"event": "read", "path": "pipe:[1007450627]"}
+{"event": "read", "path": "scripts/apple2_slots.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/atari_st_slot.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/atari_st_video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/audit_fes_i386_case.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/audit_fes_pcxt_cdc.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/audit_fes_pcxt_hps_i2c.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/benchmark_fes_i386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/benchmark_fes_z80.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/bootstrap-build.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/bootstrap-build.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/bootstrap.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_apple2_slot_card.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_atari_st_slot_card.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_atari_st_video_part.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_c64_slot_card.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_coleco_bus_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_coleco_sgm.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_apple2_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_atari_st_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_c64_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco_megacart.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco_socket_dev.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco_socket_v2.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_menu.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_menu_package.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_pcxt.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_pcxt_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_pong.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_ramtest.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_ramtest_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_riscv.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_sg1000.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_sg1000_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_slot.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_sms.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_sms_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_spectrum_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_splash.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_zx81_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_zx81_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_oss.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_pc386_firmware.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_pc386_freedos_image.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_pc386_game_drive.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_pcxt_freedos_image.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_video_part.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_zx81_bus_validation_cart.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_zx81_openrom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_boot_observe.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_drive_observe.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_gcr.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_sid_svf_tables.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_slots.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/characterize_fes_pcxt_hps_i2c.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/closure_tools/manifest.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/coleco_expansion.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/collect_manifest.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/compiler_read_audit.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/core_package.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/cyclonev_rbf.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/doctor.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/env.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/experiment_policy.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/export_core_package.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_build_common.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_de10nano_evidence.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i386_governor.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i386_oracle.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i386_ucode.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i486_cases.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i486_oracle.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fetch_atari_st_emutos.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fit_i386_device.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fit_timing.tcl", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/functional_execution.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_collision_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_d021_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_graphics_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sid_8580_tables.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sid_audio_tables.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sid_audio_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sid_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sprite_pal_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_st_ym_mix_rom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/hip_zx81_bus_carts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/hip_zx81_bus_socket.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/i386_governor_inventory.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/i386_verilator.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/input_identity.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/kit.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/kit_hil.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/link_static_rbf.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/lockfile.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/make_zx81_zonx_tone_rom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/mister_gameboy_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/mister_nes_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/mister_pce_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/mister_snes_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/native_video_clock.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/native_video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/nextpnr_lease.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/oss_summary.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_gameboy.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_megadrive.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_nes.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_pce.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_sms.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_snes.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_census_summary.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_cpu_profile.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_cpu_status.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_wfw.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_wfw_kit_acceptance.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_x87_census_tables.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_acceptance_media.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_bios.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_fat12.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_quartus_audio.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_quartus_mailbox.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_run_dos.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_video_tests_asm.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pnr_recipe.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/probe_fes_i386_x87_trans.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/program.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_fes_i386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_fes_pcxt.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_jobs.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_timing_summary.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_tools.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_vo_evidence.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_x87_spike.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/ramtest_timing_compare.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/ramtest_timing_paths.tcl", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/record_i386_device_fits.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/rfc3986_validator.LICENSE", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/rfc3986_validator.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/rom_map.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/rom_map_oracle.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/run_logged.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/run_sim.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/screen_fes_pcxt_uncertainty.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/search_placer_qor.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_atari_st_video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_application.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_c64_session.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_coleco_native.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_coleco_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_coleco_session.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_display_plane.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_menu.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_native_socket.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_native_video.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pc386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_dos.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_fdc.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_mailbox.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_media.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_media_diag.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_video_dos.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_write.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_ramtest.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_riscv.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_sdram.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_sg1000_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_sms_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_spectrum.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_spectrum_rom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_splash.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_z80.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_zx81_session.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/source_closure.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/source_closures.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/source_provenance.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/source_repository.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/spectrum_slots.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/synth_fes_native_video.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/synth_fes_pc386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/synth_fes_pcxt.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_frontend.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_governor.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_latency.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_lockstep.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_test386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_x87_testfloat.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_x87_unit.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i486_lockstep.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_x87_trans_engine.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_z80_pin_trace.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_z80_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/toolchain_cache.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/toolchain_cache_maintenance.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/verify_pc386_quartus_seal.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/verilator_waivers.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/x87_trans_ucode.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/yosys_netlist.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/z80asm.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/zx81_expansion.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/zx81_rom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/constraints/clocks-oss.sdc"}
+{"event": "read", "path": "pipe:[1007471287]"}
+{"event": "read", "path": "pipe:[1007471288]"}
+{"event": "read", "path": "pipe:[1007465323]"}
+{"event": "read", "path": "pipe:[1007465324]"}
+{"event": "read", "path": "pipe:[1007482889]"}
+{"event": "read", "path": "pipe:[1007482890]"}
+{"event": "read", "path": "pipe:[1007471405]"}
+{"event": "read", "path": "pipe:[1007471406]"}
+{"event": "read", "path": "pipe:[1007480776]"}
+{"event": "read", "path": "pipe:[1007480777]"}
+{"event": "read", "path": "pipe:[1007453480]"}
+{"event": "read", "path": "pipe:[1007485162]"}
+{"event": "read", "path": "pipe:[1007577846]"}
+{"event": "read", "path": "pipe:[1007577847]"}
+{"event": "read", "path": "pipe:[1007587189]"}
+{"event": "read", "path": "pipe:[1007587190]"}
+{"event": "read", "path": "pipe:[1007587192]"}
+{"event": "read", "path": "pipe:[1007587193]"}
+{"event": "read", "path": "pipe:[1007587195]"}
+{"event": "read", "path": "pipe:[1007587196]"}
+{"event": "read", "path": "pipe:[1007616202]"}
+{"event": "read", "path": "pipe:[1007616203]"}
+{"event": "read", "path": "pipe:[1007616205]"}
+{"event": "read", "path": "pipe:[1007616206]"}
+{"event": "read", "path": "pipe:[1007577849]"}
+{"event": "read", "path": "pipe:[1007577850]"}
+{"event": "read", "path": "pipe:[1007577852]"}
+{"event": "read", "path": "pipe:[1007577853]"}
+{"event": "read", "path": "pipe:[1007577857]"}
+{"event": "read", "path": "pipe:[1007577858]"}
+{"event": "read", "path": "pipe:[1007587201]"}
+{"event": "read", "path": "pipe:[1007587202]"}
+{"event": "read", "path": "pipe:[1007598475]"}
+{"event": "read", "path": "pipe:[1007598476]"}
+{"event": "read", "path": "pipe:[1007598478]"}
+{"event": "read", "path": "pipe:[1007598479]"}
+{"event": "read", "path": "pipe:[1007598481]"}
+{"event": "read", "path": "pipe:[1007598482]"}
+{"event": "read", "path": "pipe:[1007587204]"}
+{"event": "read", "path": "pipe:[1007587205]"}
+{"event": "read", "path": "pipe:[1007587207]"}
+{"event": "read", "path": "pipe:[1007587208]"}
+{"event": "read", "path": "pipe:[1007587210]"}
+{"event": "read", "path": "pipe:[1007587211]"}
+{"event": "read", "path": "pipe:[1007587213]"}
+{"event": "read", "path": "pipe:[1007587214]"}
+{"event": "read", "path": "pipe:[1007587216]"}
+{"event": "read", "path": "pipe:[1007587217]"}
+{"event": "read", "path": "pipe:[1007587219]"}
+{"event": "read", "path": "pipe:[1007587220]"}
+{"event": "read", "path": "pipe:[1007587222]"}
+{"event": "read", "path": "pipe:[1007587223]"}
+{"event": "read", "path": "pipe:[1007587225]"}
+{"event": "read", "path": "pipe:[1007587226]"}
+{"event": "read", "path": "pipe:[1007587228]"}
+{"event": "read", "path": "pipe:[1007587229]"}
+{"event": "read", "path": "pipe:[1007587231]"}
+{"event": "read", "path": "pipe:[1007587232]"}
+{"event": "read", "path": "pipe:[1007587234]"}
+{"event": "read", "path": "pipe:[1007587235]"}
+{"event": "read", "path": "pipe:[1007606761]"}
+{"event": "read", "path": "pipe:[1007606762]"}
+{"event": "read", "path": "pipe:[1007606764]"}
+{"event": "read", "path": "pipe:[1007606765]"}
+{"event": "read", "path": "pipe:[1007611003]"}
+{"event": "read", "path": "pipe:[1007611004]"}
+{"event": "read", "path": "pipe:[1007606767]"}
+{"event": "read", "path": "pipe:[1007606768]"}
+{"event": "read", "path": "pipe:[1007606770]"}
+{"event": "read", "path": "pipe:[1007606771]"}
+{"event": "read", "path": "pipe:[1007606773]"}
+{"event": "read", "path": "pipe:[1007606774]"}
+{"event": "read", "path": "cores/fes-atari-st/constraints/clocks-oss.sdc", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/constraints/constraints-oss.qsf", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/data/GPL-2.0.txt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/data/source.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/data/ym2149_fixed_vol.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/diagnostic/firmware.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/expansions/probe_cart.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/expansions/st_probe.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/fes_atari_st_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_acia.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_cpu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_expansion_socket.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_floppy.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_floppy_writer.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ikbd.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_io.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_machine.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_media_port.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_media_writer.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_memory.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_mfp.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_native_border.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_native_low_video.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_rom.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_system.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_video.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_video_adapter.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_video_socket.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ym2149.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ym_filter.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ym_mix_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/rtl/st_ym_mixer.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/boot_disk_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/boot_memory_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/boot_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/check_sources.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/floppy_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/floppy_write_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/input_audio_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/io_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/machine_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/media_lifecycle_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/media_port_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/media_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/memory_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/mfp_bus_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/mfp_iack_timing_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/mfp_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/mfp_wait_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/native_border_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/native_video_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/psg_wait_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/shifter_output_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/short_line_video_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_audio_capture.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_boot_disk_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_boot_memory_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_boot_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_input_audio_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_io_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_keyboard_stimulus.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_media_lifecycle_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_media_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_memory_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_native_video_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ram_write_trace.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_rendered_capture.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_shifter_output_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_video_adapter_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_video_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ym_counter_primary.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ym_counter_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ym_filter_reference.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/st_ym_mix_reference.hpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/video_adapter_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/video_part_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/video_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/ym_counter_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/ym_filter_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/sim/ym_mixer_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/tests/io_guest_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/tests/io_guest_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock", "purpose": "identity-enumeration"}
+{"event": "read", "path": "pipe:[1007608307]"}
+{"event": "read", "path": "pipe:[1007608308]"}
+{"event": "read", "path": "pipe:[1007587245]"}
+{"event": "read", "path": "pipe:[1007587246]"}
+{"event": "read", "path": "cores/fes-common/generated/computer-exchanges-1.1.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/computer-exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/controller-exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_application.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_atari_st_bus.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_computer.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_display_plane.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_embedded_control.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_native_video.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_pcxt_isa.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/fes_video_part.vh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/menu-blitter-exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/generated/stream-exchanges.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_dpram.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_native_video.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_vdp.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_video_720p.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_video_dpram.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/cpu6502/cpu6502.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/cpu6502/cpu6502_alu.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_application_gp.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_audio_i2s.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_audio_output.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_audio_pll.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_computer_gp.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_computer_mailbox.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_computer_mailbox_direct.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_computer_storage.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_display_cdc.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_display_plane.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_dma8237.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_embedded_control.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_hps_ddr.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_hps_ddr_atom.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_hps_ddr_guard.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_media_ddr.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_native_cdc.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_native_video.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_native_video_cart.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_sn76489.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_video_720p.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_cart.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_direct.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_video_part_scanlines.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_z80_ce.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/.gitattributes", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/LICENSE", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/fx68k.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/fx68k.txt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/fx68kAlu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/microrom.mem", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/nanorom.mem", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/source.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/fx68k/uaddrPla.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_agu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_amode.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_biu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_btb.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_cpu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_decode.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_dfwd.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_dops.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_ex.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_exctl.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_fetchbuf.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_frontend.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_gov_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_gov_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_governor.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_l1d.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_l1i.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_lendec.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_lstage.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_muldiv.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_oplen.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_qalign.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_ras.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_seq.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_shflags.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_shift.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_tlb.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_ucode_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_ucode_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_x87.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_i386_x87_mul.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_core.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_fast.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_pipe.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_round.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_slow.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_trans.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_trans_pkg.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/fes_x87_trans_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/governor.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/toolchain.lock", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/i386/ucode.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/pixel_pll.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/riscv/fes_rv32_alu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/riscv/fes_rv32_cpu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/riscv/fes_rv32_csr.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/sdram/fes_sdram.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/sdram/fes_sdram_de10.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/sdram/parts.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/sys_pll.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/t80pa.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/tv80/tv80_alu.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/tv80/tv80_core.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/tv80/tv80_mcode.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/tv80/tv80_reg.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_alu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_bus.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_engine.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_fast.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/rtl/z80/fes_z80_nmos.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/audio_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_interaction_sim_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_interaction_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_pcxt_abi_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_pcxt_abi_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_pcxt_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_mailbox_units_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_storage_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/computer_storage_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/display_plane_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/display_plane_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/gp_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/hps_ddr_guard_tb.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/hps_ddr_media_model.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/biu_dma_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/bochs/flat-stack-limit.patch", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/bochs/instrument.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/bochs_oracle.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/case_audit.cpp.in", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/dag_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/dag_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/divergences.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/frontend_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/frontend_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/governor_bench.asm", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/governor_bench_486.asm", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/i386_oracle.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/i486-expected-stops-486sx.txt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/i486-expected-stops.txt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/i486_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/latency_bench.asm", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/lendec_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/lendec_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/lockstep_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/oracle_sources.toml", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/reference_governor_tb.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/smc_stale.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/smc_stale_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike.qsf", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_cpu.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_dag.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_frontend.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_m2.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_rom.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_stimulus.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_x87.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/spike/spike_x87_unit.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/test386_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/vectors_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_built_form.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_built_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_built_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_trans_probe.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_trans_special.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_trans_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_trans_tb_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/i386/x87_unit_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/mailbox_direct_compare_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/mailbox_direct_compare_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/native_socket_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/native_socket_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/native_video_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/native_video_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/riscv/alu_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/riscv/cpu_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/riscv/rv32_asm.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/riscv/rv32_model.h", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/fes_sdram_bench.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/fes_sdram_chip.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/fes_sdram_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/sdram_board_return.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/sdram/verilator.vlt", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/video_part_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/video_part_top.v", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/alu_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/benchmark.qsf", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/benchmark_top.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/bus_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/cpu_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/nmos_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/pin-trace-smoke.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/pin_trace_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/route_c_semantics_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/sim/z80/vectors_tb.cpp", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/.gitattributes", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/.gitignore", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/KF8253.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/KF8253_Control_Logic.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/KF8253_Counter.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/KF8253_Definitions.svh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/LICENSE", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/control_word_reset.patch", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/read_back.patch", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/source.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8253/terminal_count_wrap.patch", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/.gitignore", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Bus_Control_Logic.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Common_Package.svh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Control_Logic.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_In_Service.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Interrupt_Request.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/KF8259_Priority_Resolver.sv", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/LICENSE", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-common/vendor/kf8259/source.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "pipe:[1007615331]"}
+{"event": "read", "path": "pipe:[1007615332]"}
+{"event": "read", "path": "pipe:[1007587253]"}
+{"event": "read", "path": "pipe:[1007587254]"}
+{"event": "read", "path": "scripts/apple2_slots.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/atari_st_slot.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/atari_st_video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/audit_fes_i386_case.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/audit_fes_pcxt_cdc.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/audit_fes_pcxt_hps_i2c.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/benchmark_fes_i386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/benchmark_fes_z80.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/bootstrap-build.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/bootstrap-build.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/bootstrap.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_apple2_slot_card.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_atari_st_slot_card.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_atari_st_video_part.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_c64_slot_card.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_coleco_bus_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_coleco_sgm.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_apple2_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_atari_st_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_c64_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco_megacart.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco_socket_dev.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_coleco_socket_v2.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_menu.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_menu_package.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_pcxt.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_pcxt_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_pong.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_ramtest.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_ramtest_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_riscv.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_sg1000.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_sg1000_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_slot.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_sms.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_sms_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_spectrum_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_splash.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_zx81_oss.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_fes_zx81_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_oss.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_pc386_firmware.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_pc386_freedos_image.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_pc386_game_drive.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_pcxt_freedos_image.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_video_part.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_zx81_bus_validation_cart.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/build_zx81_openrom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_boot_observe.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_drive_observe.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_gcr.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_sid_svf_tables.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/c64_slots.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/characterize_fes_pcxt_hps_i2c.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/closure_tools/manifest.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/coleco_expansion.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/collect_manifest.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/compiler_read_audit.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/core_package.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/cyclonev_rbf.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/doctor.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/env.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/experiment_policy.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/export_core_package.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_build_common.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_de10nano_evidence.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i386_governor.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i386_oracle.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i386_ucode.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i486_cases.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fes_i486_oracle.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fetch_atari_st_emutos.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fit_i386_device.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/fit_timing.tcl", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/functional_execution.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_collision_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_d021_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_graphics_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sid_8580_tables.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sid_audio_tables.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sid_audio_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sid_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_c64_sprite_pal_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/generate_st_ym_mix_rom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/hip_zx81_bus_carts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/hip_zx81_bus_socket.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/i386_governor_inventory.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/i386_verilator.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/input_identity.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/kit.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/kit_hil.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/link_static_rbf.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/lockfile.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/make_zx81_zonx_tone_rom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/mister_gameboy_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/mister_nes_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/mister_pce_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/mister_snes_diagnostic.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/native_video_clock.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/native_video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/nextpnr_lease.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/oss_summary.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_gameboy.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_megadrive.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_nes.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_pce.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_sms.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/package_mister_snes.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_census_summary.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_cpu_profile.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_cpu_status.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_wfw.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_wfw_kit_acceptance.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pc386_x87_census_tables.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_acceptance_media.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_bios.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_fat12.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_quartus_audio.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_quartus_mailbox.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_run_dos.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pcxt_video_tests_asm.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/pnr_recipe.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/probe_fes_i386_x87_trans.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/program.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_fes_i386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_fes_pcxt.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_jobs.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_timing_summary.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_tools.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_vo_evidence.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/quartus_x87_spike.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/ramtest_timing_compare.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/ramtest_timing_paths.tcl", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/record_i386_device_fits.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/rfc3986_validator.LICENSE", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/rfc3986_validator.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/rom_map.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/rom_map_oracle.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/run_logged.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/run_sim.sh", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/screen_fes_pcxt_uncertainty.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/search_placer_qor.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_atari_st_video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_application.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_c64_session.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_coleco_native.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_coleco_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_coleco_session.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_display_plane.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_menu.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_native_socket.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_native_video.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pc386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_dos.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_fdc.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_mailbox.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_media.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_media_diag.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_video_dos.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_pcxt_write.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_ramtest.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_riscv.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_sdram.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_sg1000_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_sms_quartus.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_spectrum.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_spectrum_rom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_splash.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_z80.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/sim_fes_zx81_session.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/source_closure.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/source_closures.json", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/source_provenance.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/source_repository.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/spectrum_slots.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/synth_fes_native_video.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/synth_fes_pc386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/synth_fes_pcxt.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_frontend.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_governor.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_latency.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_lockstep.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_test386.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_x87_testfloat.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i386_x87_unit.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_i486_lockstep.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_x87_trans_engine.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_z80_pin_trace.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/test_fes_z80_vectors.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/toolchain_cache.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/toolchain_cache_maintenance.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/verify_pc386_quartus_seal.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/verilator_waivers.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/video_parts.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/x87_trans_ucode.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/yosys_netlist.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/z80asm.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/zx81_expansion.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "scripts/zx81_rom.py", "purpose": "identity-enumeration"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "pipe:[1007608315]"}
+{"event": "read", "path": "pipe:[1007587256]"}
+{"event": "read", "path": "pipe:[1007587257]"}
+{"event": "read", "path": "pipe:[1007587258]"}
+{"event": "read", "path": "pipe:[1007587262]"}
+{"event": "read", "path": "pipe:[1007614148]"}
+{"event": "read", "path": "pipe:[1007606779]"}
+{"event": "read", "path": "pipe:[1007606993]"}
+{"event": "read", "path": "pipe:[1007606994]"}
+{"event": "read", "path": "pipe:[1007607005]"}
+{"event": "read", "path": "pipe:[1007606782]"}
+{"event": "read", "path": "pipe:[1007614152]"}
+{"event": "read", "path": "pipe:[1007607006]"}
+{"event": "read", "path": "pipe:[1007607007]"}
+{"event": "read", "path": "pipe:[1007612101]"}
+{"event": "read", "path": "pipe:[1007612102]"}
+{"event": "read", "path": "pipe:[1007606783]"}
+{"event": "read", "path": "pipe:[1007587263]"}
+{"event": "read", "path": "pipe:[1007587264]"}
+{"event": "read", "path": "pipe:[1007587265]"}
+{"event": "read", "path": "pipe:[1007614153]"}
+{"event": "read", "path": "pipe:[1007607010]"}
+{"event": "read", "path": "pipe:[1007587266]"}
+{"event": "read", "path": "pipe:[1007587267]"}
+{"event": "read", "path": "pipe:[1007587268]"}
+{"event": "read", "path": "pipe:[1007587269]"}
+{"event": "read", "path": "pipe:[1007587270]"}
+{"event": "read", "path": "pipe:[1007587271]"}
+{"event": "read", "path": "pipe:[1007587272]"}
+{"event": "read", "path": "pipe:[1007587273]"}
+{"event": "read", "path": "pipe:[1007587274]"}
+{"event": "read", "path": "pipe:[1007587275]"}
+{"event": "read", "path": "pipe:[1007587276]"}
+{"event": "read", "path": "pipe:[1007587277]"}
+{"event": "read", "path": "pipe:[1007587278]"}
+{"event": "read", "path": "pipe:[1007587279]"}
+{"event": "read", "path": "pipe:[1007587280]"}
+{"event": "read", "path": "pipe:[1007587281]"}
+{"event": "read", "path": "pipe:[1007587282]"}
+{"event": "read", "path": "pipe:[1007618074]"}
+{"event": "read", "path": "pipe:[1007618075]"}
+{"event": "read", "path": "pipe:[1007618076]"}
+{"event": "read", "path": "pipe:[1007618077]"}
+{"event": "read", "path": "pipe:[1007618078]"}
+{"event": "read", "path": "pipe:[1007618079]"}
+{"event": "read", "path": "pipe:[1007618080]"}
+{"event": "read", "path": "pipe:[1007618081]"}
+{"event": "read", "path": "pipe:[1007614174]"}
+{"event": "read", "path": "pipe:[1007618082]"}
+{"event": "read", "path": "pipe:[1007618083]"}
+{"event": "read", "path": "pipe:[1007618084]"}
+{"event": "read", "path": "pipe:[1007618085]"}
+{"event": "read", "path": "pipe:[1007618086]"}
+{"event": "read", "path": "pipe:[1007607047]"}
+{"event": "read", "path": "pipe:[1007607048]"}
+{"event": "read", "path": "pipe:[1007607049]"}
+{"event": "read", "path": "pipe:[1007607050]"}
+{"event": "read", "path": "pipe:[1007607051]"}
+{"event": "read", "path": "pipe:[1007607052]"}
+{"event": "read", "path": "pipe:[1007607053]"}
+{"event": "read", "path": "pipe:[1007607054]"}
+{"event": "read", "path": "pipe:[1007607055]"}
+{"event": "read", "path": "pipe:[1007598484]"}
+{"event": "read", "path": "pipe:[1007598485]"}
+{"event": "read", "path": "pipe:[1007607061]"}
+{"event": "read", "path": "pipe:[1007607062]"}
+{"event": "read", "path": "pipe:[1007587290]"}
+{"event": "read", "path": "pipe:[1007587291]"}
+{"event": "read", "path": "pipe:[1007587292]"}
+{"event": "read", "path": "pipe:[1007607116]"}
+{"event": "read", "path": "pipe:[1007607117]"}
+{"event": "read", "path": "pipe:[1007607127]"}
+{"event": "read", "path": "pipe:[1007598486]"}
+{"event": "read", "path": "pipe:[1007598488]"}
+{"event": "read", "path": "pipe:[1007598489]"}
+{"event": "read", "path": "pipe:[1007612111]"}
+{"event": "read", "path": "pipe:[1007612112]"}
+{"event": "read", "path": "pipe:[1007612114]"}
+{"event": "read", "path": "pipe:[1007618103]"}
+{"event": "read", "path": "pipe:[1007615406]"}
+{"event": "read", "path": "pipe:[1007614247]"}
+{"event": "read", "path": "pipe:[1007607151]"}
+{"event": "read", "path": "pipe:[1007607152]"}
+{"event": "read", "path": "pipe:[1007607154]"}
+{"event": "read", "path": "pipe:[1007603344]"}
+{"event": "read", "path": "pipe:[1007603346]"}
+{"event": "read", "path": "pipe:[1007603347]"}
+{"event": "read", "path": "pipe:[1007603349]"}
+{"event": "read", "path": "pipe:[1007614248]"}
+{"event": "read", "path": "pipe:[1007614249]"}
+{"event": "read", "path": "pipe:[1007598497]"}
+{"event": "read", "path": "CMakeFiles"}
+{"event": "read", "path": "probe.dir"}
+{"event": "read", "path": "3.31.6"}
+{"event": "read", "path": "CompilerIdCXX"}
+{"event": "read", "path": "tmp"}
+{"event": "read", "path": "CMakeScratch"}
+{"event": "read", "path": "pkgRedirects"}
+{"event": "read", "path": "pipe:[1007614348]"}
+{"event": "read", "path": "pipe:[1007618220]"}
+{"event": "read", "path": "CMakeFiles"}
+{"event": "read", "path": "probe.dir"}
+{"event": "read", "path": "3.31.6"}
+{"event": "read", "path": "CompilerIdCXX"}
+{"event": "read", "path": "tmp"}
+{"event": "read", "path": "CMakeScratch"}
+{"event": "read", "path": "pkgRedirects"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "pipe:[1007610057]"}
+{"event": "read", "path": "pipe:[1007610058]"}
+{"event": "read", "path": "pipe:[1007610060]"}
+{"event": "read", "path": "pipe:[1007610061]"}
+{"event": "read", "path": "pipe:[1007610063]"}
+{"event": "read", "path": "pipe:[1007610064]"}
+{"event": "read", "path": "scripts/__pycache__/lockfile.cpython-313.pyc"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "scripts/bootstrap-build.sh"}
+{"event": "read", "path": "scripts/bootstrap-build.py"}
+{"event": "read", "path": "scripts/lockfile.py"}
+{"event": "read", "path": "cores/fes-menu/toolchain.lock"}
+{"event": "read", "path": "cores/fes-pong/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-coleco/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sms/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sg1000/toolchain.lock"}
+{"event": "read", "path": "cores/fes-apple2/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-riscv/toolchain.lock"}
+{"event": "read", "path": "cores/fes-ramtest/toolchain.lock"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "cores/fes-menu/toolchain.lock"}
+{"event": "read", "path": "cores/fes-pong/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-zx81/toolchain.lock"}
+{"event": "read", "path": "cores/fes-coleco/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sms/toolchain.lock"}
+{"event": "read", "path": "cores/fes-sg1000/toolchain.lock"}
+{"event": "read", "path": "cores/fes-apple2/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-c64/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-spectrum/toolchain.lock"}
+{"event": "read", "path": "cores/fes-riscv/toolchain.lock"}
+{"event": "read", "path": "cores/fes-ramtest/toolchain.lock"}
+{"event": "read", "path": "cores/fes-atari-st/toolchain.lock"}
+{"event": "read", "path": "pipe:[1007619179]"}
+{"event": "read", "path": "pipe:[1007619180]"}
+{"event": "read", "path": "pipe:[1007607306]"}
+{"event": "read", "path": "pipe:[1007607307]"}
+{"event": "read", "path": "pipe:[1007620351]"}
+{"event": "read", "path": "pipe:[1007620352]"}
+{"event": "read", "path": "pipe:[1007617382]"}
+{"event": "read", "path": "pipe:[1007617383]"}
+{"event": "read", "path": "pipe:[1007617389]"}
+{"event": "read", "path": "pipe:[1007617390]"}
+{"event": "read", "path": ".local"}
+{"event": "read", "path": "state"}
+{"event": "read", "path": "yosys"}
+{"event": "read", "path": ".cache"}
+{"event": "read", "path": "comgr"}

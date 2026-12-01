@@ -326,6 +326,30 @@ func registerCoreLibrary(mux *http.ServeMux, service Service) {
 		}
 		writeJSON(w, http.StatusOK, caps)
 	})
+	mux.HandleFunc("GET /api/v1/target/core-packages", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) {
+			return
+		}
+		provider, ok := service.(interface {
+			TargetCorePackages(context.Context) (protocol.KitCorePackages, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core packages are unavailable")
+			return
+		}
+		packages, err := provider.TargetCorePackages(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		if packages.Packages == nil {
+			packages.Packages = []corepackage.Inspection{}
+		}
+		if packages.Selections == nil {
+			packages.Selections = []protocol.KitCoreSelection{}
+		}
+		writeJSON(w, http.StatusOK, packages)
+	})
 	mux.HandleFunc("GET /api/v1/target/core-selections", func(w http.ResponseWriter, r *http.Request) {
 		if rejectCoreLibraryBody(w, r) {
 			return
@@ -378,6 +402,72 @@ func registerCoreLibrary(mux *http.ServeMux, service Service) {
 			return
 		}
 		writeJSON(w, http.StatusOK, selected)
+	})
+	mux.HandleFunc("DELETE /api/v1/target/core-selections/{core_id}", func(w http.ResponseWriter, r *http.Request) {
+		coreID := r.PathValue("core_id")
+		if !kitCoreIDRE.MatchString(coreID) {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "core ID is invalid")
+			return
+		}
+		var request protocol.KitCoreDeselectRequest
+		if decodeSingleJSON(w, r, &request) != nil {
+			return
+		}
+		if request.ExpectedPackageID != "" && !corePackageIDRE.MatchString(request.ExpectedPackageID) {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "expected package ID is invalid")
+			return
+		}
+		deselector, ok := service.(interface {
+			DeselectTargetCorePackage(context.Context, string, string) (protocol.KitCoreDeselectResult, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core deselection is unavailable")
+			return
+		}
+		res, err := deselector.DeselectTargetCorePackage(r.Context(), coreID, request.ExpectedPackageID)
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+	mux.HandleFunc("DELETE /api/v1/target/core-packages/{package_id}", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) || !validPackagePath(w, r) {
+			return
+		}
+		remover, ok := service.(interface {
+			RemoveTargetCorePackage(context.Context, string) error
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core package removal is unavailable")
+			return
+		}
+		if err := remover.RemoveTargetCorePackage(r.Context(), r.PathValue("package_id")); err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /api/v1/target/core-packages/prune", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) {
+			return
+		}
+		pruner, ok := service.(interface {
+			PruneTargetCorePackages(context.Context) (protocol.KitCorePruneResult, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core package pruning is unavailable")
+			return
+		}
+		res, err := pruner.PruneTargetCorePackages(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		if res.RemovedPackageIDs == nil {
+			res.RemovedPackageIDs = []string{}
+		}
+		writeJSON(w, http.StatusOK, res)
 	})
 }
 

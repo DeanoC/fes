@@ -346,6 +346,7 @@ func validSessionState(state string) bool {
 // HTTPStatusError retains the status of an unsuccessful host API response.
 type HTTPStatusError struct {
 	StatusCode int
+	Code       string
 	text       string
 }
 
@@ -360,7 +361,11 @@ func APIStatusError(status int, body []byte) error {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(body, &wire); err == nil && wire.Error.Code != "" {
-		return &HTTPStatusError{StatusCode: status, text: fmt.Sprintf("host API %d %s: %s", status, wire.Error.Code, wire.Error.Message)}
+		return &HTTPStatusError{
+			StatusCode: status,
+			Code:       wire.Error.Code,
+			text:       fmt.Sprintf("host API %d %s: %s", status, wire.Error.Code, wire.Error.Message),
+		}
 	}
 	return &HTTPStatusError{StatusCode: status, text: fmt.Sprintf("host API status %d", status)}
 }
