@@ -47,12 +47,12 @@ endmodule
 // The integrated bench advances one memory-clock period per tick; the rate's
 // timing comes from the controller and chip parameters, not from this clock.
 // The capture clock is placed to the nearest half period at or before the
-// PLL's phase. sdram_board_return delays the chip's word by the board's read
-// return to the same half-period grid, so the bench checks that the capture
-// edge and the read depth meet the word where the board delivers it.
+// PLL's phase. sdram_board_return holds the chip's word one clock, centred on
+// the rate's read sample time on the same half-period grid, so the bench
+// checks that the capture edge and the read depth meet the word.
 module ram_pll #(
     parameter integer MHZ = 100,
-    parameter integer CAPTURE_PS = 5000
+    parameter integer CAPTURE_PS = 9167
 ) (
     input wire refclk,
     input wire rst,

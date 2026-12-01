@@ -172,17 +172,22 @@ module top #(
     // 166.7 MHz is inside Etron EM63B165TS-6 only (parts.toml); the other
     // rates use the de10-addon composite, the fes_sdram_de10 defaults.
     localparam [0:0] RAM_ETRON_6 = RAM_RATE_MHZ == 167;
-    // Read capture: the PLL's capture phase is fes_sdram_de10's read return,
-    // its measured board round trip (BOARD_RETURN_PS, 10.75 ns) plus the
-    // middle of the part's tAC..tOH window, modulo the clock period. Both the
-    // PLL and the PHY check the value.
-    localparam integer RAM_BOARD_RETURN_PS = 10750;
-    localparam integer RAM_T_AC_PS = RAM_ETRON_6 ? 5400 : 6000;
-    localparam integer RAM_READ_RETURN_PS = RAM_BOARD_RETURN_PS + (RAM_T_AC_PS + 2500) / 2;
-    // fes_sdram_de10 moves a phase later than 3 ns before the next edge back
-    // to it, so its fabric hop to the controller keeps 3 ns.
-    localparam integer RAM_CAPTURE_PS = RAM_READ_RETURN_PS % RAM_CLK_PS > RAM_CLK_PS - 3000 ?
-        RAM_CLK_PS - 3000 : RAM_READ_RETURN_PS % RAM_CLK_PS;
+    // Read capture: when the pad samples a word, after the chip edge that
+    // launches it (fes_sdram_de10). Timing analysis of the pins with every
+    // SDRAM register in its pad (docs/validation/2026-11-30-fes-sdram-pad-
+    // capture) puts a zero-flight sample inside the datasheet window at all
+    // four corners from 6.740 ns + tAC to the period + 1.518 ns + tOH. Each
+    // rate samples at that window's centre plus 0.8 ns, the centre of the
+    // declared 0.2-1.4 ns board round trip; 100 MHz is snapped to the PLL's
+    // 0.417 ns phase step. Only 50 and 100 MHz have a window: 120 to 167 MHz
+    // are diagnostics that miss it at the corners.
+    // tests/test_fes_sdram_de10.py recomputes the table.
+    localparam integer RAM_READ_SAMPLE_PS =
+        RAM_RATE_MHZ == 50 ? 19179 : RAM_RATE_MHZ == 100 ? 14167 :
+        RAM_RATE_MHZ == 120 ? 13345 : RAM_RATE_MHZ == 133 ? 12929 :
+        RAM_RATE_MHZ == 143 ? 12679 : RAM_RATE_MHZ == 167 ? 11879 : 0;
+    localparam integer RAM_CAPTURE_PS =
+        (((2 * RAM_CAS + 1) * RAM_CLK_PS) / 2 + RAM_READ_SAMPLE_PS) % RAM_CLK_PS;
     wire mem_clk, cap_clk, ram_locked;
     ram_pll #(.MHZ(RAM_RATE_MHZ), .CAPTURE_PS(RAM_CAPTURE_PS)) ram_clock (
         .refclk(FPGA_CLK1_50), .rst(1'b0),
@@ -273,8 +278,7 @@ module top #(
         .T_RC_PS(RAM_ETRON_6 ? 60000 : 63000), .T_RRD_PS(RAM_ETRON_6 ? 12000 : 14000),
         .T_WR_PS(RAM_ETRON_6 ? 12000 : 14000), .T_RFC_PS(RAM_ETRON_6 ? 60000 : 63000),
         .T_MRD_PS(RAM_ETRON_6 ? 12000 : 14000),
-        .T_AC_PS(RAM_T_AC_PS), .BOARD_RETURN_PS(RAM_BOARD_RETURN_PS),
-        .CAPTURE_PS(RAM_CAPTURE_PS)
+        .READ_SAMPLE_PS(RAM_READ_SAMPLE_PS), .CAPTURE_PS(RAM_CAPTURE_PS)
     ) sdram (
         .clk(mem_clk), .cap_clk(cap_clk), .reset(mem_reset_sync[1]), .ready(sdram_ready),
         .req_valid(sdram_req_valid), .req_ready(sdram_req_ready), .req_write(sdram_write),

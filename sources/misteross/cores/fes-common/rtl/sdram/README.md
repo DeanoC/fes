@@ -25,10 +25,19 @@ the controller:
 - **Pins.** Two chips on one chip-select pin (the second chip's select is
   inverted on the module), DQM on A11/A12.
 - **Clock and commands.** `SDRAM_CLK` is forwarded from the falling edge of
-  `clk`. Command and address pins each have a pad output register.
-- **Read capture.** The pad input register samples on `cap_clk`, which the
-  board PLL shifts half a period after `clk`. A second `cap_clk` register
-  holds the word in the fabric, so `PHY_READ_EXTRA` is 2.
+  `clk`. Command, address and DQM pins each have a pad output register; DQ
+  has its output and output-enable registers in the pad too.
+- **Read capture.** The pad input register samples on `cap_clk`.
+  `READ_SAMPLE_PS` sets when, after the chip edge that launches the word;
+  the board sets it from timing analysis of its pins (the RAM tester's
+  `top.v`, at 100 MHz 14.167 ns). `CAPTURE_PS`, the board PLL's `cap_clk`
+  phase after `clk`, must equal that time modulo a clock, or elaboration
+  fails. A second `cap_clk` register takes the word into the fabric. If
+  the phase leaves less than `HOP_PS` before the next `clk` edge, a third
+  register on `clk`'s falling edge hands it over. `PHY_READ_EXTRA` follows
+  from the capture edge and that stage (the PHY's header comment has the
+  arithmetic); the tester's 100 MHz build takes the word three clocks after
+  the capture edge.
 - **Timing defaults.** The `de10-addon` composite in [`parts.toml`](parts.toml);
   `tests/test_fes_sdram_de10.py` keeps them equal.
 
