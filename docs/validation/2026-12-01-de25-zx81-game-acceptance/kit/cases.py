@@ -150,7 +150,7 @@ def run_case(case, r):
             play = {'op': 'play', 'name': key, 'module': 'slicer_ctl', 'seconds': 336, 'crop': crop, 'snap_every': 5,
                     'args': {'charset': CS[model], 'period': PERIOD[model], 'die_at': 60}}
         elif kind == 'quack':
-            play = {'op': 'play', 'name': key, 'module': 'quack5c_ctl', 'seconds': 665, 'crop': crop, 'snap_every': 1,
+            play = {'op': 'play', 'name': key, 'module': 'quack5c_ctl', 'seconds': 665, 'crop': crop, 'snap_every': 1, 'record_window': [300, 320],
                     'args': {'after_death': 14}}
         else:
             play = {'op': 'play', 'name': key, 'module': 'maths2_ctl', 'seconds': 60, 'crop': crop, 'snap_every': 2,

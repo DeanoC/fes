@@ -14,13 +14,22 @@
  "smoke": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-zx80.json",
  "kit_runs": "docs/validation/2026-12-01-de25-zx81-game-acceptance/kit-runs.json",
  "claims": {
+  "K3": {
+   "evidence": "powerboat:/data/de25-zx81-corpus/K3-a1",
+   "in_use": "2026-12-01T14:23:28+02:00",
+   "free": "2026-12-01T15:22:18+02:00",
+   "smoke": "PASS",
+   "conformance": "PASS",
+   "restore": "PASS"
+  },
   "K2": {
    "evidence": "powerboat:/data/de25-zx81-corpus/K2-a2",
    "in_use": "2026-12-01T12:04:41+02:00",
    "free": "2026-12-01T14:01:51+02:00",
    "smoke": "PASS",
    "conformance": "PASS",
-   "restore": "PASS"
+   "restore": "PASS",
+   "corpus": "not counted"
   }
  },
  "conformance_spec": "config/de25-conformance.json fes.zx80, nothing pending",
@@ -30,17 +39,20 @@
  "cases": {
   "Z6": {
    "r1": "PASS",
-   "r2": "PASS"
+   "r2": "PASS",
+   "claim": "K3",
+   "play_seconds": [
+    306.2,
+    305.9
+   ]
   }
  },
  "black_frames": {
   "rule": "peak luma <= 7 (#2453)",
   "stills": "0 of 28 smoke and conformance stills",
-  "videos": "0 of 1200 frames in the case's two 20 s cadence captures"
+  "videos": "0 of 1200 frames in two 20 s cadence captures taken while answers were typed"
  },
- "open": [
-  "Z6's scripted play is about 60 s per run, the length of the EightyOne reference (75 s); the plan's 5-minute minimum was written for 1K titles that repeat on their own"
- ],
+ "open": [],
  "persistence_checks": [
   "none declared: the ZX80 package is cassette LOAD only (no fes.media.zx81-tape-write)"
  ]

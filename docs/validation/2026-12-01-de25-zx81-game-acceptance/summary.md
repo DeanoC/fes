@@ -1,31 +1,41 @@
 # ZX81-family game corpus on Kit D25, 1 December 2026
 
 This record covers Z5 and Z6 of the [ZX81-family game corpus](../../plans/zx81-game-corpus.md) on
-Kit D25 (`de25-j8g`, serial `TRWU8J8G`). It uses one claim, `K2`, at main `ecd1d566`.
+Kit D25 (`de25-j8g`, serial `TRWU8J8G`) in two claims:
+
+- `K2`, at main `ecd1d566`;
+- `K3`, at main `80d394c2`, the acceptance claim.
 
 On DE25, Z1–Z4 are deferred until the open-ROM fix for
 [#2527](https://github.com/DeanoC/fes/issues/2527) merges. The plan's
 [Z1–Z4 amendment](../../plans/zx81-game-corpus.md#amendment-1-december-2026-z1z4-deferred-on-de25)
 says why.
 
-**Result.**
+**Result (K3).**
 
-- **Z5 (TS1500, Quack!) passes in both runs.** Each run plays 11 minutes after the load. In each run the
-  game starts, scores a new hiscore, ends in GAME OVER and returns to its front end again and again.
-- **Z6 (ZX80, Complex Maths… WITH DRAGONS!) passes in both runs.** The board shows the same sums and
-  the same RIGHT and WRONG responses as EightyOne.
-- **Smoke and conformance** pass on all four ZX81-family packages in the same claim.
-- **No black frames:** 0 of 146 stills and 0 of 2400 video frames.
+- **Z5 (TS1500, Quack!) passes in both runs.** Each run plays 11 minutes. The game starts again and
+  again, scores a new hiscore, ends in GAME OVER and returns to its front end. A 20 s recording 300 s
+  into play has no black frame.
+- **Z6 (ZX80, Complex Maths… WITH DRAGONS!) passes in both runs.** Each run plays just over 5
+  minutes and answers 18 sums. The board's response matches the answer every time. The first two
+  sums and their responses are the same as EightyOne's.
+- **Smoke and conformance** pass on all four ZX81-family packages.
+- **No black frames.**
 - **Restore** is verified.
 
 So the DE25 ZX80 and TS1500 cells move to `kit-accepted`. The ZX81 and TS1000 cells stay `sealed`.
 
+`K2` passed smoke, conformance and restore, and reached both objectives. Its Z5 cadence capture ran
+before play, though, and its Z6 runs played about 60 s, under the plan's 5-minute minimum for a 1K
+case. Codex pointed out both gaps on #2539. `K3` reran both cases to the plan, and `K2`'s corpus runs
+are not counted.
+
 ## Packages
 
 These are the four packages sealed at main `732fdf20` in `/data/de25-zx81-corpus/B`, the same bytes
-as the first corpus claim, `K1`. `scripts/de25_seal_plan.py --select auto` at main `ecd1d566`, run
-against `732fdf20`, selects only MENU. So no ZX81-family design or toolchain identity moved, and these
-are the exact-main packages.
+as the first corpus claim, `K1`. `scripts/de25_seal_plan.py --select auto` selects only MENU against
+`732fdf20`, both at `ecd1d566` and at `80d394c2`. So no ZX81-family design or toolchain identity
+moved, and these are the exact-main packages.
 
 Each package's RBF payload and BUILD_ID equal those of the package sealed at `ca42c480` in
 [#2510](../2026-11-30-de25-zx81-family-hdmi-reseal/summary.md), whose signoff timing admitted it. Only
@@ -52,74 +62,80 @@ Media, by SHA-256, from Deano's library:
 - `quack.p`: `b0c397b8…1663`
 - `cmwd-add.o`: `7dd45dab…657d`
 
-## Claim
+## Claims
 
-| Claim | Head | Kit D25 IN USE | Operator hold | FREE (baseline verified) |
-| --- | --- | --- | --- | --- |
-| `K2` | `ecd1d566` | 12:04:41 EET | 12:20:12–14:01:15 | 14:01:51 |
+| Claim | Head | Kit D25 IN USE | Operator hold | FREE (baseline verified) | Counted |
+| --- | --- | --- | --- | --- | --- |
+| `K2` | `ecd1d566` | 12:04:41 EET | 12:20:12–14:01:15 | 14:01:51 | smoke, conformance, restore |
+| `K3` | `80d394c2` | 14:23:28 | 14:39:40–15:21:41 | 15:22:18 | smoke, conformance, restore, Z5, Z6 |
 
-The runner is main's `scripts/powerboat/hil-de25-core.sh` at the exact head. The only change is the
-operator hold after every package's smoke and conformance
+Each claim ran main's `scripts/powerboat/hil-de25-core.sh` at its exact head. The script is the same
+at both heads. The only change is the operator hold after every package's smoke and conformance
 ([`kit/hil-zx-corpus-k2.diff`](kit/hil-zx-corpus-k2.diff), made by
 [`kit/make-runner.py`](kit/make-runner.py)), the same insertion `K1` used.
 
-The claim activated the exact-head kit software bundle `8d4172be…`, then reactivated the baseline
-bundle `cbf46803…`. Image `a1c51ac3…` and boot ID `7fe4f294…` are the same before and after. The
-restore check verified the MENU on HDMI.
+Each claim activated its exact-head kit software bundle, then reactivated the baseline bundle
+`cbf46803…`. The image is `a1c51ac3…` in both, and each claim's boot ID is the same before and after.
+The restore check verified the MENU on HDMI.
 
-The receipts are:
+The receipts follow `K3`:
 
 - [`smoke-receipt-zx80.json`](smoke-receipt-zx80.json) and
   [`smoke-receipt-ts1500.json`](smoke-receipt-ts1500.json);
 - [`acceptance-receipt-zx80.json`](acceptance-receipt-zx80.json) and
   [`acceptance-receipt-ts1500.json`](acceptance-receipt-ts1500.json);
-- every run's facts, in [`kit-runs.json`](kit-runs.json).
+- every run's facts, for both claims, in [`kit-runs.json`](kit-runs.json).
 
 ## Z6: ZX80, Complex Maths… WITH DRAGONS! (Addition)
 
-[`kit/z6manual_k2.py`](kit/z6manual_k2.py) is `K1`'s Z6 driver, with a 20 s cadence capture added after
-`RUN`. Each run takes these steps:
+[`kit/z6manual_k3.py`](kit/z6manual_k3.py) runs each launch:
 
-1. It creates a fresh library entry with the `.o` as its cassette, launches it, and sends `LOAD` (`W`)
-   and `RUN`.
+1. It creates a fresh library entry with the `.o` as its cassette, launches it, and sends `LOAD`
+   (`W`) and `RUN`.
 2. It reads each screen from a hold grab, point-sampled to 256×192 and decoded with the open ZX80
    character set.
-3. It answers one sum correctly and one wrongly.
+3. It answers sums right and wrong in turn until 300 s after `RUN`. The 20 s cadence video records
+   while the third sum is answered and the fourth appears.
 4. It stops and relaunches. The relaunch cold-boots to the K cursor. Then it loads the tape again
    and sends `LIST`.
 
-| Run | Right sum | Response | Wrong sum (answered −11−1i) | Response | Relaunch `LIST` |
-| --- | --- | --- | --- | --- | --- |
-| r1 | (−20+5i)+(−12+16i) | `YOU SAID: (-32+21I)`, `RIGHT`, `SCORE=0`→1 | (−20+2i)+(8−3i) | `WRONG`, `IT WAS (-12-1I)` | ` 170 LET E=A+C` … |
-| r2 | the same | the same | the same | the same | the same |
-| EightyOne r1, r2 | (−20+5i)+(−12+16i), RIGHT | | (−20+2i)+(8−3i), WRONG | | |
+| Run | Play | Sums | Responses | First two sums and responses | Final score | Relaunch `LIST` |
+| --- | --- | --- | --- | --- | --- | --- |
+| K3 r1 | 306 s | 18 | RIGHT for each right answer, WRONG with the correct sum for each wrong one | (−20+5i)+(−12+16i) RIGHT; (−20+2i)+(8−3i) WRONG, `IT WAS (-12-1I)` | `SCORE=9` | ` 170 LET E=A+C` … |
+| K3 r2 | 306 s | 18 | the same | the same | `SCORE=9` | the same |
+| EightyOne r1, r2 | 75 s | 2 | | (−20+5i)+(−12+16i) RIGHT; (−20+2i)+(8−3i) WRONG | | |
 
-The board and EightyOne show the same sums in every run. After both Stops the session is idle.
+The later sums vary within a run, and both kit runs show the same sequence. After both Stops the
+session is idle. Every sum and its response is in `kit-runs.json`.
 
 ## Z5: TS1500, Quack!
 
 [`kit/cases.py`](kit/cases.py) (`K1`'s case driver) runs each Z5 launch:
 
 1. Fresh entry, live tape, `LOAD ""`.
-2. A 20 s cadence capture.
-3. 665 s of closed-loop play from [`kit/quack5c_ctl.py`](kit/quack5c_ctl.py), with a 256×192 snapshot
-   every second.
+2. A 20 s cadence video once the front end shows.
+3. 665 s of closed-loop play from [`kit/quack5c_ctl.py`](kit/quack5c_ctl.py), with a 256×192
+   snapshot every second. Every frame from 300 s to 320 s is recorded at the capture rate.
 4. Stop, relaunch, `LOAD ""` again, Stop.
 
 [`kit/kquack2.py`](kit/kquack2.py) turns the snapshots into game states.
+[`kit/livecheck.py`](kit/livecheck.py) checks the in-play recording.
 
-| Run | Play (s) | Games (TAP TO FLY) | GAME OVER | Returns to front end | New hiscores | Stop / relaunch |
-| --- | --- | --- | --- | --- | --- | --- |
-| r1 | 665 | 30 | 30 | 30 | 2 (at 24 s and 158 s) | idle; cold boot to K, reload to front end |
-| r2 | 670 | 29 | 29 | 29 | 1 (at 46 s) | idle; cold boot to K, reload to front end |
-| EightyOne r1 | 691 | 24 | | 24 | 6 | |
-| EightyOne r2 | 691 | 22 | | 22 | 6 | |
+| Run | Play (s) | Games (TAP TO FLY) | GAME OVER | Returns to front end | New hiscores | In-play recording | Stop / relaunch |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| K3 r1 | 670 | 30 | 30 | 29 | 1 (at 24 s) | 599 frames, 30 fps, 0 black | idle; cold boot to K, reload to front end |
+| K3 r2 | 670 | 30 | 30 | 29 | 1 (at 27 s) | 599 frames, 30 fps, 0 black | idle; cold boot to K, reload to front end |
+| EightyOne r1 | 691 | 24 | | 24 | 6 | | |
+| EightyOne r2 | 691 | 22 | | 22 | 6 | | |
 
 The plan's notes for Z5 say a game ends at the first collision, so "lose a life" and "game over" are
 one event. A new hiscore on the TAP TO FLY screen means a game scored. Both runs reach the whole
-objective: start a game, score, game over, and back to the front end. Of each run's play time, 43–46%
-is Quack!'s own front end, which the game goes back to after every GAME OVER, as it does in the
-reference.
+objective: start a game, score, game over, and back to the front end. The last game of each run
+ends inside the 665 s window, so the counts of games and returns differ by one.
+
+Each 20 s in-play window covers one full game cycle: front end, TAP TO FLY, flight and GAME OVER.
+Quack!'s flights are short, about 2 s with this controller. 44% of each run's snapshots show the game's
+own front end, which it returns to after every GAME OVER, as in the reference.
 
 ### Changes to the kit-side tools
 
@@ -135,7 +151,7 @@ media and the objective are as frozen:
   - Z6 already used the same point sampling in `K1`.
 - **Controller.** EightyOne's controller (`kit/quack_ctl.py`) assumes its 50 fps display and
   xdotool keys. On the kit, keys go through the session input API and the capture runs at 30 fps.
-  Probes in this claim ([`kit/flaptest_ctl.py`](kit/flaptest_ctl.py)) showed:
+  Probes in `K2` ([`kit/flaptest_ctl.py`](kit/flaptest_ctl.py)) showed:
   - the front end needs separate taps, about 1.5 s apart;
   - a tap every 0.2 s climbs and a tap every 0.4 s sinks;
   - the 120-frame "still" timer is 2.4 s in EightyOne but 4 s on the kit, which silenced the
@@ -158,31 +174,27 @@ media and the objective are as frozen:
   It reads the hiscore on TAP TO FLY screens, which have no pipes. The reference snapshots are game
   frames, so they stay with the evidence on Powerboat (`K2-a2/analysis/refs`) and are not committed.
 
-Five earlier Z5 attempts in the same claim ended before the objective because of the controller.
-They are listed in `kit-runs.json` (`invalid_attempts`) and none is counted. The plan treats a
-launch that fails for a host-side reason as invalid and reruns it. These attempts failed on our own
-driver, which is the same kind of failure.
+Five Z5 attempts in `K2` ended before the objective because of the controller. They are listed in
+`kit-runs.json` (`invalid_attempts`) and none is counted.
 
 ## Black frames (#2453)
 
-A frame is black when its peak luma is 7 or less. Every capture frame in `K2` peaks at 255, so the
-≤ 40 limited-range rule of #2510 gives the same counts.
+A frame is black when its peak luma is 7 or less. Every capture frame in `K2` and `K3` peaks at 255,
+so the ≤ 40 limited-range rule of #2510 gives the same counts.
 
-| Source | Frames | Black |
-| --- | --- | --- |
-| Smoke and conformance stills, four packages | 122 | 0 |
-| Hold grabs (Z5, Z6) | 24 | 0 |
-| Cadence videos `z5r1`, `z5r2`, `z6r1`, `z6r2` (20 s each) | 2400 | 0 |
+| Claim | Source | Frames | Black |
+| --- | --- | --- | --- |
+| `K3` | Smoke, conformance and hold stills | 208 | 0 |
+| `K3` | Cadence videos `z5r1`, `z5r2`, `z6r1`, `z6r2` (20 s each) | 2400 | 0 |
+| `K3` | Z5 in-play recordings, 300–320 s | 1198 | 0 |
+| `K2` | Stills | 146 | 0 |
+| `K2` | Cadence videos | 2400 | 0 |
 
 ## For Deano
 
-- **Z6 play length.** Z6's scripted play takes about 60 s per run, which matches the EightyOne
-  reference (75 s). The plan's 5-minute minimum for a 1K case was written "since those titles repeat
-  on their own". Z6 is a quiz with a fixed objective that the record shows in full. This record
-  reads the minimum as not applying to Z6. If it does apply, the ZX80 cell goes back to `sealed`.
-- **Z5 menu time.** Z5's 665 s includes Quack!'s front end, 43–46% of it, as described above.
-  The plan's "time in its own name entry or menu doesn't count" could be read to exclude that time.
-  The reference run has the same structure.
+Z5's play time includes Quack!'s front end, which takes 44% of each run as described above. The
+plan says time "in its own name entry or menu doesn't count", which could be read to exclude it. The
+EightyOne reference run has the same structure.
 
 ## Support matrix
 

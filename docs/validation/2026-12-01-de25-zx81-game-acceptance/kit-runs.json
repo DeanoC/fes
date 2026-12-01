@@ -27,7 +27,34 @@
     "runtime_sha256": "e44afba5aa6fbf7188d2c8468f892c8590d9d0242e7a6cc9f3fddbdfa07f2a34",
     "restore": true,
     "verdict": "PASS"
-   }
+   },
+   "status": "earlier claim: smoke, conformance and restore PASS; its Z5 cadence ran before play and its Z6 runs played about 60 s, so its corpus runs are not counted (Codex review on #2539)"
+  },
+  {
+   "id": "K3",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K3-a1",
+   "in_use": "2026-12-01T14:23:28+02:00",
+   "free": "2026-12-01T15:22:18+02:00",
+   "hold": [
+    "2026-12-01T14:39:40+02:00",
+    "2026-12-01T15:21:41+02:00"
+   ],
+   "head": "80d394c25746ab37ca28fc12071ea145d850c91a",
+   "runner": "main's scripts/powerboat/hil-de25-core.sh at the head plus the operator hold (kit/make-runner.py, kit/hil-zx-corpus-k2.diff)",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "boot_id_before": "c63f5eae-e939-44da-b90e-1bfd2c793154",
+    "boot_id_after": "c63f5eae-e939-44da-b90e-1bfd2c793154",
+    "agent_revision": "80d394c25746ab37ca28fc12071ea145d850c91a",
+    "tested_bundle": "d2c50b4d1faf83e2bc7d806f80b2f40c0336c91db2e67c2f3641f8f5c14e5dad",
+    "restored_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+    "runtime_sha256": "f5765f09c91b04c6419459014f22a44d030a60c49d767b6a8b5b3610a6b020a2",
+    "restore": true,
+    "verdict": "PASS"
+   },
+   "head_design_identity": "unchanged: scripts/de25_seal_plan.py --select auto at main 80d394c2 against 732fdf20 selects only MENU"
   }
  ],
  "packages": {
@@ -172,38 +199,51 @@
    "model": "fes.ts1500",
    "verdict": "PASS",
    "r1": {
-    "game_id": "fpga-zx-corpus-z5r1-k2e-30e45c46c7f5",
+    "claim": "K3",
+    "game_id": "fpga-zx-corpus-z5r1-k3-a4eb1e503796",
     "controller": "kit/quack5c_ctl.py",
     "controller_args": {
      "after_death": 14
     },
-    "play_seconds": 665.19,
-    "first_input_s": 0.0996,
-    "taps": 359,
-    "frames": 19951,
+    "play_seconds": 670.03,
+    "first_input_s": 0.0737,
+    "taps": 401,
+    "frames": 19950,
     "state": {
-     "snapshots": 653,
-     "first_t": 0.1,
-     "last_t": 664.35,
+     "snapshots": 652,
+     "first_t": 0.07,
+     "last_t": 664.26,
      "entries": {
       "taptofly": 30,
-      "play": 30,
+      "play": 32,
       "gameover": 30,
-      "front": 30
+      "front": 29
      },
-     "hiscore_signatures": 3,
+     "hiscore_signatures": 2,
      "hiscore_change_times": [
-      24.5,
-      157.9
+      23.5
      ],
      "states": {
-      "front": 283,
+      "front": 288,
       "taptofly": 150,
-      "play": 70,
-      "gameover": 150
+      "play": 66,
+      "gameover": 148
      }
     },
-    "cadence": {
+    "in_play_recording": {
+     "frames": 599,
+     "window_s": [
+      300.0035,
+      319.9732
+     ],
+     "black": 0,
+     "min_peak": 255,
+     "max_gap_s": 0.072,
+     "mean_fps": 29.95,
+     "window_states": "title, TAP TO FLY, flight, GAME OVER (one full game cycle)",
+     "file": "hold/play/z5r1/live.gray"
+    },
+    "pre_play_cadence": {
      "file": "z5r1-cadence.mkv",
      "frames": 600,
      "black": 0
@@ -214,37 +254,51 @@
     "verdict": "PASS"
    },
    "r2": {
-    "game_id": "fpga-zx-corpus-z5r2-k2e-a242849b9e54",
+    "claim": "K3",
+    "game_id": "fpga-zx-corpus-z5r2-k3-01120f8c9d24",
     "controller": "kit/quack5c_ctl.py",
     "controller_args": {
      "after_death": 14
     },
-    "play_seconds": 670.05,
-    "first_input_s": 0.1111,
-    "taps": 443,
-    "frames": 19948,
+    "play_seconds": 670.01,
+    "first_input_s": 0.1311,
+    "taps": 398,
+    "frames": 19949,
     "state": {
      "snapshots": 653,
-     "first_t": 0.1,
-     "last_t": 664.8,
+     "first_t": 0.13,
+     "last_t": 664.33,
      "entries": {
-      "taptofly": 29,
-      "play": 29,
-      "gameover": 29,
+      "taptofly": 30,
+      "play": 30,
+      "gameover": 30,
       "front": 29
      },
      "hiscore_signatures": 2,
      "hiscore_change_times": [
-      45.9
+      26.6
      ],
      "states": {
-      "front": 299,
-      "taptofly": 146,
-      "play": 64,
-      "gameover": 144
+      "front": 285,
+      "taptofly": 150,
+      "play": 68,
+      "gameover": 150
      }
     },
-    "cadence": {
+    "in_play_recording": {
+     "frames": 599,
+     "window_s": [
+      300.0302,
+      319.9701
+     ],
+     "black": 0,
+     "min_peak": 255,
+     "max_gap_s": 0.074,
+     "mean_fps": 29.99,
+     "window_states": "title, TAP TO FLY, flight, GAME OVER (one full game cycle)",
+     "file": "hold/play/z5r2/live.gray"
+    },
+    "pre_play_cadence": {
      "file": "z5r2-cadence.mkv",
      "frames": 600,
      "black": 0
@@ -253,47 +307,257 @@
     "relaunch": "cold boot to K cursor, tape reloads to the front end",
     "stop_after_relaunch": "idle",
     "verdict": "PASS"
-   }
+   },
+   "K2_runs": "not counted: same objective reached (30 and 29 games, new hiscores) but the cadence capture ran before play"
   },
   "Z6": {
    "model": "fes.zx80",
    "verdict": "PASS",
    "r1": {
-    "game_id": "fpga-zx-corpus-k2-z6-r1-b715f8ce826a",
+    "claim": "K3",
+    "game_id": "fpga-zx-corpus-k3-z6-r1-0bcf68a47f30",
+    "play_seconds": 306.2,
+    "sums": 18,
+    "responses_consistent": true,
     "answers": [
      {
+      "i": 0,
       "kind": "right",
       "sum": "WHAT IS (-20+5I) + (-12+16I)",
-      "expected": [
-       -32,
-       21
-      ],
       "answered": [
        -32,
        21
       ],
       "response": [
        "SCORE=0",
-       "YOU SAID: (-32+21I)",
        "RIGHT"
       ]
      },
      {
+      "i": 1,
       "kind": "wrong",
       "sum": "WHAT IS (-20+2I) + (8-3I)",
-      "expected": [
-       -12,
-       -1
-      ],
       "answered": [
        -11,
        -1
       ],
       "response": [
        "SCORE=1",
-       "YOU SAID: (-11-1I)",
        "WRONG",
        "IT WAS (-12-1I)"
+      ]
+     },
+     {
+      "i": 2,
+      "kind": "right",
+      "sum": "WHAT IS (7-13I) + (12-2I)",
+      "answered": [
+       19,
+       -15
+      ],
+      "response": "in cadence video"
+     },
+     {
+      "i": 3,
+      "kind": "wrong",
+      "sum": "WHAT IS (-1-15I) + (-11+1I)",
+      "answered": [
+       -11,
+       -14
+      ],
+      "response": [
+       "SCORE=2",
+       "WRONG",
+       "IT WAS (-12-14I)"
+      ]
+     },
+     {
+      "i": 4,
+      "kind": "right",
+      "sum": "WHAT IS (19+6I) + (16-9I)",
+      "answered": [
+       35,
+       -3
+      ],
+      "response": [
+       "SCORE=2",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 5,
+      "kind": "wrong",
+      "sum": "WHAT IS (-6-10I) + (7-18I)",
+      "answered": [
+       2,
+       -28
+      ],
+      "response": [
+       "SCORE=3",
+       "WRONG",
+       "IT WAS (1-28I)"
+      ]
+     },
+     {
+      "i": 6,
+      "kind": "right",
+      "sum": "WHAT IS (-13+12I) + (-9+2I)",
+      "answered": [
+       -22,
+       14
+      ],
+      "response": [
+       "SCORE=3",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 7,
+      "kind": "wrong",
+      "sum": "WHAT IS (-6-20I) + (-8-3I)",
+      "answered": [
+       -13,
+       -23
+      ],
+      "response": [
+       "SCORE=4",
+       "WRONG",
+       "IT WAS (-14-23I)"
+      ]
+     },
+     {
+      "i": 8,
+      "kind": "right",
+      "sum": "WHAT IS (-12+5I) + (-15-9I)",
+      "answered": [
+       -27,
+       -4
+      ],
+      "response": [
+       "SCORE=4",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 9,
+      "kind": "wrong",
+      "sum": "WHAT IS (0-2I) + (2-16I)",
+      "answered": [
+       3,
+       -18
+      ],
+      "response": [
+       "SCORE=5",
+       "WRONG",
+       "IT WAS (2-18I)"
+      ]
+     },
+     {
+      "i": 10,
+      "kind": "right",
+      "sum": "WHAT IS (20+17I) + (11+9I)",
+      "answered": [
+       31,
+       26
+      ],
+      "response": [
+       "SCORE=5",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 11,
+      "kind": "wrong",
+      "sum": "WHAT IS (-11+2I) + (-3+20I)",
+      "answered": [
+       -13,
+       22
+      ],
+      "response": [
+       "SCORE=6",
+       "WRONG",
+       "IT WAS (-14+22I)"
+      ]
+     },
+     {
+      "i": 12,
+      "kind": "right",
+      "sum": "WHAT IS (9-20I) + (-10+1I)",
+      "answered": [
+       -1,
+       -19
+      ],
+      "response": [
+       "SCORE=6",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 13,
+      "kind": "wrong",
+      "sum": "WHAT IS (11-3I) + (8+20I)",
+      "answered": [
+       20,
+       17
+      ],
+      "response": [
+       "SCORE=7",
+       "WRONG",
+       "IT WAS (19+17I)"
+      ]
+     },
+     {
+      "i": 14,
+      "kind": "right",
+      "sum": "WHAT IS (6-19I) + (0-15I)",
+      "answered": [
+       6,
+       -34
+      ],
+      "response": [
+       "SCORE=7",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 15,
+      "kind": "wrong",
+      "sum": "WHAT IS (19-6I) + (-5+10I)",
+      "answered": [
+       15,
+       4
+      ],
+      "response": [
+       "SCORE=8",
+       "WRONG",
+       "IT WAS (14+4I)"
+      ]
+     },
+     {
+      "i": 16,
+      "kind": "right",
+      "sum": "WHAT IS (3-8I) + (-2-13I)",
+      "answered": [
+       1,
+       -21
+      ],
+      "response": [
+       "SCORE=8",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 17,
+      "kind": "wrong",
+      "sum": "WHAT IS (15+4I) + (16+15I)",
+      "answered": [
+       32,
+       19
+      ],
+      "response": [
+       "SCORE=9",
+       "WRONG",
+       "IT WAS (31+19I)"
       ]
      }
     ],
@@ -307,47 +571,256 @@
     "cadence": {
      "file": "z6r1-cadence.mkv",
      "frames": 600,
-     "black": 0
+     "black": 0,
+     "during": "sum 3 answered and sum 4 shown"
     },
-    "play_window_seconds": 61,
     "verdict": "PASS"
    },
    "r2": {
-    "game_id": "fpga-zx-corpus-k2-z6-r2-6f72806294b8",
+    "claim": "K3",
+    "game_id": "fpga-zx-corpus-k3-z6-r2-d9d66064b339",
+    "play_seconds": 305.9,
+    "sums": 18,
+    "responses_consistent": true,
     "answers": [
      {
+      "i": 0,
       "kind": "right",
       "sum": "WHAT IS (-20+5I) + (-12+16I)",
-      "expected": [
-       -32,
-       21
-      ],
       "answered": [
        -32,
        21
       ],
       "response": [
        "SCORE=0",
-       "YOU SAID: (-32+21I)",
        "RIGHT"
       ]
      },
      {
+      "i": 1,
       "kind": "wrong",
       "sum": "WHAT IS (-20+2I) + (8-3I)",
-      "expected": [
-       -12,
-       -1
-      ],
       "answered": [
        -11,
        -1
       ],
       "response": [
        "SCORE=1",
-       "YOU SAID: (-11-1I)",
        "WRONG",
        "IT WAS (-12-1I)"
+      ]
+     },
+     {
+      "i": 2,
+      "kind": "right",
+      "sum": "WHAT IS (7-13I) + (12-2I)",
+      "answered": [
+       19,
+       -15
+      ],
+      "response": "in cadence video"
+     },
+     {
+      "i": 3,
+      "kind": "wrong",
+      "sum": "WHAT IS (-1-15I) + (-11+1I)",
+      "answered": [
+       -11,
+       -14
+      ],
+      "response": [
+       "SCORE=2",
+       "WRONG",
+       "IT WAS (-12-14I)"
+      ]
+     },
+     {
+      "i": 4,
+      "kind": "right",
+      "sum": "WHAT IS (19+6I) + (16-9I)",
+      "answered": [
+       35,
+       -3
+      ],
+      "response": [
+       "SCORE=2",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 5,
+      "kind": "wrong",
+      "sum": "WHAT IS (-6-10I) + (7-18I)",
+      "answered": [
+       2,
+       -28
+      ],
+      "response": [
+       "SCORE=3",
+       "WRONG",
+       "IT WAS (1-28I)"
+      ]
+     },
+     {
+      "i": 6,
+      "kind": "right",
+      "sum": "WHAT IS (-13+12I) + (-9+2I)",
+      "answered": [
+       -22,
+       14
+      ],
+      "response": [
+       "SCORE=3",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 7,
+      "kind": "wrong",
+      "sum": "WHAT IS (-6-20I) + (-8-3I)",
+      "answered": [
+       -13,
+       -23
+      ],
+      "response": [
+       "SCORE=4",
+       "WRONG",
+       "IT WAS (-14-23I)"
+      ]
+     },
+     {
+      "i": 8,
+      "kind": "right",
+      "sum": "WHAT IS (-12+5I) + (-15-9I)",
+      "answered": [
+       -27,
+       -4
+      ],
+      "response": [
+       "SCORE=4",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 9,
+      "kind": "wrong",
+      "sum": "WHAT IS (0-2I) + (2-16I)",
+      "answered": [
+       3,
+       -18
+      ],
+      "response": [
+       "SCORE=5",
+       "WRONG",
+       "IT WAS (2-18I)"
+      ]
+     },
+     {
+      "i": 10,
+      "kind": "right",
+      "sum": "WHAT IS (20+17I) + (11+9I)",
+      "answered": [
+       31,
+       26
+      ],
+      "response": [
+       "SCORE=5",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 11,
+      "kind": "wrong",
+      "sum": "WHAT IS (-11+2I) + (-3+20I)",
+      "answered": [
+       -13,
+       22
+      ],
+      "response": [
+       "SCORE=6",
+       "WRONG",
+       "IT WAS (-14+22I)"
+      ]
+     },
+     {
+      "i": 12,
+      "kind": "right",
+      "sum": "WHAT IS (9-20I) + (-10+1I)",
+      "answered": [
+       -1,
+       -19
+      ],
+      "response": [
+       "SCORE=6",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 13,
+      "kind": "wrong",
+      "sum": "WHAT IS (11-3I) + (8+20I)",
+      "answered": [
+       20,
+       17
+      ],
+      "response": [
+       "SCORE=7",
+       "WRONG",
+       "IT WAS (19+17I)"
+      ]
+     },
+     {
+      "i": 14,
+      "kind": "right",
+      "sum": "WHAT IS (6-19I) + (0-15I)",
+      "answered": [
+       6,
+       -34
+      ],
+      "response": [
+       "SCORE=7",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 15,
+      "kind": "wrong",
+      "sum": "WHAT IS (19-6I) + (-5+10I)",
+      "answered": [
+       15,
+       4
+      ],
+      "response": [
+       "SCORE=8",
+       "WRONG",
+       "IT WAS (14+4I)"
+      ]
+     },
+     {
+      "i": 16,
+      "kind": "right",
+      "sum": "WHAT IS (3-8I) + (-2-13I)",
+      "answered": [
+       1,
+       -21
+      ],
+      "response": [
+       "SCORE=8",
+       "RIGHT"
+      ]
+     },
+     {
+      "i": 17,
+      "kind": "wrong",
+      "sum": "WHAT IS (15+4I) + (16+15I)",
+      "answered": [
+       32,
+       19
+      ],
+      "response": [
+       "SCORE=9",
+       "WRONG",
+       "IT WAS (31+19I)"
       ]
      }
     ],
@@ -361,11 +834,12 @@
     "cadence": {
      "file": "z6r2-cadence.mkv",
      "frames": 600,
-     "black": 0
+     "black": 0,
+     "during": "sum 3 answered and sum 4 shown"
     },
-    "play_window_seconds": 60,
     "verdict": "PASS"
-   }
+   },
+   "K2_runs": "not counted: same sums and responses as EightyOne, but about 60 s of play, under the plan's 5-minute minimum"
   }
  },
  "invalid_attempts": {
@@ -381,8 +855,15 @@
   ]
  },
  "black_frames": {
-  "rule": "peak luma <= 7 (#2453); every capture frame in the claim peaks at 255, so the limited-range <= 40 rule of #2510 counts the same",
-  "stills": "0 of 146",
-  "videos": "0 of 2400 frames (four 20 s cadence captures)"
+  "rule": "peak luma <= 7 (#2453); every capture frame in K2 and K3 peaks at 255, so the limited-range <= 40 rule of #2510 counts the same",
+  "K3": {
+   "stills": "0 of 208",
+   "videos": "0 of 2400 frames (four 20 s cadence captures)",
+   "in_play_recordings": "0 of 1198 frames (Z5 r1 and r2, 300-320 s into play)"
+  },
+  "K2": {
+   "stills": "0 of 146",
+   "videos": "0 of 2400 frames"
+  }
  }
 }
