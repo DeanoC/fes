@@ -265,6 +265,7 @@ type Service struct {
 	// bundledFirmware is the imported default firmware, by core and ROM.
 	bundledFirmwareMu sync.Mutex
 	bundledFirmware   []protocol.BundledFirmware
+	pceCDSystemCard   string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
 	// kitHost is [core_packages] kit: this host drives only the kit's own
@@ -486,6 +487,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		folderWatchInterval:      config.FolderWatch.Interval,
 		folderWatchOff:           config.FolderWatch.Off,
 		kitHost:                  config.CorePackages.Kit,
+		pceCDSystemCard:          config.Firmware.PceCDSystemCard,
 		catalogAdmission:         make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {

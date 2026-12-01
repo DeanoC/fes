@@ -1,6 +1,7 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "native/mister_pce_cd.hpp"
 #include "daemon/protocol_internal.hpp"
 
 #include "native/atari_st_geometry.hpp"
@@ -210,7 +211,7 @@ Error ParseLoadMediaStream(const json::Value& root, Request* parsed)
 		!Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
 		!size || size->type != json::Type::integer ||
 		size->integer_value < native::generated::FesSimpleComputerMediaStreamMinBytes ||
-		size->integer_value > native::generated::FesSimpleComputerMediaStreamMaxBytes)
+		size->integer_value > (parsed->media_query.game_id.empty() ? native::generated::FesSimpleComputerMediaStreamMaxBytes : native::kPceCdMaximumBytes))
 		return Invalid("invalid media stream path, binding or size");
 	parsed->operation = Operation::load_media_stream;
 	parsed->media_path = *path;

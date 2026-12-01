@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/DeanoC/FogCast/protocol"
 )
@@ -15,7 +16,7 @@ func (c *Client) LoadDevelopmentMedia(ctx context.Context, size int64, body io.R
 	}
 	path := "/v1/development/media"
 	if b.Stream {
-		if size < 1 || size > protocol.MaxMediaStreamBytes || body == nil {
+		if size < 1 || size > b.StreamTransportLimit() || body == nil {
 			return protocol.Status{}, protocol.DevelopmentMediaRequestError()
 		}
 		path = "/v1/development/media-stream"
@@ -40,7 +41,13 @@ func (c *Client) LoadDevelopmentMedia(ctx context.Context, size int64, body io.R
 	if err = c.kitLease.Authorize(request, false); err != nil {
 		return protocol.Status{}, err
 	}
-	response, err := c.httpClient.Do(request)
+	client := *c.httpClient
+	// A full CD includes network staging and verification on the kit.
+	// Keep its HTTP deadline consistent with the CUE launch budget.
+	if b.Stream && size > protocol.MaxMediaStreamBytes && client.Timeout < 5*time.Minute {
+		client.Timeout = 5 * time.Minute
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		if response != nil && response.Body != nil {
 			response.Body.Close()

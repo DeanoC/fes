@@ -36,6 +36,7 @@ type Runtime struct {
 	developmentRBFPath     string
 	corePackageRoot        string
 	diskImageRoot          string
+	discStaging            func(context.Context) (string, error)
 	recoveryReboot         func(context.Context) error
 	packageMu              sync.Mutex
 	activePackage          *corepackage.Staged
@@ -84,6 +85,12 @@ func WithCoreReplacementBarrier(barrier CoreReplacementBarrier) RuntimeOption {
 // before the runtime is published to the coordinator.
 func (r *Runtime) ConfigureCoreReplacementBarrier(barrier CoreReplacementBarrier) {
 	r.coreBarrier = barrier
+}
+
+// WithDiscStaging supplies an absolute directory on verified kit storage
+// for full-size optical-disc delivery.
+func WithDiscStaging(directory func(context.Context) (string, error)) RuntimeOption {
+	return func(runtime *Runtime) { runtime.discStaging = directory }
 }
 
 func NewRuntime(control Control, bootIDFile string, pollInterval, healthTimeout time.Duration, options ...RuntimeOption) *Runtime {

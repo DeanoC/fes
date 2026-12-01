@@ -1245,7 +1245,7 @@ Capabilities NativeHardware::capabilities() const
 					// The streaming ABI advertises its transport minimum.
 					// The cartridge size is enforced when loading the payload.
 					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-					result.media_stream.max_bytes = pce ? kPceMaximumRomBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
+					result.media_stream.max_bytes = pce ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
 						(sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
@@ -1379,7 +1379,7 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	Error error;
 	if (mister_cartridge) {
 		info.minimum = pce ? kPceRomBankBytes : nes ? kNesMinimumRomBytes : gameboy ? kGameBoyRomOnlyBytes : (snes ? kSnesMinimumRomBytes : 1);
-		info.maximum = pce ? kPceMaximumRomBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes : (sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
+		info.maximum = pce && !cartridge.game_id.empty() ? kPceCdMaximumBytes : pce ? kPceMaximumRomBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes : (sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
 	} else {
 		error = driver->StreamInfo(&info);
 	}
@@ -1389,19 +1389,33 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	// One budget includes file snapshot/CRC and every transfer exchange.
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	ComputerMediaSnapshot snapshot;
-	error = snapshot.Prepare(path, info.minimum, info.maximum, clock_, deadline);
-	if (!error.ok()) return WithPhase(error, "request");
-	if (snapshot.size() != size)
-		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	if (mister_cartridge) {
-		std::vector<std::uint8_t> bytes(size);
-		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+	std::vector<std::uint8_t> bytes;
+	std::unique_ptr<MisterPceCd> disc;
+	auto* pce_cartridge = pce ? dynamic_cast<MisterCartridgeDriver*>(active_driver_) : nullptr;
+	if (pce_cartridge && !cartridge.game_id.empty()) {
+		error = pce_cartridge->OpenRawPceCd(path, size, cartridge.base_media_id, clock_, deadline, &bytes, &disc);
+		if (!error.ok()) return error;
+		if (!disc && size > kPceMaximumRomBytes)
+			return {ErrorCode::invalid_request, "large PC Engine streams require a raw CD image", "request"};
+	}
+	if (!disc) {
+		error = snapshot.Prepare(path, info.minimum, std::min(info.maximum,
+			generated::FesSimpleComputerMediaStreamMaxBytes), clock_, deadline);
 		if (!error.ok()) return WithPhase(error, "request");
-		if (cartridge.game_id.empty()) return active_driver_->LoadMedia(bytes, deadline);
-		Sha256 digest;
-		digest.Update(bytes.data(), bytes.size());
-		if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
-			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		if (snapshot.size() != size)
+			return {ErrorCode::invalid_request, "media size does not match request", "request"};
+	}
+	if (mister_cartridge) {
+		if (!disc) {
+			bytes.resize(size);
+			error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+			if (!error.ok()) return WithPhase(error, "request");
+			if (cartridge.game_id.empty()) return active_driver_->LoadMedia(bytes, deadline);
+			Sha256 digest;
+			digest.Update(bytes.data(), bytes.size());
+			if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+				return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		}
 		// RA F8 20 denotes ordinary battery-backed, odd-byte parallel SRAM.
 		// EEPROM and other mapper-specific formats require their own admission.
 		const bool battery = pce || (nes ? IsNesMmc1BatteryCartridge(bytes) : snes ? IsSnesBatteryCartridge(bytes) : gameboy ? IsGameBoyMbc1BatteryCartridge(bytes) :
@@ -1425,7 +1439,8 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 				std::copy(std::begin(header), std::end(header), record.bytes.begin());
 			}
 		}
-		error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
+		error = disc ? pce_cartridge->LoadRawPceCd(bytes,
+			std::move(disc), &record.bytes, deadline) : active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
 		if (error.ok()) {
 			cartridge_backup_ = std::move(file);
 			cartridge_record_ = std::move(record);
@@ -2702,8 +2717,10 @@ HardwareResult NativeHardware::LoadCoreInternal(
 					interface.required && interface.major == 1 && interface.minor == 0)
 					audio = true;
 		// Identity already proved the exact declared/live capability set.
-		const VideoResult video = game_video_.BringUpSelected(*admitted->driver_,
-			Deadline(clock_, timeouts_.video_ms), audio);
+		const auto video_deadline = Deadline(clock_, timeouts_.video_ms);
+		const VideoResult video = admitted->profile_ == ProgrammingProfile::pce_mister ?
+			game_video_.BringUpMister(video_deadline) :
+			game_video_.BringUpSelected(*admitted->driver_, video_deadline, audio);
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
 			identified.observed_core, "video", video.error});
 		if (!video.error.ok()) {
