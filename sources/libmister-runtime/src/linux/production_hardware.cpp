@@ -149,6 +149,8 @@ public:
             sms_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::master_system));
             gameboy_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::gameboy));
             snes_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::snes));
+            nes_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::nes));
+            pce_.reset(new native::MisterCartridgeDriver(*spi_, native::MisterCartridge::pce, &clock_));
             fes_gp_driver_.reset(new native::FesGpCoreDriver(*fes_gp_));
             menu_display_.reset(new native::MenuDisplayDriver(*fes_gp_, clock_));
             menu_window_.reset(new native::MenuWindow);
@@ -188,7 +190,7 @@ public:
             MISTER_RUNTIME_IDLE_RBF, timeouts_, fes_gp_driver_.get(),
             package_roots,
             native::SplashIdle(), display, memory, disk_window_.get(), platform,
-            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get()));
+            de25_driver_.get(), de25_menu_driver_.get(), megadrive_.get(), sms_.get(), gameboy_.get(), snes_.get(), nes_.get(), pce_.get()));
         hardware_->SetHpsWindow(de25_window_.get());
     }
     Error PrepareDe25()
@@ -379,6 +381,8 @@ private:
     std::unique_ptr<native::MisterCartridgeDriver> sms_;
     std::unique_ptr<native::MisterCartridgeDriver> gameboy_;
     std::unique_ptr<native::MisterCartridgeDriver> snes_;
+    std::unique_ptr<native::MisterCartridgeDriver> nes_;
+    std::unique_ptr<native::MisterCartridgeDriver> pce_;
     std::unique_ptr<native::FesGpCoreDriver> fes_gp_driver_;
     std::unique_ptr<native::MenuDisplayDriver> menu_display_;
     std::unique_ptr<native::MenuWindow> menu_window_;

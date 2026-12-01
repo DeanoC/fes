@@ -281,6 +281,27 @@ type runtimeInputObserver interface {
 	ObserveRuntimeInput(context.Context) (*protocol.RuntimeInputIdentity, error)
 }
 
+type capabilitiesRuntime interface {
+	Capabilities(context.Context) (protocol.TargetCapabilities, *protocol.APIError)
+}
+
+// Capabilities queries the runtime's live board and contract capabilities under
+// a bounded read hold so concurrent core transitions cannot race it.
+func (c *Coordinator) Capabilities(ctx context.Context) (protocol.TargetCapabilities, *protocol.APIError) {
+	if !c.beginRead(ctx) {
+		if ctx != nil && ctx.Err() != nil {
+			return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "target status is unavailable"}
+		}
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeBusy, Message: "another launch or stop transition is running"}
+	}
+	defer c.endRead()
+	capRT, ok := c.runtime.(capabilitiesRuntime)
+	if !ok {
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "target capabilities are unavailable"}
+	}
+	return capRT.Capabilities(ctx)
+}
+
 // StatusWithRuntimeInput publishes the input identity only from a fresh,
 // bounded observation while no coordinator transition is in flight. It does
 // not reserve the transition slot or delay controls. An epoch detects even a

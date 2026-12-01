@@ -33,6 +33,24 @@ def deployment(data):
 
 
 class HilPlanTest(unittest.TestCase):
+    def test_diagnostic_source_view_has_no_deployed_consumer(self):
+        planner = hil_module()
+        tool = 'sources/misteross/tools/source_view.py'
+        self.assertEqual(planner.plan([tool, 'sources/misteross/tests/test_source_view.py'], texts={})['decision'],
+                         'NO_DEPLOY_CHANGE')
+        self.assertEqual(planner.plan(['sources/misteross/tools/source_view_extra.py'], texts={})['decision'],
+                         'FULL_IMAGE')
+        core = 'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'
+        self.assertEqual(planner.plan([tool, core], texts={})['decision'],
+                         planner.plan([core], texts={})['decision'])
+
+    def test_video_read_observer_has_no_deployed_consumer(self):
+        planner = hil_module()
+        self.assertEqual(planner.plan(['sources/misteross/tools/audit_video_part_reads.py'], texts={})['decision'],
+                         'NO_DEPLOY_CHANGE')
+        self.assertEqual(planner.plan(['sources/misteross/tools/audit_video_part_reads_extra.py'], texts={})['decision'],
+                         'FULL_IMAGE')
+
     def test_identity_report_has_no_deployed_consumer(self):
         planner = hil_module()
         self.assertEqual(planner.plan(['sources/misteross/tools/identity.py'], texts={})['decision'],
@@ -40,9 +58,15 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(planner.plan(['sources/misteross/tools/unknown.py'], texts={})['decision'],
                          'FULL_IMAGE')
 
-    def test_shared_sdram_controller_has_no_deployed_consumer(self):
+    def test_shared_sdram_controller_reaches_only_its_consumer(self):
         planner = hil_module()
-        paths = ['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
+        for path in ('sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
+                     'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v'):
+            with self.subTest(path=path):
+                row = planner.classify_path(path)
+                self.assertEqual((row['class'], row['component']), ('overlay', 'core:ramtest'))
+        # Benches, part tables and the controller's own sim script deploy nothing.
+        paths = ['sources/misteross/cores/fes-common/rtl/sdram/parts.toml',
                  'sources/misteross/cores/fes-common/sim/sdram/fes_sdram_bench.v',
                  'sources/misteross/scripts/sim_fes_sdram.py']
         self.assertEqual(planner.plan(paths, texts={})['decision'], 'NO_DEPLOY_CHANGE')
@@ -1264,6 +1288,33 @@ class HilPlanTest(unittest.TestCase):
         filename = self.work / 'paths.txt'
         filename.write_text(path + '\n')
         return filename
+
+    def test_split_modules_classify_none_and_isolated_spec_load_works(self):
+        import importlib.util
+        scripts_dir = str(ROOT / 'scripts')
+        removed = [p for p in sys.path if p == scripts_dir]
+        sys.path[:] = [p for p in sys.path if p != scripts_dir]
+        try:
+            spec = importlib.util.spec_from_file_location('isolated_hil_plan', SCRIPT)
+            planner = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(planner)
+        finally:
+            if removed:
+                sys.path.extend(removed)
+
+        split_paths = [
+            'scripts/hil_plan.py',
+            'scripts/hil_plan_rules.py',
+            'scripts/hil_plan_scripts.py',
+            'scripts/hil_plan_go.py',
+        ]
+        result = planner.plan(split_paths, texts={})
+        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
+        self.assertTrue(all(row['class'] == 'none' for row in result['rows']))
+        self.assertIn('.go', planner.GO_SOURCE_SUFFIXES)
+        inventory = planner.read_go_inventory()
+        self.assertIn('fes-update', inventory)
+        self.assertFalse(planner.matches_embed('nonexistent/path', {'embedded': [], 'embed_patterns': []}))
 
 
 if __name__ == '__main__':

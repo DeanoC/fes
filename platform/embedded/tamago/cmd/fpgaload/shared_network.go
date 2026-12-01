@@ -19,11 +19,12 @@ import (
 	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
 	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
 	"github.com/DeanoC/fes/platform/embedded/tamago/xgmac"
 )
 
-// Opt-in network settings from the selected board build.
+// Opt-in network settings from the selected board build. The shipped SD profile
+// currently keeps networking disabled; a matched network-enabled profile must
+// also satisfy the qualified EL3 MAC lease and DMA-drain contract.
 var (
 	expectedNetworkDHCP            string
 	expectedNetworkDHCPHostname    string
@@ -37,7 +38,6 @@ var (
 // SD or menu ownership. A source/catalogue cannot select or replace it.
 var programNetworkBootOwner uint64
 var programCardBootID string
-var programWallClock *rtc.Clock
 
 func parseProgramNetworkSpec() (network.StartupSpec, error) {
 	return network.ParseStartupFlags(network.StartupFlags{
@@ -75,34 +75,34 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*network.Interface, func(), error) {
+func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*network.Interface, *network.SNTPSyncer, func(), error) {
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
-		return nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
 	if !de25nano.NetworkEnabled() {
 		if provision != nil {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=ethernet-disabled")
 		}
-		return nil, func() {}, nil
+		return nil, nil, func() {}, nil
 	}
 	// CNTPCT may repeat after cold reset. The physical target uses one fresh
 	// UUID for this boot, independent of the stable SD-provisioned target ID.
 	adapter := de25nano.NetworkAdapter()
 	if adapter != "" && provision == nil {
 		fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=pairing-required")
-		return nil, func() {}, nil
+		return nil, nil, func() {}, nil
 	}
 	if adapter != "" {
 		// The first MENU frame has completed. A contained query cannot start
 		// DMA. Only an explicit unsupported reply permits local-only use.
 		available, err := maccontrol.Available(context.Background(), de25nano.FabricCPUTransport{}, programNetworkBootOwner)
 		if err != nil {
-			return nil, func() {}, err
+			return nil, nil, func() {}, err
 		}
 		if !available {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=mac-supplier-unavailable")
-			return nil, func() {}, nil
+			return nil, nil, func() {}, nil
 		}
 	}
 	bootID := programCardBootID
@@ -115,7 +115,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*
 		if bootID == "" {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=boot-entropy-unavailable")
 			if adapter != "" {
-				return nil, func() {}, nil
+				return nil, nil, func() {}, nil
 			}
 			provision = nil
 		}
@@ -155,7 +155,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*
 		return controller, err
 	})
 	if err != nil {
-		return nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
 
 	var cleanups []func()
@@ -169,33 +169,45 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*
 		if err := iface.EnableIRQ(g); err != nil {
 			if !errors.Is(err, gic.ErrUnsupported) {
 				runCleanups()
-				return nil, func() {}, err
+				return nil, nil, func() {}, err
 			}
 		} else {
 			cleanups = append(cleanups, func() { iface.DisableIRQ(g) })
 		}
 	}
 
+	var sntpSyncer *network.SNTPSyncer
 	if spec.SNTPServer != "" && iface != nil {
-		// SNTP failures warn rather than aborting startup so an offline NTP
-		// server never prevents local native execution.
-		sntpCtx, sntpCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		res, err := iface.QuerySNTP(sntpCtx, network.SNTPConfig{
-			Servers:    []string{spec.SNTPServer},
-			ServerPort: spec.SNTPPort,
+		syncer, err := iface.NewSNTPSyncer(network.SNTPSyncConfig{
+			SNTP: network.SNTPConfig{Servers: []string{spec.SNTPServer}, ServerPort: spec.SNTPPort},
+			Sink: de25nano.WallClock(), DeferInitialSync: true,
+			OnSync: func(res network.SNTPResult) {
+				fmt.Printf("FES_NATIVE_NETWORK_SNTP server=%s stratum=%d unix=%d rtt_ms=%d\n", res.Server, res.Stratum, res.Time.Unix(), res.RTT.Milliseconds())
+			},
+			OnError: func(syncErr error) {
+				fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", spec.SNTPServer, syncErr)
+			},
 		})
-		sntpCancel()
 		if err != nil {
-			fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", spec.SNTPServer, err)
-		} else {
-			programWallClock = rtc.NewClock(res.Time, nil)
-			de25nano.SyncWallTime(res.Time)
-			if programClockTarget != nil {
-				programClockTarget.SetClock(programWallClock.Now)
-			}
-			fmt.Printf("FES_NATIVE_NETWORK_SNTP server=%s stratum=%d unix=%d rtt_ms=%d\n",
-				res.Server, res.Stratum, res.Time.Unix(), res.RTT.Milliseconds())
+			runCleanups()
+			return nil, nil, func() {}, err
 		}
+		if programClockTarget != nil {
+			programClockTarget.SetClock(func() time.Time { t, _ := de25nano.WallTime(); return t })
+		}
+		// Initial SNTP is advisory; periodic retries continue after startup.
+		sntpCtx, sntpCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _ = syncer.SyncOnce(sntpCtx)
+		sntpCancel()
+		syncCtx, syncCancel := context.WithCancel(context.Background())
+		if err := syncer.Start(syncCtx); err != nil {
+			syncCancel()
+			syncer.Stop()
+			runCleanups()
+			return nil, nil, func() {}, err
+		}
+		sntpSyncer = syncer
+		cleanups = append(cleanups, func() { syncCancel(); syncer.Stop() })
 	}
 
 	// These services bind one leased IP. Replacements only occur behind the
@@ -288,7 +300,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*
 	}
 	if err = publish(iface); err != nil {
 		runCleanups()
-		return nil, func() {}, err
+		return nil, nil, func() {}, err
 	}
 	cleanups = append(cleanups, withdraw)
 	if spec.DHCP && adapter != "" && provision != nil {
@@ -296,8 +308,8 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*
 			withdraw, publish, func(err error) { fmt.Printf("FES_NATIVE_AGENT_UNAVAILABLE reason=dhcp-reacquisition err=%q\n", err) })
 		if err != nil {
 			runCleanups()
-			return nil, func() {}, err
+			return nil, nil, func() {}, err
 		}
 	}
-	return iface, runCleanups, nil
+	return iface, sntpSyncer, runCleanups, nil
 }

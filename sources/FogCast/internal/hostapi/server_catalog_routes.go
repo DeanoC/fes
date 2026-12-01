@@ -82,6 +82,9 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 	mux.HandleFunc("GET /api/v1/games", func(w http.ResponseWriter, r *http.Request) {
 		handleGamesList(w, r, service)
 	})
+	mux.HandleFunc("GET /api/v1/games/window", func(w http.ResponseWriter, r *http.Request) {
+		handleGamesWindow(w, r, service)
+	})
 	mux.HandleFunc("GET /api/v1/platforms", func(w http.ResponseWriter, r *http.Request) {
 		handlePlatforms(w, r, service)
 	})

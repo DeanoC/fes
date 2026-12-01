@@ -104,6 +104,39 @@ void TestFileTargetUsesOnlyFileSelect()
 	assert((mmio.writes.front().value & mister::native::kSpiUserSelectMask) == 0);
 }
 
+class SteppingClock final : public mister::native::Clock {
+public:
+	std::uint64_t NowMs() const override { return ticks_++; }
+private:
+	mutable std::uint64_t ticks_ = 0;
+};
+
+void TestFileBurstKeepsAckAndDeadline()
+{
+	using namespace mister::native;
+	{
+		mister_test::FakeMmio mmio;
+		const std::vector<std::uint16_t> request(17, 0x1234);
+		for (auto word : request) ScriptAck(mmio, word);
+		SteppingClock clock;
+		LinuxSpi spi(mmio, clock);
+		assert(spi.WriteFileBurst(request, 4).ok());
+		assert(mmio.writes.size() == 3 * request.size() + 2);
+		assert((mmio.writes.front().value & kSpiFileSelectMask) != 0);
+		assert((mmio.writes.front().value & kSpiUserSelectMask) == 0);
+		assert((mmio.writes.back().value & kSpiFileSelectMask) == 0);
+	}
+	{
+		mister_test::FakeMmio mmio;
+		mmio.values[kSpiGpiAddress] = kSpiStrobeMask; // Never releases ACK.
+		SteppingClock clock;
+		LinuxSpi spi(mmio, clock);
+		assert(spi.WriteFileBurst({0x54, 0x1234}, 5).message == "deadline exceeded");
+		assert(mmio.writes.size() == 5); // Select, one word and deselect.
+		assert((mmio.writes.back().value & (kSpiFileSelectMask | kSpiStrobeMask)) == 0);
+	}
+}
+
 void TestExchangeReplacesStaleRegisterDataBits()
 {
 	mister_test::FakeMmio mmio;
@@ -149,9 +182,10 @@ int main()
 	TestSynchronizeCoreTogglesOnlyCoreIdStrobeAndSamplesGpi();
 	TestSynchronizeCoreStopsAtEachDirectFailureAndDeadline();
 	TestFileTargetUsesOnlyFileSelect();
+	TestFileBurstKeepsAckAndDeadline();
 	TestExchangeReplacesStaleRegisterDataBits();
 	TestDeadlineReturnsDirectIoFailureAndDeselects();
 	TestMmioAndTargetFailuresRemainDirect();
-	puts("spi_test: 7 passed");
+	puts("spi_test: 8 passed");
 	return 0;
 }

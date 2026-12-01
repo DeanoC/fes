@@ -27,13 +27,12 @@ module ram_display (
     input wire [15:0] sdram_got,
     input wire sdram_pass,
     input wire sdram_fail,
-    input wire [7:0] sdram_mhz,
+    // The build's memory rate in MHz as three characters, a constant.
+    input wire [23:0] sdram_mhz,
     input wire sdram_stopped,
-    // Six pattern counts for each finished rate, in pattern order.
-    input wire [191:0] pat50,
-    input wire [191:0] pat75,
-    input wire [191:0] pat100,
-    input wire [2:0] pat_ok,
+    // The six pattern counts of the finished scan, in pattern order.
+    input wire [191:0] pattern_table,
+    input wire pattern_table_ok,
     input wire [297:0] ddr0,
     input wire [297:0] ddr1,
     input wire [297:0] ddr2,
@@ -43,23 +42,21 @@ module ram_display (
     output reg [7:0] blue
 );
     reg [106:0] byte_sync0 = 107'd0, byte_sync1 = 107'd0;
-    reg [769:0] sync0 = 770'd0;
-    reg [769:0] sync1 = 770'd0;
+    reg [375:0] sync0 = 376'd0;
+    reg [375:0] sync1 = 376'd0;
     reg [297:0] ddr0_sync0 = 298'd0, ddr0_sync1 = 298'd0;
     reg [297:0] ddr1_sync0 = 298'd0, ddr1_sync1 = 298'd0;
     reg [297:0] ddr2_sync0 = 298'd0, ddr2_sync1 = 298'd0;
     reg [511:0] lat_sync0 = 512'd0, lat_sync1 = 512'd0;
-    wire [769:0] snap = {
-        pat_ok, pat100, pat75, pat50,
-        sdram_mhz,
+    wire [375:0] snap = {
+        pattern_table_ok, pattern_table,
         sdram_phase, sdram_reading, sdram_addr, sdram_fault, sdram_last, sdram_errors, sdram_was,
         sdram_expect, sdram_got, sdram_pass, sdram_fail, sdram_stopped
     };
-    wire [2:0] s_pat_ok = sync1[769:767];
-    wire [191:0] s_pat100 = sync1[766:575];
-    wire [191:0] s_pat75 = sync1[574:383];
-    wire [191:0] s_pat50 = sync1[382:191];
-    wire [7:0] s_mhz = sync1[190:183];
+    wire s_table_ok = sync1[375];
+    wire [191:0] s_table = sync1[374:183];
+    // A build constant: it needs no synchroniser.
+    wire [23:0] s_mhz = sdram_mhz;
     wire [2:0] s_phase = sync1[182:180];
     wire s_reading = sync1[179];
     wire [31:0] s_addr = sync1[178:147];
@@ -238,17 +235,10 @@ module ram_display (
     endfunction
 
     function [7:0] mhz_at;
-        input [7:0] value;
+        input [23:0] text;
         input [5:0] column;
         input [5:0] first;
-        reg [23:0] text;
         begin
-            case (value)
-                8'd50: text = " 50";
-                8'd130: text = "130";
-                8'd100: text = "100";
-                default: text = "   ";
-            endcase
             case (column)
                 first + 6'd0: mhz_at = text[23:16];
                 first + 6'd1: mhz_at = text[15:8];
@@ -280,7 +270,7 @@ module ram_display (
         input [15:0] was;
         input [15:0] expected_word;
         input [15:0] got;
-        input [7:0] mhz;
+        input [23:0] mhz;
         input stopped;
         input passed;
         input failed;
@@ -299,9 +289,9 @@ module ram_display (
                         line_char = "/";
                     else if (column == 6'd15)
                         line_char = "6";
-                    else if (mhz != 8'd0 && column >= 6'd18 && column < 6'd21)
+                    else if (column >= 6'd18 && column < 6'd21)
                         line_char = mhz_at(mhz, column, 6'd18);
-                    else if (mhz != 8'd0 && column >= 6'd22 && column < 6'd25)
+                    else if (column >= 6'd22 && column < 6'd25)
                         line_char = byte4_at("MHZ ", column, 6'd22);
                     else if (column >= 6'd34 && column < 6'd38)
                         line_char = byte4_at(status_name(stopped, passed, failed), column, 6'd34);
@@ -395,43 +385,27 @@ module ram_display (
         end
     endfunction
 
-    // One row per pattern. Columns are 50 MHz, then 130, then 100. The row's
-    // three counts are selected a stage earlier into table_counts_q.
-    reg [95:0] table_counts_q = 96'd0;
+    // One row per pattern, under the build's memory rate. The row's count is
+    // selected a stage earlier into table_count_q.
+    reg [31:0] table_count_q = 32'd0;
     function [7:0] pattern_row;
         input [2:0] which;
         input [5:0] column;
         begin
             if (column < 6'd4)
                 pattern_row = byte4(pattern_name(which), column);
-            else if (column < 6'd14)
-                pattern_row = pattern_digits(table_counts_q[31:0], s_pat_ok[0], column, 6'd5);
-            else if (column < 6'd23)
-                pattern_row = pattern_digits(table_counts_q[63:32], s_pat_ok[1], column, 6'd14);
             else
-                pattern_row = pattern_digits(table_counts_q[95:64], s_pat_ok[2], column, 6'd23);
+                pattern_row = pattern_digits(table_count_q, s_table_ok, column, 6'd5);
         end
     endfunction
 
     function [7:0] rate_head;
         input [5:0] column;
         begin
-            if (column == 6'd5)
-                rate_head = "5";
-            else if (column == 6'd6)
-                rate_head = "0";
-            else if (column == 6'd14)
-                rate_head = "1";
-            else if (column == 6'd15)
-                rate_head = "3";
-            else if (column == 6'd16)
-                rate_head = "0";
-            else if (column == 6'd23)
-                rate_head = "1";
-            else if (column == 6'd24)
-                rate_head = "0";
-            else if (column == 6'd25)
-                rate_head = "0";
+            if (column >= 6'd5 && column < 6'd8)
+                rate_head = mhz_at(s_mhz, column, 6'd5);
+            else if (column >= 6'd9 && column < 6'd12)
+                rate_head = byte4_at("MHZ ", column, 6'd9);
             else
                 rate_head = 8'h00;
         end
@@ -800,8 +774,7 @@ module ram_display (
         glyph_col_s <= x_q[2:0];
         active_s <= active_q;
         port_index_q <= port_now;
-        table_counts_q <= {pattern_count(s_pat100, table_now[2:0]),
-            pattern_count(s_pat75, table_now[2:0]), pattern_count(s_pat50, table_now[2:0])};
+        table_count_q <= pattern_count(s_table, table_now[2:0]);
         port_q <= port_now == 2'd0 ? ddr0_sync1 : (port_now == 2'd1 ? ddr1_sync1 : ddr2_sync1);
         lat_index_q <= lat_now[1:0];
         lat_q <= lat_sync1[lat_now[1:0] * 128 +: 128];

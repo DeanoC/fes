@@ -61,3 +61,12 @@ func TestEntryTitleRecognizesOnlyGeneratedMachineDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalNamesUsedAsFallback(t *testing.T) {
+	if got := Name("mister.megadrive", ""); got != "Sega Mega Drive" {
+		t.Fatalf("empty fallback = %q, want Sega Mega Drive", got)
+	}
+	if got := Name("mister.megadrive", "Custom Mega Drive"); got != "Custom Mega Drive" {
+		t.Fatalf("custom fallback overridden: %q", got)
+	}
+}

@@ -281,6 +281,16 @@ VideoResult FixedVideoBringup::PhaseFailure(const char* phase,
 
 VideoResult FixedVideoBringup::BringUpCustom(std::uint64_t deadline, bool audio)
 {
+	return BringUpCore(deadline, audio ? Audio::application : Audio::disabled);
+}
+
+VideoResult FixedVideoBringup::BringUpMister(std::uint64_t deadline)
+{
+	return BringUpCore(deadline, Audio::mister);
+}
+
+VideoResult FixedVideoBringup::BringUpCore(std::uint64_t deadline, Audio audio)
+{
 	VideoResult result;
 	if (clock_.NowMs() >= deadline)
 		return PhaseFailure("hdmi_init",
@@ -288,7 +298,9 @@ VideoResult FixedVideoBringup::BringUpCustom(std::uint64_t deadline, bool audio)
 	Error error = InitializeAdv(i2c_, recipe_, deadline, &result, true);
 	if (!error.ok()) return PhaseFailure("hdmi_init", error, result);
 	PhaseSuccess("hdmi_init", &result, log_);
-	if (audio) {
+	// The stock MiSTer shell uses 16-bit I2S slots and a 24.576 MHz MCLK.
+	// Its transmitter settings are already in the board's initialization table.
+	if (audio == Audio::application) {
 		for (const auto& write : adv7513::ApplicationAudio48k()) {
 			error = i2c_.WriteByte(write.address, write.value, deadline);
 			if (!error.ok()) return PhaseFailure("audio_setup", error, result);
@@ -303,7 +315,7 @@ VideoResult FixedVideoBringup::BringUpCustom(std::uint64_t deadline, bool audio)
 	PhaseSuccess("hdmi_wake", &result, log_);
 	error = RequireLink(i2c_, clock_, deadline, &result);
 	if (!error.ok()) return PhaseFailure("hdmi_verify", error, result);
-	if (audio) {
+	if (audio != Audio::disabled) {
 		// The identified core remains held and supplies zero samples until Start.
 		error = i2c_.WriteByte(adv7513::reg::kPacketEnable1,
 			adv7513::kPacketsVideoAudio, deadline);

@@ -37,10 +37,12 @@ class VendorReferenceTests(unittest.TestCase):
             ET.SubElement(param, '{' + ns + '}value').text = value
         (self.project / 'fes_combined/sys_pll.ip').write_bytes(ET.tostring(root))
         (self.project / 'sys_pll.ip').write_bytes(ET.tostring(root))
-        board = ('sys_pll video_clock (.refclk(CLOCK0_50), .outclk_0(pixel_clk));\n'
-                 'assign HDMI_TX_CLK = pixel_clk;\n')
-        for name in ('fes_de25_scanout_board.v', 'board.v'):
-            (self.project / 'fes_mailbox' / name).write_text(board)
+        (self.project / 'fes_mailbox/fes_de25_scanout_board.v').write_text(
+            'sys_pll video_clock (.refclk(CLOCK0_50), .outclk_0(pixel_clk));\n'
+            'assign HDMI_TX_CLK = ~pixel_clk;\n')
+        (self.project / 'fes_mailbox/board.v').write_text(
+            'sys_pll video_clock (.refclk(CLOCK0_50), .outclk_0(pixel_clk));\n'
+            'assign HDMI_TX_CLK = pixel_clk;\n')
         lut = '\n'.join(f"{n}: LUT_DATA <= 16'h{value};" for n, value in
                         enumerate(self.expected['transmitter_lut']))
         (self.project / 'fes_mailbox/fes_de25_scanout_hdmi_config.v').write_text(lut)
@@ -68,7 +70,7 @@ class VendorReferenceTests(unittest.TestCase):
             self.assertFalse(result['hardware_acceptance'])
 
     def test_standard_computer_selects_the_same_checked_board_clock_shell(self):
-        for core in ('fes.zx81', 'fes.spectrum128', 'fes.ramtest'):
+        for core in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500', 'fes.spectrum128', 'fes.ramtest'):
             result=reference.validate_project(self.project,self.expected,core,standard_core=True)
             self.assertEqual(len(result['pins']),37)
             self.assertFalse(result['hardware_acceptance'])
@@ -126,7 +128,7 @@ class VendorReferenceTests(unittest.TestCase):
         path.write_bytes(original)
         path = self.project / 'fes_mailbox/fes_de25_scanout_board.v'
         original = path.read_text()
-        for before, after in [('= pixel_clk;', '= ~pixel_clk;'),
+        for before, after in [('= ~pixel_clk;', '= pixel_clk;'),
                               ('(CLOCK0_50)', '(CLOCK2_50)')]:
             path.write_text(original.replace(before, after))
             with self.assertRaises(reference.BuildError):

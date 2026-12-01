@@ -24,6 +24,8 @@ var (
 	ErrInvalidPackageID  = corepackage.ErrInvalidPackageID
 	ErrPackageNotFound   = corepackage.ErrPackageNotFound
 	ErrInvalidPackage    = corepackage.ErrInvalidPackage
+	ErrPackageSelected   = errors.New("kit packages: cannot remove a selected package")
+	ErrPackageInUse      = errors.New("kit packages: cannot remove an in-use package")
 	packageIDRE          = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	coreIDRE             = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,95}$`)
 	stageRE              = regexp.MustCompile(`^(?:\.corepackage-|[0-9a-f]{64}-)[0-9a-f]{32}$`)

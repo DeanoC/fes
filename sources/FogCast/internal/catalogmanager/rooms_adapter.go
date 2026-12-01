@@ -1,0 +1,323 @@
+package catalogmanager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/DeanoC/FogCast/ui/theme"
+)
+
+// RoomsAdapter bridges Manager and kit state to the rooms.CatalogService interface.
+type RoomsAdapter struct {
+	Manager          *Manager
+	Capabilities     func(context.Context) (corecatalog.RuntimeCapabilities, error)
+	InstalledCores   func(context.Context) (map[string]string, error)
+	RemoveCoreByID   func(context.Context, string) error
+	ActiveThemeName  func() string
+	ApplyThemeByName func(string) error
+	ActiveRoomID     func() string
+}
+
+var _ rooms.CatalogService = (*RoomsAdapter)(nil)
+
+const SupportedUIAPI = 1
+
+func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnapshot, error) {
+	if a == nil || a.Manager == nil {
+		return rooms.CatalogSnapshot{}, errors.New("catalog manager unavailable")
+	}
+	if !refresh {
+		for _, st := range a.Manager.Sources() {
+			if st.Source.Enabled && st.Index == nil && st.Error == "" {
+				refresh = true
+				break
+			}
+		}
+	}
+	if refresh {
+		a.Manager.RefreshSources(ctx)
+	}
+	var caps corecatalog.RuntimeCapabilities
+	capabilitiesAvailable := true
+	if a.Capabilities != nil {
+		c, err := a.Capabilities(ctx)
+		if err != nil {
+			capabilitiesAvailable = false
+		} else {
+			caps = c
+		}
+	}
+	installedCores := map[string]string{}
+	if a.InstalledCores != nil {
+		if m, err := a.InstalledCores(ctx); err == nil && m != nil {
+			installedCores = m
+		}
+	}
+	installedRooms := map[string]bool{}
+	if a.Manager.roomsDir != "" {
+		if packs, err := rooms.LoadDir(a.Manager.roomsDir); err == nil {
+			for _, p := range packs {
+				if p.Valid() {
+					installedRooms[p.ID] = true
+				}
+			}
+		}
+	}
+	installedThemes := map[string]string{}
+	if a.Manager.themesDir != "" {
+		if ths, err := theme.ListInstalled(a.Manager.themesDir); err == nil {
+			for _, th := range ths {
+				installedThemes[th.ID] = th.SHA256
+			}
+		}
+	}
+	activeTheme := ""
+	if a.ActiveThemeName != nil {
+		activeTheme = a.ActiveThemeName()
+	}
+	activeRoom := ""
+	if a.ActiveRoomID != nil {
+		activeRoom = a.ActiveRoomID()
+	}
+
+	states := a.Manager.Sources()
+	snap := rooms.CatalogSnapshot{
+		CanRemoveCore: a.RemoveCoreByID != nil,
+		Sources:       make([]rooms.CatalogSourceItem, 0, len(states)),
+		Cores:         make([]rooms.CatalogCoreItem, 0),
+		Rooms:         make([]rooms.CatalogPackItem, 0),
+		Themes:        make([]rooms.CatalogPackItem, 0),
+	}
+
+	for _, st := range states {
+		snap.Sources = append(snap.Sources, rooms.CatalogSourceItem{
+			ID:        st.Source.ID,
+			Label:     st.Source.Label,
+			Channel:   st.Source.Channel,
+			Official:  st.Source.Official,
+			FromCache: st.FromCache,
+			Error:     st.Error,
+		})
+		if st.Index == nil {
+			continue
+		}
+		compatCores := []corecatalog.CoreCompatibility{}
+		if capabilitiesAvailable {
+			compatCores = corecatalog.FilterCoresForRuntime(*st.Index, caps, false)
+		}
+		for _, cc := range compatCores {
+			c := cc.Core
+			origin, standing := "", ""
+			if st.Source.Official {
+				origin = string(c.Origin)
+				standing = string(c.Standing)
+			}
+			pkgID, installed := installedCores[c.CoreID]
+			updateAvail := false
+			if installed && c.Artifact.Kind == corecatalog.ArtifactFCore && c.Artifact.PackageID != "" && pkgID != c.Artifact.PackageID {
+				updateAvail = true
+			}
+			size := c.Artifact.Size
+			if c.Artifact.Kind == corecatalog.ArtifactMiSTerRBFRecipe {
+				size = c.Artifact.RBFSize
+			}
+			snap.Cores = append(snap.Cores, rooms.CatalogCoreItem{
+				SourceID:           st.Source.ID,
+				CoreID:             c.CoreID,
+				System:             c.System,
+				FamilyID:           c.FamilyID,
+				Label:              c.Label,
+				Description:        c.Description,
+				CoreClass:          string(c.CoreClass),
+				SystemGroup:        c.SystemGroup,
+				Origin:             origin,
+				Standing:           standing,
+				Version:            c.Version,
+				License:            c.License,
+				Size:               size,
+				SupportsSaves:      c.MediaProfile.SupportsSaves,
+				RequiresMedia:      c.MediaProfile.RequiresMedia,
+				SystemMenuLabel:    c.MediaProfile.SystemMenuLabel,
+				Status:             string(cc.Status),
+				StatusReason:       cc.Reason,
+				Installed:          installed,
+				InstalledPackageID: pkgID,
+				UpdateAvailable:    updateAvail,
+				ArtifactKind:       string(c.Artifact.Kind),
+			})
+		}
+		for _, rm := range st.Index.Rooms {
+			if rm.MinUIAPI > SupportedUIAPI {
+				continue
+			}
+			snap.Rooms = append(snap.Rooms, rooms.CatalogPackItem{
+				SourceID:    st.Source.ID,
+				ID:          rm.ID,
+				Title:       rm.Title,
+				Author:      rm.Author,
+				Version:     rm.Version,
+				Description: rm.Description,
+				Size:        rm.Size,
+				Installed:   installedRooms[rm.ID],
+				Active:      activeRoom != "" && activeRoom == rm.ID,
+			})
+		}
+		for _, th := range st.Index.Themes {
+			if th.MinUIAPI > SupportedUIAPI {
+				continue
+			}
+			installedDigest, installed := installedThemes[th.ID]
+			snap.Themes = append(snap.Themes, rooms.CatalogPackItem{
+				SourceID:        st.Source.ID,
+				ID:              th.ID,
+				Title:           th.Title,
+				Author:          th.Author,
+				Version:         th.Version,
+				Description:     th.Description,
+				Size:            th.Size,
+				Installed:       installed,
+				Active:          activeTheme != "" && activeTheme == th.ID,
+				UpdateAvailable: installed && !strings.EqualFold(installedDigest, th.SHA256),
+			})
+		}
+	}
+
+	jobs := a.Manager.Jobs()
+	snap.Jobs = make([]rooms.CatalogJobItem, 0, len(jobs))
+	for _, j := range jobs {
+		snap.Jobs = append(snap.Jobs, jobToRoomItem(j))
+	}
+	return snap, nil
+}
+
+func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
+	if a == nil || a.Manager == nil {
+		return rooms.CatalogJobItem{}, errors.New("catalog manager unavailable")
+	}
+	idx, ok := a.Manager.IndexFor(sourceID)
+	if !ok {
+		return rooms.CatalogJobItem{}, fmt.Errorf("catalog source %q is not loaded", sourceID)
+	}
+	if a.Capabilities != nil {
+		caps, err := a.Capabilities(ctx)
+		if err != nil {
+			return rooms.CatalogJobItem{}, fmt.Errorf("read target capabilities: %w", err)
+		}
+		for _, cc := range corecatalog.FilterCoresForRuntime(idx, caps, false) {
+			if cc.Core.CoreID != coreID {
+				continue
+			}
+			if cc.Status != corecatalog.CompatReady {
+				return rooms.CatalogJobItem{}, fmt.Errorf("core %q is not ready for platform %q (%s): %s", coreID, caps.Platform, cc.Status, cc.Reason)
+			}
+			j, err := a.Manager.EnqueueCore(sourceID, cc.Core)
+			if err != nil {
+				return rooms.CatalogJobItem{}, err
+			}
+			return jobToRoomItem(j), nil
+		}
+		return rooms.CatalogJobItem{}, fmt.Errorf("core %q is not available for platform %q in %q", coreID, caps.Platform, sourceID)
+	}
+	var matches []corecatalog.CoreV2
+	for _, c := range idx.Cores {
+		if c.CoreID == coreID {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) == 0 {
+		return rooms.CatalogJobItem{}, fmt.Errorf("core %q not found in %q", coreID, sourceID)
+	}
+	if len(matches) > 1 {
+		return rooms.CatalogJobItem{}, fmt.Errorf("target capabilities are required to select platform for core %q in %q", coreID, sourceID)
+	}
+	j, err := a.Manager.EnqueueCore(sourceID, matches[0])
+	if err != nil {
+		return rooms.CatalogJobItem{}, err
+	}
+	return jobToRoomItem(j), nil
+}
+
+func (a *RoomsAdapter) RemoveCore(ctx context.Context, coreID string) error {
+	if a == nil || a.RemoveCoreByID == nil {
+		return errors.New("core removal is not available")
+	}
+	return a.RemoveCoreByID(ctx, coreID)
+}
+
+func (a *RoomsAdapter) InstallRoom(_ context.Context, sourceID, roomID string) (rooms.CatalogJobItem, error) {
+	if a == nil || a.Manager == nil {
+		return rooms.CatalogJobItem{}, errors.New("catalog manager unavailable")
+	}
+	idx, ok := a.Manager.IndexFor(sourceID)
+	if !ok {
+		return rooms.CatalogJobItem{}, fmt.Errorf("catalog source %q is not loaded", sourceID)
+	}
+	for _, rm := range idx.Rooms {
+		if rm.ID == roomID {
+			if rm.MinUIAPI > SupportedUIAPI {
+				return rooms.CatalogJobItem{}, fmt.Errorf("room %q requires UI API %d; supported API is %d", roomID, rm.MinUIAPI, SupportedUIAPI)
+			}
+			j, err := a.Manager.EnqueueRoom(sourceID, rm)
+			if err != nil {
+				return rooms.CatalogJobItem{}, err
+			}
+			return jobToRoomItem(j), nil
+		}
+	}
+	return rooms.CatalogJobItem{}, fmt.Errorf("room %q not found in %q", roomID, sourceID)
+}
+
+func (a *RoomsAdapter) InstallTheme(_ context.Context, sourceID, themeID string) (rooms.CatalogJobItem, error) {
+	if a == nil || a.Manager == nil {
+		return rooms.CatalogJobItem{}, errors.New("catalog manager unavailable")
+	}
+	idx, ok := a.Manager.IndexFor(sourceID)
+	if !ok {
+		return rooms.CatalogJobItem{}, fmt.Errorf("catalog source %q is not loaded", sourceID)
+	}
+	for _, th := range idx.Themes {
+		if th.ID == themeID {
+			if th.MinUIAPI > SupportedUIAPI {
+				return rooms.CatalogJobItem{}, fmt.Errorf("theme %q requires UI API %d; supported API is %d", themeID, th.MinUIAPI, SupportedUIAPI)
+			}
+			j, err := a.Manager.EnqueueTheme(sourceID, th)
+			if err != nil {
+				return rooms.CatalogJobItem{}, err
+			}
+			return jobToRoomItem(j), nil
+		}
+	}
+	return rooms.CatalogJobItem{}, fmt.Errorf("theme %q not found in %q", themeID, sourceID)
+}
+
+func (a *RoomsAdapter) ApplyTheme(_ context.Context, themeID string) error {
+	if a == nil || a.ApplyThemeByName == nil {
+		return errors.New("theme switching is not available")
+	}
+	return a.ApplyThemeByName(themeID)
+}
+
+func (a *RoomsAdapter) CancelJob(_ context.Context, jobID string) bool {
+	if a == nil || a.Manager == nil {
+		return false
+	}
+	return a.Manager.Cancel(jobID)
+}
+
+func jobToRoomItem(j JobSnapshot) rooms.CatalogJobItem {
+	return rooms.CatalogJobItem{
+		ID:         j.ID,
+		Kind:       string(j.Kind),
+		TargetID:   j.TargetID,
+		Label:      j.Label,
+		Phase:      string(j.Phase),
+		Downloaded: j.Downloaded,
+		Total:      j.Total,
+		Error:      j.Error,
+		PackageID:  j.PackageID,
+	}
+}

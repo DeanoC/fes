@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/DeanoC/FogCast/catalog"
 	"github.com/DeanoC/FogCast/corepackage"
@@ -24,7 +27,10 @@ type coreLibraryService interface {
 	SelectCoreEntry(context.Context, string, string, string) (catalog.CoreEntry, error)
 }
 
-var corePackageIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var (
+	corePackageIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	kitCoreIDRE     = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,95}$`)
+)
 
 func registerCoreLibrary(mux *http.ServeMux, service Service) {
 	registerKitHostEntry(mux, service)
@@ -224,6 +230,245 @@ func registerCoreLibrary(mux *http.ServeMux, service Service) {
 		}
 		writeJSON(w, 200, value)
 	}))
+	mux.HandleFunc("POST /api/v1/core-packages/with-video-parts", func(w http.ResponseWriter, r *http.Request) {
+		importer, ok := service.(interface {
+			ImportCorePackageWithVideoParts(context.Context, []byte, []fogcast.CoreVideoPartUpload) (corepackage.Inspection, bool, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "core package video-part import is unavailable")
+			return
+		}
+		mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" || len(r.TransferEncoding) != 0 {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "video-part package import requires multipart/form-data")
+			return
+		}
+		const maxMultipartBody = corepackage.MaxArchiveSize + 2*corepackage.MaxFactoryVideoArchiveSize + (1 << 20)
+		if r.ContentLength < 1 || r.ContentLength > maxMultipartBody {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "multipart package import size out of range")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxMultipartBody)
+		mr := multipart.NewReader(r.Body, params["boundary"])
+		var coreArchive []byte
+		var videoParts []fogcast.CoreVideoPartUpload
+		seenProfiles := map[string]bool{}
+		for {
+			part, err := mr.NextPart()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid multipart package payload")
+				return
+			}
+			name := part.FormName()
+			switch name {
+			case "core":
+				if coreArchive != nil {
+					_ = part.Close()
+					writeError(w, http.StatusBadRequest, "BAD_REQUEST", "duplicate core part")
+					return
+				}
+				coreArchive, err = io.ReadAll(io.LimitReader(part, corepackage.MaxArchiveSize+1))
+				_ = part.Close()
+				if err != nil || len(coreArchive) < 1 || int64(len(coreArchive)) > corepackage.MaxArchiveSize {
+					writeError(w, http.StatusBadRequest, "BAD_REQUEST", "core archive part size out of range")
+					return
+				}
+			default:
+				profile, ok := strings.CutPrefix(name, "video_part:")
+				if !ok || (profile != "direct" && profile != "scanlines") || seenProfiles[profile] {
+					_ = part.Close()
+					writeError(w, http.StatusBadRequest, "BAD_REQUEST", "unexpected or duplicate multipart field")
+					return
+				}
+				seenProfiles[profile] = true
+				partBytes, err := io.ReadAll(io.LimitReader(part, corepackage.MaxFactoryVideoArchiveSize+1))
+				_ = part.Close()
+				if err != nil || len(partBytes) < 1 || int64(len(partBytes)) > corepackage.MaxFactoryVideoArchiveSize {
+					writeError(w, http.StatusBadRequest, "BAD_REQUEST", "video part archive size out of range")
+					return
+				}
+				videoParts = append(videoParts, fogcast.CoreVideoPartUpload{Profile: profile, Archive: partBytes})
+			}
+		}
+		if len(coreArchive) == 0 {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "missing core part")
+			return
+		}
+		value, created, err := importer.ImportCorePackageWithVideoParts(r.Context(), coreArchive, videoParts)
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		code := http.StatusOK
+		if created {
+			code = http.StatusCreated
+		}
+		writeJSON(w, code, value)
+	})
+	mux.HandleFunc("GET /api/v1/target/capabilities", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) {
+			return
+		}
+		provider, ok := service.(interface {
+			TargetCapabilities(context.Context) (protocol.TargetCapabilities, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target capabilities are unavailable")
+			return
+		}
+		caps, err := provider.TargetCapabilities(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, caps)
+	})
+	mux.HandleFunc("GET /api/v1/target/core-packages", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) {
+			return
+		}
+		provider, ok := service.(interface {
+			TargetCorePackages(context.Context) (protocol.KitCorePackages, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core packages are unavailable")
+			return
+		}
+		packages, err := provider.TargetCorePackages(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		if packages.Packages == nil {
+			packages.Packages = []corepackage.Inspection{}
+		}
+		if packages.Selections == nil {
+			packages.Selections = []protocol.KitCoreSelection{}
+		}
+		writeJSON(w, http.StatusOK, packages)
+	})
+	mux.HandleFunc("GET /api/v1/target/core-selections", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) {
+			return
+		}
+		provider, ok := service.(interface {
+			TargetCoreSelections(context.Context) ([]protocol.KitCoreSelection, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core selections are unavailable")
+			return
+		}
+		selections, err := provider.TargetCoreSelections(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		if selections == nil {
+			selections = []protocol.KitCoreSelection{}
+		}
+		writeJSON(w, http.StatusOK, struct {
+			Selections []protocol.KitCoreSelection `json:"selections"`
+		}{Selections: selections})
+	})
+	mux.HandleFunc("PUT /api/v1/target/core-selections/{core_id}", func(w http.ResponseWriter, r *http.Request) {
+		coreID := r.PathValue("core_id")
+		if !kitCoreIDRE.MatchString(coreID) {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "core ID is invalid")
+			return
+		}
+		var request struct {
+			PackageID string `json:"package_id"`
+		}
+		if decodeSingleJSON(w, r, &request) != nil {
+			return
+		}
+		if !corePackageIDRE.MatchString(request.PackageID) {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "package ID is invalid")
+			return
+		}
+		selector, ok := service.(interface {
+			SelectTargetCorePackage(context.Context, string, string) (protocol.KitCoreSelection, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core selection is unavailable")
+			return
+		}
+		selected, err := selector.SelectTargetCorePackage(r.Context(), coreID, request.PackageID)
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, selected)
+	})
+	mux.HandleFunc("DELETE /api/v1/target/core-selections/{core_id}", func(w http.ResponseWriter, r *http.Request) {
+		coreID := r.PathValue("core_id")
+		if !kitCoreIDRE.MatchString(coreID) {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "core ID is invalid")
+			return
+		}
+		var request protocol.KitCoreDeselectRequest
+		if decodeSingleJSON(w, r, &request) != nil {
+			return
+		}
+		if request.ExpectedPackageID != "" && !corePackageIDRE.MatchString(request.ExpectedPackageID) {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "expected package ID is invalid")
+			return
+		}
+		deselector, ok := service.(interface {
+			DeselectTargetCorePackage(context.Context, string, string) (protocol.KitCoreDeselectResult, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core deselection is unavailable")
+			return
+		}
+		res, err := deselector.DeselectTargetCorePackage(r.Context(), coreID, request.ExpectedPackageID)
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+	mux.HandleFunc("DELETE /api/v1/target/core-packages/{package_id}", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) || !validPackagePath(w, r) {
+			return
+		}
+		remover, ok := service.(interface {
+			RemoveTargetCorePackage(context.Context, string) error
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core package removal is unavailable")
+			return
+		}
+		if err := remover.RemoveTargetCorePackage(r.Context(), r.PathValue("package_id")); err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /api/v1/target/core-packages/prune", func(w http.ResponseWriter, r *http.Request) {
+		if rejectCoreLibraryBody(w, r) {
+			return
+		}
+		pruner, ok := service.(interface {
+			PruneTargetCorePackages(context.Context) (protocol.KitCorePruneResult, error)
+		})
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "target core package pruning is unavailable")
+			return
+		}
+		res, err := pruner.PruneTargetCorePackages(r.Context())
+		if err != nil {
+			writeCoreLibraryError(w, err)
+			return
+		}
+		if res.RemovedPackageIDs == nil {
+			res.RemovedPackageIDs = []string{}
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
 }
 
 func rejectCoreLibraryBody(w http.ResponseWriter, r *http.Request) bool {
@@ -249,9 +494,10 @@ func writeCoreLibraryError(w http.ResponseWriter, err error) {
 		switch apiErr.Code {
 		case protocol.CodeBadRequest, protocol.CodeInvalidArchive, protocol.CodeUnsupportedOperation, protocol.CodeUnsupportedSystem:
 			code = http.StatusBadRequest
-		case protocol.CodeROMNotFound:
+		case protocol.CodeROMNotFound, protocol.CodeCorePackageNotFound:
 			code = http.StatusNotFound
-		case protocol.CodeBusy, protocol.CodeCorruptData, protocol.CodeIncompatibleData, protocol.CodeStaleRevision:
+		case protocol.CodeBusy, protocol.CodeCorruptData, protocol.CodeIncompatibleData, protocol.CodeStaleRevision,
+			protocol.CodeCoreSelectionConflict, protocol.CodeCorePackageSelected, protocol.CodeCorePackageInUse:
 			code = http.StatusConflict
 		case protocol.CodeMiSTerUnavailable, protocol.CodeCorePackageStoreUnavailable:
 			code = http.StatusServiceUnavailable

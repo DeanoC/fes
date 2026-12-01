@@ -47,7 +47,7 @@ driver using the pinned `lneto` TCP/IP stack
   tests static IPv4, DNS, DHCP renewal, and SNTP; adding `--dhcp` sets
   `"dhcp": true` in `FES/BOOT.JSON` and verifies the `FES_NETWORK_DHCP` lease
   in `result.json`. Both static and `--dhcp` run in the `tamago` CI lane.
-- **DE25-Nano `fpgaload` (explicit selection):** `cmd/fpgaload/shared_network.go`
+- **DE25-Nano `fpgaload` (explicit selection; disabled in the shipped profile):** `cmd/fpgaload/shared_network.go`
   parses `--network-dhcp`, `--network-dhcp-hostname`, `--network-sntp-server`,
   `--network-sntp-port`, `--network-allow-100m`, and `--network-recover-link-flap`
   with `ParseStartupFlags` and passes opt-in `NetworkOptions` (`Allow100Full`,
@@ -142,6 +142,13 @@ SMMU/firewall ownership, contain descriptor and buffer DMA within the
 pinned window, and prove outstanding MAC transactions have drained before
 returning the CPU to FPGA or SD operations. See the [driver's hardware
 requirements](../xgmac/README.md) and [firmware lease contract](../maccontrol/README.md).
+
+The shipped `nano/sd-profile.json` keeps `network: null`, so `build.py` rejects
+these options for that profile and a hand-linked image still fails closed while
+`NetworkEnabled()` is false. A matched network-enabled profile can select the
+paired Ethernet path described above; the profile requires a qualified EL3 MAC
+lease/drain supplier. The shared `SNTPSyncer` also supports deferred initial sync
+and feeds wall-clock and diagnostics telemetry on callers using the current API.
 
 The next CBL qualification needs a source-bound supplier and an independently
 observable stop/drain boundary for that port. On a leased board, verify the

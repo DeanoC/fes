@@ -155,7 +155,7 @@ def model_clock(model=None):
             # machine clock, (VCO / 255 / 256) / (VCO / C0).
             "audio": Fraction(c0, CLOCKS.AUDIO_C * 256)}
 
-DX_FILES = ("derive.py", "fes_i486dx_l1i.sv")
+DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv")
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "spectrum/derive.py", BOARD + "zx81-hps/fes_de25_computer.v",
@@ -233,7 +233,8 @@ def record_parameters(root, model=None):
     derive = load(root / DERIVE.removeprefix(MISTEROSS), "de25_pc386_record_derive")
     parameters["loaded_rearm_cycles"] = derive.LOADED_REARM_CYCLES
     if model == DX_MODEL:
-        parameters.update(cpu=dx.TOP, x87_present=True)
+        selected_dx = load(root / dx.BOARD / "derive.py", "de25_pc386_record_i486dx")
+        parameters.update(cpu=selected_dx.TOP, x87_present=True, x87_queue_depth=selected_dx.QUEUE_DEPTH)
     return parameters
 
 

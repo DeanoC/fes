@@ -169,6 +169,7 @@ func TestGenerateProgrammingProfilesPreservesDiagnosticWithoutABI(t *testing.T) 
 		`"fes-gp-v1", "fes.simple-computer", 1, false`,
 		`"fes-gp-v1", "fes.computer", 1, false`,
 		`"mister-sms-v1", "fes.application", 1, false`,
+		`"mister-pce-v1", "fes.application", 1, false`,
 		`"development-contained-v1", nullptr, 0, true`,
 		`kDe10NanoProgrammingPlatform = "de10_nano"`, `kDe10NanoProgrammingDevice = "5CSEBA6U23I7"`,
 	} {
@@ -182,9 +183,9 @@ func TestGenerateProgrammingProfilesPreservesDiagnosticWithoutABI(t *testing.T) 
 	}
 	source := `#include "programming.hpp"
 using namespace mister::native::generated;
-static_assert(kDe10NanoProgrammingProfilePairCount == 9, "registry rows");
+static_assert(kDe10NanoProgrammingProfilePairCount == 11, "registry rows");
 static_assert(!kDe10NanoProgrammingProfilePairs[7].diagnostic_only, "SNES pair");
-static_assert(kDe10NanoProgrammingProfilePairs[8].diagnostic_only, "diagnostic");
+static_assert(kDe10NanoProgrammingProfilePairs[10].diagnostic_only, "diagnostic");
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.cpp"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -270,7 +271,7 @@ func TestRealProgrammingRegistriesCoexist(t *testing.T) {
 	source := `#include "de10_nano.hpp"
 #include "de25_nano.hpp"
 using namespace mister::native::generated;
-static_assert(kDe10NanoProgrammingProfilePairCount == 9, "DE10 profile rows");
+static_assert(kDe10NanoProgrammingProfilePairCount == 11, "DE10 profile rows");
 static_assert(kDe25NanoProgrammingProfilePairCount == 4, "DE25 BRAM, MENU, standard and gated static computer rows");
 static_assert(kDe25NanoProgrammingProfilePairs[0].major == 1, "ABI major");
 static_assert(!kDe25NanoProgrammingProfilePairs[0].diagnostic_only, "described core pair");

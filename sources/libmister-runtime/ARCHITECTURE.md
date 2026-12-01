@@ -629,8 +629,13 @@ no standard DE25 hardware acceptance.
 
 The standard contract is a per-core table. Every machine declares the shell
 (video, HID, controller ports, PCM, session display, the display plane and
-scanout1.3) and exactly its own media: the ZX81 cassette and SAVE; the
-Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0; the Atari ST's relative
+scanout1.3) and exactly its own media: the ZX81, TS1000 and TS1500 cassette
+and SAVE; the ZX80 cassette without SAVE (no `fes.media.zx81-tape-write`); the
+Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0, and the +3 and Pentagon
+the same plus the disk unit and its optional format controller; every Spectrum
+model also lists the optional snapshot classes its cassette unit restores
+(`spectrum-snapshot` on all, `-128` on the paged models, `-plus3` on the +3),
+and admission matches each entry's required flag; the Atari ST's relative
 mouse and floppy with write and geometry. Both Spectrum IDs and Atari ST also
 require `fes.fabric.firmware-upload` 1.0 and are format 3 with a sealed
 firmware requirement of their endpoint's image size (`fes.spectrum` accepts
@@ -1518,3 +1523,51 @@ mounts the 8 KiB virtual disk during upload and serves the core's load
 requests after its RAM clear. Stop uses the SNES backup command and
 publishes the complete ROM-bound SRAM record before replacing the core
 with MENU.
+
+### DE10-Nano MiSTer NES cartridge trial
+
+The `mister-nes-v1` profile pins MiSTer's NES_20260823 RBF. The application
+driver keeps reset asserted during byte-wide slot `0x40` delivery and maps one
+controller. It admits NTSC iNES NROM with 16 or 32 KiB PRG and 8 KiB CHR, and
+the 32 KiB PRG, 8 KiB CHR NES 2.0 MMC1 cartridge with 8 KiB battery NVRAM.
+
+The MMC1 cartridge requires a Tenfoot library binding. The NES 2.0 NVRAM
+field makes the core issue sixteen byte-wide sector requests during restore
+and backup. Stop requests backup before replacing the core with MENU. The
+runtime publishes the SRAM under the library game and ROM digest.
+
+### DE10-Nano MiSTer PC Engine
+
+The `mister-pce-v1` profile pins the upstream TurboGrafx16_20260603 RBF.
+The driver advertises zero external SDRAM and selects the core's DDR3
+setting while reset is held. It checks the TGFX16 identity, sends a
+headerless HuCard in multiples of 8 KiB up to 1 MiB through the first
+word-wide cartridge slot, and maps one standard two-button controller.
+For bound library launches, the runtime mounts a ROM-bound backup image.
+The stock core requests internal BRAM and Memory Base 128 on load, so the
+runtime supplies the 2 KiB BRAM followed by an erased extension. Memory
+Base 128 is disabled. On Stop the core exports only the four internal
+BRAM sectors. The runtime publishes that record before reloading MENU.
+
+Bound library launches also accept a raw `FESPCD2` disc stream up to
+900 MiB, including its track table and local headerless 256 KiB Japanese
+System Card. The host builds that stream from the CUE and its BIN files.
+The runtime checks the track bounds and media digest, retains the staged
+file, selects external SDRAM for the raw-disc session, loads the System
+Card through the word-wide download slot and signals disc presence.
+
+The session worker answers the stock shell's CD requests, including directory,
+sense and subchannel queries. READ(6) extracts the 2048-byte payload from
+2352-byte Mode 1 sectors. The worker sends raw-disc data one sector at a
+time and waits for FIFO drain with a bounded final wait. Play and pause
+commands drive stereo CDDA and subcode delivery at 75 sectors per second.
+The driver requests low-priority real-time scheduling for raw discs and
+sets the worker's CPU affinity away from the DE10 device interrupts. The
+stock HDMI I²S settings feed the transmitter.
+
+The cooked `FESPCD1` diagnostic stream uses the same profile with onboard
+DDR3. Its envelope contains the local System Card and a single 2048-byte
+Mode 1 track within the 1 MiB limit. It uses up to two-sector bursts.
+Cartridge, pad, backup and CD traffic serialize on the same port. Stop
+joins the drive worker and releases the retained file before FPGA
+reconfiguration to MENU.

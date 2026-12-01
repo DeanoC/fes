@@ -168,12 +168,21 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 		return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
 	}
 	entry, entryErr := store.CoreEntry(ctx, gameID)
+	directDisc := false
 	if errors.Is(entryErr, catalog.ErrCoreEntryNotFound) {
-		return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
+		game, err := s.catalog.Game(ctx, gameID)
+		if err != nil || game.System != protocol.PceCDPlatform {
+			return protocol.CachedLaunchResponse{}, s.rejectUnpackagedGame(ctx, gameID)
+		}
+		entry, entryErr = s.pceCDEntry(ctx, game)
+		directDisc = true
 	}
 	if entryErr != nil {
 		if ctx.Err() != nil {
 			return protocol.CachedLaunchResponse{}, ctx.Err()
+		}
+		if directDisc {
+			return protocol.CachedLaunchResponse{}, entryErr
 		}
 		return protocol.CachedLaunchResponse{}, mapCoreEntryError(entryErr)
 	}
@@ -190,7 +199,9 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 	if err != nil {
 		return protocol.CachedLaunchResponse{}, err
 	}
-	if err := s.prepareRemoteLibraryLaunch(ctx, gameID, &snap); err != nil {
+	if directDisc {
+		snap.pceCD = &entry
+	} else if err := s.prepareRemoteLibraryLaunch(ctx, gameID, &snap); err != nil {
 		return protocol.CachedLaunchResponse{}, err
 	}
 	// A placement request runs Place before Ensure and before bind. A
@@ -238,6 +249,12 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 	}
 	if err := s.meshEnsureBeforeExecute(ctx, snap); err != nil {
 		return protocol.CachedLaunchResponse{}, err
+	}
+	if directDisc {
+		if s.launchUsesForeignKit(snap) {
+			return protocol.CachedLaunchResponse{}, canonicalError(protocol.CodeKitLeaseDenied, nil)
+		}
+		return s.launchCoreEntry(ctx, gameID, snap)
 	}
 	if store, ok := s.catalog.(coreEntryCatalog); ok {
 		if _, err := store.CoreEntry(ctx, gameID); err == nil {

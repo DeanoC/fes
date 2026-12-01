@@ -11,13 +11,32 @@ the host and are not delivered to the core.
 
 ## SDRAM addon
 
-The opt-in native diagnostic `RAMTEST_MHZ=100 RAMTEST_CAS3_CAPTURE=1 python3
-scripts/build_fes_ramtest_quartus.py` tests the same `sdram_cas3_capture`
-retention circuit as PC/XT. It uses controller/capture phase 0, DDR forwarding
-+1.250 ns, handoff +9.375 ns and the existing CAS-3 controller profile with
-a 700-clock refresh interval. The full-span scan and byte-mask preflight read
-the landed retained word. The normal catalog producer is unchanged until
-the two-kit trial passes. Diagnostic HIL is not physical timing signoff.
+The SDRAM goes through the shared controller
+[`fes_sdram`](../fes-common/rtl/sdram/README.md) and its DE10 PHY,
+`fes_sdram_de10`. Each build has one memory rate, because the controller's
+timing is fixed at elaboration. The rates are 50, 100, 120, 133, 143 and
+167 MHz. The production package is 100 MHz with CAS latency 2; the others are
+sweep diagnostics. CAS latency is 3 above 100 MHz. 167 MHz uses the Etron
+EM63B165TS-6 timing, the only reviewed part that allows it; the other rates
+use the `de10-addon` composite of the reviewed parts.
+
+The controller runs close-page: every access activates its row, then reads or
+writes with auto-precharge. Its open-row lookup does not meet 100 MHz on
+Cyclone V (Quartus 17.0.2: Fmax 84 MHz).
+
+The PHY:
+
+- **Clock.** SDRAM_CLK is a DDR output that rises on the memory clock's
+  falling edge.
+- **Command and address.** Every command and address pin has one register
+  packed into its output cell.
+- **Read data.** Each DQ pad is captured in its input register on a clock the
+  PLL shifts by half a period, so it rises with SDRAM_CLK. A second register
+  on that clock holds the word in the fabric for the controller.
+- **DQM.** The addon wires the chips' DQML/DQMH to A11/A12. The controller
+  drives the masks there on every command except ACTIVATE and MODE REGISTER,
+  and holds ACTIVATE off while a mask matters. The separate SDRAM_DQML/DQMH
+  pins carry the same masks, as logical mirrors that do not reach the chips.
 
 Before the full-span scan, an independent bounded byte lane tests preservation
 at 64 distinct addresses: all four banks, rows 0/1/0800/1000, and columns 0–7.
@@ -29,19 +48,11 @@ then writes `3CC7` with BE10 and `E169` with BE01. Upper-first reads must be
 differs from stored memory. Each write has its own full-word readback.
 
 The 128 cases contain 512 read checks. Request gaps are 0, 32, 1024 or 2048
-fabric clocks, covering refresh between requests at all supported rates. The
-controller latches byte enables with each request, establishes active-high
-DQM two fabric clocks before WRITE, retains it through WRITE, and clears both
-masks for reads. The MiSTer addon shares chip DQML/DQMH with A11/A12:
-the controller preserves all row bits during ACTIVATE, then drives the masks
-on A11/A12 during the RCD setup, column command and write hold. Separate
-SDRAM_DQML/DQMH top-level signals are logical mirrors; they do not reach the
-chip masks on this addon. RAMTEST enables an additional command/address
-register stage, packed into output cells in native and Quartus builds. Atari
-ST leaves `IO_OUTPUT_REGISTERS` disabled and retains the direct controller
-outputs and their existing timing. See the
-[addon schematic](https://github.com/MiSTer-devel/Hardware_MiSTer/blob/master/releases/sdram_xsds_3.0.pdf)
-and [reference controller](https://github.com/MiSTer-devel/GBA_MiSTer/blob/master/rtl/sdram.sv).
+memory clocks, so refresh falls between requests at every rate. The preflight
+issues nothing until the controller has finished the chips' 200 µs power-up
+sequence. A gamepad stop is taken at once, including during power-up.
+See the
+[addon schematic](https://github.com/MiSTer-devel/Hardware_MiSTer/blob/master/releases/sdram_xsds_3.0.pdf).
 
 The `BYTE` row has its own RUN/PASS/FAIL/STOP/NACK status and completed case/read
 counts. Two receipt rows retain the first failure's halfword address, readback
@@ -51,35 +62,14 @@ stops the preflight and prevents the full-span scan and overall SDRAM PASS.
 The gamepad stop and execution hold also stop/reset the preflight. A registered
 phase boundary releases the full-span scan one cycle after the preflight passes.
 
-`make sim-fes-ramtest` checks all three controller rate/CAS profiles, refresh
-adjacency, timeout and stop handling. The integrated RTL simulation then checks
-the complete SDRAM/HPS scans and five injected physical-mask fault controls:
-ignored, swapped, lower inhibited, upper inhibited and both inhibited. Each
-fault must retain its exact readback and display a red failure. The behavioral
-memory covers address bit 17, so the selected high columns do not alias. These
-are digital simulation checks, not electrical timing or physical acceptance.
-Set `RAMTEST_CAPTURE_DIR` to an existing directory when running the simulation
-to retain settled correct-mask and ignored-mask HDMI frames as PPM files.
-
 The SDRAM scan writes the whole addon and reads it back for six patterns:
 `0000`, `FFFF`, `5555`, `AAAA`, the address mixed with its high half, and
 the inverse. The HDMI text shows the pattern, the live address, and the live
 expect/got values. The full error count stays on screen, with the first
 mismatch address and the data that was read there, and the most recent
-mismatch address. The table below it keeps the six pattern counts from
-each finished rate. That column's sum matches the error count from the
-scan that produced it, including a mismatch on the last word.
-
-The SDRAM clock pin uses a DDR output and rises on the fabric falling edge.
-Quartus selects the frequency directly from the PLL, packs SDRAM
-command/address registers into the output cells, and captures read data on a
-shifted clock in the input cells; at 130 MHz it also pipelines the
-captured data before the controller. The controller uses CAS latency 3 at
-130 MHz and CAS latency 2 at 100 MHz. Only the Quartus comparison below
-builds the 130 MHz path. The OSS recipe selects
-`RAM_OSS_HIGH_SPEED` and retains a phase-shifted capture clock and fabric
-input registers. The compiler now supports bidirectional DDR input packing;
-that support does not change the capture circuit selected by this recipe.
+mismatch address. The table below it keeps the six pattern counts under the
+build's memory rate. Their sum matches the scan's error count, including a
+mismatch on the last word.
 
 The reusable SDRAM timing model, GPIO characterization and external
 board-budget generator are maintained in the nextpnr fork. See the
@@ -172,9 +162,9 @@ How the counts are taken:
   include the guard's command register and its two read-data registers,
   which a core using the port also sees.
 - **SDRAM.** The read starts on the first edge the controller samples the
-  request. Data counts at each `done`. The controller is single-word with
-  auto-precharge, so a line is 16 complete accesses, not one burst. Its
-  `done` follows the data capture by two cycles.
+  request. Data counts at each `done`, the controller's read-data valid. The
+  tester issues single-word close-page reads, so a line is 16 complete
+  accesses, not one burst.
 - **Data check.** Every read checks its data against the last scan pattern
   still in memory (`ADDR` on DDR, `INVR` on SDRAM). A mismatch or a missing
   reply fails that memory, as in a scan.
@@ -241,10 +231,9 @@ that the synthesized fpga2sdram cell carries the generated layout constants.
 It seals one package into `build/fes-ramtest-100/`; its timing report covers
 the memory, capture and 74.25 MHz video domains. FES registers and ships that
 package as a standard catalog utility. The producer takes no rate argument:
-100 MHz is the only OSS rate it builds. The separately sealed OSS 130 MHz
-package and its 130 MHz timing diagnostic were removed, so the records above
-and the OSS-versus-Quartus gap in #264 are history rather than open OSS work.
-The Quartus comparison below still compiles the 130 MHz path.
+100 MHz is the only OSS rate it builds. The 130 MHz builds were removed, so
+the records above and the OSS-versus-Quartus gap in #264 are history rather
+than open work. Those records also predate the move to `fes_sdram`.
 
 The build ID hashes the source revision, so each commit synthesises a slightly
 different netlist. The seal therefore routes `PLACER_SEEDS` in turn and keeps
@@ -269,38 +258,53 @@ comparisons therefore need fixed synthesis inputs as well as a fixed seed. The
 DDR0 first-error enable exposed by remapping has a verified Boolean opportunity
 for a shallower reduction, but no further routed gain has been demonstrated.
 
-The Quartus 17.0.2 diagnostic compiles the same RTL:
+The Quartus 17.0.2 diagnostic compiles the same RTL at any of the rates:
 
 ```sh
 QUARTUS_ROOTDIR=/home/deano/intelFPGA_lite/17.0/quartus make build-fes-ramtest-quartus
-RAMTEST_MHZ=100 QUARTUS_ROOTDIR=/home/deano/intelFPGA_lite/17.0/quartus make build-fes-ramtest-quartus
+RAMTEST_MHZ=143 QUARTUS_ROOTDIR=/home/deano/intelFPGA_lite/17.0/quartus make build-fes-ramtest-quartus
 ```
 
-The first builds 130 MHz into `build/fes-ramtest-quartus/`; the second builds
-100 MHz into `build/fes-ramtest-quartus-100/`. Each directory contains an
-RBF, timing report and loadable `comparison.fcore`. The bitstreams use
-different build identities. The Quartus timing report covers internal setup
-paths, including the fpga2sdram ports, but does not constrain external SDRAM
-I/O timing, so the full-memory hardware scan is the acceptance evidence for
-these rates.
+The first builds 100 MHz into `build/fes-ramtest-quartus-100/`; the second
+builds 142.9 MHz into `build/fes-ramtest-quartus-143/`. Each directory
+contains an RBF, timing report and loadable `comparison.fcore`, whose build
+identity covers every compiled input and the rate. The timing gate requires
+non-negative setup and hold slack at all four corners for the memory and
+pixel clocks. The memory and capture clocks are one related group, so the
+captured word's half-clock transfer to the controller is timed. The report
+does not constrain external SDRAM I/O timing.
 
-`make sim-fes-ramtest` checks that the pattern table matches the total,
-including a mismatch on the final word, then the byte-lane bench above,
-then short spans of the same patterns against behavioral SDRAM and
-fpga2sdram models. The DDR model
-refuses commands at random and while 14 reads are pending, returns read
-data late, and flags a command outside the window or a burst left
-incomplete. The test checks
-identity and the video, gamepad and HPS DDR capability bits, execution
-release, a green status glyph, the `ADDR` signature at three addresses per
-port, holds that land inside a write burst and during reads, and a button
-stop. The OSS 100 MHz package is registered in FES and included in the
-factory image and standard catalog.
+`make sim-fes-ramtest` runs, in order:
 
-The simulation also exercises the OSS 100 MHz fabric-capture and registered
-output path, including a control with the output-register capture shift
-removed. Its idealized clocks and zero-delay SDRAM check functional edge
-ordering, not board timing.
+1. The pattern-table bench: the table matches the total, including a mismatch
+   on the final word.
+2. The latency-statistics bench.
+3. The byte preflight through `fes_sdram_de10` against the timing-checking
+   chip model (`cores/fes-common/sim/sdram/fes_sdram_chip.v`), once per
+   rate, with a missing acknowledgement and stops at three points.
+4. The integrated core at 100 MHz (CAS 2) and 143 MHz (CAS 3). It runs short
+   spans of the patterns against the chip model and an fpga2sdram model. The
+   chip model fails the run on any datasheet interval, refresh or command
+   violation. The DDR model refuses commands at random and while 14 reads are
+   pending, returns read data late, and flags a command outside the window or
+   a burst left incomplete. The test checks:
+   - identity and the video, gamepad and HPS DDR capability bits;
+   - execution release and a green status glyph;
+   - the `ADDR` signature at three addresses per port;
+   - holds that land inside a write burst and during reads;
+   - a button stop.
+5. Five physical-mask faults on the chip model: ignored, swapped, lower
+   inhibited, upper inhibited and both inhibited. Each must keep its exact
+   readback and show a red failure.
+6. The 100 MHz core with the controller told one PHY register stage too few
+   and one too many. Both must fail the byte preflight.
+
+The bench's clocks are ideal and its delays zero, so the chip's word is
+valid for a whole clock. It checks the read depth in clocks, edge order and
+datasheet intervals, not the capture phase or board timing. Set
+`RAMTEST_CAPTURE_DIR` to an existing directory to keep settled correct-mask
+and ignored-mask HDMI frames as PPM files. The OSS 100 MHz package is
+registered in FES and included in the factory image and standard catalog.
 
 The RTL is GPL-2.0-or-later. The license text and corresponding-source notice
 are in [the FES release notices](../../../../image/licenses/fes.ramtest/SOURCE.md).

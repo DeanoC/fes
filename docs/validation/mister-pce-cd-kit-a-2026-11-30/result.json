@@ -1,0 +1,109 @@
+{
+  "source_commit": "b887aa4f856bac5d006c30ee2112d5562dd95178",
+  "bundle": "303593b7bcc474276921f596b12b6bc0717c262723a20cb3c5a2f60347cea8fb",
+  "image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "baseline_bundle": "b21b5e1fa413e7fa8ab62327c460e624da6aa304dbd0ad2d95447bbe777453b0",
+  "observed_disc": {
+    "media_id": "5741668fa79be1eb179ffcae439c39d18ae85795bcc998582e7330fabab5ed64",
+    "role": "blob",
+    "sha256": "5741668fa79be1eb179ffcae439c39d18ae85795bcc998582e7330fabab5ed64",
+    "size": 266248
+  },
+  "hdmi_and_controls": {
+    "rgb_bands": [
+      [
+        152,
+        56,
+        265,
+        130,
+        8549
+      ],
+      [
+        266,
+        56,
+        377,
+        130,
+        8400
+      ],
+      [
+        380,
+        56,
+        491,
+        130,
+        8400
+      ]
+    ],
+    "pressed": [
+      [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      [
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false
+      ],
+      [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      [
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true
+      ],
+      [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    ],
+    "stereo_48khz": [
+      {
+        "samples": 239981,
+        "rms_dbfs": -36.30731537955582,
+        "peak_hz": 499
+      },
+      {
+        "samples": 239981,
+        "rms_dbfs": -36.307272574546886,
+        "peak_hz": 499
+      }
+    ]
+  },
+  "cdrun_cycles": 2,
+  "pong_cycles": 2,
+  "pong_bright_pixels": [
+    772,
+    772
+  ],
+  "native_menu_stops": 4,
+  "baseline_restored": true
+}

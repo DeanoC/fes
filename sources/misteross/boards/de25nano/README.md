@@ -32,16 +32,21 @@ have producers (`producers/build_spectrum_package.py`,
 ROM map names only the uploaded firmware size. Both pass the producer's
 signoff gate and package as candidates
 ([record](../../docs/validation/2026-11-18-de25-machine-signoff/README.md)).
-Both have since booted on Kit D25 (#1937, #2046); neither is kit-accepted for
-tier 1 (see the [DE25 tier 1 progress](../../../../docs/support-matrix.md#de25-tier-1-progress)).
+Both have since booted on Kit D25 (#1937, #2046). Their kit acceptance is in
+the [DE25 tier 1 progress](../../../../docs/support-matrix.md#de25-tier-1-progress).
 
 The [standard Commodore 64](c64/README.md) uses the same machine builder and
 uploaded firmware, with its producer `producers/build_c64_package.py`. Its RAM,
 frame pages and D64 stay in block RAM as on the DE10, so it leaves the board
 SDRAM idle.
 
-The standard pc386 (`pc386/`) runs `fes_i386_cpu` with no 387 behind the same
-shell, with all of its memory in a window in HPS DDR. Its producer,
+The standard pc386 (`pc386/`) provides 486SX and 486DX models behind the same
+shell, with all of their memory in a window in HPS DDR. The SX runs
+`fes_i386_cpu` with x87 disabled. The DX registers a derived CPU and x87 fork;
+its four-entry queue renames stack registers so qualifying `FXCH` and ordinary
+`FLD m32` can proceed while older masked arithmetic runs. Younger arithmetic
+can queue for the single executor, while stores, synchronization and operations
+requiring precise exception handling drain older work. Its producer,
 `producers/build_pc386_package.py`, adds named signoff bases for the window
 bridge's reset synchronisers (`scanout/bridge_reset.py`) and the machine's
 findings (`scanout/machine_findings.py`). It packages a format-2 candidate

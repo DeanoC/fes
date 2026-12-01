@@ -119,7 +119,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			_ = programService.Retire(errors.New("native Tenfoot exited before owned menu shutdown"))
 		}
 	}()
-	iface, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent)
+	iface, sntpSyncer, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent)
 	if err != nil {
 		panic(err)
 	}
@@ -288,7 +288,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	defer stopHDMI()
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, programBlockMetrics, programVolume, programWritableFS)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, programVolume, programWritableFS)
 	if err != nil {
 		panic(err)
 	}

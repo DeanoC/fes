@@ -153,6 +153,9 @@ func decodeResponse(response *http.Response, responseBody any) error {
 		}
 		return &apiErr
 	}
+	if response.StatusCode == http.StatusNoContent || responseBody == nil {
+		return nil
+	}
 	if err := json.Unmarshal(data, responseBody); err != nil {
 		return fmt.Errorf("decode HTTP %d response: %w", response.StatusCode, err)
 	}

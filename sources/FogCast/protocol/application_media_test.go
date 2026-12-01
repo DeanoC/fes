@@ -20,6 +20,8 @@ func TestApplicationMediaComposition(t *testing.T) {
 		{name: "blob", blob: true, major: 1, want: 16384},
 		{name: "stream", blob: true, stream: true, major: 1, want: 32768},
 		{name: "Game Boy", profile: "mister-gameboy-v1", blob: true, stream: true, major: 1, want: 65536, wantMin: 32768},
+		{name: "PC Engine", profile: "mister-pce-v1", blob: true, stream: true, major: 1, want: 1 << 20, wantMin: 8 << 10},
+		{name: "NES", profile: "mister-nes-v1", blob: true, stream: true, major: 1, want: 16 + 40*1024, wantMin: 16 + 24*1024},
 		{name: "SNES", profile: "mister-snes-v1", blob: true, stream: true, major: 1, want: 4 << 20, wantMin: 32768},
 		{name: "Mega Drive", profile: "mister-megadrive-v1", blob: true, stream: true, major: 1, want: 4 << 20},
 		{name: "stream without blob", stream: true, major: 1},
