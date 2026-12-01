@@ -2,6 +2,8 @@ import dataclasses
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -154,22 +156,31 @@ class SelectionTests(unittest.TestCase):
             ('fes.menu', 'fes.menu', 'fes.menu')])
 
     def test_package_core_id_follows_producer_mappings(self):
-        import sys
-        misteross = str(ROOT / 'sources/misteross')
-        sys.path.insert(0, misteross)
-        try:
-            from boards.de25nano.producers import build_zx81_package as zx81
-            from boards.de25nano.producers import build_spectrum_package as spectrum
-            from boards.de25nano.producers import build_menu_package as menu
-            self.assertEqual(sp.package_core_id(zx81, 'fes.zx81', 'ts1000'), 'fes.ts1000')
-            self.assertEqual(sp.package_core_id(zx81, 'fes.zx81', 'zx80'), 'fes.zx80')
-            self.assertEqual(sp.package_core_id(spectrum, 'fes.spectrum', '48'), 'fes.spectrum')
-            self.assertEqual(sp.package_core_id(spectrum, 'fes.spectrum', '128'), 'fes.spectrum128')
-            self.assertEqual(sp.package_core_id(spectrum, 'fes.spectrum', 'plus3'), 'fes.spectrum-plus3')
-            self.assertEqual(sp.package_core_id(menu, 'fes.menu', None), 'fes.menu')
-        finally:
-            if sys.path[0] == misteross:
-                sys.path.pop(0)
+        producer_check = '''
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from boards.de25nano.producers import build_zx81_package as zx81
+from boards.de25nano.producers import build_spectrum_package as spectrum
+from boards.de25nano.producers import build_menu_package as menu
+from scripts import de25_seal_plan as sp
+
+print(json.dumps([
+    sp.package_core_id(zx81, 'fes.zx81', 'ts1000'),
+    sp.package_core_id(zx81, 'fes.zx81', 'zx80'),
+    sp.package_core_id(spectrum, 'fes.spectrum', '48'),
+    sp.package_core_id(spectrum, 'fes.spectrum', '128'),
+    sp.package_core_id(spectrum, 'fes.spectrum', 'plus3'),
+    sp.package_core_id(menu, 'fes.menu', None),
+]))
+'''
+        result = subprocess.run(
+            [sys.executable, '-c', producer_check, str(ROOT / 'sources/misteross')],
+            cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
+        self.assertEqual(json.loads(result.stdout), [
+            'fes.ts1000', 'fes.zx80', 'fes.spectrum', 'fes.spectrum128',
+            'fes.spectrum-plus3', 'fes.menu'])
 
     def test_auto_requires_a_base(self):
         head = probed(**{'fes.menu': {None: ids()}})
