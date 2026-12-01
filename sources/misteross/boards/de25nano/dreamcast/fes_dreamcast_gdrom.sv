@@ -7,6 +7,7 @@ module fes_dreamcast_gdrom (
     input  logic [3:0] trace_fault,
     input  logic [27:0] trace_bus_flags,
     input  logic [31:0] trace_bus_address, trace_bus_rdata,
+    input  logic [95:0] trace_c2dma,
     input  logic [5:0] host_address,
     input  logic host_read, host_write,
     input  logic [3:0] host_byteenable,
@@ -42,6 +43,8 @@ module fes_dreamcast_gdrom (
     wire host_full_write = host_write && host_byteenable == 4'hf;
     wire current_epoch = host_writedata[31:16] == epoch;
     logic [7:0] trace_index;
+    logic [95:0] c2_snapshot;
+    logic [31:0] selected_trace;
     wire select_trace = host_full_write && host_address == 'h2c;
     wire [31:0] trace_data, trace_status, trace_identity;
     wire trace_trigger = g2_ready && g2_valid && request_info[5:0] == 6'h3f &&
@@ -55,6 +58,15 @@ module fes_dreamcast_gdrom (
         .g2_address, .g2_wdata, .index(select_trace ? host_writedata[7:0] : trace_index),
         .data(trace_data), .status(trace_status), .identity(trace_identity)
     );
+
+    always_comb
+        case (trace_index)
+            8'h88: selected_trace = c2_snapshot[31:0];
+            8'h89: selected_trace = c2_snapshot[63:32];
+            8'h8a: selected_trace = c2_snapshot[95:64];
+            8'h8b: selected_trace = 32'h43324431; // C2D1
+            default: selected_trace = trace_data;
+        endcase
 
     assign pio_ready = running && state == RESPONSE && !request_info[6];
     assign g2_ready = running && state == RESPONSE && request_info[6];
@@ -70,11 +82,15 @@ module fes_dreamcast_gdrom (
             host_writeresponsevalid <= 0;
             host_readdata <= 0;
             trace_index <= 0;
+            c2_snapshot <= 0;
         end else begin
             host_readdatavalid <= host_read;
             host_writeresponsevalid <= host_write;
-            if (select_trace)
+            if (select_trace) begin
                 trace_index <= host_writedata[7:0];
+                if (host_writedata[7:0] == 8'h88)
+                    c2_snapshot <= trace_c2dma;
+            end
             if (host_read) begin
                 case (host_address)
                     'h00: host_readdata <= 32'h44434731; // DCG1
@@ -83,7 +99,7 @@ module fes_dreamcast_gdrom (
                     'h0c: host_readdata <= request_data;
                     'h1c: host_readdata <= consumed;
                     'h28: host_readdata <= {3'b0, request_address};
-                    'h30: host_readdata <= trace_data;
+                    'h30: host_readdata <= selected_trace;
                     'h34: host_readdata <= trace_status;
                     'h38: host_readdata <= trace_identity;
                     default: host_readdata <= 0;

@@ -86,7 +86,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
-    text = header(SYSTEM, {**core, **extras, **host, **media})
+    exposed_core = {name: spec for name, spec in core.items() if name != "trace_c2dma"}
+    text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
+    text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
     text += """
@@ -150,6 +152,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
+    if not board_gdrom:
+        machine_ports["trace_c2dma"] = "unused_trace_c2dma"
     loader_ports = {name: "'0" for name in adapter if name.startswith("loader_") and adapter[name][0] == "input"}
     if board_loader:
         loader_memory = {"memory_valid": "loader_valid", "memory_write": "loader_write",
@@ -186,6 +190,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
             "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
             "trace_fault": "fault", "trace_bus_address": "ext_mem_addr", "trace_bus_rdata": "core_ext_mem_rdata",
+            "trace_c2dma": "trace_c2dma",
             "trace_bus_flags": "{" + ", ".join((
                 "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
                 "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
@@ -218,7 +223,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         **loader_ports, **{name: name for name in exposed_axi},
     })
     (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
-    return core, {**extras, **host, **media}
+    return exposed_core, {**extras, **host, **media}
 
 
 def board_top(directory, core, extras, vendor, *, managed=False):

@@ -19,6 +19,8 @@ public:
         dut_.pio_wdata = dut_.dma_ready = 0;
         dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
         dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
+        for (unsigned word = 0; word < 3; ++word)
+            dut_.trace_c2dma[word] = 0;
         tick();
         dut_.reset = 0;
         assert(read(DreamcastGdromHost::Id) == DreamcastGdromHost::id);
@@ -174,6 +176,25 @@ public:
         dut_.trace_bus_flags = dut_.trace_fault = 0;
     }
 
+    void check_c2_trace() {
+        assert(trace(17, 3) == 0x43324431);
+        dut_.trace_c2dma[0] = 0x04400072;
+        dut_.trace_c2dma[1] = 0x12414011;
+        dut_.trace_c2dma[2] = 1;
+        assert(trace(17, 0) == 0x04400072);
+        dut_.trace_c2dma[1] = 0x12414000;
+        dut_.trace_c2dma[2] = 0;
+        assert(trace(17, 1) == 0x12414011);
+        assert(trace(17, 2) == 1);
+        assert(trace(17, 0) == 0x04400072);
+        assert(trace(17, 1) == 0x12414000);
+        assert(trace(17, 2) == 0);
+        assert(trace(16, 2) == 0x0021a004);
+        assert(trace(16, 0) == 0x8c00b9b2);
+        assert(trace(16, 2) == 0);
+        assert(read(0x34) >> 16 == 2);
+    }
+
 private:
     Vfes_dreamcast_gdrom dut_;
     DreamcastGdromHost drive_;
@@ -228,6 +249,7 @@ int main(int argc, char** argv) {
     assert(test.g2(0x00702800, false) == 0x010d);
     assert(test.g2(0x00600004, false) == 0x10);
     test.check_aica_trace();
+    test.check_c2_trace();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {
         test.send(dma, read_sectors);

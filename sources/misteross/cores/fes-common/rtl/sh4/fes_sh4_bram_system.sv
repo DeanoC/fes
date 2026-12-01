@@ -110,7 +110,8 @@ module fes_sh4_bram_system #(
     output logic        retired,
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
-    output logic [31:0] fault_pc
+    output logic [31:0] fault_pc,
+    output logic [95:0] trace_c2dma
 );
     // The private RAM has no competing master or read side effects.
     logic valid, ready, rvalid, unused_mem_lock, cpu_mem_sq, mem_sq;
@@ -129,6 +130,9 @@ module fes_sh4_bram_system #(
     logic [3:0] holly_irq_level;
     logic [11:0] holly_irq_event;
     logic [31:0] c2_rdata;
+    logic [31:0] trace_channel2, c2_last_reply;
+    logic c2_start_seen, c2_stop_seen, c2_poll_seen, c2_poll_busy, c2_ddt_seen, c2_unit_seen;
+    logic c2_start_address, c2_poll;
     logic use_holly_irq;
     logic [28:2] holly_reg_address;
     logic root_selected, root_rvalid, c2_complete, grant_sort, grant_c2, grant_maple;
@@ -627,7 +631,7 @@ module fes_sh4_bram_system #(
         .mem_rvalid(cpu_mem_rvalid), .mem_rdata(cpu_mem_rdata),
         .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
         .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
-        .retired, .retired_pc, .fault, .fault_pc
+        .retired, .retired_pc, .fault, .fault_pc, .trace_channel2
     );
 
     assign peripheral_selected = g2_pio_selected || pvr_pio_selected || sq_ta_selected;
@@ -649,6 +653,40 @@ module fes_sh4_bram_system #(
                    ({32{pvr_pio_rvalid}} & pvr_pio_rdata) | ({32{pvr_config_rvalid}} & pvr_config_rdata) |
                    ({32{pvr_display_rvalid}} & pvr_display_rdata) |
                    ({32{rvalid}} & memory_rdata);
+
+    // SB_C2DST is internal to Holly and does not appear on the external trace.
+    // After the read is accepted, keep the same OR-combined reply the CPU sees.
+    assign c2_start_address = holly_reg_address == 27'h017da02;
+    assign trace_c2dma = {c2_last_reply, trace_channel2, 5'b0, pvr_mem_ready, pvr_mem_valid,
+                         pvr_valid, pvr_target_ready, pvr_source, pvr_owner, pvr_owned,
+                         c2_pvr_valid, c2_device_ready, routed_device_ready, sys_device_last,
+                         sys_device_write, sys_device_valid, c2_device, dbreq_mask,
+                         sys_ddt_ready, grant_c2, c2_ddt_valid, c2_busy, c2_unit_seen,
+                         c2_ddt_seen, c2_poll_busy, c2_poll_seen, c2_stop_seen, c2_start_seen};
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            {c2_start_seen, c2_stop_seen, c2_poll_seen, c2_poll_busy, c2_ddt_seen, c2_unit_seen} <= '0;
+            c2_poll <= 0;
+            c2_last_reply <= 0;
+        end else begin
+            c2_poll <= valid && c2_start_address && wstrb == 0;
+            if (valid && c2_start_address && wstrb == 4'hf) begin
+                if (wdata[0])
+                    c2_start_seen <= 1;
+                else
+                    c2_stop_seen <= 1;
+            end
+            if (c2_poll && c2_rvalid) begin
+                c2_poll_seen <= 1;
+                c2_poll_busy <= c2_rdata[0];
+                c2_last_reply <= rdata;
+            end
+            if (grant_c2 && sys_ddt_ready)
+                c2_ddt_seen <= 1;
+            if (c2_device && sys_device_unit_done)
+                c2_unit_seen <= 1;
+        end
+    end
 
     if (EXTERNAL_MEMORY) begin : external_memory
         typedef enum logic [1:0] {CAPTURE, SEND, ACKNOWLEDGE} request_state_t;

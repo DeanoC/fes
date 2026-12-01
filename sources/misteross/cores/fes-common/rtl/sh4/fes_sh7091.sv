@@ -57,7 +57,8 @@ module fes_sh7091 #(
     output logic        retired,
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
-    output logic [31:0] fault_pc
+    output logic [31:0] fault_pc,
+    output logic [31:0] trace_channel2
 );
     logic system_reset, power_reset, peripheral_reset, cpu_valid, cpu_rvalid;
     logic peripheral_restart_pending, peripheral_restart, dma_idle;
@@ -183,7 +184,7 @@ module fes_sh7091 #(
         .capture_pending(capture_dma), .capture_value, .capture_accept,
         .serial_request(serial_request & {{2{!scif_stop}}, {2{!sci_stop}}}), .mem_valid(dma_valid), .mem_burst(dma_burst), .mem_serial(dma_serial), .mem_ready(dma_ready),
         .mem_addr(dma_addr), .mem_wdata(dma_wdata), .mem_rmask(dma_rmask), .mem_wstrb(dma_wstrb),
-        .mem_rvalid(dma_rvalid), .mem_rdata(dma_rdata)
+        .mem_rvalid(dma_rvalid), .mem_rdata(dma_rdata), .trace_channel2
     );
 
     fes_sh7091_wdt wdt (
