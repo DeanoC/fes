@@ -26,6 +26,7 @@ module fes_sh4_fsca (
         0, 37, 69, 96, 118, 136, 148, 155, 158, 155, 148, 136, 118, 96, 69, 37
     };
     (* multstyle = "logic" *) logic [15:0] curvature_product;
+    logic [7:0] curve_amplitude, curve_factor;
     logic [4:0] correction;
     logic [26:0] significand;
     logic [7:0] exponent;
@@ -64,11 +65,13 @@ module fes_sh4_fsca (
             LOOKUP: state <= PRODUCT_INPUT;
             PRODUCT_INPUT: begin
                 slope <= coefficient[16:0];
+                curve_amplitude <= coefficient[42:35];
+                curve_factor <= CURVE[pos[3:0]];
                 state <= PRODUCT;
             end
             PRODUCT: begin
                 interpolation <= slope * pos[3:0];
-                curvature_product <= coefficient[42:35] * CURVE[pos[3:0]];
+                curvature_product <= curve_amplitude * curve_factor;
                 state <= INTERPOLATE;
             end
             INTERPOLATE: begin
