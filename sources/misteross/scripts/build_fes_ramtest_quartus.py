@@ -39,6 +39,7 @@ if MHZ not in RATES:
     raise ValueError(f"RAMTEST_MHZ must be one of {', '.join(RATES)}")
 OUTPUT_RELATIVE = Path(f"build/fes-ramtest-quartus-{MHZ}")
 QSF_PINS = "cores/fes-ramtest/constraints.qsf"
+QSF_PADS = "cores/fes-ramtest/sdram-pads.qsf"
 QUARTUS_LOCK = "cores/fes-ramtest/quartus.lock"
 I2C_SITE = "HPSINTERFACEPERIPHERALI2C_X52_Y60_N111"
 VERILOG_SOURCES = (
@@ -81,7 +82,7 @@ PROJECT_SDC = (
 # rejects a load when these differ. It covers every compiled input.
 BUILD_ID = hashlib.sha256(json.dumps({
     "sources": {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-                for name in (*VERILOG_SOURCES, QSF_PINS, QUARTUS_LOCK,
+                for name in (*VERILOG_SOURCES, QSF_PINS, QSF_PADS, QUARTUS_LOCK,
                              "scripts/build_fes_ramtest_quartus.py")},
     "mhz": MHZ, "sdc": PROJECT_SDC,
 }, sort_keys=True).encode()).hexdigest()[:32]
@@ -124,18 +125,17 @@ def project_qsf(root: Path, project: Path, lock: QuartusLock) -> str:
             f"{I2C_SITE} -entity {TOP} -to hdmi_i2c"
         ),
     ]
-    # fes_sdram_de10 samples each DQ pad on the capture clock in one plain
-    # register; Quartus places it in the input cell.
-    lines.extend(f'set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[{i}]'
-                 for i in range(16))
     lines.extend(
         f"set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to {pin}"
         for pin in ("SDRAM_CKE", "SDRAM_nCS", "SDRAM_nRAS", "SDRAM_nCAS",
                     "SDRAM_nWE", "SDRAM_BA*", "SDRAM_A*")
     )
     lines.extend(assignment("VERILOG_FILE", source) for source in VERILOG_SOURCES)
+    # The shared pin file, then the tester's pad registers (every DQ and DQM
+    # register in its IO cell, as in the nextpnr build), which override it.
     pins = (root / QSF_PINS).read_text(encoding="utf-8")
-    return "\n".join(lines) + "\n\n" + pins + "\n"
+    pads = (root / QSF_PADS).read_text(encoding="utf-8")
+    return "\n".join(lines) + "\n\n" + pins + "\n" + pads + "\n"
 
 
 def write_project(root: Path, output: Path, lock: QuartusLock) -> Path:
