@@ -1157,3 +1157,50 @@ func TestExhaustedRecoveryBlocksMaintenanceReservation(t *testing.T) {
 		t.Fatalf("post-success Block calls=%d, want 2", ba.blocks)
 	}
 }
+
+func TestBootInterruptedRecoveryBlocksMaintenanceAcrossRestart(t *testing.T) {
+	r, e, c, a := setup(t)
+	request := req()
+	if err := Queue(r, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Update(func(s *State) error { s.Pending.Phase = "recovering"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	ba := &blockingAdmission{fakeAdmission: a, failBlocks: 1}
+	e.Admission = ba
+	boot := Request{ID: strings.Repeat("b", 64), Candidate: testFactoryID, Requester: "kit-software-supervisor"}
+	if err := e.Boot(context.Background(), boot); err == nil || err.Error() != "software recovery exhausted; operator intervention required" {
+		t.Fatalf("interrupted recovery boot error = %v", err)
+	}
+	state, err := r.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending == nil || state.Pending.Phase != "blocked" || state.Pending.Reason != "recovery interrupted by reboot" {
+		t.Fatalf("interrupted recovery state = %+v", state.Pending)
+	}
+	if ba.blocks != 1 || ba.blockedReq != request || ba.blockedReason != state.Pending.Reason {
+		t.Fatalf("initial Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+
+	// A supervisor restart clears the in-memory success cache. Boot must retry
+	// /block for the already-blocked operation before returning to startup.
+	restarted := &Engine{Repository: r, Controller: c, Admission: ba}
+	if err := restarted.Boot(context.Background(), boot); err == nil || err.Error() != "software recovery exhausted; operator intervention required" {
+		t.Fatalf("blocked recovery restart error = %v", err)
+	}
+	if ba.blocks != 2 || ba.blockedReq != request || ba.blockedReason != state.Pending.Reason {
+		t.Fatalf("restart Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+	if err := restarted.Boot(context.Background(), boot); err == nil {
+		t.Fatal("blocked recovery boot unexpectedly succeeded")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("successful Block repeated on same supervisor: calls=%d", ba.blocks)
+	}
+	if c.starts != 0 {
+		t.Fatalf("blocked recovery started software %d times", c.starts)
+	}
+}

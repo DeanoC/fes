@@ -438,11 +438,15 @@ func (e *Engine) Boot(ctx context.Context, boot Request) error {
 		return err
 	}
 	if s.Pending != nil && (s.Pending.Phase == "recovering" || s.Pending.Phase == "blocked") {
+		op := *s.Pending
 		if s.Pending.Phase == "recovering" {
-			if err := transition(e.Repository, *s.Pending, "recovering", "blocked", "recovery interrupted by reboot"); err != nil {
+			reason := "recovery interrupted by reboot"
+			if err := transition(e.Repository, op, "recovering", "blocked", reason); err != nil {
 				return err
 			}
+			op.Reason = reason
 		}
+		e.blockMaintenance(ctx, op.Request, op.Reason)
 		return errors.New("software recovery exhausted; operator intervention required")
 	}
 	req := boot
