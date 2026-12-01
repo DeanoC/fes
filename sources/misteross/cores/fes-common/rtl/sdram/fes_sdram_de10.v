@@ -7,33 +7,29 @@
 // - Every command/address pin has one plain register with no initial value,
 //   enable, reset or other consumer, so the Cyclone V flows pack it into the
 //   pad (MISTRAL_SDROUT, FAST_OUTPUT_REGISTER). Write data and its output
-//   enable get the same register in the fabric, aligned with the command.
+//   enable get the same kind of register, aligned with the command, and pack
+//   into the DQ pads with the read capture (MISTRAL_SDRIO).
 // - Read data is sampled in the pad's input register on cap_clk, then held
-//   in a second cap_clk register in the fabric for the controller, which
-//   takes it on the first rising clk edge at least HOP_PS later. Only that
-//   short fabric hop crosses between the two clocks; a pad-to-controller
-//   route did not fit in half a 100 MHz clock on Quartus.
+//   in a second register in the fabric for the controller. Every register
+//   here is a plain register on one pin, so both flows pack it into its IO
+//   cell (cores/fes-ramtest/sdram-pads.qsf).
 //
 // Read timing. Counting clk edges from the one that registers a READ in the
 // controller (edge 0), the pad register drives it at edge 1 and the chip
-// samples it at 1.5. The chip's word is valid at its pins from tAC after its
-// edge 0.5 + CAS until tOH after edge 1.5 + CAS; at the FPGA's input
-// register that window is also late by the board's round trip: SDRAM_CLK's
-// output delay, the traces and the DQ input delay. READ_RETURN_PS puts the
-// capture at the window's centre, CAS + 1 clocks plus
-//     BOARD_RETURN_PS + (T_AC_PS + T_OH_PS) / 2
-// after edge 0. CAPTURE_PS is the board PLL's cap_clk phase after clk and
-// must equal that time modulo a clock, moved back to CLK_PS - HOP_PS if it
-// is later (below); elaboration fails otherwise.
-// PHY_READ_EXTRA, the clocks the controller adds to CAS + 1, follows.
+// samples it at 1.5. A CAS-latency word is launched tAC after the chip edge
+// CAS - 1 later, CAS + 0.5 clocks after edge 0, and stays valid until tOH
+// after the next chip edge. READ_SAMPLE_PS is when the pad samples, after
+// that launch edge. It is set from timing analysis of the pins, not here:
+// see the RAM tester's top.v and docs/validation/2026-11-30-fes-sdram-pad-
+// capture. CAPTURE_PS, the board PLL's cap_clk phase after clk, must equal
+// the sample time modulo a clock; elaboration fails otherwise.
 //
-// BOARD_RETURN_PS is measured, not modelled. On Kit A with the de10-addon
-// composite (tAC 6 ns, tOH 2.5 ns) a capture 3.5 clocks after edge 0 failed
-// at 100 MHz and passed at 50 MHz (#2451 S2, 30 Nov 2026), and the earlier
-// sdram_addon_port tester, which captured 4.5 clocks after edge 0, passed
-// the full scan at 100 MHz (package b467aa14, docs/validation/
-// 2026-10-25-hps-ddr-latency.md). Those bound the round trip to 7.5-14 ns;
-// 10.75 ns, the middle, gives a 15 ns return: 4.5 clocks at 100 MHz.
+// The word leaves the pad on a full cap_clk clock into a fabric register: a
+// shorter pad-to-fabric hop (5.8 ns at 100 MHz) missed by 1.8 ns on Quartus.
+// When the phase leaves HOP_PS before the next clk edge the controller takes
+// it from there, two clocks after the capture edge. Otherwise one more
+// register, on clk's falling edge, hands it over three clocks after the
+// capture edge, so every hop is at least HOP_PS.
 //
 // The addon has one chip-select pin; the second chip's select is inverted on
 // the module, so commands go to one chip at a time (CS_BROADCAST=0) and the
@@ -61,13 +57,11 @@ module fes_sdram_de10 #(
     parameter integer T_MRD_CK = 0,
     parameter integer T_REFI_PS = 7800000,
     parameter integer T_INIT_PS = 200000000,
-    // Read-data validity: the de10-addon composite's access time at this CAS
-    // and its output hold.
-    parameter integer T_AC_PS = 6000,
-    parameter integer T_OH_PS = 2500,
-    parameter integer BOARD_RETURN_PS = 10750,
-    // The board PLL's capture-clock phase after clk, in ps.
-    parameter integer CAPTURE_PS = 5000,
+    // When the pad samples a read word, after the chip edge that launches it,
+    // in ps (the RAM tester's 100 MHz value), and the board PLL's capture
+    // clock phase after clk.
+    parameter integer READ_SAMPLE_PS = 14167,
+    parameter integer CAPTURE_PS = 9167,
     // The shortest cap_clk-to-clk fabric hop the controller is given.
     parameter integer HOP_PS = 3000,
     // Derived widths; do not override.
@@ -109,19 +103,23 @@ module fes_sdram_de10 #(
     wire [15:0] sd_dq_out;
     reg [15:0] dq_capture, dq_sample;
 
-    localparam integer READ_RETURN_PS = BOARD_RETURN_PS + (T_AC_PS + T_OH_PS) / 2;
-    // The pad samples READ_RETURN_PS / CLK_PS whole clocks after edge CAS + 1
-    // plus the phase, and the fabric register a clock later. The controller
-    // takes the word on the next clk edge, which must come at least HOP_PS
-    // after that load and before the next one, so a phase later than
-    // CLK_PS - HOP_PS is moved back to it: earlier in the window.
-    localparam integer CAPTURE_TARGET_PS = READ_RETURN_PS % CLK_PS;
-    localparam integer CAPTURE_EXPECTED_PS =
-        CAPTURE_TARGET_PS > CLK_PS - HOP_PS ? CLK_PS - HOP_PS : CAPTURE_TARGET_PS;
-    localparam integer PHY_READ_EXTRA = READ_RETURN_PS / CLK_PS + 2;
+    // The capture time after edge 0, its clk edge and phase, and the clocks
+    // the controller adds to CAS + 1: it takes the word at capture edge + 2,
+    // or + 3 through the falling-edge register.
+    localparam integer CAPTURE_AT_PS = ((2 * CAS + 1) * CLK_PS) / 2 + READ_SAMPLE_PS;
+    localparam integer CAPTURE_EDGE = CAPTURE_AT_PS / CLK_PS;
+    localparam integer CAPTURE_PHASE_PS = CAPTURE_AT_PS % CLK_PS;
+    localparam [0:0] FALL_STAGE = CAPTURE_PHASE_PS > CLK_PS - HOP_PS;
+    localparam integer PHY_READ_EXTRA = CAPTURE_EDGE + 1 - CAS + (FALL_STAGE ? 1 : 0);
     generate
-        if (CAPTURE_PS != CAPTURE_EXPECTED_PS) begin : capture_phase_mismatch
+        if (CAPTURE_PS != CAPTURE_PHASE_PS) begin : capture_phase_mismatch
             fes_sdram_de10_capture_phase_mismatch mismatch ();
+        end
+        if (FALL_STAGE && 2 * HOP_PS > CLK_PS) begin : fall_stage_hop_too_short
+            fes_sdram_de10_fall_stage_hop_too_short mismatch ();
+        end
+        if (CAPTURE_EDGE < CAS) begin : capture_before_read
+            fes_sdram_de10_capture_before_read mismatch ();
         end
     endgenerate
 
@@ -161,8 +159,8 @@ module fes_sdram_de10 #(
         dqmh_p <= sd_dqm[1];
         ba_p <= sd_ba;
         a_p <= sd_a;
-        // DQ is bidirectional; the packers keep these in the fabric, aligned
-        // with the WRITE command.
+        // DQ's output and output-enable registers, aligned with the WRITE
+        // command; the packers copy the enable into each DQ pad.
         dq_out_p <= sd_dq_out;
         dq_oe_p <= sd_dq_oe;
     end
@@ -215,7 +213,15 @@ module fes_sdram_de10 #(
             always @(posedge cap_clk)
                 dq_capture[bit_index] <= pin;
         end
+        if (FALL_STAGE) begin : sample_on_clk_fall
+            reg [15:0] dq_hold;
+            always @(posedge cap_clk)
+                dq_hold <= dq_capture;
+            always @(negedge clk)
+                dq_sample <= dq_hold;
+        end else begin : sample_on_cap_clk
+            always @(posedge cap_clk)
+                dq_sample <= dq_capture;
+        end
     endgenerate
-    always @(posedge cap_clk)
-        dq_sample <= dq_capture;
 endmodule

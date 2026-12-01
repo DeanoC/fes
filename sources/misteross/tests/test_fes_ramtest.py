@@ -166,7 +166,7 @@ class RamTestAbiTest(unittest.TestCase):
             self.assertNotIn(removed, top)
         pll = (CORE / "rtl" / "ram_pll.v").read_text()
         self.assertIn('`define RAM_PLL_FREQ "100.0 MHz"', pll)
-        self.assertIn('`define RAM_PLL_CAPTURE "5000 ps"', pll)
+        self.assertIn('`define RAM_PLL_CAPTURE "9167 ps"', pll)
         # One PLL instance at a fixed path, which the producer's evidence
         # check names (ram_clock.pll), for every rate.
         self.assertEqual(pll.count("altera_pll #("), 1)
@@ -257,7 +257,7 @@ class RamTestAbiTest(unittest.TestCase):
         version = lock.version
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for relative in (quartus.QSF_PINS, quartus.QUARTUS_LOCK):
+            for relative in (quartus.QSF_PINS, quartus.QSF_PADS, quartus.QUARTUS_LOCK):
                 (root / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / relative, root / relative)
             sh = root / "quartus" / "bin" / "quartus_sh"

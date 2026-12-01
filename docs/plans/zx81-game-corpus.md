@@ -208,6 +208,44 @@ The first Kit D25 run found an open-ROM blocker, tracked in
 [#2527](https://github.com/DeanoC/fes/issues/2527). Its results go in a dated
 validation record when the corpus is rerun, not in this plan.
 
+## Amendment, 1 December 2026: Z1–Z4 deferred on DE25
+
+Approved by Deano on 1 December 2026, before the runs it covers.
+
+**Finding.** 1K Tetris and Slicer keep machine code inside the system
+variables, and the open ZX81 ROM writes those bytes for its own use. Both
+titles were run in the RTL simulation of the core (`sim-fes-zx81-openrom`'s
+machine), once with the Sinclair ROM and once with the open ROM. With the
+Sinclair ROM both titles play, so the core is not at fault. With the open ROM:
+
+- **Slicer** gets as far as `RAND USR 16514`. The open ROM has already
+  overwritten some system-variable bytes before the game's code starts:
+  - its floating-point scratch in MEMBOT (`$405D`–`$4063`);
+  - its workspace pointer in SPARE2 (`$407B`–`$407C`).
+
+  The game's code runs into those bytes, and the game stops with report `4/20`.
+- **1K Tetris** fails for three reasons:
+  - It saves VERSN as `$26`, which the open ROM reads as no load.
+  - It autostarts from NXTLIN `$4009`, below the program area, which the open
+    ROM refuses.
+  - It runs code through `$4009`, `$4021`, `$4034` and PRBUFF. The open ROM
+    writes its output flags to `$4021` and uses PRBUFF as text scratch. The
+    game also executes the low byte of FRAMES as an instruction, so it depends
+    on the Sinclair ROM's frame count between the load and `USR`.
+
+Falken's Maze 1K, another free title by the same author, fails the same way on
+the open ROM. So does any 1K title that writes over the system variables,
+which Masken 1k's author says it does. No title in the library could replace
+these cases.
+
+**Change.** On DE25, Z1–Z4 are deferred until the open-ROM fix for #2527
+merges. Then they run unchanged, with the objectives above. Until then:
+
+- The DE25 ZX81 and TS1000 cells have no passing corpus and stay `sealed`.
+- The TS1500 (Z5) and ZX80 (Z6) cells are judged on their own cases, as the
+  pass rule already allows.
+- DE10 runs all six cases. Its packages run the user's Sinclair or Timex ROM.
+
 ## Comparison and pass rule
 
 The ZX81 picture is 32×24 character cells of 8×8 pixels, black on white. Each
@@ -245,6 +283,9 @@ against the reference emulator" condition of tier 1. Each cell needs:
 - TS1000: Z3 and Z4;
 - TS1500: Z5;
 - ZX80: Z6.
+
+On DE25, the ZX81 and TS1000 cases wait for #2527 (see the
+[Z1–Z4 amendment](#amendment-1-december-2026-z1z4-deferred-on-de25)).
 
 The TS1500 and ZX80 have one title each, because the library holds only one
 that fits. Deano approved the matrix with one title each, so Z5 and Z6 alone

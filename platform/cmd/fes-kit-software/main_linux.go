@@ -524,6 +524,7 @@ func supervise(ctx context.Context, output io.Writer) error {
 								engine = newEngine()
 								trialHold = oldAdmission
 								trialRequest = reconcile
+								publish()
 							}
 						}
 					}
@@ -560,6 +561,7 @@ func supervise(ctx context.Context, output io.Writer) error {
 					trialHold = nil
 					trialSuccessor = kitsoftware.SuccessorHold{}
 					server.StorageError = ""
+					publish()
 				}
 			}
 			if trialHold == nil && repo != nil && startupErr == nil {

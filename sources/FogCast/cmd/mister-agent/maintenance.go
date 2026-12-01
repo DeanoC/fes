@@ -15,5 +15,13 @@ func maintenanceLeaseOptions(dependencies runDependencies) ([]kitlease.Option, e
 	if err != nil {
 		return nil, err
 	}
-	return []kitlease.Option{kitlease.WithMaintenanceFile(dependencies.maintenanceFile, dependencies.maintenanceLock, strings.TrimSpace(string(bootID)))}, nil
+	options := []kitlease.Option{kitlease.WithMaintenanceFile(dependencies.maintenanceFile, dependencies.maintenanceLock, strings.TrimSpace(string(bootID)))}
+	request, ok, err := parseSoftwareStartupRequest()
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		options = append(options, kitlease.WithExpectedMaintenance(request.ClaimRequest, request.Credential))
+	}
+	return options, nil
 }

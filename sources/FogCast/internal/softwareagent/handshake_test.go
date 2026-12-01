@@ -289,3 +289,33 @@ func TestTrialReconciliationClaimDuringHandoff(t *testing.T) {
 		t.Fatal("claim won after the boot reservation ended")
 	}
 }
+
+func TestBlockEndpointFencesMaintenanceToRecoveryRequired(t *testing.T) {
+	m := manager(t, t.TempDir(), func(context.Context) error { return nil })
+	await(t, func() bool { return m.Status().State == "free" })
+	req := request()
+	if err := m.QueueIdleMaintenance(req.ClaimRequest, req.Credential); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := m.StartQueuedMaintenance(req.ClaimRequest, req.Credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	await(t, func() bool { return m.MaintenanceStatus().State == "ready" })
+	a := newAdmission(m, true)
+	h := a.Handler()
+	block := Completion{
+		MaintenanceEndRequest: contract.MaintenanceEndRequest{OperationID: grant.Status.OperationID, ExpectedGeneration: grant.Status.Generation},
+		Credential:            grant.Token,
+		Reason:                "candidate and recovery failed",
+	}
+	if w := post(h, "/block", block); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if got := m.MaintenanceStatus(); got.State != "blocked" || got.Reason != "candidate and recovery failed" {
+		t.Fatalf("maintenance = %+v", got)
+	}
+	if got := m.Status(); got.State != "recovery-required" {
+		t.Fatalf("lease = %+v", got)
+	}
+}

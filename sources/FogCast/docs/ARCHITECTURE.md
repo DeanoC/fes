@@ -2613,9 +2613,19 @@ ownership and drops a stale local grant, so the kit stays busy or
 recovery-required instead of looking disconnected.
 Maintenance status returns unavailable until its persisted marker loads; it
 never reports absent ownership during startup. A surviving active marker is
-blocked before replacement-agent startup cleanup,
-so startup never temporarily reopens execution. Failed/corrupt state remains
-blocked rather than granting an automatic takeover.
+fenced before replacement-agent startup cleanup,
+so startup never temporarily reopens execution. When `mister-agent` is started
+by the base software supervisor for a planned bundle replacement
+(`FES_SOFTWARE_REQUEST` matching the active same-boot `ready` marker's
+operation, owner, purpose, and start credential), startup moves the on-disk
+marker to `preparing` while keeping the lease in `maintenance`, and returns it
+to `ready` once idle cleanup succeeds; any mismatch, non-`ready` marker,
+unexpected restart, or cleanup failure still fences the marker to `blocked`
+(`recovery-required`). When the supervisor exhausts activation recovery and
+transitions an operation to `blocked`, it explicitly calls `POST /block`
+(`BlockMaintenance`) on the local admission socket (retrying on subsequent
+ticks if transient) to fence the reservation to `blocked` / `recovery-required`.
+Failed/corrupt state remains blocked rather than granting an automatic takeover.
 
 `POST /v1/kit/maintenance/resume` and `/v1/kit/maintenance/end` carry the reservation
 credential plus `operation_id`/`expected_generation`. Resume explicitly rechecks
@@ -5212,6 +5222,20 @@ installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
 source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
+
+`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
+`verify`) provide standalone host tooling (with exclusive no-replace `keygen`
+file creation unless `--force` is set) to inspect and validate `.fcore`
+archives plus companion `video_parts` (`AdmitFactoryVideoPart`), verify
+`mister-rbf-recipe` `.rbf` hashes via `WrapMiSTerRBF`, export/validate room
+packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
+preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
+archives (`rooms.InstallExpected`), streamed `fes-kit-bundle` archives
+(`software.InspectBundle`), and OS images in a single pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
+pool across generations, and serialize atomic generation-directory symlink
+swaps so readers always see matching canonical `index.json`, Ed25519
+`index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
+prior-generation blobs.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
