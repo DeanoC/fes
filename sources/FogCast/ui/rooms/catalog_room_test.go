@@ -163,6 +163,63 @@ func TestCatalogRoomOnboardsDetectedGameFolderAfterInstallReady(t *testing.T) {
 	stepUntil(t, inst, func(f Frame) bool { return !strings.Contains(frameText(f), "Games found for") })
 }
 
+func TestCatalogRoomQueuesMultipleReadyCoresForOnboarding(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeOnboardingCatalogSvc{
+		fakeCatalogSvc: &fakeCatalogSvc{
+			snap: CatalogSnapshot{
+				CanOnboardFolders: true,
+				Cores: []CatalogCoreItem{
+					{SourceID: "official", CoreID: "mister.gameboy", System: "gb", Label: "Game Boy", CoreClass: "handheld", Version: "1.0", Status: "ready"},
+					{SourceID: "official", CoreID: "mister.snes", System: "snes", Label: "Super Nintendo", CoreClass: "console", Version: "1.0", Status: "ready"},
+				},
+				Jobs: []CatalogJobItem{
+					{ID: "job-gb", Kind: "core", TargetID: "mister.gameboy", Label: "Game Boy", Phase: "downloading", Downloaded: 50, Total: 100},
+					{ID: "job-snes", Kind: "core", TargetID: "mister.snes", Label: "Super Nintendo", Phase: "installing", Downloaded: 90, Total: 100},
+				},
+			},
+		},
+		foldersByCore: map[string][]CatalogFolderMatch{
+			"mister.gameboy": {{Path: "/media/usb0/games/Gameboy", Label: "usb0/games/Gameboy", System: "gb", GameCount: 18}},
+			"mister.snes":    {{Path: "/media/usb0/games/SNES", Label: "usb0/games/SNES", System: "snes", GameCount: 9}},
+		},
+	}
+
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+
+	// Complete both concurrent core installs before the next poll.
+	svc.mu.Lock()
+	svc.snap.Jobs[0].Phase = "ready"
+	svc.snap.Jobs[1].Phase = "ready"
+	svc.mu.Unlock()
+	inst.Step(time.Now().Add(400 * time.Millisecond))
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Games found for Game Boy") })
+
+	// Dismiss the first core; the second queued core should prompt next.
+	if !inst.Input("back") {
+		t.Fatal("expected onboarding modal to consume back input")
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Games found for Super Nintendo") })
+	if !inst.Input("select") {
+		t.Fatal("expected onboarding modal to consume select input")
+	}
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.addedFolders) == 1
+	})
+	svc.mu.Lock()
+	gotAdded := svc.addedFolders[0]
+	svc.mu.Unlock()
+	if gotAdded != "snes:/media/usb0/games/SNES" {
+		t.Fatalf("addedFolders[0] = %q, want snes:/media/usb0/games/SNES", gotAdded)
+	}
+}
+
 func TestFamiliesColorsFollowActiveTheme(t *testing.T) {
 	check := func(th theme.Theme, wantBG, wantDark string) {
 		t.Helper()

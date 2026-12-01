@@ -44,6 +44,9 @@ local status_msg = ""
 local last_poll = 0
 local prev_job_phase = {}
 local initialized_jobs = false
+local ready_queue = {}
+local queued_ready_ids = {}
+local detecting_folders = false
 local onboarding = nil
 
 local function is_active_phase(phase)
@@ -132,28 +135,52 @@ local function publish_destination()
   destination.set{ kind = "unresolved", label = label, status = detail }
 end
 
-local function detect_installed_core_folders(job)
-  if not catalog.detect_folders then return end
+local process_ready_queue
+
+local function enqueue_ready_core(job)
+  if not job or not job.target_id or job.target_id == "" then return end
+  if queued_ready_ids[job.target_id] or (onboarding and onboarding.core_id == job.target_id) then
+    return
+  end
+  queued_ready_ids[job.target_id] = true
+  ready_queue[#ready_queue + 1] = {
+    target_id = job.target_id,
+    label = (job.label and job.label ~= "") and job.label or job.target_id,
+  }
+end
+
+process_ready_queue = function()
+  if onboarding ~= nil or detecting_folders or not snap.can_onboard_folders or not catalog.detect_folders then
+    return
+  end
+  local job = table.remove(ready_queue, 1)
+  if not job then return end
+  queued_ready_ids[job.target_id] = nil
+  detecting_folders = true
   catalog.detect_folders(job.target_id, function(folders, det_err)
-    if det_err ~= nil or type(folders) ~= "table" then return end
-    local candidates = {}
-    for _, f in ipairs(folders) do
-      if not f.already_added and (f.game_count or 0) > 0 then
-        candidates[#candidates + 1] = f
+    detecting_folders = false
+    if det_err == nil and type(folders) == "table" then
+      local candidates = {}
+      for _, f in ipairs(folders) do
+        if not f.already_added and (f.game_count or 0) > 0 then
+          candidates[#candidates + 1] = f
+        end
+      end
+      if #candidates > 0 and onboarding == nil then
+        onboarding = {
+          core_id = job.target_id,
+          label = job.label,
+          folders = candidates,
+          index = 1,
+          busy = false,
+          err = nil,
+        }
+        status_msg = string.format("Found %d games in %s", candidates[1].game_count or 0, candidates[1].label or candidates[1].path)
+        publish_destination()
+        return
       end
     end
-    if #candidates > 0 and onboarding == nil then
-      onboarding = {
-        core_id = job.target_id,
-        label = (job.label and job.label ~= "") and job.label or job.target_id,
-        folders = candidates,
-        index = 1,
-        busy = false,
-        err = nil,
-      }
-      status_msg = string.format("Found %d games in %s", candidates[1].game_count or 0, candidates[1].label or candidates[1].path)
-      publish_destination()
-    end
+    process_ready_queue()
   end)
 end
 
@@ -169,18 +196,15 @@ local function refresh(force)
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
     local next_phases = {}
-    local newly_ready = nil
     for _, j in ipairs(snap.jobs or {}) do
       next_phases[j.id] = j.phase
       if initialized_jobs and j.kind == "core" and j.phase == "ready" and is_active_phase(prev_job_phase[j.id]) then
-        newly_ready = newly_ready or j
+        enqueue_ready_core(j)
       end
     end
     prev_job_phase = next_phases
     initialized_jobs = true
-    if newly_ready and snap.can_onboard_folders and onboarding == nil then
-      detect_installed_core_folders(newly_ready)
-    end
+    process_ready_queue()
     clamp_selection()
     publish_destination()
   end)
@@ -332,6 +356,7 @@ function on_input(cmd)
     if cmd == "back" then
       onboarding = nil
       publish_destination()
+      process_ready_queue()
       return true
     end
     if cmd == "left" and #onboarding.folders > 1 then
@@ -361,6 +386,7 @@ function on_input(cmd)
           else
             onboarding = nil
             status_msg = "Scanning " .. (f.label or f.path)
+            process_ready_queue()
             refresh(false)
           end
           publish_destination()

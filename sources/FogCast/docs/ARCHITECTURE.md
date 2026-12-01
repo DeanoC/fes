@@ -5208,9 +5208,10 @@ files.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
-wires `corecatalog.ThumbnailCache` via `App.SetThumbCache` into the cover,
-screenshot, and room-cover loaders (`ui/tenfoot/app_work.go` and
-`ui/tenfoot/room_actions.go` via `fetchDecodedArtwork`) under `<CatalogCacheDir>/thumbnails`,
+wires `corecatalog.ThumbnailCache` (bounded by a 24h TTL alongside LRU size pruning)
+via `App.SetThumbCache` into the cover, screenshot, and room-cover loaders
+(`ui/tenfoot/app_work.go` and `ui/tenfoot/room_actions.go` via `fetchDecodedArtwork`)
+under `<CatalogCacheDir>/thumbnails`,
 uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
 reading live target capabilities, installed packages, and selections

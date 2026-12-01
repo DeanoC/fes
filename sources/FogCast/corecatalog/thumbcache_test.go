@@ -84,3 +84,31 @@ func TestThumbnailCacheDownscalesHitsHealsAndPrunesLRU(t *testing.T) {
 		t.Fatal("expected newest thumbnail to remain cached")
 	}
 }
+
+func TestThumbnailCacheExpiresAfterMaxAgeWithoutSlidingOnReads(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	cache := NewThumbnailCache(dir, 0)
+	cache.MaxAge = time.Hour
+	cache.now = func() time.Time { return now }
+
+	img := solidRectImage(64, 64, color.RGBA{R: 12, G: 34, B: 56, A: 255})
+	if _, err := cache.Put("cover_ttl", 256, 320, img); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hit at +45m refreshes LRU mtime on the PNG without extending creation TTL.
+	now = now.Add(45 * time.Minute)
+	if _, ok := cache.Get("cover_ttl", 256, 320); !ok {
+		t.Fatal("expected hit before MaxAge")
+	}
+
+	// At +61m total (only 16m after last Get), TTL has expired so Get evicts the entry.
+	now = now.Add(16 * time.Minute)
+	if _, ok := cache.Get("cover_ttl", 256, 320); ok {
+		t.Fatal("expected stale thumbnail to expire after MaxAge even with intermediate reads")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "thumbnails", "cover_ttl_256x320.png")); !os.IsNotExist(err) {
+		t.Fatalf("expected expired thumbnail to be removed, stat err = %v", err)
+	}
+}

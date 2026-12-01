@@ -11,25 +11,43 @@ import (
 	"time"
 )
 
-const DefaultThumbnailCacheMaxBytes int64 = 128 << 20
+const (
+	DefaultThumbnailCacheMaxBytes int64         = 128 << 20
+	DefaultThumbnailCacheMaxAge   time.Duration = 24 * time.Hour
+)
 
 var validThumbHandleRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 // ThumbnailCache stores pre-scaled cover artwork PNGs under <Dir>/thumbnails
 // and shares corecatalog.PruneCache LRU eviction across catalog blobs/thumbs.
+// MaxAge bounds how long handle-keyed entries are served without refreshing
+// from the host when content behind a stable artwork handle changes.
 type ThumbnailCache struct {
 	Dir      string
 	MaxBytes int64
+	MaxAge   time.Duration
+	now      func() time.Time
 }
 
 func NewThumbnailCache(cacheRoot string, maxBytes int64) *ThumbnailCache {
 	if maxBytes == 0 {
 		maxBytes = DefaultThumbnailCacheMaxBytes
 	}
-	return &ThumbnailCache{Dir: cacheRoot, MaxBytes: maxBytes}
+	return &ThumbnailCache{
+		Dir:      cacheRoot,
+		MaxBytes: maxBytes,
+		MaxAge:   DefaultThumbnailCacheMaxAge,
+	}
 }
 
-func (c *ThumbnailCache) thumbPath(handle string, maxW, maxH int) (string, error) {
+func (c *ThumbnailCache) clock() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *ThumbnailCache) thumbFileName(handle string, maxW, maxH int) (string, error) {
 	if c == nil || c.Dir == "" {
 		return "", fmt.Errorf("thumbnail cache directory is required")
 	}
@@ -39,28 +57,67 @@ func (c *ThumbnailCache) thumbPath(handle string, maxW, maxH int) (string, error
 	if maxW <= 0 || maxH <= 0 {
 		return "", fmt.Errorf("thumbnail bounds must be positive (%dx%d)", maxW, maxH)
 	}
-	name := fmt.Sprintf("%s_%dx%d.png", handle, maxW, maxH)
+	return fmt.Sprintf("%s_%dx%d.png", handle, maxW, maxH), nil
+}
+
+func (c *ThumbnailCache) thumbPath(handle string, maxW, maxH int) (string, error) {
+	name, err := c.thumbFileName(handle, maxW, maxH)
+	if err != nil {
+		return "", err
+	}
 	return filepath.Join(c.Dir, "thumbnails", name), nil
 }
 
+func (c *ThumbnailCache) ttlPath(handle string, maxW, maxH int) (string, error) {
+	name, err := c.thumbFileName(handle, maxW, maxH)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(c.Dir, "thumb-ttl", name+".ttl"), nil
+}
+
 // Get loads a cached pre-scaled thumbnail, refreshes its mtime for LRU, and
-// deletes corrupt files cleanly on decode failure.
+// deletes corrupt or expired files cleanly.
 func (c *ThumbnailCache) Get(handle string, maxW, maxH int) (*image.RGBA, bool) {
 	path, err := c.thumbPath(handle, maxW, maxH)
 	if err != nil {
 		return nil, false
 	}
+	ttlPath, _ := c.ttlPath(handle, maxW, maxH)
+	now := c.clock()
+	if c.MaxAge > 0 {
+		var createdAt time.Time
+		if ttlInfo, err := os.Stat(ttlPath); err == nil {
+			createdAt = ttlInfo.ModTime()
+		} else if pngInfo, err := os.Stat(path); err == nil {
+			createdAt = pngInfo.ModTime()
+		} else {
+			return nil, false
+		}
+		if now.Sub(createdAt) >= c.MaxAge {
+			_ = os.Remove(path)
+			if ttlPath != "" {
+				_ = os.Remove(ttlPath)
+			}
+			return nil, false
+		}
+	}
 	f, err := os.Open(path)
 	if err != nil {
+		if ttlPath != "" {
+			_ = os.Remove(ttlPath)
+		}
 		return nil, false
 	}
 	img, err := png.Decode(f)
 	_ = f.Close()
 	if err != nil {
 		_ = os.Remove(path)
+		if ttlPath != "" {
+			_ = os.Remove(ttlPath)
+		}
 		return nil, false
 	}
-	now := time.Now()
 	_ = os.Chtimes(path, now, now)
 	return toRGBA(img), true
 }
@@ -102,6 +159,17 @@ func (c *ThumbnailCache) Put(handle string, maxW, maxH int, src image.Image) (*i
 		return nil, fmt.Errorf("commit thumbnail file: %w", err)
 	}
 	cleanup = false
+	now := c.clock()
+	_ = os.Chtimes(dstPath, now, now)
+	if c.MaxAge > 0 {
+		if ttlPath, ttlErr := c.ttlPath(handle, maxW, maxH); ttlErr == nil {
+			if os.MkdirAll(filepath.Dir(ttlPath), 0o755) == nil {
+				if os.WriteFile(ttlPath, nil, 0o644) == nil {
+					_ = os.Chtimes(ttlPath, now, now)
+				}
+			}
+		}
+	}
 	if c.MaxBytes > 0 {
 		if _, err := PruneCache(c.Dir, c.MaxBytes); err != nil {
 			return nil, fmt.Errorf("prune thumbnail cache: %w", err)
