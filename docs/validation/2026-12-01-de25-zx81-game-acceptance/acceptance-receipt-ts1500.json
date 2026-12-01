@@ -15,13 +15,22 @@
  "smoke": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-ts1500.json",
  "kit_runs": "docs/validation/2026-12-01-de25-zx81-game-acceptance/kit-runs.json",
  "claims": {
+  "K4": {
+   "evidence": "powerboat:/data/de25-zx81-corpus/K4-a1",
+   "in_use": "2026-12-01T15:36:42+02:00",
+   "free": "2026-12-01T16:40:42+02:00",
+   "smoke": "PASS",
+   "conformance": "PASS",
+   "restore": "PASS"
+  },
   "K3": {
    "evidence": "powerboat:/data/de25-zx81-corpus/K3-a1",
    "in_use": "2026-12-01T14:23:28+02:00",
    "free": "2026-12-01T15:22:18+02:00",
    "smoke": "PASS",
    "conformance": "PASS",
-   "restore": "PASS"
+   "restore": "PASS",
+   "corpus": "not counted"
   },
   "K2": {
    "evidence": "powerboat:/data/de25-zx81-corpus/K2-a2",
@@ -41,19 +50,30 @@
   "Z5": {
    "r1": "PASS",
    "r2": "PASS",
-   "claim": "K3"
+   "claim": "K4",
+   "play_seconds": [
+    805.01,
+    805.06
+   ],
+   "play_outside_front_end_s": [
+    738,
+    738
+   ],
+   "games": [
+    59,
+    59
+   ]
   }
  },
  "black_frames": {
   "rule": "peak luma <= 7 (#2453)",
   "stills": "0 of 31 smoke and conformance stills",
-  "in_play": "0 of 1198 frames recorded 300-320 s into play",
-  "videos": "0 of 1200 frames in two pre-play cadence captures"
+  "in_play": "0 of 2402 frames in two 20 s, 60 fps encodes recorded 300-320 s into play",
+  "videos": "0 of 2400 frames in two pre-play cadence encodes"
  },
- "open": [
-  "each Z5 run is about 665-670 s from the first input; 44% of its snapshots show Quack!'s own front end, which the game returns to after every GAME OVER, as in the reference"
- ],
+ "open": [],
  "persistence_checks": [
   "conformance: a BASIC program SAVEd to the shelf tape, kept over Stop, then loaded and listed after relaunch"
- ]
+ ],
+ "audio": "silent: digital zero through both 800 s runs (kit/audiocheck.py)"
 }

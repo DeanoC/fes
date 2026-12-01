@@ -95,7 +95,7 @@ def run(op):
         return {'ok': ok, 'sha256': hashlib.sha256(d.read_bytes()).hexdigest() if ok else None}
     if n == 'video_start':
         raw = OUT/f"{op['name']}.mkv"
-        state['video'] = (raw, subprocess.Popen(['timeout', '-k', '5', str(int(op['s'])+30), 'ffmpeg', '-loglevel', 'error', '-y', '-f', 'v4l2', '-i', VIDEO, '-t', str(op['s']), '-vf', 'scale=640:360', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', str(raw)], stderr=(OUT/f"{op['name']}-ffmpeg.txt").open('w')))
+        state['video'] = (raw, subprocess.Popen(['timeout', '-k', '5', str(int(op['s'])+30), 'ffmpeg', '-loglevel', 'error', '-y', '-f', 'v4l2', '-i', VIDEO, '-t', str(op['s']), '-vf', 'scale=640:360', '-r', str(op.get('fps', 60)), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', str(raw)], stderr=(OUT/f"{op['name']}-ffmpeg.txt").open('w')))
         return {'file': raw.name}
     if n == 'video_stop':
         if not state['video']: return {}

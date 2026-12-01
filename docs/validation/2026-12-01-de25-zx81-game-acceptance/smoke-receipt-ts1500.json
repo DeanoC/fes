@@ -18,9 +18,9 @@
  "hil_revision": "80d394c25746ab37ca28fc12071ea145d850c91a",
  "runner": "scripts/powerboat/hil-de25-core.sh at the exact main head plus the operator hold (kit/hil-zx-corpus-k2.diff)",
  "claim": {
-  "evidence": "powerboat:/data/de25-zx81-corpus/K3-a1",
-  "in_use": "2026-12-01T14:23:28+02:00",
-  "free": "2026-12-01T15:22:18+02:00"
+  "evidence": "powerboat:/data/de25-zx81-corpus/K4-a1",
+  "in_use": "2026-12-01T15:36:42+02:00",
+  "free": "2026-12-01T16:40:42+02:00"
  },
  "kit_environment": {
   "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
@@ -70,5 +70,19 @@
   "in_use": "2026-12-01T12:04:41+02:00",
   "free": "2026-12-01T14:01:51+02:00",
   "verdict": "PASS"
- }
+ },
+ "earlier_claims": [
+  {
+   "evidence": "powerboat:/data/de25-zx81-corpus/K2-a2",
+   "in_use": "2026-12-01T12:04:41+02:00",
+   "free": "2026-12-01T14:01:51+02:00",
+   "verdict": "PASS"
+  },
+  {
+   "evidence": "powerboat:/data/de25-zx81-corpus/K3-a1",
+   "in_use": "2026-12-01T14:23:28+02:00",
+   "free": "2026-12-01T15:22:18+02:00",
+   "verdict": "PASS"
+  }
+ ]
 }

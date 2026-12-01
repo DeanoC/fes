@@ -150,12 +150,14 @@ def run_case(case, r):
             play = {'op': 'play', 'name': key, 'module': 'slicer_ctl', 'seconds': 336, 'crop': crop, 'snap_every': 5,
                     'args': {'charset': CS[model], 'period': PERIOD[model], 'die_at': 60}}
         elif kind == 'quack':
-            play = {'op': 'play', 'name': key, 'module': 'quack5c_ctl', 'seconds': 665, 'crop': crop, 'snap_every': 1, 'record_window': [300, 320],
-                    'args': {'after_death': 14}}
+            play = {'op': 'play', 'name': key, 'module': 'quack5d_ctl', 'seconds': 800, 'crop': crop, 'snap_every': 1, 'record_window': [300, 320],
+                    'args': {'after_death': 14, 'front_returns': 1}}
         else:
             play = {'op': 'play', 'name': key, 'module': 'maths2_ctl', 'seconds': 60, 'crop': crop, 'snap_every': 2,
                     'args': {'charset': CS[model]}}
+    rec['audio'] = one({'op': 'audio_start', 'name': f'{key}-play', 's': play['seconds'] + 60})
     rec['play'] = one(play)
+    rec['audio_stop'] = one({'op': 'audio_stop'})
     one({'op': 'grab', 'name': f'{key}-end'})
     rec['stop'] = stop()
     rec['relaunch'] = launch(gid, live)

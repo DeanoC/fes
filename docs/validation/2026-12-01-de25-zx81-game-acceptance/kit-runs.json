@@ -54,6 +54,33 @@
     "restore": true,
     "verdict": "PASS"
    },
+   "head_design_identity": "unchanged: scripts/de25_seal_plan.py --select auto at main 80d394c2 against 732fdf20 selects only MENU",
+   "status": "earlier claim: smoke, conformance and restore PASS; Z5 and Z6 reached their objectives, but its cadence videos were 30 fps encodes, no audio was recorded and Z5 spent 44% of each run on its front end (second Codex review on #2539), so its corpus runs are not counted"
+  },
+  {
+   "id": "K4",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K4-a1",
+   "in_use": "2026-12-01T15:36:42+02:00",
+   "free": "2026-12-01T16:40:42+02:00",
+   "hold": [
+    "2026-12-01T15:52:24+02:00",
+    "2026-12-01T16:40:13+02:00"
+   ],
+   "head": "80d394c25746ab37ca28fc12071ea145d850c91a",
+   "runner": "main's scripts/powerboat/hil-de25-core.sh at the head plus the operator hold (kit/make-runner.py, kit/hil-zx-corpus-k2.diff)",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "boot_id_before": "c63f5eae-e939-44da-b90e-1bfd2c793154",
+    "boot_id_after": "c63f5eae-e939-44da-b90e-1bfd2c793154",
+    "agent_revision": "80d394c25746ab37ca28fc12071ea145d850c91a",
+    "tested_bundle": "d2c50b4d1faf83e2bc7d806f80b2f40c0336c91db2e67c2f3641f8f5c14e5dad",
+    "restored_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+    "runtime_sha256": "f5765f09c91b04c6419459014f22a44d030a60c49d767b6a8b5b3610a6b020a2",
+    "restore": true,
+    "verdict": "PASS"
+   },
    "head_design_identity": "unchanged: scripts/de25_seal_plan.py --select auto at main 80d394c2 against 732fdf20 selects only MENU"
   }
  ],
@@ -199,54 +226,71 @@
    "model": "fes.ts1500",
    "verdict": "PASS",
    "r1": {
-    "claim": "K3",
-    "game_id": "fpga-zx-corpus-z5r1-k3-a4eb1e503796",
-    "controller": "kit/quack5c_ctl.py",
+    "claim": "K4",
+    "game_id": "fpga-zx-corpus-z5r1-k4-585c914457a4",
+    "controller": "kit/quack5d_ctl.py",
     "controller_args": {
-     "after_death": 14
+     "after_death": 14,
+     "front_returns": 1
     },
-    "play_seconds": 670.03,
-    "first_input_s": 0.0737,
-    "taps": 401,
-    "frames": 19950,
+    "play_seconds": 805.01,
+    "first_input_s": 0.0712,
+    "taps": 858,
+    "frames": 24001,
     "state": {
-     "snapshots": 652,
+     "snapshots": 785,
      "first_t": 0.07,
-     "last_t": 664.26,
+     "last_t": 799.84,
      "entries": {
-      "taptofly": 30,
-      "play": 32,
-      "gameover": 30,
-      "front": 29
+      "taptofly": 59,
+      "play": 59,
+      "gameover": 59,
+      "front": 42
      },
      "hiscore_signatures": 2,
      "hiscore_change_times": [
-      23.5
+      39.7
      ],
      "states": {
-      "front": 288,
-      "taptofly": 150,
-      "play": 66,
-      "gameover": 148
+      "front": 65,
+      "taptofly": 295,
+      "play": 132,
+      "gameover": 293
      }
     },
+    "front_end_share": 0.083,
+    "play_outside_front_end_s": 738,
     "in_play_recording": {
-     "frames": 599,
+     "frames": 601,
      "window_s": [
-      300.0035,
-      319.9732
+      300.0005,
+      319.983
      ],
      "black": 0,
      "min_peak": 255,
-     "max_gap_s": 0.072,
-     "mean_fps": 29.95,
-     "window_states": "title, TAP TO FLY, flight, GAME OVER (one full game cycle)",
-     "file": "hold/play/z5r1/live.gray"
+     "max_gap_s": 0.076,
+     "mean_fps": 30.03,
+     "encode_60fps": {
+      "file": "hold/play/z5r1/inplay-60fps.mkv",
+      "frames": 1202,
+      "black": 0
+     }
     },
     "pre_play_cadence": {
      "file": "z5r1-cadence.mkv",
-     "frames": 600,
+     "encode_fps": 60,
+     "frames": 1200,
      "black": 0
+    },
+    "audio": {
+     "file": "z5r1-play.wav",
+     "seconds": 806,
+     "rate": 48000,
+     "channels": 2,
+     "max_rms": 0.0,
+     "max_peak": 0,
+     "seconds_over_limit": 0,
+     "silent": true
     },
     "stop": "idle",
     "relaunch": "cold boot to K cursor, tape reloads to the front end",
@@ -254,71 +298,87 @@
     "verdict": "PASS"
    },
    "r2": {
-    "claim": "K3",
-    "game_id": "fpga-zx-corpus-z5r2-k3-01120f8c9d24",
-    "controller": "kit/quack5c_ctl.py",
+    "claim": "K4",
+    "game_id": "fpga-zx-corpus-z5r2-k4-0542eb1f4448",
+    "controller": "kit/quack5d_ctl.py",
     "controller_args": {
-     "after_death": 14
+     "after_death": 14,
+     "front_returns": 1
     },
-    "play_seconds": 670.01,
-    "first_input_s": 0.1311,
-    "taps": 398,
-    "frames": 19949,
+    "play_seconds": 805.06,
+    "first_input_s": 0.0769,
+    "taps": 837,
+    "frames": 24001,
     "state": {
-     "snapshots": 653,
-     "first_t": 0.13,
-     "last_t": 664.33,
+     "snapshots": 784,
+     "first_t": 0.08,
+     "last_t": 799.11,
      "entries": {
-      "taptofly": 30,
-      "play": 30,
-      "gameover": 30,
-      "front": 29
+      "taptofly": 59,
+      "play": 59,
+      "gameover": 59,
+      "front": 44
      },
      "hiscore_signatures": 2,
      "hiscore_change_times": [
-      26.6
+      23.5
      ],
      "states": {
-      "front": 285,
-      "taptofly": 150,
-      "play": 68,
-      "gameover": 150
+      "front": 65,
+      "taptofly": 294,
+      "play": 134,
+      "gameover": 291
      }
     },
+    "front_end_share": 0.083,
+    "play_outside_front_end_s": 738,
     "in_play_recording": {
-     "frames": 599,
+     "frames": 600,
      "window_s": [
-      300.0302,
-      319.9701
+      300.0141,
+      319.9727
      ],
      "black": 0,
      "min_peak": 255,
-     "max_gap_s": 0.074,
-     "mean_fps": 29.99,
-     "window_states": "title, TAP TO FLY, flight, GAME OVER (one full game cycle)",
-     "file": "hold/play/z5r2/live.gray"
+     "max_gap_s": 0.053,
+     "mean_fps": 30.01,
+     "encode_60fps": {
+      "file": "hold/play/z5r2/inplay-60fps.mkv",
+      "frames": 1200,
+      "black": 0
+     }
     },
     "pre_play_cadence": {
      "file": "z5r2-cadence.mkv",
-     "frames": 600,
+     "encode_fps": 60,
+     "frames": 1200,
      "black": 0
+    },
+    "audio": {
+     "file": "z5r2-play.wav",
+     "seconds": 806,
+     "rate": 48000,
+     "channels": 2,
+     "max_rms": 0.0,
+     "max_peak": 0,
+     "seconds_over_limit": 0,
+     "silent": true
     },
     "stop": "idle",
     "relaunch": "cold boot to K cursor, tape reloads to the front end",
     "stop_after_relaunch": "idle",
     "verdict": "PASS"
    },
-   "K2_runs": "not counted: same objective reached (30 and 29 games, new hiscores) but the cadence capture ran before play"
+   "earlier_runs": "K2 (cadence before play) and K3 (30 fps cadence, no audio, 44% front end) reached the objective too; not counted"
   },
   "Z6": {
    "model": "fes.zx80",
    "verdict": "PASS",
    "r1": {
-    "claim": "K3",
-    "game_id": "fpga-zx-corpus-k3-z6-r1-0bcf68a47f30",
-    "play_seconds": 306.2,
-    "sums": 18,
-    "responses_consistent": true,
+    "claim": "K4",
+    "game_id": "fpga-zx-corpus-k4-z6-r1-52c39c0f3d2e",
+    "play_seconds": 315.3,
+    "sums": 19,
     "answers": [
      {
       "i": 0,
@@ -330,6 +390,7 @@
       ],
       "response": [
        "SCORE=0",
+       "YOU SAID: (-32+21I)",
        "RIGHT"
       ]
      },
@@ -343,6 +404,7 @@
       ],
       "response": [
        "SCORE=1",
+       "YOU SAID: (-11-1I)",
        "WRONG",
        "IT WAS (-12-1I)"
       ]
@@ -367,6 +429,7 @@
       ],
       "response": [
        "SCORE=2",
+       "YOU SAID: (-11-14I)",
        "WRONG",
        "IT WAS (-12-14I)"
       ]
@@ -381,6 +444,7 @@
       ],
       "response": [
        "SCORE=2",
+       "YOU SAID: (35-3I)",
        "RIGHT"
       ]
      },
@@ -394,6 +458,7 @@
       ],
       "response": [
        "SCORE=3",
+       "YOU SAID: (2-28I)",
        "WRONG",
        "IT WAS (1-28I)"
       ]
@@ -408,6 +473,7 @@
       ],
       "response": [
        "SCORE=3",
+       "YOU SAID: (-22+14I)",
        "RIGHT"
       ]
      },
@@ -421,6 +487,7 @@
       ],
       "response": [
        "SCORE=4",
+       "YOU SAID: (-13-23I)",
        "WRONG",
        "IT WAS (-14-23I)"
       ]
@@ -435,6 +502,7 @@
       ],
       "response": [
        "SCORE=4",
+       "YOU SAID: (-27-4I)",
        "RIGHT"
       ]
      },
@@ -448,6 +516,7 @@
       ],
       "response": [
        "SCORE=5",
+       "YOU SAID: (3-18I)",
        "WRONG",
        "IT WAS (2-18I)"
       ]
@@ -462,6 +531,7 @@
       ],
       "response": [
        "SCORE=5",
+       "YOU SAID: (31+26I)",
        "RIGHT"
       ]
      },
@@ -475,6 +545,7 @@
       ],
       "response": [
        "SCORE=6",
+       "YOU SAID: (-13+22I)",
        "WRONG",
        "IT WAS (-14+22I)"
       ]
@@ -489,7 +560,9 @@
       ],
       "response": [
        "SCORE=6",
-       "RIGHT"
+       "YOU SAID: (1-19I)",
+       "WRONG",
+       "IT WAS (-1-19I)"
       ]
      },
      {
@@ -501,7 +574,8 @@
        17
       ],
       "response": [
-       "SCORE=7",
+       "SCORE=6",
+       "YOU SAID: (20+17I)",
        "WRONG",
        "IT WAS (19+17I)"
       ]
@@ -515,7 +589,8 @@
        -34
       ],
       "response": [
-       "SCORE=7",
+       "SCORE=6",
+       "YOU SAID: (6-34I)",
        "RIGHT"
       ]
      },
@@ -528,7 +603,8 @@
        4
       ],
       "response": [
-       "SCORE=8",
+       "SCORE=7",
+       "YOU SAID: (15+4I)",
        "WRONG",
        "IT WAS (14+4I)"
       ]
@@ -542,7 +618,8 @@
        -21
       ],
       "response": [
-       "SCORE=8",
+       "SCORE=7",
+       "YOU SAID: (1-21I)",
        "RIGHT"
       ]
      },
@@ -555,10 +632,34 @@
        19
       ],
       "response": [
-       "SCORE=9",
+       "SCORE=8",
+       "YOU SAID: (32+19I)",
        "WRONG",
        "IT WAS (31+19I)"
       ]
+     },
+     {
+      "i": 18,
+      "kind": "right",
+      "sum": "WHAT IS (-11-8I) + (-15+3I)",
+      "answered": [
+       -26,
+       -5
+      ],
+      "response": [
+       "SCORE=8",
+       "YOU SAID: (-26-5I)",
+       "RIGHT"
+      ]
+     }
+    ],
+    "response_matches_input_received": true,
+    "dropped_keys": [
+     {
+      "i": 12,
+      "typed": "-1 for the real part",
+      "received": "1 (the shifted minus did not register)",
+      "response": "WRONG, IT WAS (-1-19I): correct for the input received"
      }
     ],
     "stop": "idle",
@@ -570,18 +671,29 @@
     "stop_after_relaunch": "idle",
     "cadence": {
      "file": "z6r1-cadence.mkv",
-     "frames": 600,
+     "encode_fps": 60,
+     "capture_fps": 30,
+     "frames": 1200,
      "black": 0,
      "during": "sum 3 answered and sum 4 shown"
+    },
+    "audio": {
+     "file": "z6r1-play.wav",
+     "seconds": 317,
+     "rate": 48000,
+     "channels": 2,
+     "max_rms": 0.0,
+     "max_peak": 0,
+     "seconds_over_limit": 0,
+     "silent": true
     },
     "verdict": "PASS"
    },
    "r2": {
-    "claim": "K3",
-    "game_id": "fpga-zx-corpus-k3-z6-r2-d9d66064b339",
-    "play_seconds": 305.9,
+    "claim": "K4",
+    "game_id": "fpga-zx-corpus-k4-z6-r2-bc82d042d08b",
+    "play_seconds": 308.8,
     "sums": 18,
-    "responses_consistent": true,
     "answers": [
      {
       "i": 0,
@@ -593,6 +705,7 @@
       ],
       "response": [
        "SCORE=0",
+       "YOU SAID: (-32+21I)",
        "RIGHT"
       ]
      },
@@ -606,6 +719,7 @@
       ],
       "response": [
        "SCORE=1",
+       "YOU SAID: (-11-1I)",
        "WRONG",
        "IT WAS (-12-1I)"
       ]
@@ -630,6 +744,7 @@
       ],
       "response": [
        "SCORE=2",
+       "YOU SAID: (-11-14I)",
        "WRONG",
        "IT WAS (-12-14I)"
       ]
@@ -644,6 +759,7 @@
       ],
       "response": [
        "SCORE=2",
+       "YOU SAID: (35-3I)",
        "RIGHT"
       ]
      },
@@ -657,6 +773,7 @@
       ],
       "response": [
        "SCORE=3",
+       "YOU SAID: (2-28I)",
        "WRONG",
        "IT WAS (1-28I)"
       ]
@@ -671,6 +788,7 @@
       ],
       "response": [
        "SCORE=3",
+       "YOU SAID: (-22+14I)",
        "RIGHT"
       ]
      },
@@ -684,6 +802,7 @@
       ],
       "response": [
        "SCORE=4",
+       "YOU SAID: (-13-23I)",
        "WRONG",
        "IT WAS (-14-23I)"
       ]
@@ -698,6 +817,7 @@
       ],
       "response": [
        "SCORE=4",
+       "YOU SAID: (-27-4I)",
        "RIGHT"
       ]
      },
@@ -711,6 +831,7 @@
       ],
       "response": [
        "SCORE=5",
+       "YOU SAID: (3-18I)",
        "WRONG",
        "IT WAS (2-18I)"
       ]
@@ -725,6 +846,7 @@
       ],
       "response": [
        "SCORE=5",
+       "YOU SAID: (31+26I)",
        "RIGHT"
       ]
      },
@@ -738,6 +860,7 @@
       ],
       "response": [
        "SCORE=6",
+       "YOU SAID: (-13+22I)",
        "WRONG",
        "IT WAS (-14+22I)"
       ]
@@ -752,6 +875,7 @@
       ],
       "response": [
        "SCORE=6",
+       "YOU SAID: (-1-19I)",
        "RIGHT"
       ]
      },
@@ -765,6 +889,7 @@
       ],
       "response": [
        "SCORE=7",
+       "YOU SAID: (20+17I)",
        "WRONG",
        "IT WAS (19+17I)"
       ]
@@ -779,6 +904,7 @@
       ],
       "response": [
        "SCORE=7",
+       "YOU SAID: (6-34I)",
        "RIGHT"
       ]
      },
@@ -792,6 +918,7 @@
       ],
       "response": [
        "SCORE=8",
+       "YOU SAID: (15+4I)",
        "WRONG",
        "IT WAS (14+4I)"
       ]
@@ -806,6 +933,7 @@
       ],
       "response": [
        "SCORE=8",
+       "YOU SAID: (1-21I)",
        "RIGHT"
       ]
      },
@@ -819,11 +947,14 @@
       ],
       "response": [
        "SCORE=9",
+       "YOU SAID: (32+19I)",
        "WRONG",
        "IT WAS (31+19I)"
       ]
      }
     ],
+    "response_matches_input_received": true,
+    "dropped_keys": [],
     "stop": "idle",
     "relaunch_boot": "K cursor",
     "relaunch_list_top": [
@@ -833,13 +964,25 @@
     "stop_after_relaunch": "idle",
     "cadence": {
      "file": "z6r2-cadence.mkv",
-     "frames": 600,
+     "encode_fps": 60,
+     "capture_fps": 30,
+     "frames": 1200,
      "black": 0,
      "during": "sum 3 answered and sum 4 shown"
     },
+    "audio": {
+     "file": "z6r2-play.wav",
+     "seconds": 309,
+     "rate": 48000,
+     "channels": 2,
+     "max_rms": 0.0,
+     "max_peak": 0,
+     "seconds_over_limit": 0,
+     "silent": true
+    },
     "verdict": "PASS"
    },
-   "K2_runs": "not counted: same sums and responses as EightyOne, but about 60 s of play, under the plan's 5-minute minimum"
+   "earlier_runs": "K2 (about 60 s of play) and K3 (30 fps cadence, no audio) reached the objective too; not counted"
   }
  },
  "invalid_attempts": {
@@ -855,15 +998,62 @@
   ]
  },
  "black_frames": {
-  "rule": "peak luma <= 7 (#2453); every capture frame in K2 and K3 peaks at 255, so the limited-range <= 40 rule of #2510 counts the same",
+  "rule": "peak luma <= 7 (#2453); every capture frame in K2, K3 and K4 peaks at 255, so the limited-range <= 40 rule of #2510 counts the same",
+  "capture": "the MS2109 offers only 1920x1080 at 30 fps (v4l2-ctl --list-formats-ext); cadence videos are 60 fps encodes of it, as in the Spectrum and C64 DE25 records",
+  "K4": {
+   "stills": "0 of 210",
+   "cadence_videos": "0 of 4800 frames (four 20 s, 60 fps encodes)",
+   "in_play_recordings": "0 of 2402 frames (Z5 r1 and r2, 300-320 s into play, 60 fps encodes)"
+  },
   "K3": {
    "stills": "0 of 208",
-   "videos": "0 of 2400 frames (four 20 s cadence captures)",
-   "in_play_recordings": "0 of 1198 frames (Z5 r1 and r2, 300-320 s into play)"
+   "videos": "0 of 2400 frames (30 fps encodes)",
+   "in_play_recordings": "0 of 1198 frames"
   },
   "K2": {
    "stills": "0 of 146",
-   "videos": "0 of 2400 frames"
+   "videos": "0 of 2400 frames (30 fps encodes)"
+  }
+ },
+ "audio": {
+  "rule": "every case checks that the audio stream stays silent (the baseline cells have no sound hardware): kit/audiocheck.py, no second with a peak above 1000 or RMS above 300",
+  "K4": {
+   "z6r1-play.wav": {
+    "seconds": 317,
+    "rate": 48000,
+    "channels": 2,
+    "max_rms": 0.0,
+    "max_peak": 0,
+    "seconds_over_limit": 0,
+    "silent": true
+   },
+   "z6r2-play.wav": {
+    "seconds": 309,
+    "rate": 48000,
+    "channels": 2,
+    "max_rms": 0.0,
+    "max_peak": 0,
+    "seconds_over_limit": 0,
+    "silent": true
+   },
+   "z5r1-play.wav": {
+    "seconds": 806,
+    "rate": 48000,
+    "channels": 2,
+    "max_rms": 0.0,
+    "max_peak": 0,
+    "seconds_over_limit": 0,
+    "silent": true
+   },
+   "z5r2-play.wav": {
+    "seconds": 806,
+    "rate": 48000,
+    "channels": 2,
+    "max_rms": 0.0,
+    "max_peak": 0,
+    "seconds_over_limit": 0,
+    "silent": true
+   }
   }
  }
 }
