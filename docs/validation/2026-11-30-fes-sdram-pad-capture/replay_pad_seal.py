@@ -17,7 +17,7 @@ import json
 import subprocess
 from pathlib import Path
 
-RBF_SHA256 = "b005861a98cd1864b698cbc5c009ac3f1dc93c339cbc256f1ff4a2bac6d4d4c8"
+RBF_SHA256 = "4c9fae037aba92db167b4e199df489adf15096a7809c504cf997757baa384ac7"
 NEXTPNR_SHA256 = "176964eebbd95d40bf0a324bb7d790ab2430e58c9819b5d3bc5d135fe01b0ee3"
 PERIOD = 10.0
 T_AC, T_OH = 6.0, 2.5
@@ -115,7 +115,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if sha(args.build / "core.rbf") != RBF_SHA256:
-        raise SystemExit("build directory is not the 4696b58a seal")
+        raise SystemExit("build directory is not the 4087a26f seal")
     if sha(args.nextpnr) != NEXTPNR_SHA256:
         raise SystemExit("nextpnr is not the binary the seal recorded")
     out = args.output.resolve()

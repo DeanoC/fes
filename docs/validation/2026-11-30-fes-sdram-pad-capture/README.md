@@ -11,8 +11,10 @@ The RTL already has one plain register per DQ input, DQ output, DQ output
 enable and DQM pin. Stage A only asks both flows to put them in the IO cells:
 `FAST_INPUT_REGISTER`, `FAST_OUTPUT_REGISTER` and
 `FAST_OUTPUT_ENABLE_REGISTER` on `SDRAM_DQ[*]`, and `FAST_OUTPUT_REGISTER`
-on `SDRAM_DQML`/`DQMH`, in `cores/fes-ramtest/constraints.qsf` (nextpnr) and
-`build_fes_ramtest_quartus.py` (Quartus). The fork's GPIO timing profile is
+on `SDRAM_DQML`/`DQMH`, first in `cores/fes-ramtest/constraints.qsf`
+(nextpnr) and `build_fes_ramtest_quartus.py` (Quartus), and in the end in
+the tester's own `cores/fes-ramtest/sdram-pads.qsf`, which both flows read
+after the shared pin file (see "Moved off the shared pin file"). The fork's GPIO timing profile is
 left for slice 4, where nextpnr first applies IO delays; it changes no
 packing.
 
@@ -148,38 +150,61 @@ Tolerated round trip C + R at each corner, zero declared flight: slow 100C
 
 ### Seal, kits and the nextpnr replay
 
-**B5 (producer side).** The seal's `ram_clock.clocks[1]` has a 9.167 ns
-phase from the same 300 MHz VCO (M=12, N=2), matching Quartus: **pass**.
+#### Moved off the shared pin file
 
-**B6. Seal: pass.** `make build-fes-ramtest-100` at `b9820c136`, first-pass
-over the 8 seeds: seed 2 missed (memory 98.33 MHz), seed 6 sealed.
+The first seal of this slice, `4696b58a` (seed 6, memory 100.84 MHz; it
+passed Kits A and B on 30 November), put the DQ and DQM assignments in
+`cores/fes-ramtest/constraints.qsf`. CI on #2533 then failed PC/XT's
+`test_package_packs_all_cas3_capture_inputs` (17 `FAST_INPUT_REGISTER`
+lines on `SDRAM_DQ`, not 16). PC/XT's Quartus package profile and its
+advisory nextpnr build read that file too, and it is in `fes.pcxt-dos`'s
+source closure, so the change would have moved a kit-accepted PC/XT
+identity and its fit.
 
-| seed | memory | pixel | capture | result |
-|---|---|---|---|---|
-| 6 | **100.84** | **78.33** | **223.51** | **pass, sealed** |
+`constraints.qsf` is back to main's bytes. The tester's assignments are in
+`cores/fes-ramtest/sdram-pads.qsf`, which overrides the shared file's
+`FAST_OUTPUT_REGISTER OFF` on DQML/DQMH. The producer writes the two as
+one QSF to `build/fes-ramtest-100/constraints.qsf` (registered in
+`config/core-recipes.toml`, as other cores register a generated
+`socket.qsf`), and the Quartus check build appends the overlay after the
+pin file.
 
-BUILD_ID `1cfd100b57c29d8dfc51c6707d039369`, package
-`4696b58a9594f6970f5ae4b3a7f94c39c8cefe35a3161441e7c0644ceca47de5`, `core.rbf`
-`b005861a…`. Its pad evidence: 38 pads, 22 `MISTRAL_SDROUT` and 16
-`MISTRAL_SDRIO` (`seal-build-summary.json`).
+- A pack-only nextpnr run of the `4696b58a` synthesis with main's pin file
+  plus the overlay gives packed JSON byte-identical to the run with the
+  slice's earlier QSF, and the pad check accepts it (38 pads). Main's pin
+  file alone is refused (`SDRAM_DQML is not driven directly by a
+  MISTRAL_SDROUT PAD`).
+- PC/XT's `quartus_qsf_sha256` (`88bd15a4…`), source roots and 201-file
+  source-input closure are identical on `origin/main` and on this branch.
+  No other producer in `scripts/source_closures.json` has a changed file in
+  its closure.
 
-**B7. Kits: pass.** Kit B: byte preflight 0x80 cases / 0x200 reads, full scan six
-patterns through `03ffffff` with `ERR 00000000`, HPS DDR ports 0-2 PASS
-([frame](kitB-4696b58a-pass.png)). SDRAM latency 12 clocks first word, 222
-for the line's last, as before this slice. Kit B restored: same boot,
-baseline image 179affbb and bundle 81dbb68f, idle, lease free, usb-storage
-quirk present. Receipts: `~/fes-hil/fes-sdram-s2-hil/ramtest-kitB-20261130T214503Z/`.
-Kit A, run when it next read FREE: the same results, byte preflight 0x80 /
-0x200, full scan six patterns with `ERR 00000000`, HPS DDR ports 0-2 PASS,
-latency 12 / 222 ([frame](kitA-4696b58a-pass.png)). Kit A restored: same
-boot, baseline image 179affbb and bundle b21b5e1f, idle, lease free.
-Receipts: `~/fes-hil/fes-sdram-s2-hil/ramtest-kitA-20261130T220547Z/`.
+The tester's inputs moved, so `4696b58a` is superseded: its seal log,
+summary, replay and kit frames stay here under `superseded-4696b58a-*` and
+`kit*-4696b58a-pass.png`. Every gate from A1 on was rerun on the new builds.
+
+#### Results on the new builds
+
+| Gate | Result |
+| --- | --- |
+| A1. nextpnr packing | **pass**: the seal's pad evidence, 38 pads (22 `MISTRAL_SDROUT`, 16 `MISTRAL_SDRIO` with `IOREG_IN`, `IOREG_OUT`, `IOREG_OE`) (`seal-build-summary.json`). |
+| A2. Quartus packing | **pass**: the refit (`top.rbf` `258e499f…`) Bidir Pins table has input, output and output-enable registers on all 16 DQ pins; DQML and DQMH have output registers. |
+| B3. Quartus window, C/R/D each 0.1 to 0.7 ns | **pass**: every group meets setup and hold at all four corners (`stage-b/window-overlay.json`, run with the script's defaults). Read setup +0.027 ns (slow 100C), read hold +0.051 ns (fast −40C), unchanged from the earlier fit. |
+| B4. Quartus internal timing | **pass**: worst memory setup +1.177 ns, hold +0.119 ns; pixel passes. |
+| B5. Same phase | **pass**: Quartus 9.167 ns, 330°; the seal's `ram_clock.pll` `phase_shift1` is `9167 ps`. |
+| B6. Seal | **pass**: `make build-fes-ramtest-100` at `a17a10744`, first pass, seed 2 sealed: memory **103.33**, pixel **79.10**, capture **200.92** MHz. BUILD_ID `fdb5dd851b47bec6b88668aae1fc1306`, package `4087a26fa49231673145e6838ba0e68226785dee266fd9b5f1d6cbd1fa6593f2`, `core.rbf` `4c9fae03…` (`seal.log`). |
+| B7. Kits A and B | **pass** on both: byte preflight 0x80/0x80 cases and 0x200/0x200 reads, full scan of six patterns through `03ffffff` with `ERR 00000000`, HPS DDR ports 0-2 PASS, SDRAM latency 12 clocks first word and 222 for the line's last ([Kit A](kitA-4087a26f-pass.png), [Kit B](kitB-4087a26f-pass.png)). Both restored: same boot, baseline image 179affbb with bundles b21b5e1f (A) and 81dbb68f (B) verified unchanged, idle, lease free. Receipts: `~/fes-hil/fes-sdram-s2-hil/ramtest-kit{A,B}-20261201T092403Z/`. |
+
+The first seal attempt at `f5e99c821` stopped before routing: the recipe
+registry refused the generated QSF as an unrecorded input. Registering it
+was the fix; no seed ran.
 
 **B8. nextpnr replay of the seal (reported).** `replay_pad_seal.py`, the
 `replay_sealed.py` method with the fork's registered-pad profile on all 16
 DQ pads as well as `SDRAM_CLK`, so each read is timed at the pad with its
 buffer. Byte-identical in every run; the baseline reproduces the seal's
-Fmax (`replay/receipt.json`).
+Fmax (`replay/receipt.json`). The read figures are the same as on the
+superseded seal.
 
 | View | Read setup | Read hold | Round trip tolerated |
 | --- | ---: | ---: | --- |
@@ -187,7 +212,7 @@ Fmax (`replay/receipt.json`).
 | Clock early bound = late bound (outside the model) | +0.691 | +3.950 | −3.950 to 0.691 |
 
 The forwarded clock reaches its pad 1.244 to 6.790 ns after the falling edge
-here, with the profile's declared 30 pF load; on the Quartus fit, with no
+here, with the profile's declared 30 pF load; on the earlier Quartus check fit, with no
 board load, the slow 100C arrival is 5.469 ns. That 1.3 ns is in the clock's
 path to the chip, so the nextpnr view puts the read's setup limit about
 0.74 ns tighter than Quartus (0.691 against 1.427 ns of round trip at the
