@@ -63,19 +63,30 @@ func GenerateKeyPair(privatePath, publicPath string, force bool) (KeyInfo, error
 	}
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
 
+	writeKey := writeFileAtomic
+	if !force {
+		writeKey = writeFileExclusive
+	}
+
 	if err := os.MkdirAll(filepath.Dir(privPath), 0o755); err != nil {
 		return KeyInfo{}, err
 	}
-	if err := writeFileAtomic(privPath, pemBytes, 0o600); err != nil {
+	if err := writeKey(privPath, pemBytes, 0o600); err != nil {
 		return KeyInfo{}, err
 	}
 
 	pubHex := hex.EncodeToString(pub)
 	if pubPath != "" {
 		if err := os.MkdirAll(filepath.Dir(pubPath), 0o755); err != nil {
+			if !force {
+				_ = os.Remove(privPath)
+			}
 			return KeyInfo{}, err
 		}
-		if err := writeFileAtomic(pubPath, []byte(pubHex+"\n"), 0o644); err != nil {
+		if err := writeKey(pubPath, []byte(pubHex+"\n"), 0o644); err != nil {
+			if !force {
+				_ = os.Remove(privPath)
+			}
 			return KeyInfo{}, err
 		}
 	}

@@ -1118,3 +1118,39 @@ file = "b.toml"
 		t.Fatalf("Verify after concurrent publishes: %v", err)
 	}
 }
+
+func TestGenerateKeyPairConcurrentNoForceMatchesPair(t *testing.T) {
+	work := t.TempDir()
+	privPath := filepath.Join(work, "keys", "publisher.pem")
+	pubPath := filepath.Join(work, "keys", "publisher.pub")
+
+	const workers = 8
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			_, err := GenerateKeyPair(privPath, pubPath, false)
+			errs <- err
+		}()
+	}
+
+	successes := 0
+	for i := 0; i < workers; i++ {
+		if err := <-errs; err == nil {
+			successes++
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("expected exactly 1 concurrent keygen success without --force, got %d", successes)
+	}
+	priv, err := LoadPrivateKey(privPath)
+	if err != nil {
+		t.Fatalf("LoadPrivateKey: %v", err)
+	}
+	pub, err := LoadPublicKey(pubPath)
+	if err != nil {
+		t.Fatalf("LoadPublicKey: %v", err)
+	}
+	if !priv.Public().(ed25519.PublicKey).Equal(pub) {
+		t.Fatal("private and public keys do not match after concurrent keygen")
+	}
+}

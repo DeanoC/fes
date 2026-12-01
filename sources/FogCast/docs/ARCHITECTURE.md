@@ -5191,7 +5191,8 @@ jobs so HTTPS retries can resume; successful installs remove their staging
 files.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
-`verify`) provide standalone host tooling to inspect and validate `.fcore`
+`verify`) provide standalone host tooling (with exclusive no-replace `keygen`
+file creation unless `--force` is set) to inspect and validate `.fcore`
 archives plus companion `video_parts` (`AdmitFactoryVideoPart`), verify
 `mister-rbf-recipe` `.rbf` hashes via `WrapMiSTerRBF`, export/validate room
 packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,

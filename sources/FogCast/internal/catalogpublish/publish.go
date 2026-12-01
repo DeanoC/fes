@@ -1445,14 +1445,22 @@ func fileMatchesDigest(path, wantSHA string, wantSize int64) bool {
 }
 
 func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
+	return writeFileMode(dest, data, perm, false)
+}
+
+func writeFileExclusive(dest string, data []byte, perm os.FileMode) error {
+	return writeFileMode(dest, data, perm, true)
+}
+
+func writeFileMode(dest string, data []byte, perm os.FileMode, exclusive bool) error {
 	f, err := os.CreateTemp(filepath.Dir(dest), ".tmp-publish-*")
 	if err != nil {
 		return err
 	}
 	tmp := f.Name()
-	cleanup := true
+	removeTmp := true
 	defer func() {
-		if cleanup {
+		if removeTmp {
 			_ = os.Remove(tmp)
 		}
 	}()
@@ -1471,10 +1479,20 @@ func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
+	if exclusive {
+		if err := os.Link(tmp, dest); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("catalogpublish: refusing to overwrite existing file %s (pass --force to overwrite)", dest)
+			}
+			return err
+		}
+		// Keep removeTmp = true so the temporary link name is unlinked while dest stays.
+		return nil
+	}
 	if err := os.Rename(tmp, dest); err != nil {
 		return err
 	}
-	cleanup = false
+	removeTmp = false
 	return nil
 }
 
