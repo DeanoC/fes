@@ -277,10 +277,9 @@ def capture_run(host, client, ledger, owner, game, package_id, args):
 
         recording = None if args.sustained else open_capture(60, 455)
         controller = None
-        launched = False
+        session = None
         try:
             kit.require_claim(ledger, args.kit, owner)
-            launched = True
             launch_frame = recording.latest() if recording else None
             launch_start = time.monotonic()
             session = host.cli('launch', game)
@@ -328,19 +327,28 @@ def capture_run(host, client, ledger, owner, game, package_id, args):
                 actions, offset = run_sequence(recording, controller, args, capture)
             except CueTimeout as error:
                 actions, offset = {'stage': 'cue_timeout', 'reason': str(error)}, None
-            final = session_view(host.api('/api/v1/session'))
+            final_session = host.api('/api/v1/session')
+            final = session_view(final_session)
             initial = session_view(session)
-            if final != initial or not all(final[key] for key in ('session', 'flight', 'generation')):
+            if final != initial or not kit.same_active_session(session, final_session):
                 raise RuntimeError('Lode Runner session identity changed during capture')
             kit.save(capture / 'session-final.json', final)
             kit.save(capture / 'window.json', {'last': recording.latest(), 'fps': recording.fps})
         finally:
+            if session is not None:
+                kit.require_claim(ledger, args.kit, owner)
+                current = host.api('/api/v1/session')
+                if not kit.same_active_session(session, current):
+                    raise RuntimeError('Lode Runner session identity changed; refusing cleanup of the active session')
             try:
                 if controller is not None:
                     controller.release()
             finally:
-                if launched:
+                if session is not None:
                     kit.require_claim(ledger, args.kit, owner)
+                    current = host.api('/api/v1/session')
+                    if not kit.same_active_session(session, current):
+                        raise RuntimeError('Lode Runner session identity changed; refusing to stop the active session')
                     host.cli('stop')
                     kit.wait_free(client)
     return actions, offset

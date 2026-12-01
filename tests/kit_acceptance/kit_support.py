@@ -220,6 +220,16 @@ def session_view(session):
     }
 
 
+def same_active_session(expected, current):
+    expected = session_view(expected)
+    current = session_view(current)
+    required = ('session', 'flight', 'generation')
+    identity = ('session', 'flight', 'target', 'target_id', 'package', 'generation')
+    return (expected['state'] == current['state'] == 'active'
+            and all(expected[key] and current[key] for key in required)
+            and all(expected[key] == current[key] for key in identity))
+
+
 class FrameSequence:
     def __init__(self, directory, process, fps):
         self.directory = directory

@@ -92,36 +92,77 @@ class KitClaimTests(unittest.TestCase):
 
 
 class CaptureOrderTests(unittest.TestCase):
-    def test_sustained_capture_opens_after_the_core_takes_the_display(self):
+    @staticmethod
+    def session(identifier='session-1', flight='flight-1'):
+        return {'id': identifier, 'flight_id': flight, 'target': 'test-kit', 'target_id': 'target-1',
+                'state': 'active', 'core_package': {
+                    'core_id': 'fes.c64', 'package_id': 'candidate', 'generation': 1,
+                }}
+
+    def run_capture(self, *, sustained=False, current=None, startup_ready=False, launch_error=False, events=None):
+        events = [] if events is None else events
+        launch_session = self.session()
+
+        class Host:
+            def cli(_self, op, *_):
+                events.append(op)
+                if op == 'launch':
+                    if launch_error:
+                        raise RuntimeError('launch failed')
+                    return launch_session
+                return {}
+
+            def api(_self, path, *_args, **_kwargs):
+                if path == '/api/v1/session/input':
+                    return {'state': 'attached', 'ready': True, 'session_id': 'input'}
+                if path == '/api/v1/session':
+                    return current if current is not None else launch_session
+                raise AssertionError(f'unexpected host API path: {path}')
+
+        @contextmanager
+        def recorder(_directory, fps, *_args, **_kwargs):
+            events.append(f'capture-{fps}')
+            yield Namespace(fps=fps, latest=lambda: 0)
+
+        ready = {'first': 1, 'confirmed': 2} if startup_ready else {'first': None, 'confirmed': None}
+        with tempfile.TemporaryDirectory() as output:
+            args = Namespace(kit='A', out=Path(output), sustained=sustained, rom=Path('rom'))
+            with patch('lode_live.record_frames', recorder), patch('lode_live.kit.require_claim'), \
+                    patch('lode_live.kit.wait_free'), patch('lode_live.BasicScreen'), \
+                    patch('lode_live.signal_status', return_value={}), patch('lode_live.observe_basic', return_value=ready), \
+                    patch('lode_live.first_visible', return_value=2), \
+                    patch('lode_live.run_sequence', return_value=([], (104, 15))):
+                result = capture_run(Host(), None, None, 'owner', 'game', 'candidate', args)
+        return events, result
+
+    def test_sustained_capture_opens_after_the_core_takes_the_display_and_cleans_up_same_session(self):
         for sustained, expected in ((False, ['capture-60', 'launch', 'stop']),
                                     (True, ['launch', 'capture-20', 'stop'])):
-            with self.subTest(sustained=sustained), tempfile.TemporaryDirectory() as output:
-                events = []
-                args = Namespace(kit='A', out=Path(output), sustained=sustained, rom=Path('rom'))
-
-                class Host:
-                    def cli(self, op, *_):
-                        events.append(op)
-                        return {'state': 'active', 'core_package': {
-                            'core_id': 'fes.c64', 'package_id': 'candidate', 'generation': 1,
-                        }}
-
-                    def api(self, *_args, **_kwargs):
-                        return {'state': 'attached', 'ready': True, 'session_id': 'input'}
-
-                @contextmanager
-                def recorder(_directory, fps, *_args, **_kwargs):
-                    events.append(f'capture-{fps}')
-                    yield Namespace(fps=fps, latest=lambda: 0)
-
-                with patch('lode_live.record_frames', recorder), patch('lode_live.kit.require_claim'), \
-                        patch('lode_live.kit.wait_free'), patch('lode_live.BasicScreen'), \
-                        patch('lode_live.signal_status', return_value={}), \
-                        patch('lode_live.observe_basic', return_value={'first': None, 'confirmed': None}):
-                    result, offset = capture_run(Host(), None, None, 'owner', 'game', 'candidate', args)
+            with self.subTest(sustained=sustained):
+                events, (result, offset) = self.run_capture(sustained=sustained)
                 self.assertEqual(events, expected)
                 self.assertEqual(result['stage'], 'basic_timeout')
                 self.assertIsNone(offset)
+
+    def test_startup_failure_does_not_stop_a_replacement_session(self):
+        replacement = self.session(identifier='replacement', flight='replacement-flight')
+        events = []
+        with self.assertRaisesRegex(RuntimeError, 'refusing cleanup'):
+            self.run_capture(current=replacement, events=events)
+        self.assertNotIn('stop', events)
+
+    def test_failed_identity_guard_does_not_stop_a_replacement_session(self):
+        replacement = self.session(identifier='replacement', flight='replacement-flight')
+        events = []
+        with self.assertRaisesRegex(RuntimeError, 'refusing cleanup'):
+            self.run_capture(current=replacement, startup_ready=True, events=events)
+        self.assertNotIn('stop', events)
+
+    def test_launch_failure_without_session_receipt_does_not_issue_stop(self):
+        events = []
+        with self.assertRaisesRegex(RuntimeError, 'launch failed'):
+            self.run_capture(launch_error=True, events=events)
+        self.assertNotIn('stop', events)
 
 
 if __name__ == '__main__':
