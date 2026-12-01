@@ -19,6 +19,7 @@ import (
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/catalogmanager"
+	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/ui/theme"
 )
 
@@ -150,30 +151,89 @@ func (a *App) configureCatalogService(opts Options) {
 			if a.client == nil {
 				return out, nil
 			}
-			lib, err := a.client.CoreLibrary(ctx)
+			inv, err := a.client.TargetCorePackages(ctx)
 			if err != nil {
 				return nil, err
 			}
-			for _, pkg := range lib.Packages {
-				if pkg.CoreID != "" && pkg.PackageID != "" {
-					out[pkg.CoreID] = pkg.PackageID
+			for _, pkg := range inv.Packages {
+				if pkg.Descriptor.Core.ID != "" && pkg.PackageID != "" {
+					out[pkg.Descriptor.Core.ID] = pkg.PackageID
 				}
 			}
-			for _, entry := range lib.Entries {
-				if entry.CoreID != "" && entry.PackageID != "" {
-					out[entry.CoreID] = entry.PackageID
-				}
-			}
-			if selections, err := a.client.TargetCoreSelections(ctx); err == nil {
-				for _, sel := range selections {
-					if sel.CoreID != "" && sel.PackageID != "" {
-						out[sel.CoreID] = sel.PackageID
-					}
+			for _, sel := range inv.Selections {
+				if sel.CoreID != "" && sel.PackageID != "" {
+					out[sel.CoreID] = sel.PackageID
 				}
 			}
 			return out, nil
 		},
-		RemoveCoreByID: nil,
+		RemoveCoreByID: func(ctx context.Context, coreID string) error {
+			coreID = strings.TrimSpace(coreID)
+			if coreID == "" {
+				return errors.New("core ID is required")
+			}
+			if a.client == nil {
+				return errors.New("host client unavailable")
+			}
+			inv, err := a.client.TargetCorePackages(ctx)
+			if err != nil {
+				return err
+			}
+			selectedPackageID := ""
+			for _, sel := range inv.Selections {
+				if sel.CoreID == coreID {
+					selectedPackageID = sel.PackageID
+					break
+				}
+			}
+			seenPkgs := make(map[string]bool)
+			pkgIDs := make([]string, 0)
+			if selectedPackageID != "" {
+				seenPkgs[selectedPackageID] = true
+				pkgIDs = append(pkgIDs, selectedPackageID)
+			}
+			for _, pkg := range inv.Packages {
+				if pkg.Descriptor.Core.ID == coreID && pkg.PackageID != "" && !seenPkgs[pkg.PackageID] {
+					seenPkgs[pkg.PackageID] = true
+					pkgIDs = append(pkgIDs, pkg.PackageID)
+				}
+			}
+			if selectedPackageID == "" && len(pkgIDs) == 0 {
+				return fmt.Errorf("core %q is not installed on target", coreID)
+			}
+			if selectedPackageID != "" {
+				res, err := a.client.DeselectTargetCorePackage(ctx, coreID, selectedPackageID)
+				if err != nil {
+					return err
+				}
+				if !res.Removed {
+					return fmt.Errorf("core %q was not deselected on target", coreID)
+				}
+			}
+			var firstErr error
+			for _, pkgID := range pkgIDs {
+				err := a.client.RemoveTargetCorePackage(ctx, pkgID)
+				if err == nil {
+					continue
+				}
+				var httpErr *hostclient.HTTPStatusError
+				if errors.As(err, &httpErr) {
+					switch httpErr.Code {
+					case string(protocol.CodeCorePackageNotFound):
+						continue
+					case string(protocol.CodeCorePackageInUse):
+						if firstErr == nil {
+							firstErr = fmt.Errorf("core deselected; stop the running core and retry removal: %w", err)
+						}
+						continue
+					}
+				}
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+			return firstErr
+		},
 		ActiveThemeName: func() string {
 			a.mu.Lock()
 			defer a.mu.Unlock()

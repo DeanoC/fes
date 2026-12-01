@@ -146,6 +146,24 @@ func (c *Client) TargetCoreSelections(ctx context.Context) ([]protocol.KitCoreSe
 	return wire.Selections, nil
 }
 
+// TargetCorePackages returns installed packages and active selections on the connected target.
+func (c *Client) TargetCorePackages(ctx context.Context) (protocol.KitCorePackages, error) {
+	if c == nil {
+		return protocol.KitCorePackages{}, fmt.Errorf("host client is nil")
+	}
+	var result protocol.KitCorePackages
+	if err := c.getJSON(ctx, "/api/v1/target/core-packages", &result); err != nil {
+		return protocol.KitCorePackages{}, err
+	}
+	if result.Packages == nil {
+		result.Packages = []corepackage.Inspection{}
+	}
+	if result.Selections == nil {
+		result.Selections = []protocol.KitCoreSelection{}
+	}
+	return result, nil
+}
+
 // SelectTargetCorePackage installs (if needed) and selects packageID for coreID
 // on the connected target for future launches.
 func (c *Client) SelectTargetCorePackage(ctx context.Context, coreID, packageID string) (protocol.KitCoreSelection, error) {
@@ -162,6 +180,51 @@ func (c *Client) SelectTargetCorePackage(ctx context.Context, coreID, packageID 
 	}
 	if result.CoreID != coreID || result.PackageID != packageID {
 		return protocol.KitCoreSelection{}, fmt.Errorf("target core selection identity mismatch")
+	}
+	return result, nil
+}
+
+// DeselectTargetCorePackage removes coreID's future-launch selection on the connected target.
+func (c *Client) DeselectTargetCorePackage(ctx context.Context, coreID, expectedPackageID string) (protocol.KitCoreDeselectResult, error) {
+	if c == nil {
+		return protocol.KitCoreDeselectResult{}, fmt.Errorf("host client is nil")
+	}
+	if coreID == "" || (expectedPackageID != "" && protocol.ValidateDigest(expectedPackageID) != nil) {
+		return protocol.KitCoreDeselectResult{}, fmt.Errorf("invalid target core deselection input")
+	}
+	var result protocol.KitCoreDeselectResult
+	req := protocol.KitCoreDeselectRequest{ExpectedPackageID: expectedPackageID}
+	if err := c.doJSON(ctx, http.MethodDelete, "/api/v1/target/core-selections/"+url.PathEscape(coreID), req, &result); err != nil {
+		return protocol.KitCoreDeselectResult{}, err
+	}
+	if result.CoreID != coreID {
+		return protocol.KitCoreDeselectResult{}, fmt.Errorf("target core deselection identity mismatch")
+	}
+	return result, nil
+}
+
+// RemoveTargetCorePackage deletes an unselected, non-running durable core package on the connected target.
+func (c *Client) RemoveTargetCorePackage(ctx context.Context, packageID string) error {
+	if c == nil {
+		return fmt.Errorf("host client is nil")
+	}
+	if protocol.ValidateDigest(packageID) != nil {
+		return fmt.Errorf("invalid target core package identity")
+	}
+	return c.doJSONStatuses(ctx, http.MethodDelete, "/api/v1/target/core-packages/"+url.PathEscape(packageID), nil, nil, http.StatusNoContent)
+}
+
+// PruneTargetCorePackages removes unselected, non-running durable core packages on the connected target.
+func (c *Client) PruneTargetCorePackages(ctx context.Context) (protocol.KitCorePruneResult, error) {
+	if c == nil {
+		return protocol.KitCorePruneResult{}, fmt.Errorf("host client is nil")
+	}
+	var result protocol.KitCorePruneResult
+	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/target/core-packages/prune", nil, &result); err != nil {
+		return protocol.KitCorePruneResult{}, err
+	}
+	if result.RemovedPackageIDs == nil {
+		result.RemovedPackageIDs = []string{}
 	}
 	return result, nil
 }
