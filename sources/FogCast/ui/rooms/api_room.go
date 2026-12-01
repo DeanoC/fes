@@ -20,6 +20,7 @@ func (r *Instance) installAPI() {
 	L.SetGlobal("store", r.installStore())
 	L.SetGlobal("destination", r.installDestination())
 	L.SetGlobal("room", r.installRoom())
+	L.SetGlobal("catalog", r.installCatalog())
 	// kit exists only when a local-control client is injected. On the host
 	// the global stays nil, so scripts can tell a kit screen from a host one.
 	if r.opts.Local != nil {
@@ -60,6 +61,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	// room.release_only is true when the launcher lists only the cores in
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
+	t.RawSetString("has_catalog", lua.LBool(r.opts.Catalog != nil))
 	t.RawSetString("live_controls", lua.LBool(!r.opts.SessionDisplayRequired))
 	t.RawSetString("overlay", lua.LBool(false))
 	t.RawSetString("initial_game_id", lua.LString(r.opts.InitialGameID))
@@ -70,12 +72,47 @@ func (r *Instance) installRoom() *lua.LTable {
 	if r.pack.Theme.Background != "" {
 		background = r.pack.Theme.Background
 	}
-	accent := FormatHexColor(th.Highlight)
+	accent := FormatHexColor(th.Accent)
+	if th.Accent.A == 0 {
+		accent = FormatHexColor(th.Highlight)
+	}
 	if r.pack.Theme.Accent != "" {
 		accent = r.pack.Theme.Accent
 	}
+	surface := FormatHexColor(th.Surface)
+	if th.Surface.A == 0 {
+		surface = FormatHexColor(th.LabelBar)
+	}
+	raised := FormatHexColor(th.Raised)
+	if th.Raised.A == 0 {
+		raised = FormatHexColor(th.HeaderBar)
+	}
+	textColor := FormatHexColor(th.Text)
+	if th.Text.A == 0 {
+		textColor = FormatHexColor(th.Label)
+	}
+	secondary := FormatHexColor(th.Secondary)
+	if th.Secondary.A == 0 {
+		secondary = FormatHexColor(th.Status)
+	}
+	divider := FormatHexColor(th.Divider)
+	if th.Divider.A == 0 {
+		divider = FormatHexColor(th.CoverFrame)
+	}
+	onAccent := FormatHexColor(th.OnAccent)
+	if th.OnAccent.A == 0 {
+		onAccent = FormatHexColor(th.Flash)
+	}
+	colors.RawSetString("name", lua.LString(th.Name))
 	colors.RawSetString("background", lua.LString(background))
 	colors.RawSetString("accent", lua.LString(accent))
+	colors.RawSetString("surface", lua.LString(surface))
+	colors.RawSetString("raised", lua.LString(raised))
+	colors.RawSetString("text", lua.LString(textColor))
+	colors.RawSetString("secondary", lua.LString(secondary))
+	colors.RawSetString("divider", lua.LString(divider))
+	colors.RawSetString("on_accent", lua.LString(onAccent))
+	colors.RawSetString("is_dark", lua.LBool(isDarkHexColor(background)))
 	colors.RawSetString("highlight", lua.LString(FormatHexColor(th.Highlight)))
 	colors.RawSetString("flash", lua.LString(FormatHexColor(th.Flash)))
 	colors.RawSetString("label", lua.LString(FormatHexColor(th.Label)))
@@ -89,6 +126,15 @@ func (r *Instance) installRoom() *lua.LTable {
 	r.roomTable = t
 	r.setHeroTable()
 	return t
+}
+
+func isDarkHexColor(hex string) bool {
+	c, err := ParseHexColor(hex)
+	if err != nil {
+		return true
+	}
+	luma := (299*int(c.R) + 587*int(c.G) + 114*int(c.B)) / 1000
+	return luma < 128
 }
 
 func (r *Instance) installRooms() *lua.LTable {

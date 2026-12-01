@@ -541,3 +541,44 @@ func TestStoreInspectionCacheReturnsIndependentDescriptorCopies(t *testing.T) {
 		})
 	}
 }
+
+func TestStoreRemoveAndReimport(t *testing.T) {
+	archive, expected := storeArchive(t)
+	store, err := NewStore(filepath.Join(t.TempDir(), "core-packages"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := store.Remove(ctx, "not-a-package-id"); !errors.Is(err, ErrInvalidPackageID) {
+		t.Fatalf("Remove(invalid) = %v", err)
+	}
+	if err := store.Remove(ctx, expected.PackageID); !errors.Is(err, ErrPackageNotFound) {
+		t.Fatalf("Remove(missing) = %v", err)
+	}
+
+	if _, created, err := store.Import(ctx, int64(len(archive)), bytes.NewReader(archive)); err != nil || !created {
+		t.Fatalf("Import = %v, %v", created, err)
+	}
+	if _, err := store.Inspect(ctx, expected.PackageID); err != nil {
+		t.Fatalf("Inspect before remove: %v", err)
+	}
+
+	if err := store.Remove(ctx, expected.PackageID); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, _, err := store.Read(ctx, expected.PackageID); !errors.Is(err, ErrPackageNotFound) {
+		t.Fatalf("Read after remove = %v", err)
+	}
+	if err := store.Remove(ctx, expected.PackageID); !errors.Is(err, ErrPackageNotFound) {
+		t.Fatalf("second Remove = %v", err)
+	}
+	listed, err := store.List(ctx)
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("List after remove = %#v, %v", listed, err)
+	}
+
+	got, created, err := store.Import(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil || !created || !reflect.DeepEqual(got, expected) {
+		t.Fatalf("re-Import = %#v, %v, %v", got, created, err)
+	}
+}

@@ -1,0 +1,395 @@
+package catalogmanager
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
+	"github.com/DeanoC/FogCast/internal/kitpackages"
+	uitheme "github.com/DeanoC/FogCast/ui/theme"
+)
+
+func TestRoomsAdapterSnapshotAndInstall(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fcoreBytes, fcoreIns, fcoreSHA := buildFCoreFixture(t, "fes.pong", []byte("pong-rbf"))
+	themeBytes := []byte("name = \"Paper Light\"\nbackground = \"#f4f0e8\"\nhighlight = \"#235a46\"\n")
+	themeSum := sha256.Sum256(themeBytes)
+
+	idx := corecatalog.IndexV2{
+		SchemaVersion: 2,
+		PublisherID:   "org.fes.official",
+		Channel:       "stable",
+		PublishedAt:   "2026-11-29T22:00:00Z",
+		Cores: []corecatalog.CoreV2{{
+			CoreID:    "fes.pong",
+			System:    "pong",
+			FamilyID:  "pong",
+			Label:     "Pong",
+			CoreClass: corecatalog.ClassConsole,
+			Origin:    corecatalog.OriginFESNative,
+			Standing:  corecatalog.StandingTier1,
+			Version:   "1.0.0",
+			License:   "MIT",
+			Compatibility: corecatalog.CompatibilityV2{
+				Platform:           "de10_nano",
+				ProgrammingProfile: "fes-gp-v1",
+				ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+				RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
+			},
+			Artifact: corecatalog.ArtifactV2{
+				Kind:      corecatalog.ArtifactFCore,
+				URL:       "blobs/pong.fcore",
+				SHA256:    fcoreSHA,
+				Size:      int64(len(fcoreBytes)),
+				PackageID: fcoreIns.PackageID,
+			},
+		}},
+		Themes: []corecatalog.ThemeV2{{
+			ID:          "paper-light",
+			Title:       "Paper Light",
+			Author:      "FogCast",
+			Version:     "1.0.0",
+			MinUIAPI:    1,
+			Description: "Warm paper",
+			URL:         "blobs/paper.toml",
+			SHA256:      hex.EncodeToString(themeSum[:]),
+			Size:        int64(len(themeBytes)),
+		}, {
+			ID: "future-theme", Title: "Future Theme", Author: "FogCast", Version: "1.0.0", MinUIAPI: SupportedUIAPI + 1,
+			Description: "Future callbacks", URL: "blobs/paper.toml", SHA256: hex.EncodeToString(themeSum[:]), Size: int64(len(themeBytes)),
+		}},
+		Rooms: []corecatalog.RoomV2{{
+			ID: "future-room", Title: "Future Room", Author: "FogCast", Version: "1.0.0", MinUIAPI: SupportedUIAPI + 1,
+			Description: "Future callbacks", URL: "blobs/future.zip", SHA256: hex.EncodeToString(themeSum[:]), Size: int64(len(themeBytes)),
+		}},
+	}
+	rawIdx, _ := json.Marshal(idx)
+	sig, err := corecatalog.SignIndexV2(rawIdx, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/index.json":
+			_, _ = w.Write(rawIdx)
+		case "/index.json.sig":
+			_, _ = w.Write([]byte(sig))
+		case "/blobs/pong.fcore":
+			_, _ = w.Write(fcoreBytes)
+		case "/blobs/paper.toml":
+			_, _ = w.Write(themeBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	tmpBase := t.TempDir()
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(tmpBase, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				return os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+
+	kitStore, err := kitpackages.New(filepath.Join(tmpBase, "core-library"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := New(Config{
+		Remote:    &corecatalog.RemoteClient{HTTPClient: srv.Client()},
+		Cores:     kitinstaller.KitStoreInstaller{Store: kitStore},
+		RoomsDir:  filepath.Join(tmpBase, "rooms"),
+		ThemesDir: filepath.Join(tmpBase, "themes"),
+		Sources: []corecatalog.Source{{
+			ID:        "official",
+			Label:     "FES",
+			BaseURL:   srv.URL,
+			Channel:   "stable",
+			PublicKey: pub,
+			Official:  true,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	if _, err := uitheme.InstallTheme(mgr.themesDir, "paper-light", []byte("name = \"Older Paper\"\n"), ".toml"); err != nil {
+		t.Fatal(err)
+	}
+
+	applied := ""
+	adapter := &RoomsAdapter{
+		Manager: mgr,
+		Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+			return corecatalog.RuntimeCapabilities{
+				Platform:            "de10_nano",
+				ProgrammingProfiles: []string{"fes-gp-v1"},
+				ABIs:                []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}}}},
+			}, nil
+		},
+		InstalledCores: func(ctx context.Context) (map[string]string, error) {
+			sels, err := kitStore.Selections(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := map[string]string{}
+			for _, s := range sels {
+				out[s.CoreID] = s.PackageID
+			}
+			return out, nil
+		},
+		RemoveCoreByID: func(ctx context.Context, coreID string) error {
+			_, err := kitStore.Deselect(ctx, coreID, fcoreIns.PackageID)
+			return err
+		},
+		ActiveThemeName:  func() string { return applied },
+		ApplyThemeByName: func(id string) error { applied = id; return nil },
+	}
+
+	snap, err := adapter.Snapshot(context.Background(), false)
+	if err != nil || !snap.CanRemoveCore || len(snap.Cores) != 1 || snap.Cores[0].Installed || len(snap.Themes) != 1 || !snap.Themes[0].UpdateAvailable || len(snap.Rooms) != 0 {
+		t.Fatalf("Snapshot = %+v, %v", snap, err)
+	}
+	if _, err := adapter.InstallRoom(context.Background(), "official", "future-room"); err == nil {
+		t.Fatal("InstallRoom accepted a pack requiring a newer UI API")
+	}
+	if _, err := adapter.InstallTheme(context.Background(), "official", "future-theme"); err == nil {
+		t.Fatal("InstallTheme accepted a pack requiring a newer UI API")
+	}
+	withoutCaps := *adapter
+	withoutCaps.Capabilities = func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+		return corecatalog.RuntimeCapabilities{}, errors.New("target offline")
+	}
+	localSnap, err := withoutCaps.Snapshot(context.Background(), false)
+	if err != nil || len(localSnap.Themes) != 1 || len(localSnap.Cores) != 0 {
+		t.Fatalf("Snapshot without capabilities = %+v, %v", localSnap, err)
+	}
+	localThemeJob, err := withoutCaps.InstallTheme(context.Background(), "official", "paper-light")
+	if err != nil {
+		t.Fatalf("InstallTheme without capabilities: %v", err)
+	}
+	if done := waitForJob(t, mgr, localThemeJob.ID); done.Phase != PhaseReady {
+		t.Fatalf("theme job without capabilities = %+v", done)
+	}
+
+	job, err := adapter.InstallCore(context.Background(), "official", "fes.pong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := waitForJob(t, mgr, job.ID); done.Phase != PhaseReady {
+		t.Fatalf("core job = %+v", done)
+	}
+	thJob, err := adapter.InstallTheme(context.Background(), "official", "paper-light")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done := waitForJob(t, mgr, thJob.ID); done.Phase != PhaseReady {
+		t.Fatalf("theme job = %+v", done)
+	}
+	if err := adapter.ApplyTheme(context.Background(), "paper-light"); err != nil || applied != "paper-light" {
+		t.Fatalf("ApplyTheme = %v, applied=%q", err, applied)
+	}
+
+	snap2, err := adapter.Snapshot(context.Background(), false)
+	if err != nil || !snap2.Cores[0].Installed || !snap2.Themes[0].Installed || snap2.Themes[0].UpdateAvailable || !snap2.Themes[0].Active {
+		t.Fatalf("Snapshot2 = %+v, %v", snap2, err)
+	}
+	if err := adapter.RemoveCore(context.Background(), "fes.pong"); err != nil {
+		t.Fatalf("RemoveCore: %v", err)
+	}
+}
+
+func TestRoomsAdapterShowsOriginAndStandingOnlyForConfiguredTrustedSource(t *testing.T) {
+	idx := corecatalog.IndexV2{
+		PublisherID: "org.fes.official",
+		Cores: []corecatalog.CoreV2{{
+			CoreID: "fes.pong", System: "pong", FamilyID: "pong", Label: "Pong",
+			CoreClass: corecatalog.ClassConsole,
+			Origin:    corecatalog.OriginFESNative, Standing: corecatalog.StandingTier1,
+			Compatibility: corecatalog.CompatibilityV2{
+				Platform: "de10_nano", ProgrammingProfile: "fes-gp-v1",
+				ABI: corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+			},
+		}},
+	}
+	caps := corecatalog.RuntimeCapabilities{
+		Platform:            "de10_nano",
+		ProgrammingProfiles: []string{"fes-gp-v1"},
+		ABIs:                []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0}},
+	}
+	for _, tc := range []struct {
+		name     string
+		official bool
+		want     bool
+	}{
+		{name: "configured trusted source", official: true, want: true},
+		{name: "untrusted publisher claim", official: false, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := &Manager{
+				sources: []SourceState{{
+					Source: corecatalog.Source{ID: "source", Label: "Source", Official: tc.official, Enabled: true},
+					Index:  &idx,
+				}},
+				jobs: map[string]*jobEntry{},
+			}
+			adapter := &RoomsAdapter{
+				Manager: mgr,
+				Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+					return caps, nil
+				},
+			}
+			snap, err := adapter.Snapshot(context.Background(), false)
+			if err != nil || len(snap.Cores) != 1 {
+				t.Fatalf("Snapshot = %+v, %v", snap, err)
+			}
+			core := snap.Cores[0]
+			if tc.want {
+				if core.Origin != string(corecatalog.OriginFESNative) || core.Standing != string(corecatalog.StandingTier1) {
+					t.Fatalf("trusted provenance = origin %q standing %q", core.Origin, core.Standing)
+				}
+			} else if core.Origin != "" || core.Standing != "" {
+				t.Fatalf("untrusted provenance was displayed: origin %q standing %q", core.Origin, core.Standing)
+			}
+		})
+	}
+}
+
+func TestRoomsAdapterInstallCoreSelectsPlatformReadyEntry(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	de10Bytes, de10Ins, de10SHA := buildFCoreFixture(t, "fes.shared", []byte("de10-rbf"))
+	de25Bytes, de25Ins, de25SHA := buildFCoreFixtureForPlatform(t, "fes.shared", "de25_nano", "A5EB013BB23BE4SCS", "de25-linux-menu-v1", []byte("de25-rbf-distinct"))
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/de10.fcore":
+			_, _ = w.Write(de10Bytes)
+		case "/de25.fcore":
+			_, _ = w.Write(de25Bytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	idx := corecatalog.IndexV2{
+		PublisherID: "org.fes.official",
+		Channel:     "stable",
+		Cores: []corecatalog.CoreV2{
+			{
+				CoreID: "fes.shared", System: "pong", FamilyID: "pong", Label: "Shared DE10",
+				CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginFESNative, Standing: corecatalog.StandingTier1,
+				Version: "1.0.0", License: "MIT",
+				Compatibility: corecatalog.CompatibilityV2{
+					Platform: "de10_nano", ProgrammingProfile: "fes-gp-v1",
+					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
+				},
+				Artifact: corecatalog.ArtifactV2{
+					Kind: corecatalog.ArtifactFCore, URL: "de10.fcore",
+					SHA256: de10SHA, Size: int64(len(de10Bytes)), PackageID: de10Ins.PackageID,
+				},
+			},
+			{
+				CoreID: "fes.shared", System: "pong", FamilyID: "pong", Label: "Shared DE25",
+				CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginFESNative, Standing: corecatalog.StandingTier1,
+				Version: "1.0.0", License: "MIT",
+				Compatibility: corecatalog.CompatibilityV2{
+					Platform: "de25_nano", ProgrammingProfile: "de25-linux-menu-v1",
+					ABI:                corecatalog.ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+					RequiredInterfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
+				},
+				Artifact: corecatalog.ArtifactV2{
+					Kind: corecatalog.ArtifactFCore, URL: "de25.fcore",
+					SHA256: de25SHA, Size: int64(len(de25Bytes)), PackageID: de25Ins.PackageID,
+				},
+			},
+		},
+	}
+
+	tmpBase := t.TempDir()
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(tmpBase, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				return os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+
+	kitStore, err := kitpackages.New(filepath.Join(tmpBase, "core-library"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := New(Config{
+		Remote: &corecatalog.RemoteClient{HTTPClient: srv.Client()},
+		Cores:  kitinstaller.KitStoreInstaller{Store: kitStore},
+		Sources: []corecatalog.Source{{
+			ID: "official", Label: "FES", BaseURL: srv.URL, Channel: "stable", PublicKey: pub, Official: true, Enabled: true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	mgr.mu.Lock()
+	mgr.sources[0].Index = &idx
+	mgr.mu.Unlock()
+
+	capsErr := errors.New("target offline")
+	caps := corecatalog.RuntimeCapabilities{
+		Platform:            "de25_nano",
+		ProgrammingProfiles: []string{"de25-linux-menu-v1"},
+		ABIs:                []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0}},
+	}
+	adapter := &RoomsAdapter{
+		Manager: mgr,
+		Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+			if capsErr != nil {
+				return corecatalog.RuntimeCapabilities{}, capsErr
+			}
+			return caps, nil
+		},
+	}
+
+	if _, err := adapter.InstallCore(context.Background(), "official", "fes.shared"); err == nil {
+		t.Fatal("expected InstallCore to fail when capabilities are unavailable")
+	}
+
+	capsErr = nil
+	caps.ABIs = nil
+	if _, err := adapter.InstallCore(context.Background(), "official", "fes.shared"); err == nil {
+		t.Fatal("expected InstallCore to reject incompatible/not-ready core")
+	}
+
+	caps.ABIs = []corecatalog.RuntimeABI{{ID: "fes.application", Major: 1, Minor: 0, Interfaces: []corecatalog.InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}}}}
+	job, err := adapter.InstallCore(context.Background(), "official", "fes.shared")
+	if err != nil {
+		t.Fatalf("InstallCore(de25): %v", err)
+	}
+	done := waitForJob(t, mgr, job.ID)
+	if done.Phase != PhaseReady || done.PackageID != de25Ins.PackageID {
+		t.Fatalf("installed job = %+v, want DE25 PackageID %s", done, de25Ins.PackageID)
+	}
+}

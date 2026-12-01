@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 
 	"github.com/DeanoC/FogCast/catalog"
 	"github.com/DeanoC/FogCast/corepackage"
@@ -293,4 +294,98 @@ func (s *Service) CoreEntryVideo(ctx context.Context, gameID string) (CoreEntryV
 		value.EffectiveProfile, value.PartID, value.Builtin = selected.Profile, selected.PartID, false
 	}
 	return value, nil
+}
+
+// CoreVideoPartUpload carries one profile-bound video companion archive to
+// admit and store alongside an imported core package.
+type CoreVideoPartUpload struct {
+	Profile string
+	Archive []byte
+}
+
+// ImportCorePackageWithVideoParts validates and admits every declared video part
+// against the canonical core shell before storing the video parts and then
+// importing the core package itself.
+func (s *Service) ImportCorePackageWithVideoParts(ctx context.Context, archive []byte, parts []CoreVideoPartUpload) (corepackage.Inspection, bool, error) {
+	if s.corePackages == nil {
+		return corepackage.Inspection{}, false, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	if len(archive) < 1 || int64(len(archive)) > corepackage.MaxArchiveSize {
+		return corepackage.Inspection{}, false, canonicalError(protocol.CodeInvalidArchive, nil)
+	}
+	if len(parts) == 0 {
+		return s.ImportCorePackage(ctx, int64(len(archive)), bytes.NewReader(archive))
+	}
+	if len(parts) > 2 {
+		return corepackage.Inspection{}, false, videoPartUnavailable()
+	}
+	store, ok := s.catalog.(coreVideoCatalog)
+	if !ok {
+		return corepackage.Inspection{}, false, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	temporary, err := os.MkdirTemp("", "fogcast-import-video-*")
+	if err != nil {
+		return corepackage.Inspection{}, false, canonicalError(protocol.CodeInternal, err)
+	}
+	defer os.RemoveAll(temporary)
+
+	staged, err := corepackage.StageBytes(ctx, temporary, archive)
+	if err != nil {
+		return corepackage.Inspection{}, false, canonicalError(protocol.CodeInvalidArchive, nil)
+	}
+	defer staged.Cleanup()
+	canonical, err := corepackage.CanonicalArchive(staged.Directory)
+	if err != nil {
+		return corepackage.Inspection{}, false, canonicalError(protocol.CodeInvalidArchive, nil)
+	}
+
+	type admittedPart struct {
+		profile string
+		asset   expansion.Asset
+	}
+	admitted := make([]admittedPart, 0, len(parts))
+	seenProfiles := make(map[string]bool, len(parts))
+	for _, upload := range parts {
+		if !catalog.ValidVideoProfile(upload.Profile) || seenProfiles[upload.Profile] {
+			return corepackage.Inspection{}, false, videoPartUnavailable()
+		}
+		seenProfiles[upload.Profile] = true
+		size := int64(len(upload.Archive))
+		if size < 1 || size > expansion.MaxArchiveBytes || size > catalog.MaxCoreMediaBytes {
+			return corepackage.Inspection{}, false, videoPartUnavailable()
+		}
+		asset, err := expansion.ReadAsset(bytes.NewReader(upload.Archive))
+		if err != nil || asset.Manifest.ShellPackageID != staged.PackageID ||
+			(asset.Manifest.Slot != expansion.VideoSlot && asset.Manifest.Slot != expansion.NativeVideoSlot) {
+			return corepackage.Inspection{}, false, videoPartUnavailable()
+		}
+		if _, err := corepackage.ComposePartsArchive(ctx, canonical, []expansion.Asset{asset}); err != nil {
+			return corepackage.Inspection{}, false, videoPartUnavailable()
+		}
+		admitted = append(admitted, admittedPart{profile: upload.Profile, asset: asset})
+	}
+
+	existing, err := store.CoreVideoParts(ctx)
+	if err != nil {
+		return corepackage.Inspection{}, false, videoPartError(err)
+	}
+	for _, part := range admitted {
+		for _, row := range existing {
+			if (row.PackageID == staged.PackageID && row.Profile == part.profile) || row.PartID == part.asset.ID {
+				if row.PackageID != staged.PackageID || row.Profile != part.profile || row.PartID != part.asset.ID {
+					return corepackage.Inspection{}, false, videoPartError(catalog.ErrCoreVideoProfileConflict)
+				}
+				if _, err := store.ReadCoreVideoPart(ctx, row.PartID); err != nil {
+					return corepackage.Inspection{}, false, videoPartError(err)
+				}
+			}
+		}
+	}
+
+	for _, part := range admitted {
+		if _, err := store.ImportCoreVideoPart(ctx, part.asset, part.profile); err != nil {
+			return corepackage.Inspection{}, false, videoPartError(err)
+		}
+	}
+	return s.ImportCorePackage(ctx, int64(len(canonical)), bytes.NewReader(canonical))
 }

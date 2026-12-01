@@ -288,6 +288,22 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
+For a `pcecd` library, the scanner lists the CUE as a raw catalog game and
+omits its referenced BIN files from the game list. Tenfoot sends the CUE's
+game ID through the ordinary session launch API. The host resolves a
+transient library entry against the single installed format-2 `mister.pce`
+package. The entry carries the raw game's ID and uses the installed package's
+normal compatibility and launch checks.
+
+`catalog.OpenPceCD` opens the CUE and its BIN files within the configured
+library root, combines their track table with the configured Japanese
+System Card, and hashes the streamed disc envelope. The host sends this
+stream with the game ID and media digest after the package is active.
+The DE10 target checks the active profile and uses mounted FESDATA3 storage
+for images above the ordinary stream limit. The runtime verifies the digest
+and retains the staged file while its drive worker serves data and audio.
+See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue).
+
 Writable PC/XT library floppy launches send the exact immutable 360 KiB start
 disk with the package: a format-2 package on its own, or a format-3 package
 (the DE25 PC/XT) as a firmware upload with the start disk alongside the linked
@@ -5155,3 +5171,82 @@ The agent overlaps that recovery with independent boot-image byte verification.
 It joins recovery before exposing HTTP admission or serving any request, and
 joins it on every early startup failure as well. This uses the same integrity
 checks and does not advertise readiness ahead of verification.
+
+## Core Catalog v2, Target Package Removal, Themes, and Windowed Game Rooms
+
+### Target package deselect, remove, and prune
+`internal/kitpackages` adds `Store.Deselect`, `Store.Remove`, and
+`Store.PruneUnreferenced` under the durable store lock. `Deselect` clears a
+core's selected `package_id` only when its expected digest matches (CAS) and no
+session holds it active; `Remove` deletes an unselected package by SHA-256
+digest; `PruneUnreferenced` reclaims unreferenced packages not selected or
+running. `internal/httpapi` exposes these target agent endpoints as
+`POST /v1/core-packages/deselect`, `DELETE /v1/core-packages/{package_id}`,
+and `POST /v1/core-packages/prune`, with typed wrappers on
+`targetclient.Client` (`DeselectCorePackage`, `RemoveCorePackage`,
+`PruneCorePackages`).
+
+### Catalog v2, MiSTer RBF wrapping, and Tenfoot wiring
+`corecatalog` defines the signed Catalog v2 manifest (`IndexV2`, `CoreV2`,
+`RoomV2`, `ThemeV2`, `SoftwareV2`) verified by Ed25519 signature
+(`VerifyIndexV2`). `RemoteClient` enforces `idx.Channel == src.Channel`,
+isolates cached manifests per `sources/<source_id>/<channel>`, and checks full
+`CoreV2` metadata (`PackageID`, core ID, version, system, platform,
+programming profile, ABI, and required interfaces) on downloaded `.fcore`
+archives alongside SHA-256 and byte-size checks on every blob. `WrapMiSTerRBF`
+and `MatchLocalRBF` wrap verified MiSTer `.rbf` files into Format-2 `.fcore`
+archives for install into the durable package store. Tenfoot presents catalog
+origin and standing claims only when their configured source is marked
+official; other signed publishers cannot assign themselves FES provenance.
+
+`internal/catalogmanager` coordinates source refreshes and bounded background
+installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
+`rooms.CatalogService`. Downloads use a stable staging directory keyed by
+source, item and digest, retaining partial bytes across failed or canceled
+jobs so HTTPS retries can resume; successful installs remove their staging
+files.
+In native builds (`!wasip1 && !tamago`),
+`ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
+`catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
+uploading core archives and optional video parts to the host via
+`POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
+reading live target capabilities, installed packages, and selections
+(`GET /api/v1/target/capabilities`, `GET /api/v1/target/core-packages`,
+`GET /api/v1/target/core-selections`), selecting/deselecting/deleting/pruning
+target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
+`DELETE /api/v1/target/core-packages/{package_id}`,
+`POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
+to the paired target, managing installed themes through
+`ui/theme` with `tenfoot.json` persistence, and updating source channels live when
+**Settings › Updates › Update channel** cycles. Embedded `wasip1 || tamago`
+builds keep a no-op catalog wiring stub so SQLite, `kitpackages`, and
+`catalogmanager` stay excluded from bare-metal images.
+
+### Unified themes and built-in game-core rooms
+`ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
+with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot
+via **Settings › Display & sound › Theme** and **Settings › Updates › Themes**
+as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
+built-in game rooms (`example.console` and `example.arcade` using
+`core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
+options alongside `example.fes-cores`), `internal/systems/suggest.go` maps core
+extensions to library folder suggestions, and `internal/corenames` normalizes
+core/system family metadata.
+
+### Windowed game queries
+Large game-core libraries paginate server-side rather than fetching full lists
+into Lua memory:
+
+```text
+ui/rooms (library.window)
+  -> ui/tenfoot roomServices.QueryWindow (rooms.WindowedServices)
+  -> hostclient.Client.ListGamesWindow (GET /api/v1/games/window)
+  -> internal/hostapi handleGamesWindow
+  -> fogcast.Service.QueryWindow
+  -> catalog.Store.QueryWindow
+```
+
+Each response returns the bounded game slice, total matching row count, and
+A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
+`ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
+changing the `tamago` build boundary.

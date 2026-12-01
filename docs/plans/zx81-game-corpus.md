@@ -1,6 +1,8 @@
-# ZX81 family game corpus (proposal)
+# ZX81 family game corpus
 
-Status: **proposal**, not yet run. Part of [#2329](https://github.com/DeanoC/fes/issues/2329)
+Status: **approved** as written on 30 November 2026
+([#2329 comment](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290365195)), with the
+[reference amendment](#amendment-1-december-2026-reference-rom) below. Part of [#2329](https://github.com/DeanoC/fes/issues/2329)
 (Machines → ZX81 family). The ZX81 family has no game corpus on any board.
 DE10 doesn't have one either. A tier 1 cell needs "a precommitted game corpus
 [that] passes against a reference emulator" ([forward plan](forward-plan.md),
@@ -63,12 +65,17 @@ their source pages and `PROVENANCE.json`. A free download is not a grant to
 redistribute, so nothing is committed: no media, no ROM, no frame. The run
 record pins each media file by SHA-256, as the Spectrum and C64 records do.
 
-Each run also binds the board and EightyOne to one ROM by digest:
+Each run also records which ROM the board and EightyOne each ran:
 
-- **DE25.** The open ROM is built from GPL source in this repository, so its
-  SHA-256 goes in `kit-runs.json`. It is the `rom_sha256` the package's
-  build writes to its `firmware.json` (`boards/de25nano/zx81/firmware.py`),
-  and the image EightyOne loads must hash the same.
+- **DE25.** The board runs the open ROM, built from GPL source in this
+  repository, so its SHA-256 goes in `kit-runs.json`. It is the `rom_sha256`
+  the package's build writes to its `firmware.json`
+  (`boards/de25nano/zx81/firmware.py`). EightyOne runs the model's Sinclair or
+  Timex ROM (see the [amendment](#amendment-1-december-2026-reference-rom)),
+  which is not committed and whose hash is not published. The private
+  evidence on Powerboat keeps the digest of the file EightyOne loaded.
+  `kit-runs.json` names the two ROMs as distinct, by model, and says where
+  that evidence is. They are not expected to be equal.
 - **DE10.** The user's ROM is not committed and its hash is not published.
   The private evidence on Powerboat keeps the DE10 launch's ROM-link receipt
   digest and the digest of the file EightyOne loaded. `kit-runs.json`
@@ -129,16 +136,14 @@ LOAD the saved tape, `LIST`). No corpus title saves to tape.
 
 The reference emulator is **EightyOne** (Windows; run under Wine on a host
 that is not the kit). Each case runs in EightyOne with the same media and the
-same ROM the board's package runs:
+model's Sinclair or Timex ROM, from the same private `~/roms` store HILQ uses,
+for both boards. On DE10 that is the ROM the board's package runs too. On DE25
+the board runs the FES open ROM instead; the
+[amendment](#amendment-1-december-2026-reference-rom) says why EightyOne
+cannot run the open ROM.
 
-- for a **DE10** run, the user's Sinclair or Timex ROM, from the same private
-  `~/roms` store HILQ uses;
-- for a **DE25** run, the FES open ROM: `build_zx81_openrom.py --model zx81`
-  (or `zx80`), the 8 or 4 KiB image the DE25 package links.
-
-Comparing each board with the emulator on its own ROM keeps a ROM difference
-apart from a machine difference. An open-ROM run that fails where the Sinclair
-ROM run passes is an open ROM finding against `cores/fes-zx81/openrom*`, not a
+On DE25 the reference therefore includes a ROM difference. An open-ROM run
+that fails where the Sinclair ROM run passes is an open ROM finding against `cores/fes-zx81/openrom*`, not a
 core defect. It still blocks the DE25 cell.
 
 EightyOne settings per model:
@@ -171,12 +176,47 @@ The gate must also show Z1 and Z2 loading and reaching their first playable
 screens on an EightyOne ZX81 configured with 1 KiB. If either needs more RAM,
 replace it with a verified 1 KiB title before the matrix freezes.
 
+## Amendment, 1 December 2026: reference ROM
+
+Approved by Deano on [#2329](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290649897)
+before any kit claim.
+
+**Gate result.** EightyOne 1.41 under Wine, on `Xvfb`, passed the gate on the
+Sinclair ROM. It started from a fixed configuration with the tape on the command
+line and no dialog. It played a logged key pattern, and it dumped 256×192 frames
+at given times. 1K Tetris and Slicer load and play on a 1 KiB ZX81. On the FES
+open ROMs the gate fails, because EightyOne loads nothing. Its tape hooks are
+keyed on the Sinclair ROM's bytes (ZX81 GET-BYTE at `$0356`, ZX80 at `$0222`).
+The open ROMs carry only the stub at `$0347` (ZX81) or `$0207` (ZX80) that the
+FES core's tape trap replaces while it copies the `.p` or `.o` into RAM. So
+`LOAD ""` on an open ROM in EightyOne ends with report `0/0` and nothing loaded.
+This is by design, not a core or ROM fault.
+
+**Change.** EightyOne running the Sinclair ROM (TS1500: the Timex ROM) is the
+game-behaviour reference for the DE25 runs too, not only DE10. The board keeps
+its own ROM: on DE25 that is the open ROM linked in the package. Each record
+states the ROM difference. The open ROM's BASIC, LOAD and SAVE stay covered by
+the per-model conformance on Kit D25 (`config/de25-conformance.json`).
+
+**Comparison.** The Sinclair and open character sets differ (12 of the 64
+glyphs are the same), so a cell is compared by its character code, not by its
+64 pixels. Each picture is reduced to codes with its own ROM's character set
+(`$1E00` on the ZX81, `$0E00` on the ZX80), and inverse codes stay apart from
+normal ones. The 95% rule for static screens applies to codes.
+
+The first Kit D25 run found an open-ROM blocker, tracked in
+[#2527](https://github.com/DeanoC/fes/issues/2527). Its results go in a dated
+validation record when the corpus is rerun, not in this plan.
+
 ## Comparison and pass rule
 
 The ZX81 picture is 32×24 character cells of 8×8 pixels, black on white. Each
-compared frame is reduced to that grid from the HDMI capture. A cell matches
-when its 64 pixels match after thresholding. Inverse characters are kept apart
-from normal ones. No brightness or "not black" check is used. Comparisons are
+compared frame is reduced to that grid from the HDMI capture or the
+EightyOne display. After thresholding, each cell is decoded to its character
+code with the character set of the ROM that drew it (`$1E00` on the ZX81, `$0E00`
+on the ZX80), and a cell matches when the codes are equal. The Sinclair and
+open character sets differ, so pixels are not compared. Inverse codes are kept
+apart from normal ones. No brightness or "not black" check is used. Comparisons are
 by game state, as in the other corpora:
 
 - the screens reached (front end, level, game over);
@@ -207,7 +247,8 @@ against the reference emulator" condition of tier 1. Each cell needs:
 - ZX80: Z6.
 
 The TS1500 and ZX80 have one title each, because the library holds only one
-that fits. A second title for each is an open item before the matrix freezes.
+that fits. Deano approved the matrix with one title each, so Z5 and Z6 alone
+are the frozen corpus for those models.
 
 ## Kit path
 
@@ -224,13 +265,18 @@ Kit rules are those of [AGENTS.md](../../AGENTS.md) and
 before a run, restore the baseline image and bundle afterwards, and log the
 verified restore. Never substitute a DE10 kit for D25 or the other way round.
 
-## Open items before the matrix freezes
+## Items closed before the first kit claim
 
-- The DE25 ZX80, TS1000 and TS1500 packages: the DE25 producer builds only
-  `fes.zx81` on main until [#2433](https://github.com/DeanoC/fes/pull/2433)
-  lands, and each needs its Kit D25 smoke before its cases can run.
-- The EightyOne feasibility gate above.
-- A second TS1500 and a second ZX80 title, if the library gets one.
-- Objective wording and keys for Z5 (Quack!) after reading its front end in
-  EightyOne. The library copy has no inlay.
-- Deano's approval of the matrix, posted on #2329 before the first kit claim.
+- The DE25 ZX80, TS1000 and TS1500 packages landed in
+  [#2433](https://github.com/DeanoC/fes/pull/2433). They were resealed and
+  passed smoke and conformance on Kit D25 in
+  [#2510](https://github.com/DeanoC/fes/pull/2510).
+- The EightyOne feasibility gate: see the amendment above.
+- Second TS1500 and ZX80 titles: not needed. Deano approved the matrix with
+  one title each.
+- Z5 (Quack!) keys: any key leaves the front end, and a tap at "TAP TO FLY"
+  starts the game. Each later tap flaps the duck. A game ends at the first
+  collision ("GAME OVER"), so "lose a life" and "game over" are the same event.
+  Left alone, the game goes back to the front end.
+- Deano's approval of the matrix:
+  [#2329](https://github.com/DeanoC/fes/issues/2329#issuecomment-7290365195).

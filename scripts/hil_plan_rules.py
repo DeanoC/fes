@@ -110,6 +110,7 @@ RULES = [
     ('sources/misteross/scripts/kit_hil.py', 'none', None),
     ('sources/misteross/tools/identity.py', 'none', None),
     ('sources/misteross/tools/audit_video_part_reads.py', 'none', None),
+    ('sources/misteross/tools/source_view.py', 'none', None),
     # Definitions are checked through their generated deployed consumers below.
     ('sources/mister-packages/packages/board/de25_nano.yaml', 'none', None),
     ('sources/mister-packages/packages/fabric/fes_fabric_de25_ddr_probe.yaml', 'none', None),

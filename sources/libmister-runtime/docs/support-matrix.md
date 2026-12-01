@@ -230,3 +230,18 @@ Both cycles preserved byte-identical persisted BRAM and the kit returned to
 its baseline image and software bundle.
 
 [Kit A evidence](../../../docs/validation/mister-pce-kit-a-2026-11-30/README.md)
+
+The CD diagnostic uses the same stock RBF and an explicitly assembled
+library blob containing one Mode 1 data track and local Japanese System
+Card firmware. Kit A verified System Card boot, RGB video, stereo sound, pad
+inputs, Stop to MENU, and native Pong on the same bundle.
+[Kit A CD evidence](../../../docs/validation/mister-pce-cd-kit-a-2026-11-30/README.md)
+
+The same profile launches raw PC Engine CD BIN/CUE discs from Tenfoot with
+external SDRAM and a local Japanese System Card. It supports raw 2352-byte
+Mode 1 and stereo CD audio tracks from one or more BIN files. The bound
+disc stream limit is 900 MiB, including the track table and System Card.
+Full-size streams require mounted FESDATA3 storage. Kit A booted the
+37-track Doraemon disc, drained 166 data sectors, matched three CD audio
+tracks over HDMI and returned to native MENU on Stop.
+[Kit A BIN/CUE evidence](../../../docs/validation/mister-pce-cue-kit-a-2026-12-01.md)

@@ -1,0 +1,266 @@
+{
+ "method": {
+  "speed": "kit/heli.py on a 60 s HDMI clip (960x540, 30 fps nominal) and on MAME per-frame snapshots (59.92 Hz)",
+  "tones": "kit/tones.py, 50 ms windows, AC-RMS gate at 10% of the 99th percentile, FFT peak clusters within 50 cents",
+  "title_tune": "kit/notes.py period pitch per note, notes aligned in order from the first ~259 Hz note",
+  "reference": "MAME 0.276 (Debian trixie) ibm5150, EC-1841 keyboard, isa4 empty, 640 KB, the same disks, seeded scripted input (kit/mame/*.lua)"
+ },
+ "paratrooper_speed_cga_px_per_s": {
+  "game1": {
+   "kit": {
+    "median": 72.99,
+    "tracks": 25,
+    "upper": 72.82,
+    "lower": 73.01
+   },
+   "mame": {
+    "median": 72.83,
+    "tracks": 21,
+    "upper": 72.81,
+    "lower": 72.85
+   },
+   "difference_pct": 0.22
+  },
+  "game2": {
+   "kit": {
+    "median": 72.89,
+    "tracks": 14,
+    "upper": 72.79,
+    "lower": 73.01
+   },
+   "mame": {
+    "median": 72.83,
+    "tracks": 16,
+    "upper": 72.81,
+    "lower": 72.86
+   },
+   "difference_pct": 0.08
+  }
+ },
+ "paratrooper_tones": {
+  "921": {
+   "game1": {
+    "kit_hz": 919.93,
+    "kit_windows": 465,
+    "mame_hz": 920.66,
+    "mame_windows": 1093,
+    "cents": -1.37
+   },
+   "game2": {
+    "kit_hz": 919.99,
+    "kit_windows": 476,
+    "mame_hz": 920.65,
+    "mame_windows": 1022,
+    "cents": -1.24
+   }
+  },
+  "1381": {
+   "game1": {
+    "kit_hz": 1379.85,
+    "kit_windows": 513,
+    "mame_hz": 1380.74,
+    "mame_windows": 930,
+    "cents": -1.12
+   },
+   "game2": {
+    "kit_hz": 1379.79,
+    "kit_windows": 533,
+    "mame_hz": 1380.71,
+    "mame_windows": 902,
+    "cents": -1.15
+   }
+  },
+  "330": {
+   "game1": {
+    "kit_hz": 329.5,
+    "kit_windows": 376,
+    "mame_hz": 329.61,
+    "mame_windows": 377,
+    "cents": -0.58
+   },
+   "game2": {
+    "kit_hz": 329.5,
+    "kit_windows": 348,
+    "mame_hz": 329.61,
+    "mame_windows": 377,
+    "cents": -0.58
+   }
+  },
+  "440": {
+   "game1": {
+    "kit_hz": 439.65,
+    "kit_windows": 140,
+    "mame_hz": 439.96,
+    "mame_windows": 123,
+    "cents": -1.22
+   },
+   "game2": {
+    "kit_hz": 439.66,
+    "kit_windows": 128,
+    "mame_hz": 439.96,
+    "mame_windows": 139,
+    "cents": -1.18
+   }
+  },
+  "588": {
+   "game1": {
+    "kit_hz": 587.08,
+    "kit_windows": 117,
+    "mame_hz": 587.98,
+    "mame_windows": 143,
+    "cents": -2.65
+   },
+   "game2": {
+    "kit_hz": 587.06,
+    "kit_windows": 115,
+    "mame_hz": 587.81,
+    "mame_windows": 139,
+    "cents": -2.21
+   }
+  }
+ },
+ "alley_cat_title_tune": {
+  "cat1": {
+   "notes": 112,
+   "cents_median": -0.13,
+   "cents_min": -1.77,
+   "cents_max": 1.88,
+   "within_5_cents": 112,
+   "onset_max_abs_diff_s": 0.04,
+   "span_kit_s": 20.12,
+   "span_mame_s": 20.11
+  },
+  "cat3": {
+   "notes": 112,
+   "cents_median": -0.14,
+   "cents_min": -1.42,
+   "cents_max": 2.21,
+   "within_5_cents": 112,
+   "onset_max_abs_diff_s": 0.02,
+   "span_kit_s": 20.12,
+   "span_mame_s": 20.11
+  },
+  "cat4": {
+   "notes": 113,
+   "cents_median": -0.09,
+   "cents_min": -3.29,
+   "cents_max": 1.93,
+   "within_5_cents": 113,
+   "onset_max_abs_diff_s": 0.02,
+   "span_kit_s": 20.32,
+   "span_mame_s": 20.32
+  },
+  "mame_runs_identical": true
+ },
+ "alley_cat_gameplay_fixed_tones": {
+  "1164.59": {
+   "kit_game3": {
+    "hz": 1164.24,
+    "windows": 49
+   },
+   "kit_game4": {
+    "hz": 1164.09,
+    "windows": 19
+   },
+   "mame_game1": {
+    "hz": 1164.59,
+    "windows": 126
+   },
+   "mame_game2": {
+    "hz": 1164.59,
+    "windows": 91
+   },
+   "cents_kit_vs_mame": [
+    -0.52,
+    -0.74
+   ]
+  },
+  "1307.9": {
+   "kit_game3": {
+    "hz": 1306.67,
+    "windows": 37
+   },
+   "kit_game4": {
+    "hz": 1306.69,
+    "windows": 15
+   },
+   "mame_game1": {
+    "hz": 1307.9,
+    "windows": 80
+   },
+   "mame_game2": {
+    "hz": 1307.92,
+    "windows": 58
+   },
+   "cents_kit_vs_mame": [
+    -1.63,
+    -1.6
+   ]
+  },
+  "59.88": {
+   "kit_game3": {
+    "hz": 59.88,
+    "windows": 561
+   },
+   "kit_game4": {
+    "hz": 59.88,
+    "windows": 581
+   },
+   "mame_game1": {
+    "hz": 59.88,
+    "windows": 466
+   },
+   "mame_game2": {
+    "hz": 59.88,
+    "windows": 497
+   },
+   "cents_kit_vs_mame": [
+    0.0,
+    0.0
+   ]
+  },
+  "66.9": {
+   "kit_game3": {
+    "hz": 66.9,
+    "windows": 120
+   },
+   "kit_game4": {
+    "hz": 66.93,
+    "windows": 104
+   },
+   "mame_game1": {
+    "hz": 66.89,
+    "windows": 98
+   },
+   "mame_game2": {
+    "hz": 66.81,
+    "windows": 88
+   },
+   "cents_kit_vs_mame": [
+    0.26,
+    1.03
+   ]
+  }
+ },
+ "alley_cat_sounding_fraction": {
+  "kit_game3": 0.279,
+  "kit_game4": 0.27,
+  "mame_game1": 0.278,
+  "mame_game2": 0.278
+ },
+ "fesmem": {
+  "kit": {
+   "kb_tested": 444,
+   "passes": 153,
+   "errors": 0,
+   "seconds_per_pass": 15.8,
+   "minutes": 40
+  },
+  "mame": {
+   "kb_tested": 444,
+   "passes_100_to_400_s": 32,
+   "errors": 0,
+   "seconds_per_pass": 9.4
+  }
+ }
+}

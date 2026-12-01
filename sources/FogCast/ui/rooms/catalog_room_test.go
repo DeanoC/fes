@@ -1,0 +1,137 @@
+package rooms
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DeanoC/FogCast/ui/theme"
+)
+
+func TestCatalogRoomRendersFiltersAndTriggersActions(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeCatalogSvc{
+		snap: CatalogSnapshot{
+			Sources: []CatalogSourceItem{{ID: "official", Label: "FES Official", Channel: "stable", Official: true}},
+			Cores: []CatalogCoreItem{
+				{SourceID: "official", CoreID: "fes.zx81", Label: "Sinclair ZX81", CoreClass: "computer", Origin: "fes-native", Standing: "tier1", Version: "1.0.0", Size: 1024, Status: "ready", Installed: true},
+				{SourceID: "official", CoreID: "mister.gameboy", Label: "Game Boy", CoreClass: "handheld", Origin: "mister-rbf", Standing: "supported", Version: "2026.6.3", Size: 3782524, Status: "ready"},
+				{SourceID: "official", CoreID: "mister.saturn", Label: "Sega Saturn", CoreClass: "console", Origin: "mister-rbf", Standing: "experimental", Version: "2026.11.0", Size: 2048, SystemMenuLabel: "Saturn System Menu", Status: "needs-software-update", StatusReason: "Requires kit software update"},
+				{SourceID: "official", CoreID: "community.galaga", Label: "Galaga", CoreClass: "arcade", Origin: "community", Standing: "experimental", Version: "0.9.0", Size: 1024, Status: "ready"},
+			},
+			Rooms: []CatalogPackItem{
+				{SourceID: "official", ID: "example.console", Title: "Console Shelf", Author: "FogCast", Version: "1.0.0", Size: 8192},
+			},
+			Themes: []CatalogPackItem{
+				{SourceID: "official", ID: "paper-light", Title: "Paper Light", Author: "FogCast", Version: "1.0.0", Size: 512, Installed: true},
+			},
+			Jobs: []CatalogJobItem{
+				{ID: "job-active", Kind: "core", TargetID: "mister.sms", Label: "Master System", Phase: "downloading", Downloaded: 50, Total: 100},
+			},
+		},
+	}
+
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	// Wait until initial catalog.snapshot has arrived and populated list rows.
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+
+	// Move down to Game Boy (second item) and trigger install.
+	if !inst.Input("down") || !inst.Input("select") {
+		t.Fatal("expected core list navigation/select to be handled")
+	}
+	// Move up to filters (item 2 -> item 1 -> filters), switch filter, then return to list.
+	inst.Input("up")
+	inst.Input("up")
+	inst.Input("right")
+	inst.Input("right")
+	inst.Step(time.Now())
+	if inst.Err() != nil {
+		t.Fatal(inst.Err())
+	}
+
+	// Cycle tabs via page_right -> Rooms -> Themes -> Activity.
+	inst.Input("page_right")
+	inst.Input("select") // install room
+	inst.Input("page_right")
+	inst.Input("select") // apply installed theme
+	inst.Input("page_right")
+	inst.Input("select") // cancel active job
+
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) >= 2 && svc.appliedTheme == "paper-light" && len(svc.canceled) >= 1
+	})
+	if inst.Err() != nil {
+		t.Fatal(inst.Err())
+	}
+}
+
+func TestCatalogRoomDownloadsInstalledThemeUpdate(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{
+		Themes: []CatalogPackItem{{SourceID: "official", ID: "paper-light", Title: "Paper Light", Installed: true, UpdateAvailable: true}},
+	}}
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	inst.Input("page_right")
+	inst.Input("page_right")
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Paper Light") })
+	inst.Input("select")
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) == 1
+	})
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.installed[0] != "theme:official:paper-light" || svc.appliedTheme != "" {
+		t.Fatalf("theme update action: installed=%v applied=%q", svc.installed, svc.appliedTheme)
+	}
+}
+
+func TestFamiliesColorsFollowActiveTheme(t *testing.T) {
+	check := func(th theme.Theme, wantBG, wantDark string) {
+		t.Helper()
+		pack := memPack(t, "test.families-theme", `
+			local F = require "families"
+			function load() end
+			function draw()
+				gfx.rect(0, 0, 10, 10, F.colors.background)
+				gfx.rect(10, 0, 10, 10, F.colors.dark)
+				gfx.paint({{"c", "#000000"}})
+			end
+		`, nil)
+		r := newRoom(t, pack, Options{Width: 640, Height: 480, Theme: th})
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		f := r.Step(time.Now())
+		if r.Err() != nil {
+			t.Fatal(r.Err())
+		}
+		var got []string
+		for _, op := range f.Ops {
+			if op.Kind == OpRect {
+				got = append(got, FormatHexColor(op.Color))
+			}
+		}
+		if len(got) < 2 || got[0] != wantBG || got[1] != wantDark {
+			t.Fatalf("theme %q colors = %v, want [%q, %q]", th.Name, got, wantBG, wantDark)
+		}
+	}
+
+	def := theme.Default()
+	check(def, "#f4f0e8", "#22342e")
+
+	night := theme.Night()
+	check(night, FormatHexColor(night.SofaBackground), FormatHexColor(night.Text))
+
+	arcade := theme.Arcade()
+	check(arcade, FormatHexColor(arcade.SofaBackground), FormatHexColor(arcade.Text))
+}

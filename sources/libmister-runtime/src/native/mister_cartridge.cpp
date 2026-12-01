@@ -2,7 +2,12 @@
 #include "native/mister_cartridge.hpp"
 #include "native/video_recipe.hpp"
 #include "native/diagnostic.hpp"
+#include "native/hardware.hpp"
+#include <chrono>
+#include <system_error>
 #include <algorithm>
+#include <pthread.h>
+#include <sched.h>
 
 namespace mister {
 namespace native {
@@ -98,10 +103,57 @@ bool IsGameBoyMbc1BatteryCartridge(const std::vector<std::uint8_t>& bytes)
 		bytes[0x147] == 0x03 && bytes[0x148] == 0x01 && bytes[0x149] == 0x02;
 }
 
+MisterCartridgeDriver::~MisterCartridgeDriver()
+{
+	StopDisc();
+}
+
+void MisterCartridgeDriver::RunDisc()
+{
+	if (pce_external_sdram_) {
+		// The System Card reads an entire sector without checking REQ
+		// between bytes. Keep normal userspace scheduling from pausing
+		// the drive mid-burst. SPI transfers retain their bounded deadlines.
+		// DE10 Linux delivers the USB, SD and Ethernet interrupts on CPU 0.
+		cpu_set_t cpus;
+		CPU_ZERO(&cpus);
+		CPU_SET(1, &cpus);
+		const int affinity = pthread_setaffinity_np(pthread_self(), sizeof(cpus), &cpus);
+		sched_param priority{};
+		priority.sched_priority = 1;
+		const int result = pthread_setschedparam(pthread_self(), SCHED_FIFO, &priority);
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.scheduler", "info",
+			{DiagnosticInt("result", result), DiagnosticInt("affinity_result", affinity)});
+	}
+	while (poll_disc_.load()) {
+		{
+			std::lock_guard<std::mutex> lock(mutex_);
+			if (!poll_disc_.load()) return;
+			const auto now = clock_->NowMs();
+			disc_error_ = disc_->Poll(now, now + 100);
+			if (!disc_error_.ok()) {
+				EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd", "error",
+					{DiagnosticString("message", disc_error_.message)});
+				return;
+			}
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+}
+
+void MisterCartridgeDriver::StopDisc()
+{
+	poll_disc_.store(false);
+	if (disc_thread_.joinable()) disc_thread_.join();
+	disc_.reset();
+}
+
 void MisterCartridgeDriver::BeginSession()
 {
+	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
-	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = false;
+	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
+	disc_error_ = {};
 }
 
 const char* MisterCartridgeDriver::CoreName() const
@@ -121,7 +173,9 @@ Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline, std::uin
 {
 	// The bundled Game Boy boot ROM provides a short boot path for diagnostics.
 	const std::uint16_t fast_boot = cartridge_ == MisterCartridge::gameboy ? 0x0400 : 0;
-	if (cartridge_ == MisterCartridge::pce) flags |= 1u << 6; // DDR3 on the Lite configuration.
+	// Lite selects SDRAM through the status bit. The standard build
+	// uses the installed-memory notification instead.
+	if (cartridge_ == MisterCartridge::pce && !pce_external_sdram_) flags |= 1u << 6;
 	return spi_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(flags | reset), std::uint16_t(flags >> 16), fast_boot, 0, 0, 0, 0, 0},
 		nullptr, deadline);
 }
@@ -129,7 +183,7 @@ Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline, std::uin
 CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = false;
+	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
 	Error error = spi_.SynchronizeCore(deadline);
 	std::vector<std::uint16_t> request(11), response;
 	request[0] = 0x14;
@@ -154,6 +208,7 @@ CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::
 
 CoreDriverResult MisterCartridgeDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
 {
+	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (cartridge_loaded_) ObserveVideo(spi_, CoreName(), "stop", deadline);
 	cartridge_loaded_ = false;
@@ -170,6 +225,7 @@ CoreDriverResult MisterCartridgeDriver::SetButtons(const CoreDriverContext&, std
 {
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return {Unidentified(), false, {}};
+	if (map && !disc_error_.ok()) return {disc_error_, true, {}};
 	return {spi_.Exchange(kUserIoTarget, {2, map}, nullptr, deadline), true, {}};
 }
 
@@ -250,6 +306,25 @@ Error MisterCartridgeDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, s
 Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
 	std::vector<std::uint8_t>* backup, std::uint64_t deadline)
 {
+	return LoadCartridgeMedia(bytes, backup, deadline, nullptr);
+}
+
+Error MisterCartridgeDriver::OpenRawPceCd(const std::string& path, std::uint32_t size,
+	const std::string& digest, Clock& clock, std::uint64_t deadline, std::vector<std::uint8_t>* bios,
+	std::unique_ptr<MisterPceCd>* disc)
+{
+	return MisterPceCd::OpenRaw(spi_, path, size, digest, clock, deadline, bios, disc);
+}
+
+Error MisterCartridgeDriver::LoadRawPceCd(const std::vector<std::uint8_t>& bios,
+	std::unique_ptr<MisterPceCd> disc, std::vector<std::uint8_t>* backup, std::uint64_t deadline)
+{
+	return LoadCartridgeMedia(bios, backup, deadline, std::move(disc));
+}
+
+Error MisterCartridgeDriver::LoadCartridgeMedia(const std::vector<std::uint8_t>& bytes,
+	std::vector<std::uint8_t>* backup, std::uint64_t deadline, std::unique_ptr<MisterPceCd> disc)
+{
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (!identified_) return Unidentified();
 	if (transfer_failed_) return {ErrorCode::io_failed, "cartridge transfer requires a new session"};
@@ -258,6 +333,11 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	const bool snes = cartridge_ == MisterCartridge::snes;
 	const bool nes = cartridge_ == MisterCartridge::nes;
 	const bool pce = cartridge_ == MisterCartridge::pce;
+	const bool cd = pce && HasPceCdHeader(bytes);
+	if (cd && ((!disc && !IsPceCdMedia(bytes)) || !clock_))
+		return {ErrorCode::invalid_request, "expected a Japanese System Card and complete Mode 1 CD sectors"};
+	const std::size_t rom_offset = cd ? 8 : 0;
+	const std::size_t rom_end = cd ? kPceCdDiscOffset : bytes.size();
 	const bool wide = !nes && cartridge_ != MisterCartridge::master_system;
 	if (backup && (cartridge_ == MisterCartridge::master_system ||
 		backup->size() != (pce ? kPceBackupBytes : nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes))))
@@ -275,26 +355,37 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 		return {ErrorCode::invalid_request, "expected standard NTSC LoROM, with a library binding for 8 KiB battery RAM"};
 	if (nes && !(backup ? IsNesMmc1BatteryCartridge(bytes) : IsNesNromCartridge(bytes)))
 		return {ErrorCode::invalid_request, "expected NTSC iNES NROM or bound NES 2.0 MMC1 with 8 KiB battery RAM"};
-	if (pce && (bytes.size() > kPceMaximumRomBytes || bytes.size() % kPceRomBankBytes != 0))
+	if (pce && !cd && (bytes.size() > kPceMaximumRomBytes || bytes.size() % kPceRomBankBytes != 0))
 		return {ErrorCode::invalid_request, "expected a headerless PC Engine HuCard up to 1 MiB"};
 	// GBC is the first extension in slot 1. The second extension selects DMG.
-	const std::uint16_t index = pce || nes ? 0x40 : (gameboy && !color ? 0x41 : 1);
-	Error error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
+	const std::uint16_t index = cd ? 0 : pce || nes ? 0x40 : (gameboy && !color ? 0x41 : 1);
+	// The full-disc lane uses the board's external SDRAM for the BIOS
+	// and CD expansion RAM. Announce it before loading BIOS bytes.
+	pce_external_sdram_ = pce && bool(disc);
+	Error error;
+	if (pce_external_sdram_) {
+		error = spi_.Exchange(kUserIoTarget, {0x31, 0x8001}, nullptr, deadline);
+		if (error.ok()) error = Status(true, deadline);
+		// Match MiSTer's default audio startup. AFILTER resets the
+		// shell audio pipeline and selects its default coefficients.
+		if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x39, 0}, nullptr, deadline);
+	}
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, index}, nullptr, deadline);
 	// MiSTer identifies SMS slot 1 with the .SMS extension. Its file
 	// port consumes one byte per strobe, while Mega Drive consumes words.
 	if (error.ok() && snes)
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e53, 0x4643}, nullptr, deadline);
 	if (error.ok() && nes)
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e4e, 0x4553}, nullptr, deadline);
-	if (error.ok() && pce)
+	if (error.ok() && pce && !cd)
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e50, 0x4345}, nullptr, deadline);
 	if (error.ok() && cartridge_ == MisterCartridge::master_system)
 		error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e53, 0x4d53}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
 	if (error.ok() && snes) error = spi_.Exchange(kFileIoTarget, SnesUploadHeader(bytes.size(), backup != nullptr), nullptr, deadline);
-	for (std::size_t offset = 0; error.ok() && offset < bytes.size();) {
+	for (std::size_t offset = rom_offset; error.ok() && offset < rom_end;) {
 		std::vector<std::uint16_t> words{0x54};
-		const auto end = std::min(bytes.size(), offset + 4096);
+		const auto end = std::min(rom_end, offset + 4096);
 		words.reserve(1 + (end - offset + (wide ? 1 : 0)) / (wide ? 2 : 1));
 		while (offset < end) {
 			std::uint16_t word = bytes[offset++];
@@ -317,8 +408,24 @@ Error MisterCartridgeDriver::LoadCartridge(const std::vector<std::uint8_t>& byte
 	}
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	if (error.ok() && backup) error = TransferBackup(true, pce ? pce_restore : *backup, deadline);
+	// CD enable is cleared during the BIOS download and latched by the
+	// stock shell's separate nonzero mount notification after file end.
+	if (error.ok() && cd) error = spi_.Exchange(kUserIoTarget, {0x1d, 1, 0, 0, 0}, nullptr, deadline);
+	if (error.ok() && cd) error = spi_.Exchange(kUserIoTarget, {0x1c, 1}, nullptr, deadline);
 	if (error.ok()) ObserveVideo(spi_, CoreName(), "before_release", deadline);
 	if (error.ok()) error = Status(false, deadline);
+	if (error.ok() && cd) {
+		disc_ = std::move(disc);
+		if (!disc_) disc_.reset(new MisterPceCd(spi_, bytes));
+		poll_disc_.store(true);
+		try {
+			disc_thread_ = std::thread(&MisterCartridgeDriver::RunDisc, this);
+		} catch (const std::system_error&) {
+			poll_disc_.store(false);
+			disc_.reset();
+			error = {ErrorCode::io_failed, "could not start PC Engine CD service"};
+		}
+	}
 	cartridge_loaded_ = error.ok();
 	backup_mounted_ = cartridge_loaded_ && backup != nullptr;
 	transfer_failed_ = !error.ok();

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Record software under the D25 claim and apply registered nightly checks."""
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -36,13 +38,20 @@ if software.returncode:
 if not os.environ.get("FES_NIGHTLY_CORE"):
     raise SystemExit("FES_NIGHTLY_CORE is required")
 if os.environ["FES_NIGHTLY_CORE"] == "fes.menu":
-    # The D25 runner's menu lifecycle remains the primary acceptance. Recheck
-    # its loaded package and visible idle MENU with the shared menu adapter.
-    env = dict(os.environ)
-    env.setdefault("C_API", "http://127.0.0.1:19789")
-    env.setdefault("C_VID", "/dev/v4l/by-id/fes-ms2109-hil")
-    subprocess.run([sys.executable, Path(__file__).with_name("nightly-menu-smoke.py")],
-                   env=env, check=True)
+    # D25 loads the candidate as a volatile package. The runner has already
+    # verified its archive, exact active package, HDMI transitions and Stop.
+    package = Path(os.environ["C_PKG"])
+    result = json.loads((out / "menu-result.json").read_bytes())
+    if (result["verdict"], result["kit"], result["head"], result["core_id"],
+            result["package_id"], result["package"]) != (
+            "PASS", "D25", os.environ["C_HEAD"], "fes.menu", package.stem, str(package)):
+        raise SystemExit("DE25 MENU lifecycle evidence does not match the candidate")
+    with package.open("rb") as stream:
+        archive_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    if archive_sha256 != os.environ["C_PKG_SHA256"]:
+        raise SystemExit("DE25 MENU archive differs from the verified package")
+    result["archive_sha256"] = archive_sha256
+    (out / "menu-result.json").write_text(json.dumps(result, sort_keys=True) + "\n")
 checker = os.environ.get("FES_NIGHTLY_CHECKER")
 if checker:
     frames = sorted((out / "fr").glob("05-boot-*.png"))

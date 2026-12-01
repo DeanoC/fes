@@ -10,6 +10,18 @@ func MediaStreamInterface() RuntimeContract {
 
 const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMaxBytes)
 
+const PceCDPlatform System = "pcecd"
+const PceCDMaxBytes int64 = 900 << 20
+
+// StreamTransportLimit admits larger, content-bound streams at the wire
+// boundary. The active package independently controls its actual capacity.
+func (b DevelopmentMediaBinding) StreamTransportLimit() int64 {
+	if b.GameID != "" {
+		return PceCDMaxBytes
+	}
+	return MaxMediaStreamBytes
+}
+
 const maxLargeCartridgeStreamBytes int64 = 4 << 20
 
 type MediaStreamCapability struct {
@@ -20,9 +32,20 @@ type MediaStreamCapability struct {
 }
 
 func (c *MediaStreamCapability) Valid() bool {
+	return c.validWithin(MaxMediaStreamBytes)
+}
+
+func (c *MediaStreamCapability) ValidForProfile(profile string) bool {
+	if profile == "mister-pce-v1" {
+		return c.validWithin(PceCDMaxBytes)
+	}
+	return c.Valid()
+}
+
+func (c *MediaStreamCapability) validWithin(maximum int64) bool {
 	return c != nil && c.Interface == MediaStreamInterface() &&
 		c.MinBytes == generated.FesSimpleComputerMediaStreamMinBytes &&
-		c.MaxBytes >= generated.FesSimpleComputerMediaStreamGuaranteedMaxBytes && c.MaxBytes <= generated.FesSimpleComputerMediaStreamMaxBytes &&
+		c.MaxBytes >= generated.FesSimpleComputerMediaStreamGuaranteedMaxBytes && int64(c.MaxBytes) <= maximum &&
 		c.ChunkBytes == generated.FesSimpleComputerMediaStreamChunkMaxBytes
 }
 
@@ -35,14 +58,16 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 	}
 	c := s.CorePackage.MediaStream
 	maxBytes := int64(c.MaxBytes)
-	if declaredMax := mediaStreamProfileMaximum(s.CorePackage.ProgrammingProfile); maxBytes > declaredMax {
-		maxBytes = declaredMax
+	declaredMax := mediaStreamProfileMaximum(s.CorePackage.ProgrammingProfile)
+	if s.CorePackage.ProgrammingProfile == "mister-pce-v1" && b.GameID != "" {
+		declaredMax = PceCDMaxBytes
 	}
-	return size >= int64(c.MinBytes) && size <= maxBytes
+	maxBytes = min(maxBytes, declaredMax)
+	return size >= int64(c.MinBytes) && size <= maxBytes && size <= b.StreamTransportLimit()
 }
 
 func MediaStreamCapable(p *CorePackageStatus) bool {
-	if !DevelopmentMediaCapable(p) || !p.MediaStream.Valid() {
+	if !DevelopmentMediaCapable(p) || !p.MediaStream.ValidForProfile(p.ProgrammingProfile) {
 		return false
 	}
 	for _, i := range p.ActiveInterfaces {

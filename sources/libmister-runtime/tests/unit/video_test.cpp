@@ -47,6 +47,18 @@ void TestApplicationAudioPolicyAndFailureOrdering()
 			assert(calls[i].value == 0x11);
 	assert(video.BringUpCustom(kDeadline, true).error.ok());
 	assert(calls.back().address == 0x44 && calls.back().value == 0x79);
+	Fixture stock;
+	FixedVideoBringup mister_video(stock.i2c, stock.clock, stock.log, Menu720p60Recipe());
+	assert(mister_video.BringUpMister(kDeadline).error.ok());
+	unsigned stock_audio_settings = 0;
+	for (const auto& call : stock.i2c.calls) {
+		if (call.type != Type::write) continue;
+		if (call.address == 0x0a) { assert(call.value == 0x00); ++stock_audio_settings; }
+		if (call.address == 0x0b) { assert(call.value == 0x0e); ++stock_audio_settings; }
+		if (call.address == 0x0c) { assert(call.value == 0x04); ++stock_audio_settings; }
+	}
+	assert(stock_audio_settings == 3);
+	assert(stock.i2c.calls.back().address == 0x44 && stock.i2c.calls.back().value == 0x79);
 	// Every setup write failure is bounded; none enables sample packets.
 	const auto init_count = Menu720p60Recipe().adv_initialization.size();
 	for (std::size_t i = 0; i < adv7513::ApplicationAudio48k().size(); ++i) {

@@ -1,0 +1,6 @@
+{"event": "read", "path": "cores/fes-common/rtl/fes_native_video_cart.v"}
+{"event": "read", "path": "cores/fes-common/rtl/fes_native_video.v"}
+{"event": "read", "path": "cores/fes-common/generated/fes_native_video.vh"}
+{"event": "read", "path": "cores/fes-common/rtl/coleco_video_dpram.v"}
+{"event": "read", "path": "scripts/nextpnr_lease.py"}
+{"event": "read", "path": "scripts/nextpnr_lease.py"}

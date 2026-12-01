@@ -1536,7 +1536,7 @@ field makes the core issue sixteen byte-wide sector requests during restore
 and backup. Stop requests backup before replacing the core with MENU. The
 runtime publishes the SRAM under the library game and ROM digest.
 
-### DE10-Nano MiSTer PC Engine HuCard trial
+### DE10-Nano MiSTer PC Engine
 
 The `mister-pce-v1` profile pins the upstream TurboGrafx16_20260603 RBF.
 The driver advertises zero external SDRAM and selects the core's DDR3
@@ -1548,3 +1548,26 @@ The stock core requests internal BRAM and Memory Base 128 on load, so the
 runtime supplies the 2 KiB BRAM followed by an erased extension. Memory
 Base 128 is disabled. On Stop the core exports only the four internal
 BRAM sectors. The runtime publishes that record before reloading MENU.
+
+Bound library launches also accept a raw `FESPCD2` disc stream up to
+900 MiB, including its track table and local headerless 256 KiB Japanese
+System Card. The host builds that stream from the CUE and its BIN files.
+The runtime checks the track bounds and media digest, retains the staged
+file, selects external SDRAM for the raw-disc session, loads the System
+Card through the word-wide download slot and signals disc presence.
+
+The session worker answers the stock shell's CD requests, including directory,
+sense and subchannel queries. READ(6) extracts the 2048-byte payload from
+2352-byte Mode 1 sectors. The worker sends raw-disc data one sector at a
+time and waits for FIFO drain with a bounded final wait. Play and pause
+commands drive stereo CDDA and subcode delivery at 75 sectors per second.
+The driver requests low-priority real-time scheduling for raw discs and
+sets the worker's CPU affinity away from the DE10 device interrupts. The
+stock HDMI I²S settings feed the transmitter.
+
+The cooked `FESPCD1` diagnostic stream uses the same profile with onboard
+DDR3. Its envelope contains the local System Card and a single 2048-byte
+Mode 1 track within the 1 MiB limit. It uses up to two-sector bursts.
+Cartridge, pad, backup and CD traffic serialize on the same port. Stop
+joins the drive worker and releases the retained file before FPGA
+reconfiguration to MENU.
