@@ -84,6 +84,9 @@ gdrom-read-test: bios-lpddr4-model
 	python3 gdrom_read_test.py "$(BUILD)" "$(CROSS_COMPILE)nm"
 
 GDROM_ISO_TOOL ?= genisoimage
+# The retail BIOS needs nearly 7 billion cycles before the diagnostic draws.
+# Allow time for a larger application transfer, KOS startup and two renders.
+gdrom-app-boot-test: GDROM_BOOT_CYCLES ?= 8000000000
 GDROM_BOOT_CYCLES ?= 7000000000
 .PHONY: gdrom-boot-test gdrom-app-boot-test
 # Use the same date for the simulated AICA clock and diagnostic flash.
