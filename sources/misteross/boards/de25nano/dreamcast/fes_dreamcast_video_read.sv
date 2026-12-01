@@ -7,7 +7,7 @@ module fes_dreamcast_video_read (
     output logic guest_ready, guest_response_valid,
     input  logic video_read,
     input  logic [22:4] video_address,
-    input  logic [6:0] video_beats_after_first,
+    input  logic [7:0] video_beats_after_first,
     output logic video_ready, video_fault,
     output logic [127:0] video_pixels,
     output logic [24:0] memory_address,
@@ -27,7 +27,7 @@ module fes_dreamcast_video_read (
     // Cap each turn at eight beats and end before the next 256-byte
     // boundary. A burst therefore cannot straddle a 4 KiB AXI boundary.
     wire [2:0] block_end = ~video_address[6:4];
-    wire [2:0] video_burst = video_beats_after_first < {4'b0, block_end} ?
+    wire [2:0] video_burst = video_beats_after_first < {5'b0, block_end} ?
                               video_beats_after_first[2:0] : block_end;
 
     assign memory_address = address;

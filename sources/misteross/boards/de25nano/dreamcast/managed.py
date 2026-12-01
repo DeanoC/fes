@@ -47,7 +47,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     if gdrom:
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     if live_video:
-        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-720p-v1"
+        fields["parameters"]["dreamcast_video"] = "bank-b-rgb565-xrgb8888-720p-v2"
     return encode_build_record(with_identities(fields, root=ROOT))
 
 

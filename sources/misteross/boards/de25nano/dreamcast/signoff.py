@@ -64,7 +64,7 @@ GDROM_WRAPPERS = {
 }
 
 LIVE_VIDEO_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '8ebe850d63e4104c42926e882c9a3e0132909e0118951017c31054a68f198a26',
+    'dreamcast/de25nano_dreamcast.sv': 'f78ea84509f7baea495654bc7df6edfa7aed3f13e42f15ea7ac65f09b5e77a52',
 }
 
 ROWS = (
@@ -248,7 +248,7 @@ def bindings(directory):
     project = directory / 'combined/hps/project'
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
-    live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-720p-v1'
+    live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2'
     sources = SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {})
     for name, expected in sources.items():
         path = project / name

@@ -390,7 +390,7 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         text += """\
     wire video_read, video_ready, video_fault;
     wire [22:4] video_address;
-    wire [6:0] video_beats_after_first;
+    wire [7:0] video_beats_after_first;
     wire [127:0] video_pixels;
     wire video_memory_reset = !fabric_reset_n || !controller_sync[1];
 """
