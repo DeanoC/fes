@@ -738,6 +738,13 @@ draws horizontal red, green and blue bands directly into the 32-bit VRAM
 aperture. The probe checks all 307,200 pixels in LPDDR4 and saves their
 little-endian RGB565 values in `gdrom-boot.rgb565`.
 
+For a general GDI application, set `BIOS_GDROM_IMAGE` to its descriptor and
+`BIOS_APP_BINARY` to its flat executable. The probe compares the loaded
+bytes in work RAM when the SH-4 first retires at `0x8c010000`, then continues
+running the application. Set `BIOS_FRAMES=0` to run past the BIOS frames.
+The generated disc bootstrap hands off with R15 at the top of 16 MiB RAM
+so the application's startup code can disable operand-cache RAM safely.
+
 Add `BIOS_BOARD_GDROM=1` to either GDI test to stage the firmware through
 the DE25 loader and route the CPU task file, G2 accesses, G1 DMA and
 interrupts through the board mailbox. The simulator runs the same polling

@@ -669,10 +669,16 @@ int main(int argc, char** argv) {
     gdrom.trace(std::getenv("BIOS_GDROM_TRACE") != nullptr);
 #endif
     std::vector<uint8_t> expected_payload;
-    if (const char* path = std::getenv("BIOS_BOOT_PAYLOAD")) {
+    const char* app_binary = std::getenv("BIOS_APP_BINARY");
+    const char* diagnostic_binary = std::getenv("BIOS_BOOT_PAYLOAD");
+    if (app_binary && diagnostic_binary) {
+        std::fputs("Select one executable to verify at boot\n", stderr);
+        return 2;
+    }
+    if (const char* path = app_binary ? app_binary : diagnostic_binary) {
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         const auto payload_size = file.tellg();
-        if (payload_size <= 0 || payload_size > 0x30000)
+        if (payload_size <= 0 || payload_size > (app_binary ? ram_capacity - 0x10000 : 0x30000))
             return 2;
         expected_payload.resize(static_cast<size_t>(payload_size));
         file.seekg(0);
@@ -684,9 +690,17 @@ int main(int argc, char** argv) {
     bool payload_entered = false;
     const auto check_payload_entry = [&](uint32_t pc) {
         if (!payload_entered && !expected_payload.empty() && (pc & physical_mask) == ram_base + 0x10000) {
+            if (app_binary) {
+                if (!std::equal(expected_payload.begin(), expected_payload.end(), ram.begin() + 0x10000)) {
+                    std::fputs("Disc application differs from the expected binary at entry\n", stderr);
+                    return false;
+                }
+                std::printf("Verified %zu application bytes at entry %08" PRIx32 "\n", expected_payload.size(), pc);
+            }
             payload_entered = true;
-            std::printf("Diagnostic payload entry at %08" PRIx32 "\n", pc);
+            if (diagnostic_binary) std::printf("Diagnostic payload entry at %08" PRIx32 "\n", pc);
         }
+        return true;
     };
     BiosMaplePad pad(std::getenv("BIOS_MAPLE_BUTTONS"));
     OfflineModem modem;
@@ -808,7 +822,7 @@ int main(int argc, char** argv) {
         if (cpu.retired) {
             ++retired;
             last_retired = cpu.retired_pc;
-            check_payload_entry(last_retired);
+            if (!check_payload_entry(last_retired)) return 3;
         }
         cpu.cpu_clk = 0;
 #endif
@@ -980,7 +994,7 @@ int main(int argc, char** argv) {
         }
         payload_marker = axi_vram.payload_marker;
 #endif
-        if (payload_marker && !expected_payload.empty()) {
+        if (payload_marker && diagnostic_binary) {
             if (!payload_entered || !std::equal(expected_payload.begin(), expected_payload.end(), ram.begin() + 0x10000)) {
                 std::puts("Diagnostic disc payload entry or RAM byte verification failed");
                 return 3;
@@ -1020,7 +1034,7 @@ int main(int argc, char** argv) {
         if (cpu.retired) {
             ++retired;
             last_retired = cpu.retired_pc;
-            check_payload_entry(last_retired);
+            if (!check_payload_entry(last_retired)) return 3;
         }
         if (cpu.fault) {
             std::printf("Diagnostic fault %u at %08" PRIx32 "\n", unsigned(cpu.fault), cpu.fault_pc);
