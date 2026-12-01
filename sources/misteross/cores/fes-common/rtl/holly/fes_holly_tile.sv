@@ -1,6 +1,6 @@
 // One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
 module fes_holly_tile #(parameter bit BLENDING = 0) (
-    input  logic               clk, reset,
+    input  logic               clk, reset, dither,
     input  logic               cmd_valid,
     output logic               cmd_ready,
     input  logic [1:0]         cmd_op,
@@ -51,8 +51,21 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     if (BLENDING) begin : alpha_blending
         logic [31:0] source_argb, blended;
         logic [8:0] source_factor, destination_factor;
-        assign pixel_color = {tile_read[23:19], tile_read[15:10], tile_read[7:3]};
-        assign write_color = state == BLEND_WRITE ? blended :
+        // Top-down framebuffer coordinates. A tile spans eight whole dither periods.
+        localparam logic [3:0] THRESHOLD [16] = '{
+            5, 13, 7, 15, 9, 1, 11, 3, 6, 14, 4, 12, 10, 2, 8, 0
+        };
+        logic [3:0] threshold;
+        logic [8:0] red, green, blue;
+        assign threshold = dither ? THRESHOLD[{address[6:5],address[1:0]}] : 0;
+        assign red   = {1'b0,tile_read[23:16]} + 9'(threshold[3:1]);
+        assign green = {1'b0,tile_read[15:8]}  + 9'(threshold[3:2]);
+        assign blue  = {1'b0,tile_read[7:0]}   + 9'(threshold[3:1]);
+        assign pixel_color = {red[8] ? 5'h1f : red[7:3], green[8] ? 6'h3f : green[7:2],
+                              blue[8] ? 5'h1f : blue[7:3]};
+        logic unused_bits;
+        assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
+        assign write_color = state == BLEND_WRITE ? blended : state == DEPTH_TEST ? source_argb :
                              {8'hff, color[15:11], color[15:13],
                               color[10:5], color[10:9], color[4:0], color[4:2]};
         assign source_factor = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
@@ -73,7 +86,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
         end
     end else begin : opaque_only
         logic unused;
-        assign unused = &{1'b0, cmd_blend, cmd_argb};
+        assign unused = &{1'b0, cmd_blend, cmd_argb, dither};
         assign pixel_color = tile_read[15:0];
         assign write_color = color;
         assign blend = 0;

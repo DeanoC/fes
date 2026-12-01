@@ -53,6 +53,7 @@ module fes_holly_frame #(
     logic [26:0] background_tag, pending_background_tag;
     logic [23:0] background_depth, pending_background_depth;
     logic [2:0] submit_context;
+    logic dither, pending_dither;
     logic feed_presort, pending_feed_presort;
     logic six_words,pending_six,continuation,continue_pending;
     logic strip_valid, strip_ready, textured, bin_idle, bin_fault, bin_valid, bin_write;
@@ -130,7 +131,7 @@ module fes_holly_frame #(
     assign tile_pixel_ready = state == OUTPUT_PIXEL && frame_ready;
 
     fes_holly_opaque #(.TEXTURES(1)) raster (
-        .clk, .reset, .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
+        .clk, .reset, .dither(pending_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[183:168] : 16'd0),
         .clear_depth(24'd0), .cmd_depth_equal(stored[184]),
         .tri_x(local_x16), .tri_y(local_y16), .tri_depth(stored[167:96]),
@@ -150,6 +151,7 @@ module fes_holly_frame #(
             continue_pending <= 0;
             six_words <= 0;
             feed_presort <= 0;
+            dither <= 0;
             background_tag <= 0;
             background_depth <= 0;
             frame_fault <= 0;
@@ -157,6 +159,7 @@ module fes_holly_frame #(
         end else begin
             if (reg_valid) case (reg_word)
                 7'h0b: region_base <= reg_data[22:0];
+                7'h12: dither <= reg_data[3] && reg_data[2:0] == 1;
                 7'h1f: six_words <= reg_data[21];
                 7'h22: background_depth <= 24'(fes_holly_coords::scaled(reg_data,16));
                 7'h23: background_tag <= reg_data[26:0];
@@ -178,6 +181,7 @@ module fes_holly_frame #(
                 pending_background_depth <= background_depth;
                 pending_six <= six_words;
                 pending_feed_presort <= feed_presort;
+                pending_dither <= dither;
             end
             if (reset_lists) begin
                 init_pending <= 0;

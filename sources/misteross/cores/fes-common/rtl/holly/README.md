@@ -40,7 +40,9 @@ Each cleared region draws the background at the programmed reciprocal depth
 before traversing its object lists. The BIOS menu uses Gouraud shading to
 interpolate between the light top edge and the blue bottom edge.
 
-Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
+The tile store retains eight bits per channel through opaque shading and translucent blending.
+At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
+STARTRENDER latches this setting for the frame. The TA accepts
 flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
 twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs

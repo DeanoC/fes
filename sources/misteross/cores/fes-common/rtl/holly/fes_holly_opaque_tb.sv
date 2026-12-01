@@ -1,4 +1,5 @@
 module fes_holly_opaque_tb;
+    logic dither = 0;
     logic clk = 0;
     always #2.5ns clk <= !clk;
     logic reset = 1, cmd_valid = 0, pixel_ready = 0;

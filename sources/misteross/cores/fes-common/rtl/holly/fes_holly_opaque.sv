@@ -1,6 +1,6 @@
 // Tile commands and one triangle at a time.
 module fes_holly_opaque #(parameter bit TEXTURES = 0) (
-    input  logic clk, reset,
+    input  logic clk, reset, dither,
     input  logic cmd_valid,
     output logic cmd_ready,
     input  logic [1:0] cmd_op,
@@ -36,7 +36,6 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic blend_untextured;
     logic [34:0] triangle_area;
     logic gouraud, rgb_valid;
-    logic [15:0] rgb565;
     logic fragment_ready, shaded_valid, textured, texture_busy, texture_input_ready;
     logic [4:0] shaded_x, shaded_y;
     logic [23:0] shaded_depth;
@@ -114,7 +113,6 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         assign blend_untextured = !textured && active_material[64];
         assign gouraud = !textured && active_material[62];
         assign rgb_valid = step == 8;
-        assign rgb565 = {channel[2][7:3], channel[1][7:2], channel[0][7:3]};
         always_ff @(posedge clk) begin
             if (submit_triangle) begin
                 other_colors <= tri_argb;
@@ -166,16 +164,16 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic unused;
         assign unused = &{1'b0, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word};
-        assign {untextured_argb, blend_untextured, gouraud, rgb_valid, rgb565, textured, shaded_valid, shaded_color, texture_valid, texture_address,
+        assign {untextured_argb, blend_untextured, gouraud, rgb_valid, textured, shaded_valid, shaded_color, texture_valid, texture_address,
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
     end
 
     fes_holly_tile #(.BLENDING(TEXTURES)) tile_buffer (
-        .clk, .reset, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
+        .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? TRIANGLE : cmd_op),
         .cmd_x(draw ? (textured ? shaded_x : fragment_x) : cmd_x),
         .cmd_y(draw ? (textured ? shaded_y : fragment_y) : cmd_y),
-        .cmd_color(draw ? (gouraud ? rgb565 : triangle_color) : cmd_color),
+        .cmd_color(draw ? triangle_color : cmd_color),
         .cmd_depth_equal(draw && triangle_depth_equal),
         .cmd_blend(draw && (textured || blend_untextured)),
         .cmd_argb(textured ? shaded_color : untextured_argb),

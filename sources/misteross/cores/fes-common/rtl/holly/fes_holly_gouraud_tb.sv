@@ -58,17 +58,13 @@ module fes_holly_gouraud_tb;
                 // The background spans 480 lines, sampled at pixel centers.
                 red = 239 - y/2;
                 blue = y/2;
-                expected = {5'(red >> 3), 6'd0, 5'(blue >> 3)};
+                green = 0;
                 if (x >= 0 && x < 32 && y < 16) begin
                     red = 17 + 6*x + 3;
                     green = 13 + 12*y + 6;
                     blue = 235 - 3*x - 6*y - 5;
                     begin
                         int alpha;
-                        // Opaque RGB565 expands in tile RAM before blending.
-                        red = (red & 'hf8) | (red >> 5);
-                        green = (green & 'hfc) | (green >> 6);
-                        blue = (blue & 'hf8) | (blue >> 5);
                         if (x < 16) begin
                             alpha = 16 + 8*x + 4*y + 6;
                             red = ((220-8*x)*alpha)/256 + (red*(256-alpha))/256;
@@ -84,7 +80,19 @@ module fes_holly_gouraud_tb;
                             blue = (int'(flat_argb[7:0])*alpha)/256 + (blue*(256-alpha))/256;
                         end
                     end
-                    expected = {5'(red >> 3), 6'(green >> 2), 5'(blue >> 3)};
+                end
+                begin
+                    int threshold;
+                    // Independent MSB-first Bayer construction for top-down rows.
+                    threshold = 8 * int'(frame_x[0] != frame_y[0]) +
+                                4 * int'(!frame_y[0]) + 2 * int'(frame_x[1] != frame_y[1]) +
+                                int'(!frame_y[1]);
+                    red += threshold / 2;
+                    green += threshold / 4;
+                    blue += threshold / 2;
+                    expected = {red > 255 ? 5'h1f : 5'(red >> 3),
+                                green > 255 ? 6'h3f : 6'(green >> 2),
+                                blue > 255 ? 5'h1f : 5'(blue >> 3)};
                 end
                 assert (frame_color == expected)
                     else $fatal(1, "(%d,%d) got %h expected %h", frame_x, frame_y, frame_color, expected);
@@ -140,9 +148,11 @@ module fes_holly_gouraud_tb;
         packet('{32'he0000000, 32'h42000000, 32'h41800000, 32'h3f800000, 0, 0, 32'h4080e020, 0});
         packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800000, 0, 0, 32'hc0105090, 0});
         packet('{default:0});
+        reg_write('h12,9);
         start = 1;
         @(negedge clk);
         start = 0;
+        reg_write('h12,1); // Current frame keeps its latched dither setting.
         wait (frame_done);
         @(negedge clk);
         assert (progress == 4 && lists == 2 && primitive_count == 6 && written == 2048);
