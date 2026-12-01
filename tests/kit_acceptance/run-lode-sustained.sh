@@ -9,7 +9,8 @@ import sys
 
 path, kit = sys.argv[1:]
 manifest = json.loads(Path(path).read_bytes())
-bundle = manifest['kit_sw_by_kit'][kit][0]
+kit_bundles = manifest.get('kit_sw_by_kit') or {}
+bundle = kit_bundles[kit][0] if kit in kit_bundles else manifest['kit_sw']
 image = manifest['image_good']
 if not all(re.fullmatch(r'[0-9a-f]{64}', value) for value in (bundle, image)):
     raise SystemExit('invalid current kit baseline')
