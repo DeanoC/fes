@@ -92,7 +92,8 @@ class Guest:
         self.serial_path, self.qmp_path = base / "serial", base / "qmp"
         self.log = bytearray()
         self.console = (self.directory / "console.log").open("wb")
-        self.process = self.serial = self.qmp = self.qmp_stream = None
+        self.process = self.serial = self.qmp = None
+        self.qmp_ready = False
         self.qmp_buffer = bytearray()
         self.stderr = (self.directory / "qemu.log").open("wb")
         self.started = time.monotonic()
@@ -135,14 +136,12 @@ class Guest:
             # wait=on holds CPU startup until this socket is attached, retaining
             # the first guest log byte without a competing serial reader.
             self.serial = self.connect(self.serial_path)
+            self.serial.setblocking(False)
             self.qmp = self.connect(self.qmp_path)
             self.qmp.settimeout(5)
-            self.qmp_stream = self.qmp.makefile("rwb", buffering=0)
-            greeting = json.loads(self.qmp_stream.readline())
-            if "QMP" not in greeting:
-                raise RuntimeError("missing QMP greeting")
+            self._read_qmp_greeting(timeout=10)
             self.execute("qmp_capabilities")
-            self.serial.setblocking(False)
+            self.qmp_ready = True
         except BaseException:
             self.close()
             raise
@@ -164,6 +163,34 @@ class Guest:
     @property
     def text(self):
         return self.log.decode(errors="replace")
+
+    def _read_qmp_greeting(self, timeout=10):
+        deadline = time.monotonic() + timeout
+        while True:
+            while b"\n" in self.qmp_buffer:
+                line, _, remaining = self.qmp_buffer.partition(b"\n")
+                self.qmp_buffer = bytearray(remaining)
+                message = json.loads(line)
+                if "QMP" in message:
+                    return message
+                if "event" in message:
+                    continue
+                raise RuntimeError(f"unexpected QMP greeting message: {message!r}")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"QMP greeting timed out after {timeout} seconds")
+            with selectors.DefaultSelector() as selector:
+                selector.register(self.qmp, selectors.EVENT_READ, "qmp")
+                selector.register(self.serial, selectors.EVENT_READ, "serial")
+                ready = selector.select(remaining)
+            for key, _ in ready:
+                if key.data == "serial":
+                    self.pump(0)
+                else:
+                    data = self.qmp.recv(65536)
+                    if not data:
+                        raise RuntimeError("QMP disconnected before greeting")
+                    self.qmp_buffer.extend(data)
 
     def execute(self, command, arguments=None):
         request = {"execute": command}
@@ -278,7 +305,7 @@ class Guest:
     def close(self):
         if self.process is not None and self.process.poll() is None:
             try:
-                if self.qmp_stream is not None:
+                if self.qmp_ready:
                     self.execute("quit")
             except (OSError, RuntimeError):
                 pass
@@ -300,9 +327,8 @@ class Guest:
                         break
                     self.log.extend(data)
             self.serial.close()
-        for stream in (self.qmp_stream, self.qmp):
-            if stream is not None:
-                stream.close()
+        if self.qmp is not None:
+            self.qmp.close()
         self.stderr.close()
         self.console.close()
         (self.directory / "console.log").write_bytes(self.log)
@@ -312,7 +338,7 @@ class Guest:
         return self
 
     def __exit__(self, exception_type, *_):
-        if exception_type is not None and self.qmp_stream is not None:
+        if exception_type is not None and self.qmp_ready:
             with contextlib.suppress(OSError, RuntimeError, ValueError):
                 self.screenshot("failure")
         self.close()
