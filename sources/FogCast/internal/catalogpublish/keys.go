@@ -33,6 +33,15 @@ func GenerateKeyPair(privatePath, publicPath string, force bool) (KeyInfo, error
 		return KeyInfo{}, errors.New("catalogpublish: private key path is required")
 	}
 	pubPath := strings.TrimSpace(publicPath)
+	if pubPath != "" {
+		same, err := sameKeyTarget(privPath, pubPath)
+		if err != nil {
+			return KeyInfo{}, err
+		}
+		if same {
+			return KeyInfo{}, errors.New("catalogpublish: private and public key paths must be distinct")
+		}
+	}
 	if !force {
 		if err := ensureNotExists(privPath); err != nil {
 			return KeyInfo{}, err
@@ -145,6 +154,53 @@ func LoadPublicKey(spec string) (ed25519.PublicKey, error) {
 		return nil, errors.New("catalogpublish: unsupported public key format")
 	}
 	return ed25519.PublicKey(raw), nil
+}
+
+func sameKeyTarget(a, b string) (bool, error) {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	if errA == nil && errB == nil && os.SameFile(infoA, infoB) {
+		return true, nil
+	}
+	resA, err := resolveComparablePath(a)
+	if err != nil {
+		return false, err
+	}
+	resB, err := resolveComparablePath(b)
+	if err != nil {
+		return false, err
+	}
+	return resA == resB, nil
+}
+
+func resolveComparablePath(p string) (string, error) {
+	abs, err := filepath.Abs(filepath.Clean(p))
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	// Resolve symlinks along the nearest existing ancestor when the leaf does not exist yet.
+	dir := abs
+	var tail []string
+	for {
+		parent := filepath.Dir(dir)
+		tail = append(tail, filepath.Base(dir))
+		if parent == dir {
+			break
+		}
+		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
+			parts := make([]string, 0, len(tail)+1)
+			parts = append(parts, resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Join(parts...), nil
+		}
+		dir = parent
+	}
+	return abs, nil
 }
 
 func ensureNotExists(path string) error {

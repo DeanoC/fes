@@ -5195,10 +5195,12 @@ files.
 archives plus companion `video_parts` (`AdmitFactoryVideoPart`), verify
 `mister-rbf-recipe` `.rbf` hashes via `WrapMiSTerRBF`, export/validate room
 packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
-preserving `.toml`/`.json` extensions), inspect `fes-kit-bundle` archives
-(`software.InspectBundle`), stage content-addressed `blobs/sha256/<ab>/<hash>`
-files before publishing canonical `index.json`, and sign/verify with Ed25519
-(`index.json.sig` via `corecatalog.SignIndexV2`/`VerifyIndexV2`).
+preserving `.toml`/`.json` extensions), snapshot and inspect streamed
+`fes-kit-bundle` archives (`software.InspectBundle`) and OS images in a single
+pass before signing, stage content-addressed `blobs/sha256/<ab>/<hash>` files
+first, and atomically publish canonical `index.json` + Ed25519 `index.json.sig`
+(`corecatalog.SignIndexV2`/`VerifyIndexV2`) as one generation via a directory
+symlink swap.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),

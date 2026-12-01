@@ -847,3 +847,181 @@ file = "ok.toml"
 		}
 	})
 }
+
+func TestGenerateKeyPairRejectsSameOrSymlinkedPaths(t *testing.T) {
+	work := t.TempDir()
+	priv := filepath.Join(work, "keys", "publisher.pem")
+	if _, err := GenerateKeyPair(priv, priv, false); err == nil {
+		t.Fatal("expected error when private and public paths are identical")
+	}
+
+	aliasDir := filepath.Join(work, "keys-alias")
+	if err := os.MkdirAll(filepath.Join(work, "keys"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(work, "keys"), aliasDir); err != nil {
+		t.Fatal(err)
+	}
+	aliasPub := filepath.Join(aliasDir, "publisher.pem")
+	if _, err := GenerateKeyPair(priv, aliasPub, true); err == nil {
+		t.Fatal("expected error when private and public paths alias through symlink")
+	}
+	if _, err := os.Lstat(priv); !os.IsNotExist(err) {
+		t.Fatalf("must not write anything on aliased key error, got err=%v", err)
+	}
+}
+
+func TestPublishGenerationSwapAndNonSymlinkRejection(t *testing.T) {
+	ctx := context.Background()
+	work := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+
+	if err := os.WriteFile(filepath.Join(work, "amber.toml"), []byte("name = \"Amber\"\naccent = \"#ffb830\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specPath := filepath.Join(work, "spec.toml")
+	if err := os.WriteFile(specPath, []byte(`publisher_id = "org.fes.test"
+channel = "stable"
+
+[[themes]]
+id = "amber"
+author = "FES"
+version = "1.0.0"
+file = "amber.toml"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	feedDir := filepath.Join(work, "feed")
+	res1, err := Publish(ctx, PublishOptions{
+		SpecPath:    specPath,
+		OutputDir:   feedDir,
+		PrivateKey:  priv,
+		PublishedAt: "2026-12-01T00:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("Publish(gen1): %v", err)
+	}
+	target1, err := os.Readlink(feedDir)
+	if err != nil {
+		t.Fatalf("expected %s to be a generation symlink: %v", feedDir, err)
+	}
+
+	res2, err := Publish(ctx, PublishOptions{
+		SpecPath:    specPath,
+		OutputDir:   feedDir,
+		PrivateKey:  priv,
+		PublishedAt: "2026-12-01T01:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("Publish(gen2): %v", err)
+	}
+	target2, err := os.Readlink(feedDir)
+	if err != nil {
+		t.Fatalf("Readlink(gen2): %v", err)
+	}
+	if target1 == target2 || res2.BlobsWritten != 0 || res2.BlobsReused != 1 {
+		t.Fatalf("expected atomic generation swap reusing blob: target1=%q target2=%q written=%d reused=%d",
+			target1, target2, res2.BlobsWritten, res2.BlobsReused)
+	}
+	if _, err := Verify(ctx, VerifyOptions{Dir: feedDir, PublicKey: pub, Channel: "stable", CheckBlobs: true}); err != nil {
+		t.Fatalf("Verify after generation swap: %v", err)
+	}
+
+	plainDir := filepath.Join(work, "plain-dir")
+	if err := os.MkdirAll(plainDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Publish(ctx, PublishOptions{
+		SpecPath:    specPath,
+		OutputDir:   plainDir,
+		PrivateKey:  priv,
+		PublishedAt: "2026-12-01T00:00:00Z",
+	}); err == nil || !strings.Contains(err.Error(), "non-symlink") {
+		t.Fatalf("expected non-symlink output error, got %v", err)
+	}
+	_ = res1
+}
+
+func TestVerifyRejectsAliasedURLWithConflictingMetadata(t *testing.T) {
+	ctx := context.Background()
+	work := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+
+	blobData := []byte("name = \"A\"\n")
+	sum := sha256.Sum256(blobData)
+	shaHex := hex.EncodeToString(sum[:])
+	relURL := "blobs/sha256/" + shaHex[:2] + "/" + shaHex + ".toml"
+
+	feedDir := filepath.Join(work, "feed")
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(feedDir, filepath.FromSlash(relURL))), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(feedDir, filepath.FromSlash(relURL)), blobData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	idx := corecatalog.IndexV2{
+		SchemaVersion: corecatalog.SchemaVersionV2,
+		PublisherID:   "org.fes.test",
+		Channel:       "stable",
+		PublishedAt:   "2026-12-01T00:00:00Z",
+		Cores:         []corecatalog.CoreV2{},
+		Rooms:         []corecatalog.RoomV2{},
+		Themes: []corecatalog.ThemeV2{
+			{
+				ID:       "theme-a",
+				Title:    "Theme A",
+				Author:   "FES",
+				Version:  "1.0.0",
+				MinUIAPI: 1,
+				URL:      relURL,
+				SHA256:   shaHex,
+				Size:     int64(len(blobData)),
+			},
+			{
+				ID:       "theme-b",
+				Title:    "Theme B",
+				Author:   "FES",
+				Version:  "1.0.0",
+				MinUIAPI: 1,
+				URL:      relURL,
+				SHA256:   strings.Repeat("0", 64),
+				Size:     int64(len(blobData)),
+			},
+		},
+		KitSoftware: []corecatalog.SoftwareV2{},
+		OSImages:    []corecatalog.OSImageV2{},
+	}
+	raw, err := json.Marshal(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := corecatalog.CanonicalizeIndexV2(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := corecatalog.SignIndexV2(canonical, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(feedDir, "index.json"), canonical, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(feedDir, "index.json.sig"), []byte(sig+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Verify(ctx, VerifyOptions{Dir: feedDir, PublicKey: pub, CheckBlobs: true}); err == nil || !strings.Contains(err.Error(), "conflicting") {
+		t.Fatalf("expected conflicting metadata error on aliased URL, got %v", err)
+	}
+}
+

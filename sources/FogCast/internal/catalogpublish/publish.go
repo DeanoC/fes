@@ -105,9 +105,9 @@ func Publish(ctx context.Context, opts PublishOptions) (PublishResult, error) {
 	if len(opts.PrivateKey) != ed25519.PrivateKeySize {
 		return PublishResult{}, errors.New("catalogpublish: invalid ed25519 private key")
 	}
-	outDir := strings.TrimSpace(opts.OutputDir)
-	if outDir == "" {
-		return PublishResult{}, errors.New("catalogpublish: output directory is required")
+	outDir := filepath.Clean(strings.TrimSpace(opts.OutputDir))
+	if outDir == "" || outDir == "." || outDir == string(filepath.Separator) {
+		return PublishResult{}, errors.New("catalogpublish: output directory must be a named path")
 	}
 	prefix, err := normalizeBlobURLPrefix(opts.BlobURLPrefix)
 	if err != nil {
@@ -182,29 +182,20 @@ func Publish(ctx context.Context, opts PublishOptions) (PublishResult, error) {
 		return PublishResult{}, fmt.Errorf("catalogpublish: verify signed index: %w", err)
 	}
 
-	written, reused, err := p.writeBlobs(outDir)
+	indexSum := sha256.Sum256(canonical)
+	indexSHA := hex.EncodeToString(indexSum[:])
+	written, reused, err := p.publishGeneration(outDir, indexSHA, canonical, sig)
 	if err != nil {
 		return PublishResult{}, err
 	}
 
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return PublishResult{}, err
-	}
 	indexPath := filepath.Join(outDir, "index.json")
 	sigPath := filepath.Join(outDir, "index.json.sig")
-	if err := writeFileAtomic(indexPath, canonical, 0o644); err != nil {
-		return PublishResult{}, err
-	}
-	if err := writeFileAtomic(sigPath, []byte(sig+"\n"), 0o644); err != nil {
-		return PublishResult{}, err
-	}
-
-	indexSum := sha256.Sum256(canonical)
 	return PublishResult{
 		Index:           verifiedIdx,
 		IndexPath:       indexPath,
 		SignaturePath:   sigPath,
-		IndexSHA256:     hex.EncodeToString(indexSum[:]),
+		IndexSHA256:     indexSHA,
 		SignatureBase64: sig,
 		PublicKeyHex:    hex.EncodeToString(pub),
 		BlobsWritten:    written,
@@ -694,15 +685,14 @@ func (p *publisher) buildTheme(th ThemeSpec) (corecatalog.ThemeV2, error) {
 
 func (p *publisher) buildSoftware(sw SoftwareSpec, defaultPublishedAt string) (corecatalog.SoftwareV2, error) {
 	bundlePath := p.resolvePath(sw.Bundle)
-	info, err := os.Lstat(bundlePath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return corecatalog.SoftwareV2{}, errors.New("bundle must be a regular non-symlink file")
-	}
-	if info.Size() < 1 || info.Size() > maxSoftwareSize {
-		return corecatalog.SoftwareV2{}, errors.New("bundle size out of bounds")
+	// Snapshot in a single pass while hashing so InspectBundle and final blob
+	// staging operate on an immutable temp copy rather than a mutable source.
+	snapshotPath, shaHex, size, err := snapshotRegularFile(bundlePath, p.tempDir, maxSoftwareSize)
+	if err != nil {
+		return corecatalog.SoftwareV2{}, fmt.Errorf("bundle: %w", err)
 	}
 
-	f, err := os.Open(bundlePath)
+	f, err := os.Open(snapshotPath)
 	if err != nil {
 		return corecatalog.SoftwareV2{}, err
 	}
@@ -732,10 +722,7 @@ func (p *publisher) buildSoftware(sw SoftwareSpec, defaultPublishedAt string) (c
 		publishedAt = defaultPublishedAt
 	}
 
-	blob, err := p.stageFileStreamBlob(bundlePath, maxSoftwareSize, ".tar")
-	if err != nil {
-		return corecatalog.SoftwareV2{}, err
-	}
+	blob := p.stageSnapshotBlob(snapshotPath, shaHex, size, ".tar")
 
 	return corecatalog.SoftwareV2{
 		ID:            id,
@@ -763,10 +750,11 @@ func (p *publisher) buildOSImage(img OSImageSpec, defaultPublishedAt string) (co
 			return corecatalog.OSImageV2{}, errors.New("cannot set both file and url")
 		}
 		filePath := p.resolvePath(img.File)
-		blob, err := p.stageFileStreamBlob(filePath, maxOSImageSize, sanitizeBlobExt(filepath.Ext(filePath)))
+		snapshotPath, shaHex, size, err := snapshotRegularFile(filePath, p.tempDir, maxOSImageSize)
 		if err != nil {
 			return corecatalog.OSImageV2{}, err
 		}
+		blob := p.stageSnapshotBlob(snapshotPath, shaHex, size, sanitizeBlobExt(filepath.Ext(filePath)))
 		if strings.TrimSpace(img.SHA256) != "" && strings.TrimSpace(img.SHA256) != blob.sha256 {
 			return corecatalog.OSImageV2{}, fmt.Errorf("sha256 %s does not match file digest %s", img.SHA256, blob.sha256)
 		}
@@ -844,33 +832,69 @@ func (p *publisher) stageBytesBlob(data []byte, ext string) stagedBlob {
 	return b
 }
 
-func (p *publisher) stageFileStreamBlob(resolvedPath string, maxBytes int64, ext string) (stagedBlob, error) {
-	info, err := os.Lstat(resolvedPath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return stagedBlob{}, fmt.Errorf("%s is not a regular non-symlink file", resolvedPath)
-	}
-	if info.Size() < 1 || info.Size() > maxBytes {
-		return stagedBlob{}, fmt.Errorf("%s size %d exceeds 1..%d limit", resolvedPath, info.Size(), maxBytes)
-	}
-	shaHex, size, err := hashFile(resolvedPath, maxBytes)
-	if err != nil {
-		return stagedBlob{}, err
-	}
+func (p *publisher) stageSnapshotBlob(snapshotPath, shaHex string, size int64, ext string) stagedBlob {
 	rel := blobRelativePath(shaHex, ext)
 	if existing, ok := p.blobs[rel]; ok {
-		return existing, nil
+		return existing
 	}
 	b := stagedBlob{
 		relPath: rel,
 		sha256:  shaHex,
 		size:    size,
-		srcPath: resolvedPath,
+		srcPath: snapshotPath,
 	}
 	p.blobs[rel] = b
-	return b, nil
+	return b
 }
 
-func (p *publisher) writeBlobs(outDir string) (written, reused int, err error) {
+func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte, sig string) (written, reused int, err error) {
+	sigBytes := []byte(sig + "\n")
+	var prevDir string
+
+	info, err := os.Lstat(outDir)
+	switch {
+	case err == nil && info.Mode()&os.ModeSymlink == 0:
+		if info.IsDir() && p.feedMatchesExistingDir(outDir, canonical, sigBytes) {
+			return 0, len(p.blobs), nil
+		}
+		return 0, 0, fmt.Errorf("catalogpublish: output path %s is an existing non-symlink directory; publish to a new or symlink-managed path for atomic index+signature updates", outDir)
+	case err == nil && info.Mode()&os.ModeSymlink != 0:
+		if resolved, evalErr := filepath.EvalSymlinks(outDir); evalErr == nil {
+			if st, statErr := os.Stat(resolved); statErr == nil && st.IsDir() {
+				prevDir = resolved
+			}
+		}
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return 0, 0, err
+	}
+
+	if prevDir != "" && p.feedMatchesExistingDir(prevDir, canonical, sigBytes) {
+		return 0, len(p.blobs), nil
+	}
+
+	parentDir := filepath.Dir(outDir)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return 0, 0, err
+	}
+	genRootName := "." + filepath.Base(outDir) + ".generations"
+	genRoot := filepath.Join(parentDir, genRootName)
+	if err := os.MkdirAll(genRoot, 0o755); err != nil {
+		return 0, 0, err
+	}
+	genDir, err := os.MkdirTemp(genRoot, "gen-"+indexSHA[:12]+"-")
+	if err != nil {
+		return 0, 0, err
+	}
+	cleanupGen := true
+	defer func() {
+		if cleanupGen {
+			_ = os.RemoveAll(genDir)
+		}
+	}()
+	if err := os.Chmod(genDir, 0o755); err != nil {
+		return 0, 0, err
+	}
+
 	keys := make([]string, 0, len(p.blobs))
 	for k := range p.blobs {
 		keys = append(keys, k)
@@ -879,16 +903,21 @@ func (p *publisher) writeBlobs(outDir string) (written, reused int, err error) {
 
 	for _, rel := range keys {
 		b := p.blobs[rel]
-		dest := filepath.Join(outDir, filepath.FromSlash(b.relPath))
+		dest := filepath.Join(genDir, filepath.FromSlash(b.relPath))
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 			return written, reused, err
 		}
-		if fileMatchesDigest(dest, b.sha256, b.size) {
-			reused++
-			continue
+		if prevDir != "" {
+			prevBlob := filepath.Join(prevDir, filepath.FromSlash(b.relPath))
+			if fileMatchesDigest(prevBlob, b.sha256, b.size) {
+				if linkErr := os.Link(prevBlob, dest); linkErr == nil {
+					reused++
+					continue
+				}
+			}
 		}
 		if b.srcPath != "" {
-			if err := copyFileAtomic(b.srcPath, dest, 0o644); err != nil {
+			if err := copyFileAtomic(b.srcPath, dest, b.sha256, b.size, 0o644); err != nil {
 				return written, reused, err
 			}
 		} else {
@@ -898,7 +927,67 @@ func (p *publisher) writeBlobs(outDir string) (written, reused int, err error) {
 		}
 		written++
 	}
+
+	if err := writeFileAtomic(filepath.Join(genDir, "index.json"), canonical, 0o644); err != nil {
+		return written, reused, err
+	}
+	if err := writeFileAtomic(filepath.Join(genDir, "index.json.sig"), sigBytes, 0o644); err != nil {
+		return written, reused, err
+	}
+
+	// Atomically swap the single directory symlink so readers never observe a
+	// mismatched index.json and index.json.sig pair.
+	relTarget := filepath.Join(genRootName, filepath.Base(genDir))
+	tmpProbe, err := os.CreateTemp(parentDir, ".tmp-feed-link-*")
+	if err != nil {
+		return written, reused, err
+	}
+	tmpLink := tmpProbe.Name()
+	_ = tmpProbe.Close()
+	_ = os.Remove(tmpLink)
+	defer os.Remove(tmpLink)
+
+	if err := os.Symlink(relTarget, tmpLink); err != nil {
+		return written, reused, err
+	}
+	if err := os.Rename(tmpLink, outDir); err != nil {
+		return written, reused, err
+	}
+	cleanupGen = false
+
+	pruneOldGenerations(genRoot, filepath.Base(genDir), filepath.Base(prevDir))
 	return written, reused, nil
+}
+
+func (p *publisher) feedMatchesExistingDir(dir string, wantIndex, wantSig []byte) bool {
+	gotIndex, err := readRegularBounded(filepath.Join(dir, "index.json"), corecatalog.MaxIndexV2Size)
+	if err != nil || !bytes.Equal(gotIndex, wantIndex) {
+		return false
+	}
+	gotSig, err := readRegularBounded(filepath.Join(dir, "index.json.sig"), maxSigBytes)
+	if err != nil || !bytes.Equal(gotSig, wantSig) {
+		return false
+	}
+	for _, b := range p.blobs {
+		if !fileMatchesDigest(filepath.Join(dir, filepath.FromSlash(b.relPath)), b.sha256, b.size) {
+			return false
+		}
+	}
+	return true
+}
+
+func pruneOldGenerations(genRoot, keepCurrent, keepPrev string) {
+	entries, err := os.ReadDir(genRoot)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || name == keepCurrent || (keepPrev != "" && name == keepPrev) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(genRoot, name))
+	}
 }
 
 func (p *publisher) resolvePath(raw string) string {
@@ -981,7 +1070,11 @@ func Verify(ctx context.Context, opts VerifyOptions) (VerifyResult, error) {
 }
 
 func verifyLocalBlobs(ctx context.Context, root *os.Root, idx corecatalog.IndexV2) (int, error) {
-	checked := make(map[string]bool)
+	type checkedBlob struct {
+		sha256 string
+		size   int64
+	}
+	checked := make(map[string]checkedBlob)
 	checkOne := func(rawURL, wantSHA string, wantSize int64) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -989,13 +1082,16 @@ func verifyLocalBlobs(ctx context.Context, root *os.Root, idx corecatalog.IndexV
 		if rawURL == "" || strings.HasPrefix(rawURL, "https://") {
 			return nil
 		}
-		if checked[rawURL] {
+		if prev, ok := checked[rawURL]; ok {
+			if prev.sha256 != wantSHA || prev.size != wantSize {
+				return fmt.Errorf("catalogpublish: blob %s referenced with conflicting digest or size", rawURL)
+			}
 			return nil
 		}
 		if err := verifyRootBlob(root, rawURL, wantSHA, wantSize); err != nil {
 			return err
 		}
-		checked[rawURL] = true
+		checked[rawURL] = checkedBlob{sha256: wantSHA, size: wantSize}
 		return nil
 	}
 	checkPreview := func(previews []corecatalog.BlobRef) error {
@@ -1295,7 +1391,55 @@ func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-func copyFileAtomic(srcPath, dest string, perm os.FileMode) error {
+func snapshotRegularFile(srcPath, tempDir string, maxBytes int64) (snapshotPath, shaHex string, size int64, err error) {
+	info, err := os.Lstat(srcPath)
+	if err != nil {
+		return "", "", 0, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return "", "", 0, fmt.Errorf("%s must be a regular non-symlink file", srcPath)
+	}
+	if info.Size() < 1 || info.Size() > maxBytes {
+		return "", "", 0, fmt.Errorf("%s size %d exceeds 1..%d limit", srcPath, info.Size(), maxBytes)
+	}
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return "", "", 0, err
+	}
+	defer in.Close()
+
+	out, err := os.CreateTemp(tempDir, "snapshot-*")
+	if err != nil {
+		return "", "", 0, err
+	}
+	tmpPath := out.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	h := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, maxBytes+1))
+	if copyErr == nil {
+		copyErr = out.Sync()
+	}
+	closeErr := out.Close()
+	if copyErr != nil {
+		return "", "", 0, copyErr
+	}
+	if closeErr != nil {
+		return "", "", 0, closeErr
+	}
+	if n < 1 || n > maxBytes {
+		return "", "", 0, fmt.Errorf("%s size %d exceeds 1..%d limit", srcPath, n, maxBytes)
+	}
+	cleanup = false
+	return tmpPath, hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+func copyFileAtomic(srcPath, dest, wantSHA string, wantSize int64, perm os.FileMode) error {
 	in, err := os.Open(srcPath)
 	if err != nil {
 		return err
@@ -1312,9 +1456,15 @@ func copyFileAtomic(srcPath, dest string, perm os.FileMode) error {
 			_ = os.Remove(tmp)
 		}
 	}()
-	if _, err := io.Copy(out, in); err != nil {
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, wantSize+1))
+	if err != nil {
 		_ = out.Close()
 		return err
+	}
+	if n != wantSize || hex.EncodeToString(h.Sum(nil)) != wantSHA {
+		_ = out.Close()
+		return fmt.Errorf("catalogpublish: copied blob %s digest or size changed during publish", srcPath)
 	}
 	if err := out.Chmod(perm); err != nil {
 		_ = out.Close()
