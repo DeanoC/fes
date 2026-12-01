@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,7 +20,9 @@ import (
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/catalogmanager"
+	"github.com/DeanoC/FogCast/internal/systems"
 	"github.com/DeanoC/FogCast/protocol"
+	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/theme"
 )
 
@@ -78,6 +81,9 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 	if cacheDir == "" && prefs != "" {
 		cacheDir = filepath.Join(filepath.Dir(prefs), "catalog-cache")
+	}
+	if cacheDir != "" {
+		a.SetThumbCache(corecatalog.NewThumbnailCache(cacheDir, 0))
 	}
 	sources, err := loadCatalogSources(sourcesPath, opts.UpdateChannel)
 	if err != nil {
@@ -274,12 +280,235 @@ func (a *App) configureCatalogService(opts Options) {
 			return a.room.ID()
 		},
 	}
+	if a.client != nil && !a.client.paired {
+		searchOverrides := append([]string(nil), opts.CatalogFolderSearchRoots...)
+		adapter.DetectFolders = func(ctx context.Context, system string, suggested []string, extensions []string) ([]rooms.CatalogFolderMatch, error) {
+			return a.detectSuggestedCoreFolders(ctx, system, suggested, extensions, searchOverrides)
+		}
+		adapter.AddFolder = func(ctx context.Context, system, path string) error {
+			return a.addSuggestedCoreFolder(ctx, system, path)
+		}
+	}
 
 	a.SetCatalogService(adapter)
 	a.mu.Lock()
 	a.catalogClose = mgr.Close
 	a.catalogSetChannel = mgr.SetChannel
 	a.mu.Unlock()
+}
+
+func (a *App) detectSuggestedCoreFolders(ctx context.Context, system string, suggested []string, extensions []string, searchOverrides []string) ([]rooms.CatalogFolderMatch, error) {
+	if a == nil || a.client == nil || a.client.paired {
+		return nil, nil
+	}
+	settings, err := a.client.LibrarySettings(ctx)
+	if err != nil {
+		a.mu.Lock()
+		settings = a.hostSettings
+		a.mu.Unlock()
+	}
+	roots := searchOverrides
+	if len(roots) == 0 {
+		roots = defaultCatalogFolderSearchRoots(settings.Libraries)
+	}
+	configured := make(map[string]struct{})
+	for _, lib := range settings.Libraries {
+		if strings.EqualFold(strings.TrimSpace(lib.System), strings.TrimSpace(system)) && strings.TrimSpace(lib.Root) != "" {
+			configured[canonicalFolderPath(lib.Root)] = struct{}{}
+		}
+	}
+
+	seenPaths := make(map[string]struct{})
+	var out []rooms.CatalogFolderMatch
+	for _, root := range roots {
+		cleanRoot := filepath.Clean(strings.TrimSpace(root))
+		if cleanRoot == "" || cleanRoot == "." || pickerSkipsPath(cleanRoot) {
+			continue
+		}
+		matches := systems.MatchSuggestedFolders(cleanRoot, protocol.System(system), suggested, extensions, 500)
+		rootBase := filepath.Base(cleanRoot)
+		for _, m := range matches {
+			if m.GameCount <= 0 {
+				continue
+			}
+			canon := canonicalFolderPath(m.Path)
+			if _, dup := seenPaths[canon]; dup {
+				continue
+			}
+			seenPaths[canon] = struct{}{}
+			label := m.RelPath
+			if rootBase != "" && rootBase != "." && rootBase != "/" {
+				label = rootBase + "/" + m.RelPath
+			}
+			_, alreadyAdded := configured[canon]
+			out = append(out, rooms.CatalogFolderMatch{
+				Path:         m.Path,
+				Label:        label,
+				System:       system,
+				GameCount:    m.GameCount,
+				AlreadyAdded: alreadyAdded,
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AlreadyAdded != out[j].AlreadyAdded {
+			return !out[i].AlreadyAdded
+		}
+		if out[i].GameCount != out[j].GameCount {
+			return out[i].GameCount > out[j].GameCount
+		}
+		if out[i].Label != out[j].Label {
+			return out[i].Label < out[j].Label
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out, nil
+}
+
+func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) error {
+	if a == nil || a.client == nil || a.client.paired {
+		return errors.New("folder onboarding is not available in paired mode")
+	}
+	system = strings.TrimSpace(system)
+	cleanPath := filepath.Clean(strings.TrimSpace(path))
+	if system == "" || cleanPath == "" || cleanPath == "." {
+		return errors.New("system and folder path are required")
+	}
+	info, err := os.Stat(cleanPath)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("folder %q does not exist or is not a directory", cleanPath)
+	}
+	settings, err := a.client.LibrarySettings(ctx)
+	if err != nil {
+		return err
+	}
+	targetCanon := canonicalFolderPath(cleanPath)
+	for _, lib := range settings.Libraries {
+		if strings.EqualFold(strings.TrimSpace(lib.System), system) && canonicalFolderPath(lib.Root) == targetCanon {
+			a.mu.Lock()
+			a.reloadLocked()
+			a.mu.Unlock()
+			return nil
+		}
+	}
+	id := nextLibraryRootID(system, settings.Libraries)
+	libs := cloneLibraryRoots(settings.Libraries)
+	libs = append(libs, hostclient.LibraryRoot{
+		ID:     id,
+		System: system,
+		Root:   cleanPath,
+	})
+	updated, err := a.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &libs})
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.hostSettings = updated
+	a.settingsWriteGen++
+	if !a.settingsLibrariesDirty {
+		a.settingsDraftLibraries = cloneLibraryRoots(updated.Libraries)
+	}
+	a.status = fmt.Sprintf("Scanning %s folder", system)
+	a.reloadLocked()
+	a.mu.Unlock()
+	return nil
+}
+
+func defaultCatalogFolderSearchRoots(libraries []hostclient.LibraryRoot) []string {
+	var roots []string
+	seen := make(map[string]struct{})
+	addRoot := func(dir string) {
+		clean := filepath.Clean(strings.TrimSpace(dir))
+		if clean == "" || clean == "." || clean == "/" || pickerSkipsPath(clean) {
+			return
+		}
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		info, err := os.Stat(clean)
+		if err != nil || !info.IsDir() {
+			return
+		}
+		seen[clean] = struct{}{}
+		roots = append(roots, clean)
+	}
+
+	for _, lib := range libraries {
+		if strings.TrimSpace(lib.Root) == "" {
+			continue
+		}
+		parent := filepath.Dir(filepath.Clean(lib.Root))
+		addRoot(parent)
+		if strings.EqualFold(filepath.Base(parent), "games") {
+			addRoot(filepath.Dir(parent))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		addRoot(home)
+	}
+	for _, mountBase := range []string{"/Volumes", "/media", "/run/media"} {
+		entries, err := os.ReadDir(mountBase)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.Type()&os.ModeSymlink != 0 || !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			sub := filepath.Join(mountBase, e.Name())
+			addRoot(sub)
+			if mountBase == "/media" || mountBase == "/run/media" {
+				nested, err := os.ReadDir(sub)
+				if err != nil {
+					continue
+				}
+				for _, ne := range nested {
+					if ne.Type()&os.ModeSymlink != 0 || !ne.IsDir() || strings.HasPrefix(ne.Name(), ".") {
+						continue
+					}
+					addRoot(filepath.Join(sub, ne.Name()))
+				}
+			}
+		}
+	}
+	return roots
+}
+
+func canonicalFolderPath(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if clean == "" || clean == "." {
+		return clean
+	}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
+}
+
+func nextLibraryRootID(system string, existing []hostclient.LibraryRoot) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(system)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		}
+	}
+	base := b.String()
+	if base == "" {
+		base = "library"
+	}
+	used := make(map[string]struct{}, len(existing))
+	for _, lib := range existing {
+		used[strings.ToLower(strings.TrimSpace(lib.ID))] = struct{}{}
+	}
+	if _, ok := used[base]; !ok {
+		return base
+	}
+	for n := 2; ; n++ {
+		cand := fmt.Sprintf("%s-%d", base, n)
+		if _, ok := used[cand]; !ok {
+			return cand
+		}
+	}
 }
 
 func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, error) {

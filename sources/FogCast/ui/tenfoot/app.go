@@ -179,6 +179,7 @@ type App struct {
 	catalogSvc        rooms.CatalogService
 	catalogClose      func() error
 	catalogSetChannel func(string)
+	thumbCache        ArtworkThumbCache
 	jobs              chan workItem
 	results           chan workResult
 	maxGames          int
@@ -605,6 +606,30 @@ func (a *App) SetThemesDir(dir string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.themesDir = strings.TrimSpace(dir)
+}
+
+// ArtworkThumbCache stores pre-scaled decoded artwork by handle and box bounds.
+type ArtworkThumbCache interface {
+	Get(handle string, maxW, maxH int) (*image.RGBA, bool)
+	Put(handle string, maxW, maxH int, src image.Image) (*image.RGBA, error)
+}
+
+func (a *App) SetThumbCache(cache ArtworkThumbCache) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.thumbCache = cache
+}
+
+func (a *App) thumbCacheValue() ArtworkThumbCache {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.thumbCache
 }
 
 func (a *App) SetCatalogService(svc rooms.CatalogService) {

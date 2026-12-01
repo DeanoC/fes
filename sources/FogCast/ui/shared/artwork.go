@@ -11,12 +11,16 @@ import (
 )
 
 const (
-	coverMaxW = 256
-	coverMaxH = 320
-	shotMaxW  = 640
-	shotMaxH  = 360
-	stillMaxW = 1280
-	stillMaxH = 720
+	CoverMaxWidth       = 256
+	CoverMaxHeight      = 320
+	ScreenshotMaxWidth  = 640
+	ScreenshotMaxHeight = 360
+	coverMaxW           = CoverMaxWidth
+	coverMaxH           = CoverMaxHeight
+	shotMaxW            = ScreenshotMaxWidth
+	shotMaxH            = ScreenshotMaxHeight
+	stillMaxW           = 1280
+	stillMaxH           = 720
 	// Source decode limits. Cover cells are smaller; these bound allocations
 	// before image.Decode reads full pixels. Matches host artwork policy.
 	coverDecodeMaxEdge   = 4096
@@ -25,7 +29,7 @@ const (
 
 // DecodeCover decodes JPEG/PNG artwork and scales it to the cover cell.
 func DecodeCover(data []byte) (*image.RGBA, error) {
-	return decodeArtwork(data, coverMaxW, coverMaxH)
+	return decodeArtwork(data, CoverMaxWidth, CoverMaxHeight)
 }
 
 // DecodeStill decodes JPEG/PNG attract artwork and scales it to a 720p-class stage.
@@ -35,7 +39,7 @@ func DecodeStill(data []byte) (*image.RGBA, error) {
 
 // DecodeScreenshot decodes JPEG/PNG screenshot artwork for the detail carousel.
 func DecodeScreenshot(data []byte) (*image.RGBA, error) {
-	return decodeArtwork(data, shotMaxW, shotMaxH)
+	return decodeArtwork(data, ScreenshotMaxWidth, ScreenshotMaxHeight)
 }
 
 func decodeArtwork(data []byte, maxW, maxH int) (*image.RGBA, error) {

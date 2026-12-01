@@ -267,9 +267,10 @@ type asyncResult struct {
 	hardware     *hostclient.HardwareSnapshot
 	selection    *hostclient.CoreEntryExpansion
 	cores        []localcores.Core
-	catalogSnap  *CatalogSnapshot
-	catalogJob   *CatalogJobItem
-	catalogAck   bool
+	catalogSnap    *CatalogSnapshot
+	catalogJob     *CatalogJobItem
+	catalogFolders *[]CatalogFolderMatch
+	catalogAck     bool
 	hardwareRead bool
 	hardwareSave bool
 	// api is the room API whose result this is, such as library.platforms,

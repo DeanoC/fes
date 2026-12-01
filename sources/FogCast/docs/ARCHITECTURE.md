@@ -5232,6 +5232,10 @@ prior-generation blobs.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
+wires `corecatalog.ThumbnailCache` (bounded by a 24h TTL alongside LRU size pruning)
+via `App.SetThumbCache` into the cover, screenshot, and room-cover loaders
+(`ui/tenfoot/app_work.go` and `ui/tenfoot/room_actions.go` via `fetchDecodedArtwork`)
+under `<CatalogCacheDir>/thumbnails`,
 uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
 reading live target capabilities, installed packages, and selections
@@ -5242,9 +5246,13 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
 to the paired target, managing installed themes through
 `ui/theme` with `tenfoot.json` persistence, and updating source channels live when
-**Settings › Updates › Update channel** cycles. Embedded `wasip1 || tamago`
-builds keep a no-op catalog wiring stub so SQLite, `kitpackages`, and
-`catalogmanager` stay excluded from bare-metal images.
+**Settings › Updates › Update channel** cycles. For host-backed sessions (`!client.paired`),
+`RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
+and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
+and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
+`ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
+`wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
+`kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
