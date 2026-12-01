@@ -388,6 +388,14 @@ def routine_acceptance(args, launch):
     return dict(verdict='INCONCLUSIVE', lane=cohorts[-1]['lane'], cohorts=cohorts)
 
 
+def cli():
+    try:
+        return main()
+    except kit.KitBusy as error:
+        print(str(error), file=sys.stderr, flush=True)
+        return 75
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('out', 'api', 'fogcast', 'config', 'kit-ssh', 'software-status', 'package', 'rom', 'disk'):
@@ -465,4 +473,4 @@ def main():
 if __name__ == '__main__':
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda number, _: sys.exit(128 + number))
-    sys.exit(main())
+    sys.exit(cli())

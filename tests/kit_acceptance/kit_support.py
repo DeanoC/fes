@@ -52,18 +52,25 @@ def status_line(status, kit, state, owner, detail):
         stream.write(f'\n## {datetime.now(timezone.utc).isoformat()} KIT {kit} {state} — {owner}, '
                      f'PR none, local game smoke. {detail}\n')
 
+class KitBusy(RuntimeError):
+    """The runner did not acquire a claim, so another run is safe later."""
+
+
 @contextmanager
 def kit_claim(args, owner):
     status = STATUS / f'kit{args.kit}-STATUS.md'
     with ExitStack() as locks:
         for path in (STATUS / f'kit{args.kit}.lock', LOCKS / f'kit{args.kit}.lock',
                      LOCKS / f'lander-kit{args.kit}.lock'):
-            fcntl.flock(locks.enter_context(path.open('a')), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(locks.enter_context(path.open('a')), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise KitBusy(f'Kit {args.kit} is locked') from error
         with Path(str(status) + '.lock').open('a') as guard:
             fcntl.flock(guard, fcntl.LOCK_EX)
             line = latest(status, args.kit)
             if not re.match(rf'KIT {args.kit}\s+(?:HIL\s+)?FREE\b', line, re.I):
-                raise RuntimeError(f'Kit {args.kit} occupied: {line[:250]}')
+                raise KitBusy(f'Kit {args.kit} occupied: {line[:250]}')
             status_line(status, args.kit, 'IN USE', owner,
                         f'Starting core-only. Restore bundle {args.bundle}, image {args.image}. Evidence {args.out}')
         verified = []

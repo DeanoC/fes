@@ -54,6 +54,6 @@ and write separate receipts. Copy the units from `systemd/` into
 Run `systemctl --user daemon-reload` and
 `systemctl --user enable --now fes-lode-sustained.timer` after installing the
 reviewed production checkout. The normal kit claim and baseline checks
-apply to scheduled runs. The earlier full C64 campaign covers additional
+apply to scheduled runs. A busy kit skips the scheduled attempt. The earlier full C64 campaign covers additional
 cases and audio and video cadence. Its original input and evidence are
 recorded in the [C64 acceptance report](../../docs/validation/2026-11-07-c64-game-acceptance/summary.md).
