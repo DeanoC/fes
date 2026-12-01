@@ -222,7 +222,7 @@ Sinclair ROM both titles play, so the core is not at fault. With the open ROM:
   overwritten some system-variable bytes before the game's code starts:
   - its floating-point scratch in MEMBOT (`$405D`–`$4063`);
   - its workspace pointer in SPARE2 (`$407B`–`$407C`).
-  
+
   The game's code runs into those bytes, and the game stops with report `4/20`.
 - **1K Tetris** fails for three reasons:
   - It saves VERSN as `$26`, which the open ROM reads as no load.

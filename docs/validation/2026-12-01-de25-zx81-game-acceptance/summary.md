@@ -198,13 +198,13 @@ media and the objective are as frozen:
   - a tap every 0.2 s climbs and a tap every 0.4 s sinks;
   - the 120-frame "still" timer is 2.4 s in EightyOne but 4 s on the kit, which silenced the
     controller on TAP TO FLY.
-  
+
   [`kit/quack5d_ctl.py`](kit/quack5d_ctl.py) is a bang-bang controller built from those findings:
   - it taps every 1.5 s on the front end;
   - it launches from TAP TO FLY with one tap;
   - in flight, it taps when the duck is below the pipe gap's middle, at most every 0.2 s;
   - it lets the front end come back once, then plays on after each GAME OVER.
-  
+
   `K3` used the same controller without the play-on step (`kit/quack5c_ctl.py`).
 - **State reading.** `zxstate.py` finds the front end by its ink count, more than 1900 sampled dark
   pixels. That count reads about 1450 on the board, because the open ROM's grey graphic characters
@@ -213,7 +213,7 @@ media and the objective are as frozen:
   - the front end's bottom text row;
   - the TAP TO FLY box;
   - the GAME OVER box.
-  
+
   It reads the hiscore on TAP TO FLY screens, which have no pipes. The reference snapshots are game
   frames, so they stay with the evidence on Powerboat (`K2-a2/analysis/refs`) and are not committed.
 
