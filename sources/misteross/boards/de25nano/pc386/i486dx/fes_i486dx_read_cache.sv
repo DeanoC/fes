@@ -49,6 +49,10 @@ module fes_i486dx_read_cache #(
     reg sweeping;
     reg [INDEX_BITS-1:0] sweep_index;
     reg checking_store;
+    reg allow_store_update;
+    reg first_store_half;
+    wire crosses_line = burstcount > 2 || burstcount == 2 && address[0];
+    wire store_cacheable = guest && !upper_memory && !crosses_line;
     wire lookup_start = state == IDLE && read && !write && !more_beats && !checking_store;
     (* ramstyle = "M10K" *) reg [TAG_BITS:0] tags [0:LINES-1];
     (* ramstyle = "M10K" *) reg [127:0] data [0:2*LINES-1];
@@ -60,7 +64,7 @@ module fes_i486dx_read_cache #(
     assign m_burstcount = burstcount;
     assign m_writedata = writedata;
     assign m_byteenable = byteenable;
-    assign m_write = !reset && state == IDLE && write && (!checking_store || more_beats);
+    assign m_write = !reset && state == IDLE && write && (checking_store || more_beats || !store_cacheable);
     assign m_read = !reset && state == LOOKUP && read && !hit;
     assign waitrequest = reset || !(m_write && !m_waitrequest ||
                                     state == LOOKUP && read && (hit || !m_waitrequest));
@@ -73,24 +77,31 @@ module fes_i486dx_read_cache #(
     wire take_fill = !reset && !invalidate && allow_fill && state == MEMORY && m_readdatavalid;
     wire publish = take_fill && !more_beats;
     wire first_write = take_write && !more_beats;
-    wire crosses_line = burstcount > 2 || burstcount == 2 && address[0];
     wire sweep_for_write = first_write && crosses_line;
-    // The tag port compares a store on the next clock. A second beat of
-    // that same line can still proceed. A new command waits for the clear.
-    wire check_store = first_write && guest && !upper_memory && !crosses_line &&
-                       !sweeping && !invalidate;
-    wire clear_store = checking_store && tag_q == {1'b1,line_tag};
-    wire tag_write = sweeping || clear_store || publish;
+    // Read the tag before accepting the first beat. The upstream Avalon
+    // master holds its write data and byte enables until that handshake.
+    wire check_store = !reset && state == IDLE && write && store_cacheable &&
+                       !more_beats && !checking_store;
+    wire matching_store = checking_store && tag_q == {1'b1,line_tag};
+    wire update_store = take_write && allow_store_update && !sweeping && !invalidate &&
+                        (more_beats || matching_store);
+    wire tag_write = sweeping || publish;
     wire [INDEX_BITS-1:0] tag_write_index = sweeping ? sweep_index : line_index;
+    wire [INDEX_BITS:0] data_write_index =
+        {line_index, take_fill ? !more_beats : more_beats || first_store_half};
+    wire [127:0] data_write = take_fill ? m_readdata : writedata;
+    wire [15:0] data_write_enable =
+        {16{take_fill}} | ({16{update_store}} & byteenable);
 
-    // One synchronous read and one write port per RAM. The data array has
-    // 2048 words on the board, the maximum native depth of one M20K bank.
+    // One synchronous read and one byte-enabled write port per RAM.
     always @(posedge clk) begin
         if (lookup_start || check_store) tag_q <= tags[address[INDEX_BITS:1]];
         if (tag_write) tags[tag_write_index] <= publish ? {1'b1,line_tag} : 0;
         if (lookup_start || state == HIT_LOW)
             data_q <= data[state == HIT_LOW ? {line_index,1'b1} : {address[INDEX_BITS:1],1'b0}];
-        if (take_fill) data[{line_index,!more_beats}] <= m_readdata;
+        for (int lane = 0; lane < 16; lane++)
+            if (data_write_enable[lane])
+                data[data_write_index][8*lane +: 8] <= data_write[8*lane +: 8];
     end
 
     // Reset and flush invalidate the RAM using one tag write per clock.
@@ -109,9 +120,20 @@ module fes_i486dx_read_cache #(
             extra_beats <= '0;
             allow_fill <= 0;
             checking_store <= 0;
+            allow_store_update <= 0;
+            first_store_half <= 0;
         end else begin
-            checking_store <= check_store;
-            if (check_store) line_address <= address[19:1];
+            if (check_store) begin
+                line_address <= address[19:1];
+                first_store_half <= address[0];
+                checking_store <= 1;
+                allow_store_update <= !sweeping && !invalidate;
+            end
+            if (first_write) begin
+                checking_store <= 0;
+                allow_store_update <= update_store;
+            end
+            if (invalidate) allow_store_update <= 0;
             // A BIU write stays on one line. A generic write that crosses a
             // line sweeps every tag; no intervening reads can allocate while
             // its write beats are still due, even if their gap outlasts sweep.

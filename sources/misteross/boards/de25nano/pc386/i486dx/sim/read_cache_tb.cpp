@@ -227,7 +227,7 @@ public:
         write(alias+1,1,0x2,false,false); check_read(a,2,0);
         write(a+(1u<<20),1,0xff); check_read(a,2,0);
         // Present the read immediately after the matching DMA write.
-        write(a+1,1,0xff00,false,false); check_read(a,2,1);
+        write(a+1,1,0xff00,false,false); check_read(a,2,0);
         // BIOS/VRAM aperture, below and above guest RAM, one DMA beat,
         // unaligned pair, and unusual-length bursts bypass allocation.
         for (uint32_t k : {guest - 2, guest + (0xa0000 >> 4), guest + (0xffff0 >> 4), guest + (0x1000000 >> 4)})
@@ -237,8 +237,8 @@ public:
             if (READ_CACHE_MAX_BURST > 2) check_read(a,3,1);
         }
         check_read(a,2,-1);
-        write(a+1,1,0x0421); check_read(a,2,1); check_read(a,2,0);
-        write(a,2,0xc007); check_read(a,2,1);
+        write(a+1,1,0x0421); check_read(a,2,0);
+        write(a,2,0xc007); check_read(a,2,0);
         check_read(b,2,1);
         // Starting at the upper 128-bit half crosses two 32-byte lines.
         write(a+1,2,0x8181); check_read(a,2,1); check_read(b,2,1);
