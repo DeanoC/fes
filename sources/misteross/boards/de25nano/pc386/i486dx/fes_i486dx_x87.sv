@@ -390,7 +390,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         A_OP,       // to the backend, or to the engine
         A_TINY,     // take the denormalising shift of a tiny result
         A_RND,      // round at PC, then overflow, underflow and the flags
-        B_WAIT,     // ... and take its pre-rounding result into A_RND's registers
+        B_WAIT = 6'd20,  // preserve the later state IDs observed by the x87 bench
         // ---- Packed decimal (#1958). ----
         T_BST_IN,   // FBSTP: take the rounded integer
         T_BST,      // ... double-dabble it to 18 digits, a bit a clock, and pack
