@@ -253,6 +253,12 @@ class RamTestAbiTest(unittest.TestCase):
                 with self.subTest(capture=wrong), \
                         self.assertRaisesRegex(quartus.BuildError, "capture clock"):
                     quartus.validate_timing(report.replace(CAPTURE_ROW, wrong))
+            # At zero phase the capture clock is the memory clock's counter.
+            quartus.validate_timing(report.replace(CAPTURE_ROW, ""), capture_ps=0)
+            quartus.validate_timing(report.replace(CAPTURE_ROW, CAPTURE_ROW.replace("9.167", "0.000")),
+                                    capture_ps=0)
+            with self.assertRaisesRegex(quartus.BuildError, "capture clock"):
+                quartus.validate_timing(report, capture_ps=0)
             # Another rate's frequency is not this build's.
             with patch.object(quartus, "MHZ", "143"), \
                     self.assertRaisesRegex(quartus.BuildError, "does not mention 142.86 MHz"):

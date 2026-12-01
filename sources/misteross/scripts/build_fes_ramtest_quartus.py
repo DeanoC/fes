@@ -181,6 +181,11 @@ def check_capture_phase(sta_text: str, requested_ps: int) -> None:
     rises = re.findall(
         r"^; ram_clock\|pll\|general\[1\]\.gpll~PLL_OUTPUT_COUNTER\|divclk\s*; Generated\s*;"
         r"[^;]*;[^;]*; *([\d.]+) *;", sta_text, re.M)
+    if not rises and requested_ps == 0:
+        # At zero phase Quartus drives the capture registers from the
+        # memory clock's own counter and reports no separate capture clock.
+        print("capture phase 0 ps: on the memory clock (requested 0 ps)")
+        return
     if len(rises) != 1:
         raise BuildError("timing report lacks a unique capture clock row")
     realised_ps = float(rises[0]) * 1000
