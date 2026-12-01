@@ -29,7 +29,6 @@ VIDEO_CLASSES = frozenset({
     ('test_factory_video_parts', 'RealProducerEvidenceTests'),
     ('test_factory_video_parts', 'NativeProducerEvidenceTests'),
     ('test_factory_video_parts', 'STProducerEvidenceTests'),
-    ('test_factory_video_parts', 'HistoricalVideoPartTests'),
     ('test_factory_video_publication', 'FactoryVideoPublicationTests'),
     ('test_factory_video_publication', 'RasterFactoryVideoPublicationTests'),
 })
