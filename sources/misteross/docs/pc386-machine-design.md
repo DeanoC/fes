@@ -162,11 +162,22 @@ L2 fills in the two ROM ranges and the reset alias to the ROM M10K; everything
 else goes to DDR port 0 at window offset `0x04000000 + physical`. The ROM
 ranges are read-only, so their lines are never dirty and never written back.
 The CPU maps the reset alias onto F0000h itself, so its fills there name
-F0000h-FFFFFh. Until the L2 lands its L1s fill straight from port 0, so the
-ROM M10K sits in front of port 0 and answers the L1s' reads of the two ROM
-ranges itself ([`pc386_rom`](../cores/fes-pc386/rtl/pc386_rom.sv), M5);
+F0000h-FFFFFh. The ROM M10K sits in front of port 0 and answers the L1s'
+reads of the two ROM ranges itself ([`pc386_rom`](../cores/fes-pc386/rtl/pc386_rom.sv), M5);
 `machine_tb` serves them from the ROM images at those window offsets
 ([first memory slice](validation/2026-10-28-i386-memory-path.md)).
+
+On the DE25 486DX, a 32 KiB direct-mapped read cache sits between the ROM
+and port 0. It serves aligned 32-byte reads from conventional and extended
+RAM, including instruction and data fills and page-table reads. The 640 KiB
+to 1 MiB region and single-beat DMA reads bypass it. The 2,048 × 128-bit
+data RAM fits the native depth of the DE25 M20K blocks. A tag becomes valid
+when both beats of its line have returned.
+
+CPU and DMA writes go to DDR. The cache checks the physical tag on the next
+clock and invalidates a matching line. A store to a different physical line at
+the same cache index preserves the cached line. Port reset, CPU reset and
+completed flushes clear the tags. Reads during the tag sweep use DDR.
 
 **Upper RAM** is on by default, so a UMB driver can load DOS drivers high
 without V86, which the Ultima VII games forbid. UMBM from the Jemm package

@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: MIT
+// Direct-mapped read cache between the DX firmware ROM and guest RAM port.
+// Ports use 16-byte word addresses. The BIU reads an aligned 32-byte line
+// for instruction/data refills and page table walks. DMA reads one beat.
+module fes_i486dx_read_cache #(
+    parameter integer INDEX_BITS = 10, // 1024 lines = 32 KiB
+    parameter [31:0] RAM_BASE = 32'h3400_0000,
+    parameter integer MAX_BURST = 255
+) (
+    input wire clk, reset, invalidate,
+    input wire [27:0] address,
+    input wire [7:0] burstcount,
+    input wire read, write,
+    input wire [127:0] writedata,
+    input wire [15:0] byteenable,
+    output wire waitrequest,
+    output wire [127:0] readdata,
+    output wire readdatavalid,
+    output wire [27:0] m_address,
+    output wire [7:0] m_burstcount,
+    output wire m_read, m_write,
+    output wire [127:0] m_writedata,
+    output wire [15:0] m_byteenable,
+    input wire m_waitrequest,
+    input wire [127:0] m_readdata,
+    input wire m_readdatavalid,
+    output wire idle
+);
+    localparam integer LINES = 1 << INDEX_BITS;
+    localparam integer TAG_BITS = 19 - INDEX_BITS;
+    localparam [2:0] IDLE = 0, LOOKUP = 1, MEMORY = 2, HIT_LOW = 3, HIT_HIGH = 4;
+    reg [2:0] state;
+    reg [18:0] line_address;
+    wire [INDEX_BITS-1:0] line_index = line_address[INDEX_BITS-1:0];
+    wire [TAG_BITS-1:0] line_tag = line_address[18:INDEX_BITS];
+    reg allow_fill;
+    // Extra beats after the current beat. The BIU emits one or two only;
+    // the generic default covers the entire nonzero Avalon burst range.
+    localparam integer COUNT_BITS = MAX_BURST > 1 ? $clog2(MAX_BURST) : 1;
+    reg [COUNT_BITS-1:0] extra_beats;
+    wire more_beats = |extra_beats;
+
+    // The bottom 16 MiB is guest RAM, with VGA, EMS and firmware holes in
+    // the first MiB. Keep that entire 384 KiB region on the original path.
+    wire guest = address[27:20] == RAM_BASE[31:24];
+    wire upper_memory = address[19:16] == 0 && address[15:12] >= 4'ha;
+    wire line_read = guest && !upper_memory && !address[0] && burstcount == 8'd2;
+
+    reg sweeping;
+    reg [INDEX_BITS-1:0] sweep_index;
+    reg checking_store;
+    wire lookup_start = state == IDLE && read && !write && !more_beats && !checking_store;
+    (* ramstyle = "M10K" *) reg [TAG_BITS:0] tags [0:LINES-1];
+    (* ramstyle = "M10K" *) reg [127:0] data [0:2*LINES-1];
+    reg [TAG_BITS:0] tag_q;
+    reg [127:0] data_q;
+    wire hit = allow_fill && !invalidate && tag_q == {1'b1,line_tag};
+
+    assign m_address = address;
+    assign m_burstcount = burstcount;
+    assign m_writedata = writedata;
+    assign m_byteenable = byteenable;
+    assign m_write = !reset && state == IDLE && write && (!checking_store || more_beats);
+    assign m_read = !reset && state == LOOKUP && read && !hit;
+    assign waitrequest = reset || !(m_write && !m_waitrequest ||
+                                    state == LOOKUP && read && (hit || !m_waitrequest));
+    assign readdatavalid = !reset && (state == HIT_LOW || state == HIT_HIGH ||
+                                      state == MEMORY && m_readdatavalid);
+    assign readdata = (state == HIT_LOW || state == HIT_HIGH) ? data_q : m_readdata;
+    assign idle = state == IDLE && !more_beats && !checking_store;
+
+    wire take_write = m_write && !m_waitrequest;
+    wire take_fill = !reset && !invalidate && allow_fill && state == MEMORY && m_readdatavalid;
+    wire publish = take_fill && !more_beats;
+    wire first_write = take_write && !more_beats;
+    wire crosses_line = burstcount > 2 || burstcount == 2 && address[0];
+    wire sweep_for_write = first_write && crosses_line;
+    // The tag port compares a store on the next clock. A second beat of
+    // that same line can still proceed. A new command waits for the clear.
+    wire check_store = first_write && guest && !upper_memory && !crosses_line &&
+                       !sweeping && !invalidate;
+    wire clear_store = checking_store && tag_q == {1'b1,line_tag};
+    wire tag_write = sweeping || clear_store || publish;
+    wire [INDEX_BITS-1:0] tag_write_index = sweeping ? sweep_index : line_index;
+
+    // One synchronous read and one write port per RAM. The data array has
+    // 2048 words on the board, the maximum native depth of one M20K bank.
+    always @(posedge clk) begin
+        if (lookup_start || check_store) tag_q <= tags[address[INDEX_BITS:1]];
+        if (tag_write) tags[tag_write_index] <= publish ? {1'b1,line_tag} : 0;
+        if (lookup_start || state == HIT_LOW)
+            data_q <= data[state == HIT_LOW ? {line_index,1'b1} : {address[INDEX_BITS:1],1'b0}];
+        if (take_fill) data[{line_index,!more_beats}] <= m_readdata;
+    end
+
+    // Reset and flush invalidate the RAM using one tag write per clock.
+    // Traffic during the sweep can use DDR. The sweep therefore neither
+    // delays the platform's flush acknowledgement nor holds its DDR lease.
+    always @(posedge clk) begin
+        if (reset || invalidate || sweep_for_write) begin
+            sweeping <= 1;
+            sweep_index <= 0;
+        end else if (sweeping) begin
+            sweeping <= !(&sweep_index);
+            sweep_index <= sweep_index + 1'b1;
+        end
+        if (reset) begin
+            state <= IDLE;
+            extra_beats <= '0;
+            allow_fill <= 0;
+            checking_store <= 0;
+        end else begin
+            checking_store <= check_store;
+            if (check_store) line_address <= address[19:1];
+            // A BIU write stays on one line. A generic write that crosses a
+            // line sweeps every tag; no intervening reads can allocate while
+            // its write beats are still due, even if their gap outlasts sweep.
+            if (take_write)
+                extra_beats <= (more_beats ? extra_beats : COUNT_BITS'(burstcount)) - 1'b1;
+            if (invalidate) allow_fill <= 0;
+            case (state)
+                IDLE: if (lookup_start) begin
+                    line_address <= address[19:1];
+                    allow_fill <= line_read && !sweeping && !invalidate;
+                    state <= LOOKUP;
+                end
+                LOOKUP: if (read && !waitrequest) begin
+                    if (!hit) extra_beats <= COUNT_BITS'(burstcount - 1'b1);
+                    state <= hit ? HIT_LOW : MEMORY;
+                end
+                MEMORY: if (m_readdatavalid) begin
+                    if (more_beats) extra_beats <= extra_beats - 1'b1;
+                    else state <= IDLE;
+                end
+                HIT_LOW: state <= HIT_HIGH;
+                HIT_HIGH: state <= IDLE;
+                default: state <= IDLE;
+            endcase
+        end
+    end
+endmodule
