@@ -769,8 +769,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         start_bus();
         expect_stop(1, 'ha000_1104);
         assert (dut.gpr[8] == 'h30 && dut.gpr[12] == 'h40 && dut.gpr[13] == 'hc10 &&
-                dut.gpr_storage[5] == 'hc18 && dut.fpu_regs.fr_even[0] == 'h1234_5678 &&
-                dut.fpu_regs.fr_odd[0] == 'h89ab_cdef)
+                dut.gpr_storage[5] == 'hc18 && dut.fpu_regs.fr_even[0] == 'h89ab_cdef &&
+                dut.fpu_regs.fr_odd[0] == 'h1234_5678)
             else $fatal(1, "Paired FMOV did not restart through a TLB miss");
 
         // Supervisor can read SR and clear MD. A user execution of LDTLB
@@ -1454,8 +1454,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         assert (dut.gpr[8] == 'h1122_5a44 && dut.gpr[9] == 'h47 &&
                 dut.gpr[10] == 'h47 && dut.gpr[11] == 'h1234_5678 &&
                 dut.gpr[12] == 'h1122_5a44 && dut.gpr[13] == 'h01a1 &&
-                dut.fpu_regs.fr_even[1] == 'h1122_3344 &&
-                dut.fpu_regs.fr_odd[1] == 'h1122_5a44)
+                dut.fpu_regs.fr_even[1] == 'h1122_5a44 &&
+                dut.fpu_regs.fr_odd[1] == 'h1122_3344)
             else $fatal(1, "Operand RAM bank selection, byte mask, paired data or MMU bypass failed");
 
         // The processor version register is read-only in the P4 window.
@@ -1674,9 +1674,9 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.gpr[7] == 'h300 && dut.gpr[15] == 'h400 &&
                 dut.fpu_regs.fr_even[0] == 'hbf80_0000)
             else $fatal(1, "Floating-point register, FPSCR, FPUL, or address update was incorrect");
-        assert (ext_mem['h2f8 >> 2] == 'h89ab_cdef && ext_mem['h2fc >> 2] == 'h1234_5678 &&
-                ext_mem['h300 >> 2] == 'h89ab_cdef && ext_mem['h304 >> 2] == 'h1234_5678 &&
-                ext_mem['h308 >> 2] == 'h89ab_cdef && ext_mem['h30c >> 2] == 'h1234_5678)
+        assert (ext_mem['h2f8 >> 2] == 'h1234_5678 && ext_mem['h2fc >> 2] == 'h89ab_cdef &&
+                ext_mem['h300 >> 2] == 'h1234_5678 && ext_mem['h304 >> 2] == 'h89ab_cdef &&
+                ext_mem['h308 >> 2] == 'h1234_5678 && ext_mem['h30c >> 2] == 'h89ab_cdef)
             else $fatal(1, "Paired floating-point memory moves did not preserve bank or endian order");
 
         // The FD exception handler clears FD in SSR and returns to the faulting
@@ -1777,21 +1777,21 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         image['h80 >> 2] = 'h0018_0000;
         image['h84 >> 2] = 'h200;
         image['h88 >> 2] = 'h300;
-        image['h200 >> 2] = 0;
-        image['h204 >> 2] = 'h3ff8_0000;
-        image['h208 >> 2] = 0;
-        image['h20c >> 2] = 'h4002_0000;
-        image['h210 >> 2] = 0;
-        image['h214 >> 2] = 'h4010_0000;
+        image['h200 >> 2] = 'h3ff8_0000;
+        image['h204 >> 2] = 0;
+        image['h208 >> 2] = 'h4002_0000;
+        image['h20c >> 2] = 0;
+        image['h210 >> 2] = 'h4010_0000;
+        image['h214 >> 2] = 0;
         start_bus();
         expect_stop(1, 'h5c);
         assert (dut.gpr[8] == 'h4000_0000 && dut.gpr[9] == 'h3f80_0000 && dut.gpr[10] == 'h4000_0000 &&
                 dut.gpr[11] == 'h3f80_0000 && dut.gpr[12] == 'h4000_0000 &&
-                ext_mem['h300 >> 2] == 0 && ext_mem['h304 >> 2] == 'h400e_0000 &&
-                ext_mem['h308 >> 2] == 0 && ext_mem['h30c >> 2] == 'h3ff8_0000 &&
-                ext_mem['h310 >> 2] == 0 && ext_mem['h314 >> 2] == 'h400b_0000 &&
-                ext_mem['h318 >> 2] == 0 && ext_mem['h31c >> 2] == 'h3ff8_0000 &&
-                ext_mem['h320 >> 2] == 0 && ext_mem['h324 >> 2] == 'h4000_0000)
+                ext_mem['h300 >> 2] == 'h400e_0000 && ext_mem['h304 >> 2] == 0 &&
+                ext_mem['h308 >> 2] == 'h3ff8_0000 && ext_mem['h30c >> 2] == 0 &&
+                ext_mem['h310 >> 2] == 'h400b_0000 && ext_mem['h314 >> 2] == 0 &&
+                ext_mem['h318 >> 2] == 'h3ff8_0000 && ext_mem['h31c >> 2] == 0 &&
+                ext_mem['h320 >> 2] == 'h4000_0000 && ext_mem['h324 >> 2] == 0)
             else $fatal(1, "Floating-point arithmetic was not committed to the guest destination");
 
         // An enabled invalid exception in a branch delay slot must leave

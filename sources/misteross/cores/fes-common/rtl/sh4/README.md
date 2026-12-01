@@ -129,8 +129,8 @@ FRCHG, FSCHG, FLDI0, FLDI1, FABS and FNEG, and all single and paired FMOV
 addressing forms. A paired memory transfer uses two ordered longwords
 through the normal operand path. It checks eight-byte alignment and
 translation before touching memory and retires its destination or
-address update after both words complete. The little-endian interface
-carries the low word of a pair first.
+address update after both words complete. The lower address holds the even-numbered FR or XF and the next address
+holds the odd-numbered register.
 
 The SR.FD gate distinguishes a general FPU-disable exception (0x800)
 from a delay-slot FPU-disable exception (0x820). The handler may clear FD

@@ -1259,7 +1259,7 @@ module fes_sh4 #(
                         data_index <= effective_addr[13:2];
                         data_va25 <= effective_addr[25];
                         data_addr_lane <= effective_addr[1:0];
-                        data_wdata <= fp_mem ? fp_source[31:0] :
+                        data_wdata <= fp_mem ? (fp_pair ? fp_source[63:32] : fp_source[31:0]) :
                                       store_value << {effective_addr[1:0], 3'b000};
                         case (size)
                             BYTE: data_wstrb <= ordinary_store ? 4'b0001 << effective_addr[1:0] : 4'b0;
@@ -1362,7 +1362,7 @@ module fes_sh4 #(
                     data_addr <= data_addr + 30'd1;
                     data_index[2] <= 1'b1;
                     dc_index[2] <= 1'b1;
-                    data_wdata <= fp_source[63:32];
+                    data_wdata <= fp_source[31:0];
                     fp_second <= 1'b1;
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
                 end
@@ -1520,10 +1520,12 @@ module fes_sh4 #(
                     end
                 end else if (ic_array ? ic_array_complete : data_complete) begin
                     if (op == LOAD && fp_mem) begin
-                        if (!fp_second)
-                            fp_result[31:0] <= load_value;
-                        else
+                        // FMOV transfers a pair of singles. The lower address
+                        // holds the even FR, including on a little-endian SH-4.
+                        if (fp_pair && !fp_second)
                             fp_result[63:32] <= load_value;
+                        else
+                            fp_result[31:0] <= load_value;
                     end
                     if (op == LOAD || op == MAC || (byte_access && data_wstrb == 0)) begin
                         wb_gpr <= op == LOAD && load_gpr;
