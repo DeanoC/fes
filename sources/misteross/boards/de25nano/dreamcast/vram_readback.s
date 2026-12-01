@@ -44,6 +44,16 @@
     .endm
 
 _start:
+    ! KOS still uses the BIOS stack after clearing CCR.ORA.
+    write 0x7e000ffc,0xa5a5a5a5
+    check 0x7e000ffc,0
+    write 0xff00001c,0x00000021
+    write 0x7e000ffc,0x12345678
+    check 0x7e000ffc,0x12345678
+    write 0xff00001c,0x0000090d
+    check 0x7e000ffc,0
+    write 0xff00001c,0
+
     ! End of main RAM, byte enables, and the three physical mirrors.
     write 0xacfffffc,0x12345678
     write_byte 0xadfffffd,0xdc

@@ -109,12 +109,22 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire select_rom = ext_mem_addr[28:21] == 0;
     wire select_flash = ext_mem_addr[28:17] == 12'h010;
     wire select_system = select_ram || select_rom || select_flash;
+    // The SH-4 handles operand RAM internally while it is enabled. Requests
+    // in its window that reach this bus complete with zero or discard writes.
+    wire select_disabled_ocr = ext_mem_addr[31:26] == 6'b011111;
+    reg disabled_ocr_rvalid;
+    always @(posedge clk)
+        disabled_ocr_rvalid <= !reset && core_ext_mem_valid &&
+                               select_disabled_ocr && !(|ext_mem_wstrb);
+    wire external_ready = select_disabled_ocr || ext_mem_ready;
+    wire external_rvalid = disabled_ocr_rvalid || ext_mem_rvalid;
+    wire [31:0] external_rdata = disabled_ocr_rvalid ? 32'b0 : ext_mem_rdata;
     wire system_ready, system_rvalid;
     wire [31:0] system_rdata;
-    assign ext_mem_valid = core_ext_mem_valid && !select_system;
-    assign core_ext_mem_ready = select_system ? system_ready : ext_mem_ready;
-    assign core_ext_mem_rvalid = system_rvalid || ext_mem_rvalid;
-    assign core_ext_mem_rdata = system_rvalid ? system_rdata : ext_mem_rdata;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
+    assign core_ext_mem_ready = select_system ? system_ready : external_ready;
+    assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
     wire vram_ready;
     wire [31:0] vram_rdata;
 """
@@ -139,19 +149,19 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign core_pvr_mem_rdata = select_vram ? vram_rdata : pvr_mem_rdata;
 """
     if board_gdrom:
-        text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system;
-    assign core_ext_mem_ready = select_system ? system_ready : ext_mem_ready;
-    assign core_ext_mem_rvalid = system_rvalid || ext_mem_rvalid;
-    assign core_ext_mem_rdata = system_rvalid ? system_rdata : ext_mem_rdata;
+        text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
+    assign core_ext_mem_ready = select_system ? system_ready : external_ready;
+    assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
 """, """\
     wire select_gdrom = ext_mem_addr[28:8] == 21'h005f70;
     wire gd_pio_ready, gd_pio_rvalid, gd_input_valid, gd_input_ready, gd_g2_ready;
     wire [1:0] gd_irq;
     wire [31:0] gd_pio_rdata, gd_input_data, gd_g2_rdata;
-    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom;
-    assign core_ext_mem_ready = select_system ? system_ready : select_gdrom ? gd_pio_ready : ext_mem_ready;
-    assign core_ext_mem_rvalid = system_rvalid || gd_pio_rvalid || ext_mem_rvalid;
-    assign core_ext_mem_rdata = system_rvalid ? system_rdata : gd_pio_rvalid ? gd_pio_rdata : ext_mem_rdata;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom && !select_disabled_ocr;
+    assign core_ext_mem_ready = select_system ? system_ready : select_gdrom ? gd_pio_ready : external_ready;
+    assign core_ext_mem_rvalid = system_rvalid || gd_pio_rvalid || external_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : gd_pio_rvalid ? gd_pio_rdata : external_rdata;
 """)
     for name in ("pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_write",
                  "pvr_mem_pio", "pvr_mem_last"):
