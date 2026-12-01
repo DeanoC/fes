@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Archive bulk validation payloads to Wizball NAS and write a lightweight pointer."""
+import argparse
+import hashlib
+import os
+from pathlib import Path, PurePosixPath
+import shlex
+import subprocess
+import sys
+
+DEFAULT_HOST = 'wizball'
+DEFAULT_DEST = '/beast/archive/fes-validation'
+
+
+def _validate_name(name):
+    """Ensure archive record names are safe single-component or clean relative paths."""
+    candidate = PurePosixPath(name)
+    posix = candidate.as_posix()
+    if not name or posix in ('.', '..') or candidate.is_absolute() or '..' in candidate.parts or any(p in ('', '.') for p in candidate.parts):
+        raise ValueError(f'invalid archive name: {name!r}')
+    return posix
+
+
+def collect_manifest(record_dir):
+    """Return sorted (relative_posix_path, size_bytes, sha256_hex) entries for a directory."""
+    root = Path(record_dir).resolve()
+    if not root.is_dir():
+        raise ValueError(f'record directory does not exist: {record_dir}')
+    entries = []
+    for path in sorted(root.rglob('*')):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel == 'SHA256SUMS':
+            continue
+        digest = hashlib.sha256()
+        with path.open('rb') as handle:
+            for chunk in iter(lambda: handle.read(65536), b''):
+                digest.update(chunk)
+        entries.append((rel, path.stat().st_size, digest.hexdigest()))
+    if not entries:
+        raise ValueError(f'record directory contains no files: {record_dir}')
+    return entries
+
+
+def format_sha256sums(entries):
+    """Render standard sha256sum lines sorted by relative path."""
+    return ''.join(f'{sha256}  {rel}\n' for rel, _, sha256 in entries)
+
+
+def format_pointer_markdown(name, host, dest, entries, manifest_sha256):
+    """Render a compact Markdown pointer suitable for committing under docs/validation/."""
+    remote_dir = f'{dest.rstrip("/")}/{name}'
+    total_bytes = sum(size for _, size, _ in entries)
+    lines = [
+        f'# Validation Archive: `{name}`',
+        '',
+        'Bulk validation payloads (images, captures, logs, and large dumps) are stored on Wizball rather than committed to `main`.',
+        '',
+        f'- **Location:** `{host}:{remote_dir}`',
+        f'- **Files archived:** {len(entries)}',
+        f'- **Total bytes:** {total_bytes:,}',
+        f'- **SHA256SUMS digest:** `{manifest_sha256}`',
+        '',
+        'Retrieve with:',
+        '',
+        '```sh',
+        f'rsync -av {host}:{remote_dir}/ ./out/validation/{name}/',
+        '```',
+        '',
+    ]
+    return '\n'.join(lines)
+
+
+def archive_record(record_dir, name, *, host=DEFAULT_HOST, dest=DEFAULT_DEST,
+                   pointer_dir=None, dry_run=False):
+    """Compute manifest, transfer record files to Wizball via tar|ssh, and optionally write pointer."""
+    clean_name = _validate_name(name)
+    root = Path(record_dir).resolve()
+    entries = collect_manifest(root)
+    sums_text = format_sha256sums(entries)
+    manifest_sha256 = hashlib.sha256(sums_text.encode('utf-8')).hexdigest()
+    remote_dir = f'{dest.rstrip("/")}/{clean_name}'
+    rel_files = [rel for rel, _, _ in entries]
+
+    if not dry_run:
+        sums_path = root / 'SHA256SUMS'
+        sums_path.write_text(sums_text, encoding='utf-8')
+        try:
+            quoted_dir = shlex.quote(remote_dir)
+            subprocess.run(['ssh', '-o', 'BatchMode=yes', host, f'mkdir -p {quoted_dir}'], check=True)
+            tar_proc = subprocess.Popen(
+                ['tar', '-C', str(root), '-cf', '-', 'SHA256SUMS', *rel_files],
+                stdout=subprocess.PIPE,
+                env={**os.environ, 'COPYFILE_DISABLE': '1'},
+            )
+            try:
+                ssh_proc = subprocess.run(
+                    ['ssh', '-o', 'BatchMode=yes', host, f'tar -xf - -C {quoted_dir} && cd {quoted_dir} && sha256sum -c SHA256SUMS >/dev/null'],
+                    stdin=tar_proc.stdout,
+                    check=True,
+                )
+            finally:
+                if tar_proc.stdout is not None:
+                    tar_proc.stdout.close()
+                if tar_proc.wait() != 0:
+                    raise subprocess.CalledProcessError(tar_proc.returncode, tar_proc.args)
+            _ = ssh_proc
+        finally:
+            if sums_path.exists():
+                sums_path.unlink()
+
+    pointer_path = None
+    if pointer_dir is not None:
+        pdir = Path(pointer_dir)
+        pointer_path = pdir / 'README.md'
+        if not dry_run:
+            pdir.mkdir(parents=True, exist_ok=True)
+            pointer_path.write_text(
+                format_pointer_markdown(clean_name, host, dest, entries, manifest_sha256),
+                encoding='utf-8',
+            )
+
+    return {
+        'name': clean_name,
+        'host': host,
+        'remote_dir': remote_dir,
+        'file_count': len(entries),
+        'total_bytes': sum(size for _, size, _ in entries),
+        'manifest_sha256': manifest_sha256,
+        'pointer_path': str(pointer_path) if pointer_path is not None else None,
+        'dry_run': dry_run,
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--record', required=True, help='Local directory of validation files to archive')
+    parser.add_argument('--name', required=True, help='Archive record directory name under dest')
+    parser.add_argument('--host', default=DEFAULT_HOST, help=f'SSH target host (default: {DEFAULT_HOST})')
+    parser.add_argument('--dest', default=DEFAULT_DEST, help=f'Remote base directory (default: {DEFAULT_DEST})')
+    parser.add_argument('--pointer-dir', help='Optional repo docs/validation/<name> directory to write README.md pointer')
+    parser.add_argument('--dry-run', action='store_true', help='Compute manifest and print transfer plan without SSH/writes')
+    args = parser.parse_args(argv)
+    try:
+        result = archive_record(
+            args.record,
+            args.name,
+            host=args.host,
+            dest=args.dest,
+            pointer_dir=args.pointer_dir,
+            dry_run=args.dry_run,
+        )
+    except (ValueError, subprocess.SubprocessError) as error:
+        parser.exit(1, str(error) + '\n')
+    print(f"archived {result['file_count']} files ({result['total_bytes']} bytes) -> {result['host']}:{result['remote_dir']} sha256={result['manifest_sha256']}")
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
