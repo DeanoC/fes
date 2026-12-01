@@ -1,0 +1,68 @@
+{
+ "kit_serial": "TRWU8J8G",
+ "kit_id": "de25-j8g",
+ "core_id": "fes.ts1500",
+ "model": "ts1500",
+ "package_id": "41d4cc6a785d0d61a866c2dec59beb8754988c5f3dc2d64552996c7453cf5846",
+ "package_sha256": "1518b65de76d4453ade8c8e82ced39134bfb865c31788221300a5f6bf6cdec6e",
+ "rbf_sha256": "db5d50226ee8fb3637e38ed34626053e6280ce57b85a390b2a7403fa014e3f6d",
+ "build_id": "9b5b3caf332d31eb68222fe4691b42c5",
+ "classification": "de25-zx81-package-candidate",
+ "package_timing_admission": true,
+ "timing_evidence": "same RBF payload and BUILD_ID as the #2510 package 15d45871373f41ee\u2026 (docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-ts1500.json), whose signoff timing admitted it",
+ "source_revision": "732fdf203f0c9dafc5a6421107201ee0723554e1",
+ "head_design_identity": "unchanged: scripts/de25_seal_plan.py --select auto at main ecd1d566 against 732fdf20 selects only MENU",
+ "toolchain": "Quartus Pro 26.3",
+ "verdict": "PASS",
+ "date": "2026-12-01",
+ "hil_revision": "ecd1d566e6e541f66e9abb071ba51f8be472671e",
+ "runner": "scripts/powerboat/hil-de25-core.sh at the exact main head plus the operator hold (kit/hil-zx-corpus-k2.diff)",
+ "claim": {
+  "evidence": "powerboat:/data/de25-zx81-corpus/K2-a2",
+  "in_use": "2026-12-01T12:04:41+02:00",
+  "free": "2026-12-01T14:01:51+02:00"
+ },
+ "kit_environment": {
+  "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+  "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+  "tested_kit_sw_bundle": "8d4172bec36f353ae75af8baa5c4b06212fc2272b0a8824c183bf4172765710e",
+  "mister_runtime_sha256": "e44afba5aa6fbf7188d2c8468f892c8590d9d0242e7a6cc9f3fddbdfa07f2a34",
+  "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+ },
+ "checks": {
+  "basic_saves": "PASS",
+  "boot_screen": "PASS",
+  "conformance": "PASS",
+  "core_install": "PASS",
+  "core_video": "PASS",
+  "home_after_stop": "PASS",
+  "home_renders": "PASS",
+  "host_ready": "PASS",
+  "idle_after_stop": "PASS",
+  "input_attached": "PASS",
+  "keyboard_reaches_core": "PASS",
+  "launch_active": "PASS",
+  "relaunch": "PASS",
+  "save_listed": "PASS",
+  "saved_program_lists": "PASS",
+  "saved_tape_loads": "PASS",
+  "saved_tape_mounts": "PASS",
+  "saves_before": "PASS",
+  "session_core": "PASS",
+  "session_game": "PASS",
+  "stop_keeps_save": "PASS",
+  "tape_loads": "PASS",
+  "tape_mounts": "PASS"
+ },
+ "conformance_steps": "PASS",
+ "conformance_pending": [],
+ "restore": {
+  "de25_restore": "PASS",
+  "boot_id_unchanged": true,
+  "menu_on_hdmi": "PASS"
+ },
+ "black_frames": {
+  "rule": "peak luma <= 7 (#2453); every capture frame peaks at 255",
+  "stills": "0 of 31"
+ }
+}

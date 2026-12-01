@@ -1,0 +1,388 @@
+{
+ "record": "docs/validation/2026-12-01-de25-zx81-game-acceptance/summary.md",
+ "plan": "docs/plans/zx81-game-corpus.md",
+ "board": "DE25 (Kit D25, de25-j8g, TRWU8J8G)",
+ "date": "2026-12-01",
+ "claims": [
+  {
+   "id": "K2",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K2-a2",
+   "in_use": "2026-12-01T12:04:41+02:00",
+   "free": "2026-12-01T14:01:51+02:00",
+   "hold": [
+    "2026-12-01T12:20:12+02:00",
+    "2026-12-01T14:01:15+02:00"
+   ],
+   "head": "ecd1d566e6e541f66e9abb071ba51f8be472671e",
+   "runner": "main's scripts/powerboat/hil-de25-core.sh at the head plus the operator hold (kit/make-runner.py, kit/hil-zx-corpus-k2.diff)",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "boot_id_before": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+    "boot_id_after": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+    "agent_revision": "ecd1d566e6e541f66e9abb071ba51f8be472671e",
+    "tested_bundle": "8d4172bec36f353ae75af8baa5c4b06212fc2272b0a8824c183bf4172765710e",
+    "restored_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+    "runtime_sha256": "e44afba5aa6fbf7188d2c8468f892c8590d9d0242e7a6cc9f3fddbdfa07f2a34",
+    "restore": true,
+    "verdict": "PASS"
+   }
+  }
+ ],
+ "packages": {
+  "fes.zx81": {
+   "package_id": "6a90fe75a9887d8f8f4c72864aac25822f58c95d66bbbc9a26b244e25a053ad8",
+   "package_sha256": "e9c3408d66bc2bdc381750d42af2786fd1072cec1b7e2af6cb84e070b2e8ba7d",
+   "rbf_sha256": "1eb140862cc382f222b201195ce6f23971a618ff56a009c0a5d961f1053a3254",
+   "build_id": "a91e4f357ea89aaf306eb99bc8c8b417",
+   "source_revision": "732fdf203f0c9dafc5a6421107201ee0723554e1",
+   "verdict": "PASS",
+   "conformance_steps": "PASS",
+   "stills": 31
+  },
+  "fes.zx80": {
+   "package_id": "b8c4ae18fb97c3e7a00ee4f7b78264a7f335f198f92dc783afb98be413d5de3d",
+   "package_sha256": "62149db3c8e3f697372e04dbb7edb3f4e9af0bf72f3169b6d4d1f4717bc7ee9c",
+   "rbf_sha256": "345364a5148c4c85c996dc80ae6d2080006706346c1f5e081bb59a0e55a14bd0",
+   "build_id": "dc0e82e31ccd85c779eacc8c309994ee",
+   "source_revision": "732fdf203f0c9dafc5a6421107201ee0723554e1",
+   "verdict": "PASS",
+   "conformance_steps": "PASS",
+   "stills": 28
+  },
+  "fes.ts1000": {
+   "package_id": "165a82867811bd84594f667d7890e797dcb3874424ec7c6cade089517e086cf9",
+   "package_sha256": "9e57c0e3f29ff4f8e597594e673c34b29b46049e3ce36987d979e92a6db218ee",
+   "rbf_sha256": "cdd21687726972b5c3c609913ac49c5c82aa802681f400bb85a769a63627ef80",
+   "build_id": "eedd1a651a880c227f35498a163ac8c9",
+   "source_revision": "732fdf203f0c9dafc5a6421107201ee0723554e1",
+   "verdict": "PASS",
+   "conformance_steps": "PASS",
+   "stills": 31
+  },
+  "fes.ts1500": {
+   "package_id": "41d4cc6a785d0d61a866c2dec59beb8754988c5f3dc2d64552996c7453cf5846",
+   "package_sha256": "1518b65de76d4453ade8c8e82ced39134bfb865c31788221300a5f6bf6cdec6e",
+   "rbf_sha256": "db5d50226ee8fb3637e38ed34626053e6280ce57b85a390b2a7403fa014e3f6d",
+   "build_id": "9b5b3caf332d31eb68222fe4691b42c5",
+   "source_revision": "732fdf203f0c9dafc5a6421107201ee0723554e1",
+   "verdict": "PASS",
+   "conformance_steps": "PASS",
+   "stills": 31
+  }
+ },
+ "roms": {
+  "board": {
+   "fes.zx80": {
+    "rom": "FES open ZX80 ROM (cores/fes-zx81/openrom-zx80)",
+    "sha256": "6c890fe0218cb093afcd6f56dd8fe4c5c1daef214c1d63df83b3ee660e53a172"
+   },
+   "fes.ts1500": {
+    "rom": "FES open ZX81 ROM (cores/fes-zx81/openrom)",
+    "sha256": "eab6a0f18eef54f31a245b9fe05519ef0cd76904324e1d5fac35b03a5fbf47ac"
+   }
+  },
+  "reference": {
+   "fes.zx80": "Sinclair ZX80 ROM",
+   "fes.ts1500": "Timex TS1500 ROM",
+   "note": "not committed, hash not published; the digests EightyOne loaded are kept on the 3090 analysis host with the reference runs (/data/claude-zx81corpus/eightyone). Board and reference ROMs differ by design (plan amendment, 1 December 2026: reference ROM)."
+  }
+ },
+ "media": {
+  "quack.p": "b0c397b847795b1b21e312b1c4c3befef221bb322cb7256662e6e27bbbab1663",
+  "cmwd-add.o": "7dd45dabf8164870a75a48d30f0dec1a8926f183e76e7b9dbc2f45f91f8a657d"
+ },
+ "reference": {
+  "emulator": "EightyOne 1.41 under Wine on Xvfb (Docker fes-eightyone-wine)",
+  "runs": "/data/claude-zx81corpus/eightyone/reference.json on the 3090 analysis host",
+  "z5": {
+   "r1": {
+    "ini_sha256": "320e7237feaee7da20c01fd4c1c77616e1209fb89437ed40f1941cd94e8b2bc9",
+    "seconds": 691.4,
+    "state": {
+     "frames": 345,
+     "games_started": 24,
+     "front_end_returns": 24,
+     "hiscore_changes": 6
+    }
+   },
+   "r2": {
+    "ini_sha256": "320e7237feaee7da20c01fd4c1c77616e1209fb89437ed40f1941cd94e8b2bc9",
+    "seconds": 691.4,
+    "state": {
+     "frames": 345,
+     "games_started": 22,
+     "front_end_returns": 22,
+     "hiscore_changes": 6
+    }
+   }
+  },
+  "z6": {
+   "r1": {
+    "ini_sha256": "68d8ba744be3837284245404db60383b237852b294452619ab9c248f381bf9c8",
+    "answers": [
+     {
+      "kind": "right",
+      "sum": "WHAT IS (-20+5I) + (-12+16I)",
+      "answered": [
+       -32,
+       21
+      ]
+     },
+     {
+      "kind": "wrong",
+      "sum": "WHAT IS (-20+2I) + (8-3I)",
+      "answered": [
+       -11,
+       -1
+      ]
+     }
+    ]
+   },
+   "r2": {
+    "ini_sha256": "68d8ba744be3837284245404db60383b237852b294452619ab9c248f381bf9c8",
+    "answers": [
+     {
+      "kind": "right",
+      "sum": "WHAT IS (-20+5I) + (-12+16I)",
+      "answered": [
+       -32,
+       21
+      ]
+     },
+     {
+      "kind": "wrong",
+      "sum": "WHAT IS (-20+2I) + (8-3I)",
+      "answered": [
+       -11,
+       -1
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "cases": {
+  "Z1": "deferred on DE25 (#2527)",
+  "Z2": "deferred on DE25 (#2527)",
+  "Z3": "deferred on DE25 (#2527)",
+  "Z4": "deferred on DE25 (#2527)",
+  "Z5": {
+   "model": "fes.ts1500",
+   "verdict": "PASS",
+   "r1": {
+    "game_id": "fpga-zx-corpus-z5r1-k2e-30e45c46c7f5",
+    "controller": "kit/quack5c_ctl.py",
+    "controller_args": {
+     "after_death": 14
+    },
+    "play_seconds": 665.19,
+    "first_input_s": 0.0996,
+    "taps": 359,
+    "frames": 19951,
+    "state": {
+     "snapshots": 653,
+     "first_t": 0.1,
+     "last_t": 664.35,
+     "entries": {
+      "taptofly": 30,
+      "play": 30,
+      "gameover": 30,
+      "front": 30
+     },
+     "hiscore_signatures": 3,
+     "hiscore_change_times": [
+      24.5,
+      157.9
+     ],
+     "states": {
+      "front": 283,
+      "taptofly": 150,
+      "play": 70,
+      "gameover": 150
+     }
+    },
+    "cadence": {
+     "file": "z5r1-cadence.mkv",
+     "frames": 600,
+     "black": 0
+    },
+    "stop": "idle",
+    "relaunch": "cold boot to K cursor, tape reloads to the front end",
+    "stop_after_relaunch": "idle",
+    "verdict": "PASS"
+   },
+   "r2": {
+    "game_id": "fpga-zx-corpus-z5r2-k2e-a242849b9e54",
+    "controller": "kit/quack5c_ctl.py",
+    "controller_args": {
+     "after_death": 14
+    },
+    "play_seconds": 670.05,
+    "first_input_s": 0.1111,
+    "taps": 443,
+    "frames": 19948,
+    "state": {
+     "snapshots": 653,
+     "first_t": 0.1,
+     "last_t": 664.8,
+     "entries": {
+      "taptofly": 29,
+      "play": 29,
+      "gameover": 29,
+      "front": 29
+     },
+     "hiscore_signatures": 2,
+     "hiscore_change_times": [
+      45.9
+     ],
+     "states": {
+      "front": 299,
+      "taptofly": 146,
+      "play": 64,
+      "gameover": 144
+     }
+    },
+    "cadence": {
+     "file": "z5r2-cadence.mkv",
+     "frames": 600,
+     "black": 0
+    },
+    "stop": "idle",
+    "relaunch": "cold boot to K cursor, tape reloads to the front end",
+    "stop_after_relaunch": "idle",
+    "verdict": "PASS"
+   }
+  },
+  "Z6": {
+   "model": "fes.zx80",
+   "verdict": "PASS",
+   "r1": {
+    "game_id": "fpga-zx-corpus-k2-z6-r1-b715f8ce826a",
+    "answers": [
+     {
+      "kind": "right",
+      "sum": "WHAT IS (-20+5I) + (-12+16I)",
+      "expected": [
+       -32,
+       21
+      ],
+      "answered": [
+       -32,
+       21
+      ],
+      "response": [
+       "SCORE=0",
+       "YOU SAID: (-32+21I)",
+       "RIGHT"
+      ]
+     },
+     {
+      "kind": "wrong",
+      "sum": "WHAT IS (-20+2I) + (8-3I)",
+      "expected": [
+       -12,
+       -1
+      ],
+      "answered": [
+       -11,
+       -1
+      ],
+      "response": [
+       "SCORE=1",
+       "YOU SAID: (-11-1I)",
+       "WRONG",
+       "IT WAS (-12-1I)"
+      ]
+     }
+    ],
+    "stop": "idle",
+    "relaunch_boot": "K cursor",
+    "relaunch_list_top": [
+     " 170 LET E=A+C",
+     " 175 LET F=B+D"
+    ],
+    "stop_after_relaunch": "idle",
+    "cadence": {
+     "file": "z6r1-cadence.mkv",
+     "frames": 600,
+     "black": 0
+    },
+    "play_window_seconds": 61,
+    "verdict": "PASS"
+   },
+   "r2": {
+    "game_id": "fpga-zx-corpus-k2-z6-r2-6f72806294b8",
+    "answers": [
+     {
+      "kind": "right",
+      "sum": "WHAT IS (-20+5I) + (-12+16I)",
+      "expected": [
+       -32,
+       21
+      ],
+      "answered": [
+       -32,
+       21
+      ],
+      "response": [
+       "SCORE=0",
+       "YOU SAID: (-32+21I)",
+       "RIGHT"
+      ]
+     },
+     {
+      "kind": "wrong",
+      "sum": "WHAT IS (-20+2I) + (8-3I)",
+      "expected": [
+       -12,
+       -1
+      ],
+      "answered": [
+       -11,
+       -1
+      ],
+      "response": [
+       "SCORE=1",
+       "YOU SAID: (-11-1I)",
+       "WRONG",
+       "IT WAS (-12-1I)"
+      ]
+     }
+    ],
+    "stop": "idle",
+    "relaunch_boot": "K cursor",
+    "relaunch_list_top": [
+     " 170 LET E=A+C",
+     " 175 LET F=B+D"
+    ],
+    "stop_after_relaunch": "idle",
+    "cadence": {
+     "file": "z6r2-cadence.mkv",
+     "frames": 600,
+     "black": 0
+    },
+    "play_window_seconds": 60,
+    "verdict": "PASS"
+   }
+  }
+ },
+ "invalid_attempts": {
+  "note": "Z5 attempts in the same claim that ended before the objective because of the kit-side controller, not the core; none is counted. Their evidence is under hold/play/ with these names.",
+  "z5r1-aborted-shorttaps": "0.06 s taps at 0.25 s never got past the front end",
+  "z5r1-aborted-fastfrontend": "0.12 s taps at 0.25 s never got past the front end",
+  "z5r1-k2c-flapfail": "quack3_ctl: front end passed; the duck fell because the 120-frame still timer (2.4 s at 50 fps, 4 s at the kit's 30 fps) silenced it on TAP TO FLY",
+  "z5r1-k2d-falsedeath": "quack5b_ctl: a static TAP TO FLY was taken for a death, so no game flew",
+  "z5r2-k2d-falsedeath": "stopped before play, same controller",
+  "probes": [
+   "flaptest1-3: tap period 0.4 s sinks, 0.2 s and 0.15 s climb",
+   "q4test, q5test, q5ctest: controller trials"
+  ]
+ },
+ "black_frames": {
+  "rule": "peak luma <= 7 (#2453); every capture frame in the claim peaks at 255, so the limited-range <= 40 rule of #2510 counts the same",
+  "stills": "0 of 146",
+  "videos": "0 of 2400 frames (four 20 s cadence captures)"
+ }
+}

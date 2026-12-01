@@ -1,0 +1,47 @@
+{
+ "kit_serial": "TRWU8J8G",
+ "kit_id": "de25-j8g",
+ "core_id": "fes.zx80",
+ "model": "zx80",
+ "package_id": "b8c4ae18fb97c3e7a00ee4f7b78264a7f335f198f92dc783afb98be413d5de3d",
+ "package_sha256": "62149db3c8e3f697372e04dbb7edb3f4e9af0bf72f3169b6d4d1f4717bc7ee9c",
+ "source_revision": "732fdf203f0c9dafc5a6421107201ee0723554e1",
+ "date": "2026-12-01",
+ "verdict": "PASS",
+ "conformance": "PASS",
+ "corpus": "PASS",
+ "record": "docs/validation/2026-12-01-de25-zx81-game-acceptance/summary.md",
+ "smoke": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-zx80.json",
+ "kit_runs": "docs/validation/2026-12-01-de25-zx81-game-acceptance/kit-runs.json",
+ "claims": {
+  "K2": {
+   "evidence": "powerboat:/data/de25-zx81-corpus/K2-a2",
+   "in_use": "2026-12-01T12:04:41+02:00",
+   "free": "2026-12-01T14:01:51+02:00",
+   "smoke": "PASS",
+   "conformance": "PASS",
+   "restore": "PASS"
+  }
+ },
+ "conformance_spec": "config/de25-conformance.json fes.zx80, nothing pending",
+ "corpus_plan": "docs/plans/zx81-game-corpus.md (case Z6)",
+ "corpus_reference": "EightyOne 1.41 on the Sinclair ZX80 ROM (plan amendment, 1 December 2026: reference ROM)",
+ "board_rom_sha256": "6c890fe0218cb093afcd6f56dd8fe4c5c1daef214c1d63df83b3ee660e53a172",
+ "cases": {
+  "Z6": {
+   "r1": "PASS",
+   "r2": "PASS"
+  }
+ },
+ "black_frames": {
+  "rule": "peak luma <= 7 (#2453)",
+  "stills": "0 of 28 smoke and conformance stills",
+  "videos": "0 of 1200 frames in the case's two 20 s cadence captures"
+ },
+ "open": [
+  "Z6's scripted play is about 60 s per run, the length of the EightyOne reference (75 s); the plan's 5-minute minimum was written for 1K titles that repeat on their own"
+ ],
+ "persistence_checks": [
+  "none declared: the ZX80 package is cassette LOAD only (no fes.media.zx81-tape-write)"
+ ]
+}
