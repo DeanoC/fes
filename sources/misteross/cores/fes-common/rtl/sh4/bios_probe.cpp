@@ -467,7 +467,7 @@ public:
         ++count_;
     }
 
-    bool finish(unsigned frame_number, unsigned triangles, PvrMemory& vram) {
+    bool finish(unsigned frame_number, unsigned triangles, PvrMemory& vram, const char* output) {
         unsigned verified = 0;
         for (unsigned y = 0; active_.stride && y < frame_height; ++y) {
             if (!within(y, active_.clip_y))
@@ -494,7 +494,7 @@ public:
         std::printf("RTL Holly frame %u: %u triangles, %u pixels, %zu colored, "
                     "%u VRAM pixels verified, checksum %08" PRIx32 "\n",
                     frame_number, triangles, count_, static_cast<size_t>(colored), verified, hash);
-        if (const char* output = std::getenv("BIOS_FRAME_OUT")) {
+        if (output) {
             std::string path(output);
             if (frame_number > 1)
                 path += "." + std::to_string(frame_number);
@@ -657,7 +657,7 @@ int main(int argc, char** argv) {
 #if FES_BIOS_BOARD_GDROM
     DreamcastGdromHost media;
     const char* image = std::getenv("BIOS_GDROM_IMAGE");
-    if (!image || !media.mount(image, std::getenv("BIOS_GDROM_TRACE") != nullptr)) return 2;
+    if (image && !media.mount(image, std::getenv("BIOS_GDROM_TRACE") != nullptr)) return 2;
 #else
     BiosGdrom gdrom;
     if (const char* path = std::getenv("BIOS_GDROM_IMAGE"); path && !gdrom.mount(path, std::getenv("BIOS_GDROM_HIGH_DENSITY") != nullptr)) {
@@ -679,8 +679,10 @@ int main(int argc, char** argv) {
     }
     bool payload_entered = false;
     const auto check_payload_entry = [&](uint32_t pc) {
-        if (!expected_payload.empty() && (pc & physical_mask) == ram_base + 0x10000)
+        if (!payload_entered && !expected_payload.empty() && (pc & physical_mask) == ram_base + 0x10000) {
             payload_entered = true;
+            std::printf("Diagnostic payload entry at %08" PRIx32 "\n", pc);
+        }
     };
     BiosMaplePad pad(std::getenv("BIOS_MAPLE_BUTTONS"));
     OfflineModem modem;
@@ -901,7 +903,9 @@ int main(int argc, char** argv) {
             if (cpu.holly_frame_accept)
                 holly_output.pixel(cpu.holly_frame_x, cpu.holly_frame_y, cpu.holly_frame_color);
             if (cpu.holly_frame_done) {
-                const bool complete = holly_output.finish(++frames, cpu.holly_primitive_count, pvr_memory);
+                const char* output = payload_entered ? std::getenv("BIOS_PAYLOAD_FRAME_OUT") : nullptr;
+                if (!output) output = std::getenv("BIOS_FRAME_OUT");
+                const bool complete = holly_output.finish(++frames, cpu.holly_primitive_count, pvr_memory, output);
                 report(cycle);
                 if (!complete)
                     return 3;

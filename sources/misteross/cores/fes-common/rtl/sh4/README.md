@@ -751,6 +751,20 @@ selects the synthetic GD-ROM track layout. A flat image indexes 2,048-byte
 sectors from FAD 150, with the high-density track at image sector 45000.
 `BIOS_GDROM_TRACE=1` records packet commands and sector ranges.
 
+For the interactive textured quad, run `make gdrom-quad-fast-test` with GNU
+SH-4 binutils. A reset program copies the exact disc executable into guest
+RAM and jumps to its entry at `0x8c010000`. This takes the BIOS and disc
+loader out of the iteration loop and requires no retail firmware. The guest
+uploads an 8×8 texture to VRAM, submits a four-vertex strip through the SH-4
+store queue, waits for Maple Right, and moves the quad 32 pixels. The test
+checks both complete 640×480 RGB565 frames against the expected pattern.
+
+Run `make gdrom-quad-boot-test BIOS_ROM=/path/to/bios.bin` for the retail
+cold boot through the board GD-ROM mailbox. Both targets use the same
+payload and controller test. The captures are `before.rgb565` and
+`right.rgb565` under `BUILD_DIR/quad-fast` or `BUILD_DIR/quad-disc`.
+The disc test also leaves its generated GDI in the latter directory.
+
 Other G2 devices require their own models.
 `BIOS_CYCLES` sets the cycle limit. The probe returns 3
 for an unmodeled device and 5 for the cycle limit. Build only the simulator

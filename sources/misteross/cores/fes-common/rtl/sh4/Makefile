@@ -94,3 +94,15 @@ gdrom-boot-test: bios-lpddr4-model
 	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_bootstrap.o" "$(BUILD)/gdrom_bootstrap.bin"
 	$(PYTHON) gdrom_boot_test.py "$(BUILD)" "$(BIOS_ROM)" --iso-tool "$(GDROM_ISO_TOOL)" \
 		--cycles "$(GDROM_BOOT_CYCLES)" --rtc-seconds "$(BIOS_RTC_POWER_ON_SECONDS)"
+
+.PHONY: gdrom-quad-fast-test gdrom-quad-boot-test
+gdrom-quad-fast-test gdrom-quad-boot-test: BIOS_BOARD_GDROM = 1
+gdrom-quad-fast-test gdrom-quad-boot-test: BIOS_RTC_POWER_ON_SECONDS = 2427285600
+gdrom-quad-fast-test gdrom-quad-boot-test: bios-lpddr4-model
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_quad.o" gdrom_quad.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_quad.o" "$(BUILD)/gdrom_quad.bin"
+	$(CROSS_COMPILE)as -little -I "$(BUILD)" -o "$(BUILD)/gdrom_quad_start.o" gdrom_quad_start.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_quad_start.o" "$(BUILD)/gdrom_quad_start.bin"
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_bootstrap.o" gdrom_bootstrap.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_bootstrap.o" "$(BUILD)/gdrom_bootstrap.bin"
+	$(PYTHON) gdrom_quad_test.py "$(BUILD)" $(if $(filter gdrom-quad-boot-test,$@),--bios "$(BIOS_ROM)" --iso-tool "$(GDROM_ISO_TOOL)")
