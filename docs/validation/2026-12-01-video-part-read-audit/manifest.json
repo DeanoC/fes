@@ -1,0 +1,528 @@
+{
+  "excluded_setup_attempt": {
+    "compiler_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "python_sha256": "e4d977f4006a07604a6f771a01b5ab226dfd36187cec28de9f6d4bfb4cee4bd0",
+    "reason": "first native Direct attempt failed toolchain authentication before a route; the successful direct-v2 observation is included instead",
+    "result_sha256": "d0bdda6b834f469b075f86299d090496660b83ae0eb704ecae6dbd111a8ed5ea",
+    "run_log_sha256": "a82934a51350563455c06a781c4faa02bea29dd0a1a300710a077d9a81ac5d01"
+  },
+  "observations": [
+    {
+      "counts": {
+        "alias_or_escape_events": 0,
+        "compiler_events": 6,
+        "compiler_unique_event_paths": 5,
+        "identity_enumeration": 990,
+        "pipe_pseudopaths": 358,
+        "python_events": 1836,
+        "python_lists": 2,
+        "unresolved_events": 0
+      },
+      "observer_files": {
+        "compiler-reads.jsonl": {
+          "bytes": 398,
+          "sha256": "b3e3a0d5afae2db8651f402bf233cc256565780711459bd95f8d791a0e91fbb5"
+        },
+        "python-reads.jsonl": {
+          "bytes": 145570,
+          "sha256": "cbb64f6a8a7cf032af6e7258690c9a710eba237821ea17eeb55a7ceea22a2a7a"
+        },
+        "result.json": {
+          "bytes": 1033,
+          "sha256": "5362ef6ead0bb419a980a990a8d6890336979ef0e5c4044f72b40894fe003cf8"
+        }
+      },
+      "package_hashes": {
+        "core.rbf": "03d308955028febc98b4590c3de7ed4b653d0c729eef1f259f72ccbaa115b67b",
+        "manifest.toml": "056cd16d5ddaaa6a669ee6c6db8352c40681639537d07584a6c4bf1ae4043d5e",
+        "rom-map.json": "f9ccb62833288d6734b0282cceb08f53c8402257cd282c3840452b80b7c80e48"
+      },
+      "part": {
+        "archive_sha256": "8ea581ce7186f6cf3de45fcc162b2557f03de4c96da0f4c748776d6400d56a90",
+        "id": "93f4f06d4bb554a76a4a099d7f48e0bfe1f104d4917c6e6688aa9b1f1c0fef66",
+        "manifest": {
+          "cart_sha256": "998d3923a8fa342bc4ba956831738dec520607d6d765e2e2d7eafb8b5c3a6a25",
+          "cart_size": 2654123,
+          "device": "5CSEBA6U23I7",
+          "format": 1,
+          "map": "fes.coleco-native-video.socket/1",
+          "recipe_sha256": "69daad0abcecbbd95099b3fea9cd6aa697a7a1f2dce2fa09dc9f11ca7f7f97c4",
+          "revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+          "shell_build_id": "3d70a5d8601d9c14fa0e06bdd31f20ca",
+          "shell_package_id": "506110a2554a80e0952d50ab3d40d2ea27e41ba014d4a91703e7de31bcddfa9c",
+          "shell_sha256": "03d308955028febc98b4590c3de7ed4b653d0c729eef1f259f72ccbaa115b67b",
+          "slot": "fes.fabric.video.native-pixels",
+          "slot_major": 1,
+          "slot_minor": 0
+        },
+        "recipe_sha256": "69daad0abcecbbd95099b3fea9cd6aa697a7a1f2dce2fa09dc9f11ca7f7f97c4",
+        "route": {
+          "complete": true,
+          "gpu_backend": "hip"
+        },
+        "timing": {
+          "pixel_clk": [
+            "pixel_clk",
+            74.25006866455078,
+            79.03888702392578
+          ],
+          "system_clock.clocks[0]": [
+            "system_clock.clocks[0]",
+            52.22477340698242,
+            53.98985290527344
+          ],
+          "system_clock.clocks[1]": [
+            "system_clock.clocks[1]",
+            12.288031578063965,
+            176.49134826660156
+          ]
+        }
+      },
+      "process_status": "DONE rc=0 2026-11-30T20:57:52Z",
+      "producer_sha256": "fc3a20be48902b0b191ec17018d3beb5bfa19ce8e0e61b5175a43092b6940ea5",
+      "receipt_status": "completed",
+      "shell_build_id": "3d70a5d8601d9c14fa0e06bdd31f20ca",
+      "shell_hashes": {
+        "build-inputs.json": "0f16aed2caae8361de6f1b122ff472c630356760a6eb43e6bd0753f39e3c4843",
+        "build-summary.json": "bfb9d16c107316ceaab24921a6443a12b7b20a54c5f61db2cdf3e1b8be4da348",
+        "core.rbf": "03d308955028febc98b4590c3de7ed4b653d0c729eef1f259f72ccbaa115b67b",
+        "manifest.toml": "056cd16d5ddaaa6a669ee6c6db8352c40681639537d07584a6c4bf1ae4043d5e",
+        "routed.json": "bf489d2260b04755795a6bb2350d92f699de236ca684851523e13a27385fd490",
+        "socket.qsf": "35f48121aa1559c2cd2524c4c0d525d2e92eb90d445b81837b62b438dfd87155"
+      },
+      "shell_package_id": "506110a2554a80e0952d50ab3d40d2ea27e41ba014d4a91703e7de31bcddfa9c",
+      "shell_path": "/home/deano/fes/out/cache/core-video-shells/506110a2554a80e0952d50ab3d40d2ea27e41ba014d4a91703e7de31bcddfa9c",
+      "shell_revision": "890e3f7452d0e225566a1b641bd5a01f9d07823a",
+      "shell_tools": {
+        "mistral": "commit=8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f; sha256=7a489e91d624b0df7506d0eb204bf6ee1dad5fa0f95e5e0bb26314ed0a60290f",
+        "nextpnr-mistral": "commit=bec82e36d436acec7cbeb248725acfde72b8f220; sha256=9220f8725d8578a00f36a8b934510d85177841443db11ad37499440863cb35d3; gpu-router=HIP; hip-architectures=gfx1100;gfx1201",
+        "yosys": "commit=5391eeb1e91b38a3d0e96d04f24cf921743c9c78; sha256=e3e5334a489649b613640fc37c89612265e67abb9433113a05dac79e3dbf756f"
+      },
+      "variant": "coleco-native-direct"
+    },
+    {
+      "counts": {
+        "alias_or_escape_events": 0,
+        "compiler_events": 6,
+        "compiler_unique_event_paths": 5,
+        "identity_enumeration": 495,
+        "pipe_pseudopaths": 181,
+        "python_events": 1019,
+        "python_lists": 2,
+        "unresolved_events": 0
+      },
+      "failure": {
+        "fmax": {
+          "pixel_clk": {
+            "achieved": 71.55123138427734,
+            "constraint": 74.25006866455078
+          },
+          "system_clock.clocks[0]": {
+            "achieved": 53.98985290527344,
+            "constraint": 52.22477340698242
+          },
+          "system_clock.clocks[1]": {
+            "achieved": 176.49134826660156,
+            "constraint": 12.288031578063965
+          }
+        },
+        "reason": "pixel timing below required clock; no archive sealed",
+        "route_log_sha256": "619bd2fcc26d21bf13d7aa25851b90bf9078a3e2ef6518d9c3a238988fd13011",
+        "run_log_sha256": "fc33d6bb41bdc42c2bcd24c2043535d66ba03d0e8fbd17139356a1d97ff25112",
+        "timing_sha256": "5f31be72aeebf213def6af662de33880f3fe35b5953588e4ad9682065e86ecb8"
+      },
+      "observer_files": {
+        "compiler-reads.jsonl": {
+          "bytes": 398,
+          "sha256": "b3e3a0d5afae2db8651f402bf233cc256565780711459bd95f8d791a0e91fbb5"
+        },
+        "python-reads.jsonl": {
+          "bytes": 78960,
+          "sha256": "eb09246535cf0114b7a73d2a886aa232880b09e7a0b9a7ac45a7eabb5d7b4a79"
+        },
+        "result.json": {
+          "bytes": 1033,
+          "sha256": "0e05c619c40d3366762d770ad7bb9cb31f2455ee539f5b49711dee164a095a87"
+        }
+      },
+      "package_hashes": {
+        "core.rbf": "03d308955028febc98b4590c3de7ed4b653d0c729eef1f259f72ccbaa115b67b",
+        "manifest.toml": "056cd16d5ddaaa6a669ee6c6db8352c40681639537d07584a6c4bf1ae4043d5e",
+        "rom-map.json": "f9ccb62833288d6734b0282cceb08f53c8402257cd282c3840452b80b7c80e48"
+      },
+      "process_status": "DONE rc=1 2026-11-30T21:03:47Z",
+      "producer_sha256": "fc3a20be48902b0b191ec17018d3beb5bfa19ce8e0e61b5175a43092b6940ea5",
+      "receipt_status": "failed",
+      "shell_build_id": "3d70a5d8601d9c14fa0e06bdd31f20ca",
+      "shell_hashes": {
+        "build-inputs.json": "0f16aed2caae8361de6f1b122ff472c630356760a6eb43e6bd0753f39e3c4843",
+        "build-summary.json": "bfb9d16c107316ceaab24921a6443a12b7b20a54c5f61db2cdf3e1b8be4da348",
+        "core.rbf": "03d308955028febc98b4590c3de7ed4b653d0c729eef1f259f72ccbaa115b67b",
+        "manifest.toml": "056cd16d5ddaaa6a669ee6c6db8352c40681639537d07584a6c4bf1ae4043d5e",
+        "routed.json": "bf489d2260b04755795a6bb2350d92f699de236ca684851523e13a27385fd490",
+        "socket.qsf": "35f48121aa1559c2cd2524c4c0d525d2e92eb90d445b81837b62b438dfd87155"
+      },
+      "shell_package_id": "506110a2554a80e0952d50ab3d40d2ea27e41ba014d4a91703e7de31bcddfa9c",
+      "shell_path": "/home/deano/fes/out/cache/core-video-shells/506110a2554a80e0952d50ab3d40d2ea27e41ba014d4a91703e7de31bcddfa9c",
+      "shell_revision": "890e3f7452d0e225566a1b641bd5a01f9d07823a",
+      "shell_tools": {
+        "mistral": "commit=8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f; sha256=7a489e91d624b0df7506d0eb204bf6ee1dad5fa0f95e5e0bb26314ed0a60290f",
+        "nextpnr-mistral": "commit=bec82e36d436acec7cbeb248725acfde72b8f220; sha256=9220f8725d8578a00f36a8b934510d85177841443db11ad37499440863cb35d3; gpu-router=HIP; hip-architectures=gfx1100;gfx1201",
+        "yosys": "commit=5391eeb1e91b38a3d0e96d04f24cf921743c9c78; sha256=e3e5334a489649b613640fc37c89612265e67abb9433113a05dac79e3dbf756f"
+      },
+      "variant": "coleco-native-scanlines"
+    },
+    {
+      "counts": {
+        "alias_or_escape_events": 0,
+        "compiler_events": 7,
+        "compiler_unique_event_paths": 5,
+        "identity_enumeration": 990,
+        "pipe_pseudopaths": 358,
+        "python_events": 1836,
+        "python_lists": 2,
+        "unresolved_events": 0
+      },
+      "observer_files": {
+        "compiler-reads.jsonl": {
+          "bytes": 479,
+          "sha256": "d02655dad3bfd14baa098e52ccbb6445e52605811a4ecb6999e9c13dcae42b84"
+        },
+        "python-reads.jsonl": {
+          "bytes": 145570,
+          "sha256": "c04b187252d8c5e7420ef39a8fecd4ae507f9302ddc8fb29b9d7945f49a926d5"
+        },
+        "result.json": {
+          "bytes": 970,
+          "sha256": "7c8ac156d649cf8de766413ea60ca244704ccffe3b5c0e931ab9c38b684520f6"
+        }
+      },
+      "package_hashes": {
+        "core.rbf": "54c096513b5f5ac1516c1394a6299934b05cd3bbe95b9b719dc3712cbcf3d1ba",
+        "manifest.toml": "cb8f7600baf4d95ecc5c1e3ec60941aa2e1631230f1407e48e877f5c5a6448b3",
+        "rom-map.json": "abe95aba4b6624aa1f439dcc0e25348d8a29bdd71cfa0f01caab39e3fffe2144"
+      },
+      "part": {
+        "archive_sha256": "dfb567dc27456c1d2b80a71957138990d65de84a4fcae1216d98b860930fe20e",
+        "id": "7d28c824c0c9d9246d5fad1d38e5b061d93343734497055bb8932d79360b1c42",
+        "manifest": {
+          "cart_sha256": "b478239edcd8e905a24f8fc31effbf06406f9a34afb9c1e67bf0652b8fbafcbf",
+          "cart_size": 2600297,
+          "device": "5CSEBA6U23I7",
+          "format": 1,
+          "map": "fes.coleco-video.socket/1",
+          "recipe_sha256": "3e56b9cb3f7e5dee3672f3bded77118aefdfe746ef2d3ab43eaa6662dc05bafd",
+          "revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+          "shell_build_id": "50c255e987606ec77548307439ef4df4",
+          "shell_package_id": "99d3626e032213dfe7e28d6d1d2ac30a155579d47593f9a4733c3d99b7620dca",
+          "shell_sha256": "54c096513b5f5ac1516c1394a6299934b05cd3bbe95b9b719dc3712cbcf3d1ba",
+          "slot": "fes.fabric.video.raster-rgb888",
+          "slot_major": 1,
+          "slot_minor": 0
+        },
+        "recipe_sha256": "3e56b9cb3f7e5dee3672f3bded77118aefdfe746ef2d3ab43eaa6662dc05bafd",
+        "route": {
+          "complete": true,
+          "gpu_backend": "hip"
+        },
+        "timing": {
+          "pixel_clk": [
+            "pixel_clk",
+            74.25006866455078,
+            82.65829467773438
+          ],
+          "system_clock.clocks[0]": [
+            "system_clock.clocks[0]",
+            52.22477340698242,
+            55.01760482788086
+          ],
+          "system_clock.clocks[1]": [
+            "system_clock.clocks[1]",
+            12.288031578063965,
+            235.12815856933594
+          ]
+        }
+      },
+      "process_status": "DONE rc=0 2026-11-30T21:13:13Z",
+      "producer_sha256": "fc3a20be48902b0b191ec17018d3beb5bfa19ce8e0e61b5175a43092b6940ea5",
+      "receipt_status": "completed",
+      "shell_build_id": "50c255e987606ec77548307439ef4df4",
+      "shell_hashes": {
+        "build-inputs.json": "abbc11baa19f13c76cfb58751faa639ff47e2ce849ac41c4d23639d5af787b31",
+        "build-summary.json": "fafdd3645f1a085a3760bd740cf17dff4e123d2b1d972fd2362bfc1e1abd48da",
+        "core.rbf": "54c096513b5f5ac1516c1394a6299934b05cd3bbe95b9b719dc3712cbcf3d1ba",
+        "manifest.toml": "cb8f7600baf4d95ecc5c1e3ec60941aa2e1631230f1407e48e877f5c5a6448b3",
+        "routed.json": "989ae784f02f4edca88b2ae1f8b5c07fe03c37beb9873d4ed3e106b1bc7743f8",
+        "socket.qsf": "814c9372f5259af6da1b9760dddb70ace63ab59d7df3b6a38219607bb46e1269"
+      },
+      "shell_package_id": "99d3626e032213dfe7e28d6d1d2ac30a155579d47593f9a4733c3d99b7620dca",
+      "shell_path": "/home/deano/.codex/worktrees/e3c6/fes/out/dev/issue-2231-variant-audit/sources/misteross/build/fes-coleco-video",
+      "shell_revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+      "shell_tools": {
+        "mistral": "commit=8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f; sha256=a3af49055c96324b3f5e337b5a02573b5dc6ff30beb55fcb94c4adbbc711d65d",
+        "nextpnr-mistral": "commit=bec82e36d436acec7cbeb248725acfde72b8f220; sha256=9a91dee5a89a52bd163772287f6af95695c2ef3ce736463f40363f625e1b3da8; gpu-router=HIP; hip-architectures=gfx1100;gfx1201",
+        "yosys": "commit=5391eeb1e91b38a3d0e96d04f24cf921743c9c78; sha256=e09e1275db4b6a8f6ee8503167b53ed6d439741d7b80000ed3e02b8d46568469"
+      },
+      "variant": "coleco-raster-direct"
+    },
+    {
+      "counts": {
+        "alias_or_escape_events": 0,
+        "compiler_events": 7,
+        "compiler_unique_event_paths": 5,
+        "identity_enumeration": 990,
+        "pipe_pseudopaths": 358,
+        "python_events": 1836,
+        "python_lists": 2,
+        "unresolved_events": 0
+      },
+      "observer_files": {
+        "compiler-reads.jsonl": {
+          "bytes": 479,
+          "sha256": "d02655dad3bfd14baa098e52ccbb6445e52605811a4ecb6999e9c13dcae42b84"
+        },
+        "python-reads.jsonl": {
+          "bytes": 145570,
+          "sha256": "8627e6625d82d8fa3201c7f93b38a3ddc5d109bef73c74486eefb0ec1cecf34c"
+        },
+        "result.json": {
+          "bytes": 973,
+          "sha256": "37efec0ceb86e95c337ac1a522a9128788e6d5274ccfec4a60093ae0f26e5cd0"
+        }
+      },
+      "package_hashes": {
+        "core.rbf": "54c096513b5f5ac1516c1394a6299934b05cd3bbe95b9b719dc3712cbcf3d1ba",
+        "manifest.toml": "cb8f7600baf4d95ecc5c1e3ec60941aa2e1631230f1407e48e877f5c5a6448b3",
+        "rom-map.json": "abe95aba4b6624aa1f439dcc0e25348d8a29bdd71cfa0f01caab39e3fffe2144"
+      },
+      "part": {
+        "archive_sha256": "15e5b2b70f8a185e3100b983c466901f1241e7b9bf422688c6efeb3a70939c40",
+        "id": "b45d9ad560a34f5c05ad7acc40d535e868abf0aa6711ee3ced732a6aed8fa7d0",
+        "manifest": {
+          "cart_sha256": "7631a36b0ac8a93a1dc909c8f2b52bfe76f8f2f63e766db81b405288fb894e4c",
+          "cart_size": 2601031,
+          "device": "5CSEBA6U23I7",
+          "format": 1,
+          "map": "fes.coleco-video.socket/1",
+          "recipe_sha256": "5d9f126ecd30a12765af070a0305274b8e4c646cef9f870e1aa69ccf95b8a9b8",
+          "revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+          "shell_build_id": "50c255e987606ec77548307439ef4df4",
+          "shell_package_id": "99d3626e032213dfe7e28d6d1d2ac30a155579d47593f9a4733c3d99b7620dca",
+          "shell_sha256": "54c096513b5f5ac1516c1394a6299934b05cd3bbe95b9b719dc3712cbcf3d1ba",
+          "slot": "fes.fabric.video.raster-rgb888",
+          "slot_major": 1,
+          "slot_minor": 0
+        },
+        "recipe_sha256": "5d9f126ecd30a12765af070a0305274b8e4c646cef9f870e1aa69ccf95b8a9b8",
+        "route": {
+          "complete": true,
+          "gpu_backend": "hip"
+        },
+        "timing": {
+          "pixel_clk": [
+            "pixel_clk",
+            74.25006866455078,
+            82.65829467773438
+          ],
+          "system_clock.clocks[0]": [
+            "system_clock.clocks[0]",
+            52.22477340698242,
+            55.01760482788086
+          ],
+          "system_clock.clocks[1]": [
+            "system_clock.clocks[1]",
+            12.288031578063965,
+            235.12815856933594
+          ]
+        }
+      },
+      "process_status": "DONE rc=0 2026-11-30T21:16:51Z",
+      "producer_sha256": "fc3a20be48902b0b191ec17018d3beb5bfa19ce8e0e61b5175a43092b6940ea5",
+      "receipt_status": "completed",
+      "shell_build_id": "50c255e987606ec77548307439ef4df4",
+      "shell_hashes": {
+        "build-inputs.json": "abbc11baa19f13c76cfb58751faa639ff47e2ce849ac41c4d23639d5af787b31",
+        "build-summary.json": "fafdd3645f1a085a3760bd740cf17dff4e123d2b1d972fd2362bfc1e1abd48da",
+        "core.rbf": "54c096513b5f5ac1516c1394a6299934b05cd3bbe95b9b719dc3712cbcf3d1ba",
+        "manifest.toml": "cb8f7600baf4d95ecc5c1e3ec60941aa2e1631230f1407e48e877f5c5a6448b3",
+        "routed.json": "989ae784f02f4edca88b2ae1f8b5c07fe03c37beb9873d4ed3e106b1bc7743f8",
+        "socket.qsf": "814c9372f5259af6da1b9760dddb70ace63ab59d7df3b6a38219607bb46e1269"
+      },
+      "shell_package_id": "99d3626e032213dfe7e28d6d1d2ac30a155579d47593f9a4733c3d99b7620dca",
+      "shell_path": "/home/deano/.codex/worktrees/e3c6/fes/out/dev/issue-2231-variant-audit/sources/misteross/build/fes-coleco-video",
+      "shell_revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+      "shell_tools": {
+        "mistral": "commit=8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f; sha256=a3af49055c96324b3f5e337b5a02573b5dc6ff30beb55fcb94c4adbbc711d65d",
+        "nextpnr-mistral": "commit=bec82e36d436acec7cbeb248725acfde72b8f220; sha256=9a91dee5a89a52bd163772287f6af95695c2ef3ce736463f40363f625e1b3da8; gpu-router=HIP; hip-architectures=gfx1100;gfx1201",
+        "yosys": "commit=5391eeb1e91b38a3d0e96d04f24cf921743c9c78; sha256=e09e1275db4b6a8f6ee8503167b53ed6d439741d7b80000ed3e02b8d46568469"
+      },
+      "variant": "coleco-raster-scanlines"
+    },
+    {
+      "counts": {
+        "alias_or_escape_events": 0,
+        "compiler_events": 7,
+        "compiler_unique_event_paths": 5,
+        "identity_enumeration": 1026,
+        "pipe_pseudopaths": 358,
+        "python_events": 1801,
+        "python_lists": 2,
+        "unresolved_events": 0
+      },
+      "observer_files": {
+        "compiler-reads.jsonl": {
+          "bytes": 479,
+          "sha256": "d02655dad3bfd14baa098e52ccbb6445e52605811a4ecb6999e9c13dcae42b84"
+        },
+        "python-reads.jsonl": {
+          "bytes": 145531,
+          "sha256": "bb4eda8d0fd1e9fc40ca285f55ae9275b93ffc2312893574a88e3749621edb60"
+        },
+        "result.json": {
+          "bytes": 931,
+          "sha256": "ad29e1c6c7e5a52ca9bc8db08bb06931e849811a91c0ca0d0665c6289e4d8fc9"
+        }
+      },
+      "package_hashes": {
+        "core.rbf": "2a208f88b1195eb337a060b7cc809dd90f1ad892337ad48ca2ae454fe0be8ef2",
+        "manifest.toml": "d91481e33edc010f5b49ceee6592c1c8af9a2ffba1ae139b401048894502c588",
+        "rom-map.json": "ccc836af12b97c07e8e4487681540dd9c1242df8fb0c8d27fa6dae86bb8a5a2b"
+      },
+      "part": {
+        "archive_sha256": "89ff11d86d0486ffdb1471accde8fb72a265efb158350369151c84ed135deda2",
+        "id": "9935ad2c811599127bb0506c0a33829cd47ca7ae0a4183b203db41ea53994f28",
+        "manifest": {
+          "cart_sha256": "82bb100a84854a627bfa5cf16066b86d85f842a4bac7ae105d99cd04579c30fd",
+          "cart_size": 3820587,
+          "device": "5CSEBA6U23I7",
+          "format": 1,
+          "map": "fes.atari-st-video.socket/1",
+          "recipe_sha256": "b630fd7f037b96de16e7abb5fffcb9bf348b223d1224e988cff1469c8087f1b2",
+          "revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+          "shell_build_id": "b1ad8e86754820de2e93ca67aad04b63",
+          "shell_package_id": "d92478d193138efb8c4c9304edb769a00efa740c47dbb2c4fe3a4e9233736f01",
+          "shell_sha256": "2a208f88b1195eb337a060b7cc809dd90f1ad892337ad48ca2ae454fe0be8ef2",
+          "slot": "fes.fabric.video.raster-rgb888",
+          "slot_major": 1,
+          "slot_minor": 0
+        },
+        "recipe_sha256": "b630fd7f037b96de16e7abb5fffcb9bf348b223d1224e988cff1469c8087f1b2",
+        "route": {
+          "complete": true,
+          "gpu_backend": "hip"
+        },
+        "timing": {
+          "pixel_clk": 84.87523651123047,
+          "system_clock.clocks[0]": 56.249298095703125,
+          "system_clock.clocks[1]": 155.1349639892578
+        }
+      },
+      "process_status": "DONE rc=0 2026-11-30T23:00:00Z",
+      "producer_sha256": "485980e1654349609fd61c4c504cfea0920ae45cee19dcfdba69a73807350a24",
+      "receipt_status": "completed",
+      "shell_build_id": "b1ad8e86754820de2e93ca67aad04b63",
+      "shell_hashes": {
+        "build-inputs.json": "e0ae96b8d07effcec7bfb9598c25f283cf3d83acf8fa77fe087b9fb8e487d152",
+        "build-summary.json": "f651ffda46d684ab50a8c5f4c56d3ea2615b30adeb81443f06c4b52763000322",
+        "core.rbf": "2a208f88b1195eb337a060b7cc809dd90f1ad892337ad48ca2ae454fe0be8ef2",
+        "manifest.toml": "d91481e33edc010f5b49ceee6592c1c8af9a2ffba1ae139b401048894502c588",
+        "rom-map.json": "ccc836af12b97c07e8e4487681540dd9c1242df8fb0c8d27fa6dae86bb8a5a2b",
+        "routed.json": "40df078c5b5d03938f773106db0cf1aa7cff618054c98e8a17dcf662a9aed0b9",
+        "socket.qsf": "f51715609ea7da8d862c846308f1db9dcdecf1b679123fac562be546395395c5"
+      },
+      "shell_package_id": "d92478d193138efb8c4c9304edb769a00efa740c47dbb2c4fe3a4e9233736f01",
+      "shell_path": "/home/deano/.codex/worktrees/e3c6/fes/out/dev/issue-2231-variant-audit/sources/misteross/build/fes-atari-st-oss",
+      "shell_revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+      "shell_tools": {
+        "mistral": "commit=8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f; sha256=33c5a43965d7719b558602a74e460afe28528c67bd59dae25e47b3c42e132bf8",
+        "nextpnr-mistral": "commit=5fe55f3df5d9e48d81b41ec5134a4f3e9a6c06fe; sha256=8441d76b1fc3816470848347145cb8db6eee2cf36516aafe28e606cc97715d94; gpu-router=HIP; hip-architectures=gfx1100;gfx1201",
+        "yosys": "commit=d273c1cb774f70d58c890745ac1b7dd106d32a26; sha256=fd0fc55551ddf15accd339cc73922a6e3831923c62c0104650978e89f87321e7"
+      },
+      "variant": "atari-st-direct"
+    },
+    {
+      "counts": {
+        "alias_or_escape_events": 0,
+        "compiler_events": 7,
+        "compiler_unique_event_paths": 5,
+        "identity_enumeration": 1026,
+        "pipe_pseudopaths": 358,
+        "python_events": 1801,
+        "python_lists": 2,
+        "unresolved_events": 0
+      },
+      "observer_files": {
+        "compiler-reads.jsonl": {
+          "bytes": 479,
+          "sha256": "d02655dad3bfd14baa098e52ccbb6445e52605811a4ecb6999e9c13dcae42b84"
+        },
+        "python-reads.jsonl": {
+          "bytes": 145531,
+          "sha256": "432c74be9e93c1c423116c19090b7595b23bcff29abdf77b397c9bc8bb3ce22f"
+        },
+        "result.json": {
+          "bytes": 934,
+          "sha256": "a0e0f5850fd3e7ec4bad5839dd5b1cbb71afad1ce16aa15b3ecbff3f70cf3c37"
+        }
+      },
+      "package_hashes": {
+        "core.rbf": "2a208f88b1195eb337a060b7cc809dd90f1ad892337ad48ca2ae454fe0be8ef2",
+        "manifest.toml": "d91481e33edc010f5b49ceee6592c1c8af9a2ffba1ae139b401048894502c588",
+        "rom-map.json": "ccc836af12b97c07e8e4487681540dd9c1242df8fb0c8d27fa6dae86bb8a5a2b"
+      },
+      "part": {
+        "archive_sha256": "1b0f930f7971098ea7dcd11d4afa0f52eef130c2faaeb83cf859fd1cd8d414b4",
+        "id": "5932c457558d161bd2e427973f62695f0774560e62e57223c095173ea74384ae",
+        "manifest": {
+          "cart_sha256": "41b72d03947946826db9b2d147e455c2eb469540bd9d02b2535eb17f1ede8d26",
+          "cart_size": 3821258,
+          "device": "5CSEBA6U23I7",
+          "format": 1,
+          "map": "fes.atari-st-video.socket/1",
+          "recipe_sha256": "4819d6e867973527745d039b1dc2d115197e6c666f94eef7b0d0c1ff85c0503d",
+          "revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+          "shell_build_id": "b1ad8e86754820de2e93ca67aad04b63",
+          "shell_package_id": "d92478d193138efb8c4c9304edb769a00efa740c47dbb2c4fe3a4e9233736f01",
+          "shell_sha256": "2a208f88b1195eb337a060b7cc809dd90f1ad892337ad48ca2ae454fe0be8ef2",
+          "slot": "fes.fabric.video.raster-rgb888",
+          "slot_major": 1,
+          "slot_minor": 0
+        },
+        "recipe_sha256": "4819d6e867973527745d039b1dc2d115197e6c666f94eef7b0d0c1ff85c0503d",
+        "route": {
+          "complete": true,
+          "gpu_backend": "hip"
+        },
+        "timing": {
+          "pixel_clk": 84.87523651123047,
+          "system_clock.clocks[0]": 56.249298095703125,
+          "system_clock.clocks[1]": 155.1349639892578
+        }
+      },
+      "process_status": "DONE rc=0 2026-11-30T23:05:54Z",
+      "producer_sha256": "485980e1654349609fd61c4c504cfea0920ae45cee19dcfdba69a73807350a24",
+      "receipt_status": "completed",
+      "shell_build_id": "b1ad8e86754820de2e93ca67aad04b63",
+      "shell_hashes": {
+        "build-inputs.json": "e0ae96b8d07effcec7bfb9598c25f283cf3d83acf8fa77fe087b9fb8e487d152",
+        "build-summary.json": "f651ffda46d684ab50a8c5f4c56d3ea2615b30adeb81443f06c4b52763000322",
+        "core.rbf": "2a208f88b1195eb337a060b7cc809dd90f1ad892337ad48ca2ae454fe0be8ef2",
+        "manifest.toml": "d91481e33edc010f5b49ceee6592c1c8af9a2ffba1ae139b401048894502c588",
+        "rom-map.json": "ccc836af12b97c07e8e4487681540dd9c1242df8fb0c8d27fa6dae86bb8a5a2b",
+        "routed.json": "40df078c5b5d03938f773106db0cf1aa7cff618054c98e8a17dcf662a9aed0b9",
+        "socket.qsf": "f51715609ea7da8d862c846308f1db9dcdecf1b679123fac562be546395395c5"
+      },
+      "shell_package_id": "d92478d193138efb8c4c9304edb769a00efa740c47dbb2c4fe3a4e9233736f01",
+      "shell_path": "/home/deano/.codex/worktrees/e3c6/fes/out/dev/issue-2231-variant-audit/sources/misteross/build/fes-atari-st-oss",
+      "shell_revision": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+      "shell_tools": {
+        "mistral": "commit=8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f; sha256=33c5a43965d7719b558602a74e460afe28528c67bd59dae25e47b3c42e132bf8",
+        "nextpnr-mistral": "commit=5fe55f3df5d9e48d81b41ec5134a4f3e9a6c06fe; sha256=8441d76b1fc3816470848347145cb8db6eee2cf36516aafe28e606cc97715d94; gpu-router=HIP; hip-architectures=gfx1100;gfx1201",
+        "yosys": "commit=d273c1cb774f70d58c890745ac1b7dd106d32a26; sha256=fd0fc55551ddf15accd339cc73922a6e3831923c62c0104650978e89f87321e7"
+      },
+      "variant": "atari-st-scanlines"
+    }
+  ],
+  "recording_head": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+  "schema": "fes-video-part-read-audit-v1"
+}
