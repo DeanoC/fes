@@ -32,7 +32,8 @@ module fes_sh7091_dmac (
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0]  mem_rmask, mem_wstrb,
     input  logic        mem_rvalid,
-    input  logic [31:0] mem_rdata
+    input  logic [31:0] mem_rdata,
+    output logic [31:0] trace_channel2
 );
     typedef enum logic [3:0] {IDLE, CAPTURE, CHECK, READ_REQUEST, READ_REPLY, WRITE_REQUEST, DEVICE_READ, DEVICE_WRITE, RETIRE} state_t;
     state_t state;
@@ -178,6 +179,9 @@ module fes_sh7091_dmac (
                                          destination[28:26] == 3'b111)));
     assign stop_unit = pause || !dmaor[0] || dmaor[2:1] != 0 || !chcr[channel][0] || (nmi && !prior_nmi);
     assign start_unit = state == CHECK && !stop_unit && !address_error;
+    always_ff @(posedge clk)
+        trace_channel2 <= {chcr[2][15:0], dmaor[15], dmaor[2:0], ddt_queued[2],
+                           channel, state, stop_unit, state == CHECK && address_error, start_unit};
     assign device_valid = state inside {DEVICE_READ, DEVICE_WRITE};
     assign device_write = state == DEVICE_WRITE;
     assign device_unit_done = state == RETIRE && (single_read || single_write);

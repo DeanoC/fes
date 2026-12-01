@@ -134,6 +134,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     );
 
     logic [49:0] unused_holly_outputs;
+    logic [95:0] unused_trace_c2dma;
     fes_sh4_bram_system #(.ONE_HOT_STAGE(ONE_HOT_STAGE)) bram (
         .ddt_valid(1'b0), .ddt_kind(2'b0), .ddt_command(64'b0), .ddt_ready(unused_ddt_ready),
         .device_valid(unused_device_valid), .device_write(unused_device_write), .device_last(unused_device_last),
@@ -183,7 +184,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .scif_txd(unused_scif_txd), .scif_txd_enable(unused_scif_txd_enable), .scif_rts_n(unused_scif_rts_n),
         .nmi(bram_nmi), .nmi_while_blocked(1'b0), .irq_ack(bram_irq_ack), .load_we, .load_word_addr, .load_data,
         .retired(bram_retired), .retired_pc(bram_retired_pc),
-        .fault(bram_fault), .fault_pc(bram_fault_pc)
+        .fault(bram_fault), .fault_pc(bram_fault_pc), .trace_c2dma(unused_trace_c2dma)
     );
 
     assign ready = cycle % 5 == 4;

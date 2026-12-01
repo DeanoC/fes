@@ -140,6 +140,21 @@ guest, then checks signature `0x46455344` and the loaded payload bytes.
 Use the flash settings from `gdrom-boot-test`, which match the diagnostic
 RTC at power-on. The BIOS and generated media remain local user inputs.
 
+### Diagnostic menu input
+
+The managed GD-ROM wrapper exposes a single Maple controller on port A.
+It consumes transmit frames for the disconnected ports and leaves them to
+time out normally. This endpoint handles enumeration and controller polling
+using a neutral stick and triggers. Use a full 32-bit HPS write to
+`0x2001043c` to set the active-high button mask in bits 15–0. Read the
+same word to check the requested mask in bits 15–0 and the mask sampled by
+the most recent valid GETCOND command in bits 31–16. The mask clears when
+the guest stops. For example, Right is `0x0080` and A is `0x0004`.
+
+The board model keeps its external Maple interface by default. Set
+`BIOS_BOARD_GDROM=1 BIOS_MENU_CONTROLLER=1` on the SH-4
+`bios-lpddr4-model` target to select the same endpoint as the managed kit.
+
 ### AICA startup trace
 
 The mailbox records the latest completed G2 PIO word write of `0x300` to
@@ -168,3 +183,29 @@ then system ready and read-valid. Bits 12–17 carry AXI ARVALID, accepted AR,
 RVALID and RREADY, then PVR valid and accepted. Bits 18–19 carry memory-ready
 and guest-running. Bits 20–23 and 24–27 carry the external write and read
 masks. Bits 28–31 carry the SH-4 fault code.
+
+### Holly channel-2 DMA trace
+
+Write index `0x88` to mailbox offset `0x2c` to latch the channel-2
+snapshot. Read each word at `0x30` after selecting its index.
+
+| Index | Value |
+| --- | --- |
+| `0x88` | Holly channel-2 DMA and PVR handshakes |
+| `0x89` | SH7091 DMA state and channel-2 configuration |
+| `0x8a` | Last `SB_C2DST` reply on the SH-4 bus |
+| `0x8b` | Snapshot format identifier `0x43324431` (`C2D1`) |
+
+In `0x88`, bits 0–5 indicate a start write, stop write, poll read, busy on
+the last poll, accepted DDT request, and retired device unit. In bits 6–18
+the order is busy, DDT valid, DDT grant, DDT ready, DBREQ masked, channel-2
+device selected, device valid, device write, last device beat, routed device
+ready, channel-2 device ready, channel-2 PVR valid, and PVR owner held.
+Bits 19–20 hold the PVR owner and bits 21–22 hold the selected source.
+Bits 23–26 indicate PVR target ready, PVR valid, PVR memory valid and PVR
+memory ready.
+
+In `0x89`, bits 0–2 indicate unit start, address error in CHECK, and unit
+stop. Bits 3–6 hold the DMA state, 7–8 the selected channel, 9–11 the
+channel-2 queue depth, 12–14 DMAOR bits 0–2, 15 DMAOR bit 15, and 16–31
+CHCR2 bits 0–15.

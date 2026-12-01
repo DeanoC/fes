@@ -30,6 +30,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
     logic [31:0] memory [0:127];
 
     logic unused_idle;
+    logic [31:0] unused_trace_channel2;
     fes_sh7091_dmac dma (
         .ddt_valid, .ddt_kind, .ddt_command, .ddt_ready,
         .device_valid, .device_write, .device_last, .device_unit_done(unused_device_unit_done), .device_channel, .device_mask,
@@ -40,7 +41,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         .capture_pending, .capture_value(32'h1234_5678), .capture_accept, .irq,
         .serial_request(4'b0), .mem_serial(unused_dma_serial), .mem_valid(dma_valid), .mem_burst(dma_burst), .mem_ready(dma_ready),
         .mem_addr(dma_addr), .mem_wdata(dma_wdata), .mem_rmask(dma_rmask),
-        .mem_wstrb(dma_wstrb), .mem_rvalid(dma_rvalid), .mem_rdata
+        .mem_wstrb(dma_wstrb), .mem_rvalid(dma_rvalid), .mem_rdata, .trace_channel2(unused_trace_channel2)
     );
     fes_sh7091_bus arbiter (
         .clk, .reset, .cpu_valid, .cpu_lock, .cpu_sq, .cpu_addr, .cpu_wdata(32'hcafe_cafe),
