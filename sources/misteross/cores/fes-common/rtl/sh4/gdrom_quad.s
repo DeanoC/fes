@@ -1,5 +1,4 @@
-    ! Self-contained SH-4 disc diagnostic. Draw one textured strip, wait for a
-    ! standard port-A controller, then draw it again 32 pixels to the right.
+    ! Continuous double-buffered quad with one port-A GETCOND per update.
     .section .text
     .little
 _start:
@@ -88,8 +87,12 @@ descriptor_word:
     add #4,r1
     dt r3
     bf descriptor_word
-    mov #0,r12
+    mov #16,r12              ! Byte offset into X coordinates: start at 128.
+    mov.l buffer_bit,r13     ! Start with the second buffer as the back buffer.
+    mov #6,r14               ! Publish the diagnostic signature after six flips.
 draw:
+    mov.l write_base,r1
+    mov.l r13,@r1
     mov.l irq,r8
     mov.l irq_mask,r0
     mov.l r0,@r8
@@ -104,9 +107,7 @@ packet:
     mov #8,r4
 word:
     mov.l @r2+,r0
-    ! Select the second set of X coordinates on the moved frame.
-    tst r12,r12
-    bt store
+    ! Patch only the X word of the four vertex packets.
     mov #7,r5
     cmp/eq r4,r5
     bf store
@@ -116,8 +117,16 @@ word:
     mov #1,r5
     cmp/eq r6,r5
     bt store
-    mov.l delta_x,r5
-    add r5,r0
+    mova x_coords,r0
+    add r12,r0
+    mov r6,r5
+    mov r0,r7
+    mov #1,r0
+    tst r0,r5                 ! Vertex packets 4 and 2 form the right edge.
+    bf left_edge
+    add #8,r7
+left_edge:
+    mov.l @r7,r0
 store:
     mov.l r0,@r3
     add #4,r3
@@ -139,11 +148,29 @@ wait_render:
     mov.l @r8,r0
     tst #4,r0
     bt wait_render
-    tst r12,r12
-    bf passed
+    ! Discard any previous VBlank interrupt and wait for the next blank.
+    mov #8,r0
+    mov.l r0,@r8
+wait_blank:
+    mov.l @r8,r0
+    tst #8,r0
+    bt wait_blank
+    mov.l read_base,r1
+    mov.l r13,@r1
+    mov.l r13,@(4,r1)
+    mov.l buffer_bit,r0
+    xor r0,r13
+
+    tst r14,r14
+    bt poll_setup
+    dt r14
+    bf poll_setup
+    mov.l signature_addr,r1
+    mov.l signature,r0
+    mov.l r0,@r1
+poll_setup:
 
     mov.l maple,r8
-poll_pad:
     mov #1,r0
     mov.l r0,@(24,r8)
 wait_dma:
@@ -154,19 +181,26 @@ wait_dma:
     mov.l @r1,r0
     extu.b r0,r0
     cmp/eq #8,r0
-    bf poll_pad
+    bf next_frame
     mov.l @(8,r1),r0
-    tst #128,r0
-    bf poll_pad
-    mov #1,r12
-    bra draw
+    and #0xc0,r0
+    cmp/eq #0x40,r0          ! Right only, active low.
+    bf check_left
+    mov #72,r1               ! Last valid left edge: 576.
+    cmp/eq r1,r12
+    bt next_frame
+    add #4,r12
+    bra next_frame
     nop
-passed:
-    mov.l signature_addr,r1
-    mov.l signature,r0
-    mov.l r0,@r1
-halt:
-    bra halt
+check_left:
+    xor #0x80,r0
+    tst r0,r0
+    bf next_frame
+    tst r12,r12
+    bt next_frame
+    add #-4,r12
+next_frame:
+    bra draw
     nop
     .balign 4
 privileged_sr: .long 0x400000f0
@@ -188,14 +222,21 @@ irq_mask:      .long 0x207
 list_init:     .long 0xa05f8144
 start_render:  .long 0xa05f8014
 sq:            .long 0xe0000000
-delta_x:       .long 0x00200000   ! +32 for binary32 coordinates from 128 through 224
+buffer_bit:    .long 0x200000
+read_base:     .long 0xa05f8050
+write_base:    .long 0xa05f8060
+x_coords:
+    .float 0,32,64,96,128,160,192,224,256,288,320,352,384,416,448,480,512,544,576,608,640
 signature_addr: .long 0xac040000
 signature:     .long 0x46455344
 registers:
     .long 0xa05f8008,0, 0xa05f8020,0x100000, 0xa05f802c,0x140000
     .long 0xa05f807c,0, 0xa05f8048,1, 0xa05f804c,160, 0xa05f8060,0
     .long 0xa05f8068,0x027f0000, 0xa05f806c,0x01df0000
-    .long 0xa05f8044,5, 0xa05f8050,0, 0xa05f8054,1280, 0xa05f805c,0x1413bd3f
+    .long 0xa05f8044,0x00800005, 0xa05f8050,0, 0xa05f8054,0, 0xa05f805c,0x00177d3f
+    ! Progressive 480-line scanout. Raise VBlank-in at the first blank line.
+    .long 0xa05f80d0,0, 0xa05f80d8,0x020c0359, 0xa05f80dc,0x00150200
+    .long 0xa05f80cc,0x00150200
     .long 0xa05f8124,0x180000, 0xa05f8128,0x100000
     .long 0xa05f812c,0x1ffffc, 0xa05f8130,0x13fffc, 0xa05f8164,0x190000
     .long 0xa05f813c,0x000e0013, 0xa05f8140,0x100

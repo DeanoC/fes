@@ -756,13 +756,17 @@ SH-4 binutils. A reset program copies the exact disc executable into guest
 RAM and jumps to its entry at `0x8c010000`. This takes the BIOS and disc
 loader out of the iteration loop and requires no retail firmware. The guest
 uploads an 8×8 texture to VRAM, submits a four-vertex strip through the SH-4
-store queue, waits for Maple Right, and moves the quad 32 pixels. The test
-checks both complete 640×480 RGB565 frames against the expected pattern.
+store queue, and renders into alternating VRAM framebuffers at 0 and 2 MiB.
+After each render it waits for VBlank to select the completed buffer for scanout.
+Maple Right and Left move the quad 32 pixels per poll within the screen bounds.
+The fast test holds Right for two polls, releases for two, and presses Left.
+It checks all six 640×480 RGB565 captures, the Maple replies, and the order
+of rendering and framebuffer flips. The guest keeps running on hardware.
 
 Run `make gdrom-quad-boot-test BIOS_ROM=/path/to/bios.bin` for the retail
 cold boot through the board GD-ROM mailbox. Both targets use the same
-payload and controller test. The captures are `before.rgb565` and
-`right.rgb565` under `BUILD_DIR/quad-fast` or `BUILD_DIR/quad-disc`.
+payload and controller test. The captures are `present-1.rgb565` through
+`present-6.rgb565` under `BUILD_DIR/quad-fast` or `BUILD_DIR/quad-disc`.
 The disc test also leaves its generated GDI in the latter directory.
 
 Other G2 devices require their own models.

@@ -462,6 +462,8 @@ public:
         }
     }
 
+    uint32_t render_base() const { return active_.base; }
+
     void pixel(unsigned x, unsigned y, uint16_t color) {
         pixels_[y * frame_width + x] = color;
         ++count_;
@@ -677,6 +679,8 @@ int main(int argc, char** argv) {
         if (!file.read(reinterpret_cast<char*>(expected_payload.data()), payload_size))
             return 2;
     }
+    const bool trace_presentation = std::getenv("BIOS_TRACE_PRESENT") != nullptr;
+    uint32_t display_address = cpu.pvr_fb_read_address;
     bool payload_entered = false;
     const auto check_payload_entry = [&](uint32_t pc) {
         if (!payload_entered && !expected_payload.empty() && (pc & physical_mask) == ram_base + 0x10000) {
@@ -895,6 +899,12 @@ int main(int argc, char** argv) {
         }
 
         if (internal_holly) {
+            if (trace_presentation && cpu.pvr_fb_read_address != display_address) {
+                display_address = cpu.pvr_fb_read_address;
+                if (payload_entered)
+                    std::printf("Scanout base %06x vblank %u line %u\n", display_address,
+                                unsigned(cpu.pvr_vblank), unsigned(cpu.pvr_raster_y));
+            }
             if (cpu.holly_scene_fault) {
                 std::puts("Unsupported parameter or overflow in the RTL Holly scene");
                 report(cycle);
@@ -913,6 +923,8 @@ int main(int argc, char** argv) {
             if (cpu.pvr_render_update) {
                 scene.reg(cpu.pvr_render_word, cpu.pvr_render_data, cycle, pvr_memory.bytes());
                 holly_output.reg(cpu.pvr_render_word, cpu.pvr_render_data);
+                if (payload_entered && trace_presentation && cpu.pvr_render_word == 0x14 / 4)
+                    std::printf("Render base %06x scanout %06x\n", holly_output.render_base(), display_address);
                 if (cpu.pvr_render_word == 0x14 / 4)
                     std::printf("RTL Holly STARTRENDER at cycle %" PRIu64 "\n", cycle);
             }

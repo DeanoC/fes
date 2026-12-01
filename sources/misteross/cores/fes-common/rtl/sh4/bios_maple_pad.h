@@ -5,12 +5,14 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <string_view>
 
 class BiosMaplePad {
     static constexpr uint32_t function = 0x01000000;
     const char* input_;
+    const bool trace_polls_ = std::getenv("BIOS_MAPLE_TRACE") != nullptr;
     uint32_t header_ = 0;
     unsigned request_words_ = 0;
     std::array<uint32_t, 29> reply_{};
@@ -93,7 +95,7 @@ public:
             reply_[1] = function;
             reply_[2] = 0xffff ^ buttons;
             reply_[3] = 0x80808080;
-            if (buttons != previous_buttons_)
+            if (trace_polls_ || buttons != previous_buttons_)
                 std::printf("Maple A GETCOND after frame %u: buttons %04x, reply %08x\n", frames, buttons, reply_[2]);
             previous_buttons_ = buttons;
             break;
