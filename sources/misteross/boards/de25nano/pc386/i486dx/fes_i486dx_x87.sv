@@ -1666,7 +1666,10 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                     mval[31:0] <= head_mem;
                     ra_idx <= top;
                     rb_idx <= top + head_op[2:0];
-                    seq <= S_ARG;
+                    // S_PRE handles the committed memory operand. Neither
+                    // queued arithmetic nor FLD/FXCH reads ra_val or rb_val
+                    // until A_CAP or S_APPLY on the following cycle.
+                    seq <= S_PRE;
                 end else if (started && scalar_wb && wb_last && !flush) begin
                     // S_ARG gives the last operand part a cycle to land in
                     // mval and the register reads a cycle to arrive, so
