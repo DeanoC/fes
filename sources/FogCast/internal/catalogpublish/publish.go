@@ -554,7 +554,8 @@ func (p *publisher) buildRoom(r RoomSpec) (corecatalog.RoomV2, error) {
 		return corecatalog.RoomV2{}, errors.New("set exactly one of archive or dir")
 	}
 
-	var zipPath string
+	var snapshotPath, shaHex string
+	var size int64
 	if hasDir {
 		dirPath := p.resolvePath(r.Dir)
 		info, err := os.Lstat(dirPath)
@@ -565,16 +566,22 @@ func (p *publisher) buildRoom(r RoomSpec) (corecatalog.RoomV2, error) {
 		if err != nil {
 			return corecatalog.RoomV2{}, err
 		}
-		zipPath = tmpZip.Name()
+		snapshotPath = tmpZip.Name()
 		_ = tmpZip.Close()
-		if err := rooms.Export(dirPath, zipPath); err != nil {
+		if err := rooms.Export(dirPath, snapshotPath); err != nil {
 			return corecatalog.RoomV2{}, fmt.Errorf("export room dir: %w", err)
 		}
+		shaHex, size, err = hashFile(snapshotPath, maxRoomZipBytes)
+		if err != nil {
+			return corecatalog.RoomV2{}, err
+		}
 	} else {
-		zipPath = p.resolvePath(r.Archive)
-		info, err := os.Lstat(zipPath)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return corecatalog.RoomV2{}, errors.New("archive must be a regular non-symlink file")
+		var err error
+		// Snapshot the archive before validation and staging so concurrent edits
+		// cannot split validated bytes from the published blob.
+		snapshotPath, shaHex, size, err = snapshotRegularFile(p.resolvePath(r.Archive), p.tempDir, maxRoomZipBytes)
+		if err != nil {
+			return corecatalog.RoomV2{}, fmt.Errorf("archive: %w", err)
 		}
 	}
 
@@ -585,19 +592,15 @@ func (p *publisher) buildRoom(r RoomSpec) (corecatalog.RoomV2, error) {
 	var pack rooms.Pack
 	wantID := strings.TrimSpace(r.ID)
 	if wantID != "" {
-		pack, err = rooms.InstallExpected(installRoot, zipPath, wantID)
+		pack, err = rooms.InstallExpected(installRoot, snapshotPath, wantID)
 	} else {
-		pack, err = rooms.Install(installRoot, zipPath)
+		pack, err = rooms.Install(installRoot, snapshotPath)
 	}
 	if err != nil {
 		return corecatalog.RoomV2{}, fmt.Errorf("validate room pack: %w", err)
 	}
 
-	zipBytes, err := readRegularBounded(zipPath, maxRoomZipBytes)
-	if err != nil {
-		return corecatalog.RoomV2{}, err
-	}
-	blob := p.stageBytesBlob(zipBytes, ".zip")
+	blob := p.stageSnapshotBlob(snapshotPath, shaHex, size, ".zip")
 	previews, err := p.stagePreviews(r.PreviewImages)
 	if err != nil {
 		return corecatalog.RoomV2{}, err
@@ -1032,11 +1035,7 @@ func syncBlobTree(srcRoot, dstRoot string, overwrite bool) error {
 		if linkErr := os.Link(path, dst); linkErr == nil {
 			return nil
 		}
-		data, err := readRegularBounded(path, maxOSImageSize)
-		if err != nil {
-			return err
-		}
-		return writeFileAtomic(dst, data, 0o644)
+		return copyFileAtomic(path, dst, "", st.Size(), 0o644)
 	})
 }
 
@@ -1550,7 +1549,7 @@ func copyFileAtomic(srcPath, dest, wantSHA string, wantSize int64, perm os.FileM
 		_ = out.Close()
 		return err
 	}
-	if n != wantSize || hex.EncodeToString(h.Sum(nil)) != wantSHA {
+	if n != wantSize || (wantSHA != "" && hex.EncodeToString(h.Sum(nil)) != wantSHA) {
 		_ = out.Close()
 		return fmt.Errorf("catalogpublish: copied blob %s digest or size changed during publish", srcPath)
 	}

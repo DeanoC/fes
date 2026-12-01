@@ -5195,9 +5195,9 @@ files.
 archives plus companion `video_parts` (`AdmitFactoryVideoPart`), verify
 `mister-rbf-recipe` `.rbf` hashes via `WrapMiSTerRBF`, export/validate room
 packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
-preserving `.toml`/`.json` extensions), snapshot and inspect streamed
-`fes-kit-bundle` archives (`software.InspectBundle`) and OS images in a single
-pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
+preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
+archives (`rooms.InstallExpected`), streamed `fes-kit-bundle` archives
+(`software.InspectBundle`), and OS images in a single pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
 pool across generations, and serialize atomic generation-directory symlink
 swaps so readers always see matching canonical `index.json`, Ed25519
 `index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
