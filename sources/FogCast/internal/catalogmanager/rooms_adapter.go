@@ -314,10 +314,11 @@ func (a *RoomsAdapter) CancelJob(_ context.Context, jobID string) bool {
 	return a.Manager.Cancel(jobID)
 }
 
-func (a *RoomsAdapter) DetectCoreFolders(ctx context.Context, coreID string) ([]rooms.CatalogFolderMatch, error) {
+func (a *RoomsAdapter) DetectCoreFolders(ctx context.Context, sourceID, coreID string) ([]rooms.CatalogFolderMatch, error) {
 	if a == nil || a.Manager == nil || a.DetectFolders == nil {
 		return nil, nil
 	}
+	sourceID = strings.TrimSpace(sourceID)
 	coreID = strings.TrimSpace(coreID)
 	if coreID == "" {
 		return nil, nil
@@ -330,7 +331,7 @@ func (a *RoomsAdapter) DetectCoreFolders(ctx context.Context, coreID string) ([]
 			haveCaps = true
 		}
 	}
-	system, suggested, extensions := a.lookupCoreMediaHints(coreID, caps, haveCaps)
+	system, suggested, extensions := a.lookupCoreMediaHints(sourceID, coreID, caps, haveCaps)
 	if system == "" {
 		return nil, nil
 	}
@@ -349,7 +350,7 @@ func (a *RoomsAdapter) AddCoreFolder(ctx context.Context, system, path string) e
 	return a.AddFolder(ctx, system, path)
 }
 
-func (a *RoomsAdapter) lookupCoreMediaHints(coreID string, caps corecatalog.RuntimeCapabilities, haveCaps bool) (string, []string, []string) {
+func (a *RoomsAdapter) lookupCoreMediaHints(sourceID, coreID string, caps corecatalog.RuntimeCapabilities, haveCaps bool) (string, []string, []string) {
 	var system string
 	var suggested, extensions []string
 	seenSuggested := make(map[string]struct{})
@@ -385,27 +386,34 @@ func (a *RoomsAdapter) lookupCoreMediaHints(coreID string, caps corecatalog.Runt
 	states := a.Manager.Sources()
 	if haveCaps {
 		for _, st := range states {
-			if st.Index == nil {
+			if st.Index == nil || (sourceID != "" && st.Source.ID != sourceID) {
 				continue
 			}
+			matched := false
 			for _, cc := range corecatalog.FilterCoresForRuntime(*st.Index, caps, false) {
 				if cc.Core.CoreID == coreID {
 					collect(cc.Core)
+					matched = true
 				}
 			}
-		}
-		if system != "" {
-			return system, suggested, extensions
+			if matched && system != "" {
+				return system, suggested, extensions
+			}
 		}
 	}
 	for _, st := range states {
-		if st.Index == nil {
+		if st.Index == nil || (sourceID != "" && st.Source.ID != sourceID) {
 			continue
 		}
+		matched := false
 		for _, c := range st.Index.Cores {
 			if c.CoreID == coreID {
 				collect(c)
+				matched = true
 			}
+		}
+		if matched && system != "" {
+			return system, suggested, extensions
 		}
 	}
 	return system, suggested, extensions
@@ -415,6 +423,7 @@ func jobToRoomItem(j JobSnapshot) rooms.CatalogJobItem {
 	return rooms.CatalogJobItem{
 		ID:         j.ID,
 		Kind:       string(j.Kind),
+		SourceID:   j.SourceID,
 		TargetID:   j.TargetID,
 		Label:      j.Label,
 		Phase:      string(j.Phase),

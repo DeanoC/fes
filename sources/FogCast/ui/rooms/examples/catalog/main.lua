@@ -139,11 +139,14 @@ local process_ready_queue
 
 local function enqueue_ready_core(job)
   if not job or not job.target_id or job.target_id == "" then return end
-  if queued_ready_ids[job.target_id] or (onboarding and onboarding.core_id == job.target_id) then
+  local src = job.source_id or ""
+  local key = src .. ":" .. job.target_id
+  if queued_ready_ids[key] or (onboarding and onboarding.core_id == job.target_id and (onboarding.source_id or "") == src) then
     return
   end
-  queued_ready_ids[job.target_id] = true
+  queued_ready_ids[key] = true
   ready_queue[#ready_queue + 1] = {
+    source_id = src,
     target_id = job.target_id,
     label = (job.label and job.label ~= "") and job.label or job.target_id,
   }
@@ -155,9 +158,10 @@ process_ready_queue = function()
   end
   local job = table.remove(ready_queue, 1)
   if not job then return end
-  queued_ready_ids[job.target_id] = nil
+  local key = (job.source_id or "") .. ":" .. job.target_id
+  queued_ready_ids[key] = nil
   detecting_folders = true
-  catalog.detect_folders(job.target_id, function(folders, det_err)
+  catalog.detect_folders(job.source_id or "", job.target_id, function(folders, det_err)
     detecting_folders = false
     if det_err == nil and type(folders) == "table" then
       local candidates = {}
@@ -168,6 +172,7 @@ process_ready_queue = function()
       end
       if #candidates > 0 and onboarding == nil then
         onboarding = {
+          source_id = job.source_id or "",
           core_id = job.target_id,
           label = job.label,
           folders = candidates,

@@ -18,14 +18,16 @@ type fakeCatalogSvc struct {
 
 type fakeOnboardingCatalogSvc struct {
 	*fakeCatalogSvc
-	foldersByCore map[string][]CatalogFolderMatch
-	addedFolders  []string
-	addErr        error
+	foldersByCore  map[string][]CatalogFolderMatch
+	detectedCalls  []string
+	addedFolders   []string
+	addErr         error
 }
 
-func (f *fakeOnboardingCatalogSvc) DetectCoreFolders(_ context.Context, coreID string) ([]CatalogFolderMatch, error) {
+func (f *fakeOnboardingCatalogSvc) DetectCoreFolders(_ context.Context, sourceID, coreID string) ([]CatalogFolderMatch, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.detectedCalls = append(f.detectedCalls, sourceID+":"+coreID)
 	list := f.foldersByCore[coreID]
 	out := make([]CatalogFolderMatch, len(list))
 	copy(out, list)
@@ -202,7 +204,7 @@ done = false
 function load()
   catalog.snapshot(false, function(s, err)
     assert(err == nil and s.can_onboard_folders == true)
-    catalog.detect_folders("mister.gameboy", function(folders, derr)
+    catalog.detect_folders("official", "mister.gameboy", function(folders, derr)
       assert(derr == nil and #folders == 1)
       assert(folders[1].path == "/media/usb0/games/Gameboy" and folders[1].game_count == 42 and folders[1].already_added == false)
       catalog.add_folder(folders[1].system, folders[1].path, function(ok, aerr)
@@ -237,6 +239,10 @@ end
 		t.Fatal(onbInst.Err())
 	}
 	onbSvc.mu.Lock()
+	if len(onbSvc.detectedCalls) != 1 || onbSvc.detectedCalls[0] != "official:mister.gameboy" {
+		onbSvc.mu.Unlock()
+		t.Fatalf("unexpected detectedCalls: %v", onbSvc.detectedCalls)
+	}
 	if len(onbSvc.addedFolders) != 1 || onbSvc.addedFolders[0] != "gb:/media/usb0/games/Gameboy" {
 		onbSvc.mu.Unlock()
 		t.Fatalf("unexpected addedFolders: %v", onbSvc.addedFolders)

@@ -292,7 +292,7 @@ func TestCatalogFolderOnboardingWiringAndPairedIsolation(t *testing.T) {
 	if _, err := adapter.Snapshot(context.Background(), true); err != nil {
 		t.Fatalf("Snapshot: %v", err)
 	}
-	folders, err := adapter.DetectCoreFolders(context.Background(), "mister.gameboy")
+	folders, err := adapter.DetectCoreFolders(context.Background(), corecatalog.OfficialSourceID, "mister.gameboy")
 	if err != nil {
 		t.Fatalf("DetectCoreFolders: %v", err)
 	}

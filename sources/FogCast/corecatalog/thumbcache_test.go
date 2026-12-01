@@ -80,8 +80,14 @@ func TestThumbnailCacheDownscalesHitsHealsAndPrunesLRU(t *testing.T) {
 	if _, ok := tight.Get("oldest", 160, 160); ok {
 		t.Fatal("expected oldest thumbnail to be pruned by LRU")
 	}
+	if _, err := os.Stat(filepath.Join(tightDir, "thumb-ttl", "oldest_160x160.png.ttl")); !os.IsNotExist(err) {
+		t.Fatalf("expected oldest TTL sidecar to be pruned on LRU eviction, stat err = %v", err)
+	}
 	if _, ok := tight.Get("newest", 160, 160); !ok {
 		t.Fatal("expected newest thumbnail to remain cached")
+	}
+	if _, err := os.Stat(filepath.Join(tightDir, "thumb-ttl", "newest_160x160.png.ttl")); err != nil {
+		t.Fatalf("expected newest TTL sidecar to remain cached, stat err = %v", err)
 	}
 }
 

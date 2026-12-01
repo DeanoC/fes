@@ -448,15 +448,46 @@ func TestRoomsAdapterFolderOnboardingDelegatesCoreMediaHints(t *testing.T) {
 		t.Fatal("expected CanOnboardFolders == true when both DetectFolders and AddFolder are wired")
 	}
 
-	matches, err := adapter.DetectCoreFolders(context.Background(), "mister.gameboy")
+	matches, err := adapter.DetectCoreFolders(context.Background(), "official", "mister.gameboy")
 	if err != nil {
 		t.Fatalf("DetectCoreFolders: %v", err)
 	}
 	if gotSystem != "gb" || len(gotSuggested) != 2 || len(gotExt) != 2 || len(matches) != 1 || matches[0].GameCount != 12 {
 		t.Fatalf("DetectCoreFolders mismatch: sys=%q sug=%v ext=%v matches=%+v", gotSystem, gotSuggested, gotExt, matches)
 	}
-	if missing, err := adapter.DetectCoreFolders(context.Background(), "mister.unknown"); err != nil || len(missing) != 0 {
+	if missing, err := adapter.DetectCoreFolders(context.Background(), "official", "mister.unknown"); err != nil || len(missing) != 0 {
 		t.Fatalf("expected nil,nil for unknown core, got matches=%+v err=%v", missing, err)
+	}
+
+	// Duplicate core_id across two sources restricts hints strictly to the installed sourceID.
+	mgr.mu.Lock()
+	mgr.sources = []SourceState{
+		{
+			Source: corecatalog.Source{ID: "source-a", Enabled: true},
+			Index: &corecatalog.IndexV2{Cores: []corecatalog.CoreV2{{
+				CoreID:       "shared.core",
+				System:       "nes",
+				MediaProfile: corecatalog.MediaProfileV2{SuggestedFolders: []string{"games/NES"}, Extensions: []string{".nes"}},
+			}}},
+		},
+		{
+			Source: corecatalog.Source{ID: "source-b", Enabled: true},
+			Index: &corecatalog.IndexV2{Cores: []corecatalog.CoreV2{{
+				CoreID:       "shared.core",
+				System:       "snes",
+				MediaProfile: corecatalog.MediaProfileV2{SuggestedFolders: []string{"games/SNES"}, Extensions: []string{".sfc"}},
+			}}},
+		},
+	}
+	mgr.mu.Unlock()
+	if _, err := adapter.DetectCoreFolders(context.Background(), "source-b", "shared.core"); err != nil {
+		t.Fatalf("DetectCoreFolders(source-b): %v", err)
+	}
+	if gotSystem != "snes" || len(gotSuggested) != 1 || gotSuggested[0] != "games/SNES" || len(gotExt) != 1 || gotExt[0] != ".sfc" {
+		t.Fatalf("expected source-b hints only, got sys=%q sug=%v ext=%v", gotSystem, gotSuggested, gotExt)
+	}
+	if wrongSrc, err := adapter.DetectCoreFolders(context.Background(), "source-c", "shared.core"); err != nil || len(wrongSrc) != 0 {
+		t.Fatalf("expected unknown source-c to return nil without fallback, got matches=%+v err=%v", wrongSrc, err)
 	}
 
 	if err := adapter.AddCoreFolder(context.Background(), "gb", "/usb/games/Gameboy"); err != nil {

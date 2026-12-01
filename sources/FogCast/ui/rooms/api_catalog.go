@@ -59,6 +59,7 @@ type CatalogPackItem struct {
 type CatalogJobItem struct {
 	ID         string
 	Kind       string
+	SourceID   string
 	TargetID   string
 	Label      string
 	Phase      string
@@ -99,7 +100,7 @@ type CatalogService interface {
 // CatalogFolderOnboarding is an optional extension of CatalogService for
 // discovering and registering local game folders after core installation.
 type CatalogFolderOnboarding interface {
-	DetectCoreFolders(ctx context.Context, coreID string) ([]CatalogFolderMatch, error)
+	DetectCoreFolders(ctx context.Context, sourceID, coreID string) ([]CatalogFolderMatch, error)
 	AddCoreFolder(ctx context.Context, system, path string) error
 }
 
@@ -213,8 +214,16 @@ func (r *Instance) catalogCancel(L *lua.LState) int {
 }
 
 func (r *Instance) catalogDetectFolders(L *lua.LState) int {
-	coreID := L.CheckString(1)
-	cb := L.CheckFunction(2)
+	var sourceID, coreID string
+	var cb *lua.LFunction
+	if L.GetTop() >= 3 {
+		sourceID = L.CheckString(1)
+		coreID = L.CheckString(2)
+		cb = L.CheckFunction(3)
+	} else {
+		coreID = L.CheckString(1)
+		cb = L.CheckFunction(2)
+	}
 	svc := r.opts.Catalog
 	if svc == nil {
 		r.deliver(asyncResult{api: "catalog.detect_folders", cb: cb, err: errNoCatalog})
@@ -227,7 +236,7 @@ func (r *Instance) catalogDetectFolders(L *lua.LState) int {
 		return 0
 	}
 	go func() {
-		folders, err := onboarding.DetectCoreFolders(r.ctx, coreID)
+		folders, err := onboarding.DetectCoreFolders(r.ctx, sourceID, coreID)
 		var ptr *[]CatalogFolderMatch
 		if err == nil {
 			if folders == nil {
@@ -362,6 +371,7 @@ func (r *Instance) catalogJobTable(j CatalogJobItem) *lua.LTable {
 	row := L.NewTable()
 	row.RawSetString("id", lua.LString(j.ID))
 	row.RawSetString("kind", lua.LString(j.Kind))
+	row.RawSetString("source_id", lua.LString(j.SourceID))
 	row.RawSetString("target_id", lua.LString(j.TargetID))
 	row.RawSetString("label", lua.LString(j.Label))
 	row.RawSetString("phase", lua.LString(j.Phase))
