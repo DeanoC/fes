@@ -62,6 +62,10 @@ type Engine struct {
 	// HeldBackReason says why. The selection stays recorded for an image that
 	// can run it.
 	HeldBack, HeldBackReason string
+	// blockedMaintenanceID tracks the failed operation whose agent maintenance
+	// reservation has already been fenced to blocked, so Run retries /block on
+	// transient failures without repeating it after success.
+	blockedMaintenanceID string
 	// Candidate startup and the first healthy observation share a 180-second
 	// deadline. Readiness must then hold for 10 seconds uninterrupted, polled
 	// every 250ms. A launcher that never presents cannot be accepted.
@@ -266,6 +270,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 	op := *s.Pending
 	if op.Phase == "blocked" {
+		e.blockMaintenance(ctx, op.Request, op.Reason)
 		return fmt.Errorf("software activation blocked: %s", op.Reason)
 	}
 	if e.Gate != nil {
@@ -393,10 +398,15 @@ func (e *Engine) holdBack(ctx context.Context, op Operation, reason string) erro
 }
 
 func (e *Engine) blockMaintenance(ctx context.Context, req Request, reason string) {
+	if req.ID == "" || e.blockedMaintenanceID == req.ID {
+		return
+	}
 	if blocker, ok := e.Admission.(interface {
 		Block(context.Context, Request, string) error
 	}); ok {
-		_ = blocker.Block(ctx, req, reason)
+		if err := blocker.Block(ctx, req, reason); err == nil {
+			e.blockedMaintenanceID = req.ID
+		}
 	}
 }
 

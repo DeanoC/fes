@@ -272,6 +272,10 @@ func (m *Manager) BlockMaintenance(token string, r contract.MaintenanceEndReques
 	if m.status.State == "revoking" || record.State == "preparing" || record.State == "finishing" {
 		return record.MaintenanceStatus, ErrBusy
 	}
+	if record.State == "blocked" {
+		m.maintenanceAdmissionLocked()
+		return record.MaintenanceStatus, nil
+	}
 	if reason == "" {
 		reason = "software activation failed; explicit recovery required"
 	}

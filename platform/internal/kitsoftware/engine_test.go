@@ -1112,18 +1112,23 @@ type blockingAdmission struct {
 	blockedReq    Request
 	blockedReason string
 	blocks        int
+	failBlocks    int
 }
 
 func (b *blockingAdmission) Block(_ context.Context, r Request, reason string) error {
 	b.blocks++
 	b.blockedReq = r
 	b.blockedReason = reason
+	if b.failBlocks > 0 {
+		b.failBlocks--
+		return ErrBusy
+	}
 	return nil
 }
 
 func TestExhaustedRecoveryBlocksMaintenanceReservation(t *testing.T) {
 	r, e, c, a := setup(t)
-	ba := &blockingAdmission{fakeAdmission: a}
+	ba := &blockingAdmission{fakeAdmission: a, failBlocks: 1}
 	e.Admission = ba
 	c.fail[testCandidateID] = true
 	c.fail[testFactoryID] = true
@@ -1135,6 +1140,20 @@ func TestExhaustedRecoveryBlocksMaintenanceReservation(t *testing.T) {
 		t.Fatal("expected recovery failure")
 	}
 	if ba.blocks != 1 || ba.blockedReq != request || !strings.Contains(ba.blockedReason, "recovery failed") {
-		t.Fatalf("Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+		t.Fatalf("first Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+	// A transient /block failure is retried on the next Run tick for the blocked op.
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected blocked operation error")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("retry Block calls=%d, want 2", ba.blocks)
+	}
+	// Once /block succeeds, subsequent ticks do not repeat it.
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected blocked operation error")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("post-success Block calls=%d, want 2", ba.blocks)
 	}
 }

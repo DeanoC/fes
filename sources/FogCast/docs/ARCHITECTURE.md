@@ -2590,9 +2590,19 @@ ownership and drops a stale local grant, so the kit stays busy or
 recovery-required instead of looking disconnected.
 Maintenance status returns unavailable until its persisted marker loads; it
 never reports absent ownership during startup. A surviving active marker is
-blocked before replacement-agent startup cleanup,
-so startup never temporarily reopens execution. Failed/corrupt state remains
-blocked rather than granting an automatic takeover.
+fenced before replacement-agent startup cleanup,
+so startup never temporarily reopens execution. When `mister-agent` is started
+by the base software supervisor for a planned bundle replacement
+(`FES_SOFTWARE_REQUEST` matching the active same-boot `ready` marker's
+operation, owner, purpose, and start credential), startup moves the on-disk
+marker to `preparing` while keeping the lease in `maintenance`, and returns it
+to `ready` once idle cleanup succeeds; any mismatch, non-`ready` marker,
+unexpected restart, or cleanup failure still fences the marker to `blocked`
+(`recovery-required`). When the supervisor exhausts activation recovery and
+transitions an operation to `blocked`, it explicitly calls `POST /block`
+(`BlockMaintenance`) on the local admission socket (retrying on subsequent
+ticks if transient) to fence the reservation to `blocked` / `recovery-required`.
+Failed/corrupt state remains blocked rather than granting an automatic takeover.
 
 `POST /v1/kit/maintenance/resume` and `/v1/kit/maintenance/end` carry the reservation
 credential plus `operation_id`/`expected_generation`. Resume explicitly rechecks
