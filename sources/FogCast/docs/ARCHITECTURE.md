@@ -5189,6 +5189,16 @@ installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
 source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
+
+`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
+`verify`) provide standalone host tooling to inspect and validate `.fcore`
+archives plus companion `video_parts` (`AdmitFactoryVideoPart`), verify
+`mister-rbf-recipe` `.rbf` hashes via `WrapMiSTerRBF`, export/validate room
+packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
+preserving `.toml`/`.json` extensions), inspect `fes-kit-bundle` archives
+(`software.InspectBundle`), stage content-addressed `blobs/sha256/<ab>/<hash>`
+files before publishing canonical `index.json`, and sign/verify with Ed25519
+(`index.json.sig` via `corecatalog.SignIndexV2`/`VerifyIndexV2`).
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
