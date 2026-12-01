@@ -2,8 +2,8 @@
 # Line pixels cross the dual-clock M20K port with a complete-bank ownership
 # handshake. The second stage of each token stays timed in its capture clock.
 proc dreamcast_video_token {source destination} {
-    set launch [get_registers -compatibility_mode -nocase -nowarn "dreamcast_guest|scanout|$source"]
-    set head [get_registers -compatibility_mode -nocase -nowarn "dreamcast_guest|scanout|$destination"]
+    set launch [get_registers -nowarn "dreamcast_guest|scanout|$source"]
+    set head [get_pins -compatibility_mode -nocase -nowarn "dreamcast_guest|scanout|${destination}|d"]
     if {[get_collection_size $launch] != 1 || [get_collection_size $head] != 1} {
         error "Unexpected Dreamcast scanout token path $source to $destination"
     }
