@@ -247,7 +247,8 @@ against the reference emulator" condition of tier 1. Each cell needs:
 - ZX80: Z6.
 
 The TS1500 and ZX80 have one title each, because the library holds only one
-that fits. A second title for each is an open item before the matrix freezes.
+that fits. Deano approved the matrix with one title each, so Z5 and Z6 alone
+are the frozen corpus for those models.
 
 ## Kit path
 
