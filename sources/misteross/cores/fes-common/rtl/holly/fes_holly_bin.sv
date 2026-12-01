@@ -35,8 +35,12 @@ module fes_holly_bin (
     logic intersects;
     logic [2:0] below_x, above_x, below_y, above_y;
     logic [23:0] limit_isp, limit_ol, origin;
-    assign size_code = 2'(sizes >> (4 * (state inside {INIT_LIST, INIT_TILE} ? init_list : list)));
-    assign block_bytes = size_code == 0 ? 0 : 8'd16 << size_code;
+    assign size_code = 2'(sizes >> (4 * (state == INIT_LIST ? init_list : list)));
+    // A list's allocation size is fixed throughout a tile initialization or
+    // strip walk. Capture it before either starts driving the scene port.
+    always_ff @(posedge clk)
+        if (state == INIT_LIST || (state == IDLE && strip_valid))
+            block_bytes <= 8'd16 << size_code;
     assign tile_head = heads[list] + ((24'(ty) * (24'(xmax)+1) + 24'(tx)) * 24'(block_bytes));
     assign new_block = sizes[20] ? next_opb - 24'(block_bytes) : next_opb;
     assign new_cursor = sizes[20] ? new_block : next_opb + 24'(block_bytes);
