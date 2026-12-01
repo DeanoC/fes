@@ -95,6 +95,74 @@ func TestCatalogRoomDownloadsInstalledThemeUpdate(t *testing.T) {
 	}
 }
 
+func TestCatalogRoomOnboardsDetectedGameFolderAfterInstallReady(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeOnboardingCatalogSvc{
+		fakeCatalogSvc: &fakeCatalogSvc{
+			snap: CatalogSnapshot{
+				CanOnboardFolders: true,
+				Cores: []CatalogCoreItem{
+					{SourceID: "official", CoreID: "mister.gameboy", System: "gb", Label: "Game Boy", CoreClass: "handheld", Version: "1.0", Status: "ready"},
+				},
+				Jobs: []CatalogJobItem{
+					{ID: "job-pre", Kind: "core", TargetID: "fes.zx81", Label: "ZX81", Phase: "ready"},
+					{ID: "job-gb", Kind: "core", TargetID: "mister.gameboy", Label: "Game Boy", Phase: "downloading", Downloaded: 50, Total: 100},
+				},
+			},
+		},
+		foldersByCore: map[string][]CatalogFolderMatch{
+			"mister.gameboy": {
+				{Path: "/media/usb0/games/Gameboy", Label: "usb0/games/Gameboy", System: "gb", GameCount: 18, AlreadyAdded: false},
+				{Path: "/media/usb0/gb", Label: "usb0/gb", System: "gb", GameCount: 4, AlreadyAdded: false},
+			},
+		},
+	}
+
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	// Initial snapshot seeds pre-existing job-pre=ready without opening onboarding.
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+	if strings.Contains(frameText(inst.Step(time.Now())), "Games found for") {
+		t.Fatal("did not expect onboarding banner for pre-existing ready job")
+	}
+
+	// Transition job-gb -> ready and trigger snapshot poll via update(dt).
+	svc.mu.Lock()
+	svc.snap.Jobs[1].Phase = "ready"
+	svc.mu.Unlock()
+	inst.Step(time.Now().Add(400 * time.Millisecond))
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Games found for Game Boy") })
+
+	txt := frameText(inst.Step(time.Now()))
+	if !strings.Contains(txt, "Found 18 games in usb0/games/Gameboy") {
+		t.Fatalf("expected detected folder prompt in frame, got:\n%s", txt)
+	}
+
+	// Cycle right to second detected folder, then press select to add and scan it.
+	if !inst.Input("right") {
+		t.Fatal("expected onboarding banner to consume right input")
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Found 4 games in usb0/gb") })
+
+	if !inst.Input("select") {
+		t.Fatal("expected onboarding banner to consume select input")
+	}
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.addedFolders) == 1
+	})
+	svc.mu.Lock()
+	gotAdded := svc.addedFolders[0]
+	svc.mu.Unlock()
+	if gotAdded != "gb:/media/usb0/gb" {
+		t.Fatalf("addedFolders[0] = %q, want gb:/media/usb0/gb", gotAdded)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return !strings.Contains(frameText(f), "Games found for") })
+}
+
 func TestFamiliesColorsFollowActiveTheme(t *testing.T) {
 	check := func(th theme.Theme, wantBG, wantDark string) {
 		t.Helper()

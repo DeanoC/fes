@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"strings"
 	"time"
 
@@ -406,21 +407,13 @@ func (a *App) doWork(ctx context.Context, item workItem) workResult {
 		result.attribution = pres.AttributionLabel()
 		return result
 	case workArtwork:
-		data, _, err := a.client.Artwork(ctx, item.handle)
-		if err != nil {
-			return workResult{kind: workArtwork, gameID: item.gameID, gen: item.gen, err: err}
-		}
-		img, err := shared.DecodeCover(data)
+		img, err := a.fetchDecodedArtwork(ctx, item.handle, shared.CoverMaxWidth, shared.CoverMaxHeight, shared.DecodeCover)
 		if err != nil {
 			return workResult{kind: workArtwork, gameID: item.gameID, gen: item.gen, err: err}
 		}
 		return workResult{kind: workArtwork, gameID: item.gameID, handle: item.handle, image: img, gen: item.gen}
 	case workScreenshot:
-		data, _, err := a.client.Artwork(ctx, item.handle)
-		if err != nil {
-			return workResult{kind: workScreenshot, gameID: item.gameID, handle: item.handle, gen: item.gen, shotGen: item.shotGen, err: err}
-		}
-		img, err := shared.DecodeScreenshot(data)
+		img, err := a.fetchDecodedArtwork(ctx, item.handle, shared.ScreenshotMaxWidth, shared.ScreenshotMaxHeight, shared.DecodeScreenshot)
 		if err != nil {
 			return workResult{kind: workScreenshot, gameID: item.gameID, handle: item.handle, gen: item.gen, shotGen: item.shotGen, err: err}
 		}
@@ -428,4 +421,26 @@ func (a *App) doWork(ctx context.Context, item workItem) workResult {
 	default:
 		return workResult{kind: item.kind, gameID: item.gameID, gen: item.gen, err: fmt.Errorf("unknown work")}
 	}
+}
+
+func (a *App) fetchDecodedArtwork(ctx context.Context, handle string, maxW, maxH int, decode func([]byte) (*image.RGBA, error)) (*image.RGBA, error) {
+	cache := a.thumbCacheValue()
+	if cache != nil && handle != "" {
+		if img, ok := cache.Get(handle, maxW, maxH); ok {
+			return img, nil
+		}
+	}
+	data, _, err := a.client.Artwork(ctx, handle)
+	if err != nil {
+		return nil, err
+	}
+	img, err := decode(data)
+	if err != nil {
+		return nil, err
+	}
+	if cache != nil && handle != "" {
+		// Best-effort cache write: unwritable dirs or uncacheable handles must not break display.
+		_, _ = cache.Put(handle, maxW, maxH, img)
+	}
+	return img, nil
 }
