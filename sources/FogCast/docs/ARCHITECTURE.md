@@ -5197,10 +5197,11 @@ archives plus companion `video_parts` (`AdmitFactoryVideoPart`), verify
 packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
 preserving `.toml`/`.json` extensions), snapshot and inspect streamed
 `fes-kit-bundle` archives (`software.InspectBundle`) and OS images in a single
-pass before signing, stage content-addressed `blobs/sha256/<ab>/<hash>` files
-first, and atomically publish canonical `index.json` + Ed25519 `index.json.sig`
-(`corecatalog.SignIndexV2`/`VerifyIndexV2`) as one generation via a directory
-symlink swap.
+pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
+pool across generations, and serialize atomic generation-directory symlink
+swaps so readers always see matching canonical `index.json`, Ed25519
+`index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
+prior-generation blobs.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),

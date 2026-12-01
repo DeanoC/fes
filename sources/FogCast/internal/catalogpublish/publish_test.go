@@ -1025,3 +1025,96 @@ func TestVerifyRejectsAliasedURLWithConflictingMetadata(t *testing.T) {
 	}
 }
 
+func TestPublishKeepsPriorBlobsAndSerializesConcurrentRuns(t *testing.T) {
+	ctx := context.Background()
+	work := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+
+	if err := os.WriteFile(filepath.Join(work, "a.toml"), []byte("name = \"A\"\naccent = \"#ffb830\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "b.toml"), []byte("name = \"B\"\naccent = \"#58a6ff\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specA := filepath.Join(work, "spec-a.toml")
+	if err := os.WriteFile(specA, []byte(`publisher_id = "org.fes.test"
+channel = "stable"
+
+[[themes]]
+id = "theme-a"
+author = "FES"
+version = "1.0.0"
+file = "a.toml"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specB := filepath.Join(work, "spec-b.toml")
+	if err := os.WriteFile(specB, []byte(`publisher_id = "org.fes.test"
+channel = "stable"
+
+[[themes]]
+id = "theme-b"
+author = "FES"
+version = "1.0.0"
+file = "b.toml"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	feedDir := filepath.Join(work, "feed")
+	resA, err := Publish(ctx, PublishOptions{
+		SpecPath:    specA,
+		OutputDir:   feedDir,
+		PrivateKey:  priv,
+		PublishedAt: "2026-12-01T00:00:00Z",
+	})
+	if err != nil {
+		t.Fatalf("Publish(A): %v", err)
+	}
+	oldTheme := resA.Index.Themes[0]
+
+	if _, err := Publish(ctx, PublishOptions{
+		SpecPath:    specB,
+		OutputDir:   feedDir,
+		PrivateKey:  priv,
+		PublishedAt: "2026-12-01T01:00:00Z",
+	}); err != nil {
+		t.Fatalf("Publish(B): %v", err)
+	}
+
+	client := &corecatalog.RemoteClient{CacheDir: filepath.Join(work, "cache")}
+	dst := filepath.Join(work, "downloaded-old.toml")
+	if err := client.DownloadBlob(ctx, feedDir, oldTheme.URL, oldTheme.SHA256, oldTheme.Size, dst, nil); err != nil {
+		t.Fatalf("expected prior-generation blob %s to remain reachable: %v", oldTheme.URL, err)
+	}
+
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		ts := fmt.Sprintf("2026-12-01T02:0%d:00Z", i)
+		spec := specA
+		if i%2 == 1 {
+			spec = specB
+		}
+		go func(specPath, publishedAt string) {
+			_, err := Publish(ctx, PublishOptions{
+				SpecPath:    specPath,
+				OutputDir:   feedDir,
+				PrivateKey:  priv,
+				PublishedAt: publishedAt,
+			})
+			errs <- err
+		}(spec, ts)
+	}
+	for i := 0; i < 4; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent Publish: %v", err)
+		}
+	}
+	if _, err := Verify(ctx, VerifyOptions{Dir: feedDir, PublicKey: pub, Channel: "stable", CheckBlobs: true}); err != nil {
+		t.Fatalf("Verify after concurrent publishes: %v", err)
+	}
+}

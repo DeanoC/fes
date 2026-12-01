@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -849,8 +850,28 @@ func (p *publisher) stageSnapshotBlob(snapshotPath, shaHex string, size int64, e
 
 func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte, sig string) (written, reused int, err error) {
 	sigBytes := []byte(sig + "\n")
-	var prevDir string
 
+	if err := checkNonSymlinkOutDir(outDir); err != nil {
+		if info, statErr := os.Lstat(outDir); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 && p.feedMatchesExistingDir(outDir, canonical, sigBytes) {
+			return 0, len(p.blobs), nil
+		}
+		return 0, 0, err
+	}
+
+	parentDir := filepath.Dir(outDir)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return 0, 0, err
+	}
+	genRootName := "." + filepath.Base(outDir) + ".generations"
+	genRoot := filepath.Join(parentDir, genRootName)
+
+	unlock, err := lockPublish(genRoot)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer unlock()
+
+	var prevDir string
 	info, err := os.Lstat(outDir)
 	switch {
 	case err == nil && info.Mode()&os.ModeSymlink == 0:
@@ -872,15 +893,16 @@ func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte,
 		return 0, len(p.blobs), nil
 	}
 
-	parentDir := filepath.Dir(outDir)
-	if err := os.MkdirAll(parentDir, 0o755); err != nil {
-		return 0, 0, err
+	// Keep an append-only content-addressed pool in genRoot/blobs so prior
+	// blobs stay reachable at outDir/blobs/... even after newer generations
+	// drop them from index.json.
+	poolBlobs := filepath.Join(genRoot, "blobs")
+	if prevDir != "" {
+		if err := syncBlobTree(filepath.Join(prevDir, "blobs"), poolBlobs, false); err != nil {
+			return 0, 0, err
+		}
 	}
-	genRootName := "." + filepath.Base(outDir) + ".generations"
-	genRoot := filepath.Join(parentDir, genRootName)
-	if err := os.MkdirAll(genRoot, 0o755); err != nil {
-		return 0, 0, err
-	}
+
 	genDir, err := os.MkdirTemp(genRoot, "gen-"+indexSHA[:12]+"-")
 	if err != nil {
 		return 0, 0, err
@@ -903,29 +925,28 @@ func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte,
 
 	for _, rel := range keys {
 		b := p.blobs[rel]
-		dest := filepath.Join(genDir, filepath.FromSlash(b.relPath))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		poolDest := filepath.Join(genRoot, filepath.FromSlash(b.relPath))
+		if err := os.MkdirAll(filepath.Dir(poolDest), 0o755); err != nil {
 			return written, reused, err
 		}
-		if prevDir != "" {
-			prevBlob := filepath.Join(prevDir, filepath.FromSlash(b.relPath))
-			if fileMatchesDigest(prevBlob, b.sha256, b.size) {
-				if linkErr := os.Link(prevBlob, dest); linkErr == nil {
-					reused++
-					continue
-				}
-			}
+		if fileMatchesDigest(poolDest, b.sha256, b.size) {
+			reused++
+			continue
 		}
 		if b.srcPath != "" {
-			if err := copyFileAtomic(b.srcPath, dest, b.sha256, b.size, 0o644); err != nil {
+			if err := copyFileAtomic(b.srcPath, poolDest, b.sha256, b.size, 0o644); err != nil {
 				return written, reused, err
 			}
 		} else {
-			if err := writeFileAtomic(dest, b.data, 0o644); err != nil {
+			if err := writeFileAtomic(poolDest, b.data, 0o644); err != nil {
 				return written, reused, err
 			}
 		}
 		written++
+	}
+
+	if err := syncBlobTree(poolBlobs, filepath.Join(genDir, "blobs"), true); err != nil {
+		return written, reused, err
 	}
 
 	if err := writeFileAtomic(filepath.Join(genDir, "index.json"), canonical, 0o644); err != nil {
@@ -955,8 +976,68 @@ func (p *publisher) publishGeneration(outDir, indexSHA string, canonical []byte,
 	}
 	cleanupGen = false
 
-	pruneOldGenerations(genRoot, filepath.Base(genDir), filepath.Base(prevDir))
+	pruneOldGenerations(genRoot, outDir, filepath.Base(genDir), filepath.Base(prevDir))
 	return written, reused, nil
+}
+
+func checkNonSymlinkOutDir(outDir string) error {
+	info, err := os.Lstat(outDir)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode()&os.ModeSymlink != 0) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("catalogpublish: output path %s is an existing non-symlink directory; publish to a new or symlink-managed path for atomic index+signature updates", outDir)
+}
+
+func syncBlobTree(srcRoot, dstRoot string, overwrite bool) error {
+	info, err := os.Lstat(srcRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("catalogpublish: blob root %s is not a regular directory", srcRoot)
+	}
+	return filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(srcRoot, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(dstRoot, rel), 0o755)
+		}
+		st, err := d.Info()
+		if err != nil || !st.Mode().IsRegular() {
+			return err
+		}
+		dst := filepath.Join(dstRoot, rel)
+		if !overwrite {
+			if _, statErr := os.Lstat(dst); statErr == nil {
+				return nil
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if linkErr := os.Link(path, dst); linkErr == nil {
+			return nil
+		}
+		data, err := readRegularBounded(path, maxOSImageSize)
+		if err != nil {
+			return err
+		}
+		return writeFileAtomic(dst, data, 0o644)
+	})
 }
 
 func (p *publisher) feedMatchesExistingDir(dir string, wantIndex, wantSig []byte) bool {
@@ -976,14 +1057,21 @@ func (p *publisher) feedMatchesExistingDir(dir string, wantIndex, wantSig []byte
 	return true
 }
 
-func pruneOldGenerations(genRoot, keepCurrent, keepPrev string) {
+func pruneOldGenerations(genRoot, outDir, keepCurrent, keepPrev string) {
+	keepLive := ""
+	if target, err := os.Readlink(outDir); err == nil {
+		keepLive = filepath.Base(target)
+	}
 	entries, err := os.ReadDir(genRoot)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.IsDir() || name == keepCurrent || (keepPrev != "" && name == keepPrev) {
+		if !entry.IsDir() || !strings.HasPrefix(name, "gen-") {
+			continue
+		}
+		if name == keepCurrent || name == keepLive || (keepPrev != "" && name == keepPrev) {
 			continue
 		}
 		_ = os.RemoveAll(filepath.Join(genRoot, name))
