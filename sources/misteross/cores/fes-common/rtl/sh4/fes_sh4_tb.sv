@@ -3727,6 +3727,58 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         wait (bram_retired && bram_retired_pc == 'h50);
         bram_reset = 1;
 
+        // Execute the KOS timer sequence with guest word and longword accesses.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 8, 'h50);    // PRFC0 control
+        literal('h02, 9, 'h54);    // PRFC0 low
+        literal('h04, 0, 'h58);    // Enable + start + elapsed CPU cycles
+        emit('h06, 'h2801);        // mov.w r0,@r8
+        emit('h08, 'h6a81);        // Read back sign-extended control
+        emit('h0a, 'h6b92);        // First running sample
+        emit('h0c, 'h6c92);        // Second running sample
+        emit('h0e, 'he023);        // Stop, preserving event selection
+        emit('h10, 'h2801);
+        emit('h12, 'h6d92);
+        emit('h14, 'h6e92);        // Stopped samples must agree
+        literal('h16, 0, 'h5c);
+        emit('h18, 'h2801);        // Clear while stopped
+        emit('h1a, 'h6f92);        // Cleared count
+        emit('h1c, 'h6081);        // Clear bit reads zero
+        emit('h1e, 'h7804);        // PRFC1 control
+        literal('h20, 1, 'h60);    // Start PRFC1 in bus-ratio mode
+        emit('h22, 'h2811);
+        emit('h24, 'h5291);        // PRFC1 high at PRFC0 low + 4
+        emit('h26, 'h5392);        // PRFC1 low at PRFC0 low + 8
+        emit('h28, 'h5492);
+        emit('h2a, 'h6592);        // PRFC0 still stopped and clear
+        emit('h2c, 'haffe);
+        emit('h2e, 'h0009);
+        image['h50 >> 2] = 'hff00_0084;
+        image['h54 >> 2] = 'hff10_0008;
+        image['h58 >> 2] = 'hc023;
+        image['h5c >> 2] = 'h2023;
+        image['h60 >> 2] = 'hc123;
+        for (int word = 0; word <= 'h60 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        wait (bram_retired && bram_retired_pc == 'h2c);
+        assert (bram.system_cpu.cpu.gpr[10] == 32'hffff_c023 &&
+                bram.system_cpu.cpu.gpr[11] != 0 &&
+                bram.system_cpu.cpu.gpr[12] > bram.system_cpu.cpu.gpr[11] &&
+                bram.system_cpu.cpu.gpr[13] == bram.system_cpu.cpu.gpr[14] &&
+                bram.system_cpu.cpu.gpr[2] == 0 && bram.system_cpu.cpu.gpr[3] > 0 &&
+                bram.system_cpu.cpu.gpr[4] > bram.system_cpu.cpu.gpr[3] &&
+                bram.system_cpu.cpu.gpr[4] % 12 == 0 && bram.system_cpu.cpu.gpr[5] == 0 &&
+                bram.system_cpu.cpu.gpr[15] == 0 && bram.system_cpu.cpu.gpr[0] == 'h23)
+            else $fatal(1, "SH7091 elapsed-cycle counter start, stop or clear failed");
+        bram_reset = 1;
+
         // The BIOS accesses the AICA clock with longwords. Exercise both
         // aliases, the write latch, and carry across the two timestamp halves.
         image = '{default:32'hfffd_fffd};

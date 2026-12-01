@@ -129,6 +129,44 @@ module fes_sh7091 #(
         .retired, .retired_pc, .fault, .fault_pc
     );
 
+    // SH-4 on-chip performance counters. Software reads high/low/high to
+    // retry a sample that straddles a low-word rollover.
+    logic [1:0] pm_control_select, pm_high_select, pm_low_select;
+    logic [31:0] pm_read_value [2];
+    for (genvar n = 0; n < 2; n++) begin : performance_counter
+        logic [15:0] control;
+        logic [47:0] count;
+        assign pm_control_select[n] = cpu_addr == 32'hff00_0084 + 4*n;
+        assign pm_high_select[n] = cpu_addr == 32'hff10_0004 + 8*n;
+        assign pm_low_select[n] = cpu_addr == 32'hff10_0008 + 8*n;
+        wire control_write = cpu_valid && bus_edge && pm_control_select[n] && cpu_wstrb == 4'b0011;
+        always_ff @(posedge core_clk) begin
+            if (system_reset) begin
+                control <= '0;
+                count <= '0;
+            end else begin
+                if (control_write)
+                    control <= cpu_wdata[15:0] & 16'hc13f;
+                if (control_write && cpu_wdata[13])
+                    count <= '0;
+                else if (control[15:14] == 2'b11 && control[5:0] == 6'h23)
+                    count <= count + (control[8] ? 48'd12 : 48'd1);
+            end
+        end
+        assign pm_read_value[n] =
+            ({32{pm_control_select[n] && cpu_rmask == 4'b0011}} & {16'b0, control}) |
+            ({32{pm_high_select[n] && cpu_rmask == 4'b1111}} & {16'b0, count[47:32]}) |
+            ({32{pm_low_select[n] && cpu_rmask == 4'b1111}} & count[31:0]);
+    end
+    wire pm_select = |(pm_control_select | pm_high_select | pm_low_select);
+    logic pm_rvalid;
+    logic [31:0] pm_rdata;
+    always_ff @(posedge clk) begin
+        pm_rvalid <= !system_reset && cpu_valid && pm_select && cpu_wstrb == 0;
+        if (cpu_valid && pm_select && cpu_wstrb == 0)
+            pm_rdata <= pm_read_value[0] | pm_read_value[1];
+    end
+
     fes_sh7091_bsc bsc (
         .clk, .reset(peripheral_reset), .power_reset, .bus_tick(bus_tick && !standby), .request(cpu_valid), .address(cpu_addr[31:2]),
         .rmask(cpu_rmask), .wstrb(cpu_wstrb), .wdata(cpu_wdata), .selected(bsc_select),
@@ -245,9 +283,9 @@ module fes_sh7091 #(
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask, .mem_wstrb, .mem_ready, .mem_rvalid
     );
 
-    assign local_select = bsc_select || cpg_select || gpio_select || tmu_select || intc_select || dmac_select || wdt_select || rtc_select || (|serial_select);
-    assign cpu_rvalid = bsc_rvalid || cpg_rvalid || gpio_rvalid || tmu_rvalid || intc_rvalid || dmac_rvalid || wdt_rvalid || rtc_rvalid || (|(serial_rvalid & ~serial_dma_owner)) || cpu_ext_rvalid;
-    assign cpu_rdata = ({32{bsc_rvalid}} & bsc_rdata) | ({32{cpg_rvalid}} & cpg_rdata) |
+    assign local_select = pm_select || bsc_select || cpg_select || gpio_select || tmu_select || intc_select || dmac_select || wdt_select || rtc_select || (|serial_select);
+    assign cpu_rvalid = pm_rvalid || bsc_rvalid || cpg_rvalid || gpio_rvalid || tmu_rvalid || intc_rvalid || dmac_rvalid || wdt_rvalid || rtc_rvalid || (|(serial_rvalid & ~serial_dma_owner)) || cpu_ext_rvalid;
+    assign cpu_rdata = ({32{pm_rvalid}} & pm_rdata) | ({32{bsc_rvalid}} & bsc_rdata) | ({32{cpg_rvalid}} & cpg_rdata) |
                        ({32{gpio_rvalid}} & gpio_rdata) | ({32{tmu_rvalid}} & tmu_rdata) |
                        ({32{intc_rvalid}} & intc_rdata) | ({32{dmac_rvalid}} & dmac_rdata) |
                        ({32{wdt_rvalid}} & wdt_rdata) | ({32{rtc_rvalid}} & rtc_rdata) |

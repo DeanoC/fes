@@ -283,6 +283,14 @@ instruction path overlaps fetch when neither channel is configured.
 
 ## Bus state controller
 
+The SH7091 performance counters expose elapsed-time mode (event `0x23`).
+Each 48-bit counter has a 16-bit control register (`0xff000084` or
+`0xff000088`) and read-only high/low longwords starting at `0xff100004`
+or `0xff10000c`. Enable and start together begin counting. Clearing the
+run bits pauses the count and the clear command zeros it. CPU-cycle mode
+increments once per processor edge and ratio mode increments by 12 for
+the Dreamcast's 2:1 CPU/bus clocks. Other profiling events are unimplemented.
+
 The `fes_sh7091` wrapper routes BSC accesses to on-chip registers and
 forwards other requests to its external memory port. BCR and WCR
 registers expose the configured widths and timing fields. The refresh
