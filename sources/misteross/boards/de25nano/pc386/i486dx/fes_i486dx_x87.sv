@@ -390,7 +390,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         A_OP,       // to the backend, or to the engine
         A_TINY,     // take the denormalising shift of a tiny result
         A_RND,      // round at PC, then overflow, underflow and the flags
-        B_ISSUE,    // offer the operation to fes_x87_core
         B_WAIT,     // ... and take its pre-rounding result into A_RND's registers
         // ---- Packed decimal (#1958). ----
         T_BST_IN,   // FBSTP: take the rounded integer
@@ -1365,7 +1364,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // The forms the backend answers directly. FRNDINT, FSCALE, FXTRACT, FPREM
     // and FPREM1 run on the transcendental engine, which drives the backend
     // itself (#2027 slice 6).
-    assign bk_req_valid = seq == B_ISSUE;
+    assign bk_req_valid = seq == A_OP && bk_form;
     // How many operations of each kind the backend has been offered and has
     // taken. Nothing reads these in hardware, so synthesis removes them; the
     // `verilator public_flat_rd` attribute is what lets a bench read them, and
@@ -2265,8 +2264,9 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 // Every path into A_OP arrives here -- the direct one and
                 // the two that come back from a denormal's pre-normalising
                 // shift, whose result the engine reads out of oa_m and ob_m.
-                A_OP: if (bk_form) seq <= B_ISSUE;
-                else if (cur == X87_TRANS || t_exact) seq <= T_GO;
+                A_OP: if (bk_form) begin
+                    if (bk_req_ready) seq <= B_WAIT;
+                end else if (cur == X87_TRANS || t_exact) seq <= T_GO;
                 // The denormalising shift of a tiny result, which runs
                 // before the rounding so the result is rounded once.
                 A_TINY: begin
@@ -2311,11 +2311,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 //     rounding and not two, and reports UE where that
                 //     rounding lost bits: a tiny exact result raises nothing;
                 //   - the precision exception never holds a result back.
-                // Offer the operation. `req_ready` can only be low here
-                // for a divide or a square root whose lane has not drained,
-                // which one ESC in flight makes unreachable; the handshake is
-                // held anyway, because that is the backend's contract.
-                B_ISSUE: if (bk_req_ready) seq <= B_WAIT;
                 // Take the result before rounding. `bk_raw` and `bk_raw_valid`
                 // are both lane outputs registered on the same edge, so this
                 // reads a settled value and not one assigned in this state --
