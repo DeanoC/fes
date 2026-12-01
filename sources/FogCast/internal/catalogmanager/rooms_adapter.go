@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/DeanoC/FogCast/internal/systems"
+	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/theme"
 )
@@ -339,7 +342,7 @@ func (a *RoomsAdapter) DetectCoreFolders(ctx context.Context, sourceID, coreID s
 }
 
 func (a *RoomsAdapter) AddCoreFolder(ctx context.Context, system, path string) error {
-	if a == nil || a.AddFolder == nil {
+	if a == nil || a.Manager == nil || a.DetectFolders == nil || a.AddFolder == nil {
 		return errors.New("folder onboarding is not available")
 	}
 	system = strings.TrimSpace(system)
@@ -347,7 +350,92 @@ func (a *RoomsAdapter) AddCoreFolder(ctx context.Context, system, path string) e
 	if system == "" || path == "" {
 		return errors.New("system and path are required")
 	}
-	return a.AddFolder(ctx, system, path)
+	row, ok := systems.Lookup(protocol.System(system))
+	if !ok || row.Capability != systems.CapabilityCatalog {
+		return fmt.Errorf("unsupported catalog system %q", system)
+	}
+	if strings.ContainsRune(path, '\x00') || hasFolderPathTraversal(path) {
+		return errors.New("folder path must not contain traversal")
+	}
+	requestedPath, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve folder path: %w", err)
+	}
+	requestedPath = filepath.Clean(requestedPath)
+
+	suggested, extensions := a.folderHintsForSystem(string(row.PlatformID))
+	matches, err := a.DetectFolders(ctx, string(row.PlatformID), suggested, extensions)
+	if err != nil {
+		return fmt.Errorf("verify detected folder: %w", err)
+	}
+	detected := false
+	for _, match := range matches {
+		if match.GameCount <= 0 || strings.TrimSpace(match.System) != string(row.PlatformID) || strings.TrimSpace(match.Path) == "" {
+			continue
+		}
+		matchPath, err := filepath.Abs(match.Path)
+		if err != nil {
+			continue
+		}
+		if filepath.Clean(matchPath) == requestedPath {
+			detected = true
+			break
+		}
+	}
+	if !detected {
+		return fmt.Errorf("folder %q was not detected for system %q", path, string(row.PlatformID))
+	}
+	return a.AddFolder(ctx, string(row.PlatformID), requestedPath)
+}
+
+func (a *RoomsAdapter) folderHintsForSystem(system string) ([]string, []string) {
+	var suggested, extensions []string
+	seenSuggested := make(map[string]struct{})
+	seenExtensions := make(map[string]struct{})
+	for _, source := range a.Manager.Sources() {
+		if source.Index == nil {
+			continue
+		}
+		for _, core := range source.Index.Cores {
+			if strings.TrimSpace(core.System) != system {
+				continue
+			}
+			for _, folder := range core.MediaProfile.SuggestedFolders {
+				folder = strings.TrimSpace(folder)
+				key := strings.ToLower(folder)
+				if folder == "" {
+					continue
+				}
+				if _, ok := seenSuggested[key]; ok {
+					continue
+				}
+				seenSuggested[key] = struct{}{}
+				suggested = append(suggested, folder)
+			}
+			for _, extension := range core.MediaProfile.Extensions {
+				extension = strings.TrimSpace(extension)
+				key := strings.ToLower(extension)
+				if extension == "" {
+					continue
+				}
+				if _, ok := seenExtensions[key]; ok {
+					continue
+				}
+				seenExtensions[key] = struct{}{}
+				extensions = append(extensions, extension)
+			}
+		}
+	}
+	return suggested, extensions
+}
+
+func hasFolderPathTraversal(path string) bool {
+	for _, segment := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *RoomsAdapter) lookupCoreMediaHints(sourceID, coreID string, caps corecatalog.RuntimeCapabilities, haveCaps bool) (string, []string, []string) {

@@ -17,6 +17,8 @@ import (
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
 	"github.com/DeanoC/FogCast/internal/kitpackages"
+	"github.com/DeanoC/FogCast/internal/systems"
+	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/ui/rooms"
 	uitheme "github.com/DeanoC/FogCast/ui/theme"
 )
@@ -495,5 +497,103 @@ func TestRoomsAdapterFolderOnboardingDelegatesCoreMediaHints(t *testing.T) {
 	}
 	if addedSystem != "gb" || addedPath != "/usb/games/Gameboy" {
 		t.Fatalf("AddCoreFolder forwarded (%q, %q)", addedSystem, addedPath)
+	}
+}
+
+func TestRoomsAdapterAddCoreFolderRequiresServerDetectedMatch(t *testing.T) {
+	searchRoot := t.TempDir()
+	validPath := filepath.Join(searchRoot, "games", "Gameboy")
+	if err := os.MkdirAll(validPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(validPath, "tetris.gb"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	arbitraryPath := filepath.Join(searchRoot, "unrelated")
+	if err := os.MkdirAll(arbitraryPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(arbitraryPath, "not-a-gameboy.gb"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outsideRoot := t.TempDir()
+	outsidePath := filepath.Join(outsideRoot, "games", "Gameboy")
+	if err := os.MkdirAll(outsidePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsidePath, "outside.gb"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	linkTarget := filepath.Join(t.TempDir(), "linked-gameboy")
+	if err := os.MkdirAll(linkTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linkTarget, "linked.gb"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkPath := filepath.Join(searchRoot, "games", "LinkedBoy")
+	if err := os.Symlink(linkTarget, symlinkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := &Manager{sources: []SourceState{{
+		Source: corecatalog.Source{ID: "official", Enabled: true},
+		Index: &corecatalog.IndexV2{Cores: []corecatalog.CoreV2{{
+			CoreID: "mister.gameboy",
+			System: "gb",
+			MediaProfile: corecatalog.MediaProfileV2{
+				SuggestedFolders: []string{"games/Gameboy", "games/LinkedBoy"},
+				Extensions:       []string{".gb"},
+			},
+		}}},
+	}}}
+	added := 0
+	adapter := &RoomsAdapter{
+		Manager: manager,
+		DetectFolders: func(_ context.Context, system string, suggested, extensions []string) ([]rooms.CatalogFolderMatch, error) {
+			var matches []rooms.CatalogFolderMatch
+			for _, match := range systems.MatchSuggestedFolders(searchRoot, protocol.System(system), suggested, extensions, 500) {
+				matches = append(matches, rooms.CatalogFolderMatch{
+					Path:      match.Path,
+					System:    system,
+					GameCount: match.GameCount,
+				})
+			}
+			return matches, nil
+		},
+		AddFolder: func(context.Context, string, string) error {
+			added++
+			return nil
+		},
+	}
+
+	for _, test := range []struct {
+		name   string
+		system string
+		path   string
+	}{
+		{name: "arbitrary existing directory", system: "gb", path: arbitraryPath},
+		{name: "unknown system", system: "not-a-system", path: validPath},
+		{name: "symlink", system: "gb", path: symlinkPath},
+		{name: "outside search roots", system: "gb", path: outsidePath},
+		{name: "path traversal", system: "gb", path: searchRoot + string(os.PathSeparator) + "games" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "games" + string(os.PathSeparator) + "Gameboy"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := adapter.AddCoreFolder(context.Background(), test.system, test.path); err == nil {
+				t.Fatalf("AddCoreFolder(%q, %q) accepted an unverified folder", test.system, test.path)
+			}
+		})
+	}
+	if added != 0 {
+		t.Fatalf("AddFolder called %d times for rejected paths", added)
+	}
+	if err := adapter.AddCoreFolder(context.Background(), "gb", validPath); err != nil {
+		t.Fatalf("AddCoreFolder(valid detected folder): %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("AddFolder calls = %d, want 1 for the detected folder", added)
 	}
 }
