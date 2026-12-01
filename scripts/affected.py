@@ -322,6 +322,8 @@ def fpga_cores(path):
         return (), 'read-only build record report; no compiler or RTL consumer'
     if relative.as_posix() == 'tools/audit_video_part_reads.py':
         return (), 'standalone video-part read observer; no RTL consumer'
+    if relative.as_posix() == 'tools/source_view.py':
+        return (), 'standalone diagnostic source view; no producer or RTL consumer'
     if path in EMBEDDED_CONTROL_INPUTS or embedded_producer_input(path) or embedded_board_control_input(path):
         return (), 'standalone embedded-control endpoint; no shipped core consumer'
     if len(parts) >= 3 and parts[:2] == ('boards', 'de25nano') and '..' not in parts:

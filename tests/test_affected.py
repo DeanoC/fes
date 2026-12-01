@@ -1,9 +1,11 @@
 import ast
+import json
 import subprocess
 import os
 import re
+import stat
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import unittest
 
 from scripts.affected import (changed_paths, plan, LANES, CORES, MODULE_ROOTS,
@@ -13,7 +15,152 @@ from scripts.affected import (changed_paths, plan, LANES, CORES, MODULE_ROOTS,
 from scripts.affected import native_compatibility_input
 
 
+SOURCE_VIEW_TOOL = 'sources/misteross/tools/source_view.py'
+SOURCE_VIEW_MANIFEST = 'sources/misteross/scripts/source_closures.json'
+SOURCE_VIEW_TOKEN = re.compile(r'(?<!\w)source_view(?!\w)')
+SOURCE_VIEW_EXEMPTIONS = {SOURCE_VIEW_TOOL, 'scripts/affected.py', 'scripts/hil_plan_rules.py'}
+
+
+def source_view_references(repo):
+    """Best-effort literal check, not proof against dynamic or external consumers."""
+    tool = repo / SOURCE_VIEW_TOOL
+    if tool.is_symlink() or not tool.is_file():
+        raise ValueError('diagnostic source-view tool must be a regular file')
+    paths = subprocess.check_output(
+        ['git', '-C', str(repo), 'ls-files', '--cached', '--others', '--exclude-standard', '-z']
+    ).split(b'\0')
+    references = []
+    for raw in paths:
+        if not raw:
+            continue
+        relative = os.fsdecode(raw)
+        path = PurePosixPath(relative)
+        if (relative in SOURCE_VIEW_EXEMPTIONS or
+                any(part.lower() in {'test', 'tests', 'testdata', 'fixtures', 'doc', 'docs'}
+                    for part in path.parts) or
+                path.name.startswith('test_') or '_test.' in path.name):
+            continue
+        candidate = repo / relative
+        try:
+            info = candidate.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                if SOURCE_VIEW_TOKEN.search(os.readlink(candidate)):
+                    references.append(relative)
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 4 * 1024 * 1024:
+                continue
+            if path.suffix.lower() in {'.md', '.markdown', '.rst'} and not info.st_mode & 0o111:
+                continue
+            # O_NOFOLLOW avoids opening a replaced final symlink. O_NONBLOCK
+            # prevents a replaced FIFO from stalling the always-run check.
+            fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    continue
+                data = handle.read(4 * 1024 * 1024 + 1)
+            if len(data) > 4 * 1024 * 1024 or b'\0' in data:
+                continue
+            try:
+                content = data.decode('utf-8')
+            except UnicodeDecodeError:
+                continue
+            if SOURCE_VIEW_TOKEN.search(content):
+                references.append(relative)
+        except FileNotFoundError:
+            # Tracked deletions are an ordinary working-tree state.
+            continue
+    return sorted(references)
+
+
+def source_view_covering_roots(manifest):
+    tool = 'tools/source_view.py'
+    return sorted((producer, root) for producer, roots in manifest.items() for root in roots
+                  if tool == root or tool.startswith(root.rstrip('/') + '/'))
+
+
+def _fixture_git(repo, *args):
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0')
+    subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, env=env)
+
+
+def _fixture_source_view_tool(repo):
+    tool = repo / SOURCE_VIEW_TOOL
+    tool.parent.mkdir(parents=True, exist_ok=True)
+    tool.write_text('# synthetic diagnostic\n')
+    return tool
+
+
 class AffectedTests(unittest.TestCase):
+    def test_diagnostic_source_view_selects_software_without_core_simulations(self):
+        tool = 'sources/misteross/tools/source_view.py'
+        result = plan([tool, 'sources/misteross/tests/test_source_view.py'])
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+        unknown = plan(['sources/misteross/tools/source_view_extra.py'])
+        self.assertEqual(set(unknown['cores']), set(CORES))
+        core = 'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'
+        self.assertEqual(plan([tool, core])['cores'], plan([core])['cores'])
+
+    def test_diagnostic_source_view_has_no_literal_or_manifest_consumer(self):
+        # Computed references, excluded artifacts and external symlink targets
+        # are outside this best-effort check and require review.
+        repo = Path(__file__).resolve().parents[1]
+        self.assertEqual(source_view_references(repo), [])
+        manifest = json.loads((repo / SOURCE_VIEW_MANIFEST).read_text())
+        self.assertEqual(source_view_covering_roots(manifest), [])
+
+    def test_source_view_literal_consumer_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _fixture_git(repo, 'init', '-q')
+            tool = _fixture_source_view_tool(repo)
+            producer = repo / 'cmd' / 'producer.py'
+            producer.parent.mkdir()
+            producer.write_text('retained_source_view = 1\n')
+            _fixture_git(repo, 'add', str(tool.relative_to(repo)), 'cmd/producer.py')
+            self.assertEqual(source_view_references(repo), [])
+            producer.write_text('from tools import source_view\n')
+            self.assertEqual(source_view_references(repo), ['cmd/producer.py'])
+            producer.write_text('retained_source_view = 1\n')
+            cli = repo / 'cmd' / 'launch.sh'
+            cli.write_text('python tools/source_view.py\n')
+            self.assertEqual(source_view_references(repo), ['cmd/launch.sh'])
+            cli.unlink()
+            producer.unlink()  # An unstaged deletion must not break the gate.
+            self.assertEqual(source_view_references(repo), [])
+            tool.unlink()
+            tool.symlink_to(producer)
+            with self.assertRaises(ValueError):
+                source_view_references(repo)
+
+    def test_source_view_guard_skips_unrelated_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _fixture_git(repo, 'init', '-q')
+            _fixture_source_view_tool(repo)
+            (repo / 'symlink').symlink_to('elsewhere')
+            (repo / 'binary.py').write_bytes(b'import source_view\n\0binary')
+            with (repo / 'large.py').open('wb') as handle:
+                handle.truncate(4 * 1024 * 1024 + 1)
+            os.mkfifo(repo / 'fifo')
+            self.assertEqual(source_view_references(repo), [])
+            (repo / 'direct-link').symlink_to('tools/source_view.py')
+            self.assertEqual(source_view_references(repo), ['direct-link'])
+            (repo / 'direct-link').unlink()
+            note = repo / 'script.md'
+            note.write_text('python tools/source_view.py\n')
+            self.assertEqual(source_view_references(repo), [])
+            note.chmod(0o755)
+            self.assertEqual(source_view_references(repo), ['script.md'])
+
+    def test_source_view_manifest_guard_detects_covering_roots(self):
+        manifest = {'producer': ['scripts', 'tools/source_view_extra.py']}
+        self.assertEqual(source_view_covering_roots(manifest), [])
+        self.assertEqual(source_view_covering_roots({'producer': ['tools']}), [('producer', 'tools')])
+        self.assertEqual(source_view_covering_roots({'producer': ['tools/source_view.py']}),
+                         [('producer', 'tools/source_view.py')])
+
     def test_video_read_observer_selects_software_without_core_simulations(self):
         result = plan(['sources/misteross/tools/audit_video_part_reads.py'])
         self.assertTrue(result['lanes']['fpga'])
