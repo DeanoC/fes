@@ -1,4 +1,4 @@
-// Quarter-wave sine with linear interpolation between phase samples.
+// Quarter-wave sine with curvature-corrected interpolation between phase samples.
 // An angle of 0x10000 phase units is one revolution.
 module fes_sh4_fsca (
     input  logic        clk,
@@ -10,7 +10,7 @@ module fes_sh4_fsca (
     output logic [63:0] value
 );
     typedef enum logic [3:0] {
-        IDLE, FOLD, LOOKUP, PRODUCT_INPUT, PRODUCT, INTERPOLATE, NORMALIZE, PACK, DONE
+        IDLE, FOLD, LOOKUP, PRODUCT_INPUT, PRODUCT, INTERPOLATE, CORRECT, NORMALIZE, PACK, DONE
     } state_t;
     state_t state;
     (* ramstyle = "M20K" *) logic [43:0] coefficients [0:1023];
@@ -20,6 +20,13 @@ module fes_sh4_fsca (
     logic [16:0] slope;
     (* multstyle = "logic" *) logic [20:0] interpolation;
     logic [16:0] rounded_interpolation;
+    // For a 16-step chord, the leading interpolation error in Q26 is
+    // sin(theta) * (pi^2 / 32) * f * (16-f). Store the phase factor in Q3.
+    localparam logic [7:0] CURVE [16] = '{
+        0, 37, 69, 96, 118, 136, 148, 155, 158, 155, 148, 136, 118, 96, 69, 37
+    };
+    (* multstyle = "logic" *) logic [15:0] curvature_product;
+    logic [4:0] correction;
     logic [26:0] significand;
     logic [7:0] exponent;
     logic [24:0] rounded;
@@ -28,6 +35,7 @@ module fes_sh4_fsca (
 
     initial $readmemh("fes_sh4_fsca.hex", coefficients);
 
+    assign correction = 5'((curvature_product + 16'd1024) >> 11);
     assign rounded_interpolation = 17'((interpolation + 21'd8) >> 4);
     assign rounded = {1'b0, significand[26:3]} +
                      {24'b0, !toward_zero && significand[2] &&
@@ -60,12 +68,17 @@ module fes_sh4_fsca (
             end
             PRODUCT: begin
                 interpolation <= slope * pos[3:0];
+                curvature_product <= coefficient[42:35] * CURVE[pos[3:0]];
                 state <= INTERPOLATE;
             end
             INTERPOLATE: begin
                 significand <= pos[14] ? 27'h400_0000 :
                                coefficient[43:17] + {10'b0, rounded_interpolation};
                 exponent <= 127;
+                state <= CORRECT;
+            end
+            CORRECT: begin
+                significand <= significand + 27'(correction);
                 state <= NORMALIZE;
             end
             NORMALIZE: begin

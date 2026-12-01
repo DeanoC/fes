@@ -2022,19 +2022,25 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         emit('h10, 'h405a);
         emit('h12, 'hf2fd); // FSCA FPUL,DR2, a quarter revolution
         emit('h14, 'h096a);
-        literal('h16, 0, 'h88);
-        emit('h18, 'h406a);
-        emit('h1a, 'he000);
-        emit('h1c, 'h405a);
-        emit('h1e, 'hf2fd); // EN.I traps before overwriting either lane.
+        literal('h16, 0, 'h8c);
+        emit('h18, 'h405a);
+        emit('h1a, 'hf4fd); // FSCA at the midpoint of the chord below pi/2.
+        literal('h1c, 0, 'h88);
+        emit('h1e, 'h406a);
+        emit('h20, 'he000);
+        emit('h22, 'h405a);
+        emit('h24, 'hf2fd); // EN.I traps before overwriting either lane.
         image['h80 >> 2] = 'h200;
         image['h84 >> 2] = 'h0123_4000;
         image['h88 >> 2] = 'h80;
+        image['h8c >> 2] = 'h3ff8;
         image['h200 >> 2] = 'h4080_0000;
         start_bus();
-        expect_stop(13, 'h1e);
+        expect_stop(13, 'h24);
         assert (dut.gpr[8] == 'h3f00_0000 && dut.gpr[9] == 'h1004 &&
                 dut.fpu_regs.fr_even[1] == 'h3f80_0000 && dut.fpu_regs.fr_odd[1][30:0] == 0 &&
+                dut.fpu_regs.fr_even[2] == 'h3f7f_fffb &&
+                dut.fpu_regs.fr_odd[2] inside {[32'h3a49_0d00:32'h3a49_1100]} &&
                 dut.fpscr == 'h1084)
             else $fatal(1, "Approximate floating-point instruction failed");
 

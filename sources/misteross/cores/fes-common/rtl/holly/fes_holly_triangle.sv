@@ -45,7 +45,13 @@ module fes_holly_triangle (
     plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy, next_row_depth;
     logic advance, new_row;
 
-    assign triangle_area = area[40:6];
+    // Use all subpixel weight bits for triangles whose area fits the
+    // interpolation interface. An inside edge is bounded by the area.
+    logic large_area;
+    always_ff @(posedge clk)
+        if (state == DEPTH_PRODUCTS && coefficient == 0)
+            large_area <= |area[40:35];
+    assign triangle_area = large_area ? area[40:6] : area[34:0];
     assign tri_ready = state == IDLE && !reset;
     assign fragment_valid = state == WALK && (&covered) && !reset;
     assign advance = state == WALK && (!fragment_valid || fragment_ready);
@@ -55,14 +61,14 @@ module fes_holly_triangle (
     assign fragment_depth = depth_value[80] ? 32'b0 :
                             (|depth_value[79:44] ? 32'hffff_ffff : depth_value[43:12]);
     assign shifted_remainder = {remainder, quotient[80]};
-    assign trial_remainder = shifted_remainder - {1'b0, triangle_area};
+    assign trial_remainder = shifted_remainder - {1'b0, area[40:6]};
     assign quotient_bit = !trial_remainder[35];
     assign signed_quotient = negative ? -plane_t'(quotient) : plane_t'(quotient);
 
     for (genvar i = 0; i < 3; ++i) begin : edges
         localparam int NEXT = (i + 1) % 3;
         localparam int OPPOSITE = (i + 2) % 3;
-        assign fragment_weights[OPPOSITE] = edge_value[i][40:6];
+        assign fragment_weights[OPPOSITE] = large_area ? edge_value[i][40:6] : edge_value[i][34:0];
         assign covered[i] = !edge_value[i][40] && (edge_value[i] != 0 || top_left[i]);
         assign weight[i] = coefficient == 0 ? edge_origin[i][40:6] :
                            coefficient == 1 ? edge_dx[i][40:6] : edge_dy[i][40:6];
