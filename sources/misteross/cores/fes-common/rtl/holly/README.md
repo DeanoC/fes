@@ -34,6 +34,12 @@ a strip pointer and six-bit triangle mask to the programmed list's object
 pointer block. A full block links to an additional block allocated from
 TA_NEXT_OPB. STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
+For an untextured XYZ+ARGB background strip, the region walker fetches the three
+packed colors through the ISP background tag at the start of the render.
+Each cleared region draws the background at the programmed reciprocal depth
+before traversing its object lists. The BIOS menu uses Gouraud shading to
+interpolate between the light top edge and the blue bottom edge.
+
 Its tile store accumulates ARGB8888 and emits RGB565. The TA accepts
 flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
 twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
@@ -100,3 +106,5 @@ the surviving submission using `Vfes_holly_frame --scene scene` from the
 `frame-replay-model` build. Exit code 2 and the Holly fault trace identify a
 reproduced renderer failure. Compare the fault flags, state and packet words
 with the original BIOS run.
+
+Use `frame_replay --snapshot capture-prefix output.rgb565` to render the region lists already stored in a captured VRAM image with its saved PVR registers.

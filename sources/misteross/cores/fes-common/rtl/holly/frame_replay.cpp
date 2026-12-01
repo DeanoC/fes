@@ -109,15 +109,16 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2 && argc != 3 && argc != 10) {
-        std::cerr << "Usage: frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc]] < packets.hex\n";
+    const bool snapshot = argc == 4 && std::string(argv[1]) == "--snapshot";
+    if (!snapshot && argc != 2 && argc != 3 && argc != 10) {
+        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc]] < packets.hex\n";
         return 1;
     }
 
     try {
         const bool scene = argc == 3 && std::string(argv[1]) == "--scene";
         if (argc >= 3) {
-            std::ifstream input(scene ? std::string(argv[2])+".vram64" : argv[2], std::ios::binary);
+            std::ifstream input((scene || snapshot) ? std::string(argv[2])+".vram64" : argv[2], std::ios::binary);
             if (!input.read(reinterpret_cast<char*>(vram.data()), vram.size()) ||
                 input.peek() != std::char_traits<char>::eof())
                 throw std::runtime_error("Expected an 8 MiB VRAM image in 64-bit aperture order");
@@ -144,47 +145,67 @@ int main(int argc, char** argv) {
 
         if (scene) return replay_scene(renderer, argv[2]);
 
-        // Raw TA streams do not carry PVR register writes. A full capture can
-        // supply the BIOS layout; packet-only fixtures use a single region per tile.
-        uint32_t isp = 0x400000, region = 0x5e0000, ol = 0x580000;
-        uint32_t ol_limit = 0x5dffff, isp_limit = 0x57ffff, overflow = 0x5a0000, alloc = 0x303;
-        if (argc == 10) {
-            uint32_t* fields[] = {&isp,&region,&ol,&ol_limit,&isp_limit,&overflow,&alloc};
-            for (int i=0;i<7;++i) *fields[i] = std::stoul(argv[i+3], nullptr, 0);
-        } else {
-            for (unsigned tile=0;tile<300;++tile) {
-                unsigned p=region+tile*24;
-                write_word(p, (tile==299 ? 0x80000000 : 0) | ((tile/20)<<8) | ((tile%20)<<2));
-                for (unsigned i=1;i<=5;++i) write_word(p+4*i,0x80000000);
-                write_word(p+4, ol+tile*128);
-                write_word(p+12, ol+(300+tile)*128);
-            }
-        }
+        unsigned words = 0;
         auto reg = [&](unsigned word, uint32_t value) {
             renderer.reg_valid=1; renderer.reg_word=word; renderer.reg_data=value;
             tick(renderer); renderer.reg_valid=0;
         };
-        reg(0x49,ol); reg(0x4a,isp); reg(0x4b,ol_limit); reg(0x4c,isp_limit);
-        reg(0x59,overflow); reg(0x50,alloc); reg(0x4f,0xe0013);
-        reg(0x0b,region); reg(0x1f,1<<21);
-        renderer.render_context = isp >> 20;
-        renderer.list_init=1; tick(renderer); renderer.list_init=0; renderer.eval();
-        unsigned words = 0;
-        std::cin >> std::hex;
-        for (uint32_t data; std::cin >> data; ++words) {
-            for (unsigned wait = 0; !renderer.ta_ready; ++wait) {
-                if (wait == 1000000 || renderer.fault)
-                    throw std::runtime_error("TA input stopped");
-                tick(renderer);
+        if (snapshot) {
+            // Restore the captured register and VRAM state at LIST_INIT. Render
+            // the already-binned region lists without submitting more TA data.
+            std::ifstream events(std::string(argv[2]) + ".events");
+            if (!events) throw std::runtime_error("Cannot read snapshot registers");
+            char kind;
+            unsigned word, value;
+            bool has_region = false;
+            while (events >> std::hex >> kind && kind == 'S') {
+                if (!(events >> word >> value) || word >= 128)
+                    throw std::runtime_error("Invalid snapshot register");
+                reg(word, value);
+                if (word == 8) renderer.render_context = (value >> 20) & 15;
+                if (word == 0x20) renderer.texture_half_offset = (value >> 2) & 1;
+                if (word == 0x0b) has_region = true;
             }
-            renderer.ta_valid = 1;
-            renderer.ta_data = data;
-            renderer.ta_last = words % 8 == 7;
-            tick(renderer);
-            renderer.ta_valid = 0;
+            if (!has_region) throw std::runtime_error("Missing snapshot region base");
+        } else {
+            // Raw TA streams do not carry PVR register writes. A full capture can
+            // supply the BIOS layout; packet-only fixtures use a single region per tile.
+            uint32_t isp = 0x400000, region = 0x5e0000, ol = 0x580000;
+            uint32_t ol_limit = 0x5dffff, isp_limit = 0x57ffff, overflow = 0x5a0000, alloc = 0x303;
+            if (argc == 10) {
+                uint32_t* fields[] = {&isp,&region,&ol,&ol_limit,&isp_limit,&overflow,&alloc};
+                for (int i=0;i<7;++i) *fields[i] = std::stoul(argv[i+3], nullptr, 0);
+            } else {
+                for (unsigned tile=0;tile<300;++tile) {
+                    unsigned p=region+tile*24;
+                    write_word(p, (tile==299 ? 0x80000000 : 0) | ((tile/20)<<8) | ((tile%20)<<2));
+                    for (unsigned i=1;i<=5;++i) write_word(p+4*i,0x80000000);
+                    write_word(p+4, ol+tile*128);
+                    write_word(p+12, ol+(300+tile)*128);
+                }
+            }
+            reg(0x49,ol); reg(0x4a,isp); reg(0x4b,ol_limit); reg(0x4c,isp_limit);
+            reg(0x59,overflow); reg(0x50,alloc); reg(0x4f,0xe0013);
+            reg(0x0b,region); reg(0x1f,1<<21);
+            renderer.render_context = isp >> 20;
+            renderer.list_init=1; tick(renderer); renderer.list_init=0; renderer.eval();
+
+            std::cin >> std::hex;
+            for (uint32_t data; std::cin >> data; ++words) {
+                for (unsigned wait = 0; !renderer.ta_ready; ++wait) {
+                    if (wait == 1000000 || renderer.fault)
+                        throw std::runtime_error("TA input stopped");
+                    tick(renderer);
+                }
+                renderer.ta_valid = 1;
+                renderer.ta_data = data;
+                renderer.ta_last = words % 8 == 7;
+                tick(renderer);
+                renderer.ta_valid = 0;
+            }
+            if (!std::cin.eof() || words % 8 || !words)
+                throw std::runtime_error("Expected complete eight-word TA packets");
         }
-        if (!std::cin.eof() || words % 8 || !words)
-            throw std::runtime_error("Expected complete eight-word TA packets");
         renderer.start = 1;
         tick(renderer);
         renderer.start = 0;
@@ -222,7 +243,7 @@ int main(int argc, char** argv) {
         if (received != frame.size())
             throw std::runtime_error("Incomplete frame");
 
-        std::ofstream output(argv[1], std::ios::binary);
+        std::ofstream output(snapshot ? argv[3] : argv[1], std::ios::binary);
         for (const auto pixel : frame) {
             output.put(static_cast<char>(pixel));
             output.put(static_cast<char>(pixel >> 8));
@@ -230,8 +251,11 @@ int main(int argc, char** argv) {
         if (!output)
             throw std::runtime_error("Could not write frame");
 
-        std::cout << "Rendered " << renderer.primitive_count << " triangles from " << words / 8
-                  << " packets, " << received << " pixels in " << elapsed << " cycles, " << texture_reads << " texture reads\n";
+        if (snapshot)
+            std::cout << "Rendered saved region lists, ";
+        else
+            std::cout << "Rendered " << renderer.primitive_count << " triangles from " << words / 8 << " packets, ";
+        std::cout << received << " pixels in " << elapsed << " cycles, " << texture_reads << " texture reads\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 2;

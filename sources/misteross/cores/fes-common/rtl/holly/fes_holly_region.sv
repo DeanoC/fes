@@ -4,6 +4,8 @@ module fes_holly_region (
     input logic [22:0] region_base,
     input logic [3:0] render_context,
     input logic six_words,
+    input logic [26:0] background_tag,
+    input logic [23:0] background_depth,
     output logic valid,
     output logic [22:0] address,
     input logic ready,
@@ -18,8 +20,8 @@ module fes_holly_region (
     output logic [2:0][17:0] u,v
 );
     import fes_holly_coords::*;
-    typedef enum logic [3:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
-        HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED} state_t;
+    typedef enum logic [4:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
+        HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED, BG_HEADER, BG_COLOR, BG_FIRST, BG_SECOND} state_t;
     state_t state;
     logic [22:0] region_ptr, object_ptr, block_ptr, word_ptr;
     logic [22:0] origin;
@@ -32,21 +34,37 @@ module fes_holly_region (
     logic [2:0][31:0] colors;
     logic [2:0][15:0] x,y;
     logic [2:0][23:0] z;
+    // The retail BIOS uses an untextured, packed-color background strip.
+    // Fetch its three colors once per render and replay the plane before each
+    // cleared tile's objects. A region that preserves its tile skips the plane.
+    logic [2:0][31:0] bg_colors;
+    logic [22:0] bg_first_color;
+    logic [23:0] bg_z;
+    logic bg_enabled, bg_gouraud;
+    wire bg = state inside {BG_FIRST, BG_SECOND};
+    wire second = state == BG_SECOND;
+    wire [31:0] bg_color0 = second ? bg_colors[1] : bg_colors[0];
     logic [15:0] flat_rgb;
     assign flat_rgb = {colors[2][23:19],colors[2][15:10],colors[2][7:3]};
-    assign triangle = {isp[31:29]==6,flat_rgb,z,y,x};
-    assign material = {tcw[28:27],tcw[26],list_word == 3 && (!isp[25] || isp[23]),
+    // Screen-space corners of the untextured plane in signed 12.4.
+    localparam logic [15:0] BG_LEFT = -16'sd4096, BG_RIGHT = 16'd14336, BG_BOTTOM = 16'd7680;
+    wire [47:0] bg_x = second ? {BG_RIGHT,BG_LEFT,BG_RIGHT} : {BG_LEFT,BG_RIGHT,BG_LEFT};
+    wire [47:0] bg_y = second ? {BG_BOTTOM,BG_BOTTOM,16'd0} : {BG_BOTTOM,16'd0,16'd0};
+    wire [15:0] bg_flat = {bg_colors[2][23:19],bg_colors[2][15:10],bg_colors[2][7:3]};
+    assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
+                         : {isp[31:29]==6,flat_rgb,z,y,x};
+    assign material = bg ? {5'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} : {tcw[28:27],tcw[26],list_word == 3 && (!isp[25] || isp[23]),
                        isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][23:0] offsets;
     assign offset_rgb = isp[24] && skip == 4 ? offsets : '0;
-    assign argb = colors[2:1];
+    assign argb = bg ? {bg_colors[2], (second ? bg_colors[2] : bg_colors[1])} : colors[2:1];
     assign clear_tile = state == CLEAR;
-    assign draw = state == DRAW;
+    assign draw = state == DRAW || bg;
     assign write_tile = state == WRITEOUT;
     assign done = state == FINISH;
     assign fault = state == FAILED;
-    assign valid = state inside {REGION, POINTER, OBJECT, HEADER, VERTEX};
+    assign valid = state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR};
     always_comb case (state)
         REGION: address = region_ptr;
         POINTER: address = region_ptr + (23'(list_word)<<2);
@@ -61,8 +79,29 @@ module fes_holly_region (
                 region_ptr <= region_base;
                 origin <= {render_context[2:0],20'd0};
                 six <= six_words;
-                state <= REGION;
+                bg_enabled <= 0;
+                bg_z <= background_depth;
+                word_ptr <= {render_context[2:0],20'd0} + {background_tag[23:3],2'b00};
+                // Three header words, four words per XYZ+ARGB vertex.
+                bg_first_color <= {render_context[2:0],20'd0} + {background_tag[23:3],2'b00}
+                                  + 23'd24 + {16'b0,background_tag[2:0],4'b0};
+                vertex_index <= 0;
+                state <= background_tag[26:24] == 1 ? BG_HEADER : REGION;
             end
+            BG_HEADER: if (ready) begin
+                bg_enabled <= !rdata[25];
+                bg_gouraud <= rdata[23];
+                word_ptr <= bg_first_color;
+                state <= rdata[25] ? REGION : BG_COLOR;
+            end
+            BG_COLOR: if (ready) begin
+                bg_colors[vertex_index] <= rdata;
+                vertex_index <= vertex_index + 1'b1;
+                word_ptr <= word_ptr + 16;
+                if (vertex_index == 2) state <= REGION;
+            end
+            BG_FIRST: if (accepted) state <= BG_SECOND;
+            BG_SECOND: if (accepted) state <= POINTER;
             REGION: if (ready) begin
                 tile_x <= rdata[7:2];
                 tile_y <= rdata[13:8];
@@ -71,7 +110,7 @@ module fes_holly_region (
                 list_word <= 1;
                 state <= rdata[30] ? POINTER : CLEAR;
             end
-            CLEAR: if (accepted) state <= POINTER;
+            CLEAR: if (accepted) state <= bg_enabled ? BG_FIRST : POINTER;
             POINTER: if (ready) begin
                 object_ptr <= rdata[22:0];
                 state <= rdata[31] ? NEXT_LIST : OBJECT;

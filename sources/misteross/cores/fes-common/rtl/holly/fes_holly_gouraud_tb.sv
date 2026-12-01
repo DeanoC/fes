@@ -39,7 +39,7 @@ module fes_holly_gouraud_tb;
     localparam logic [31:0] COLOR_3 = {8'hff, rgb(32,16)};
     always_ff @(posedge clk) begin
         cycle <= cycle + 1;
-        assert (cycle < 50000);
+        assert (cycle < 100000);
         if (!reset) begin
             assert (!fault && !texture_valid);
             if (parameter_progress) begin
@@ -55,7 +55,10 @@ module fes_holly_gouraud_tb;
                 logic [15:0] expected;
                 x = int'(frame_x) - 16;
                 y = int'(frame_y);
-                expected = 0;
+                // The background spans 480 lines, sampled at pixel centers.
+                red = 239 - y/2;
+                blue = y/2;
+                expected = {5'(red >> 3), 6'd0, 5'(blue >> 3)};
                 if (x >= 0 && x < 32 && y < 16) begin
                     red = 17 + 6*x + 3;
                     green = 13 + 12*y + 6;
@@ -109,6 +112,13 @@ module fes_holly_gouraud_tb;
         repeat (3) @(negedge clk);
         reset = 0;
         configure_scene(2);
+        // Skip the first vertex of an XYZ+ARGB strip at byte address 0x800.
+        scene_ram['h200] = 32'hc8800000;
+        scene_ram['h20a] = 32'hfff00000;
+        scene_ram['h20e] = 32'hfff00000;
+        scene_ram['h212] = 32'hff0000f0;
+        reg_write('h22,32'h3e800000);
+        reg_write('h23,32'h01001001);
         // Three-vertex group limit forces the TA to retain the last two vertices.
         packet('{32'h80800002, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
         packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, COLOR_0, 0});

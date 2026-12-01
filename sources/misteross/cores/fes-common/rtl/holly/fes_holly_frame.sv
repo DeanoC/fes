@@ -50,6 +50,8 @@ module fes_holly_frame #(
     } allocation_t;
     allocation_t programmed, pending;
     logic [22:0] region_base, pending_region;
+    logic [26:0] background_tag, pending_background_tag;
+    logic [23:0] background_depth, pending_background_depth;
     logic [2:0] submit_context;
     logic six_words,pending_six,continuation,continue_pending;
     logic strip_valid, strip_ready, textured, bin_idle, bin_fault, bin_valid, bin_write;
@@ -94,7 +96,7 @@ module fes_holly_frame #(
     );
     fes_holly_region regions (
         .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
-        .six_words(pending_six),.valid(region_valid),.address(region_address),.ready(scene_ready),
+        .six_words(pending_six),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_ready),
         .rdata(scene_rdata),.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.tile_x,.tile_y,.triangle(stored),.material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .u(stored_uv[107:54]),.v(stored_uv[53:0])
@@ -146,12 +148,16 @@ module fes_holly_frame #(
             init_pending <= 0;
             continue_pending <= 0;
             six_words <= 0;
+            background_tag <= 0;
+            background_depth <= 0;
             frame_fault <= 0;
             for (int i=0;i<8;i++) counts[i] <= 0;
         end else begin
             if (reg_valid) case (reg_word)
                 7'h0b: region_base <= reg_data[22:0];
                 7'h1f: six_words <= reg_data[21];
+                7'h22: background_depth <= 24'(fes_holly_coords::scaled(reg_data,16));
+                7'h23: background_tag <= reg_data[26:0];
                 7'h49: programmed.ol_base <= reg_data[22:0];
                 7'h4a: programmed.isp_base <= reg_data[22:0];
                 7'h4b: programmed.ol_limit <= reg_data[22:0];
@@ -165,6 +171,8 @@ module fes_holly_frame #(
                 start_pending <= 1;
                 pending_render_context <= render_context;
                 pending_region <= region_base;
+                pending_background_tag <= background_tag;
+                pending_background_depth <= background_depth;
                 pending_six <= six_words;
             end
             if (reset_lists) begin
