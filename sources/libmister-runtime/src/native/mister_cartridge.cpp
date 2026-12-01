@@ -7,6 +7,7 @@
 #include <system_error>
 #include <algorithm>
 #include <pthread.h>
+#include <sched.h>
 
 namespace mister {
 namespace native {
@@ -113,11 +114,16 @@ void MisterCartridgeDriver::RunDisc()
 		// The System Card reads an entire sector without checking REQ
 		// between bytes. Keep normal userspace scheduling from pausing
 		// the drive mid-burst. SPI transfers retain their bounded deadlines.
+		// DE10 Linux delivers the USB, SD and Ethernet interrupts on CPU 0.
+		cpu_set_t cpus;
+		CPU_ZERO(&cpus);
+		CPU_SET(1, &cpus);
+		const int affinity = pthread_setaffinity_np(pthread_self(), sizeof(cpus), &cpus);
 		sched_param priority{};
 		priority.sched_priority = 1;
 		const int result = pthread_setschedparam(pthread_self(), SCHED_FIFO, &priority);
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.scheduler", "info",
-			{DiagnosticInt("result", result)});
+			{DiagnosticInt("result", result), DiagnosticInt("affinity_result", affinity)});
 	}
 	while (poll_disc_.load()) {
 		{
