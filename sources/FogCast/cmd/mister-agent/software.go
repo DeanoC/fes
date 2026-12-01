@@ -14,17 +14,33 @@ import (
 	"github.com/DeanoC/FogCast/internal/softwareagent"
 )
 
+func parseSoftwareStartupRequest() (softwareagent.Request, bool, error) {
+	if os.Getenv("FES_SOFTWARE_BUNDLE_ID") == "" {
+		return softwareagent.Request{}, false, nil
+	}
+	pending := os.Getenv("FES_SOFTWARE_REQUEST")
+	if pending == "" {
+		return softwareagent.Request{}, false, nil
+	}
+	var request softwareagent.Request
+	if err := json.Unmarshal([]byte(pending), &request); err != nil || request.RequestID == "" || len(request.Credential) != 64 {
+		return softwareagent.Request{}, false, fmt.Errorf("invalid managed software startup admission")
+	}
+	return request, true, nil
+}
+
 func startSoftwareAdmission(ctx context.Context, leases *kitlease.Manager, coordinator *agent.Coordinator, updater *applianceupdate.Service) (*softwareagent.Fence, error) {
 	id := os.Getenv("FES_SOFTWARE_BUNDLE_ID")
 	if id == "" {
 		return nil, nil
 	}
-	var request softwareagent.Request
-	pending := os.Getenv("FES_SOFTWARE_REQUEST")
-	if pending != "" {
-		if err := json.Unmarshal([]byte(pending), &request); err != nil || request.RequestID == "" || len(request.Credential) != 64 {
-			return nil, fmt.Errorf("invalid managed software startup admission")
-		}
+	request, hasPending, err := parseSoftwareStartupRequest()
+	if err != nil {
+		return nil, err
+	}
+	pending := ""
+	if hasPending {
+		pending = os.Getenv("FES_SOFTWARE_REQUEST")
 	}
 	fence, admission, err := prepareSoftwareAdmission(ctx, leases, coordinator, updater, id, pending, request)
 	if err != nil || admission == nil {

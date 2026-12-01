@@ -1106,3 +1106,35 @@ func TestBootHoldsBackDE25ScanoutCohortInBothDirections(t *testing.T) {
 		})
 	}
 }
+
+type blockingAdmission struct {
+	*fakeAdmission
+	blockedReq    Request
+	blockedReason string
+	blocks        int
+}
+
+func (b *blockingAdmission) Block(_ context.Context, r Request, reason string) error {
+	b.blocks++
+	b.blockedReq = r
+	b.blockedReason = reason
+	return nil
+}
+
+func TestExhaustedRecoveryBlocksMaintenanceReservation(t *testing.T) {
+	r, e, c, a := setup(t)
+	ba := &blockingAdmission{fakeAdmission: a}
+	e.Admission = ba
+	c.fail[testCandidateID] = true
+	c.fail[testFactoryID] = true
+	request := req()
+	if err := Queue(r, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected recovery failure")
+	}
+	if ba.blocks != 1 || ba.blockedReq != request || !strings.Contains(ba.blockedReason, "recovery failed") {
+		t.Fatalf("Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+}

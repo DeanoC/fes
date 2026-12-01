@@ -380,7 +380,7 @@ func TestMaintenanceStalePersistedIdentityCannotRunFinishCleanup(t *testing.T) {
 	if calls.Load() != before {
 		t.Fatal("stale manager ran cleanup for newer reservation")
 	}
-	current, err := m.maintenanceStore.reconcileStartup(context.Background())
+	current, _, err := m.maintenanceStore.reconcileStartup(context.Background(), nil)
 	if err != nil || current.Generation != record.Generation {
 		t.Fatal("stale finish overwrote newer reservation", err)
 	}
@@ -410,5 +410,135 @@ func TestMaintenanceStatusCannotReportAbsenceBeforePersistedLoad(t *testing.T) {
 	status, err = m.MaintenanceStatusChecked()
 	if err != nil || status.State != "none" {
 		t.Fatal("confirmed absence unavailable", status, err)
+	}
+}
+
+func TestPlannedReplacementKeepsMaintenanceStateThroughRestart(t *testing.T) {
+	root := t.TempDir()
+	clean := func(context.Context) error { return nil }
+	m := maintenanceManager(t, root, clean)
+	req := ClaimRequest{RequestID: strings.Repeat("a", 64), Owner: "kit-software-supervisor", Purpose: "kit-software-activation"}
+	cred := strings.Repeat("b", 64)
+	if err := m.QueueIdleMaintenance(req, cred); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := m.StartQueuedMaintenance(req, cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitMaintenance(t, m, "ready")
+	m.Close()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var firstCleanup atomic.Bool
+	replacement := New(time.Minute, func(context.Context) error {
+		if firstCleanup.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+		return nil
+	}, WithMaintenanceFile(filepath.Join(root, "kit-maintenance.json"), filepath.Join(root, "kit-maintenance.lock"), testBoot), WithExpectedMaintenance(req, cred))
+	defer replacement.Close()
+
+	<-entered
+	data, err := os.ReadFile(filepath.Join(root, "kit-maintenance.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record maintenanceRecord
+	if err = json.Unmarshal(data, &record); err != nil || record.State != "preparing" {
+		t.Fatalf("planned restart did not fence disk to preparing: record=%+v err=%v", record, err)
+	}
+	if got := replacement.Status().State; got != "maintenance" {
+		t.Fatalf("planned restart lease state during cleanup = %q, want maintenance", got)
+	}
+	if _, err = replacement.EndMaintenance(grant.Token, maintenanceEnd(grant)); !errors.Is(err, ErrBusy) {
+		t.Fatalf("finish raced planned startup cleanup: %v", err)
+	}
+	close(release)
+
+	status := waitMaintenance(t, replacement, "ready")
+	if status.Generation != grant.Status.Generation || status.OperationID != req.RequestID {
+		t.Fatalf("unexpected status after planned restart: %+v", status)
+	}
+	if got := replacement.Status().State; got != "maintenance" {
+		t.Fatalf("planned restart lease state = %q, want maintenance", got)
+	}
+	if _, err = replacement.Claim(ClaimRequest{RequestID: strings.Repeat("c", 64), Owner: "host", Purpose: "play"}); !errors.Is(err, ErrBusy) {
+		t.Fatalf("claim crossed planned maintenance: %v", err)
+	}
+	if _, err = replacement.EndMaintenance(grant.Token, maintenanceEnd(grant)); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, replacement, "free")
+}
+
+func TestPlannedReplacementFailsClosedOnMismatchOrCleanupError(t *testing.T) {
+	req := ClaimRequest{RequestID: strings.Repeat("a", 64), Owner: "kit-software-supervisor", Purpose: "kit-software-activation"}
+	cred := strings.Repeat("b", 64)
+	cases := []struct {
+		name      string
+		opt       Option
+		preState  string
+		cleanErr  error
+	}{
+		{"wrong-credential", WithExpectedMaintenance(req, strings.Repeat("9", 64)), "ready", nil},
+		{"wrong-operation", WithExpectedMaintenance(ClaimRequest{RequestID: strings.Repeat("f", 64), Owner: req.Owner, Purpose: req.Purpose}, cred), "ready", nil},
+		{"already-blocked", WithExpectedMaintenance(req, cred), "blocked", nil},
+		{"was-preparing", WithExpectedMaintenance(req, cred), "preparing", nil},
+		{"cleanup-failed", WithExpectedMaintenance(req, cred), "ready", ErrRuntimeUnreachable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			m := maintenanceManager(t, root, func(context.Context) error { return nil })
+			if err := m.QueueIdleMaintenance(req, cred); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.StartQueuedMaintenance(req, cred); err != nil {
+				t.Fatal(err)
+			}
+			waitMaintenance(t, m, "ready")
+			m.Close()
+			if tc.preState != "ready" {
+				rec := *m.maintenance
+				rec.State = tc.preState
+				if err := m.maintenanceStore.save(context.Background(), rec, rec.Generation); err != nil {
+					t.Fatal(err)
+				}
+			}
+			replacement := New(time.Minute, func(context.Context) error { return tc.cleanErr }, WithMaintenanceFile(filepath.Join(root, "kit-maintenance.json"), filepath.Join(root, "kit-maintenance.lock"), testBoot), tc.opt)
+			defer replacement.Close()
+			waitMaintenance(t, replacement, "blocked")
+			if got := replacement.Status().State; got != "recovery-required" {
+				t.Fatalf("lease state = %q, want recovery-required", got)
+			}
+		})
+	}
+}
+
+func TestBlockMaintenanceTransitionsToRecoveryRequired(t *testing.T) {
+	root := t.TempDir()
+	m := maintenanceManager(t, root, func(context.Context) error { return nil })
+	req := ClaimRequest{RequestID: strings.Repeat("a", 64), Owner: "kit-software-supervisor", Purpose: "kit-software-activation"}
+	cred := strings.Repeat("b", 64)
+	if err := m.QueueIdleMaintenance(req, cred); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := m.StartQueuedMaintenance(req, cred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitMaintenance(t, m, "ready")
+	if _, err := m.BlockMaintenance("wrong", maintenanceEnd(grant), "failed"); !errors.Is(err, ErrLease) {
+		t.Fatalf("wrong token accepted: %v", err)
+	}
+	status, err := m.BlockMaintenance(grant.Token, maintenanceEnd(grant), "recovery exhausted")
+	if err != nil || status.State != "blocked" || status.Reason != "recovery exhausted" {
+		t.Fatalf("BlockMaintenance = %+v, %v", status, err)
+	}
+	if got := m.Status().State; got != "recovery-required" {
+		t.Fatalf("lease state = %q, want recovery-required", got)
 	}
 }

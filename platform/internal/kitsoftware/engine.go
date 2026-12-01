@@ -287,6 +287,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		if err := transition(e.Repository, op, "recovering", "blocked", reason); err != nil {
 			return err
 		}
+		e.blockMaintenance(ctx, op.Request, reason)
 		return errors.New(reason)
 	}
 	reason := "interrupted software activation"
@@ -305,6 +306,7 @@ func (e *Engine) Run(ctx context.Context) error {
 			if save := transition(e.Repository, op, "queued", "blocked", err.Error()); save != nil {
 				return save
 			}
+			e.blockMaintenance(ctx, op.Request, err.Error())
 			return err
 		default:
 			if err := transition(e.Repository, op, "queued", "applying", ""); err != nil {
@@ -351,6 +353,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		if save := transition(e.Repository, op, "recovering", "blocked", failure); save != nil {
 			return save
 		}
+		e.blockMaintenance(ctx, op.Request, failure)
 		return errors.New(failure)
 	}
 	if err := complete(e.Repository, op, "recovering", "recovered", reason); err != nil {
@@ -380,12 +383,21 @@ func (e *Engine) holdBack(ctx context.Context, op Operation, reason string) erro
 		if save := transition(e.Repository, op, "queued", "blocked", failure); save != nil {
 			return save
 		}
+		e.blockMaintenance(ctx, op.Request, failure)
 		return errors.New(failure)
 	}
 	if err := complete(e.Repository, op, "queued", "recovered", reason); err != nil {
 		return err
 	}
 	return e.release(ctx, op.Request)
+}
+
+func (e *Engine) blockMaintenance(ctx context.Context, req Request, reason string) {
+	if blocker, ok := e.Admission.(interface {
+		Block(context.Context, Request, string) error
+	}); ok {
+		_ = blocker.Block(ctx, req, reason)
+	}
 }
 
 func (e *Engine) release(ctx context.Context, req Request) error {
@@ -449,6 +461,7 @@ func (e *Engine) Boot(ctx context.Context, boot Request) error {
 	if err != nil {
 		if recovering {
 			_ = transition(e.Repository, *s.Pending, "recovering", "blocked", err.Error())
+			e.blockMaintenance(ctx, req, err.Error())
 		}
 		return err
 	}

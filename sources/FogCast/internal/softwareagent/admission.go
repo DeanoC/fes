@@ -31,6 +31,7 @@ type Request struct {
 type Completion struct {
 	contract.MaintenanceEndRequest
 	Credential string `json:"credential"`
+	Reason     string `json:"reason,omitempty"`
 }
 
 // Fence tracks non-execution mutations too (core installs, selections, image
@@ -187,7 +188,7 @@ func (a *Admission) Handler() http.Handler {
 			BundleID       string                     `json:"bundle_id"`
 		}{maintenance, a.Leases.Status(), a.Ready(r.Context()), a.UpdateBlocked(r.Context()), a.BundleID})
 	})
-	for _, action := range []string{"queue", "acquire", "cancel", "resume", "end", "fence", "clear-fence"} {
+	for _, action := range []string{"queue", "acquire", "cancel", "resume", "end", "block", "fence", "clear-fence"} {
 		mux.HandleFunc("POST /"+action, func(w http.ResponseWriter, r *http.Request) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
@@ -207,7 +208,7 @@ func (a *Admission) Handler() http.Handler {
 				write(w, struct{}{})
 				return
 			}
-			if action == "resume" || action == "end" {
+			if action == "resume" || action == "end" || action == "block" {
 				var req Completion
 				if d.Decode(&req) != nil || d.Decode(&struct{}{}) != io.EOF {
 					http.Error(w, "invalid completion", 400)
@@ -215,9 +216,12 @@ func (a *Admission) Handler() http.Handler {
 				}
 				var result any
 				var err error
-				if action == "resume" {
+				switch action {
+				case "resume":
 					result, err = a.Leases.ResumeMaintenance(req.Credential, req.MaintenanceEndRequest)
-				} else {
+				case "block":
+					result, err = a.Leases.BlockMaintenance(req.Credential, req.MaintenanceEndRequest, req.Reason)
+				default:
 					var status contract.MaintenanceStatus
 					status, err = a.Leases.EndMaintenance(req.Credential, req.MaintenanceEndRequest)
 					result = status
