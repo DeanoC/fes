@@ -170,7 +170,7 @@ nonsense:
 
 ; ---------------------------------------------------------------------
 ; Memory. All pointer system variables at or above an insertion point
-; move with the bytes; WORKSP moves only when strictly above.
+; move with the bytes; VARS moves only when strictly above.
 test_room:
         push hl
         push de
@@ -265,11 +265,11 @@ reclaim:
 
 ; RST 30: BC bytes at the end of the workspace. DE = first byte.
 ; Bit 7: the pointer moves only when strictly above the insertion point
-; (VARS and WORKSP may sit exactly where a variable or workspace grows).
+; (VARS may sit exactly where a variable grows).
 ptr_list:
         db D_FILE & 0xff, DF_CC & 0xff, VARS & 0xff | 0x80, DEST & 0xff
         db E_LINE & 0xff, CH_ADD & 0xff, X_PTR & 0xff, STKBOT & 0xff
-        db STKEND & 0xff, NXTLIN & 0xff, WORKSP & 0xff | 0x80, 0
+        db STKEND & 0xff, NXTLIN & 0xff, 0
 
 ; Pointers at or above HL move by BC (signed); one that would fall below
 ; HL (inside a deleted block) becomes HL.
@@ -428,13 +428,15 @@ line_end:
         jr line_end
 
 ; NEWLINE at HL ends the edit line; the workspace and calculator stack start
-; after it, empty.
+; after it, empty. No system variable holds the workspace start: it is
+; found from E_LINE, so this ROM writes no byte a 1K program may keep code in.
 eline_end:
         ld (hl),C_NL
-        inc hl
-        ld (WORKSP),hl
+        jr ws_set
 line_workspace:
-        ld hl,(WORKSP)
+        ld hl,(E_LINE)
+        call line_end
+ws_set: inc hl
         ld (STKBOT),hl
         ld (STKEND),hl
         ret
