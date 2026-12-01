@@ -1,5 +1,6 @@
 """Check which Lode Runner results authorize a pass or trigger the sustained run."""
 from argparse import Namespace
+from contextlib import contextmanager
 import fcntl
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import kit_support
-from lode_live import cli, routine_acceptance
+from lode_live import capture_run, cli, routine_acceptance
 
 
 PASS = {'verdict': 'PASS', 'frozen_control': 'WITHHELD'}
@@ -88,6 +89,39 @@ class KitClaimTests(unittest.TestCase):
             self.assertEqual(status.read_text(), original)
         with patch('lode_live.main', side_effect=kit_support.KitBusy('locked')):
             self.assertEqual(cli(), 75)
+
+
+class CaptureOrderTests(unittest.TestCase):
+    def test_sustained_capture_opens_after_the_core_takes_the_display(self):
+        for sustained, expected in ((False, ['capture-60', 'launch', 'stop']),
+                                    (True, ['launch', 'capture-20', 'stop'])):
+            with self.subTest(sustained=sustained), tempfile.TemporaryDirectory() as output:
+                events = []
+                args = Namespace(kit='A', out=Path(output), sustained=sustained, rom=Path('rom'))
+
+                class Host:
+                    def cli(self, op, *_):
+                        events.append(op)
+                        return {'state': 'active', 'core_package': {
+                            'core_id': 'fes.c64', 'package_id': 'candidate', 'generation': 1,
+                        }}
+
+                    def api(self, *_args, **_kwargs):
+                        return {'state': 'attached', 'ready': True, 'session_id': 'input'}
+
+                @contextmanager
+                def recorder(_directory, fps, *_args, **_kwargs):
+                    events.append(f'capture-{fps}')
+                    yield Namespace(fps=fps, latest=lambda: 0)
+
+                with patch('lode_live.record_frames', recorder), patch('lode_live.kit.require_claim'), \
+                        patch('lode_live.kit.wait_free'), patch('lode_live.BasicScreen'), \
+                        patch('lode_live.signal_status', return_value={}), \
+                        patch('lode_live.observe_basic', return_value={'first': None, 'confirmed': None}):
+                    result, offset = capture_run(Host(), None, None, 'owner', 'game', 'candidate', args)
+                self.assertEqual(events, expected)
+                self.assertEqual(result['stage'], 'basic_timeout')
+                self.assertIsNone(offset)
 
 
 if __name__ == '__main__':

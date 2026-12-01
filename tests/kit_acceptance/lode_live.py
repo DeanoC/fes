@@ -1,6 +1,7 @@
 """Cold disk Lode Runner Level 2 transition and controls through kit HDMI."""
 import argparse
 from argparse import Namespace
+from contextlib import ExitStack
 from itertools import zip_longest
 import json
 from pathlib import Path
@@ -267,15 +268,20 @@ def capture_run(host, client, ledger, owner, game, package_id, args):
     capture = args.out / 'capture'
     capture.mkdir()
     video = kit.hw.KITS[args.kit]['video']
-    cap = 1100 if args.sustained else 455
-    with record_frames(capture / 'recording', 60, ['-f', 'v4l2', '-i', video],
-                       max_seconds=cap, frame_filter=FILTER) as recording:
-        controller = C64Input(host, recording, ledger, owner, capture)
+    with ExitStack() as capture_context:
+        def open_capture(fps, cap):
+            return capture_context.enter_context(record_frames(
+                capture / 'recording', fps, ['-f', 'v4l2', '-i', video],
+                max_seconds=cap, frame_filter=FILTER,
+            ))
+
+        recording = None if args.sustained else open_capture(60, 455)
+        controller = None
         launched = False
         try:
             kit.require_claim(ledger, args.kit, owner)
             launched = True
-            launch_frame = recording.latest()
+            launch_frame = recording.latest() if recording else None
             launch_start = time.monotonic()
             session = host.cli('launch', game)
             session_active = time.monotonic()
@@ -284,6 +290,11 @@ def capture_run(host, client, ledger, owner, game, package_id, args):
             if (session.get('state'), core.get('core_id'), core.get('package_id')) != (
                     'active', 'fes.c64', package_id):
                 raise RuntimeError('launch selected a different C64 package')
+            # Reopen HDMI after the sustained launch takes the display.
+            # This keeps stale launcher frames out of the readiness window.
+            if recording is None:
+                recording = open_capture(20, 1100)
+            controller = C64Input(host, recording, ledger, owner, capture)
             active_frame = recording.latest()
             input_state = {}
             for _ in range(30):
@@ -295,7 +306,7 @@ def capture_run(host, client, ledger, owner, game, package_id, args):
             input_ready = (input_state.get('state') == 'attached' and input_state.get('ready')
                            and bool(input_state.get('session_id')))
             basic = BasicScreen.from_firmware(args.rom)
-            ready = observe_basic(recording, basic.ready, 12)
+            ready = observe_basic(recording, basic.ready, 20 if args.sustained else 12)
             startup = dict(stage='basic_timeout', generation=core['generation'],
                            active_seconds=session_active - launch_start,
                            launch_frame=launch_frame, active_frame=active_frame, input_ready=input_ready,
@@ -325,7 +336,8 @@ def capture_run(host, client, ledger, owner, game, package_id, args):
             kit.save(capture / 'window.json', {'last': recording.latest(), 'fps': recording.fps})
         finally:
             try:
-                controller.release()
+                if controller is not None:
+                    controller.release()
             finally:
                 if launched:
                     kit.require_claim(ledger, args.kit, owner)
