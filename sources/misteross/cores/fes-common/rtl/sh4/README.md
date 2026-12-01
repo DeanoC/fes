@@ -746,6 +746,8 @@ draws horizontal red, green and blue bands directly into the 32-bit VRAM
 aperture. The probe checks all 307,200 pixels in LPDDR4 and saves their
 little-endian RGB565 values in `gdrom-boot.rgb565`.
 
+Run `make gdrom-app-boot-test BIOS_ROM=/path/to/bios.bin APP_BINARY=/path/to/application.bin` to package a flat SH-4 application and boot it through the FPGA GD-ROM transport in simulation. Set `BIOS_FRAMES=N` to stop after N completed application renders. The probe checks each framebuffer against LPDDR4 readback.
+
 For a general GDI application, set `BIOS_GDROM_IMAGE` to its descriptor and
 `BIOS_APP_BINARY` to its flat executable. The probe compares the loaded
 bytes in work RAM when the SH-4 first retires at `0x8c010000`, then continues

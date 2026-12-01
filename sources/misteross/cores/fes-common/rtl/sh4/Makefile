@@ -85,16 +85,20 @@ gdrom-read-test: bios-lpddr4-model
 
 GDROM_ISO_TOOL ?= genisoimage
 GDROM_BOOT_CYCLES ?= 7000000000
-.PHONY: gdrom-boot-test
+.PHONY: gdrom-boot-test gdrom-app-boot-test
 # Use the same date for the simulated AICA clock and diagnostic flash.
-gdrom-boot-test: BIOS_RTC_POWER_ON_SECONDS = 2427285600
-gdrom-boot-test: bios-lpddr4-model
+gdrom-app-boot-test: BIOS_BOARD_GDROM = 1
+gdrom-app-boot-test gdrom-boot-test: BIOS_RTC_POWER_ON_SECONDS = 2427285600
+gdrom-boot-test: $(BUILD)/gdrom_boot_payload.bin
+$(BUILD)/gdrom_boot_payload.bin: gdrom_boot_payload.s
+	mkdir -p "$(BUILD)"
 	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_boot_payload.o" gdrom_boot_payload.s
 	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_boot_payload.o" "$(BUILD)/gdrom_boot_payload.bin"
+gdrom-app-boot-test gdrom-boot-test: bios-lpddr4-model
 	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_bootstrap.o" gdrom_bootstrap.s
 	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_bootstrap.o" "$(BUILD)/gdrom_bootstrap.bin"
 	$(PYTHON) gdrom_boot_test.py "$(BUILD)" "$(BIOS_ROM)" --iso-tool "$(GDROM_ISO_TOOL)" \
-		--cycles "$(GDROM_BOOT_CYCLES)" --rtc-seconds "$(BIOS_RTC_POWER_ON_SECONDS)"
+		--cycles "$(GDROM_BOOT_CYCLES)" --rtc-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter gdrom-app-boot-test,$@),--application "$(APP_BINARY)")
 
 .PHONY: gdrom-quad-fast-test gdrom-quad-boot-test
 gdrom-quad-fast-test gdrom-quad-boot-test: BIOS_BOARD_GDROM = 1

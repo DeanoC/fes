@@ -120,6 +120,8 @@ def main():
     parser.add_argument("bios", type=Path)
     parser.add_argument("--rtc-seconds", type=int, required=True)
     parser.add_argument("--iso-tool", default="genisoimage")
+    parser.add_argument("--application", type=Path,
+                        help="boot this flat SH-4 executable and capture its Holly frames (BIOS_FRAMES defaults to 2)")
     parser.add_argument("--cycles", default="7000000000")
     args = parser.parse_args()
     build, bios = args.build.resolve(), args.bios.resolve()
@@ -129,7 +131,9 @@ def main():
 
     image = build / "gdrom-boot.gdi"
     flash = build / "gdrom-boot-flash.bin"
-    payload = build / "gdrom_boot_payload.bin"
+    payload = args.application.resolve() if args.application else build / "gdrom_boot_payload.bin"
+    if not payload.is_file():
+        parser.error(f"missing flat SH-4 executable: {payload}")
     make_image(firmware, payload.read_bytes(), (build / "gdrom_bootstrap.bin").read_bytes(),
                args.iso_tool, image)
     flash.write_bytes(make_flash(args.rtc_seconds))
@@ -137,6 +141,14 @@ def main():
     env = {**os.environ, "BIOS_GDROM_IMAGE": str(image),
            "BIOS_GDROM_TRACE": "1", "BIOS_BOOT_PAYLOAD": str(payload), "BIOS_FRAMES": "0",
            "BIOS_BOOT_FRAME": str(build / "gdrom-boot.rgb565")}
+    if args.application:
+        env.pop("BIOS_BOOT_PAYLOAD")
+        env.pop("BIOS_BOOT_FRAME")
+        env.update(BIOS_APP_BINARY=str(payload), BIOS_FRAMES=os.environ.get("BIOS_FRAMES", "2"),
+                   BIOS_PAYLOAD_FRAME_OUT=str(build / "application.rgb565"))
+        pad = build / "application-pad.txt"
+        pad.write_text("0000\n", encoding="ascii")
+        env["BIOS_MAPLE_BUTTONS"] = str(pad)
     status = subprocess.run([model / "Vfes_de25_dreamcast_system", bios, args.cycles, flash],
                             cwd=model, env=env, check=False)
     raise SystemExit(status.returncode)

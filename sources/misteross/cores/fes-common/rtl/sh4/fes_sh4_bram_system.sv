@@ -255,6 +255,7 @@ module fes_sh4_bram_system #(
     );
 
     fes_dreamcast_g1 #(.EXTERNAL_ROM(EXTERNAL_MEMORY)) g1 (
+        .rom_read_accepted(valid && ready && holly_reg_address[28:21] == 0 && !gd_dma_active && wstrb == 0),
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(g1_selected), .reg_rvalid(g1_rvalid), .reg_rdata(g1_rdata),
         .complete(g1_complete), .illegal_address(g1_address_error), .overrun(g1_overrun),
@@ -284,7 +285,7 @@ module fes_sh4_bram_system #(
     function automatic logic aica_address(input logic [24:2] address);
         return address[24:15] == 10'h0e0 ||  // AICA registers
                address inside {[23'h1c4000:23'h1c4002]} ||     // AICA RTC
-               address[24:21] == 4'h4;      // Wave RAM
+               address[24:23] == 2'b01;     // 2 MiB wave RAM mirrored across 8 MiB
     endfunction
 
     assign g2_pio_selected = holly_reg_address[28:26] == 0 &&
@@ -304,6 +305,9 @@ module fes_sh4_bram_system #(
         .address(g2_address[28:2]), .mask(g2_mask), .wdata(g2_wdata),
         .selected(rtc_selected), .rdata(rtc_rdata)
     );
+    logic [28:0] g2_bus_address;
+    assign g2_address = g2_bus_address[28:23] == 6'd1 ?
+                        {8'h04, g2_bus_address[20:0]} : g2_bus_address;
     assign g2_valid = g2_bus_valid && !rtc_selected;
     assign g2_bus_rdata = rtc_selected ? rtc_rdata : g2_rdata;
     fes_dreamcast_peripheral_bus g2_bus (
@@ -313,7 +317,7 @@ module fes_sh4_bram_system #(
         .dma_valid(g2_dma_valid), .dma_write(g2_dma_write), .dma_last(g2_dma_last),
         .dma_channel(g2_dma_channel), .dma_address(g2_dma_address), .dma_wdata(g2_dma_wdata),
         .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .port_valid(g2_bus_valid), .port_write(g2_write),
-        .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_address),
+        .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_bus_address),
         .port_mask(g2_mask), .port_wdata(g2_wdata), .port_ready(rtc_selected || g2_ready), .port_rdata(g2_bus_rdata),
         .port_timeout(rtc_selected ? 5'd0 : g2_timeout)
     );

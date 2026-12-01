@@ -709,7 +709,7 @@ int main(int argc, char** argv) {
     HollyOutput holly_output;
     BiosSceneCapture scene(std::getenv("BIOS_SCENE_OUT"));
     std::ofstream ta_capture;
-    unsigned frames = 0, frame_limit = 1;
+    unsigned frames = 0, application_frames = 0, frame_limit = 1;
     if (internal_holly) {
         if (const char* setting = std::getenv("BIOS_FRAMES")) {
             const std::string_view value(setting);
@@ -764,7 +764,7 @@ int main(int argc, char** argv) {
                     gdrom.media_identity(checkpoint_file_hash), uint64_t(std::getenv("BIOS_MAPLE_BUTTONS") != nullptr)};
     }
     auto host_state = [&](auto& archive) {
-        archive(cycle, frames, retired, last_retired, rtc_phase, aica_phase, pvr_phase,
+        archive(cycle, frames, application_frames, retired, last_retired, rtc_phase, aica_phase, pvr_phase,
                 read_pending, read_word, payload_entered, ram, flash);
         axi_vram.checkpoint(archive);
         pvr_memory.checkpoint(archive);
@@ -808,7 +808,7 @@ int main(int argc, char** argv) {
             save_path = nullptr;
         }
 #endif
-        if (frame_limit && frames >= frame_limit) return 0;
+        if (frame_limit && (app_binary ? application_frames : frames) >= frame_limit) return 0;
         if (cycle && cycle % 10000000 == 0)
             report(cycle);
 
@@ -928,8 +928,11 @@ int main(int argc, char** argv) {
                 holly_output.pixel(cpu.holly_frame_x, cpu.holly_frame_y, cpu.holly_frame_color);
             if (cpu.holly_frame_done) {
                 const char* output = payload_entered ? std::getenv("BIOS_PAYLOAD_FRAME_OUT") : nullptr;
+                ++frames;
+                if (payload_entered && app_binary) ++application_frames;
+                const unsigned output_frame = output && app_binary ? application_frames : frames;
                 if (!output) output = std::getenv("BIOS_FRAME_OUT");
-                const bool complete = holly_output.finish(++frames, cpu.holly_primitive_count, pvr_memory, output);
+                const bool complete = holly_output.finish(output_frame, cpu.holly_primitive_count, pvr_memory, output);
                 report(cycle);
                 if (!complete)
                     return 3;

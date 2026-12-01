@@ -3277,6 +3277,47 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             bram_reset = 1;
         end
 
+        // KallistiOS reactivates G1 by reading the selected ROM extent.
+        image = '{default:32'h0009_0009};
+        literal('h00, 1, 'h80);  // G1RESET
+        literal('h02, 2, 'h84);  // G1ROMSTATUS
+        literal('h04, 3, 'h88);  // uncached ROM
+        literal('h06, 4, 'h8c);  // word count
+        emit('h08, 'h6922);      // initial status into R9
+        literal('h0a, 0, 'h90);
+        emit('h0c, 'h2102);      // request 1 KiB sequence
+        emit('h0e, 'h6a22);      // busy status into R10
+        emit('h10, 'h6536);      // MOV.L @R3+,R5
+        emit('h12, 'h4410);      // DT R4
+        emit('h14, 'h8bfc);      // BF 0x10
+        emit('h16, 'h6b22);      // completed status into R11
+        emit('h18, 'he000);
+        emit('h1a, 'h2102);      // invalid extent
+        emit('h1c, 'h6c22);
+        emit('h1e, 'haffe);
+        emit('h20, 'h0009);
+        image['h80 >> 2] = 'ha05f_74e4;
+        image['h84 >> 2] = 'ha05f_74ec;
+        image['h88 >> 2] = 'ha000_0000;
+        image['h8c >> 2] = 256;
+        image['h90 >> 2] = 'h3ff;
+        for (int word = 0; word <= 'h90 >> 2; word++) begin
+            @(negedge clk);
+            load_we = 1;
+            load_word_addr = 9'(word);
+            load_data = image[word];
+        end
+        @(negedge clk);
+        load_we = 0;
+        bram_reset = 0;
+        wait (bram_retired && bram_retired_pc == 'h20);
+        @(negedge clk);
+        assert (bram.system_cpu.cpu.gpr[9] == 2 && bram.system_cpu.cpu.gpr[10] == 0 &&
+                bram.system_cpu.cpu.gpr[11] == 3 && bram.system_cpu.cpu.gpr[12] == 2)
+            else $fatal(1, "G1 reactivation status %x %x %x %x", bram.system_cpu.cpu.gpr[9],
+                        bram.system_cpu.cpu.gpr[10], bram.system_cpu.cpu.gpr[11], bram.system_cpu.cpu.gpr[12]);
+        bram_reset = 1;
+
         // GD-ROM DMA transfers complete 32-byte units in each direction.
         // An empty drive can leave DMA armed until the BIOS clears GDEN.
         // Check counters, protection errors, interrupt status and the Area-0 alias.
