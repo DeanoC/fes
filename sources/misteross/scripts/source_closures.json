@@ -270,6 +270,7 @@
     "cores/fes-pong/rtl",
     "cores/fes-ramtest/constraints.qsf",
     "cores/fes-ramtest/rtl",
+    "cores/fes-ramtest/sdram-pads.qsf",
     "cores/fes-ramtest/toolchain.lock",
     "scripts/bootstrap-build.py",
     "scripts/bootstrap-build.sh",

@@ -26,9 +26,14 @@ from scripts.search_placer_qor import SearchError, route_after_synth
 from scripts import pnr_recipe
 
 QSF = "cores/fes-ramtest/constraints.qsf"
+# The tester's own pad registers, after the pin file PC/XT shares; nextpnr
+# reads the two as one QSF written to the build directory.
+PAD_QSF = "cores/fes-ramtest/sdram-pads.qsf"
+BUILD_QSF = "constraints.qsf"
 BUILD_OUTPUTS = (
     "synth.json", "routed.json", "core.rbf", "timing.json",
     "yosys.log", "nextpnr.log", "build-summary.json", "manifest.toml", "qor-ranking.json",
+    BUILD_QSF,
 )
 ORDINARY_RESOURCES = frozenset({
     "MISTRAL_BUF", "MISTRAL_CLKENA", "MISTRAL_COMB", "MISTRAL_FF", "MISTRAL_IO",
@@ -76,7 +81,7 @@ PINNED_INPUTS = (
     RECIPE, "scripts/compiler_read_audit.py", "scripts/source_repository.py",
     "scripts/functional_execution.py", "scripts/fes_build_common.py",
     "scripts/fes_de10nano_evidence.py", "scripts/pnr_recipe.py", ABI_DEFINITION, TOOLCHAIN_LOCK,
-    QSF, board_evidence.SDC, *RTL_SOURCES,
+    QSF, PAD_QSF, board_evidence.SDC, *RTL_SOURCES,
 )
 MEMORY_MHZ = 100
 OUTPUT_100 = Path("build/fes-ramtest-100")
@@ -176,6 +181,12 @@ def create_build_record(root, repository, revision, identities, *, identity_vers
         execution, pinned_inputs=inputs_for()))
 
 
+def project_qsf(root: Path) -> str:
+    """The shared pin file, then the tester's pad registers, which override
+    it where both assign a pin (DQML/DQMH)."""
+    return (root / QSF).read_text(encoding="utf-8") + "\n" + (root / PAD_QSF).read_text(encoding="utf-8")
+
+
 def build_commands(root: Path, build_id: str, tools: dict[str, Path], *,
                    memory_mhz: int = MEMORY_MHZ, output: Path = OUTPUT_100):
     """Yosys and nextpnr commands. The seal builds MEMORY_MHZ only; a rate
@@ -197,7 +208,7 @@ def build_commands(root: Path, build_id: str, tools: dict[str, Path], *,
     return (
         (str(tools["yosys"]), "-p", program),
         (str(tools["nextpnr-mistral"]), "--json", f"{output}/synth.json",
-         "--device", board.TARGET, "--qsf", QSF, "--sdc", board_evidence.SDC,
+         "--device", board.TARGET, "--qsf", f"{output}/{BUILD_QSF}", "--sdc", board_evidence.SDC,
          "--freq", "74.25", "--seed", str(PLACER_SEEDS[0]), "--router", "gpu",
          "--rbf", f"{output}/core.rbf", "--compress-rbf",
          "--write", f"{output}/routed.json", "--report", f"{output}/timing.json",
@@ -337,6 +348,7 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
                                  execution=invocation.inputs, gpu_router=gpu_router)
     output = board._prepare_output(root, relative=output_relative, build_outputs=BUILD_OUTPUTS)
     board._write_atomic(output / "build-inputs.json", record)
+    board._write_atomic(output / BUILD_QSF, project_qsf(root).encode())
     try:
         commands = build_commands(root, build_identity(record),
             {name: authenticated[name].path for name in ("yosys", "nextpnr-mistral")})
@@ -344,7 +356,7 @@ def build(root: Path = ROOT, package_store=None, *, cache_root: Path | None = No
         try:
             winner = route_after_synth(
                 nextpnr=authenticated["nextpnr-mistral"].path, fixture=output / "synth.json", dest=output,
-                device=board.TARGET, qsf=root / QSF, sdc=root / board_evidence.SDC, freq="74.25",
+                device=board.TARGET, qsf=output / BUILD_QSF, sdc=root / board_evidence.SDC, freq="74.25",
                 seeds=PLACER_SEEDS, weights=(PLACER_TIMING_WEIGHT,), critexp=PLACER_CRITICALITY_EXPONENT,
                 budget=len(PLACER_SEEDS), mode="first-pass", extra=(),
                 timeout=ROUTE_TIMEOUT_SECONDS, gpu_devices=(gpu_device,),

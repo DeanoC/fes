@@ -12,7 +12,7 @@
 // - Read data is sampled in the pad's input register on cap_clk, then held
 //   in a second register in the fabric for the controller. Every register
 //   here is a plain register on one pin, so both flows pack it into its IO
-//   cell (cores/fes-ramtest/constraints.qsf).
+//   cell (cores/fes-ramtest/sdram-pads.qsf).
 //
 // Read timing. Counting clk edges from the one that registers a READ in the
 // controller (edge 0), the pad register drives it at edge 1 and the chip

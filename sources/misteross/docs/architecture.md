@@ -1444,7 +1444,9 @@ together with seven patterns and report errors, failing bits and MB/s per port.
 The SDRAM clock pin is the inverted DDR output used by MiSTer controllers.
 Every SDRAM register is in its IO cell on both flows: the command, address
 and mask output registers, and each DQ pin's input, output and output-enable
-registers. The read sample time comes from timing analysis of those pins
+registers. The tester's own `sdram-pads.qsf` asks for the DQ and DQM ones,
+after the `constraints.qsf` pin file that PC/XT shares. The read sample time
+comes from timing analysis of those pins
 (`docs/validation/2026-11-30-fes-sdram-pad-capture`).
 `make build-fes-ramtest-100` seals the one package into
 `build/fes-ramtest-100/` with the

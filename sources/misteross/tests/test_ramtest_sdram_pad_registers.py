@@ -9,7 +9,7 @@ from scripts import build_fes_ramtest as producer
 
 
 # Minimized SDRAM ports and pad cells from a nextpnr pack of the RAM Tester's
-# synthesis with cores/fes-ramtest/constraints.qsf; other cells, attributes
+# synthesis with cores/fes-ramtest/constraints.qsf and sdram-pads.qsf; other cells, attributes
 # and routing metadata are omitted.
 FIXTURE = Path(__file__).parent / "fixtures" / "ramtest-sdram-pads.json"
 OUTPUTS = ({f"SDRAM_A[{i}]" for i in range(13)} | {f"SDRAM_BA[{i}]" for i in range(2)} |
@@ -111,6 +111,18 @@ class SDRAMPadRegistersTest(unittest.TestCase):
                     top["ports"]["SDRAM_DQ"]["direction"] = "output"
                 with self.assertRaises(producer.board.BuildError):
                     self.check()
+
+    def test_the_pad_overlay_follows_the_shared_pin_file(self):
+        # PC/XT reads constraints.qsf too, so the tester's pad registers live
+        # in its own overlay, which must come last to override DQML/DQMH.
+        root = producer.ROOT
+        shared = (root / producer.QSF).read_text()
+        pads = (root / producer.PAD_QSF).read_text()
+        self.assertNotIn("FAST_INPUT_REGISTER ON -to SDRAM_DQ", shared)
+        self.assertIn("FAST_OUTPUT_REGISTER OFF -to SDRAM_DQML", shared)
+        combined = producer.project_qsf(root)
+        self.assertTrue(combined.startswith(shared) and combined.endswith(pads))
+        self.assertIn(producer.PAD_QSF, producer.inputs_for())
 
     def test_malformed_design_fails_closed(self):
         for value in ({}, {"modules": None}, {"modules": {"top": {}}}):

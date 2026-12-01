@@ -257,7 +257,7 @@ class RamTestAbiTest(unittest.TestCase):
         version = lock.version
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for relative in (quartus.QSF_PINS, quartus.QUARTUS_LOCK):
+            for relative in (quartus.QSF_PINS, quartus.QSF_PADS, quartus.QUARTUS_LOCK):
                 (root / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / relative, root / relative)
             sh = root / "quartus" / "bin" / "quartus_sh"

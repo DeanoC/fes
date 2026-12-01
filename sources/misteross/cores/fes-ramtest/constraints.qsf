@@ -87,11 +87,13 @@ set_location_assignment PIN_Y18 -to SDRAM_nCS
 set_location_assignment PIN_W14 -to SDRAM_nRAS
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to SDRAM_*
 
-# Every SDRAM register is in its IO cell, as on Quartus, so placement can't
-# move a launch or capture point (DeanoC/nextpnr#135): the command, address
-# and DQML/DQMH output registers, and each DQ pin's input (capture clock),
-# output and output-enable registers (memory clock). The PHY has one plain
-# register per pin for this; the shared output enable is copied per pad.
+# Native (RAM_OSS_HIGH_SPEED) builds register the SDRAM command and address
+# pins in the IO cells, as Quartus does, so placement can't move their launch
+# point (DeanoC/nextpnr#135). The RTL adds one plain register per pin for this.
+# The byte preflight drives DQM through the shared A11/A12 pads, which take
+# the same extra output stage as other address pins. Separate DQML/DQMH pads
+# are logical mirrors and stay in fabric registers. DQ is bidirectional;
+# the pinned nextpnr cannot pack its registers.
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_A[0]
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_A[1]
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_A[2]
@@ -112,8 +114,5 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_nCS
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_nRAS
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_nCAS
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_nWE
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQML
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQMH
-set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[*]
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQ[*]
-set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to SDRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER OFF -to SDRAM_DQML
+set_instance_assignment -name FAST_OUTPUT_REGISTER OFF -to SDRAM_DQMH
