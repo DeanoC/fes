@@ -262,13 +262,14 @@ module pcp5_at_memory #(
     end
     assign idle = phase == AVAILABLE && cache_idle && !walk_pending && !pending_cpu;
     assign av_address = RAM_BASE[31:4] + ram_line;
-    // Start the synchronous tag/data lookup as the AT arbiter selects its
-    // next owner. TRANSFER still qualifies every memory transaction; this
-    // saves a lookup cycle on hits without starting a speculative bus read.
-    // The physical transfer address remains registered for tag comparison,
-    // split-access completion and the address sent to DDR.
-    wire [31:0] lookup_addr = phase == AVAILABLE ?
-        (take_dma ? {8'd0,dma_addr} : physical(walker_valid ? walker_addr : physical_operand,a20m)) : pa;
+    // Paged operands, page walks and DMA already have held addresses and
+    // can start the cache lookup at arbitration. Unpaged CPU requests use
+    // the registered TRANSFER address so decode and effective-address
+    // generation end before the synchronous cache lookup.
+    wire [31:0] lookup_addr = phase != AVAILABLE ? pa :
+        take_dma ? {8'd0,dma_addr} :
+        walker_valid ? physical(walker_addr,a20m) :
+        paging ? physical(data_phys[0],a20m) : pa;
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
