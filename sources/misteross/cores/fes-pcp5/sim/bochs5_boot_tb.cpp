@@ -66,6 +66,10 @@ public:
     }
     uint8_t read_port(unsigned port) const {
         if ((port>=0xe8 && port<=0xeb) || (port>=0x5550 && port<=0x5553)) return uint8_t(port*53+7);
+        // pc386_at_core decodes only the primary ATA task file. The locked
+        // BIOS probes three other ISA ATA channels during drive detection.
+        if ((port>=0x170 && port<=0x177) || (port>=0x1e8 && port<=0x1ef) ||
+            (port>=0x168 && port<=0x16f) || port==0x376 || port==0x3e6 || port==0x366) return 0xff;
         if (port==0x71) return 0; // cold CMOS fixture
         // The fixture has no LPT or COM device. Their probe ports read open bus.
         if ((port>=0x278 && port<=0x27a) || (port>=0x378 && port<=0x37a) ||
@@ -724,7 +728,9 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     std::vector<Io> device_cycles;
     bool waiting_io=false;
     Io held_io{};
-    for (unsigned tick=0; tick<5000000; ++tick) {
+    // Firmware includes long timeout loops while scanning absent ATA channels.
+    const unsigned clock_limit=(fixture==Fixture::Post || fixture==Fixture::VgaPost) ? 60000000 : 5000000;
+    for (unsigned tick=0; tick<clock_limit; ++tick) {
         const uint32_t address=dut.fetch_addr;
         dut.av_wait=near ? tick%8!=7 : tick%5==1; dut.av_rvalid=return_tick && return_tick==tick;
         for (unsigned i=0;i<4;++i) dut.av_rdata[i]=line[i];
