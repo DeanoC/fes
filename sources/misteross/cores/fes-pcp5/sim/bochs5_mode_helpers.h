@@ -613,6 +613,77 @@ void protected_rmw(Oracle &ref,Memory &bus,unsigned kind,unsigned error) {
     h.stop=h.transfer_at+c.size(); run_helper(ref,bus,h);
 }
 
+enum class ShiftOperand { StackSib, ScaledIndex, Addr16, Missing, ReadOnly, Split, StackLimit, DataLimit, ReadOnlySegment };
+
+void protected_memory_shift(Oracle &ref,Memory &bus,unsigned kind,unsigned width,unsigned op,
+                            unsigned count,ShiftOperand form) {
+    const bool missing=form==ShiftOperand::Missing, readonly=form==ShiftOperand::ReadOnly;
+    const bool split=form==ShiftOperand::Split, stack_limit=form==ShiftOperand::StackLimit;
+    const bool data_limit=form==ShiftOperand::DataLimit, invalid_write=form==ShiftOperand::ReadOnlySegment;
+    const bool indexed=form==ShiftOperand::ScaledIndex, addr16=form==ShiftOperand::Addr16;
+    const unsigned offset=split ? 0xfff : 0x770;
+    const bool use_ss=!(indexed || data_limit || addr16 || invalid_write);
+    const unsigned linear=(use_ss ? 0x20000 : 0x2f000)+offset;
+    // Leave the currently active stack page mapped so the exception itself can enter.
+    const unsigned sp=missing || readonly ? 0xf40 : offset-0x1c;
+    const unsigned operand=(missing || readonly) ? 0x2101c : linear;
+    const unsigned ea=operand-0x20000;
+    auto h=client_stack_fixture(0x20000,stack_limit ? offset+width-2 : 0x1ffff,true,sp);
+    auto put=[&](unsigned a,Bytes bytes){h.initial_memory.push_back({a,bytes});};
+    auto dword=[&](unsigned a,uint32_t n){put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    const unsigned ds_limit=data_limit ? offset+width-2 : 0xffff;
+    put(0x50a8,{uint8_t(ds_limit),uint8_t(ds_limit>>8),0,0xf0,2,uint8_t(invalid_write ? 0x91 : 0x93),0x40,0});
+    if (missing || readonly || split) dword(0xa000+4*0x21,readonly ? 0x21065 : 0);
+    dword(operand,0xf1849781);
+    Bytes setup; mov32(setup,REG_ECX,count); mov32(setup,REG_EBX,4);
+    mov32(setup,REG_ESI,indexed ? offset-16-0x30 : addr16 ? offset-4-0x30 : offset);
+    h.transfer.insert(h.transfer.end()-8,setup.begin(),setup.end());
+    constexpr unsigned ip=0x39b81; // Quake SAR dword [ESP+1C],8
+    dword(0xb000+4*(ip>>12),0x34067);
+    for (unsigned i=0;i<4;++i) h.transfer[h.transfer.size()-6+i]=uint8_t(ip>>(8*i));
+    const unsigned modrm=kind<<3;
+    Bytes c;
+    if (addr16) c.push_back(0x67);
+    if (width==2) c.push_back(0x66);
+    c.push_back(uint8_t(op+(width!=1)));
+    if (indexed) c.insert(c.end(),{uint8_t(0x84|modrm),0x9e,0x30,0,0,0}); // [ESI+EBX*4+disp32],DS
+    else if (addr16) c.insert(c.end(),{uint8_t(0x40|modrm),0x30}); // [BX+SI+disp8],DS
+    else if (!use_ss) c.push_back(uint8_t(0x06|modrm)); // [ESI],DS
+    else if (missing || readonly) {
+        unsigned disp=ea-sp;
+        c.insert(c.end(),{uint8_t(0x84|modrm),0x24,uint8_t(disp),uint8_t(disp>>8),0,0});
+    } else c.insert(c.end(),{uint8_t(0x44|modrm),0x24,0x1c});
+    if (op==0xc0) c.push_back(uint8_t(count));
+    c.insert(c.end(),{0xea,0,8,0,0,8,0}); put(0x34b81,c); h.stop=0x800;
+    if (missing || readonly || split || stack_limit || data_limit || invalid_write) {
+        h.delivered_vector=stack_limit ? 12 : data_limit || invalid_write ? 13 : 14;
+        h.handler_linear=bios+0x800;
+        if (h.delivered_vector==14) {
+            h.page_fault_ip=ip; h.page_error=readonly ? 3 : 2;
+            h.fault_address=split ? 0x21000 : operand;
+        }
+    } else if ((count&31)==0) {
+        h.read_intent_ip=ip; h.read_intent_addr=operand; h.read_intent_size=width;
+    } else {
+        h.flags_mask&=~0x10u; // AF is undefined for a nonzero shift
+        if ((count&31)>1) h.flags_mask&=~0x800u;
+        if (kind!=7 && (count&31)>=width*8) h.flags_mask&=~1u;
+    }
+    run_helper(ref,bus,h);
+}
+
+void protected_register_shifts(Oracle &ref,Memory &bus) {
+    auto h=client_stack_fixture(0x20000,0xffff,true,0x770);
+    Bytes setup;
+    mov32(setup,REG_EAX,0xad9185b0); mov32(setup,REG_ECX,0x12341703); mov32(setup,REG_EDI,0xd1234567);
+    h.transfer.insert(h.transfer.end()-8,setup.begin(),setup.end());
+    h.initial_memory.push_back({0x340a8,{0x66,0xc1,0xe0,0x08, // SHL AX,8
+        0x66,0xc1,0xe9,0x08,0xd3,0xe7,0xd3,0xf8,           // SHR CX,8; SHL EDI,CL; SAR EAX,CL
+        0xd2,0xfc,0xd3,0xe1,0xea,0,8,0,0,8,0}});         // SAR AH,CL; SHL ECX,CL
+    h.flags_mask&=~0x810u; h.stop=0x800;
+    run_helper(ref,bus,h);
+}
+
 void double_shift_program(Oracle &ref,Memory &bus,bool right,unsigned count,unsigned alias,bool real,bool wide,bool cl) {
     HelperCase h;
     if (!real) {
@@ -1282,6 +1353,20 @@ void mode_controls(Oracle &ref,Memory &bus) {
         try { protected_far_call(ref,bus,wide,form); }
         catch (...) { std::fprintf(stderr,"protected far call wide=%d form=%d\n",int(wide),int(form)); throw; }
     }
+    unsigned shifts=0;
+    for (unsigned width:{1u,2u,4u}) for (unsigned kind:{4u,5u,7u}) {
+        for (ShiftOperand form:{ShiftOperand::StackSib,ShiftOperand::ScaledIndex,ShiftOperand::Addr16}) {
+            unsigned op=form==ShiftOperand::StackSib ? 0xc0 : form==ShiftOperand::ScaledIndex ? 0xd2 : 0xd0;
+            unsigned count=op==0xd0 ? 1 : op==0xd2 ? 0x2b : 8;
+            protected_memory_shift(ref,bus,kind,width,op,count,form); ++shifts;
+        }
+    }
+    for (unsigned count:{0u,1u,32u}) for (ShiftOperand form:{ShiftOperand::StackSib,
+            ShiftOperand::ReadOnly,ShiftOperand::Missing,ShiftOperand::Split,ShiftOperand::StackLimit,
+            ShiftOperand::DataLimit,ShiftOperand::ReadOnlySegment}) {
+        protected_memory_shift(ref,bus,7,4,0xd2,count,form); ++shifts;
+    }
+    protected_register_shifts(ref,bus);
     unsigned double_shifts=2;
     for (bool real:{false,true}) for (bool wide:{false,true}) for (bool right:{false,true}) for (bool cl:{false,true})
         for (unsigned count:{0u,1u,8u,15u,16u,17u,27u,31u,32u,33u,255u}) {
@@ -1290,5 +1375,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_indirect_near\":52,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"double_shift_retirements\":%u}\n",frames,double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_indirect_near\":52,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"protected_memory_shifts\":%u,\"protected_register_shifts\":6,\"double_shift_retirements\":%u}\n",frames,shifts,double_shifts);
 }

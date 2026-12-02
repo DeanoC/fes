@@ -379,7 +379,8 @@ module pcp5_boot16 (
     logic [31:0] wanted_target;
     logic byte_mode, high, set_logic, compare, add_flags, keep_carry, carry_in;
     wire group_shift=op[7:1]==7'h60 || op[7:1]==7'h68 || op[7:1]==7'h69;
-    wire memory_shift=group_shift && mr[7:6]!=3 && !code32 && !address_prefix;
+    wire protected_shift=cr0[0] && code32 && group_shift && mr[7:6]!=3 && (field inside {3'd4,3'd5,3'd7});
+    wire memory_shift=protected_shift || (group_shift && mr[7:6]!=3 && !code32 && !address_prefix);
     wire double_shift=!address_prefix && op==8'h0f && (mr & 8'hf6)==8'ha4 && bytes[23:22]==3;
     logic funnel_right;
     logic [4:0] funnel_count;
@@ -447,7 +448,7 @@ module pcp5_boot16 (
     wire protected_far_return=cr0[0] && (op==8'hcb || op==8'hca);
     wire protected_far_operand=cr0[0] && far_mem;
     wire protected_extend=cr0[0] && ext_move && addr_mr[7:6]!=3;
-    wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu ||
+    wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu || protected_shift ||
                     protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     wire staged_mov=pm_mov || (!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
@@ -976,7 +977,7 @@ module pcp5_boot16 (
                               (field==4 || field==5 || field==7 || (!field[2] && op[4] && !op[1]));
                     shift_amount=op[1] ? data_b[4:0] : op[4] ? 5'd1 :
                                  memory_shift ? following_imm[4:0] : bytes[20:16];
-                    if (memory_shift) begin length=length+5'(disp_len); rhs={27'd0,shift_amount}; end
+                    if (memory_shift) begin length=length+5'(modrm_extra); rhs={27'd0,shift_amount}; end
                     else begin run_shift=1; lhs=source(data_a,byte_mode,high,wide); end
                 end
                 // Group membership itself needs the ModR/M byte, including
@@ -1536,7 +1537,7 @@ module pcp5_boot16 (
             enter_exception(ip,8'd12,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable &&
                      ((checked_far_transfer && (phase==ALU_EA || phase==FAR_PTR_CS)) || ((stack_addr32 || code32) && phase==RET_NEAR) || (code32 && phase==DIV_EA) ||
-                      (phase==ALU_EA && (code32 && (group_push_mem || read_near_pointer || read_multiply) ||
+                      (phase==ALU_EA && (code32 && (group_push_mem || read_near_pointer || read_multiply || shifted_memory) ||
                                         memory_extend || stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
         end else if (valid && range_error && string_addr32 && (phase==MOVS_READ || string_destination)) begin
