@@ -246,7 +246,94 @@
         "gate_type": "32-bit interrupt gate, DPL 3",
         "caller": "CPL 0, CS.D 0, SS.B 1"
       },
-      "far_transfer_command_sha256": "9074713d37d39f0a3339a072c0895bc32be2b50bb7b5bb96af61ddb8823d2cd8"
+      "far_transfer_command_sha256": "9074713d37d39f0a3339a072c0895bc32be2b50bb7b5bb96af61ddb8823d2cd8",
+      "monitor_stack": {
+        "path_sha256": "ccd9ca8ebdc029ddeeff43b5cd19546291c7af01720a2d3432e7139f67129ffb",
+        "command_sha256": "9f19e9b196fb03292f6c76238793915d8595082f9e9c26abf011bbcf73d3e555",
+        "pushfw": {
+          "linear": "000251f7",
+          "eflags": "00003046",
+          "ss": "0030",
+          "ss_base": "00025c60",
+          "esp_before": "0000136c",
+          "esp_after": "0000136a",
+          "word_stored": "3046"
+        },
+        "popfw": {
+          "linear": "0002521b",
+          "esp_after": "0000136c",
+          "eflags_after": "00003046"
+        },
+        "lss_esp": {
+          "linear": "0002521c",
+          "operand_linear": "0002522c",
+          "operand_bytes": "6c0700008c00",
+          "ss_after": "008c",
+          "ss_base_after": "0002baf0",
+          "esp_after": "0000076c"
+        }
+      },
+      "client_startup": {
+        "path_sha256": "b88d8655bee15d4d7f826920bfb3787f017f29e12a408c435e9e2b991582c516",
+        "command_sha256": "b96d5fe4c38cbbd6bd271f56618d1f61655859dff8cd2eb14e6c002ca1ccc0f1",
+        "instructions_sha256": "9599b57aee4437a3974a97fb27e05e62bd9f03cc80217207cd1719d30b0dc30e",
+        "filter": "Original protected linear [100010a8,10002000) through first instruction at 10001358",
+        "qemu_instruction_callbacks": 153,
+        "distinct_consecutive_pc_rows": 152,
+        "cs": "00a4",
+        "cs_base": "10000000",
+        "cs_limit": "000dffff",
+        "ds": "00ac",
+        "ss": "008c",
+        "ss_base": "0002baf0",
+        "esp_before_push_ds": "00000770",
+        "esp_after_push_ds": "0000076c",
+        "es_after_pop": "00ac",
+        "esp_after_pop_es": "00000770",
+        "first_high_int31": "100010ec",
+        "first_high_int31_ax": "0507"
+      }
+    },
+    "tsc_disabled_control": {
+      "cpu_argument": "pentium,apic=off,tsc=off",
+      "changed_qemu_option": "tsc=off",
+      "same_game_boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "result_sha256": "fbd37be4bb811a3e533b9f67abe4563f534137cc974e9ab9bc68e9eabe8dc77e",
+      "command_sha256": "0021c74cb1b849088aa1f1d6e9746c741064feb53e99f26c4ef15baedd472096",
+      "frames_sha256": "46da59ff62429d18b08a6413ea96af7fa1bd4d208ac5a64141f5e6e0b52b3937",
+      "registers_sha256": "2699023c159c06732a3d94295f3190dae6216ab5b38a58a08a4c7db69591aebd",
+      "qconsole_sha256": "058a608ffb0e7a3c44a7e5c36ecdbc64ab2a04cb82a9bc2c12d9cada45acd5d8",
+      "wav_sha256": "afb67f37fbe7c4cf92588a5612afacc2f4556b64cd69354c6231252e380c5d89",
+      "guest": {
+        "frames": 969,
+        "seconds": 12.1,
+        "fps": 80.2,
+        "mode": "320x200",
+        "sound": "SB2 DMA1 11025 Hz"
+      },
+      "game_context": {
+        "cs": "00a4",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "cpl": 0,
+        "cs_base": "10000000",
+        "cs_limit": "00efffff",
+        "iopl": 3
+      },
+      "gate_count": 971,
+      "message_count": 975,
+      "audio": {
+        "rate_hz": 44100,
+        "channels": 2,
+        "sample_frames": 679060,
+        "frame_gate_wav_offsets": [
+          335872,
+          2494464
+        ],
+        "trimmed_100ms_windows": 102,
+        "loud_windows": 102
+      }
     }
   },
   "p5_rtl": [
@@ -360,6 +447,64 @@
       "instruction_from_matching_native_reference": "PUSH DS inside the CPL0 DPMI interrupt handler",
       "rtl_control_registers": null,
       "rtl_fps": null
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "3ca3107f908f72b20a88121e111bfacf264622e4",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "895c01c98d178228e76c7c9963d2f987f27af0296f29d2c2efa42e4ceb7e0fd7",
+      "build_receipt_sha256": "b8cf4b4c16470a2eed5ea647e32a924150d2d75cc105306806ce18685619ebb4",
+      "machine_log_sha256": "7774963e929e27d48a28d986a1c66afa8789dc6cbcc7bff2d47ce9e9f15633cb",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "retired": 29782188,
+      "last_vector": "2a",
+      "end": "END stopped cycles=166299024 seconds=2.707",
+      "stopped_cpu": {
+        "cs": "0028",
+        "eip": "00003b47",
+        "linear": "000251f7",
+        "cr0": "e0000019",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "9c1e665666576651b930008ed966be6a"
+      },
+      "instruction": "PUSHFW in the protected CWSDPR0 monitor, CS.D=0 and SS.B=1 in the matching QEMU reference",
+      "rtl_fps": null,
+      "independent_replay": {
+        "cpu_revision": "c0faadeee01804f6f73fedf956caeaf8ff4a286c",
+        "binary_sha256": "004ced41cab0f2277917452b6ee0518085d80a9faaa40d47693fece35d65ddae",
+        "build_receipt_sha256": "570efd1fb4f9a2c0c03268110e52306670843e37aa8d51d3a8b032f2cee80833",
+        "machine_log_sha256": "709b8e2a26ec23aec377f54ac8748f16fc141ba9693b1a5dca57f2c2cbcac514",
+        "result_sha256": "960480990da46831b76964e1899bf9f5683c5c37130a696916172c46fcace249",
+        "same_stop_instruction_retirements_and_clock_count": true,
+        "original_first_dpmi_service": {
+          "request": {
+            "cs": "0084",
+            "eip": "0000024c",
+            "cs_base": "0002baf0",
+            "cs_ar": "009b",
+            "ss": "008c",
+            "ss_base": "0002baf0",
+            "ss_ar": "4093",
+            "esp": "00000770",
+            "eax": "00010000",
+            "ecx": "00000001",
+            "cr0": "e0000019",
+            "cr3": "00036000",
+            "cr4": "00000000"
+          },
+          "handler": {
+            "cs": "0028",
+            "eip": "00003b0d",
+            "cs_base": "000216b0",
+            "esp": "00000764"
+          }
+        }
+      }
     }
   ],
   "p5_frame_rate": null,
