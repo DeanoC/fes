@@ -1,0 +1,135 @@
+{
+  "classification": "Host QEMU TCG translated instruction blocks on the standard CWSDPMI r1 DOS reference fixture",
+  "qemu_sha256": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+  "fixture_disk_sha256": "a923fc0c811756c1433378c314896160c1d4ad12ca3f62f13fcd9b3afc22e0db",
+  "source_disk": "quake-dpmi/disk.img from the DOS reference control",
+  "guest_files_sha256": {
+    "CWSDPMI.EXE": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "QUAKE.EXE": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb"
+  },
+  "guest_startup": [
+    "@ECHO OFF",
+    "CD \\MARKS\\QUAKES",
+    "CWSDPMI -p -s-",
+    "QUAKE -nosound -nocdaudio +exec mode0.cfg +timedemo demo1"
+  ],
+  "bios_sha256": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4",
+  "vga_rom_sha256": "8522568e32a33b2f5649109260fec70b0b2cd0d80a6216ac7af6a1041c102e02",
+  "reference": "16 MiB Pentium, APIC off, 80/16/63 ATA, fixed virtual RTC, read-only QEMU -snapshot. Model ran for a 30-second host collection window. QEMU -d in_asm -dfilter 0x0+0x100000 records translated low-memory blocks. Linear load addresses are specific to this DOS startup. The DOSBench board uses its untouched original Games configuration.",
+  "trace_sha256": "64c52170da0090b006e5ab008f75e526c638b54ac210af9baf7dabf26e64f52f",
+  "trace_size": 91845278,
+  "events": [
+    {
+      "event": "Original paragraph shift",
+      "trace_line": 1920168,
+      "linear": "00013742",
+      "bytes": "0f a4 c2 04",
+      "disassembly": "shldw    $4, %ax, %dx"
+    },
+    {
+      "event": "LGDT",
+      "trace_line": 1920240,
+      "linear": "00013792",
+      "bytes": "0f 01 16 6a 3e",
+      "disassembly": "lgdtw    0x3e6a"
+    },
+    {
+      "event": "LIDT",
+      "trace_line": 1920241,
+      "linear": "00013797",
+      "bytes": "0f 01 1e 70 3e",
+      "disassembly": "lidtw    0x3e70"
+    },
+    {
+      "event": "Enable protected mode",
+      "trace_line": 1920244,
+      "linear": "000137A1",
+      "bytes": "0f 22 c0",
+      "disassembly": "movl     %eax, %cr0"
+    },
+    {
+      "event": "Enter 16-bit monitor code",
+      "trace_line": 1920248,
+      "linear": "000137A4",
+      "bytes": "ea 09 2b 18 00",
+      "disassembly": "ljmpw    $0x18:$0x2b09"
+    },
+    {
+      "event": "Install page directory",
+      "trace_line": 1920308,
+      "linear": "000137F9",
+      "bytes": "0f 22 d8",
+      "disassembly": "movl     %eax, %cr3"
+    },
+    {
+      "event": "Enable paging",
+      "trace_line": 1920314,
+      "linear": "00013805",
+      "bytes": "0f 22 c0",
+      "disassembly": "movl     %eax, %cr0"
+    },
+    {
+      "event": "Load task register",
+      "trace_line": 1920323,
+      "linear": "00013810",
+      "bytes": "0f 00 d8",
+      "disassembly": "ltrw     %ax"
+    },
+    {
+      "event": "Jump to task 0060",
+      "trace_line": 1920324,
+      "linear": "00013813",
+      "bytes": "ea 00 00 60 00",
+      "disassembly": "ljmpw    $0x60:$0x0"
+    },
+    {
+      "event": "First protected client DPMI call",
+      "trace_line": 1920339,
+      "linear": "0001DC0C",
+      "bytes": "cd 31",
+      "disassembly": "int      $0x31"
+    },
+    {
+      "event": "Mixed-size stack POP",
+      "trace_line": 1920355,
+      "linear": "00014B23",
+      "bytes": "8f 06 6c 4f",
+      "disassembly": "popw     0x4f6c"
+    },
+    {
+      "event": "Copy saved monitor words",
+      "trace_line": 1921297,
+      "linear": "00014CFA",
+      "bytes": "f3 67 a5",
+      "disassembly": "rep movsw (%esi), %es:(%edi)"
+    },
+    {
+      "event": "Restore monitor words",
+      "trace_line": 1921864,
+      "linear": "00014D22",
+      "bytes": "f3 67 a5",
+      "disassembly": "rep movsw (%esi), %es:(%edi)"
+    },
+    {
+      "event": "Load client stack",
+      "trace_line": 1921876,
+      "linear": "00014D2D",
+      "bytes": "66 2e 0f b2 26 9d 40",
+      "disassembly": "lssl     %cs:0x409d, %esp"
+    },
+    {
+      "event": "Transfer to 0087:048D",
+      "trace_line": 1921884,
+      "linear": "00014D35",
+      "bytes": "66 ea 8d 04 00 00 87 00",
+      "disassembly": "ljmpl    $0x87:$0x48d"
+    },
+    {
+      "event": "Transfer to 00A7:4E871",
+      "trace_line": 1927194,
+      "linear": "00014D35",
+      "bytes": "66 ea 71 e8 04 00 a7 00",
+      "disassembly": "ljmpl    $0xa7:$0x4e871"
+    }
+  ]
+}
