@@ -704,4 +704,3 @@ build without trying the remaining ladder. The selected seed order is part of
 the functional build identity and `qor-ranking.json` records the one-attempt
 budget. A placement seed is independent of the input data or firmware selected
 by a benchmark study.
-

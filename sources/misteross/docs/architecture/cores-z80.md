@@ -946,4 +946,3 @@ The previous TV80 shell seal is recorded in
 `docs/validation/2026-09-28-spectrum-pathfinder-seal.md` and a kit link of the
 48K BASIC ROM in `docs/validation/2026-09-28-spectrum-basic-kit.md`; neither
 accepts these models.
-

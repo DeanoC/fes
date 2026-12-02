@@ -96,7 +96,7 @@ registered VDP source at its fractional raster cadence. Its optional
 `FES_COLECO_NATIVE_VIDEO_PART_DEV` to seal the source adapter, clock crossing and
 vacant physical socket. The shell needs one native video part to produce HDMI.
 `make sim-fes-native-socket` tests Direct and Scanlines through that socket.
-See [the architecture](architecture.md#video-parts) for that boundary and the
+See [the architecture](architecture/identity-and-lanes.md#video-parts) for that boundary and the
 new native contract. `make synth-fes-native-video CACHE_ROOT=/absolute/cache`
 checks Direct and Scanlines RAM mapping with the locked compiler and writes
 diagnostics beneath `build/synth/fes-native-video/`; it accepts working-tree
@@ -128,7 +128,7 @@ both raster and native parts use `build_video_part.py`. The standalone
 `make build-fes-coleco` default still
 builds the CPU-only socket.
 The [fabric contract](../../mister-packages/docs/video-parts.md) describes
-the public RTL ports; [the architecture](architecture.md#video-parts)
+the public RTL ports; [the architecture](architecture/identity-and-lanes.md#video-parts)
 describes physical containment and composition.
 
 From a clean committed `sources/misteross` tree:

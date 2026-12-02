@@ -983,4 +983,3 @@ modeling PLL/I2C completion and M20K storage boundaries. Primitive equivalence,
 physical CDC/reset, external HDMI output timing, DMA translation/backing,
 global reset/boot allocation fencing and exact-artifact native acceptance
 remain separate gates. No normal runtime profile is admitted by these models.
-

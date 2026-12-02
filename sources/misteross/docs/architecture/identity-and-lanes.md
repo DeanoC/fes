@@ -1100,4 +1100,3 @@ That compiler regression does not replace hardware acceptance of rebuilt cores.
 `NEXTPNR_MISTRAL` overrides the binary. ZX81 carts compose onto
 `904_zx81_socket` with the same linker. This path does not seal `fes.zx81`
 and is not FogCast format-3.
-
