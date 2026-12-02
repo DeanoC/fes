@@ -551,6 +551,29 @@
         "10052594 fnstsw (%esi)",
         "1005259c fninit"
       ]
+    },
+    "estimated_20fps_instruction_budget": {
+      "scope": "QEMU TCG per-instruction execution counts between original demo gates EDX 0 and 970, not RTL retirements",
+      "coff_text_linear_half_open": [
+        "100010a8",
+        "1005b200"
+      ],
+      "qemu_instruction_callbacks_in_original_text": 2541327389,
+      "qemu_instruction_callbacks_elsewhere": 66164325,
+      "total_callbacks": 2607491714,
+      "x87_callbacks_in_original_text": 411245314,
+      "rep_string_callbacks_in_original_text": 2704172,
+      "clock_hz": 61437908,
+      "target_fps": 20,
+      "scored_frames": 969,
+      "cycles_available_for_scored_frames": 2976666642.6,
+      "observed_stream_callbacks_per_available_clock": 0.875977,
+      "original_text_callbacks_per_available_clock": 0.853749,
+      "raw_input_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "raw_scoreboard_sha256": "4af24e0864ecba51f5de5e1e7685939284be3af1b7c177703ebae31f7577c3e0",
+      "reference_result_sha256": "04ddfbf935e20f049f4cd1eefe57742c2d722ef04c02f64fce72875e9ac00e1e",
+      "plugin_source_sha256": "33b1d8be3bb176d7ee9ccebd2a240748d1a4046b8fda3e11860f4e4f93aba5bd",
+      "plugin_sha256": "1ad6673d45ed1e4f139e78a056f09732d72b137a7f21d971f2931e7d5f4b6ded"
     }
   },
   "p5_rtl": [

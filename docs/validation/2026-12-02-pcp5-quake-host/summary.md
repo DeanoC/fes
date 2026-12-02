@@ -26,6 +26,8 @@ The first original game x87 instruction is FNINIT at 00A4:5256C. At that instruc
 
 A separate QEMU trace counted 411,321,579 x87 instruction callbacks inside the original COFF text section between the first and last timedemo gates, approximately 424,000 per scored frame. FXCH accounted for 79.56 million (19.3%), followed by FMUL m32real at 52.18 million, FLD m32real at 47.96 million, and FADDP at 37.63 million. These counts include retried instructions. They describe the guest workload, while P5 issue rate and wall-clock FPS require a P5 run.
 
+At 61.438 MHz, 20 FPS allows about 3.072 million board clocks per scored frame. A separate full run counted 2.541 billion original text instruction callbacks and 66.164 million callbacks elsewhere across the same game gates. Executing that stream in the target time would require about **0.876 callbacks per board clock**, including software-running time outside Quake. Quake text alone accounts for 0.854. IRQ timing, retries and REP-string handling can change the instruction stream between the reference and the P5.
+
 ## Reproduce
 
 Run from a pinned FES checkout. The benchmark requires the locally provisioned licensed DOSBench media, mtools, Verilator, the locked PC firmware and Tesseract. The reference additionally uses the recorded QEMU 10 executable and matching plugin header, glib development files, and the pinned BIOS binaries.
