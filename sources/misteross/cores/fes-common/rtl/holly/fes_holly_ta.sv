@@ -52,7 +52,7 @@ module fes_holly_ta (
     endfunction
 
     assign ready = state == RECEIVE && !reset;
-    assign idle = ready && beat == 0;
+    assign idle = state == RECEIVE && beat == 0;
     assign strip_valid = state == EMIT && !reset;
     assign next_strip_limit = strip_length(words[0][19:18]);
     assign opaque_mode = ((words[0] & 32'h0703_00ff) inside {32'h0, 32'h10, 32'h2}) && list == 0 &&
@@ -87,6 +87,49 @@ module fes_holly_ta (
     assign position_valid = scaled_x == 26'($signed(scaled_x[15:0])) &&
                             scaled_y == 26'($signed(scaled_y[15:0])) &&
                             scaled_z[25:24] == 0;
+
+    // Reset invalidates the packet, header and strip in the control block.
+    // The next complete packet and strip refill their storage before use.
+    // An EMIT strip remains untouched until the binner finishes reading it.
+    always_ff @(posedge clk) begin
+        case (state)
+            RECEIVE: if (valid) words[beat] <= data;
+            CONVERT: if (words[0][31:29] == 4) begin
+                // Dummy headers in empty lists do not need renderable modes.
+                submit_mode <= opaque_mode || texture_mode || translucent_mode;
+                textured <= texture_mode;
+                isp <= {words[1][31:26], words[0][3:0], words[1][21:0]};
+                tsp <= words[2];
+                tcw <= words[3];
+                intensity_mode <= words[0][5];
+                face_color <= {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
+                float_color_mode <= words[0][4];
+            end else begin
+                scaled_x <= scaled(words[1], 4);
+                scaled_y <= scaled(words[2], 4);
+                scaled_z <= scaled(words[3], 16);
+                decoded_argb <= float_color_mode ?
+                    {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])} :
+                    intensity_mode ? intensity_color : words[6];
+            end
+            VERTEX: if (position_valid) begin
+                vertices[strip_size[2:0]] <= {words[7], decoded_argb, words[5], textured ? words[4] : decoded_argb,
+                                               words[3], words[2], words[1]};
+                vx[strip_size[2:0]] <= scaled_x[15:0];
+                vy[strip_size[2:0]] <= scaled_y[15:0];
+            end
+            RETAIN: begin
+                vertices[0] <= vertices[3'(strip_size-2)];
+                vertices[1] <= vertices[3'(strip_size-1)];
+                vx[0] <= vx[3'(strip_size-2)];
+                vx[1] <= vx[3'(strip_size-1)];
+                vy[0] <= vy[3'(strip_size-2)];
+                vy[1] <= vy[3'(strip_size-1)];
+            end
+            default: ;
+        endcase
+    end
+
     always_ff @(posedge clk) begin
         list_done <= 0;
         if (reset) begin
@@ -101,7 +144,6 @@ module fes_holly_ta (
         end else begin
             case (state)
                 RECEIVE: if (valid) begin
-                    words[beat] <= data;
                     if (last != (&beat)) begin
                         fault <= 1;
                         beat <= 0;
@@ -139,35 +181,12 @@ module fes_holly_ta (
                         default: fault <= 1;
                     endcase
                 end
-                CONVERT: if (words[0][31:29] == 4) begin
-                    // Dummy headers in empty lists do not need renderable modes.
-                    submit_mode <= opaque_mode || texture_mode || translucent_mode;
-                    textured <= texture_mode;
-                    isp <= {words[1][31:26], words[0][3:0], words[1][21:0]};
-                    tsp <= words[2];
-                    tcw <= words[3];
-                    intensity_mode <= words[0][5];
-                    face_color <= {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
-                    float_color_mode <= words[0][4];
-                    state <= RECEIVE;
-                end else begin
-                    scaled_x <= scaled(words[1], 4);
-                    scaled_y <= scaled(words[2], 4);
-                    scaled_z <= scaled(words[3], 16);
-                    decoded_argb <= float_color_mode ?
-                        {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])} :
-                        intensity_mode ? intensity_color : words[6];
-                    state <= VERTEX;
-                end
+                CONVERT: state <= words[0][31:29] == 4 ? RECEIVE : VERTEX;
                 VERTEX: if (!position_valid) begin
                     fault <= 1;
                     strip_size <= 0;
                     state <= RECEIVE;
                 end else begin
-                    vertices[strip_size[2:0]] <= {words[7], decoded_argb, words[5], textured ? words[4] : decoded_argb,
-                                                   words[3], words[2], words[1]};
-                    vx[strip_size[2:0]] <= scaled_x[15:0];
-                    vy[strip_size[2:0]] <= scaled_y[15:0];
                     strip_size <= strip_size + 1'b1;
                     if ((strip_end || strip_size + 4'd1 == strip_limit) && strip_size >= 2) begin
                         state <= EMIT;
@@ -179,12 +198,6 @@ module fes_holly_ta (
                 end
                 EMIT: if (strip_ready) state <= RETAIN;
                 RETAIN: begin
-                    vertices[0] <= vertices[3'(strip_size-2)];
-                    vertices[1] <= vertices[3'(strip_size-1)];
-                    vx[0] <= vx[3'(strip_size-2)];
-                    vx[1] <= vx[3'(strip_size-1)];
-                    vy[0] <= vy[3'(strip_size-2)];
-                    vy[1] <= vy[3'(strip_size-1)];
                     strip_size <= strip_end ? 0 : 2;
                     state <= RECEIVE;
                 end

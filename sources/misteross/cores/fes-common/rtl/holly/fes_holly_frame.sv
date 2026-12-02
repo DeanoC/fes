@@ -84,7 +84,9 @@ module fes_holly_frame #(
     assign decoder_valid = ta_valid && state == COLLECT && bin_idle && !reset_lists && !list_init && !continuation && !(start_pending && ta_idle);
     assign ta_ready = decoder_ready && state == COLLECT && bin_idle && !reset_lists && !list_init && !continuation && !(start_pending && ta_idle);
     assign fault = ta_fault || bin_fault || region_fault || frame_fault;
-    assign frame_begin = !reset && state == COLLECT && start_pending && ta_idle && bin_idle && !reset_lists && !list_init && !continuation;
+    // Packet idle is independent of reset so it cannot gate the packet store.
+    assign frame_begin = !reset && !ta_reset && state == COLLECT && start_pending && ta_idle && bin_idle &&
+                         !reset_lists && !list_init && !continuation;
     assign primitive_count = counts[pending_render_context[2:0]];
     assign scene_valid = bin_valid || region_valid;
     assign scene_address = bin_valid ? bin_address : region_address;

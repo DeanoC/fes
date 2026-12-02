@@ -173,9 +173,6 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                        local_qsf, re.M)
     assignments = [f"set_global_assignment -name {kind} dreamcast/{name}" for kind, name in files
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
-    # Duplicate the existing synchronous TA soft-reset driver without adding a clock edge.
-    assignments.append("set_instance_assignment -name MAX_FANOUT 256 "
-                       "-to {dreamcast_guest|console|machine|pvr_display|soft_reset[0]}")
     clocks = (local / "clocks.sdc").read_text()
     clocks = scanout.replace_once(clocks, "create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n", "")
     clocks = scanout.replace_once(clocks, "foreach dc_reset_chain {fabric_reset calibration_reset}",

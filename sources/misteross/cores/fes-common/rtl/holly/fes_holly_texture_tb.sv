@@ -96,8 +96,8 @@ module fes_holly_texture_tb;
         end
     end
 
-    task automatic packet(input logic [31:0] words[8]);
-        for (int i = 0; i < 8; ++i) begin
+    task automatic packet(input logic [31:0] words[8], input int first_word = 0);
+        for (int i = first_word; i < 8; ++i) begin
             @(negedge clk);
             ta_valid = 1;
             ta_last = i == 7;
@@ -204,6 +204,29 @@ module fes_holly_texture_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
+        // Abort a partial packet and hold the first word of the next packet
+        // across reset. Only the eight beats after release may reach decode.
+        @(negedge clk);
+        ta_valid = 1;
+        ta_data = 32'he0000000;
+        repeat (3) begin
+            @(posedge clk);
+            assert (ta_ready && list_done == 0) else $fatal(1, "TA rejected the partial packet");
+            @(negedge clk);
+        end
+        ta_reset = 1;
+        ta_data = 0;
+        repeat (2) begin
+            @(posedge clk);
+            assert (!ta_ready && list_done == 0) else $fatal(1, "TA accepted a beat during reset");
+            @(negedge clk);
+        end
+        ta_reset = 0;
+        @(posedge clk);
+        assert (ta_ready && list_done == 0) else $fatal(1, "TA did not accept the first beat after reset");
+        packet('{default:0}, 1);
+        @(negedge clk);
+        assert (list_done == 5'b00001) else $fatal(1, "TA decoded stale packet words after reset");
         configure_scene(1);
         packet('{32'h80800000, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
         packet('{32'he0000000, 0, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});

@@ -478,11 +478,15 @@ module fes_sh4_bram_system #(
         // owner holds its beat until the decoder actually accepts it.
         logic ta_pending, ta_last_word;
         logic [31:0] ta_word;
+        wire capture_ta = !ta_pending && pvr_valid && ta_selected;
         always_ff @(posedge clk) begin
             if (reset || pvr_soft_reset[0] || (ta_pending && renderer_ready)) begin
                 ta_pending <= 0;
-            end else if (!ta_pending && pvr_valid && ta_selected) begin
+            end else if (capture_ta) begin
                 ta_pending <= 1;
+            end
+            // Only a pending beat is visible. The data holds until acceptance.
+            if (capture_ta) begin
                 ta_last_word <= pvr_last;
                 ta_word <= pvr_data;
             end
