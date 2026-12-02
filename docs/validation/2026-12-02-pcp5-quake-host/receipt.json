@@ -1428,5 +1428,32 @@
       "postscore-recovery/quake_qemu.py": "647fdbd19dd0f52c9bdfcc997fea8b2f3ee8f2f855d74c1bb77fc6a943ded075",
       "postscore-recovery/board-final-command-check.log": "1eab2d84878fd56d7ac3c7c496b652ebff4972feeb95e77c4715db6410cfd40e"
     }
+  },
+  "p5_second_checksum_checkpoint": {
+    "fixture_boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "seed": 0,
+    "clock_hz": 61437908,
+    "captures": [
+      {
+        "revision": "7aed75268423eba9e0e50c9a98dc558123b1196a",
+        "cpu_binary_sha256": "e1d09c9639fd814f708638c7da77ab24f18187faabbb650b7f97931d1fff0d2f",
+        "build_receipt_sha256": "4543ac0357b937555302a8341fe07ce56e700c0b5c31f7d1c1987c6d3bf6ddfa"
+      },
+      {
+        "revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+        "cpu_binary_sha256": "e2bc8c8772c8e604507851a43ffe1ef20a0952df547c389d9c2c3749d6b6d79b",
+        "build_receipt_sha256": "9911d8ed33b9387b9f4272e4a46fc88b4813b2c0faa9882befb84bfc21983580"
+      }
+    ],
+    "byte_identical_machine_log_prefix": {
+      "bytes": 2798,
+      "sha256": "227f56a05892e14da9de4e8af79b220ffe09e222865bedecd435766dd161e396",
+      "final_line": "QUAKE-POLL 307189540 0"
+    },
+    "guest_cs": "00a4",
+    "guest_eip": "00044d65",
+    "retired": 40810157,
+    "clocks": 307189540,
+    "description": "Two distinct native P5 motherboard binaries started at reset and independently passed the bounded original startup memory walk, stopping the observation at the same poll in the second checksum loop before any game-frame marker."
   }
 }
