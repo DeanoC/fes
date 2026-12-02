@@ -129,8 +129,9 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
                         child.communicate()
         self.assertEqual(child.returncode, 0, error)
         self.assertEqual(stdout, b'')
-        self.assertEqual(struct.unpack_from('<4sHH', record), (b'FVC1', 2, 2))
-        self.assertEqual(record[24:], b'abcdefghijklmnop')
+        self.assertEqual(struct.unpack_from('<4sHH', record), (b'FVC2', 2, 2))
+        self.assertEqual(struct.unpack_from('<I', record, 24)[0], zlib.crc32(b'abcdefghijklmnop'))
+        self.assertEqual(record[28:], b'abcdefghijklmnop')
 
     def test_refuses_a_published_frame_with_incomplete_pixels(self):
         with self.capture('--profile') as child:

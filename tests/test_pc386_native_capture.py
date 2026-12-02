@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/pc386_native_capture.py"
@@ -146,6 +147,23 @@ class Pc386NativeCaptureTests(unittest.TestCase):
         result = self.run_tool("screenshot", output, data=first + first)
         self.assertIn(b"single source frame", result.stderr)
         self.assertEqual(output.read_bytes(), b"existing capture")
+
+    def test_tcp_video_crc_is_checked_before_publication(self):
+        origin = 1_000_000_000
+        old = frame(3, origin, (125, 99, 52))
+        header = b"FVC2" + old[4:24]
+        payload = old[24:]
+        crc = zlib.crc32(payload)
+        path = self.directory / "network.mkv"
+        good = self.run_tool("record", path, data=header + struct.pack("<I", crc) + payload)
+        self.assertEqual(good.returncode, 0, good.stderr)
+        saved = path.read_bytes()
+        for expected, data in [("truncated FVC2 CRC", header + b"\x00"),
+                               ("FPGA video CRC mismatch", header + struct.pack("<I", crc ^ 1) + payload)]:
+            bad = self.run_tool("record", path, data=data)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn(expected.encode(), bad.stderr)
+            self.assertEqual(path.read_bytes(), saved)
 
     def test_failed_producer_cannot_publish_valid_prefix(self):
         path = self.directory / "input.fvc"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Save a native pc386 FVC1 frame as PNG or a timestamp-paced clip as FFV1."""
+"""Save native pc386 frames as PNG or a timestamp-paced FFV1 recording."""
 
 import argparse
 from contextlib import contextmanager
@@ -14,9 +14,11 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 
 HEADER = struct.Struct("<4sHHQQ")
+CRC32 = struct.Struct("<I")
 NS = 1_000_000_000
 AUDIO_RATE = 48_000
 AUDIO_BLOCK = 256
@@ -128,12 +130,20 @@ def frames(stream, audio):
                 raise ValueError("truncated FAC1 PCM payload")
             audio.append(sequence, pts_ns, data)
             continue
-        if magic != b"FVC1" or not (1 <= width <= 800 and 1 <= height <= 600):
-            raise ValueError("invalid FVC1 magic or geometry")
+        if magic not in (b"FVC1", b"FVC2") or not (1 <= width <= 800 and 1 <= height <= 600):
+            raise ValueError("invalid native video magic or geometry")
+        expected_crc = None
+        if magic == b"FVC2":
+            checksum = stream.read(CRC32.size)
+            if len(checksum) != CRC32.size:
+                raise ValueError("truncated FVC2 CRC")
+            (expected_crc,) = CRC32.unpack(checksum)
         size = width * height * 4
         pixels = stream.read(size)
         if len(pixels) != size:
-            raise ValueError("truncated FVC1 BGRX payload")
+            raise ValueError(f"truncated {magic.decode('ascii')} BGRX payload")
+        if expected_crc is not None and zlib.crc32(pixels) != expected_crc:
+            raise ValueError(f"FPGA video CRC mismatch at frame {sequence}")
         yield Frame(width, height, sequence, pts_ns, pixels)
 
 
@@ -276,7 +286,7 @@ def main():
     parser.add_argument("--max-seconds", type=positive_int, default=60,
                         help="maximum source timestamp span (default 60 seconds)")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--input", type=Path, help="saved FVC1 stream (default stdin)")
+    source.add_argument("--input", type=Path, help="saved FVC1/FVC2 stream (default stdin)")
     source.add_argument("--source", nargs=argparse.REMAINDER,
                         help="run this producer, e.g. ssh KIT HELPER --single (place last)")
     args = parser.parse_args()

@@ -390,8 +390,11 @@ For throughput testing, `--source-rate` uses the next available guest frame
 sequence without a polling rate limit. `--strict` adds a failure on any sequence
 gap or output queue overflow. A separate sender drains a bounded queue of
 private frame buffers and PCM blocks, so a slow network never blocks the FPGA.
-Use the reader's `--tcp-output HOST_IPV4 PORT` to send the same FVC1/FAC1 stream
-directly to a receiver on the kit LAN. Feed that stream to the host recorder's
+Use the reader's `--tcp-output HOST_IPV4 PORT` to send FVC2/FAC1 directly to a
+receiver on the kit LAN. FVC2 adds the FPGA's four-byte little-endian video CRC
+between the header and the pixels, so the host validates the copy without
+another full traversal on the HPS. Standard output still carries FVC1/FAC1
+with the CRC checked by the reader. Feed either stream to the host recorder's
 stdin or `--source` command. This is diagnostic plain TCP. The host can encode
 while the FPGA continues to drive HDMI from its own presenter.
 If the encoder stalls network receipt, record the raw stream to a host file
