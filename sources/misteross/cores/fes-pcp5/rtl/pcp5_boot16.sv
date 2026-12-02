@@ -1291,11 +1291,6 @@ module pcp5_boot16 (
             write_data=merge(data_a,data_a-1,0,0,string_addr32);
         end
         PM_EVENT: begin
-            mem_valid=gate_mem_valid;
-            mem_write=gate_mem_write;
-            mem_addr=gate_mem_addr;
-            mem_be=gate_mem_be;
-            mem_wdata=gate_mem_wdata;
             if (gate_done && !gate_fault && !gate_unsupported) begin
                 reg_we=1; write_reg=4; write_data=gate_esp;
                 flag_we=1; flags=gate_flags;
@@ -1472,6 +1467,15 @@ module pcp5_boot16 (
               (phase!=STRING_BOUNDARY || insn_count!=0);
         if (phase==RUN && lock_prefix && !memory_bts) supported=0;
         if (phase==RUN && user_privileged) supported=0;
+        // The gate sequencer checks each frame slot against its selected SS.
+        // Select its bus request after the ordinary scalar stack-limit checks.
+        if (event_gate) begin
+            mem_valid=gate_mem_valid;
+            mem_write=gate_mem_write;
+            mem_addr=gate_mem_addr;
+            mem_be=gate_mem_be;
+            mem_wdata=gate_mem_wdata;
+        end
         mem_valid=mem_valid && valid && supported && !range_error;
         io_valid=io_valid && valid && supported && !range_error;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
