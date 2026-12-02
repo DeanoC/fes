@@ -399,6 +399,26 @@ void protected_memory_divide_side_exit() {
           "protected memory divide side exit lost operands, quotient, remainder or EIP");
 }
 
+void protected_far_transfer_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,1,0,0xcb,0xf4}); // ESP; RETF
+    m.put_dword(0x17000,0x230);
+    m.put_dword(0x17004,8);
+    m.put(0x17008,{0xa0,2,8,0}); // Stack for the following operand-size override.
+    m.put(0x230,{0xbb,0x78,0x56,0x34,0x12,0xff,0x2d,0,0x21,1,0,0xf4});
+    m.put(0x12100,{0x80,2,0,0,8,0});
+    m.put(0x280,{0x66,0xca,6,0,0xf4}); // RETF word, remove six parameter bytes.
+    m.put(0x2a0,{0xb8,0xef,0xcd,0xab,0x89,0xf4});
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x2a5 && m.cpu.stop_reason==1 && m.cpu.cs==8 &&
+          m.reg(0)==0x89abcdef && m.reg(3)==0x12345678 && m.reg(4)==0x17012,
+          "protected far transfers lost a target, operand size or stack adjustment");
+}
+
 void protected_debug_registers() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -722,7 +742,7 @@ int main() {
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
         protected_debug_registers(); protected_multiply_side_exit(); protected_double_shift_side_exit();
-        protected_memory_divide_side_exit();
+        protected_memory_divide_side_exit(); protected_far_transfer_side_exit();
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
