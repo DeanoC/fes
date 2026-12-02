@@ -402,6 +402,12 @@ first and encode with `--input`. Check the sender exit status and intended
 duration before accepting the recording. TCP EOF alone only proves that the
 connection ended. `--split-cpus CAPTURE_CPU SENDER_CPU` can keep acquisition and
 the Ethernet interrupt work on separate HPS CPUs.
+For sustained captures, `scripts/pc386_native_capture_receiver.py` takes the SSH
+executable, kit hostname and remote reader command. It appends `--tcp-output`
+with a host-side listener scoped to that kit LAN and propagates the reader's
+exit status. Redirect stdout to a raw file. Its bounded host-memory spool keeps
+storage stalls from immediately blocking the socket and reports receipt and
+write statistics on stderr.
 With split affinity, `--capture-rt` runs only acquisition at the lowest
 round-robin real-time priority. After each validated frame it sleeps early,
 then polls during a bounded window around the next expected 70 Hz publication.
