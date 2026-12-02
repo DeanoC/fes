@@ -199,6 +199,30 @@ func (d *Device) waitFIFO(ctx context.Context, offset uint32, empty func(uint32)
 	return d.waitStop(ctx, offset, "FIFO", func(v uint32) (bool, error) { return empty(v), nil })
 }
 
+// Packet consumers are paused before Stop. RX DMA still needs posted buffers
+// to empty the MTL queue, including frames received just before MAC disable.
+func (d *Device) waitRXFIFO(ctx context.Context, mask uint32) error {
+	return d.waitStop(ctx, rxDebug, "RX FIFO", func(v uint32) (bool, error) {
+		if v&mask == 0 {
+			return true, nil
+		}
+		status := d.io.Read32(channelStatus)
+		if status&dmaFaults != 0 || status&(txStopped|rxStopped) != txStopped {
+			return false, fmt.Errorf("xgmac: unexpected DMA status while draining RX: %#x", status)
+		}
+		state := d.memory.Read32(d.rxDescriptor(d.rx) + 12)
+		if state&own == 0 {
+			d.memory.Barrier()
+			if state&(contextDesc|first|last) != first|last {
+				return false, errors.New("xgmac: malformed completed RX descriptor during drain")
+			}
+			d.recycleRX()
+			d.dropped.Add(1)
+		}
+		return false, nil
+	})
+}
+
 func (d *Device) waitStopped(ctx context.Context, want uint32) error {
 	return d.waitStop(ctx, channelStatus, "DMA process-stop acknowledgement", func(v uint32) (bool, error) {
 		if v&dmaFaults != 0 || v&(txStopped|rxStopped)&^want != 0 {
@@ -255,7 +279,7 @@ func (d *Device) stopFIFO(ctx context.Context) error {
 	if err := d.waitFIFO(ctx, txDebug, func(v uint32) bool { return (v>>txReadShift)&txReadMask != 1 && v&(1<<4) == 0 }); err != nil {
 		return err
 	}
-	if err := d.waitFIFO(ctx, rxDebug, func(v uint32) bool { return v&(3<<4) == 0 }); err != nil {
+	if err := d.waitRXFIFO(ctx, 3<<4); err != nil {
 		return err
 	}
 	if err := d.stopEnable(ctx, txConfig); err != nil {
@@ -264,7 +288,7 @@ func (d *Device) stopFIFO(ctx context.Context) error {
 	if err := d.stopEnable(ctx, rxConfig); err != nil {
 		return err
 	}
-	if err := d.waitFIFO(ctx, rxDebug, func(v uint32) bool { return v&((0x7fff<<16)|(3<<4)) == 0 }); err != nil {
+	if err := d.waitRXFIFO(ctx, (0x7fff<<16)|(3<<4)); err != nil {
 		return err
 	}
 	if err := d.stopEnable(ctx, rxControl); err != nil {
