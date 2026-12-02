@@ -7,7 +7,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [1:0] cmd_op,
     input  logic [4:0] cmd_x, cmd_y,
     input  logic [15:0] cmd_color,
-    input  logic [31:0] clear_depth,
+    input  logic [31:0] clear_argb, clear_depth,
     input  logic cmd_depth_equal, visibility, resolve,
     input logic tag_read,
     input logic [9:0] tag_address,
@@ -194,7 +194,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         .cmd_color(draw ? triangle_color : cmd_color),
         .cmd_depth_equal(draw && triangle_depth_equal),
         .cmd_blend(draw && blend_fragment),
-        .cmd_argb(textured ? shaded_color : untextured_argb),
+        .cmd_argb(draw ? (textured ? shaded_color : untextured_argb) : clear_argb),
         .cmd_depth(draw ? (textured && !visibility_pass ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(32'sd0), .cmd_dy(32'sd0),
         .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth
     );

@@ -73,6 +73,7 @@ module fes_holly_frame #(
     logic [1:0] tile_cmd;
     logic [31:0] unused_pixel_depth;
     logic visibility, resolve;
+    logic [31:0] clear_argb, clear_depth;
     logic [26:0] primitive_tag;
     logic tag_read;
     logic [9:0] tag_address, span_first;
@@ -109,7 +110,7 @@ module fes_holly_frame #(
     fes_holly_region regions (
         .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_ready),
-        .rdata(scene_rdata),.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
+        .rdata(scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
@@ -144,7 +145,7 @@ module fes_holly_frame #(
         .perspective_dividing,
         .clk, .reset, .dither(pending_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
-        .visibility, .resolve, .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_depth(32'd0), .cmd_depth_equal(stored[268]),
+        .visibility, .resolve, .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]),
         .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,

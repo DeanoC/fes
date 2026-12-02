@@ -11,6 +11,7 @@ module fes_holly_region (
     input logic ready,
     input logic [31:0] rdata,
     output logic clear_tile, draw, write_tile, done, fault,
+    output logic [31:0] clear_argb, clear_depth,
     output logic visibility, resolve,
     output logic [26:0] primitive_tag,
     input logic raster_idle,
@@ -58,7 +59,9 @@ module fes_holly_region (
     logic [2:0][31:0] bg_colors;
     logic [22:0] bg_first_color;
     logic [31:0] bg_z;
-    logic bg_enabled, bg_gouraud;
+    logic bg_enabled, bg_gouraud, bg_uniform, fold_background;
+    assign clear_argb = fold_background ? bg_colors[2] : 32'hff000000;
+    assign clear_depth = fold_background ? bg_z : 32'd0;
     wire bg = state inside {BG_FIRST, BG_SECOND};
     wire second = state == BG_SECOND;
     wire [31:0] bg_color0 = second ? bg_colors[1] : bg_colors[0];
@@ -178,7 +181,10 @@ module fes_holly_region (
                 bg_colors[vertex_index] <= rdata;
                 vertex_index <= vertex_index + 1'b1;
                 word_ptr <= word_ptr + 16;
-                if (vertex_index == 2) state <= REGION;
+                if (vertex_index == 2) begin
+                    bg_uniform <= !bg_gouraud || (bg_colors[0] == bg_colors[1] && bg_colors[1] == rdata);
+                    state <= REGION;
+                end
             end
             BG_FIRST: if (accepted) state <= BG_SECOND;
             BG_SECOND: if (accepted) state <= POINTER;
@@ -190,6 +196,8 @@ module fes_holly_region (
                 have_cutoff <= 0;
                 more_entries <= 0;
                 drawing_sorted <= 0;
+                // Only fold tiles fully covered by the two background triangles.
+                fold_background <= bg_enabled && bg_uniform && rdata[7:2] < 28 && rdata[13:8] < 15;
                 tile_x <= rdata[7:2];
                 tile_y <= rdata[13:8];
                 last_region <= rdata[31];
@@ -199,7 +207,7 @@ module fes_holly_region (
                 list_word <= 1;
                 state <= rdata[30] ? POINTER : CLEAR;
             end
-            CLEAR: if (accepted) state <= bg_enabled ? BG_FIRST : POINTER;
+            CLEAR: if (accepted) state <= bg_enabled && !fold_background ? BG_FIRST : POINTER;
             POINTER: if (ready) begin
                 object_ptr <= rdata[22:0];
                 state <= rdata[31] ? NEXT_LIST : OBJECT;

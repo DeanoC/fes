@@ -19,13 +19,14 @@ module fes_holly_sort_tb;
     assign rdata = ram[address[11:2]];
     wire unused = &{1'b0,valid,address[22:12],address[1:0],tile_x,tile_y,triangle,texture_depth,
                     material[68:52],material[19:0],argb,offset_rgb,u,v};
+    logic [31:0] unused_clear_argb, unused_clear_depth;
     logic unused_visibility, unused_resolve;
     logic [26:0] unused_tag;
     logic unused_read;
     logic [9:0] unused_address, unused_first;
     logic [4:0] unused_last;
     fes_holly_region dut(.region_base(23'd0), .render_context(4'd0),
-                         .visibility(unused_visibility), .resolve(unused_resolve), .primitive_tag(unused_tag), .raster_idle(1'b1), .tag_read(unused_read), .tag_address(unused_address), .tag_data(28'd0), .span_first(unused_first), .span_last_x(unused_last), .background_tag(27'd0), .background_depth(32'd0), .*);
+                         .clear_argb(unused_clear_argb), .clear_depth(unused_clear_depth), .visibility(unused_visibility), .resolve(unused_resolve), .primitive_tag(unused_tag), .raster_idle(1'b1), .tag_read(unused_read), .tag_address(unused_address), .tag_data(28'd0), .span_first(unused_first), .span_last_x(unused_last), .background_tag(27'd0), .background_depth(32'd0), .*);
     always @(posedge clk) begin
         cycle <= cycle + 1;
         assert (cycle < 100000 && !fault);

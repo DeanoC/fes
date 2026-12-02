@@ -29,7 +29,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     (* ramstyle = "M20K, no_rw_check" *) logic [WIDTH-1:0] tile [0:1023];
     logic [WIDTH-1:0] tile_read;
     logic [9:0] address;
-    logic [15:0] color;
+
     logic [31:0] base_depth;
     logic depth_equal;
     logic signed [31:0] dx, dy;
@@ -75,6 +75,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
             if (accepted) write_tag <= primitive_tag;
             if (write_enable) owners[address] <= {fast_pending && fast_visibility, write_tag};
         end
+        wire unused_color = &{1'b0, cmd_color};
         logic [31:0] source_argb, blended;
         logic [8:0] source_factor, destination_factor;
         // Top-down framebuffer coordinates. A tile spans eight whole dither periods.
@@ -91,9 +92,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
                               blue[8] ? 5'h1f : blue[7:3]};
         logic unused_bits;
         assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
-        assign write_color = state == BLEND_WRITE ? blended : (state == DEPTH_TEST || fast_pending) ? source_argb :
-                             {8'hff, color[15:11], color[15:13],
-                              color[10:5], color[10:9], color[4:0], color[4:2]};
+        assign write_color = state == BLEND_WRITE ? blended : source_argb;
         assign source_factor = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
         assign destination_factor = 9'd256 - source_factor;
 
@@ -111,6 +110,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
             end
         end
     end else begin : opaque_only
+        logic [15:0] color;
+        always_ff @(posedge clk) if (accepted) color <= cmd_color;
         logic unused;
         assign tag_data = 0;
         assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, dither};
@@ -146,7 +147,6 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
             case (state)
                 IDLE: if (accepted) begin
                     address <= cmd_op == CLEAR_TILE ? 10'b0 : {cmd_y, cmd_x};
-                    color <= cmd_color;
                     base_depth <= cmd_depth;
                     depth_equal <= cmd_depth_equal;
                     dx <= cmd_dx;

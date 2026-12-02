@@ -7,6 +7,7 @@ module fes_holly_opaque_tb;
     logic [1:0] cmd_op;
     logic [4:0] cmd_x, cmd_y;
     logic [15:0] cmd_color, pixel_color;
+    wire [31:0] clear_argb = 0;
     logic [31:0] clear_depth, pixel_depth;
     logic cmd_depth_equal = 0;
     logic signed [2:0][25:0] tri_x, tri_y;
