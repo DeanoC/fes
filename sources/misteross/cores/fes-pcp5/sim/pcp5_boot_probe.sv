@@ -5,6 +5,16 @@ module pcp5_boot_probe (
     output wire [31:0] fetch_addr, eflags, cr0,
     output wire [15:0] cs,
     output wire flat_active,stopped,mmio_valid,
+    output wire mmio_write,mmio_ready,mmio_rvalid,
+    output wire [17:0] mmio_addr,
+    output wire [3:0] mmio_be,
+    output wire [31:0] mmio_wdata,mmio_rdata,
+    output wire [28:0] p1_address,
+    output wire [7:0] p1_burstcount,p1_byteenable,
+    output wire p1_read,p1_write,
+    output wire [63:0] p1_writedata,
+    input wire p1_waitrequest,p1_readdatavalid,
+    input wire [63:0] p1_readdata,
     output wire [1:0] retire_count,stop_reason,
     input wire [2:0] debug_reg,
     output wire [31:0] debug_data,
@@ -50,15 +60,14 @@ module pcp5_boot_probe (
         .disk_valid,.disk_write(),.disk_address(),.disk_wdata(),.disk_ready(1'b0),.disk_rvalid(1'b0),.disk_rdata(64'd0),
         .dirty_index(7'd0),.dirty_word(),.frozen(1'b0),.dirty_clear(1'b0),.dirty_clearing(),.writer_busy(),.fenced(),.written()
     );
-    // This differential POST fixture exercises the VGA register interface.
-    // The full board simulation separately supplies scanout, capture and VRAM.
+    // CPU memory and indexed I/O use the same VGA registers and VRAM as the board.
     pc386_vga graphics (
         .clk,.reset,.io_valid(vga_valid),.io_write(device_write),.io_port(device_port),.io_wdata(device_wdata[7:0]),
         .io_done(vga_done),.io_rdata(vga_data),
-        .mem_valid(1'b0),.mem_write(1'b0),.mem_address(15'd0),.mem_byteenable(4'd0),.mem_wdata(32'd0),
-        .mem_ready(),.mem_rvalid(),.mem_rdata(),
-        .p1_address(),.p1_burstcount(),.p1_read(),.p1_write(),.p1_writedata(),.p1_byteenable(),
-        .p1_waitrequest(1'b1),.p1_readdata(64'd0),.p1_readdatavalid(1'b0),
+        .mem_valid(mmio_valid),.mem_write(mmio_write),.mem_address(mmio_addr[14:0]),
+        .mem_byteenable(mmio_be),.mem_wdata(mmio_wdata),.mem_ready(mmio_ready),.mem_rvalid(mmio_rvalid),.mem_rdata(mmio_rdata),
+        .p1_address,.p1_burstcount,.p1_read,.p1_write,.p1_writedata,.p1_byteenable,
+        .p1_waitrequest,.p1_readdata,.p1_readdatavalid,
         .cap_address(),.cap_burstcount(),.cap_write(),.cap_writedata(),.cap_waitrequest(1'b1),
         .frame_buffer(),.frame_width(),.frame_height(),.frame_sequence(),.present_buffer(2'd0),
         .frame_start(),.frame_done(),.start_latched(),.frame_count(),.scanout_underflows(),.capture_drops()
@@ -80,8 +89,7 @@ module pcp5_boot_probe (
         .inta_req(),.inta_ack(1'b0),.inta_vector(8'd0),.last_vector(),
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata(device_data),
         .dma_valid(1'b0),.dma_write(1'b0),.dma_addr(24'd0),.dma_wdata(8'd0),.dma_done(),.dma_rdata(),
-        .mmio_valid,.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),
-        .mmio_ready(1'b0),.mmio_rvalid(1'b0),.mmio_rdata(32'd0),
+        .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .pc(fetch_addr),.eip(),.cr0,.eflags,.cs,.debug_reg,.debug_data,.stopped,.flat_active,.stop_reason,.retire_count
     );

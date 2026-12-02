@@ -2,6 +2,7 @@
 // real scalar/U-V system top and the CPU-level-5 Pentium reference.
 #include "Vpcp5_boot_probe.h"
 #include "i386_oracle.h"
+#include "bochs5_boot_video.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -34,14 +35,35 @@ public:
     PageMemory ram{1024*1024};
     std::vector<Io> io;
     const std::vector<Io>* observed=nullptr;
+    std::unique_ptr<pc386::VgaReference> video;
+    std::vector<VideoByte> video_bytes;
+    bool video_address(uint32_t addr) const { return video && addr>=0xa0000 && addr<0xc0000; }
     static unsigned offset(uint32_t addr) {
         if (addr>=0xffff0000) addr=0xf0000+(addr&65535);
         if (addr>=1024*1024) throw std::runtime_error("unmapped BIOS fixture address");
         return addr;
     }
-    uint8_t *page(uint32_t addr, bool) override { return ram.data()+(offset(addr)&~4095u); }
-    void read(uint32_t addr,unsigned n,uint8_t* data) override { std::copy_n(ram.data()+offset(addr),n,data); }
-    void write(uint32_t addr,unsigned n,const uint8_t* data) override { std::copy_n(data,n,ram.data()+offset(addr)); }
+    bool video_rom(uint32_t addr) const { return video && addr>=0xc0000 && addr<0xc8000; }
+    uint8_t *page(uint32_t addr, bool write) override {
+        if (video_address(addr) || (write && video_rom(addr))) return nullptr;
+        return ram.data()+(offset(addr)&~4095u);
+    }
+    void read(uint32_t addr,unsigned n,uint8_t* data) override {
+        for (unsigned i=0;i<n;++i) {
+            require(video_address(addr+i),"unexpected unmapped physical read");
+            data[i]=video->mem_read(addr+i);
+            video_bytes.push_back({addr+i,data[i],false});
+        }
+    }
+    void write(uint32_t addr,unsigned n,const uint8_t* data) override {
+        for (unsigned i=0;i<n;++i) {
+            // The AT decoder accepts and discards ROM writes.
+            if (video_rom(addr+i)) continue;
+            require(video_address(addr+i),"unexpected unmapped physical write");
+            video->mem_write(addr+i,data[i]);
+            video_bytes.push_back({addr+i,data[i],true});
+        }
+    }
     uint8_t read_port(unsigned port) const {
         if ((port>=0xe8 && port<=0xeb) || (port>=0x5550 && port<=0x5553)) return uint8_t(port*53+7);
         if (port==0x71) return 0; // cold CMOS fixture
@@ -65,9 +87,15 @@ public:
         } else {
             for (unsigned i=0;i<length;i++) v |= uint32_t(read_port(uint16_t(port+i)))<<(i*8);
         }
+        // Port data comes from the real RTL controller. Advance the independent
+        // VGA's indexed/DAC/attribute state for each physical ISA byte cycle.
+        if (video) for (unsigned i=0;i<length;++i)
+            if (video->claims(uint16_t(port+i))) (void)video->in(uint16_t(port+i));
         io.push_back({port,false,v,length}); return v;
     }
     void out(uint16_t port,unsigned length,uint32_t val) override {
+        if (video) for (unsigned i=0;i<length;++i)
+            if (video->claims(uint16_t(port+i))) video->out(uint16_t(port+i),uint8_t(val>>(8*i)));
         io.push_back({port,true,val,length});
     }
     uint8_t interrupt_acknowledge() override { throw std::runtime_error("unexpected external interrupt"); }
@@ -255,7 +283,7 @@ Bytes protected_fixture() {
     return rom;
 }
 
-enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags, MemoryMov, IncDecReg, IncDecMem, ShiftCl, PortIo, UnsupportedIo, Lods, UnsupportedLods, NearTransfers };
+enum class Fixture { Post, VgaPost, VgaMemory, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags, MemoryMov, IncDecReg, IncDecMem, ShiftCl, PortIo, UnsupportedIo, Lods, UnsupportedLods, NearTransfers };
 Bytes reset_fixture(const Bytes &program) {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0,0,0,0xf0};
@@ -564,6 +592,25 @@ Bytes port_io_fixture() {
     return reset_fixture(code);
 }
 
+Bytes video_memory_fixture() {
+    Bytes code;
+    auto indexed=[&](unsigned port,unsigned index,unsigned value) {
+        code.insert(code.end(),{0xba,uint8_t(port),uint8_t(port>>8),0xb8,uint8_t(index),uint8_t(value),0xef});
+    };
+    indexed(0x3c4,2,3); indexed(0x3c4,4,2); // character and attribute planes, odd/even
+    indexed(0x3ce,4,0); indexed(0x3ce,5,0x10); indexed(0x3ce,6,0x0e); indexed(0x3ce,8,0xff);
+    code.insert(code.end(),{
+        0xb8,0,0xb8,0x8e,0xd8,                       // DS=B800h
+        0xc7,0x06,0,0,0x41,0x1f,                     // text cell 0
+        0xc7,0x06,2,0,0x42,0x2e,                     // text cell 1
+        0x66,0xa1,0,0,                               // EAX reads both cells
+        0xb9,0,0xc0,0x8e,0xc1,                       // ES=C000h
+        0x26,0xc7,0x06,0,0,0x12,0x34,                // CPU write to option ROM
+        0x26,0x8b,0x1e,0,0,                          // BX reads the real 55 AA signature
+        0xf4});
+    return reset_fixture(code);
+}
+
 void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga) {
     std::memset(bus.ram.data(),0,bus.ram.size());
     bus.io.clear();
@@ -579,7 +626,7 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
         for (unsigned i=0x53000;i<0x60000;i++) bus.ram[i]=uint8_t((i>>7)^i);
         bus.ram[0xffff4]=0x50; // reset JMP 5000:0000
     }
-    if (fixture==Fixture::VgaPost) std::copy(vga.begin(),vga.end(),bus.ram.data()+0xc0000);
+    if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) std::copy(vga.begin(),vga.end(),bus.ram.data()+0xc0000);
     if (fixture==Fixture::NestedInterrupts) {
         const Bytes outer={0x20,0x01,0xff,0xef}; // EFFF:0120 aliases F000:0110
         const Bytes inner={0x00,0,0x00,0xf1};
@@ -609,6 +656,7 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
 
 struct Counts {
     unsigned cl_shifts=0, port_ops=0, device_cycles=0, lods=0;
+    unsigned vga_write_bytes=0, vga_read_bytes=0;
     unsigned instructions=0, memory_moves=0, incdec=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0, push_all=0, pop_all=0, memory_alu=0, checksum_bytes=0, far_calls=0, far_returns=0, vga_ops=0, immediate_pushes=0;
     unsigned implicit[3][2][2]{}; // width, signedness, CF
     uint32_t stop=0;
@@ -618,6 +666,10 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     const bool pm=fixture==Fixture::Protected;
     BusModel dutbus;
     refbus.observed=&dutbus.io;
+    refbus.video.reset();
+    if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) refbus.video=pc386::make_vga_reference();
+    refbus.video_bytes.clear();
+    BootVideo video;
     boot_image(refbus,rom,fixture,vga);
     boot_image(dutbus,rom,fixture,vga);
     if (near) { seed_near_memory(refbus,*near); seed_near_memory(dutbus,*near); }
@@ -631,10 +683,11 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     ref.invalidate(0xffff0000,65536);
     Vpcp5_boot_probe dut;
     dut.reset=1; dut.clk=0; dut.pair_enable=1;
+    dut.p1_waitrequest=1; dut.p1_readdatavalid=0; dut.p1_readdata=0;
     dut.av_wait=0; dut.av_rvalid=0; dut.io_ready=0; dut.eval();
     dut.clk=1; dut.eval(); dut.clk=0; dut.reset=0; dut.eval();
     Counts c;
-    bool entered_flat=false, cleared_bda=false;
+    bool entered_flat=false, cleared_bda=false, first_clear=false, font_copy=false, bios_stack32=false;
     uint32_t flags_mask=fixture==Fixture::StackFlags ? 0x247fd7 : 0x7fd7;
     std::vector<unsigned> written;
     size_t verified_io=0;
@@ -651,10 +704,27 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         dut.av_wait=near ? tick%8!=7 : tick%5==1; dut.av_rvalid=return_tick && return_tick==tick;
         for (unsigned i=0;i<4;++i) dut.av_rdata[i]=line[i];
         dut.io_ready=tick%7!=3;
+        if (refbus.video) video.drive(dut,tick);
         dut.eval();
-        if (dut.mmio_valid) {
-            // Scanout and video memory live in the full motherboard model.
-            // Stop at the first text clear, before the probe accepts a write.
+        if (dut.mmio_valid) require(bool(refbus.video),"unexpected video memory request");
+        if (fixture==Fixture::Post && address==0xf0112 && !bios_stack32) {
+            const bool ata_read=std::any_of(dutbus.io.begin(),dutbus.io.end(),[](const Io &io) {
+                return !io.write && io.port==0x1f2 && io.length==1;
+            });
+            require(ata_read && cleared_bda && !entered_flat && c.interrupts==57 && c.irets==57 &&
+                    c.cl_shifts==20 && dutbus.ram[address]==0x66 && dutbus.ram[address+1]==0x51,
+                    "headless POST missed PUSH ECX after its ATA task-file probe");
+            bios_stack32=true;
+        }
+        if (fixture==Fixture::VgaPost && address==0xc68e0 && !font_copy) {
+            const auto state=ref.get_state();
+            require(first_clear && video.writes==32768 && state.seg[SEG_CS].base+state.eip==address &&
+                    dutbus.ram[address]==0xf3 && dutbus.ram[address+1]==0xa4,
+                    "firmware did not reach its font copy after clearing the text aperture");
+            font_copy=true;
+        }
+        if (fixture==Fixture::VgaPost && dut.mmio_valid && !first_clear) {
+            // Verify the architectural state at the first real text write.
             const State s=ref.get_state();
             c.stop=dut.fetch_addr;
             const bool vga_write=std::any_of(dutbus.io.begin(),dutbus.io.end(),[](const Io &io) {
@@ -669,8 +739,9 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                     c.vga_ops==4274 && c.lods==192 && c.cl_shifts==8 && c.checksum_bytes==vga.size() &&
                     dutbus.ram[0x40]==0x22 && dutbus.ram[0x41]==1 && dutbus.ram[0x42]==0 && dutbus.ram[0x43]==0xc0,
                     "VGA option ROM did not reach its first B800:0000 REP STOSW text clear");
-            return c;
+            first_clear=true;
         }
+        video.observe(dut);
         require(!dut.disk_valid,"disk image request beyond differential probe");
         const unsigned io_bytes=1u<<dut.io_size;
         const Io request={dut.io_port,bool(dut.io_write),dut.io_wdata,io_bytes};
@@ -872,6 +943,8 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 require(dutbus.io[verified_io]==refbus.io[verified_io],"boot I/O differs");
                 ++verified_io;
             }
+            require(video.cpu_bytes==refbus.video_bytes,"RTL and Bochs VGA CPU accesses differ");
+            video.cpu_bytes.clear(); refbus.video_bytes.clear();
             for (unsigned a:written) require(dutbus.ram[a]==refbus.ram[a],"boot memory write differs");
             if (!pm && !cleared_bda && address==0xfe0cc)
                 cleared_bda=std::all_of(dutbus.ram.data()+0x400,dutbus.ram.data()+0x500,
@@ -966,7 +1039,26 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 return c;
             }
             require(dut.stop_reason==1,"unexpected fault before capability stop");
-            if (fixture==Fixture::NestedInterrupts) {
+            if (refbus.video) {
+                const auto state=ref.get_state();
+                require(c.stop==state.seg[SEG_CS].base+state.eip && refbus.video_bytes.empty() && video.cpu_bytes.empty(),
+                        "VGA fixture stopped with a partial transaction");
+                if (fixture==Fixture::VgaPost) {
+                    require(font_copy,"VGA POST stopped before the font copy checkpoint");
+                } else {
+                    require(dutbus.ram[c.stop]==0xf4 && state.gpr[REG_EAX]==0x2e421f41 &&
+                            uint16_t(state.gpr[REG_EBX])==0xaa55 && video.writes==4 && video.reads==4,
+                            "VGA text readback, plane enables, or ROM write protection differs");
+                }
+                // Let buffered writes drain after the CPU stopped, then compare every plane.
+                for (unsigned n=1;n<=4096;++n) {
+                    video.drive(dut,tick+n); dut.clk=1; dut.eval(); dut.clk=0; dut.eval();
+                }
+                video.check_planes(*refbus.video);
+                c.vga_write_bytes=video.writes; c.vga_read_bytes=video.reads;
+                if (fixture==Fixture::VgaPost) std::fprintf(stderr,"VGA POST stop %08x bytes %02x %02x %02x after %u retired, %u video writes, %u reads\n",
+                             c.stop,dutbus.ram[c.stop],dutbus.ram[c.stop+1],dutbus.ram[c.stop+2],c.instructions,video.writes,video.reads);
+            } else if (fixture==Fixture::NestedInterrupts) {
                 const State end=ref.get_state();
                 require(c.interrupts==2 && c.irets==3 && c.stop==0xf0022 && end.gpr[0]==0x135b &&
                         end.gpr[4]==0xabcd0002 && (end.eflags&0xf03)==0xf03,
@@ -1027,15 +1119,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                     for (const auto &sign:width)
                         require(sign[0] && sign[1],"implicit multiply missed a CF/OF outcome");
             } else {
-                // This is an explicit capability boundary. Extending the scalar
-                // instruction set must advance its recorded stop and regression.
-                const bool ata_read=std::any_of(dutbus.io.begin(),dutbus.io.end(),[](const Io &io) {
-                    return !io.write && io.port==0x1f2 && io.length==1;
-                });
-                require(fixture==Fixture::Post && ata_read && !entered_flat && c.interrupts==57 &&
-                        c.irets==57 && c.cl_shifts==20 && c.stop==0xf0112 &&
-                        dutbus.ram[c.stop]==0x66 && dutbus.ram[c.stop+1]==0x51,
-                        "headless POST did not reach PUSH ECX after reading its ATA task file");
+                require(fixture==Fixture::Post && bios_stack32,"headless POST stopped before the ATA probe");
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
             }
@@ -1230,17 +1314,18 @@ int main(int argc,char **argv) {
         Counts stack=run(*ref,refbus,register_stack_fixture(),Fixture::AllRegisters);
         Counts nested=run(*ref,refbus,interrupt_fixture(),Fixture::NestedInterrupts);
         Counts firmware=run(*ref,refbus,rom,Fixture::Post);
+        Counts video_memory=run(*ref,refbus,video_memory_fixture(),Fixture::VgaMemory,0,vga);
         Counts optionrom=run(*ref,refbus,rom,Fixture::VgaPost,0,vga);
         Counts pm=run(*ref,refbus,protected_fixture(),Fixture::Protected);
         std::printf("{\"status\":\"pass\",\"near_indirect_taken\":%u,\"near_indirect_faults\":%u,\"near_address_override_stops\":%u,\"firmware_retirements\":%u,\"firmware_ddr_write_beats\":%u,"
                     "\"firmware_next_physical\":\"%08x\",\"firmware_software_interrupts\":%u,\"firmware_irets\":%u,"
                     "\"vga_post_retirements\":%u,\"vga_post_next_physical\":\"%08x\","
-                    "\"vga_instructions\":%u,\"far_calls\":%u,\"far_returns\":%u,\"immediate_push_forms\":%u,\"far_stack_limit_cases\":5,\"stack_flag_forms\":4,\"stack_flag_limit_cases\":4,"
+                    "\"vga_text_readback_bytes\":%u,\"vga_write_bytes\":%u,\"vga_read_bytes\":%u,\"vga_instructions\":%u,\"far_calls\":%u,\"far_returns\":%u,\"immediate_push_forms\":%u,\"far_stack_limit_cases\":5,\"stack_flag_forms\":4,\"stack_flag_limit_cases\":4,"
                     "\"nested_interrupts\":%u,\"nested_irets\":%u,\"stack_limit_cases\":6,\"ivt_overlap_cases\":1,"
                     "\"incdec_register_cases\":%u,\"incdec_memory_cases\":%u,\"incdec_limit_cases\":%u,\"memory_mov_forms\":%u,\"memory_mov_limit_cases\":%u,\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,\"register_memory_alu\":%u,"
                     "\"vga_post_lods\":%u,\"lods_forms\":%u,\"lods_limit_faults\":%u,\"port_io_instructions\":%u,\"port_io_device_cycles\":%u,\"cl_register_shifts\":%u,\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":4,\"masked_alu_cases\":1,\"vga_checksum_bytes\":%u,\"flat_pairs\":%u}\n",
                     near_taken,near_faults,near_unsupported,firmware.instructions,firmware.stores,firmware.stop,firmware.interrupts,firmware.irets,
-                    optionrom.instructions,optionrom.stop,optionrom.vga_ops,far.far_calls,far.far_returns,far.immediate_pushes,
+                    optionrom.instructions,optionrom.stop,video_memory.vga_read_bytes,optionrom.vga_write_bytes,optionrom.vga_read_bytes,optionrom.vga_ops,far.far_calls,far.far_returns,far.immediate_pushes,
                     nested.interrupts,nested.irets,
                     incdec_regs,incdec_memory,incdec_faults,memory_moves,mov_faults,pm.instructions,pm.multiplies,pm.memory_compares,pm.memory_alu,optionrom.lods,loads.lods,lods_faults,port_io.port_ops,port_io.device_cycles,cl_shifts,stack.push_all,stack.pop_all,optionrom.checksum_bytes,pm.pairs);
     } catch (const std::exception &error) {

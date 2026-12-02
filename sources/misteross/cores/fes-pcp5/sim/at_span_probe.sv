@@ -19,6 +19,9 @@ module at_span_probe(
     pcp5_boot_probe boot (
         .clk,.reset,.pair_enable,.fetch_addr(pc),.eflags,.cr0(),.cs(),.flat_active,
         .stopped,.mmio_valid,.retire_count,.stop_reason,.debug_reg,.debug_data,
+        .mmio_write(),.mmio_ready(),.mmio_rvalid(),.mmio_addr(),.mmio_be(),.mmio_wdata(),.mmio_rdata(),
+        .p1_address(),.p1_burstcount(),.p1_read(),.p1_write(),.p1_writedata(),.p1_byteenable(),
+        .p1_waitrequest(1'b1),.p1_readdatavalid(1'b0),.p1_readdata(64'd0),
         .av_read,.av_write,.av_address,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .io_valid,.io_write(),.io_accepted(),.io_port(),.io_size(),.io_wdata(),.device_data(),
         .device_access(),.device_write(),.device_word(),.disk_valid(),.device_port(),.device_wdata(),
