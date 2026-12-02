@@ -28,6 +28,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.quartus_tools import load_quartus_lock, locate_quartus
+from scripts.ramtest_sdram_window import DECLARED_FLIGHT_NS, T_AC_NS, T_IH_NS, T_IS_NS, T_OH_NS
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "build/fes-ramtest-quartus-100/project"
@@ -35,19 +36,15 @@ TCL = ROOT / "scripts/ramtest_board_timing.tcl"
 TOP = ROOT / "cores/fes-ramtest/rtl/top.v"
 QUARTUS_LOCK = "cores/fes-ramtest/quartus.lock"
 
-# 100 MHz, CAS latency 2, the de10-addon composite (parts.toml; Etron
-# EM63B165TS Rev. 2.4 and Alliance AS4C32M16SB Rev. 1.4, Table 16, -6/-7).
+# 100 MHz, CAS latency 2. The chip window and declared flights are in
+# scripts/ramtest_sdram_window.py, shared with the producer's read-hold gate.
 CLK_PS = 10000
 CAS = 2
-T_AC_NS, T_OH_NS, T_IS_NS, T_IH_NS = 6.0, 2.5, 1.5, 0.8
 # Paths each group must time: 16 DQ reads, 16 write data, 16 write
 # enables, 21 command/address pins (A[12:0], BA[1:0], CKE, nRAS, nCAS, nWE,
 # DQML, DQMH) and nCS.
 EXPECTED_PATHS = {"read": 16, "write_data": 16, "write_oe": 16, "command": 21, "ncs": 1}
 GROUPS = tuple(EXPECTED_PATHS)
-# Declared flight per leg (clock, out, return), ns: C + R of 0.2 to 1.4 ns,
-# as Deano set it for #2451 slice 1 (30 November 2026). Not measured.
-DECLARED_FLIGHT_NS = (0.1, 0.7)
 CORNERS = 4
 PORT_ROW = re.compile(r"^; ([A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?)\s*; No (?:input|output) delay", re.M)
 
