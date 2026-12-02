@@ -1,5 +1,6 @@
 """Replay the P5 Quake disk under a Pentium QEMU/ISA VGA/SB2 reference."""
 import argparse
+from collections import Counter
 import array
 import json
 import re
@@ -38,9 +39,11 @@ def wave_windows(path, start, end):
                 'loud_windows':loud}
 
 
-def tool_inputs(args, plugin_source, plugin):
+def tool_inputs(args, plugin_source, plugin, profile=False):
     inputs = [args.qemu, args.rom_dir/'bios.bin', args.rom_dir/'vgabios-stdvga.bin',
               args.header_dir/'qemu-plugin.h', plugin_source, plugin]
+    if profile:
+        inputs.extend((plugin_source.with_name('quake_workload.c'), plugin.with_name('workload.so')))
     hashes = {p.name:fixture.sha(p) for p in inputs}
     lock = json.loads(fixture.REFERENCE.read_text())
     expected = ((args.qemu.name, 'qemu_sha256'), ('bios.bin','system_bios_sha256'),
@@ -65,7 +68,10 @@ def reference(args):
     plugin = out/'frames.so'
     glib = subprocess.check_output(['pkg-config','--cflags','glib-2.0'],text=True).split()
     subprocess.run(['cc','-shared','-fPIC','-O2','-I',args.header_dir,*glib,plugin_source,'-o',plugin],check=True)
-    (out/'inputs.json').write_text(json.dumps(tool_inputs(args,plugin_source,plugin),indent=2)+'\n')
+    if args.workload_profile:
+        subprocess.run(['cc','-shared','-fPIC','-O2','-I',args.header_dir,*glib,
+                        plugin_source.with_name('quake_workload.c'),'-o',out/'workload.so'],check=True)
+    (out/'inputs.json').write_text(json.dumps(tool_inputs(args,plugin_source,plugin,args.workload_profile),indent=2)+'\n')
     bios, vga = args.rom_dir/'bios.bin', args.rom_dir/'vgabios-stdvga.bin'
     cylinders, heads, sectors = media['geometry']
     cmd = [str(args.qemu),'-L',str(args.rom_dir),'-machine','pc,hpet=off','-accel','tcg',
@@ -77,6 +83,8 @@ def reference(args):
            '-chardev',f'file,id=debug,path={out}/debug.log','-device','isa-debugcon,iobase=0xe9,chardev=debug',
            '-no-reboot','-nic','none','-boot','c','-rtc','base=1996-01-01T12:00:00,clock=vm',
            '-qmp','stdio','-S','-plugin',f'{plugin},out={trace},wav={wav}']
+    if args.workload_profile:
+        cmd += ['-plugin',f'{out}/workload.so,out={out}/workload.txt']
     (out/'command.json').write_text(json.dumps(cmd,indent=2)+'\n')
     with (out/'stderr').open('w') as err, subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                                                            stderr=err,text=True) as proc:
@@ -137,6 +145,27 @@ def reference(args):
     return assess(args, out)
 
 
+def workload_counts(path):
+    lines = path.read_text().splitlines()
+    if not lines or lines[-1] != 'gates 971' or not lines[0].startswith('interval '):
+        raise ValueError('original frame gates missing from workload counters')
+    text_count, other_count, rep_count = map(int, lines[0].split()[1:])
+    forms, mnemonics = set(), Counter()
+    for line in lines[1:-1]:
+        kind, escape, modrm, number, mnemonic = line.split()
+        key = (int(escape,16), int(modrm,16))
+        count = int(number)
+        if kind != 'form' or key in forms or not (0xd8 <= key[0] <= 0xdf and 0 <= key[1] <= 255) or count <= 0:
+            raise ValueError('invalid x87 form counter')
+        forms.add(key)
+        mnemonics[mnemonic] += count
+    if not (0 < mnemonics.total() <= text_count and 0 <= rep_count <= text_count and other_count >= 0):
+        raise ValueError('invalid workload instruction totals')
+    return {'coff_text_callbacks':text_count,'other_callbacks':other_count,
+            'rep_string_callbacks_in_text':rep_count,'x87_callbacks_in_text':mnemonics.total(),
+            'x87_mnemonics':dict(mnemonics.most_common())}
+
+
 def assess(args, out):
     source = args.fixture/'boot.img'
     media = json.loads((out/'fixture.json').read_text())
@@ -144,7 +173,11 @@ def assess(args, out):
     disk, wav, trace = out/'saved.img', out/'audio.wav', out/'frames.txt'
     bios, vga = args.rom_dir/'bios.bin', args.rom_dir/'vgabios-stdvga.bin'
     plugin_source = Path(__file__).with_name('quake_frame_trace.c')
-    if json.loads((out/'inputs.json').read_text())!=tool_inputs(args,plugin_source,out/'frames.so'):
+    inputs = json.loads((out/'inputs.json').read_text())
+    profile = 'quake_workload.c' in inputs
+    if args.workload_profile and not profile:
+        raise ValueError('retained run is missing the requested workload profiler')
+    if inputs!=tool_inputs(args,plugin_source,out/'frames.so',profile):
         raise ValueError('reference executable, observer, or firmware differs from the launch')
     raw = board.qconsole(disk)
     (out/'qconsole.log').write_bytes(raw)
@@ -169,8 +202,13 @@ def assess(args, out):
     artifacts = {p.name:fixture.sha(p) for p in (args.qemu,bios,vga,args.header_dir/'qemu-plugin.h',
                  plugin_source,out/'frames.so',source,out/'fixture.json',trace,out/'guest.regs',out/'bda.txt',out/'score.ppm',
                  wav,out/'qconsole.log',disk,out/'command.json')}
-    return {'classification':'QEMU host reference','hardware_acceptance':False,'fpga_fps':None,'guest':score,
+    result = {'classification':'QEMU host reference','hardware_acceptance':False,'fpga_fps':None,'guest':score,
             'game_context':context,'gate_count':len(gates),'message_count':len(events)-len(gates),'audio':samples,'sha256':artifacts}
+    if profile:
+        result['workload'] = workload_counts(out/'workload.txt')
+        artifacts.update({p.name:fixture.sha(p) for p in (
+            plugin_source.with_name('quake_workload.c'),out/'workload.so',out/'workload.txt')})
+    return result
 
 
 if __name__=='__main__':
@@ -181,6 +219,8 @@ if __name__=='__main__':
     parser.add_argument('--rom-dir',type=Path,required=True)
     parser.add_argument('--header-dir',type=Path,required=True)
     parser.add_argument('--timeout',type=float,default=240)
+    parser.add_argument('--workload-profile',action='store_true',
+                        help='count instructions and x87 forms between the original timedemo frame gates')
     parser.add_argument('--readback',action='store_true',help='verify the retained run and FAT/WAV output')
     args=parser.parse_args()
     result=assess(args,args.out) if args.readback else reference(args)

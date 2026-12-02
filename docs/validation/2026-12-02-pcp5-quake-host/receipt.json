@@ -573,7 +573,22 @@
       "raw_scoreboard_sha256": "4af24e0864ecba51f5de5e1e7685939284be3af1b7c177703ebae31f7577c3e0",
       "reference_result_sha256": "04ddfbf935e20f049f4cd1eefe57742c2d722ef04c02f64fce72875e9ac00e1e",
       "plugin_source_sha256": "33b1d8be3bb176d7ee9ccebd2a240748d1a4046b8fda3e11860f4e4f93aba5bd",
-      "plugin_sha256": "1ad6673d45ed1e4f139e78a056f09732d72b137a7f21d971f2931e7d5f4b6ded"
+      "plugin_sha256": "1ad6673d45ed1e4f139e78a056f09732d72b137a7f21d971f2931e7d5f4b6ded",
+      "independent_replay_with_committed_profiler": {
+        "fixture_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+        "original_game_scored_frames": 969,
+        "verified_frame_gates": 971,
+        "verified_messages": 975,
+        "coff_text_callbacks": 2548062531,
+        "other_callbacks": 43998497,
+        "rep_string_callbacks_in_text": 2758693,
+        "x87_callbacks_in_text": 411301010,
+        "fxch_callbacks": 79555705,
+        "observed_stream_callbacks_per_available_clock": 0.870793,
+        "source_sha256": "9397a03a6a01f576e7bafb3f7298427754430057503c4031478afbc2a140c0ff",
+        "raw_profile_sha256": "9b57bec03ed242faf39a66cafb1ce85dc0826cec2151580dada75876aa5b8c84",
+        "result_sha256": "40b46894388307017d0efed6e3bdba91d05e80f536ba931537507ac20c0657e2"
+      }
     }
   },
   "p5_rtl": [

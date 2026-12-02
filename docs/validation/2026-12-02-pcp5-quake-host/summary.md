@@ -27,7 +27,7 @@ The first original game x87 instruction is FNINIT at 00A4:5256C. At that instruc
 
 A separate QEMU trace counted 411,321,579 x87 instruction callbacks inside the original COFF text section between the first and last timedemo gates, approximately 424,000 per scored frame. FXCH accounted for 79.56 million (19.3%), followed by FMUL m32real at 52.18 million, FLD m32real at 47.96 million, and FADDP at 37.63 million. These counts include retried instructions. They describe the guest workload, while P5 issue rate and wall-clock FPS require a P5 run.
 
-At 61.438 MHz, 20 FPS allows about 3.072 million board clocks per scored frame. A separate full run counted 2.541 billion original text instruction callbacks and 66.164 million callbacks elsewhere across the same game gates. Executing that stream in the target time would require about **0.876 callbacks per board clock**, including software-running time outside Quake. Quake text alone accounts for 0.854. IRQ timing, retries and REP-string handling can change the instruction stream between the reference and the P5.
+At 61.438 MHz, 20 FPS allows about 3.072 million board clocks per scored frame. A separate full run counted 2.541 billion original text instruction callbacks and 66.164 million callbacks elsewhere across the same game gates. Executing that stream in the target time would require about **0.876 callbacks per board clock**, including software-running time outside Quake. Quake text alone accounts for 0.854. A second full run with the checked-in profiler yielded 0.871 callbacks per clock and 411.30 million x87 callbacks. IRQ timing, retries and REP-string handling can change the instruction stream between the reference and the P5.
 
 ## Reproduce
 
@@ -43,6 +43,8 @@ python3 "$sim/quake_qemu.py" "$RUN/fixture" "$RUN/reference" \
   --qemu "$QEMU" --header-dir "$QEMU_HEADERS" --rom-dir "$ROMS"
 python3 "$sim/test_quake_run.py"
 ```
+
+Add `--workload-profile` to the QEMU invocation to record original text, other instruction, REP-string and x87 form counts between gates 0 and 970. The retained `workload.txt` stores encoding counts and `result.json` groups the x87 counts by mnemonic. A normal `--readback` also verifies profiled runs.
 
 Omit `--ring0` to select the game's original CWSDPMI. Replace `--boot-base` with `--kernel-disk` to retain the Games driver configuration, or omit both options to retain its kernel and full boot stack. Repeat from the same SHA-256-identified `fixture/boot.img`, seed and model build for deterministic RTL replay. Each run directory contains the actual invocation, guest-written disk, extracted QCONSOLE.LOG, machine log and result. The QEMU runner supports `--readback` against the retained output. The actual control registers, paging, segment and mode values can be inspected in its `guest.regs` and `bda.txt`.
 

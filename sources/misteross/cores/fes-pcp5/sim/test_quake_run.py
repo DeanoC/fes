@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from quake_disk import HZ
+from quake_qemu import workload_counts
 from quake_run import checked_context, checked_score, measured_demo, stopped_fetch
 
 
@@ -59,6 +60,20 @@ class QuakeResult(unittest.TestCase):
         self.assertEqual(checked_context(regs,'CWSDPR0')['cpl'],0)
         for context,host in ((None,'CWSDPR0'),(regs,'CWSDPMI'),({**regs,'cr0':'11'},'CWSDPR0')):
             with self.subTest(context=context,host=host),self.assertRaises(ValueError): checked_context(context,host)
+
+    def test_reference_workload_interval(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'workload.txt'
+            valid = 'interval 100 15 3\nform d9 c9 7 fxch\nform d9 ca 5 fxch\ngates 971\n'
+            path.write_text(valid)
+            self.assertEqual(workload_counts(path), {
+                'coff_text_callbacks':100,'other_callbacks':15,'rep_string_callbacks_in_text':3,
+                'x87_callbacks_in_text':12,'x87_mnemonics':{'fxch':12}})
+            for invalid in (valid.replace('gates 971','gates 970'), valid.replace('d9 ca','d9 c9'),
+                            valid.replace('interval 100','interval 10')):
+                path.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    workload_counts(path)
 
     def test_extra_score(self):
         with self.assertRaises(ValueError):
