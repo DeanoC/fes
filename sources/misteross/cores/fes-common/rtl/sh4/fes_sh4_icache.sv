@@ -57,8 +57,10 @@ module fes_sh4_icache (
     assign array_update = state == ARRAY_ACCESS && array_write;
     assign array_word_write = array_update && array_data;
     assign array_tag_write = array_update && !array_data && !array_assoc;
-    assign start_ram_read = start_array || (start_lookup && cacheable);
-    assign ram_read_addr = start_array ? array_address : {lookup_index, lookup_pc[4:2]};
+    // The RAM reads are local. A flush discards their results by keeping
+    // the state machine out of CHECK and ARRAY_ACCESS on that edge.
+    assign start_ram_read = state == LOOKUP && (array_request || (lookup && !lookup_pc[0] && cacheable));
+    assign ram_read_addr = array_request ? array_address : {lookup_index, lookup_pc[4:2]};
     assign ram_write_addr = array_word_write ? array_address : {index, fill_word};
     assign tag_read_addr = ram_read_addr[10:3];
     assign tag_write_addr = array_tag_write ? array_address[12:5] : index;

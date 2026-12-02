@@ -152,7 +152,7 @@ module fes_sh4 #(
     logic [31:0] fetch_pc, fetch_read_addr;
     logic [15:0] fetch_instruction;
     logic fetch_valid, fetch_consume, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
-    logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, store_accepted;
+    logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
     logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response;
     logic [31:0] data_read_word, data_bus_addr, data_bus_wdata;
     logic [3:0] data_bus_wstrb;
@@ -606,6 +606,18 @@ module fes_sh4 #(
             ubc_slot_eligible <= decoded inside {JMP, CALL, RETURN_OP, BR, BSR, BRAF, BSRF, BTS, BFS};
         end
     end
+    // Capture transient FPU operands from their own stage. The FPU start
+    // and architectural writes still depend on the execution state machine.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, DECODE) || in_stage(stage, FP_VECTOR_RHS))
+            fp_source <= fp_read_value;
+        if (in_stage(stage, FP_LHS))
+            fp_lhs <= (fp_transfer inside {3'd3, 3'd5}) ? {32'b0, fpul} : fp_read_value;
+        else if (in_stage(stage, FP_VECTOR_LHS))
+            fp_lhs <= fp_read_value;
+        if (in_stage(stage, FP_ADDEND))
+            fp_addend <= fp_read_value[31:0];
+    end
     assign fp_vector_matrix = ir[4];
     assign fp_causes = op == FLOAT_TRIG ? 6'b1 :
                        op == FLOAT_VECTOR ? fp_vector_causes : fp_scalar_causes;
@@ -794,7 +806,15 @@ module fes_sh4 #(
         end
     end
 
-    assign redirect = in_stage(stage, COMMIT) && fetch_pc != next_pc;
+    // Fetch consumption leaves fetch_pc at pc + 2 until this instruction
+    // retires. Only a taken BT/BF or the end of a delayed branch can change
+    // that successor. BT/BF displacement -1 targets the existing successor.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, EXECUTE))
+            redirect_pending <= in_slot ? delay_target != fetch_pc :
+                                taken && !delayed && ir[7:0] != 8'hff;
+    end
+    assign redirect = in_stage(stage, COMMIT) && redirect_pending;
     assign privilege_write = in_stage(stage, COMMIT) && writes_sr;
     assign mmu_ldtlb = in_stage(stage, COMMIT) && op == LDTLB;
     assign bad_fetch_region = (!fetch_supervisor && fetch_pc[31]) || fetch_pc[31:29] == 3'b111 ||
@@ -1230,7 +1250,6 @@ module fes_sh4 #(
                     pre <= dec_pre;
                     post <= dec_post && (dec_sys_load || dec_control_transfer || dec_fp_mem || n != m);
                     fp_mem <= dec_fp_mem;
-                    fp_source <= fp_read_value;
                     sys_load <= dec_sys_load;
                     control_reg <= dec_control_reg;
                     control_transfer <= dec_control_transfer;
@@ -1294,19 +1313,15 @@ module fes_sh4 #(
                     end
                 end
                 in_stage(stage, FP_LHS): begin
-                    fp_lhs <= (fp_transfer inside {3'd3, 3'd5}) ? {32'b0, fpul} : fp_read_value;
                     stage <= fp_transfer == 7 ? stage_code(FP_ADDEND) : stage_code(FP_START);
                 end
                 in_stage(stage, FP_ADDEND): begin
-                    fp_addend <= fp_read_value[31:0];
                     stage <= stage_code(FP_START);
                 end
                 in_stage(stage, FP_VECTOR_LHS): begin
-                    fp_lhs <= fp_read_value;
                     stage <= stage_code(FP_VECTOR_RHS);
                 end
                 in_stage(stage, FP_VECTOR_RHS): begin
-                    fp_source <= fp_read_value;
                     stage <= stage_code(FP_START);
                 end
                 in_stage(stage, FP_START): stage <= stage_code(FP_WAIT);
