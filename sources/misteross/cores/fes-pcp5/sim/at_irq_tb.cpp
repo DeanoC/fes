@@ -31,6 +31,10 @@ struct Guest {
         std::copy(bytes.begin(),bytes.end(),ram.begin()+address);
     }
     unsigned word(unsigned a) const { return ram[a] | unsigned(ram[a+1])<<8; }
+    unsigned dword(unsigned a) const { return word(a) | word(a+2)<<16; }
+    void put_dword(unsigned a, unsigned value) {
+        put(a,{uint8_t(value),uint8_t(value>>8),uint8_t(value>>16),uint8_t(value>>24)});
+    }
     unsigned reg(unsigned index) {
         cpu.debug_reg=index; cpu.eval(); return cpu.debug_data;
     }
@@ -292,6 +296,94 @@ void protected_port_io() {
           "protected mode I/O did not preserve width, EIP or return data");
 }
 
+void protected_segment_base(bool short_code) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{uint8_t(short_code ? 0x1a : 0xff),uint8_t(short_code ? 1 : 0xff),
+                 0,0,1,0x9a,0x40,0,0xff,0xff,0,0,1,0x92,0xcf,0});
+    m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                   0xbc,0,0x70,0,0,0xa1,0,0x40,0,0,0x50,0x5a,
+                   0xbb,0x78,0x56,0x34,0x12,0xf4});
+    m.put_dword(0x14000,0xcafef00d);
+    m.put_dword(0x4000,0xaaaaaaaa);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.cs==8 && m.reg(0)==0xcafef00d && m.reg(2)==0xcafef00d &&
+          m.reg(4)==0x7000 && m.dword(0x16ffc)==0xcafef00d && m.dword(0x6ffc)==0,
+          "fast path lost the protected code, data or stack base");
+    check(m.cpu.pc==(short_code ? 0x10117u : 0x1011cu) &&
+          m.cpu.stop_reason==(short_code ? 3u : 1u) &&
+          m.reg(3)==(short_code ? 0u : 0x12345678u),
+          "fast path crossed the protected code segment limit");
+}
+
+enum class PagedAccess { Data, SplitStore, Fetch, SplitFetch };
+
+void protected_page_fault(PagedAccess access) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x670,{0,4,8,0,0,0x8e,0,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,   // MOV CR3, 9000h
+                 0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0, // MOV CR0, PG|WP|PE
+                 0xbb,0x78,0x56,0x34,0x12});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned page : {0u,3u,6u,0xau}) m.put_dword(0xa000+page*4,(page<<12)|3);
+    m.put(0x400,{0x0f,0x20,0xd6, // MOV ESI, CR2
+                 0xc7,0x05,0x10,0xa0,0,0,0x03,0x80,0,0, // map 4000h -> 8000h, writable
+                 0x83,0xc4,0x04,0xcf}); // discard #PF error and IRETD
+    const unsigned fault_ip=access==PagedAccess::Fetch ? 0x4000 :
+                            access==PagedAccess::SplitFetch ? 0x3ffe : 0x12c;
+    switch (access) {
+    case PagedAccess::Data:
+        m.put(0x12c,{0x8b,0x15,0,0x40,0,0,0xf4}); // MOV EDX,[4000h]
+        m.put_dword(0x8000,0xcafef00d);
+        break;
+    case PagedAccess::SplitStore:
+        m.put(0x12c,{0x89,0x1d,0xfe,0x3f,0,0,0xf4}); // MOV [3FFEh],EBX
+        m.put(0x3ffe,{0xde,0xad});
+        m.put(0x8000,{0xbe,0xef});
+        break;
+    case PagedAccess::Fetch:
+        m.put(0x12c,{0xe9,0xcf,0x3e,0,0}); // JMP 4000h
+        m.put(0x8000,{0xb8,0x78,0x56,0x34,0x12,0xf4});
+        break;
+    case PagedAccess::SplitFetch:
+        m.put(0x12c,{0xe9,0xcd,0x3e,0,0}); // JMP 3FFEh
+        m.put(0x3ffe,{0xb8,0x78});
+        m.put(0x8000,{0x56,0x34,0x12,0xf4});
+        break;
+    }
+    m.until([&]{return m.cpu.pc==0x400;});
+    check(m.cpu.last_vector==14 && !m.cpu.retire_count && m.reg(4)==0x6ff0 &&
+          m.dword(0x6ff4)==fault_ip && m.dword(0x6ff8)==8 &&
+          m.dword(0x6ff0)==(access==PagedAccess::SplitStore ? 2u : 0u),
+          "incorrect paged fault frame or retirement");
+    if (access==PagedAccess::SplitStore)
+        check(m.word(0x3ffe)==0xadde && m.word(0x8000)==0xefbe,
+              "split store changed either page before its full translation");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.reg(4)==0x7000 && m.reg(6)==0x4000 && (m.dword(0xa010)&1),
+          "IRETD lost ESP or page fault linear address");
+    switch (access) {
+    case PagedAccess::Data:
+        check(m.reg(2)==0xcafef00d && m.cpu.pc==0x132,"faulting load did not restart");
+        break;
+    case PagedAccess::SplitStore:
+        check(m.word(0x3ffe)==0x5678 && m.word(0x8000)==0x1234 && m.cpu.pc==0x132,
+              "faulting split store did not restart in physical page order");
+        break;
+    case PagedAccess::Fetch:
+    case PagedAccess::SplitFetch:
+        check(m.reg(0)==0x12345678 && m.cpu.pc==fault_ip+5,"faulting fetch did not restart");
+        break;
+    }
+}
+
 void level_through_iret() {
     Guest m({0xbc,0,0x70,0xfb,0x90,0x43,0xeb,0xfe});
     m.cpu.manual_intr=1;
@@ -337,7 +429,11 @@ int main() {
         shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
         held_access(false); held_access(true);
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14); protected_gate(false); protected_gate(true); protected_port_io(); level_through_iret(); stack_flags();
-        std::cout<<"PASS PCP5 real-mode AT IRQ0: 8259/ISA acknowledge, interrupt frames, IRET/EOI, shadows, held accesses, reset, stops, PUSHF/POPF\n";
+        protected_segment_base(false);
+        protected_segment_base(true);
+        for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::Fetch, PagedAccess::SplitFetch})
+            protected_page_fault(access);
+        std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
     } catch (const std::exception& error) {
         std::cerr<<"FAIL "<<error.what()<<"\n"; return 1;
     }

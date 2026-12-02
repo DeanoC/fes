@@ -2,6 +2,7 @@
 // Start at the PC reset vector. The scalar sequencer and the 32-bit fast path
 // use a single architectural integer register file and EFLAGS. A transfer of
 // ownership occurs after the code/data/stack descriptors have been checked.
+// U/V keeps EIP and effective addresses relative to their common base.
 module pcp5_system_exec (
     input logic clk, reset, pair_enable,
     input logic irq_enter,
@@ -12,11 +13,14 @@ module pcp5_system_exec (
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
     output logic [4:0] fetch_required,
-    output logic mem_valid, mem_write, mem_lock,
+    output logic mem_valid, mem_write, mem_lock, mem_user,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be, mem_span,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
+    input logic fetch_exception,
+    input logic [31:0] fault_linear,
+    input logic [3:0] fault_code,
     output logic io_valid, io_write,
     output logic [15:0] io_port,
     output logic [1:0] io_size,
@@ -28,9 +32,10 @@ module pcp5_system_exec (
     input logic [2:0] debug_reg,
     output logic [31:0] debug_data, eflags,
     output logic [15:0] cs,
-    output logic [31:0] cr0
+    output logic [31:0] cr0, cr3, cr4,
+    output logic tlb_flush
 );
-    logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch;
+    logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
     logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active;
     logic [1:0] boot_reason, flat_reason, flat_retire;
     logic gpr_we, flags_we;
@@ -39,25 +44,51 @@ module pcp5_system_exec (
     logic flat_mem, flat_store, boot_mem, boot_store;
     logic [31:0] flat_addr, boot_addr, flat_wdata, boot_wdata;
     logic [3:0] flat_be, flat_span, boot_be;
+    logic boot_mem_user;
+    logic [4:0] flat_need, boot_need;
+    wire [32:0] to_code_end = {1'b0,cs_limit} - {1'b0,flat_fetch};
+    wire [4:0] code_room = to_code_end[32] ? 5'd0 :
+                           |to_code_end[31:4] ? 5'd16 : {1'b0,to_code_end[3:0]} + 5'd1;
+    wire [4:0] fast_count = insn_count < code_room ? insn_count : code_room;
+    wire code_limit_fault = flat_active &&
+                            (code_room == 0 || (insn_count != 0 && flat_need > code_room));
     assign mem_span = flat_active ? flat_span : 4'd0;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
     // U stops at that instruction. Drain older x87 status before reclaim.
     wire [7:0] first_opcode = insn_bytes[7:0];
-    wire [7:0] port_opcode = first_opcode==8'h66 ? insn_bytes[15:8] : first_opcode;
-    wire port_head = (insn_count >= (first_opcode==8'h66 ? 5'd2 : 5'd1)) &&
-                     (port_opcode[7:2] inside {6'h39,6'h3b});
-    wire system_head = port_head || (insn_count != 0 && (insn_bytes[7:0] inside {8'hfa,8'hfb,8'hcd,8'hcf})) ||
-                       (insn_count >= 2 && insn_bytes[7:0] == 8'h0f &&
-                        (insn_bytes[15:8] inside {8'h01,8'h20,8'h22}));
+    wire operand_prefix = first_opcode == 8'h66;
+    wire [7:0] opcode = operand_prefix ? insn_bytes[15:8] : first_opcode;
+    wire [7:0] extended_opcode = operand_prefix ? insn_bytes[23:16] : insn_bytes[15:8];
+    wire [4:0] opcode_count = operand_prefix ? 5'd2 : 5'd1;
+    wire system_head = (insn_count >= opcode_count &&
+                        ((opcode[7:2] inside {6'h39,6'h3b}) ||
+                         (opcode inside {8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
+                       (insn_count > opcode_count && opcode == 8'h0f &&
+                        (extended_opcode inside {8'h00,8'h01,8'h20,8'h22}));
     logic stopped_system_head;
     always_ff @(posedge clk) begin
         if (reset || !flat_active) stopped_system_head <= 0;
         else if (!flat_stop) stopped_system_head <= system_head;
     end
     wire awaiting_scalar = flat_active && flat_stop && flat_reason == 1 && stopped_system_head;
-    wire reclaim = (awaiting_scalar && !fast_fp_busy) || (flat_active && irq_enter);
+    logic flat_fault_pending;
+    logic [31:0] flat_fault_linear;
+    logic [3:0] flat_fault_code;
+    wire reclaim_exception = flat_fault_pending || (fetch_exception && !flat_stop && !wide_operand_active);
+    wire reclaim = (flat_active && irq_enter) ||
+                   (!fast_fp_busy && (awaiting_scalar || (flat_active && reclaim_exception)));
+    always_ff @(posedge clk) begin
+        if (reset || reclaim || !flat_active) flat_fault_pending <= 0;
+        else if (protected_irq_enable && cr0[31] && flat_mem && mem_ready && mem_fault) begin
+            // U may retire before a faulting V. Wait for the fast path's
+            // registered EIP before handing this operand fault to the gate.
+            flat_fault_pending <= 1;
+            flat_fault_linear <= fault_linear;
+            flat_fault_code <= fault_code;
+        end
+    end
     always_ff @(posedge clk) begin
         if (reset || reclaim) flat_active <= 0;
         else if (handoff) flat_active <= 1;
@@ -73,18 +104,20 @@ module pcp5_system_exec (
         end
     end
     assign irq_shadow = flat_active ? flat_shadow && flat_retire==0 : boot_shadow;
-    assign boundary = flat_active ? !flat_stopped && !stopped_system_head && !wide_operand_active && !fast_fp_busy : boot_boundary;
-    logic [4:0] flat_need, boot_need;
-    assign fetch_required = flat_active ? flat_need : boot_need;
-    assign fetch_addr = flat_active ? flat_fetch : boot_fetch;
+    assign boundary = flat_active ?
+                      !flat_stopped && !stopped_system_head && !flat_fault_pending &&
+                      !wide_operand_active && !fast_fp_busy : boot_boundary;
+    assign fetch_required = flat_active ? (flat_need <= code_room ? flat_need : 5'd0) : boot_need;
+    assign fetch_addr = flat_active ? cs_base + flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign mem_valid = flat_active ? flat_mem : boot_mem;
     assign mem_write = flat_active ? flat_store : boot_store;
-    assign mem_addr = flat_active ? flat_addr : boot_addr;
+    assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
+    assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
     assign mem_be = flat_active ? flat_be : boot_be;
-    assign stopped = flat_active ? flat_stop && !awaiting_scalar : boot_stop;
-    assign stop_reason = flat_active ? flat_reason : boot_reason;
+    assign stopped = flat_active ? code_limit_fault || (flat_stop && !awaiting_scalar && !flat_fault_pending) : boot_stop;
+    assign stop_reason = flat_active ? (code_limit_fault ? 2'd3 : flat_reason) : boot_reason;
     assign retire_count = flat_active ? flat_retire : {1'b0,boot_retire};
 
     // Firmware runs on the slow sequencer. Latch its aligned instruction
@@ -116,18 +149,21 @@ module pcp5_system_exec (
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || insn_count >= boot_count) ? boot_count : 5'd0;
     pcp5_boot16 scalar (
         .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
+        .reclaim_exception,.fetch_exception,.fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
+        .fault_code(flat_fault_pending ? flat_fault_code : fault_code),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .mem_valid(boot_mem),.mem_write(boot_store),.mem_lock,.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
+        .mem_valid(boot_mem),.mem_write(boot_store),.mem_lock,.mem_user(boot_mem_user),.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
-        .cs,.ip(boot_ip),.cr0
+        .cs,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
+        .cs_base,.cs_limit,.ds_base,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec fast (
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes,.insn_count,.fetch_required(flat_need),.pc(flat_fetch),
+        .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes,.insn_count(fast_count),.fetch_required(flat_need),.pc(flat_fetch),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
         .mem_ready,.mem_fault,.mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),

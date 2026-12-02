@@ -125,19 +125,24 @@ module pcp5_at_memory #(
     logic [31:0] walk_linear, walk_fault_linear, walker_addr, walker_write_data;
     logic [3:0] walker_fault_code;
     logic page_fault_cached;
+    logic [31:0] failed_if_pc;
     logic [19:0] failed_if_page;
     logic [3:0] failed_if_code;
     always_ff @(posedge clk) begin
         if (reset || translation_flush || !paging) page_fault_cached <= 0;
         else if (walk_response && walk_fault && walk_is_if) begin
             page_fault_cached <= 1;
+            failed_if_pc <= pc;
             failed_if_page <= walk_fault_linear[31:12];
             failed_if_code <= walker_fault_code;
-        end
+        end else if (failed_if_pc != pc) page_fault_cached <= 0;
         if (walk_request && walk_ready) walk_is_if <= walk_fetch;
     end
-    wire fault_at_head = page_fault_cached && failed_if_page == fetch_linear[0][31:12];
-    wire fault_at_ahead = page_fault_cached && failed_if_page == fetch_linear[1][31:12];
+    // Keep an absent instruction page only for the current attempt. A handler
+    // can install the mapping and return without reloading CR3.
+    wire current_fetch_fault = page_fault_cached && failed_if_pc == pc;
+    wire fault_at_head = current_fetch_fault && failed_if_page == fetch_linear[0][31:12];
+    wire fault_at_ahead = current_fetch_fault && failed_if_page == fetch_linear[1][31:12];
     wire need_ahead = head_valid && fetch_required != 0 && insn_count != 0 && insn_count < fetch_required;
     wire want_head = !fetch_hit[0] && !fault_at_head;
     wire want_ahead = need_ahead && !fetch_hit[1] && !fault_at_ahead;
