@@ -14,7 +14,7 @@ module pcp5_boot_probe (
     output wire [127:0] av_wdata,
     input wire av_wait,av_rvalid,
     input wire [127:0] av_rdata,
-    output wire io_valid,io_write,
+    output wire io_valid,io_write,io_accepted,
     output wire [15:0] io_port,
     output wire [7:0] io_wdata,device_data,
     input wire io_ready,
@@ -25,7 +25,25 @@ module pcp5_boot_probe (
     wire [7:0] kbc_data, sys_data;
     wire port_a=io_port==16'h92, post=io_port==16'h80;
     wire sys=port_a || post;
-    assign device_data=kbc ? kbc_data : sys_data;
+    wire vga=io_port>=16'h3b0 && io_port<=16'h3df;
+    wire vga_done;
+    wire [7:0] vga_data;
+    wire ready=vga ? vga_done : io_ready;
+    assign io_accepted=io_valid && ready;
+    assign device_data=kbc ? kbc_data : vga ? vga_data : sys_data;
+    // This differential POST fixture exercises the VGA register interface.
+    // The full board simulation separately supplies scanout, capture and VRAM.
+    pc386_vga graphics (
+        .clk,.reset,.io_valid(io_valid && vga),.io_write,.io_port,.io_wdata,
+        .io_done(vga_done),.io_rdata(vga_data),
+        .mem_valid(1'b0),.mem_write(1'b0),.mem_address(15'd0),.mem_byteenable(4'd0),.mem_wdata(32'd0),
+        .mem_ready(),.mem_rvalid(),.mem_rdata(),
+        .p1_address(),.p1_burstcount(),.p1_read(),.p1_write(),.p1_writedata(),.p1_byteenable(),
+        .p1_waitrequest(1'b1),.p1_readdata(64'd0),.p1_readdatavalid(1'b0),
+        .cap_address(),.cap_burstcount(),.cap_write(),.cap_writedata(),.cap_waitrequest(1'b1),
+        .frame_buffer(),.frame_width(),.frame_height(),.frame_sequence(),.present_buffer(2'd0),
+        .frame_start(),.frame_done(),.start_latched(),.frame_count(),.scanout_underflows(),.capture_drops()
+    );
     pc386_sysctl sysctl (
         .clk,.reset,.access(io_valid && io_ready),.write(io_write),.select_b(1'b0),
         .select_a(port_a),.select_post(post),.wdata(io_wdata),.rdata(sys_data),
@@ -40,7 +58,7 @@ module pcp5_boot_probe (
     );
     pcp5_at_cpu cpu (
         .clk,.reset,.cpu_reset(cpu_reset || fast_reset),.intr(1'b0),.hold(1'b0),.pair_enable,.a20m(!a20 && !fast_a20),.idle(),
-        .io_valid,.io_write,.io_port,.io_wdata,.io_ready,.io_rdata((kbc || sys) ? device_data : io_rdata),
+        .io_valid,.io_write,.io_port,.io_wdata,.io_ready(ready),.io_rdata((kbc || sys || vga) ? device_data : io_rdata),
         .dma_valid(1'b0),.dma_write(1'b0),.dma_addr(24'd0),.dma_wdata(8'd0),.dma_done(),.dma_rdata(),
         .mmio_valid,.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),
         .mmio_ready(1'b0),.mmio_rvalid(1'b0),.mmio_rdata(32'd0),

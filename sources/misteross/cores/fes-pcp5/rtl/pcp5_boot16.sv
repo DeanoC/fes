@@ -31,9 +31,10 @@ module pcp5_boot16 (
     output logic [15:0] cs,
     output logic [31:0] ip, cr0
 );
-    typedef enum logic [3:0] {RUN, RESET_DX, REPEAT_CX, GDTR_BASE,
+    typedef enum logic [4:0] {RUN, RESET_DX, REPEAT_CX, GDTR_BASE,
                               DESC_LOW, DESC_HIGH, DESC_ACCESSED, POP_WRITE, REP_STORE, PUSH_STACK,
-                              MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH} phase_t;
+                              MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH,
+                              CMP_EA, CMP_READ, CMP_FLAGS} phase_t;
     phase_t phase;
     assign boundary=phase==RUN;
     logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
@@ -70,8 +71,17 @@ module pcp5_boot16 (
         return d32 ? result : {16'd0,result[15:0]};
     endfunction
 
-    wire prefix = insn_bytes[7:0] == 8'h66;
-    wire [127:0] bytes = prefix ? insn_bytes >> 8 : insn_bytes;
+    function automatic logic seg_prefix(input logic [7:0] b);
+        return b==8'h26 || b==8'h2e || b==8'h36 || b==8'h3e;
+    endfunction
+    wire [7:0] first=insn_bytes[7:0], second=insn_bytes[15:8];
+    wire first_seg=seg_prefix(first);
+    wire second_seg=first==8'h66 && seg_prefix(second);
+    wire has_seg=first_seg || second_seg;
+    wire [1:0] seg_id=first_seg ? first[4:3] : second[4:3];
+    wire prefix=first==8'h66 || (first_seg && second==8'h66);
+    wire [1:0] prefix_count={1'b0,has_seg}+{1'b0,prefix};
+    wire [127:0] bytes=prefix_count==2 ? insn_bytes>>16 : prefix_count==1 ? insn_bytes>>8 : insn_bytes;
     wire [7:0] op = bytes[7:0];
     wire [7:0] mr = bytes[15:8];
     wire [2:0] rm = mr[2:0], field = mr[5:3];
@@ -81,6 +91,9 @@ module pcp5_boot16 (
     wire alu_acc=op[7:6]==0 && op[2:1]==2'b10;
     wire alu_group=op==8'h80 || op==8'h81 || op==8'h83;
     wire [2:0] alu_op=alu_group ? field : op[5:3];
+    wire imm_test=(op==8'hf6 || op==8'hf7) && field==0;
+    wire binary_test=op==8'h84 || op==8'h85;
+    wire memory_compare=mr[7:6]!=3 && (imm_test || binary_test || ((alu_binary || alu_group) && alu_op==7));
     logic [4:0] length;
     logic valid, supported, range_error, reg_we, flag_we, load_gdt, load_segment, write_cr0, far_jump;
     logic repeat_store, stack_pop, memory_fault, complete, push_read, pop_segment;
@@ -110,6 +123,15 @@ module pcp5_boot16 (
     wire [15:0] ea_off=(direct16 ? 16'd0 : data_b[15:0]) +
                       (disp_len==2 ? displacement : disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0);
     wire [31:0] ea=({16'd0,ea_off} + ((addr_rm==6 && !direct16) ? ss_base : ds_base));
+    logic [2:0] cmp_rm;
+    logic cmp_direct, cmp_wide, cmp_byte, cmp_test, cmp_reverse;
+    logic [15:0] cmp_disp;
+    logic [31:0] cmp_operand, cmp_segment;
+    wire [15:0] cmp_offset=(cmp_direct ? 16'd0 : data_a[15:0]) +
+                            (cmp_rm[2] ? 16'd0 : data_b[15:0]) + cmp_disp;
+    wire [1:0] cmp_default_seg=((rm==2 || rm==3 || (rm==6 && !direct16)) ? 2'd2 : 2'd3);
+    wire [31:0] following_imm=disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
+    wire flag_wide=phase==CMP_FLAGS ? cmp_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
     logic mul_signed, mul_implicit, mul_negative;
     logic [2:0] mul_dest;
@@ -146,6 +168,15 @@ module pcp5_boot16 (
     always_comb begin
         reg_a=0; reg_b=0;
         case (phase)
+            CMP_EA: begin
+                case (cmp_rm)
+                    0,1,7: reg_a=3; // BX
+                    2,3,6: reg_a=5; // BP, unused for direct disp16
+                    4: reg_a=6; // SI
+                    default: reg_a=7; // DI
+                endcase
+                reg_b=cmp_rm[0] ? 7 : 6;
+            end
             MUL_WRITE_LOW: reg_a=mul_dest;
             MUL_WRITE_HIGH: reg_a=2;
             PUSH_STACK: reg_a=4;
@@ -153,7 +184,9 @@ module pcp5_boot16 (
             REPEAT_CX: begin reg_a=1; reg_b=7; end
             POP_WRITE: reg_a=segment;
             RUN: begin
-                if (multiply) begin
+                if (memory_compare) reg_a=op[0] ? field : {1'b0,field[1:0]};
+                else if (imm_test) reg_a=op[0] ? rm : {1'b0,rm[1:0]};
+                else if (multiply) begin
                     reg_a=multiply_one ? 3'd0 : addr_mr[5:3];
                     reg_b=addr_mr[7:6]!=3 ? ea_reg : op==8'hf6 ? {1'b0,addr_rm[1:0]} : addr_rm;
                 end else if (alu_binary) begin
@@ -192,7 +225,7 @@ module pcp5_boot16 (
 
     always_comb begin
         write_reg=0; write_data=0; reg_we=0;
-        flags=eflags; flag_we=0; length=1 + 5'(prefix); supported=1;
+        flags=eflags; flag_we=0; length=1 + 5'(prefix_count); supported=1;
         io_valid=0; io_write=0;
         mem_valid=0; mem_write=0; mem_be=4'b0011; mem_addr=0; mem_wdata=0;
         wanted_selector=0; wanted_segment=0; wanted_target=0;
@@ -206,7 +239,16 @@ module pcp5_boot16 (
         case (phase)
         RESET_DX: begin reg_we=1; write_reg=2; write_data=32'h543; end
         RUN: begin
-            if (multiply) begin
+            if (memory_compare) begin
+                // First capture the non-memory operand. Base and index get
+                // both architectural read ports in the next cycle.
+                supported=!code32; byte_mode=!op[0];
+                length=length+1+5'(disp_len);
+                if (imm_test || alu_group) begin
+                    length=length+(byte_mode || op==8'h83 ? 1 : wide ? 4 : 2);
+                    rhs=op==8'h83 ? {{24{following_imm[7]}},following_imm[7:0]} : following_imm;
+                end else rhs=source(data_a,byte_mode,field[2],wide);
+            end else if (multiply) begin
                 byte_mode=op==8'hf6;
                 supported=addr_mr[7:6]==3 || simple_ea;
                 length=length+(imul_two ? 2 : 1);
@@ -308,9 +350,9 @@ module pcp5_boot16 (
                         write_data=merge(data_a,op==8'h8d ? {16'd0,ea_off} : mem_rdata,byte_mode,field[2],wide);
                     end else supported=0;
                 end
-                8'ha8: begin
-                    byte_mode=1; length=length+1; set_logic=1;
-                    result={24'd0,data_a[7:0]&mr};
+                8'ha8,8'ha9: begin
+                    byte_mode=!op[0]; length=length+(byte_mode ? 1 : wide ? 4 : 2); set_logic=1;
+                    result=data_a & bytes[39:8];
                 end
                 8'h8c: begin
                     supported=mr[7:6]==3 && field<=3;
@@ -377,7 +419,14 @@ module pcp5_boot16 (
                 end
                 // Group membership itself needs the ModR/M byte, including
                 // across a fetch-window boundary.
-                8'hf6,8'hf7: begin length=length+1; supported=0; end
+                8'hf6,8'hf7: begin
+                    length=length+1; supported=imm_test && mr[7:6]==3;
+                    if (imm_test) begin
+                        byte_mode=!op[0]; set_logic=1;
+                        length=length+(byte_mode ? 1 : wide ? 4 : 2);
+                        result=source(data_a,byte_mode,rm[2],wide) & bytes[47:16];
+                    end
+                end
                 8'hff: begin
                     supported=simple_ea && field==6 && !wide;
                     length=length+1+5'(disp_len); mem_valid=1; mem_addr=ea; push_read=1;
@@ -435,21 +484,6 @@ module pcp5_boot16 (
                 end
                 default: supported=0;
             endcase
-            if (set_logic) begin
-                operand_mask=byte_mode ? 32'hff : operand_mask;
-                sum={1'b0,lhs}+{1'b0,rhs}+33'(carry_in);
-                if (!keep_carry)
-                    flags[0]=compare ? {1'b0,lhs}<({1'b0,rhs}+33'(carry_in)) : add_flags && (byte_mode ? sum[8] : wide ? sum[32] : sum[16]);
-                flags[4]=(compare || add_flags) && (lhs[4]^rhs[4]^result[4]);
-                flags[2]=~^result[7:0]; flags[6]=(result&operand_mask)==0;
-                flags[7]=byte_mode ? result[7] : wide ? result[31] : result[15];
-                if (byte_mode)
-                    flags[11]=(compare || add_flags) && (compare==(lhs[7]^rhs[7])) && (lhs[7]^result[7]);
-                else if (wide)
-                    flags[11]=(compare || add_flags) && (compare==(lhs[31]^rhs[31])) && (lhs[31]^result[31]);
-                else flags[11]=(compare || add_flags) && (compare==(lhs[15]^rhs[15])) && (lhs[15]^result[15]);
-                flag_we=1;
-            end
             n_ip=advance(ip,{27'd0,length},code32);
             if ((op>=8'h70 && op<=8'h7f && condition(op[3:0],eflags)) || op==8'heb ||
                 (op==8'he2 && write_data[15:0]!=0))
@@ -458,6 +492,15 @@ module pcp5_boot16 (
                 n_ip=advance(n_ip,wide ? bytes[47:16] : {{16{bytes[31]}},bytes[31:16]},wide);
             if (op==8'he8 || op==8'he9) n_ip=advance(n_ip,{{16{bytes[23]}},bytes[23:8]},0);
             if (op==8'hc3) n_ip={16'd0,mem_rdata[15:0]};
+        end
+        CMP_READ: begin
+            mem_valid=1; mem_addr=pending_addr; mem_be=cmp_byte ? 1 : cmp_wide ? 15 : 3;
+        end
+        CMP_FLAGS: begin
+            byte_mode=cmp_byte; operand_mask=cmp_wide ? 32'hffffffff : 32'hffff;
+            lhs=cmp_reverse ? cmp_operand : saved;
+            rhs=cmp_reverse ? saved : cmp_operand;
+            set_logic=1; compare=!cmp_test; result=cmp_test ? lhs&rhs : lhs-rhs;
         end
         MUL_WRITE_LOW: begin
             reg_we=1; write_reg=mul_dest;
@@ -499,11 +542,29 @@ module pcp5_boot16 (
         end
         default: ;
         endcase
+        if (set_logic) begin
+            operand_mask=byte_mode ? 32'hff : operand_mask;
+            sum={1'b0,lhs}+{1'b0,rhs}+33'(carry_in);
+            if (!keep_carry)
+                flags[0]=compare ? {1'b0,lhs}<({1'b0,rhs}+33'(carry_in)) : add_flags && (byte_mode ? sum[8] : flag_wide ? sum[32] : sum[16]);
+            flags[4]=(compare || add_flags) && (lhs[4]^rhs[4]^result[4]);
+            flags[2]=~^result[7:0]; flags[6]=(result&operand_mask)==0;
+            flags[7]=byte_mode ? result[7] : flag_wide ? result[31] : result[15];
+            if (byte_mode)
+                flags[11]=(compare || add_flags) && (compare==(lhs[7]^rhs[7])) && (lhs[7]^result[7]);
+            else if (flag_wide)
+                flags[11]=(compare || add_flags) && (compare==(lhs[31]^rhs[31])) && (lhs[31]^result[31]);
+            else flags[11]=(compare || add_flags) && (compare==(lhs[15]^rhs[15])) && (lhs[15]^result[15]);
+            flag_we=1;
+        end
         // A 16-bit segment-limit fault requires system exception delivery
         // beyond this slice. Hold at the offending instruction before any
         // partial data write, segment change, or wrap into an adjacent segment.
         range_error=phase==RUN && !code32 &&
                     ({1'b0,ip[15:0]} + 17'(length) > 17'h10000);
+        if (phase==RUN && has_seg && !memory_compare) supported=0;
+        if (phase==CMP_EA && {1'b0,cmp_offset}+(cmp_byte ? 17'd1 : cmp_wide ? 17'd4 : 17'd2)>17'h10000)
+            range_error=1;
         if (mem_valid && (phase==RUN || phase==PUSH_STACK || phase==REP_STORE)) begin
             if ((phase==RUN && (op==8'h0f && load_gdt)) && bytes[39:24]>16'hfffa)
                 range_error=1;
@@ -558,7 +619,20 @@ module pcp5_boot16 (
             case (phase)
                 RESET_DX: phase<=RUN;
                 RUN: begin
-                    if (multiply) begin
+                    if (memory_compare) begin
+                        cmp_rm<=rm; cmp_direct<=direct16; cmp_wide<=wide; cmp_byte<=byte_mode;
+                        cmp_reverse<=alu_binary && op[1]; cmp_test<=imm_test || binary_test;
+                        cmp_operand<=source(rhs,byte_mode,0,wide);
+                        cmp_disp<=disp_len==2 ? displacement :
+                                  disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0;
+                        case (has_seg ? seg_id : cmp_default_seg)
+                            0: cmp_segment<=es_base;
+                            1: cmp_segment<=cs_base;
+                            2: cmp_segment<=ss_base;
+                            3: cmp_segment<=ds_base;
+                        endcase
+                        pending_ip<=n_ip; phase<=CMP_EA;
+                    end else if (multiply) begin
                         // A memory operand has completed successfully before any writeback.
                         mul_lo<=mul_left; mul_term<=mul_right; mul_dest<=reg_a;
                         mul_signed<=!multiply_one || field==5; mul_implicit<=multiply_one;
@@ -594,6 +668,9 @@ module pcp5_boot16 (
                         end
                     end
                 end
+                CMP_EA: begin pending_addr<=cmp_segment+{16'd0,cmp_offset}; phase<=CMP_READ; end
+                CMP_READ: begin saved<=source(mem_rdata,cmp_byte,0,cmp_wide); phase<=CMP_FLAGS; end
+                CMP_FLAGS: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 MUL_PREP: begin
                     mul_negative<=mul_signed && (mul_x[31]^mul_y[31]);
                     mul_lo<=mul_signed && mul_x[31] ? -mul_x : mul_x;

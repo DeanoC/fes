@@ -15,6 +15,10 @@
 namespace {
 using namespace fes_i386;
 using Bytes = std::vector<uint8_t>;
+bool device_port(unsigned port) {
+    return port==0x60 || port==0x64 || port==0x92 || port==0x80 || (port>=0x3b0 && port<=0x3df);
+}
+
 struct Io {
     unsigned port;
     bool write;
@@ -49,7 +53,7 @@ public:
     uint32_t in(uint16_t port,unsigned length) override {
         require(length==1,"input width");
         uint8_t v;
-        if (port==0x60 || port==0x64 || port==0x92 || port==0x80) {
+        if (device_port(port)) {
             // Replay the physical controller reply to Bochs at this instruction.
             // An incorrect I/O request disqualifies that reply.
             require(observed && observed->size()>io.size(),"reference KBC input without RTL request");
@@ -159,6 +163,41 @@ void scalar_alu_fixture(Bytes &code) {
     }
 }
 
+void memory_comparison_fixture(Bytes &code) {
+    // Distinct segment bases and a patterned RAM image distinguish SS/BP
+    // defaults from DS and make a wrong ModR/M address affect the flags.
+    code.insert(code.end(),{0xb8,0,1,0x8e,0xd8,0xb8,0,2,0x8e,0xc0,0xb8,0,3,0x8e,0xd0});
+    mov32(code,0,0x83574221); mov32(code,1,0xfc0180aa);
+    mov32(code,3,0x150); mov32(code,5,0x180); mov32(code,6,0x10); mov32(code,7,0x24);
+    unsigned n=0;
+    for (unsigned mod:{0u,1u,2u}) {
+        for (unsigned rm=0;rm<8;++rm) {
+            for (unsigned width:{8u,16u,32u}) {
+                for (unsigned form=0;form<6;++form,++n) {
+                    const unsigned seg=n%5;
+                    if (width==32 && n%2) code.push_back(0x66);
+                    if (seg) code.push_back(uint8_t(0x26+(seg-1)*8));
+                    if (width==32 && n%2==0) code.push_back(0x66);
+                    const uint8_t op=uint8_t(form==0 ? 0x38 : form==1 ? 0x3a : form==2 ? 0x84 :
+                                             form==3 ? 0xf6 : form==4 || width==8 ? 0x80 : 0x82);
+                    code.push_back(op+(width!=8));
+                    const unsigned field=form==3 ? 0 : form>=4 ? 7 : width==8 ? 5 : 1;
+                    code.push_back(uint8_t((mod<<6)|(field<<3)|rm));
+                    if (mod==0 && rm==6) append32(code,0x126,2);
+                    if (mod==1) code.push_back(0xf3);
+                    if (mod==2) append32(code,0x10f,2);
+                    if (form>=3) append32(code,0xb7318f81,form==5 ? 1 : width/8);
+                }
+            }
+        }
+    }
+    // Opposite edges of offset wrap: a byte at FFFF is legal and a word at
+    // offset (1 + FFFF) is legal. A separate fixture faults a crossing word.
+    code.insert(code.end(),{0x80,0x3e,0xff,0xff,0xa5,0xbe,1,0,0x81,0x7c,0xff,0xa5,0xa5});
+    code.insert(code.end(),{0x66,0xa9,0x00,0x01,0x80,0xff,0xf6,0xc4,0x80,0xf7,0xc1,0,0x80});
+    code.insert(code.end(),{0xb8,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0});
+}
+
 Bytes protected_fixture() {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0x00,0x00,0x00,0xf0};
@@ -176,6 +215,7 @@ Bytes protected_fixture() {
     Bytes program;
     multiplication_fixture(program);
     scalar_alu_fixture(program);
+    memory_comparison_fixture(program);
     program.insert(program.end(),prologue.begin(),prologue.end());
     require(program.size()<0xfff0,"reset fixture overflowed its ROM");
     std::copy(program.begin(),program.end(),rom.begin());
@@ -188,6 +228,11 @@ void boot_image(BusModel &bus,const Bytes &rom,bool pm) {
     std::copy(rom.begin(),rom.end(),bus.ram.data()+0xf0000);
     std::fill_n(bus.ram.data()+0x400,256,0xa5);
     if (pm) {
+        uint32_t pattern=0x54f35bc1;
+        for (unsigned a=0x1000;a<0x4000;++a) {
+            pattern^=pattern<<13; pattern^=pattern>>17; pattern^=pattern<<5;
+            bus.ram[a]=uint8_t(pattern);
+        }
         const uint8_t pointer[]={23,0,0,3,0,0};
         const uint8_t desc[]={0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0};
         std::copy_n(pointer,6,bus.ram.data()+0x200);
@@ -199,12 +244,12 @@ void boot_image(BusModel &bus,const Bytes &rom,bool pm) {
 }
 
 struct Counts {
-    unsigned instructions=0, stores=0, pairs=0, multiplies=0;
+    unsigned instructions=0, stores=0, pairs=0, multiplies=0, memory_compares=0;
     unsigned implicit[3][2][2]{}; // width, signedness, CF
     uint32_t stop=0;
 };
 
-Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
+Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm,unsigned fault_vector=0) {
     BusModel dutbus;
     refbus.observed=&dutbus.io;
     boot_image(refbus,rom,pm);
@@ -235,15 +280,16 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
         dut.io_ready=tick%7!=3;
         dut.eval();
         require(!dut.mmio_valid,"VGA device input required");
-        if (dut.io_valid && dut.io_ready) {
+        if (dut.io_accepted) {
             if (dut.io_write) dutbus.out(dut.io_port,1,dut.io_wdata);
-            else if (dut.io_port==0x60 || dut.io_port==0x64 || dut.io_port==0x92 || dut.io_port==0x80)
+            else if (device_port(dut.io_port))
                 dutbus.io.push_back({dut.io_port,false,uint8_t(dut.device_data)});
             else dut.io_rdata=dutbus.in(dut.io_port,1);
         }
         if (!dut.av_wait && (dut.av_read || dut.av_write)) {
             require(dut.av_address>=0x3400000 && dut.av_address<0x3410000,"DDR escaped fixture window");
             const unsigned base=(dut.av_address-0x3400000)<<4;
+            if (fault_vector) require(base!=0xfff0 && base!=0x10000,"faulting memory compare reached DDR");
             if (dut.av_read) {
                 require(return_tick<=tick,"multiple outstanding Avalon reads");
                 return_tick=tick+3; line.fill(0);
@@ -263,8 +309,11 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
             for (unsigned i=0;i<dut.retire_count;++i) {
                 const State before=ref.get_state();
                 unsigned at=BusModel::offset(before.seg[SEG_CS].base+before.eip);
-                const bool prefix=refbus.ram[at]==0x66;
-                if (prefix) ++at;
+                bool prefix=false;
+                while (refbus.ram[at]==0x66 || refbus.ram[at]==0x26 || refbus.ram[at]==0x2e ||
+                       refbus.ram[at]==0x36 || refbus.ram[at]==0x3e) {
+                    if (refbus.ram[at++]==0x66) prefix=true;
+                }
                 const unsigned opcode=refbus.ram[at];
                 const unsigned field=(refbus.ram[at+1]>>3)&7;
                 const bool implicit=(opcode==0xf6 || opcode==0xf7) && (field==4 || field==5);
@@ -272,6 +321,10 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
                                     (opcode==0x0f && refbus.ram[at+1]==0xaf);
                 constexpr unsigned szp=0xc4, af=0x10, of=0x800;
                 const bool group=opcode==0x80 || opcode==0x81 || opcode==0x83;
+                const bool test=opcode==0x84 || opcode==0x85 ||
+                                ((opcode==0xf6 || opcode==0xf7) && field==0);
+                if ((refbus.ram[at+1]>>6)!=3 && (test || (opcode>=0x38 && opcode<=0x3b) || (group && field==7)))
+                    ++c.memory_compares;
                 if (multiply) {
                     flags_mask=(flags_mask & ~(szp|af)) | of | 1; // MUL defines CF and OF
                 } else if (opcode==0xc0 || opcode==0xc1 || opcode==0xd0 || opcode==0xd1) {
@@ -286,7 +339,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
                     else flags_mask |= af;
                 } else if (opcode>=0x40 && opcode<0x50) {
                     flags_mask |= of|szp|af;
-                } else if (opcode==0x84 || opcode==0x85 || opcode==0xa8) {
+                } else if (test || opcode==0xa8 || opcode==0xa9) {
                     flags_mask=(flags_mask | of | szp) & ~af;
                 }
                 auto step=ref.step();
@@ -329,6 +382,16 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
         }
         if (dut.stopped) {
             c.stop=dut.fetch_addr;
+            if (fault_vector) {
+                const auto before=ref.get_state();
+                require(dut.stop_reason==3 && c.stores==0 && c.memory_compares==0 &&
+                        dut.eflags==before.eflags && c.stop==before.seg[SEG_CS].base+before.eip,
+                        "cross-limit comparison changed state");
+                const auto fault=ref.step();
+                require(!fault.retired && !fault.events.empty() && fault.events[0].vector==fault_vector,
+                        "Bochs segment exception differs");
+                return c;
+            }
             require(dut.stop_reason==1,"unexpected fault before capability stop");
             if (pm) {
                 if (!entered_flat)
@@ -337,6 +400,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
                 require(entered_flat && c.pairs>0 && dutbus.ram[0x30d]==0x9b &&
                         dutbus.ram[0x315]==0x93, "flat U/V execution or descriptor accessed-bit write missing");
                 require(dutbus.ram[c.stop]==0xf4,"protected-mode fixture failed before sentinel");
+                require(c.memory_compares==434,"protected fixture omitted a memory CMP/TEST");
                 require(c.multiplies==592,"protected fixture omitted a multiplication");
                 for (const auto &width:c.implicit)
                     for (const auto &sign:width)
@@ -344,10 +408,9 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
             } else {
                 // This is an explicit capability boundary. Extending the scalar
                 // instruction set must advance its recorded stop and regression.
-                const std::array<uint8_t,6> signature_cmp={0x81,0x3e,0,0,0x55,0xaa};
-                require(!entered_flat && c.multiplies==7 && c.stop==0xf9c65 &&
-                        std::equal(signature_cmp.begin(),signature_cmp.end(),dutbus.ram.data()+c.stop),
-                        "firmware stopped outside option ROM signature comparison");
+                require(!entered_flat && c.multiplies==7 && c.memory_compares==16 && c.stop==0xfe229 &&
+                        dutbus.ram[c.stop]==0xcd && dutbus.ram[c.stop+1]==0x10,
+                        "firmware stopped outside software video interrupt");
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
             }
@@ -367,11 +430,21 @@ int main(int argc,char **argv) {
         require(rom.size()==65536,"invalid BIOS length");
         BusModel refbus;
         auto ref=make_oracle(refbus);
+        for (unsigned vector:{13u,12u}) {
+            Bytes fault_rom(65536,0xf4);
+            const Bytes jump={0xea,0,0,0,0xf0};
+            std::copy(jump.begin(),jump.end(),fault_rom.begin()+0xfff0);
+            Bytes fault_code={0xbc,0x00,0x09,0x3c,1}; // stack and known flags
+            if (vector==12) fault_code.push_back(0x36); // SS instead of DS
+            fault_code.insert(fault_code.end(),{0x81,0x3e,0xff,0xff,0x55,0xaa});
+            std::copy(fault_code.begin(),fault_code.end(),fault_rom.begin());
+            run(*ref,refbus,fault_rom,false,vector);
+        }
         Counts firmware=run(*ref,refbus,rom,false);
         Counts pm=run(*ref,refbus,protected_fixture(),true);
         std::printf("{\"status\":\"pass\",\"firmware_retirements\":%u,\"firmware_ddr_write_beats\":%u,"
-                    "\"firmware_next_physical\":\"%08x\",\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"flat_pairs\":%u}\n",
-                    firmware.instructions,firmware.stores,firmware.stop,pm.instructions,pm.multiplies,pm.pairs);
+                    "\"firmware_next_physical\":\"%08x\",\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,\"segment_faults\":2,\"flat_pairs\":%u}\n",
+                    firmware.instructions,firmware.stores,firmware.stop,pm.instructions,pm.multiplies,pm.memory_compares,pm.pairs);
     } catch (const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what()); return 1;
     }
