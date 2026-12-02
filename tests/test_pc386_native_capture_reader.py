@@ -109,7 +109,9 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
             listener.bind(('127.0.0.1', 0))
             listener.listen(1)
             listener.settimeout(3)
-            with self.capture('--tcp-output', '127.0.0.1', str(listener.getsockname()[1])) as child:
+            cpus = sorted(os.sched_getaffinity(0))
+            split = ('--split-cpus', str(cpus[0]), str(cpus[1])) if len(cpus) > 1 else ()
+            with self.capture('--tcp-output', '127.0.0.1', str(listener.getsockname()[1]), *split) as child:
                 try:
                     with listener.accept()[0] as connection:
                         connection.settimeout(3)
@@ -280,13 +282,13 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
     def test_sender_queues_immutable_frames_while_pipe_blocks(self):
         child, first = self.start_blocked_sender()
         seq = struct.unpack('<4sHHQQ', first)[3]
-        for i in range(seq + 1, seq + 12):
+        for i in range(seq + 1, seq + 23):
             self.publish_large(i)
             time.sleep(0.02)
         rest, error = child.communicate(timeout=4)
         self.assertEqual(child.returncode, 0, error)
         profile = json.loads(error.splitlines()[-1])
-        self.assertEqual(profile['video_queue_peak'], 8)
+        self.assertEqual(profile['video_queue_peak'], 16)
         self.assertGreater(profile['queue_video_drops'], 0)
         self.assertEqual(profile['sender_errno'], 0)
         self.assertEqual(profile['valid_frames'], profile['sent_frames'])
@@ -309,7 +311,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
                 if failure == 'sequence':
                     self.publish_large(seq + 2)
                 else:
-                    for i in range(seq + 1, seq + 13):
+                    for i in range(seq + 1, seq + 23):
                         self.publish_large(i)
                         time.sleep(0.03)
                 _, error = child.communicate(timeout=4)

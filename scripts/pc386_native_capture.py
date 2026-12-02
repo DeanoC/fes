@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from fractions import Fraction
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -78,6 +79,14 @@ class PcmTrack:
         use = min(self.samples - skip, total - leading_silence)
         if use <= 0:
             raise ValueError("audio and video timelines do not overlap")
+        trailing_silence = total - use - leading_silence
+        if self.strict_clock:
+            # Video and PCM are published at different points in their
+            # respective frame/block. Do not mask a stalled audio stream
+            # by filling a longer interval with silence.
+            edge_samples = math.ceil(Fraction(AUDIO_RATE) / Fraction(summary["fps"])) + AUDIO_BLOCK
+            if max(leading_silence, trailing_silence) > edge_samples:
+                raise ValueError("native PCM does not cover the recording apart from clip boundaries")
         aligned = destination.with_name("aligned.s16le")
         with aligned.open("wb") as track:
             # Size a zero-filled track, then overlay the overlapping real samples.
@@ -99,8 +108,9 @@ class PcmTrack:
         if subprocess.run(command).returncode:
             raise ValueError("FFmpeg could not mux native audio and video")
         summary.update(audio_blocks=self.samples // AUDIO_BLOCK, audio_first_pts_ns=self.first_pts,
+                       audio_last_pts_ns=self.last_pts,
                        audio_output_samples=total, audio_source_samples_used=use,
-                       audio_leading_silence=leading_silence, audio_trailing_silence=total - use - leading_silence)
+                       audio_leading_silence=leading_silence, audio_trailing_silence=trailing_silence)
 
 
 def frames(stream, audio):

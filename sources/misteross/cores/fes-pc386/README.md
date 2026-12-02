@@ -394,6 +394,11 @@ Use the reader's `--tcp-output HOST_IPV4 PORT` to send the same FVC1/FAC1 stream
 directly to a receiver on the kit LAN. Feed that stream to the host recorder's
 stdin or `--source` command. This is diagnostic plain TCP. The host can encode
 while the FPGA continues to drive HDMI from its own presenter.
+If the encoder stalls network receipt, record the raw stream to a host file
+first and encode with `--input`. Check the sender exit status and intended
+duration before accepting the recording. TCP EOF alone only proves that the
+connection ended. `--split-cpus CAPTURE_CPU SENDER_CPU` can keep acquisition and
+the Ethernet interrupt work on separate HPS CPUs.
 
 `--profile` writes JSON timing and queue statistics to stderr.
 `--discard-video` still copies each frame and checks its token and CRC, then

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Read completed native VGA frames from a running DE10 pc386 diagnostic.
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -393,7 +395,7 @@ static int send_record(int output, const char *kind, unsigned width, unsigned he
 // One producer and one sender. An in-flight write retains its buffer until the
 // entire header and payload reach stdout. Video copies straight into a free
 // buffer; audio has its own small buffers and keeps packet order with video.
-enum { VIDEO_QUEUE = 8, AUDIO_QUEUE = 128, RECORD_QUEUE = VIDEO_QUEUE + AUDIO_QUEUE };
+enum { VIDEO_QUEUE = 16, AUDIO_QUEUE = 128, RECORD_QUEUE = VIDEO_QUEUE + AUDIO_QUEUE };
 struct packet {
     unsigned width, height;   // height == 0 for mono audio
     uint64_t sequence, ticks;
@@ -688,9 +690,27 @@ static int run(const struct video_view *view, volatile const uint32_t *audio,
     return 0;
 }
 
+static int start_sender(struct sender *s, int cpu)
+{
+    if (cpu < 0)
+        return pthread_create(&s->thread, NULL, send_loop, s);
+    pthread_attr_t attributes;
+    int error = pthread_attr_init(&attributes);
+    if (error)
+        return error;
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    CPU_SET(cpu, &mask);
+    error = pthread_attr_setaffinity_np(&attributes, sizeof(mask), &mask);
+    if (!error)
+        error = pthread_create(&s->thread, &attributes, send_loop, s);
+    pthread_attr_destroy(&attributes);
+    return error;
+}
+
 static int capture(const struct video_view *view, volatile const uint32_t *audio, uint32_t *pixels,
                    bool single, unsigned seconds, unsigned fps, bool source_rate, bool discard_video,
-                   bool strict, int output, struct profile *profile)
+                   bool strict, int output, int sender_cpu, struct profile *profile)
 {
     // Fault the destination pages before sampling the first publication.
     // A newly used queue slot must not stall acquisition on hundreds of
@@ -708,7 +728,7 @@ static int capture(const struct video_view *view, volatile const uint32_t *audio
                        .deadline = now_ns() + (seconds + 4) * second};
     int result;
     if (!discard_video) {
-        int error = pthread_create(&s.thread, NULL, send_loop, &s);
+        int error = start_sender(&s, sender_cpu);
         if (error != 0) {
             fprintf(stderr, "pc386 capture: create sender: %s\n", strerror(error));
             return 1;
@@ -732,18 +752,42 @@ static unsigned number(const char *text, unsigned maximum)
     return end != text && *end == '\0' && value > 0 && value <= maximum ? (unsigned)value : 0;
 }
 
+static int cpu_number(const char *text)
+{
+    char *end;
+    unsigned long cpu = strtoul(text, &end, 10);
+    return end != text && *end == '\0' && cpu < CPU_SETSIZE ? (int)cpu : -1;
+}
+
+static int pin_capture(int capture_cpu, int sender_cpu)
+{
+    cpu_set_t mask;
+    if (sched_getaffinity(0, sizeof(mask), &mask) < 0)
+        return -1;
+    if (!CPU_ISSET(capture_cpu, &mask) || !CPU_ISSET(sender_cpu, &mask)) {
+        errno = EINVAL;
+        return -1;
+    }
+    CPU_ZERO(&mask);
+    CPU_SET(capture_cpu, &mask);
+    return sched_setaffinity(0, sizeof(mask), &mask);
+}
+
 static int connect_output(const struct sockaddr_in *address)
 {
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0)
         return -1;
+    int enabled = 1;
+    int failure;
+    if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled)) < 0)
+        goto failed;
     if (!connect(fd, (const struct sockaddr *)address, sizeof(*address)))
         return fd;
     if (errno == EINPROGRESS) {
         struct pollfd ready = {.fd = fd, .events = POLLOUT};
         int result = poll(&ready, 1, 5000);
         if (result > 0) {
-            int failure;
             socklen_t size = sizeof(failure);
             if (!getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &size)) {
                 if (!failure)
@@ -754,7 +798,8 @@ static int connect_output(const struct sockaddr_in *address)
             errno = ETIMEDOUT;
         }
     }
-    int failure = errno;
+failed:
+    failure = errno;
     close(fd);
     errno = failure;
     return -1;
@@ -843,6 +888,7 @@ int main(int argc, char **argv)
     bool profiling = false, discard_video = false, source_rate = false, strict = false;
     enum video_mode mode = VIDEO_UNCACHED;
     struct sockaddr_in destination = {.sin_family = AF_INET};
+    int capture_cpu = -1, sender_cpu = -1;
     unsigned seconds = 10, fps = 75;
     const char *path = "/dev/mem";
     off_t offset = window_base;
@@ -872,6 +918,13 @@ int main(int argc, char **argv)
         } else if (!strcmp(argv[i], "--strict")) {
             strict = true;
             source_rate = true;
+        } else if (!strcmp(argv[i], "--split-cpus") && capture_cpu < 0 && i + 2 < argc) {
+            capture_cpu = cpu_number(argv[++i]);
+            sender_cpu = cpu_number(argv[++i]);
+            if (capture_cpu < 0 || sender_cpu < 0 || capture_cpu == sender_cpu) {
+                seconds = 0;
+                break;
+            }
         } else if (!strcmp(argv[i], "--tcp-output") && !destination.sin_port && i + 2 < argc) {
             const char *address = argv[++i];
             unsigned port = number(argv[++i], 65535);
@@ -893,11 +946,16 @@ int main(int argc, char **argv)
         }
     }
     if (!seconds || !fps || (with_audio && (single || discard_video)) ||
-        (mode != VIDEO_UNCACHED && offset == 0) || (discard_video && destination.sin_port)) {
+        (mode != VIDEO_UNCACHED && offset == 0) || (discard_video && (destination.sin_port || sender_cpu >= 0))) {
         fputs("Usage: pc386_native_capture_reader [--single | --seconds 1..300] [--fps 1..75 | --source-rate]\n"
               "       [--audio | --discard-video] [--strict] [--profile] [--tcp-output IPV4 PORT]\n"
+              "       [--split-cpus CAPTURE_CPU SENDER_CPU]\n"
               "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n", stderr);
         return 2;
+    }
+    if (capture_cpu >= 0 && pin_capture(capture_cpu, sender_cpu) < 0) {
+        perror("pc386 capture: pin acquisition CPU");
+        return 1;
     }
 
     int fd = open(path, O_RDONLY | O_SYNC | O_CLOEXEC);
@@ -947,7 +1005,7 @@ int main(int argc, char **argv)
         if (profiling)
             stats.start = now_ns();
         result = capture(&view, audio, pixels, single, seconds, fps, source_rate,
-                         discard_video, strict, output, profiling ? &stats : NULL);
+                         discard_video, strict, output, sender_cpu, profiling ? &stats : NULL);
         if (use_stdout && fcntl(output, F_SETFL, flags) < 0 && result == 0) {
             perror("pc386 capture: restore output flags");
             result = 1;

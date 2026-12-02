@@ -115,6 +115,16 @@ class Pc386NativeCaptureTests(unittest.TestCase):
         self.assertIn(b"audio block timestamp", result.stderr)
         self.assertFalse(output.exists())
 
+    def test_native_rate_cannot_pad_over_a_stalled_pcm_source(self):
+        output = self.directory / "stalled-audio.mkv"
+        source = b"".join(frame(10 + i, ((61_440_000 + i * 882_769_920 // 1007) * 10**9) // 61_440_000,
+                                (9, 3, 8)) for i in range(10))
+        source += audio(1, 1_000_000_000, 100)
+        result = self.run_tool("record", output, "--native-rate", "125875/1796", "--audio", data=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"native PCM does not cover the recording", result.stderr)
+        self.assertFalse(output.exists())
+
     def test_errors_do_not_publish_partial_output(self):
         output = self.directory / "previous.mkv"
         output.write_bytes(b"existing capture")
