@@ -64,3 +64,48 @@ about +0.51 ns, roughly 0.48 ns more optimistic than Quartus, so Z4 is
 expected to fail. Known contributors from #341: Quartus subtracts 0.240 ns
 of clock uncertainty, and nextpnr understates clock-network skew between
 the IO edges.
+
+## Results
+
+CPU replays of seal `9ac0f618` (`routed.json` and `core.rbf` `bec534e0…`)
+with `replay_load.py`, which runs the producer's gate code
+(`scripts/ramtest_sdram_window.run_gate`) with its `LOAD` replaced. nextpnr
+`d58836ae` (DeanoC/nextpnr#343), built against Mistral `5e31152`; the
+bitstream check below shows it writes the seal's bits. Diagnostic, not seal
+evidence.
+
+| Load | Bitstream | Clock at pad | Read hold | Read setup |
+|---|---|---|---|---|
+| 30P | same as the seal | 3.084 to 6.790 ns | +0.444 | −0.709 |
+| 0P | same as the seal | 3.084 to **5.570** ns | +0.444 | **+0.511** |
+
+(ns; worst of 16 reads, declared flights.)
+
+| Gate | Verdict |
+|---|---|
+| Z1. Fork bounds | **pass.** `IoDelayTest` 41/41 on DeanoC/nextpnr#343. The constant-forwarder fit at 0 pF (`clock-forward0/`, Quartus 17.0.2 under the lease, `check_pad_summary.py` PASS) matches the varying-data reference exactly. |
+| Z2. 30P is unchanged | **pass** (`replay-30P/`): +0.444 / −0.709 ns, the seal's own gate result, same bitstream. |
+| Z3. 0P read hold | **pass** (`replay-0P/`): +0.444 ns, same bitstream. |
+| Z4. nextpnr gates read setup at 0P | **fail.** Read setup is +0.511 ns, so it is >= 0, but it is 0.484 ns more optimistic than Quartus's +0.027 ns. As written, read setup stays reported and ungated, and the Quartus check build keeps gating it. |
+
+Where the 0.484 ns goes: the forwarder is no longer the difference. nextpnr
+puts the forwarded clock's late arrival at the pad at 5.570 ns, against
+5.47 ns on the Quartus fit with no board load (#339). Quartus subtracts
+0.240 ns of clock uncertainty (`derive_clock_uncertainty`), which nextpnr
+does not model. The rest is on the capture side, not decomposed here; the
+#341 decomposition found nextpnr understating clock-network skew between the
+IO edges.
+
+## For Deano
+
+The 0 pF declaration is in the fork (DeanoC/nextpnr#343, stacked on #342).
+Nothing in the tester's producer has changed. Options:
+
+1. **Record only.** When #342 and #343 land, move the tester's lock and set
+   the gate's load to 0P. Read hold stays gated (unchanged at +0.444 ns), and
+   read setup is reported at 0 pF (+0.511 ns) but not gated. This needs a
+   reseal and Kits A and B for a reporting change.
+2. **Gate read setup at 0P anyway,** knowing it is 0.48 ns looser than the
+   Quartus check build, which keeps gating it. Same reseal and kits.
+3. **Fork only.** Land #343 and leave the tester at 30P until a lock move is
+   needed for something else.
