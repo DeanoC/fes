@@ -1198,6 +1198,38 @@
           "quick-demo-audit.py": "a80f0055e97e39224b0ef35a6611fbc33d6eb25d29dc16d708f759943c33e7ec"
         }
       }
-    ]
+    ],
+    "fistp_qword_first_operands": {
+      "control_word": "0c7f",
+      "reference": "original R0 QEMU, single-step at original guest EIP and read original SS:ESP memory before and after; independent level-5 Bochs and P5 test for each converted value",
+      "observations": [
+        {
+          "linear": "1003bd78",
+          "extended_sign_exponent": "400b",
+          "extended_significand": "9b13ff0000000000",
+          "memory_linear": "1010b858",
+          "stored_qword": "0000000000001362",
+          "top_before": 7,
+          "top_after": 0
+        },
+        {
+          "linear": "1003537c",
+          "extended_sign_exponent": "400e",
+          "extended_significand": "86e0000000000000",
+          "memory_linear": "100e074c",
+          "stored_qword": "00000000000086e0",
+          "top_before": 5,
+          "top_after": 6
+        }
+      ],
+      "sha256": {
+        "path.json": "61f804468fb3bec9adc3c51d3694483986d173732478d53e0ee768a8eb8f5c5d",
+        "command.json": "249fd97cca0ba28974ae992f711f6eeaa9701aed8e4e280c3ead3ee2b38399bf",
+        "1003bd78.regs": "1975f66f3984c79d8c0313b61ac7a46fb9c45aff08e68659cbe4c494191b1223",
+        "1003bd78-after.regs": "ab0f27f84be9812b4f672334ab8e80415cb0e010a75db408e165cc43be4fb85f",
+        "1003537c.regs": "9ff89c8f2846598a6353af17ca73bbe6df08ec506bda4cdbc5c43d8ccd6f4f85",
+        "1003537c-after.regs": "326be045637557de526393a7e9f4e12c68491020902282a2149e72d6ee2228d8"
+      }
+    }
   }
 }

@@ -779,6 +779,12 @@ int main() try {
             }
         }
     }
+    // First observed operands at original Quake 00A4:3BD78 and 00A4:3537C.
+    // The guest sets RC=truncate before both stores.
+    test.integer64_store({0x9b13ff0000000000ull,0x400b},0x0c7f,false,true);
+    require(test.mem.dword(0x5ffc)==0x1362 && test.mem.dword(0x6000)==0,"original FISTP [ESP+0Ch]");
+    test.integer64_store({0x86e0000000000000ull,0x400e},0x0c7f,false,false);
+    require(test.mem.dword(0x5ffc)==0x86e0 && test.mem.dword(0x6000)==0,"original FISTP [ESP]");
     test.extended_store({0,0},true);
     test.extended_store({0x8000000000000000ull,0x3fff},false,true);
     for (auto exponent : exponents)
