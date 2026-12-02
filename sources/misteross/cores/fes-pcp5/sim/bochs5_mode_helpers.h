@@ -66,7 +66,8 @@ void mode_controls(Oracle &ref,Memory &bus) {
                       0x64,0x67,0x8b,0x36,0,3});
     h.initial_memory.push_back({0x20004,{0x42,0x73,0x54,0x81}});
     p.insert(p.end(),{0xb8,0x40,0,0,0,0x8e,0xe8,0x65,0xa1,4,0,1,0,
-                      0xb8,0x48,0,0,0,0x8e,0xe8,0x65,0xa1,4,0,1,0});
+                      0xb8,0x48,0,0,0,0x8e,0xe8,0x65,0xa1,4,0,1,0,
+                      0xbe,0,3,0,0,0x66,0x81,0x26,0xfa,0xff}); // Quake CRT AND WORD [ESI],FFFA
     unsigned code16_at=h.transfer_at+p.size()+7;
     p.insert(p.end(),{0xea,uint8_t(code16_at),uint8_t(code16_at>>8),0,0,0x18,0});
     const auto fault_start=h;
@@ -89,6 +90,25 @@ void mode_controls(Oracle &ref,Memory &bus) {
     fault({0x66,0xbd,0xff,0xff,0,0}, {0x67,0x8b,0x45,0},12); // SS chosen by EBP
     fault({}, {0x65,0x67,0xa0,0,0,1,0},13); // expand-down lower bound is exclusive
     fault({}, {0x65,0x66,0x67,0xa1,0xff,0xff,0xff,0xff},13); // end would wrap a 32-bit segment
-    fault({}, {0x66,0x0f,0x84,0,0,0x10,0},13); // ZF is set by the last CMP
-    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7}");
+    fault({0x39,0xc0}, {0x66,0x0f,0x84,0,0,0x10,0},13); // ZF is set by the last CMP
+    auto monitor=fault_start;
+    monitor.initial_memory.push_back({bios+0x2740,{0x86,0x6a,0x20,0}});
+    monitor.initial_memory.push_back({0x3d50,{0x0c,0}});
+    auto &m=monitor.transfer;
+    m.insert(m.end(),{0x1e,0xe8,2,0,0xcc,0xcc, // PUSH DS; CALL handler
+                      0x6a,0x20,0x1f, // PUSH immediate; POP DS
+                      0x8f,0x06,0x42,0x3c, // POP return IP into memory
+                      0x81,0x2e,0x42,0x3c,0xe4,0x34,
+                      0xc1,0x2e,0x42,0x3c,2,0x1f,
+                      0xbb,0,0x3d,0x8e,0x67,0x50,0x8c,0xe2, // MOV FS,[BX+50]; MOV DX,FS
+                      0x2e,0x0f,0xb2,0x26,0x40,0x27, // LSS SP,CS:[2740]
+                      0x64,0xa1,0,3});
+    monitor.flags_mask &= ~(1u<<11|1u<<4); // SHR count 2 leaves OF and AF undefined
+    monitor.stop=monitor.transfer_at+m.size(); run_helper(ref,bus,monitor);
+    fault({0x6a,0x50}, {0x1f},13); // invalid POP selector preserves architectural SP
+    fault({}, {0x8e,0x26,0,3},13); // descriptor rejected after reading selector from DS
+    fault({}, {0x0f,0xb2,0x26,0,3},13); // LSS cannot change its GPR if the descriptor fails
+    fault({0xbc,1,0}, {0x1e},12); // PUSH DS spans the end of SS
+    fault({0xbc,1,0}, {0x6a,0x30},12);
+    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5}");
 }
