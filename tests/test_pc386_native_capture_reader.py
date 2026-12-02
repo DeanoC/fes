@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: MIT
 """Exercise the target reader with a fixture shaped like the pc386 DDR slots."""
+import json
 import mmap
+import os
 from pathlib import Path
+import select
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
@@ -41,18 +45,20 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
     def enable_audio(self):
         self.view.resize(AUDIO_HEAD + 4096)
 
-    def publish(self, slot, seq, *, width=2, height=2, magic=b'FVC1', corrupt=False):
+    def publish(self, slot, seq, *, width=2, height=2, magic=b'FVC1', corrupt=False,
+                rows=(b'abcdefgh', b'ijklmnop')):
         base = slot * SLOT_BYTES
         struct.pack_into('<I', self.view, base + TRAILER, 0)
-        self.view[base:base + 8] = b'abcdefgh'
-        self.view[base + 3200:base + 3208] = b'ijklmnop'
-        crc = zlib.crc32(b'abcdefghijklmnop')
+        for i, row in enumerate(rows):
+            start = base + 3200 * i
+            self.view[start:start + len(row)] = row
+        crc = zlib.crc32(b''.join(rows))
         struct.pack_into('<HHQ4sI', self.view, base + TRAILER + 4,
                          width, height, 61440000 * seq, magic, crc ^ corrupt)
         struct.pack_into('<I', self.view, base + TRAILER, seq)
 
-    def capture(self):
-        return subprocess.Popen([self.reader, '--single', '--memory-file', self.fixture],
+    def capture(self, *arguments):
+        return subprocess.Popen([self.reader, '--single', '--memory-file', self.fixture, *arguments],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def publish_audio(self, seq, *, corrupt=False):
@@ -97,7 +103,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertIn(b'no fresh complete frame', error)
 
     def test_refuses_a_published_frame_with_incomplete_pixels(self):
-        with self.capture() as child:
+        with self.capture('--profile') as child:
             try:
                 for seq in range(1, 21):
                     self.publish(0, seq, corrupt=True)
@@ -110,6 +116,67 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertNotEqual(child.returncode, 0)
         self.assertEqual(output, b'')
         self.assertIn(b'no fresh complete frame', error)
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['status'], 1)
+        self.assertEqual(profile['valid_frames'], 0)
+        self.assertGreater(profile['crc_failures'], 0)
+        self.assertEqual(profile['video_crc']['calls'], profile['crc_failures'])
+
+    def test_profile_discard_keeps_validation_and_normal_send_stages(self):
+        for discard in (False, True):
+            with self.subTest(discard=discard):
+                with self.capture('--discard-video' if discard else '--profile') as child:
+                    try:
+                        for seq in range(1, 40):
+                            if child.poll() is not None:
+                                break
+                            self.publish(0, seq)
+                            time.sleep(0.01)
+                        output, error = child.communicate(timeout=3)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.communicate()
+                self.assertEqual(child.returncode, 0, error)
+                self.assertEqual(len(output), 0 if discard else 40)
+                profile = json.loads(error.splitlines()[-1])
+                self.assertEqual(profile['profile'], 'pc386-capture-v1')
+                self.assertEqual(profile['status'], 0)
+                self.assertEqual(profile['discard_video'], discard)
+                self.assertEqual(profile['valid_frames'], 1)
+                self.assertGreater(profile['valid_fps'], 0)
+                self.assertLessEqual(profile['tail_since_last_valid_ns'], profile['wall_ns'])
+                self.assertEqual(profile['video_crc']['calls'], 1)
+                self.assertEqual(profile['copy_bytes'], 16 * profile['copy_and_token']['calls'])
+                self.assertEqual(profile['video_send']['calls'], int(not discard))
+                self.assertEqual(profile['video_payload_bytes_sent'], 0 if discard else 16)
+
+    def test_source_rate_keeps_a_completed_frame_while_it_can_catch_up(self):
+        command = [self.reader, '--source-rate', '--seconds', '1', '--memory-file', self.fixture]
+        row = b'abcdefghijkl'  # Three words also exercise the scalar CRC tail.
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                for seq in range(1, 21):
+                    self.publish(0, seq, width=3, height=1, rows=(row,))
+                    if select.select([child.stdout], [], [], 0.01)[0]:
+                        break
+                first = child.stdout.read(24 + len(row))
+                _, _, _, sequence, _ = struct.unpack('<4sHHQQ', first[:24])
+                self.assertEqual(first[24:], row)
+                child.send_signal(signal.SIGSTOP)
+                _, stopped = os.waitpid(child.pid, os.WUNTRACED)
+                self.assertTrue(os.WIFSTOPPED(stopped))
+                self.publish(2, sequence + 1, width=3, height=1, rows=(row,))
+                self.publish(1, sequence + 2, width=3, height=1, rows=(row,))
+                child.send_signal(signal.SIGCONT)
+                output, error = child.communicate(timeout=3)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate()
+        self.assertEqual(child.returncode, 0, error)
+        records = list(struct.iter_unpack('<4sHHQQ12s', output))
+        self.assertEqual([record[3] for record in records][-2:], [sequence + 1, sequence + 2])
 
     def test_interleaves_pcm_with_video_in_one_stream(self):
         self.enable_audio()

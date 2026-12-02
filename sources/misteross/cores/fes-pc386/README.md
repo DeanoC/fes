@@ -383,6 +383,14 @@ the raw transport even on gigabit Ethernet. Use an HDMI grabber for testing the
 physical output, effects and overlay. See the [DDR capture layout and ordering
 rules](../../docs/pc386-machine-design.md#native-capture-diagnostics).
 
+For throughput testing, `--source-rate` uses the next available guest frame
+sequence without a polling rate limit. `--profile` writes JSON timing to stderr.
+`--discard-video` still copies each frame and checks its token and CRC, then
+omits video transport. Compare it with a normal stream to isolate transfer time.
+`--cached-video` uses a read-only `fes-window` mapping for each pixel copy and
+revokes it before the next acquisition. Metadata remains uncached. The profile
+reports map and revoke costs separately from the copy.
+
 ## M5 system
 
 `fes.pc386` is a format-2 `fes.computer` 1.1 development package: fixed 720p60

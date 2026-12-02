@@ -11,10 +11,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+
+#include "../image/kernel/fes-window/fes_window.h"
 
 #if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error The DE10 capture window and native stream are little-endian.
@@ -28,6 +31,7 @@ enum {
     MAX_WIDTH = 800,
     MAX_HEIGHT = 600,
     VIEW_BYTES = SLOT_COUNT * SLOT_BYTES,
+    WINDOW_OFFSET = 0x00a00000,
     AUDIO_SLOTS = 64,
     AUDIO_SLOT_BYTES = 1024,
     AUDIO_SAMPLES = 256,
@@ -45,13 +49,34 @@ static const uint64_t second = 1000000000;
 
 struct frame {
     volatile const uint32_t *slot;
+    volatile const uint32_t *trailer;
+    unsigned index;
     uint32_t sequence;
     unsigned width, height;
     uint64_t ticks;
     uint32_t crc;
 };
 
-static uint32_t crc_table[4][256];
+struct stage {
+    uint64_t calls, total_ns, max_ns;
+};
+
+struct profile {
+    struct stage select, cache_map, copy, cache_revoke, crc, video_send, audio;
+    uint64_t start, first_valid, last_valid, first_pts, last_pts;
+    uint64_t copied_bytes, sent_bytes, sequence_gaps;
+    unsigned valid, sent, token_failures, crc_failures;
+};
+
+struct video_view {
+    void *uncached;
+    void *trailer_maps[SLOT_COUNT];
+    volatile const uint32_t *slots[SLOT_COUNT], *trailers[SLOT_COUNT];
+    size_t page;
+    int cache_device;
+};
+
+static uint32_t crc_table[8][256];
 
 static void init_crc(void)
 {
@@ -61,7 +86,7 @@ static void init_crc(void)
             crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
         crc_table[0][i] = crc;
     }
-    for (unsigned table = 1; table < 4; ++table) {
+    for (unsigned table = 1; table < 8; ++table) {
         for (unsigned i = 0; i < 256; ++i) {
             uint32_t previous = crc_table[table - 1][i];
             crc_table[table][i] = (previous >> 8) ^ crc_table[0][previous & 255];
@@ -72,8 +97,16 @@ static void init_crc(void)
 static uint32_t crc32(const uint32_t *words, size_t count)
 {
     uint32_t crc = UINT32_MAX;
-    for (size_t i = 0; i < count; ++i) {
-        crc ^= words[i];
+    for (; count >= 2; words += 2, count -= 2) {
+        uint32_t first = crc ^ words[0];
+        uint32_t second_word = words[1];
+        crc = crc_table[7][first & 255] ^ crc_table[6][(first >> 8) & 255] ^
+              crc_table[5][(first >> 16) & 255] ^ crc_table[4][first >> 24] ^
+              crc_table[3][second_word & 255] ^ crc_table[2][(second_word >> 8) & 255] ^
+              crc_table[1][(second_word >> 16) & 255] ^ crc_table[0][second_word >> 24];
+    }
+    if (count) {
+        crc ^= *words;
         crc = crc_table[3][crc & 255] ^ crc_table[2][(crc >> 8) & 255] ^
               crc_table[1][(crc >> 16) & 255] ^ crc_table[0][crc >> 24];
     }
@@ -93,6 +126,44 @@ static uint64_t now_ns(void)
 static uint64_t ticks_to_ns(uint64_t ticks)
 {
     return ticks / clock_hz * second + ticks % clock_hz * second / clock_hz;
+}
+
+static void record_stage(struct stage *stage, uint64_t elapsed)
+{
+    ++stage->calls;
+    stage->total_ns += elapsed;
+    if (elapsed > stage->max_ns)
+        stage->max_ns = elapsed;
+}
+
+static void print_stage(const char *name, const struct stage *stage)
+{
+    fprintf(stderr, ",\"%s\":{\"calls\":%" PRIu64 ",\"total_ns\":%" PRIu64
+            ",\"max_ns\":%" PRIu64 "}", name, stage->calls, stage->total_ns, stage->max_ns);
+}
+
+static void report_profile(const struct profile *p, bool discard_video, int status)
+{
+    uint64_t end = now_ns();
+    uint64_t wall = end - p->start;
+    uint64_t tail = end - (p->valid ? p->last_valid : p->start);
+    fprintf(stderr, "{\"profile\":\"pc386-capture-v1\",\"status\":%d,\"discard_video\":%s,"
+            "\"wall_ns\":%" PRIu64 ",\"valid_fps\":%.3f,\"tail_since_last_valid_ns\":%" PRIu64
+            ",\"valid_frames\":%u,\"sent_frames\":%u,\"sequence_gaps\":%" PRIu64
+            ",\"copy_bytes\":%" PRIu64 ",\"video_payload_bytes_sent\":%" PRIu64
+            ",\"token_failures\":%u,\"crc_failures\":%u,\"first_pts_ns\":%" PRIu64
+            ",\"last_pts_ns\":%" PRIu64 ",\"validated_interval_ns\":%" PRIu64,
+            status, discard_video ? "true" : "false", wall, wall ? (double)p->valid * second / wall : 0.0,
+            tail, p->valid, p->sent, p->sequence_gaps, p->copied_bytes, p->sent_bytes,
+            p->token_failures, p->crc_failures, p->first_pts, p->last_pts, p->last_valid - p->first_valid);
+    print_stage("select", &p->select);
+    print_stage("cache_map", &p->cache_map);
+    print_stage("copy_and_token", &p->copy);
+    print_stage("cache_revoke", &p->cache_revoke);
+    print_stage("video_crc", &p->crc);
+    print_stage("video_send", &p->video_send);
+    print_stage("audio_service", &p->audio);
+    fputs("}\n", stderr);
 }
 
 static void window_fence(void)
@@ -118,15 +189,17 @@ static bool newer(uint32_t sequence, uint32_t previous)
            (sequence != previous && sequence_distance(previous, sequence) <= UINT32_MAX / 2));
 }
 
-static struct frame choose_frame(volatile const uint32_t *view,
-                                 const uint32_t initial[SLOT_COUNT], uint32_t last)
+static struct frame choose_frame(const struct video_view *view,
+                                 const uint32_t initial[SLOT_COUNT], uint32_t last,
+                                 bool source_rate)
 {
     struct frame newest = {0};
     for (unsigned i = 0; i < SLOT_COUNT; ++i) {
-        volatile const uint32_t *slot = view + i * (SLOT_BYTES / 4);
-        volatile const uint32_t *trailer = slot + TRAILER / 4;
+        volatile const uint32_t *trailer = view->trailers[i];
         const uint32_t sequence = trailer[0];
-        if (sequence == initial[i] || !newer(sequence, last) || !newer(sequence, newest.sequence))
+        bool next = source_rate && last != 0 && sequence_distance(last, sequence) == 1;
+        if (sequence == initial[i] || !newer(sequence, last) ||
+            (!next && !newer(sequence, newest.sequence)))
             continue;
         window_fence();
         const uint32_t dimensions = trailer[1];
@@ -136,14 +209,17 @@ static struct frame choose_frame(volatile const uint32_t *view,
             continue;
         unsigned width = dimensions & 0xffffu;
         unsigned height = dimensions >> 16;
-        if (width && width <= MAX_WIDTH && height && height <= MAX_HEIGHT)
-            newest = (struct frame){slot, sequence, width, height,
+        if (width && width <= MAX_WIDTH && height && height <= MAX_HEIGHT) {
+            newest = (struct frame){view->slots[i], trailer, i, sequence, width, height,
                                     (uint64_t)high_ticks << 32 | low_ticks, trailer[5]};
+            if (next)
+                break;
+        }
     }
     return newest;
 }
 
-static bool copy_frame(struct frame frame, uint32_t *pixels)
+static void copy_uncached(struct frame frame, uint32_t *pixels)
 {
     // Keep the loads aligned and ordered on the noncached ARM mapping. The
     // FPGA invalidates the slot before reusing it and commits its new token
@@ -167,9 +243,74 @@ static bool copy_frame(struct frame frame, uint32_t *pixels)
         while (words--)
             *out++ = *row++;
     }
+}
+
+static int copy_frame(const struct video_view *view, struct frame frame,
+                      uint32_t *pixels, struct profile *profile)
+{
+    uint64_t started = profile ? now_ns() : 0;
+    size_t row_bytes = frame.width * sizeof(*pixels);
+    struct fes_window_grant grant = {.fd = -1};
+    const unsigned char *cached = NULL;
+    if (view->cache_device >= 0) {
+        size_t span = (frame.height - 1) * STRIDE + row_bytes;
+        grant.offset = WINDOW_OFFSET + frame.index * SLOT_BYTES;
+        grant.length = (span + view->page - 1) & ~(view->page - 1);
+        if (ioctl(view->cache_device, FES_WINDOW_GRANT, &grant) < 0) {
+            perror("pc386 capture: allocate cached pixel grant");
+            return -1;
+        }
+        cached = mmap(NULL, grant.length, PROT_READ, MAP_SHARED, grant.fd, 0);
+        if (cached == MAP_FAILED) {
+            perror("pc386 capture: mmap cached pixel grant");
+            close(grant.fd);
+            return -1;
+        }
+        if (profile) {
+            uint64_t end = now_ns();
+            record_stage(&profile->cache_map, end - started);
+            started = end;
+        }
+        unsigned char *out = (unsigned char *)pixels;
+        for (unsigned y = 0; y < frame.height; ++y) {
+            memcpy(out, cached + y * STRIDE, row_bytes);
+            out += row_bytes;
+        }
+    } else copy_uncached(frame, pixels);
     window_fence();
-    return frame.slot[TRAILER / 4] == frame.sequence &&
-           crc32(pixels, frame.width * frame.height) == frame.crc;
+    bool token_matches = frame.trailer[0] == frame.sequence;
+    if (profile) {
+        uint64_t end = now_ns();
+        record_stage(&profile->copy, end - started);
+        profile->copied_bytes += row_bytes * frame.height;
+        profile->token_failures += !token_matches;
+        started = end;
+    }
+    if (cached) {
+        // Remove the CPU mapping and synchronously flush its clean lines before
+        // acquiring another version of this pixel range. The metadata pages
+        // are separate and only mapped as noncached.
+        int revoked = ioctl(grant.fd, FES_WINDOW_REVOKE);
+        if (revoked < 0)
+            perror("pc386 capture: revoke cached pixel grant");
+        munmap((void *)cached, grant.length);
+        close(grant.fd);
+        if (revoked < 0)
+            return -1;
+        if (profile) {
+            uint64_t end = now_ns();
+            record_stage(&profile->cache_revoke, end - started);
+            started = end;
+        }
+    }
+    if (!token_matches)
+        return 0;
+    bool matches = crc32(pixels, frame.width * frame.height) == frame.crc;
+    if (profile) {
+        record_stage(&profile->crc, now_ns() - started);
+        profile->crc_failures += !matches;
+    }
+    return matches;
 }
 
 static int send_bytes(const void *data, size_t count, uint64_t deadline)
@@ -257,13 +398,24 @@ static int send_audio(volatile const uint32_t *audio, uint32_t initial, uint32_t
     }
 }
 
-static int run(volatile const uint32_t *view, volatile const uint32_t *audio,
+static int service_audio(volatile const uint32_t *audio, uint32_t initial, uint32_t *last,
+                         uint64_t *reported, uint64_t limit, struct profile *profile)
+{
+    uint64_t started = profile ? now_ns() : 0;
+    int result = send_audio(audio, initial, last, reported, limit);
+    if (profile)
+        record_stage(&profile->audio, now_ns() - started);
+    return result;
+}
+
+static int run(const struct video_view *view, volatile const uint32_t *audio,
                uint32_t *pixels, bool single,
-               unsigned seconds, unsigned fps)
+               unsigned seconds, unsigned fps, bool source_rate,
+               bool discard_video, struct profile *profile)
 {
     uint32_t initial[SLOT_COUNT];
     for (unsigned i = 0; i < SLOT_COUNT; ++i)
-        initial[i] = view[i * (SLOT_BYTES / 4) + TRAILER / 4];
+        initial[i] = view->trailers[i][0];
     uint32_t initial_audio = audio ? audio[AUDIO_HEAD / 4] : 0;
     uint32_t last_audio = 0;
     uint64_t audio_sequence = 0, video_sequence = 0;
@@ -284,32 +436,59 @@ static int run(volatile const uint32_t *view, volatile const uint32_t *audio,
         }
         if (now >= deadline)
             break;
-        if (audio && send_audio(audio, initial_audio, &last_audio, &audio_sequence, limit) < 0)
+        if (audio && service_audio(audio, initial_audio, &last_audio, &audio_sequence, limit, profile) < 0)
             return 1;
         if (now >= next_sample) {
-            struct frame frame = choose_frame(view, initial, last);
+            uint64_t started = profile ? now_ns() : 0;
+            struct frame frame = choose_frame(view, initial, last, source_rate);
+            if (profile)
+                record_stage(&profile->select, now_ns() - started);
             if (frame.sequence != 0) {
-                if (!copy_frame(frame, pixels)) {
+                int copied = copy_frame(view, frame, pixels, profile);
+                if (copied < 0)
+                    return 1;
+                if (copied == 0) {
                     ++discarded;
                 } else {
                     if (last != 0 && frame.ticks <= last_tick) {
                         fputs("pc386 capture: frame clock moved backwards\n", stderr);
                         return 1;
                     }
-                    video_sequence += sequence_distance(last, frame.sequence);
+                    uint32_t advance = sequence_distance(last, frame.sequence);
+                    video_sequence += advance;
                     last = frame.sequence;
                     last_tick = frame.ticks;
                     last_progress = now_ns();
+                    if (profile) {
+                        profile->last_pts = ticks_to_ns(frame.ticks);
+                        profile->last_valid = last_progress;
+                        if (profile->valid == 0) {
+                            profile->first_valid = last_progress;
+                            profile->first_pts = profile->last_pts;
+                        } else profile->sequence_gaps += advance - 1;
+                        ++profile->valid;
+                    }
                     // Set the sampling deadline from the source rather than
                     // the copying time, which varies with DDR contention.
-                    next_sample = now + second / fps;
+                    if (!source_rate)
+                        next_sample = now + second / fps;
                     if (frames++ == 0)
                         deadline = last_progress + seconds * second;
-                    if (send_record("FVC1", frame.width, frame.height, video_sequence,
-                                    frame.ticks, pixels, frame.width * frame.height * sizeof(*pixels),
-                                    limit) != 0) {
-                        perror("pc386 capture: write stream");
-                        return 1;
+                    if (!discard_video) {
+                        size_t bytes = frame.width * frame.height * sizeof(*pixels);
+                        int sent = send_record("FVC1", frame.width, frame.height, video_sequence,
+                                               frame.ticks, pixels, bytes, limit);
+                        if (profile) {
+                            record_stage(&profile->video_send, now_ns() - last_progress);
+                            if (sent == 0) {
+                                ++profile->sent;
+                                profile->sent_bytes += bytes;
+                            }
+                        }
+                        if (sent != 0) {
+                            perror("pc386 capture: write stream");
+                            return 1;
+                        }
                     }
                     if (single)
                         break;
@@ -322,7 +501,7 @@ static int run(volatile const uint32_t *view, volatile const uint32_t *audio,
     if (audio) {
         uint64_t audio_deadline = now_ns() + second / 10;
         int pending;
-        while ((pending = send_audio(audio, initial_audio, &last_audio, &audio_sequence, limit)) == 1 &&
+        while ((pending = service_audio(audio, initial_audio, &last_audio, &audio_sequence, limit, profile)) == 1 &&
                now_ns() < audio_deadline)
             nanosleep(&pause, NULL);
         if (pending != 0 || last_audio == 0) {
@@ -330,7 +509,8 @@ static int run(volatile const uint32_t *view, volatile const uint32_t *audio,
             return 1;
         }
     }
-    fprintf(stderr, "pc386 capture: %u frames sent, %u copies discarded\n", frames, discarded);
+    fprintf(stderr, "pc386 capture: %u frames %s, %u copies discarded\n",
+            frames, discard_video ? "validated" : "sent", discarded);
     return 0;
 }
 
@@ -341,9 +521,56 @@ static unsigned number(const char *text, unsigned maximum)
     return end != text && *end == '\0' && value > 0 && value <= maximum ? (unsigned)value : 0;
 }
 
+static void close_video(struct video_view *view)
+{
+    if (view->uncached)
+        munmap(view->uncached, VIEW_BYTES);
+    for (unsigned i = 0; i < SLOT_COUNT; ++i)
+        if (view->trailer_maps[i])
+            munmap(view->trailer_maps[i], view->page);
+    if (view->cache_device >= 0)
+        close(view->cache_device);
+}
+
+static int map_video(struct video_view *view, int fd, off_t offset, bool cached)
+{
+    if (!cached) {
+        void *mapping = mmap(NULL, VIEW_BYTES, PROT_READ, MAP_SHARED, fd, offset);
+        if (mapping == MAP_FAILED)
+            return -1;
+        view->uncached = mapping;
+        for (unsigned i = 0; i < SLOT_COUNT; ++i) {
+            view->slots[i] = (const uint32_t *)mapping + i * (SLOT_BYTES / 4);
+            view->trailers[i] = view->slots[i] + TRAILER / 4;
+        }
+        return 0;
+    }
+
+    long page = sysconf(_SC_PAGESIZE);
+    if (page < 64 || SLOT_BYTES % page || (page & (page - 1)) ||
+        STRIDE * MAX_HEIGHT > SLOT_BYTES - page) {
+        errno = EINVAL;
+        return -1;
+    }
+    view->page = (size_t)page;
+    view->cache_device = open("/dev/fes-window", O_RDONLY | O_CLOEXEC);
+    if (view->cache_device < 0)
+        return -1;
+    for (unsigned i = 0; i < SLOT_COUNT; ++i) {
+        off_t trailer_page = offset + (i + 1) * SLOT_BYTES - page;
+        void *mapping = mmap(NULL, page, PROT_READ, MAP_SHARED, fd, trailer_page);
+        if (mapping == MAP_FAILED)
+            return -1;
+        view->trailer_maps[i] = mapping;
+        view->trailers[i] = (const uint32_t *)mapping + (page - 64) / 4;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     bool single = false, with_audio = false;
+    bool profiling = false, discard_video = false, cached = false, source_rate = false;
     unsigned seconds = 10, fps = 75;
     const char *path = "/dev/mem";
     off_t offset = window_base;
@@ -352,6 +579,15 @@ int main(int argc, char **argv)
             single = true;
         } else if (!strcmp(argv[i], "--audio")) {
             with_audio = true;
+        } else if (!strcmp(argv[i], "--profile")) {
+            profiling = true;
+        } else if (!strcmp(argv[i], "--discard-video")) {
+            discard_video = true;
+            profiling = true;
+        } else if (!strcmp(argv[i], "--cached-video")) {
+            cached = true;
+        } else if (!strcmp(argv[i], "--source-rate")) {
+            source_rate = true;
         } else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) {
             seconds = number(argv[++i], 300);
         } else if (!strcmp(argv[i], "--fps") && i + 1 < argc) {
@@ -364,9 +600,9 @@ int main(int argc, char **argv)
             break;
         }
     }
-    if (!seconds || !fps || (with_audio && single)) {
-        fputs("Usage: pc386_native_capture_reader [--single | --seconds 1..300] [--fps 1..75]\n"
-              "       [--audio] [--memory-file HOST_FIXTURE]\n", stderr);
+    if (!seconds || !fps || (with_audio && (single || discard_video)) || (cached && offset == 0)) {
+        fputs("Usage: pc386_native_capture_reader [--single | --seconds 1..300] [--fps 1..75 | --source-rate]\n"
+              "       [--audio | --discard-video] [--profile] [--cached-video | --memory-file HOST_FIXTURE]\n", stderr);
         return 2;
     }
 
@@ -384,38 +620,46 @@ int main(int argc, char **argv)
         close(fd);
         return 1;
     }
-    void *view = mmap(NULL, VIEW_BYTES, PROT_READ, MAP_SHARED, fd, offset);
-    void *audio = NULL;
-    if (with_audio && view != MAP_FAILED)
-        audio = mmap(NULL, AUDIO_VIEW_BYTES, PROT_READ, MAP_SHARED, fd, audio_offset);
-    close(fd);
-    if (view == MAP_FAILED) {
-        perror("pc386 capture: mmap");
+    struct video_view view = {.cache_device = -1};
+    if (map_video(&view, fd, offset, cached) < 0) {
+        perror(cached ? "pc386 capture: open /dev/fes-window and map trailers" : "pc386 capture: mmap video");
+        close(fd);
+        close_video(&view);
         return 1;
     }
+    void *audio = NULL;
+    if (with_audio)
+        audio = mmap(NULL, AUDIO_VIEW_BYTES, PROT_READ, MAP_SHARED, fd, audio_offset);
+    close(fd);
     if (audio == MAP_FAILED) {
         perror("pc386 capture: mmap audio");
-        munmap(view, VIEW_BYTES);
+        close_video(&view);
         return 1;
     }
     uint32_t *pixels = malloc(STRIDE * MAX_HEIGHT);
     int result = 1;
-    int flags = fcntl(STDOUT_FILENO, F_GETFL);
+    int flags = discard_video ? 0 : fcntl(STDOUT_FILENO, F_GETFL);
     if (!pixels) {
         perror("pc386 capture: allocate frame");
-    } else if (flags < 0 || fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) {
+    } else if (!discard_video && (flags < 0 || fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)) {
         perror("pc386 capture: make output nonblocking");
     } else {
         init_crc();
-        result = run(view, audio, pixels, single, seconds, fps);
-        if (fcntl(STDOUT_FILENO, F_SETFL, flags) < 0 && result == 0) {
+        struct profile stats = {0};
+        if (profiling)
+            stats.start = now_ns();
+        result = run(&view, audio, pixels, single, seconds, fps, source_rate,
+                     discard_video, profiling ? &stats : NULL);
+        if (!discard_video && fcntl(STDOUT_FILENO, F_SETFL, flags) < 0 && result == 0) {
             perror("pc386 capture: restore output flags");
             result = 1;
         }
+        if (profiling)
+            report_profile(&stats, discard_video, result);
     }
     free(pixels);
     if (audio)
         munmap(audio, AUDIO_VIEW_BYTES);
-    munmap(view, VIEW_BYTES);
+    close_video(&view);
     return result;
 }
