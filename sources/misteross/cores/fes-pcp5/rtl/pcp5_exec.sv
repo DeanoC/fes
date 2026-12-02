@@ -34,7 +34,7 @@ module pcp5_exec (
     output logic [15:0] fp_status, fp_control,
     output logic [31:0] fp_mem_offset,
     output logic [6:0] fp_mem_size,
-    output logic fp_mem_ss
+    output logic fp_mem_ss, fp_mem_valid
 );
     logic [2:0] fp_word;
     logic [7:0] fp_latched_opcode, fp_latched_modrm;
@@ -87,17 +87,20 @@ module pcp5_exec (
     wire fp_uses_ss = !no_base && (base == 4 || base == 5);
     wire [15:0] fp_operand_selector = wide_operand_active ? fp_latched_selector :
                                      fp_uses_ss ? fp_ss : fp_ds;
-    // The Pentium uses a qword and a separate upper word for m80real.
-    // FNSTENV stores independent fields. Preflight FLDENV before its
-    // reversed reads can wrap the effective offset on the first beat.
-    assign fp_mem_offset = fp_env && !fp_write ? fp_operand_address : mem_addr;
-    assign fp_mem_size = fp_env && !fp_write ? 7'd28 :
-                         !fp_env && fp_word==0 && fp_extra_words!=0 ? 7'd8 :
-                         mem_be==3 ? 7'd2 : 7'd4;
-    assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     // FLDENV loads the control word last. Its preceding words are held until
     // all seven reads succeed. FNSTENV emits the same image in address order.
     wire [2:0] fp_beat = fp_env && !fp_write ? 3'd6 - fp_word : fp_word;
+    wire [31:0] fp_beat_addr = !wide_operand_active && (!fp_env || fp_write) ? addr :
+                              fp_operand_address + {27'd0,fp_beat,2'd0};
+    wire [3:0] fp_beat_be = !fp_env && fp_word == 2 ? 4'h3 : fp_be;
+    // The Pentium uses a qword and a separate upper word for m80real.
+    // FNSTENV stores independent fields. Preflight FLDENV before its
+    // reversed reads can wrap the effective offset on the first beat.
+    assign fp_mem_offset = fp_env && !fp_write ? fp_operand_address : fp_beat_addr;
+    assign fp_mem_size = fp_env && !fp_write ? 7'd28 :
+                         !fp_env && fp_word==0 && fp_extra_words!=0 ? 7'd8 :
+                         fp_beat_be==3 ? 7'd2 : 7'd4;
+    assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
     wire [4:0] fp_required = !wide_operand_active && !is_wait && insn_count < {1'b0,header_length} ?
@@ -125,11 +128,10 @@ module pcp5_exec (
     assign stopped = uv_stopped || fp_fault || (fp_active && !supported && !fp_busy);
     assign stop_reason = uv_stopped ? uv_reason : fp_fault ? 2'd2 : stopped ? 2'd1 : 2'd0;
 
-    assign mem_valid = fp_head ? fp_request && fp_be != 0 : uv_mem_valid;
+    assign fp_mem_valid = fp_request && fp_be != 0;
+    assign mem_valid = fp_head ? fp_mem_valid : uv_mem_valid;
     assign mem_write = fp_head ? fp_write : uv_mem_write;
-    assign mem_addr = !fp_head ? uv_addr :
-                      (!wide_operand_active && (!fp_env || fp_write)) ? addr :
-                      fp_operand_address + {27'd0,fp_beat,2'd0};
+    assign mem_addr = fp_head ? fp_beat_addr : uv_addr;
     assign mem_wdata = !fp_head ? uv_data : fp_env ? fp_data :
                        fp_word == 2 ? {16'd0,fp_upper_data[47:32]} :
                        fp_word == 1 ? fp_upper_data[31:0] : fp_data;
@@ -137,7 +139,7 @@ module pcp5_exec (
     // each field independently, as does the upper word of m80real.
     assign mem_span = fp_head && fp_write && !fp_env && fp_extra_words != 0 && fp_word == 0 ?
                       7'd8 : 7'd0;
-    assign mem_be = fp_head ? (!fp_env && fp_word == 2 ? 4'h3 : fp_be) : uv_be;
+    assign mem_be = fp_head ? fp_beat_be : uv_be;
     assign retire_count = fp_retired ? 2'd1 : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
 

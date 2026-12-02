@@ -39,7 +39,7 @@ module pcp5_system_exec (
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
     logic [31:0] ds_limit, fp_mem_offset;
     logic [6:0] fp_mem_size;
-    logic bounded_x87, fp_mem_ss;
+    logic bounded_x87, fp_mem_ss, fp_mem_valid;
     logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
@@ -67,7 +67,7 @@ module pcp5_system_exec (
                             (code_room == 0 || (allow_fast_head && insn_count != 0 && flat_need > code_room));
     wire bounded_code_fault = bounded_x87 && code_limit_fault && protected_irq_enable;
     wire [32:0] fp_mem_last = {1'b0,fp_mem_offset} + {26'd0,fp_mem_size} - 33'd1;
-    wire bounded_operand_fault = flat_active && bounded_x87 && flat_mem &&
+    wire bounded_operand_fault = flat_active && bounded_x87 && fp_mem_valid &&
                                  fp_mem_last>{1'b0,ds_limit};
     assign mem_span = flat_active ? flat_span : boot_span;
     logic boot_shadow, flat_shadow, flat_stopped;
@@ -246,6 +246,6 @@ module pcp5_system_exec (
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
-        .fp_status(),.fp_control(),.fp_mem_offset,.fp_mem_size,.fp_mem_ss
+        .fp_status(),.fp_control(),.fp_mem_offset,.fp_mem_size,.fp_mem_ss,.fp_mem_valid
     );
 endmodule
