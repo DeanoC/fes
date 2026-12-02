@@ -91,17 +91,30 @@ void memory_alu(Oracle &ref,Memory &bus,unsigned width,unsigned fn,uint8_t segme
 // The flat Quake client copies/can fill buffers above 64 KiB. Keep CS
 // based at the BIOS while the data segments span 4 GiB to exercise scalar.
 void protected_string(Oracle &ref,Memory &bus,bool store,unsigned width,bool df,
-                      bool repeated,bool overlap,bool zero,bool page_fault,bool limit_fault=false,bool flat_wrap=false) {
+                      bool repeated,bool overlap,bool zero,bool page_fault,bool limit_fault=false,bool flat_wrap=false,bool monitor=false,bool source_ss=false,bool interrupt=false) {
     Example setup; install(bus,setup); bus.acks=0; bus.ports.clear();
     auto put=[&](unsigned a,Bytes b) { std::copy(b.begin(),b.end(),bus.ram.data()+a); };
     auto dword=[&](unsigned a,uint32_t n) { put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)}); };
     put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
               0x66,0xea,0,2,0,0,8,0});
-    put(0x300,{31,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
+    put(0x300,{39,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
     put(0x4008,{0xff,0xff,0,0,0xf,0x9a,0x40,0,0xff,0xff,0,0,0,0x92,0xcf,0});
     put(0x4018,{0xff,0xff,0,0,1,0x92,0xcf,0}); // full-size relocated data segment
-    put(0x6070,{0,4,8,0,0,0x8e,0,0});
-    put(0x6068,{0,4,8,0,0,0x8e,0,0});
+    if (monitor) put(0x400e,{0});
+    // Keep the handler 32-bit even when it returns to the 16-bit monitor.
+    put(0x4020,{0xff,0xff,0,0,0xf,0x9b,0x40,0});
+    if (interrupt) {
+        put(0x6040,{0,5,32,0,0,0x8e,0,0}); put(bios+0x500,{0xcf});
+        setup.width=width; setup.irq_after=2;
+    }
+    if (monitor && limit_fault) put(0x4018,{0xfe,0xff,0,0,0,0x92,3,0});
+    put(0x6070,{0,4,32,0,0,0x8e,0,0});
+    put(0x6068,{0,4,32,0,0,0x8e,0,0});
+    if (source_ss) {
+        put(0x4018,{0xff,0xff,0,0,0,0x92,0x43,0});
+        put(0x6060,{0x80,4,32,0,0,0x8e,0,0});
+        put(bios+0x480,{0xbe,0,0,2,0,0xb9,2,0,0,0,0x83,0xc4,4,0xcf});
+    }
     // The handler records CR2, installs a present destination PTE, limits
     // the remaining work to two elements, discards the error and restarts.
     put(bios+0x400,{0x0f,0x20,0xd3,0xc7,5,0xc4,0xa0,0,0,0x67,0x10,3,0,
@@ -114,37 +127,51 @@ void protected_string(Oracle &ref,Memory &bus,bool store,unsigned width,bool df,
         dword(0x9ffc,0xb067); dword(0xbffc,0x38067);
         dword(0xa000+4*0x2f,0x2f067); dword(0xa000+4*0x30,0x30067);
     }
-    const uint32_t src=page_fault ? 0x20ffcu : zero ? 0xffffffffu : 0x2fffd;
-    const uint32_t dst=(limit_fault || flat_wrap) ? 0xffffffffu : page_fault ? 0x30ffcu : zero ? 0xffffffffu : overlap ? (df ? src-width : src+width) : 0x3fffd;
-    const unsigned count=flat_wrap ? 2 : limit_fault ? 0x10000 : page_fault ? 0x10001 : zero ? 0 : 5;
-    Bytes code={0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0};
-    auto imm=[&](unsigned reg,uint32_t n) { code.insert(code.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)}); };
+    const uint32_t src=source_ss ? 0x3fffcu : page_fault ? 0x20ffcu : zero ? 0xffffffffu : 0x2fffd;
+    const uint32_t dst=source_ss || interrupt ? 0x31000u : monitor && limit_fault ? 0x3fffeu : (limit_fault || flat_wrap) ? 0xffffffffu : page_fault ? 0x30ffcu : zero ? 0xffffffffu : overlap ? (df ? src-width : src+width) : 0x3fffd;
+    const unsigned count=flat_wrap ? 2 : source_ss ? 0x10001 : limit_fault ? 0x10000 : page_fault ? 0x10001 : zero ? 0 : monitor ? 21 : 5;
+    Bytes code;
+    auto imm=[&](unsigned reg,uint32_t n) { if (monitor) code.push_back(0x66); code.insert(code.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)}); };
+    imm(REG_EAX,16); code.insert(code.end(),{0x8e,0xd8,0x8e,0xc0,0x8e,0xd0});
     imm(REG_ESP,0x7800);
-    if (limit_fault) { imm(REG_EAX,24); code.insert(code.end(),{0x8e,0xc0}); }
+    if (limit_fault) { imm(REG_EAX,24); code.insert(code.end(),{0x8e,uint8_t(source_ss ? 0xd0 : 0xc0)}); }
     if (page_fault || flat_wrap) {
         imm(REG_EAX,0x9000); code.insert(code.end(),{0x0f,0x22,0xd8});
         imm(REG_EAX,0xe0010011); code.insert(code.end(),{0x0f,0x22,0xc0});
     }
     imm(REG_ESI,src); imm(REG_EDI,dst); imm(REG_ECX,count); imm(REG_EAX,0x75e941b3);
     code.push_back(df ? 0xfd : 0xfc);
+    if (interrupt) code.insert(code.end(),{0xfb,0x90});
     const unsigned ip=0x200+code.size();
-    if (width==2 && !df) code.push_back(0x66);
+    if (width==(monitor ? 4u : 2u) && !df) code.push_back(0x66);
+    if (source_ss) code.push_back(0x36);
     if (repeated) code.push_back(0xf3);
-    if (width==2 && df) code.push_back(0x66);
+    if (monitor) code.push_back(0x67);
+    if (width==(monitor ? 4u : 2u) && df) code.push_back(0x66);
     code.push_back(uint8_t((store ? 0xaa : 0xa4)+(width!=1)));
     const unsigned next=0x200+code.size(); code.push_back(0xf4); put(bios+0x200,code);
     ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
     auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
     ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
-    Machine m(bus); bool entered=false,done=false;
+    Machine m(bus); bool entered=false,done=false,irq_seen=false;
     while (!m.cpu.stopped) {
-        m.tick(setup);
-        if (m.cpu.pc==bios+0x400 && !entered) {
+        m.tick(setup,ip);
+        if (interrupt && m.cpu.pc==bios+0x500 && !irq_seen) {
+            ref.set_iteration_hook([&](unsigned n){ if (n==setup.irq_after) ref.set_intr(true); });
+            const auto step=ref.step(); ref.set_iteration_hook({}); ref.set_intr(false);
+            check(m.acked && !m.cpu.retire_count && !step.retired && step.events.size()==1 &&
+                  step.events[0].kind==EventKind::ExternalInterrupt && step.events[0].vector==vector &&
+                  bus.acks==1 && m.reg(REG_ECX)==count-setup.irq_after && m.reg(REG_ESP)==0x77f4 &&
+                  m.mem.ram[0x77f4]==(ip&255) && m.mem.ram[0x77f5]==ip>>8,
+                  "protected monitor lost the first REP prefix or an element at INTA");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state()); irq_seen=true;
+        }
+        if (m.cpu.pc==bios+(source_ss ? 0x480u : 0x400u) && !entered) {
             const auto before=ref.get_state(); const auto step=ref.step();
-            unsigned completed=page_fault ? 4u : 0u;
+            unsigned completed=page_fault || source_ss ? 4u : 0u;
             check((page_fault || limit_fault) && !m.cpu.retire_count && before.eip==ip && !step.retired &&
                   step.events.size()==1 && step.events[0].kind==EventKind::Exception &&
-                  step.events[0].vector==(page_fault ? 14u : 13u) && m.reg(REG_ESI)==(store ? src : src+completed) &&
+                  step.events[0].vector==(page_fault ? 14u : source_ss ? 12u : 13u) && m.reg(REG_ESI)==(store ? src : src+completed) &&
                   m.reg(REG_EDI)==dst+completed && m.reg(REG_ECX)==0x10000 && m.reg(REG_ESP)==0x77f0 &&
                   m.mem.ram[0x77f0]==(page_fault ? 2 : 0),"REP fault lost a completed element, full ECX or error frame");
             m.writes(step,step.writes.size(),bus); m.state(ref.get_state()); entered=true;
@@ -158,8 +185,44 @@ void protected_string(Oracle &ref,Memory &bus,bool store,unsigned width,bool df,
             m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
         }
     }
-    check(done && entered==(page_fault || limit_fault) && m.cpu.pc==bios+next && m.cpu.stop_reason==1 && !m.acked &&
+    check(done && entered==(page_fault || limit_fault) && m.cpu.pc==bios+next && m.cpu.stop_reason==1 && m.acked==interrupt && irq_seen==interrupt &&
           (!page_fault || m.reg(REG_EBX)==0x31000),"protected string missed its page-fault retry or final sentinel");
+}
+
+enum class CopySegment { ReadOnly, Null, Short, Down, Stack, Other };
+
+void monitor_operand(Oracle &ref,Memory &bus,CopySegment kind,bool zero) {
+    HelperCase h;
+    h.code={0x0f,0x01,0x16,0,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xea,0,2,8,0};
+    h.transfer_at=0x200;
+    // CS is 16 bit. The source and destination normally have distinct
+    // nonzero segment bases and offsets above 64 KiB.
+    h.initial_memory={{0x300,{31,0,0,0x40,0,0}},
+        {0x4008,{0xff,0xff,0,0,0xf,0x9a,0,0}},
+        {0x4010,{0xff,0xff,0,0,1,0x92,3,0}},
+        {0x4018,{0xff,0xff,0,0,2,0x92,3,0}}};
+    auto &es=h.initial_memory[3].second;
+    if (kind==CopySegment::ReadOnly) es[5]=0x90;
+    if (kind==CopySegment::Short) { es[4]=0; es[6]=0; }
+    if (kind==CopySegment::Down) { es[5]=0x96; es[6]=0x40; } // > FFFFh
+    auto &code=h.transfer;
+    code={0xb8,16,0,0x8e,0xd8,0x8e,0xd0,0x8e,0xe0,0xb0,24,0x8e,0xc0};
+    if (kind==CopySegment::Null) code.insert(code.end(),{0x31,0xc0,0x8e,0xd8});
+    mov32(code,REG_ESI,kind==CopySegment::Stack ? 0x40001 : 0x10004);
+    mov32(code,REG_EDI,kind==CopySegment::Down ? 0xffff : 0x10008);
+    mov32(code,REG_ECX,zero ? 0 : 2); mov32(code,REG_ESP,0x7000);
+    h.stop=h.transfer_at+code.size();
+    if (kind==CopySegment::Stack) code.push_back(0x36);
+    if (kind==CopySegment::Other) code.push_back(0x64);
+    code.insert(code.end(),{0xf3,0x67,0xa5});
+    if (!zero && kind!=CopySegment::Other) {
+        h.fault=kind==CopySegment::Stack ? 12 : 13; h.forbid_stack_reads=false;
+    } else {
+        h.stop=h.transfer_at+code.size();
+        if (zero) h.no_data_lines={0x20000,0x30000,0x50000};
+    }
+    h.initial_memory.push_back({0x20004,{0x19,0x25,0xfa,0xbb}});
+    run_helper(ref,bus,h);
 }
 
 void stores_suite(Oracle &ref,Memory &bus) {
@@ -175,6 +238,19 @@ void stores_suite(Oracle &ref,Memory &bus) {
         protected_string(ref,bus,store,4,false,true,false,false,false,false,true);
         pm_cases+=4;
     }
+
+    for (unsigned width:{1u,2u,4u}) for (bool df:{false,true}) {
+        protected_string(ref,bus,false,width,df,true,false,false,false,false,false,true); ++pm_cases;
+    }
+    // R0 guest F3 67 A5 uses full ECX, including after a #PF or zero-base
+    // segment-limit #GP. The handler repairs and IRETs to that first prefix.
+    protected_string(ref,bus,false,4,false,true,false,false,true,false,false,true);
+    protected_string(ref,bus,false,4,false,true,false,false,false,true,false,true);
+    protected_string(ref,bus,false,4,false,true,false,false,false,true,false,true,true);
+    protected_string(ref,bus,false,2,false,true,false,false,false,false,false,true,false,true);
+    pm_cases+=4;
+    for (auto kind:{CopySegment::ReadOnly,CopySegment::Null,CopySegment::Short,CopySegment::Down,CopySegment::Stack,CopySegment::Other})
+        for (bool zero:{false,true}) { monitor_operand(ref,bus,kind,zero); ++pm_cases; }
 
     AluCounts alu;
     unsigned stores=0,zero=0,wrap=0,faults=0,irq=0,protected_forms=0;
@@ -215,7 +291,7 @@ void stores_suite(Oracle &ref,Memory &bus) {
         }
     }
     check(alu.held>0,"memory ALU never encountered a stalled write");
-    std::printf("{\"status\":\"pass\",\"protected_copy_fill_programs\":%u,\"partial_rep_page_faults\":2,\"cross_segment_faults\":2,\"flat_address_wraps\":2,"
+    std::printf("{\"status\":\"pass\",\"protected_copy_fill_programs\":%u,\"partial_rep_page_faults\":3,\"cross_segment_faults\":4,\"monitor_first_operand_faults\":5,\"monitor_zero_counts\":6,\"monitor_irq_restarts\":1,\"flat_address_wraps\":2,"
                 "\"alu_memory_writes\":%u,\"read_only_compares\":%u,\"held_write_clocks\":%u,"
                 "\"alu_limit_faults\":%u,\"stos_forms\":%u,\"zero_count\":%u,\"index_wrap\":%u,\"segment_faults\":%u,"
                 "\"interrupt_restarts\":%u,\"protected_stos_regressions\":%u}\n",

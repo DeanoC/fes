@@ -146,7 +146,8 @@ module pcp5_boot16 (
         .iret_wide(protected_iret_wide),
         .ready(gate_ready),.done(gate_done),.fault(gate_fault),.unsupported(gate_unsupported),
         .vector(int_vector),.software(!hardware_interrupt && !processor_exception),.external_event(hardware_interrupt),
-        .fault_event(processor_exception),.push_error(page_exception || (processor_exception && (int_vector==8'd12 || int_vector==8'd13))),.error_code({28'd0,exception_code}),.cpl(current_cpl),
+        // Both faults and external interrupts between REP iterations stack RF.
+        .fault_event(processor_exception || (hardware_interrupt && interrupt_during_rep)),.push_error(page_exception || (processor_exception && (int_vector==8'd12 || int_vector==8'd13))),.error_code({28'd0,exception_code}),.cpl(current_cpl),
         .eip(pending_ip),.esp(data_a),.eflags,.cs,
         .ss_base,.ss_limit,.ss_big(ss_ar[14]),.ss_expand_down(ss_ar[2]),
         .idtr_base(idt_base),.gdtr_base(gdt_base),.ldtr_base(ldt_base),.ldtr_limit(ldt_limit),
@@ -179,7 +180,7 @@ module pcp5_boot16 (
         return stack_addr32 ? next : {old[31:16],next[15:0]};
     endfunction
     logic [7:0] int_vector;
-    logic hardware_interrupt, processor_exception, page_exception, sti_shadow, ss_shadow;
+    logic hardware_interrupt, processor_exception, page_exception, interrupt_during_rep, sti_shadow, ss_shadow;
     logic [3:0] exception_code;
     assign irq_shadow=sti_shadow || ss_shadow;
     wire int_push=phase==INT_FLAGS || phase==INT_CS || phase==INT_IP;
@@ -253,7 +254,7 @@ module pcp5_boot16 (
     wire post_address=(q0 && mr==8'h67) || (q1 && after_mr==8'h67) || (q2 && bytes[31:24]==8'h67);
     wire [1:0] post_count=q2 ? 3 : q1 ? 2 : {1'b0,q0};
     wire [7:0] string_op=!rep_prefix ? op : q2 ? bytes[39:32] : q1 ? bytes[31:24] : q0 ? after_mr : mr;
-    wire addr_movs=(address_prefix || post_address) && string_op[7:1]==7'h52 && !cr0[0] && !code32;
+    wire addr_movs=(address_prefix || post_address) && string_op[7:1]==7'h52 && !code32;
     typedef enum logic [2:0] {STR_MOVS, STR_SCAS, STR_INS, STR_OUTS, STR_STOS, STR_CMPS} string_kind_t;
     wire scas=string_op[7:1]==7'h57;
     wire cmps=string_op[7:1]==7'h53;
@@ -471,11 +472,12 @@ module pcp5_boot16 (
     wire [2:0] selected_segment=has_seg ? seg_id : mov_moffs ? 3'd3 :
                               ea32 ? (!no_base32 && (ea_base_reg==4 || ea_base_reg==5) ? 3'd2 : 3'd3) :
                                      {1'b0,mem_alu_default_seg};
+    wire checked_string=cr0[0] && string_addr32 && (phase==MOVS_READ || string_destination);
     logic seg_valid;
     logic [15:0] access_ar;
     logic [31:0] access_limit;
     always_comb begin
-        case (mem_segment_id)
+        case (string_destination ? 3'd0 : mem_segment_id)
             0: {seg_valid,access_ar,access_limit}={es_valid,es_ar,es_limit};
             1: {seg_valid,access_ar,access_limit}={1'b1,cs_ar,cs_limit};
             2: {seg_valid,access_ar,access_limit}={ss_valid,ss_ar,ss_limit};
@@ -484,12 +486,15 @@ module pcp5_boot16 (
             default: {seg_valid,access_ar,access_limit}={ds_valid,ds_ar,ds_limit};
         endcase
     end
-    wire [31:0] checked_offset=phase==PTR_EA ? {16'd0,ptr_selector_offset} : phase==PTR_OFFSET ? {16'd0,mem_alu_disp} : operand_offset;
+    wire [31:0] checked_offset=checked_string ? string_offset : phase==PTR_EA ? {16'd0,ptr_selector_offset} : phase==PTR_OFFSET ? {16'd0,mem_alu_disp} : operand_offset;
     wire [32:0] operand_last={1'b0,checked_offset} + (phase==PTR_EA ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
     wire expand_down=!access_ar[3] && access_ar[2];
-    wire segment_permits=seg_valid && (mem_store ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
+    // A flat 4 GiB segment on the Pentium permits operand bytes to wrap at 4 GiB.
+    wire string_wrap=checked_string && (string_destination ? es_base : mem_alu_segment)==0 && access_limit==32'hffffffff;
+    wire checked_write=checked_string ? phase==MOVS_WRITE : mem_store;
+    wire segment_permits=seg_valid && (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
                         (expand_down ? checked_offset>access_limit && operand_last<=(access_ar[14] ? 33'hffffffff : 33'hffff)
-                                     : operand_last<={1'b0,access_limit});
+                                     : string_wrap || operand_last<={1'b0,access_limit});
     wire [31:0] following_imm=ea32 ? 32'(bytes >> ((2+int'(modrm_extra))*8)) : disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
     wire flag_wide=(phase==ALU_EXEC || phase==STRING_COMPARE) ? mem_alu_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
@@ -706,7 +711,7 @@ module pcp5_boot16 (
                 mem_wdata={16'd0,selector_value(stack_segment)}; reg_we=!cr0[0] || !pop_segment; write_reg=4;
                 wanted_segment=stack_segment; wanted_selector=mem_rdata[15:0]; load_segment=pop_segment;
             end else if (string_transfer) begin
-                supported=flat_string || (!code32 && (!cr0[0] || protected_stos)); byte_mode=!string_op[0];
+                supported=flat_string || (!code32 && (!cr0[0] || protected_stos || addr_movs)); byte_mode=!string_op[0];
             end else if (near_branch) begin
                 supported=indirect32 || (!code32 && !cr0[0]); length=length+1+5'(modrm_extra);
             end else if (far_mem) begin
@@ -1340,8 +1345,8 @@ module pcp5_boot16 (
         if (phase==RUN && cr0[0] && op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags) && n_ip>cs_limit)
             range_error=1;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
-            (string_addr32 ? !(cr0[0] && (string_destination ? es_base : mem_alu_segment)==0) &&
-                              ({1'b0,string_offset}+33'(string_step)-33'd1) >
+            (checked_string ? !segment_permits :
+             string_addr32 ? ({1'b0,string_offset}+33'(string_step)-33'd1) >
                               {1'b0,(string_destination ? es_limit : access_limit)} :
                               {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000)) range_error=1;
         if (((phase==ALU_EA && !address_only) || phase==DIV_EA) && !mem_checked && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
@@ -1391,7 +1396,7 @@ module pcp5_boot16 (
         if (cr0[0] && eflags[16] && string_addr32 && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
             flag_we=1; flags[16]=0;
         end
-        if (phase==RUN && flat_string && rep_prefix && data_a==0) begin flag_we=1; flags[16]=0; end
+        if (phase==RUN && cr0[0] && full_index_string && rep_prefix && data_a==0) begin flag_we=1; flags[16]=0; end
         scalar_gpr_we=complete && reg_we;
         // A repeated string comparison restores entry flags on a synchronous operand fault.
         scalar_flags_we=(complete && flag_we) || (compare_read && string_repeated &&
@@ -1425,7 +1430,7 @@ module pcp5_boot16 (
     always_ff @(posedge clk) begin
         retired<=0; tlb_flush<=0;
         if (reset) begin
-            hardware_interrupt<=0; processor_exception<=0; page_exception<=0; exception_code<=0; sti_shadow<=0; ss_shadow<=0; last_vector<=0;
+            interrupt_during_rep<=0; hardware_interrupt<=0; processor_exception<=0; page_exception<=0; exception_code<=0; sti_shadow<=0; ss_shadow<=0; last_vector<=0;
             phase<=RESET_DX; ip<=32'hfff0; cs<=16'hf000; cs_base<=32'hffff0000;
             for (int i=0; i<4; i++) debug_addr[i]<=0;
             dr6<=32'hffff0ff0; dr7<=32'h00000400;
@@ -1448,7 +1453,7 @@ module pcp5_boot16 (
             handoff<=0; reclaimed<=1;
             if (irq_enter && protected_irq_enable) begin
                 pending_ip<=reclaim_ip; int_vector<=irq_vector;
-                hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
+                interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
                 protected_iret<=0; phase<=PM_EVENT;
             end else if (reclaim_exception) enter_exception(reclaim_ip,8'd14,fault_linear,fault_code);
             else if (reclaim_fp_unavailable) enter_exception(reclaim_ip,8'd7,32'd0,4'd0);
@@ -1457,7 +1462,7 @@ module pcp5_boot16 (
             handoff<=1; reclaimed<=0;
         end else if (irq_enter && boundary) begin
             pending_ip<=ip; int_vector<=irq_vector;
-            hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
+            interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
             if (protected_irq_enable) begin protected_iret<=0; phase<=PM_EVENT; end
             else phase<=IRQ_STACK;
         end else if (protected_irq_enable && cr0[31] &&
@@ -1474,11 +1479,11 @@ module pcp5_boot16 (
             // The real-mode XMS copy handler repairs its segment state on #GP
             // and IRETs to the first prefix. Completed REP elements stay committed.
             if (cr0[0]) begin
-                if (protected_irq_enable) enter_exception(ip,8'd13,32'd0,4'd0);
+                if (protected_irq_enable) enter_exception(ip,phase==MOVS_READ && mem_segment_id==2 ? 8'd12 : 8'd13,32'd0,4'd0);
                 else begin stopped<=1; stop_reason<=3; end
             end else begin
                 pending_ip<=ip; int_vector<=phase==MOVS_READ && mem_segment_id==2 ? 12 : 13;
-                hardware_interrupt<=1; processor_exception<=0; page_exception<=0; phase<=IRQ_STACK;
+                interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0; phase<=IRQ_STACK;
             end
         end else if (valid && (!supported || memory_fault || range_error)) begin
             stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
