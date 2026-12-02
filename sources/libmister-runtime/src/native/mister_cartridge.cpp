@@ -111,10 +111,9 @@ MisterCartridgeDriver::~MisterCartridgeDriver()
 
 void MisterCartridgeDriver::RunDisc()
 {
-	if (pce_external_sdram_) {
-		// The System Card reads an entire sector without checking REQ
-		// between bytes. Keep normal userspace scheduling from pausing
-		// the drive mid-burst. SPI transfers retain their bounded deadlines.
+	if (pce_external_sdram_ || megacd_disc_) {
+		// Keep normal userspace scheduling from stalling a drive
+		// transfer. SPI exchanges retain their bounded deadlines.
 		// DE10 Linux delivers the USB, SD and Ethernet interrupts on CPU 0.
 		cpu_set_t cpus;
 		CPU_ZERO(&cpus);
@@ -123,7 +122,7 @@ void MisterCartridgeDriver::RunDisc()
 		sched_param priority{};
 		priority.sched_priority = 1;
 		const int result = pthread_setschedparam(pthread_self(), SCHED_FIFO, &priority);
-		EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd.scheduler", "info",
+		EmitDiagnostic(kDiagnosticLayerFpga, megacd_disc_ ? "mister_megacd.scheduler" : "mister_pce.cd.scheduler", "info",
 			{DiagnosticInt("result", result), DiagnosticInt("affinity_result", affinity)});
 	}
 	while (poll_disc_.load()) {

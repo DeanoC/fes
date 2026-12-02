@@ -81,6 +81,7 @@ void MisterMegaCd::Seek(std::uint32_t lba, bool play)
 	const auto distance = target > lba_ ? target - lba_ : lba_ - target;
 	latency_ = (play ? 11 : 0) + distance * 120 / 270000;
 	lba_ = target;
+	last_sector_track_ = -1;
 	state_ = play ? State::playing : State::seeking;
 	audio_prime_ = true;
 	SetReply(State::seeking, 15);
@@ -101,9 +102,10 @@ void MisterMegaCd::Command(const std::vector<std::uint16_t>& words)
 	for (unsigned i = 0; i < command.size(); ++i)
 		command[i] = (words[2 + i / 4] >> (4 * (i % 4))) & 15;
 	const auto code = command[0];
-	if (code != 0) {
+	if (code > 2) {
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_megacd.command", "info",
-			{DiagnosticInt("command", code), DiagnosticInt("argument", command[3]),
+			{DiagnosticInt("command", code), DiagnosticInt("msf", (command[2] * 100000 + command[3] * 10000 +
+				command[4] * 1000 + command[5] * 100 + command[6] * 10 + command[7])),
 			 DiagnosticInt("lba", lba_)});
 	}
 	switch (code) {
@@ -220,7 +222,7 @@ Error MisterMegaCd::SendSector(std::uint64_t deadline)
 	words[0] = 0x54;
 	for (unsigned i = 0; i + 1 < words.size(); ++i)
 		words[i + 1] = bytes[2 * i] | (std::uint16_t(bytes[2 * i + 1]) << 8);
-	if (error.ok()) error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
+	if (error.ok()) error = spi_.WriteFilePaced(words, deadline);
 	const auto ended = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	if (!error.ok()) return error;
 	if (!ended.ok()) return ended;
@@ -248,7 +250,7 @@ Error MisterMegaCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	if (tick < next_tick_) return {};
 	const bool audio = !DataMode() && !latency_;
 	const auto interval = audio ? 750u : 1000u;
-	next_tick_ = std::max(tick + 1, next_tick_ + interval);
+	next_tick_ = tick >= next_tick_ + interval ? tick + interval : next_tick_ + interval;
 	if (reply_pending_) {
 		error = SendReply(deadline);
 		if (!error.ok()) return error;
