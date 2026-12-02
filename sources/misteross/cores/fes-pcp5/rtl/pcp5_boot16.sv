@@ -407,7 +407,8 @@ module pcp5_boot16 (
     wire pm_alu=cr0[0] && memory_alu && (alu_binary || alu_group || binary_test || imm_test || group_incdec);
     wire indirect32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
                     op==8'hff && mr[7:6]!=3 && (field==2 || field==6);
-    wire pm_operand=pm_mov || pm_alu || indirect32 || protected_multiply;
+    wire protected_divisor=cr0[0] && code32 && wide && !address_prefix && op==8'hf7 && divide && mr[7:6]!=3;
+    wire pm_operand=pm_mov || pm_alu || indirect32 || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || real_lea) && (code32 ^ address_prefix);
     wire staged_mov=pm_mov || (!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
                     ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg))));
@@ -723,9 +724,9 @@ module pcp5_boot16 (
                     rhs=op==8'h83 ? {{24{following_imm[7]}},following_imm[7:0]} : following_imm;
                 end else rhs=source(data_a,byte_mode,field[2],wide);
             end else if (divide) begin
-                supported=(!cr0[0] && !code32) || (cr0[0] && wide && op==8'hf7 && mr[7:6]==3);
+                supported=(!cr0[0] && !code32) || protected_divisor || (cr0[0] && wide && op==8'hf7 && mr[7:6]==3);
                 byte_mode=!op[0];
-                length=length+1+(mr[7:6]==3 ? 5'd0 : 5'(disp_len));
+                length=length+1+(mr[7:6]==3 ? 5'd0 : 5'(modrm_extra));
             end else if (multiply) begin
                 byte_mode=op==8'hf6;
                 supported=addr_mr[7:6]==3 || simple_ea || multiply_memory;
@@ -1331,9 +1332,9 @@ module pcp5_boot16 (
                               ({1'b0,string_offset}+33'(string_step)-33'd1) >
                               {1'b0,(string_destination ? es_limit : access_limit)} :
                               {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000)) range_error=1;
-        if (((phase==ALU_EA && !address_only && !mem_checked) || phase==DIV_EA) && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
+        if (((phase==ALU_EA && !address_only) || phase==DIV_EA) && !mem_checked && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
-        if ((phase==ALU_EA || phase==PTR_EA || phase==PTR_OFFSET) && mem_checked && !segment_permits) range_error=1;
+        if ((phase==ALU_EA || phase==DIV_EA || phase==PTR_EA || phase==PTR_OFFSET) && mem_checked && !segment_permits) range_error=1;
         if (push32 && mem_valid && !(ss_base==0 && ss_full)) begin
             if (ss_ar[2] ? stack_write_offset<=ss_limit || stack_write_offset>32'hfffffffc :
                 {1'b0,stack_write_offset}+33'd3>{1'b0,ss_limit}) range_error=1;
@@ -1448,7 +1449,7 @@ module pcp5_boot16 (
                      ((fetch_exception && boundary) || (valid && memory_fault))) begin
             enter_exception(ip,8'd14,fault_linear,fault_code);
         end else if (valid && range_error && protected_irq_enable && code32 &&
-                     (push32 || (phase==ALU_EA && (group_push_mem || read_near_pointer || read_multiply)))) begin
+                     (push32 || phase==DIV_EA || (phase==ALU_EA && (group_push_mem || read_near_pointer || read_multiply)))) begin
             enter_exception(ip,(push32 || mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
         end else if (valid && range_error && string_addr32 && (phase==MOVS_READ || string_destination)) begin
             // The real-mode XMS copy handler repairs its segment state on #GP

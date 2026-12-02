@@ -130,34 +130,84 @@ void div_case(Oracle &ref,Memory &bus,const DivideCase &x,DivCounts &c) {
 
 // CWSDPR0's Ring 0 application uses F7 FE and F7 F3. Keep the protected
 // data segments bounded to select the scalar engine in this oracle.
-void protected_divide(Oracle &ref,Memory &bus,bool sign,uint32_t low,uint32_t high,uint32_t divisor,bool fault) {
+enum class Divisor { Register, Global, Stack };
+void protected_divide(Oracle &ref,Memory &bus,bool sign,uint32_t low,uint32_t high,uint32_t divisor,bool fault,
+                      Divisor form=Divisor::Register,bool page_fault=false,bool short_segment=false) {
     Example setup; install(bus,setup); bus.acks=0; bus.ports.clear();
     auto put=[&](unsigned address,Bytes bytes) { std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address); };
     put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
               0x66,0xea,0,1,0,0,8,0}); // LGDT, LIDT, PE=1, JMP 0008:0100
-    put(0x300,{23,0,0,0x40,0,0,0,0,7,0,0,0x60,0,0});
-    put(0x4008,{0xff,0xff,0,0,0,0x9a,0x40,0,0xff,0xff,0,0,0,0x92,0x40,0});
+    put(0x300,{23,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
+    put(0x4008,{0xff,0xff,0,0,0,0x9a,0x40,0,0xff,0xff,0,0,0,0x92,0x4f,0});
     constexpr unsigned service=0x1200;
+    constexpr unsigned segment_handler=service+0xc0;
+    const unsigned segment_vector=form==Divisor::Stack ? 12 : 13;
+    if (short_segment) {
+        // SS:7000 can push the exception frame, but SS:7038 is out of bounds.
+        // Both original Quake globals also exceed this descriptor's limit.
+        put(0x4010,{0x12,0x70,0,0,0,0x92,0x40,0});
+        put(0x6000+8*segment_vector,{0xc0,0x12,8,0,0,0x8e,0,0});
+        put(segment_handler,{0xf4});
+    }
     put(0x6000,{0,0x12,8,0,0,0x8e,0,0});
     Bytes program={0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,0,0,0xfb};
     auto immediate=[&](unsigned reg,uint32_t n) {
         program.insert(program.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});
     };
+    const unsigned operand=form==Divisor::Stack ? 0x7038 : sign ? 0x90b30 : 0xc9c44;
+    auto little=[](unsigned n){return Bytes{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)};};
+    auto append=[](Bytes &out,Bytes bytes){out.insert(out.end(),bytes.begin(),bytes.end());};
+    if (page_fault) {
+        immediate(REG_EAX,0x9000); append(program,{0x0f,0x22,0xd8});
+        immediate(REG_EAX,0xe0010011); append(program,{0x0f,0x22,0xc0});
+        put(0x9000,little(0xa067));
+        for (unsigned page:{0u,1u,4u,6u,0xau}) put(0xa000+page*4,little(page*4096+0x67));
+        unsigned pte=0xa000+(operand>>12)*4;
+        put(pte,little(0)); put(0x6070,{0x80,0x12,8,0,0,0x8e,0,0});
+        Bytes pager={0x0f,0x20,0xd1,0xc7,5}; // save CR2 in ECX and map the operand
+        append(pager,little(pte)); append(pager,little((operand&~0xfffu)+0x67)); append(pager,{0x83,0xc4,4,0xcf});
+        put(service+0x80,pager);
+    }
     immediate(REG_EAX,low); immediate(REG_EDX,high); immediate(sign ? REG_ESI : REG_EBX,divisor);
-    const unsigned ip=0x100+program.size(); program.insert(program.end(),{0xf7, uint8_t(sign ? 0xfe : 0xf3),0xf4});
-    put(0x100,program);
-    put(service,{0xba,0,0,0,0, uint8_t(sign ? 0xbe : 0xbb),7,0,0,0,0xcf}); // Repair EDX and divisor, IRETD/retry.
+    const unsigned ip=0x100+program.size();
+    if (form==Divisor::Register) append(program,{0xf7,uint8_t(sign ? 0xfe : 0xf3)});
+    else if (form==Divisor::Global) { append(program,{0xf7,uint8_t(sign ? 0x3d : 0x35)}); append(program,little(operand)); }
+    else append(program,{0xf7,uint8_t(sign ? 0x7c : 0x74),0x24,0x38});
+    const unsigned next=0x100+program.size(); program.push_back(0xf4); put(0x100,program);
+    put(operand,little(divisor));
+    Bytes repair={0xba,0,0,0,0}; // repair EDX and the divisor before returning to the exact same instruction
+    if (form==Divisor::Register) append(repair,{uint8_t(sign ? 0xbe : 0xbb),7,0,0,0});
+    else { append(repair,{0xc7,5}); append(repair,little(operand)); append(repair,little(7)); }
+    unsigned iret_ip=service+repair.size(); repair.push_back(0xcf); put(service,repair);
     ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
     auto reset=ref.get_state(); reset.gpr[REG_EDX]=0x543; ref.set_state(reset);
     ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
     Machine m(bus);
-    bool entered=false,returned=false,retired=false;
+    bool entered=false,returned=false,retired=false,paged=false;
     uint32_t flag_mask=UINT32_MAX;
     while (!m.cpu.stopped) {
         m.tick(setup);
+        if (short_segment && m.cpu.pc==segment_handler) {
+            const auto before=ref.get_state(); const auto step=ref.step();
+            check(!m.cpu.retire_count && !step.retired && before.eip==ip && step.events.size()==1 &&
+                  step.events[0].kind==EventKind::Exception && step.events[0].vector==segment_vector &&
+                  !step.events[0].error_code && !step.events[0].writes_before && step.writes.size()==4 &&
+                  !paged && !entered && !retired && m.reg(REG_EAX)==low && m.reg(REG_EDX)==high,
+                  "protected DIV lost its source segment fault before #PF/#DE");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+            return;
+        }
+        if (m.cpu.pc==service+0x80 && !paged) {
+            auto before=ref.get_state(); auto step=ref.step();
+            check(page_fault && !entered && !retired && !m.cpu.retire_count && !step.retired && before.eip==ip &&
+                  step.events.size()==1 && step.events[0].vector==14 && !step.events[0].error_code &&
+                  !step.events[0].writes_before && ref.get_state().cr2==operand &&
+                  m.reg(REG_EAX)==low && m.reg(REG_EDX)==high,"memory divisor lost source #PF priority over #DE");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state()); paged=true;
+        }
         if (m.cpu.pc==service && !entered) {
             auto before=ref.get_state(); auto step=ref.step();
-            check(fault && !m.cpu.retire_count && before.eip==ip && !step.retired && step.events.size()==1 &&
+            check(fault && (!page_fault || paged) && !m.cpu.retire_count && before.eip==ip && !step.retired && step.events.size()==1 &&
                   step.events[0].kind==EventKind::Exception && step.events[0].vector==0 && !step.events[0].writes_before &&
                   step.writes.size()==3 && m.reg(REG_ESP)==0x6ff4 && m.reg(REG_EAX)==low && m.reg(REG_EDX)==high,
                   "protected #DE lost DIV state, produced an error code, or retired");
@@ -169,7 +219,7 @@ void protected_divide(Oracle &ref,Memory &bus,bool sign,uint32_t low,uint32_t hi
         if (m.cpu.retire_count) {
             auto before=ref.get_state(); auto step=ref.step();
             check(step.retired && step.events.empty(),"protected division retired a different architectural event");
-            if (before.eip==service+10) { check(entered && m.cpu.pc==ip,"IRETD did not retry DIV"); returned=true; }
+            if (before.eip==iret_ip) { check(entered && m.cpu.pc==ip,"IRETD did not retry DIV"); returned=true; }
             if (before.eip==ip && before.seg[SEG_CS].selector==8) {
                 check(!retired && (!fault || returned),"protected DIV retired twice or before repair");
                 flag_mask &= ~0x8d5u; // arithmetic condition flags are undefined
@@ -178,7 +228,7 @@ void protected_divide(Oracle &ref,Memory &bus,bool sign,uint32_t low,uint32_t hi
             m.writes(step,step.writes.size(),bus); m.state(ref.get_state(),flag_mask);
         }
     }
-    check(m.cpu.stop_reason==1 && m.cpu.pc==ip+2 && fault==entered && retired && !m.acked && !bus.acks,
+    check(!short_segment && m.cpu.stop_reason==1 && m.cpu.pc==next && fault==entered && page_fault==paged && (!paged || m.reg(REG_ECX)==operand) && retired && !m.acked && !bus.acks,
           "protected DIV did not reach its HLT sentinel");
 }
 
@@ -220,6 +270,13 @@ void divide_suite(Oracle &ref,Memory &mem) {
     protected_divide(ref,mem,true,79,0,0,true);
     protected_divide(ref,mem,false,1,7,7,true);
     protected_divide(ref,mem,true,0x80000000,0xffffffff,0xffffffff,true);
-    std::printf("{\"status\":\"pass\",\"divide_retirements\":%u,\"real_de_frames\":%u,\"protected_register_divides\":6,\"protected_de_retries\":4,"
+    for (auto form:{Divisor::Global,Divisor::Stack}) for (bool sign:{false,true}) {
+        protected_divide(ref,mem,sign,123,0,0,false,form,true,true);
+        protected_divide(ref,mem,sign,123,0,7,false,form);
+        protected_divide(ref,mem,sign,123,0,7,false,form,true);
+        protected_divide(ref,mem,sign,123,0,0,true,form,true);
+        protected_divide(ref,mem,sign,0x80000000,sign ? 0xffffffffu : 7,sign ? 0xffffffffu : 7,true,form);
+    }
+    std::printf("{\"status\":\"pass\",\"protected_memory_divides\":20,\"protected_source_segment_faults\":4,\"divide_retirements\":%u,\"real_de_frames\":%u,\"protected_register_divides\":6,\"protected_de_retries\":4,"
                 "\"iret_retries\":%u,\"source_limit_faults\":%u}\n",counts.normal,counts.errors,counts.retries,counts.limit);
 }
