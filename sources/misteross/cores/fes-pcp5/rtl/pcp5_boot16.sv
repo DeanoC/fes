@@ -95,7 +95,7 @@ module pcp5_boot16 (
         .ready(task_ready),.done(task_done),.fault(task_fault),.fault_vector(task_fault_vector),.fault_error(),
         .cpl(current_cpl),.gdtr_base(gdt_base),.gdtr_limit(gdt_limit),.old_tr(tr_sel),.target_tr(selector),
         .old_tr_valid(tr_valid),.old_tr_is_32(tr_is_32),.old_base(tr_base),.old_limit(tr_limit),
-        .target_descriptor(task_descriptor),.return_eip(pending_ip),.old_flags(eflags),
+        .target_descriptor(task_descriptor),.return_eip(pending_ip),.old_flags(eflags & ~32'h00010000),
         .old_segments({gs_sel,fs_sel,ds_sel,ss_sel,cs,es_sel}),.save_reg(task_save_reg),.save_value(data_a),
         .restore_reg(task_index),.restore_value(task_gpr),.new_base(task_base),.new_limit(task_limit),
         .new_cr3(task_cr3),.new_eip(task_eip),.new_flags(task_flags),.new_segments(task_segments),
@@ -121,7 +121,8 @@ module pcp5_boot16 (
     assign mem_user=event_gate ? gate_mem_user : !loading_descriptor && !task_image && cr0[0] && current_cpl==3;
     pcp5_descriptor descriptor (
         .clk,.reset,.start(loading_descriptor && desc_ready && !desc_done),.ready(desc_ready),
-        .operation(desc_operation),.selector,.cpl(current_cpl),
+        // Loading LDTR from a TSS is implicit, including on entry to a user task.
+        .operation(desc_operation),.selector,.cpl(phase==TASK_SEGMENT && segment==6 ? 2'd0 : current_cpl),
         .check_offset(segment==1),.target_offset(target_ip),
         .gdtr_base(gdt_base),.gdtr_limit(gdt_limit),.ldtr_base(ldt_base),.ldtr_limit(ldt_limit),.ldtr_valid(ldt_valid),
         .done(desc_done),.fault(desc_fault),.fault_vector(desc_vector),.fault_error(desc_error),
@@ -135,7 +136,7 @@ module pcp5_boot16 (
     logic [31:0] idt_base;
     logic [15:0] idt_limit;
     logic idt_loaded, load_idt_pending, protected_iret, protected_iret_wide;
-    assign protected_irq_enable = cr0[0] && idt_loaded && current_cpl==0;
+    assign protected_irq_enable = cr0[0] && !eflags[17] && idt_loaded && (current_cpl==0 || current_cpl==3);
     wire event_gate = phase==PM_EVENT;
     wire gate_ready, gate_done, gate_fault, gate_unsupported;
     wire gate_mem_valid, gate_mem_write, gate_mem_lock;
@@ -534,6 +535,14 @@ module pcp5_boot16 (
 
     wire string_port=phase==INS_PORT || phase==OUTS_PORT;
     wire direct_io_privilege = !cr0[0] || (!eflags[17] && current_cpl<=eflags[13:12]);
+    // Privileged instructions fault before register or memory side effects.
+    // Port accesses below IOPL still require the separate TSS I/O bitmap path.
+    wire user_privileged=cr0[0] && current_cpl==3 && !eflags[17] &&
+         (op==8'hf4 || ((op==8'hfa || op==8'hfb) && !direct_io_privilege) ||
+          (op==8'h0f && (mr==8'h06 ||
+           ((mr[7:2]==6'h08) && after_mr[7:6]==3 && (mr[0] || (after_mr[5:3] inside {3'd0,3'd2,3'd3,3'd4}))) ||
+           (mr==8'h00 && (after_mr[5:3] inside {3'd2,3'd3}) && after_mr[7:6]==3) ||
+           (mr==8'h01 && (code32 ? (after_mr inside {8'h15,8'h1d}) : (after_mr inside {8'h16,8'h1e}))))));
     assign io_port=string_port ? data_a[15:0] : op[3] ? data_b[15:0] : {8'd0,mr};
     assign io_size=string_port ? (mem_alu_byte ? 2'd0 : mem_alu_wide ? 2'd2 : 2'd1) :
                              !op[0] ? 2'd0 : wide ? 2'd2 : 2'd1;
@@ -1401,6 +1410,7 @@ module pcp5_boot16 (
         end
         valid=!reset && !stopped && !handoff && (phase!=RUN || insn_count>=length) &&
               (phase!=STRING_BOUNDARY || insn_count!=0);
+        if (phase==RUN && user_privileged) supported=0;
         mem_valid=mem_valid && valid && supported && !range_error;
         io_valid=io_valid && valid && supported && !range_error;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
@@ -1500,6 +1510,8 @@ module pcp5_boot16 (
                 pending_ip<=ip; int_vector<=phase==MOVS_READ && mem_segment_id==2 ? 12 : 13;
                 interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0; phase<=IRQ_STACK;
             end
+        end else if (valid && phase==RUN && protected_irq_enable && user_privileged) begin
+            enter_exception(ip,8'd13,32'd0,4'd0);
         end else if (valid && (!supported || memory_fault || range_error)) begin
             stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
         end else if (complete) begin
@@ -1895,7 +1907,7 @@ module pcp5_boot16 (
                     if (task_fault) begin
                         if (task_fault_vector==14 && protected_irq_enable && cr0[31]) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
                         else begin stopped<=1; stop_reason<=3; end
-                    end else if (task_flags[17] || task_segments[1][1:0]!=0 || task_trap) begin
+                    end else if (task_flags[17] || !(task_segments[1][1:0] inside {2'd0,2'd3}) || task_trap) begin
                         stopped<=1; stop_reason<=1;
                     end else begin
                         tr_sel<=selector; tr_base<=task_base; tr_limit<=task_limit; tr_valid<=1; tr_is_32<=1;
