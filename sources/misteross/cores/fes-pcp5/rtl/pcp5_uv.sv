@@ -30,7 +30,7 @@ module pcp5_uv (
 );
     typedef enum logic [4:0] {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP,
                               TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR, CALL_NEAR, RET_NEAR,
-                              SAHF_OP, LAHF_OP} operation_t;
+                              SAHF_OP, LAHF_OP, SET_DF, LEAVE_FRAME, JMP_INDIRECT, CALL_INDIRECT} operation_t;
     typedef struct packed {
         logic supported;
         logic [3:0] len;
@@ -142,6 +142,42 @@ module pcp5_uv (
         end else begin
             case (op)
                 8'h90: d.supported = 1; // NOP
+                8'hfc,8'hfd: begin // CLD / STD
+                    d.supported = 1;
+                    d.op = SET_DF;
+                    d.imm[0] = op[0];
+                end
+                8'hc9: begin // LEAVE uses EBP for the memory operand and new ESP.
+                    d.supported = 1;
+                    d.op = LEAVE_FRAME;
+                    d.base = 5;
+                    d.dst = 5;
+                    d.base_used = 1;
+                    d.memory = 1;
+                    d.stack_access = 1;
+                    d.writes_reg = 1;
+                end
+                8'hff: begin
+                    d.len = 2;
+                    if (extension == 4) begin
+                        d.supported = 1;
+                        d.op = JMP_INDIRECT;
+                        dest_rm = 1;
+                        has_modrm = 1;
+                        read_dst = 1;
+                    end else if (extension == 2 && mode == 3) begin
+                        d.supported = 1;
+                        d.op = CALL_INDIRECT;
+                        d.stack_access = 1;
+                        d.memory = 1;
+                        d.store = 1;
+                        d.base_used = 1;
+                        d.base = 4;
+                        d.displacement = -32'd4;
+                        d.src = rm;
+                        read_src = 1;
+                    end
+                end
                 8'h9e,8'h9f: begin
                     d.supported = 1;
                     d.op = op[0] ? LAHF_OP : SAHF_OP;
@@ -358,6 +394,7 @@ module pcp5_uv (
         if (d.byte_size) value[31:8] = 0;
         r.flags = f;
         if (d.op == SAHF_OP) r.flags = (f & ~32'hd5) | (b & 32'hd5);
+        if (d.op == SET_DF) r.flags[10] = d.imm[0];
         if (arithmetic || d.op == TEST_OP || d.op == LAND || d.op == LOR || d.op == LXOR) begin
             r.flags[7] = d.byte_size ? value[7] : value[31];
             r.flags[6] = value == 0;
@@ -415,8 +452,8 @@ module pcp5_uv (
                 {1'b0,u.len} <= insn_count && u.supported;
         paired = issue && pair_enable && !patches_v && v.supported && !u.stack_access && !v.stack_access &&
                  ({1'b0,u.len} + {1'b0,v.len} <= insn_count) &&
-                 v.op != SHL && v.op != SHR && v.op != SAR &&
-                 !(u.memory && v.memory) && u.op != JCC && u.op != JMP &&
+                 v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
+                 !(u.memory && v.memory) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
                  !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
         memory_in_v = paired && v.memory;
@@ -426,7 +463,7 @@ module pcp5_uv (
         mem_write = mem_valid && memory_insn.store;
         mem_be = memory_insn.byte_size ? 4'b0001 : 4'b1111;
         mem_addr = address_of(memory_insn);
-        mem_wdata = u.op == CALL_NEAR ? vpc : memory_insn.immediate ? memory_insn.imm :
+        mem_wdata = (u.op == CALL_NEAR || u.op == CALL_INDIRECT) ? vpc : memory_insn.immediate ? memory_insn.imm :
                     read_reg(memory_insn.src, memory_insn.byte_size);
     end
 
@@ -435,6 +472,8 @@ module pcp5_uv (
         rv = execute(v, ru.flags, 1'b0);
         nextpc = vpc;
         if (u.op == RET_NEAR) nextpc = mem_rdata;
+        else if (u.op == JMP_INDIRECT) nextpc = u.memory ? mem_rdata : gpr[u.dst];
+        else if (u.op == CALL_INDIRECT) nextpc = gpr[u.src];
         else if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && branch_taken(u.cc, eflags)))
             nextpc = vpc + u.imm;
         if (paired) begin
@@ -477,7 +516,7 @@ module pcp5_uv (
                 if (u.writes_reg) gpr[ud] <= ru.value;
                 // POP ESP uses the popped value already written by U.
                 if (u.stack_access && !(u.writes_reg && ud == 4))
-                    gpr[4] <= u.store ? u_store_addr : gpr[4] + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
+                    gpr[4] <= u.store ? u_store_addr : u_store_addr + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
                 else if (paired && v.writes_reg) gpr[vd] <= rv.value;
                 eflags <= paired ? rv.flags : ru.flags;
                 retire_count <= paired ? 2 : 1;

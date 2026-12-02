@@ -225,6 +225,34 @@ static void stack_restart() {
           !wrap.writes && wrap.reg(4)==1, "stack store crossed the segment limit");
 }
 
+static void stack_frame_and_indirect_control() {
+    Machine frame({0xbd,0x04,0x02,0,0,    // mov ebp,204h
+                   0xbc,0xfe,0x01,0,0,    // mov esp,1FEh
+                   0xfd,0xc9,0xfc,0xf4}); // std; leave; cld
+    frame.mem[0x204]=0x57;
+    frame.mem[0x206]=0x30;
+    frame.step();
+    frame.step();
+    check(frame.cpu.pc==11 && (frame.cpu.eflags&0x400), "STD preserves flags except DF");
+    frame.step(16,true,true);
+    check(frame.cpu.stop_reason==2 && frame.reg(5)==0x204 && frame.reg(4)==0x1fe &&
+          frame.cpu.pc==11 && (frame.cpu.eflags&0x400), "LEAVE fault leaves frame intact");
+    frame.resume(11);
+    frame.run();
+    check(frame.reg(4)==0x208 && frame.reg(5)==0x300057 && !(frame.cpu.eflags&0x400),
+          "LEAVE restores EBP and updates ESP, CLD clears DF");
+
+    // CALL EBX pushes the correct continuation. RET transfers to an indirect
+    // jump through a memory pointer, without pairing the fall-through.
+    Machine branch({0xbc,0x00,0x03,0,0,0xbb,0x0e,0,0,0,0xff,0xd3,
+                    0xeb,0x03,0x41,0xc3,0xf4,0xff,0x25,0x20,0x03,0,0,0x42,0xf4});
+    branch.mem[0x320]=0x18;
+    branch.run();
+    check(branch.cpu.pc==24 && branch.reg(1)==1 && branch.reg(2)==0 &&
+          branch.reg(4)==0x300 && branch.mem[0x2fc]==12 && branch.writes==1,
+          "indirect control transfer or call frame");
+}
+
 int main() {
     try {
         issue_and_flags();
@@ -233,6 +261,7 @@ int main() {
         external_architecture();
         shifts_and_memory_alu();
         stack_restart();
+        stack_frame_and_indirect_control();
         randomized_oracle(false);
         randomized_oracle(true);
         std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 12000 differential instructions");
