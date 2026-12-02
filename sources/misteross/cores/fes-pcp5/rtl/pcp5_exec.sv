@@ -24,20 +24,28 @@ module pcp5_exec (
     output logic [31:0] retire_pc0, retire_pc1, eflags,
     input logic [2:0] debug_reg,
     output logic [31:0] debug_data,
-    output logic fp_busy, fp_st0_valid,
+    output logic fp_busy, fp_st0_valid, wide_operand_active,
     output logic [79:0] fp_st0,
     output logic [15:0] fp_status, fp_control
 );
-    wire [7:0] opcode = insn_bytes[7:0], modrm = insn_bytes[15:8], sib = insn_bytes[23:16];
+    logic [1:0] fp_word;
+    logic [7:0] fp_latched_opcode, fp_latched_modrm;
+    logic [3:0] fp_latched_length;
+    logic [31:0] fp_latched_address;
+    assign wide_operand_active = fp_word != 0;
+    wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
+    wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
+    wire [7:0] sib = insn_bytes[23:16];
     wire is_wait = opcode == 8'h9b;
-    wire fp_head = !scalar_active && insn_count != 0 && (opcode[7:3] == 5'b11011 || is_wait);
+    wire fp_head = !scalar_active && (wide_operand_active ||
+                   (insn_count != 0 && (opcode[7:3] == 5'b11011 || is_wait)));
     wire has_operand = !is_wait && modrm[7:6] != 3;
     wire has_sib = has_operand && modrm[2:0] == 4;
     wire [2:0] base = has_sib ? sib[2:0] : modrm[2:0];
     wire no_base = modrm[7:6] == 0 && base == 5;
     wire [2:0] disp_len = !has_operand ? 3'd0 :
                            no_base || modrm[7:6] == 2 ? 3'd4 : modrm[7:6] == 1 ? 3'd1 : 3'd0;
-    wire [3:0] length = is_wait ? 4'd1 : 4'd2 + 4'(has_sib) + 4'(disp_len);
+    wire [3:0] length = wide_operand_active ? fp_latched_length : is_wait ? 4'd1 : 4'd2 + 4'(has_sib) + 4'(disp_len);
     wire [31:0] disp_bytes = has_sib ? insn_bytes[55:24] : insn_bytes[47:16];
     wire [31:0] displacement = disp_len == 1 ? {{24{disp_bytes[7]}},disp_bytes[7:0]} :
                                disp_len == 4 ? disp_bytes : 32'd0;
@@ -47,14 +55,20 @@ module pcp5_exec (
     logic uv_stopped, uv_mem_valid, uv_mem_write, supported, ready, fp_write;
     logic [31:0] uv_addr, uv_data, fp_data;
     logic [3:0] uv_be, fp_be;
+    logic [1:0] fp_extra_words;
+    logic [31:0] fp_low, fp_middle;
+    wire fp_final_word = fp_word == fp_extra_words;
+    wire [31:0] fp_operand_low = fp_word == 0 ? mem_rdata : fp_low;
+    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_rdata[15:0],fp_middle} : {16'd0,mem_rdata};
     logic [1:0] uv_count, uv_reason;
     logic [31:0] uv_pc0;
     logic fp_fault, fp_retired;
     logic [31:0] fp_retired_pc;
-    wire complete_fp = fp_head && insn_count >= {1'b0,length};
+    wire complete_fp = fp_head && (wide_operand_active || insn_count >= {1'b0,length});
     wire fp_active = complete_fp && !reset && !redirect_valid && !uv_stopped && !fp_fault;
     wire fp_request = fp_active && supported && ready;
-    wire fp_handshake = fp_request && (fp_be == 0 || (mem_ready && !mem_fault));
+    wire fp_mem_success = fp_request && fp_be != 0 && mem_ready && !mem_fault;
+    wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
     // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
     // x87 unit drains older status updates before accepting FNSTSW AX.
     wire store_ax = fp_request && opcode == 8'hdf && modrm == 8'he0;
@@ -63,17 +77,32 @@ module pcp5_exec (
 
     assign mem_valid = fp_head ? fp_request && fp_be != 0 : uv_mem_valid;
     assign mem_write = fp_head ? fp_write : uv_mem_write;
-    assign mem_addr = fp_head ? addr : uv_addr;
+    assign mem_addr = fp_head ? (wide_operand_active ? fp_latched_address + {28'd0,fp_word,2'd0} : addr) : uv_addr;
     assign mem_wdata = fp_head ? fp_data : uv_data;
-    assign mem_be = fp_head ? fp_be : uv_be;
+    assign mem_be = fp_head ? (fp_word == 2 ? 4'h3 : fp_be) : uv_be;
     assign retire_count = fp_retired ? 2'd1 : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
 
     always_ff @(posedge clk) begin
         fp_retired <= fp_handshake;
         if (fp_handshake) fp_retired_pc <= pc;
-        if (reset || redirect_valid) fp_fault <= 0;
-        else if (fp_request && fp_be != 0 && mem_ready && mem_fault) fp_fault <= 1;
+        if (reset || redirect_valid) begin
+            fp_fault <= 0;
+            fp_word <= 0;
+        end else if (fp_request && fp_be != 0 && mem_ready && mem_fault) begin
+            fp_fault <= 1;
+            fp_word <= 0;
+        end else if (fp_mem_success) begin
+            fp_word <= fp_final_word ? 2'd0 : fp_word + 2'd1;
+            if (fp_word == 0 && !fp_final_word) begin
+                fp_low <= mem_rdata;
+                fp_latched_opcode <= opcode;
+                fp_latched_modrm <= modrm;
+                fp_latched_length <= length;
+                fp_latched_address <= addr;
+            end
+            if (fp_word == 1) fp_middle <= mem_rdata;
+        end
     end
 
     pcp5_uv integer_pipes (
@@ -92,8 +121,8 @@ module pcp5_exec (
     );
 
     pcp5_fp floats (
-        .clk, .reset, .opcode, .modrm, .mem_rdata, .issue(fp_handshake),
-        .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_store(fp_write),
+        .clk, .reset, .opcode, .modrm, .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
+        .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .mem_wdata(fp_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)
     );

@@ -30,7 +30,7 @@ module pcp5_system_exec (
     output logic [31:0] cr0
 );
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch;
-    logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy;
+    logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active;
     logic [1:0] boot_reason, flat_reason, flat_retire;
     logic gpr_we, flags_we;
     logic [2:0] write_reg, read_a, read_b;
@@ -67,7 +67,7 @@ module pcp5_system_exec (
         end
     end
     assign irq_shadow = flat_active ? flat_shadow && flat_retire==0 : boot_shadow;
-    assign boundary = flat_active ? !flat_stopped && !stopped_system_head : boot_boundary;
+    assign boundary = flat_active ? !flat_stopped && !stopped_system_head && !wide_operand_active : boot_boundary;
     assign fetch_addr = flat_active ? flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign mem_valid = flat_active ? flat_mem : boot_mem;
@@ -122,7 +122,7 @@ module pcp5_system_exec (
         .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes,.insn_count,.pc(flat_fetch),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),
         .mem_ready,.mem_fault,.mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
-        .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.fp_st0_valid(),.fp_st0(),
+        .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
         .fp_status(),.fp_control()
     );
 endmodule

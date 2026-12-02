@@ -70,6 +70,7 @@ class Comparison {
     Vpcp5_exec d;
     unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
+    unsigned wide_loads = 0, wide_faults = 0;
 
     Comparison() {
         require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
@@ -121,6 +122,59 @@ class Comparison {
         require(d.retire_count == 1 && !d.stopped, "RTL setup");
         present(d, {});
         tick(d);
+    }
+
+    void wide_load(uint8_t opcode, uint8_t modrm, unsigned width, uint64_t lo, uint16_t hi,
+                   bool fail_last = false, bool multiply = false) {
+        prepare(0x037f);
+        if (multiply)
+            both({0xd9,0xe8}); // FLD1
+        const bool initially_valid = d.fp_st0_valid;
+        constexpr uint32_t src = 0x4ffd; // An unaligned operand straddling a page boundary.
+        std::array<uint32_t,3> part{uint32_t(lo),uint32_t(lo >> 32),hi};
+        mem.write(src, width, reinterpret_cast<uint8_t *>(part.data()));
+        const Bytes load = {opcode, modrm, uint8_t(src), uint8_t(src >> 8), 0, 0};
+        const auto initial_status = d.fp_status;
+        const auto pc = d.pc;
+        const unsigned beats = (width + 3) / 4;
+        present(d, load);
+        for (unsigned i = 0; i < beats; ++i) {
+            unsigned mask = width - 4*i == 2 ? 3 : 15;
+            d.mem_ready = 0;
+            d.mem_rdata = part[i];
+            tick(d);
+            require(d.mem_valid && !d.mem_write && d.mem_addr == src + 4*i && d.mem_be == mask &&
+                    !d.retire_count && d.fp_status == initial_status && bool(d.fp_st0_valid) == initially_valid &&
+                    d.pc == pc, "wide load transfer");
+            const bool last = i+1 == beats;
+            d.mem_ready = 1;
+            d.mem_fault = fail_last && last;
+            tick(d);
+            if (!last) {
+                require(!d.retire_count && !d.stopped && d.wide_operand_active, "partial wide load retired");
+                // The coherent fetch window can change after the first beat.
+                // The remainder must use the original instruction and address.
+                present(d, {});
+            }
+        }
+        if (fail_last) {
+            require(d.stopped && d.stop_reason == 2 && !d.retire_count && d.pc == pc &&
+                    !d.fp_st0_valid && d.fp_status == initial_status && !d.wide_operand_active,
+                    "faulting wide load changed x87 state");
+            ++wide_faults;
+            return;
+        }
+        require(d.retire_count == 1 && d.pc == pc + load.size() && !d.stopped, "wide load retirement");
+        present(d, {});
+        for (unsigned cycles = 0; d.fp_busy && cycles < 60; ++cycles)
+            tick(d);
+        require(!d.fp_busy && step(load).retired, "oracle wide load");
+        const auto fpu = ref->x87_state();
+        const auto st = fpu.r[(fpu.status >> 11) & 7];
+        require(d.fp_st0_valid && d.fp_status == fpu.status && d.fp_st0[0] == uint32_t(st.significand) &&
+                d.fp_st0[1] == uint32_t(st.significand >> 32) && d.fp_st0[2] == st.sign_exponent,
+                "wide operand state disagrees with Pentium");
+        ++wide_loads;
     }
 
     void set_prior_flags() {
@@ -281,6 +335,21 @@ int main() try {
                                              0xffffffc000000000ull,
                                              0xffffffffffffffffull};
     std::mt19937_64 rng(0x5035465354);
+    const std::array<uint64_t,10> doubles{0, 0x8000000000000000ull, 1, 0x800fffffffffffffull,
+        0x0010000000000000ull, 0x3ff0000000000000ull, 0xffefffffffffffffull,
+        0x7ff0000000000000ull, 0x7ff8000000000000ull, 0xfff00000deadbeefull};
+    for (auto bits : doubles)
+        test.wide_load(0xdd, 0x05, 8, bits, 0);
+    for (unsigned i = 0; i < 128; ++i) {
+        test.wide_load(0xdd, 0x05, 8, rng(), 0); // FLD m64real
+        test.wide_load(0xdb, 0x2d, 10, rng(), uint16_t(rng())); // FLD m80real
+        test.wide_load(0xdf, 0x2d, 8, rng(), 0); // FILD m64int
+        test.wide_load(0xdf, 0x05, 2, uint16_t(rng()), 0); // FILD m16int
+    }
+    test.wide_load(0xdf, 0x2d, 8, 1, 0, true);
+    test.wide_load(0xdb, 0x2d, 10, 0x8000000000000000ull, 0x3fff, true);
+    for (auto bits : doubles)
+        test.wide_load(0xdc, 0x0d, 8, bits, 0, false, true); // FMUL m64real
     for (unsigned pc : {0u, 2u, 3u}) {
         for (unsigned rc = 0; rc < 4; ++rc) {
             const unsigned cw = 0x7f | (pc << 8) | (rc << 10);
@@ -309,7 +378,8 @@ int main() try {
               << ",\"underflows\":" << test.underflow << ",\"overflows\":" << test.overflow
               << ",\"invalid\":" << test.invalid << ",\"stack_faults\":" << test.raised_sf
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
-              << ",\"forwarded_stores\":" << test.forwarded_stores << "}\n";
+              << ",\"forwarded_stores\":" << test.forwarded_stores
+              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << "}\n";
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

@@ -39,7 +39,7 @@ module pcp5_cached_exec (
         .pc,.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
-        .fp_busy,.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
+        .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
     );
 
     pcp5_ram ram (

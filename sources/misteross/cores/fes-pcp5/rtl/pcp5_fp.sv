@@ -6,9 +6,11 @@ module pcp5_fp (
     input logic clk, reset,
     input logic [7:0] opcode, modrm,
     input logic [31:0] mem_rdata,
+    input logic [47:0] mem_upper,
     input logic issue,
     output logic supported, ready, busy,
     output logic [3:0] mem_be,
+    output logic [1:0] mem_extra_words,
     output logic mem_store,
     output logic [31:0] mem_wdata,
     output logic [15:0] status, control_word,
@@ -27,7 +29,9 @@ module pcp5_fp (
     logic [7:0] valid, pending;
     logic [2:0] top, index, src0, srci, destination, push_reg;
     logic memory, pop, reverse_args, compare_op, compare_pop2, to_i;
-    logic load_copy, load_one, load_zero, load_integer;
+    typedef enum logic [2:0] {REAL32, REAL64, REAL80, INT16, INT32, INT64} format_t;
+    format_t format;
+    logic load_copy, load_one, load_zero;
 
     assign memory = modrm[7:6] != 3;
     assign index = top + modrm[2:0];
@@ -47,13 +51,12 @@ module pcp5_fp (
         load_copy = 0;
         load_one = 0;
         load_zero = 0;
-        load_integer = 0;
+        format = REAL32;
         case (opcode)
             8'h9b: action = WAIT_FP;
             8'hd8, 8'hdc, 8'hde: begin
-                // DC memory uses m64real, DE memory m16int. This path has
-                // a single 32-bit operand transfer.
-                if (opcode == 8'hd8 || !memory) begin
+                if (memory && opcode == 8'hdc) format = REAL64;
+                if (opcode != 8'hde || !memory) begin
                     action = ARITH;
                     to_i = !memory && opcode != 8'hd8;
                     pop = opcode == 8'hde;
@@ -66,7 +69,7 @@ module pcp5_fp (
                             operation = OP_CMP;
                             pop = modrm[5:3] == 3;
                             compare_pop2 = opcode == 8'hde && modrm == 8'hd9;
-                            if (opcode != 8'hd8 && !compare_pop2) action = INVALID;
+                            if (opcode != 8'hd8 && !memory && !compare_pop2) action = INVALID;
                         end
                         4, 5: begin
                             operation = OP_SUB;
@@ -106,7 +109,8 @@ module pcp5_fp (
             8'hdb: begin
                 if (!memory && modrm == 8'he3) action = INIT;
                 if (!memory && modrm == 8'he2) action = CLEAR_FLAGS;
-                if (memory && modrm[5:3] == 0) begin action = LOAD; load_integer = 1; end
+                if (memory && modrm[5:3] == 0) begin action = LOAD; format = INT32; end
+                if (memory && modrm[5:3] == 5) begin action = LOAD; format = REAL80; end
                 if (memory && (modrm[5:3] == 2 || modrm[5:3] == 3)) begin
                     action = STORE_INT;
                     pop = modrm[3];
@@ -120,6 +124,7 @@ module pcp5_fp (
                 compare_pop2 = 1;
             end
             8'hdd: begin
+                if (memory && modrm[5:3] == 0) begin action = LOAD; format = REAL64; end
                 if (memory && modrm[5:3] == 7) action = STORE_STATUS;
                 if (!memory && modrm[5:4] == 2'b10) begin // FUCOM / FUCOMP ST(i)
                     action = ARITH;
@@ -128,47 +133,58 @@ module pcp5_fp (
                     pop = modrm[3];
                 end
             end
-            8'hdf: if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
+            8'hdf: begin
+                if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
+                if (memory && modrm[5:3] == 0) begin action = LOAD; format = INT16; end
+                if (memory && modrm[5:3] == 5) begin action = LOAD; format = INT64; end
+            end
             default: ;
         endcase
     end
 
-    // Exact conversion of a binary32 memory operand, including signed zero,
-    // subnormals and NaN payloads. sNaN is quieted in masked operations.
-    logic [63:0] load_magnitude;
-    logic [5:0] load_shift;
+    // Widen real/integer operands exactly. A raw extended-real load
+    // preserves its complete 80-bit encoding, including special values.
+    wire [63:0] raw64 = {mem_upper[31:0],mem_rdata};
+    wire integer_format = format inside {INT16,INT32,INT64};
+    wire sign_real = format == REAL64 ? raw64[63] : mem_rdata[31];
+    wire [10:0] exponent_real = format == REAL64 ? raw64[62:52] : {3'd0,mem_rdata[30:23]};
+    wire special_real = format == REAL64 ? &raw64[62:52] : &mem_rdata[30:23];
+    wire [62:0] fraction_real = format == REAL64 ? {raw64[51:0],11'd0} :
+                                                    {mem_rdata[22:0],40'd0};
+    wire [63:0] integer_value = format == INT64 ? raw64 :
+                                format == INT16 ? {{48{mem_rdata[15]}},mem_rdata[15:0]} :
+                                                  {{32{mem_rdata[31]}},mem_rdata};
+    wire [63:0] load_magnitude = integer_format ?
+                                   (integer_value[63] ? -integer_value : integer_value) :
+                                   {1'b0,fraction_real};
+    wire [5:0] load_shift = normalization_shift(load_magnitude);
+    wire [63:0] normalized_magnitude = load_magnitude << load_shift;
+    wire [14:0] real_bias = format == REAL64 ? 15'd15360 : 15'd16256;
     logic [79:0] memory_value;
     logic [5:0] operand_flags;
     always_comb begin
-        load_magnitude = {1'b0,mem_rdata[22:0],40'b0};
-        if (load_integer)
-            load_magnitude = {mem_rdata[31] ? -mem_rdata : mem_rdata,32'b0};
-        load_shift = normalization_shift(load_magnitude);
         memory_value = '0;
         operand_flags = '0;
-        if (load_integer) begin
-            if (mem_rdata != 0)
-                memory_value = {mem_rdata[31],15'd16414 - 15'(load_shift),load_magnitude << load_shift};
+        if (integer_format) begin
+            if (integer_value != 0)
+                memory_value = {integer_value[63],15'd16446 - 15'(load_shift),normalized_magnitude};
+        end else if (format == REAL80) begin
+            memory_value = {mem_upper,mem_rdata};
+        end else if (exponent_real == 0) begin
+            memory_value[79] = sign_real;
+            if (fraction_real != 0) begin
+                memory_value[78:64] = real_bias + 15'd1 - 15'(load_shift);
+                memory_value[63:0] = normalized_magnitude;
+                operand_flags[1] = 1;
+            end
+        end else if (special_real) begin
+            memory_value = {sign_real,15'h7fff,1'b1,fraction_real};
+            if (fraction_real != 0 && !fraction_real[62]) begin
+                operand_flags[0] = 1;
+                if (action == LOAD) memory_value[62] = 1;
+            end
         end else begin
-            case (mem_rdata[30:23])
-                0: begin
-                    memory_value[79] = mem_rdata[31];
-                    if (load_magnitude != 0) begin
-                        memory_value[78:64] = 15'd16257 - 15'(load_shift);
-                        memory_value[63:0] = load_magnitude << load_shift;
-                        operand_flags[1] = 1;
-                    end
-                end
-                255: begin
-                    memory_value = {mem_rdata[31],15'h7fff,1'b1,mem_rdata[22:0],40'b0};
-                    if (mem_rdata[22:0] != 0 && !mem_rdata[22]) begin
-                        operand_flags[0] = 1;
-                        memory_value[62] = 1;
-                    end
-                end
-                default: memory_value = {mem_rdata[31],15'd16256 + 15'(mem_rdata[30:23]),
-                                          1'b1,mem_rdata[22:0],40'b0};
-            endcase
+            memory_value = {sign_real,real_bias + 15'(exponent_real),1'b1,fraction_real};
         end
     end
 
@@ -292,13 +308,14 @@ module pcp5_fp (
         supported = action != INVALID;
         ready = count < 8;
         mem_be = 0;
+        mem_extra_words = format == REAL80 ? 2'd2 : (format == REAL64 || format == INT64) ? 2'd1 : 2'd0;
         mem_store = 0;
         mem_wdata = 0;
         case (action)
             LOAD: begin
                 supported = !valid[push_reg] && (!load_copy || valid[srci]) && (&control_word[5:0]);
                 ready &= available(push_reg) && (!load_copy || available(srci));
-                if (memory) mem_be = 4'hf;
+                if (memory) mem_be = format == INT16 ? 4'h3 : 4'hf;
             end
             EXCHANGE: supported = valid[src0] && valid[srci];
             ARITH: begin
@@ -306,7 +323,7 @@ module pcp5_fp (
                             (valid[src0] && (memory || operation == OP_SQRT || valid[srci])));
                 ready &= empty_compare || (arith_ready && available(src0) &&
                          (memory || operation == OP_SQRT || available(srci)));
-                if (memory) mem_be = 4'hf;
+                if (memory) mem_be = format == INT16 ? 4'h3 : 4'hf;
             end
             STORE_INT, STORE_REAL32: begin
                 supported = (action == STORE_REAL32 || valid[src0]) && (&control_word[5:0]);
