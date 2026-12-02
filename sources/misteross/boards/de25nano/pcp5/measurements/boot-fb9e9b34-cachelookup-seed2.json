@@ -138,6 +138,24 @@
         "hps_subsys/ip/hps_subsys/agilex_hps/agilex_hps.sopcinfo": "b5aab6594a5988e41a56630e1960039a6d50fa3ba94295b9c04068b151dc7361",
         "hps_subsys/ip/hps_subsys/agilex_hps/intel_sundancemesa_hps_100/synth/agilex_hps_intel_sundancemesa_hps_100_i2l443y.sdc": "c53df63e8434bd17abbaf58ecba294c6bda5e81fd7955fcff4689f1d070c9a76"
       }
+    },
+    "control_build_report_hashes_verified": 19,
+    "generated_manifest_comparison": {
+      "matched_paths": 421,
+      "equal_sdc_files": 24,
+      "different_sopcinfo_files": 350,
+      "bootloader_handoff": {
+        "path": "output_files/hps_bootloader_handoff.bin",
+        "control_sha256": "ea3e278385b78a3f6178dbc8c26b7de51017100c8fca807ed01a8b35574e0126",
+        "candidate_sha256": "a17de6f2dbf5f4e93643b50b4c8291a33f930064f9a43bad3ece24e9c3dda04a",
+        "size_bytes_each": 1629,
+        "differing_byte_offsets": [
+          1624,
+          1625,
+          1626,
+          1627
+        ]
+      }
     }
   }
 }
