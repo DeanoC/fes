@@ -359,7 +359,7 @@ module pcp5_boot16 (
     // Register bit strings use the operand-width low bits, even for a signed index.
     wire cpuid=!cr0[0] && !code32 && op==8'h0f && mr==8'ha2;
     wire bit_imm=mr==8'hba;
-    wire bit_register=!cr0[0] && !code32 && op==8'h0f && after_mr[7:6]==3 &&
+    wire bit_register=op==8'h0f && after_mr[7:6]==3 &&
                       ((mr & 8'he7)==8'ha3 || (bit_imm && after_mr[5]));
     wire [1:0] bit_action=bit_imm ? after_mr[4:3] : mr[4:3]; // BT, BTS, BTR, BTC
     wire [4:0] bit_index=(bit_imm ? bytes[28:24] : data_b[4:0]) & {wide,4'hf};
@@ -401,6 +401,7 @@ module pcp5_boot16 (
     wire lea=op==8'h8d;
     logic address_only;
     wire setcc=op==8'h0f && mr[7:4]==9;
+    wire register_setcc=setcc && after_mr[7:6]==3;
     wire ext_ptr=op==8'h0f && (mr==8'hb2 || mr==8'hb4 || mr==8'hb5);
     wire pointer_load=op==8'hc4 || op==8'hc5 || ext_ptr;
     wire ext_move=op==8'h0f && (mr & 8'hf6)==8'hb6;
@@ -703,9 +704,9 @@ module pcp5_boot16 (
             end else if (lea) begin
                 supported=mr[7:6]!=3; length=length+1+5'(modrm_extra);
             end else if (setcc) begin
-                supported=!code32 && !cr0[0]; byte_mode=1; length=length+2+5'(disp_len);
+                supported=register_setcc || (!code32 && !cr0[0]); byte_mode=1; length=length+2+5'(disp_len);
                 rhs={31'd0,condition(mr[3:0],eflags)};
-                if (addr_mr[7:6]==3) begin
+                if (register_setcc) begin
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,rhs,1,addr_rm[2],0);
                 end
             end else if (memory_stack) begin
@@ -1397,7 +1398,7 @@ module pcp5_boot16 (
             {1'b0,stack_write_offset[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
-        if (phase==RUN && address_prefix && !cpuid && !bit_register && !pm_operand && !lea && !addr_movs && op!=8'h90) supported=0;
+        if (phase==RUN && address_prefix && !cpuid && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && op!=8'h90) supported=0;
         if (phase==RUN && cr0[0] && op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags) && n_ip>cs_limit)
             range_error=1;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
@@ -1451,7 +1452,9 @@ module pcp5_boot16 (
             phase==RET_NEAR || (phase==MOV_MEM && group_pop_mem))) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && phase==ALU_EXEC) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && (phase==EXT_WRITE ||
-            (phase==RUN && ext_move && addr_mr[7:6]==3))) begin flag_we=1; flags[16]=0; end
+            (phase==RUN && (bit_register || register_setcc || (ext_move && addr_mr[7:6]==3))))) begin
+            flag_we=1; flags[16]=0;
+        end
         if (cr0[0] && eflags[16] && string_addr32 && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
             flag_we=1; flags[16]=0;
         end

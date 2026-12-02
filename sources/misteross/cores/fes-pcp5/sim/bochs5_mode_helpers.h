@@ -244,6 +244,35 @@ void client_lea(Oracle &ref, Memory &bus, bool resume) {
     run_helper(ref,bus,h);
 }
 
+void client_register_conditions(Oracle &ref, Memory &bus, uint32_t flags, bool bits) {
+    auto h=client_stack_fixture(0x20000,0x1ffff,true,0x770);
+    auto put=[&](unsigned address, Bytes bytes){h.initial_memory.push_back({address,bytes});};
+    Bytes code;
+    if (bits) {
+        code={0xbb,0x30,1,0,0,0xba,0x24,0,0,0,0xbe,0,0,0,0};
+    }
+    code.push_back(0xcf); // IRETD with RF set into a bounded client.
+    const uint8_t return_ip=uint8_t(0xa8+code.size());
+    if (bits) {
+        code.insert(code.end(),{0x0f,0xab,0xde,0x0f,0xa3,0xd3, // Original BTS ESI,EBX and BT EBX,EDX
+                                0x0f,0xb3,0xd3,0x0f,0xbb,0xde,
+                                0x66,0x0f,0xba,0xee,0x30,     // BTS SI,30h
+                                0x66,0x0f,0xba,0xf6,0x30,     // BTR SI,30h
+                                0x66,0x0f,0xba,0xe6,0x30,     // BT SI,30h
+                                0x66,0x0f,0xba,0xfe,0x30});   // BTC SI,30h
+    } else {
+        code.insert(code.end(),{0x0f,0x95,0xc0});          // Original SETNE AL
+        for (unsigned condition=0;condition<16;++condition)
+            code.insert(code.end(),{0x0f,uint8_t(0x90+condition),uint8_t(0xc0+(condition&7))});
+        code.insert(code.end(),{0x64,0x67,0x66,0x0f,0x94,0xc4}); // SETE AH
+    }
+    code.insert(code.end(),{0xea,0,8,0,0,8,0});
+    put(0x20770,{return_ip,0x10,0,0,0xa4,0,0,0,uint8_t(flags),uint8_t(flags>>8),1,0});
+    put(0x340a8,code);
+    h.stop=0x800;
+    run_helper(ref,bus,h);
+}
+
 void client_near_control(Oracle &ref,Memory &bus,bool wide,bool big_stack,NearClient kind) {
     const bool page=kind==NearClient::PopPage || kind==NearClient::RetPage;
     const bool limit=kind==NearClient::PopLimit || kind==NearClient::RetLimit;
@@ -1129,6 +1158,9 @@ void mode_controls(Oracle &ref,Memory &bus) {
         }
     client_lea(ref,bus,false);
     client_lea(ref,bus,true);
+    for (auto flags:{0x2u,0x3u,0x46u,0x892u})
+        client_register_conditions(ref,bus,flags,false);
+    client_register_conditions(ref,bus,0x8d7,true);
     for (bool wide:{false,true}) for (bool big:{false,true})
         for (NearClient form:{NearClient::Original,NearClient::StackAliases,NearClient::CallTarget,NearClient::RetTarget,
                 NearClient::JmpTarget,NearClient::ShortTarget,NearClient::RetPage,NearClient::PopPage,NearClient::RetLimit,NearClient::PopLimit,NearClient::ResumeFlag}) {

@@ -458,6 +458,23 @@ void protected_debug_registers() {
           "debug register aliases or disabled-breakpoint check failed");
 }
 
+void protected_bit_register_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbb,0x30,1,0,0,0xba,0x24,0,0,0,0x31,0xf6,
+                 0xe9,0xe2,0x0e,0,0}); // JMP 0FFEh
+    m.put(0xffe,{0x0f,0xab,0xde,0x0f,0xa3,0xd3, // Original BTS ESI,EBX and BT EBX,EDX
+                 0x0f,0x92,0xc1,                 // SETC CL in U/V after the scalar BT
+                 0x66,0x0f,0xba,0xfe,0x30,0xf4}); // BTC SI,30h preserves upper ESI
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x100c && m.cpu.stop_reason==1 && (m.reg(1)&0xff)==1 &&
+          m.reg(6)==0x10001 && (m.cpu.eflags&1)==0,
+          "protected BT family lost the operand width, resulting flags, or U/V handoff");
+}
+
 void protected_x87_unavailable(bool wait_traps) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -820,7 +837,8 @@ int main() {
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
-        protected_debug_registers(); protected_multiply_side_exit(); protected_double_shift_side_exit();
+        protected_debug_registers(); protected_bit_register_side_exit();
+        protected_multiply_side_exit(); protected_double_shift_side_exit();
         protected_memory_divide_side_exit(); protected_far_transfer_side_exit();
         protected_segment_stack_side_exit();
         level_through_iret(); stack_flags();
