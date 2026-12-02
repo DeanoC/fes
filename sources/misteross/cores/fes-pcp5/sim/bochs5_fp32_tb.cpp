@@ -143,7 +143,7 @@ class Comparison {
             d.mem_rdata=mem.dword(address+4*word);
             tick(d);
             require(d.mem_valid && bool(d.mem_write)==store && d.mem_be==15 &&
-                    d.mem_addr==address+4*word && d.mem_span==(store && !beat ? 28u : 0u) &&
+                    d.mem_addr==address+4*word && d.mem_span==0 &&
                     !d.retire_count && d.pc==start,
                     "held x87 environment operand");
             if (store) rtl_image[word]=d.mem_wdata;
