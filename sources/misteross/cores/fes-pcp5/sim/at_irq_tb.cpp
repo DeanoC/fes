@@ -23,6 +23,7 @@ struct Guest {
         put(bios, program);
         put(8*4, {0,8,0,0});
         put(handler, {0xb0,0x20,0xe6,0x20,0xcf}); // EOI; IRET
+        cpu.fixture_io=0; cpu.fixture_rdata=0;
         cpu.manual=1;
         cpu.reset=1; tick(); cpu.reset=0;
     }

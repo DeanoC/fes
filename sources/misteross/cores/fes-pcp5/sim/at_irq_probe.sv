@@ -4,7 +4,13 @@ module at_irq_probe (
     input wire clk, reset, cpu_reset, hold, irq0, manual, manual_intr, manual_ack,
     output wire inta_req, inta_ack, inta_strobe, pic_intr,
     output wire [7:0] last_vector,
-    output wire io_valid, io_done,
+    output wire io_valid, io_done, io_write,
+    output wire [1:0] io_size,
+    output wire [31:0] io_rdata,
+    input wire fixture_io,
+    input wire [15:0] fixture_rdata,
+    output wire device_access, device_write, device_word,
+    output wire [15:0] device_port, device_wdata,
     output wire [15:0] io_port,
     output wire [31:0] io_wdata,
     output wire av_read, av_write,
@@ -19,21 +25,22 @@ module at_irq_probe (
     output wire stopped,
     output wire [1:0] stop_reason, retire_count
 );
-    wire io_write, busy, pic_ack;
+    wire busy, pic_ack;
     wire [7:0] pic_data, vector;
-    wire [31:0] io_rdata;
-    wire [1:0] io_size;
     wire [15:0] port, wdata;
     wire cycle_cs, strobe, write, inta;
     wire admit=!busy && !io_done && !pic_ack && !cpu_reset;
+    assign device_port=port;
+    assign device_wdata=wdata;
+    assign device_write=write;
     assign inta_ack=manual ? manual_ack : pic_ack;
     assign inta_strobe=inta && strobe;
     pc386_io isa (
         .clk,.reset,.io_valid(admit && io_valid),.io_write,.io_port,.io_size,
         .io_wdata,.inta_valid(admit && !manual && inta_req && !io_valid),
         .busy,.io_done,.inta_done(pic_ack),.io_rdata,.inta_vector(vector),
-        .cycle_port(port),.cycle_write(write),.cycle_word(),.cycle_inta(inta),.cycle_wdata(wdata),
-        .cycle_cs,.cycle_strobe(strobe),.cycle_access(),.cycle_rdata({8'hff,pic_data}),
+        .cycle_port(port),.cycle_write(write),.cycle_word(device_word),.cycle_inta(inta),.cycle_wdata(wdata),
+        .cycle_cs,.cycle_strobe(strobe),.cycle_access(device_access),.cycle_rdata(fixture_io ? fixture_rdata : {8'hff,pic_data}),
         .vga_valid(),.vga_done(1'b0),.vga_rdata(8'd0)
     );
     pc386_pic pic (

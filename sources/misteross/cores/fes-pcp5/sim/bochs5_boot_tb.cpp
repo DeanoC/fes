@@ -1087,7 +1087,8 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                         "I/O matrix, VGA indexed readback or ATA IDENTIFY words differ");
             } else if (fixture==Fixture::UnsupportedIo) {
                 require(!c.port_ops && dutbus.io.empty() && refbus.io.empty() && !dut.io_valid &&
-                        ((dut.cr0&1) ? dutbus.ram[c.stop]==0xef : (dutbus.ram[c.stop]&0xfc)==0x6c),
+                        ((dut.cr0&1) ? (dutbus.ram[c.stop]==0xef || (dutbus.ram[c.stop]&0xfc)==0x6c) :
+                         dutbus.ram[c.stop]==0x67),
                         "protected I/O or string I/O produced a device transaction");
             } else if (fixture==Fixture::ShiftCl) {
                 require(c.cl_shifts==2016 && dutbus.ram[c.stop]==0xf4,"CL-count register shift coverage incomplete");
@@ -1229,8 +1230,10 @@ int main(int argc,char **argv) {
         run(*ref,refbus,reset_fixture({0xbe,0,0x80,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xac}),Fixture::UnsupportedLods);
         Counts port_io=run(*ref,refbus,port_io_fixture(),Fixture::PortIo);
         run(*ref,refbus,reset_fixture({0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xef}),Fixture::UnsupportedIo);
-        for (uint8_t string_op : {0x6c,0x6d,0x6e,0x6f})
-            run(*ref,refbus,reset_fixture({string_op}),Fixture::UnsupportedIo);
+        for (uint8_t string_op : {0x6c,0x6d,0x6e,0x6f}) {
+            run(*ref,refbus,reset_fixture({0x67,0xf3,string_op}),Fixture::UnsupportedIo);
+            run(*ref,refbus,reset_fixture({0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,string_op}),Fixture::UnsupportedIo);
+        }
         unsigned cl_shifts=run(*ref,refbus,shift_cl_fixture(),Fixture::ShiftCl).cl_shifts;
         unsigned incdec_regs=run(*ref,refbus,incdec_fixture(0,true),Fixture::IncDecReg).incdec;
         unsigned incdec_memory=0, incdec_faults=0;

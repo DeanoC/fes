@@ -103,6 +103,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--download', action='store_true', help='fetch the pinned Bochs revision if missing')
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--string-io', action='store_true', help='check Pentium INS and OUTS through the AT ISA sequencer')
     group.add_argument('--helpers', action='store_true', help='check BIOS stack, LOOP, rotates and sign extension')
     group.add_argument('--scas', action='store_true', help='check real-mode SCAS, REP exits, restart and register NOT')
     group.add_argument('--movs', action='store_true', help='check real-mode MOVS, precise faults and REP interrupt restart')
@@ -128,7 +129,7 @@ def main() -> None:
     arguments = []
     verilator_options = []
     headers = []
-    at_test = args.movs or args.scas or args.helpers
+    at_test = args.movs or args.scas or args.helpers or args.string_io
     if args.boot or args.fp32 or at_test:
         common = ROOT / 'cores/fes-common/rtl/i386'
         rtl = [*(common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')),
@@ -145,7 +146,7 @@ def main() -> None:
         rtl.extend([ROOT/'cores/fes-pc386/sim/pc386.vlt', ROOT/'cores/fes-pc386/rtl/pc386_io.sv',
                     ROOT/'cores/fes-pc386/rtl/pc386_pic.sv', *sorted(pic.glob('*.sv')), HERE/'at_irq_probe.sv'])
         test, top = HERE/'bochs5_strings_tb.cpp', 'at_irq_probe'
-        mode = 'helpers' if args.helpers else 'scas' if args.scas else 'movs'
+        mode = next(name for name in ('helpers', 'scas', 'movs', 'string_io') if getattr(args, name)).replace('_', '-')
         label = 'bochs5-' + mode
         arguments = [mode]
     if args.boot:
@@ -158,8 +159,8 @@ def main() -> None:
         vga_lock = json.loads((ROOT/'cores/fes-pc386/firmware/firmware.lock').read_text())['images']['vgabios']
         if vga.stat().st_size != vga_lock['bytes'] or digest(vga) != vga_lock['sha256']:
             parser.error('VGA BIOS differs from the pc386 firmware lock')
-        arguments = [str(rom.resolve()), str(vga.resolve())]
         inputs.append(vga_library(directory))
+        arguments = [str(rom.resolve()), str(vga.resolve())]
         rtl = [*rtl, *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_hid_keyboard.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv',
                                                            'pc386_ram.sv', 'pc386_io.sv', 'pc386_ata.sv', 'pc386_vga_scanout.sv', 'pc386_vga.sv')),
                HERE/'pcp5_boot_probe.sv']
@@ -182,9 +183,9 @@ def main() -> None:
                'linked_sha256': {p.name: digest(p) for p in inputs},
                'result': json.loads(result.stdout)}
     if args.boot:
-        receipt['bios_sha256'] = digest(rom)
         receipt['test_sha256']['bochs5_boot_video.h'] = digest(HERE/'bochs5_boot_video.h')
         receipt['test_sha256']['pc386_ddr_model.h'] = digest(ROOT/'cores/fes-pc386/sim/pc386_ddr_model.h')
+        receipt['bios_sha256'] = digest(rom)
         receipt['vgabios_sha256'] = digest(vga)
     elif at_test:
         receipt['test_sha256']['bochs5_bios_helpers.h'] = digest(HERE/'bochs5_bios_helpers.h')

@@ -17,10 +17,30 @@ constexpr uint32_t bios=0xf0000, handler=0x800, es_base=0x30000;
 constexpr unsigned vector=8;
 
 void check(bool ok,const char *why) { if (!ok) throw std::runtime_error(why); }
+struct Port {
+    uint16_t address;
+    unsigned size;
+    uint32_t data;
+    bool write;
+    bool operator==(const Port &b) const {
+        return address==b.address && size==b.size && data==b.data && write==b.write;
+    }
+};
+
+uint32_t device_input(uint16_t address,unsigned width,size_t sequence) {
+    uint32_t value=0;
+    for (unsigned i=0;i<width;++i) {
+        uint16_t a=address+i;
+        value|=uint32_t(uint8_t((a^(a>>8))*53+sequence*17+0xa1))<<(i*8);
+    }
+    return value;
+}
+
 class Memory final : public Bus {
 public:
     PageMemory ram{1<<20};
     unsigned acks=0;
+    std::vector<Port> ports;
     static uint32_t physical(uint32_t p) {
         if (p>=0xffff0000) return bios+(p&65535);
         check(p<(1<<20),"address outside guest"); return p;
@@ -28,13 +48,18 @@ public:
     uint8_t *page(uint32_t p,bool) override { return ram.data()+(physical(p)&~4095u); }
     void read(uint32_t p,unsigned n,uint8_t *v) override { std::copy_n(ram.data()+physical(p),n,v); }
     void write(uint32_t p,unsigned n,const uint8_t *v) override { std::copy_n(v,n,ram.data()+physical(p)); }
-    uint32_t in(uint16_t,unsigned) override { throw std::runtime_error("unexpected IN"); }
-    void out(uint16_t,unsigned,uint32_t) override { throw std::runtime_error("unexpected OUT"); }
+    uint32_t in(uint16_t port,unsigned n) override {
+        uint32_t data=device_input(port,n,ports.size());
+        ports.push_back({port,n,data,false}); return data;
+    }
+    void out(uint16_t port,unsigned n,uint32_t value) override { ports.push_back({port,n,value,true}); }
     uint8_t interrupt_acknowledge() override { ++acks; return vector; }
 };
 
 struct Example {
+    enum Io { None, Input, Output } io=None;
     unsigned width=1, count=3, si=0x401d, di=0x703f;
+    uint16_t port=0x1f0;
     bool backwards=false, scan=false, entry_zf=false;
     uint32_t accumulator=0x41e58082, plain_operand=0;
     unsigned break_on=0; // 1-based REP comparison that reverses its continuation condition
@@ -79,9 +104,11 @@ unsigned install(Memory &bus,const Example &x) {
             for (unsigned j=0;j<x.width;++j) bus.ram[es_base+offset+j]=uint8_t(value>>(8*j));
         }
     }
+    if (x.io!=Example::None) mov32(program,REG_EDX,0xab460000|x.port);
     unsigned ip=program.size();
     program.insert(program.end(),x.prefixes.begin(),x.prefixes.end());
-    program.push_back((x.scan ? 0xae : 0xa4)+(x.width!=1)); program.push_back(0xf4);
+    uint8_t op=x.io==Example::Input ? 0x6c : x.io==Example::Output ? 0x6e : x.scan ? 0xae : 0xa4;
+    program.push_back(op+(x.width!=1)); program.push_back(0xf4);
     std::copy(program.begin(),program.end(),bus.ram.data()+bios);
     Bytes reset={0xea,0,0,0,0xf0}, ivt={0,8,0,0};
     std::copy(reset.begin(),reset.end(),bus.ram.data()+0xffff0);
@@ -96,9 +123,12 @@ struct Machine {
     std::array<uint32_t,4> response{};
     std::vector<uint32_t> written, reads;
     unsigned now=0,reply=0,destination_bytes=0,held_acks=0;
-    bool acked=false;
+    bool acked=false,pending_io=false;
+    Port held_io{};
+    std::vector<Port> cycles;
     explicit Machine(Memory &image) {
         std::copy_n(image.ram.data(),image.ram.size(),mem.ram.data());
+        cpu.fixture_io=0; cpu.fixture_rdata=0;
         cpu.manual=1; cpu.manual_intr=0; cpu.manual_ack=0; cpu.irq0=0; cpu.hold=0; cpu.cpu_reset=0;
         cpu.reset=1; cpu.clk=0; cpu.eval(); cpu.clk=1; cpu.eval(); cpu.clk=0; cpu.reset=0; cpu.eval();
     }
@@ -109,7 +139,35 @@ struct Machine {
         for (unsigned i=0;i<4;++i) cpu.av_rdata[i]=response[i];
         // Keep INTA pending for multiple clocks before acknowledging once.
         cpu.manual_ack=cpu.inta_req && !acked && ++held_acks==5;
+        cpu.fixture_io=x.io!=Example::None;
+        cpu.fixture_rdata=device_input(cpu.device_port,2,mem.ports.size());
         cpu.eval();
+        if (cpu.device_access && cpu.fixture_io) {
+            const unsigned n=cpu.device_word ? 2 : 1;
+            unsigned value=cpu.device_write ? cpu.device_wdata : cpu.fixture_rdata;
+            cycles.push_back({cpu.device_port,n,value&(n==2 ? 0xffffu : 255u),bool(cpu.device_write)});
+        }
+        if (cpu.io_valid) {
+            unsigned n=1u<<cpu.io_size;
+            const uint32_t mask=UINT32_MAX>>(32-n*8);
+            const Port held={cpu.io_port,n,cpu.io_wdata&mask,bool(cpu.io_write)};
+            check(!pending_io || held==held_io,"held CPU port input/output changed");
+            pending_io=!cpu.io_done; held_io=held;
+            if (cpu.io_done) {
+                Port accepted=held;
+                if (!accepted.write) accepted.data=cpu.io_rdata&mask;
+                unsigned pos=0;
+                for (const auto &physical:cycles) {
+                    const uint16_t a=accepted.address+pos;
+                    const unsigned size=a==0x1f0 && n-pos>=2 ? 2 : 1;
+                    const uint32_t part=(accepted.data>>(pos*8))&(size==2 ? 0xffffu : 255u);
+                    check(pos<n && physical==Port{a,size,part,accepted.write},"physical ISA cycle differs");
+                    pos+=size;
+                }
+                check(pos==n,"incorrect number of ISA subcycles");
+                mem.ports.push_back(accepted); cycles.clear();
+            }
+        } else check(!pending_io,"CPU dropped held port transaction");
         if (cpu.inta_req && cpu.manual_ack) { acked=true; cpu.manual_intr=0; }
         if (!cpu.av_wait && (cpu.av_read || cpu.av_write)) {
             uint32_t base=(cpu.av_address-0x3400000)<<4;
@@ -129,14 +187,18 @@ struct Machine {
                 else if (cpu.av_be & (1u<<b)) {
                     mem.ram[a]=cpu.av_wdata[b/4]>>shift;
                     written.push_back(a);
-                    if (a>=es_base && a<es_base+65536) ++destination_bytes;
+                    if (a>=es_base && a<es_base+65536) {
+                        ++destination_bytes;
+                        if (x.io==Example::Input)
+                            check(destination_bytes<=mem.ports.size()*x.width,"INS wrote before port data was accepted");
+                    }
                 }
             }
         }
         if (x.irq_after && !acked && cpu.pc==bios+ip) {
             // MOVS presents each element on DDR. A read-only SCAS exposes its
             // completed iteration in architectural CX, even when the read hits the D-cache.
-            bool at_element=x.scan ? (reg(REG_ECX)&65535)==x.count-x.irq_after :
+            bool at_element=(x.scan || x.io==Example::Output) ? (reg(REG_ECX)&65535)==x.count-x.irq_after :
                                      destination_bytes==x.irq_after*x.width;
             if (at_element) cpu.manual_intr=1;
         }
@@ -157,13 +219,14 @@ struct Machine {
         }
         check(bytes==written,"MOVS write addresses or order differ");
         for (auto a:written) check(mem.ram[a]==oracle_mem.ram[a],"MOVS written data differs");
+        check(mem.ports==oracle_mem.ports,"port events differ from independent Pentium");
         written.clear();
     }
 };
 
 bool run(Oracle &ref,Memory &memory,const Example &x) {
     const unsigned ip=install(memory,x);
-    memory.acks=0;
+    memory.acks=0; memory.ports.clear();
     ref.reset(); ref.set_intr(false); ref.set_iteration_hook({}); ref.set_a20(true);
     auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
     ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
@@ -181,7 +244,7 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
                   step.events[0].vector==vector && memory.acks==1,"independent Pentium missed REP interrupt");
             m.writes(step,step.writes.size(),memory); m.state(ref.get_state());
             check(m.mem.ram[0x27ffa]==(ip&255) && m.mem.ram[0x27ffb]==ip>>8 &&
-                  m.destination_bytes==(x.scan ? 0 : x.irq_after*x.width),"IRQ frame did not point at REP prefix");
+                  m.destination_bytes==(x.scan || x.io==Example::Output ? 0 : x.irq_after*x.width),"IRQ frame did not point at REP prefix");
             delivered=true;
         }
         if (m.cpu.retire_count) {
@@ -205,7 +268,7 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
         check(!step.retired && !step.events.empty() && step.events.front().kind==EventKind::Exception &&
               step.events.front().vector==x.fault,"independent Pentium fault vector differs");
         m.writes(step,step.events.front().writes_before,memory);
-        check(m.destination_bytes==(x.scan ? 0 : x.prior_elements*x.width),"wrong completed element count on fault");
+        check(m.destination_bytes==(x.scan || x.io==Example::Output ? 0 : x.prior_elements*x.width),"wrong completed element count on fault");
         // Bochs has delivered the fault. The scalar side exits at its prefix
         // before delivery, retaining all completed elements' SI, DI and CX.
         auto at_fault=before; const auto after=ref.get_state();
@@ -220,10 +283,14 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
                   "Bochs saved neither entry nor last comparison flags on #GP");
             check((m.reg(REG_ECX)&65535)==x.count-x.prior_elements,"SCAS lost completed fault iterations");
         }
+        if (x.io!=Example::None)
+            check(memory.ports.size()==x.prior_elements && m.cycles.empty(),"faulting string attempted a device access");
         m.state(at_fault);
     } else {
         check(m.cpu.stop_reason==1 && memory.ram[bios+before.eip]==0xf4 && moves==1,
               "MOVS missed its completion sentinel");
+        if (x.io!=Example::None)
+            check(memory.ports.size()==(x.repeated() ? x.count : 1) && m.cycles.empty(),"I/O element count differs");
         if (x.scan) {
             const unsigned compared=x.repeated() ? (x.break_on ? x.break_on : x.count) : 1;
             check((before.gpr[REG_EDI]&65535)==((x.di+(x.backwards ? -compared*x.width : compared*x.width))&65535)
@@ -333,6 +400,49 @@ void scan_suite(Oracle &ref,Memory &bus) {
                 "\"index_wrap\":%u,\"segment_faults\":%u,\"bochs_saved_last_compare_flags\":%u,\"interrupt_restarts\":%u}\n",
                 complement,forms,zero,wrap,faults,reference_flags,irqs);
 }
+void string_io_suite(Oracle &ref,Memory &bus) {
+    unsigned forms=0,zero=0,wrap=0,faults=0,interrupts=0;
+    auto test=[&](const Example &x,unsigned &count) {
+        try { run(ref,bus,x); } catch (...) {
+            std::fprintf(stderr,"%s width=%u port=%04x DF=%d SI=%04x DI=%04x CX=%u irq_after=%u fault=%u prefixes",
+                         x.io==Example::Input ? "INS" : "OUTS",x.width,x.port,x.backwards,x.si,x.di,
+                         x.count,x.irq_after,x.fault);
+            for (auto b:x.prefixes) std::fprintf(stderr," %02x",b);
+            std::fputc('\n',stderr); throw;
+        }
+        ++count;
+    };
+    for (auto io : {Example::Input,Example::Output}) for (unsigned w : {1u,2u,4u}) for (bool df : {false,true}) {
+        Example x; x.io=io; x.width=w; x.backwards=df;
+        for (uint8_t rep : {0,0xf2,0xf3}) for (uint8_t seg : {0,0x26,0x2e,0x36,0x3e,0x64,0x65}) {
+            x.prefixes.clear();
+            if (rep) x.prefixes.push_back(rep);
+            if (seg) x.prefixes.push_back(seg);
+            if (w==4) x.prefixes.push_back(0x66);
+            std::sort(x.prefixes.begin(),x.prefixes.end());
+            do { test(x,forms); } while (std::next_permutation(x.prefixes.begin(),x.prefixes.end()));
+        }
+        for (uint8_t rep : {0xf2,0xf3}) {
+            x.prefixes={rep,0x26}; if (w==4) x.prefixes.push_back(0x66);
+            x.fault=0; x.irq_after=0; x.count=0; x.si=0xffff; x.di=0xffff; test(x,zero);
+            x.port=0xfffe; x.count=4; x.si=x.di=df ? 0 : 65536-w; test(x,wrap);
+            x.port=0x1f0; x.count=5; x.si=0x503e; x.di=0x401f;
+            for (unsigned n : {1u,4u}) { x.irq_after=n; test(x,interrupts); }
+            if (w>1) for (unsigned prior : {0u,1u,3u}) for (uint8_t seg : {0x3e,0x36}) {
+                x.prefixes={rep,seg}; if (w==4) x.prefixes.push_back(0x66);
+                x.irq_after=0; x.prior_elements=prior;
+                x.fault=io==Example::Output && seg==0x36 ? 12 : 13;
+                const unsigned bad=(0xffff+(df ? int(prior*w) : -int(prior*w)))&65535;
+                if (io==Example::Input) x.di=bad; else x.si=bad;
+                test(x,faults);
+                if (prior==3) { x.irq_after=1; test(x,faults); }
+            }
+        }
+    }
+    std::printf("{\"status\":\"pass\",\"string_io_forms\":%u,\"zero_count\":%u,\"index_wrap\":%u,"
+                "\"segment_faults\":%u,\"interrupt_restarts\":%u}\n",forms,zero,wrap,faults,interrupts);
+}
+
 #include "bochs5_bios_helpers.h"
 } // namespace
 
@@ -340,6 +450,7 @@ int main(int argc,char **argv) {
     try {
         Memory bus; auto ref=make_oracle(bus);
         check(argc==2,"choose movs, scas or helpers");
+        if (std::string(argv[1])=="string-io") { string_io_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="helpers") { bios_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="scas") { scan_suite(*ref,bus); return 0; }
         check(std::string(argv[1])=="movs","unknown string suite");
