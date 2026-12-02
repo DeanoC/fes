@@ -38,7 +38,7 @@ module pcp5_uv (
         operation_t op;
         logic [2:0] dst, src, base, index;
         logic [1:0] scale;
-        logic base_used, index_used, immediate, memory, store, byte_size, byte_src, word_src;
+        logic base_used, index_used, immediate, memory, store, byte_size, word_size, byte_src, word_src;
         logic [31:0] imm, displacement;
         logic writes_reg, memory_left, stack_access;
         logic [7:0] reads;
@@ -64,15 +64,17 @@ module pcp5_uv (
         return {{24{v[7]}}, v};
     endfunction
 
-    function automatic decoded_t decode(input logic [127:0] bytes);
+    function automatic decoded_t decode(input logic [127:0] bytes, input logic accept_operand_prefix);
         decoded_t d;
         logic [7:0] op, modrm, sib;
         logic [1:0] mode;
         logic [2:0] rm, extension;
-        logic has_modrm, dest_rm, read_dst, read_src;
+        logic has_modrm, dest_rm, read_dst, read_src, operand_prefix;
         logic [3:0] immediate_bytes, pos, modrm_end;
         logic [127:0] tail;
         d = '0;
+        operand_prefix = accept_operand_prefix && bytes[7:0] == 8'h66;
+        if (operand_prefix) bytes = bytes >> 8;
         op = bytes[7:0];
         modrm = bytes[15:8];
         sib = bytes[23:16];
@@ -144,7 +146,6 @@ module pcp5_uv (
             immediate_bytes = d.byte_size ? 1 : 4;
         end else begin
             case (op)
-                8'h66: d.len = 2; // The scalar I/O side exit needs the following opcode.
                 8'h90: d.supported = 1; // NOP
                 8'hfc,8'hfd: begin // CLD / STD
                     d.supported = 1;
@@ -331,12 +332,23 @@ module pcp5_uv (
                 else read_src = 0;
             end
         end
+        if (operand_prefix) begin
+            // Word-sized stack and control transfers have separate
+            // pointer and stack update rules.
+            d.supported &= !d.stack_access && (d.op inside
+                {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP, TEST_OP, INC, DEC, LEA, SAHF_OP, LAHF_OP, SET_DF} ||
+                ((d.op inside {MOV_SX, MOV_ZX}) && d.byte_src));
+            d.word_size = !d.byte_size && (d.op != SET_DF);
+            if (immediate_bytes == 4 && d.word_size) immediate_bytes = 2;
+        end
         if (immediate_bytes != 0) begin
             d.immediate = 1;
             tail = bytes >> {d.len,3'b000};
-            d.imm = immediate_bytes == 1 ? sx8(tail[7:0]) : tail[31:0];
+            d.imm = immediate_bytes == 1 ? sx8(tail[7:0]) :
+                    immediate_bytes == 2 ? {16'd0,tail[15:0]} : tail[31:0];
             d.len = d.len + immediate_bytes;
         end
+        if (operand_prefix) d.len = d.len + 1'b1;
         if (read_dst) d.reads |= mask(reg_id(d.dst, d.byte_size));
         if (read_src) d.reads |= mask(reg_id(d.src, d.byte_size || d.byte_src));
         if (d.base_used) d.reads |= mask(d.base);
@@ -379,7 +391,7 @@ module pcp5_uv (
         result_t r;
         logic [31:0] a, b, value, old;
         logic [32:0] sum;
-        logic subtract, arithmetic, carry, shift;
+        logic subtract, arithmetic, carry, shift, sign_a, sign_b, sign_value;
         logic [4:0] count;
         a = read_reg(d.dst, d.byte_size);
         b = d.immediate ? d.imm : read_reg(d.src, d.byte_size || d.byte_src);
@@ -391,6 +403,9 @@ module pcp5_uv (
         if (d.byte_size) begin
             a = {24'd0,a[7:0]};
             b = {24'd0,b[7:0]};
+        end else if (d.word_size) begin
+            a = {16'd0,a[15:0]};
+            b = {16'd0,b[15:0]};
         end
         if (d.op == INC || d.op == DEC) b = 1;
         subtract = d.op == SUB || d.op == CMP || d.op == SBB || d.op == DEC;
@@ -414,20 +429,23 @@ module pcp5_uv (
             default: value = b;
         endcase
         if (d.byte_size) value[31:8] = 0;
+        else if (d.word_size) value[31:16] = 0;
+        sign_a = d.byte_size ? a[7] : d.word_size ? a[15] : a[31];
+        sign_b = d.byte_size ? b[7] : d.word_size ? b[15] : b[31];
+        sign_value = d.byte_size ? value[7] : d.word_size ? value[15] : value[31];
         r.flags = f;
         if (d.op == SAHF_OP) r.flags = (f & ~32'hd5) | (b & 32'hd5);
         if (d.op == SET_DF) r.flags[10] = d.imm[0];
         if (arithmetic || d.op == TEST_OP || d.op == LAND || d.op == LOR || d.op == LXOR) begin
-            r.flags[7] = d.byte_size ? value[7] : value[31];
+            r.flags[7] = sign_value;
             r.flags[6] = value == 0;
             r.flags[2] = ~^value[7:0];
             // Logical operations leave AF architecturally undefined; this engine clears it.
             r.flags[4] = arithmetic && (a[4] ^ b[4] ^ value[4]);
-            r.flags[11] = arithmetic && (d.byte_size ?
-                          ((a[7] ^ value[7]) && ((a[7] ^ b[7]) == subtract)) :
-                          ((a[31] ^ value[31]) && ((a[31] ^ b[31]) == subtract)));
+            r.flags[11] = arithmetic && ((sign_a ^ sign_value) && ((sign_a ^ sign_b) == subtract));
             if (d.op != INC && d.op != DEC)
-                r.flags[0] = arithmetic && (subtract ^ (d.byte_size && !subtract ? sum[8] : sum[32]));
+                r.flags[0] = arithmetic && (subtract ^
+                    (subtract ? sum[32] : d.byte_size ? sum[8] : d.word_size ? sum[16] : sum[32]));
         end
         if (shift && count != 0) begin
             r.flags[0] = d.op == SHL ? a[5'd0 - count] : a[count - 5'd1];
@@ -448,7 +466,7 @@ module pcp5_uv (
             old = gpr[reg_id(d.dst, 1'b1)];
             if (d.dst[2]) r.value = {old[31:16],value[7:0],old[7:0]};
             else r.value = {old[31:8],value[7:0]};
-        end
+        end else if (d.word_size) r.value = {gpr[d.dst][31:16],value[15:0]};
         return r;
     endfunction
 
@@ -460,8 +478,8 @@ module pcp5_uv (
     logic [31:0] vpc, nextpc, u_store_addr;
     logic patches_v, stack_limit;
     always_comb begin
-        u = decode(insn_bytes);
-        v = decode(insn_bytes >> {u.len,3'b000});
+        u = decode(insn_bytes, 1'b1);
+        v = decode(insn_bytes >> {u.len,3'b000}, 1'b0);
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);
         vpc = pc + {28'b0,u.len};
@@ -470,10 +488,11 @@ module pcp5_uv (
         // first byte is inside the other iff these unsigned differences overlap.
         patches_v = u.memory && u.store &&
                     ((u_store_addr - vpc < {28'b0,v.len}) ||
-                     (vpc - u_store_addr < (u.byte_size ? 32'd1 : 32'd4)));
+                     (vpc - u_store_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)));
         issue = !reset && !redirect_valid && !scalar_gpr_we && !scalar_flags_we && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported;
         paired = issue && pair_enable && !patches_v && v.supported && !u.stack_access && !v.stack_access &&
+                 !u.word_size &&
                  ({1'b0,u.len} + {1'b0,v.len} <= insn_count) &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
                  !(u.memory && v.memory) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
@@ -485,7 +504,7 @@ module pcp5_uv (
         mem_valid = issue && !stack_limit && (u.memory || memory_in_v);
         mem_write = mem_valid && memory_insn.store;
         mem_be = (memory_insn.byte_size || memory_insn.byte_src) ? 4'b0001 :
-                 memory_insn.word_src ? 4'b0011 : 4'b1111;
+                 (memory_insn.word_src || memory_insn.word_size) ? 4'b0011 : 4'b1111;
         mem_addr = address_of(memory_insn);
         mem_wdata = (u.op == CALL_NEAR || u.op == CALL_INDIRECT) ? vpc : memory_insn.immediate ? memory_insn.imm :
                     read_reg(memory_insn.src, memory_insn.byte_size);
