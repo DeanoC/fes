@@ -39,6 +39,7 @@ TimeQuest results has a completed route.
 | Executable lean boot board at `dd158c082d` | 28,680.9 | 122 | 29 | −5.427 ns | 0.000 ns | 69.62 MHz |
 | Executable lean boot board at `fb9e9b34fa` | 30,809.0 | 123 | 29 | −7.285 ns | +0.003 ns | 61.65 MHz |
 | Same `fb9e9b34fa` board with cache lookup patch `2c45c39fef` | 29,464.4 | 123 | 29 | −5.688 ns | +0.001 ns | 68.38 MHz |
+| Executable `559a4f5c03` | 30,118.4 | 123 | 29 | −5.926 ns | +0.003 ns | 67.29 MHz |
 
 All reported timing rows passed for both shell-only builds. Removing
 EMS and the floppy hardware together saved 985.3 ALMs, two M20Ks and
@@ -88,6 +89,8 @@ selection, runs through scalar arithmetic, instruction-pointer selection and
 fetch alignment, and ends in fast integer decode. TimeQuest reported 25 logic
 levels and 14.694 ns of data delay. This route still misses the 111.905 MHz
 constraint by 5.688 ns. [Matched route receipt](measurements/boot-fb9e9b34-cachelookup-seed2.json)
+
+The executable board at `559a4f5c03` includes the BIOS indirect control transfers, string copies and scans, flat dword stack operations, and the revised AT read response. At seed 2 it used 30,118.4 ALMs, 123 M20Ks and 29 DSPs. Machine setup was −5.926 ns at 111.905 MHz and hold was +0.003 ns. The restricted Fmax estimate was 67.29 MHz. The 24-level limiting path ran from scalar IP bit 4 to the memory controller with 14.532 ns of data delay. Later ATA string I/O, integer division, partition-loader and x87 status changes require their own route. [Executable board receipt](measurements/boot-559a4f5c-seed2.json)
 
 ## Reproduce a project
 
