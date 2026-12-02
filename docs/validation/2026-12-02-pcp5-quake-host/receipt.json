@@ -340,6 +340,26 @@
         "fetch_valid_bytes": 5,
         "instruction_bytes_le": "0fa5c233db"
       }
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "95b5a7e6a1bff04ef4b3c4a9891d8329b8344901",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "52000818495ad55b50d1726c15d4000219983934e3f9100366192fb2eb2ab8ec",
+      "build_receipt_sha256": "2b1c0b9d05cae6df7fbe0bf4775eb90c4405e091b52f84e961ae2f6119543140",
+      "log_sha256": "7d9b58ab8307778e40193b0a8c45c978dd6e1c44ff6554f8c57a4c7014d37e69",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "cs": "0028",
+      "eip": "000035a4",
+      "last_vector": "31",
+      "retired": 29712641,
+      "end": "END stopped cycles=165890144 seconds=2.700",
+      "instruction_from_matching_native_reference": "PUSH DS inside the CPL0 DPMI interrupt handler",
+      "rtl_control_registers": null,
+      "rtl_fps": null
     }
   ],
   "p5_frame_rate": null,
