@@ -487,19 +487,50 @@ void protected_page_fault(PagedAccess access) {
     }
 }
 
-void protected_task_jump() {
+void protected_task_jump(bool paged) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     m.put(0x200,{47,0,0,5,0,0});
     m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0,
                  0x67,0,0,0x20,0,0x89,0,0,0x67,0,0,0x30,0,0x89,0,0,
                  15,0,0,0x40,0,0x82,0,0});
-    m.put(0x4008,{0xff,0xff,0,0,0,0x9a,0xcf,0}); // Incoming CS uses the new LDT.
+    constexpr unsigned directory_a=0x9000, table_a=0xa000, directory_b=0xc000, table_b=0xd000;
+    constexpr unsigned marker_a=0xbace0001, marker_b=0xbace0002;
+    const unsigned ldt_page=paged ? 0x14000 : 0x4000;
+    m.put(ldt_page+8,{0xff,0xff,0,0,0,0x9a,0xcf,0}); // Incoming CS uses the new LDT.
     m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
                  0xb8,0x18,0,0,0,0x0f,0x00,0xd8,
                  0xea,0,0,0,0,0x20,0,0xf4});   // LTR AX; JMP TSS 20h; HLT sentinel
     m.put(0x300,{0x42,0xea,0,0,0,0,0x18,0});   // INC EDX; JMP back to the old task.
-    m.put_dword(0x3020,0x300);
+    const unsigned task_b_entry=paged ? 0x5300 : 0x300;
+    const unsigned task_a_resume=paged ? 0x1112 : 0x11a;
+    if (paged) {
+        m.put_dword(directory_a,table_a|3);
+        m.put_dword(directory_b,table_b|3);
+        for (unsigned table : {table_a,table_b})
+            for (unsigned page : {0u,2u,3u}) m.put_dword(table+4*page,(page<<12)|3); // shared GDT and TSS images
+        m.put_dword(table_a+4*1,0x8003);
+        m.put_dword(table_b+4*1,0xb003); // same code address, different physical instructions
+        m.put_dword(table_b+4*4,ldt_page|3);
+        m.put_dword(table_b+4*5,0x16003); // incoming task entry exists only in B
+        m.put_dword(table_a+4*6,0x1a003);
+        m.put_dword(table_b+4*6,0x1b003);
+        m.put_dword(0x1a000,marker_a); m.put_dword(0x1b000,marker_b);
+        // The JMP task switch reads CR3 from the incoming TSS. Saving the old
+        // task leaves its CR3 image untouched, so the OS initializes both.
+        m.put_dword(0x201c,directory_a); m.put_dword(0x301c,directory_b);
+        m.put(0x113,{0xb8,0,0x90,0,0,0x0f,0x22,0xd8,
+                     0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,0xe9});
+        m.put_dword(0x124,0x1100-0x128); // enable paging, then transfer into task A's code page
+        m.put(0x8100,{0x8b,0x1d,0,0x60,0,0,0xb8,0x18,0,0,0,0xea,0,0,0,0,0x20,0,
+                      0x0f,0x20,0xda,0x8b,0x0d,0,0x60,0,0,0xf4}); // read CR3 and A's data again
+        m.put(0x16300,{0x8b,0x1d,0,0x60,0,0,0xe9});
+        m.put_dword(0x16307,0x1180u-0x530bu);
+        m.put(0xb180,{0x42,0x0f,0x20,0xd9,0xea,0,0,0,0,0x18,0}); // INC EDX; MOV ECX,CR3; JMP task A
+        m.put(0x8180,{0xf4}); // catches A's stale instruction mapping in B
+        m.put(0xb112,{0xf4}); // catches B's stale instruction mapping on return
+    }
+    m.put_dword(0x3020,task_b_entry);
     m.put_dword(0x3024,0x46);
     m.put_dword(0x3028,0x12345678);
     m.put_dword(0x3030,0x9abcde00);
@@ -509,15 +540,24 @@ void protected_task_jump() {
     m.put_dword(0x3050,0x10); // SS
     m.put_dword(0x3054,0x10); // DS
     m.put_dword(0x3060,0x28); // LDTR
-    m.until([&]{return m.cpu.pc==0x300 && m.cpu.retire_count!=0;});
+    m.until([&]{return m.cpu.pc==task_b_entry && m.cpu.retire_count!=0;});
     check(m.cpu.cs==0x0c && m.reg(0)==0x12345678 && m.reg(2)==0x9abcde00 && m.reg(4)==0x7000 &&
           (m.cpu.cr0&8) && m.ram[0x51d]==0x89 && m.ram[0x525]==0x8b &&
-          m.dword(0x2020)==0x11a && m.dword(0x2028)==0x18 && m.ram[0x400d]==0x9b,
+          m.dword(0x2020)==task_a_resume && m.dword(0x2028)==0x18 && m.ram[ldt_page+13]==0x9b,
           "task switch did not install GPR/LDT state and update both task descriptors");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==0x11a && m.cpu.stop_reason==1 && m.cpu.cs==8 && m.reg(0)==0x18 &&
+    check(m.cpu.pc==task_a_resume+(paged ? 9u : 0u) && m.cpu.stop_reason==1 && m.cpu.cs==8 && m.reg(0)==0x18 &&
           m.ram[0x51d]==0x8b && m.ram[0x525]==0x89 && m.dword(0x3030)==0x9abcde01,
           "reverse task switch lost the old resume PC or the new task image");
+    if (paged) {
+        check(m.dword(0x2034)==marker_a && m.reg(3)==marker_a && m.dword(0x3034)==marker_b &&
+              m.reg(1)==marker_a && m.reg(2)==directory_a && m.dword(0x302c)==directory_b &&
+              m.dword(0x3020)==0x118b && m.dword(0x201c)==directory_a && m.dword(0x301c)==directory_b,
+              "task CR3 or cached instruction/data translations survived the wrong address space");
+        check(m.dword(table_a+4*4)==0 && m.dword(table_a+4*5)==0 && (m.dword(table_b+4*4)&0x60)==0x60 &&
+              (m.dword(table_b+4*5)&0x20) && (m.dword(table_a+4)&0x20) && (m.dword(table_b+4)&0x20),
+              "new-task LDT accessed-bit write or code fetches used the wrong page table");
+    }
 }
 
 void level_through_iret() {
@@ -569,7 +609,7 @@ int main() {
         protected_port_io(); protected_debug_registers(); level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
-        protected_task_jump();
+        protected_task_jump(false); protected_task_jump(true);
         protected_segment_base(false);
         protected_segment_base(true);
         protected_segment_override();
