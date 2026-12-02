@@ -252,4 +252,6 @@ The experimental DE10-Nano `mister-megacd-v1` profile pins
 `MegaCD_20260603.rbf`. The library path delivers a local 128 KiB BIOS and
 a content-bound disc with a raw Mode 1 boot track. The driver implements
 drive status, data sectors, CDDA, one gamepad and internal backup RAM.
-Hardware qualification is pending.
+[Kit A Lunar evidence](../../../docs/validation/mister-megacd-kit-a-2026-12-02/README.md)
+records BIN/CUE, CHD, controls, HDMI CD audio, MENU, Pong and internal
+backup RAM save/load on the identified development bundle.
