@@ -204,9 +204,9 @@ struct Machine {
         }
         cpu.clk=1; cpu.eval(); cpu.clk=0; cpu.eval();
     }
-    void state(const State &s) {
+    void state(const State &s,uint32_t flag_mask=UINT32_MAX) {
         check(cpu.pc==s.seg[SEG_CS].base+s.eip && cpu.cs==s.seg[SEG_CS].selector &&
-              cpu.eflags==s.eflags && cpu.cr0==s.cr0,"PC, CS, flags or CR0 differ");
+              !((cpu.eflags^s.eflags)&flag_mask) && cpu.cr0==s.cr0,"PC, CS, flags or CR0 differ");
         for (unsigned r=0;r<8;++r) {
             cpu.debug_reg=r; cpu.eval(); check(cpu.debug_data==s.gpr[r],"GPR differs from Bochs");
         }
@@ -444,6 +444,7 @@ void string_io_suite(Oracle &ref,Memory &bus) {
 }
 
 #include "bochs5_bios_helpers.h"
+#include "bochs5_divide_cases.h"
 } // namespace
 
 int main(int argc,char **argv) {
@@ -451,6 +452,7 @@ int main(int argc,char **argv) {
         Memory bus; auto ref=make_oracle(bus);
         check(argc==2,"choose movs, scas or helpers");
         if (std::string(argv[1])=="string-io") { string_io_suite(*ref,bus); return 0; }
+        if (std::string(argv[1])=="divide") { divide_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="helpers") { bios_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="scas") { scan_suite(*ref,bus); return 0; }
         check(std::string(argv[1])=="movs","unknown string suite");

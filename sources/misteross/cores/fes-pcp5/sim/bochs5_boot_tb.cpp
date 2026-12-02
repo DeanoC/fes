@@ -865,6 +865,8 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 const bool group_incdec=(opcode==0xfe || opcode==0xff) && field<=1;
                 if (multiply) {
                     flags_mask=(flags_mask & ~(szp|af)) | of | 1; // MUL defines CF and OF
+                } else if ((opcode==0xf6 || opcode==0xf7) && field>=6) {
+                    flags_mask&=~(szp|af|of|1); // DIV/IDIV leave all six arithmetic flags undefined.
                 } else if (opcode==0xc0 || opcode==0xc1 || (opcode>=0xd0 && opcode<=0xd3)) {
                     const bool cl=opcode==0xd2 || opcode==0xd3;
                     if (cl) ++c.cl_shifts;
