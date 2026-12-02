@@ -60,11 +60,12 @@ struct Example {
     enum Io { None, Input, Output } io=None;
     unsigned width=1, count=3, si=0x401d, di=0x703f;
     uint16_t port=0x1f0;
-    bool backwards=false, scan=false, store=false, protected_store=false, entry_zf=false;
+    bool backwards=false, scan=false, compare=false, store=false, protected_store=false, entry_zf=false;
     uint32_t accumulator=0x41e58082, plain_operand=0;
     unsigned break_on=0; // 1-based REP comparison that reverses its continuation condition
     Bytes prefixes;
     unsigned fault=0, prior_elements=0, irq_after=0;
+    bool comparison() const { return scan || compare; }
     bool repeated() const {
         return std::any_of(prefixes.begin(),prefixes.end(),[](uint8_t p) { return p==0xf2 || p==0xf3; });
     }
@@ -91,17 +92,30 @@ unsigned install(Memory &bus,const Example &x) {
     mov32(program,REG_ESI,0xccd10000|x.si);
     mov32(program,REG_EDI,0xdd210000|x.di);
     program.insert(program.end(),{0xb0,0,0x3c,1,x.backwards ? uint8_t(0xfd) : uint8_t(0xfc),0xfb,0x90});
-    if (x.scan) {
+    if (x.comparison()) {
         program.insert(program.end(),{0xb0,0,0x3c,uint8_t(x.entry_zf ? 0 : 1)});
         mov32(program,REG_EAX,x.accumulator);
         bool rep_equal=std::find(x.prefixes.begin(),x.prefixes.end(),0xf3)!=x.prefixes.end();
+        unsigned source_base=0x10000;
+        for (auto prefix:x.prefixes) {
+            if (prefix==0x26) source_base=es_base;
+            if (prefix==0x2e) source_base=bios;
+            if (prefix==0x36) source_base=0x20000;
+            if (prefix==0x64) source_base=0x40000;
+            if (prefix==0x65) source_base=0x50000;
+        }
         for (unsigned i=0;i<(x.repeated() ? x.count : 1);++i) {
             unsigned offset=(x.di+(x.backwards ? -i*x.width : i*x.width))&65535;
+            unsigned src=(x.si+(x.backwards ? -i*x.width : i*x.width))&65535;
+            if (x.compare && src+x.width>65536) break;
             if (offset+x.width>65536) break; // this iteration faults before reading the operand
             bool equal=rep_equal!=(x.break_on==i+1);
             uint32_t unequal=i%2 ? x.accumulator-1 : x.accumulator+1;
             uint32_t value=x.repeated() ? (equal ? x.accumulator : unequal) : x.plain_operand;
-            for (unsigned j=0;j<x.width;++j) bus.ram[es_base+offset+j]=uint8_t(value>>(8*j));
+            for (unsigned j=0;j<x.width;++j) {
+                if (x.compare) bus.ram[source_base+src+j]=uint8_t(x.accumulator>>(8*j));
+                bus.ram[es_base+offset+j]=uint8_t(value>>(8*j));
+            }
         }
     }
     if (x.io!=Example::None) mov32(program,REG_EDX,0xab460000|x.port);
@@ -110,7 +124,7 @@ unsigned install(Memory &bus,const Example &x) {
     if (x.store) mov32(program,REG_EAX,x.accumulator);
     unsigned ip=program.size();
     program.insert(program.end(),x.prefixes.begin(),x.prefixes.end());
-    uint8_t op=x.io==Example::Input ? 0x6c : x.io==Example::Output ? 0x6e : x.scan ? 0xae : x.store ? 0xaa : 0xa4;
+    uint8_t op=x.io==Example::Input ? 0x6c : x.io==Example::Output ? 0x6e : x.scan ? 0xae : x.compare ? 0xa6 : x.store ? 0xaa : 0xa4;
     program.push_back(op+(x.width!=1)); program.push_back(0xf4);
     std::copy(program.begin(),program.end(),bus.ram.data()+bios);
     Bytes reset={0xea,0,0,0,0xf0}, ivt={0,8,0,0};
@@ -175,10 +189,10 @@ struct Machine {
         if (!cpu.av_wait && (cpu.av_read || cpu.av_write)) {
             uint32_t base=(cpu.av_address-0x3400000)<<4;
             check(base+16<=mem.ram.size(),"invalid physical bus address");
-            // The zero-count cases select ES for both operands; the instruction
-            // fetches are in CS and cannot account for a read of this window.
+            // Zero-count fixtures execute in F000 and use operands in the
+            // conventional RAM segments between 1000 and 5000.
             if (!x.count && x.repeated())
-                check(base<es_base || base>=es_base+65536,"zero-count REP touched operand memory");
+                check(base<0x10000 || base>=0x60000,"zero-count REP touched operand memory");
             if (cpu.av_read) {
                 reads.push_back(base);
                 check(now>=reply,"overlapping Avalon reads");
@@ -201,7 +215,7 @@ struct Machine {
         if (x.irq_after && !acked && cpu.pc==bios+ip) {
             // MOVS presents each element on DDR. A read-only SCAS exposes its
             // completed iteration in architectural CX, even when the read hits the D-cache.
-            bool at_element=(x.scan || x.io==Example::Output) ? (reg(REG_ECX)&65535)==x.count-x.irq_after :
+            bool at_element=(x.comparison() || x.io==Example::Output) ? (reg(REG_ECX)&65535)==x.count-x.irq_after :
                                      destination_bytes==x.irq_after*x.width;
             if (at_element) cpu.manual_intr=1;
         }
@@ -247,7 +261,7 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
                   step.events[0].vector==vector && memory.acks==1,"independent Pentium missed REP interrupt");
             m.writes(step,step.writes.size(),memory); m.state(ref.get_state());
             check(m.mem.ram[0x27ffa]==(ip&255) && m.mem.ram[0x27ffb]==ip>>8 &&
-                  m.destination_bytes==(x.scan || x.io==Example::Output ? 0 : x.irq_after*x.width),"IRQ frame did not point at REP prefix");
+                  m.destination_bytes==(x.comparison() || x.io==Example::Output ? 0 : x.irq_after*x.width),"IRQ frame did not point at REP prefix");
             delivered=true;
         }
         if (m.cpu.retire_count) {
@@ -265,18 +279,18 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
     if (x.fault) {
         check(m.cpu.stop_reason==3 && !moves && before.eip==ip,"MOVS fault changed IP");
         uint32_t iteration_flags=before.eflags;
-        if (x.scan) ref.set_iteration_hook([&](unsigned) { iteration_flags=ref.get_state().eflags; });
+        if (x.comparison()) ref.set_iteration_hook([&](unsigned) { iteration_flags=ref.get_state().eflags; });
         const auto step=ref.step();
         ref.set_iteration_hook({});
         check(!step.retired && !step.events.empty() && step.events.front().kind==EventKind::Exception &&
               step.events.front().vector==x.fault,"independent Pentium fault vector differs");
         m.writes(step,step.events.front().writes_before,memory);
-        check(m.destination_bytes==(x.scan || x.io==Example::Output ? 0 : x.prior_elements*x.width),"wrong completed element count on fault");
+        check(m.destination_bytes==(x.comparison() || x.io==Example::Output ? 0 : x.prior_elements*x.width),"wrong completed element count on fault");
         // Bochs has delivered the fault. The scalar side exits at its prefix
         // before delivery, retaining all completed elements' SI, DI and CX.
         auto at_fault=before; const auto after=ref.get_state();
         for (unsigned r : {REG_ESI,REG_EDI,REG_ECX}) at_fault.gpr[r]=after.gpr[r];
-        if (x.scan) {
+        if (x.comparison()) {
             // Intel SDM vol. 2B, REP/REPE/REPNE, restores flags at entry
             // to this invocation. Pinned Bochs can deliver its #GP with the
             // last completed comparison's flags. Check both independently.
@@ -294,11 +308,13 @@ bool run(Oracle &ref,Memory &memory,const Example &x) {
               "MOVS missed its completion sentinel");
         if (x.io!=Example::None)
             check(memory.ports.size()==(x.repeated() ? x.count : 1) && m.cycles.empty(),"I/O element count differs");
-        if (x.scan) {
+        if (x.comparison()) {
             const unsigned compared=x.repeated() ? (x.break_on ? x.break_on : x.count) : 1;
             check((before.gpr[REG_EDI]&65535)==((x.di+(x.backwards ? -compared*x.width : compared*x.width))&65535)
                   && (before.gpr[REG_ECX]&65535)==(x.repeated() ? x.count-compared : x.count),
-                  "SCAS stopped on the wrong element");
+                  "string comparison stopped on the wrong element");
+            if (x.compare) check((before.gpr[REG_ESI]&65535)==((x.si+(x.backwards ? -compared*x.width : compared*x.width))&65535),
+                                 "CMPS source index advanced to a different element");
         }
         check(delivered==bool(x.irq_after) && returns==unsigned(delivered) &&
               m.acked==delivered,"REP restart or interrupt acknowledge count differs");
@@ -345,19 +361,19 @@ unsigned not_registers(Oracle &ref,Memory &mem) {
     return retired;
 }
 
-void scan_suite(Oracle &ref,Memory &bus) {
-    unsigned forms=0,wrap=0,zero=0,faults=0,irqs=0,reference_flags=0;
+void comparison_suite(Oracle &ref,Memory &bus,bool cmps) {
+    unsigned alias=0, forms=0,wrap=0,zero=0,faults=0,irqs=0,reference_flags=0;
     auto test=[&](const Example &x,unsigned &count) {
         try { reference_flags+=run(ref,bus,x); } catch (...) {
-            std::fprintf(stderr,"SCAS width=%u DF=%u CX=%u DI=%04x ZF=%u break_on=%u fault_after=%u irq_after=%u prefixes",
-                         x.width,x.backwards,x.count,x.di,x.entry_zf,x.break_on,x.prior_elements,x.irq_after);
+            std::fprintf(stderr,"%s width=%u DF=%u CX=%u SI=%04x DI=%04x ZF=%u break_on=%u fault_after=%u irq_after=%u prefixes",
+                         cmps ? "CMPS" : "SCAS",x.width,x.backwards,x.count,x.si,x.di,x.entry_zf,x.break_on,x.prior_elements,x.irq_after);
             for (uint8_t b:x.prefixes) std::fprintf(stderr," %02x",b);
             std::fputc('\n',stderr); throw;
         }
         ++count;
     };
     for (unsigned w : {1u,2u,4u}) for (bool df : {false,true}) {
-        Example x; x.scan=true; x.width=w; x.backwards=df; x.count=5;
+        Example x; x.scan=!cmps; x.compare=cmps; x.width=w; x.backwards=df; x.count=5;
         const unsigned sign=1u<<(w*8-1),mask=sign+(sign-1);
         for (uint8_t rep : {0,0xf2,0xf3}) for (uint8_t seg : {0,0x26,0x2e,0x36,0x3e,0x64,0x65}) {
             // A segment override is legal and SCAS still reads ES. Vary
@@ -383,25 +399,37 @@ void scan_suite(Oracle &ref,Memory &bus) {
         }
         for (uint8_t rep : {0xf2,0xf3}) {
             x.prefixes={rep,0x36}; if (w==4) x.prefixes.push_back(0x66);
-            x.di=0xffff; x.count=0; x.break_on=0; x.irq_after=0; test(x,zero);
-            x.di=df ? 0 : 65536-w; x.count=4; test(x,wrap);
-            x.di=0x372f; x.count=5;
+            x.si=0xffff; x.di=0xffff; x.count=0; x.break_on=0; x.irq_after=0; test(x,zero);
+            x.si=df ? 0 : 65536-w; x.di=df ? w : 65536-2*w; x.count=4; test(x,wrap);
+            if (cmps) {
+                x.prefixes={rep,0x26}; if (w==4) x.prefixes.push_back(0x66);
+                x.si=x.di=0x372f; x.count=5; x.break_on=rep==0xf2 ? 1 : 0; test(x,alias);
+                x.prefixes[1]=0x36;
+            }
+            x.si=0x421d; x.di=0x372f; x.count=5;
             for (unsigned n : {1u,3u}) for (unsigned stop : {4u,0u}) {
                 x.break_on=stop; x.irq_after=n; test(x,irqs);
             }
             if (w>1) for (unsigned prior : {0u,1u,2u,3u}) for (bool entry_zf : {false,true}) {
                 x.entry_zf=entry_zf; x.count=5; x.break_on=0; x.irq_after=0; x.prior_elements=prior; x.fault=13;
-                x.di=(0xffff+(df ? int(prior*w) : -int(prior*w)))&65535;
-                test(x,faults);
-                if (prior==3) { x.irq_after=1; test(x,faults); }
+                const unsigned bad=(0xffff+(df ? int(prior*w) : -int(prior*w)))&65535;
+                // Destination only; source only; and both invalid. SS on the
+                // source distinguishes the first fault from ES's later #GP.
+                for (unsigned sites=0;sites<(cmps ? 3u : 1u);++sites) {
+                    x.si=sites ? bad : 0x421d; x.di=sites==1 ? 0x372f : bad;
+                    x.fault=sites ? 12 : 13; x.irq_after=0; test(x,faults);
+                    if (prior==3) { x.irq_after=1; test(x,faults); }
+                }
             }
             x.fault=0; x.irq_after=0;
         }
     }
-    unsigned complement=not_registers(ref,bus);
-    std::printf("{\"status\":\"pass\",\"not_registers\":%u,\"scas_forms\":%u,\"zero_count\":%u,"
-                "\"index_wrap\":%u,\"segment_faults\":%u,\"bochs_saved_last_compare_flags\":%u,\"interrupt_restarts\":%u}\n",
-                complement,forms,zero,wrap,faults,reference_flags,irqs);
+    std::printf("{\"status\":\"pass\",");
+    if (cmps) std::printf("\"cmps_forms\":%u,\"aliased_sources\":%u,",forms,alias);
+    else std::printf("\"not_registers\":%u,\"scas_forms\":%u,",not_registers(ref,bus),forms);
+    std::printf("\"zero_count\":%u,\"index_wrap\":%u,\"segment_faults\":%u,"
+                "\"bochs_saved_last_compare_flags\":%u,\"interrupt_restarts\":%u}\n",
+                zero,wrap,faults,reference_flags,irqs);
 }
 void string_io_suite(Oracle &ref,Memory &bus) {
     unsigned forms=0,zero=0,wrap=0,faults=0,interrupts=0;
@@ -459,7 +487,9 @@ int main(int argc,char **argv) {
         if (std::string(argv[1])=="stores") { stores_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="divide") { divide_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="helpers") { bios_helpers(*ref,bus); return 0; }
-        if (std::string(argv[1])=="scas") { scan_suite(*ref,bus); return 0; }
+        if (std::string(argv[1])=="scas" || std::string(argv[1])=="cmps") {
+            comparison_suite(*ref,bus,std::string(argv[1])=="cmps"); return 0;
+        }
         check(std::string(argv[1])=="movs","unknown string suite");
         unsigned forms=0,overlaps=0,zero=0,wrapping=0,faults=0,interrupts=0;
         auto test=[&](const Example &x,unsigned &counter) {
