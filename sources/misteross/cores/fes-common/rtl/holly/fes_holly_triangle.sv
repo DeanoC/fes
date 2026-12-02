@@ -95,13 +95,14 @@ module fes_holly_triangle (
     wire step_y = (advance && end_row) || empty_row;
 
     always_ff @(posedge clk) begin
+        // Park the scan coordinates at the origin between triangles.
+        if (!scanning) scan_y <= 0;
+        else if (row_found) scan_y <= scan_y + 1'b1;
         if (reset) scanning <= 0;
         else if (state == ORIENT) begin
             scanning <= clip_rows && (area >= 64 || area <= -64);
-            scan_y <= 0;
         end else if (scanning && row_found) begin
             row_bounds[scan_y] <= {left_x,end_x};
-            scan_y <= scan_y + 1'b1;
             if (&scan_y) scanning <= 0;
         end
     end
@@ -124,7 +125,11 @@ module fes_holly_triangle (
         assign move_right[i] = boundary[i] < 32 && probe[40];
         assign move_left[i] = boundary[i] != 0 && probe >= stride;
         always_ff @(posedge clk) begin
-            if (state == ORIENT) begin
+            // Both increments are invariant under winding normalization.
+            // They can track the edge coefficients without a stage enable.
+            stride <= edge_dx[i][40] ? -edge_dx[i] : edge_dx[i];
+            row_delta <= (flipped ^ falling) ? -edge_dy[i] : edge_dy[i];
+            if (!scanning) begin
                 boundary[i] <= 0;
                 // Rising: E for an inclusive edge, E-1 for an exclusive one.
                 // Falling: complement that integer to invert membership.
@@ -132,9 +137,7 @@ module fes_holly_triangle (
                     probe <= inclusive ? ~oriented_origin : -oriented_origin;
                 else
                     probe <= inclusive ? oriented_origin : oriented_origin - 1'b1;
-                stride <= edge_dx[i][40] ? -edge_dx[i] : edge_dx[i];
-                row_delta <= (flipped ^ falling) ? -edge_dy[i] : edge_dy[i];
-            end else if (scanning) begin
+            end else begin
                 if (move_right[i]) begin
                     probe <= probe + stride;
                     boundary[i] <= boundary[i] + 1'b1;
