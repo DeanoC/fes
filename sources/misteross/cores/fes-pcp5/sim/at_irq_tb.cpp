@@ -376,6 +376,20 @@ void protected_segment_override() {
           "fast-path side exits did not execute protected FS loads");
 }
 
+void protected_memory_alu() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbe,0,0x40,0,0,0x66,0x81,0x26,0xfa,0xff,0x8b,0x06,0xf4});
+    m.put_dword(0x4000,0xa5c3037f);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x117 && m.cpu.stop_reason==1 &&
+          m.reg(0)==0xa5c3037a && m.dword(0x4000)==0xa5c3037a && !(m.cpu.eflags&0x8c1),
+          "fast-path side exit did not execute protected word AND and preserve the other lanes");
+}
+
 enum class PagedAccess { Data, SplitStore, Fetch, SplitFetch };
 
 void protected_page_fault(PagedAccess access) {
@@ -528,6 +542,7 @@ int main() {
         protected_segment_base(false);
         protected_segment_base(true);
         protected_segment_override();
+        protected_memory_alu();
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::Fetch, PagedAccess::SplitFetch})
             protected_page_fault(access);
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
