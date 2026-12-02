@@ -57,6 +57,18 @@ python3 "$sim/quake_run.py" "$RUN/fixture" "$RUN/rtl-native" --build "$RUN/nativ
   --seed 0 --limit-seconds 300
 ```
 
+## Executed demo instructions
+
+A second native Pentium run recorded each executed original Quake text address and its exact instruction bytes between the first and last frame gates. The QEMU callback verified the original gate instruction and read the guest EDX sequence from 0 through 970. The guest reported 969 frames in 18.1 seconds at 320×200 with SB2. All 161 interior audio windows passed. The profiler saw 2,537,163,682 original-text instruction callbacks at 20,631 distinct address/encoding pairs, including code modified by the running guest.
+
+The protected-mode instruction decoders at revision `7aed752684` recognized 20,616 pairs with the native instruction length. Three families account for the remaining 15 pairs. The receipt records each first visit and six individual frame windows. These measurements identify instructions to implement. The decoder comparison supplies neither their operand values nor P5 retirements, execution clocks or a frame rate.
+
+| Original instruction | First frame | First original-text callback | Total callbacks |
+| --- | ---: | ---: | ---: |
+| FISTP m64int, first at linear 1003BD78h | 0 | 68,382 | 142,764 |
+| ROR r32,16, first at linear 1003E260h | 0 | 545,037 | 14,123,735 |
+| BTS [ESP+18h],EDI at linear 10032F50h | 19 | 39,055,138 | 3,402 |
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.

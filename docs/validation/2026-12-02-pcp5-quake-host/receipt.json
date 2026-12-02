@@ -931,5 +931,200 @@
         "command.json": "f03f7067555631c626b74740bf6d162eb5d59b5a0414396be35a830604943459"
       }
     }
+  },
+  "native_demo_decode": {
+    "model_revision": "7aed75268423eba9e0e50c9a98dc558123b1196a",
+    "mode": "32-bit protected original executable .text, valid full writable DS/ES/SS at client base 10000000h; no operand execution or retirement",
+    "native_guest": {
+      "frames": 969,
+      "seconds": 18.1,
+      "fps": 53.5,
+      "mode": "320x200",
+      "sound": "SB2 DMA1 11025 Hz"
+    },
+    "game_context": {
+      "cs": "00a4",
+      "cr0": "e0000011",
+      "cr3": "00036000",
+      "cr4": "00000010",
+      "cpl": 0,
+      "cs_base": "10000000",
+      "cs_limit": "00efffff",
+      "iopl": 3
+    },
+    "gates": 971,
+    "messages": 975,
+    "loud_audio_windows": 161,
+    "interior_audio_windows": 161,
+    "distinct_pc_encoding_pairs": 20631,
+    "original_text_callbacks": 2537163682,
+    "unclassified_pairs": 15,
+    "unclassified_callbacks": 14269901,
+    "recognized_length_disagreements": 0,
+    "first_visits": [
+      {
+        "pc": "1003bd78",
+        "bytes": "df7c240c",
+        "frame": 0,
+        "first_callback": 68382,
+        "callbacks": 3971
+      },
+      {
+        "pc": "1003e260",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 545037,
+        "callbacks": 1975792
+      },
+      {
+        "pc": "1003e29a",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 545055,
+        "callbacks": 1975792
+      },
+      {
+        "pc": "1003e2d4",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 545073,
+        "callbacks": 1975792
+      },
+      {
+        "pc": "1003e30d",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 545091,
+        "callbacks": 1975792
+      },
+      {
+        "pc": "1003e41c",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 1274004,
+        "callbacks": 2418048
+      },
+      {
+        "pc": "1003e455",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 1274022,
+        "callbacks": 2418048
+      },
+      {
+        "pc": "1002ddb9",
+        "bytes": "c1c910",
+        "frame": 0,
+        "first_callback": 3342184,
+        "callbacks": 155785
+      },
+      {
+        "pc": "1002e06e",
+        "bytes": "c1cd10",
+        "frame": 0,
+        "first_callback": 3342260,
+        "callbacks": 236990
+      },
+      {
+        "pc": "1002de7f",
+        "bytes": "c1cd10",
+        "frame": 0,
+        "first_callback": 3345745,
+        "callbacks": 526433
+      },
+      {
+        "pc": "1003e567",
+        "bytes": "c1c810",
+        "frame": 1,
+        "first_callback": 5460801,
+        "callbacks": 462596
+      },
+      {
+        "pc": "10032f50",
+        "bytes": "0fab7c2418",
+        "frame": 19,
+        "first_callback": 39055138,
+        "callbacks": 3402
+      },
+      {
+        "pc": "1003537c",
+        "bytes": "df3c24",
+        "frame": 68,
+        "first_callback": 139029162,
+        "callbacks": 138793
+      },
+      {
+        "pc": "100131f3",
+        "bytes": "c1c810",
+        "frame": 73,
+        "first_callback": 161147062,
+        "callbacks": 74
+      },
+      {
+        "pc": "10013283",
+        "bytes": "c1cd10",
+        "frame": 73,
+        "first_callback": 161147102,
+        "callbacks": 2593
+      }
+    ],
+    "frame_samples": [
+      {
+        "frame": 0,
+        "distinct_forms": 13867,
+        "original_callbacks": 3780528,
+        "missing_forms": 10,
+        "missing_callbacks": 71374
+      },
+      {
+        "frame": 120,
+        "distinct_forms": 16028,
+        "original_callbacks": 5304906,
+        "missing_forms": 15,
+        "missing_callbacks": 62163
+      },
+      {
+        "frame": 360,
+        "distinct_forms": 12399,
+        "original_callbacks": 1589937,
+        "missing_forms": 9,
+        "missing_callbacks": 1381
+      },
+      {
+        "frame": 600,
+        "distinct_forms": 13456,
+        "original_callbacks": 2996296,
+        "missing_forms": 11,
+        "missing_callbacks": 31668
+      },
+      {
+        "frame": 840,
+        "distinct_forms": 12361,
+        "original_callbacks": 2635231,
+        "missing_forms": 5,
+        "missing_callbacks": 1811
+      },
+      {
+        "frame": 969,
+        "distinct_forms": 13012,
+        "original_callbacks": 2111820,
+        "missing_forms": 5,
+        "missing_callbacks": 311
+      }
+    ],
+    "sha256": {
+      "ring0-demo-decodes-correct/result.json": "d9764779a72bce7feb77d04f39f771756ef87f270aafaa5c2f0f8ce11f9ac73b",
+      "ring0-demo-decodes-correct/command.json": "c54d5bbb4fbbe0eb4c12dfd2b5717103d73dbcc32bde0fc2aa4bb4bb68c918b5",
+      "ring0-demo-decodes-correct/executed.txt": "d86788e47509b777ad3f107b49dd3e506aa3356a1039e6626483b48a2246e3b5",
+      "ring0-demo-decodes-correct/frames.txt": "5f91f42a15789531b6dc328360feb35d30bca9dc0f8424592d09ab7d8bd78b2e",
+      "ring0-demo-decodes-correct/qconsole.log": "31a3c0270966a84a3094095c8fc4974c2ab8de883add120239788561c2ef5e64",
+      "demo-decode-profiler/observer.c": "cc5e31620de3ddb2f194fda02b7457b333e33e8436a2df7b706b5d48fa7f490b",
+      "demo-decode-profiler/observer.so": "3662c50335af1c9246b2514932525bc80b30e7944a0d0b0892a610e9cf28e0c6",
+      "demo-audit-7aed/assess.py": "41e91f60be694dc79315578be9020757fdf8641ae632e0b5e5d000c787fa9bf8",
+      "demo-audit-7aed/probe.sv": "598a6fe3b0544095f72ccec7f3c61cf2df3e09d871152621ab96420124f3a9f3",
+      "demo-audit-7aed/inputs.hex": "3ca5a1ff82d44eb3a12e5bf7bd8a249e00cb4c3717373955258d8860a941a4d4",
+      "demo-audit-7aed/result.txt": "7c0ce8d6e9d68ae49240ee810e48138f90b2becd438e354588110e2172687ef8",
+      "demo-audit-7aed/matched.json": "703f29c71424ac41e629ce02143aa3274257ba3a8798f2ddb41f04eafe044898"
+    }
   }
 }
