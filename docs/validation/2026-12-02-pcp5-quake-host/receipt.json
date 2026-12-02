@@ -745,6 +745,58 @@
           }
         }
       }
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "3edd9f9b008c4d56d3e79d5c0453a9570fac57dc",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "4625dffd2c1bec6a1f3fae2593b2093f783ca532d2ddadeb467299afcfd9f809",
+      "build_receipt_sha256": "5dc6397e87adb66d228118c6edd2a40cd179007ff7147397b9335faab992aacf",
+      "machine_log_sha256": "b5137bfeb5aefb0b7608d2c5cb51730ddcbfffe45df854f2db0da9620a844465",
+      "result_sha256": "268922f4cb15fabbbaa8caa2a762764e68d68c2f914da1e911b50bbeb90fe2b0",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "first_dpmi_service": {
+        "request": {
+          "cs": "0084",
+          "eip": "0000024c",
+          "cs_base": "0002baf0",
+          "cs_ar": "009b",
+          "ss": "008c",
+          "ss_base": "0002baf0",
+          "ss_ar": "4093",
+          "esp": "00000770",
+          "eax": "00010000",
+          "ecx": "00000001",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000000"
+        },
+        "handler": {
+          "cs": "0028",
+          "eip": "00003b0d",
+          "cs_base": "000216b0",
+          "esp": "00000764"
+        }
+      },
+      "retired": 30052150,
+      "last_vector": "31",
+      "end": "END stopped cycles=176787616 seconds=2.878",
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "0000113c",
+        "linear": "1000113c",
+        "cr0": "e0000019",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 4,
+        "instruction_bytes_le": "0fb71d0c"
+      },
+      "original_quake_exe_file_offset": "0000093c",
+      "complete_instruction_from_independent_native_trace": "0F B7 1D 0C C0 05 00, MOVZX EBX,word [0005C00Ch]",
+      "rtl_fps": null
     }
   ],
   "p5_frame_rate": null,
