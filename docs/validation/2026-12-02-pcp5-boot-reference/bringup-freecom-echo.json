@@ -21,5 +21,8 @@
   "raster": "FRAME rasters=175 prompt_rasters=160 final_rasters=171 vs_edges=176 de_edges=127423 nonblack=67886",
   "end": "END prompt cycles=181177337 seconds=2.949",
   "exit_code": 0,
-  "timedemo_fps": null
+  "timedemo_fps": null,
+  "fixture_patch": "bringup-freecom-observer.patch",
+  "patched_bench_sha256": "91f64377275d2937e5b7516116b995234978ec620ce83866b23792d75cfcf438",
+  "reproduction": "From source_revision, apply fixture_patch to the checkout and run command with environment. The patched file is the host simulation driver."
 }
