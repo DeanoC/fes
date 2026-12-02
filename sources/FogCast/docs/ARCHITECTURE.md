@@ -288,21 +288,23 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
-For a `pcecd` library, the scanner lists the CUE as a raw catalog game and
-omits its referenced BIN files from the game list. Tenfoot sends the CUE's
+For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
+games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
 game ID through the ordinary session launch API. The host resolves a
 transient library entry against the single installed format-2 `mister.pce`
 package. The entry carries the raw game's ID and uses the installed package's
 normal compatibility and launch checks.
 
-`catalog.OpenPceCD` opens the CUE and its BIN files within the configured
-library root, combines their track table with the configured Japanese
+`catalog.OpenPceCD` opens the disc within the configured library root.
+On the Linux host, `chdman` decodes a standalone CD CHD to private temporary
+files under a file-size limit. Both formats use the same CUE track parser.
+The host combines the track table with the configured Japanese
 System Card, and hashes the streamed disc envelope. The host sends this
 stream with the game ID and media digest after the package is active.
 The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
-See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue).
+See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
 
 Writable PC/XT library floppy launches send the exact immutable 360 KiB start
 disk with the package: a format-2 package on its own, or a format-3 package
@@ -592,6 +594,13 @@ installs no resources.
 The host owns the catalog, UI, user intent, content selection, and host-side
 media. The target agent owns its HTTP API, transfers and session requests.
 libmister-runtime owns FPGA programming, media/input delivery and recovery.
+
+On embedded targets, FogCast's portable `targethttp` handler can expose a
+read-only service. A paired host reads the stable target ID and the current
+boot ID from `GET /v1/health`, then calls `GET /v1/kit/lease` with the same
+bearer to read the target's ownership state. The target supplies that state.
+A missing ownership provider returns HTTP 503. The read-only service omits
+the stop, launch, package upload and package selection routes.
 
 The target agent also exposes an authenticated, read-mostly diagnostic surface
 on the existing kit listener: `GET /v1/kit/debug/events` returns the bounded
@@ -5232,6 +5241,10 @@ prior-generation blobs.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
+wires `corecatalog.ThumbnailCache` (bounded by a 24h TTL alongside LRU size pruning)
+via `App.SetThumbCache` into the cover, screenshot, and room-cover loaders
+(`ui/tenfoot/app_work.go` and `ui/tenfoot/room_actions.go` via `fetchDecodedArtwork`)
+under `<CatalogCacheDir>/thumbnails`,
 uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
 reading live target capabilities, installed packages, and selections
@@ -5242,9 +5255,13 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
 to the paired target, managing installed themes through
 `ui/theme` with `tenfoot.json` persistence, and updating source channels live when
-**Settings › Updates › Update channel** cycles. Embedded `wasip1 || tamago`
-builds keep a no-op catalog wiring stub so SQLite, `kitpackages`, and
-`catalogmanager` stay excluded from bare-metal images.
+**Settings › Updates › Update channel** cycles. For host-backed sessions (`!client.paired`),
+`RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
+and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
+and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
+`ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
+`wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
+`kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)

@@ -178,14 +178,16 @@ module top #(
     // capture) puts a zero-flight sample inside the datasheet window at all
     // four corners from 6.740 ns + tAC to the period + 1.518 ns + tOH. Each
     // rate samples at that window's centre plus 0.8 ns, the centre of the
-    // declared 0.2-1.4 ns board round trip; 100 MHz is snapped to the PLL's
-    // 0.417 ns phase step. Only 50 and 100 MHz have a window: 120 to 167 MHz
-    // are diagnostics that miss it at the corners.
+    // declared 0.2-1.4 ns board round trip, snapped to the nearest phase the
+    // PLL can make: an eighth of a VCO period, with the VCO at 300 MHz for 50
+    // and 100 MHz (0.417 ns) and at three times the rate above that. Quartus
+    // refuses a phase off that grid. Only 50 and 100 MHz have a window: 120
+    // to 167 MHz are diagnostics that miss it at the corners.
     // tests/test_fes_sdram_de10.py recomputes the table.
     localparam integer RAM_READ_SAMPLE_PS =
-        RAM_RATE_MHZ == 50 ? 19179 : RAM_RATE_MHZ == 100 ? 14167 :
-        RAM_RATE_MHZ == 120 ? 13345 : RAM_RATE_MHZ == 133 ? 12929 :
-        RAM_RATE_MHZ == 143 ? 12679 : RAM_RATE_MHZ == 167 ? 11879 : 0;
+        RAM_RATE_MHZ == 50 ? 19167 : RAM_RATE_MHZ == 100 ? 14167 :
+        RAM_RATE_MHZ == 120 ? 13194 : RAM_RATE_MHZ == 133 ? 12812 :
+        RAM_RATE_MHZ == 143 ? 12542 : RAM_RATE_MHZ == 167 ? 12000 : 0;
     localparam integer RAM_CAPTURE_PS =
         (((2 * RAM_CAS + 1) * RAM_CLK_PS) / 2 + RAM_READ_SAMPLE_PS) % RAM_CLK_PS;
     wire mem_clk, cap_clk, ram_locked;

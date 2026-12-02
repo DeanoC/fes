@@ -2,8 +2,7 @@ package fogcast
 
 import (
 	"context"
-	"path"
-	"strings"
+	"errors"
 
 	"github.com/DeanoC/FogCast/catalog"
 	"github.com/DeanoC/FogCast/protocol"
@@ -14,7 +13,7 @@ func (s *Service) pceCDEntry(ctx context.Context, game catalog.Game) (catalog.Co
 		return catalog.CoreEntry{}, protocol.FirmwareAdmissionError("configure a Japanese PC Engine CD System Card")
 	}
 	if game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
-		!game.RootOnline || !strings.EqualFold(path.Ext(game.RelativePath), ".cue") {
+		!game.RootOnline || !catalog.IsPceCDImage(game.RelativePath) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
 	}
 	if s.corePackages == nil {
@@ -53,13 +52,16 @@ func (s *Service) readPceCD(ctx context.Context, id string) (*coreEntryMedia, st
 	root, ok := s.libraryRoot(game.LibraryID)
 	if !ok || root.System != protocol.PceCDPlatform || game.System != root.System ||
 		game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
-		!game.RootOnline || !strings.EqualFold(path.Ext(game.RelativePath), ".cue") {
+		!game.RootOnline || !catalog.IsPceCDImage(game.RelativePath) {
 		return nil, "", canonicalError(protocol.CodeROMNotFound, nil)
 	}
 	image, err := catalog.OpenPceCD(ctx, root.Path, game.RelativePath, s.pceCDSystemCard)
+	if errors.Is(err, catalog.ErrPceCHDUnavailable) {
+		return nil, "", pceCDPackageError(err.Error())
+	}
 	if err != nil {
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-			Message: "could not prepare PC Engine BIN/CUE disc and System Card", Cause: err}
+			Message: "could not prepare PC Engine CD disc and System Card", Cause: err}
 	}
 	return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 }

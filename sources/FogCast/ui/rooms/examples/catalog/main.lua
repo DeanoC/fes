@@ -42,13 +42,21 @@ local loading = true
 local load_err = nil
 local status_msg = ""
 local last_poll = 0
+local prev_job_phase = {}
+local initialized_jobs = false
+local ready_queue = {}
+local queued_ready_ids = {}
+local detecting_folders = false
+local onboarding = nil
+
+local function is_active_phase(phase)
+  return phase == "queued" or phase == "downloading" or phase == "verifying" or phase == "wrapping" or phase == "installing"
+end
 
 local function active_job_for(kind, target_id)
   for _, j in ipairs(snap.jobs or {}) do
-    if j.kind == kind and j.target_id == target_id then
-      if j.phase == "queued" or j.phase == "downloading" or j.phase == "verifying" or j.phase == "wrapping" or j.phase == "installing" then
-        return j
-      end
+    if j.kind == kind and j.target_id == target_id and is_active_phase(j.phase) then
+      return j
     end
   end
   return nil
@@ -56,7 +64,7 @@ end
 
 local function has_active_jobs()
   for _, j in ipairs(snap.jobs or {}) do
-    if j.phase == "queued" or j.phase == "downloading" or j.phase == "verifying" or j.phase == "wrapping" or j.phase == "installing" then
+    if is_active_phase(j.phase) then
       return true
     end
   end
@@ -127,6 +135,60 @@ local function publish_destination()
   destination.set{ kind = "unresolved", label = label, status = detail }
 end
 
+local process_ready_queue
+
+local function enqueue_ready_core(job)
+  if not job or not job.target_id or job.target_id == "" then return end
+  local src = job.source_id or ""
+  local key = src .. ":" .. job.target_id
+  if queued_ready_ids[key] or (onboarding and onboarding.core_id == job.target_id and (onboarding.source_id or "") == src) then
+    return
+  end
+  queued_ready_ids[key] = true
+  ready_queue[#ready_queue + 1] = {
+    source_id = src,
+    target_id = job.target_id,
+    label = (job.label and job.label ~= "") and job.label or job.target_id,
+  }
+end
+
+process_ready_queue = function()
+  if onboarding ~= nil or detecting_folders or not snap.can_onboard_folders or not catalog.detect_folders then
+    return
+  end
+  local job = table.remove(ready_queue, 1)
+  if not job then return end
+  local key = (job.source_id or "") .. ":" .. job.target_id
+  queued_ready_ids[key] = nil
+  detecting_folders = true
+  catalog.detect_folders(job.source_id or "", job.target_id, function(folders, det_err)
+    detecting_folders = false
+    if det_err == nil and type(folders) == "table" then
+      local candidates = {}
+      for _, f in ipairs(folders) do
+        if not f.already_added and (f.game_count or 0) > 0 then
+          candidates[#candidates + 1] = f
+        end
+      end
+      if #candidates > 0 and onboarding == nil then
+        onboarding = {
+          source_id = job.source_id or "",
+          core_id = job.target_id,
+          label = job.label,
+          folders = candidates,
+          index = 1,
+          busy = false,
+          err = nil,
+        }
+        status_msg = string.format("Found %d games in %s", candidates[1].game_count or 0, candidates[1].label or candidates[1].path)
+        publish_destination()
+        return
+      end
+    end
+    process_ready_queue()
+  end)
+end
+
 local function refresh(force)
   loading = true
   catalog.snapshot(force, function(res, err)
@@ -138,6 +200,16 @@ local function refresh(force)
     end
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
+    local next_phases = {}
+    for _, j in ipairs(snap.jobs or {}) do
+      next_phases[j.id] = j.phase
+      if initialized_jobs and j.kind == "core" and j.phase == "ready" and is_active_phase(prev_job_phase[j.id]) then
+        enqueue_ready_core(j)
+      end
+    end
+    prev_job_phase = next_phases
+    initialized_jobs = true
+    process_ready_queue()
     clamp_selection()
     publish_destination()
   end)
@@ -206,6 +278,9 @@ local function trigger_primary()
       if err ~= nil then
         status_msg = err
       else
+        if job and job.id and prev_job_phase[job.id] == nil then
+          prev_job_phase[job.id] = is_active_phase(job.phase) and job.phase or "queued"
+        end
         status_msg = "Queued " .. (job.label or item.core_id)
         refresh(false)
       end
@@ -279,6 +354,54 @@ local function trigger_secondary()
 end
 
 function on_input(cmd)
+  if onboarding ~= nil then
+    if onboarding.busy then
+      return true
+    end
+    if cmd == "back" then
+      onboarding = nil
+      publish_destination()
+      process_ready_queue()
+      return true
+    end
+    if cmd == "left" and #onboarding.folders > 1 then
+      onboarding.index = ((onboarding.index - 2) % #onboarding.folders) + 1
+      onboarding.err = nil
+      return true
+    end
+    if cmd == "right" and #onboarding.folders > 1 then
+      onboarding.index = (onboarding.index % #onboarding.folders) + 1
+      onboarding.err = nil
+      return true
+    end
+    if cmd == "select" and catalog.add_folder then
+      local f = onboarding.folders[onboarding.index]
+      if f then
+        onboarding.busy = true
+        onboarding.err = nil
+        status_msg = "Adding " .. (f.label or f.path) .. "..."
+        publish_destination()
+        catalog.add_folder(f.system, f.path, function(_, add_err)
+          if add_err ~= nil then
+            if onboarding then
+              onboarding.busy = false
+              onboarding.err = tostring(add_err)
+            end
+            status_msg = tostring(add_err)
+          else
+            onboarding = nil
+            status_msg = "Scanning " .. (f.label or f.path)
+            process_ready_queue()
+            refresh(false)
+          end
+          publish_destination()
+        end)
+      end
+      return true
+    end
+    return true
+  end
+
   if cmd == "back" then
     rooms.back()
     return true
@@ -515,6 +638,33 @@ function draw()
         gfx.text("Error: " .. sel.error, dx, dy, { size = 14, color = C.secondary })
       end
       gfx.text("A / X Cancel active job  ·  B Back", dx, content_y + list_h - 36, { size = 14, bold = true, color = C.accent })
+    end
+  end
+
+  if onboarding ~= nil then
+    local f = onboarding.folders[onboarding.index]
+    if f then
+      local mw = math.min(720, w - 80)
+      local mh = 220
+      local mx = math.floor((w - mw) / 2)
+      local my = math.floor((h - mh) / 2)
+      gfx.rect(mx - 2, my - 2, mw + 4, mh + 4, C.divider)
+      gfx.rect(mx, my, mw, mh, C.surface)
+      gfx.rect(mx, my, mw, 6, C.accent)
+
+      local tx = mx + 24
+      gfx.text("Games found for " .. (onboarding.label or onboarding.core_id), tx, my + 24, { size = 20, bold = true, color = C.text })
+      local count_text = string.format("Found %d games in %s", f.game_count or 0, f.label or f.path)
+      gfx.text(count_text, tx, my + 62, { size = 16, bold = true, color = C.accent })
+      gfx.text(f.path or "", tx, my + 90, { size = 13, color = C.secondary })
+      if #onboarding.folders > 1 then
+        gfx.text(string.format("Folder %d of %d  ·  Left/Right switch", onboarding.index, #onboarding.folders), tx, my + 116, { size = 13, color = C.secondary })
+      end
+      if onboarding.err and onboarding.err ~= "" then
+        gfx.text("Error: " .. onboarding.err, tx, my + 142, { size = 13, bold = true, color = C.text })
+      end
+      local action_hint = onboarding.busy and "Adding folder and scanning..." or "A Scan now  ·  B Dismiss"
+      gfx.text(action_hint, tx, my + mh - 36, { size = 14, bold = true, color = C.accent })
     end
   end
 end
