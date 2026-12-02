@@ -181,6 +181,49 @@ python3 scripts/pc386_wfw_kit_acceptance.py --kit B --owner Claude \
 A run takes about 3.5 minutes on the kit, a scrub boot included
 ([corpus record](../../../docs/validation/2026-11-12-pc386-windows-corpus/summary.md)).
 
+## Windows 95
+
+`win95-osr2` is the drive for Windows 95 on the 486SX
+([#2548](https://github.com/DeanoC/fes/issues/2548)): Windows 95 OSR2.5
+(4.00.950 C) on the same 260/16/63 geometry, an image drive in the manifest
+like `wfw-msdos`. Its title `win95` types `win` at `C:\>`. The same rule
+holds: no Windows bytes, frames or files enter the repository.
+
+| Drive | SHA-256 | Title | What |
+| --- | --- | --- | --- |
+| `win95-osr2` | `4365ef010f2a13e1f4f4fbf73eb50f8ff96904b9b47849364c95c0231a835c55` | `win95` (`win`) | Windows 95 OSR2.5 as its SETUP left it (about 77 MB used), with MSDOS.SYS `BootGUI=0` and `Logo=0` |
+
+### Recipe
+
+The media is the user-supplied OSR2.5 OEM CD (`Window 95.zip` on the same
+share: the ISO and its key). The install ran in QEMU 10 in a throwaway
+container, with no Windows bytes outside scratch:
+
+1. A blank 134,184,960-byte image with one FAT16 partition from sector 63
+   (type 06h), formatted by `mformat` (2 KiB clusters).
+2. QEMU `-M isapc -cpu 486 -m 16 -vga std`, no serial, parallel or network:
+   ISA only, like pc386. The disk is the primary master (260/16/63) and the
+   ISO the secondary master.
+3. Boot the CD's El Torito floppy, copied with its `AUTOEXEC.BAT` changed to
+   run `fdisk /mbr`, MSCDEX, then `X:\WIN95\SETUP /is /im /id A:\MSBATCH.INF`.
+   `/id` skips SETUP's space check, which asks for 146.3 MB. The real install
+   needs about 77 MB. `MSBATCH.INF` picks Compact, `C:\WINDOWS`, no startup
+   disk, and no uninstall data. SETUP ignores its `ProductKey`, so the key is
+   typed into the Certificate of Authenticity page. The network adapter list
+   is cancelled, the computer name is changed so it differs from the
+   workgroup, and the Add Printer wizard is cancelled.
+4. From the first restart on, run QEMU with `-icount shift=5`. A fast host
+   CPU stops Windows 95 at "While initializing device IOS: Windows protection
+   error". That is Windows 95's timing-loop fault on fast CPUs, not pc386's.
+   The failed boot leaves the next one in safe mode; restart from it.
+5. At the logon prompt, enter a name with a blank password. Close the time
+   zone page, reach the desktop and shut down.
+6. With mtools, set MSDOS.SYS `[Options]` `BootGUI=0` and add `Logo=0`, so
+   the drive stops at `C:\>` and shows no logo.
+
+QEMU's SETUP saw a floppy controller, and pc386 has one. It saw no sound
+card, so the drive has no Sound Blaster driver yet.
+
 ## Records
 
 - [2026-11-11 plan](../../../docs/validation/2026-11-11-pc386-windows-plan/summary.md):
@@ -192,3 +235,8 @@ A run takes about 3.5 minutes on the kit, a scrub boot included
   driven by hand.
 - [2026-11-12 corpus](../../../docs/validation/2026-11-12-pc386-windows-corpus/summary.md):
   this page's drive, suite and kit check, first runs.
+- [2026-12-01 Windows 95 oracle](../../../docs/validation/2026-12-01-pc386-win95-oracle/summary.md):
+  the `win95-osr2` drive to the desktop on the oracle at the 486 level.
+- [2026-12-02 Windows 95 RTL](../../../docs/validation/2026-12-02-pc386-win95-rtl/summary.md):
+  the same drive to the desktop on `fes_i386_cpu` at `I486 = 1`, from reset,
+  0 oracle steps.
