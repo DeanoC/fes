@@ -1,6 +1,8 @@
 package catalogmanager
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -12,7 +14,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
@@ -595,5 +599,210 @@ func TestRoomsAdapterAddCoreFolderRequiresServerDetectedMatch(t *testing.T) {
 	}
 	if added != 1 {
 		t.Fatalf("AddFolder calls = %d, want 1 for the detected folder", added)
+	}
+}
+
+func buildRoomZipFixture(t *testing.T, id, title string, version int, mainLua string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	manifest := "id = \"" + id + "\"\ntitle = \"" + title + "\"\nauthor = \"FogCast\"\nversion = " + string(rune('0'+version)) + "\nmain = \"main.lua\"\n"
+	for name, body := range map[string]string{
+		"room.toml": manifest,
+		"main.lua":  mainLua,
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	sum := sha256.Sum256(data)
+	return data, hex.EncodeToString(sum[:])
+}
+
+func TestRoomsAdapterRoomInstallAndUpdateAvailable(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipV1, shaV1 := buildRoomZipFixture(t, "example.testroom", "Test Room", 1, "function render() end\n")
+	zipV1_1, shaV1_1 := buildRoomZipFixture(t, "example.testroom", "Test Room", 1, "function render() return 1 end\n")
+	zipV2, shaV2 := buildRoomZipFixture(t, "example.testroom", "Test Room", 2, "function render() return 2 end\n")
+
+	var mu sync.Mutex
+	curZip := zipV1
+	curRoom := corecatalog.RoomV2{
+		ID:          "example.testroom",
+		Title:       "Test Room",
+		Author:      "FogCast",
+		Version:     "1.0.0",
+		MinUIAPI:    1,
+		Description: "v1",
+		URL:         "blobs/testroom.zip",
+		SHA256:      shaV1,
+		Size:        int64(len(zipV1)),
+	}
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		rm := curRoom
+		blob := curZip
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/index.json":
+			idx := corecatalog.IndexV2{
+				SchemaVersion: 2,
+				PublisherID:   corecatalog.OfficialSourceID,
+				Channel:       "stable",
+				PublishedAt:   "2026-12-02T07:00:00Z",
+				Rooms:         []corecatalog.RoomV2{rm},
+			}
+			raw, _ := json.Marshal(idx)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(raw)
+		case "/index.json.sig":
+			idx := corecatalog.IndexV2{
+				SchemaVersion: 2,
+				PublisherID:   corecatalog.OfficialSourceID,
+				Channel:       "stable",
+				PublishedAt:   "2026-12-02T07:00:00Z",
+				Rooms:         []corecatalog.RoomV2{rm},
+			}
+			raw, _ := json.Marshal(idx)
+			sig, err := corecatalog.SignIndexV2(raw, priv)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(sig))
+		case "/blobs/testroom.zip":
+			_, _ = w.Write(blob)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	mgr, err := New(Config{
+		Remote: &corecatalog.RemoteClient{
+			HTTPClient:     srv.Client(),
+			BlobHTTPClient: srv.Client(),
+			CacheDir:       filepath.Join(dir, "cache"),
+		},
+		RoomsDir: filepath.Join(dir, "rooms"),
+		WorkDir:  filepath.Join(dir, "work"),
+		Sources: []corecatalog.Source{{
+			ID:        corecatalog.OfficialSourceID,
+			Label:     "Official",
+			BaseURL:   srv.URL,
+			Channel:   "stable",
+			PublicKey: pub,
+			Official:  true,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	adapter := &RoomsAdapter{Manager: mgr}
+	ctx := context.Background()
+	waitReady := func(jobID string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			j, ok := mgr.Job(jobID)
+			if ok && j.Phase == PhaseReady {
+				return
+			}
+			if ok && (j.Phase == PhaseFailed || j.Phase == PhaseCanceled) {
+				t.Fatalf("job %s failed: %+v", jobID, j)
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for job %s", jobID)
+	}
+
+	snap0, err := adapter.Snapshot(ctx, true)
+	if err != nil || len(snap0.Rooms) != 1 || snap0.Rooms[0].Installed || snap0.Rooms[0].UpdateAvailable {
+		t.Fatalf("initial snap = %+v, err=%v", snap0.Rooms, err)
+	}
+	job1, err := adapter.InstallRoom(ctx, corecatalog.OfficialSourceID, "example.testroom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReady(job1.ID)
+
+	snap1, err := adapter.Snapshot(ctx, false)
+	if err != nil || len(snap1.Rooms) != 1 || !snap1.Rooms[0].Installed || snap1.Rooms[0].UpdateAvailable {
+		t.Fatalf("after v1 install snap = %+v, err=%v", snap1.Rooms, err)
+	}
+
+	// Same manifest version=1 with minor catalog bump 1.0.0 -> 1.1.0 and new SHA-256
+	// must be detected via catalog-digests.json.
+	mu.Lock()
+	curZip = zipV1_1
+	curRoom.Version = "1.1.0"
+	curRoom.Description = "v1.1"
+	curRoom.SHA256 = shaV1_1
+	curRoom.Size = int64(len(zipV1_1))
+	mu.Unlock()
+
+	snapMinor, err := adapter.Snapshot(ctx, true)
+	if err != nil || len(snapMinor.Rooms) != 1 || !snapMinor.Rooms[0].Installed || !snapMinor.Rooms[0].UpdateAvailable {
+		t.Fatalf("expected UpdateAvailable=true for 1.0.0 -> 1.1.0 digest change, got %+v (err=%v)", snapMinor.Rooms, err)
+	}
+	jobMinor, err := adapter.InstallRoom(ctx, corecatalog.OfficialSourceID, "example.testroom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReady(jobMinor.ID)
+
+	snapMinorInstalled, err := adapter.Snapshot(ctx, false)
+	if err != nil || len(snapMinorInstalled.Rooms) != 1 || !snapMinorInstalled.Rooms[0].Installed || snapMinorInstalled.Rooms[0].UpdateAvailable {
+		t.Fatalf("after 1.1.0 install expected UpdateAvailable=false, got %+v (err=%v)", snapMinorInstalled.Rooms, err)
+	}
+
+	// Legacy room installed without catalog-digests.json must not guess from version numbers
+	// (e.g. calendar-style catalog version "2026.12.0").
+	digestsPath := filepath.Join(dir, "rooms", ".installed", roomCatalogDigestsFile)
+	if err := os.Remove(digestsPath); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	curZip = zipV2
+	curRoom.Version = "2026.12.0"
+	curRoom.Description = "calendar"
+	curRoom.SHA256 = shaV2
+	curRoom.Size = int64(len(zipV2))
+	mu.Unlock()
+
+	snapLegacy, err := adapter.Snapshot(ctx, true)
+	if err != nil || len(snapLegacy.Rooms) != 1 || !snapLegacy.Rooms[0].Installed || snapLegacy.Rooms[0].UpdateAvailable {
+		t.Fatalf("legacy room without catalog-digests.json must not falsely report UpdateAvailable, got %+v (err=%v)", snapLegacy.Rooms, err)
+	}
+
+	// Installing updates the digest map so subsequent updates track by SHA-256.
+	job2, err := adapter.InstallRoom(ctx, corecatalog.OfficialSourceID, "example.testroom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReady(job2.ID)
+
+	snap3, err := adapter.Snapshot(ctx, false)
+	if err != nil || len(snap3.Rooms) != 1 || !snap3.Rooms[0].Installed || snap3.Rooms[0].UpdateAvailable {
+		t.Fatalf("after v2 install expected UpdateAvailable=false, got %+v (err=%v)", snap3.Rooms, err)
+	}
+	if _, err := os.Stat(digestsPath); err != nil {
+		t.Fatalf("expected catalog-digests.json after v2 install: %v", err)
 	}
 }

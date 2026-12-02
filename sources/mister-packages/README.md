@@ -12,9 +12,10 @@ fixtures. Go emitters generate C, C++14, Go and Verilog consumers. FES runs
 
 Every wire offset, ABI opcode, programming profile, and package conformance
 corpus has one canonical source here; `make generate` (`scripts/generate.py`)
-validates each YAML definition and emits checked-in consumers across all four
-modules, and `make check-generated` (`scripts/generate.py --check`) fails on any
-drift:
+validates the YAML definitions backing `consistency.GENERATED` and emits
+checked-in consumers across all four modules, and `make check-generated`
+(`scripts/generate.py --check`) also validates standalone `consistency.VALIDATED`
+definitions (such as `packages/board/de25_nano.yaml`) and fails on any drift:
 
 ```mermaid
 flowchart LR
@@ -25,7 +26,7 @@ flowchart LR
 
   Gen["make generate\n(scripts/generate.py +\ncmd/mister-packages validate / emit-*)"]
 
-  subgraph Consumers["Checked-in Consumers (76 generated files + synced fixtures)"]
+  subgraph Consumers["Checked-in Consumers (78 generated files + synced fixtures)"]
     FES["FES parent\n(emit-c, emit-cpp, emit-go:\nimage/kernel/, platform/embedded/)"]
     FC["FogCast\n(emit-go + corepackage/protocol fixtures)"]
     RT["libmister-runtime\n(emit-cpp + unit test fixtures)"]
