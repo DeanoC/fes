@@ -1,0 +1,167 @@
+// Test programs for ordinary real-mode firmware helpers. This file is included
+// beside the AT machine/Bochs harness to share its architectural comparisons.
+struct HelperCase {
+    Bytes code;
+    unsigned transfer_at=0;
+    Bytes transfer;
+    unsigned fault=0;
+    bool unsupported=false;
+    unsigned stop=0;
+};
+
+void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
+    Example setup;
+    install(bus,setup);
+    std::fill_n(bus.ram.data()+bios,65536,0xf4);
+    const Bytes reset={0xea,0,0,0,0xf0};
+    std::copy(reset.begin(),reset.end(),bus.ram.data()+0xffff0);
+    std::copy(h.code.begin(),h.code.end(),bus.ram.data()+bios);
+    std::copy(h.transfer.begin(),h.transfer.end(),bus.ram.data()+bios+h.transfer_at);
+    ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+    auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
+    ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    Machine m(bus);
+    while (!m.cpu.stopped) {
+        m.tick(setup);
+        if (m.cpu.retire_count) {
+            check(m.cpu.retire_count==1,"unexpected paired BIOS helper retirement");
+            const auto before=ref.get_state();
+            auto step=ref.step();
+            if (!step.retired || !step.events.empty())
+                std::fprintf(stderr,"unexpected reference event at %08x\n",before.seg[SEG_CS].base+before.eip);
+            check(step.retired && step.events.empty(),"BIOS helper retired a fault");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+        }
+    }
+    const auto before=ref.get_state();
+    m.state(before);
+    if (m.cpu.pc!=bios+h.stop)
+        std::fprintf(stderr,"expected helper stop %05x, got %08x (reason %u)\n",bios+h.stop,m.cpu.pc,m.cpu.stop_reason);
+    check(m.cpu.pc==bios+h.stop && m.written.empty(),"BIOS helper terminal or memory footprint differs");
+    if (h.fault) {
+        auto event=ref.step();
+        check(m.cpu.stop_reason==3 && !event.retired && !event.events.empty() &&
+              event.events[0].kind==EventKind::Exception && event.events[0].vector==h.fault &&
+              !event.events[0].writes_before,"fault class or pre-exception writes differ");
+        if (h.fault==12)
+            check(std::none_of(m.reads.begin(),m.reads.end(),[](uint32_t a) {
+                    return a>=0x20000 && a<=0x30000;
+                  }),"invalid register stack operand reached DDR");
+    } else {
+        check(m.cpu.stop_reason==1 && (h.unsupported || bus.ram[bios+h.stop]==0xf4),"BIOS helper stopped early");
+        if (h.unsupported) {
+            auto step=ref.step();
+            check(step.retired && step.events.empty(),"address-size control was not a legal Pentium instruction");
+        }
+    }
+}
+
+unsigned stack_registers(Oracle &ref,Memory &mem,unsigned &faults) {
+    unsigned pairs=0;
+    const Bytes segment={0xb8,0,0x20,0x8e,0xd0,0xb0,0,0x3c,1}; // SS=2000, defined flags
+    for (unsigned width : {2u,4u}) for (unsigned reg=0;reg<8;++reg) {
+        auto op=[&](Bytes &code,bool pop) {
+            if (width==4) code.push_back(0x66);
+            code.push_back((pop ? 0x58 : 0x50)+reg);
+        };
+        HelperCase h; h.code=segment;
+        // Include the SP=0 wrap, DDR-line splits and distinct ESP upper words.
+        for (unsigned sp : {0u,0x8001u,0x8002u,0xfffcu}) {
+            mov32(h.code,REG_ESP,0xabcd0000|sp);
+            if (reg!=REG_ESP) mov32(h.code,reg,0x12d1c793^sp);
+            op(h.code,false);
+            if (reg!=REG_ESP) mov32(h.code,reg,0x698b54a3);
+            op(h.code,true); ++pairs;
+        }
+        // POP ESP/SP wins over the normal stack increment even if the
+        // value it reads points to a completely different stack location.
+        if (reg==REG_ESP) {
+            mov32(h.code,REG_ESP,0x43214002); mov32(h.code,REG_EDX,0x2134baff);
+            if (width==4) h.code.push_back(0x66);
+            h.code.push_back(0x52);
+            op(h.code,true); ++pairs;
+        }
+        h.stop=h.code.size(); run_helper(ref,mem,h);
+        for (bool pop : {false,true}) for (unsigned bad=1;bad<width;++bad) {
+            HelperCase f; f.code=segment;
+            unsigned sp=pop ? 65536-bad : bad;
+            mov32(f.code,REG_ESP,0x45ef0000|sp);
+            f.stop=f.code.size(); f.fault=12; op(f.code,pop);
+            run_helper(ref,mem,f); ++faults;
+        }
+    }
+    return pairs;
+}
+
+void loops(Oracle &ref,Memory &mem,unsigned &cases,unsigned &faults,unsigned &unsupported) {
+    for (unsigned op=0xe0;op<=0xe3;++op) for (bool wide : {false,true}) {
+        for (bool zf : {false,true}) for (unsigned cx : {0u,1u,2u,0xffffu}) {
+            for (auto [site,rel] : {std::pair<unsigned,int>{0x190,21},{0x190,-19},{0x40,-128},{0xfff6,127}}) {
+                HelperCase h;
+                mov32(h.code,REG_ECX,0x34910000|cx); mov32(h.code,REG_ESP,0x9000);
+                h.code.insert(h.code.end(),{0xb0,0,0x3c,uint8_t(zf ? 0 : 1),0xe9});
+                int disp=int(site)-int(h.code.size()+2);
+                h.code.push_back(disp&255); h.code.push_back((disp>>8)&255);
+                h.transfer_at=site;
+                if (wide) h.transfer.push_back(0x66);
+                h.transfer.insert(h.transfer.end(),{uint8_t(op),uint8_t(rel)});
+                unsigned next=site+h.transfer.size();
+                const bool taken=op==0xe3 ? cx==0 : cx!=1 && (op==0xe2 || (op==0xe1)==zf);
+                const int target=int(next)+rel;
+                if (wide && taken && (target<0 || target>0xffff)) { h.stop=site; h.fault=13; ++faults; }
+                else { h.stop=taken ? unsigned(target)&0xffff : next; ++cases; }
+                run_helper(ref,mem,h);
+            }
+        }
+        // The count is selected by address size; 67h remains a capability stop.
+        HelperCase u; mov32(u.code,REG_ECX,0x10000); u.stop=u.code.size(); u.unsupported=true;
+        u.code.push_back(0x67); if (wide) u.code.push_back(0x66);
+        u.code.insert(u.code.end(),{uint8_t(op),4}); run_helper(ref,mem,u); ++unsupported;
+    }
+}
+
+unsigned rotate_registers(Oracle &ref,Memory &mem) {
+    unsigned cases=0;
+    for (unsigned w : {1u,2u,4u}) for (unsigned fn=0;fn<4;++fn) {
+        for (unsigned r=0;r<8;++r) {
+            HelperCase h;
+            uint32_t sign=1u<<(w*8-1),mask=sign+(sign-1);
+            for (uint32_t val : {0u,1u,2u,sign>>1,sign-1,sign,sign+1,mask}) {
+                for (auto [a,b] : {std::pair<unsigned,unsigned>{0,0},{0,1},{0x80,1},{0x7f,0xff}}) {
+                    h.code.insert(h.code.end(),{0xb0,uint8_t(a),0x3c,uint8_t(b)});
+                    uint32_t word=w==1 && r>=4 ? (0x6ab39e87&~0xff00u)|(val<<8) : (0x6ab39e87&~mask)|val;
+                    mov32(h.code,w==1 ? r%4 : r,word);
+                    if (w==4) h.code.push_back(0x66);
+                    h.code.insert(h.code.end(),{uint8_t(w==1 ? 0xd0 : 0xd1),uint8_t(0xc0|(fn<<3)|r)});
+                    ++cases;
+                }
+            }
+            h.stop=h.code.size(); run_helper(ref,mem,h);
+        }
+    }
+    return cases;
+}
+
+unsigned sign_extension(Oracle &ref,Memory &mem) {
+    HelperCase h; unsigned cases=0;
+    for (unsigned op : {0x98u,0x99u}) for (bool wide : {false,true})
+        for (uint32_t a : {0u,0x7fu,0x80u,0xffu,0x7fffu,0x8000u,0x7fffffffu,0x80000000u,0xffffffffu})
+            for (bool cf : {false,true}) {
+                h.code.insert(h.code.end(),{0xb0,0,0x3c,uint8_t(cf)});
+                mov32(h.code,REG_EAX,a); mov32(h.code,REG_EDX,0x391cacc5);
+                if (wide) h.code.push_back(0x66);
+                h.code.push_back(op); ++cases;
+            }
+    h.stop=h.code.size(); run_helper(ref,mem,h);
+    return cases;
+}
+
+void bios_helpers(Oracle &ref,Memory &mem) {
+    unsigned stack_faults=0,branches=0,branch_faults=0,unsupported=0;
+    auto stack=stack_registers(ref,mem,stack_faults);
+    loops(ref,mem,branches,branch_faults,unsupported);
+    auto rotates=rotate_registers(ref,mem); auto signs=sign_extension(ref,mem);
+    std::printf("{\"status\":\"pass\",\"stack_pairs\":%u,\"stack_faults\":%u,\"loop_cases\":%u,"
+                "\"loop_faults\":%u,\"address_override_stops\":%u,\"register_rotates\":%u,\"sign_extend\":%u}\n",
+                stack,stack_faults,branches,branch_faults,unsupported,rotates,signs);
+}

@@ -94,7 +94,7 @@ struct Machine {
     Vat_irq_probe cpu;
     Memory mem;
     std::array<uint32_t,4> response{};
-    std::vector<uint32_t> written;
+    std::vector<uint32_t> written, reads;
     unsigned now=0,reply=0,destination_bytes=0,held_acks=0;
     bool acked=false;
     explicit Machine(Memory &image) {
@@ -119,6 +119,7 @@ struct Machine {
             if (!x.count && x.repeated())
                 check(base<es_base || base>=es_base+65536,"zero-count REP touched operand memory");
             if (cpu.av_read) {
+                reads.push_back(base);
                 check(now>=reply,"overlapping Avalon reads");
                 reply=now+5; response.fill(0);
             }
@@ -332,12 +333,14 @@ void scan_suite(Oracle &ref,Memory &bus) {
                 "\"index_wrap\":%u,\"segment_faults\":%u,\"bochs_saved_last_compare_flags\":%u,\"interrupt_restarts\":%u}\n",
                 complement,forms,zero,wrap,faults,reference_flags,irqs);
 }
+#include "bochs5_bios_helpers.h"
 } // namespace
 
 int main(int argc,char **argv) {
     try {
         Memory bus; auto ref=make_oracle(bus);
-        check(argc==2,"choose movs or scas");
+        check(argc==2,"choose movs, scas or helpers");
+        if (std::string(argv[1])=="helpers") { bios_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="scas") { scan_suite(*ref,bus); return 0; }
         check(std::string(argv[1])=="movs","unknown string suite");
         unsigned forms=0,overlaps=0,zero=0,wrapping=0,faults=0,interrupts=0;
