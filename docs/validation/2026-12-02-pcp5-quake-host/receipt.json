@@ -841,6 +841,35 @@
       "original_quake_exe_file_offset": "0004cc1f",
       "instruction": "PUSH +1, signed imm8 in original 32-bit client",
       "rtl_fps": null
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "dd015e1b524f8c47214a4d42e0db205d472c3a85",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "9547bc93f0f31b0bcc13ea6d5ef5e75e2f20fdf75025da44e95444ef93e2d421",
+      "build_receipt_sha256": "3da2ddbc38706f20db0fb85d23071f53a69870c93088e566d7d9d50695ca90f9",
+      "machine_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "result_sha256": "146d99dac2496eea32209354f91edd39be3a1f839e92b340baa02ac345504196",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "retired": 30114808,
+      "last_vector": "07",
+      "end": "END stopped cycles=177248080 seconds=2.885",
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "000515b4",
+        "linear": "100515b4",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "ffd083c30439f37cf58d65f85b5ec9c3"
+      },
+      "original_quake_exe_file_offset": "00050db4",
+      "instruction": "CALL EAX, original client constructor loop",
+      "rtl_fps": null
     }
   ],
   "p5_frame_rate": null,
