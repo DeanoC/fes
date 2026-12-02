@@ -70,10 +70,18 @@ module pcp5_system_exec (
                            second_opcode_byte[7:6]!=3 && second_opcode_byte[5:3]!=7;
     wire register_divide_head = !operand_prefix && opcode==8'hf7 &&
                                 second_opcode_byte[7:6]==3 && second_opcode_byte[5:4]==3;
+    function automatic logic is_copy_opcode(input logic [7:0] op);
+        return op inside {8'ha4,8'ha5,8'haa,8'hab};
+    endfunction
+    wire string_head = is_copy_opcode(opcode);
+    wire repeated_string_head = (opcode inside {8'hf2,8'hf3}) &&
+                                (is_copy_opcode(second_opcode_byte) ||
+                                 (!operand_prefix && second_opcode_byte==8'h66 &&
+                                  insn_count>=3 && is_copy_opcode(insn_bytes[23:16])));
     wire system_head = (insn_count >= opcode_count &&
-                        ((opcode[7:2] inside {6'h39,6'h3b}) ||
+                        (string_head || (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h64,8'h65,8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
-                       (insn_count > opcode_count && (memory_alu_head || register_divide_head ||
+                       (insn_count > opcode_count && (memory_alu_head || register_divide_head || repeated_string_head ||
                         (opcode == 8'h0f &&
                          (second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23}))));
     logic stopped_system_head;

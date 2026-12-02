@@ -298,6 +298,30 @@ void protected_port_io() {
           "protected mode I/O did not preserve width, EIP or return data");
 }
 
+void protected_string_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // load flat segments
+                 0xfc,0xbe,0,0x20,1,0,0xbf,0,0x30,1,0,       // CLD; ESI, EDI
+                 0xb9,1,0,0,0,0x66,0xf3,0xa5,                // REP MOVSW
+                 0xb9,1,0,0,0,0xf3,0x66,0xa5,                // same prefixes in reverse
+                 0xb9,2,0,0,0,0xf3,0xa5,                    // REP MOVSD
+                 0xb8,0x5a,0xa5,0xb6,0xc7,0xb9,2,0,0,0,      // EAX marker and ECX
+                 0xf2,0xaa,0xb9,1,0,0,0,0xf3,0xab,0xf4});    // REPNE STOSB; REP STOSD; HLT
+    m.put(0x12000,{0x01,0x23,0x45,0x67,0x89,0xab,0xcd,0xef,0x12,0x34,0x56,0x78});
+    m.put(0x13012,{0x7d});
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x140 && m.cpu.stop_reason==1 && m.reg(1)==0 &&
+          m.reg(6)==0x1200c && m.reg(7)==0x13012,
+          "protected string side exit lost EIP, count or index width");
+    check(m.dword(0x13000)==0x67452301 && m.dword(0x13004)==0xefcdab89 &&
+          m.dword(0x13008)==0x78563412 && m.word(0x1300c)==0x5a5a &&
+          m.dword(0x1300e)==0xc7b6a55a && m.ram[0x13012]==0x7d,
+          "protected string side exit changed the copy, fill or untouched byte");
+}
+
 void protected_debug_registers() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -606,7 +630,8 @@ int main() {
         held_access(false); held_access(true);
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
-        protected_port_io(); protected_debug_registers(); level_through_iret(); stack_flags();
+        protected_port_io(); protected_string_side_exit(); protected_debug_registers();
+        level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
         protected_task_jump(false); protected_task_jump(true);

@@ -270,6 +270,7 @@ module pcp5_uv (
                         read_dst = 1;
                     end
                 end
+                8'hf2,8'hf3: d.len = modrm==8'h66 && !operand_prefix ? 3 : 2;
                 8'h84,8'h85,8'ha8,8'ha9: begin
                     d.op = TEST_OP;
                     d.supported = 1;
