@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Disk-bearing pc386 acceptance inside the managed Kit D25 claim."""
+"""DOS PC smoke and Quake benchmarks inside the managed Kit D25 claim."""
 
 import argparse
 import hashlib
@@ -15,13 +15,15 @@ import tomllib
 
 from de25_conformance import Host, TEXT_KEYS, audio_windows, frame_delta, grab, judge_audio, rgb, tesseract
 from pcxt_game_audio_capture import AudioRecorder
+import de25_quake_benchmark as benchmark
 
 DISKS = {
     "pmode": ("b4be6e29297168abb31ca536829cbd8a42e9fb05093d16793932ea51d72814b3", 260),
     "bench": ("e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c", 80),
 }
-QUAKE_COMMAND = "quake -condebug -nosound -nocdaudio +exec mode0.cfg +timedemo demo1"
-DOS_KEYS = {**TEXT_KEYS, ">": "shift+period", "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
+QUAKE_SOUND_ON = "quake -condebug -nocdaudio +exec mode0.cfg +timedemo demo1"
+QUAKE_COMMAND = QUAKE_SOUND_ON.replace(" -nocdaudio", " -nosound -nocdaudio")
+DOS_KEYS = {**TEXT_KEYS, ";": "semicolon", ">": "shift+period", "+": "shift+equal", "_": "shift+minus", "\\": "backslash"}
 SCORE = re.compile(r"\b969\s+frames\s+(\d+\.\d)\s+seconds\s+(\d+\.\d)\s+fps\b", re.I)
 
 
@@ -34,6 +36,10 @@ def package_model(package, head, slug):
     with tarfile.open(package) as archive:
         descriptor = tomllib.loads(archive.extractfile("manifest.toml").read().decode())
     require(descriptor["build"]["revision"] == head, "pc386 package revision differs from the selected head")
+    if descriptor["core"]["id"] == "fes.pcp5":
+        require(descriptor["target"]["platform"] == "de25_nano" and slug == "fes.pcp5",
+                "pcp5 requires the DE25 pcp5 package and slug")
+        return "pcp5"
     require(descriptor["core"]["id"] == "fes.pc386" and descriptor["target"]["platform"] == "de25_nano",
             "expected a DE25 pc386 package")
     models = set(re.findall(r"\bi?(486sx|486dx)\b", descriptor["core"]["description"].lower()))
@@ -43,8 +49,12 @@ def package_model(package, head, slug):
     return model
 
 
-def preflight(drives, model):
+def preflight(drives, model, pair=False):
     disks = ("pmode", "bench") if model == "486dx" else ("pmode",)
+    if pair:
+        require(model in {"486dx", "pcp5"}, "Quake requires a CPU model with x87")
+        disks = ("bench",)
+        require(shutil.which("mtype"), "Quake readback requires mtools")
     for name in disks:
         digest, cylinders = DISKS[name]
         path = drives / f"{name}.img"
@@ -54,6 +64,23 @@ def preflight(drives, model):
                     f"fixture identity mismatch: {path}")
     for tool in ("ffmpeg", "tesseract"):
         require(shutil.which(tool), f"required capture tool missing: {tool}")
+
+
+def quake_console_ready(text):
+    # The DOS prompt echoes the full launch command, including the marker.
+    # The active Quake console prints the marker as the first word of a line.
+    return any(re.match(r"^benchready(?:$|[^a-z0-9])", "".join(line.lower().split()))
+               for line in text.splitlines())
+
+
+def bound_console_demo(log):
+    marker = re.search(r"(?m)^benchready[ \t]*$", log)
+    command = "]" + benchmark.CONSOLE_DEMO
+    entered = list(re.finditer(r"(?m)^" + re.escape(command) + r"[ \t]*$", log))
+    demos = list(re.finditer(r"(?m)^Playing demo from demo1\.dem\.$", log))
+    scores = list(SCORE.finditer(log))
+    return bool(marker and len(entered) == len(demos) == len(scores) == 1
+                and marker.end() < entered[0].start() < demos[0].start() < scores[0].start())
 
 
 def timedemo_visible(text):
@@ -102,15 +129,16 @@ class Smoke:
         require(rc == 0, f"{args[0]} failed: {output[:400]}")
         return value
 
-    def entry(self, name):
+    def entry(self, name, label=None):
+        label = label or name
         digest, cylinders = DISKS[name]
         disk = self.cli("core-hard-disk-install", str((self.args.drives / f"{name}.img").resolve(strict=True)))
         require(disk.get("media_id") == digest, f"imported {name} differs from its pinned SHA-256")
-        entry = self.cli("core-entry", f"D25 pc386 HIL {name} {self.run_id}", self.package, "hard-disk", digest)
+        entry = self.cli("core-entry", f"D25 pc386 HIL {label} {self.run_id}", self.package, "hard-disk", digest)
         game = entry["game_id"]
         geometry = f"{cylinders}/16/63"
         self.cli("core-disk-geometry", game, self.package, digest, geometry)
-        self.record(f"{name}_disk", {"game_id": game, "sha256": digest, "geometry": geometry})
+        self.record(f"{label}_disk", {"game_id": game, "sha256": digest, "geometry": geometry})
         return game
 
     def keys(self, *tokens):
@@ -120,24 +148,32 @@ class Smoke:
             time.sleep(0.15)
 
     def command(self, command):
-        self.keys(*(DOS_KEYS.get(char, char) for char in command), "enter")
+        self.keys(*(DOS_KEYS.get(char, char) for char in command))
+        enter_time = time.monotonic()
+        self.keys("enter")
         time.sleep(0.5)
+        return enter_time
 
     def frame(self, name):
         path = self.args.out / f"{name}.png"
         require(grab(self.args.video, path), f"HDMI capture failed: {name}")
         return path
 
-    def wait_for(self, name, read, seconds):
+    def wait_for(self, name, read, seconds, *, timestamp=False):
         deadline = time.monotonic() + seconds
-        for attempt in range(1, 100):
+        attempt = 0
+        while time.monotonic() < deadline:
+            attempt += 1
             frame = self.frame(f"{name}-{attempt:02d}")
+            captured_by = time.monotonic()
             result = read(frame)
             if result:
+                if timestamp:
+                    result["captured_by_monotonic"] = captured_by
                 return {**result, "frame": frame.name}
             if time.monotonic() >= deadline:
                 break
-            time.sleep(3)
+            time.sleep(0.1 if timestamp else 3)
         raise RuntimeError(f"HDMI evidence timed out: {name}")
 
     def boot(self, game, name):
@@ -201,19 +237,99 @@ class Smoke:
         require(audio_ok, f"Doom HDMI audio not detected: {audio_note}")
         self.record("doom_e1m1", {"before": before.name, "after": after.name, "frame_delta": delta, "audio": audio_note})
 
-    def quake(self):
-        game = self.entry("bench")
-        self.boot(game, "quake_freedos")
+    def sample_quake_audio(self, prefix, delay):
+        # The sample opens during the demo, well before its completion on
+        # both the control and 20 FPS candidate. Each arm owns a fresh WAV.
+        time.sleep(delay)
+        audio_dir = self.args.out / prefix
+        audio_dir.mkdir()
+        recorder = AudioRecorder(audio_dir, "D25")
+        recorder.start()
+        try:
+            before = self.frame(f"{prefix}-demo-before")
+            time.sleep(8)
+            after = self.frame(f"{prefix}-demo-after")
+        finally:
+            recorder.stop()
+        movement = frame_delta(rgb(before), rgb(after))
+        require(movement is not None and movement >= 0.008, "Quake demo frames did not change")
+        windows = audio_windows(recorder.path)
+        require(len(windows) >= 60, "Quake audio sample too short")
+        loud = sum(rms >= 450 for rms, _ in windows)
+        self.record(f"{prefix}_audio", {"wav": str(recorder.path.relative_to(self.args.out)),
+                    "windows": len(windows), "loud_windows": loud, "frame_delta": movement})
+        return loud
+
+    def record_quake_arm(self, prefix, game, command, wall_upper, loud, sound_on, clock_start, console_timing):
+        clock_end = self.command("time /t > clockb.log")
+        self.stop(f"{prefix}_stop")
+        core = "fes.pcp5" if self.receipt["model"] == "pcp5" else "fes.pc386"
+        logs, delta = benchmark.saved_logs(self.args.drives / "bench.img", DISKS["bench"][0], core, game)
+        raw, first_clock, last_clock = logs
+        for suffix, data in (("clock-a", first_clock), ("clock-b", last_clock)):
+            (self.args.out / f"{prefix}-{suffix}.log").write_bytes(data)
+        (self.args.out / f"{prefix}-qconsole.log").write_bytes(raw)
+        log = raw.decode("latin-1").replace("\r", "")
+        score = timedemo_result(log)
+        require(score and len(SCORE.findall(log)) == 1 and "Playing demo from demo1.dem." in log,
+                "saved Quake log lacks a unique completed demo1 and its queried video mode")
+        require(score["seconds"] <= wall_upper + 1, "guest demo lasted longer than host launch-to-result")
+        extra = {}
+        if console_timing:
+            require(bound_console_demo(log), "saved log did not bind the full-screen timedemo to the ready console")
+            extra["host_timedemo_upper_seconds"] = wall_upper
+            extra["guest_console_command"] = benchmark.CONSOLE_DEMO
+        else:
+            extra["host_launch_to_result_upper_bound_seconds"] = wall_upper
+        if sound_on:
+            extra["soundinfo"] = benchmark.sound_info(log)
+            require(loud >= 3, "Quake sound enabled but no sustained HDMI game audio was recorded")
+        else:
+            require(loud == 0, "Quake -nosound control produced HDMI audio")
+        self.record(f"{prefix}_demo1", {**score, **extra, "command": command, "game_id": game, "loud_windows": loud,
+                    "log_sha256": benchmark.digest(raw), "delta_sha256": delta,
+                    "clock_calibration": benchmark.clock_calibration(first_clock, last_clock, clock_end - clock_start)})
+
+    def quake(self, arm=None, trial=""):
+        prefix = f"quake_{arm}{trial}" if arm else "quake"
+        game = self.entry("bench", prefix if arm else None)
+        self.boot(game, f"{prefix}_freedos")
         self.command("cd marks")
         self.command("cd quakes")
-        self.command(QUAKE_COMMAND)
-        time.sleep(95)
+        command = QUAKE_SOUND_ON if arm == "sound_on" else QUAKE_COMMAND
+        if arm:
+            clock_start = self.command("time /t > clocka.log")
+        console_timing = bool(arm) and (self.args.console_timing or self.receipt["model"] == "pcp5")
+        if console_timing:
+            # Load the unmodified engine and establish an active local server
+            # before starting the independent host timer at the Enter key.
+            command = command.removesuffix(" +timedemo demo1") + " +map start +toggleconsole +echo benchready"
+            self.command(command)
+            def ready(frame):
+                text = tesseract(frame, 6).lower()
+                return {"ready": True} if quake_console_ready(text) else None
+            self.record(f"{prefix}_ready", self.wait_for(f"{prefix}-ready", ready, 90))
+            # DOS Quake leaves a manually opened console covering the game
+            # unless it is closed before playdemo starts.
+            launch_time = self.command(benchmark.CONSOLE_DEMO)
+        else:
+            launch_time = self.command(command)
+        if arm:
+            loud = self.sample_quake_audio(prefix, 4 if console_timing else 16)
+        else:
+            time.sleep(95)
 
         def complete(frame):
             screen = tesseract(frame, 6)
+            if not timedemo_visible(screen) and arm:
+                screen = read_region(frame, "crop=iw*0.85:ih*0.62:iw*0.07:0,scale=1280:-1", 6)
             return {"timedemo_complete": True} if timedemo_visible(screen) else None
 
-        self.record("quake_console", self.wait_for("quake-console", complete, 210))
+        completion = self.wait_for(f"{prefix}-console", complete, 210, timestamp=console_timing)
+        self.record(f"{prefix}_console", completion)
+        wall_upper = completion.get("captured_by_monotonic", time.monotonic()) - launch_time
+        if arm == "sound_on":
+            self.command("soundinfo")
         self.command("vid_describecurrentmode")
         self.command("quit")
         # DOS Quake shows a confirmation menu when a demo has been playing.
@@ -228,7 +344,10 @@ class Smoke:
                 return {"prompt": "C:\\MARKS\\QUAKES>"}
             return None
 
-        self.record("quake_return_to_dos", self.wait_for("quake-return-to-dos", dos_prompt, 35))
+        self.record(f"{prefix}_return_to_dos", self.wait_for(f"{prefix}-return-to-dos", dos_prompt, 35))
+        if arm:
+            self.record_quake_arm(prefix, game, command, wall_upper, loud, arm == "sound_on", clock_start, console_timing)
+            return
         self.command("cls")
         self.command(r"type id1\qconsole.log")
 
@@ -244,6 +363,17 @@ class Smoke:
     def run(self, model):
         installed = self.cli("core-install", str(self.args.package))
         require(installed.get("package_id") == self.package, "installed pc386 package ID mismatch")
+        if self.args.quake_pair or model == "pcp5":
+            self.record("quake_fixture", benchmark.fixture_inputs(self.args.drives / "bench.img"))
+            self.quake("sound_off")
+            self.quake("sound_on")
+            if model == "pcp5" and not self.args.quake_pair:
+                self.quake("sound_on", "_repeat")
+                checks = self.receipt["checks"]
+                passed = benchmark.met_target([checks["quake_sound_on_demo1"], checks["quake_sound_on_repeat_demo1"]])
+                self.record("quake_20fps", {"pass": passed, "required_sound_on_runs": 2, "min_fps": 20})
+                require(passed, "20 FPS requires two independently timed sound-on runs of 969 frames in at most 48.45 seconds")
+            return
         game = self.entry("pmode")
         self.boot(game, "freedos")
         marker = str(secrets.randbelow(89999999) + 10000000)
@@ -266,6 +396,9 @@ class Smoke:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preflight", action="store_true")
+    parser.add_argument("--quake-pair", action="store_true", help="measure DOS Quake with and without game audio")
+    parser.add_argument("--console-timing", action="store_true",
+                        help="cross-check fresh Quake console Enter to captured score on a DX control")
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--slug", required=True)
@@ -277,14 +410,22 @@ def main():
     parser.add_argument("--video", default="/dev/v4l/by-id/fes-ms2109-hil")
     args = parser.parse_args()
     model = package_model(args.package, args.head, args.slug)
+    if args.console_timing and not args.quake_pair and model != "pcp5":
+        parser.error("--console-timing requires --quake-pair on the DX control")
+    if args.quake_pair and model == "486sx":
+        parser.error("Quake requires an x87 CPU model")
     if args.preflight:
-        preflight(args.drives, model)
+        preflight(args.drives, model, args.quake_pair or model == "pcp5")
         print(f"pinned DE25 {model} fixtures verified")
         return 0
     if not (args.api and args.fogcast and args.out and args.target_id):
         parser.error("execution requires --api, --fogcast, --target-id and --out")
     receipt = {"kit": "D25", "head": args.head, "package_id": args.package.stem,
                "model": model, "checks": {}, "pass": False}
+    if args.quake_pair or model == "pcp5":
+        receipt["benchmark_mode"] = "sound_on_20fps_gate" if model == "pcp5" and not args.quake_pair else "measurement"
+        with args.package.open("rb") as stream:
+            receipt["package_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     smoke = Smoke(args, receipt)
     try:
         smoke.run(model)

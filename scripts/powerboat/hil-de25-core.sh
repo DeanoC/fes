@@ -89,12 +89,15 @@ N_PKGS=${#PKGS[@]}
 # Preflight the disk fixtures and prepare any generic package smoke before the claim.
 PC386_SMOKE="$FES_SOURCE/scripts/de25_pc386_smoke.py"
 PC386_DRIVES=${FES_DE25_PC386_DRIVES:-/home/deano/fes-drives/pc386/by-name}
+PC_QUAKE_ARGS=()
+if [ "${FES_DE25_QUAKE_PAIR:-0}" = 1 ]; then PC_QUAKE_ARGS=(--quake-pair); fi
+if [ "${FES_DE25_QUAKE_CONSOLE_TIMING:-0}" = 1 ]; then PC_QUAKE_ARGS+=(--console-timing); fi
 NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
   case "${CORE_IDS[$i]}" in
     fes.menu) ;;
-    fes.pc386)
-      if ! python3 "$PC386_SMOKE" --preflight --drives "$PC386_DRIVES" --head "$HEAD" \
+    fes.pc386|fes.pcp5)
+      if ! python3 "$PC386_SMOKE" "${PC_QUAKE_ARGS[@]}" --preflight --drives "$PC386_DRIVES" --head "$HEAD" \
         --package "${PKGS[$i]}" --slug "${SLUGS[$i]}" >>"$D/logs/pc386-preflight.log" 2>&1; then
         echo NOTSTARTED > "$D/verdict"
         echo "DE25 pc386 fixtures or package failed preflight"
@@ -358,8 +361,8 @@ for i in "${!PKGS[@]}"; do
     C_PR="$PR" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
       timeout 1800 python3 "$MENU_SMOKE" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
-  elif [ "$CORE_ID" = fes.pc386 ]; then
-    OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
+  elif [[ "$CORE_ID" = fes.pc386 || "$CORE_ID" = fes.pcp5 ]]; then
+    OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" "${PC_QUAKE_ARGS[@]}" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
       --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
       --drives "$PC386_DRIVES" --out "$OUT" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
