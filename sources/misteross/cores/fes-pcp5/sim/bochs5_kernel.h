@@ -99,6 +99,75 @@ void kernel_case(Oracle &ref,Memory &bus,const KernelCase &k) {
     }
 }
 
+struct KernelDataCounts { unsigned movx=0, limits=0, stack=0, stack_limits=0; };
+
+KernelDataCounts kernel_data_helpers(Oracle &ref,Memory &bus) {
+    KernelDataCounts c;
+    Bytes start;
+    for (unsigned i:{0u,2u,3u,4u,5u}) {
+        const std::array<unsigned,6> seg={0x3100,0xf000,0x2000,0x1800,0x4000,0x5100};
+        start.insert(start.end(),{0xb8,uint8_t(seg[i]),uint8_t(seg[i]>>8),0x8e,uint8_t(0xc0+i*8)});
+    }
+    start.insert(start.end(),{0xb0,0,0x3c,1});
+    for (unsigned opcode:{0xb6u,0xb7u,0xbeu,0xbfu}) for (bool wide:{false,true}) {
+        const bool word=opcode&1;
+        auto emit=[&](Bytes &code,unsigned mod,unsigned dst,unsigned rm,unsigned seg=0,unsigned disp=0x780e) {
+            if (seg) code.push_back(seg);
+            if (wide) code.push_back(0x66);
+            code.insert(code.end(),{0x0f,uint8_t(opcode),uint8_t((mod<<6)|(dst<<3)|rm)});
+            if ((mod==0 && rm==6) || mod==2) code.insert(code.end(),{uint8_t(disp),uint8_t(disp>>8)});
+            if (mod==1) code.push_back(0xdc);
+        };
+        for (unsigned dst=0;dst<8;++dst) {
+            HelperCase h; h.code=start;
+            for (unsigned rm=0;rm<8;++rm) for (unsigned bits:{0x0u,0x7fu,0x80u,0xffu,0x7fffu,0x8000u,0xffffu}) {
+                unsigned src=word ? rm : rm%4;
+                mov32(h.code,dst,0x79ecbe8d);
+                uint32_t old=0x9d410000 | (word ? bits : rm<4 ? 0x5500|(bits&255) : 0x55|((bits&255)<<8));
+                mov32(h.code,src,old);
+                emit(h.code,3,dst,rm); ++c.movx;
+            }
+            h.stop=h.code.size(); run_helper(ref,bus,h);
+        }
+        for (unsigned seg:{0u,0x26u,0x2eu,0x36u,0x3eu,0x64u,0x65u}) {
+            HelperCase h; h.code=start;
+            mov32(h.code,REG_EBX,0x21f97039); mov32(h.code,REG_EBP,0x17775c02);
+            mov32(h.code,REG_ESI,0x850c1a1f); mov32(h.code,REG_EDI,0x44b303ca);
+            for (unsigned mod=0;mod<3;++mod) for (unsigned rm=0;rm<8;++rm) {
+                emit(h.code,mod,REG_ECX,rm,seg); ++c.movx;
+            }
+            h.stop=h.code.size(); run_helper(ref,bus,h);
+            HelperCase f; f.code=start;
+            if (word) { f.stop=f.code.size(); f.fault=seg==0x36 ? 12 : 13; ++c.limits; }
+            emit(f.code,0,REG_ECX,6,seg,65535);
+            if (!word) { f.stop=f.code.size(); ++c.movx; }
+            run_helper(ref,bus,f);
+        }
+    }
+    auto segment_stack=[](Bytes &code,unsigned seg,bool pop,bool wide) {
+        if (wide) code.push_back(0x66);
+        if (seg<4) code.push_back(6+seg*8+pop);
+        else code.insert(code.end(),{0x0f,uint8_t(0xa0+(seg-4)*8+pop)});
+    };
+    for (bool wide:{false,true}) for (unsigned src=0;src<6;++src) {
+        for (unsigned dst:{0u,2u,3u,4u,5u}) {
+            for (unsigned sp:{0u,4u,0x7311u,0xfffeu}) {
+                HelperCase h; h.code=start; mov32(h.code,REG_ESP,0xab7c0000|sp);
+                segment_stack(h.code,src,false,wide); segment_stack(h.code,dst,true,wide);
+                h.code.insert(h.code.end(),{0x8c,uint8_t(0xc0+8*dst+REG_EDX)});
+                h.stop=h.code.size(); run_helper(ref,bus,h); ++c.stack;
+            }
+        }
+        for (bool pop:{false,true}) {
+            if (pop && src==1) continue;
+            HelperCase f; f.code=start; mov32(f.code,REG_ESP,0x4aa00000|(pop ? 65535 : wide ? 3 : 1));
+            f.stop=f.code.size(); f.fault=12; segment_stack(f.code,src,pop,wide);
+            run_helper(ref,bus,f); ++c.stack_limits;
+        }
+    }
+    return c;
+}
+
 void kernel_helpers(Oracle &ref,Memory &bus) {
     unsigned far=0,load=0,faults=0,overrides=0;
     auto test=[&](const KernelCase &k) {
@@ -142,5 +211,11 @@ void kernel_helpers(Oracle &ref,Memory &bus) {
     for (unsigned dest:{1u,6u,7u}) for (unsigned mod:{0u,3u}) {
         KernelCase k; k.far=false; k.dest=dest; k.mod=mod; k.fault=6; test(k);
     }
-    std::printf("{\"status\":\"pass\",\"far_jumps\":%u,\"selector_loads\":%u,\"faults\":%u,\"address_size_stops\":%u}\n",far,load,faults,overrides);
+    auto data=kernel_data_helpers(ref,bus);
+    auto frame=kernel_frames(ref,bus);
+    std::printf("{\"status\":\"pass\",\"far_jumps\":%u,\"selector_loads\":%u,\"faults\":%u,\"address_size_stops\":%u,"
+                "\"movx\":%u,\"movx_faults\":%u,\"selector_stack_pairs\":%u,\"selector_stack_faults\":%u,"
+                "\"enter_leave\":%u,\"standalone_leave\":%u,\"frame_faults\":%u,\"nested_stops\":%u,\"ah_flag_transfers\":%u}\n",
+                far,load,faults,overrides,data.movx,data.limits,data.stack,data.stack_limits,
+                frame.pairs,frame.leaves,frame.faults,frame.nested,frame.flags);
 }

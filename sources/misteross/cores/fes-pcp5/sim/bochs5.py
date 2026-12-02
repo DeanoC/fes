@@ -223,7 +223,7 @@ def main() -> None:
         receipt['bios_sha256'] = digest(rom)
         receipt['vgabios_sha256'] = digest(vga)
     elif at_test:
-        for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h', 'bochs5_memory_alu.h', 'bochs5_kernel.h'):
+        for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h', 'bochs5_memory_alu.h', 'bochs5_kernel.h', 'bochs5_frame_helpers.h'):
             receipt['test_sha256'][header] = digest(HERE/header)
     elif not (args.fp32 or args.compare):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')

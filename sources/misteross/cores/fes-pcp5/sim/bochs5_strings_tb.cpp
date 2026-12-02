@@ -477,6 +477,7 @@ void string_io_suite(Oracle &ref,Memory &bus) {
 #include "bochs5_bios_helpers.h"
 #include "bochs5_divide_cases.h"
 #include "bochs5_memory_alu.h"
+#include "bochs5_frame_helpers.h"
 #include "bochs5_kernel.h"
 } // namespace
 
