@@ -17,7 +17,8 @@ Run these from `sources/misteross`. The first command needs a C++ compiler, make
 ```sh
 make sim-fes-pcp5
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--download
-make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--download --boot'
+make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--download --boot --boot-disk'
+make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--kernel
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--fp32
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--compare
 make -C cores/fes-pcp5 quake-span quake-at-span QUAKE_EXE=/path/to/QUAKE.EXE
@@ -38,9 +39,9 @@ The `quake-at-span` target includes the AT address translation and RAM arbitrati
 
 At `e909c70714`, the VGA bridge sends a 32-bit aligned write as one request. Byte and word writes retain their lane enables, and accesses spanning two words preserve byte order. A mode 13h host simulation compared mixed-width transfers against byte-sequenced Bochs VGA. All 256 KiB of video RAM and all pixels of the logical 320×200 image matched. Scanout recorded one underflow during mode programming, then zero additional underflows and zero dropped frames during the comparison.
 
-The machine simulator uses the existing PC system testbench to deliver a disk via the managed mailbox and run firmware on the real DE25 AT RTL. A CPU stop exits unsuccessfully and reports its PC. At commit `0f09350b50`, the locked FreeDOS image passed mailbox CRC, the BIOS passed POST 77 and validated all 32 KiB of the VGA option ROM. The firmware entered the ROM, installed INT 10h and called its video handler. At that revision the simulation executed the BIOS text-screen clear and stopped on the indirect near jump `JMP WORD PTR CS:[BX+384Ch]` at C000:3847 after 515,872 retirements. The differential host probe runs the production VGA RTL against a separate Bochs standard VGA instance. Both execute the locked ROM’s indexed port writes. Every CPU aperture byte and all 256 KiB of physical VGA planes are checked independently. The ROM fills B800:0000 with 32,768 bytes of 0720h text cells and reaches the font copy at C000:68E0. A second guest checks text readback and the write-protected option ROM signature. The repository carries the executable hash, test harness and input recipes. The game executables and disk stay with the benchmark owner.
+The machine simulator delivers the locked FreeDOS disk through the managed mailbox and executes the original system BIOS, VGA option ROM, MBR, FAT16 partition loader and kernel on the lean AT motherboard. Its independent Pentium oracle matched 4,512,754 instructions through kernel relocation, including all 68,386 bytes of `KERNEL.SYS` in guest RAM. The VGA differential probe separately compares all 256 KiB of physical planes with Bochs and checks the write-protected option ROM signature. [Inputs and boot checkpoints](../../../../docs/validation/2026-12-02-pcp5-boot-reference/summary.md)
 
-The optional `--clock bringup` profile runs the simulated motherboard at 61.437908 MHz and derives the guest device timing from that clock. Select `--clock performance` for the 111.904762 MHz target. The FPS acceptance uses whole timedemos on the board.
+Select `--clock bringup` for the 61.437908 MHz motherboard or `--clock performance` for the 111.904762 MHz target. At 61.437908 MHz, revision `64dd21ffb6` displayed the FreeDOS build-2046 kernel banner, then stopped on `RET 2` at `8FD3:C717`. The current scalar instruction boundary is visible as a nonzero simulator exit. A complete 20 FPS timedemo at the bring-up clock would allow about 3.07 million machine clocks per frame. Hardware acceptance uses the measured whole-demo score.
 
 ## Remaining game milestones
 

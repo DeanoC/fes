@@ -22,3 +22,7 @@ Starting at reset with zeroed RAM, the P5 executes the system BIOS and VGA optio
 | Relocated kernel at 8FD3:997D | 4,512,754 | 857 further matched retirements following the kernel entry |
 
 The ATA controller read 237 sectors across 15,168 eight-byte transfers. The backing rejects writes and out-of-range requests. Both boot sectors and the kernel reached RAM through guest instructions. The run ends at the transfer to the relocated kernel. FreeDOS command execution, DPMI and Quake on the P5 remain separate milestones. [RTL, media, oracle and per-sector receipt](ata-kernel.json)
+
+## FreeDOS kernel banner at the bring-up clock
+
+At `64dd21ffb6`, the full P5 motherboard ran with a 61.437908 MHz machine clock and the locked FreeDOS disk. Verilator 5.054 reached the build-2046 kernel banner in VGA text memory. After 4,647,496 retirements, execution stopped at the unsupported `RET 2` at `8FD3:C717`. The simulation recorded 22 displayed frames, with zero capture drops or underflows at scanout, presentation and the video plane. The simulator returns exit 1 at this instruction boundary. FreeCOM has yet to start. [Whole-board simulation receipt](bringup-banner.json)
