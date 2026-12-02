@@ -27,9 +27,8 @@ class QMPTests(unittest.TestCase):
         serial.setblocking(False)
         guest = HOST.Guest.__new__(HOST.Guest)
         guest.qmp, guest.serial = qmp, serial
+        guest.qmp_ready = True
         qmp.settimeout(5)
-        guest.qmp_stream = qmp.makefile("rwb", buffering=0)
-        self.addCleanup(guest.qmp_stream.close)
         guest.qmp_buffer, guest.log = bytearray(), bytearray()
         guest.console = io.BytesIO()
         payload = b"guest UART output\n" * 32768
@@ -54,6 +53,72 @@ class QMPTests(unittest.TestCase):
         while len(guest.log) < len(payload) and time.monotonic() < deadline:
             guest.pump(0.01)
         self.assertEqual(bytes(guest.log), payload)
+
+    def _make_guest(self):
+        qmp, qmp_peer = socket.socketpair()
+        serial, serial_peer = socket.socketpair()
+        self.addCleanup(qmp.close)
+        self.addCleanup(qmp_peer.close)
+        self.addCleanup(serial.close)
+        self.addCleanup(serial_peer.close)
+        serial.setblocking(False)
+        qmp.settimeout(5)
+        guest = HOST.Guest.__new__(HOST.Guest)
+        guest.qmp, guest.serial = qmp, serial
+        guest.qmp_ready = False
+        guest.qmp_buffer, guest.log = bytearray(), bytearray()
+        guest.console = io.BytesIO()
+        return guest, qmp_peer, serial_peer
+
+    def test_greeting_skips_pre_greeting_event_and_retains_trailing_reply(self):
+        guest, qmp_peer, _ = self._make_guest()
+        qmp_peer.sendall(
+            b'{"event":"NIC_RX_FILTER_CHANGED","data":{}}\n'
+            b'{"QMP":{"version":{"qemu":{"major":9}}}}\n'
+            b'{"return":{}}\n'
+        )
+        greeting = guest._read_qmp_greeting(timeout=2)
+        self.assertIn("QMP", greeting)
+        self.assertEqual(guest.execute("qmp_capabilities"), {})
+        self.assertIn(b'"execute": "qmp_capabilities"', qmp_peer.recv(4096))
+
+    def test_greeting_pumps_serial_under_backpressure_and_chunks(self):
+        guest, qmp_peer, serial_peer = self._make_guest()
+        serial_peer.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        serial_peer.settimeout(4)
+        payload = b"boot UART log\n" * 32768
+        failures = []
+
+        def peer():
+            try:
+                qmp_peer.sendall(b'{"QM')
+                serial_peer.sendall(payload)
+                qmp_peer.sendall(b'P":{"version":{}}}\n')
+            except Exception as exc:
+                failures.append(exc)
+
+        worker = threading.Thread(target=peer, daemon=True)
+        worker.start()
+        greeting = guest._read_qmp_greeting(timeout=4)
+        worker.join(1)
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(failures)
+        self.assertIn("QMP", greeting)
+        deadline = time.monotonic() + 1
+        while len(guest.log) < len(payload) and time.monotonic() < deadline:
+            guest.pump(0.01)
+        self.assertEqual(bytes(guest.log), payload)
+
+    def test_greeting_fails_closed_on_eof_or_unexpected_json(self):
+        guest, qmp_peer, _ = self._make_guest()
+        qmp_peer.close()
+        with self.assertRaisesRegex(RuntimeError, "QMP disconnected before greeting"):
+            guest._read_qmp_greeting(timeout=2)
+
+        guest2, qmp_peer2, _ = self._make_guest()
+        qmp_peer2.sendall(b'{"return":{}}\n')
+        with self.assertRaisesRegex(RuntimeError, "unexpected QMP greeting"):
+            guest2._read_qmp_greeting(timeout=2)
 
 
 if __name__ == "__main__":
