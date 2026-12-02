@@ -1055,14 +1055,14 @@ Capabilities NativeHardware::capabilities() const
 	// The protocol requires capabilities in ascending order.
 	if (gameboy_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-gameboy-v1");
+	if (megacd_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-megacd-v1");
 	if (megadrive_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-megadrive-v1");
 	if (nes_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-nes-v1");
 	if (pce_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-pce-v1");
-	if (megacd_driver_ && HpsDdrAvailable())
-		result.programming_profiles.push_back("mister-megacd-v1");
 	if (sms_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-sms-v1");
 	if (snes_driver_ && HpsDdrAvailable())
