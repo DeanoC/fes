@@ -70,7 +70,7 @@ class Comparison {
     Vpcp5_exec d;
     unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
-    unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0;
+    unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0, double_stores = 0;
 
     Comparison() {
         require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
@@ -167,6 +167,43 @@ class Comparison {
                 std::memcmp(&mem.ram.data()[address],value,10)==0 && d.fp_status==state.status,
                 "extended store differs from Pentium");
         ++extended_stores;
+    }
+
+    void double_store(X87Register source, unsigned cw, bool pop) {
+        prepare(cw);
+        both({0xd9,0xe8});
+        auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
+        v[0] = uint32_t(source.significand);
+        v[1] = uint32_t(source.significand >> 32);
+        v[2] = source.sign_exponent;
+        ref->set_x87_register(7, source);
+        tick(d);
+        constexpr uint16_t address=0x4ffd;
+        const Bytes store = {0xdd,uint8_t(pop?0x1d:0x15),uint8_t(address),uint8_t(address>>8),0,0};
+        const auto initial_status = d.fp_status;
+        const auto pc = d.pc;
+        uint32_t value[2];
+        present(d,store);
+        for (unsigned i=0;i<2;i++) {
+            d.mem_ready=0;
+            tick(d);
+            require(d.mem_valid && d.mem_write && d.mem_addr==address+4*i && d.mem_be==15 &&
+                    d.mem_span==(i==0?8:0) && !d.retire_count && d.fp_status==initial_status &&
+                    d.fp_st0_valid && d.pc==pc, "double store port");
+            value[i]=d.mem_wdata;
+            d.mem_ready=1;
+            tick(d);
+            if (i==0) present(d,{});
+        }
+        require(d.retire_count==1 && !d.stopped && d.pc==pc+store.size(), "double store retirement");
+        present(d,{});
+        tick(d);
+        require(step(store).retired,"oracle double store");
+        const auto state=ref->x87_state();
+        if (std::memcmp(&mem.ram.data()[address],value,8)!=0 || d.fp_status!=state.status ||
+            bool(d.fp_st0_valid)==pop)
+            error(source,cw,pop,"double store mismatch",d.fp_status,state.status);
+        ++double_stores;
     }
 
     void round_to_integer(X87Register source, unsigned cw, bool empty = false) {
@@ -449,6 +486,15 @@ int main() try {
     for (auto exponent : exponents)
         for (auto sig : mantissas)
             test.extended_store({sig,exponent},false);
+    for (unsigned rc=0;rc<4;++rc) {
+        const unsigned cw=0x037f|(rc<<10);
+        for (auto exponent : {0, 15307, 15308, 15359, 15360, 15361, 16383, 17406, 17407, 0x7fff})
+            for (auto sig : {0ull,1ull,0x8000000000000000ull,0x8000000000000400ull,
+                             0xfffffffffffff400ull,0xfffffffffffffc00ull,0xffffffffffffffffull})
+                for (auto sign : {0,0x8000})
+                    for (bool pop : {false,true})
+                        test.double_store({sig,uint16_t(exponent|sign)},cw,pop);
+    }
     require(test.underflow && test.overflow && test.increment && test.invalid && test.raised_sf &&
                 test.faults,
             "missing flag or fault coverage");
@@ -457,7 +503,7 @@ int main() try {
               << ",\"invalid\":" << test.invalid << ",\"stack_faults\":" << test.raised_sf
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
               << ",\"forwarded_stores\":" << test.forwarded_stores
-              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << "}\n";
+              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << "}\n";
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

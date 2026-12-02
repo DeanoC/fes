@@ -21,7 +21,7 @@ module pcp5_fp (
     import fes_x87_pkg::*;
     typedef enum logic [3:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
-        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL32, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80
+        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80
     } action_t;
     action_t action;
     op_t operation;
@@ -87,7 +87,7 @@ module pcp5_fp (
                 if (memory) begin
                     case (modrm[5:3])
                         0: action = LOAD;
-                        2, 3: begin action = STORE_REAL32; pop = modrm[3]; end
+                        2, 3: begin action = STORE_REAL; pop = modrm[3]; end
                         5: action = LOAD_CONTROL;
                         7: action = STORE_CONTROL;
                         default: ;
@@ -128,6 +128,11 @@ module pcp5_fp (
             end
             8'hdd: begin
                 if (memory && modrm[5:3] == 0) begin action = LOAD; format = REAL64; end
+                if (memory && (modrm[5:3] inside {3'd2,3'd3})) begin
+                    action = STORE_REAL;
+                    format = REAL64;
+                    pop = modrm[3];
+                end
                 if (memory && modrm[5:3] == 7) action = STORE_STATUS;
                 if (!memory && modrm[5:4] == 2'b01) begin // FST/FSTP ST(i)
                     action = STORE_REGISTER;
@@ -290,55 +295,23 @@ module pcp5_fp (
         end
     end
 
-    // FST(P) m32real rounds extended ST(0) directly to 24 significand
-    // bits under RC. PC controls arithmetic operations, not this narrowing.
+    // The FST/FSTP store rounds to the destination format under RC.
+    // The executive precision-control setting affects arithmetic only.
     logic [31:0] real32_result;
-    logic [6:0] real32_flags;
-    logic real32_increment;
-    always_comb begin
-        logic [14:0] exponent;
-        logic [25:0] aligned;
-        logic [4:0] shift;
-        logic [7:0] biased;
-        logic subnormal, discarded_bits, directed_up, overflow_to_inf, tiny;
-        exponent = arg0[78:64];
-        subnormal = exponent < 15'd16257; // 16383 - 126
-        biased = subnormal ? 8'd0 : 8'(exponent - 15'd16256);
-        shift = !subnormal ? 5'd0 : exponent < 15'd16233 ? 5'd25 : 5'(15'd16257 - exponent);
-        // Keep the implicit bit, 23 fraction bits, guard and sticky. Each
-        // mux stage jams all shifted-out bits into the retained sticky bit.
-        aligned = {arg0[63:39], |arg0[38:0]};
-        for (int k = 0; k < 5; k++)
-            if (shift[k]) aligned = (aligned >> (1 << k)) |
-                26'(|(aligned & ((26'd1 << (1 << k)) - 1'b1)));
-        discarded_bits = |aligned[1:0];
-        directed_up = (control_word[11:10] == 1 && arg0[79]) ||
-                      (control_word[11:10] == 2 && !arg0[79]);
-        overflow_to_inf = directed_up || control_word[11:10] == 0;
-        real32_increment = control_word[11:10] == 0 ? aligned[1] && (aligned[0] || aligned[2]) :
-                                                      directed_up && discarded_bits;
-        real32_result[31] = arg0[79];
-        real32_result[30:0] = {biased,aligned[24:2]} + 31'(real32_increment);
-        // Tininess is tested after rounding at the target precision with an
-        // unbounded exponent. This matters next to the least normal value.
-        tiny = subnormal && !(exponent == 15'd16256 && (&arg0[63:40]) &&
-               (control_word[11:10] == 0 ? arg0[39] : directed_up && (|arg0[39:0])));
-        real32_flags = {1'b0,discarded_bits,tiny && discarded_bits,4'b0};
-        if (!valid[src0] || is_unsupported(arg0)) begin
-            real32_result = 32'hffc00000;
-            real32_flags = {!valid[src0],6'd1};
-            real32_increment = 0;
-        end else if (exponent == 15'h7fff) begin
-            real32_result = {arg0[79],8'hff,is_nan(arg0),arg0[61:40]};
-            real32_flags = {6'b0,is_snan(arg0)};
-            real32_increment = 0;
-        end else if (exponent > 15'd16510 ||
-                     (exponent == 15'd16510 && (&arg0[63:40]) && real32_increment)) begin
-            real32_result = {arg0[79],overflow_to_inf ? 31'h7f800000 : 31'h7f7fffff};
-            real32_flags = 7'h28; // masked overflow also raises precision
-            real32_increment = overflow_to_inf;
-        end
-    end
+    logic [63:0] real64_result;
+    logic [6:0] real32_flags, real64_flags;
+    logic real32_increment, real64_increment;
+    pcp5_narrow_real #(.EXP_BITS(8),.FRAC_BITS(23)) narrow32 (
+        .value(arg0),.valid(valid[src0]),.round_control(control_word[11:10]),
+        .stored(real32_result),.flags(real32_flags),.incremented(real32_increment)
+    );
+    pcp5_narrow_real #(.EXP_BITS(11),.FRAC_BITS(52)) narrow64 (
+        .value(arg0),.valid(valid[src0]),.round_control(control_word[11:10]),
+        .stored(real64_result),.flags(real64_flags),.incremented(real64_increment)
+    );
+    wire wide_real_store = format == REAL64;
+    wire [6:0] real_store_flags = wide_real_store ? real64_flags : real32_flags;
+    wire real_store_increment = wide_real_store ? real64_increment : real32_increment;
 
     wire empty_copy = action == STORE_REGISTER && !valid[src0];
     wire empty_compare = compare_op && !memory && (!valid[src0] || !valid[srci]);
@@ -366,12 +339,13 @@ module pcp5_fp (
                          (memory || operation == OP_SQRT || available(srci)));
                 if (memory) mem_be = format == INT16 ? 4'h3 : 4'hf;
             end
-            STORE_INT, STORE_REAL32: begin
-                supported = (action == STORE_REAL32 || valid[src0]) && (&control_word[5:0]);
+            STORE_INT, STORE_REAL: begin
+                supported = (action == STORE_REAL || valid[src0]) && (&control_word[5:0]);
                 ready &= !valid[src0] || available(src0);
                 mem_be = 4'hf;
                 mem_store = 1;
-                mem_wdata = action == STORE_REAL32 ? real32_result : int_result;
+                mem_wdata = action == STORE_INT ? int_result : wide_real_store ? real64_result[31:0] : real32_result;
+                if (wide_real_store) mem_upper_wdata = {16'd0,real64_result[63:32]};
             end
             STORE_REAL80: begin
                 supported = &control_word[5:0];
@@ -446,13 +420,13 @@ module pcp5_fp (
                 done[tail] <= action != ARITH || empty_compare;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 if (empty_compare) cc[tail] <= 3'b111;
-                flags[tail] <= empty_compare || empty_copy || empty_extended_store ? 7'h41 : action == STORE_REAL32 ? real32_flags :
+                flags[tail] <= empty_compare || empty_copy || empty_extended_store ? 7'h41 : action == STORE_REAL ? real_store_flags :
                                action == ROUND_INTEGER ? integral_flags :
                                {1'b0, action == STORE_INT ? int_flags :
                                       action == LOAD && memory ? operand_flags : 6'b0};
                 writes_cc[tail] <= compare_op;
-                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL32,STORE_REGISTER,ROUND_INTEGER,STORE_REAL80};
-                increments[tail] <= action == STORE_REAL32 ? real32_increment :
+                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,STORE_REGISTER,ROUND_INTEGER,STORE_REAL80};
+                increments[tail] <= action == STORE_REAL ? real_store_increment :
                                     action == ROUND_INTEGER ? integral_up : action == STORE_INT && int_increment;
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
@@ -485,6 +459,70 @@ module pcp5_fp (
                     top <= top + (compare_pop2 ? 3'd2 : 3'd1);
                 end
             end
+        end
+    end
+endmodule
+
+
+// Round the extended operand to a binary32/binary64 memory representation.
+module pcp5_narrow_real #(
+    parameter int EXP_BITS = 8,
+    parameter int FRAC_BITS = 23
+) (
+    input logic [79:0] value,
+    input logic valid,
+    input logic [1:0] round_control,
+    output logic [EXP_BITS+FRAC_BITS:0] stored,
+    output logic [6:0] flags,
+    output logic incremented
+);
+    import fes_x87_pkg::*;
+    localparam int MAG_BITS = EXP_BITS+FRAC_BITS;
+    localparam int SHIFT_BITS = $clog2(FRAC_BITS+3);
+    localparam int RETAINED = FRAC_BITS+3;
+    localparam logic [14:0] TARGET_BIAS = (15'd1 << (EXP_BITS-1)) - 1'b1;
+    localparam logic [14:0] BIAS_DELTA = 15'd16383 - TARGET_BIAS;
+    localparam logic [14:0] MIN_NORMAL = BIAS_DELTA + 1'b1;
+    localparam logic [14:0] MAX_NORMAL = 15'd16383 + TARGET_BIAS;
+    always_comb begin
+        logic [14:0] exponent;
+        logic [RETAINED-1:0] aligned;
+        logic [SHIFT_BITS-1:0] shift;
+        logic [EXP_BITS-1:0] biased;
+        logic subnormal, discarded_bits, directed_up, overflow_to_inf, tiny;
+        exponent = value[78:64];
+        subnormal = exponent < MIN_NORMAL;
+        biased = subnormal ? '0 : EXP_BITS'(exponent - BIAS_DELTA);
+        shift = !subnormal ? '0 : exponent < MIN_NORMAL - 15'(FRAC_BITS+1) ?
+                SHIFT_BITS'(FRAC_BITS+2) : SHIFT_BITS'(MIN_NORMAL-exponent);
+        // Keep the implicit bit, explicit fraction, guard and sticky.
+        aligned = {value[63:62-FRAC_BITS], |value[61-FRAC_BITS:0]};
+        for (int k = 0; k < SHIFT_BITS; k++)
+            if (shift[k]) aligned = (aligned >> (1 << k)) |
+                RETAINED'(|(aligned & ((RETAINED'(1) << (1 << k)) - 1'b1)));
+        discarded_bits = |aligned[1:0];
+        directed_up = (round_control == 1 && value[79]) || (round_control == 2 && !value[79]);
+        overflow_to_inf = directed_up || round_control == 0;
+        incremented = round_control == 0 ? aligned[1] && (aligned[0] || aligned[2]) :
+                                            directed_up && discarded_bits;
+        stored = {value[79], ({biased,aligned[FRAC_BITS+1:2]} + MAG_BITS'(incremented))};
+        // Tininess is tested after rounding with an unbounded exponent.
+        tiny = subnormal && !(exponent == BIAS_DELTA && (&value[63:63-FRAC_BITS]) &&
+               (round_control==0 ? value[62-FRAC_BITS] : directed_up && (|value[62-FRAC_BITS:0])));
+        flags = {1'b0,discarded_bits,tiny && discarded_bits,4'b0};
+        if (!valid || is_unsupported(value)) begin
+            stored = {1'b1,{EXP_BITS{1'b1}},1'b1,{(FRAC_BITS-1){1'b0}}};
+            flags = {!valid,6'd1};
+            incremented = 0;
+        end else if (exponent == 15'h7fff) begin
+            stored = {value[79],{EXP_BITS{1'b1}},is_nan(value),value[61:63-FRAC_BITS]};
+            flags = {6'b0,is_snan(value)};
+            incremented = 0;
+        end else if (exponent > MAX_NORMAL || (exponent == MAX_NORMAL && (&value[63:63-FRAC_BITS]) && incremented)) begin
+            stored = {value[79],overflow_to_inf ? {{EXP_BITS{1'b1}},{FRAC_BITS{1'b0}}} :
+                           {{(EXP_BITS-1){1'b1}},1'b0,{FRAC_BITS{1'b1}}}};
+            flags = 7'h28;
+            incremented = overflow_to_inf;
         end
     end
 endmodule
