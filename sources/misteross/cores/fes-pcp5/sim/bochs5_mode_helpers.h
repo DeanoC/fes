@@ -214,6 +214,36 @@ void protected_segment_stack(Oracle &ref,Memory &bus,bool wide,bool big_stack,Se
 enum class NearClient { Original, StackAliases, CallTarget, RetTarget, JmpTarget, ShortTarget,
                         RetPage, PopPage, RetLimit, PopLimit, ResumeFlag };
 
+void client_lea(Oracle &ref, Memory &bus, bool resume) {
+    auto h=client_stack_fixture(0x20000,0x1ffff,true,0x770);
+    auto put=[&](unsigned address, Bytes bytes){h.initial_memory.push_back({address,bytes});};
+    const Bytes code={
+        0x8d,0x45,0xcc,                       // Original: LEA EAX,[EBP-34h]
+        0xb9,0xfc,0xff,0xff,0xff,
+        0xba,8,0,0,0,
+        0x8d,0x04,0x11,                      // Original: wrap ECX+EDX to 4
+        0xbe,3,0,0,0,
+        0x8d,0x04,0xb5,4,0,0,0,             // Original: no base, ESI*4+4
+        0x66,0x8d,0x4c,0x55,0xfc,           // LEA CX,[EBP+EDX*2-4]
+        0x67,0x8d,0x54,0xfe,                // LEA EDX,[SI-2]
+        0x64,0x66,0x67,0x8d,0x74,0xfc,      // LEA SI,[SI-4], ignore FS
+        0xea,0,8,0,0,8,0
+    };
+    const Bytes setup={
+        0xbd,0x4c,0xb3,0x11,0,              // EBP addresses an unmapped page above SS's limit.
+        0xb0,0,0x3c,1                        // Set condition flags before LEA.
+    };
+    Bytes client=setup;
+    if (resume) {
+        client.push_back(0xcf);             // IRETD with RF set to the first LEA.
+        put(0x20770,{uint8_t(0xa8+client.size()),0x10,0,0,0xa4,0,0,0,0x93,0,1,0});
+    }
+    client.insert(client.end(),code.begin(),code.end());
+    put(0x340a8,client);
+    h.stop=0x800;
+    run_helper(ref,bus,h);
+}
+
 void client_near_control(Oracle &ref,Memory &bus,bool wide,bool big_stack,NearClient kind) {
     const bool page=kind==NearClient::PopPage || kind==NearClient::RetPage;
     const bool limit=kind==NearClient::PopLimit || kind==NearClient::RetLimit;
@@ -1026,6 +1056,8 @@ void mode_controls(Oracle &ref,Memory &bus) {
             try { protected_segment_stack(ref,bus,wide,stack32,form); }
             catch (...) { std::fprintf(stderr,"segment stack wide=%d big=%d form=%d\n",int(wide),int(stack32),int(form)); throw; }
         }
+    client_lea(ref,bus,false);
+    client_lea(ref,bus,true);
     for (bool wide:{false,true}) for (bool big:{false,true})
         for (NearClient form:{NearClient::Original,NearClient::StackAliases,NearClient::CallTarget,NearClient::RetTarget,
                 NearClient::JmpTarget,NearClient::ShortTarget,NearClient::RetPage,NearClient::PopPage,NearClient::RetLimit,NearClient::PopLimit,NearClient::ResumeFlag}) {
