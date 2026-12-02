@@ -119,8 +119,6 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
         ui = host_tests.plan_ui(root, impact["paths"],
                                 full=impact["test_modes"]["full_race"])
         host_tools = ["go", "cc", "make", "sh", "rg"]
-        if ui["required"]:
-            host_tools.append("node")
         add("host", "host Go and UI tests", ".", host_run, tools=host_tools,
             files=["scripts/host_tests.py", "sources/FogCast/Makefile", "sources/FogCast/go.mod",
                    "sources/FogCast/appliance/go.mod", "sources/misteross/expansion/go.mod"])

@@ -131,7 +131,7 @@ def main(argv=None):
             commands.insert(0, {'cwd': '.', 'label': 'host binary build', 'argv': ['make', 'host']})
     if args.ui_if_needed:
         # Reuse the graph/embedded-guide validation above. API and UI test
-        # changes retain the browser suite even though they are test-only.
+        # changes retain make test-ui even though they are test-only.
         ui_required, ui_reason = ui_requirement(selection['scope'], go_changes)
         ui = ui_schedule(ui_required, shard)
         if ui['command_scheduled']:
@@ -154,7 +154,7 @@ def main(argv=None):
         print(json.dumps(report, indent=2))
         return 0
     if args.ui_if_needed and ui['command_scheduled']:
-        tools = ['make', 'sh', 'rg', *(['node'] if ui_required else [])]
+        tools = ['make', 'sh', 'rg']
         missing = [tool for tool in tools if shutil.which(tool) is None]
         if missing:
             report.update(status='error', error='missing UI prerequisites: ' + ', '.join(missing))
