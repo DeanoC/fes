@@ -111,3 +111,27 @@ Nothing in the tester's producer has changed. Options:
    Quartus check build, which keeps gating it. Same reseal and kits.
 3. **Fork only.** Land #343 and leave the tester at 30P until a lock move is
    needed for something else.
+
+## Record only (Deano, 2 December 2026)
+
+Deano chose option 1 and approved the 0 pF bounds in the fork ("Yes, keep
+#343"). #342 merged as `7bafcdf8` and #343 as `219c260e`. The tester's lock
+moves nextpnr from `4087c767` to `219c260e` (Yosys `d273c1cb` and Mistral
+`8fcc4cb4` unchanged; no new CLI options), and the gate's `LOAD` becomes
+`"0P"`. Written before the build:
+
+R1. **Lock.** The toolchain builds at `219c260e`, and the producer accepts
+    its CLI under the existing 134-option recipe schema.
+R2. **Seal timing.** `make build-fes-ramtest-100` (HIP) passes the
+    producer's existing gates over its seeds (memory and pixel clocks,
+    packing, HPS DDR), unchanged.
+R3. **Read hold in the producer.** `seal-build-summary.json`
+    `sdram_read_hold` passes: all 16 reads hold-checked with hold slack
+    >= 0, and the replay's bitstream equals the sealed one. Read setup is
+    recorded, not gated.
+R4. **Kits A and B.** Byte preflight, full scan with `ERR 00000000`, HPS
+    DDR ports 0-2, and the usual restore, as slice 4's S5.
+
+Expected, not gated: the forwarded clock's late arrival at the pad near
+5.57 ns and read setup near +0.5 ns at the declared flights, as in the 0P
+replay; the winning seed's own fit may move both.
