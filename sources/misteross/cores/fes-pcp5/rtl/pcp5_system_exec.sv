@@ -98,9 +98,11 @@ module pcp5_system_exec (
                              (second_opcode_byte inside {8'ha4,8'ha5,8'hac,8'had});
     wire shift_head = (opcode[7:1]==7'h60 || opcode[7:2]==6'h34) &&
                       (second_opcode_byte[5:3] inside {3'd4,3'd5,3'd7});
-    wire bit_register_head = insn_count>opcode_count+1'b1 && opcode==8'h0f && third_opcode_byte[7:6]==3 &&
-                              ((second_opcode_byte & 8'he7)==8'ha3 ||
-                               (second_opcode_byte==8'hba && third_opcode_byte[5]));
+    wire bit_test_head = insn_count>opcode_count+1'b1 && opcode==8'h0f &&
+                         (second_opcode_byte==8'hab ||
+                          (third_opcode_byte[7:6]==3 && ((second_opcode_byte & 8'he7)==8'ha3 ||
+                           (second_opcode_byte==8'hba && third_opcode_byte[5]))));
+    wire scalar_prefix_head = opcode inside {8'h26,8'h2e,8'h36,8'h3e,8'h64,8'h65,8'h67,8'hf0};
     function automatic logic is_buffer_string_opcode(input logic [7:0] op);
         return op[7:1] inside {7'h52,7'h53,7'h55,7'h57};
     endfunction
@@ -110,13 +112,13 @@ module pcp5_system_exec (
                                  (!operand_prefix && second_opcode_byte==8'h66 &&
                                   insn_count>=3 && is_buffer_string_opcode(insn_bytes[23:16])));
     wire system_head = (insn_count >= opcode_count &&
-                        (string_head || segment_stack_head || immediate_multiply_head ||
+                        (string_head || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
                          (opcode[7:2] inside {6'h39,6'h3b}) ||
-                         (opcode inside {8'h64,8'h65,8'h8c,8'h8e,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
+                         (opcode inside {8'h8c,8'h8e,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
                                          8'hea,8'hfa,8'hfb}))) ||
                        (insn_count > opcode_count && (memory_alu_head || memory_stack_head ||
                         near_transfer_head || far_transfer_head ||
-                        divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_register_head ||
+                        divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_test_head ||
                         repeated_string_head ||
                         (opcode == 8'h0f &&
                          (second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23,
