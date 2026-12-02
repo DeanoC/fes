@@ -1,0 +1,117 @@
+WRITE-TEST disabled for byte-exact guest media
+IDENTITY 17734 12627 1 0 4 1 1 12555 36100 39957 26883 13776 17922 52874 8961 26437 15
+CHECK PASS only ATA unit zero exposes storage
+RESTORE 936
+CLOCK 972
+STATUS-VERIFY 1193..5162184 idle_clocks=393
+CRC-REJECTED 5165302 flags=8
+STATUS-VERIFY 5165383..10326375 idle_clocks=393
+DISK 10329483 sectors=80640 verify_cycles=5164099
+RELEASE 10329490
+POST 00 10329504
+DEBUG BIOS BUILD DATE: 11/03/26
+POST 21 12292544
+POST 31 12354176
+BOOT-TRACE 12582912 retired=359769 f000:00000511 
+POST 41 12600032
+POST 71 12663600
+POST 77 12725104
+DEBUG VGABios ID: vgabios.c 2026-08-07
+DEBUG ata0-0: PCHS=80/16/63 translation=none LCHS=80/16/63
+BOOT-TRACE 16777216 retired=1325351 f000:00001c01 ata0 master: FES pc386 ATA disk ATA-4 Hard-Disk (  39 MBytes)
+BOOT-TRACE 20971520 retired=2312616 f000:00001cd6 ata0 master: FES pc386 ATA disk ATA-4 Hard-Disk (  39 MBytes)
+BOOT-TRACE 25165824 retired=3299891 f000:000004f7 ata0 master: FES pc386 ATA disk ATA-4 Hard-Disk (  39 MBytes)
+DEBUG IDE time out
+DEBUG Booting from 0000:7c00
+BOOT-TRACE 29360128 retired=4219198 f000:00002de3 .
+BOOT-TRACE 33554432 retired=4541397 0060:0000b4a0 .........................
+BOOT-TRACE 37748736 retired=5511915 1240:00000022 .........................
+BOOT-TRACE 41943040 retired=6158267 f000:0000e842  2 - More memory: DOS=HIGH, not for Ultima VII
+BOOT-KEY Enter at default CONFIG menu cycles=45613056
+BOOT-TRACE 46137344 retired=6750246 8fe9:00005458 Select from Menu [0123], or press [ENTER]- 3 - Singlestepping (F8) is: OFF
+BOOT-TRACE 50331648 retired=7340345 8fe9:000012bb Note: BUFFERS will be in HMA or low RAM, not in UMB
+BOOT-TRACE 54525952 retired=7936298 8fe9:000073d2 UMBM: Upper Memory Blocks: C800-
+BOOT-TRACE 58720256 retired=8478015 8fe9:00007f09 Fast A20 method used
+BOOT-TRACE 62914560 retired=8908409 04b3:00003f38 Fast A20 method used
+CR0-PE 1 cycles=64818864 retired=9146143 c802:00000464
+CR0-PE 0 cycles=64818944 retired=9146148 c802:0000046f
+BOOT-TRACE 67108864 retired=9428883 04b3:00009220 FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]
+BOOT-TRACE 71303168 retired=10083687 04b3:00005946 FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]
+BOOT-TRACE 75497472 retired=10742475 04b3:000017b4 FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]
+BOOT-TRACE 79691776 retired=11400091 04b3:000017f2 FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]
+BOOT-TRACE 83886080 retired=12058143 04b3:0000579a FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]
+BOOT-TRACE 88080384 retired=12477945 c000:00003d5a CuteMouse v2.1 beta4
+BOOT-TRACE 92274688 retired=12915555 04b3:000013f0 C:\>
+PROMPT 93270912
+TYPED 96342816 cd \marks\quakes|
+BOOT-TRACE 96468992 retired=13582265 04b3:000013ff C:\>c
+BOOT-TRACE 100663296 retired=14244075 f000:000052b1 C:\>cd \marks
+TYPED 104828928 cwsdpmi -p -s-|
+BOOT-TRACE 104857600 retired=14891991 0070:0000020f C:\MARKS\QUAKES>
+BOOT-TRACE 109051904 retired=15553757 04b3:00001cd4 C:\MARKS\QUAKES>cwsdpmi -
+BOOT-TRACE 113246208 retired=16127052 f000:00002de3 C:\MARKS\QUAKES>cwsdpmi -p -s-
+EXTENDER-RETURNED cycles=115126272 prompt=C:\MARKS\QUAKES>
+TYPED 115126272 quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1|
+BOOT-TRACE 117440512 retired=16669340 04b3:000014f9 C:\MARKS\QUAKES>quake
+BOOT-TRACE 121634816 retired=17331328 0070:000002d2 C:\MARKS\QUAKES>quake -nosound
+BOOT-TRACE 125829120 retired=17994645 04b3:00001d7a C:\MARKS\QUAKES>quake -nosound -nocdau
+BOOT-TRACE 130023424 retired=18657400 04b3:00001527 C:\MARKS\QUAKES>quake -nosound -nocdaudio +vid_
+BOOT-TRACE 134217728 retired=19320139 0070:000002d2 C:\MARKS\QUAKES>quake -nosound -nocdaudio +vid_mode 0 +
+BOOT-TRACE 138412032 retired=19982764 04b3:00001daa C:\MARKS\QUAKES>quake -nosound -nocdaudio +vid_mode 0 +timedemo
+BOOT-TRACE 142606336 retired=20586046 04b3:000012da C:\MARKS\QUAKES>quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1
+CR0-PE 1 cycles=142921280 retired=20637861 0eba:00002b04
+CR0-PE 0 cycles=142924624 retired=20637952 0eba:00002bd7
+CR0-PE 1 cycles=142926976 retired=20638238 0eba:00002b04
+CR0-PE 0 cycles=142928496 retired=20638325 0eba:00002bd7
+CR0-PE 1 cycles=142930144 retired=20638628 0eba:00002b04
+CR0-PE 0 cycles=142931712 retired=20638718 0eba:00002bd7
+CR0-PE 1 cycles=142935664 retired=20639193 0eba:00002b04
+CR0-PE 0 cycles=142937360 retired=20639286 0eba:00002bd7
+CR0-PE 1 cycles=142939024 retired=20639500 0eba:00002b04
+CR0-PE 0 cycles=142940560 retired=20639590 0eba:00002bd7
+CR0-PE 1 cycles=142942256 retired=20639824 0eba:00002b04
+CR0-PE 0 cycles=142943760 retired=20639912 0eba:00002bd7
+CR0-PE 1 cycles=142945296 retired=20640139 0eba:00002b04
+CR0-PE 0 cycles=142946928 retired=20640227 0eba:00002bd7
+CR0-PE 1 cycles=142948352 retired=20640441 0eba:00002b04
+CR0-PE 0 cycles=142949856 retired=20640528 0eba:00002bd7
+CR0-PE 1 cycles=142951392 retired=20640762 0eba:00002b04
+CR0-PE 0 cycles=142952928 retired=20640850 0eba:00002bd7
+CR0-PE 1 cycles=142954384 retired=20641077 0eba:00002b04
+CR0-PE 0 cycles=142955936 retired=20641162 0eba:00002bd7
+CR0-PE 1 cycles=142965344 retired=20642315 0eba:00002b04
+CR0-PE 0 cycles=142968672 retired=20642460 0eba:00002bd7
+CR0-PE 1 cycles=142977680 retired=20643486 0eba:00002b04
+CR0-PE 0 cycles=142980928 retired=20643639 0eba:00002bd7
+CR0-PE 1 cycles=144213792 retired=20685906 0eba:00002b04
+SCREEN 0 |either version 2, or (at your option) any later version.                        |
+SCREEN 1 |C: HD1, Pri[ 1], CHS=    0-1-1, start=     0 MB, size=    39 MB                 |
+SCREEN 2 | 1 - Games: DOS in conventional memory (default; Ultima VII needs this)         |
+SCREEN 3 | 2 - More memory: DOS=HIGH, not for Ultima VII                                  |
+SCREEN 4 | 3 - EMS: as 1 with the EMS board driver, not for Ultima VII                    |
+SCREEN 5 |Select from Menu [0123], or press [ENTER]- 3 - Singlestepping (F8) is: OFF      |
+SCREEN 6 |Note: BUFFERS will be in HMA or low RAM, not in UMB                             |
+SCREEN 7 |UMBM: Upper Memory Blocks: C800-DFFF                                            |
+SCREEN 8 |UMBM: XMS host not found, installing  XMS                                       |
+SCREEN 9 |HimemX 3.38 [11/21/22] (c) 1995 Till Gerken, 2001-2006 tom ehlert               |
+SCREEN 10 |Interface : XMS 3.00 80386 4G                                                   |
+SCREEN 11 |Fast A20 method used                                                            |
+SCREEN 12 |                                                                                |
+SCREEN 13 |FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]                |
+SCREEN 14 |                                                                                |
+SCREEN 15 |CuteMouse v2.1 beta4 [FreeDOS]                                                  |
+SCREEN 16 |Installed at PS/2 port                                                          |
+SCREEN 17 |                                                                                |
+SCREEN 18 |FreeCom version 0.86 - WATCOMC - XMS_Swap [Dec 30 2024 22:10:51]                |
+SCREEN 19 |C:\>cd \marks\quakes                                                            |
+SCREEN 20 |C:\MARKS\QUAKES>cwsdpmi -p -s-                                                  |
+SCREEN 21 |CWSDPMI V0.90+ (r1) Copyright (C) 1995 CW Sandmann  ABSOLUTELY NO WARRANTY      |
+SCREEN 22 |CWSDPMI V0.90+ (r1) Copyright (C) 1995 CW Sandmann  ABSOLUTELY NO WARRANTY      |
+SCREEN 23 |C:\MARKS\QUAKES>quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1           |
+SCREEN 24 |                                                                                |
+EXECUTION linear=0001bc98 fetch=0001bc98 CR0=e0000019 CR3=0007e000 CS.base=0001b8c0
+GUEST-RAM 0001bc98 67 f3 66 a5 07 1f 66 03 0e 36 06 75 98 c3 80 f8
+STATUS running=1 halted=0 stopped=1 a20m=0 intr=0 governed=0 post=77 cpu_resets=0 retired=20685972 cs=0087 vector=13 eip=000003d8 frames_shown=130 scanout_underflows=0 capture_drops=0 present_underflows=0 plane_underflows=0 samples=104598 dma_cycles=0 opl2_samples=108341
+CHECK PASS the status ring's 2200 records checked hold the status words (0 late)
+FRAME rasters=139 prompt_rasters=93 final_rasters=-1 vs_edges=140 de_edges=101431 nonblack=88805
+END stopped cycles=144215568 seconds=2.347
