@@ -338,5 +338,222 @@
       }
     ],
     "first_int31": "The DPL3, 32-bit interrupt gate transfers control from CPL3 0087:024C to CPL3 002B:402E on the same 32-bit stack 008F. The monitor word copies also execute at CPL3."
+  },
+  "task_and_int31": {
+    "method": "QEMU -snapshot with the same Pentium, DOS reference fixture, ROMs and program hashes. Halt at the five linear execution breakpoints in order. At each stop, read selectors, EIP/EFLAGS and control registers from info registers, physical PDE/PTE words via xp and the current linear stack via x. TSS fields come from the GDT descriptor bases. Each breakpoint is removed before continuing.",
+    "breakpoints": [
+      {
+        "linear": "00013813",
+        "cs": "0018",
+        "eip": "00002b73",
+        "ss": "0020",
+        "esp": "0x6fa8",
+        "tr": "0068",
+        "ldtr": "0000",
+        "cpl": 0,
+        "eflags": "00000086",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "bytes": "00013813: 0xea 0x00 0x00 0x60 0x00 0x0f 0x21 0xf0",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x13027"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1d007"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        }
+      },
+      {
+        "linear": "0001dc0c",
+        "cs": "0087",
+        "eip": "0000024c",
+        "ss": "008f",
+        "esp": "0x770",
+        "tr": "0060",
+        "ldtr": "0078",
+        "cpl": 3,
+        "eflags": "00003246",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "0001dc0c: 0xcd 0x31 0x72 0x08 0x89 0x06 0x24 0x06",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x1d067"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1e007"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        }
+      },
+      {
+        "linear": "00014cce",
+        "cs": "002b",
+        "eip": "0000402e",
+        "ss": "008f",
+        "esp": "0x764",
+        "tr": "0060",
+        "ldtr": "0078",
+        "cpl": 3,
+        "eflags": "00003046",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "00014cce: 0x80 0xfc 0x03 0x0f 0x85 0x0f 0xfb 0x3c",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x14007"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1e067"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        },
+        "pushed_eip_cs_eflags": [
+          "0x24e",
+          "0x87",
+          "0x3246"
+        ]
+      },
+      {
+        "linear": "00014b33",
+        "cs": "002b",
+        "eip": "00003e93",
+        "ss": "008f",
+        "esp": "0x764",
+        "tr": "0060",
+        "ldtr": "0078",
+        "cpl": 3,
+        "eflags": "00003002",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "00014b33: 0xea 0x00 0x00 0x70 0x00 0x8b 0x1e 0x88",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x14027"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1e067"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        },
+        "pushed_eip_cs_eflags": [
+          "0x24e",
+          "0x87",
+          "0x3246"
+        ]
+      },
+      {
+        "linear": "0001dc0e",
+        "cs": "0087",
+        "eip": "0000024e",
+        "ss": "008f",
+        "esp": "0x770",
+        "tr": "0060",
+        "ldtr": "0078",
+        "cpl": 3,
+        "eflags": "00003246",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "0001dc0e: 0x72 0x08 0x89 0x06 0x24 0x06 0x31 0xc0",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x1d067"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1e067"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        }
+      }
+    ],
+    "incoming_task_0060": {
+      "descriptor": [
+        "0xa05200f1",
+        "0x408901"
+      ],
+      "base": "0x1a052",
+      "cr3": "0x7d000",
+      "eip": "0x233",
+      "eflags": "0x3202",
+      "esp": "0x770",
+      "segments": [
+        "0x97",
+        "0x87",
+        "0x8f",
+        "0x8f",
+        "0x0",
+        "0x0",
+        "0x78"
+      ]
+    },
+    "switching_task_0068": {
+      "descriptor": [
+        "0x9f6000f1",
+        "0x40e901"
+      ],
+      "base": "0x19f60",
+      "cr3": "0x7d000",
+      "eip": "0x2b78",
+      "eflags": "0x86",
+      "esp": "0x6fa8",
+      "segments": [
+        "0x20",
+        "0x18",
+        "0x20",
+        "0x20",
+        "0x20",
+        "0x20",
+        "0x78"
+      ]
+    },
+    "int31_gate_dwords": "000171f0: 0x002b402e 0x0000ee00",
+    "interpretation": "At 0018:2B73 the far JMP selects TSS 0060. The first recorded INT 31h enters 002B:402E without changing CPL or SS. The handler later jumps through TSS 0070; the captured return to 0087:024E restores the original user stack and flags. This native sample does not identify every intervening return instruction."
   }
 }
