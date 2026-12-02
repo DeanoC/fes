@@ -114,11 +114,12 @@ module pcp5_boot16 (
     wire alu_binary=op[7:6]==0 && !op[2];
     wire alu_acc=op[7:6]==0 && op[2:1]==2'b10;
     wire alu_group=op==8'h80 || op==8'h81 || op==8'h83;
-    wire [2:0] alu_op=alu_group ? field : op[5:3];
+    wire group_incdec=op[7:1]==7'h7f && field[2:1]==0; // FE/FF /0 and /1
+    wire [2:0] alu_op=group_incdec ? (field[0] ? 3'd5 : 3'd0) : alu_group ? field : op[5:3];
     wire imm_test=(op==8'hf6 || op==8'hf7) && field==0;
     wire binary_test=op==8'h84 || op==8'h85;
     wire register_from_memory=alu_binary && op[1];
-    wire memory_alu=mr[7:6]!=3 && (register_from_memory || imm_test || binary_test ||
+    wire memory_alu=mr[7:6]!=3 && (group_incdec || register_from_memory || imm_test || binary_test ||
                                   ((alu_binary || alu_group) && alu_op==7));
     logic [4:0] length;
     logic valid, supported, range_error, reg_we, flag_we, load_gdt, load_segment, write_cr0, far_jump;
@@ -156,7 +157,7 @@ module pcp5_boot16 (
                       (disp_len==2 ? displacement : disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0);
     wire [31:0] ea=({16'd0,ea_off} + ((addr_rm==6 && !direct16) ? ss_base : ds_base));
     logic [2:0] mem_alu_rm;
-    logic mem_alu_direct, mem_alu_wide, mem_alu_byte, mem_alu_write, mem_alu_reverse;
+    logic mem_alu_direct, mem_alu_wide, mem_alu_byte, mem_alu_write, mem_alu_reverse, mem_rmw;
     logic [2:0] mem_alu_dest, mem_alu_op;
     logic run_alu;
     wire [2:0] selected_alu=phase==ALU_EXEC ? mem_alu_op : alu_op;
@@ -224,7 +225,7 @@ module pcp5_boot16 (
                 if (far_mem) reg_a=4;
                 else if (staged_mov && mov_moffs) reg_a=0;
                 else if (memory_alu || staged_mov) reg_a=op[0] ? field : {1'b0,field[1:0]};
-                else if (imm_test) reg_a=op[0] ? rm : {1'b0,rm[1:0]};
+                else if (imm_test || group_incdec) reg_a=op[0] ? rm : {1'b0,rm[1:0]};
                 else if (multiply) begin
                     reg_a=multiply_one ? 3'd0 : addr_mr[5:3];
                     reg_b=addr_mr[7:6]!=3 ? ea_reg : op==8'hf6 ? {1'b0,addr_rm[1:0]} : addr_rm;
@@ -292,9 +293,10 @@ module pcp5_boot16 (
             end else if (memory_alu) begin
                 // First capture the non-memory operand. Base and index get
                 // both architectural read ports in the next cycle.
-                supported=!code32; byte_mode=!op[0];
+                supported=!code32 && (!group_incdec || !cr0[0]); byte_mode=!op[0];
                 length=length+1+5'(disp_len);
-                if (imm_test || alu_group) begin
+                if (group_incdec) rhs=1;
+                else if (imm_test || alu_group) begin
                     length=length+(byte_mode || op==8'h83 ? 1 : wide ? 4 : 2);
                     rhs=op==8'h83 ? {{24{following_imm[7]}},following_imm[7:0]} : following_imm;
                 end else rhs=source(data_a,byte_mode,field[2],wide);
@@ -343,11 +345,13 @@ module pcp5_boot16 (
                 write_data=merge(data_a,bytes[39:8],byte_mode,op[2],wide);
             end else if (op>=8'h70 && op<=8'h7f) begin
                 length=length+1;
-            end else if (op>=8'h40 && op<=8'h4f) begin
+            end else if ((op>=8'h40 && op<=8'h4f) || group_incdec) begin
+                if (group_incdec) length=length+1;
+                byte_mode=group_incdec && !op[0]; high=byte_mode && rm[2];
                 write_reg=reg_a; reg_we=1; set_logic=1; keep_carry=1;
-                lhs=source(data_a,0,0,wide); rhs=1; compare=op[3]; add_flags=!compare;
+                lhs=source(data_a,byte_mode,high,wide); rhs=1; compare=group_incdec ? field[0] : op[3]; add_flags=!compare;
                 result=compare ? lhs-1 : lhs+1;
-                write_data=merge(data_a,result,0,0,wide);
+                write_data=merge(data_a,result,byte_mode,high,wide);
             end else if (op>=8'h50 && op<=8'h5f && !code32 && !wide) begin
                 write_reg=4; reg_we=1;
                 stack_pop=op[3]; mem_valid=1; mem_write=!stack_pop;
@@ -496,6 +500,7 @@ module pcp5_boot16 (
                         result=source(data_a,byte_mode,rm[2],wide) & bytes[47:16];
                     end
                 end
+                8'hfe: begin length=length+1; supported=0; end
                 8'hff: begin
                     supported=simple_ea && field==6 && !wide;
                     length=length+1+5'(disp_len); mem_valid=1; mem_addr=ea; push_read=1;
@@ -623,6 +628,11 @@ module pcp5_boot16 (
             lhs=mem_alu_reverse ? mem_alu_operand : saved;
             rhs=mem_alu_reverse ? saved : mem_alu_operand;
             high=mem_alu_dest[2]; run_alu=1; reg_we=mem_alu_write; write_reg=reg_a;
+            if (mem_rmw) begin
+                // Flags and IP commit on the successful write handshake.
+                keep_carry=1; mem_valid=1; mem_write=1; mem_addr=pending_addr;
+                mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
+            end
         end
         MUL_WRITE_LOW: begin
             reg_we=1; write_reg=mul_dest;
@@ -675,6 +685,7 @@ module pcp5_boot16 (
                 default: result=lhs^rhs;
             endcase
             write_data=merge(data_a,result,byte_mode,high,flag_wide);
+            if (phase==ALU_EXEC && mem_rmw) mem_wdata=result;
         end
         if (set_logic) begin
             operand_mask=byte_mode ? 32'hff : operand_mask;
@@ -701,7 +712,7 @@ module pcp5_boot16 (
         if (phase==FAR_PTR_CS && mem_alu_disp==16'hffff) range_error=1;
         if (phase==PUSH_STACK && {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !memory_alu && !far_mem && !staged_mov) supported=0;
-        if (phase==RUN && has_seg && seg_id[2] && !staged_mov) supported=0;
+        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !group_incdec) supported=0;
         if (phase==ALU_EA && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
         if (mem_valid && (phase==RUN || phase==PUSH_STACK || phase==REP_STORE)) begin
@@ -780,7 +791,7 @@ module pcp5_boot16 (
                         target_ip<={16'd0,bytes[23:8]}; selector<=bytes[39:24];
                         saved<=op==8'hca ? {16'd0,bytes[23:8]} : 0;
                     end else if (memory_alu || far_mem || staged_mov) begin
-                        read_far_pointer<=far_mem; transfer_mov<=staged_mov;
+                        read_far_pointer<=far_mem; transfer_mov<=staged_mov; mem_rmw<=group_incdec;
                         if (far_mem) stack_cursor<=data_a[15:0];
                         mem_alu_rm<=mov_moffs ? 6 : rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=wide; mem_alu_byte<=byte_mode;
                         mem_alu_reverse<=register_from_memory; mem_alu_dest<=mov_moffs ? 0 : field;
