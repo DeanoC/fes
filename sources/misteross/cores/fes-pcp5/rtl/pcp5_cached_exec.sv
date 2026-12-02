@@ -44,7 +44,7 @@ module pcp5_cached_exec (
 
     pcp5_ram ram (
         .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_ready,.if_data,
-        .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_wdata(data_wdata),
+        .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
         .d_be(data_be),.d_ready(data_ready),.d_rdata(data_rdata),
         .snoop,.snoop_line,.store_pulse,.store_line,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
