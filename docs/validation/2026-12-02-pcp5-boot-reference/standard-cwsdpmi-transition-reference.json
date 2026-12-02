@@ -131,5 +131,212 @@
       "bytes": "66 ea 71 e8 04 00 a7 00",
       "disassembly": "ljmpl    $0xa7:$0x4e871"
     }
-  ]
+  ],
+  "breakpoint_capture": {
+    "method": "Repeat the recorded reference image under QEMU -snapshot -S with a Unix GDB remote. Set an execution breakpoint at each listed linear address, continue, and use QMP human-monitor-command info registers and x /2xw IDT.base+0x188. Remove each breakpoint after sampling.",
+    "raw_path_sha256": "c049f73f9898c01b5fb6e353359aa90a1c47537002e48293b09efc1bff45380b",
+    "registers": [
+      {
+        "linear": "00013742",
+        "cs": "10ca",
+        "eip": "00002aa2",
+        "cpl": "0",
+        "ss": "168e",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "00009300",
+        "cr0": "60000010",
+        "cr3": "00000000",
+        "cr4": "00000000",
+        "eflags": "00000246",
+        "idt": [
+          "00000000",
+          "0000ffff"
+        ],
+        "idt31": "00000188: 0x00000000 0x00000000",
+        "hmp_register_sha256": "c04a6157bcb81ebcc0732dc44786d0fbc39e836d9b16ddfbebe903bc8c22d137"
+      },
+      {
+        "linear": "000137a1",
+        "cs": "10ca",
+        "eip": "00002b01",
+        "cpl": "0",
+        "ss": "168e",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "00009300",
+        "cr0": "60000010",
+        "cr3": "00000000",
+        "cr4": "00000000",
+        "eflags": "00000006",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "9f357247d74ecb9f4d018dd3cc4bdb67d4069e4f5f445f34a5f4c125c31f87be"
+      },
+      {
+        "linear": "00013805",
+        "cs": "0018",
+        "eip": "00002b65",
+        "cpl": "0",
+        "ss": "0020",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "00409300",
+        "cr0": "60000011",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00000086",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "01c94e3a7bb84b0df110d0dab058371198f95988933904b145f3f51dd5d9bc59"
+      },
+      {
+        "linear": "00013813",
+        "cs": "0018",
+        "eip": "00002b73",
+        "cpl": "0",
+        "ss": "0020",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "00409300",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00000086",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "ff8ccac5547d1d301fdd8c47b4ae5470d443814a11fb4ca7801906b219e86b99"
+      },
+      {
+        "linear": "0001dc0c",
+        "cs": "0087",
+        "eip": "0000024c",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f200",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003246",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "11780bea6e45a016b61f0cfa253b420f13a7a043c0aa8160e898e8aaf665dfca"
+      },
+      {
+        "linear": "00014cce",
+        "cs": "002b",
+        "eip": "0000402e",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f200",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003046",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "7802044a6beddf15a7477af66f0180c31827c4f4ad242fab2b10f3a9d086f34c"
+      },
+      {
+        "linear": "00014b23",
+        "cs": "002b",
+        "eip": "00003e83",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f200",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003093",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "1fa3cdb7b6d8d8eb5ce7f106d443c09e48b681556f675e4ca85079f0c23f0192"
+      },
+      {
+        "linear": "00014cfa",
+        "cs": "002b",
+        "eip": "0000405a",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f300",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003093",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "8f9f976f79eb998f7a700818c423672e7419c38a1aab7a0fd4ba466546905ebf"
+      },
+      {
+        "linear": "00014d22",
+        "cs": "002b",
+        "eip": "00004082",
+        "cpl": "3",
+        "ss": "0033",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f300",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003046",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "4f64389097aca23304d2dcbd887e28a02dce6a7c5e31c29177fa4dd39db1a2af"
+      },
+      {
+        "linear": "00014d35",
+        "cs": "002b",
+        "eip": "00004095",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f300",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003246",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "f57e41933323ad9f72b97738397ee1b99ebc932bddd58fd005008a57a51cb9b6"
+      }
+    ],
+    "first_int31": "The DPL3, 32-bit interrupt gate transfers control from CPL3 0087:024C to CPL3 002B:402E on the same 32-bit stack 008F. The monitor word copies also execute at CPL3."
+  }
 }
