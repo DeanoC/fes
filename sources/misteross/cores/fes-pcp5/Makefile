@@ -7,7 +7,7 @@ FP_SOURCES := $(addprefix $(X87)/fes_x87_,pkg.sv fast.sv slow.sv core.sv round.s
 RTL := rtl/pcp5_uv.sv rtl/pcp5_fp.sv rtl/pcp5_exec.sv
 .PHONY: sim quake-span bochs-lockstep
 
-sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory scalar-fetch at-irq $(OUT)/divide/Vpcp5_divide
+sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory scalar-fetch at-irq $(OUT)/divide/Vpcp5_divide page-walk
 	$(VERILATOR) --lint-only --top-module pcp5_at_cpu $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide.sv boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv)
 	$<
 	$(OUT)/exec/Vpcp5_exec
@@ -79,3 +79,12 @@ $(OUT)/at-span/Vat_span_probe: $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide
 	mkdir -p $(OUT)/at-span
 	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 --top-module at_span_probe \
 	    --Mdir $(OUT)/at-span $(filter %.sv,$^) $(abspath sim/at_span_tb.cpp)
+
+.PHONY: page-walk
+page-walk: $(OUT)/page-walk/Vpage_walk_tb
+	$<
+
+$(OUT)/page-walk/Vpage_walk_tb: rtl/pcp5_page_walk.sv sim/page_walk_tb.sv
+	mkdir -p $(OUT)/page-walk
+	$(VERILATOR) --binary --timing --assert -j $(JOBS) -O2 --top-module page_walk_tb \
+	    --Mdir $(OUT)/page-walk $^
