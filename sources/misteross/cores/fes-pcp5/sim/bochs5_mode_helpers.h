@@ -568,6 +568,53 @@ void mixed_monitor_stack(Oracle &ref,Memory &bus) {
 
 // CWSDPMI enters a user task via a hardware TSS, then calls a 32-bit
 // interrupt gate from its 16-bit client stub with an SS.B=1 stack.
+// The original Quake loader copies from its DOS transfer buffer to a
+// demand-paged client window. The first user write faults before an index
+// advances. The supervisor installs a PTE and retries the same REP prefix.
+void run_user_rep_fault(Oracle &ref,Memory &bus) {
+    ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+    auto start=ref.get_state(); start.gpr[REG_EDX]=0x543; ref.set_state(start);
+    ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    Machine m(bus); Example inputs;
+    unsigned faults=0,returns=0,copies=0;
+    while (!copies) {
+        m.tick(inputs);
+        check(!m.cpu.stopped,"user REP MOVSD or supervisor repair stopped");
+        auto before=ref.get_state();
+        bool fault=!faults && m.cpu.cs==0x38 && m.cpu.pc==0x1800;
+        if (!fault && !m.cpu.retire_count) continue;
+        auto step=ref.step(); auto after=ref.get_state();
+        if (fault) {
+            check(!step.retired && !m.cpu.retire_count && step.events.size()==1 &&
+                  step.events[0].kind==EventKind::Exception && step.events[0].vector==14 &&
+                  step.events[0].error_code==6 && after.cr2==0x10001000 && before.eip==0x5000 &&
+                  after.gpr[REG_ESI]==0x5fef && after.gpr[REG_EDI]==0x1000 && after.gpr[REG_ECX]==3 &&
+                  after.gpr[REG_ESP]==0x4de8 && after.seg[SEG_SS].selector==16 &&
+                  std::equal(bus.ram.data()+0x4de8,bus.ram.data()+0x4e00,m.mem.ram.data()+0x4de8),
+                  "user REP demand fault, first element or six-dword supervisor frame differs");
+            ++faults;
+        } else {
+            check(m.cpu.retire_count==1 && step.retired && step.events.empty(),"unexpected user copy event");
+            if (after.eip==0x5000 && after.seg[SEG_CS].selector==15 && before.seg[SEG_CS].selector==0x38) {
+                check(after.gpr[REG_ESP]==0x6800 && after.seg[SEG_SS].selector==0x33 && (after.eflags&0x10000),
+                      "demand-paged REP lost the first prefix, user stack or RF");
+                ++returns;
+            }
+            if (before.eip==0x5000 && before.seg[SEG_CS].selector==15) {
+                check(after.eip==0x5004 && after.gpr[REG_ECX]==0 && after.gpr[REG_ESI]==0x5ffb &&
+                      after.gpr[REG_EDI]==0x100c && !(after.eflags&0x10000) &&
+                      std::equal(m.mem.ram.data()+0x5fef,m.mem.ram.data()+0x5ffb,m.mem.ram.data()+0x8000) &&
+                      std::equal(bus.ram.data()+0x8000,bus.ram.data()+0x8010,m.mem.ram.data()+0x8000) &&
+                      std::equal(bus.ram.data()+0x4040,bus.ram.data()+0x4044,m.mem.ram.data()+0x4040),
+                      "retired REP or supervisor CR2 readback differs");
+                ++copies;
+            }
+        }
+        m.state(after);
+    }
+    check(faults==1 && returns==1,"user REP missed architectural demand paging");
+}
+
 void run_inner_nm(Oracle &ref,Memory &bus,bool bad_ss) {
     ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
     auto start=ref.get_state(); start.gpr[REG_EDX]=0x543; ref.set_state(start);
@@ -651,6 +698,21 @@ void user_task_gate(Oracle &ref,Memory &bus,unsigned scenario) {
     dword(0x3020,0x5000); dword(0x3024,entry_flags); dword(0x3038,0x6800);
     dword(0x3048,0x33); dword(0x304c,0x0f); dword(0x3050,0x33);
     dword(0x3054,0x33); dword(0x3060,0x28);
+    if (scenario==7) {
+        put(0x300,{71,0});
+        put(0x538,{0xff,0xff,0,0,0,0x9a,0,0,0x0d,0,0,0,0,0xf2,0xc0,0x10});
+        put(0x1070,{0,0x18,0x38,0,0,0xee,0,0});
+        dword(0xa02c,0xb003); dword(0x9100,0xb007);
+        dword(0x3004,0x4e00); dword(0x3008,0x10);
+        dword(0x302c,3); dword(0x3040,0x5fef); dword(0x3044,0x1000); dword(0x3048,0x43);
+        put(0x5fef,{1,5,7,8,2,4,8,1,3,1,9,7});
+        put(0x5000,{0x67,0xf3,0x66,0xa5});
+        put(0x1800,{0x66,0x50,0x0f,0x20,0xd0,0x66,0xa3,0x40,0x40, // record CR2
+                    0x66,0xb8,7,0x80,0,0,0x66,0xa3,4,0xb0, // user RW mapping
+                    0x66,0x58,0x66,0x83,0xc4,4,0x66,0xcf});
+        run_user_rep_fault(ref,bus);
+        return;
+    }
     if (scenario>=4) {
         // The incoming user task first executes Quake's DB E3. The 32-bit TSS
         // selects a private supervisor stack; CR0.TS forces a real #NM restart.
@@ -786,7 +848,7 @@ void protected_extension(Oracle &ref, Memory &bus, bool limit_fault) {
 }
 
 void mode_controls(Oracle &ref,Memory &bus) {
-    for (unsigned scenario:{4u,5u,6u}) user_task_gate(ref,bus,scenario);
+    for (unsigned scenario:{4u,5u,6u,7u}) user_task_gate(ref,bus,scenario);
     protected_extension(ref,bus,false);
     protected_extension(ref,bus,true);
     for (unsigned scenario=0;scenario<4;++scenario) user_task_gate(ref,bus,scenario);
@@ -985,5 +1047,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_far_calls\":26,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_far_calls\":26,\"double_shift_retirements\":%u}\n",double_shifts);
 }
