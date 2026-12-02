@@ -672,6 +672,33 @@ void protected_memory_shift(Oracle &ref,Memory &bus,unsigned kind,unsigned width
     run_helper(ref,bus,h);
 }
 
+void quake_stack_sar(Oracle &ref,Memory &bus) {
+    constexpr unsigned ip=0x39b81, esp=0x11b26c, physical=0x38288;
+    auto h=client_stack_fixture(0x20000,0xffff,true,esp);
+    auto put=[&](unsigned address,Bytes bytes){h.initial_memory.push_back({address,bytes});};
+    auto dword=[&](unsigned a,uint32_t n){put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    put(0x50a0,{0xff,0x0e,0,0,0,0x9b,0xc0,0x10}); // CS A4, base 10000000, limit 00EFFFFF
+    put(0x50a8,{0xff,0xff,0,0,0,0x93,0xcf,0x10}); // ES, SS and DS AC, full writable
+    put(0x50c8,{0xff,0x0f,0,0,0,0x93,0xc0,0});    // FS and GS CC, base 0, limit 00FFFFFF
+    dword(0xb000+4*(ip>>12),0x34067);
+    dword(0xb000+4*(esp>>12),0x38067);
+    dword(physical,0x0fff);
+    Bytes setup={0xb8,0xac,0,0x8e,0xc0,0x8e,0xd0,0xb8,0xcc,0,0x8e,0xe0,0x8e,0xe8};
+    mov32(setup,REG_EAX,0x1000); mov32(setup,REG_EBX,0x5ab3); mov32(setup,REG_ECX,0x1000);
+    mov32(setup,REG_EDX,0x22c); mov32(setup,REG_ESI,0x1000); mov32(setup,REG_EDI,0xca130);
+    mov32(setup,REG_EBP,0x11b34c);
+    setup.insert(setup.end(),{0x66,0x68,0x16,0x32,0,0,0x66,0x9d});
+    h.transfer.insert(h.transfer.end()-8,setup.begin(),setup.end());
+    for (unsigned i=0;i<4;++i) h.transfer[h.transfer.size()-6+i]=uint8_t(ip>>(8*i));
+    put(0x34b81,{0xc1,0x7c,0x24,0x1c,8,0xea,0,8,0,0,8,0});
+    h.flags_mask&=~0x810u; // AF and OF are undefined for SAR by eight.
+    h.stop=0x800; run_helper(ref,bus,h);
+    const auto state=ref.get_state();
+    check(state.gpr[REG_ESP]==esp && (state.eflags&h.flags_mask)==(0x3207&h.flags_mask) &&
+          bus.ram[physical]==15 && bus.ram[physical+1]==0 && bus.ram[physical+2]==0 && bus.ram[physical+3]==0,
+          "original Quake SAR [ESP+1C],8 changed stack, flags, or dword");
+}
+
 void protected_register_shifts(Oracle &ref,Memory &bus) {
     auto h=client_stack_fixture(0x20000,0xffff,true,0x770);
     Bytes setup;
@@ -1367,6 +1394,7 @@ void mode_controls(Oracle &ref,Memory &bus) {
         protected_memory_shift(ref,bus,7,4,0xd2,count,form); ++shifts;
     }
     protected_register_shifts(ref,bus);
+    quake_stack_sar(ref,bus); ++shifts;
     unsigned double_shifts=2;
     for (bool real:{false,true}) for (bool wide:{false,true}) for (bool right:{false,true}) for (bool cl:{false,true})
         for (unsigned count:{0u,1u,8u,15u,16u,17u,27u,31u,32u,33u,255u}) {
