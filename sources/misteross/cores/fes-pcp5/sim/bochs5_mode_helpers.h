@@ -74,6 +74,41 @@ void protected_stack_operand(Oracle &ref,Memory &bus,bool call,MemTransferFault 
     }
 }
 
+void protected_multiplication(Oracle &ref,Memory &bus,unsigned kind,bool source_fault) {
+    HelperCase h;
+    h.code={0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+            0x66,0xea,0,2,0,0,8,0};
+    auto word=[&](unsigned a,uint32_t n){ h.initial_memory.push_back({a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)}}); };
+    h.initial_memory.push_back({0x300,{23,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0}});
+    h.initial_memory.push_back({0x4008,{0xff,0xff,0,0,0xf,0x9a,0x40,0,0xff,0xff,0,0,0,0x92,0xcf,0}});
+    h.initial_memory.push_back({0x6070,{0,4,8,0,0,0x8e,0,0}});
+    h.initial_memory.push_back({bios+0x400,{0x0f,0x20,0xdb,0xc7,5,0x88,0xa1,0,0,0x67,0x20,6,0,0x83,0xc4,4,0xcf}});
+    word(0x9000,0xa067);
+    for (unsigned page:{0u,4u,6u,7u,0xau,0x62u,0xf0u}) word(0xa000+4*page,page*4096+0x67);
+    if (source_fault) word(0xa000+4*0x62,0);
+    constexpr unsigned operand=0x62524;
+    word(operand,kind%2 ? 0x80000007 : 0xfffffff9);
+    auto &c=h.transfer; h.transfer_at=0x200;
+    c={0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0};
+    auto imm=[&](unsigned reg,uint32_t n){c.insert(c.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    imm(REG_ESP,0x7800); imm(REG_EAX,0x9000); c.insert(c.end(),{0x0f,0x22,0xd8});
+    imm(REG_EAX,0xe0010011); c.insert(c.end(),{0x0f,0x22,0xc0});
+    imm(REG_ESI,3); imm(REG_EBP,operand-12); imm(REG_EDI,operand-16); imm(REG_ECX,4); imm(REG_EAX,0x41c64e6d);
+    if (source_fault) { h.page_fault_ip=h.transfer_at+c.size(); h.handler_linear=bios+0x400; h.delivered_vector=14; h.fault_address=operand; }
+    switch (kind) {
+        case 0: c.insert(c.end(),{0x0f,0xaf,0x75,0x0c}); break; // Quake IMUL ESI,[EBP+0C]
+        case 1: c.insert(c.end(),{0x69,0x15,0x24,0x25,6,0,0x6d,0x4e,0xc6,0x41}); break; // Quake RNG
+        case 2: c.insert(c.end(),{0x6b,0x14,0x8f,0xf8}); break; // IMUL EDX,[EDI+ECX*4],-8
+        case 3: c.insert(c.end(),{0xf7,0x65,0x0c}); break; // MUL dword [EBP+0C]
+        case 4: c.insert(c.end(),{0xf7,0x2c,0x8f}); break; // IMUL dword [EDI+ECX*4]
+        case 5: c.insert(c.end(),{0x0f,0xaf,0x7c,0x8f,0}); break; // EDI aliases the SIB source
+        case 6: c.insert(c.end(),{0xf7,0xe1}); break; // Quake MUL ECX
+        default: c.insert(c.end(),{0x0f,0xaf,0xf5}); break;
+    }
+    h.flags_mask &= ~0xd4u; // PF, AF, ZF and SF are undefined. Compare carry and overflow.
+    h.stop=h.transfer_at+c.size(); run_helper(ref,bus,h);
+}
+
 // Run through a 16-bit protected code segment like the CWSDPMI mode stub,
 // using actual system instructions and architectural readback.
 void mode_controls(Oracle &ref,Memory &bus) {
@@ -209,5 +244,9 @@ void mode_controls(Oracle &ref,Memory &bus) {
         for (auto fault:{MemTransferFault::None,MemTransferFault::Source,MemTransferFault::Stack,MemTransferFault::Both})
             protected_stack_operand(ref,bus,call,fault);
     protected_stack_operand(ref,bus,true,MemTransferFault::Target);
-    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9}");
+    for (unsigned kind=0;kind<8;++kind) {
+        protected_multiplication(ref,bus,kind,false);
+        if (kind<6) protected_multiplication(ref,bus,kind,true);
+    }
+    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14}");
 }

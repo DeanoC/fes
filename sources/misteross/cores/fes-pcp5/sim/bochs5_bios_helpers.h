@@ -12,6 +12,7 @@ struct HelperCase {
     std::vector<std::pair<unsigned,Bytes>> initial_memory;
     uint32_t flags_mask=UINT32_MAX;
     unsigned software_int_ip=UINT32_MAX, software_vector=0;
+    unsigned page_fault_ip=UINT32_MAX, handler_linear=0x800, fault_address=0;
     bool forbid_stack_reads=true;
     std::vector<unsigned> no_data_lines;
     unsigned read_intent_ip=UINT32_MAX, read_intent_addr=0, read_intent_size=0;
@@ -34,12 +35,16 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
     bool delivered=false;
     while (!m.cpu.stopped) {
         m.tick(setup);
-        if (h.delivered_vector && !delivered && m.cpu.pc==0x800) {
-            const auto step=ref.step();
+        if (h.delivered_vector && !delivered && m.cpu.pc==h.handler_linear) {
+            const auto before=ref.get_state(); const auto step=ref.step();
             check(!step.retired && step.events.size()==1 && step.events[0].kind==EventKind::Exception &&
                   step.events[0].vector==h.delivered_vector && !m.cpu.retire_count && !m.acked && !bus.acks,
-                  "memory-copy segment fault did not enter the original IVT handler");
-            m.writes(step,step.writes.size(),bus); m.state(ref.get_state()); delivered=true;
+                  "synchronous fault did not enter the expected exception handler");
+            if (h.page_fault_ip!=UINT32_MAX) {
+                check(before.eip==h.page_fault_ip && !step.events[0].error_code && !step.events[0].writes_before &&
+                      ref.get_state().cr2==h.fault_address,"source page fault did not precede instruction writeback");
+            }
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state(),h.flags_mask); delivered=true;
         }
         if (m.cpu.retire_count) {
             check(m.cpu.retire_count==1,"unexpected paired BIOS helper retirement");
@@ -71,7 +76,7 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
             m.state(ref.get_state(),h.flags_mask);
         }
     }
-    check(delivered==bool(h.delivered_vector),"missing real-mode exception delivery");
+    check(delivered==bool(h.delivered_vector),"missing synchronous exception delivery");
     const auto before=ref.get_state();
     m.state(before,h.flags_mask);
     for (auto a:h.no_data_lines)

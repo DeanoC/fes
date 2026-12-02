@@ -375,7 +375,8 @@ module pcp5_boot16 (
     logic active_msw, load_msw;
     wire [7:0] addr_mr=(imul_two || ext_move || ext_ptr || setcc || machine_status) ? bytes[23:16] : mr;
     wire [2:0] addr_rm=addr_mr[2:0];
-    wire multiply_memory=multiply && addr_mr[7:6]!=3 && !code32 && !cr0[0];
+    wire protected_multiply=cr0[0] && code32 && wide && !address_prefix && multiply && op!=8'hf6 && addr_mr[7:6]!=3;
+    wire multiply_memory=protected_multiply || (multiply && addr_mr[7:6]!=3 && !code32 && !cr0[0]);
     logic read_multiply;
     wire [15:0] displacement=(imul_two || ext_move || ext_ptr || setcc || machine_status) ? bytes[39:24] : bytes[31:16];
     wire direct16=addr_mr[7:6]==0 && addr_rm==6;
@@ -397,18 +398,20 @@ module pcp5_boot16 (
     wire pm_alu=cr0[0] && memory_alu && (alu_binary || alu_group || binary_test || imm_test);
     wire indirect32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
                     op==8'hff && mr[7:6]!=3 && (field==2 || field==6);
-    wire pm_operand=pm_mov || pm_alu || indirect32;
+    wire pm_operand=pm_mov || pm_alu || indirect32 || protected_multiply;
     wire ea32=(pm_operand || real_lea) && (code32 ^ address_prefix);
     wire staged_mov=pm_mov || (!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
                     ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg))));
     wire [2:0] ea_reg=(addr_rm==4) ? 6 : (addr_rm==5) ? 7 : (addr_rm==6) ? 5 : 3;
     wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
-    wire sib=ea32 && !mov_moffs && rm==4 && mr[7:6]!=3;
-    wire [2:0] ea_base_reg=sib ? bytes[18:16] : rm;
-    wire no_base32=mov_moffs || (mr[7:6]==0 && ea_base_reg==5);
-    wire [2:0] disp32_len=no_base32 || mr[7:6]==2 ? 4 : mr[7:6]==1 ? 1 : 0;
+    // 0F AF places ModR/M (and its optional SIB/displacement) one byte later.
+    wire [63:0] operand_encoding=imul_two ? bytes[71:8] : bytes[63:0];
+    wire sib=ea32 && !mov_moffs && addr_rm==4 && addr_mr[7:6]!=3;
+    wire [2:0] ea_base_reg=sib ? operand_encoding[18:16] : addr_rm;
+    wire no_base32=mov_moffs || (addr_mr[7:6]==0 && ea_base_reg==5);
+    wire [2:0] disp32_len=no_base32 || addr_mr[7:6]==2 ? 4 : addr_mr[7:6]==1 ? 1 : 0;
     wire [2:0] modrm_extra=ea32 ? disp32_len+3'(sib) : disp_len;
-    wire [31:0] ea32_displacement=sib ? bytes[55:24] : bytes[47:16];
+    wire [31:0] ea32_displacement=sib ? operand_encoding[55:24] : operand_encoding[47:16];
     wire [15:0] ea_off=(direct16 ? 16'd0 : data_b[15:0]) +
                       (disp_len==2 ? displacement : disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0);
     wire [31:0] ea=({16'd0,ea_off} + ((addr_rm==6 && !direct16) ? ss_base : ds_base));
@@ -721,18 +724,14 @@ module pcp5_boot16 (
                 mul_left=data_a;
                 mul_right=source(data_b,byte_mode,addr_rm[2],wide);
                 if (addr_mr[7:6]!=3) begin
-                    length=length+5'(disp_len);
+                    length=length+5'(modrm_extra);
                     if (!multiply_memory) begin
                         mem_valid=1; mem_addr=ea; mem_be=byte_mode ? 1 : wide ? 15 : 3; mul_right=mem_rdata;
                     end
                 end
                 if (multiply_imm) begin
                     length=length+(op==8'h6b ? 1 : wide ? 4 : 2);
-                    case (addr_mr[7:6]==3 ? 3'd0 : disp_len)
-                        0: mul_left=bytes[47:16];
-                        1: mul_left=bytes[55:24];
-                        default: mul_left=bytes[63:32];
-                    endcase
+                    mul_left=addr_mr[7:6]==3 ? bytes[47:16] : following_imm;
                     if (op==8'h6b) mul_left={{24{mul_left[7]}},mul_left[7:0]};
                 end
             end else if (alu_binary || alu_acc || alu_group) begin
@@ -1139,12 +1138,12 @@ module pcp5_boot16 (
             reg_we=1; write_reg=mul_dest;
             // The implicit byte result is AX, even though the operands are 8-bit.
             write_data=merge(data_a,mul_lo,0,0,mul_size==2);
-            flag_we=!mul_has_high; flags[0]=mul_overflow; flags[11]=mul_overflow;
+            flag_we=!mul_has_high; flags[16]=0; flags[0]=mul_overflow; flags[11]=mul_overflow;
         end
         MUL_WRITE_HIGH: begin
             reg_we=1; write_reg=2;
             write_data=mul_size==2 ? mul_hi : {data_a[31:16],mul_lo[31:16]};
-            flag_we=1; flags[0]=mul_overflow; flags[11]=mul_overflow;
+            flag_we=1; flags[16]=0; flags[0]=mul_overflow; flags[11]=mul_overflow;
         end
         PUSH_STACK,NEAR_TRANSFER: begin
             mem_valid=phase==PUSH_STACK || branch_call; mem_write=mem_valid;
@@ -1426,7 +1425,7 @@ module pcp5_boot16 (
                      ((fetch_exception && boundary) || (valid && memory_fault))) begin
             enter_exception(ip,8'd14,fault_linear,fault_code);
         end else if (valid && range_error && protected_irq_enable && code32 &&
-                     (push32 || (phase==ALU_EA && (group_push_mem || read_near_pointer)))) begin
+                     (push32 || (phase==ALU_EA && (group_push_mem || read_near_pointer || read_multiply)))) begin
             enter_exception(ip,(push32 || mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
         end else if (valid && range_error && string_addr32 && (phase==MOVS_READ || string_destination)) begin
             // The real-mode XMS copy handler repairs its segment state on #GP
@@ -1504,7 +1503,7 @@ module pcp5_boot16 (
                                   disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0;
                         mem_ea32<=ea32; mem_checked<=pm_operand || (cr0[0] && (memory_shift || memory_stack || pointer_load)); mem_segment_id<=full_index_string ? string_segment : selected_segment;
                         mem_base_reg<=ea_base_reg; mem_no_base<=no_base32;
-                        mem_has_index<=sib && bytes[21:19]!=4; mem_index_reg<=bytes[21:19]; mem_scale<=bytes[23:22];
+                        mem_has_index<=sib && operand_encoding[21:19]!=4; mem_index_reg<=operand_encoding[21:19]; mem_scale<=operand_encoding[23:22];
                         mem_disp32<=mov_moffs ? bytes[39:8] : disp32_len==4 ? ea32_displacement :
                                    disp32_len==1 ? {{24{ea32_displacement[7]}},ea32_displacement[7:0]} : 32'd0;
                         mem_store<=pm_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : alu_store || memory_shift || (memory_stack && group_pop);
