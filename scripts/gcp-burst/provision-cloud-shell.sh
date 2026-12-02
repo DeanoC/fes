@@ -10,6 +10,8 @@ set -euo pipefail
 
 INSTANCE="${INSTANCE:-fes-gcp-burst}"
 ZONE="${ZONE:-europe-west3-a}"
+REGION="${ZONE%-*}"
+NETWORK="${NETWORK:-default}"
 MACHINE_TYPE="${MACHINE_TYPE:-c3d-standard-16}"
 DISK_SIZE="${DISK_SIZE:-200GB}"
 DISK_TYPE="${DISK_TYPE:-pd-balanced}"
@@ -25,8 +27,8 @@ if [ -z "$PROJECT_ID" ] || [ "$PROJECT_ID" = "(unset)" ]; then
 fi
 
 echo "==> Project:      $PROJECT_ID"
-echo "==> Instance:     $INSTANCE ($MACHINE_TYPE, $DISK_SIZE $DISK_TYPE)"
-echo "==> Zone:         $ZONE"
+echo "==> Instance:     $INSTANCE ($MACHINE_TYPE, $DISK_SIZE $DISK_TYPE, private IP via Cloud NAT)"
+echo "==> Zone/Region:  $ZONE ($REGION)"
 
 gcloud config set project "$PROJECT_ID" --quiet
 
@@ -38,8 +40,39 @@ if [ "$BILLING_ENABLED" != "True" ]; then
   exit 1
 fi
 
-echo "==> Enabling Compute Engine and IAM APIs (first run can take ~60s)..."
-gcloud services enable compute.googleapis.com iam.googleapis.com --project="$PROJECT_ID"
+echo "==> Enabling Compute Engine, IAM, and IAP APIs (first run can take ~60s)..."
+gcloud services enable compute.googleapis.com iam.googleapis.com iap.googleapis.com --project="$PROJECT_ID"
+
+echo "==> Ensuring Cloud Router + Cloud NAT exist in $REGION (outbound internet with no public VM IP)..."
+ROUTER_NAME="fes-burst-router"
+NAT_NAME="fes-burst-nat"
+if ! gcloud compute routers describe "$ROUTER_NAME" --region="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  gcloud compute routers create "$ROUTER_NAME" \
+    --project="$PROJECT_ID" \
+    --region="$REGION" \
+    --network="$NETWORK" --quiet
+fi
+if ! gcloud compute routers nats describe "$NAT_NAME" --router="$ROUTER_NAME" --region="$REGION" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  gcloud compute routers nats create "$NAT_NAME" \
+    --project="$PROJECT_ID" \
+    --router="$ROUTER_NAME" \
+    --region="$REGION" \
+    --nat-all-subnet-ip-ranges \
+    --auto-allocate-nat-external-ips --quiet
+fi
+
+echo "==> Ensuring IAP SSH firewall rule exists (browser SSH without a public IP)..."
+FW_NAME="allow-fes-burst-iap-ssh"
+if ! gcloud compute firewall-rules describe "$FW_NAME" --project="$PROJECT_ID" >/dev/null 2>&1; then
+  gcloud compute firewall-rules create "$FW_NAME" \
+    --project="$PROJECT_ID" \
+    --network="$NETWORK" \
+    --direction=INGRESS \
+    --action=ALLOW \
+    --rules=tcp:22 \
+    --source-ranges=35.235.240.0/20 \
+    --target-tags=fes-burst --quiet
+fi
 
 STARTUP_SCRIPT=$(mktemp)
 trap 'rm -f "$STARTUP_SCRIPT"' EXIT
@@ -197,11 +230,14 @@ if gcloud compute instances describe "$INSTANCE" --zone="$ZONE" --project="$PROJ
     --zone="$ZONE" --project="$PROJECT_ID" \
     --metadata-from-file="startup-script=$STARTUP_SCRIPT"
 else
-  echo "==> Creating VM $INSTANCE ($MACHINE_TYPE, $DISK_SIZE $DISK_TYPE) in $ZONE..."
+  echo "==> Creating VM $INSTANCE ($MACHINE_TYPE, $DISK_SIZE $DISK_TYPE, no public IP) in $ZONE..."
   gcloud compute instances create "$INSTANCE" \
     --project="$PROJECT_ID" \
     --zone="$ZONE" \
     --machine-type="$MACHINE_TYPE" \
+    --network="$NETWORK" \
+    --no-address \
+    --tags=fes-burst \
     --image-family=ubuntu-2404-lts-amd64 \
     --image-project=ubuntu-os-cloud \
     --boot-disk-size="$DISK_SIZE" \

@@ -60,11 +60,15 @@ curl -fsSL https://raw.githubusercontent.com/DeanoC/fes/main/scripts/gcp-burst/p
 ```
 
 What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cloud-shell.sh)) does:
-- Enables Compute Engine and IAM APIs.
-- Creates `fes-gcp-burst` (`c3d-standard-16`, Ubuntu 24.04 LTS, 200 GB
-  `pd-balanced`, Frankfurt `europe-west3-a`) with a startup script that installs
-  all Verilator/Quartus runtime packages, Tailscale, `/data` directories, and
-  `fes-idle-poweroff.timer`.
+- Enables Compute Engine, IAM, and IAP APIs.
+- Creates a Cloud Router + Cloud NAT in `europe-west3` and an IAP SSH firewall
+  rule so `fes-gcp-burst` needs **no public external IP** (satisfies
+  `constraints/compute.vmExternalIpAccess`, avoids public SSH exposure, and lets
+  Cloud Console SSH + Tailscale work cleanly).
+- Creates `fes-gcp-burst` (`c3d-standard-16`, `--no-address`, Ubuntu 24.04 LTS,
+  200 GB `pd-balanced`, Frankfurt `europe-west3-a`) with a startup script that
+  installs all Verilator/Quartus runtime packages, Tailscale, `/data`
+  directories, and `fes-idle-poweroff.timer`.
 - Creates a restricted custom IAM role (`fesBurstWaker`) with **only**
   `compute.instances.get` and `compute.instances.start`, creates service account
   `fes-burst-waker`, and binds it to **`fes-gcp-burst` alone** (it cannot create,
