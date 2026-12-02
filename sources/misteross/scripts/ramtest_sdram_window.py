@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Callable
 
@@ -106,23 +107,28 @@ def read_rows(report: dict) -> list[dict]:
     return sorted(rows, key=lambda r: str(r["cell"]))
 
 
+def finite(value) -> bool:
+    """A real, finite slack: not a bool, NaN or infinity."""
+    return type(value) in (int, float) and math.isfinite(value)
+
+
 def verdict(rows: list[dict], bitstream_matches: bool) -> dict:
-    """Pass only if every DQ read is hold-checked with slack >= 0 and the
-    replay emitted the routed bitstream unchanged."""
+    """Pass only if every DQ read is hold-checked with a finite slack >= 0
+    and the replay emitted the routed bitstream unchanged."""
     reasons = []
     cells = {r["cell"] for r in rows}
     if len(rows) != DQ_PADS or len(cells) != DQ_PADS:
         reasons.append(f"expected {DQ_PADS} DQ read paths, got {len(rows)}")
-    unchecked = [r["cell"] for r in rows if not r["hold_checked"] or not isinstance(r["hold_slack_ns"], (int, float))]
+    unchecked = [r["cell"] for r in rows if not r["hold_checked"] or not finite(r["hold_slack_ns"])]
     if unchecked:
-        reasons.append(f"read hold not checked at {unchecked}")
-    checked = [r for r in rows if r["hold_checked"] and isinstance(r["hold_slack_ns"], (int, float))]
+        reasons.append(f"read hold not checked with a finite slack at {unchecked}")
+    checked = [r for r in rows if r["hold_checked"] and finite(r["hold_slack_ns"])]
     worst = min((r["hold_slack_ns"] for r in checked), default=None)
     if worst is not None and worst < 0:
         reasons.append(f"read hold slack {worst:.3f} ns is negative")
     if not bitstream_matches:
         reasons.append("the replay changed the bitstream")
-    setups = [r["setup_slack_ns"] for r in rows if r["setup_checked"] and isinstance(r["setup_slack_ns"], (int, float))]
+    setups = [r["setup_slack_ns"] for r in rows if r["setup_checked"] and finite(r["setup_slack_ns"])]
     return {"result": "fail" if reasons else "pass", "reasons": reasons, "paths": len(rows),
             "worst_hold_ns": None if worst is None else round(worst, 3),
             "worst_setup_ns_not_gated": round(min(setups), 3) if setups else None}

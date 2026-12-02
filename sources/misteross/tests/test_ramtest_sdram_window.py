@@ -64,6 +64,9 @@ class ReadHoldGateTest(unittest.TestCase):
             "unchecked hold": ([read_row(i, checked=i != 5) for i in range(16)], True),
             "missing read": ([read_row(i) for i in range(15)], True),
             "changed bitstream": ([read_row(i) for i in range(16)], False),
+            "NaN hold": ([read_row(i, hold=float("nan") if i == 2 else 0.4) for i in range(16)], True),
+            "infinite hold": ([read_row(i, hold=float("inf") if i == 2 else 0.4) for i in range(16)], True),
+            "boolean hold": ([read_row(i, hold=True if i == 2 else 0.4) for i in range(16)], True),
         }
         for name, (rows, same) in cases.items():
             with self.subTest(name):
