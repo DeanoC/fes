@@ -26,6 +26,9 @@ module fes_holly_texture_tb;
     localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
     logic format_test = 0, linear_layout = 0;
     logic [15:0] format_texel;
+    logic overlap_test = 0;
+    logic [15:0] first_order[32][32];
+    int shaded_winners = 0;
     logic stalled = 0;
     logic [28:0] stalled_address;
     logic unused;
@@ -50,6 +53,8 @@ module fes_holly_texture_tb;
             texture_data = linear_layout ? {format_texel, 16'b0} : {16'b0, format_texel};
         end else if (white_texture)
             texture_data = 32'hffff_ffff;
+        if (overlap_test)
+            texture_data = texture_address == 29'h0400_0100 ? 32'h07e007e0 : 32'hf800f800;
         if (overwrite_word && texture_address == CHANGED_WORD)
             texture_data = 0;
     end
@@ -63,8 +68,15 @@ module fes_holly_texture_tb;
                 assert (texture_valid && texture_address == stalled_address);
             stalled <= texture_valid && !texture_ready;
             stalled_address <= texture_address;
+            if (overlap_test && dut.raster.texture_raster.enqueue) begin
+                assert (dut.raster.resolve_pass && dut.raster.texture_raster.active_material[19:0] == 20'h20)
+                    else $fatal(1, "hidden opaque fragment reached the texture sampler");
+                shaded_winners <= shaded_winners + 1;
+            end
             if (texture_valid && texture_ready) begin
-                if (format_test) begin
+                if (overlap_test) begin
+                    assert (texture_address == 29'h0400_0100);
+                end else if (format_test) begin
                     assert (texture_address == (linear_layout ? 29'h0400_0150 : 29'h0400_018c));
                 end else begin
                     assert (texture_address >= 29'h0400_0100 && texture_address < 29'h0400_0180);
@@ -146,6 +158,42 @@ module fes_holly_texture_tb;
         assert (reads == previous_reads + 1 && primitive_count == 1 && pixels[1][1] == expected_pixel)
             else $fatal(1, "layout %d format %d texel %h got %h expected %h",
                         linear, fmt, texel, pixels[1][1], expected_pixel);
+    endtask
+
+    task automatic overlap_triangle(input bit near_face);
+        logic [31:0] z;
+        z = near_face ? 32'h40000000 : 32'h3f800000;
+        packet('{32'h808c000a, 32'hc8800000, 32'h208800c8,
+                 near_face ? 32'h08000020 : 32'h08000040, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, z, 0, 0, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, z, 0, 0, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, z, 0, 0, '1, 0});
+    endtask
+
+    task automatic check_visibility(input bit near_first);
+        int visible_pixels, samples_before, reads_before;
+        visible_pixels = 0;
+        samples_before = shaded_winners;
+        reads_before = reads;
+        overlap_test = 1;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        overlap_triangle(near_first);
+        overlap_triangle(!near_first);
+        packet('{default:0});
+        render_frame();
+        for (int y=0; y<32; y++) for (int x=0; x<32; x++) begin
+            if (pixels[y][x] == 16'h07e0) visible_pixels++;
+            else assert (pixels[y][x] == 0);
+            if (near_first) assert (pixels[y][x] == first_order[y][x]);
+            else first_order[y][x] = pixels[y][x];
+        end
+        assert (visible_pixels > 0 && shaded_winners-samples_before == visible_pixels &&
+                reads-reads_before == 1 && pixels[1][1] == 16'h07e0);
+        overlap_test = 0;
     endtask
 
     initial begin
@@ -265,12 +313,15 @@ module fes_holly_texture_tb;
             check_direct_format(layout_index[0], 0, 16'h7fff, 16'hffff, 1);
             check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
         end
+        check_visibility(0);
+        check_visibility(1);
+        $display("Opaque resolve shaded only visible pixels in both draw orders");
         $display("Holly textured translucent frame and cache invalidation PASS");
         $finish;
     end
 
     initial begin
-        repeat (120000) @(posedge clk);
+        repeat (200000) @(posedge clk);
         $fatal(1, "textured frame timed out");
     end
 endmodule

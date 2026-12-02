@@ -14,7 +14,8 @@ module fes_holly_tile_tb;
 
     logic cmd_blend = 0;
     logic [31:0] cmd_argb = '0;
-    fes_holly_tile dut (.*);
+    logic unused_winner;
+    fes_holly_tile dut (.visibility(1'b0), .primitive_tag(24'd0), .next_pixel(10'd0), .winner(unused_winner), .*);
 
     task automatic command(
         input logic [1:0] op,

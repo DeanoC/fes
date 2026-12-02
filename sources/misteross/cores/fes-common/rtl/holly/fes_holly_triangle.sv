@@ -2,7 +2,8 @@
 // coordinates relative to the tile, with unsigned 32-bit reciprocal depth.
 module fes_holly_triangle (
     input  logic clk, reset,
-    input  logic tri_valid,
+    input  logic tri_valid, skip_depth,
+    output logic [9:0] next_pixel,
     output logic tri_ready,
     input  logic signed [2:0][25:0] tri_x, tri_y,
     input  logic [2:0][31:0] tri_depth,
@@ -55,6 +56,7 @@ module fes_holly_triangle (
     assign tri_ready = state == IDLE && !reset;
     assign fragment_valid = state == WALK && (&covered) && !reset;
     assign advance = state == WALK && (!fragment_valid || fragment_ready);
+    assign next_pixel = {fragment_y, fragment_x} + 10'(advance);
     assign new_row = &fragment_x;
     assign next_row_depth = depth_row + depth_dy;
     // Q12 coefficients each truncate toward zero. Saturate after interpolation.
@@ -184,7 +186,7 @@ module fes_holly_triangle (
                     fragment_y <= 0;
                     state <= (area > -64 && area < 64) ? IDLE : DEPTH_PRODUCTS;
                 end
-                DEPTH_PRODUCTS: state <= DEPTH_SUM;
+                DEPTH_PRODUCTS: state <= skip_depth ? WALK : DEPTH_SUM;
                 DEPTH_SUM: state <= DIVIDE_LOAD;
                 DIVIDE_LOAD: state <= DIVIDE;
                 DIVIDE: if (divide_bit == 0)

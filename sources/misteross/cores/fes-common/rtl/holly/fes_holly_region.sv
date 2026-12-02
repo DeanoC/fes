@@ -11,6 +11,8 @@ module fes_holly_region (
     input logic ready,
     input logic [31:0] rdata,
     output logic clear_tile, draw, write_tile, done, fault,
+    output logic visibility, resolve,
+    output logic [23:0] primitive_tag,
     input logic accepted,
     output logic [5:0] tile_x, tile_y,
     output logic [268:0] triangle,
@@ -94,6 +96,12 @@ module fes_holly_region (
     logic [2:0][23:0] offsets;
     assign offset_rgb = isp[24] && skip == 4 ? offsets : '0;
     assign argb = bg ? {bg_colors[2], (second ? bg_colors[2] : bg_colors[1])} : colors[2:1];
+    logic opaque_replay, saw_opaque;
+    // Identify the OPB entry and triangle in its strip. The same primitive
+    // has the same tag when the list is traversed for color resolve.
+    assign primitive_tag = {object_ptr[22:2], tri_index};
+    assign visibility = state == DRAW && list_word == 1 && !opaque_replay;
+    assign resolve = state == DRAW && list_word == 1 && opaque_replay;
     assign clear_tile = state == CLEAR;
     assign draw = state == DRAW || bg;
     assign write_tile = state == WRITEOUT;
@@ -149,6 +157,8 @@ module fes_holly_region (
                 tile_y <= rdata[13:8];
                 last_region <= rdata[31];
                 no_writeout <= rdata[28];
+                opaque_replay <= 0;
+                saw_opaque <= 0;
                 list_word <= 1;
                 state <= rdata[30] ? POINTER : CLEAR;
             end
@@ -278,11 +288,15 @@ module fes_holly_region (
                 end else field_index <= field_index + 1'b1;
             end
             DRAW: if (accepted) begin
+                if (visibility) saw_opaque <= 1;
                 mask_bits <= mask_bits << 1;
                 tri_index <= tri_index + 1'b1;
                 state <= drawing_sorted ? SORT_DISPATCH : SELECT_TRI;
             end
-            NEXT_LIST: if (list_word == (six ? 5 : 4))
+            NEXT_LIST: if (list_word == 1 && saw_opaque && !opaque_replay) begin
+                opaque_replay <= 1;
+                state <= POINTER;
+            end else if (list_word == (six ? 5 : 4))
                 state <= no_writeout ? NEXT_REGION : WRITEOUT;
             else begin
                 list_word <= list_word + 1'b1;

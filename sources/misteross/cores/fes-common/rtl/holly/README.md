@@ -24,6 +24,14 @@ tile. Depth setup uses a shared iterative divider with 12 fractional bits.
 The walker adds the edge and depth increments per sample and waits for
 the tile buffer before issuing another covered fragment.
 
+In the integrated renderer each opaque tile list runs in two passes. The
+first pass depth-tests covered fragments and stores the winning OPB entry
+and strip triangle in a 1,024-entry M20K tag buffer. Resolve walks the
+same list, reconstructs the edge weights at each pixel and sends only the
+tagged winner to the shader. It skips depth-plane setup on this pass.
+The resolved color and depth remain in the tile for translucent blending
+before framebuffer writeout.
+
 The setup is a fixed-point subset. The PowerVR's edge and depth setup
 precision, additional depth modes and tile lists require further work. Native FP32 DSPs are suitable
 for setup operations where their result matches the PowerVR behavior.

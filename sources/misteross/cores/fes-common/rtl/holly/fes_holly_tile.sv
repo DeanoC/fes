@@ -4,6 +4,10 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     input  logic               cmd_valid,
     output logic               cmd_ready,
     input  logic [1:0]         cmd_op,
+    input  logic               visibility,
+    input  logic [23:0]        primitive_tag,
+    input  logic [9:0]         next_pixel,
+    output logic               winner,
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
     input  logic [31:0]        cmd_depth,
@@ -36,19 +40,41 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     logic depth_pass, blend;
     logic [COLOR_WIDTH-1:0] write_color;
 
-    assign cmd_ready = state == IDLE && !reset;
+    // Operation 3 accepts one tile-local visibility or resolve fragment per
+    // clock. A triangle visits each pixel once; triangle setup separates
+    // successive visits by different polygons.
+    logic fast_pending, fast_visibility;
+    wire fast_cmd = BLENDING && cmd_op == 3;
+    wire fast_depth_pass = base_depth > pixel_depth ||
+                           (depth_equal && base_depth == pixel_depth);
+    wire fast_write = fast_pending && (!fast_visibility || fast_depth_pass);
+    assign cmd_ready = state == IDLE && !reset && (!fast_pending || fast_cmd);
     assign accepted = cmd_valid && cmd_ready;
     assign pixel_valid = state == READOUT && !reset;
     assign pixel_depth = tile_read[WIDTH-1:COLOR_WIDTH];
 
-    assign read_enable = accepted && (cmd_op == WRITE_FRAGMENT || cmd_op == READ_PIXEL);
+    assign read_enable = accepted && (cmd_op == WRITE_FRAGMENT || cmd_op == READ_PIXEL || fast_cmd);
     assign depth_pass = fragment_depth > pixel_depth ||
                         (depth_equal && fragment_depth == pixel_depth);
-    assign write_enable = !reset && (state == CLEAR || state == BLEND_WRITE ||
+    assign write_enable = !reset && (fast_write || state == CLEAR || state == BLEND_WRITE ||
                                      (state == DEPTH_TEST && depth_pass && !blend));
-    assign write_data = {(state == CLEAR ? base_depth : fragment_depth), write_color};
+    assign write_data = {(fast_pending ? (fast_visibility ? base_depth : pixel_depth) : state == CLEAR ? base_depth : fragment_depth), write_color};
+
+    always_ff @(posedge clk) begin
+        fast_pending <= !reset && accepted && fast_cmd;
+        if (accepted) fast_visibility <= visibility;
+    end
 
     if (BLENDING) begin : alpha_blending
+        (* ramstyle = "M20K, no_rw_check" *) logic [24:0] owners [1024];
+        logic [24:0] owner;
+        logic [23:0] write_tag;
+        always_ff @(posedge clk) begin
+            owner <= owners[next_pixel];
+            if (accepted) write_tag <= primitive_tag;
+            if (write_enable) owners[address] <= {fast_pending && fast_visibility, write_tag};
+        end
+        assign winner = owner == {1'b1, primitive_tag};
         logic [31:0] source_argb, blended;
         logic [8:0] source_factor, destination_factor;
         // Top-down framebuffer coordinates. A tile spans eight whole dither periods.
@@ -65,7 +91,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
                               blue[8] ? 5'h1f : blue[7:3]};
         logic unused_bits;
         assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
-        assign write_color = state == BLEND_WRITE ? blended : state == DEPTH_TEST ? source_argb :
+        assign write_color = state == BLEND_WRITE ? blended : (state == DEPTH_TEST || fast_pending) ? source_argb :
                              {8'hff, color[15:11], color[15:13],
                               color[10:5], color[10:9], color[4:0], color[4:2]};
         assign source_factor = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
@@ -86,7 +112,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
         end
     end else begin : opaque_only
         logic unused;
-        assign unused = &{1'b0, cmd_blend, cmd_argb, dither};
+        assign winner = 0;
+        assign unused = &{1'b0, next_pixel, primitive_tag, cmd_blend, cmd_argb, dither};
         assign pixel_color = tile_read[15:0];
         assign write_color = color;
         assign blend = 0;
