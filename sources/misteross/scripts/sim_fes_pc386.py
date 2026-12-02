@@ -425,7 +425,8 @@ def verilate(verilator: str, name: str, top: str, rtl: tuple[Path, ...], testben
                f'-I{COMMON / "vendor/kf8259"}', f'-I{COMMON / "vendor/kf8253"}', f'-I{COMMON / "generated"}',
                *(f'-G{key}={value}' for key, value in (parameters or {}).items()), *(f'-D{name}' for name in defines),
                '--Mdir', str(output), '-MAKEFLAGS', 'OPT_FAST=-O3',
-               '-CFLAGS', f'-std=c++17 -O2 {includes}', '-LDFLAGS', '-pthread',
+               '-CFLAGS', f'-std=c++17 -O2 {includes}' + (f' -DFES_PC386_THREADS={threads}' if threads > 1 else ''),
+               '-LDFLAGS', '-pthread',
                *map(str, rtl), *([str(testbench)] if testbench else []), *map(str, linked)]
     log = output / 'build.log'
     with log.open('w') as stream:

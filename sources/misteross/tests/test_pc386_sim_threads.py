@@ -26,6 +26,14 @@ class ThreadsTest(unittest.TestCase):
         command = self.verilate(threads=4)
         self.assertEqual(command[command.index('--threads') + 1], '4')
 
+    def test_threads_size_the_runtime_context(self):
+        # machine_tb sets its VerilatedContext to FES_PC386_THREADS; without it the context stays as it was.
+        cflags = lambda command: command[command.index('-CFLAGS') + 1]
+        self.assertNotIn('FES_PC386_THREADS', cflags(self.verilate()))
+        self.assertIn('-DFES_PC386_THREADS=4', cflags(self.verilate(threads=4)))
+        source = (sim.CORE / 'sim/machine_tb.cpp').read_text()
+        self.assertIn('Verilated::threadContextp()->threads(FES_PC386_THREADS);', source)
+
     def test_machine_build_directory(self):
         self.assertEqual(sim.machine_build('machine', 1), 'machine')
         self.assertEqual(sim.machine_build('machine', 4), 'machine-t4')
