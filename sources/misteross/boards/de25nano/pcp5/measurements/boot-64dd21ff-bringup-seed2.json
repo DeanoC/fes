@@ -127,16 +127,16 @@
     },
     "all_reported_timing_pass": true,
     "minimum_slack_ns_by_type": {
-      "Hold": "0.001",
-      "Max Skew": "10.347",
-      "Minimum Pulse Width": "0.220",
-      "Net Delay": "3.978",
-      "Recovery": "11.101",
-      "Removal": "0.050",
-      "Setup": "0.068",
-      "Setup Data Delay": "3.978"
+      "Hold": 0.001,
+      "Max Skew": 7.279,
+      "Minimum Pulse Width": 0.22,
+      "Net Delay": 3.978,
+      "Recovery": 7.677,
+      "Removal": 0.05,
+      "Setup": 0.068,
+      "Setup Data Delay": 3.978
     },
-    "minimum_reported_tns_ns": "0.000",
+    "minimum_reported_tns_ns": 0.0,
     "signoff_rules": 85,
     "unreviewed_failed_rules": [
       {
