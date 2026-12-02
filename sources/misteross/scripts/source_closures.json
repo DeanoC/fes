@@ -285,6 +285,7 @@
     "scripts/lockfile.py",
     "scripts/nextpnr_lease.py",
     "scripts/pnr_recipe.py",
+    "scripts/ramtest_sdram_window.py",
     "scripts/rfc3986_validator.py",
     "scripts/search_placer_qor.py",
     "scripts/source_closure.py",

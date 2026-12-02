@@ -75,7 +75,28 @@ _ADDED_107_OPTIONS = {
     "phase_related_harmonic_clocks": False,
     "mistral_ff_reset_reference": False,
 }
-_ADDED_OPTIONS = {**_ADDED_105_OPTIONS, **_ADDED_107_OPTIONS}
+# nextpnr main 4087c767 (DeanoC/nextpnr #301-#340) adds 27 options, all
+# opt-in, as declared in mistral/main.cc: six Mistral timing-reference and
+# routed-range switches, eight post-route refinement trial counts (0 disables;
+# 0..16, net trials 0..64), the routed-placement record/plan/propose family
+# (paths and switches off; candidate and trial counts set only on request).
+# None appears in a producer's argv at its default.
+_ADDED_134_OPTIONS = {
+    "mistral_clock_edge_ranges": False, "mistral_ff_core_reference": False,
+    "mistral_gpio_core_reference": False, "mistral_lut_core_reference": False,
+    "mistral_lut_route_min_reference": False, "mistral_routed_delay_ranges": False,
+    "post_route_final_lut_pins": 0, "post_route_lut_input_nets": 0,
+    "post_route_lut_moves": 0, "post_route_lut_pairs": 0, "post_route_net_trials": 0,
+    "post_route_private_lut_pins": 0, "post_route_sole_lut_pins": 0,
+    "post_route_static_ff_lut_pins": 0, "post_route_lut_branch_plan": "unset",
+    "routed_placement_candidates": "unset", "routed_placement_trials": "unset",
+    "routed_placement_check_plan": False, "routed_placement_group_moves": False,
+    "routed_placement_preserve_branches": False, "routed_placement_preserve_routes": False,
+    "routed_placement_record_calibration": False, "routed_placement_retarget_luts": False,
+    "routed_placement_plan": "unset", "routed_placement_propose": "unset",
+    "routed_placement_record": "unset", "routed_placement_routes": "unset",
+}
+_ADDED_OPTIONS = {**_ADDED_105_OPTIONS, **_ADDED_107_OPTIONS, **_ADDED_134_OPTIONS}
 
 # A nextpnr source option set selects one of these recipe-flag schemas. The
 # option names not present in either flag table are still included in the exact
@@ -84,6 +105,7 @@ _ADDED_OPTIONS = {**_ADDED_105_OPTIONS, **_ADDED_107_OPTIONS}
 _SCHEMA_96_OPTIONS = MappingProxyType(_DEFAULTS_96_OPTIONS)
 _SCHEMA_105_OPTIONS = MappingProxyType({**_DEFAULTS_96_OPTIONS, **_ADDED_105_OPTIONS})
 _SCHEMA_107_OPTIONS = MappingProxyType({**_SCHEMA_105_OPTIONS, **_ADDED_107_OPTIONS})
+_SCHEMA_134_OPTIONS = MappingProxyType({**_SCHEMA_107_OPTIONS, **_ADDED_134_OPTIONS})
 _OTHER_SOURCE_OPTIONS = frozenset({
     "Werror", "compress_rbf", "debug", "debug_placer", "debug_router",
     "detailed_timing_report", "device", "force", "freq", "gpu_device", "gui",
@@ -101,6 +123,7 @@ _SOURCE_OPTION_SET_SCHEMAS: Mapping[frozenset[str], Mapping[str, object]] = Mapp
     frozenset(_SCHEMA_96_OPTIONS) | _OTHER_SOURCE_OPTIONS: _SCHEMA_96_OPTIONS,
     frozenset(_SCHEMA_105_OPTIONS) | _OTHER_SOURCE_OPTIONS: _SCHEMA_105_OPTIONS,
     frozenset(_SCHEMA_107_OPTIONS) | _OTHER_SOURCE_OPTIONS: _SCHEMA_107_OPTIONS,
+    frozenset(_SCHEMA_134_OPTIONS) | _OTHER_SOURCE_OPTIONS: _SCHEMA_134_OPTIONS,
 })
 _RUNTIME_SCHEMAS: dict[
     tuple[str, str, str, tuple[str, int, int, int, int] | None], Mapping[str, object]
@@ -129,17 +152,31 @@ FLAG_BOOLEAN_FIELDS = frozenset({
     "remap_lut_pair_compose_copy", "arrival_pin_assignment",
     "isolated_lut_placement", "mistral_dsp_signed_lanes", "gpu_required",
     "phase_related_harmonic_clocks", "mistral_ff_reset_reference",
+    "mistral_clock_edge_ranges", "mistral_ff_core_reference",
+    "mistral_gpio_core_reference", "mistral_lut_core_reference",
+    "mistral_lut_route_min_reference", "mistral_routed_delay_ranges",
+    "routed_placement_check_plan", "routed_placement_group_moves",
+    "routed_placement_preserve_branches", "routed_placement_preserve_routes",
+    "routed_placement_record_calibration", "routed_placement_retarget_luts",
 })
 FLAG_INTEGER_FIELDS = frozenset({
     "placer_heap_cell_placement_timeout", "timing_report_paths",
     "replicate_enables", "remap_groups", "critical_cohort_budget",
+    "post_route_final_lut_pins", "post_route_lut_input_nets", "post_route_lut_moves",
+    "post_route_lut_pairs", "post_route_net_trials", "post_route_private_lut_pins",
+    "post_route_sole_lut_pins", "post_route_static_ff_lut_pins",
 })
 # nextpnr rejects values above these limits after loading the design.
-_FLAG_INTEGER_LIMITS = {"critical_cohort_budget": 64}
+_FLAG_INTEGER_LIMITS = {"critical_cohort_budget": 64, "post_route_net_trials": 64,
+                        **{name: 16 for name in (
+                            "post_route_final_lut_pins", "post_route_lut_input_nets",
+                            "post_route_lut_moves", "post_route_lut_pairs",
+                            "post_route_private_lut_pins", "post_route_sole_lut_pins",
+                            "post_route_static_ff_lut_pins")}}
 FLAG_INTEGER_OR_UNSET_FIELDS = frozenset({
     "gpu_batches", "remap_comb_candidate", "remap_decompose_candidate",
     "remap_lut_pair_candidate", "remap_lut_driver_candidate",
-    "remap_candidate",
+    "remap_candidate", "routed_placement_candidates", "routed_placement_trials",
 })
 FLAG_NUMBER_FIELDS = frozenset({
     "cstrweight", "starttemp", "placer_heap_alpha", "placer_heap_beta",
@@ -151,6 +188,8 @@ FLAG_STRING_FIELDS = frozenset({
     "remap_comb_critical", "remap_comb_plan", "remap_decompose_critical",
     "remap_lut_pair_critical", "remap_lut_driver_critical",
     "critical_cohort_report", "critical_cohort_model_out", "router2_profile",
+    "post_route_lut_branch_plan", "routed_placement_plan", "routed_placement_propose",
+    "routed_placement_record", "routed_placement_routes",
 })
 FLAG_LIST_FIELDS = frozenset({"gpu_opt", "balance_reduction_root", "set"})
 

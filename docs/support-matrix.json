@@ -267,7 +267,7 @@
         "path": "sources/misteross/cores/fes-ramtest/toolchain.lock",
         "yosys": "d273c1cb",
         "mistral": "8fcc4cb4",
-        "nextpnr": "bec82e36"
+        "nextpnr": "4087c767"
       },
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA`, defaulting to HIP (`scripts/build_fes_ramtest.py`); `make` forwards `GPU_ROUTER=`.",
