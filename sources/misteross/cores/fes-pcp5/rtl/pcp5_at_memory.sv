@@ -67,7 +67,7 @@ module pcp5_at_memory #(
         .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count
     );
 
-    typedef enum logic [1:0] {AVAILABLE, TRANSFER, MMIO_RESPONSE} phase_t;
+    typedef enum logic [1:0] {AVAILABLE, TRANSFER, MMIO_RESPONSE, CPU_READ_RESPONSE} phase_t;
     phase_t phase;
     logic master_dma, store, mask_a20, split;
     assign cpu_inflight = phase != AVAILABLE && !master_dma;
@@ -102,9 +102,13 @@ module pcp5_at_memory #(
     wire [31:0] value = cacheable ? ram_rdata :
                         region == DEVICE ? mmio_value : 32'hffff_ffff;
     wire [31:0] result = split ? assembled | ({24'd0,value[7:0]} << {index,3'd0}) : value;
-    assign cpu_rdata = result;
+    // A single cache transfer already returns registered data. Latch the
+    // other CPU reads before writeback so VGA lane alignment, open-bus
+    // selection and cross-page assembly do not feed scalar execute directly.
+    wire stage_read = !master_dma && !store && (split || !cacheable);
+    assign cpu_rdata = phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
     assign dma_rdata = result[7:0];
-    assign cpu_ready = finished && last && !master_dma;
+    assign cpu_ready = phase == CPU_READ_RESPONSE || (finished && last && !master_dma && !stage_read);
     assign dma_done = finished && last && master_dma;
     // An acknowledge is sampled at the edge ending TRANSFER. A held request
     // can repeat only when its master presents the next transaction.
@@ -128,7 +132,10 @@ module pcp5_at_memory #(
             TRANSFER, MMIO_RESPONSE: begin
                 if (mmio_accept && !store && !mmio_rvalid) phase <= MMIO_RESPONSE;
                 if (finished) begin
-                    if (last) phase <= AVAILABLE;
+                    if (last && stage_read) begin
+                        assembled <= result;
+                        phase <= CPU_READ_RESPONSE;
+                    end else if (last) phase <= AVAILABLE;
                     else begin
                         phase <= TRANSFER;
                         index <= index + 1'b1;
@@ -136,6 +143,7 @@ module pcp5_at_memory #(
                     end
                 end
             end
+            CPU_READ_RESPONSE: phase <= AVAILABLE;
             default: phase <= AVAILABLE;
         endcase
     end

@@ -25,7 +25,7 @@ struct Machine {
         rtl.av_rvalid = ram_return && ram_return == clock;
         rtl.mmio_ready = clock % 3 != 0;
         rtl.mmio_rvalid = io_return && io_return == clock;
-        rtl.mmio_rdata = io_response;
+        rtl.mmio_rdata = rtl.mmio_rvalid ? io_response : 0xdeadbeef;
         for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = response[i];
         rtl.eval();
         cpu_done = rtl.cpu_ready;
@@ -84,6 +84,29 @@ struct Machine {
         }
         throw std::runtime_error("instruction fetch returned stale bytes");
     }
+
+    void vga_read_then_dma() {
+        const auto issued = io_cycles;
+        rtl.cpu_valid = 1; rtl.cpu_write = 0; rtl.cpu_addr = 0xa1231; rtl.cpu_be = 3;
+        vga[0x1231] = 0x47; vga[0x1232] = 0xbc;
+        for (unsigned i=0; i<100 && io_cycles==issued; ++i) step();
+        check(io_cycles == issued+1 && !cpu_done, "VGA read did not wait for its return");
+        rtl.dma_valid = 1; rtl.dma_write = 0; rtl.dma_addr = 0x2040;
+        mem[0x2040] = 0x87;
+        for (unsigned i=0; i<100 && !cpu_done; ++i) {
+            step();
+            check(!dma_done, "DMA acknowledged before the outstanding CPU read");
+        }
+        check(cpu_done && (data & 0xffff)==0xbc47 && io_cycles==issued+1,
+              "lost or repeated VGA read while DMA was pending");
+        rtl.cpu_valid = 0;
+        for (unsigned i=0; i<100 && !dma_done; ++i) {
+            step();
+            check(!cpu_done, "CPU read acknowledged twice");
+        }
+        check(dma_done && data==0x87, "pending DMA read lost after VGA response");
+        rtl.dma_valid = 0;
+    }
 };
 
 int main() {
@@ -118,6 +141,7 @@ int main() {
         check(m.io_cycles-before==4, "single VGA dword was serialized into byte requests");
         m.transfer(0xa1003,3,true,0xfeec);
         check((m.transfer(0xa1003,3)&0xffff)==0xfeec && m.vga[0x1005]==0, "VGA word crossing a dword");
+        m.vga_read_then_dma();
         m.transfer(0x200,15,true,0xccbbaa90);
         m.fetch(0x200,0xccbbaa90);
         m.transfer(0x200,1,true,0x75,true);
