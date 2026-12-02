@@ -1230,6 +1230,37 @@
         "1003537c.regs": "9ff89c8f2846598a6353af17ca73bbe6df08ec506bda4cdbc5c43d8ccd6f4f85",
         "1003537c-after.regs": "326be045637557de526393a7e9f4e12c68491020902282a2149e72d6ee2228d8"
       }
+    },
+    "separate_startup_cost": {
+      "interval": "32-bit original Quake client entry through immediately before the first verified native demo gate EDX=0; QEMU instruction callbacks in original text only",
+      "unique_pc_encodings": 19810,
+      "original_callbacks": 171570824,
+      "checksum_loops": [
+        {
+          "first_pc": "10045694",
+          "last_pc": "100456b0",
+          "instructions": 8,
+          "iterations": 1126228,
+          "original_callbacks": 9009824,
+          "first_callback": 17126
+        },
+        {
+          "first_pc": "10044d60",
+          "last_pc": "10044d7e",
+          "instructions": 8,
+          "iterations": 14467072,
+          "original_callbacks": 115736576,
+          "first_callback": 9028466
+        }
+      ],
+      "sha256": {
+        "ring0-startup-counts/startup.txt": "819762119add43803ce2046853330f66045e6265b0505f538be9ff59b214af30",
+        "ring0-startup-counts/command.json": "35753a25187406783fa8b391cf8727fb28515b4c629b1faa92c73d20dea60d5f",
+        "ring0-startup-counts/10003ab3.regs": "15f1b4cce98563b66d631346dfae444dfc8a5802cc5a4028fd9b86f797095be8",
+        "startup-phase-profile/observer.c": "3f09e6eed05180b77cd8038cb930dffaf743e57c8b4e01f088e8f35271a56bb6",
+        "startup-phase-profile/observer.so": "ef0a8ab42c8e9f7108b969b42022e998eaaf87363bcb3b963e31a0a33ef197fe",
+        "ring0-fistp64-contexts/10045694.regs": "a6e7f48106f8a0822d16a28c1b69563f1e1dfc95fbe7e86df8547ecd00b6a68d"
+      }
     }
   }
 }
