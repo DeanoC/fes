@@ -7,6 +7,7 @@ struct HelperCase {
     unsigned fault=0;
     bool unsupported=false;
     unsigned delivered_vector=0;
+    unsigned cpuid_features_ip=UINT32_MAX;
     unsigned stop=0;
     std::vector<std::pair<unsigned,Bytes>> initial_memory;
     uint32_t flags_mask=UINT32_MAX;
@@ -60,6 +61,13 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
                 for (unsigned n=0;n<seen;++n)
                     check(m.mem.ram[h.read_intent_addr+n]==bus.ram[h.read_intent_addr+n],"masked-zero shift changed data");
             } else m.writes(step,step.writes.size(),bus);
+            if (before.eip==h.cpuid_features_ip) {
+                // The physical Pentium model also advertises unimplemented extensions.
+                auto model=ref.get_state();
+                check((model.gpr[REG_EDX]&9)==9,"reference lacks FPU or PSE");
+                model.gpr[REG_EDX]=9;
+                ref.set_state(model);
+            }
             m.state(ref.get_state(),h.flags_mask);
         }
     }

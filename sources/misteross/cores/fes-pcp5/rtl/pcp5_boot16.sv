@@ -52,8 +52,11 @@ module pcp5_boot16 (
                               FAR_PTR_IP, FAR_PTR_CS, CALL_CS, CALL_IP, RET_IP, RET_CS, IRQ_STACK, MOV_MEM,
                               LODS_READ, LODS_INDEX, NEAR_READ, NEAR_TRANSFER,
                               MOVS_READ, MOVS_WRITE, MOVS_INDEX, STRING_COUNT, STRING_BOUNDARY, STRING_READ_DST, STRING_COMPARE, INS_PORT, OUTS_PORT,
-                              DIV_EA, DIV_READ, DIV_START, DIV_WAIT, DIV_REMAINDER, EXT_READ, EXT_WRITE, FRAME_SP, FRAME_BP, PTR_EA, PTR_SELECTOR, PTR_OFFSET, RET_NEAR, XCHG_WRITE, POP_MEM_READ, PUSH_MEM_READ, PM_EVENT} phase_t;
+                              DIV_EA, DIV_READ, DIV_START, DIV_WAIT, DIV_REMAINDER, EXT_READ, EXT_WRITE, FRAME_SP, FRAME_BP, PTR_EA, PTR_SELECTOR, PTR_OFFSET, RET_NEAR, XCHG_WRITE, POP_MEM_READ, PUSH_MEM_READ, PM_EVENT, CPUID_WRITE} phase_t;
     phase_t phase;
+    localparam logic [31:0] P5_SIGNATURE=32'h00000543;
+    logic cpuid_signature;
+    logic [1:0] cpuid_register;
     assign boundary=(phase==RUN || phase==STRING_BOUNDARY) && !stopped && !handoff;
     logic [31:0] es_base, fs_base, gs_base, gdt_base;
     logic [31:0] es_limit, ds_limit, ss_limit, ldt_base, ldt_limit, tr_base, tr_limit;
@@ -313,9 +316,16 @@ module pcp5_boot16 (
     wire imm_test=group3 && field==0;
     wire unary_group=group3 && (field==2 || field==3);
     wire binary_test=op==8'h84 || op==8'h85;
+    // Register bit strings use the operand-width low bits, even for a signed index.
+    wire cpuid=!cr0[0] && !code32 && op==8'h0f && mr==8'ha2;
+    wire bit_imm=mr==8'hba;
+    wire bit_register=!cr0[0] && !code32 && op==8'h0f && after_mr[7:6]==3 &&
+                      ((mr & 8'he7)==8'ha3 || (bit_imm && after_mr[5]));
+    wire [1:0] bit_action=bit_imm ? after_mr[4:3] : mr[4:3]; // BT, BTS, BTR, BTC
+    wire [4:0] bit_index=(bit_imm ? bytes[28:24] : data_b[4:0]) & {wide,4'hf};
     // With a register ModR/M, the segment prefix selects no memory operand.
-    wire reg_only_data=(binary_test || op[7:2]==6'b100010 || alu_binary || alu_group ||
-                        group_incdec || imm_test || unary_group) && mr[7:6]==3 && !code32 && !cr0[0];
+    wire reg_only_data=cpuid || bit_register || ((binary_test || op[7:2]==6'b100010 || alu_binary || alu_group ||
+                        group_incdec || imm_test || unary_group) && mr[7:6]==3 && !code32 && !cr0[0]);
     wire register_from_memory=alu_binary && op[1];
     wire alu_store=(alu_group || (alu_binary && !op[1])) && alu_op!=7;
     wire memory_alu=mr[7:6]!=3 && (group_incdec || alu_binary || alu_group || imm_test || binary_test || unary_group);
@@ -517,7 +527,9 @@ module pcp5_boot16 (
             XCHG_WRITE: reg_a=mem_alu_dest;
             POP_WRITE: reg_a=segment;
             RUN: begin
-                if (machine_status) reg_a=addr_rm;
+                if (cpuid) reg_a=0;
+                else if (bit_register) begin reg_a=after_mr[2:0]; reg_b=after_mr[5:3]; end
+                else if (machine_status) reg_a=addr_rm;
                 else if (setcc) reg_a={1'b0,addr_rm[1:0]};
                 else if (register_stack) begin reg_a=op[7:4]==4'h5 ? op[2:0] : rm; reg_b=4; end
                 else if (xchg) begin
@@ -583,9 +595,32 @@ module pcp5_boot16 (
         // Output strobes are suppressed below unless the complete instruction
         // is present. Multi-cycle accesses retain their registered operands.
         case (phase)
-        RESET_DX: begin reg_we=1; write_reg=2; write_data=32'h543; end
+        RESET_DX: begin reg_we=1; write_reg=2; write_data=P5_SIGNATURE; end
+        CPUID_WRITE: begin
+            reg_we=1; write_reg={1'b0,cpuid_register};
+            if (!cpuid_signature) begin
+                case (cpuid_register)
+                    0: write_data=1;
+                    1: write_data=32'h6c65746e; // ECX "ntel"
+                    2: write_data=32'h49656e69; // EDX "ineI"
+                    3: write_data=32'h756e6547; // EBX "Genu"
+                endcase
+            end else begin
+                case (cpuid_register)
+                    0: write_data=P5_SIGNATURE;
+                    2: write_data=32'h00000009; // FPU and PSE
+                    default: write_data=0;
+                endcase
+            end
+        end
         RUN: begin
-            if (machine_status) begin
+            if (cpuid) length=length+1;
+            else if (bit_register) begin
+                length=length+(bit_imm ? 3 : 2);
+                flag_we=1; flags[0]=data_a[bit_index];
+                reg_we=bit_action!=0; write_reg=reg_a; write_data=data_a;
+                write_data[bit_index]=bit_action==1 || (bit_action==3 && !data_a[bit_index]);
+            end else if (machine_status) begin
                 length=length+2+(msw_memory ? 5'(disp_len) : 0);
                 if (!msw_memory && !bytes[20]) begin
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,cr0,0,0,wide);
@@ -1256,7 +1291,7 @@ module pcp5_boot16 (
             {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
-        if (phase==RUN && address_prefix && !pm_operand && !real_lea && !addr_movs && op!=8'h90) supported=0;
+        if (phase==RUN && address_prefix && !cpuid && !bit_register && !pm_operand && !real_lea && !addr_movs && op!=8'h90) supported=0;
         if (phase==RUN && cr0[0] && op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags) && n_ip>cs_limit)
             range_error=1;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
@@ -1391,7 +1426,11 @@ module pcp5_boot16 (
                         mul_implicit<=multiply_one; mul_size<=byte_mode ? 0 : wide ? 2 : 1;
                     end
                     if (near_branch || far_mem) begin branch_call<=field==2 || field==3; pref32<=wide; end
-                    if (xchg && !memory_xchg && reg_a!=reg_b) begin
+                    if (cpuid) begin
+                        // The Pentium returns its highest standard leaf for unsupported leaves.
+                        cpuid_signature<=data_a!=0; cpuid_register<=0;
+                        pending_ip<=n_ip; phase<=CPUID_WRITE;
+                    end else if (xchg && !memory_xchg && reg_a!=reg_b) begin
                         saved<=source(data_a,byte_mode,rm[2],wide); mem_alu_dest<=reg_b;
                         mem_alu_byte<=byte_mode; exchange_high<=field[2]; pref32<=wide;
                         pending_ip<=n_ip; phase<=XCHG_WRITE;
@@ -1604,6 +1643,10 @@ module pcp5_boot16 (
                     phase<=ALU_EA;
                 end
                 PUSH_MEM_READ: begin saved<=mem_rdata; phase<=PUSH_STACK; end
+                CPUID_WRITE: begin
+                    cpuid_register<=cpuid_register+1'b1;
+                    if (cpuid_register==3) begin ip<=pending_ip; retired<=1; phase<=RUN; end
+                end
                 XCHG_WRITE: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 FRAME_SP: phase<=FRAME_BP;
                 FRAME_BP: begin ip<=pending_ip; retired<=1; phase<=RUN; end

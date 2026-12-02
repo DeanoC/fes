@@ -283,5 +283,42 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         }
         h.code.insert(h.code.end(),{0x26,0x89,0xc2});run(h);
     }
+    // CWSDPMI probes ID and AC by complementing a stack EFLAGS image.
+    for (bool wide:{false,true}) for (unsigned action=0;action<4;++action) {
+        for (bool immediate:{false,true}) for (bool alias:{false,true}) {
+            HelperCase h; h.code=segments;
+            // Only CF is specified by the bit-string instructions.
+            h.flags_mask&=~0x8d4u;
+            for (unsigned index:{0u,15u,16u,21u,31u,32u,63u,0xffffffe1u}) {
+                mov32(h.code,REG_EAX,alias ? index : 0xafe04282u);
+                const unsigned src=alias ? REG_EAX : REG_ESI;
+                if (!alias) mov32(h.code,src,index);
+                // 67 and a segment override have no effect on a ModR/M register.
+                h.code.insert(h.code.end(),{0x67,0x2e});
+                if (wide) h.code.push_back(0x66);
+                h.code.insert(h.code.end(),{0x0f,uint8_t(immediate ? 0xba : 0xa3+(action<<3)),
+                    uint8_t(0xc0+8*(immediate ? action+4 : src)+REG_EAX)});
+                if (immediate) h.code.push_back(index);
+            }
+            run(h);
+        }
+    }
+    for (unsigned bit:{18u,21u}) {
+        HelperCase h; h.code=segments; mov32(h.code,REG_ESI,bit); mov32(h.code,REG_ESP,0x12347000);
+        // Original CWSDPMI image 2D92-2DAD toggles, observes and restores EFLAGS.
+        h.code.insert(h.code.end(),{0x66,0x9c,0x66,0x58,0x66,0x8b,0xd8,0x66,0x0f,0xbb,0xf0,
+                                    0x66,0x50,0x66,0x9d,0x66,0x9c,0x66,0x58,0x66,0x33,0xc3,
+                                    0x66,0x53,0x66,0x9d,0x66,0x0f,0xa3,0xf0});
+        run(h);
+    }
+    for (uint32_t leaf:{0u,1u,2u,0x80000000u,0xffffffffu}) for (bool prefixes:{false,true}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EBX,0x85e71079); mov32(h.code,REG_ECX,0x3a90c154);
+        mov32(h.code,REG_EDX,0x932ffb01); mov32(h.code,REG_EAX,leaf);
+        if (leaf) h.cpuid_features_ip=h.code.size();
+        if (prefixes) h.code.insert(h.code.end(),{0x26,0x67,0x66});
+        h.code.insert(h.code.end(),{0x0f,0xa2});
+        run(h);
+    }
     std::printf("{\"status\":\"pass\",\"post_banner_programs\":%u,\"precise_faults\":%u}\n",runs,faults);
 }
