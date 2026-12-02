@@ -255,7 +255,7 @@ Bytes protected_fixture() {
     return rom;
 }
 
-enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags, MemoryMov, IncDecReg, IncDecMem, ShiftCl, PortIo, UnsupportedIo, Lods, UnsupportedLods };
+enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags, MemoryMov, IncDecReg, IncDecMem, ShiftCl, PortIo, UnsupportedIo, Lods, UnsupportedLods, NearTransfers };
 Bytes reset_fixture(const Bytes &program) {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0,0,0,0xf0};
@@ -318,6 +318,98 @@ void mov_test_segments(Bytes &code) {
         code.push_back(0xb8); append32(code,pair.second,2);
         code.insert(code.end(),{0x8e,uint8_t(0xc0+(pair.first<<3))});
     }
+}
+
+// One independent real-mode transfer per reset keeps a wrong selector or
+// mistaken near/far decode from landing at another valid test destination.
+enum class NearOutcome { Taken, SourceLimit, StackLimit, TargetLimit, AddressOverride };
+struct NearCase {
+    unsigned width=2, mod=3, rm=0;
+    uint8_t segment=0;
+    bool call=false, end_of_cs=false, alias_stack=false;
+    NearOutcome outcome=NearOutcome::Taken;
+    uint32_t target=0x680, source=0, source_offset=0, stack=0xbadc0000;
+    unsigned ip=0, length=0;
+};
+
+Bytes near_fixture(NearCase &t) {
+    Bytes code;
+    mov_test_segments(code);
+    code.insert(code.end(),{0xb0,0,0x3c,1}); // preserve known status flags across the transfer
+    if (t.outcome==NearOutcome::TargetLimit) t.target=0x10001;
+    if (t.outcome==NearOutcome::StackLimit) t.stack|=1;
+    mov32(code,REG_ESP,t.stack);
+    if (t.mod==3) {
+        mov32(code,t.rm,t.width==2 ? 0x7bad0000|t.target : t.target);
+    } else {
+        // Every base/index has different high and low words. BP defaults to
+        // SS, all other bases to DS, and displacement arithmetic wraps at 16 bits.
+        const unsigned bx=0xc137,bp=0x95f3,si=0x6126,di=0x821a;
+        mov32(code,REG_EBX,0x119a0000|bx); mov32(code,REG_EBP,0x37a50000|bp);
+        mov32(code,REG_ESI,0xaeca0000|si); mov32(code,REG_EDI,0x19fb0000|di);
+        const bool direct=t.mod==0 && t.rm==6;
+        const unsigned bases[]={bx+si,bx+di,bp+si,bp+di,si,di,bp,bx};
+        const unsigned displacement=t.mod==1 ? -19u : t.mod==2 ? 0x9b0f : 0;
+        t.source_offset=direct ? 0x872f : (bases[t.rm]+displacement)&0xffff;
+        if (direct && t.outcome==NearOutcome::SourceLimit) t.source_offset=0xffff;
+        if (t.alias_stack) t.source_offset=(t.stack-t.width)&0xffff;
+        unsigned base=t.rm==2 || t.rm==3 || (t.rm==6 && !direct) ? 0x20000 : 0x10000;
+        if (t.segment==0x26) base=0x30000;
+        if (t.segment==0x2e) base=0xf0000;
+        if (t.segment==0x36) base=0x20000;
+        if (t.segment==0x3e) base=0x10000;
+        if (t.segment==0x64) base=0x40000;
+        if (t.segment==0x65) base=0x60000;
+        t.source=base+t.source_offset;
+        if (t.outcome==NearOutcome::AddressOverride)
+            mov32(code,REG_ESI,t.source_offset); // 67 FF mod=00,r/m=6 reads [(E)SI] at a legal offset
+    }
+
+    Bytes instruction;
+    if (t.outcome==NearOutcome::AddressOverride) instruction.push_back(0x67);
+    if (t.width==4 && t.mod%2) instruction.push_back(0x66);
+    if (t.segment) instruction.push_back(t.segment);
+    if (t.width==4 && t.mod%2==0) instruction.push_back(0x66);
+    instruction.insert(instruction.end(),{0xff,uint8_t((t.mod<<6)|((t.call ? 2 : 4)<<3)|t.rm)});
+    if (t.mod==0 && t.rm==6 && t.outcome!=NearOutcome::AddressOverride) append32(instruction,t.source_offset,2);
+    if (t.mod==1) instruction.push_back(0xed);
+    if (t.mod==2) append32(instruction,0x9b0f,2);
+    t.length=instruction.size();
+    t.ip=t.end_of_cs ? 0x10000-t.length : code.size();
+    if (t.end_of_cs) {
+        code.push_back(0xe9);
+        append32(code,t.ip-(code.size()+2),2);
+    }
+    Bytes rom=reset_fixture(code);
+    std::copy(instruction.begin(),instruction.end(),rom.begin()+t.ip);
+    rom[0x680]=0xb1; rom[0x681]=0xb7; // MOV CL,B7 before the target's HLT
+    return rom;
+}
+
+void seed_near_memory(BusModel &bus,const NearCase &t) {
+    // A failed or missing return push cannot be hidden by zero-filled RAM.
+    const unsigned sp=(t.mod==3 && t.rm==REG_ESP) ? t.target : t.stack;
+    for (unsigned i=0;i<t.width;++i)
+        bus.ram[0x20000+((sp-t.width+i)&0xffff)]=0xa5;
+    if (t.mod!=3 && t.source_offset+t.width<=0x10000)
+        for (unsigned i=0;i<t.width;++i) bus.ram[t.source+i]=uint8_t(t.target>>(8*i));
+}
+
+void check_near_frame(const NearCase &t,const State &before,const StepResult &step,
+                      size_t writes_before_exception,const std::vector<unsigned> &written,BusModel &bus) {
+    std::vector<unsigned> oracle_bytes;
+    for (size_t i=0;i<writes_before_exception;++i) {
+        const auto &access=step.writes.at(i);
+        for (unsigned b=0;b<access.length;++b) oracle_bytes.push_back(access.physical+b);
+    }
+    require(written==oracle_bytes,"indirect CALL/JMP physical writes differ from Bochs");
+    if (written.empty()) return;
+    const unsigned sp=(before.gpr[REG_ESP]-t.width)&0xffff;
+    const unsigned fallthrough=t.ip+t.length;
+    require(t.call && written.size()==t.width,"indirect CALL return width differs");
+    for (unsigned i=0;i<t.width;++i)
+        require(written[i]==0x20000+sp+i && bus.ram[written[i]]==uint8_t(fallthrough>>(8*i)),
+                "indirect CALL return bytes or stack address differ");
 }
 
 Bytes memory_mov_fixture(uint8_t segment) {
@@ -522,12 +614,13 @@ struct Counts {
     uint32_t stop=0;
 };
 
-Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigned fault_vector=0,const Bytes &vga={}) {
+Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigned fault_vector=0,const Bytes &vga={},const NearCase *near=nullptr) {
     const bool pm=fixture==Fixture::Protected;
     BusModel dutbus;
     refbus.observed=&dutbus.io;
     boot_image(refbus,rom,fixture,vga);
     boot_image(dutbus,rom,fixture,vga);
+    if (near) { seed_near_memory(refbus,*near); seed_near_memory(dutbus,*near); }
     ref.reset(); ref.set_a20(true);
     auto initial=ref.get_state();
     // Stock Bochs clears EDX on reset. P5's reset EDX carries the processor
@@ -546,13 +639,16 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     std::vector<unsigned> written;
     size_t verified_io=0;
     std::array<uint32_t,4> line{};
-    unsigned return_tick=0;
+    unsigned return_tick=0, near_reads=0, near_transfers=0, near_held=0;
+    bool near_wait=false,held_read=false;
+    unsigned held_address=0,held_be=0;
+    std::array<uint32_t,4> held_data{};
     std::vector<Io> device_cycles;
     bool waiting_io=false;
     Io held_io{};
     for (unsigned tick=0; tick<5000000; ++tick) {
         const uint32_t address=dut.fetch_addr;
-        dut.av_wait=tick%5==1; dut.av_rvalid=return_tick && return_tick==tick;
+        dut.av_wait=near ? tick%8!=7 : tick%5==1; dut.av_rvalid=return_tick && return_tick==tick;
         for (unsigned i=0;i<4;++i) dut.av_rdata[i]=line[i];
         dut.io_ready=tick%7!=3;
         dut.eval();
@@ -606,9 +702,20 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 c.device_cycles+=device_cycles.size(); device_cycles.clear();
             }
         }
+        if (near && near_wait)
+            require((dut.av_read || dut.av_write) && held_read==bool(dut.av_read) && held_address==dut.av_address &&
+                    held_be==dut.av_be && (!dut.av_write || std::equal(held_data.begin(),held_data.end(),&dut.av_wdata[0])),
+                    "held indirect transfer Avalon request changed");
+        near_wait=near && (dut.av_read || dut.av_write) && dut.av_wait;
+        if (near_wait) {
+            ++near_held; held_read=dut.av_read; held_address=dut.av_address; held_be=dut.av_be;
+            std::copy_n(&dut.av_wdata[0],4,held_data.begin());
+        }
         if (!dut.av_wait && (dut.av_read || dut.av_write)) {
             require(dut.av_address>=0x3400000 && dut.av_address<0x3410000,"DDR escaped fixture window");
             const unsigned base=(dut.av_address-0x3400000)<<4;
+            if (near && near->mod!=3 && dut.fetch_addr==0xf0000+near->ip && dut.av_read &&
+                base==(near->source&~15u)) ++near_reads;
             if (fixture==Fixture::UnsupportedLods) require(base!=0x8000,"unsupported LODS form read data");
             if (fixture==Fixture::LimitFault) require(base!=0xfff0 && base!=0x10000,"faulting memory compare reached DDR");
             if (dut.av_read) {
@@ -686,6 +793,13 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                     flags_mask |= 1;
                 }
                 auto step=ref.step();
+                if (near && before.eip==near->ip) {
+                    require(step.retired && near->outcome==NearOutcome::Taken && step.events.empty() &&
+                            opcode==0xff && field==(near->call ? 2u : 4u) && ref.get_state().eip==near->target,
+                            "indirect transfer missed its target");
+                    check_near_frame(*near,before,step,step.writes.size(),written,dutbus);
+                    ++near_transfers;
+                }
                 if (group_incdec) ++c.incdec;
                 if ((fixture==Fixture::IncDecMem && group_incdec) || (fixture==Fixture::MemoryMov &&
                     ((opcode>=0x88 && opcode<=0x8b) || opcode==0xc6 || opcode==0xc7 || (opcode>=0xa0 && opcode<=0xa3)))) {
@@ -766,6 +880,36 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         }
         if (dut.stopped) {
             c.stop=dut.fetch_addr;
+            if (near) {
+                const State before=ref.get_state();
+                require(near_held && c.stop==before.seg[SEG_CS].base+before.eip && dut.cs==before.seg[SEG_CS].selector &&
+                        dut.eflags==before.eflags,"indirect transfer flags, CS or IP changed");
+                if (near->outcome==NearOutcome::Taken) {
+                    require(dut.stop_reason==1 && near_transfers==1 && (near->mod==3 || near_reads) && before.eip==0x682 &&
+                            (before.gpr[REG_ECX]&255)==0xb7,"target instruction did not execute");
+                    return c;
+                }
+                require(!near_transfers && before.eip==near->ip,"faulting or unsupported transfer retired");
+                for (unsigned r=0;r<8;++r) {
+                    dut.debug_reg=r; dut.eval();
+                    require(dut.debug_data==before.gpr[r],"faulting indirect transfer changed a register");
+                }
+                if (near->outcome==NearOutcome::AddressOverride) {
+                    require(dut.stop_reason==1 && written.empty() && !near_reads,"67h indirect form caused side effects");
+                    const auto step=ref.step();
+                    require(step.retired && step.events.empty() && ref.get_state().eip==near->target,
+                            "67h fixture failed to exercise a legal address-size override on the Pentium");
+                } else {
+                    const auto step=ref.step();
+                    require(dut.stop_reason==3 && !step.retired && !step.events.empty() &&
+                            step.events[0].kind==EventKind::Exception && step.events[0].vector==fault_vector,
+                            "indirect transfer reported a different fault from Bochs");
+                    check_near_frame(*near,before,step,step.events[0].writes_before,written,dutbus);
+                    if (near->outcome==NearOutcome::SourceLimit)
+                        require(!near_reads,"cross-limit indirect operand reached memory");
+                }
+                return c;
+            }
             if (fixture==Fixture::PushAllFault) {
                 const State before=ref.get_state();
                 const unsigned size=dutbus.ram[c.stop]==0x66 ? 4 : 2;
@@ -932,6 +1076,55 @@ int main(int argc,char **argv) {
             code.push_back(op);
             run(*ref,refbus,reset_fixture(code),Fixture::LimitFault,12);
         }
+        unsigned near_taken=0, near_faults=0, near_unsupported=0;
+        auto check_near=[&](NearCase test,unsigned vector=0) {
+            const auto image=near_fixture(test);
+            try {
+                run(*ref,refbus,image,Fixture::NearTransfers,vector,{},&test);
+            } catch (...) {
+                std::fprintf(stderr,"FF /%u width=%u mod=%u rm=%u segment=%02x at %04x target %08x outcome %u\n",
+                             test.call ? 2 : 4,test.width,test.mod,test.rm,test.segment,test.ip,test.target,unsigned(test.outcome));
+                throw;
+            }
+            if (test.outcome==NearOutcome::Taken) ++near_taken;
+            else if (test.outcome==NearOutcome::AddressOverride) ++near_unsupported;
+            else ++near_faults;
+        };
+        for (unsigned width : {2u,4u}) for (bool call : {false,true}) {
+            NearCase t;
+            t.width=width; t.call=call;
+            for (t.rm=0;t.rm<8;++t.rm) check_near(t);
+            for (t.mod=0;t.mod<3;++t.mod) for (t.rm=0;t.rm<8;++t.rm)
+                for (uint8_t seg : {0,0x26,0x2e,0x36,0x3e,0x64,0x65}) {
+                    t.segment=seg; check_near(t);
+                }
+            // 67h is an address-size override even with a 16-bit operand.
+            // Its mod=00,r/m=6 addresses [ESI] and consumes no disp16.
+            t.segment=0x2e; t.rm=6; t.outcome=NearOutcome::AddressOverride;
+            for (unsigned mod : {0u,3u}) { t.mod=mod; check_near(t); }
+            t.mod=0; t.outcome=NearOutcome::SourceLimit;
+            for (uint8_t seg : {0x3e,0x36}) {
+                t.segment=seg; check_near(t,seg==0x36 ? 12 : 13);
+                if (call) { t.stack|=1; check_near(t,seg==0x36 ? 12 : 13); t.stack&=~1u; }
+            }
+            t.segment=0x36;
+            if (call) {
+                // Resolve the target before the push overwrites that same word.
+                t.outcome=NearOutcome::Taken; t.alias_stack=true; check_near(t); t.alias_stack=false;
+            }
+            for (unsigned mod : {0u,3u}) {
+                t.mod=mod; t.rm=mod==3 ? 0 : 6;
+                if (call) {
+                    t.outcome=NearOutcome::StackLimit; check_near(t,12);
+                    if (width==4) { t.target=0x10001; check_near(t,12); t.target=0x680; }
+                }
+                if (width==4) {
+                    t.outcome=NearOutcome::TargetLimit; check_near(t,13);
+                }
+            }
+            t.mod=3; t.rm=0; t.segment=0; t.end_of_cs=true; t.outcome=NearOutcome::Taken;
+            check_near(t);
+        }
         Counts loads=run(*ref,refbus,lods_fixture(),Fixture::Lods);
         unsigned lods_faults=0;
         for (uint8_t seg : {0,0x26,0x2e,0x36,0x3e,0x64,0x65}) for (bool wide : {false,true}) {
@@ -1039,14 +1232,14 @@ int main(int argc,char **argv) {
         Counts firmware=run(*ref,refbus,rom,Fixture::Post);
         Counts optionrom=run(*ref,refbus,rom,Fixture::VgaPost,0,vga);
         Counts pm=run(*ref,refbus,protected_fixture(),Fixture::Protected);
-        std::printf("{\"status\":\"pass\",\"firmware_retirements\":%u,\"firmware_ddr_write_beats\":%u,"
+        std::printf("{\"status\":\"pass\",\"near_indirect_taken\":%u,\"near_indirect_faults\":%u,\"near_address_override_stops\":%u,\"firmware_retirements\":%u,\"firmware_ddr_write_beats\":%u,"
                     "\"firmware_next_physical\":\"%08x\",\"firmware_software_interrupts\":%u,\"firmware_irets\":%u,"
                     "\"vga_post_retirements\":%u,\"vga_post_next_physical\":\"%08x\","
                     "\"vga_instructions\":%u,\"far_calls\":%u,\"far_returns\":%u,\"immediate_push_forms\":%u,\"far_stack_limit_cases\":5,\"stack_flag_forms\":4,\"stack_flag_limit_cases\":4,"
                     "\"nested_interrupts\":%u,\"nested_irets\":%u,\"stack_limit_cases\":6,\"ivt_overlap_cases\":1,"
                     "\"incdec_register_cases\":%u,\"incdec_memory_cases\":%u,\"incdec_limit_cases\":%u,\"memory_mov_forms\":%u,\"memory_mov_limit_cases\":%u,\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,\"register_memory_alu\":%u,"
                     "\"vga_post_lods\":%u,\"lods_forms\":%u,\"lods_limit_faults\":%u,\"port_io_instructions\":%u,\"port_io_device_cycles\":%u,\"cl_register_shifts\":%u,\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":4,\"masked_alu_cases\":1,\"vga_checksum_bytes\":%u,\"flat_pairs\":%u}\n",
-                    firmware.instructions,firmware.stores,firmware.stop,firmware.interrupts,firmware.irets,
+                    near_taken,near_faults,near_unsupported,firmware.instructions,firmware.stores,firmware.stop,firmware.interrupts,firmware.irets,
                     optionrom.instructions,optionrom.stop,optionrom.vga_ops,far.far_calls,far.far_returns,far.immediate_pushes,
                     nested.interrupts,nested.irets,
                     incdec_regs,incdec_memory,incdec_faults,memory_moves,mov_faults,pm.instructions,pm.multiplies,pm.memory_compares,pm.memory_alu,optionrom.lods,loads.lods,lods_faults,port_io.port_ops,port_io.device_cycles,cl_shifts,stack.push_all,stack.pop_all,optionrom.checksum_bytes,pm.pairs);
