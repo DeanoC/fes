@@ -41,7 +41,7 @@ At `e909c70714`, the VGA bridge sends a 32-bit aligned write as one request. Byt
 
 The machine simulator delivers the locked FreeDOS disk through the managed mailbox and executes the original system BIOS, VGA option ROM, MBR, FAT16 partition loader and kernel on the lean AT motherboard. Its independent Pentium oracle matched 4,512,754 instructions through kernel relocation, including all 68,386 bytes of `KERNEL.SYS` in guest RAM. The VGA differential probe separately compares all 256 KiB of physical planes with Bochs and checks the write-protected option ROM signature. [Inputs and boot checkpoints](../../../../docs/validation/2026-12-02-pcp5-boot-reference/summary.md)
 
-Select `--clock bringup` for the 61.437908 MHz motherboard or `--clock performance` for the 111.904762 MHz target. At 61.437908 MHz, revision `64dd21ffb6` displayed the FreeDOS build-2046 kernel banner, then stopped on `RET 2` at `8FD3:C717`. The current scalar instruction boundary is visible as a nonzero simulator exit. A complete 20 FPS timedemo at the bring-up clock would allow about 3.07 million machine clocks per frame. Hardware acceptance uses the measured whole-demo score.
+The whole-board simulator defaults to the 61.437908 MHz bring-up clock. Use `--clock performance` for the 111.904762 MHz target. At 61.437908 MHz, revision `64dd21ffb6` displayed the FreeDOS build-2046 kernel banner, then stopped on `RET 2` at `8FD3:C717`. The current scalar instruction boundary is visible as a nonzero simulator exit. A complete 20 FPS timedemo at the bring-up clock would allow about 3.07 million machine clocks per frame. Hardware acceptance uses the measured whole-demo score.
 
 ## Remaining game milestones
 

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 PROFILES = ('performance', 'bringup')
+DEFAULT_PROFILE = 'bringup'
 MODEL = '486dx'  # The AT integration and its guest-rate generator.
 # The DE25 AT PLL and generated Qsys reset parent qualified together at C0=51.
 # The audio output uses the same VCO / 255 as the performance profile.

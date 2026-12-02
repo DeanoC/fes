@@ -144,7 +144,8 @@ python3 boards/de25nano/pcp5/fit_boot.py --revision "$boot_commit" --seed 2 --cl
 python3 -m unittest -v boards.de25nano.pcp5.test_boot
 ```
 
-Use `--clock performance` for the 111.904762 MHz target. The bring-up profile
+Executable fits default to the bring-up profile. Use `--clock performance`
+for the 111.904762 MHz target. The bring-up profile
 selects the 61.437908 MHz machine PLL in both the FPGA and the whole-board
 simulator. VGA needs two machine cycles for each 28.322 MHz dot, so its current
 minimum is 56.644 MHz. Both profiles retain the HDMI pixel clock and I²S master

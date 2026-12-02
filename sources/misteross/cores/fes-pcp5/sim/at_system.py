@@ -42,7 +42,7 @@ def main():
     parser.add_argument('--build-only', action='store_true')
     parser.add_argument('--download', action='store_true', help='provision the locked firmware/disk if missing')
     parser.add_argument('--jobs', type=int, default=4)
-    parser.add_argument('--clock', choices=clocks.PROFILES, default='performance', help='machine PLL and AT device rates')
+    parser.add_argument('--clock', choices=clocks.PROFILES, default=clocks.DEFAULT_PROFILE, help='machine PLL and AT device rates')
     args = parser.parse_args()
     sim.OUTPUT = ROOT / 'build/sim/fes-pcp5'
     rom = ROOT / 'build/firmware/pc386/pc386-rom.hex'

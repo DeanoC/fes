@@ -68,11 +68,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=2)
     parser.add_argument("--replay", type=Path, help="reuse the embedded ID of an earlier boot diagnostic and verify its hardware")
-    parser.add_argument("--clock", choices=clocks.PROFILES, help="machine PLL profile; defaults to the replay profile or performance")
+    parser.add_argument("--clock", choices=clocks.PROFILES, help="machine PLL profile; defaults to the replay profile or bringup")
     args = parser.parse_args()
     replay = json.loads(args.replay.read_bytes()) if args.replay else None
-    profile = args.clock or (replay or {}).get("clock_profile", "performance")
-    if replay and profile != replay.get("clock_profile", "performance"):
+    replay_profile = replay.get("clock_profile", "performance") if replay is not None else None
+    profile = args.clock or replay_profile or clocks.DEFAULT_PROFILE
+    if replay_profile and profile != replay_profile:
         parser.error("clock profile differs from the replay")
     with clocks.select(pc, profile):
         stage(args, profile, replay)
