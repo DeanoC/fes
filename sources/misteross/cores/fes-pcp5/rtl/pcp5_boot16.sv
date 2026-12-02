@@ -126,6 +126,7 @@ module pcp5_boot16 (
     logic string_repeated, string_scan, repeat_equal;
     wire [2:0] rm = mr[2:0], field = mr[5:3];
     wire far_mem=op==8'hff && field==3 && mr[7:6]!=3;
+    wire loop_branch=op[7:2]==6'b111000;
     wire near_branch=op==8'hff && (field==2 || field==4);
     wire imm_push=op==8'h68 || op==8'h6a;
     logic read_far_pointer, read_near_pointer, near_call, transfer_mov;
@@ -153,7 +154,7 @@ module pcp5_boot16 (
     logic byte_mode, high, set_logic, compare, add_flags, keep_carry, carry_in;
     logic [15:0] segment_value;
     logic [4:0] shift_amount;
-    logic shift_sign;
+    logic shift_sign, rotate_fill, loop_taken;
     logic [31:0] shift_input;
     logic [32:0] sum;
     // AF has a two-byte opcode. All other implemented effective addresses
@@ -277,7 +278,8 @@ module pcp5_boot16 (
                     8'hd2,8'hd3: begin reg_a=op[0] ? rm : {1'b0,rm[1:0]}; reg_b=3'd1; end
                     8'hc4,8'hc5: begin reg_a=field; reg_b=ea_reg; end
                     8'hc6,8'hc7: begin reg_a=op[0] ? rm : {1'b0,rm[1:0]}; reg_b=ea_reg; end
-                    8'he2: reg_a=1;
+                    8'he0,8'he1,8'he2,8'he3: reg_a=1;
+                    8'h99: reg_b=2;
                     8'h8e: begin reg_a=rm; reg_b=ea_reg; end
                     8'hff: reg_b=ea_reg;
                     8'hec,8'hed,8'hee,8'hef: reg_b=2;
@@ -300,7 +302,7 @@ module pcp5_boot16 (
         wanted_selector=0; wanted_segment=0; wanted_target=0;
         load_gdt=0; load_segment=0; write_cr0=0; far_jump=0; stack_pop=0; repeat_store=0;
         n_ip=ip; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
-        push_read=0; pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; sum=0; segment_value=0; shift_amount=0; shift_sign=0; shift_input=0;
+        push_read=0; pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; sum=0; segment_value=0; shift_amount=0; shift_sign=0; rotate_fill=0; loop_taken=0; shift_input=0;
         mul_left=0; mul_right=0; run_alu=0;
         result=0; operand_mask=wide ? 32'hffffffff : 32'hffff;
         // Output strobes are suppressed below unless the complete instruction
@@ -385,13 +387,23 @@ module pcp5_boot16 (
                 lhs=source(data_a,byte_mode,high,wide); rhs=1; compare=group_incdec ? field[0] : op[3]; add_flags=!compare;
                 result=compare ? lhs-1 : lhs+1;
                 write_data=merge(data_a,result,byte_mode,high,wide);
-            end else if (op>=8'h50 && op<=8'h5f && !code32 && !wide) begin
+            end else if (op>=8'h50 && op<=8'h5f && !code32 && (!wide || !cr0[0])) begin
                 write_reg=4; reg_we=1;
                 stack_pop=op[3]; mem_valid=1; mem_write=!stack_pop;
-                mem_addr=ss_base + {16'd0, stack_pop ? data_b[15:0] : data_b[15:0]-16'd2};
-                mem_wdata=data_a;
-                write_data=merge(data_b,stack_pop ? data_b+2 : data_b-2,0,0,0);
+                mem_be=wide ? 15 : 3; mem_wdata=data_a;
+                write_data={data_b[31:16],stack_pop ? data_b[15:0]+(wide ? 16'd4 : 16'd2) :
+                                                     data_b[15:0]-(wide ? 16'd4 : 16'd2)};
+                mem_addr=ss_base+{16'd0,stack_pop ? data_b[15:0] : write_data[15:0]};
             end else case (op)
+                8'h98: begin // CBW / CWDE
+                    reg_we=1;
+                    write_data=wide ? {{16{data_a[15]}},data_a[15:0]} :
+                                      {data_a[31:16],{8{data_a[7]}},data_a[7:0]};
+                end
+                8'h99: begin // CWD / CDQ
+                    reg_we=1; write_reg=2;
+                    write_data=wide ? {32{data_a[31]}} : {data_b[31:16],{16{data_a[15]}}};
+                end
                 8'hea: begin
                     far_jump=1; length=length+(wide ? 6 : 4);
                     wanted_target=wide ? bytes[39:8] : {16'd0,bytes[23:8]};
@@ -501,25 +513,40 @@ module pcp5_boot16 (
                     mem_addr=ds_base+{16'd0,bytes[23:8]}; mem_wdata=data_a;
                     reg_we=!mem_write; write_data=merge(data_a,mem_rdata,byte_mode,0,wide);
                 end
-                8'he2: begin
-                    supported=!code32; length=length+1; reg_we=1; write_reg=1;
+                8'he0,8'he1,8'he2,8'he3: begin
+                    supported=!code32; length=length+1; reg_we=op!=8'he3; write_reg=1;
                     write_data=merge(data_a,data_a-1,0,0,0);
                 end
                 8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3: begin
                     byte_mode=!op[0]; high=rm[2]; operand_mask=byte_mode ? 32'hff : operand_mask;
                     length=length+1+(op[4] ? 0 : 1);
-                    supported=mr[7:6]==3 && (field==4 || field==5 || field==7);
+                    supported=mr[7:6]==3 && (field==4 || field==5 || field==7 || (!field[2] && op[4] && !op[1]));
                     shift_amount=op[1] ? data_b[4:0] : op[4] ? 5'd1 : bytes[20:16];
                     lhs=source(data_a,byte_mode,high,wide);
                     shift_sign=byte_mode ? lhs[7] : wide ? lhs[31] : lhs[15];
                     shift_input=field==7 && shift_sign ? lhs | ~operand_mask : lhs;
+                    // D0/D1 rotate once. RCL/RCR take their incoming bit
+                    // from CF, while ROL/ROR use the outgoing operand bit.
+                    rotate_fill=field[1] ? eflags[0] : field[0] ? lhs[0] : shift_sign;
                     case (field)
+                        0,2: result={lhs[30:0],rotate_fill};
+                        1,3: begin
+                            result=lhs>>1;
+                            if (byte_mode) result[7]=rotate_fill;
+                            else if (wide) result[31]=rotate_fill;
+                            else result[15]=rotate_fill;
+                        end
                         4: result=lhs<<shift_amount;
                         7: result=$signed(shift_input)>>>shift_amount;
                         default: result=lhs>>shift_amount;
                     endcase
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,result,byte_mode,high,wide);
-                    if (shift_amount!=0) begin
+                    if (!field[2]) begin
+                        flags[0]=field[0] ? lhs[0] : shift_sign;
+                        flags[11]=field[0] ? rotate_fill^shift_sign :
+                                   flags[0]^(byte_mode ? result[7] : wide ? result[31] : result[15]);
+                        flag_we=1;
+                    end else if (shift_amount!=0) begin
                         flags[2]=~^result[7:0]; flags[4]=0; flags[6]=(result&operand_mask)==0;
                         flags[7]=byte_mode ? result[7] : wide ? result[31] : result[15];
                         flags[0]=field==4 ? lhs[(byte_mode ? 5'd8 : wide ? 5'd0 : 5'd16)-shift_amount] :
@@ -601,10 +628,13 @@ module pcp5_boot16 (
                 default: supported=0;
             endcase
             if (rep_prefix && length<rep_length) length=rep_length;
-            n_ip=advance(ip,{27'd0,length},code32 || (near_branch && wide));
-            if ((op>=8'h70 && op<=8'h7f && condition(op[3:0],eflags)) || op==8'heb ||
-                (op==8'he2 && write_data[15:0]!=0))
+            n_ip=advance(ip,{27'd0,length},code32 || ((near_branch || loop_branch) && wide));
+            if ((op>=8'h70 && op<=8'h7f && condition(op[3:0],eflags)) || op==8'heb)
                 n_ip=advance(n_ip,{{24{mr[7]}},mr},code32);
+            loop_taken=loop_branch && (op==8'he3 ? data_a[15:0]==0 :
+                       write_data[15:0]!=0 && (op==8'he2 || op[0]==eflags[6]));
+            if (loop_taken)
+                n_ip=advance(n_ip,{{24{mr[7]}},mr},wide);
             if (op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags))
                 n_ip=advance(n_ip,wide ? bytes[47:16] : {{16{bytes[31]}},bytes[31:16]},wide);
             if (op==8'he8 || op==8'he9) n_ip=advance(n_ip,{{16{bytes[23]}},bytes[23:8]},0);
@@ -737,7 +767,7 @@ module pcp5_boot16 (
             mem_wdata=saved|1;
         end
         POP_WRITE: begin
-            write_reg=reg_a; reg_we=1; write_data=merge(data_a,saved,0,0,0);
+            write_reg=reg_a; reg_we=1; write_data=merge(data_a,saved,0,0,pref32);
         end
         default: ;
         endcase
@@ -774,6 +804,7 @@ module pcp5_boot16 (
         // partial data write, segment change, or wrap into an adjacent segment.
         range_error=phase==RUN && !code32 &&
                     ({1'b0,ip[15:0]} + 17'(length) > 17'h10000);
+        if (phase==RUN && loop_taken && wide && n_ip[31:16]!=0) range_error=1;
         if ((int_push || iret_pop || call_push || ret_pop || all_access) &&
             {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
         if (phase==FAR_PTR_CS && mem_alu_disp==16'hffff) range_error=1;
@@ -791,7 +822,7 @@ module pcp5_boot16 (
             if (phase==RUN && (op==8'ha0 || op==8'ha1 || op==8'ha2 || op==8'ha3)) begin
                 if ({1'b0,bytes[23:8]} + (byte_mode ? 17'd1 : wide ? 17'd4 : 17'd2) > 17'h10000)
                     range_error=1;
-            end else if (phase==RUN && (op==8'h9c || op==8'h9d)) begin
+            end else if (phase==RUN && (op==8'h9c || op==8'h9d || (op>=8'h50 && op<=8'h5f))) begin
                 if (mem_addr-ss_base > (wide ? 32'hfffc : 32'hfffe)) range_error=1;
             end else if (phase==RUN && simple_ea &&
                          (multiply || op==8'h88 || op==8'h89 || op==8'h8a || op==8'h8b || op==8'h8e ||
@@ -801,7 +832,7 @@ module pcp5_boot16 (
             end else if (phase==REP_STORE && {1'b0,data_b[15:0]} + (rep_dword ? 17'd4 : 17'd2) > 17'h10000)
                 range_error=1;
             else if ((phase==PUSH_STACK || (phase==RUN &&
-                      ((op>=8'h50 && op<=8'h5f) || op==8'h06 || op==8'h0e || op==8'h16 || op==8'h1e ||
+                      (op==8'h06 || op==8'h0e || op==8'h16 || op==8'h1e ||
                        op==8'h07 || op==8'h17 || op==8'h1f || op==8'he8 || op==8'hc3))) &&
                      (mem_addr-ss_base)==32'hffff)
                 range_error=1;
@@ -914,7 +945,7 @@ module pcp5_boot16 (
                     end else if (repeat_store) begin
                         pending_ip<=n_ip; rep_dword<=wide || mr==8'h66; phase<=REP_STORE;
                     end else if (stack_pop) begin
-                        phase<=POP_WRITE; saved<=mem_rdata; segment<=op[2:0]; pending_ip<=n_ip;
+                        phase<=POP_WRITE; pref32<=wide; saved<=mem_rdata; segment<=op[2:0]; pending_ip<=n_ip;
                     end else begin
                         ip<=n_ip; retired<=1;
                         if (write_cr0) cr0<=data_a;
