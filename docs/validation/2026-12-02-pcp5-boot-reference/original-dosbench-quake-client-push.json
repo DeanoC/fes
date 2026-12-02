@@ -61,5 +61,193 @@
     "cr3": "0007e000",
     "instruction": "PUSH +1 (6A 01), followed by CALL rel32"
   },
-  "outcome": "The registered user-to-supervisor gate build reaches original paged CPL3 Quake startup beyond the prior DOS extender demand-page stop. The game stopped on an immediate push before benchmark playback. The 141 shown scanouts include the boot and command prompt."
+  "outcome": "The registered user-to-supervisor gate build reaches original paged CPL3 Quake startup beyond the prior DOS extender demand-page stop. The game stopped on an immediate push before benchmark playback. The 141 shown scanouts include the boot and command prompt.",
+  "qemu_reference": {
+    "source": "Original Quake and CWSDPMI r1 on the separate FreeDOS auto-launch reference disk",
+    "disk_sha256": "a923fc0c811756c1433378c314896160c1d4ad12ca3f62f13fcd9b3afc22e0db",
+    "qemu_cpu": "pentium,apic=off",
+    "method": "GDB execution breakpoints at the three client linear addresses followed by a single processor step. The six snapshots record each instruction and its retirement.",
+    "states": [
+      {
+        "stage": "push-one",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0004d41f",
+        "esp": "0011b30c",
+        "efl": "00003202",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "1004d41f: 0x6a 0x01 0xe8 0x86 0x12 0x00 0x00 0x83",
+        "stack": "1011b30c: 0x000000c7 0x00000000 0x00000000 0x00000000\r\n1011b31c: 0x00000000 0x00000000",
+        "eax": "0011b354"
+      },
+      {
+        "stage": "push-one-retired",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0004d421",
+        "esp": "0011b308",
+        "efl": "00003202",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "1004d421: 0xe8 0x86 0x12 0x00 0x00 0x83 0xc4 0x04",
+        "stack": "1011b308: 0x00000001 0x000000c7 0x00000000 0x00000000\r\n1011b318: 0x00000000 0x00000000",
+        "eax": "0011b354"
+      },
+      {
+        "stage": "indirect-call",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "000515b4",
+        "esp": "0011b2f4",
+        "efl": "00003202",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "bytes": "100515b4: 0xff 0xd0 0x83 0xc3 0x04 0x39 0xf3 0x7c",
+        "stack": "1011b2f4: 0x0011d020 0x00000054 0x0011b34c 0x0004d586\r\n1011b304: 0x0011d020 0x0011d020",
+        "eax": "000507e0"
+      },
+      {
+        "stage": "indirect-call-retired",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "000507e0",
+        "esp": "0011b2f0",
+        "efl": "00003202",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "bytes": "100507e0: 0x55 0x89 0xe5 0x83 0xec 0x34 0x83 0x3d",
+        "stack": "1011b2f0: 0x000515b6 0x0011d020 0x00000054 0x0011b34c\r\n1011b300: 0x0004d586 0x0011d020",
+        "eax": "000507e0"
+      },
+      {
+        "stage": "sib-jump",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0012ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "eip": "00053e6c",
+        "esp": "00119ef8",
+        "efl": "00003293",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "10053e6c: 0xff 0x24 0x85 0x74 0x3e 0x05 0x00 0x90",
+        "stack": "10119ef8: 0x0011d020 0x00000054 0x000db354 0x00053d14\r\n10119f08: 0x00000000 0x00000000",
+        "eax": "00000034"
+      },
+      {
+        "stage": "sib-jump-retired",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0012ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "eip": "00054146",
+        "esp": "00119ef8",
+        "efl": "00003293",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "10054146: 0x31 0xdb 0x8b 0x8d 0x78 0xec 0xff 0xff",
+        "stack": "10119ef8: 0x0011d020 0x00000054 0x000db354 0x00053d14\r\n10119f08: 0x00000000 0x00000000",
+        "eax": "00000034"
+      }
+    ]
+  }
 }
