@@ -402,6 +402,39 @@ void protected_page_fault(PagedAccess access) {
     }
 }
 
+void protected_task_jump() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{47,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0,
+                 0x67,0,0,0x20,0,0x89,0,0,0x67,0,0,0x30,0,0x89,0,0,
+                 15,0,0,0x40,0,0x82,0,0});
+    m.put(0x4008,{0xff,0xff,0,0,0,0x9a,0xcf,0}); // Incoming CS uses the new LDT.
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0x18,0,0,0,0x0f,0x00,0xd8,
+                 0xea,0,0,0,0,0x20,0,0xf4});   // LTR AX; JMP TSS 20h; HLT sentinel
+    m.put(0x300,{0x42,0xea,0,0,0,0,0x18,0});   // INC EDX; JMP back to the old task.
+    m.put_dword(0x3020,0x300);
+    m.put_dword(0x3024,0x46);
+    m.put_dword(0x3028,0x12345678);
+    m.put_dword(0x3030,0x9abcde00);
+    m.put_dword(0x3038,0x7000);
+    m.put_dword(0x3048,0x10); // ES
+    m.put_dword(0x304c,0x0c); // CS
+    m.put_dword(0x3050,0x10); // SS
+    m.put_dword(0x3054,0x10); // DS
+    m.put_dword(0x3060,0x28); // LDTR
+    m.until([&]{return m.cpu.pc==0x300 && m.cpu.retire_count!=0;});
+    check(m.cpu.cs==0x0c && m.reg(0)==0x12345678 && m.reg(2)==0x9abcde00 && m.reg(4)==0x7000 &&
+          (m.cpu.cr0&8) && m.ram[0x51d]==0x89 && m.ram[0x525]==0x8b &&
+          m.dword(0x2020)==0x11a && m.dword(0x2028)==0x18 && m.ram[0x400d]==0x9b,
+          "task switch did not install GPR/LDT state and update both task descriptors");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x11a && m.cpu.stop_reason==1 && m.cpu.cs==8 && m.reg(0)==0x18 &&
+          m.ram[0x51d]==0x8b && m.ram[0x525]==0x89 && m.dword(0x3030)==0x9abcde01,
+          "reverse task switch lost the old resume PC or the new task image");
+}
+
 void level_through_iret() {
     Guest m({0xbc,0,0x70,0xfb,0x90,0x43,0xeb,0xfe});
     m.cpu.manual_intr=1;
@@ -449,6 +482,7 @@ int main() {
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_debug_registers(); level_through_iret(); stack_flags();
+        protected_task_jump();
         protected_segment_base(false);
         protected_segment_base(true);
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::Fetch, PagedAccess::SplitFetch})

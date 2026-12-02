@@ -24,6 +24,7 @@ module pcp5_boot16 (
     output logic mem_valid, mem_write, mem_lock,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
+    output wire [6:0] mem_span,
     input wire mem_ready, mem_fault,
     input wire [31:0] mem_rdata,
     output logic io_valid, io_write,
@@ -44,7 +45,7 @@ module pcp5_boot16 (
     output wire ds_full, ss_full
 );
     typedef enum logic [6:0] {RUN, RESET_DX, GDTR_BASE,
-                              DESCRIPTOR_LOAD, POP_WRITE, PUSH_STACK,
+                              DESCRIPTOR_LOAD, FAR_TARGET, TASK_IMAGE, TASK_GPR, TASK_SEGMENT, POP_WRITE, PUSH_STACK,
                               MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH,
                               ALU_EA, ALU_READ, ALU_EXEC, INT_FLAGS, INT_CS, INT_IP, INT_VECTOR,
                               IRET_IP, IRET_CS, IRET_FLAGS, PUSH_ALL, PUSH_ALL_SP, POP_ALL_READ, POP_ALL_WRITE,
@@ -64,16 +65,56 @@ module pcp5_boot16 (
     logic [15:0] ds_ar, ss_ar, es_ar, ldt_sel, tr_sel;
     logic ds_valid, ss_valid, es_valid, ldt_valid, tr_valid;
     logic [1:0] current_cpl;
-    wire loading_descriptor=phase==DESCRIPTOR_LOAD;
+    wire loading_descriptor=phase inside {DESCRIPTOR_LOAD,FAR_TARGET,TASK_SEGMENT};
     wire desc_ready, desc_done, desc_fault, desc_valid, desc_mem_valid, desc_mem_write, desc_mem_lock;
     wire [31:0] desc_base, desc_limit, desc_mem_addr, desc_mem_wdata;
     wire [15:0] desc_ar, desc_selector;
     wire [3:0] desc_mem_be;
     wire [4:0] desc_vector;
     logic [2:0] desc_operation;
+    wire [63:0] desc_raw;
+    logic [63:0] task_descriptor;
+    logic tr_is_32;
+    logic [2:0] task_index;
+    wire task_image=phase==TASK_IMAGE;
+    wire task_ready, task_done, task_fault, task_trap;
+    wire task_mem_valid, task_mem_write, task_mem_lock;
+    wire [4:0] task_fault_vector;
+    wire [3:0] task_mem_be;
+    wire [6:0] task_mem_span;
+    wire [2:0] task_save_reg;
+    wire [31:0] task_addr, task_wdata, task_gpr, task_base, task_limit, task_cr3, task_eip, task_flags;
+    wire [6:0][15:0] task_segments;
+    assign mem_span=task_image ? task_mem_span : 7'd0;
+    pcp5_task32 task_switch (
+        .clk,.reset,.start(task_image && task_ready && !task_done),.paging(cr0[31]),
+        .ready(task_ready),.done(task_done),.fault(task_fault),.fault_vector(task_fault_vector),.fault_error(),
+        .cpl(current_cpl),.gdtr_base(gdt_base),.gdtr_limit(gdt_limit),.old_tr(tr_sel),.target_tr(selector),
+        .old_tr_valid(tr_valid),.old_tr_is_32(tr_is_32),.old_base(tr_base),.old_limit(tr_limit),
+        .target_descriptor(task_descriptor),.return_eip(pending_ip),.old_flags(eflags),
+        .old_segments({gs_sel,fs_sel,ds_sel,ss_sel,cs,es_sel}),.save_reg(task_save_reg),.save_value(data_a),
+        .restore_reg(task_index),.restore_value(task_gpr),.new_base(task_base),.new_limit(task_limit),
+        .new_cr3(task_cr3),.new_eip(task_eip),.new_flags(task_flags),.new_segments(task_segments),
+        .trap_after_switch(task_trap),.mem_valid(task_mem_valid),.mem_write(task_mem_write),.mem_lock(task_mem_lock),
+        .mem_addr(task_addr),.mem_wdata(task_wdata),.mem_be(task_mem_be),.mem_span(task_mem_span),
+        .mem_ready(mem_ready && task_image),.mem_fault,.mem_rdata,.mem_fault_error({28'd0,fault_code})
+    );
+    // Load the incoming LDT before a task selector can refer to it.
+    function automatic logic [2:0] task_segment(input logic [2:0] index);
+        case (index)
+            0: return 6; // LDTR
+            1: return 2; // SS
+            2: return 1; // CS
+            3: return 0; // ES
+            4: return 3; // DS
+            5: return 4; // FS
+            default: return 5; // GS
+        endcase
+    endfunction
+    wire [2:0] following_task_segment=task_segment(task_index+3'd1);
     wire gate_mem_user;
     wire [31:0] gate_cs_limit;
-    assign mem_user=event_gate ? gate_mem_user : !loading_descriptor && cr0[0] && current_cpl==3;
+    assign mem_user=event_gate ? gate_mem_user : !loading_descriptor && !task_image && cr0[0] && current_cpl==3;
     pcp5_descriptor descriptor (
         .clk,.reset,.start(loading_descriptor && desc_ready && !desc_done),.ready(desc_ready),
         .operation(desc_operation),.selector,.cpl(current_cpl),
@@ -81,7 +122,7 @@ module pcp5_boot16 (
         .gdtr_base(gdt_base),.gdtr_limit(gdt_limit),.ldtr_base(ldt_base),.ldtr_limit(ldt_limit),.ldtr_valid(ldt_valid),
         .done(desc_done),.fault(desc_fault),.fault_vector(desc_vector),.fault_error(),
         .cache_valid(desc_valid),.cache_selector(desc_selector),.cache_ar(desc_ar),
-        .cache_base(desc_base),.cache_limit(desc_limit),.raw_descriptor(),
+        .cache_base(desc_base),.cache_limit(desc_limit),.raw_descriptor(desc_raw),
         .mem_valid(desc_mem_valid),.mem_write(desc_mem_write),.mem_lock(desc_mem_lock),.mem_addr(desc_mem_addr),
         .mem_wdata(desc_mem_wdata),.mem_be(desc_mem_be),.mem_ready(mem_ready && loading_descriptor),
         .mem_fault,.mem_rdata,.mem_fault_error({28'd0,fault_code})
@@ -238,6 +279,7 @@ module pcp5_boot16 (
     logic exchange_high, exchange_memory;
     // DMA can finish an earlier request, then waits for the exchange store.
     assign mem_lock=(loading_descriptor && desc_mem_lock) || (event_gate && gate_mem_lock) ||
+                    (task_image && task_mem_lock) ||
                     (exchange_memory && !stopped && (phase==ALU_READ || phase==MOV_MEM));
     wire group_push=op==8'hff && field==6;
     wire group_pop=op==8'h8f && field==0;
@@ -443,6 +485,7 @@ module pcp5_boot16 (
             MUL_WRITE_LOW: reg_a=mul_dest;
             MUL_WRITE_HIGH: reg_a=2;
             PUSH_ALL,POP_ALL_WRITE: reg_a=all_reg;
+            TASK_IMAGE: reg_a=task_save_reg;
             PM_EVENT,IRQ_STACK,PUSH_STACK,NEAR_TRANSFER,PUSH_ALL_SP,INT_VECTOR,IRET_FLAGS,CALL_IP,RET_CS,RET_NEAR: reg_a=4;
             MOVS_WRITE,STRING_READ_DST,STRING_COMPARE: reg_b=7;
             LODS_READ,LODS_INDEX,MOVS_READ,MOVS_INDEX: reg_b=6;
@@ -1058,9 +1101,17 @@ module pcp5_boot16 (
             end
         end
         GDTR_BASE: begin mem_valid=1; mem_be=15; mem_addr=pending_addr+2; end
-        DESCRIPTOR_LOAD: begin
+        DESCRIPTOR_LOAD,FAR_TARGET,TASK_SEGMENT: begin
             mem_valid=desc_mem_valid; mem_write=desc_mem_write; mem_addr=desc_mem_addr;
             mem_be=desc_mem_be; mem_wdata=desc_mem_wdata;
+        end
+        TASK_IMAGE: begin
+            mem_valid=task_mem_valid; mem_write=task_mem_write; mem_addr=task_addr;
+            mem_be=task_mem_be; mem_wdata=task_wdata;
+        end
+        TASK_GPR: begin
+            reg_we=1; write_reg=task_index; write_data=task_gpr;
+            flag_we=task_index==0; flags=(task_flags & 32'h003f7fd5) | 32'd2;
         end
         POP_WRITE: begin
             write_reg=reg_a; reg_we=1; write_data=merge(data_a,saved,0,0,pref32);
@@ -1190,7 +1241,7 @@ module pcp5_boot16 (
               (phase!=STRING_BOUNDARY || insn_count!=0);
         mem_valid=mem_valid && valid && supported && !range_error;
         io_valid=io_valid && valid && supported && !range_error;
-        memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor;
+        memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
         scalar_gpr_we=complete && reg_we;
         // A repeated string comparison restores entry flags on a synchronous operand fault.
@@ -1199,11 +1250,19 @@ module pcp5_boot16 (
         scalar_gpr_addr=write_reg; scalar_gpr_data=write_data; scalar_flags_data=compare_read ? mem_alu_operand : flags;
     end
     assign fetch_required = phase==RUN && !handoff ? length : 5'd0;
-    task automatic enter_page_exception(input logic [31:0] return_ip);
+    logic [31:0] system_fault_linear;
+    logic [3:0] system_fault_code;
+    always_ff @(posedge clk) begin
+        if (!reset && (loading_descriptor || task_image) && mem_valid && mem_ready && mem_fault) begin
+            system_fault_linear<=fault_linear;
+            system_fault_code<=fault_code;
+        end
+    end
+    task automatic enter_page_exception(input logic [31:0] return_ip, linear, input logic [3:0] code);
         pending_ip<=return_ip;
         int_vector<=8'd14;
-        cr2<=fault_linear;
-        exception_code<=fault_code;
+        cr2<=linear;
+        exception_code<=code;
         hardware_interrupt<=0;
         page_exception<=1;
         protected_iret<=0;
@@ -1227,7 +1286,7 @@ module pcp5_boot16 (
             ds_valid<=1; ss_valid<=1; es_valid<=1;
             fs_valid<=1; gs_valid<=1; fs_limit<=32'hffff; gs_limit<=32'hffff; cs_ar<=16'h9b; fs_ar<=16'h93; gs_ar<=16'h93;
             fs_base<=0; gs_base<=0; ldt_base<=0; ldt_limit<=0; ldt_sel<=0; ldt_valid<=0;
-            tr_base<=0; tr_limit<=0; tr_sel<=0; tr_valid<=0;
+            tr_base<=0; tr_limit<=0; tr_sel<=0; tr_valid<=0; tr_is_32<=0;
             idt_base<=0; idt_limit<=16'h03ff; idt_loaded<=0;
             pending_ip<=0; pending_addr<=0; saved<=0; target_ip<=0; selector<=0; segment<=0; pref32<=0;
         end else if (reclaim) begin
@@ -1239,7 +1298,7 @@ module pcp5_boot16 (
             if (irq_enter && protected_irq_enable) begin
                 pending_ip<=reclaim_ip; int_vector<=irq_vector; hardware_interrupt<=1; page_exception<=0;
                 protected_iret<=0; phase<=PM_EVENT;
-            end else if (reclaim_exception) enter_page_exception(reclaim_ip);
+            end else if (reclaim_exception) enter_page_exception(reclaim_ip,fault_linear,fault_code);
         end else if (reclaimed && retired && boundary && cr0[0] && accelerate) begin
             handoff<=1; reclaimed<=0;
         end else if (irq_enter && boundary) begin
@@ -1248,7 +1307,7 @@ module pcp5_boot16 (
             else phase<=IRQ_STACK;
         end else if (protected_irq_enable && cr0[31] &&
                      ((fetch_exception && boundary) || (valid && memory_fault))) begin
-            enter_page_exception(ip);
+            enter_page_exception(ip,fault_linear,fault_code);
         end else if (valid && (!supported || memory_fault || range_error)) begin
             stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
         end else if (complete) begin
@@ -1347,10 +1406,10 @@ module pcp5_boot16 (
                     end else if (load_segment && cr0[0]) begin
                         selector<=wanted_selector; segment<=wanted_segment; target_ip<=wanted_target;
                         case (wanted_segment)
-                            1: desc_operation<=2; 2: desc_operation<=1; 6: desc_operation<=3;
+                            1: desc_operation<=5; 2: desc_operation<=1; 6: desc_operation<=3;
                             7: desc_operation<=4; default: desc_operation<=0;
                         endcase
-                        pending_ip<=n_ip; phase<=DESCRIPTOR_LOAD;
+                        pending_ip<=n_ip; phase<=wanted_segment==1 ? FAR_TARGET : DESCRIPTOR_LOAD;
                     end else if (imm_push) begin
                         pending_ip<=n_ip; pref32<=wide; phase<=PUSH_STACK;
                         saved<=op==8'h6a ? {{24{mr[7]}},mr} : bytes[39:8];
@@ -1558,12 +1617,47 @@ module pcp5_boot16 (
                     end
                     ip<=pending_ip; retired<=1; phase<=RUN;
                 end
-                DESCRIPTOR_LOAD: if (desc_done) begin
+                FAR_TARGET: if (desc_done) begin
                     if (desc_fault) begin
-                        if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_page_exception(ip);
+                        if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_page_exception(ip,system_fault_linear,system_fault_code);
+                        else begin stopped<=1; stop_reason<=3; end
+                    end else if (desc_raw[44]) begin
+                        desc_operation<=2; phase<=DESCRIPTOR_LOAD;
+                    end else begin
+                        task_descriptor<=desc_raw;
+                        phase<=TASK_IMAGE;
+                    end
+                end
+                TASK_IMAGE: if (task_done) begin
+                    if (task_fault) begin
+                        if (task_fault_vector==14 && protected_irq_enable && cr0[31]) enter_page_exception(ip,system_fault_linear,system_fault_code);
+                        else begin stopped<=1; stop_reason<=3; end
+                    end else if (task_flags[17] || task_segments[1][1:0]!=0 || task_trap) begin
+                        stopped<=1; stop_reason<=1;
+                    end else begin
+                        tr_sel<=selector; tr_base<=task_base; tr_limit<=task_limit; tr_valid<=1; tr_is_32<=1;
+                        cr0[3]<=1;
+                        dr7<=dr7 & 32'hfffffeaa;
+                        if (cr0[31] && task_cr3!=cr3) begin cr3<=task_cr3 & 32'hfffff018; tlb_flush<=1; end
+                        ip<=task_eip; target_ip<=task_eip; task_index<=0;
+                        {ldt_sel,gs_sel,fs_sel,ds_sel,ss_sel,cs,es_sel}<=task_segments;
+                        ds_valid<=0; es_valid<=0; ss_valid<=0; fs_valid<=0; gs_valid<=0; ldt_valid<=0;
+                        current_cpl<=task_segments[1][1:0];
+                        phase<=TASK_GPR;
+                    end
+                end
+                TASK_GPR: begin
+                    if (task_index==7) begin
+                        task_index<=0; phase<=TASK_SEGMENT;
+                        selector<=task_segments[6]; segment<=6; desc_operation<=3;
+                    end else task_index<=task_index+1'b1;
+                end
+                DESCRIPTOR_LOAD,TASK_SEGMENT: if (desc_done) begin
+                    if (desc_fault) begin
+                        if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_page_exception(ip,system_fault_linear,system_fault_code);
                         else begin stopped<=1; stop_reason<=3; end
                     end else begin
-                        phase<=RUN; retired<=1; ip<=pending_ip;
+                        if (phase==DESCRIPTOR_LOAD) begin phase<=RUN; retired<=1; ip<=pending_ip; end
                         case (segment)
                             0: begin es_sel<=desc_selector; es_base<=desc_base; es_ar<=desc_ar; es_limit<=desc_limit; es_valid<=desc_valid; end
                             1: begin cs<=desc_selector; cs_base<=desc_base; cs_limit<=desc_limit; cs_ar<=desc_ar; code32<=desc_ar[14]; ip<=target_ip; end
@@ -1572,9 +1666,23 @@ module pcp5_boot16 (
                             4: begin fs_sel<=desc_selector; fs_base<=desc_base; fs_ar<=desc_ar; fs_limit<=desc_limit; fs_valid<=desc_valid; end
                             5: begin gs_sel<=desc_selector; gs_base<=desc_base; gs_ar<=desc_ar; gs_limit<=desc_limit; gs_valid<=desc_valid; end
                             6: begin ldt_sel<=desc_selector; ldt_base<=desc_base; ldt_limit<=desc_limit; ldt_valid<=desc_valid; end
-                            7: begin tr_sel<=desc_selector; tr_base<=desc_base; tr_limit<=desc_limit; tr_valid<=desc_valid; end
+                            7: begin tr_sel<=desc_selector; tr_base<=desc_base; tr_limit<=desc_limit; tr_valid<=desc_valid; tr_is_32<=desc_ar[3]; end
                         endcase
-                        if ((segment==1 ? desc_ar[14] : code32) &&
+                        if (phase==TASK_SEGMENT) begin
+                            if (task_index==6) begin
+                                phase<=RUN; retired<=1;
+                                if (accelerate) begin handoff<=1; reclaimed<=0; end
+                            end else begin
+                                task_index<=task_index+1'b1;
+                                segment<=following_task_segment;
+                                selector<=task_segments[following_task_segment];
+                                case (following_task_segment)
+                                    1: desc_operation<=2;
+                                    2: desc_operation<=1;
+                                    default: desc_operation<=0;
+                                endcase
+                            end
+                        end else if ((segment==1 ? desc_ar[14] : code32) &&
                             (segment==3 ? new_full : ds_full) && (segment==2 ? new_full : ss_full) &&
                             (segment==0 ? new_full : es_full) &&
                             (segment==1 ? desc_base : cs_base)==(segment==3 ? desc_base : ds_base) &&

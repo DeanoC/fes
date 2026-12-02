@@ -46,6 +46,7 @@ module pcp5_system_exec (
     logic [31:0] flat_addr, boot_addr, flat_wdata, boot_wdata;
     logic [3:0] flat_be, flat_span, boot_be;
     logic boot_mem_user;
+    logic [6:0] boot_span;
     logic [4:0] flat_need, boot_need;
     wire [32:0] to_code_end = {1'b0,cs_limit} - {1'b0,flat_fetch};
     wire [4:0] code_room = to_code_end[32] ? 5'd0 :
@@ -53,7 +54,7 @@ module pcp5_system_exec (
     wire [4:0] fast_count = insn_count < code_room ? insn_count : code_room;
     wire code_limit_fault = flat_active &&
                             (code_room == 0 || (insn_count != 0 && flat_need > code_room));
-    assign mem_span = flat_active ? {3'd0,flat_span} : 7'd0;
+    assign mem_span = flat_active ? {3'd0,flat_span} : boot_span;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
@@ -65,7 +66,7 @@ module pcp5_system_exec (
     wire [4:0] opcode_count = operand_prefix ? 5'd2 : 5'd1;
     wire system_head = (insn_count >= opcode_count &&
                         ((opcode[7:2] inside {6'h39,6'h3b}) ||
-                         (opcode inside {8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
+                         (opcode inside {8'h64,8'h65,8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
                        (insn_count > opcode_count && opcode == 8'h0f &&
                         (extended_opcode inside {8'h00,8'h01,8'h20,8'h21,8'h22,8'h23}));
     logic stopped_system_head;
@@ -154,7 +155,7 @@ module pcp5_system_exec (
         .fault_code(flat_fault_pending ? flat_fault_code : fault_code),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .mem_valid(boot_mem),.mem_write(boot_store),.mem_lock,.mem_user(boot_mem_user),.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
+        .mem_valid(boot_mem),.mem_write(boot_store),.mem_lock,.mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
         .cs,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
