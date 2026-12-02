@@ -58,6 +58,7 @@ module pcp5_boot_probe (
     );
     pcp5_at_cpu cpu (
         .clk,.reset,.cpu_reset(cpu_reset || fast_reset),.intr(1'b0),.hold(1'b0),.pair_enable,.a20m(!a20 && !fast_a20),.idle(),
+        .inta_req(),.inta_ack(1'b0),.inta_vector(8'd0),.last_vector(),
         .io_valid,.io_write,.io_port,.io_wdata,.io_ready(ready),.io_rdata((kbc || sys || vga) ? device_data : io_rdata),
         .dma_valid(1'b0),.dma_write(1'b0),.dma_addr(24'd0),.dma_wdata(8'd0),.dma_done(),.dma_rdata(),
         .mmio_valid,.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),

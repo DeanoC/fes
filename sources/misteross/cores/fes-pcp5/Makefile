@@ -7,7 +7,7 @@ FP_SOURCES := $(addprefix $(X87)/fes_x87_,pkg.sv fast.sv slow.sv core.sv round.s
 RTL := rtl/pcp5_uv.sv rtl/pcp5_fp.sv rtl/pcp5_exec.sv
 .PHONY: sim quake-span bochs-lockstep
 
-sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory scalar-fetch
+sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory scalar-fetch at-irq
 	$(VERILATOR) --lint-only --top-module pcp5_at_cpu $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv)
 	$<
 	$(OUT)/exec/Vpcp5_exec
@@ -39,6 +39,17 @@ $(OUT)/at/Vpcp5_at_memory: rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_m
 	mkdir -p $(OUT)/at
 	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_at_memory \
 	    --Mdir $(OUT)/at $(filter %.sv,$^) $(abspath sim/at_memory_tb.cpp)
+
+.PHONY: at-irq
+at-irq: $(OUT)/at-irq/Vat_irq_probe
+	$<
+
+$(OUT)/at-irq/Vat_irq_probe: $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv) \
+        ../fes-pc386/rtl/pc386_io.sv ../fes-pc386/rtl/pc386_pic.sv $(wildcard ../fes-common/vendor/kf8259/*.sv*) \
+        ../fes-pc386/sim/pc386.vlt sim/at_irq_probe.sv sim/at_irq_tb.cpp Makefile
+	mkdir -p $(OUT)/at-irq
+	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 --top-module at_irq_probe \
+	    -I../fes-common/vendor/kf8259 --Mdir $(OUT)/at-irq $(filter %.vlt,$^) $(filter %.sv,$^) $(abspath sim/at_irq_tb.cpp)
 
 bochs-lockstep:
 	python3 sim/bochs5.py $(BOCHS_ARGS)

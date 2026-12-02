@@ -5,7 +5,10 @@
 // reset marks a drained or reset external Avalon response epoch.
 module pcp5_at_cpu #(parameter bit EMS = 0) (
     input logic clk, reset, cpu_reset, hold, pair_enable, a20m, intr,
-    output logic idle,
+    output logic idle, inta_req,
+    input logic inta_ack,
+    input logic [7:0] inta_vector,
+    output logic [7:0] last_vector,
     output logic io_valid, io_write,
     output logic [15:0] io_port,
     output logic [7:0] io_wdata,
@@ -40,27 +43,39 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
     logic [3:0] cpu_be;
     logic [1:0] exec_reason;
-    logic boundary, cpu_inflight, io_inflight, interrupt_stop;
-    wire interrupt_boundary = intr && eflags[9] && boundary && !cpu_inflight && !io_inflight;
-    // Until IDT entry is implemented, stop before the next instruction.
-    // Complete any accepted memory/I/O or multicycle instruction first.
+    logic boundary, cpu_inflight, access_wait, irq_shadow, interrupt_stop, inta_pending;
+    // Capture a level at a free architectural boundary. Once acknowledged by
+    // the PIC the level may drop before the motherboard returns its vector.
+    wire irq_boundary = !hold && !reset && !cpu_reset && !fetch_mmio && !interrupt_stop &&
+                        !inta_pending && intr && eflags[9] && !irq_shadow && boundary &&
+                        !cpu_inflight && !access_wait;
+    wire protected_irq = irq_boundary && cr0[0];
+    assign inta_req = inta_pending && !reset && !cpu_reset;
+    wire take_vector = inta_req && inta_ack;
     always_ff @(posedge clk) begin
         if (reset || cpu_reset) begin
             interrupt_stop <= 0;
-            io_inflight <= 0;
+            inta_pending <= 0;
+            access_wait <= 0;
         end else begin
-            if (interrupt_boundary) interrupt_stop <= 1;
-            io_inflight <= io_valid && !io_ready;
+            if (irq_boundary && !cr0[0]) inta_pending <= 1;
+            if (take_vector) inta_pending <= 0;
+            if (protected_irq && !exec_stopped) interrupt_stop <= 1;
+            access_wait <= (io_valid && !io_ready) || (cpu_valid && !cpu_ready);
         end
     end
-    assign stopped = fetch_mmio || interrupt_boundary || interrupt_stop || exec_stopped;
-    assign stop_reason = interrupt_boundary || interrupt_stop ? 2'd3 : fetch_mmio ? 2'd1 : exec_reason;
+    assign stopped = fetch_mmio || protected_irq || interrupt_stop || exec_stopped;
+    // A registered CPU fault retains its reason if an interrupt arrives on
+    // the edge immediately after the fault. Keep live decode out of IRQ admission.
+    assign stop_reason = fetch_mmio ? 2'd1 : exec_stopped ? exec_reason :
+                         protected_irq || interrupt_stop ? 2'd3 : exec_reason;
     pcp5_system_exec engine (
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.insn_bytes(bytes),
-        .insn_count(interrupt_stop || interrupt_boundary ? 5'd0 : count),.mem_valid(cpu_valid),.mem_write(cpu_write),
+        .insn_count(interrupt_stop || irq_boundary || inta_pending ? 5'd0 : count),.mem_valid(cpu_valid),.mem_write(cpu_write),
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),
         .mem_ready(cpu_ready),.mem_fault(1'b0),.mem_rdata(cpu_rdata),
         .io_valid,.io_write,.io_port,.io_wdata,.io_ready,.io_rdata,
+        .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.last_vector,
         .stopped(exec_stopped),.flat_active,.boundary,.stop_reason(exec_reason),.retire_count,
         .debug_reg,.debug_data,.eflags,.cs,.cr0
     );

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Connections to the lean AT motherboard, including the remapped BIOS
-// ROM and the three-port DE25 DDR window. Stop at an enabled external
-// interrupt until the core can enter and return from a real x86 interrupt.
+// ROM, motherboard PIC handshake and three-port DE25 DDR window.
 // These imported motherboard parameters selected the old CPU and governor.
 wire unused_legacy_cpu_options = ^{GOV_N,GOV_D,I486,ATTR_UPPER};
 wire [1:0] p5_retired, p5_reason;
@@ -19,13 +18,12 @@ assign cpu_io_wdata = {24'd0,p5_out};
 assign cpu_halt = 1'b0;
 assign gov_hold = 1'b0;
 assign cpu_shutdown = 1'b0;
-assign cpu_inta_req = 1'b0;
-assign cpu_vector = 8'd0;
 assign x87_irq13 = 1'b0;
 assign flush_done = flush_request && cpu_mem_idle && rom_idle;
 
 pcp5_at_cpu #(.EMS(EMS_PAGES != 0)) cpu (
     .clk,.reset(p0_reset),.cpu_reset,.hold(exec_reset || flush_request),.pair_enable(1'b1),.a20m,.intr,
+    .inta_req(cpu_inta_req),.inta_ack,.inta_vector(inta_result),.last_vector(cpu_vector),
     .idle(cpu_mem_idle),.pc(),.eip(cpu_eip),.cs(p5_cs),.eflags(p5_flags),.cr0(),.flat_active(),
     .debug_reg(3'd0),.debug_data(),.retire_count(p5_retired),.stopped(p5_stop),.stop_reason(p5_reason),
     .io_valid(cpu_io_req),.io_write(cpu_io_write),.io_port(cpu_io_port),.io_wdata(p5_out),

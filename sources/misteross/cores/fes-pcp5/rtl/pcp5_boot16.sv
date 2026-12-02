@@ -2,10 +2,13 @@
 // U/V core's architectural GPRs/EFLAGS. Unimplemented forms remain at their
 // instruction boundary with stopped asserted. The flat engine may take over
 // once CS and the data/stack segments have been checked against flat ring 0
-// descriptors. Page translation, interrupts, and other privilege levels
+// descriptors. Page translation, protected-mode interrupts and other privilege levels
 // require further system execution support.
 module pcp5_boot16 (
-    input wire clk, reset,
+    input wire clk, reset, irq_enter,
+    input wire [7:0] irq_vector,
+    output wire irq_shadow,
+    output logic [7:0] last_vector,
     output wire [31:0] fetch_addr,
     input wire [127:0] insn_bytes,
     input wire [4:0] insn_count,
@@ -36,9 +39,9 @@ module pcp5_boot16 (
                               MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH,
                               ALU_EA, ALU_READ, ALU_EXEC, INT_FLAGS, INT_CS, INT_IP, INT_VECTOR,
                               IRET_IP, IRET_CS, IRET_FLAGS, PUSH_ALL, PUSH_ALL_SP, POP_ALL_READ, POP_ALL_WRITE,
-                              FAR_PTR_IP, FAR_PTR_CS, CALL_CS, CALL_IP, RET_IP, RET_CS} phase_t;
+                              FAR_PTR_IP, FAR_PTR_CS, CALL_CS, CALL_IP, RET_IP, RET_CS, IRQ_STACK} phase_t;
     phase_t phase;
-    assign boundary=phase==RUN;
+    assign boundary=phase==RUN && !stopped && !handoff;
     logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
     logic [15:0] gdt_limit, es_sel, ds_sel, ss_sel;
     logic code32, ds_flat, es_flat, ss_flat;
@@ -48,6 +51,8 @@ module pcp5_boot16 (
     logic pref32, rep_dword;
     logic [15:0] stack_cursor;
     logic [7:0] int_vector;
+    logic hardware_interrupt, sti_shadow, ss_shadow;
+    assign irq_shadow=sti_shadow || ss_shadow;
     wire int_push=phase==INT_FLAGS || phase==INT_CS || phase==INT_IP;
     wire call_push=phase==CALL_CS || phase==CALL_IP;
     wire ret_pop=phase==RET_IP || phase==RET_CS;
@@ -204,7 +209,7 @@ module pcp5_boot16 (
             MUL_WRITE_LOW: reg_a=mul_dest;
             MUL_WRITE_HIGH: reg_a=2;
             PUSH_ALL,POP_ALL_WRITE: reg_a=all_reg;
-            PUSH_STACK,PUSH_ALL_SP,INT_VECTOR,IRET_FLAGS,CALL_IP,RET_CS: reg_a=4;
+            IRQ_STACK,PUSH_STACK,PUSH_ALL_SP,INT_VECTOR,IRET_FLAGS,CALL_IP,RET_CS: reg_a=4;
             REP_STORE: reg_b=7;
             REPEAT_CX: begin reg_a=1; reg_b=7; end
             POP_WRITE: reg_a=segment;
@@ -241,7 +246,7 @@ module pcp5_boot16 (
                     8'h06,8'h0e,8'h16,8'h1e,8'h07,8'h17,8'h1f: reg_a=4;
                     8'h0f: reg_a=bytes[18:16];
                     8'hf3: begin reg_a=1; reg_b=7; end
-                    8'he8,8'hc3,8'hcd,8'hcf,8'h60,8'h61,8'h9a,8'hca,8'hcb: reg_a=4;
+                    8'h9c,8'h9d,8'he8,8'hc3,8'hcd,8'hcf,8'h60,8'h61,8'h9a,8'hca,8'hcb: reg_a=4;
                     default: ;
                 endcase
             end
@@ -356,7 +361,19 @@ module pcp5_boot16 (
                     supported=!cr0[0] && !wide && !code32;
                     if (op==8'hcd) length=length+1;
                 end
-                8'hfa: begin flags[9]=0; flag_we=1; end
+                8'h9c,8'h9d: begin
+                    supported=!cr0[0] && !code32;
+                    mem_valid=1; mem_write=!op[0]; mem_be=wide ? 15 : 3;
+                    write_reg=4; reg_we=1;
+                    write_data={data_a[31:16],op[0] ? data_a[15:0]+(wide ? 16'd4 : 16'd2) :
+                                                         data_a[15:0]-(wide ? 16'd4 : 16'd2)};
+                    mem_addr=ss_base+{16'd0,op[0] ? data_a[15:0] : write_data[15:0]};
+                    mem_wdata=eflags & ~32'h00030000; // RF and VM are cleared in PUSHFD's image.
+                    flag_we=op[0];
+                    flags[15:0]=(mem_rdata[15:0] & 16'h7fd5) | 16'h0002;
+                    if (wide) begin flags[21]=mem_rdata[21]; flags[18]=mem_rdata[18]; flags[16]=0; end // ID and AC
+                end
+                8'hfa,8'hfb: begin flags[9]=op[0]; flag_we=1; end
                 8'hfc: begin flags[10]=0; flag_we=1; end
                 8'h90: ;
                 8'he6,8'he4,8'hee,8'hec: begin
@@ -670,6 +687,8 @@ module pcp5_boot16 (
             if (phase==RUN && (op==8'ha0 || op==8'ha1 || op==8'ha2 || op==8'ha3)) begin
                 if ({1'b0,bytes[23:8]} + (byte_mode ? 17'd1 : wide ? 17'd4 : 17'd2) > 17'h10000)
                     range_error=1;
+            end else if (phase==RUN && (op==8'h9c || op==8'h9d)) begin
+                if (mem_addr-ss_base > (wide ? 32'hfffc : 32'hfffe)) range_error=1;
             end else if (phase==RUN && simple_ea &&
                          (multiply || op==8'h88 || op==8'h89 || op==8'h8a || op==8'h8b || op==8'h8e ||
                           op==8'hc4 || op==8'hc5 || op==8'hc6 || op==8'hc7 || op==8'hff)) begin
@@ -707,17 +726,26 @@ module pcp5_boot16 (
     always_ff @(posedge clk) begin
         retired<=0;
         if (reset) begin
+            hardware_interrupt<=0; sti_shadow<=0; ss_shadow<=0; last_vector<=0;
             phase<=RESET_DX; ip<=32'hfff0; cs<=16'hf000; cs_base<=32'hffff0000;
             cr0<=32'h60000010; code32<=0; stopped<=0; stop_reason<=0; handoff<=0;
             es_sel<=0; ds_sel<=0; ss_sel<=0; es_base<=0; ds_base<=0; ss_base<=0; gdt_base<=0; gdt_limit<=0;
             ds_flat<=0; es_flat<=0; ss_flat<=0;
             pending_ip<=0; pending_addr<=0; saved<=0; target_ip<=0; selector<=0; segment<=0; pref32<=0; rep_dword<=0;
+        end else if (irq_enter && boundary && !cr0[0]) begin
+            pending_ip<=ip; int_vector<=irq_vector; hardware_interrupt<=1; phase<=IRQ_STACK;
         end else if (valid && (!supported || memory_fault || range_error)) begin
             stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
         end else if (complete) begin
             case (phase)
                 RESET_DX: phase<=RUN;
+                IRQ_STACK: begin stack_cursor<=data_a[15:0]; phase<=INT_FLAGS; end
                 RUN: begin
+                    // STI shadows only when it enables IF. Consecutive SS loads
+                    // inhibit IRQs through the second load, as on a Pentium.
+                    sti_shadow<=op==8'hfb && !eflags[9];
+                    ss_shadow<=load_segment && wanted_segment==2 && !ss_shadow;
+                    hardware_interrupt<=0;
                     if (op==8'h60 || op==8'h61) begin
                         stack_cursor<=data_a[15:0]; pending_ip<=n_ip; all_wide<=wide;
                         all_reg<=op[0] ? 3'd7 : 3'd0; phase<=op[0] ? POP_ALL_READ : PUSH_ALL;
@@ -807,7 +835,7 @@ module pcp5_boot16 (
                 end
                 INT_VECTOR: begin
                     cs<=mem_rdata[31:16]; cs_base<={12'd0,mem_rdata[31:16],4'd0};
-                    ip<={16'd0,mem_rdata[15:0]}; retired<=1; phase<=RUN;
+                    ip<={16'd0,mem_rdata[15:0]}; last_vector<=int_vector; retired<=!hardware_interrupt; phase<=RUN;
                 end
                 IRET_IP: begin target_ip<={16'd0,mem_rdata[15:0]}; stack_cursor<=stack_cursor+16'd2; phase<=IRET_CS; end
                 IRET_CS: begin selector<=mem_rdata[15:0]; stack_cursor<=stack_cursor+16'd2; phase<=IRET_FLAGS; end

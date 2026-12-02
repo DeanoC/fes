@@ -4,6 +4,10 @@
 // ownership occurs after the code/data/stack descriptors have been checked.
 module pcp5_system_exec (
     input logic clk, reset, pair_enable,
+    input logic irq_enter,
+    input logic [7:0] irq_vector,
+    output logic irq_shadow,
+    output logic [7:0] last_vector,
     output logic [31:0] fetch_addr, eip,
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
@@ -37,7 +41,16 @@ module pcp5_system_exec (
         if (reset) flat_active <= 0;
         else if (handoff) flat_active <= 1;
     end
-    assign boundary = flat_active || boot_boundary;
+    logic boot_shadow, flat_shadow, flat_stopped;
+    always_ff @(posedge clk) begin
+        if (reset) begin flat_shadow<=0; flat_stopped<=0; end
+        else if (flat_active) begin
+            if (flat_retire!=0) flat_shadow<=0;
+            if (flat_stop) flat_stopped<=1;
+        end else if (handoff) flat_shadow<=boot_shadow;
+    end
+    assign irq_shadow = flat_active ? flat_shadow && flat_retire==0 : boot_shadow;
+    assign boundary = flat_active ? !flat_stopped : boot_boundary;
     assign fetch_addr = flat_active ? flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign mem_valid = flat_active ? flat_mem : boot_mem;
@@ -77,7 +90,7 @@ module pcp5_system_exec (
     end
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || insn_count >= boot_count) ? boot_count : 5'd0;
     pcp5_boot16 scalar (
-        .clk,.reset,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.reg_a(read_a),.reg_b(read_b),
+        .clk,.reset,.irq_enter,.irq_vector,.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.reg_a(read_a),.reg_b(read_b),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
@@ -86,7 +99,7 @@ module pcp5_system_exec (
         .cs,.ip(boot_ip),.cr0
     );
     pcp5_exec fast (
-        .clk,.reset,.pair_enable,.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
+        .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes,.insn_count,.pc(flat_fetch),

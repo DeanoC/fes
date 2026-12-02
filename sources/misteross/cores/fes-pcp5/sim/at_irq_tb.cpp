@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: MIT
+#include "Vat_irq_probe.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+constexpr unsigned bios = 0xf0000, handler = 0x800;
+void check(bool value, const char *message) {
+    if (!value) throw std::runtime_error(message);
+}
+struct Guest {
+    Vat_irq_probe cpu;
+    std::vector<uint8_t> ram = std::vector<uint8_t>(1<<20, 0);
+    std::array<unsigned,4> response{};
+    unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
+    bool previous_strobe=false, reading_operand=false;
+    Guest(std::initializer_list<uint8_t> program) {
+        put(0xffff0, {0xea,0,0,0,0xf0});
+        put(bios, program);
+        put(8*4, {0,8,0,0});
+        put(handler, {0xb0,0x20,0xe6,0x20,0xcf}); // EOI; IRET
+        cpu.manual=1;
+        cpu.reset=1; tick(); cpu.reset=0;
+    }
+    void put(unsigned address, std::initializer_list<uint8_t> bytes) {
+        std::copy(bytes.begin(),bytes.end(),ram.begin()+address);
+    }
+    unsigned word(unsigned a) const { return ram[a] | unsigned(ram[a+1])<<8; }
+    unsigned reg(unsigned index) {
+        cpu.debug_reg=index; cpu.eval(); return cpu.debug_data;
+    }
+    void tick() {
+        check(++clocks<20000,"guest timeout");
+        cpu.clk=0;
+        cpu.av_wait=(clocks%7)==0;
+        cpu.av_rvalid=response_at==clocks;
+        for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=response[i];
+        cpu.eval();
+        if (cpu.inta_ack && cpu.inta_req) ++acks;
+        if (cpu.inta_strobe && !previous_strobe) ++pulses;
+        previous_strobe=cpu.inta_strobe;
+        if (cpu.io_done && cpu.io_valid) ++io_writes;
+        if ((cpu.av_read || cpu.av_write) && !cpu.av_wait) {
+            auto address=(cpu.av_address-0x3400000)<<4;
+            check(address+16<=ram.size(),"guest memory out of range");
+            if (cpu.av_read) {
+                check(response_at<=clocks,"overlapping DDR reads");
+                reading_operand=address==0x4000;
+                response_at=clocks+(reading_operand ? 18 : 3);
+                response.fill(0);
+            } else ++writes;
+            for (unsigned i=0;i<16;++i) {
+                unsigned shift=8*(i%4);
+                if (cpu.av_read) response[i/4]|=unsigned(ram[address+i])<<shift;
+                else if ((cpu.av_be>>i)&1) ram[address+i]=cpu.av_wdata[i/4]>>shift;
+            }
+        }
+        cpu.clk=1; cpu.eval();
+    }
+    template<typename F> void until(F predicate) {
+        while (!predicate()) {
+            if (cpu.stopped) {
+                std::cerr<<"stopped at "<<std::hex<<cpu.pc<<" reason "<<unsigned(cpu.stop_reason)<<"\n";
+                throw std::runtime_error("unexpected guest stop");
+            }
+            tick();
+        }
+    }
+    void at(unsigned ip) { until([&]{return cpu.pc==bios+ip;}); }
+    void irq(unsigned ip) {
+        until([&]{return cpu.inta_req;});
+        check(cpu.pc==bios+ip,"interrupt accepted at incorrect IP");
+        cpu.manual_intr=0; // PIC drops INTR during the INTA sequence.
+        for (int i=0;i<12;i++) {
+            tick();
+            check(cpu.inta_req && cpu.pc==bios+ip && !cpu.retire_count,"unstable held INTA");
+        }
+        cpu.manual_ack=1; tick(); tick(); cpu.manual_ack=0; // extended ack
+        check(!cpu.inta_req && acks==1,"duplicate INTA acknowledge");
+    }
+    void entry(unsigned ip, unsigned sp, unsigned flags) {
+        while (cpu.pc!=handler) {
+            check(!cpu.retire_count && !cpu.stopped,"exception entry retired or stopped");
+            tick();
+        }
+        check(!cpu.retire_count && cpu.last_vector==8 && cpu.cs==0 && reg(4)==sp-6,"incorrect vector entry");
+        check(word(sp-6)==ip && word(sp-4)==0xf000 && word(sp-2)==(flags&0xffff),"incorrect interrupt frame");
+        check(!(cpu.eflags&0x300),"interrupt left IF or TF set");
+    }
+    void returned(unsigned ip, unsigned sp, unsigned flags) {
+        at(ip);
+        check(cpu.retire_count==1 && cpu.cs==0xf000 && reg(4)==sp && cpu.eflags==flags,"incorrect IRET restore");
+    }
+};
+
+void pic_timer() {
+    Guest m({0xbc,0x00,0x70, // mov sp,7000h
+             0xb0,0x11,0xe6,0x20,0xb0,0x08,0xe6,0x21,0xb0,0x04,0xe6,0x21,0xb0,0x01,0xe6,0x21,
+             0xb0,0xff,0xe6,0x21, // mask all PIC inputs
+             0xb0,0xfe,0xe6,0x21, // unmask only IRQ0
+             0xfb,0x43,0x90,0xeb,0xfe}); // STI; INC BX; NOP; loop
+    m.cpu.manual=0;
+    m.at(23); m.cpu.irq0=1; m.tick(); m.tick();
+    check(!m.cpu.pic_intr && !m.cpu.inta_req,"PIC mask ignored");
+    m.at(27); // IF still zero, unmasked edge is pending.
+    check(m.cpu.pic_intr && !m.cpu.inta_req && !(m.cpu.eflags&0x200),"CLI/reset masking");
+    m.until([&]{return m.cpu.inta_req;});
+    check(m.cpu.pc==bios+29 && m.reg(3)==1,"STI shadow failed to protect INC");
+    auto flags=m.cpu.eflags;
+    m.until([&]{return m.cpu.inta_ack;});
+    m.cpu.irq0=0; m.tick();
+    m.entry(29,0x7000,flags);
+    m.returned(29,0x7000,flags);
+    check(m.pulses==2 && m.acks==1 && m.io_writes==7,"PIC INTA/EOI count");
+    m.at(30);
+    m.cpu.irq0=1; m.tick(); m.tick();
+    m.until([&]{return m.cpu.inta_ack;}); m.cpu.irq0=0; m.tick();
+    m.entry(30,0x7000,flags);
+    m.returned(30,0x7000,flags);
+    check(m.pulses==4 && m.acks==2 && m.io_writes==8,"IRQ0 after EOI/IRET");
+}
+
+void shadow(std::initializer_list<uint8_t> program,unsigned inject,unsigned expected,unsigned sp=0x7000) {
+    Guest m(program);
+    m.at(inject);
+    m.cpu.manual_intr=1;
+    m.irq(expected);
+    auto flags=m.cpu.eflags;
+    m.entry(expected,sp,flags); m.returned(expected,sp,flags);
+}
+
+void held_access(bool memory) {
+    Guest m({0xbc,0,0x70,0xfb,0x90,0xa1,0,0x40,0x90,0xeb,0xfe});
+    if (!memory) m.put(bios+5,{0xe6,0x80,0x90,0xeb,0xfe});
+    m.put(0x4000,{0x34,0x12});
+    m.until([&]{return memory ? m.reading_operand : bool(m.cpu.io_valid);});
+    m.tick(); m.cpu.manual_intr=1;
+    for (int i=0;i<7;i++) {
+        m.tick();
+        check(!m.cpu.inta_req && m.cpu.pc==bios+5,"IRQ preempted an outstanding access");
+    }
+    unsigned next=memory ? 8 : 7;
+    m.irq(next);
+    check(memory ? m.reg(0)==0x1234 : m.io_writes==1,"held access did not commit exactly once");
+    auto flags=m.cpu.eflags;
+    m.entry(next,0x7000,flags); m.returned(next,0x7000,flags);
+}
+
+void reset_request() {
+    Guest m({0xbc,0,0x70,0xfb,0x90,0xeb,0xfe});
+    m.cpu.manual_intr=1;
+    m.until([&]{return m.cpu.inta_req;});
+    m.cpu.cpu_reset=1; m.cpu.manual_intr=0; m.cpu.manual_ack=1;
+    m.tick(); m.tick();
+    check(!m.cpu.inta_req && !m.acks,"reset acknowledged an orphan INTA");
+    m.cpu.cpu_reset=0; m.tick(); m.cpu.manual_ack=0; m.at(5);
+    check(!m.writes && !m.cpu.last_vector && m.reg(4)==0x7000,"orphan vector changed reset state");
+}
+
+void stopped_irq() {
+    // Leave IF set in each case. Scalar unsupported opcode and VGA fetch have
+    // their own stop reason; protected mode reaches the explicit IDT gate.
+    for (int kind=0;kind<4;kind++) {
+        Guest m({0xbc,0,0x70,0xfb,0x90,0xf4});
+        if (kind==1) m.put(bios+5,{0xea,0,0,0,0xa0});
+        if (kind==2) m.put(bios+5,{0xb8,0,0,0x8e,0xd0,0xbc,0xff,0xff,0x9d});
+        if (kind==3) m.put(bios+5,{0x0f,0x20,0xc0,0x0c,0x01,0x0f,0x22,0xc0,0x90});
+        if (kind==3) m.until([&]{return m.cpu.cr0&1;});
+        else m.until([&]{return bool(m.cpu.stopped);});
+        unsigned pc=m.cpu.pc, reason=(kind==2 || kind==3) ? 3 : 1;
+        m.cpu.manual_intr=1;
+        for (int i=0;i<16;i++) {
+            m.tick();
+            check(m.cpu.pc==pc && m.cpu.stopped && m.cpu.stop_reason==reason &&
+                  !m.cpu.inta_req && !m.cpu.last_vector && !m.writes,"IRQ changed a stopped/protected CPU");
+        }
+    }
+}
+
+void flat_irq() {
+    for (bool request_after_fault : {false,true}) {
+        Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+                 0x66,0xea,0,1,0,0,8,0});
+        m.put(0x200,{23,0,0,3,0,0});
+        m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+        m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // final MOV SS hands off
+                     0xbb,1,0,0,0,0xb9,2,0,0,0,0xf4});
+        if (request_after_fault) m.until([&]{return bool(m.cpu.stopped);});
+        else m.until([&]{return m.cpu.pc==0x10b;});
+        m.cpu.manual_intr=1;
+        m.until([&]{return bool(m.cpu.stopped);});
+        for (int i=0;i<4;i++) {
+            m.tick();
+            check(m.cpu.stopped && m.cpu.stop_reason==(request_after_fault ? 1 : 3) &&
+                  m.cpu.pc==(request_after_fault ? 0x115 : 0x110) && !m.cpu.inta_req &&
+                  m.reg(3)==1 && m.reg(1)==(request_after_fault ? 2 : 0),
+                  "protected handoff lost IRQ shadow, paired past it, or replaced a prior fault");
+        }
+    }
+}
+
+void level_through_iret() {
+    Guest m({0xbc,0,0x70,0xfb,0x90,0x43,0xeb,0xfe});
+    m.cpu.manual_intr=1;
+    m.until([&]{return m.cpu.inta_req;});
+    auto flags=m.cpu.eflags;
+    m.cpu.manual_ack=1; m.tick(); m.cpu.manual_ack=0;
+    m.entry(5,0x7000,flags); m.returned(5,0x7000,flags);
+    m.until([&]{return m.cpu.inta_req;});
+    check(m.cpu.pc==bios+5 && m.reg(3)==0 && m.acks==1,"held INTR bypassed IF or got a shadow after IRET");
+}
+
+void stack_flags() {
+    Guest m({0xbc,0,0x70,0x66,0x9d,0x66,0x9c,0x9c,0xfa,0x9d,0x90,0xeb,0xfe});
+    m.put(0x7000,{0xff,0xff,0xff,0xff});
+    m.at(5); check(m.cpu.eflags==0x247fd7 && m.reg(4)==0x7004,"POPFD mask");
+    m.at(8);
+    check(m.word(0x7000)==0x7fd7 && m.word(0x7002)==0x24 && m.word(0x6ffe)==0x7fd7,"PUSHFD/PUSHF image");
+    m.at(9); check(!(m.cpu.eflags&0x200),"CLI failed");
+    m.cpu.manual_intr=1;
+    m.irq(10); // POPF enabling IF admits at the very next instruction.
+    check(m.cpu.eflags==0x247fd7 && m.reg(4)==0x7000,"POPF flags/SP");
+    m.entry(10,0x7000,0x247fd7);
+
+    for (unsigned op : {0x9cu,0x9du}) {
+        for (bool wide : {false,true}) {
+            Guest f({0xbc,0,0,0x90});
+            auto sp=op==0x9c ? 1u : 0xffffu;
+            f.put(bios+1,{uint8_t(sp),uint8_t(sp>>8)});
+            f.put(bios+3,{uint8_t(wide ? 0x66 : op),uint8_t(op)});
+            f.until([&]{return bool(f.cpu.stopped);});
+            check(f.cpu.stop_reason==3 && f.cpu.pc==bios+3 && f.reg(4)==sp &&
+                  f.cpu.eflags==2 && !f.writes,"faulting PUSHF/POPF changed state");
+        }
+    }
+}
+}
+int main() {
+    try {
+        pic_timer();
+        shadow({0xbc,0,0x70,0xfb,0x90,0xfb,0x43,0x90},6,6); // repeated STI with IF set
+        shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x43,0x90},7,8); // MOV SS
+        shadow({0xbc,0,0x70,0xfb,0x90,0x16,0x17,0x43,0x90},7,8); // POP SS
+        shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
+        held_access(false); held_access(true);
+        reset_request(); stopped_irq(); flat_irq(); level_through_iret(); stack_flags();
+        std::cout<<"PASS PCP5 real-mode AT IRQ0: 8259/ISA acknowledge, interrupt frames, IRET/EOI, shadows, held accesses, reset, stops, PUSHF/POPF\n";
+    } catch (const std::exception& error) {
+        std::cerr<<"FAIL "<<error.what()<<"\n"; return 1;
+    }
+}

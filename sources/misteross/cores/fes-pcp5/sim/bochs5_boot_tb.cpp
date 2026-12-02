@@ -251,7 +251,7 @@ Bytes protected_fixture() {
     return rom;
 }
 
-enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault };
+enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags };
 Bytes reset_fixture(const Bytes &program) {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0,0,0,0xf0};
@@ -333,7 +333,10 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
         std::copy_n(pointer,6,bus.ram.data()+0x200);
         std::copy_n(desc,16,bus.ram.data()+0x308);
         const Bytes entry={0xb8,16,0,0,0, 0x8e,0xd8, 0x8e,0xc0, 0x8e,0xd0,
-                           0xbb,0x78,0x56,0x34,0x12, 0xb9,2,0,0,0, 0x01,0xd9, 0xf4};
+                           0xbb,0x78,0x56,0x34,0x12, 0xb9,2,0,0,0, 0x01,0xd9,
+                           // The final MOV SS shadows the first flat instruction.
+                           // Independent MOVs after it exercise ordinary paired issue.
+                           0xba,3,0,0,0, 0xbe,4,0,0,0, 0xbf,5,0,0,0, 0xf4};
         std::copy(entry.begin(),entry.end(),bus.ram.data()+0x100);
     }
 }
@@ -364,7 +367,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     dut.clk=1; dut.eval(); dut.clk=0; dut.reset=0; dut.eval();
     Counts c;
     bool entered_flat=false, cleared_bda=false;
-    uint32_t flags_mask=0x7fd7;
+    uint32_t flags_mask=fixture==Fixture::StackFlags ? 0x247fd7 : 0x7fd7;
     std::vector<unsigned> written;
     size_t verified_io=0;
     std::array<uint32_t,4> line{};
@@ -586,6 +589,10 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 require(c.far_calls==2 && c.far_returns==2 && c.immediate_pushes==4 &&
                         end.gpr[0]==0x1238 && end.gpr[4]==0xabcdfffc && end.seg[SEG_CS].selector==0xf000 &&
                         dutbus.ram[c.stop]==0xf4,"far returns did not restore the caller and clean the stack");
+            } else if (fixture==Fixture::StackFlags) {
+                const State end=ref.get_state();
+                require(dutbus.ram[c.stop]==0xf4 && end.eflags==0x247ed7 && end.gpr[4]==0x7000,
+                        "word/dword stack flags did not complete");
             } else if (fixture==Fixture::MaskedA20) {
                 require(c.memory_alu==1 && ref.get_state().gpr[0]==0x12345686 && dutbus.ram[c.stop]==0xf4,
                         "operand from FFFF:0510 did not use the A20-masked address");
@@ -617,8 +624,9 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                             "headless POST did not return through its installed interrupt handlers");
                 } else {
                     require(!entered_flat && c.interrupts==1 && c.checksum_bytes==vga.size() &&
-                            c.push_all>=1 && c.pop_all>=1 && c.far_calls==1 && c.vga_ops==1641 &&
-                            c.stop==0xc0122 && dutbus.ram[c.stop]==0x9c &&
+                            c.push_all>=1 && c.pop_all>=1 && c.far_calls==1 && c.irets==0 && c.vga_ops==1675 &&
+                            c.stop==0xc685a && dutbus.ram[c.stop]==0x2e &&
+                            dutbus.ram[c.stop+1]==0x8a && dutbus.ram[c.stop+2]==0x24 &&
                             dutbus.ram[0x40]==0x22 && dutbus.ram[0x41]==1 &&
                             dutbus.ram[0x42]==0 && dutbus.ram[0x43]==0xc0,
                             "VGA option ROM did not install and enter its INT 10h handler");
@@ -654,6 +662,14 @@ int main(int argc,char **argv) {
             fault_code.insert(fault_code.end(),{0x81,0x3e,0xff,0xff,0x55,0xaa});
             std::copy(fault_code.begin(),fault_code.end(),fault_rom.begin());
             run(*ref,refbus,fault_rom,Fixture::LimitFault,vector);
+        }
+        run(*ref,refbus,reset_fixture({0xbc,0,0x70,0x66,0x68,0xff,0xfe,0xff,0xff,0x66,0x9d,
+                0x66,0x9c,0xfa,0x66,0x9d,0x9c,0xfa,0x9d,0xf4}),Fixture::StackFlags);
+        for (unsigned op : {0x9cu,0x9du}) for (bool wide : {false,true}) {
+            Bytes code={0xbc,uint8_t(op==0x9c ? 1 : 0xff),uint8_t(op==0x9c ? 0 : 0xff)};
+            if (wide) code.push_back(0x66);
+            code.push_back(op);
+            run(*ref,refbus,reset_fixture(code),Fixture::LimitFault,12);
         }
         for (uint8_t sp:{1,3,5}) {
             run(*ref,refbus,reset_fixture({0xbc,sp,0,0xcd,0x10}),Fixture::IntFault);
@@ -710,7 +726,7 @@ int main(int argc,char **argv) {
         std::printf("{\"status\":\"pass\",\"firmware_retirements\":%u,\"firmware_ddr_write_beats\":%u,"
                     "\"firmware_next_physical\":\"%08x\",\"firmware_software_interrupts\":%u,\"firmware_irets\":%u,"
                     "\"vga_post_retirements\":%u,\"vga_post_next_physical\":\"%08x\","
-                    "\"vga_instructions\":%u,\"far_calls\":%u,\"far_returns\":%u,\"immediate_push_forms\":%u,\"far_stack_limit_cases\":5,"
+                    "\"vga_instructions\":%u,\"far_calls\":%u,\"far_returns\":%u,\"immediate_push_forms\":%u,\"far_stack_limit_cases\":5,\"stack_flag_forms\":4,\"stack_flag_limit_cases\":4,"
                     "\"nested_interrupts\":%u,\"nested_irets\":%u,\"stack_limit_cases\":6,\"ivt_overlap_cases\":1,"
                     "\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,\"register_memory_alu\":%u,"
                     "\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":4,\"masked_alu_cases\":1,\"vga_checksum_bytes\":%u,\"flat_pairs\":%u}\n",
