@@ -428,12 +428,16 @@ void protected_segment_stack_side_exit() {
     m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
                  0xbc,0,0x70,1,0,0x1e,0x07,              // ESP; PUSH DS; POP ES
                  0xb8,24,0,0,0,0x8e,0xe8,0x0f,0xa8,0x0f,0xa1, // GS; PUSH GS; POP FS
-                 0x8c,0xe3,0x66,0x06,0x66,0x1f,0xf4});  // MOV EBX,FS; PUSH ES; POP DS; HLT
+                 0x8c,0xe3,0x66,0x06,0x66,0x1f,0x9c,0x59,0x51,0x9d,0xf4});
     m.put_dword(0x16ffc,0xa5c3d2e1);
-    m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==0x123 && m.cpu.stop_reason==1 && m.reg(3)==24 && m.reg(4)==0x17000 &&
-          m.dword(0x16ffc)==0x00100018,
+    m.until([&]{return m.cpu.pc==0x123;});
+    check(m.reg(3)==24 && m.reg(4)==0x17000 && m.dword(0x16ffc)==0x00100018,
           "protected segment stack side exit lost a selector or stack slot");
+    const unsigned flags=m.cpu.eflags;
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x127 && m.cpu.stop_reason==1 && m.reg(1)==flags && m.reg(3)==24 && m.reg(4)==0x17000 &&
+          m.cpu.eflags==flags && m.dword(0x16ffc)==flags,
+          "protected flag side exit lost EFLAGS, a selector or stack pointer");
 }
 
 void protected_debug_registers() {

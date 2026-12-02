@@ -225,8 +225,43 @@ void monitor_operand(Oracle &ref,Memory &bus,CopySegment kind,bool zero) {
     run_helper(ref,bus,h);
 }
 
+void protected_bounded_string(Oracle &ref, Memory &bus, bool copy, bool limit_fault) {
+    HelperCase h;
+    h.code={0x0f,0x01,0x16,0,0x20,0x0f,0x01,0x1e,6,0x20,
+            0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,2,0,0,8,0};
+    h.initial_memory.push_back({0x2000,{39,0,0,0x40,0,0,0xff,7,0,0x60,0,0}});
+    h.initial_memory.push_back({0x4008,{0xff,0xff,0,0,0x0f,0x9a,0x40,0,
+                                      0xff,0xff,0,0,1,0x92,0x4d,0,
+                                      0xff,0xff,0,0,2,0x92,0x43,0,
+                                      0xff,0xff,0,0,0,0x92,0x40,0}});
+    h.transfer_at=0x200;
+    auto imm=[&](unsigned reg, uint32_t v) {
+        h.transfer.insert(h.transfer.end(),{uint8_t(0xb8+reg),uint8_t(v),uint8_t(v>>8),uint8_t(v>>16),uint8_t(v>>24)});
+    };
+    imm(REG_EAX,16); h.transfer.insert(h.transfer.end(),{0x8e,0xd8});
+    imm(REG_EAX,24); h.transfer.insert(h.transfer.end(),{0x8e,0xc0});
+    imm(REG_EAX,32); h.transfer.insert(h.transfer.end(),{0x8e,0xd0});
+    imm(REG_ESP,0x7800); imm(REG_EAX,0x98765432); imm(REG_ESI,0x28000);
+    imm(REG_EDI,limit_fault ? 0x3fffc : 0x3ffec); imm(REG_ECX,4);
+    h.transfer.insert(h.transfer.end(),{0xfc,0xf3,uint8_t(copy ? 0xa5 : 0xab)});
+    h.stop=h.transfer_at+h.transfer.size();
+    if (limit_fault) {
+        h.initial_memory.push_back({0x6068,{0,4,8,0,0,0x8e,0,0}});
+        h.delivered_vector=13;
+        h.handler_linear=bios+0x400;
+        h.stop=0x400;
+        h.no_data_lines={0x60000};
+    }
+    run_helper(ref,bus,h);
+}
+
 void stores_suite(Oracle &ref,Memory &bus) {
     unsigned pm_cases=0;
+    for (bool copy : {false,true})
+        for (bool limit_fault : {false,true}) {
+            protected_bounded_string(ref,bus,copy,limit_fault);
+            ++pm_cases;
+        }
     for (bool store:{false,true}) {
         for (unsigned width:{1u,2u,4u}) for (bool df:{false,true})
             for (bool rep:{false,true}) {

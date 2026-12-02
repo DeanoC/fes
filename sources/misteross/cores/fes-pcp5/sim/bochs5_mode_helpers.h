@@ -404,6 +404,7 @@ void mixed_monitor_stack(Oracle &ref,Memory &bus) {
     interrupt.stop=interrupt.transfer_at+interrupt.transfer.size();
     interrupt.initial_memory.push_back({0x6188,{0,4,8,0,0,0xee,0,0}});
     interrupt.initial_memory.push_back({bios+0x400,{
+        0x9c,0x9d,0x66,0x9c,0x66,0x9d, // DPMI PUSHFW/POPFW and dword equivalents
         0x1e,0xe8,2,0,0xf4,0xf4, // PUSH DS; CALL code16
         0x6a,0x10,0x1f,0x8f,0x06,0x42,0x3c,0x1f, // PUSH imm; POP DS; POP [3C42h]; POP DS
         0xe8,2,0,0x66,0xcf, // CALL another code16 helper; IRETD
@@ -414,6 +415,9 @@ void mixed_monitor_stack(Oracle &ref,Memory &bus) {
     mov32(crossed.transfer,REG_EAX,0x89abcdef);
     mov32(crossed.transfer,REG_ESP,0x10002);
     crossed.transfer.insert(crossed.transfer.end(),{0x66,0x50,0x66,0x5a,0x50,0x5b});
+    crossed.transfer.insert(crossed.transfer.end(),{0x68,0xd7,0x0e,0x9d,0x9c,0x59}); // POPF; PUSHF
+    mov32(crossed.transfer,REG_EAX,0x002438d7);
+    crossed.transfer.insert(crossed.transfer.end(),{0x66,0x50,0x66,0x9d,0x66,0x9c,0x66,0x5a});
     crossed.stop=crossed.transfer_at+crossed.transfer.size();
     run_helper(ref,bus,crossed);
 
@@ -425,6 +429,8 @@ void mixed_monitor_stack(Oracle &ref,Memory &bus) {
     fault.handler_linear=bios+0x450;
     fault.stop=0x450;
     fault.no_data_lines={0x40000};
+    run_helper(ref,bus,fault);
+    fault.transfer.back()=0x9d; // POPF must fault before changing any flags.
     run_helper(ref,bus,fault);
 }
 
@@ -717,5 +723,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":2,\"user_interrupt_gates\":1,\"user_page_faults\":1,\"user_privilege_faults\":2,\"mixed_stack_programs\":3,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":2,\"user_interrupt_gates\":1,\"user_page_faults\":1,\"user_privilege_faults\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"double_shift_retirements\":%u}\n",double_shifts);
 }

@@ -263,9 +263,9 @@ module pcp5_boot16 (
     wire stos=string_op[7:1]==7'h55;
     wire protected_stos=op==8'hf3 && !has_seg &&
                         (mr==8'hab || (!prefix && mr==8'h66 && after_mr==8'hab));
-    wire flat_string=cr0[0] && code32 && !has_seg && !post_seg && !address_prefix && !post_address &&
-                     es_full && (stos || scas || (ds_full && (cmps || string_op[7:1]==7'h52)));
-    wire full_index_string=addr_movs || flat_string;
+    wire protected_string32=cr0[0] && code32 && !has_seg && !post_seg && !address_prefix && !post_address &&
+                           (stos || scas || cmps || string_op[7:1]==7'h52);
+    wire full_index_string=addr_movs || protected_string32;
     wire string_io=string_op[7:2]==6'h1b;
     wire string_kind_t decoded_string=cmps ? STR_CMPS : stos ? STR_STOS : scas ? STR_SCAS : !string_io ? STR_MOVS :
                                          string_op[1] ? STR_OUTS : STR_INS;
@@ -320,7 +320,8 @@ module pcp5_boot16 (
     logic read_far_pointer, read_near_pointer, branch_call, transfer_mov, read_selector;
     wire wide = code32 ^ prefix;
     wire [31:0] stack_write_offset=stack_offset(data_a-(pref32 ? 32'd4 : 32'd2));
-    wire direct_stack_access=phase==RUN && (seg_stack || register_stack || op==8'he8);
+    wire flags_stack=op==8'h9c || op==8'h9d;
+    wire direct_stack_access=phase==RUN && (seg_stack || register_stack || flags_stack || op==8'he8);
     wire protected_return_read=phase==PM_RET_CS || phase==PM_RET_IP;
     wire staged_stack_access=protected_return_read || phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call) ||
                              phase==POP_MEM_READ || (phase==RET_IP && return_near);
@@ -727,7 +728,8 @@ module pcp5_boot16 (
                 mem_wdata={16'd0,selector_value(stack_segment)}; reg_we=!cr0[0] || !pop_segment; write_reg=4;
                 wanted_segment=stack_segment; wanted_selector=mem_rdata[15:0]; load_segment=pop_segment;
             end else if (string_transfer) begin
-                supported=flat_string || (!code32 && (!cr0[0] || protected_stos || addr_movs)); byte_mode=!string_op[0];
+                supported=protected_string32 || (!code32 && (!cr0[0] || protected_stos || addr_movs));
+                byte_mode=!string_op[0];
             end else if (near_branch) begin
                 supported=indirect32 || (!code32 && !cr0[0]); length=length+1+5'(modrm_extra);
             end else if (far_mem) begin
@@ -857,16 +859,18 @@ module pcp5_boot16 (
                     if (op==8'hcd) length=length+1;
                 end
                 8'h9c,8'h9d: begin
-                    supported=!cr0[0] && !code32;
+                    supported=!eflags[17] && (cr0[0] || !code32);
                     mem_valid=1; mem_write=!op[0]; mem_be=wide ? 15 : 3;
                     write_reg=4; reg_we=1;
-                    write_data={data_a[31:16],op[0] ? data_a[15:0]+(wide ? 16'd4 : 16'd2) :
-                                                         data_a[15:0]-(wide ? 16'd4 : 16'd2)};
-                    mem_addr=ss_base+{16'd0,op[0] ? data_a[15:0] : write_data[15:0]};
+                    write_data=stack_pointer(data_a,op[0] ? data_a+(wide ? 32'd4 : 32'd2) :
+                                                            data_a-(wide ? 32'd4 : 32'd2));
+                    mem_addr=ss_base+stack_offset(op[0] ? data_a : write_data);
                     mem_wdata=eflags & ~32'h00030000; // RF and VM are cleared in PUSHFD's image.
                     flag_we=op[0];
                     flags[15:0]=(mem_rdata[15:0] & 16'h7fd5) | 16'h0002;
                     if (wide) begin flags[21]=mem_rdata[21]; flags[18]=mem_rdata[18]; flags[16]=0; end // ID and AC
+                    if (cr0[0] && current_cpl!=0) flags[13:12]=eflags[13:12];
+                    if (cr0[0] && current_cpl>eflags[13:12]) flags[9]=eflags[9];
                 end
                 8'hf5,8'hf8,8'hf9: begin flags[0]=op==8'hf5 ? !eflags[0] : op[0]; flag_we=1; end
                 8'hfa,8'hfb: begin supported=direct_io_privilege; flags[9]=op[0]; flag_we=1; end
@@ -1493,7 +1497,8 @@ module pcp5_boot16 (
         end else if (protected_irq_enable && cr0[31] &&
                      ((fetch_exception && boundary) || (valid && memory_fault))) begin
             enter_exception(ip,8'd14,fault_linear,fault_code);
-        end else if (valid && protected_irq_enable && (stack_addr32 || protected_return_read || (phase==RUN && seg_stack)) && stack_limit_fault) begin
+        end else if (valid && protected_irq_enable &&
+                     (stack_addr32 || protected_return_read || (phase==RUN && (seg_stack || flags_stack))) && stack_limit_fault) begin
             enter_exception(ip,8'd12,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable &&
                      ((checked_far_transfer && (phase==ALU_EA || phase==FAR_PTR_CS)) || (stack_addr32 && phase==RET_NEAR) || (code32 && phase==DIV_EA) ||
