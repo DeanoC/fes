@@ -335,13 +335,27 @@ func TestConfiguredAppWiresCatalogServiceAndAppliesTheme(t *testing.T) {
 }
 
 type fakeUpdatesCatalogSvc struct {
-	mu        sync.Mutex
-	snap      rooms.CatalogSnapshot
-	installed []string
+	mu           sync.Mutex
+	snap         rooms.CatalogSnapshot
+	installed    []string
+	forceStarted chan struct{}
+	forceRelease chan struct{}
 }
 
-func (f *fakeUpdatesCatalogSvc) Snapshot(_ context.Context, _ bool) (rooms.CatalogSnapshot, error) {
+func (f *fakeUpdatesCatalogSvc) Snapshot(_ context.Context, force bool) (rooms.CatalogSnapshot, error) {
 	f.mu.Lock()
+	started := f.forceStarted
+	release := f.forceRelease
+	if force && release != nil {
+		f.forceStarted = nil
+		f.forceRelease = nil
+		f.mu.Unlock()
+		if started != nil {
+			close(started)
+		}
+		<-release
+		f.mu.Lock()
+	}
 	defer f.mu.Unlock()
 	return f.snap, nil
 }
@@ -459,24 +473,47 @@ func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 	}
 	svc.mu.Unlock()
 
-	// Simulate an in-flight refresh where app.updatesSnap still lacks active jobs
-	// started elsewhere (svc.snap.Jobs already has them); Update all must consult
-	// svc.Snapshot and avoid duplicate installs.
+	// Start a real forced refresh in flight while the UI snapshot lacks active jobs;
+	// Update all must wait for the forced refresh before queueing so newly added targets
+	// are queued and existing active jobs are never duplicated.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	svc.mu.Lock()
+	svc.forceStarted = started
+	svc.forceRelease = release
+	svc.mu.Unlock()
+
 	app.mu.Lock()
 	app.updatesSnap.Jobs = nil
-	app.updatesLoading = true
+	app.refreshSettingsUpdatesLocked(true)
 	app.mu.Unlock()
+	<-started
+
 	app.HandleCommand(CmdSelect, now.Add(2*time.Second))
+	time.Sleep(30 * time.Millisecond)
+	svc.mu.Lock()
+	if len(svc.installed) != 3 {
+		svc.mu.Unlock()
+		close(release)
+		t.Fatalf("Update all must wait for in-flight forced refresh, got %v", svc.installed)
+	}
+	svc.snap.Cores = append(svc.snap.Cores, rooms.CatalogCoreItem{
+		SourceID:        "org.fes.official",
+		CoreID:          "fes.nes",
+		Installed:       true,
+		UpdateAvailable: true,
+		Status:          "ready",
+	})
+	svc.mu.Unlock()
+
+	close(release)
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		return !s.Settings.Busy
 	})
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-	if len(svc.installed) != 3 {
-		t.Fatalf("Update all with stale UI snapshot while live jobs exist should not enqueue duplicates, got %v", svc.installed)
-	}
-	if snap := app.Snapshot(); !strings.Contains(snap.Settings.Status, "Updates already in progress") {
-		t.Fatalf("expected Updates already in progress status, got %q", snap.Settings.Status)
+	if len(svc.installed) != 4 || svc.installed[3] != "core:org.fes.official:fes.nes" {
+		t.Fatalf("expected only newly discovered fes.nes queued after forced refresh, got %v", svc.installed)
 	}
 }
 

@@ -134,7 +134,9 @@ func (a *App) refreshSettingsUpdatesLocked(force bool) {
 	a.updatesGen++
 	gen := a.updatesGen
 	svc := a.catalogSvc
+	done := make(chan struct{})
 	a.updatesLoading = true
+	a.updatesRefreshDone = done
 	a.updatesErr = ""
 	ctx := a.ctx
 	if ctx == nil {
@@ -143,7 +145,10 @@ func (a *App) refreshSettingsUpdatesLocked(force bool) {
 	go func() {
 		snap, err := svc.Snapshot(ctx, force)
 		a.mu.Lock()
-		defer a.mu.Unlock()
+		defer func() {
+			close(done)
+			a.mu.Unlock()
+		}()
 		if gen != a.updatesGen {
 			return
 		}
@@ -162,16 +167,14 @@ func (a *App) updateAllCompatibleLocked() {
 	if a == nil || a.catalogSvc == nil || a.updatesBulkBusy {
 		return
 	}
-	if !a.updatesHaveSnap {
-		if !a.updatesLoading {
-			a.refreshSettingsUpdatesLocked(true)
-		}
+	if !a.updatesHaveSnap && !a.updatesLoading {
+		a.refreshSettingsUpdatesLocked(true)
 		a.settingsStatus = "Checking for updates..."
 		a.status = a.settingsStatus
 		return
 	}
 	preTargets, preActive := collectBulkUpdateTargets(a.updatesSnap)
-	if len(preTargets) == 0 && !a.updatesLoading {
+	if a.updatesHaveSnap && !a.updatesLoading && len(preTargets) == 0 {
 		if preActive > 0 {
 			a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", preActive)
 			a.status = a.settingsStatus
@@ -192,21 +195,52 @@ func (a *App) updateAllCompatibleLocked() {
 	}
 	a.status = a.settingsStatus
 	svc := a.catalogSvc
-	wasLoading := a.updatesLoading
-	gen := a.updatesGen
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	go func() {
-		targets := preTargets
-		activeCount := preActive
-		// Consult the live catalog snapshot + active jobs first so a stale
-		// retained snapshot never duplicates jobs started elsewhere (e.g. Get More).
+		// Wait for any in-flight catalog refresh to complete first so we never
+		// read an outdated index or clobber a forced network refresh.
+		a.mu.Lock()
+		for a.updatesLoading && a.updatesRefreshDone != nil {
+			waitCh := a.updatesRefreshDone
+			a.mu.Unlock()
+			select {
+			case <-waitCh:
+			case <-ctx.Done():
+				a.mu.Lock()
+				a.updatesBulkBusy = false
+				a.settingsBusy = false
+				a.settingsStatus = ctx.Err().Error()
+				a.status = a.settingsStatus
+				a.mu.Unlock()
+				return
+			}
+			a.mu.Lock()
+		}
+		baseSnap := a.updatesSnap
+		haveSnap := a.updatesHaveSnap
+		refreshErr := a.updatesErr
+		gen := a.updatesGen
+		a.mu.Unlock()
+
+		if !haveSnap && refreshErr != "" {
+			a.mu.Lock()
+			a.updatesBulkBusy = false
+			a.settingsBusy = false
+			a.settingsStatus = refreshErr
+			a.status = a.settingsStatus
+			a.mu.Unlock()
+			return
+		}
+
+		// Consult live active jobs on top of the freshly refreshed catalog.
 		fresh, snapErr := svc.Snapshot(ctx, false)
+		targetSnap := baseSnap
 		if snapErr == nil {
-			targets, activeCount = collectBulkUpdateTargets(fresh)
-		} else if wasLoading {
+			targetSnap = fresh
+		} else if !haveSnap {
 			a.mu.Lock()
 			a.updatesBulkBusy = false
 			a.settingsBusy = false
@@ -215,15 +249,14 @@ func (a *App) updateAllCompatibleLocked() {
 			a.mu.Unlock()
 			return
 		}
+		targets, activeCount := collectBulkUpdateTargets(targetSnap)
 		if len(targets) == 0 {
 			a.mu.Lock()
 			a.updatesBulkBusy = false
 			a.settingsBusy = false
-			if snapErr == nil && a.updatesGen == gen {
-				a.updatesGen++
+			if snapErr == nil && !a.updatesLoading && a.updatesGen == gen {
 				a.updatesSnap = fresh
 				a.updatesHaveSnap = true
-				a.updatesLoading = false
 				a.updatesErr = ""
 			}
 			if activeCount > 0 {
@@ -263,12 +296,10 @@ func (a *App) updateAllCompatibleLocked() {
 		a.mu.Lock()
 		a.updatesBulkBusy = false
 		a.settingsBusy = false
-		if snapErr == nil && a.updatesGen == gen {
-			a.updatesGen++
-			gen = a.updatesGen
+		if snapErr == nil && !a.updatesLoading && a.updatesGen == gen {
 			a.updatesSnap = fresh
 			a.updatesHaveSnap = true
-			a.updatesLoading = false
+			a.updatesErr = ""
 		}
 		if len(created) > 0 {
 			haveJob := make(map[string]struct{}, len(a.updatesSnap.Jobs))
@@ -292,7 +323,7 @@ func (a *App) updateAllCompatibleLocked() {
 			a.settingsStatus = fmt.Sprintf("Queued %d updates", queued)
 		}
 		a.status = a.settingsStatus
-		if a.updatesGen == gen {
+		if !a.updatesLoading && a.updatesGen == gen {
 			a.refreshSettingsUpdatesLocked(false)
 		}
 		a.mu.Unlock()

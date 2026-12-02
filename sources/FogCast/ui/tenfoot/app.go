@@ -589,6 +589,7 @@ type App struct {
 	updatesSnap             rooms.CatalogSnapshot
 	updatesHaveSnap         bool
 	updatesLoading          bool
+	updatesRefreshDone      chan struct{}
 	updatesErr              string
 	updatesGen              int
 	updatesBulkBusy         bool
