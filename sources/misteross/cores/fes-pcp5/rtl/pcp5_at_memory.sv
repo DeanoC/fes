@@ -139,11 +139,17 @@ module pcp5_at_memory #(
     end
     assign idle = phase == AVAILABLE && cache_idle;
     assign av_address = RAM_BASE[31:4] + ram_line;
+    // Start the synchronous tag/data lookup as the AT arbiter selects its
+    // next owner. TRANSFER still qualifies every memory transaction; this
+    // saves a lookup cycle on hits without starting a speculative bus read.
+    // The transfer offset stays registered for the split-access handshake.
+    wire [31:0] lookup_addr = phase == AVAILABLE ?
+        (dma_valid ? {8'd0,dma_addr} : physical(cpu_addr,a20m)) : pa;
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
-        .d_valid(phase == TRANSFER && cacheable),.d_write(store),.d_addr(pa),
+        .d_valid(phase == TRANSFER && cacheable),.d_write(store),.d_addr({lookup_addr[31:4],pa[3:0]}),
         .d_wdata(split ? {24'd0,byte_wdata} : wdata),.d_be(split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_rdata(ram_rdata),
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
