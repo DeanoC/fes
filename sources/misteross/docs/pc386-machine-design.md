@@ -309,7 +309,8 @@ it; for SB 2.0 it accepts only 1.
 | `0x00800000` | 256 KiB | VRAM | 1 |
 | `0x00A00000` | 3 × 2 MiB | Capture frame buffers | 2 |
 | `0x01000000` | 20 KiB | Status ring: the head, then 256 records of 64 bytes | 2 |
-| `0x01005000` | 4 MiB − 20 KiB | Unused | — |
+| `0x01005000` | 68 KiB | Native capture PCM ring and head (DE10) | 2 |
+| `0x01016000` | 4 MiB − 88 KiB | Unused | — |
 | `0x01400000` | 4 MiB | [EMS board](#ems-board) memory (2 MiB used by default) | 2 |
 | `0x01800000` | 4 MiB | Floppy A: image (`pc386_fdc`; [removable media](../../../docs/design/pc386-removable-media.md#window-layout)) | 2 |
 | `0x01C00000` | 4 MiB | Floppy B: image | 2 |
@@ -871,6 +872,36 @@ picture goes through DDR.
 There is no video-part socket in Phase 3. A CRAM-linked socket needs a reserved
 rectangle; Direct or Scanlines can join after the first sealed package, as on
 Coleco.
+
+#### Native capture diagnostics
+
+The registered DE10 configuration exports native pixels and mixer samples to a
+read-only diagnostic reader. It publishes these structures in little-endian
+order within the existing core window. The diagnostic remains bound to one
+running session and ends before Stop, reprogramming or a change of package.
+
+| Region | Layout |
+| --- | --- |
+| Tail 64 bytes of each 2 MiB VGA slot | At byte 0, a nonzero 32-bit publication sequence. At 4, two 16-bit values for active width and height. At 8, the 64-bit CRTC frame-start clock. At 16, `FVC1`. At 20, IEEE CRC32 over the packed active BGRX rows. The pixel row stride in DDR is 3200 bytes. |
+| PCM ring at offset `0x01005000` | 64 slots of 1024 bytes. Block sequence *n* lives in slot `(n − 1) mod 64`. At byte 0, a nonzero 32-bit publication sequence. At 4, `PCM1`. At 8, the 64-bit clock of the first sample. At 16, cumulative dropped blocks. At 20, sample rate 48000. At 24, IEEE CRC32. At 64, 256 signed 16-bit mono samples. |
+| PCM head at offset `0x01015000` | Latest committed block sequence and `PCM1`, one 32-bit value each. |
+
+Both timestamps use the DE10 system clock at 61.44 MHz. The writers submit
+invalidation before payload and publish a new token after the payload and
+metadata. The Cyclone V SDRAM controller can reorder transactions to different
+pages. The reader uses a noncached mapping, loads a token, copies the indicated
+active pixels or samples, reloads the token and checks the copied payload's
+CRC. A changed token, incomplete write or invalid CRC causes a retry. The
+reader waits for a new publication after startup because DDR retains bytes
+across reconfiguration. The reader owns no DDR slots, and network or encoder
+backpressure never reaches the FPGA. The HPS still competes for DDR access.
+
+The wire stream uses a 24-byte little-endian header per record. The first four
+bytes are `FVC1` for video or `FAC1` for PCM, followed by two 16-bit dimensions,
+a 64-bit sequence and a 64-bit timestamp in nanoseconds. Video carries tightly
+packed BGRX rows. PCM uses a sample count and a zero second dimension, followed
+by signed 16-bit mono samples at 48 kHz. Each track advances independently on
+the common clock. See the [operator commands](../cores/fes-pc386/README.md#native-capture-on-de10).
 
 ### Modes the acceptance games need
 
@@ -1668,6 +1699,12 @@ It declares, all required:
 | `fes.persistence.words` 1.0 | 17 | New on `fes.computer` |
 | `fes.rtc.wall-clock` 1.0 | 18 | New |
 | `fes.pc386.machine` 1.0 layout | 19 | New |
+
+The registered DE10 package also declares the optional `fes.capture.pc386-native`
+interface at 1.0. It identifies the native VGA publication and 48 kHz mono PCM
+ring in DDR. The runtime exposes this interface for the active DE10 package,
+and the recorder binds to that package and core generation. The interface is
+manifest metadata for the capture reader's DDR layout.
 
 **The capability word is full.** `fes.computer` 1.0 uses bits 0–15 of its
 single 16-bit capability word (bit 15 is the Spectrum disk), and identity has

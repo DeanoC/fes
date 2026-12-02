@@ -111,6 +111,7 @@ mister_cartridge.o
 mister_megacd.o
 mister_pce_cd.o
 mmio.o
+native_capture.o
 production_hardware.o
 raw_cd_file.o
 runtime.o
