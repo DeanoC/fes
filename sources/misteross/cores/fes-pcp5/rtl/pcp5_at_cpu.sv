@@ -70,9 +70,10 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     // the edge immediately after the fault. Keep live decode out of IRQ admission.
     assign stop_reason = fetch_mmio ? 2'd1 : exec_stopped ? exec_reason :
                          protected_irq || interrupt_stop ? 2'd3 : exec_reason;
+    logic mem_lock;
     pcp5_system_exec engine (
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.insn_bytes(bytes),
-        .insn_count(interrupt_stop || irq_boundary || inta_pending ? 5'd0 : count),.mem_valid(cpu_valid),.mem_write(cpu_write),
+        .insn_count(interrupt_stop || irq_boundary || inta_pending ? 5'd0 : count),.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),
         .mem_ready(cpu_ready),.mem_fault(1'b0),.mem_rdata(cpu_rdata),
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
@@ -83,7 +84,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     pcp5_at_memory #(.EMS(EMS)) memory (
         .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,.insn_bytes(bytes),.insn_count(count),
         .fetch_mmio,.cpu_valid,.cpu_write,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_ready,.cpu_rdata,
-        .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
+        .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );

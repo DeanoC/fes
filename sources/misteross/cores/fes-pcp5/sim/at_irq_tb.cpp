@@ -151,6 +151,23 @@ void held_access(bool memory) {
     m.entry(next,0x7000,flags); m.returned(next,0x7000,flags);
 }
 
+// A held DMA request targets the same byte as a split, implicitly locked
+// XCHG. The DMA master must see the committed CPU store or write after it.
+void exchange_dma(bool dma_write) {
+    Guest m({0x66,0xb8,0x78,0x56,0x34,0x12,0x66,0x87,0x06,0x0f,0x40,0xeb,0xfe});
+    m.put(0x400f,{0xad,0xde,0xef,0xbe});
+    m.until([&]{return m.reading_operand;}); // delayed response for the first half
+    m.cpu.dma_addr=0x4010; m.cpu.dma_wdata=0xc7;
+    m.cpu.dma_write=dma_write; m.cpu.dma_valid=1;
+    m.until([&]{return bool(m.cpu.dma_done);});
+    check(m.cpu.pc==bios+11 && m.reg(0)==0xbeefdeadu && m.cpu.eflags==2,
+          "DMA acquired the bus before XCHG committed");
+    if (!dma_write) check(m.cpu.dma_rdata==0x56,"DMA saw the old XCHG operand");
+    m.tick(); m.cpu.dma_valid=0;
+    check(m.ram[0x400f]==0x78 && m.ram[0x4010]==(dma_write ? 0xc7 : 0x56) &&
+          m.ram[0x4011]==0x34 && m.ram[0x4012]==0x12,"interleaved DMA corrupted XCHG");
+}
+
 void reset_request() {
     Guest m({0xbc,0,0x70,0xfb,0x90,0xeb,0xfe});
     m.cpu.manual_intr=1;
@@ -267,7 +284,7 @@ void stack_flags() {
 }
 int main() {
     try {
-        pic_timer();
+        pic_timer(); exchange_dma(false); exchange_dma(true);
         shadow({0xbc,0,0x70,0xfb,0x90,0xfb,0x43,0x90},6,6); // repeated STI with IF set
         shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x43,0x90},7,8); // MOV SS
         shadow({0xbc,0,0x70,0xfb,0x90,0x16,0x17,0x43,0x90},7,8); // POP SS

@@ -11,7 +11,7 @@ module pcp5_system_exec (
     output logic [31:0] fetch_addr, eip,
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
-    output logic mem_valid, mem_write,
+    output logic mem_valid, mem_write, mem_lock,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     input logic mem_ready, mem_fault,
@@ -110,7 +110,7 @@ module pcp5_system_exec (
         .clk,.reset,.irq_enter,.irq_vector,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.reg_a(read_a),.reg_b(read_b),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .mem_valid(boot_mem),.mem_write(boot_store),.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
+        .mem_valid(boot_mem),.mem_write(boot_store),.mem_lock,.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
         .cs,.ip(boot_ip),.cr0
