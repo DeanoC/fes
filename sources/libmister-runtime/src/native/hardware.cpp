@@ -2803,7 +2803,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 					audio = true;
 		// Identity already proved the exact declared/live capability set.
 		const auto video_deadline = Deadline(clock_, timeouts_.video_ms);
-		const VideoResult video = (admitted->profile_ == ProgrammingProfile::pce_mister || admitted->profile_ == ProgrammingProfile::megacd_mister) ?
+		const VideoResult video = (admitted->profile_ == ProgrammingProfile::pce_mister ||
+			admitted->profile_ == ProgrammingProfile::megacd_mister || admitted->profile_ == ProgrammingProfile::gba_mister) ?
 			game_video_.BringUpMister(video_deadline) :
 			game_video_.BringUpSelected(*admitted->driver_, video_deadline, audio);
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
