@@ -246,6 +246,7 @@ module pcp5_boot16 (
                     end
                     8'h8c,8'hc1,8'hd1: reg_a=rm;
                     8'hc0,8'hd0: reg_a={1'b0,rm[1:0]};
+                    8'hd2,8'hd3: begin reg_a=op[0] ? rm : {1'b0,rm[1:0]}; reg_b=3'd1; end
                     8'hc4,8'hc5: begin reg_a=field; reg_b=ea_reg; end
                     8'hc6,8'hc7: begin reg_a=op[0] ? rm : {1'b0,rm[1:0]}; reg_b=ea_reg; end
                     8'he2: reg_a=1;
@@ -467,11 +468,11 @@ module pcp5_boot16 (
                     supported=!code32; length=length+1; reg_we=1; write_reg=1;
                     write_data=merge(data_a,data_a-1,0,0,0);
                 end
-                8'hc0,8'hc1,8'hd0,8'hd1: begin
+                8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3: begin
                     byte_mode=!op[0]; high=rm[2]; operand_mask=byte_mode ? 32'hff : operand_mask;
                     length=length+1+(op[4] ? 0 : 1);
                     supported=mr[7:6]==3 && (field==4 || field==5 || field==7);
-                    shift_amount=op[4] ? 1 : bytes[20:16];
+                    shift_amount=op[1] ? data_b[4:0] : op[4] ? 5'd1 : bytes[20:16];
                     lhs=source(data_a,byte_mode,high,wide);
                     shift_sign=byte_mode ? lhs[7] : wide ? lhs[31] : lhs[15];
                     shift_input=field==7 && shift_sign ? lhs | ~operand_mask : lhs;

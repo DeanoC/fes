@@ -251,7 +251,7 @@ Bytes protected_fixture() {
     return rom;
 }
 
-enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags, MemoryMov, IncDecReg, IncDecMem };
+enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags, MemoryMov, IncDecReg, IncDecMem, ShiftCl };
 Bytes reset_fixture(const Bytes &program) {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0,0,0,0xf0};
@@ -402,6 +402,26 @@ Bytes incdec_fixture(uint8_t segment,bool registers) {
     return reset_fixture(code);
 }
 
+Bytes shift_cl_fixture() {
+    Bytes code;
+    for (unsigned size : {1u,2u,4u}) for (unsigned field : {4u,5u,7u}) {
+        for (unsigned rm=0; rm<8; ++rm) for (unsigned count : {0u,1u,2u,7u,8u,9u,15u,16u,17u,31u,32u,33u,63u,255u}) {
+            for (uint32_t value : {0x91e3c7a5u,0x6b37593cu}) {
+                // CMP seeds defined flags. MOV CL is last so a CL/CH/CX/ECX
+                // destination starts with the same physical ECX as the count.
+                const uint8_t flag_values[]={0,0x80,1};
+                code.insert(code.end(),{0xb0,flag_values[(rm+count+(value&1))%3],0x3c,1});
+                mov32(code,size==1 ? rm%4 : rm,value);
+                code.insert(code.end(),{0xb1,uint8_t(count)});
+                if (size==4) code.push_back(0x66);
+                code.insert(code.end(),{uint8_t(size==1 ? 0xd2 : 0xd3),uint8_t(0xc0|(field<<3)|rm)});
+            }
+        }
+    }
+    code.push_back(0xf4);
+    return reset_fixture(code);
+}
+
 void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga) {
     std::memset(bus.ram.data(),0,bus.ram.size());
     bus.io.clear();
@@ -446,6 +466,7 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
 }
 
 struct Counts {
+    unsigned cl_shifts=0;
     unsigned instructions=0, memory_moves=0, incdec=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0, push_all=0, pop_all=0, memory_alu=0, checksum_bytes=0, far_calls=0, far_returns=0, vga_ops=0, immediate_pushes=0;
     unsigned implicit[3][2][2]{}; // width, signedness, CF
     uint32_t stop=0;
@@ -483,6 +504,17 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         dut.io_ready=tick%7!=3;
         dut.eval();
         require(!dut.mmio_valid,"VGA device input required");
+        if (fixture==Fixture::Post && dut.io_accepted && !dut.io_write && dut.io_port==0x1f2) {
+            // The differential probe has no ATA device. Stop before the rising
+            // edge that samples sector count and before stepping Bochs past IN.
+            const State s=ref.get_state();
+            c.stop=dut.fetch_addr;
+            require(c.stop==0xf04f7 && c.stop==s.seg[SEG_CS].base+s.eip && dutbus.ram[c.stop]==0xec &&
+                    (s.gpr[REG_EDX]&0xffff)==dut.io_port && !entered_flat && c.cl_shifts==18 &&
+                    c.interrupts==57 && c.irets==57 && c.stores>=128 && refbus.io.size()>=8 && cleared_bda,
+                    "headless POST did not reach its ATA sector-count read");
+            return c;
+        }
         if (dut.io_accepted) {
             if (dut.io_write) dutbus.out(dut.io_port,1,dut.io_wdata);
             else if (device_port(dut.io_port))
@@ -541,20 +573,30 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 const bool group_incdec=(opcode==0xfe || opcode==0xff) && field<=1;
                 if (multiply) {
                     flags_mask=(flags_mask & ~(szp|af)) | of | 1; // MUL defines CF and OF
-                } else if (opcode==0xc0 || opcode==0xc1 || opcode==0xd0 || opcode==0xd1) {
-                    const unsigned count=(opcode&0x10) ? 1 : refbus.ram[at+2]&31;
-                    if (count) flags_mask=(flags_mask | szp) & ~af;
+                } else if (opcode==0xc0 || opcode==0xc1 || (opcode>=0xd0 && opcode<=0xd3)) {
+                    const bool cl=opcode==0xd2 || opcode==0xd3;
+                    if (cl) ++c.cl_shifts;
+                    const unsigned count=cl ? before.gpr[REG_ECX]&31 : (opcode&0x10) ? 1 : refbus.ram[at+2]&31;
+                    const bool wide=bool(before.seg[SEG_CS].ar & 0x4000) != prefix;
+                    const unsigned bits=!(opcode&1) ? 8 : wide ? 32 : 16;
+                    if (count) {
+                        flags_mask=(flags_mask | szp) & ~af;
+                        if (count<bits || field==7) flags_mask |= 1;
+                        else flags_mask &= ~1u; // SHL/SHR leave CF undefined at or beyond the width.
+                    }
                     if (count>1) flags_mask &= ~of;
                     else if (count==1) flags_mask |= of;
                 } else if ((opcode<0x40 && (opcode&7)<6) || group) {
                     const unsigned fn=group ? field : opcode>>3;
-                    flags_mask |= of|szp;
+                    flags_mask |= of|szp|1;
                     if (fn==1 || fn==4 || fn==6) flags_mask &= ~af;
                     else flags_mask |= af;
                 } else if ((opcode>=0x40 && opcode<0x50) || group_incdec) {
                     flags_mask |= of|szp|af;
                 } else if (test || opcode==0xa8 || opcode==0xa9) {
-                    flags_mask=(flags_mask | of | szp) & ~af;
+                    flags_mask=(flags_mask | of | szp | 1) & ~af;
+                } else if (opcode==0xf8 || opcode==0xf9 || opcode==0x9d || opcode==0xcf) {
+                    flags_mask |= 1;
                 }
                 auto step=ref.step();
                 if (group_incdec) ++c.incdec;
@@ -707,6 +749,8 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 const State end=ref.get_state();
                 require(dutbus.ram[c.stop]==0xf4 && end.eflags==0x247ed7 && end.gpr[4]==0x7000,
                         "word/dword stack flags did not complete");
+            } else if (fixture==Fixture::ShiftCl) {
+                require(c.cl_shifts==2016 && dutbus.ram[c.stop]==0xf4,"CL-count register shift coverage incomplete");
             } else if (fixture==Fixture::IncDecReg || fixture==Fixture::IncDecMem) {
                 require(c.incdec==(fixture==Fixture::IncDecReg ? 768u : 288u) && dutbus.ram[c.stop]==0xf4,
                         "INC/DEC fixture missed instructions");
@@ -737,18 +781,12 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
             } else {
                 // This is an explicit capability boundary. Extending the scalar
                 // instruction set must advance its recorded stop and regression.
-                if (fixture==Fixture::Post) {
-                    require(!entered_flat && c.interrupts==57 && c.irets==57 && c.stop==0xf1a06 &&
-                            dutbus.ram[c.stop]==0xd3 && dutbus.ram[c.stop+1]==0xe0,
-                            "headless POST did not return through its installed interrupt handlers");
-                } else {
-                    require(!entered_flat && c.interrupts==1 && c.checksum_bytes==vga.size() &&
-                            c.push_all>=1 && c.pop_all>=1 && c.far_calls==1 && c.irets==0 && c.vga_ops==1713 &&
-                            c.stop==0xc3919 && dutbus.ram[c.stop]==0xd3 && dutbus.ram[c.stop+1]==0xe0 &&
-                            dutbus.ram[0x40]==0x22 && dutbus.ram[0x41]==1 &&
-                            dutbus.ram[0x42]==0 && dutbus.ram[0x43]==0xc0,
-                            "VGA option ROM did not install and enter its INT 10h handler");
-                }
+                require(fixture==Fixture::VgaPost && !entered_flat && c.interrupts==1 && c.checksum_bytes==vga.size() &&
+                        c.push_all>=1 && c.pop_all>=1 && c.far_calls==1 && c.irets==0 && c.vga_ops==2007 &&
+                        c.cl_shifts==6 && c.stop==0xc3c1d && dutbus.ram[c.stop]==0xef &&
+                        dutbus.ram[0x40]==0x22 && dutbus.ram[0x41]==1 &&
+                        dutbus.ram[0x42]==0 && dutbus.ram[0x43]==0xc0,
+                        "VGA option ROM did not reach OUT DX,AX in its INT 10h handler");
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
             }
@@ -789,6 +827,7 @@ int main(int argc,char **argv) {
             code.push_back(op);
             run(*ref,refbus,reset_fixture(code),Fixture::LimitFault,12);
         }
+        unsigned cl_shifts=run(*ref,refbus,shift_cl_fixture(),Fixture::ShiftCl).cl_shifts;
         unsigned incdec_regs=run(*ref,refbus,incdec_fixture(0,true),Fixture::IncDecReg).incdec;
         unsigned incdec_memory=0, incdec_faults=0;
         for (uint8_t seg : {0,0x26,0x2e,0x36,0x3e,0x64,0x65}) {
@@ -879,11 +918,11 @@ int main(int argc,char **argv) {
                     "\"vga_instructions\":%u,\"far_calls\":%u,\"far_returns\":%u,\"immediate_push_forms\":%u,\"far_stack_limit_cases\":5,\"stack_flag_forms\":4,\"stack_flag_limit_cases\":4,"
                     "\"nested_interrupts\":%u,\"nested_irets\":%u,\"stack_limit_cases\":6,\"ivt_overlap_cases\":1,"
                     "\"incdec_register_cases\":%u,\"incdec_memory_cases\":%u,\"incdec_limit_cases\":%u,\"memory_mov_forms\":%u,\"memory_mov_limit_cases\":%u,\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,\"register_memory_alu\":%u,"
-                    "\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":4,\"masked_alu_cases\":1,\"vga_checksum_bytes\":%u,\"flat_pairs\":%u}\n",
+                    "\"cl_register_shifts\":%u,\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":4,\"masked_alu_cases\":1,\"vga_checksum_bytes\":%u,\"flat_pairs\":%u}\n",
                     firmware.instructions,firmware.stores,firmware.stop,firmware.interrupts,firmware.irets,
                     optionrom.instructions,optionrom.stop,optionrom.vga_ops,far.far_calls,far.far_returns,far.immediate_pushes,
                     nested.interrupts,nested.irets,
-                    incdec_regs,incdec_memory,incdec_faults,memory_moves,mov_faults,pm.instructions,pm.multiplies,pm.memory_compares,pm.memory_alu,stack.push_all,stack.pop_all,optionrom.checksum_bytes,pm.pairs);
+                    incdec_regs,incdec_memory,incdec_faults,memory_moves,mov_faults,pm.instructions,pm.multiplies,pm.memory_compares,pm.memory_alu,cl_shifts,stack.push_all,stack.pop_all,optionrom.checksum_bytes,pm.pairs);
     } catch (const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what()); return 1;
     }
