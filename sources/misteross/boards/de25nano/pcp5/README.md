@@ -101,6 +101,8 @@ The limiting path goes from the scalar instruction pointer to the AT memory addr
 
 Revision `e567293f4c` reached the FreeCOM prompt in whole-board simulation with the writable-directory DOS fixture. Its seed-2 fit used 32,877.6 ALMs, 123 M20Ks and 29 DSPs. TimeQuest reported **−0.377 ns** setup and **+0.001 ns** hold at the same clock, with a restricted Fmax of **60.05 MHz**. The failed setup path crossed fetch alignment, U/V decode and the AT data-cache address. Of 166 timing rows, one failed. Eleven Design Assistant rules still require review. [Routed receipt and simulation boundary](measurements/boot-e567293f-bringup-seed2.json)
 
+The matched seed-2 reroute at `9d7387f109` changed only the unpaged data-cache lookup to use the registered AT address. Setup improved by **0.393 ns** to **+0.016 ns**. Hold was **+0.001 ns**, all 166 timing rows passed, and restricted Fmax reached **61.50 MHz**. The fit used 33,038.1 ALMs, 123 M20Ks and 29 DSPs. The worst path now runs from the scalar handoff state to the U/V next-PC register through 24 logic levels. The diagnostic has nine unreviewed Design Assistant failures and zero waivers. The package parser also rejected the comma-formatted violation count in the design-rule inventory. Whole-board simulation reached the FreeCOM prompt on the same revision. [Matched route, raw report hashes and board result](measurements/boot-9d7387f1-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
