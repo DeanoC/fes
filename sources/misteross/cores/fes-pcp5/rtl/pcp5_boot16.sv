@@ -6,7 +6,7 @@
 module pcp5_boot16 (
     input wire clk, reset, irq_enter,
     input wire [7:0] irq_vector,
-    input wire reclaim, reclaim_shadow, reclaim_exception, fetch_exception,
+    input wire reclaim, reclaim_shadow, reclaim_exception, reclaim_fp_unavailable, fetch_exception,
     input wire [31:0] fault_linear,
     input wire [3:0] fault_code,
     input wire [31:0] reclaim_ip,
@@ -142,7 +142,7 @@ module pcp5_boot16 (
         .clk,.reset,.start(event_gate && gate_ready && !gate_done),.iret(protected_iret),
         .iret_wide(protected_iret_wide),
         .ready(gate_ready),.done(gate_done),.fault(gate_fault),.unsupported(gate_unsupported),
-        .vector(int_vector),.software(!hardware_interrupt && !page_exception),.external_event(hardware_interrupt),
+        .vector(int_vector),.software(!hardware_interrupt && !processor_exception),.external_event(hardware_interrupt),
         .push_error(page_exception),.error_code({28'd0,exception_code}),.cpl(current_cpl),
         .eip(pending_ip),.esp(data_a),.eflags,.cs,
         .ss_base,.ss_limit,.ss_big(ss_ar[14]),.ss_expand_down(ss_ar[2]),
@@ -169,7 +169,7 @@ module pcp5_boot16 (
     logic pref32, return_near;
     logic [15:0] stack_cursor;
     logic [7:0] int_vector;
-    logic hardware_interrupt, page_exception, sti_shadow, ss_shadow;
+    logic hardware_interrupt, processor_exception, page_exception, sti_shadow, ss_shadow;
     logic [3:0] exception_code;
     assign irq_shadow=sti_shadow || ss_shadow;
     wire int_push=phase==INT_FLAGS || phase==INT_CS || phase==INT_IP;
