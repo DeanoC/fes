@@ -93,6 +93,12 @@ constraint by 5.688 ns. [Matched route receipt](measurements/boot-fb9e9b34-cache
 
 The executable board at `559a4f5c03` includes the BIOS indirect control transfers, string copies and scans, flat dword stack operations, and the revised AT read response. At seed 2 it used 30,118.4 ALMs, 123 M20Ks and 29 DSPs. Machine setup was −5.926 ns at 111.905 MHz and hold was +0.003 ns. The restricted Fmax estimate was 67.29 MHz. The 24-level limiting path ran from scalar IP bit 4 to the memory controller with 14.532 ns of data delay. Later ATA string I/O, integer division, partition-loader and x87 status changes require their own route. [Executable board receipt](measurements/boot-559a4f5c-seed2.json)
 
+## Executable board at 61.438 MHz
+
+At revision `64dd21ffb6`, Quartus Pro 26.3 routed the kernel-banner board at seed 2. TimeQuest reported machine setup **+0.068 ns** and hold **+0.004 ns**, and a restricted Fmax of **61.70 MHz**. All 166 timing checks passed. The fitted machine, audio and video PLL periods were 16.276, 81.382 and 13.468 ns. The fit used 31,345.8 of 46,800 ALMs, 123 M20Ks and 29 DSPs.
+
+The limiting path goes from the scalar instruction pointer to the AT memory address register, with 28 logic levels and 15.891 ns of data delay. This is the path to revisit when raising the clock after DOS and Quake run. The package-signoff parser reports nine unreviewed Design Assistant rules and zero waivers. This result covers one diagnostic route. Kit boot and timedemo acceptance remain open. [Routed receipt and signoff inventory](measurements/boot-64dd21ff-bringup-seed2.json) · [Simulated FreeDOS boot from the same source](../../../../docs/validation/2026-12-02-pcp5-boot-reference/bringup-banner.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
