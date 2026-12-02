@@ -693,10 +693,11 @@ verify construction and reject old mutation authority.
 
 ## Native PC capture
 
-A protocol 2 client can request native capture for the sealed DE10-Nano
-`fes.pc386` package `c7a771ba32cc08b32c4a77da36cc922b59b536c1f7ad89a623ba2d344542357e`
-on 32-bit ARM Linux. The runtime instance, active package and core generation
-bind every call.
+A sealed DE10-Nano `fes.pc386` package declares the optional interface
+`fes.capture.pc386-native` 1.0 to identify its native capture buffer format.
+On 32-bit ARM Linux the `fes-gp-v1` session reports this interface in its
+active capabilities. The runtime checks this capability, runtime instance,
+exact active package ID and core generation on every capture call.
 The runtime starts one sibling `pc386-native-capture-reader` beside its running
 executable. The reader streams strict 320×400 BGRX video and 48 kHz mono PCM
 to the trusted agent's private IPv4 receiver for up to 1,800 seconds. The

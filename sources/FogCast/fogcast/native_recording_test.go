@@ -17,8 +17,9 @@ import (
 
 func TestNativeRecordingRequiresRetainedPlayAndOriginalGrant(t *testing.T) {
 	ctx := context.Background()
-	b := protocol.DevelopmentMediaBinding{Target: "kit", TargetID: "known-kit", PackageID: protocol.NativeCapturePackageID, Generation: 9}
+	b := protocol.DevelopmentMediaBinding{Target: "kit", TargetID: "known-kit", PackageID: strings.Repeat("6", 64), Generation: 9}
 	var claims, captures atomic.Int32
+	var captureActive atomic.Bool
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -26,7 +27,12 @@ func TestNativeRecordingRequiresRetainedPlayAndOriginalGrant(t *testing.T) {
 			claims.Add(1)
 			fmt.Fprint(w, `{"status":{"state":"held","generation":"lease-a","expires_in_ms":60000},"token":"grant"}`)
 		case "/v1/status":
-			json.NewEncoder(w).Encode(protocol.Status{State: protocol.StateActive, CorePackage: &protocol.CorePackageStatus{PackageID: b.PackageID, CoreID: "fes.pc386", Generation: 9}})
+			active := &protocol.CorePackageStatus{PackageID: b.PackageID, CoreID: "fes.pc386", Generation: 9,
+				ProgrammingProfile: "fes-gp-v1", ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1, Minor: 1}}
+			if captureActive.Load() {
+				active.ActiveInterfaces = []protocol.RuntimeInterface{{ID: "fes.capture.pc386-native", Major: 1}}
+			}
+			json.NewEncoder(w).Encode(protocol.Status{State: protocol.StateActive, CorePackage: active})
 		case "/v1/session/recording":
 			if r.Header.Get(targetclient.KitLeaseHeader) != "grant" {
 				t.Error("missing original grant")
@@ -63,6 +69,10 @@ func TestNativeRecordingRequiresRetainedPlayAndOriginalGrant(t *testing.T) {
 	if _, _, err := s.NativeRecordingTarget(ctx, wrong); err == nil {
 		t.Fatal("accepted wrong target")
 	}
+	if _, _, err := s.NativeRecordingTarget(ctx, b); err == nil {
+		t.Fatal("accepted pc386 without an active native capture interface")
+	}
+	captureActive.Store(true)
 	addr, control, err := s.NativeRecordingTarget(ctx, b)
 	if err != nil || addr != "127.0.0.1" {
 		t.Fatalf("admit: %q, %v", addr, err)

@@ -15,7 +15,7 @@ import (
 )
 
 func TestNativeCaptureRequiresAlreadyHeldLease(t *testing.T) {
-	req := protocol.NativeCaptureRequest{Action: "status", CaptureID: strings.Repeat("a", 64), PackageID: protocol.NativeCapturePackageID, CoreGeneration: 7}
+	req := protocol.NativeCaptureRequest{Action: "status", CaptureID: strings.Repeat("a", 64), PackageID: strings.Repeat("6", 64), CoreGeneration: 7}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/session/recording" || r.Method != "POST" || r.Header.Get(KitLeaseHeader) != "held" || r.Header.Get("Authorization") != "Bearer secret" {
 			t.Errorf("unexpected request %s", r.URL.Path)

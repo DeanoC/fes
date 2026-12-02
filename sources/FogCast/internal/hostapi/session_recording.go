@@ -61,7 +61,7 @@ func registerRecordingRoute(mux *http.ServeMux, root *sessionCoordinator, m *rec
 			return
 		}
 		s := root.forSessionID(ids[0])
-		if s.id != ids[0] || !s.matchesSessionTargetBinding(r.Context(), b) || b.PackageID != protocol.NativeCapturePackageID {
+		if s.id != ids[0] || !s.matchesSessionTargetBinding(r.Context(), b) {
 			writeError(w, 409, "STALE_SESSION", "recording session binding does not match")
 			return
 		}

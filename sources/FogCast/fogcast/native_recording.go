@@ -14,7 +14,7 @@ type RecordingControl func(context.Context, protocol.NativeCaptureRequest) (prot
 // have moved through discovery), with control bound to this exact kit grant.
 func (s *Service) NativeRecordingTarget(ctx context.Context, b protocol.DevelopmentMediaBinding) (string, RecordingControl, error) {
 	stale := &protocol.APIError{Code: protocol.CodeBusy, Message: "recording requires the current host-owned pc386 play"}
-	if !b.Valid() || b.Target == "" || b.PackageID != protocol.NativeCapturePackageID {
+	if !b.Valid() || b.Target == "" {
 		return "", nil, stale
 	}
 	s.targetMu.RLock()
@@ -49,7 +49,7 @@ func (s *Service) NativeRecordingTarget(ctx context.Context, b protocol.Developm
 		return "", nil, preserveCorePackageError(err)
 	}
 	if status.State != protocol.StateActive || status.Recovery != "" || status.LastError != nil ||
-		status.CorePackage == nil || (status.CorePackage.CoreID != "" && status.CorePackage.CoreID != "fes.pc386") || status.CorePackage.PackageID != b.PackageID ||
+		!protocol.NativeCaptureCapable(status.CorePackage) || status.CorePackage.PackageID != b.PackageID ||
 		status.CorePackage.Generation != b.Generation || !valid() {
 		return "", nil, stale
 	}

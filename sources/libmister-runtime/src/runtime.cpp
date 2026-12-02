@@ -111,14 +111,39 @@ std::string NewRuntimeInstance()
 	return value == std::string(32, '0') ? std::string() : value;
 }
 
-std::vector<SupportedInterface> ActiveInterfaces(
-	const CoreDescriptor& descriptor, const Capabilities& capabilities)
+constexpr char PC386CaptureID[] = "fes.capture.pc386-native";
+
+void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test_reader, SupportedABI& abi)
 {
-	std::vector<SupportedInterface> result;
-	for (const SupportedABI& abi : capabilities.abis) {
+#if defined(__linux__) && defined(__arm__)
+	(void)test_reader;
+#else
+	if (test_reader.empty()) return;
+#endif
+	if (abi.id != native::generated::FesComputerABIID || descriptor.abi.major != 1 ||
+		descriptor.abi.minor != 1 || descriptor.core.id != "fes.pc386" ||
+		descriptor.target.platform != "de10_nano" || descriptor.target.programming_profile != "fes-gp-v1") return;
+	for (const auto& declared : descriptor.interfaces) {
+		if (declared.id != PC386CaptureID || declared.required || declared.major != 1 || declared.minor != 0) continue;
+		// The protocol projects the intersection of this ABI and the package
+		// declaration. Offer the reader only for the active, eligible machine.
+		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
+			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
+		abi.interfaces.insert(position, {PC386CaptureID, 1, 0});
+		return;
+	}
+}
+
+void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::string& test_reader,
+	Capabilities& capabilities)
+{
+	auto& result = capabilities.active_interfaces;
+	result.clear();
+	for (SupportedABI& abi : capabilities.abis) {
 		if (abi.id != descriptor.abi.id || abi.major != descriptor.abi.major ||
 			(abi.minor != descriptor.abi.minor &&
 				!(abi.id == native::generated::FesComputerABIID && descriptor.abi.minor < abi.minor))) continue;
+		OfferPC386Capture(descriptor, test_reader, abi);
 		for (const CoreInterface& declared : descriptor.interfaces) {
 			for (const SupportedInterface& supported : abi.interfaces) {
 				if (declared.id == supported.id &&
@@ -133,7 +158,6 @@ std::vector<SupportedInterface> ActiveInterfaces(
 		[](const SupportedInterface& left, const SupportedInterface& right) {
 			return left.id < right.id;
 		});
-	return result;
 }
 
 bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
@@ -715,8 +739,7 @@ public:
 				activated.active_package.observed.abi = info.descriptor.abi;
 				activated.active_package.observed.build_id = info.descriptor.build.id;
 			}
-			activated.capabilities.active_interfaces = ActiveInterfaces(
-				info.descriptor, activated.capabilities);
+			NegotiateActiveInterfaces(info.descriptor, test_capture_reader_, activated.capabilities);
 			const Capabilities observed = hardware_.capabilities();
 			activated.capabilities.media_stream = observed.media_stream;
 			activated.capabilities.media_units = observed.media_units;
@@ -1273,14 +1296,10 @@ public:
 			!request.generation || request.generation != active_generation_ || request.generation != status_.generation ||
 			request.package_id != status_.active_package.package_id)
 			return Invalid("capture runtime, package or generation changed");
-		const auto& descriptor = status_.active_package.descriptor;
-		constexpr char qualified[] = "c7a771ba32cc08b32c4a77da36cc922b59b536c1f7ad89a623ba2d344542357e";
-		if (request.package_id != qualified || descriptor.core.id != "fes.pc386" ||
-			descriptor.target.platform != "de10_nano" || descriptor.target.programming_profile != "fes-gp-v1")
-			return {ErrorCode::unsupported_target, "unqualified native capture package or board", "capture"};
-#if !defined(__linux__) || !defined(__arm__)
-		if (test_capture_reader_.empty()) return {ErrorCode::unsupported_target, "native capture requires DE10 ARM Linux", "capture"};
-#endif
+		const auto& interfaces = status_.capabilities.active_interfaces;
+		if (std::none_of(interfaces.begin(), interfaces.end(), [](const SupportedInterface& item) {
+			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
+		})) return {ErrorCode::unsupported_target, "active package does not offer native capture", "capture"};
 		if (request.action == NativeCaptureAction::start && busy_) return Busy("core lifecycle mutation is busy");
 		return capture_.Command(request, result, test_capture_reader_);
 	}

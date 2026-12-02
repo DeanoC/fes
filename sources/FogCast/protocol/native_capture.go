@@ -1,8 +1,12 @@
 package protocol
 
-// NativeCapturePackageID is the qualified DE10 pc386 package with the native VGA
-// and PCM publication layout. Earlier pc386 packages share the machine ABI.
-const NativeCapturePackageID = "c7a771ba32cc08b32c4a77da36cc922b59b536c1f7ad89a623ba2d344542357e"
+// NativeCaptureCapable reports the recording surface that the runtime identified
+// on the active DE10 pc386 package.
+func NativeCaptureCapable(p *CorePackageStatus) bool {
+	return p != nil && p.ABI == (RuntimeContract{ID: ComputerABIID, Major: 1, Minor: 1}) &&
+		p.CoreID == "fes.pc386" && p.ProgrammingProfile == "fes-gp-v1" &&
+		activeInterface(p, RuntimeContract{ID: "fes.capture.pc386-native", Major: 1, Minor: 0})
+}
 
 type NativeCaptureRequest struct {
 	Action         string `json:"action"`
@@ -14,7 +18,7 @@ type NativeCaptureRequest struct {
 }
 
 func (r NativeCaptureRequest) Valid() bool {
-	if ValidateDigest(r.CaptureID) != nil || r.PackageID != NativeCapturePackageID || r.CoreGeneration == 0 {
+	if ValidateDigest(r.CaptureID) != nil || ValidateDigest(r.PackageID) != nil || r.CoreGeneration == 0 {
 		return false
 	}
 	switch r.Action {

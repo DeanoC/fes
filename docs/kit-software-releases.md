@@ -662,8 +662,8 @@ repository the module build reads.
 
 A DE10 kit software bundle also builds and ships the static
 `pc386-native-capture-reader` beside `mister-runtime`. It is used only by the
-opt-in, session-bound pc386 recording path for the qualified package. This
-does not add the companion to the cold factory image or to DE25 bundles.
+opt-in, session-bound recording path when the active PC386 package declares
+`fes.capture.pc386-native` 1.0. The companion ships in DE10 kit updates.
 
 The image hash is required: an extracted filesystem or a self-authored base
 receipt is not a substitute for the reviewed image identity. The command hashes

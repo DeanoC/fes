@@ -138,7 +138,7 @@ func TestNativeRecordingPublication(t *testing.T) {
 }
 
 func TestRecordingStaleStop(t *testing.T) {
-	b := protocol.DevelopmentMediaBinding{Target: "kit", PackageID: protocol.NativeCapturePackageID, Generation: 8}
+	b := protocol.DevelopmentMediaBinding{Target: "kit", PackageID: strings.Repeat("6", 64), Generation: 8}
 	r := &hostRecording{session: "current", binding: b, result: recordingResult{ID: "current-capture", State: "recording"}}
 	m := recordingManager{current: r}
 	for _, item := range []struct {

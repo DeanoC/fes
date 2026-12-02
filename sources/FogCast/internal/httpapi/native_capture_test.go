@@ -34,7 +34,7 @@ func TestNativeCaptureRouteRequiresLeaseAndRealPrivatePeer(t *testing.T) {
 	controller := &captureHTTPController{}
 	handler := httpapi.New(controller, "secret", "test", nil, httpapi.WithKitLease(manager))
 	id := strings.Repeat("c", 64)
-	raw, _ := json.Marshal(protocol.NativeCaptureRequest{Action: "start", CaptureID: id, PackageID: protocol.NativeCapturePackageID, CoreGeneration: 4, Port: 4321, Ticket: strings.Repeat("b", 64)})
+	raw, _ := json.Marshal(protocol.NativeCaptureRequest{Action: "start", CaptureID: id, PackageID: strings.Repeat("6", 64), CoreGeneration: 4, Port: 4321, Ticket: strings.Repeat("b", 64)})
 	valid := string(raw)
 	for _, tc := range []struct {
 		name, peer, token, bearer, body string

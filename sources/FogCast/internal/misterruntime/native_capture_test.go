@@ -11,7 +11,7 @@ import (
 
 func TestNativeCaptureProtocolRequiresBoundReceipt(t *testing.T) {
 	id, instance := strings.Repeat("1", 64), strings.Repeat("2", 32)
-	req := protocol.NativeCaptureRequest{Action: "start", CaptureID: id, PackageID: protocol.NativeCapturePackageID, CoreGeneration: 1, Port: 4321, Ticket: strings.Repeat("a", 64)}
+	req := protocol.NativeCaptureRequest{Action: "start", CaptureID: id, PackageID: strings.Repeat("6", 64), CoreGeneration: 1, Port: 4321, Ticket: strings.Repeat("a", 64)}
 	var base map[string]any
 	if err := json.Unmarshal([]byte(fixtureLines(t, "protocol-v2-pc386-responses.jsonl")[2]), &base); err != nil {
 		t.Fatal(err)

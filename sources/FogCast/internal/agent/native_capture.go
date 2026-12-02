@@ -53,6 +53,14 @@ func (c *Coordinator) NativeCapture(ctx context.Context, req protocol.NativeCapt
 	if ctx.Err() != nil || lifetime.Err() != nil {
 		return empty, captureConflict()
 	}
+	status := c.StatusWithRuntimeInput(ctx)
+	id := status.RuntimeInput
+	if status.State != protocol.StateActive || status.Recovery != "" || status.LastError != nil ||
+		!protocol.NativeCaptureCapable(status.CorePackage) || status.CorePackage.PackageID != req.PackageID ||
+		status.CorePackage.Generation != req.CoreGeneration || id == nil || id.Kind != protocol.RuntimeInputDescribed ||
+		id.PackageID != req.PackageID || id.Generation != req.CoreGeneration {
+		return empty, captureConflict()
+	}
 	current := c.capture
 	if req.Action == "start" {
 		if current != nil && current.start.CaptureID == req.CaptureID {
@@ -75,13 +83,6 @@ func (c *Coordinator) NativeCapture(ctx context.Context, req protocol.NativeCapt
 					return empty, captureConflict()
 				}
 				// The runtime arbitrates new starts while an old worker exists.
-			}
-			status := c.StatusWithRuntimeInput(ctx)
-			id := status.RuntimeInput
-			if status.State != protocol.StateActive || status.CorePackage == nil || status.CorePackage.PackageID != req.PackageID ||
-				status.CorePackage.Generation != req.CoreGeneration || id == nil || id.Kind != protocol.RuntimeInputDescribed ||
-				id.PackageID != req.PackageID || id.Generation != req.CoreGeneration {
-				return empty, captureConflict()
 			}
 			next := &nativeCaptureSession{start: req, peer: peer, instance: id.RuntimeInstance, lease: lease}
 			// Install cancellation even for an ambiguous dispatch error. The
@@ -117,7 +118,7 @@ func (c *Coordinator) NativeCapture(ctx context.Context, req protocol.NativeCapt
 		}
 	}
 	if current == nil || current.start.CaptureID != req.CaptureID || current.start.PackageID != req.PackageID ||
-		current.start.CoreGeneration != req.CoreGeneration || current.lease != lease || current.peer != peer {
+		current.start.CoreGeneration != req.CoreGeneration || current.lease != lease || current.peer != peer || current.instance != id.RuntimeInstance {
 		return empty, captureConflict()
 	}
 	receipt, err := runtime.NativeCapture(ctx, req, "", current.instance)

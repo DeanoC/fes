@@ -1700,6 +1700,12 @@ It declares, all required:
 | `fes.rtc.wall-clock` 1.0 | 18 | New |
 | `fes.pc386.machine` 1.0 layout | 19 | New |
 
+The registered DE10 package also declares the optional `fes.capture.pc386-native`
+interface at 1.0. It identifies the native VGA publication and 48 kHz mono PCM
+ring in DDR. The runtime exposes this interface for the active DE10 package,
+and the recorder binds to that package and core generation. The interface is
+manifest metadata for the capture reader's DDR layout.
+
 **The capability word is full.** `fes.computer` 1.0 uses bits 0–15 of its
 single 16-bit capability word (bit 15 is the Spectrum disk), and identity has
 no spare word. The decision is

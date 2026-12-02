@@ -20,7 +20,7 @@ func (rt *captureAgentRuntime) NativeCapture(_ context.Context, r protocol.Nativ
 }
 
 func TestNativeCaptureBindsLeaseRuntimeAndCancelsAfterStartRequest(t *testing.T) {
-	id := protocol.RuntimeInputIdentity{Kind: protocol.RuntimeInputDescribed, RuntimeInstance: strings.Repeat("d", 32), PackageID: protocol.NativeCapturePackageID, Generation: 8}
+	id := protocol.RuntimeInputIdentity{Kind: protocol.RuntimeInputDescribed, RuntimeInstance: strings.Repeat("d", 32), PackageID: strings.Repeat("6", 64), Generation: 8}
 	rt := &captureAgentRuntime{}
 	rt.observe = func(context.Context) (*protocol.RuntimeInputIdentity, error) { return &id, nil }
 	actions := make(chan string, 8)
@@ -40,7 +40,10 @@ func TestNativeCaptureBindsLeaseRuntimeAndCancelsAfterStartRequest(t *testing.T)
 		return res, nil
 	}
 	c := New(rt, 0, 0)
-	c.set(protocol.Status{State: protocol.StateActive, CorePackage: &protocol.CorePackageStatus{PackageID: id.PackageID, Generation: id.Generation}})
+	pkg := &protocol.CorePackageStatus{PackageID: id.PackageID, Generation: id.Generation, CoreID: "fes.pc386", ProgrammingProfile: "fes-gp-v1",
+		ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1, Minor: 1}}
+	status := protocol.Status{State: protocol.StateActive, CorePackage: pkg}
+	c.set(status)
 	lifetime, revoke := context.WithCancel(context.Background())
 	defer revoke()
 	bind := func(ctx context.Context, generation string) context.Context {
@@ -48,6 +51,11 @@ func TestNativeCaptureBindsLeaseRuntimeAndCancelsAfterStartRequest(t *testing.T)
 	}
 	req := protocol.NativeCaptureRequest{Action: "start", CaptureID: strings.Repeat("c", 64), PackageID: id.PackageID, CoreGeneration: id.Generation, Port: 80, Ticket: strings.Repeat("a", 64)}
 	ctx, closeRequest := context.WithCancel(context.Background())
+	if _, err := c.NativeCapture(bind(ctx, "one"), req, "10.0.0.1"); err == nil {
+		t.Fatal("admitted start without active capture interface")
+	}
+	pkg.ActiveInterfaces = []protocol.RuntimeInterface{{ID: "fes.capture.pc386-native", Major: 1}}
+	c.set(status)
 	stale := req
 	stale.CoreGeneration++
 	if _, err := c.NativeCapture(bind(ctx, "one"), stale, "10.0.0.1"); err == nil {
@@ -75,6 +83,12 @@ func TestNativeCaptureBindsLeaseRuntimeAndCancelsAfterStartRequest(t *testing.T)
 	if _, err := c.NativeCapture(bind(context.Background(), "one"), req, "10.0.0.2"); err == nil {
 		t.Fatal("different peer accessed active recording")
 	}
+	pkg.ActiveInterfaces = nil
+	c.set(status)
+	if _, err := c.NativeCapture(bind(context.Background(), "one"), req, "10.0.0.1"); err == nil {
+		t.Fatal("admitted control after native capture became unavailable")
+	}
+	// Revocation still cleans up the original worker.
 	revoke()
 	select {
 	case action := <-actions:

@@ -379,7 +379,8 @@ On the host process, set `FOGCAST_RECORDING_DIR` to an absolute output
 directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's
 `scripts/pc386_native_capture.py`. The host needs Python 3 and FFmpeg. Use
 the DE10 kit software bundle that includes the native capture reader and
-the exact qualified pc386 package. Start the game through FogCast normally,
+a DE10 pc386 package that declares the optional `fes.capture.pc386-native` 1.0
+interface. The runtime must report it active. Start the game through FogCast normally,
 then run these commands against that host while the game stays active.
 
 ```sh

@@ -2289,17 +2289,26 @@ static int CaptureTestReader(int argc, char** argv)
 	return sigwait(&mask, &received) == 0 && received == SIGUSR1 ? 0 : 93;
 }
 
-static const char* const qualified_capture_package = "c7a771ba32cc08b32c4a77da36cc922b59b536c1f7ad89a623ba2d344542357e";
+static constexpr char capture_interface[] = "fes.capture.pc386-native";
+
+static void PrepareCaptureComputer(mister_test::FakeHardware& hardware)
+{
+	hardware.core_info.descriptor.core.id = "fes.pc386";
+	hardware.core_info.descriptor.abi = {"fes.computer", 1, 1};
+	hardware.core_info.descriptor.interfaces = {{capture_interface, 1, 0, false}};
+	hardware.supported.abis = {{"fes.computer", 1, 1, {}}};
+}
 
 static int CaptureTestDaemon()
 {
 	mister_test::FakeHardware hardware;
 	mister_test::CaptureLog log;
 	mister::Runtime runtime(hardware, log, std::string(32,'d'), "/proc/self/exe");
-	hardware.core_info.descriptor.core.id = "fes.pc386";
-	if (!runtime.Start().ok() || !runtime.LoadCore("/fixture", qualified_capture_package).ok()) return 94;
+	PrepareCaptureComputer(hardware);
+	const std::string package(64, 'b');
+	if (!runtime.Start().ok() || !runtime.LoadCore("/fixture", package).ok()) return 94;
 	mister::NativeCaptureRequest request{mister::NativeCaptureAction::start, std::string(64,'a'),
-		qualified_capture_package, std::string(32,'d'), runtime.status().generation, "192.168.1.2", std::string(64,'e'), 12345};
+		package, std::string(32,'d'), runtime.status().generation, "192.168.1.2", std::string(64,'e'), 12345};
 	bool started = false;
 	std::thread connection([&] {
 		mister::NativeCaptureStatus result;
@@ -2321,8 +2330,8 @@ static void TestNativeCaptureLifecycle()
 	mister_test::FakeHardware hardware;
 	mister_test::CaptureLog log;
 	mister::Runtime runtime(hardware, log, std::string(32,'d'), "/proc/self/exe");
-	const std::string package = qualified_capture_package;
-	hardware.core_info.descriptor.core.id = "fes.pc386";
+	const std::string package(64, 'b');
+	PrepareCaptureComputer(hardware);
 	mister::NativeCaptureRequest request{Action::start, std::string(64,'a'), package, std::string(32,'d'), 1, "192.168.1.2", std::string(64,'e'), 12345};
 	mister::NativeCaptureStatus result;
 	auto command = [&](Action action) {
@@ -2348,14 +2357,56 @@ static void TestNativeCaptureLifecycle()
 	};
 	assert(runtime.Start().ok());
 	assert(!command(Action::start).ok());
-	assert(runtime.LoadCore("/fixture", std::string(64,'b')).ok());
-	request.package_id = std::string(64,'b');
-	assert(command(Action::start).code == ErrorCode::unsupported_target);
-	assert(runtime.Stop().ok());
-	request.package_id = package;
+#if !defined(__arm__)
+	{
+		mister_test::FakeHardware other_hardware;
+		mister_test::CaptureLog other_log;
+		PrepareCaptureComputer(other_hardware);
+		mister::Runtime host_runtime(other_hardware, other_log, std::string(32,'d'));
+		assert(host_runtime.Start().ok() && host_runtime.LoadCore("/fixture", package).ok());
+		request.generation = host_runtime.status().generation;
+		assert(host_runtime.status().capabilities.active_interfaces.empty());
+		assert(host_runtime.NativeCapture(request, &result).code == ErrorCode::unsupported_target);
+		assert(host_runtime.Stop().ok());
+	}
+#endif
+	auto reject_capture = [&] {
+		assert(runtime.LoadCore("/fixture", package).ok());
+		request.generation = runtime.status().generation;
+		assert(runtime.status().capabilities.active_interfaces.empty());
+		assert(runtime.status().capabilities.abis.front().interfaces.empty());
+		assert(command(Action::start).code == ErrorCode::unsupported_target);
+		assert(runtime.Stop().ok());
+	};
+	hardware.core_info.descriptor.abi.minor = 0;
+	reject_capture();
+	hardware.core_info.descriptor.abi.minor = 1;
+	hardware.core_info.descriptor.interfaces.clear();
+	reject_capture();
+	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.interfaces[0].minor = 1;
+	reject_capture();
+	hardware.core_info.descriptor.interfaces[0] = {capture_interface, 1, 0, true};
+	reject_capture();
+	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.core.id = "fes.pcxt-dos";
+	reject_capture();
+	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.target.platform = "de25_nano";
+	reject_capture();
+	hardware.core_info.descriptor.target.platform = "de10_nano";
+	hardware.core_info.descriptor.target.programming_profile = "development-contained-v1";
+	reject_capture();
+	hardware.core_info.descriptor.target.programming_profile = "fes-gp-v1";
 	assert(runtime.LoadCore("/fixture", package).ok());
-	assert(!command(Action::start).ok());
+	const auto caps = runtime.status().capabilities;
+	assert(caps.active_interfaces.size() == 1 && caps.active_interfaces.front().id == capture_interface);
+	assert(caps.abis.front().interfaces.size() == 1 && caps.abis.front().interfaces.front().id == capture_interface);
+	assert(!command(Action::start).ok()); // previous generation
 	request.generation = runtime.status().generation;
+	request.package_id.assign(64, 'f');
+	assert(!command(Action::start).ok());
+	request.package_id = package;
 	request.instance = std::string(32,'f');
 	assert(!command(Action::start).ok());
 	request.instance = runtime.status().runtime_instance;
@@ -2395,6 +2446,8 @@ static void TestNativeCaptureLifecycle()
 	gone(pid);
 	pid = start_alive('e');
 	assert(runtime.Stop().ok());
+	assert(runtime.status().capabilities.active_interfaces.empty());
+	assert(runtime.status().capabilities.abis.front().interfaces.empty());
 	gone(pid);
 	assert(!command(Action::status).ok());
 	assert(runtime.LoadCore("/fixture", package).ok());
