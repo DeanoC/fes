@@ -43,10 +43,10 @@ flowchart LR
 
 | Area | Primary packages | Responsibility |
 | --- | --- | --- |
-| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, appliance/software update tools, and bundle packer. |
-| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
-| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `protocol`, `targethttp` | HTTP/launcher/source listeners, catalog/library indexing, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, and live media conversion/delivery. |
+| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
+| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
+| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -305,6 +305,11 @@ The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
 See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
+
+The `segacd` library shares disc preparation and streaming. It resolves
+the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios` before sending it to the target.
+The runtime selects the Mega-CD drive and backup protocol for this package.
 
 Writable PC/XT library floppy launches send the exact immutable 360 KiB start
 disk with the package: a format-2 package on its own, or a format-3 package
@@ -4234,7 +4239,8 @@ uses the explicit stream transport. The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
-8192..1048576 bytes for PC Engine HuCards. Game Boy,
+8192..1048576 bytes for PC Engine HuCards, and exactly 32768 bytes for the
+volatile Game Boy Advance diagnostic. Game Boy,
 SNES, NES, and PC Engine library launches bind the ROM digest and game ID
 for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown
@@ -5254,8 +5260,15 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
 to the paired target, managing installed themes through
-`ui/theme` with `tenfoot.json` persistence, and updating source channels live when
-**Settings › Updates › Update channel** cycles. For host-backed sessions (`!client.paired`),
+`ui/theme` with `tenfoot.json` persistence (armed with a 10-second live revert
+timer in `App.Tick` until confirmed with `Select`), and updating source
+channels live when **Settings › Updates › Update channel** cycles. **Settings ›
+Updates** fetches live catalog update counts asynchronously, supports queueing all
+ready compatible core, room, and theme updates via **Update all compatible**,
+and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
+over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
+64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
+`catalog-sources.json` (protecting `org.fes.official`). For host-backed sessions (`!client.paired`),
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
