@@ -197,13 +197,13 @@ Bytes unary_registers() {
     Bytes code;
     for (unsigned width : {8u,16u,32u}) {
         for (unsigned reg=0; reg<8; ++reg) {
-            for (unsigned operation : {2u,3u}) {
+            for (unsigned operation : {0u,1u,2u,3u}) {
                 for (uint32_t operand : {0u,1u,0x80000000u,0x00008000u,0x00008080u,0xffffffffu}) {
                     code.insert(code.end(),{0xb4,0xd5,0x9e});
                     code.push_back(uint8_t(0xb8+(width==8 ? reg&3 : reg)));
                     append32(code,operand);
                     if (width==16) code.push_back(0x66);
-                    code.push_back(width==8 ? 0xf6 : 0xf7);
+                    code.push_back((operation<2 ? 0xfe : 0xf6)+(width!=8));
                     code.push_back(uint8_t(0xc0|(operation<<3)|reg));
                 }
             }
@@ -239,6 +239,11 @@ uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
     }
     if (op==0x9e) return (mask & 0x800) | 0xd7;
     if (op==0xfc || op==0xfd) return mask | 0x400;
+    if (op==0xfe || op==0xff) {
+        const auto group=(code.at(ip+1)>>3)&7;
+        if (group<2) return (mask&1) | 0x8d6;
+        return mask;
+    }
     if (op==0xf6 || op==0xf7) {
         const auto group=(code.at(ip+1)>>3)&7;
         if (group==0) return 0x8c7;

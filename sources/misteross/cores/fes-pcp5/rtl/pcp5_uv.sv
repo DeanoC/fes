@@ -171,15 +171,22 @@ module pcp5_uv (
                     d.stack_access = 1;
                     d.writes_reg = 1;
                 end
-                8'hff: begin
+                8'hfe,8'hff: begin
                     d.len = 2;
-                    if (extension == 4) begin
+                    if (extension[2:1] == 0 && mode == 3) begin
+                        d.supported = 1;
+                        d.op = extension[0] ? DEC : INC;
+                        d.byte_size = !op[0];
+                        d.dst = rm;
+                        d.writes_reg = 1;
+                        read_dst = 1;
+                    end else if (op[0] && extension == 4) begin
                         d.supported = 1;
                         d.op = JMP_INDIRECT;
                         dest_rm = 1;
                         has_modrm = 1;
                         read_dst = 1;
-                    end else if (extension == 2 && mode == 3) begin
+                    end else if (op[0] && extension == 2 && mode == 3) begin
                         d.supported = 1;
                         d.op = CALL_INDIRECT;
                         d.stack_access = 1;

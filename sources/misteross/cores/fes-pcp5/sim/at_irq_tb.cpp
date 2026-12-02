@@ -477,14 +477,15 @@ void protected_memory_alu() {
     m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
                  0xbe,0,0x40,0,0,0x66,0x81,0x26,0xfa,0xff,0x8b,0x06,
                  0xbb,5,0,0,0,0x01,0x1e,     // ADD [ESI],EBX
-                 0x28,0x5e,1,0x8b,0x06,0xf4}); // SUB [ESI+1],BL; MOV EAX,[ESI]
+                 0x28,0x5e,1,0x8b,0x06,        // SUB [ESI+1],BL; MOV EAX,[ESI]
+                 0xfe,0x06,0x66,0xff,0x4e,1,0x8b,0x0e,0xf4}); // INC byte; DEC word; MOV ECX,[ESI]
     m.put_dword(0x4000,0xa5c3037f);
     m.until([&]{return m.reg(0)==0xa5c3037a;});
     check(m.dword(0x4000)==0xa5c3037a && !(m.cpu.eflags&0x8c1),
           "fast-path side exit did not execute protected word AND and preserve the other lanes");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==0x123 && m.cpu.stop_reason==1 && m.reg(0)==0xa5c3fe7f &&
-          m.dword(0x4000)==0xa5c3fe7f && (m.cpu.eflags&0x8d1)==0x91,
+    check(m.cpu.pc==0x12b && m.cpu.stop_reason==1 && m.reg(0)==0xa5c3fe7f &&
+          m.reg(1)==0xa5c3fd80 && m.dword(0x4000)==0xa5c3fd80 && (m.cpu.eflags&0x8d1)==0x81,
           "fast-path side exit lost protected register-sourced memory arithmetic");
 }
 
