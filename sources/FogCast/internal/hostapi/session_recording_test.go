@@ -61,8 +61,10 @@ func TestNativeRecordingPublication(t *testing.T) {
 	for _, tc := range []struct {
 		name, state     string
 		footer, success bool
+		failedStop      bool
 	}{
-		{"complete", "complete", true, true}, {"record-aligned truncation", "complete", false, false}, {"failed producer", "failed", true, false},
+		{"complete", "complete", true, true, false}, {"record-aligned truncation", "complete", false, false, false},
+		{"failed producer", "failed", true, false, false}, {"failed stop before EOF", "complete", true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -83,7 +85,8 @@ func TestNativeRecordingPublication(t *testing.T) {
 			r := &hostRecording{result: recordingResult{State: "recording", ID: id}, request: protocol.NativeCaptureRequest{CaptureID: id}}
 			r.control = func(ctx context.Context, req protocol.NativeCaptureRequest) (protocol.NativeCaptureResult, error) {
 				v := protocol.NativeCaptureResult{CaptureID: req.CaptureID, CaptureState: tc.state}
-				if tc.state == "failed" {
+				if tc.state == "failed" || (tc.failedStop && req.Action == "stop") {
+					v.CaptureState = "failed"
 					v.CaptureError = "reader exited 1"
 				}
 				return v, nil
@@ -91,6 +94,19 @@ func TestNativeRecordingPublication(t *testing.T) {
 			m := &recordingManager{dir: dir, encoder: encoder, current: r}
 			completed := make(chan struct{})
 			go func() { m.finish(r, work, l, peer, ticket, raw); close(completed) }()
+			if tc.failedStop {
+				for _, action := range []string{"stop", "status"} {
+					result, err := m.currentAction(context.Background(), r.session, r.binding, id, action)
+					if err != nil || result.State != "failed" || result.Error == "" || result.ID != id || result.File != "" {
+						t.Fatalf("immediate %s = %+v, %v", action, result, err)
+					}
+				}
+				// The same Start is idempotent during the old spool cleanup.
+				result, err := m.start(context.Background(), r.session, r.binding, "", nil)
+				if err != nil || result.State != "failed" || result.ID != id {
+					t.Fatalf("repeated start = %+v, %v", result, err)
+				}
+			}
 			for _, prefix := range []string{strings.Repeat("e", 64), ticket} {
 				conn, err := net.Dial("tcp4", l.Addr().String())
 				if err != nil {

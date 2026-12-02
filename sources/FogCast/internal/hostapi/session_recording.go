@@ -112,6 +112,17 @@ func randomRecordingHex(n int) (string, error) {
 	}
 	return hex.EncodeToString(value), nil
 }
+
+// A failed Stop is terminal for callers. Keep the internal stopping state until
+// the receiver has unwound so Start cannot overlap two host spools.
+func (r *hostRecording) status() recordingResult {
+	result := r.result
+	if result.Error != "" {
+		result.State = "failed"
+	}
+	return result
+}
+
 func recordingBusy() error {
 	return &protocol.APIError{Code: protocol.CodeBusy, Message: "another capture is active or the capture identity changed"}
 }
@@ -124,7 +135,7 @@ func (m *recordingManager) start(ctx context.Context, session string, b protocol
 	defer m.mu.Unlock()
 	if old := m.current; old != nil && old.result.State != "complete" && old.result.State != "failed" {
 		if old.binding == b && old.session == session {
-			return old.result, nil
+			return old.status(), nil
 		}
 		return recordingResult{}, recordingBusy()
 	}
@@ -196,36 +207,29 @@ func (r *hostRecording) abort() {
 
 func (m *recordingManager) currentAction(ctx context.Context, session string, b protocol.DevelopmentMediaBinding, id, action string) (recordingResult, error) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	r := m.current
 	if r == nil || r.session != session || r.binding != b {
-		m.mu.Unlock()
 		if action == "status" && id == "" {
 			return recordingResult{State: "idle"}, nil
 		}
 		return recordingResult{}, recordingBusy()
 	}
 	if id != "" && id != r.result.ID {
-		m.mu.Unlock()
 		return recordingResult{}, recordingBusy()
 	}
-	result := r.result
-	m.mu.Unlock()
+	result := r.status()
 	if action == "stop" && (result.State == "recording" || result.State == "stopping") {
 		v, err := r.command(ctx, "stop")
 		if err != nil {
 			return recordingResult{}, err
 		}
-		m.mu.Lock()
-		if r.result.State == "recording" {
-			r.result.State = "stopping"
-			if v.CaptureState == "failed" {
-				r.result.Error = "target reported capture failure"
-			}
+		r.result.State = "stopping"
+		if v.CaptureState == "failed" {
+			r.result.Error = "target reported capture failure"
 		}
-		result = r.result
-		m.mu.Unlock()
 	}
-	return result, nil
+	return r.status(), nil
 }
 
 func (m *recordingManager) finish(r *hostRecording, folder string, listener *net.TCPListener, peer net.IP, ticket string, raw *os.File) {
