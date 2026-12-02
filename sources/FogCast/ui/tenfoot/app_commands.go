@@ -163,7 +163,7 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 			a.revertThemeLocked()
 			return
 		}
-		if cmd == CmdSelect {
+		if !a.settingsOpen && cmd == CmdSelect {
 			a.confirmThemeLocked()
 			return
 		}
