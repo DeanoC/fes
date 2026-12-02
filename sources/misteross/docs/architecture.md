@@ -378,6 +378,10 @@ The [physical diagnostic](../../../docs/validation/2026-10-30-de25-embedded-cont
 checks that endpoint and its local responder on one exact DE25 SOF through JTAG;
 it does not change the physical-DDR, firmware or package-admission boundaries.
 
+## DE25 Pentium-class PC
+
+The separate P5 development core pairs adjacent integer instructions and schedules x87 independently. Its PC motherboard simulation uses ATA, Sound Blaster PCM and VGA on the DE25 DDR window. The original DOS Quake timedemo on J8G is the performance gate. The source includes the scalar/paired comparisons, cache and reset interfaces, a Pentium oracle and workload check commands. [P5 architecture and simulation](../cores/fes-pcp5/README.md)
+
 ## DE25-Nano board diagnostic
 
 The standard DE25 pc386 build has separate 486SX and 486DX models. The SX
