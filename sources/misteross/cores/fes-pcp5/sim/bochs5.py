@@ -107,6 +107,7 @@ def main() -> None:
     group.add_argument('--stores', action='store_true', help='check real-mode STOS and register/immediate arithmetic on memory')
     group.add_argument('--divide', action='store_true', help='check real-mode DIV/IDIV and divide-error delivery')
     group.add_argument('--string-io', action='store_true', help='check Pentium INS and OUTS through the AT ISA sequencer')
+    group.add_argument('--descriptor', action='store_true', help='check protected selector loads, table bounds and cache rights')
     group.add_argument('--dos-helpers', action='store_true', help='check real-mode instructions used after the FreeDOS banner')
     group.add_argument('--kernel', action='store_true', help='check real-mode kernel far jumps and selector loads')
     group.add_argument('--helpers', action='store_true', help='check BIOS stack, LOOP, rotates and sign extension')
@@ -146,6 +147,9 @@ def main() -> None:
             rtl = [*arithmetic, HERE.parent/'rtl/pcp5_fp.sv']
         else:
             rtl = [*arithmetic, *rtl, HERE.parent/'rtl/pcp5_fp.sv', HERE.parent/'rtl/pcp5_exec.sv']
+    if args.descriptor:
+        rtl = [HERE.parent/'rtl/pcp5_descriptor.sv']
+        test, top, label = HERE/'bochs5_descriptor_tb.cpp', 'pcp5_descriptor', 'bochs5-descriptor'
     if args.compare:
         test, top, label = HERE/'bochs5_compare_tb.cpp', 'pcp5_fp', 'bochs5-compare'
     if args.fp32:
@@ -229,7 +233,7 @@ def main() -> None:
     elif at_test:
         for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h', 'bochs5_memory_alu.h', 'bochs5_kernel.h', 'bochs5_frame_helpers.h', 'bochs5_dos_helpers.h'):
             receipt['test_sha256'][header] = digest(HERE/header)
-    elif not (args.fp32 or args.compare):
+    elif not (args.fp32 or args.compare or args.descriptor):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
     subprocess.run(command, cwd=sim, check=True)
     if args.boot_disk and any(digest(p) != receipt['rtl_sha256'][p.name] for p in rtl):
