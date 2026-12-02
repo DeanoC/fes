@@ -11,6 +11,7 @@ struct HelperCase {
     uint32_t flags_mask=UINT32_MAX;
     bool forbid_stack_reads=true;
     std::vector<unsigned> no_data_lines;
+    unsigned read_intent_ip=UINT32_MAX, read_intent_addr=0, read_intent_size=0;
 };
 
 void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
@@ -36,7 +37,17 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
             if (!step.retired || !step.events.empty())
                 std::fprintf(stderr,"unexpected reference event at %08x\n",before.seg[SEG_CS].base+before.eip);
             check(step.retired && step.events.empty(),"BIOS helper retired a fault");
-            m.writes(step,step.writes.size(),bus); m.state(ref.get_state(),h.flags_mask);
+            if (before.eip==h.read_intent_ip) {
+                // Bochs reports the BX_RW permission check as a write intent.
+                // A masked-zero shift reads the operand and issues no data write.
+                unsigned seen=0;
+                for (const auto &w:step.writes) for (unsigned j=0;j<w.length;++j,++seen)
+                    check(w.physical+j==h.read_intent_addr+seen,"unexpected shift write-intent address");
+                check(seen==h.read_intent_size && m.written.empty(),"masked-zero shift issued a store");
+                for (unsigned n=0;n<seen;++n)
+                    check(m.mem.ram[h.read_intent_addr+n]==bus.ram[h.read_intent_addr+n],"masked-zero shift changed data");
+            } else m.writes(step,step.writes.size(),bus);
+            m.state(ref.get_state(),h.flags_mask);
         }
     }
     const auto before=ref.get_state();

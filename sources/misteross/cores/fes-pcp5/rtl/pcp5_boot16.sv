@@ -267,6 +267,11 @@ module pcp5_boot16 (
     logic [15:0] wanted_selector;
     logic [31:0] wanted_target;
     logic byte_mode, high, set_logic, compare, add_flags, keep_carry, carry_in;
+    wire group_shift=op[7:1]==7'h60 || op[7:1]==7'h68 || op[7:1]==7'h69;
+    wire memory_shift=group_shift && mr[7:6]!=3 && !code32 && !cr0[0];
+    logic shifted_memory, run_shift;
+    wire held_shift=phase==ALU_EXEC && shifted_memory;
+    wire [2:0] shift_kind=held_shift ? mem_alu_op : field;
     logic [4:0] shift_amount;
     logic shift_sign, rotate_fill, loop_taken;
     logic [31:0] shift_input;
@@ -463,7 +468,7 @@ module pcp5_boot16 (
         load_gdt=0; load_idt=0; load_segment=0; write_cr0=0; write_debug=0; far_jump=0; stack_pop=0;
         n_ip=ip; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
         pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; sum=0; shift_amount=0; shift_sign=0; rotate_fill=0; loop_taken=0; shift_input=0;
-        mul_left=0; mul_right=0; run_alu=0;
+        mul_left=0; mul_right=0; run_alu=0; run_shift=0;
         result=0; operand_mask=wide ? 32'hffffffff : 32'hffff;
         // Output strobes are suppressed below unless the complete instruction
         // is present. Multi-cycle accesses retain their registered operands.
@@ -728,40 +733,12 @@ module pcp5_boot16 (
                 8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3: begin
                     byte_mode=!op[0]; high=rm[2]; operand_mask=byte_mode ? 32'hff : operand_mask;
                     length=length+1+(op[4] ? 0 : 1);
-                    supported=mr[7:6]==3 && (field==4 || field==5 || field==7 || (!field[2] && op[4] && !op[1]));
-                    shift_amount=op[1] ? data_b[4:0] : op[4] ? 5'd1 : bytes[20:16];
-                    lhs=source(data_a,byte_mode,high,wide);
-                    shift_sign=byte_mode ? lhs[7] : wide ? lhs[31] : lhs[15];
-                    shift_input=field==7 && shift_sign ? lhs | ~operand_mask : lhs;
-                    // D0/D1 rotate once. RCL/RCR take their incoming bit
-                    // from CF, while ROL/ROR use the outgoing operand bit.
-                    rotate_fill=field[1] ? eflags[0] : field[0] ? lhs[0] : shift_sign;
-                    case (field)
-                        0,2: result={lhs[30:0],rotate_fill};
-                        1,3: begin
-                            result=lhs>>1;
-                            if (byte_mode) result[7]=rotate_fill;
-                            else if (wide) result[31]=rotate_fill;
-                            else result[15]=rotate_fill;
-                        end
-                        4: result=lhs<<shift_amount;
-                        7: result=$signed(shift_input)>>>shift_amount;
-                        default: result=lhs>>shift_amount;
-                    endcase
-                    reg_we=1; write_reg=reg_a; write_data=merge(data_a,result,byte_mode,high,wide);
-                    if (!field[2]) begin
-                        flags[0]=field[0] ? lhs[0] : shift_sign;
-                        flags[11]=field[0] ? rotate_fill^shift_sign :
-                                   flags[0]^(byte_mode ? result[7] : wide ? result[31] : result[15]);
-                        flag_we=1;
-                    end else if (shift_amount!=0) begin
-                        flags[2]=~^result[7:0]; flags[4]=0; flags[6]=(result&operand_mask)==0;
-                        flags[7]=byte_mode ? result[7] : wide ? result[31] : result[15];
-                        flags[0]=field==4 ? lhs[(byte_mode ? 5'd8 : wide ? 5'd0 : 5'd16)-shift_amount] :
-                                                   shift_input[shift_amount-5'd1];
-                        if (shift_amount==1) flags[11]=field==4 ? flags[7]^flags[0] : field==5 && shift_sign;
-                        flag_we=1;
-                    end
+                    supported=(mr[7:6]==3 || memory_shift) &&
+                              (field==4 || field==5 || field==7 || (!field[2] && op[4] && !op[1]));
+                    shift_amount=op[1] ? data_b[4:0] : op[4] ? 5'd1 :
+                                 memory_shift ? following_imm[4:0] : bytes[20:16];
+                    if (memory_shift) begin length=length+5'(disp_len); rhs={27'd0,shift_amount}; end
+                    else begin run_shift=1; lhs=source(data_a,byte_mode,high,wide); end
                 end
                 // Group membership itself needs the ModR/M byte, including
                 // across a fetch-window boundary.
@@ -1043,6 +1020,48 @@ module pcp5_boot16 (
         default: ;
         endcase
         if (phase==ALU_EXEC && complement_mem) begin run_alu=0; mem_wdata=~saved; end
+        if (held_shift) begin
+            run_alu=0; run_shift=1; lhs=saved; shift_amount=mem_alu_operand[4:0];
+            operand_mask=byte_mode ? 32'hff : flag_wide ? 32'hffffffff : 32'hffff;
+        end
+        if (run_shift) begin
+            shift_sign=byte_mode ? lhs[7] : flag_wide ? lhs[31] : lhs[15];
+            shift_input=shift_kind==7 && shift_sign ? lhs | ~operand_mask : lhs;
+            // D0/D1 rotate once. RCL/RCR take their incoming bit
+            // from CF, while ROL/ROR use the outgoing operand bit.
+            rotate_fill=shift_kind[1] ? eflags[0] : shift_kind[0] ? lhs[0] : shift_sign;
+            case (shift_kind)
+                0,2: result={lhs[30:0],rotate_fill};
+                1,3: begin
+                    result=lhs>>1;
+                    if (byte_mode) result[7]=rotate_fill;
+                    else if (flag_wide) result[31]=rotate_fill;
+                    else result[15]=rotate_fill;
+                end
+                4: result=lhs<<shift_amount;
+                7: result=$signed(shift_input)>>>shift_amount;
+                default: result=lhs>>shift_amount;
+            endcase
+            if (held_shift) begin
+                mem_valid=shift_amount!=0; mem_write=mem_valid; mem_addr=pending_addr;
+                mem_be=byte_mode ? 1 : flag_wide ? 15 : 3; mem_wdata=result;
+            end else begin
+                reg_we=1; write_reg=reg_a; write_data=merge(data_a,result,byte_mode,high,flag_wide);
+            end
+            if (!shift_kind[2]) begin
+                flags[0]=shift_kind[0] ? lhs[0] : shift_sign;
+                flags[11]=shift_kind[0] ? rotate_fill^shift_sign :
+                           flags[0]^(byte_mode ? result[7] : flag_wide ? result[31] : result[15]);
+                flag_we=1;
+            end else if (shift_amount!=0) begin
+                flags[2]=~^result[7:0]; flags[4]=0; flags[6]=(result&operand_mask)==0;
+                flags[7]=byte_mode ? result[7] : flag_wide ? result[31] : result[15];
+                flags[0]=shift_kind==4 ? lhs[(byte_mode ? 5'd8 : flag_wide ? 5'd0 : 5'd16)-shift_amount] :
+                                           shift_input[shift_amount-5'd1];
+                if (shift_amount==1) flags[11]=shift_kind==4 ? flags[7]^flags[0] : shift_kind==5 && shift_sign;
+                flag_we=1;
+            end
+        end
         if (run_alu) begin
             set_logic=1;
             carry_in=(selected_alu==2 || selected_alu==3) && eflags[0];
@@ -1091,8 +1110,8 @@ module pcp5_boot16 (
         if (phase==FAR_PTR_CS && mem_alu_disp==16'hffff) range_error=1;
         if ((phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call)) &&
             {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
-        if (phase==RUN && has_seg && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !register_test && !memory_xchg) supported=0;
-        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !register_test && !memory_xchg) supported=0;
+        if (phase==RUN && has_seg && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !register_test && !memory_xchg && !memory_shift) supported=0;
+        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !register_test && !memory_xchg && !memory_shift) supported=0;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000) range_error=1;
         if (((phase==ALU_EA && !address_only) || phase==DIV_EA) && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
@@ -1221,15 +1240,15 @@ module pcp5_boot16 (
                         saved<=op==8'hca ? {16'd0,bytes[23:8]} : 0;
                     end else if (near_branch && mr[7:6]==3) begin
                         target_ip<=source(data_a,0,0,wide); pending_ip<=n_ip; phase<=NEAR_TRANSFER;
-                    end else if (memory_alu || far_mem || near_branch || staged_mov || lods || string_transfer || divide || real_lea || multiply_memory || memory_xchg || memory_stack || pointer_load || ((ext_move || setcc) && addr_mr[7:6]!=3)) begin
+                    end else if (memory_alu || far_mem || near_branch || staged_mov || lods || string_transfer || divide || real_lea || multiply_memory || memory_xchg || memory_shift || memory_stack || pointer_load || ((ext_move || setcc) && addr_mr[7:6]!=3)) begin
                         address_only<=real_lea; read_far_pointer<=far_mem; read_near_pointer<=near_branch; read_multiply<=multiply_memory; memory_extend<=ext_move;
-                        exchange_memory<=memory_xchg;
+                        exchange_memory<=memory_xchg; shifted_memory<=memory_shift;
                         transfer_mov<=staged_mov || (memory_stack && group_pop) || setcc; read_selector<=load_selector_mem; mem_rmw<=group_incdec || alu_store || unary_group; mem_keep_carry<=group_incdec;
                         complement_mem<=unary_group && field==2;
                         if (far_mem && field==3) stack_cursor<=data_a[15:0];
                         mem_alu_rm<=mov_moffs ? 6 : addr_rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=(wide && !selector_memory && !ext_move) || (string_transfer && rep_prefix && post_size); mem_alu_byte<=byte_mode;
                         mem_alu_reverse<=register_from_memory || unary_group; mem_alu_dest<=mov_moffs ? 0 : addr_mr[5:3];
-                        mem_alu_op<=unary_group ? 3'd5 : imm_test || binary_test ? 3'd4 : alu_op;
+                        mem_alu_op<=memory_shift ? field : unary_group ? 3'd5 : imm_test || binary_test ? 3'd4 : alu_op;
                         mem_alu_write<=staged_mov ? (mov_moffs ? !op[1] : op[1] && !mov_imm) :
                                        register_from_memory && alu_op!=7;
                         mem_alu_operand<=string_transfer && (scas || cmps) ? eflags : source(rhs,byte_mode,0,wide);

@@ -131,5 +131,55 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         u.code.push_back(0x67); if (wide) u.code.push_back(0x66);
         u.code.insert(u.code.end(),{0x8d,0x4c,0x98,0xf8}); run(u);
     }
+
+    // CS points into ordinary RAM in the FreeDOS keyboard routine.
+    for (unsigned width:{1u,2u,4u}) for (bool high:{false,true}) {
+        if (width!=1 && high) continue;
+        for (unsigned seg:{0u,0x26u,0x2eu,0x36u,0x3eu,0x64u,0x65u}) {
+            HelperCase h; h.code=segments; mov32(h.code,REG_EBX,0xb431612f); mov32(h.code,REG_ESI,0x65330100);
+            mov32(h.code,REG_EAX,0xacd7e259); unsigned site=h.code.size();
+            h.code.insert(h.code.end(),{0xea,0,0,0,0x30}); h.stop=site+5;
+            Bytes body; if (seg) body.push_back(seg); if (width==4) body.push_back(0x66);
+            // Also use BX as the exchanged register and EA base at word/dword widths.
+            unsigned field=width!=1 ? REG_EBX : high ? 4 : 0;
+            body.insert(body.end(),{uint8_t(width==1 ? 0x86 : 0x87),uint8_t(0x40|(field<<3)),0xe0,0xea,uint8_t(h.stop),0,0,0xf0});
+            h.initial_memory.push_back({0x30000,body});
+            for (unsigned base:{0u,0x10000u,0x20000u,0x30000u}) h.initial_memory.push_back({base+0x620f,little(0x5fe4ad37u^(base>>8),4)});
+            run(h);
+        }
+        if (width>1) for (unsigned seg:{0x36u,0x3eu}) {
+            HelperCase h; h.code=segments; mov32(h.code,REG_EAX,0x12345678);
+            h.stop=h.code.size();h.fault=seg==0x36 ? 12 : 13;
+            h.code.push_back(seg); if (width==4) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{0x87,0x06,0xff,0xff});run(h);
+        }
+    }
+    for (unsigned width:{1u,2u,4u}) for (unsigned kind:{0u,1u,2u,3u,4u,5u,7u}) {
+        for (unsigned mode:{0u,1u,2u}) for (unsigned count:{0u,1u,3u,31u,32u,33u}) {
+            if ((mode==0 && count!=1) || (kind<4 && mode!=0)) continue;
+            HelperCase h; h.code=segments;
+            mov32(h.code,REG_EBP,0x73264113); mov32(h.code,REG_ECX,0xe17500|count);
+            h.code.push_back(0xf9);
+            if (mode!=0 && (count&31)==0) {
+                h.read_intent_ip=h.code.size(); h.read_intent_addr=0x2410f; h.read_intent_size=width;
+            }
+            if (width==4) h.code.push_back(0x66);
+            unsigned op=mode==0 ? 0xd0 : mode==1 ? 0xd2 : 0xc0;
+            h.code.insert(h.code.end(),{uint8_t(op+(width!=1)),uint8_t(0x46|(kind<<3)),0xfc});
+            if (mode==2) h.code.push_back(count);
+            h.initial_memory={{0x2410f,little(0x926baced,4)}};
+            if (kind>=4 && (count&31)) {
+                h.flags_mask&=~0x10u; // AF is undefined after a nonzero shift
+                if ((count&31)!=1) h.flags_mask&=~0x800u;
+                if (kind!=7 && (count&31)>=width*8) h.flags_mask&=~1u;
+            }
+            run(h);
+        }
+        if (width>1) for (unsigned seg:{0x36u,0x3eu}) {
+            HelperCase f; f.code=segments; f.stop=f.code.size();f.fault=seg==0x36 ? 12 : 13;
+            f.code.push_back(seg);if (width==4) f.code.push_back(0x66);
+            f.code.insert(f.code.end(),{0xd1,uint8_t(0x06 | (kind<<3)),0xff,0xff});run(f);
+        }
+    }
     std::printf("{\"status\":\"pass\",\"post_banner_programs\":%u,\"precise_faults\":%u}\n",runs,faults);
 }
