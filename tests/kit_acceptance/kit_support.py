@@ -140,7 +140,7 @@ class Host:
                 return json.load(response)
         except HTTPError as error:
             detail = error.read(2048).decode(errors='replace')
-            raise RuntimeError(f'{path} returned {error.code}: {detail}') from error
+            raise HostAPIError(path, error.code, detail) from error
 
     def cli(self, *tokens):
         result = subprocess.run([self.args.fogcast, '--api', self.origin, '--json', *map(str, tokens)],
@@ -188,6 +188,22 @@ class Host:
                     process.kill()
                     process.wait()
                 conf.unlink()
+
+
+class HostAPIError(RuntimeError):
+    """An HTTP error from the private FogCast host API."""
+
+    def __init__(self, path, status, detail):
+        self.path = path
+        self.status = status
+        self.detail = detail
+        try:
+            payload = json.loads(detail)
+        except (TypeError, ValueError):
+            payload = {}
+        error = payload.get('error', {}) if isinstance(payload, dict) else {}
+        self.code = error.get('code') if isinstance(error, dict) else None
+        super().__init__(f'{path} returned {status}: {detail}')
 
 
 def session_view(session):

@@ -1,6 +1,7 @@
 """Check which Lode Runner results authorize a pass or trigger the sustained run."""
 from argparse import Namespace
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import fcntl
 import json
 from pathlib import Path
@@ -93,14 +94,18 @@ class KitClaimTests(unittest.TestCase):
 
 class CaptureOrderTests(unittest.TestCase):
     @staticmethod
-    def session(identifier='session-1', flight='flight-1'):
-        return {'id': identifier, 'flight_id': flight, 'target': 'test-kit', 'target_id': 'target-1',
+    def session(identifier='session-1', flight='11111111-1111-4111-8111-111111111111'):
+        return {'id': identifier, 'flight_id': flight, 'game_id': 'lode-runner',
+                'target': 'test-kit', 'target_id': 'target-1',
                 'state': 'active', 'core_package': {
-                    'core_id': 'fes.c64', 'package_id': 'candidate', 'generation': 1,
+                    'core_id': 'fes.c64', 'package_id': 'a' * 64, 'generation': 1,
                 }}
 
-    def run_capture(self, *, sustained=False, current=None, startup_ready=False, launch_error=False, events=None):
+    def run_capture(self, *, sustained=False, current=None, startup_ready=False, launch_error=False,
+                    stale_stop=False, events=None, stop_requests=None, cleanup_records=None):
         events = [] if events is None else events
+        stop_requests = [] if stop_requests is None else stop_requests
+        cleanup_records = [] if cleanup_records is None else cleanup_records
         launch_session = self.session()
 
         class Host:
@@ -112,12 +117,23 @@ class CaptureOrderTests(unittest.TestCase):
                     return launch_session
                 return {}
 
-            def api(_self, path, *_args, **_kwargs):
+            def api(_self, path, data=None, method=None, **_kwargs):
                 if path == '/api/v1/session/input':
                     return {'state': 'attached', 'ready': True, 'session_id': 'input'}
                 if path == '/api/v1/session':
                     return current if current is not None else launch_session
+                if path == '/api/v1/session/stop':
+                    events.append('stop-api')
+                    stop_requests.append({'path': path, 'data': data, 'method': method})
+                    if stale_stop:
+                        raise kit_support.HostAPIError(
+                            path, 409, '{"error":{"code":"SESSION_CHANGED","message":"session changed"}}')
+                    return {}
                 raise AssertionError(f'unexpected host API path: {path}')
+
+        class Controller:
+            def release(_self):
+                events.append('release')
 
         @contextmanager
         def recorder(_directory, fps, *_args, **_kwargs):
@@ -125,44 +141,81 @@ class CaptureOrderTests(unittest.TestCase):
             yield Namespace(fps=fps, latest=lambda: 0)
 
         ready = {'first': 1, 'confirmed': 2} if startup_ready else {'first': None, 'confirmed': None}
+        original_save = kit_support.save
+
+        def record_save(path, value):
+            if Path(path).name == 'cleanup.json':
+                cleanup_records.append(value)
+            return original_save(path, value)
+
         with tempfile.TemporaryDirectory() as output:
             args = Namespace(kit='A', out=Path(output), sustained=sustained, rom=Path('rom'))
             with patch('lode_live.record_frames', recorder), patch('lode_live.kit.require_claim'), \
-                    patch('lode_live.kit.wait_free'), patch('lode_live.BasicScreen'), \
+                    patch('lode_live.kit.wait_free', side_effect=lambda _client: events.append('wait-free')), \
+                    patch('lode_live.kit.save', side_effect=record_save), patch('lode_live.C64Input', return_value=Controller()), \
+                    patch('lode_live.BasicScreen'), \
                     patch('lode_live.signal_status', return_value={}), patch('lode_live.observe_basic', return_value=ready), \
                     patch('lode_live.first_visible', return_value=2), \
                     patch('lode_live.run_sequence', return_value=([], (104, 15))):
-                result = capture_run(Host(), None, None, 'owner', 'game', 'candidate', args)
+                result = capture_run(Host(), None, None, 'owner', 'game', 'a' * 64, args)
         return events, result
 
     def test_sustained_capture_opens_after_the_core_takes_the_display_and_cleans_up_same_session(self):
-        for sustained, expected in ((False, ['capture-60', 'launch', 'stop']),
-                                    (True, ['launch', 'capture-20', 'stop'])):
+        for sustained, expected in ((False, ['capture-60', 'launch', 'release', 'stop-api', 'wait-free']),
+                                    (True, ['launch', 'capture-20', 'release', 'stop-api', 'wait-free'])):
             with self.subTest(sustained=sustained):
                 events, (result, offset) = self.run_capture(sustained=sustained)
                 self.assertEqual(events, expected)
                 self.assertEqual(result['stage'], 'basic_timeout')
                 self.assertIsNone(offset)
 
+    def test_cleanup_stop_is_bound_to_launch_receipt_and_stale_rejection_is_not_retried(self):
+        events = []
+        stop_requests = []
+        cleanup_records = []
+        with self.assertRaisesRegex(RuntimeError, 'session changed'):
+            self.run_capture(startup_ready=True, stale_stop=True, events=events,
+                             stop_requests=stop_requests, cleanup_records=cleanup_records)
+
+        self.assertEqual(len(stop_requests), 1)
+        stop = stop_requests[0]
+        self.assertEqual((stop['path'], stop['method']), ('/api/v1/session/stop', 'POST'))
+        body = stop['data']
+        self.assertEqual(body['expected_session'], {
+            'id': 'session-1', 'flight_id': '11111111-1111-4111-8111-111111111111', 'game_id': 'lode-runner',
+            'target': 'test-kit', 'target_id': 'target-1',
+            'package_id': 'a' * 64, 'generation': 1,
+        })
+        self.assertEqual(body['flight_id'], '11111111-1111-4111-8111-111111111111')
+        stamp = datetime.fromisoformat(body['client_ts_utc'])
+        self.assertEqual(stamp.utcoffset(), timezone.utc.utcoffset(stamp))
+        self.assertIsInstance(body['client_mono_ms'], int)
+        self.assertGreaterEqual(body['client_mono_ms'], 0)
+        self.assertLess(events.index('release'), events.index('stop-api'))
+        self.assertEqual(events.count('stop-api'), 1)
+        self.assertNotIn('wait-free', events)
+        self.assertEqual(cleanup_records[0]['outcome'], 'rejected_stale_session')
+        self.assertEqual(cleanup_records[0]['request'], body)
+
     def test_startup_failure_does_not_stop_a_replacement_session(self):
         replacement = self.session(identifier='replacement', flight='replacement-flight')
         events = []
         with self.assertRaisesRegex(RuntimeError, 'refusing cleanup'):
             self.run_capture(current=replacement, events=events)
-        self.assertNotIn('stop', events)
+        self.assertNotIn('stop-api', events)
 
     def test_failed_identity_guard_does_not_stop_a_replacement_session(self):
         replacement = self.session(identifier='replacement', flight='replacement-flight')
         events = []
         with self.assertRaisesRegex(RuntimeError, 'refusing cleanup'):
             self.run_capture(current=replacement, startup_ready=True, events=events)
-        self.assertNotIn('stop', events)
+        self.assertNotIn('stop-api', events)
 
     def test_launch_failure_without_session_receipt_does_not_issue_stop(self):
         events = []
         with self.assertRaisesRegex(RuntimeError, 'launch failed'):
             self.run_capture(launch_error=True, events=events)
-        self.assertNotIn('stop', events)
+        self.assertNotIn('stop-api', events)
 
 
 if __name__ == '__main__':

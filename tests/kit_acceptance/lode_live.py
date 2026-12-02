@@ -2,6 +2,7 @@
 import argparse
 from argparse import Namespace
 from contextlib import ExitStack
+from datetime import datetime, timezone
 from itertools import zip_longest
 import json
 from pathlib import Path
@@ -33,6 +34,37 @@ SUSTAINED_WAITS = {'ref-02-attract': 79, 'ref-03-level1': 16, 'ref-06-ctrl-u': 4
 
 class CueTimeout(Exception):
     pass
+
+
+class StaleStopRejected(RuntimeError):
+    """The host refused cleanup because the foreground session had changed."""
+
+    def __init__(self, record):
+        self.record = record
+        super().__init__('cleanup stop was rejected because the active session changed')
+
+
+def bound_stop_request(session):
+    core = session.get('core_package', {})
+    expected = {
+        'id': session.get('id', ''),
+        'flight_id': session.get('flight_id', ''),
+        'game_id': session.get('game_id', ''),
+        'target': session.get('target', ''),
+        'target_id': session.get('target_id', ''),
+        'package_id': core.get('package_id', ''),
+        'generation': core.get('generation', 0),
+    }
+    if (not expected['id'] or not expected['flight_id'] or not expected['game_id']
+            or not expected['target'] or not expected['package_id'] or not expected['generation']):
+        raise RuntimeError('launch receipt lacks the complete session identity; refusing unbound stop')
+    return {
+        'client_ts_utc': datetime.now(timezone.utc).isoformat(),
+        'client_mono_ms': time.monotonic_ns() // 1_000_000,
+        'flight_id': expected['flight_id'],
+        'retain_lease': False,
+        'expected_session': expected,
+    }
 
 
 class C64Host(Host):
@@ -349,7 +381,21 @@ def capture_run(host, client, ledger, owner, game, package_id, args):
                     current = host.api('/api/v1/session')
                     if not kit.same_active_session(session, current):
                         raise RuntimeError('Lode Runner session identity changed; refusing to stop the active session')
-                    host.cli('stop')
+                    request = bound_stop_request(session)
+                    try:
+                        host.api('/api/v1/session/stop', request, method='POST')
+                    except kit.HostAPIError as error:
+                        if error.status != 409 or error.code != 'SESSION_CHANGED':
+                            raise
+                        record = {
+                            'outcome': 'rejected_stale_session',
+                            'status': error.status,
+                            'code': error.code,
+                            'request': request,
+                        }
+                        kit.save(capture / 'cleanup.json', record)
+                        raise StaleStopRejected(record) from error
+                    kit.save(capture / 'cleanup.json', {'outcome': 'stopped', 'request': request})
                     kit.wait_free(client)
     return actions, offset
 
@@ -383,7 +429,11 @@ def routine_acceptance(args, launch):
             trial.sustained = sustained
             trial.out = args.out / f'{lane}-{number}'
             trial.out.mkdir(mode=0o700)
-            actions, offset = launch(trial)
+            try:
+                actions, offset = launch(trial)
+            except StaleStopRejected as error:
+                return dict(verdict='INCONCLUSIVE', lane=lane, reason=str(error),
+                            cleanup=error.record, cohorts=cohorts)
             receipt = json.loads((trial.out / 'capture/launch.json').read_text())
             view = session_view(receipt)
             flight, generation = view['flight'], view['generation']
@@ -463,7 +513,11 @@ def main():
                 return capture_run(host, client, ledger, owner, game, package.package_id, trial)
 
             if args.single or args.near_miss:
-                actions, offset = launch(args)
+                try:
+                    actions, offset = launch(args)
+                except StaleStopRejected as error:
+                    actions, offset = dict(stage='stale_stop_rejected', reason=str(error),
+                                          cleanup=error.record), None
                 result = None
             else:
                 result = routine_acceptance(args, launch)
