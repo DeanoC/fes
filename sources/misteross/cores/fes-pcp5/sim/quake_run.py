@@ -147,6 +147,9 @@ def run(fixture_dir, out, build, seed, seconds):
                     if marker=='DPMI': state='resident DPMI host returned success'
                     if marker=='DPMIERROR': state='DPMI install failed'
                     if marker=='EXIT': state='returned to DOS'
+                if line.startswith('QUAKE-DPMI-'):
+                    name=line.split()[0].removeprefix('QUAKE-DPMI-').lower()
+                    evidence.setdefault('first_dpmi_service',{})[name]=dict(re.findall(r'(\w+)=([\da-f]+)',line))
                 if line.startswith('QUAKE-CONTEXT '):
                     evidence['game_context']=dict(re.findall(r'(\w+)=([\da-f]+)',line))
                 if line.startswith('QUAKE-CPU-STOP '):

@@ -28,12 +28,16 @@ module quake_pc_probe (
                (retired == 2 && retired_v == address);
     endfunction
 
-    always_ff @(posedge clk) begin
-        cycle <= cycle + 1'b1;
+    // The host can stop immediately after this clock's active edge.
+    always_ff @(negedge clk) begin
         prior_stop <= stopped && !reset;
         if (!reset && stopped && !prior_stop)
             $display("QUAKE-CPU-STOP cs=%04x eip=%08x linear=%08x cr0=%08x cr3=%08x cr4=%08x count=%0d bytes=%032x",
                      cs,eip,linear_pc,cr0,cr3,cr4,count,bytes);
+    end
+
+    always_ff @(posedge clk) begin
+        cycle <= cycle + 1'b1;
         if (reset) context_logged <= 0;
         else if (paged_game && !context_logged &&
                  ((gate_fetched && committed(Gate)) || (message_fetched && committed(Message)))) begin
@@ -61,4 +65,63 @@ bind pcp5_at_cpu quake_pc_probe original_quake (
     .paged_game(flat_active && cr0[31] && pc == 32'h10000000 + eip),
     .eip, .retired_u(engine.fast.retire_pc0), .retired_v(engine.fast.retire_pc1),
     .retired(retire_count), .host_frame(engine.fast.integer_pipes.gpr[2]), .bytes, .count
+);
+
+
+// Observe the original DJGPP DPMI detection query and first client service.
+// Both matched instructions come from the same loaded DOS stub. The client
+// may have changed its selector between them while keeping its segment base.
+module quake_dpmi_probe (
+    input logic clk, reset, issue, gate_delivered,
+    input logic [7:0] vector,
+    input logic [15:0] cs, ss, cs_ar, ss_ar, handler_cs,
+    input logic [31:0] ip, cs_base, ss_base, eax, ecx, esp, cr0, cr3, cr4,
+    input logic [31:0] handler_ip, handler_base, handler_esp,
+    input logic [4:0] count,
+    input logic [15:0] opcode
+);
+    logic queried, requested, delivered;
+    logic [31:0] stub_base;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            queried <= 0;
+            requested <= 0;
+            delivered <= 0;
+            stub_base <= 0;
+        end else begin
+            if (issue && count >= 2 && !cr0[0] && ip == 32'hde && opcode == 16'h2fcd &&
+                eax[15:0] == 16'h1687) begin
+                queried <= 1;
+                stub_base <= cs_base;
+            end
+            if (!requested && queried && issue && count >= 2 && cr0[31] && cs_base == stub_base &&
+                ip == 32'h24c && opcode == 16'h31cd && eax[15:0] == 0 && ecx[15:0] == 1) begin
+                requested <= 1;
+                $display("QUAKE-DPMI-REQUEST cs=%04x eip=%08x cs_base=%08x cs_ar=%04x ss=%04x ss_base=%08x ss_ar=%04x esp=%08x eax=%08x ecx=%08x cr0=%08x cr3=%08x cr4=%08x",
+                         cs,ip,cs_base,cs_ar,ss,ss_base,ss_ar,esp,eax,ecx,cr0,cr3,cr4);
+            end
+            if (requested && !delivered && gate_delivered && vector == 8'h31 &&
+                cs_base == stub_base && ip == 32'h24c) begin
+                delivered <= 1;
+                $display("QUAKE-DPMI-HANDLER cs=%04x eip=%08x cs_base=%08x esp=%08x",
+                         handler_cs,handler_ip,handler_base,handler_esp);
+            end
+        end
+    end
+endmodule
+
+bind pcp5_at_cpu quake_dpmi_probe original_dpmi (
+    .clk,.reset(reset || cpu_reset),
+    .issue(engine.scalar.boundary && engine.scalar.complete && !flat_active),
+    .gate_delivered(engine.scalar.event_gate && engine.scalar.gate_done && !engine.scalar.gate_unsupported &&
+                    !engine.scalar.gate_fault && !engine.scalar.protected_iret &&
+                    !engine.scalar.hardware_interrupt && !engine.scalar.processor_exception),
+    .vector(engine.scalar.int_vector),.cs,.ss(engine.scalar.ss_sel),.ip(engine.scalar.ip),
+    .cs_base(engine.scalar.cs_base),.ss_base(engine.scalar.ss_base),
+    .cs_ar(engine.scalar.cs_ar),.ss_ar(engine.scalar.ss_ar),
+    .eax(engine.fast.integer_pipes.gpr[0]),.ecx(engine.fast.integer_pipes.gpr[1]),
+    .esp(engine.fast.integer_pipes.gpr[4]),.cr0,.cr3,.cr4,
+    .handler_cs(engine.scalar.gate_cs),.handler_ip(engine.scalar.gate_ip),
+    .handler_base(engine.scalar.gate_cs_base),.handler_esp(engine.scalar.gate_esp),
+    .count(engine.scalar.insn_count),.opcode(engine.scalar.insn_bytes[15:0])
 );

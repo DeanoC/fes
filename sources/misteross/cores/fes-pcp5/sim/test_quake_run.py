@@ -31,6 +31,9 @@ class QuakeResult(unittest.TestCase):
         observed = [line.split() for line in log.splitlines() if line.startswith('QUAKE-ANCHOR ')]
         self.assertEqual([(r[1],int(r[3])) for r in observed],[('gate',44),('message',45)])
         self.assertEqual(log.count('QUAKE-CONTEXT cs=00a4'),1)
+        self.assertEqual(log.count('QUAKE-CPU-STOP cs=00a4'),1)
+        self.assertEqual(log.count('QUAKE-DPMI-REQUEST cs=0084'),1)
+        self.assertEqual(log.count('QUAKE-DPMI-HANDLER cs=0028'),1)
 
     def test_complete(self):
         result = measured_demo(self.anchors,self.pcm,self.score,self.end)
