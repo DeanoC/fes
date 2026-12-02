@@ -180,11 +180,18 @@ module pcp5_boot16 (
     wire [15:0] displacement=imul_two ? bytes[39:24] : bytes[31:16];
     wire direct16=addr_mr[7:6]==0 && addr_rm==6;
     wire simple_ea=!code32 && addr_mr[7:6]!=3 && addr_rm[2];
+    wire store_selector=op==8'h8c && mr[7:6]!=3;
+    function automatic logic [15:0] selector_value(input logic [2:0] index);
+        case (index)
+            0: return es_sel; 1: return cs; 2: return ss_sel;
+            3: return ds_sel; 4: return fs_sel; default: return gs_sel;
+        endcase
+    endfunction
     wire mov_imm=op==8'hc6 || op==8'hc7;
     wire mov_moffs=op[7:2]==6'b101000;
     // The direct scalar path already handles an unprefixed single base.
     // A second address register or a segment override uses the registered EA.
-    wire staged_mov=!code32 && !cr0[0] && ((mov_moffs && has_seg) ||
+    wire staged_mov=!code32 && !cr0[0] && (store_selector || (mov_moffs && has_seg) ||
                     ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg)));
     wire [2:0] ea_reg=(addr_rm==4) ? 6 : (addr_rm==5) ? 7 : (addr_rm==6) ? 5 : 3;
     wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
@@ -333,9 +340,10 @@ module pcp5_boot16 (
                 supported=!code32 && !cr0[0] && !wide;
                 length=length+1+5'(disp_len);
             end else if (staged_mov) begin
-                byte_mode=!op[0];
+                byte_mode=!op[0] && !store_selector;
                 length=length+(mov_moffs ? 5'd2 : 5'd1+5'(disp_len));
-                rhs=source(data_a,byte_mode,!mov_moffs && field[2],wide);
+                rhs=store_selector ? {16'd0,selector_value(field)} : source(data_a,byte_mode,!mov_moffs && field[2],wide);
+                if (store_selector) supported=field<=5;
                 if (mov_imm) begin
                     supported=field==0;
                     length=length+(byte_mode ? 1 : wide ? 4 : 2); rhs=following_imm;
@@ -494,12 +502,7 @@ module pcp5_boot16 (
                 8'h8c: begin
                     supported=mr[7:6]==3 && (field<=3 || (!cr0[0] && field<=5));
                     length=length+1; reg_we=1; write_reg=reg_a;
-                    case (field)
-                        0: segment_value=es_sel; 1: segment_value=cs;
-                        2: segment_value=ss_sel; 3: segment_value=ds_sel;
-                        4: segment_value=fs_sel; default: segment_value=gs_sel;
-                    endcase
-                    write_data=merge(data_a,{16'd0,segment_value},0,0,wide);
+                    write_data=merge(data_a,{16'd0,selector_value(field)},0,0,wide);
                 end
                 8'hc6,8'hc7: begin
                     byte_mode=!op[0]; high=rm[2];
@@ -917,7 +920,7 @@ module pcp5_boot16 (
                         read_far_pointer<=far_mem; read_near_pointer<=near_branch;
                         transfer_mov<=staged_mov; mem_rmw<=group_incdec;
                         if (far_mem) stack_cursor<=data_a[15:0];
-                        mem_alu_rm<=mov_moffs ? 6 : rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=wide || (string_transfer && rep_prefix && post_size); mem_alu_byte<=byte_mode;
+                        mem_alu_rm<=mov_moffs ? 6 : rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=(wide && !store_selector) || (string_transfer && rep_prefix && post_size); mem_alu_byte<=byte_mode;
                         mem_alu_reverse<=register_from_memory; mem_alu_dest<=mov_moffs ? 0 : field;
                         mem_alu_op<=imm_test || binary_test ? 3'd4 : alu_op;
                         mem_alu_write<=staged_mov ? (mov_moffs ? !op[1] : op[1] && !mov_imm) :
