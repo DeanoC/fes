@@ -132,6 +132,14 @@ the RTL ([corpus record](../../../docs/validation/2026-11-12-pc386-windows-corpu
 An idle host takes well under that. Run it on a host with spare cores (chip-30x0-ai-dev under
 `/data`), in the background.
 
+**Threads.** `--threads N` builds `machine_tb` with Verilator `--threads N`, in
+`machine-tN/` beside the single-threaded `machine/`, so a running sim's binary is
+never rebuilt under it. It pays on long `--cpu rtl` runs: at 4 threads the
+Windows 95 run in [#2575](https://github.com/DeanoC/fes/pull/2575) took about
+15.5 wall minutes per simulated second against 24 single-threaded. It hurts
+oracle runs, where each clock has too little RTL work to split: about 7.4 against
+2.5 minutes. The default stays one thread.
+
 ## Kit acceptance
 
 [`scripts/pc386_wfw_kit_acceptance.py`](../scripts/pc386_wfw_kit_acceptance.py)

@@ -1696,6 +1696,12 @@ Options parse(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
+#ifdef FES_PC386_THREADS
+    // sim_fes_pc386.py --threads N Verilates every model with --threads N:
+    // size the context's pool to N before any model is built, not to the
+    // host's hardware concurrency.
+    Verilated::threadContextp()->threads(FES_PC386_THREADS);
+#endif
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     try {
         mouse_input_self_test();
