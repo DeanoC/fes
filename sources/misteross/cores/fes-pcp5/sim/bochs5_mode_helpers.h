@@ -145,22 +145,35 @@ void protected_rmw(Oracle &ref,Memory &bus,unsigned kind,unsigned error) {
     h.stop=h.transfer_at+c.size(); run_helper(ref,bus,h);
 }
 
-void protected_double_shift(Oracle &ref,Memory &bus,bool right,unsigned count,bool alias) {
+void double_shift_program(Oracle &ref,Memory &bus,bool right,unsigned count,unsigned alias,bool real,bool wide,bool cl) {
     HelperCase h;
-    h.code={0x0f,0x01,0x16,0,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,2,0,0,8,0};
-    h.initial_memory.push_back({0x300,{15,0,0,0x40,0,0}});
-    h.initial_memory.push_back({0x4008,{0xff,0xff,0,0,0xf,0x9a,0x40,0}});
-    auto &c=h.transfer; h.transfer_at=0x200;
-    auto imm=[&](unsigned reg,uint32_t n){c.insert(c.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
-    const unsigned dst=right ? REG_EBX : REG_EDX, src=alias ? dst : right ? REG_ESI : REG_EAX;
-    for (uint32_t val:{0u,0xffffffffu,0x80004213u,0x7b1a0000u}) {
-        imm(REG_EAX,0x7fffffff); c.insert(c.end(),{0x83,0xc0,1,0xf9}); // OF, AF and CF before a masked-zero count
-        if (!alias) imm(src,0x42c35800u ^ (val>>1));
-        imm(dst,val);
-        c.insert(c.end(),{0x0f,uint8_t(right ? 0xac : 0xa4),uint8_t(0xc0+8*src+dst),uint8_t(count)});
+    if (!real) {
+        h.code={0x0f,0x01,0x16,0,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,2,0,0,8,0};
+        h.initial_memory.push_back({0x300,{15,0,0,0x40,0,0}});
+        h.initial_memory.push_back({0x4008,{0xff,0xff,0,0,0xf,0x9a,0x40,0}});
+        h.transfer_at=0x200;
     }
-    if (count&31) h.flags_mask &= ~0x10u; // AF is undefined for nonzero counts.
-    if ((count&31)>1) h.flags_mask &= ~0x800u; // OF is defined for a one-bit shift.
+    auto &c=real ? h.code : h.transfer;
+    auto imm=[&](unsigned reg,uint32_t n){
+        if (real) c.push_back(0x66);
+        c.insert(c.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});
+    };
+    const unsigned dst=alias==2 ? REG_ECX : right ? REG_EBX : REG_EDX;
+    const unsigned src=alias==1 ? dst : alias==2 ? REG_EDX : alias==3 ? REG_ECX : right ? REG_ESI : REG_EAX;
+    for (uint32_t val:{0u,0xffffffffu,0x80004213u,0x7b1a0000u}) {
+        imm(REG_EAX,0x7fffffff); if (real) c.push_back(0x66);
+        c.insert(c.end(),{0x83,0xc0,1,0xf9}); // seed OF/AF/CF
+        if (src!=dst) imm(src,0x42c35800u ^ (val>>1));
+        imm(dst,val);
+        if (cl) c.insert(c.end(),{0xb1,uint8_t(count)});
+        if (real==wide) c.push_back(0x66);
+        c.insert(c.end(),{0x0f,uint8_t((right ? 0xac : 0xa4)+cl),uint8_t(0xc0+8*src+dst)});
+        if (!cl) c.push_back(uint8_t(count));
+    }
+    if (count&31) h.flags_mask &= ~0x10u;
+    if ((count&31)>1) h.flags_mask &= ~0x800u;
+    // The hardware specification leaves the word result undefined above 16,
+    // so those counts in this comparison track the selected Bochs model.
     h.stop=h.transfer_at+c.size(); run_helper(ref,bus,h);
 }
 
@@ -304,7 +317,13 @@ void mode_controls(Oracle &ref,Memory &bus) {
         if (kind<6) protected_multiplication(ref,bus,kind,true);
     }
     for (unsigned op=0;op<6;++op) for (unsigned error:{0u,2u,3u}) protected_rmw(ref,bus,op,error);
-    for (bool right:{false,true}) for (bool alias:{false,true})
-        for (unsigned count:{0u,1u,15u,27u,31u,32u,33u,255u}) protected_double_shift(ref,bus,right,count,alias);
-    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_double_shifts\":128}");
+    unsigned double_shifts=0;
+    for (bool real:{false,true}) for (bool wide:{false,true}) for (bool right:{false,true}) for (bool cl:{false,true})
+        for (unsigned count:{0u,1u,8u,15u,16u,17u,27u,31u,32u,33u,255u}) {
+            double_shift_program(ref,bus,right,count,0,real,wide,cl); double_shifts+=4;
+        }
+    for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
+        double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
+    }
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"double_shift_retirements\":%u}\n",double_shifts);
 }
