@@ -23,9 +23,11 @@ module fes_sh4_integer (
 
     kind_t decoded, kind;
     logic is_m, is_q, is_t;
-    logic subtract, borrow_in;
+    logic divide_step, negate, negate_with_carry, decrement, fixed_subtract;
+    logic subtract, carry_in;
     logic [31:0] left_add, right_add;
-    logic [32:0] sum;
+    logic unused_adder_low_bit;
+    logic [32:0] adder, sum;
     logic divide_q;
     logic [4:0] shift_right;
     logic signed [32:0] right_operand;
@@ -77,18 +79,24 @@ module fes_sh4_integer (
             kind <= decoded;
             recognized <= decoded != ILLEGAL;
             use_r0 <= instruction[15:10] == 6'b110010; // C8xx through CBxx
+            divide_step <= decoded == DIV1;
+            negate <= decoded inside {NEG_OP, NEGC};
+            negate_with_carry <= decoded == NEGC;
+            decrement <= decoded == DT;
+            fixed_subtract <= decoded inside {SUBV, NEG_OP, NEGC, DT};
         end
 
     assign is_m = flags[2];
     assign is_q = flags[1];
     assign is_t = flags[0];
-    assign subtract = kind inside {SUBV, NEG_OP, NEGC, DT} || (kind == DIV1 && is_q == is_m);
-    assign borrow_in = kind == NEGC && is_t;
-    assign left_add = kind == DIV1 ? {lhs[30:0], is_t} :
-                      kind inside {NEG_OP, NEGC} ? 32'b0 : lhs;
-    assign right_add = kind == DT ? 32'd1 : rhs;
-    assign sum = subtract ? {1'b0, left_add} - {1'b0, right_add} - {32'b0, borrow_in} :
-                            {1'b0, left_add} + {1'b0, right_add};
+    assign subtract = fixed_subtract || (divide_step && is_q == is_m);
+    assign carry_in = subtract && !(negate_with_carry && is_t);
+    assign left_add = divide_step ? {lhs[30:0], is_t} : negate ? 32'b0 : lhs;
+    assign right_add = (decrement ? 32'd1 : rhs) ^ {32{subtract}};
+    // The low extra bit supplies carry-in to one carry chain. For subtraction
+    // the SH-4 consumes a borrow rather than the two's-complement carry-out.
+    assign {adder, unused_adder_low_bit} = {1'b0, left_add, carry_in} + {1'b0, right_add, 1'b1};
+    assign sum = {adder[32] ^ subtract, adder[31:0]};
     // DIV1 chooses addition/subtraction using the old Q and M, then derives
     // the new Q using the dividend sign and the carry or borrow of that step.
     assign divide_q = lhs[31] ^ sum[32] ^ is_m;

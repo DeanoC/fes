@@ -106,8 +106,42 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         fill_line(32'h1e00, 32'hface_0500);
         assert (instruction_valid && instruction == 16'h0500)
             else $fatal(1, "Invalidated bank returned stale bytes");
+        // A store arriving after the final beat wins over its pending
+        // validity write. The next lookup must miss, with no extra hit stage.
+        invalidate = 1;
+        next_lookup(32'h1e00);
+        invalidate = 0;
+        fill_line(32'h1e00, 32'hface_0600);
+        assert (instruction_valid && instruction == 16'h0600)
+            else $fatal(1, "Newer invalidation lost to pending refill validity");
         next_lookup(2);
         check_hit(16'hcafe);
+
+        // A flush wins over the hit even though CHECK samples its candidate.
+        next_lookup(0);
+        @(negedge clk);
+        lookup_pc = 2;
+        flush = 1;
+        @(negedge clk);
+        flush = 0;
+        assert (!instruction_valid) else $fatal(1, "Flushed hit was issued");
+        check_hit(16'hcafe);
+
+        // A flush coincident with the requested final beat must neither
+        // issue that candidate nor make the abandoned refill valid.
+        next_lookup(32'h3c);
+        for (int beat = 0; beat < 7; beat++) begin
+            accept_beat(32'h20 + 32'(beat * 4));
+            return_beat(32'h9999_dead);
+        end
+        accept_beat(32'h3c);
+        flush = 1;
+        return_beat(32'hdead_beef);
+        flush = 0;
+        assert (!instruction_valid) else $fatal(1, "Flushed last refill word was issued");
+        fill_line(32'h20, 32'h1234_1100);
+        assert (instruction_valid && instruction == 16'h1107)
+            else $fatal(1, "Abandoned final beat survived the replacement refill");
         done = 1;
     end
 endmodule
