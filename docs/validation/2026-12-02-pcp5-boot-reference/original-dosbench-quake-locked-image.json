@@ -111,7 +111,7 @@
     "process_return_code": -15,
     "last_sample": "BOOT-TRACE 452984832 retired=45085016 00a7:00044d74 Locked 13 Mb data",
     "last_record": "CR0-PE 1 cycles=455778656 retired=45299561 0eba:00002b04",
-    "reason": "Both startup checks were measured. The later d5cf3bf2db route-matched stock replay was healthy and includes the frame-19 memory BTS and other additional timedemo support.",
+    "reason": "Both startup checks were measured. The later d5cf3bf2db stock replay was healthy and includes the frame-19 memory BTS and other additional timedemo support.",
     "replacement_receipt": "original-dosbench-route-matched-startup.json",
     "end_to_end_result": null
   }
