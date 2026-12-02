@@ -132,7 +132,7 @@ module sb;
         if (settle != 0) in_valid = 1'b0;   // the FIFO registers its reset
         din = 295'({$urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom, $urandom});
         sop = $urandom_range(0, 3) == 0; eop = $urandom_range(0, 3) == 0;
-        
+
     end
     initial begin #40 reset = 0; #40000000 $finish; end
 endmodule
