@@ -20,6 +20,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -353,19 +354,25 @@ static int copy_frame(const struct video_view *view, struct frame frame,
     return matches;
 }
 
-static int send_bytes(int output, const void *data, size_t count, uint64_t deadline)
+static int send_bytes(int output, struct iovec *vector, int count, uint64_t deadline)
 {
-    const unsigned char *next = data;
     while (count != 0) {
         const uint64_t now = now_ns();
         if (now >= deadline) {
             errno = ETIMEDOUT;
             return -1;
         }
-        ssize_t written = write(output, next, count);
+        ssize_t written = writev(output, vector, count);
         if (written > 0) {
-            next += written;
-            count -= (size_t)written;
+            while (count && (size_t)written >= vector->iov_len) {
+                written -= vector->iov_len;
+                ++vector;
+                --count;
+            }
+            if (count) {
+                vector->iov_base = (unsigned char *)vector->iov_base + written;
+                vector->iov_len -= written;
+            }
         } else if (written < 0 && errno == EAGAIN) {
             struct pollfd ready = {.fd = output, .events = POLLOUT};
             int milliseconds = (int)((deadline - now + 999999) / 1000000);
@@ -392,15 +399,18 @@ static int send_record(int output, const char *kind, const uint32_t *crc, unsign
     uint64_t deadline = now_ns() + 2 * second;
     if (deadline > limit)
         deadline = limit;
-    if (send_bytes(output, header, crc ? sizeof(header) : 24, deadline) != 0)
-        return -1;
-    return send_bytes(output, payload, bytes, deadline);
+    struct iovec vector[] = {{header, crc ? sizeof(header) : 24}, {(void *)payload, bytes}};
+    return send_bytes(output, vector, 2, deadline);
 }
 
 // One producer and one sender. An in-flight write retains its buffer until the
 // entire header and payload reach stdout. Video copies straight into a free
 // buffer; audio has its own small buffers and keeps packet order with video.
-enum { VIDEO_QUEUE = 16, AUDIO_QUEUE = 128, RECORD_QUEUE = VIDEO_QUEUE + AUDIO_QUEUE };
+enum { VIDEO_QUEUE = 16, MAX_VIDEO_QUEUE = 64, AUDIO_QUEUE = 256, RECORD_QUEUE = MAX_VIDEO_QUEUE + AUDIO_QUEUE };
+struct video_layout {
+    unsigned width, height, queue_frames;
+    bool fixed;
+};
 struct packet {
     unsigned width, height;   // height == 0 for mono audio
     uint64_t sequence, ticks;
@@ -417,6 +427,8 @@ struct sender {
     struct packet records[RECORD_QUEUE];
     uint32_t audio[AUDIO_QUEUE][AUDIO_SAMPLES / 2];
     uint32_t *pixels;
+    size_t pixels_per_frame;
+    unsigned video_capacity;
     unsigned video_next, audio_next, head, tail, count, videos, audios, drops, audio_overflows;
     unsigned video_peak, audio_peak;
     int output;
@@ -470,8 +482,7 @@ static void *send_loop(void *context)
 static uint32_t *next_video(struct sender *s)
 {
     pthread_mutex_lock(&s->lock);
-    uint32_t *pixels = s->videos < VIDEO_QUEUE ?
-        s->pixels + s->video_next * (STRIDE / sizeof(uint32_t)) * MAX_HEIGHT : NULL;
+    uint32_t *pixels = s->videos < s->video_capacity ? s->pixels + s->video_next * s->pixels_per_frame : NULL;
     if (!pixels)
         ++s->drops;
     pthread_mutex_unlock(&s->lock);
@@ -483,7 +494,7 @@ static bool enqueue(struct sender *s, struct packet p)
     pthread_mutex_lock(&s->lock);
     if (p.height) {
         // Only this producer calls next_video/enqueue, so its claim stays free.
-        s->video_next = (s->video_next + 1) % VIDEO_QUEUE;
+        s->video_next = (s->video_next + 1) % s->video_capacity;
         if (++s->videos > s->video_peak)
             s->video_peak = s->videos;
     } else {
@@ -588,7 +599,7 @@ static int service_audio(volatile const uint32_t *audio, uint32_t initial, uint3
 }
 
 static int run(const struct video_view *view, volatile const uint32_t *audio,
-               uint32_t *scratch, struct sender *sender, bool single,
+               uint32_t *scratch, struct sender *sender, const struct video_layout *layout, bool single,
                unsigned seconds, unsigned fps, bool source_rate,
                bool strict, struct profile *profile)
 {
@@ -624,6 +635,10 @@ static int run(const struct video_view *view, volatile const uint32_t *audio,
             if (profile)
                 record_stage(&profile->select, now_ns() - started);
             if (frame.sequence != 0) {
+                if (layout->fixed && (frame.width != layout->width || frame.height != layout->height)) {
+                    fputs("pc386 capture: VGA geometry differs from --video-size\n", stderr);
+                    return 1;
+                }
                 uint32_t *pixels = sender ? next_video(sender) : scratch;
                 if (!pixels) {
                     last_seen = frame.sequence;
@@ -717,13 +732,14 @@ static int start_sender(struct sender *s, int cpu)
 }
 
 static int capture(const struct video_view *view, volatile const uint32_t *audio, uint32_t *pixels,
-                   bool single, unsigned seconds, unsigned fps, bool source_rate, bool discard_video,
+                   const struct video_layout *layout, bool single, unsigned seconds, unsigned fps, bool source_rate, bool discard_video,
                    bool strict, int output, int sender_cpu, bool video_crc_on_receiver, struct profile *profile)
 {
     // Fault the destination pages before sampling the first publication.
     // A newly used queue slot must not stall acquisition on hundreds of
     // anonymous write faults during the short lifetime of a VGA buffer.
-    size_t bytes = (size_t)STRIDE * MAX_HEIGHT * (discard_video ? 1 : VIDEO_QUEUE);
+    size_t pixels_per_frame = (size_t)layout->width * layout->height;
+    size_t bytes = pixels_per_frame * sizeof(*pixels) * layout->queue_frames;
     long page = sysconf(_SC_PAGESIZE);
     if (page > 0) {
         volatile unsigned char *storage = (volatile unsigned char *)pixels;
@@ -733,6 +749,7 @@ static int capture(const struct video_view *view, volatile const uint32_t *audio
     }
     struct sender s = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER,
                        .profile = profile, .pixels = pixels, .output = output,
+                       .pixels_per_frame = pixels_per_frame, .video_capacity = layout->queue_frames,
                        .video_crc_on_receiver = video_crc_on_receiver,
                        .deadline = now_ns() + (seconds + 4) * second};
     int result;
@@ -744,7 +761,7 @@ static int capture(const struct video_view *view, volatile const uint32_t *audio
         }
     }
     uint64_t start = profile ? now_ns() : 0;
-    result = run(view, audio, pixels, discard_video ? NULL : &s, single, seconds, fps, source_rate, strict, profile);
+    result = run(view, audio, pixels, discard_video ? NULL : &s, layout, single, seconds, fps, source_rate, strict, profile);
     if (profile)
         profile->producer_ns = now_ns() - start;
     if (!discard_video)
@@ -898,6 +915,7 @@ int main(int argc, char **argv)
     enum video_mode mode = VIDEO_UNCACHED;
     struct sockaddr_in destination = {.sin_family = AF_INET};
     int capture_cpu = -1, sender_cpu = -1;
+    struct video_layout layout = {.width = MAX_WIDTH, .height = MAX_HEIGHT, .queue_frames = VIDEO_QUEUE};
     unsigned seconds = 10, fps = 75;
     const char *path = "/dev/mem";
     off_t offset = window_base;
@@ -934,6 +952,12 @@ int main(int argc, char **argv)
                 seconds = 0;
                 break;
             }
+        } else if (!strcmp(argv[i], "--video-size") && !layout.fixed && i + 2 < argc) {
+            layout.width = number(argv[++i], MAX_WIDTH);
+            layout.height = number(argv[++i], MAX_HEIGHT);
+            layout.fixed = true;
+        } else if (!strcmp(argv[i], "--queue-frames") && i + 1 < argc) {
+            layout.queue_frames = number(argv[++i], MAX_VIDEO_QUEUE);
         } else if (!strcmp(argv[i], "--tcp-output") && !destination.sin_port && i + 2 < argc) {
             const char *address = argv[++i];
             unsigned port = number(argv[++i], 65535);
@@ -954,11 +978,13 @@ int main(int argc, char **argv)
             break;
         }
     }
-    if (!seconds || !fps || (with_audio && (single || discard_video)) ||
+    if (!seconds || !fps || !layout.width || !layout.height || !layout.queue_frames ||
+        (with_audio && (single || discard_video)) ||
         (mode != VIDEO_UNCACHED && offset == 0) || (discard_video && (destination.sin_port || sender_cpu >= 0))) {
         fputs("Usage: pc386_native_capture_reader [--single | --seconds 1..300] [--fps 1..75 | --source-rate]\n"
               "       [--audio | --discard-video] [--strict] [--profile] [--tcp-output IPV4 PORT]\n"
               "       [--split-cpus CAPTURE_CPU SENDER_CPU]\n"
+              "       [--video-size WIDTH HEIGHT] [--queue-frames 1..64]\n"
               "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n", stderr);
         return 2;
     }
@@ -997,7 +1023,9 @@ int main(int argc, char **argv)
         close_video(&view);
         return 1;
     }
-    uint32_t *pixels = malloc((size_t)STRIDE * MAX_HEIGHT * (discard_video ? 1 : VIDEO_QUEUE));
+    if (discard_video || single)
+        layout.queue_frames = 1;
+    uint32_t *pixels = malloc((size_t)layout.width * layout.height * sizeof(*pixels) * layout.queue_frames);
     int result = 1;
     int output = destination.sin_port ? -1 : STDOUT_FILENO;
     int flags = 0;
@@ -1013,7 +1041,7 @@ int main(int argc, char **argv)
         struct profile stats = {.video_crc_on_receiver = destination.sin_port != 0};
         if (profiling)
             stats.start = now_ns();
-        result = capture(&view, audio, pixels, single, seconds, fps, source_rate,
+        result = capture(&view, audio, pixels, &layout, single, seconds, fps, source_rate,
                          discard_video, strict, output, sender_cpu, destination.sin_port != 0,
                          profiling ? &stats : NULL);
         if (use_stdout && fcntl(output, F_SETFL, flags) < 0 && result == 0) {

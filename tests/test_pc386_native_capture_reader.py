@@ -104,6 +104,23 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertEqual(output, b'')
         self.assertIn(b'no fresh complete frame', error)
 
+    def test_explicit_queue_geometry_refuses_a_larger_frame(self):
+        with self.capture('--video-size', '1', '1', '--queue-frames', '64') as child:
+            try:
+                for seq in range(1, 21):
+                    self.publish(0, seq)
+                    time.sleep(0.01)
+                    if child.poll() is not None:
+                        break
+                output, error = child.communicate(timeout=3)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate()
+        self.assertNotEqual(child.returncode, 0)
+        self.assertEqual(output, b'')
+        self.assertIn(b'VGA geometry differs', error)
+
     def test_outbound_tcp_preserves_the_wire_record(self):
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))

@@ -402,6 +402,10 @@ first and encode with `--input`. Check the sender exit status and intended
 duration before accepting the recording. TCP EOF alone only proves that the
 connection ended. `--split-cpus CAPTURE_CPU SENDER_CPU` can keep acquisition and
 the Ethernet interrupt work on separate HPS CPUs.
+For network bursts use `--queue-frames` to set the bounded video queue depth.
+`--video-size WIDTH HEIGHT` sizes each queue slot for the fixed expected VGA
+mode and fails if the mode changes. At 320×400, 64 frame slots use 32.8 MB for
+pixels and can absorb up to about 0.9 seconds of sender backlog.
 
 `--profile` writes JSON timing and queue statistics to stderr.
 `--discard-video` still copies each frame and checks its token and CRC, then
