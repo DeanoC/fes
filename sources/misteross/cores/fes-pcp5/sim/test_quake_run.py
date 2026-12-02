@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from quake_disk import HZ
 from quake_qemu import workload_counts
-from quake_run import checked_context, checked_score, measured_demo, stopped_fetch
+from quake_run import checked_context, checked_score, complete_frame_sequence, measured_demo, postscore_quit, stopped_fetch
 
 
 class QuakeResult(unittest.TestCase):
@@ -74,6 +74,22 @@ class QuakeResult(unittest.TestCase):
                 path.write_text(invalid)
                 with self.assertRaises(ValueError):
                     workload_counts(path)
+
+    def test_postscore_keys_wait_for_original_game_and_retry(self):
+        self.assertFalse(complete_frame_sequence(self.anchors[:-1]))
+        skipped=self.anchors.copy()
+        skipped[-2]=('gate',self.anchors[-2][1],969)
+        self.assertFalse(complete_frame_sequence(skipped))
+        self.assertTrue(complete_frame_sequence(self.anchors))
+        for unit in (1,HZ):
+            score=40*unit
+            self.assertIsNone(postscore_quit(score,None,None,unit))
+            self.assertIsNone(postscore_quit(score,score,None,unit))
+            sent=score+unit
+            self.assertEqual(postscore_quit(sent,score,None,unit),'QUIT')
+            self.assertIsNone(postscore_quit(sent+2*unit,score,sent,unit))
+            self.assertEqual(postscore_quit(sent+3*unit,score,sent,unit),'RETRY_QUIT')
+            self.assertIsNone(postscore_quit(sent+4*unit,score,sent+3*unit,unit))
 
     def test_extra_score(self):
         with self.assertRaises(ValueError):

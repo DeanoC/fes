@@ -1393,5 +1393,40 @@
         "memory-locality-profile/observer.so": "3e6d7d798588179f5c104cbe0102c6824bb8e2264fc9fd8daf599ac4bf249292"
       }
     }
+  },
+  "postscore_input_recovery": {
+    "driver": "After the exact gate/message/ordinal sequence and score, allow one second for the console. Retry unanswered quit after three seconds; clear pending partial command with HID Backspace; actual guest EXIT required. Keep the first score observation as the confidence bound.",
+    "controlled_qemu": {
+      "fault_injection": "A private copy of the driver omitted the first q only after it observed the real original game score. The normal unmodified runner rechecked the completed artifacts.",
+      "attempts": [
+        "QUIT",
+        "RETRY_QUIT"
+      ],
+      "guest": {
+        "frames": 969,
+        "seconds": 14.6,
+        "fps": 66.4,
+        "mode": "320x200",
+        "sound": "SB2 DMA1 11025 Hz"
+      },
+      "markers": [
+        "DOS",
+        "DPMI",
+        "EXIT"
+      ],
+      "audible_windows": 126,
+      "interior_windows": 126
+    },
+    "motherboard_command_check": "A private native link of the 0ff model with the changed C++ bench accepted two QUIT controller commands through the AT HID sender and rejected FINISH without an original guest EXIT marker. The test sent commands after disk verification with a 1 MHz host polling timebase to exercise the command handler; it did not run a P5 timedemo.",
+    "sha256": {
+      "ring0-postscore-missing-q/result.json": "8aa5dc1a343d2f5d720263bde814438236cd3692f6c8230b14ca596dcf1fb7ef",
+      "ring0-postscore-missing-q/command.json": "e06dc8869f4a949e6f40bed4732376a1a5e3d8b0d3ec1a380ad77ae9a6776f76",
+      "ring0-postscore-missing-q/frames.txt": "7728471853edb910e432c85c762b6aef4ba5715eeb6db46234510672b606cb9c",
+      "ring0-postscore-missing-q/qconsole.log": "8561e9fa585f9b520d66c4f381b1eda99df1262612694002f25b05c93a64caff",
+      "ring0-postscore-missing-q/postscore-input.txt": "671cce0b1b7dfbd6e7e09ac76f4c959643a6d19c4803c74a97de33239d156ead",
+      "ring0-postscore-missing-q/injected-drop.txt": "b62062c1cb86b06378b10e3afc1a42c125929b16f89d4a5c6ed10698dbfbeb00",
+      "postscore-recovery/quake_qemu.py": "647fdbd19dd0f52c9bdfcc997fea8b2f3ee8f2f855d74c1bb77fc6a943ded075",
+      "postscore-recovery/board-final-command-check.log": "1eab2d84878fd56d7ac3c7c496b652ebff4972feeb95e77c4715db6410cfd40e"
+    }
   }
 }

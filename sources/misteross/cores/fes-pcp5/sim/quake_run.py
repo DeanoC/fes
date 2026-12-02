@@ -77,18 +77,32 @@ def checked_context(context, host):
     return {**context,'cpl':expected_cpl}
 
 
+def complete_frame_sequence(anchors):
+    if len(anchors)!=1946:
+        return False
+    kinds=[kind for kind,_,_ in anchors]
+    ordinals=[ordinal for kind,_,ordinal in anchors if kind=='gate']
+    return kinds==['message']*4+['gate','message']*971 and ordinals==list(range(971))
+
+
+def postscore_quit(now, first_score, last_attempt, ticks_per_second):
+    # The game can publish its score before its console accepts keystrokes.
+    if first_score is None or now-first_score < ticks_per_second:
+        return None
+    if last_attempt is None:
+        return 'QUIT'
+    if now-last_attempt >= 3*ticks_per_second:
+        return 'RETRY_QUIT'
+    return None
+
+
 def measured_demo(anchors, pcm, score, score_cycle):
-    # Original demo1 has four sign-on messages, then 971 successful reads
-    # paired with its timedemo frame gate. Quake excludes its startup frames.
-    expected = ['message'] * 4 + ['gate','message'] * 971
-    if [kind for kind,_,_ in anchors] != expected:
+    if not complete_frame_sequence(anchors):
         raise ValueError('retired original-EXE gates and demo1 message reads differ from the reference')
     cycles = [cycle for _,cycle,_ in anchors]
     if any(a>=b for a,b in zip(cycles, cycles[1:])) or score_cycle < cycles[-1]:
         raise ValueError('original demo retirements and score are not in clock order')
     gates = [(cycle, ordinal) for kind,cycle,ordinal in anchors if kind=='gate']
-    if [ordinal for _,ordinal in gates] != list(range(971)):
-        raise ValueError('the game frame counter skipped or repeated a frame')
     start, end = gates[0][0], gates[-1][0]
     windows = [w for w in pcm if start <= w[0] < w[1] <= end]
     if any(a[1] >= b[0] for a,b in zip(windows,windows[1:])):
@@ -129,6 +143,7 @@ def run(fixture_dir, out, build, seed, seconds):
     state = 'boot'
     anchors, pcm = [], []
     score_cycle = None
+    last_quit = None
     evidence = {'classification':'P5 whole-board RTL simulation','hardware_acceptance':False,
                 'result':'incomplete','command':argv,'seed':seed,'clock_hz':fixture.HZ,
                 'binary_sha256':receipt['binary_sha256'],'boot_sha256':media['boot_sha256'],
@@ -171,13 +186,20 @@ def run(fixture_dir, out, build, seed, seconds):
                     pcm.append(tuple(map(int,line.split()[1:])))
                 if not line.startswith('QUAKE-POLL '): continue
                 action = 'WAIT'
-                if state in ('resident DPMI host returned success','executing original demo reader'):
+                cycle = int(line.split()[1])
+                if (state in ('resident DPMI host returned success','executing original demo reader') and
+                        complete_frame_sequence(anchors)):
                     log = text(qconsole(saved, live=True))
-                    if hw.SCORE.search(log) or (len(anchors)>=1946 and score_visible(console_frame(frame))):
+                    if hw.SCORE.search(log) or score_visible(console_frame(frame)):
                         if frame.exists(): shutil.copyfile(frame,out/'score.ppm')
-                        score_cycle = int(line.split()[1])
+                        score_cycle = cycle
                         state = 'score observed'
+                if state=='score observed':
+                    attempt = postscore_quit(cycle,score_cycle,last_quit,fixture.HZ)
+                    if attempt:
                         action = 'QUIT'
+                        last_quit = cycle
+                        evidence.setdefault('postscore_input',[]).append({'action':attempt,'cycle':cycle})
                 elif state=='returned to DOS':
                     action='FINISH'
                 proc.stdin.write(action+'\n')

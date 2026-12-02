@@ -110,7 +110,8 @@ def reference(args):
         deadline = time.monotonic()+args.timeout
         try:
             registers = None
-            quit_sent = False
+            score_at = None
+            last_quit = None
             while time.monotonic()<deadline:
                 time.sleep(.35)
                 if not trace.exists() or not trace.stat().st_size: continue
@@ -121,18 +122,30 @@ def reference(args):
                         registers = regs
                         (out/'guest.regs').write_text(regs)
                         (out/'bda.txt').write_text(hmp('xp /1xb 0x449'))
-                if len(rows)<1946: continue
-                if not quit_sent:
+                if b' EXIT\n' in (out/'debug.log').read_bytes():
+                    break
+                if score_at is None:
+                    if len(rows)!=1946: continue
+                    fields=[row.split() for row in rows]
+                    if any(len(row)!=3 or not row[2].isdigit() for row in fields): continue
+                    anchors=[(kind,offset,int(ordinal)) for kind,offset,ordinal in fields]
+                    if not board.complete_frame_sequence(anchors): continue
                     request('screendump',{'filename':str(out/'score.ppm')})
                     log = board.text(board.qconsole(disk,live=True))
                     if not board.hw.SCORE.search(log) and not board.score_visible(board.console_frame(out/'score.ppm')):
                         continue
+                    score_at=time.monotonic()
+                now=time.monotonic()
+                action=board.postscore_quit(now,score_at,last_quit,1)
+                if action:
+                    if action=='RETRY_QUIT':
+                        for _ in range(5): key('backspace')
                     for k in ('q','u','i','t','ret'): key(k)
                     time.sleep(.45)
                     key('y')
-                    quit_sent = True
-                elif b' EXIT\n' in (out/'debug.log').read_bytes():
-                    break
+                    last_quit=time.monotonic()
+                    with (out/'postscore-input.txt').open('a') as log:
+                        print(action,file=log)
             else:
                 request('screendump',{'filename':str(out/'last.ppm')})
                 (out/'last.regs').write_text(hmp('info registers'))
@@ -204,6 +217,13 @@ def assess(args, out):
                  wav,out/'qconsole.log',disk,out/'command.json')}
     result = {'classification':'QEMU host reference','hardware_acceptance':False,'fpga_fps':None,'guest':score,
             'game_context':context,'gate_count':len(gates),'message_count':len(events)-len(gates),'audio':samples,'sha256':artifacts}
+    inputs_log=out/'postscore-input.txt'
+    if inputs_log.exists():
+        attempts=inputs_log.read_text().splitlines()
+        if not attempts or attempts[0]!='QUIT' or any(s!='RETRY_QUIT' for s in attempts[1:]):
+            raise ValueError('invalid post-score input attempts')
+        result['postscore_input']=attempts
+        result['sha256'][inputs_log.name]=fixture.sha(inputs_log)
     if profile:
         result['workload'] = workload_counts(out/'workload.txt')
         artifacts.update({p.name:fixture.sha(p) for p in (

@@ -67,6 +67,8 @@ void quake_poll() {
     const std::string action(line);
     if (action=="WAIT\n") return;
     if (action=="QUIT\n") {
+        // Discard a partial command or confirmation before each attempt.
+        for (int i=0;i<5;i++) if (!tap(0x2a,false)) return; // HID Backspace
         if (type("quit\n") && run_until(0.25)) type("y");
     } else if (action=="FINISH\n") {
         if (!debug_seen(" EXIT")) throw std::runtime_error("missing guest return to DOS");
