@@ -5,6 +5,7 @@ struct HelperCase {
     unsigned transfer_at=0;
     Bytes transfer;
     unsigned fault=0;
+    unsigned undelivered_write_bytes=UINT32_MAX;
     bool unsupported=false;
     unsigned delivered_vector=0;
     unsigned cpuid_features_ip=UINT32_MAX;
@@ -85,6 +86,16 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
         check(std::find(m.reads.begin(),m.reads.end(),a)==m.reads.end(),"effective-address-only operation read memory");
     if (m.cpu.pc!=bios+h.stop)
         std::fprintf(stderr,"expected helper stop %05x, got %08x (reason %u)\n",bios+h.stop,m.cpu.pc,m.cpu.stop_reason);
+    if (h.undelivered_write_bytes!=UINT32_MAX) {
+        // With no loaded IDT the RTL stops at the original fault. Compare all
+        // writes preceding the oracle's first exception, before gate delivery.
+        const auto step=ref.step();
+        check(m.cpu.pc==bios+h.stop && m.cpu.stop_reason==(h.fault==14 ? 2 : 3) && !step.retired &&
+              !step.events.empty() && step.events.front().kind==EventKind::Exception &&
+              step.events.front().vector==h.fault && step.events.front().error_code==h.page_error &&
+              m.written.size()==h.undelivered_write_bytes,"wrong pre-delivery stack fault or partial frame");
+        m.writes(step,step.events.front().writes_before,bus); return;
+    }
     check(m.cpu.pc==bios+h.stop && m.written.empty(),"BIOS helper terminal or memory footprint differs");
     if (h.fault) {
         auto event=ref.step();

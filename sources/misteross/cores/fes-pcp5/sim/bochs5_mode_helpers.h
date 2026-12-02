@@ -265,6 +265,77 @@ void client_near_control(Oracle &ref,Memory &bus,bool wide,bool big_stack,NearCl
     run_helper(ref,bus,h);
 }
 
+enum class FarCall { Thunk, SourcePage, SourceLimit, NotPresent, BadSelector, TargetLimit, StackLimit,
+                     FirstSlotPage, SecondSlotPage, DescriptorWrite, TypePriority, CallGate, DescriptorAlias };
+
+void protected_far_call(Oracle &ref,Memory &bus,bool wide,FarCall kind) {
+    const bool first=kind==FarCall::FirstSlotPage, second=kind==FarCall::SecondSlotPage;
+    const bool missing_stack=first || second || kind==FarCall::TypePriority;
+    const bool aliased=kind==FarCall::DescriptorAlias;
+    const bool stop_fault=missing_stack || kind==FarCall::StackLimit;
+    const unsigned size=wide ? 4 : 2;
+    const unsigned ss_base=aliased ? 0x5000 : stop_fault ? 0x20000 : 0x2baf0;
+    const unsigned sp=aliased ? 0xc0+2*size : first ? 0x1000+size-1 : second || kind==FarCall::TypePriority ? 0x1000+size : 0x754;
+    const unsigned stack_limit=kind==FarCall::StackLimit ? sp-2 : 0xffff;
+    auto h=client_stack_fixture(ss_base,stack_limit,true,sp);
+    auto put=[&](unsigned addr,Bytes bytes){h.initial_memory.push_back({addr,bytes});};
+    auto dword=[&](unsigned addr,unsigned n){put(addr,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    auto descriptor=[&](unsigned addr,unsigned b,unsigned l,unsigned access,unsigned flags){
+        put(addr,{uint8_t(l),uint8_t(l>>8),uint8_t(b),uint8_t(b>>8),uint8_t(b>>16),uint8_t(access),
+                  uint8_t(flags|((l>>16)&15)),uint8_t(b>>24)});
+    };
+    // CS=A4 base 10000000, SS=8C base 2BAF0, DS=AC. CALL 10001352
+    // through DS:5C070 enters C4:0012 (CS16, base 37010) with ESP=074C.
+    h.transfer[h.transfer.size()-6]=0x52; h.transfer[h.transfer.size()-5]=0x13;
+    const unsigned pointer=kind==FarCall::SourcePage || kind==FarCall::SourceLimit ? 0x5d000-size : 0x5c070;
+    const unsigned target=kind==FarCall::TargetLimit ? (wide ? 0x10012 : 0x370) : 0x12;
+    descriptor(0x50c0,0x37010,0x26f,kind==FarCall::NotPresent || kind==FarCall::TypePriority ? 0x1a : aliased ? 0x9b : 0x9a,0);
+    if (kind==FarCall::CallGate) put(0x50c0,{0,8,8,0,0,0x8c,0,0});
+    if (kind==FarCall::SourceLimit) descriptor(0x50a8,0x10000000,pointer+size,0x93,0x40);
+    dword(0xb000+4*0x5c,0x36067);
+    dword(0xb000+4*0x5d,0);
+    dword(0xa000+4*0x37,0x37067); // identity-map the captured thunk's page
+    dword(0x36000+(pointer&0xfff),target);
+    put(0x36000+((pointer&0xfff)+size),{uint8_t(kind==FarCall::BadSelector ? 0xf8 : 0xc4),0});
+    if (kind==FarCall::DescriptorWrite) dword(0xa000+4*5,0x5065); // RO LDT, CR0.WP=1
+    if (missing_stack) dword(0xa000+4*(first ? 0x21 : 0x20),0);
+    if (stop_fault) {
+        h.code.erase(h.code.begin()+5,h.code.begin()+10); // leave the RTL at the captured operand fault
+        put(0x40,Bytes(8,0)); put(0x68,Bytes(16,0));
+    }
+    Bytes client; if (!wide) client.push_back(0x66);
+    client.insert(client.end(),{0xff,0x1d,uint8_t(pointer),uint8_t(pointer>>8),uint8_t(pointer>>16),0});
+    const unsigned resume=0x1352+client.size();
+    client.insert(client.end(),{0xea,0,8,0,0,8,0});
+    put(0x34352,client);
+    put(0x37022,wide ? Bytes{0x66,0xcb} : Bytes{0xcb});
+    if (!aliased) { dword(ss_base+sp,0x00110901); dword(ss_base+sp+4,0xc4); }
+    h.stop=0x800;
+    if (kind==FarCall::CallGate) {
+        h.stop=0x10001352-bios; h.unsupported=true;
+    } else if (stop_fault) {
+        h.fault=kind==FarCall::StackLimit ? 12 : kind==FarCall::TypePriority ? 11 : 14;
+        h.page_error=kind==FarCall::TypePriority ? 0xc4 : h.fault==14 ? 2 : 0;
+        h.stop=0x10001352-bios; h.undelivered_write_bytes=second ? size : 0;
+    } else if (kind!=FarCall::Thunk && !aliased) {
+        h.delivered_vector=kind==FarCall::SourcePage || kind==FarCall::DescriptorWrite ? 14 :
+                           kind==FarCall::NotPresent ? 11 : 13;
+        h.handler_linear=bios+0x800;
+        if (kind==FarCall::SourcePage) {h.page_fault_ip=0x1352; h.fault_address=0x1005d000;}
+        if (kind==FarCall::DescriptorWrite) {
+            put(h.handler_linear,{0x0f,0x20,0xd0,0xf4}); h.stop+=3; // read CR2 after both stack writes
+        }
+    }
+    run_helper(ref,bus,h);
+    // The aliased frame overwrites the LDT entry after it was read. The
+    // already-checked target must still enter its original code and return.
+    if (kind==FarCall::Thunk || aliased) {
+        auto read=[&](unsigned addr){unsigned val=0; for(unsigned i=0;i<size;++i) val|=unsigned(bus.ram[addr+i])<<(8*i); return val;};
+        check(read(ss_base+sp-2*size)==resume && read(ss_base+sp-size)==0xa4 && (aliased || bus.ram[ss_base+sp]==1),
+              "far CALL changed the captured CS/return EIP frame or caller stack");
+    }
+}
+
 enum class MemTransferFault { None, Source, Stack, Both, Target };
 
 void protected_stack_operand(Oracle &ref,Memory &bus,bool call,MemTransferFault fault) {
@@ -823,6 +894,12 @@ void mode_controls(Oracle &ref,Memory &bus) {
             try { client_near_control(ref,bus,wide,big,form); }
             catch (...) { std::fprintf(stderr,"client near wide=%d big=%d form=%d\n",int(wide),int(big),int(form)); throw; }
         }
+    for (bool wide:{false,true}) for (FarCall form:{FarCall::Thunk,FarCall::SourcePage,FarCall::SourceLimit,
+            FarCall::NotPresent,FarCall::BadSelector,FarCall::TargetLimit,FarCall::StackLimit,FarCall::FirstSlotPage,
+            FarCall::SecondSlotPage,FarCall::DescriptorWrite,FarCall::TypePriority,FarCall::CallGate,FarCall::DescriptorAlias}) {
+        try { protected_far_call(ref,bus,wide,form); }
+        catch (...) { std::fprintf(stderr,"protected far call wide=%d form=%d\n",int(wide),int(form)); throw; }
+    }
     unsigned double_shifts=2;
     for (bool real:{false,true}) for (bool wide:{false,true}) for (bool right:{false,true}) for (bool cl:{false,true})
         for (unsigned count:{0u,1u,8u,15u,16u,17u,27u,31u,32u,33u,255u}) {
@@ -831,5 +908,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_far_calls\":26,\"double_shift_retirements\":%u}\n",double_shifts);
 }

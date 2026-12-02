@@ -27,7 +27,7 @@ module pcp5_descriptor (
 );
     // READ_RAW returns an unmodified descriptor for ID-independent gate and
     // task dispatch. Its caller applies the transfer-specific checks.
-    localparam [2:0] LOAD_DATA=0, LOAD_SS=1, DIRECT_CS=2, LOAD_LDT=3, LOAD_TR=4, READ_RAW=5;
+    localparam [2:0] LOAD_DATA=0, LOAD_SS=1, DIRECT_CS=2, LOAD_LDT=3, LOAD_TR=4, READ_RAW=5, CALL_TARGET=6, FINISH_CALL=7;
     typedef enum logic [2:0] {IDLE, CHECK_TABLE, READ_LOW, READ_HIGH, CHECK_TYPE, UPDATE} phase_t;
     phase_t phase;
     logic [2:0] op;
@@ -57,8 +57,8 @@ module pcp5_descriptor (
                                (conforming || (privilege<=dpl && sel[1:0]<=dpl));
             LOAD_SS: allowed=!system_descriptor && !code && access_byte[1] &&
                              privilege==dpl && sel[1:0]==privilege;
-            DIRECT_CS: allowed=!system_descriptor && code &&
-                               (conforming ? dpl<=privilege : dpl==privilege && sel[1:0]<=privilege);
+            DIRECT_CS,CALL_TARGET: allowed=system_descriptor ? op==CALL_TARGET :
+                               code && (conforming ? dpl<=privilege : dpl==privilege && sel[1:0]<=privilege);
             LOAD_LDT: allowed=system_descriptor && descriptor_type==2;
             LOAD_TR: allowed=system_descriptor && (descriptor_type==1 || descriptor_type==9);
             default: allowed=op==READ_RAW;
@@ -88,11 +88,14 @@ module pcp5_descriptor (
         else if (mem_valid && mem_ready && mem_fault) finish_fault(14,mem_fault_error);
         else case (phase)
             IDLE: if (start) begin
-                op<=operation; sel<=selector; privilege<=cpl; check_target<=check_offset; target<=target_offset;
+                // A same-ring direct far CALL pushes its return frame between
+                // checking the descriptor and checking EIP / marking it accessed.
+                op<=operation==FINISH_CALL ? DIRECT_CS : operation; sel<=selector; privilege<=cpl; check_target<=check_offset; target<=target_offset;
                 entry<=(selector[2] ? ldtr_base : gdtr_base)+{16'd0,offset};
                 table_ok<=(!selector[2] || ldtr_valid) && {16'd0,offset[15:3],3'b111}<=table_limit;
                 fault<=0; fault_vector<=0; fault_error<=0;
-                cache_valid<=0; cache_selector<=selector; phase<=CHECK_TABLE;
+                cache_valid<=0; cache_selector<=selector;
+                phase<=operation==FINISH_CALL ? CHECK_TYPE : CHECK_TABLE;
             end
             CHECK_TABLE: begin
                 if ((op==LOAD_LDT || op==LOAD_TR) && privilege!=0) finish_fault(13,0);
@@ -105,7 +108,7 @@ module pcp5_descriptor (
             READ_HIGH: if (mem_ready) begin high_q<=mem_rdata; phase<=CHECK_TYPE; end
             CHECK_TYPE: begin
                 if (!allowed) finish_fault(13,selector_error);
-                else if (op!=READ_RAW && !access_byte[7]) finish_fault(op==LOAD_SS ? 12 : 11,selector_error);
+                else if (op!=READ_RAW && !(op==CALL_TARGET && system_descriptor) && !access_byte[7]) finish_fault(op==LOAD_SS ? 12 : 11,selector_error);
                 else if (op==DIRECT_CS && check_target && target>expanded_limit) finish_fault(13,0);
                 else begin
                     cache_selector<=op==DIRECT_CS ? {sel[15:2],privilege} : sel;
