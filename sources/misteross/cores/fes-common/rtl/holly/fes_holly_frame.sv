@@ -45,6 +45,8 @@ module fes_holly_frame #(
     logic [19:0] counts [8];
     logic [5:0] tile_x, tile_y;
     logic [4:0] pixel_x,pixel_y;
+    logic [9:0] read_address;
+    logic read_pixel;
     typedef struct packed {
         logic [22:0] ol_base, ol_limit, isp_base, isp_limit, opb_init;
         logic [5:0] clip_x, clip_y;
@@ -134,8 +136,11 @@ module fes_holly_frame #(
     end
     assign outside_tile = (&x_below) || (&x_above) || (&y_below) || (&y_above);
 
-    assign tile_cmd_valid = !reset && (state inside {CLEAR_TILE, ISSUE, READ_PIXEL});
-    assign tile_cmd = state == ISSUE ? 2'd1 : state == READ_PIXEL ? 2'd2 : 2'd0;
+    // The tile RAM returns one pixel per clock. Retire the current pixel
+    // and issue its successor together, including across tile-row boundaries.
+    assign read_pixel = state == READ_PIXEL || (state == OUTPUT_PIXEL && !(&{pixel_y, pixel_x}));
+    assign tile_cmd_valid = !reset && ((state inside {CLEAR_TILE, ISSUE}) || read_pixel);
+    assign tile_cmd = state == ISSUE ? 2'd1 : read_pixel ? 2'd2 : 2'd0;
     assign frame_x = {tile_x[4:0], pixel_x};
     assign frame_y = {tile_y[3:0], pixel_y};
     assign frame_valid = state == OUTPUT_PIXEL && tile_pixel_valid;
@@ -144,7 +149,7 @@ module fes_holly_frame #(
     fes_holly_opaque #(.TEXTURES(1)) raster (
         .perspective_dividing,
         .clk, .reset, .dither(pending_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
-        .cmd_x(pixel_x), .cmd_y(pixel_y), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
+        .cmd_x(read_address[4:0]), .cmd_y(read_address[9:5]), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]),
         .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
@@ -210,6 +215,8 @@ module fes_holly_frame #(
                 continue_pending <= continuation;
             end
             if (strip_ready) counts[submit_context] <= counts[submit_context] + 20'(strip_size) - 2;
+            if (read_pixel && tile_cmd_ready)
+                read_address <= read_address + 10'd1;
             case (state)
                 COLLECT: if (frame_begin) begin
                     start_pending <= start;
@@ -223,6 +230,7 @@ module fes_holly_frame #(
                     if (clear_tile) state <= CLEAR_TILE;
                     else if (draw) state <= POSITION;
                     else begin
+                        read_address <= 0;
                         pixel_x <= 0;
                         pixel_y <= 0;
                         state <= READ_PIXEL;
@@ -240,7 +248,7 @@ module fes_holly_frame #(
                     pixel_x <= pixel_x + 1'b1;
                     if (&pixel_x)
                         pixel_y <= pixel_y + 1'b1;
-                    state <= (&pixel_x && &pixel_y) ? REGIONS : READ_PIXEL;
+                    if (&pixel_x && &pixel_y) state <= REGIONS;
                 end
                 default: state <= COLLECT;
             endcase

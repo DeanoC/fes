@@ -49,7 +49,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     wire fast_depth_pass = base_depth > pixel_depth ||
                            (depth_equal && base_depth == pixel_depth);
     wire fast_write = fast_pending && (!fast_visibility || fast_depth_pass);
-    assign cmd_ready = state == IDLE && !reset && (!fast_pending || fast_cmd);
+    assign cmd_ready = !reset && ((state == IDLE && (!fast_pending || fast_cmd)) ||
+                                  (state == READOUT && pixel_ready && cmd_op == READ_PIXEL));
     assign accepted = cmd_valid && cmd_ready;
     assign pixel_valid = state == READOUT && !reset;
     assign pixel_depth = tile_read[WIDTH-1:COLOR_WIDTH];
@@ -168,8 +169,12 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
                 DEPTH_TEST: state <= blend && depth_pass ? BLEND_PRODUCTS : IDLE;
                 BLEND_PRODUCTS: state <= BLEND_WRITE;
                 BLEND_WRITE: state <= IDLE;
-                READOUT: if (pixel_ready)
-                    state <= IDLE;
+                READOUT: if (pixel_ready) begin
+                    if (accepted)
+                        address <= {cmd_y, cmd_x};
+                    else
+                        state <= IDLE;
+                end
                 default: state <= IDLE;
             endcase
         end
