@@ -58,7 +58,10 @@ module pcp5_system_exec (
                            |to_code_end[31:4] ? 5'd16 : {1'b0,to_code_end[3:0]} + 5'd1;
     wire [4:0] fast_count = insn_count < code_room ? insn_count : code_room;
     wire [7:0] first_opcode = insn_bytes[7:0];
-    wire x87_opcode = first_opcode[7:3]==5'b11011 || first_opcode==8'h9b;
+    wire [7:0] cw_modrm = insn_bytes[23:16];
+    wire cw_prefix = fast_count >= 2 && insn_bytes[15:0] == 16'hd966 &&
+                     (fast_count == 2 || (cw_modrm[7:6] != 3 && (cw_modrm[5:3] inside {3'd5,3'd7})));
+    wire x87_opcode = first_opcode[7:3]==5'b11011 || first_opcode==8'h9b || cw_prefix;
     wire allow_fast_head = !bounded_x87 || x87_opcode || wide_operand_active;
     wire code_limit_fault = flat_active &&
                             (code_room == 0 || (allow_fast_head && insn_count != 0 && flat_need > code_room));

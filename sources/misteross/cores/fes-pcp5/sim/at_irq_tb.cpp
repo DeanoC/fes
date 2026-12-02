@@ -545,7 +545,7 @@ void bounded_x87(bool use_stack, bool fault) {
     m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,0,0});
     if (fault) {
         m.put(0x10110,{0xb8,0x23,1,0,0,0x0f,0x22,0xd0,0xbd,0xff,0xff,2,0});
-        if (use_stack) m.put(0x1011d,{0xd9,0x7d,0,0xf4}); // FNSTCW [EBP]
+        if (use_stack) m.put(0x1011d,{0x66,0xd9,0x7d,0,0xf4}); // FNSTCW [EBP]
         else m.put(0x1011d,{0xd9,0x35,0xf0,0xff,2,0,0xf4}); // FNSTENV writes fields through the DS limit
         m.put_dword(0x3fff0,0xa5c3d2e1);
         m.ram[0x3ffff]=0x4f;
@@ -559,12 +559,16 @@ void bounded_x87(bool use_stack, bool fault) {
         m.put(0x10110,{0x0f,0x20,0xc0,0x0c,8,0x0f,0x22,0xc0, // raise TS
                        0xdb,0xe3,0xd9,0x3d,0,0x20,1,0,       // FNINIT; FNSTCW
                        0xbb,0x71,0x43,0x28,0x16,              // integer operation returns to scalar
-                       0xd9,0xe8,0xd9,0x1d,4,0x20,1,0,0xf4}); // FLD1; FSTP; HLT
+                       0xd9,0xe8,0xd9,0x1d,4,0x20,1,0,        // FLD1; FSTP
+                       0xbd,0x0a,0x20,1,0,0x66,0xd9,0x6d,0xfe,// MOV EBP,1200Ah; FLDCW [EBP-2]
+                       0xba,0,0,0,0,0x66,0xd9,0x7d,0,0xf4}); // scalar MOV; FNSTCW [EBP]; HLT
+        m.put_dword(0x22008,0xa55a0b7f);
         m.until([&]{return m.cpu.pc==0x10400;});
         check(m.cpu.last_vector==7 && m.dword(0x16ff4)==0x118,
               "bounded FNINIT missed the original #NM resume address");
         m.until([&]{return bool(m.cpu.stopped);});
-        check(m.cpu.pc==0x1012d && m.cpu.stop_reason==1 && !(m.cpu.cr0&8) &&
+        check(m.cpu.pc==0x1013f && m.cpu.stop_reason==1 && !(m.cpu.cr0&8) &&
+              m.dword(0x22008)==0x0b7f0b7f &&
               m.reg(3)==0x16284371 && m.word(0x22000)==0x037f && m.dword(0x22004)==0x3f800000,
               "bounded x87 handoff lost the retry, scalar operation or FP state");
     }

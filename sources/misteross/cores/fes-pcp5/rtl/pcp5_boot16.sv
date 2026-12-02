@@ -261,6 +261,8 @@ module pcp5_boot16 (
     wire [7:0] op = bytes[7:0];
     wire lods=op==8'hac || op==8'had;
     wire [7:0] mr = bytes[15:8];
+    wire prefixed_d9 = prefix_count == 1 && prefix && op == 8'hd9;
+    wire prefixed_cw = prefixed_d9 && mr[7:6] != 3 && (mr[5:3] inside {3'd5,3'd7});
     // Segment and operand-size overrides can appear on either side of REP.
     wire rep_prefix=op==8'hf2 || op==8'hf3;
     wire [7:0] after_mr=bytes[23:16];
@@ -1443,6 +1445,7 @@ module pcp5_boot16 (
                      (mem_addr-ss_base)==32'hffff)
                 range_error=1;
         end
+        if (phase==RUN && bounded_x87 && prefixed_d9) length=3;
         valid=!reset && !stopped && !handoff && (phase!=RUN || insn_count>=length) &&
               (phase!=STRING_BOUNDARY || insn_count!=0);
         if (phase==RUN && user_privileged) supported=0;
@@ -1552,8 +1555,8 @@ module pcp5_boot16 (
             end
         end else if (valid && phase==RUN && protected_irq_enable && user_privileged) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
-        end else if (valid && phase==RUN && bounded_x87 && prefix_count==0 &&
-                     (op[7:3]==5'b11011 || op==8'h9b)) begin
+        end else if (valid && phase==RUN && bounded_x87 &&
+                     ((prefix_count==0 && (op[7:3]==5'b11011 || op==8'h9b)) || prefixed_cw)) begin
             handoff<=1; reclaimed<=0;
         end else if (valid && (!supported || memory_fault || range_error)) begin
             stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
