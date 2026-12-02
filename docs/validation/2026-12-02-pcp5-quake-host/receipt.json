@@ -207,6 +207,36 @@
           "ss": "008c 0002baf0 0000ffff 00409300",
           "esp": "00000770",
           "qmp_registers_sha256": "811da1aab54e80e9372415648f53beed3452b40e90fc005d41d012578da7cdc7"
+        },
+        {
+          "event": "jmp far m16:32 through FS:[0620]",
+          "file_offset_in_original_quake_exe": "0538",
+          "linear": "0002be28",
+          "cs": "0084",
+          "eip": "00000338",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409300",
+          "esp": "00000770",
+          "operand": "0002c110: 0xa8 0x10 0x00 0x00 0xa4 0x00",
+          "target": "00a4:000010a8",
+          "qmp_registers_sha256": "5ee67713aaccb114cc8e3d6df1f68e381f0a3c4b66bd29f7dd9c2a0773b87bad"
+        },
+        {
+          "event": "32-bit far return from a 16-bit thunk",
+          "file_offset_in_original_quake_exe": null,
+          "linear": "00037078",
+          "cs": "00c4",
+          "eip": "00000068",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409300",
+          "esp": "0000074c",
+          "operand": "0002c23c: 0x00001358 0x000000a4 0x00110901 0x000000c4",
+          "target": "00a4:00001358",
+          "qmp_registers_sha256": "62e0dac482c0a37dbbd84dfe5d7bfdca71dccb67d5b9a1d4b06c3ce8f43bc41d"
         }
       ],
       "idt_31h": {
@@ -215,7 +245,8 @@
         "high_dword": "0000ee00",
         "gate_type": "32-bit interrupt gate, DPL 3",
         "caller": "CPL 0, CS.D 0, SS.B 1"
-      }
+      },
+      "far_transfer_command_sha256": "9074713d37d39f0a3339a072c0895bc32be2b50bb7b5bb96af61ddb8823d2cd8"
     }
   },
   "p5_rtl": [
