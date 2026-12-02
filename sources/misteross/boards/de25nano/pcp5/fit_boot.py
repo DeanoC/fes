@@ -90,7 +90,7 @@ def stage(args, profile, replay):
 
     cpu = cpu_files(revision)
     engine = {name: read(RTL + name) for name in cpu}
-    core = {name: read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name) for name in fit.fp_sources(engine)}
+    core, fp_derivations = fit.native_fp_sources(engine, read)
     if "pcp5_page_map.sv" in cpu:
         for name in ("fes_i386_pkg.sv", "fes_i386_tlb.sv"):
             core[name] = read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name)
@@ -111,6 +111,8 @@ def stage(args, profile, replay):
         "driver_sha256": fit.sha(Path(__file__).read_bytes()), "fit_driver_sha256": fit.sha(Path(fit.__file__).read_bytes()),
         "machine_clock_hz": pc.model_clock(fit.MODEL)["hz"], "seed": args.seed, "hardware_acceptance": False,
     }
+    if fp_derivations:
+        record["derived_engine_sources"] = fp_derivations
     if profile == "bringup":
         clock = pc.model_clock(fit.MODEL)
         if fit.sha(read(clock["pll_ip"])) != clocks.BRINGUP["pll_ip_sha256"]:
@@ -120,7 +122,7 @@ def stage(args, profile, replay):
     build_id = fit.sha(json.dumps(record, sort_keys=True).encode())[:32]
     if replay:
         for key in record.keys() - {"driver_sha256", "fit_driver_sha256"}:
-            if replay[key] != record[key]:
+            if replay.get(key) != record[key]:
                 raise ValueError("boot replay input changed: " + key)
         build_id = replay["build_id"]
         if not re.fullmatch("[0-9a-f]{32}", build_id):

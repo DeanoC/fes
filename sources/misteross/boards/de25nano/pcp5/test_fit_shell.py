@@ -2,10 +2,27 @@
 import re
 import unittest
 
-from boards.de25nano.pcp5.fit_shell import HERE, MODULE, fixture, pc
+from boards.de25nano.pcp5.fit_shell import HERE, MODULE, fixture, native_fp_sources, pc, sha
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_native_quartus_trig_rom_changes_only_its_two_memory_hints(self):
+        root = MODULE.parents[1]
+        engine = {"pcp5_fp.sv": (MODULE / "cores/fes-pcp5/rtl/pcp5_fp.sv").read_bytes()}
+        files, derived = native_fp_sources(engine, lambda path: (root / path).read_bytes())
+        rom = "fes_x87_trans_rom.sv"
+        source = (MODULE / "cores/fes-common/rtl/i386" / rom).read_bytes()
+        old_hint, new_hint = b'ramstyle = "M10K"', b'ramstyle = "M20K"'
+        self.assertEqual(source.count(old_hint), 2)
+        self.assertEqual(files[rom], source.replace(old_hint, new_hint))
+        self.assertEqual(derived, {rom: {"source_sha256": sha(source), "derived_sha256": sha(files[rom]),
+                                         "m10k_to_m20k": 2}})
+        for name in files.keys() - {rom}:
+            self.assertEqual(files[name], (MODULE / "cores/fes-common/rtl/i386" / name).read_bytes())
+        older_files, older_derived = native_fp_sources({"pcp5_fp.sv": b""}, lambda path: (root / path).read_bytes())
+        self.assertNotIn(rom, older_files)
+        self.assertFalse(older_derived)
+
     def test_engine_arms_differ_only_by_constant_pair_selection(self):
         top = MODULE / "cores/fes-pcp5/rtl/pcp5_cached_exec.sv"
         core = {top.name: top.read_bytes()}

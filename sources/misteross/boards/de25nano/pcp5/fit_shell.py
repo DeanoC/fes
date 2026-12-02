@@ -31,10 +31,22 @@ FP = tuple("fes_x87_" + part + ".sv" for part in ("pkg", "fast", "slow", "core",
 FP_TRANS = tuple("fes_x87_" + part + ".sv" for part in ("trans_pkg", "trans_rom", "trans"))
 
 
-def fp_sources(engine):
+def native_fp_sources(engine, read):
+    names = FP
     if b"import fes_x87_trans_pkg::" in engine["pcp5_fp.sv"]:
-        return (*FP, *FP_TRANS)
-    return FP
+        names += FP_TRANS
+    files = {name: read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name) for name in names}
+    derived = {}
+    rom = "fes_x87_trans_rom.sv"
+    if rom in files:
+        # Native Quartus sources bypass the Cyclone V to Agilex RAM rewrite
+        # that the motherboard's Yosys netlist already receives.
+        source = files[rom]
+        staged, count = pc.fit.retarget_ram_attribute(source.decode())
+        files[rom] = staged.encode()
+        derived[rom] = {"source_sha256": sha(source), "derived_sha256": sha(files[rom]),
+                        "m10k_to_m20k": count}
+    return files, derived
 
 
 def sha(data):
@@ -272,18 +284,19 @@ def main():
         revision = json.loads(anchor.read_bytes())["motherboard_revision"]
         if not re.fullmatch("[0-9a-f]{40}", revision):
             raise ValueError("control receipt lacks a full Git revision")
-    core = {}
+    core, fp_derivations = {}, {}
     if args.arm in ("scalar", "paired"):
         engine = {name: (args.engine_dir / name).read_bytes() for name in ENGINE}
-        for name in fp_sources(engine):
-            core[name] = subprocess.check_output(["git", "show", revision + ":sources/misteross/cores/fes-common/rtl/i386/" + name],
-                                                 cwd=MODULE)
+        core, fp_derivations = native_fp_sources(
+            engine, lambda path: subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=MODULE))
         core.update(engine)
     boundary, declarations = fixture(args.arm, core)
     record = {"classification": CLASS, "motherboard_revision": revision, "seed": args.seed,
               "arm": args.arm, "engine_sources_sha256": {name: sha(data) for name, data in core.items()},
               "fixture_sha256": sha(boundary), "driver_sha256": sha(Path(__file__).read_bytes()),
               "machine_clock_hz": pc.model_clock(MODEL)["hz"], "hardware_acceptance": False}
+    if fp_derivations:
+        record["derived_engine_sources"] = fp_derivations
     # Give the generated endpoint its own non-product identity, even if a
     # diagnostic SOF is retained by Quartus. Never reuse a pc386 BUILD_ID.
     build_id = sha(json.dumps(record, sort_keys=True).encode())[:32]
