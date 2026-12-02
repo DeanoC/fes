@@ -88,7 +88,94 @@ void memory_alu(Oracle &ref,Memory &bus,unsigned width,unsigned fn,uint8_t segme
     } else check(m.cpu.stop_reason==1 && before.eip==end && operations.size()==index,"memory ALU missed terminal");
 }
 
+// The flat Quake client copies/can fill buffers above 64 KiB. Keep CS
+// based at the BIOS while the data segments span 4 GiB to exercise scalar.
+void protected_string(Oracle &ref,Memory &bus,bool store,unsigned width,bool df,
+                      bool repeated,bool overlap,bool zero,bool page_fault,bool limit_fault=false,bool flat_wrap=false) {
+    Example setup; install(bus,setup); bus.acks=0; bus.ports.clear();
+    auto put=[&](unsigned a,Bytes b) { std::copy(b.begin(),b.end(),bus.ram.data()+a); };
+    auto dword=[&](unsigned a,uint32_t n) { put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)}); };
+    put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+              0x66,0xea,0,2,0,0,8,0});
+    put(0x300,{31,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
+    put(0x4008,{0xff,0xff,0,0,0xf,0x9a,0x40,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    put(0x4018,{0xff,0xff,0,0,1,0x92,0xcf,0}); // full-size relocated data segment
+    put(0x6070,{0,4,8,0,0,0x8e,0,0});
+    put(0x6068,{0,4,8,0,0,0x8e,0,0});
+    // The handler records CR2, installs a present destination PTE, limits
+    // the remaining work to two elements, discards the error and restarts.
+    put(bios+0x400,{0x0f,0x20,0xd3,0xc7,5,0xc4,0xa0,0,0,0x67,0x10,3,0,
+                    0xb9,2,0,0,0,0x83,0xc4,4,0xcf});
+    if (limit_fault) put(bios+0x400,{0xbf,0,0,3,0,0xb9,2,0,0,0,0x83,0xc4,4,0xcf});
+    dword(0x9000,0xa067);
+    for (unsigned page:{0u,4u,6u,7u,0xau,0x20u,0x21u,0x30u,0xf0u}) dword(0xa000+4*page,page*4096+0x67);
+    dword(0xa000+4*0x31,0);
+    if (flat_wrap) {
+        dword(0x9ffc,0xb067); dword(0xbffc,0x38067);
+        dword(0xa000+4*0x2f,0x2f067); dword(0xa000+4*0x30,0x30067);
+    }
+    const uint32_t src=page_fault ? 0x20ffcu : zero ? 0xffffffffu : 0x2fffd;
+    const uint32_t dst=(limit_fault || flat_wrap) ? 0xffffffffu : page_fault ? 0x30ffcu : zero ? 0xffffffffu : overlap ? (df ? src-width : src+width) : 0x3fffd;
+    const unsigned count=flat_wrap ? 2 : limit_fault ? 0x10000 : page_fault ? 0x10001 : zero ? 0 : 5;
+    Bytes code={0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0};
+    auto imm=[&](unsigned reg,uint32_t n) { code.insert(code.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)}); };
+    imm(REG_ESP,0x7800);
+    if (limit_fault) { imm(REG_EAX,24); code.insert(code.end(),{0x8e,0xc0}); }
+    if (page_fault || flat_wrap) {
+        imm(REG_EAX,0x9000); code.insert(code.end(),{0x0f,0x22,0xd8});
+        imm(REG_EAX,0xe0010011); code.insert(code.end(),{0x0f,0x22,0xc0});
+    }
+    imm(REG_ESI,src); imm(REG_EDI,dst); imm(REG_ECX,count); imm(REG_EAX,0x75e941b3);
+    code.push_back(df ? 0xfd : 0xfc);
+    const unsigned ip=0x200+code.size();
+    if (width==2 && !df) code.push_back(0x66);
+    if (repeated) code.push_back(0xf3);
+    if (width==2 && df) code.push_back(0x66);
+    code.push_back(uint8_t((store ? 0xaa : 0xa4)+(width!=1)));
+    const unsigned next=0x200+code.size(); code.push_back(0xf4); put(bios+0x200,code);
+    ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+    auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
+    ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    Machine m(bus); bool entered=false,done=false;
+    while (!m.cpu.stopped) {
+        m.tick(setup);
+        if (m.cpu.pc==bios+0x400 && !entered) {
+            const auto before=ref.get_state(); const auto step=ref.step();
+            unsigned completed=page_fault ? 4u : 0u;
+            check((page_fault || limit_fault) && !m.cpu.retire_count && before.eip==ip && !step.retired &&
+                  step.events.size()==1 && step.events[0].kind==EventKind::Exception &&
+                  step.events[0].vector==(page_fault ? 14u : 13u) && m.reg(REG_ESI)==(store ? src : src+completed) &&
+                  m.reg(REG_EDI)==dst+completed && m.reg(REG_ECX)==0x10000 && m.reg(REG_ESP)==0x77f0 &&
+                  m.mem.ram[0x77f0]==(page_fault ? 2 : 0),"REP fault lost a completed element, full ECX or error frame");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state()); entered=true;
+        }
+        if (m.cpu.retire_count) {
+            const auto before=ref.get_state(); const auto step=ref.step();
+            check(step.retired && step.events.empty(),"protected string unexpectedly retired an exception");
+            if (before.eip==ip && before.seg[SEG_CS].selector==8) {
+                check(!done && (!(page_fault || limit_fault) || entered),"protected string retired before its fault retry"); done=true;
+            }
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+        }
+    }
+    check(done && entered==(page_fault || limit_fault) && m.cpu.pc==bios+next && m.cpu.stop_reason==1 && !m.acked &&
+          (!page_fault || m.reg(REG_EBX)==0x31000),"protected string missed its page-fault retry or final sentinel");
+}
+
 void stores_suite(Oracle &ref,Memory &bus) {
+    unsigned pm_cases=0;
+    for (bool store:{false,true}) {
+        for (unsigned width:{1u,2u,4u}) for (bool df:{false,true})
+            for (bool rep:{false,true}) {
+                protected_string(ref,bus,store,width,df,rep,!store && rep,false,false); ++pm_cases;
+            }
+        protected_string(ref,bus,store,4,false,true,false,true,false);
+        protected_string(ref,bus,store,4,false,true,false,false,true);
+        protected_string(ref,bus,store,4,false,true,false,false,false,true);
+        protected_string(ref,bus,store,4,false,true,false,false,false,false,true);
+        pm_cases+=4;
+    }
+
     AluCounts alu;
     unsigned stores=0,zero=0,wrap=0,faults=0,irq=0,protected_forms=0;
     for (unsigned w : {1u,2u,4u}) {
@@ -128,8 +215,9 @@ void stores_suite(Oracle &ref,Memory &bus) {
         }
     }
     check(alu.held>0,"memory ALU never encountered a stalled write");
-    std::printf("{\"status\":\"pass\",\"alu_memory_writes\":%u,\"read_only_compares\":%u,\"held_write_clocks\":%u,"
+    std::printf("{\"status\":\"pass\",\"protected_copy_fill_programs\":%u,\"partial_rep_page_faults\":2,\"cross_segment_faults\":2,\"flat_address_wraps\":2,"
+                "\"alu_memory_writes\":%u,\"read_only_compares\":%u,\"held_write_clocks\":%u,"
                 "\"alu_limit_faults\":%u,\"stos_forms\":%u,\"zero_count\":%u,\"index_wrap\":%u,\"segment_faults\":%u,"
                 "\"interrupt_restarts\":%u,\"protected_stos_regressions\":%u}\n",
-                alu.stores,alu.compares,alu.held,alu.faults,stores,zero,wrap,faults,irq,protected_forms);
+                pm_cases,alu.stores,alu.compares,alu.held,alu.faults,stores,zero,wrap,faults,irq,protected_forms);
 }
