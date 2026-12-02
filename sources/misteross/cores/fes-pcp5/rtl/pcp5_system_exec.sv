@@ -75,6 +75,7 @@ module pcp5_system_exec (
     wire memory_stack_head = !operand_prefix && opcode==8'hff && memory_mode &&
                              (second_opcode_byte[5:3] inside {3'd2,3'd6});
     wire far_jump_head = opcode==8'hff && memory_mode && second_opcode_byte[5:3]==5;
+    wire segment_stack_head = opcode[7:5]==0 && opcode[2:1]==3 && opcode!=8'h0f;
     wire divide_head = !operand_prefix && opcode==8'hf7 && second_opcode_byte[5:4]==3;
     wire immediate_multiply_head = !operand_prefix && (opcode inside {8'h69,8'h6b});
     wire modrm_multiply_head = !operand_prefix &&
@@ -91,12 +92,14 @@ module pcp5_system_exec (
                                  (!operand_prefix && second_opcode_byte==8'h66 &&
                                   insn_count>=3 && is_buffer_string_opcode(insn_bytes[23:16])));
     wire system_head = (insn_count >= opcode_count &&
-                        (string_head || immediate_multiply_head || (opcode[7:2] inside {6'h39,6'h3b}) ||
+                        (string_head || segment_stack_head || immediate_multiply_head ||
+                         (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h64,8'h65,8'h8c,8'h8e,8'hca,8'hcb,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
                        (insn_count > opcode_count && (memory_alu_head || memory_stack_head || far_jump_head ||
                         divide_head || modrm_multiply_head || double_shift_head || repeated_string_head ||
                         (opcode == 8'h0f &&
-                         (second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23}))));
+                         (second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23,
+                                                     8'ha0,8'ha1,8'ha8,8'ha9}))));
     logic stopped_system_head;
     always_ff @(posedge clk) begin
         if (reset || !flat_active) stopped_system_head <= 0;

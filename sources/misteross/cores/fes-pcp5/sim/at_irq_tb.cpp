@@ -419,6 +419,23 @@ void protected_far_transfer_side_exit() {
           "protected far transfers lost a target, operand size or stack adjustment");
 }
 
+void protected_segment_stack_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{31,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0,
+                 0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,1,0,0x1e,0x07,              // ESP; PUSH DS; POP ES
+                 0xb8,24,0,0,0,0x8e,0xe8,0x0f,0xa8,0x0f,0xa1, // GS; PUSH GS; POP FS
+                 0x8c,0xe3,0x66,0x06,0x66,0x1f,0xf4});  // MOV EBX,FS; PUSH ES; POP DS; HLT
+    m.put_dword(0x16ffc,0xa5c3d2e1);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x123 && m.cpu.stop_reason==1 && m.reg(3)==24 && m.reg(4)==0x17000 &&
+          m.dword(0x16ffc)==0x00100018,
+          "protected segment stack side exit lost a selector or stack slot");
+}
+
 void protected_debug_registers() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -743,6 +760,7 @@ int main() {
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
         protected_debug_registers(); protected_multiply_side_exit(); protected_double_shift_side_exit();
         protected_memory_divide_side_exit(); protected_far_transfer_side_exit();
+        protected_segment_stack_side_exit();
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
