@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from scripts import verilator_config
+
 BOARD = Path(__file__).resolve().parents[1] / "boards/de25nano"
 TOOLS = shutil.which("verilator") and shutil.which("c++")
 
@@ -65,7 +67,8 @@ class MachineSimulationTests(unittest.TestCase):
             video.write_bytes(source.replace(before, b"reg [10:0] horizontal = 0;"))
             result = subprocess.run([
                 "verilator", "--lint-only", "-Wall", "-Wno-WIDTHEXPAND", "-Wno-DECLFILENAME",
-                "--timescale-override", "1ns/1ps", str(pcxt / "sim/cpu.vlt"), str(board / "video.vlt"),
+                "--timescale-override", "1ns/1ps", verilator_config.config("verilator", pcxt / "sim/cpu.vlt", Path(tmp)),
+                verilator_config.config("verilator", board / "video.vlt", Path(tmp)),
                 "--top-module", "video_top", "-I" + str(common / "generated"),
                 str(common / "rtl/coleco_video_dpram.v"), str(common / "rtl/fes_video_part_direct.v"),
                 str(common / "rtl/fes_video_part_scanlines.v"), str(video),

@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import verilator_config as lint
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (
@@ -289,8 +290,8 @@ def main():
         top = 'pcxt_cpu_clock_bridge' if suite == 'clock-bridge' else 'pcxt_speaker' if suite in ('speaker100', 'speaker50') else 'cpu_top' if suite == 'cpu-timing' else 'system_top' if suite in ('system', 'system-mda', 'system-board50', 'system-board50-mda') else 'video_top' if suite in ('video', 'video-mda') else 'pcxt_xt_keyboard' if suite == 'keyboard' else 'motherboard_top' if suite == 'dma' else suite.replace('-', '_') + '_top'
         subprocess.run([args.verilator, '--cc', '--exe', '--build', '-Wall',
                         *(['--timescale-override', '1ns/1ps',
-                           str(ROOT / 'cores/fes-pcxt/sim/cpu.vlt')] if suite != 'isa' else []),
-                        *([str(ROOT / 'cores/fes-pcxt/sim/chipset.vlt')] if suite in ('motherboard', 'dma', 'machine', 'display-machine', 'video-machine', 'memory-machine', 'system', 'system-mda', 'system-board50', 'system-board50-mda') else []),
+                           lint.config(args.verilator, ROOT / 'cores/fes-pcxt/sim/cpu.vlt', build)] if suite != 'isa' else []),
+                        *([lint.config(args.verilator, ROOT / 'cores/fes-pcxt/sim/chipset.vlt', build)] if suite in ('motherboard', 'dma', 'machine', 'display-machine', 'video-machine', 'memory-machine', 'system', 'system-mda', 'system-board50', 'system-board50-mda') else []),
                         *('-I' + str(vendor_dir(name)) for name in CHIP_VENDORS),
                         *(["-GMDA=1'b1"] if suite in ('video-mda', 'system-mda', 'system-board50-mda') else []),
                         *(["-GSCANLINES=1'b1"] if suite in ('system-mda', 'system-board50-mda') else []),
