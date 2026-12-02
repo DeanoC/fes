@@ -1622,10 +1622,15 @@ core.
 ### DE10-Nano MiSTer Game Boy Advance
 
 The experimental `mister-gba-v1` profile admits the pinned upstream
-`GBA_20260530.rbf` and an unbound 32 KiB diagnostic with a valid GBA header
-checksum. The stock core's cartridge slot reads from the reserved HPS DDR
+`GBA_20260530.rbf`, unbound 32 KiB diagnostics, and 8 MiB library cartridges
+with an SRAM signature and a valid GBA header checksum. The stock core's cartridge slot reads from the reserved HPS DDR
 window at physical address `0x300c0000`. After MENU is retired, the runtime
 stages the exact ROM with a short window grant and revokes it to write back
 the CPU caches. Only then does the driver end the file transfer and release
 reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
-Cartridge saves, external BIOS and retail ROM sizes are outside this trial.
+A bound SRAM cartridge checks the ROM digest and restores its 32 KiB save
+through the stock virtual SD commands while reset is held. The core asks
+for its entire 257-sector restore range, so the runtime pads the transfer
+with erased bytes beyond SRAM. Stop publishes the 64 SRAM sectors under
+the same game and ROM identity before replacing the core with MENU.
+External BIOS, Flash and EEPROM remain outside this profile.

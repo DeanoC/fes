@@ -4239,10 +4239,10 @@ uses the explicit stream transport. The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
-8192..1048576 bytes for PC Engine HuCards, and exactly 32768 bytes for the
-volatile Game Boy Advance diagnostic. Game Boy,
-SNES, NES, and PC Engine library launches bind the ROM digest and game ID
-for persistent cartridge or console backup memory.
+8192..1048576 bytes for PC Engine HuCards. Game Boy Advance streams accept
+an unbound 32 KiB diagnostic or an 8 MiB library cartridge with SRAM.
+Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
+the ROM digest and game ID for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
 CLI and its host development endpoint retain their original 16 KiB limit.

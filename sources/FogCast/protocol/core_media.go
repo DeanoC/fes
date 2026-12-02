@@ -58,7 +58,7 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 			minimum = 32 << 10
 		}
 		if descriptor.Target.ProgrammingProfile == "mister-gba-v1" {
-			minimum = 32 << 10
+			minimum = GbaDiagnosticROMBytes
 		}
 		if descriptor.Target.ProgrammingProfile == "mister-pce-v1" {
 			minimum = 8 << 10

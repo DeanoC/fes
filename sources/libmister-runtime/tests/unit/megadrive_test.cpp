@@ -171,13 +171,58 @@ void TestGbaDdrDownload()
 		return {};
 	};
 	wire.requests.clear();
-	assert(!driver.LoadGba(rom, stage, 100).ok());
+	assert(!driver.LoadGba(rom, stage, nullptr, 100).ok());
 	assert(!staged && wire.requests.empty());
 	rom[0xbd] = 0x51;
-	assert(driver.LoadGba(rom, stage, 100).ok());
+	assert(driver.LoadGba(rom, stage, nullptr, 100).ok());
 	assert(staged && wire.requests.size() == 6);
 	assert((wire.requests[4] == std::vector<std::uint16_t>{0x53, 0}));
 	assert(wire.requests[5][0] == 0x1e && wire.requests[5][1] == 0x8000);
+}
+
+void TestGbaSram()
+{
+	using Words = std::vector<std::uint16_t>;
+	Wire wire;
+	wire.core_name = "GBA;";
+	wire.ram.resize(257 * 256);
+	MisterCartridgeDriver driver(wire, MisterCartridge::gba);
+	assert(driver.Identify({}, 100).error.ok());
+	wire.requests.clear();
+	std::vector<std::uint8_t> rom(kGbaRetailRomBytes);
+	rom[0xb2] = 0x96;
+	rom[0xbd] = 0x51;
+	std::vector<std::uint8_t> backup(kGbaBackupBytes, 0x34);
+	backup[1] = 0x12;
+	bool staged = false;
+	auto stage = [&]() -> Error {
+		staged = true;
+		assert(wire.requests.back() == Words({0x53, 0xff, 0, 128}));
+		return {};
+	};
+	assert(!driver.LoadGba(rom, stage, nullptr, 100).ok());
+	assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
+	const std::string sram = "SRAM_V112";
+	std::copy(sram.begin(), sram.end(), rom.begin() + 0x200);
+	const std::string flash = "FLASH1M_V";
+	std::copy(flash.begin(), flash.end(), rom.begin() + 0x300);
+	assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
+	assert(!staged && wire.requests.empty());
+	std::fill_n(rom.begin() + 0x300, flash.size(), 0);
+	assert(driver.LoadGba(rom, stage, &backup, 100).ok());
+	assert(staged && wire.sector == 257);
+	assert(wire.requests[4] == Words({0x53, 0}));
+	assert(wire.requests[5] == Words({0x1d, 32768, 0, 0, 0}));
+	assert(wire.requests[6] == Words({0x1c, 1}));
+	assert(wire.requests[7][0] == 0x1e && wire.requests[7][1] == 0x9001);
+	assert(wire.requests.back()[0] == 0x1e && wire.requests.back()[1] == 0x8000);
+	assert(wire.ram.front() == 0x1234 && wire.ram[kGbaBackupBytes / 2 - 1] == 0x3434);
+	assert(wire.ram[kGbaBackupBytes / 2] == 0xffff && wire.ram.back() == 0xffff);
+	std::vector<std::uint8_t> read;
+	const auto start = wire.requests.size();
+	assert(driver.ReadBackup(&read, 100).ok());
+	assert(wire.requests[start][0] == 0x1e && wire.requests[start][1] == 0xa000);
+	assert(wire.sector == kGbaBackupBytes / 512 && read == backup);
 }
 
 void TestMegaCdLeadIn()
@@ -379,6 +424,7 @@ int main()
 	TestPceRawDisc();
 	TestMegaCdLeadIn();
 	TestGbaDdrDownload();
+	TestGbaSram();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;
