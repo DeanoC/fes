@@ -497,7 +497,8 @@ void mixed_monitor_stack(Oracle &ref,Memory &bus) {
 
 // CWSDPMI enters a user task via a hardware TSS, then calls a 32-bit
 // interrupt gate from its 16-bit client stub with an SS.B=1 stack.
-void user_task_gate(Oracle &ref,Memory &bus) {
+void user_task_gate(Oracle &ref,Memory &bus,unsigned scenario) {
+    const uint32_t entry_flags=scenario==1 ? 0x202 : 0x3202;
     std::fill_n(bus.ram.data(),bus.ram.size(),0);
     auto put=[&](unsigned address,std::initializer_list<uint8_t> bytes) {
         std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address);
@@ -527,10 +528,15 @@ void user_task_gate(Oracle &ref,Memory &bus) {
     put(0x1068,{0,0x72,0x3b,0,0,0x8e,0,0});
     put(0x1070,{0,0x71,0x3b,0,0,0x8e,0,0}); // page fault on same user stack
     dword(0x201c,0x9000); dword(0x301c,0x9000);
-    dword(0x3020,0x5000); dword(0x3024,0x3202); dword(0x3038,0x6800);
+    dword(0x3020,0x5000); dword(0x3024,entry_flags); dword(0x3038,0x6800);
     dword(0x3048,0x33); dword(0x304c,0x0f); dword(0x3050,0x33);
     dword(0x3054,0x33); dword(0x3060,0x28);
     put(0x5000,{0xcd,0x31,0xa1,0,0x80,0x0f,0x22,0xd8,0x0f,0x00,0xd0,0xea,0,0,0x18,0}); // INT31; MOV AX,[8000]; JMP TSS A
+    // Each test fault is repaired by advancing the saved EIP three bytes.
+    // Pad shorter privileged instructions so the same handler can resume.
+    if (scenario==1) put(0x5005,{0xfa,0x90,0x90,0xfb,0x90,0x90}); // CLI/STI, CPL3 > IOPL
+    if (scenario==2) put(0x5005,{0xf4,0x90,0x90,0x0f,0x06,0x90}); // HLT, CLTS
+    if (scenario==3) put(0x5005,{0x0f,0x23,0xc0,0x0f,0x00,0xd8}); // MOV DR0,EAX; LTR AX
     put(0x7000,{0x43,0x66,0xcf}); // INC BX; IRETD
     // Add 3 to the saved EIP to skip the faulting test read and remove #PF error.
     put(0x7100,{0x67,0x83,0x44,0x24,4,3,0x66,0x83,0xc4,4,0x66,0xcf});
@@ -572,7 +578,7 @@ void user_task_gate(Oracle &ref,Memory &bus) {
             }
         };
         if (after.eip==0x5000 && m.cpu.cs==15) {
-            check(after.seg[SEG_SS].selector==0x33 && m.reg(REG_ESP)==0x6800 && m.cpu.eflags==0x3202,
+            check(after.seg[SEG_SS].selector==0x33 && m.reg(REG_ESP)==0x6800 && m.cpu.eflags==entry_flags,
                   "user TSS did not select LDT code or incoming user stack");
             memory_matches(0x51d,1); memory_matches(0x525,1); memory_matches(0x400d,1);
             ++entered;
@@ -584,7 +590,7 @@ void user_task_gate(Oracle &ref,Memory &bus) {
             ++gates;
         }
         if (after.eip==0x5002 && m.cpu.cs==15 && before.eip==0x7001) {
-            check(m.reg(REG_ESP)==0x6800 && m.reg(REG_EBX)==1 && m.cpu.eflags==0x3202,
+            check(m.reg(REG_ESP)==0x6800 && m.reg(REG_EBX)==1 && m.cpu.eflags==(scenario==1 ? 2u : entry_flags),
                   "IRETD did not restore user task after software interrupt");
             ++returned;
         }
@@ -635,7 +641,7 @@ void protected_extension(Oracle &ref, Memory &bus, bool limit_fault) {
 void mode_controls(Oracle &ref,Memory &bus) {
     protected_extension(ref,bus,false);
     protected_extension(ref,bus,true);
-    user_task_gate(ref,bus);
+    for (unsigned scenario=0;scenario<4;++scenario) user_task_gate(ref,bus,scenario);
     mixed_monitor_stack(ref,bus);
     HelperCase h;
     const unsigned gdt=0x4000,ldt=0x5100;
@@ -825,5 +831,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":2,\"user_interrupt_gates\":1,\"user_page_faults\":1,\"user_privilege_faults\":2,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"double_shift_retirements\":%u}\n",double_shifts);
 }
