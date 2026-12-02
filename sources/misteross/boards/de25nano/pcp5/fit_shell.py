@@ -197,9 +197,13 @@ def fit_prepared(output, quartus_root):
     hps = combined.load(inner / "hps/build.py", "pcp5_selected_hps")
     display = combined.load(inner / "display/build.py", "pcp5_selected_display")
     tool, version = hps.BOARD_BUILD.locate_quartus(quartus_root)
-    pc.board.generate(pc, output, scanout, combined, hps, display, tool, version)
-    hps.compile_project(directory, tool)
-    pc.board.verify(pc, output, scanout, hps, display)
+    from boards.de25nano.pcp5 import clocks
+    with clocks.select(pc, record.get("clock_profile", "performance")) as clock:
+        if record["machine_clock_hz"] != clock["hz"]:
+            raise ValueError("prepared clock differs from selected PLL")
+        pc.board.generate(pc, output, scanout, combined, hps, display, tool, version)
+        hps.compile_project(directory, tool)
+        pc.board.verify(pc, output, scanout, hps, display)
     record.update(fitted_qsf_sha256=sha((project / "golden_top.qsf").read_bytes()),
                   quartus=version, resources=resources(project), timing=timing(project),
                   fit_summary_sha256=sha((project / "output_files/golden_top.fit.summary").read_bytes()))

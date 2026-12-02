@@ -1,13 +1,30 @@
 """The executable fit and Verilator use the same board and CPU connections."""
+from fractions import Fraction
 import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
 
-from boards.de25nano.pcp5 import fit_boot as boot, fit_shell as fit, lean
+from boards.de25nano.pcp5 import clocks, fit_boot as boot, fit_shell as fit, lean
 
 
 class BootTests(unittest.TestCase):
+    def test_bringup_uses_the_reviewed_pll_and_real_time_at_rates(self):
+        pc = boot.pc
+        perf = pc.model_clock(boot.fit.MODEL)
+        with clocks.select(pc, 'bringup') as slow:
+            time_bases = pc.guest_rates(boot.fit.MODEL)
+            self.assertEqual(slow['hz'], 61437908)
+            self.assertEqual(fit.sha((boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()), clocks.BRINGUP['pll_ip_sha256'])
+            self.assertEqual(slow['pll_parameters']['gui_output_clock_frequency0'], '61.437908')
+            self.assertEqual(slow['pll_parameters']['gui_output_clock_frequency1'], perf['pll_parameters']['gui_output_clock_frequency1'])
+            self.assertEqual(slow['parent_sha256'], clocks.BRINGUP['parent_sha256'])
+            for name, rate in pc.sealer.GUEST_RATES.items():
+                ratio = Fraction(time_bases[name+'_N'], time_bases[name+'_D'])
+                self.assertEqual(ratio * slow['clock'], pc.VCO / pc.CLOCKS.AUDIO_C / 256 if name=='AUDIO' else rate)
+            self.assertEqual(time_bases['ATA_RESET_CLOCKS'], 615)
+        self.assertEqual(pc.model_clock(boot.fit.MODEL), perf)
+
     def test_sim_and_physical_motherboard_equivalence(self):
         path = fit.MODULE / "cores/fes-pcp5/sim/at_system.py"
         spec = importlib.util.spec_from_file_location("pcp5_fit_sim_comparison", path)

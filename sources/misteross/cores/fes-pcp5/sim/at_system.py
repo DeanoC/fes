@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(CORE))
 import at_machine
 from boards.de25nano.pc386 import build, sim as board
-from boards.de25nano.pcp5 import lean
+from boards.de25nano.pcp5 import clocks, lean
 
 sim = board.sim
 
@@ -42,6 +42,7 @@ def main():
     parser.add_argument('--build-only', action='store_true')
     parser.add_argument('--download', action='store_true', help='provision the locked firmware/disk if missing')
     parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--clock', choices=clocks.PROFILES, default='performance', help='machine PLL and AT device rates')
     args = parser.parse_args()
     sim.OUTPUT = ROOT / 'build/sim/fes-pcp5'
     rom = ROOT / 'build/firmware/pc386/pc386-rom.hex'
@@ -49,7 +50,8 @@ def main():
         sim.firmware.write_rom_hex(sim.firmware.images(args.download,args.jobs))
     build.sealer.check_rom(ROOT)
     selected = sources(sim.OUTPUT/'machine-src/rtl')
-    parameters = {**build.machine_parameters('486dx'), 'ROM_HEX': f'"{rom}"', 'I486': "1'b1"}
+    with clocks.select(build, args.clock) as selected_clock:
+        parameters = {**build.machine_parameters('486dx'), 'ROM_HEX': f'"{rom}"', 'I486': "1'b1"}
     # Empty optional debug outputs are intentional on this simulation top.
     sim.verilate(os.environ.get('VERILATOR','verilator'), 'machine', 'pc386_de25_sim', selected,
                  sim.CORE/'sim/system_tb.cpp', [], args.jobs, parameters,
@@ -59,7 +61,7 @@ def main():
     if args.build_only:
         return 0
     disk = args.disk.resolve() if args.disk else sim.freedos.image(args.download,args.jobs)
-    command = [sim.OUTPUT/'machine/obj/Vpc386_system','--disk',disk,'--clock-hz','111904762']
+    command = [sim.OUTPUT/'machine/obj/Vpc386_system','--disk',disk,'--clock-hz',str(selected_clock['hz'])]
     return subprocess.call(command, cwd=ROOT)
 
 

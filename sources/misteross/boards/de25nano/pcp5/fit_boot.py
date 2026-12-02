@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
-from boards.de25nano.pcp5 import fit_shell as fit  # noqa: E402
+from boards.de25nano.pcp5 import clocks, fit_shell as fit  # noqa: E402
 
 pc = fit.pc
 ROOT = pc.MISTEROSS + "cores/fes-pcp5/"
@@ -56,7 +56,17 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=2)
     parser.add_argument("--replay", type=Path, help="reuse the embedded ID of an earlier boot diagnostic and verify its hardware")
+    parser.add_argument("--clock", choices=clocks.PROFILES, help="machine PLL profile; defaults to the replay profile or performance")
     args = parser.parse_args()
+    replay = json.loads(args.replay.read_bytes()) if args.replay else None
+    profile = args.clock or (replay or {}).get("clock_profile", "performance")
+    if replay and profile != replay.get("clock_profile", "performance"):
+        parser.error("clock profile differs from the replay")
+    with clocks.select(pc, profile):
+        stage(args, profile, replay)
+
+
+def stage(args, profile, replay):
     revision = subprocess.check_output(["git", "rev-parse", "--verify", args.revision + "^{commit}"],
                                        cwd=fit.MODULE, text=True).strip()
     if not re.fullmatch("[0-9a-f]{40}", revision):
@@ -88,10 +98,14 @@ def main():
         "driver_sha256": fit.sha(Path(__file__).read_bytes()), "fit_driver_sha256": fit.sha(Path(fit.__file__).read_bytes()),
         "machine_clock_hz": pc.model_clock(fit.MODEL)["hz"], "seed": args.seed, "hardware_acceptance": False,
     }
+    if profile == "bringup":
+        clock = pc.model_clock(fit.MODEL)
+        if fit.sha(read(clock["pll_ip"])) != clocks.BRINGUP["pll_ip_sha256"]:
+            raise ValueError("selected bring-up PLL IP differs from its reviewed bytes")
+        record.update(clock_profile=profile, pll_ip_sha256=clocks.BRINGUP["pll_ip_sha256"],
+                      parent_sha256=clock["parent_sha256"], guest_rates=pc.guest_rates(fit.MODEL))
     build_id = fit.sha(json.dumps(record, sort_keys=True).encode())[:32]
-    replay = None
-    if args.replay:
-        replay = json.loads(args.replay.read_bytes())
+    if replay:
         for key in record.keys() - {"driver_sha256", "fit_driver_sha256"}:
             if replay[key] != record[key]:
                 raise ValueError("boot replay input changed: " + key)
