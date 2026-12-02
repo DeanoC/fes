@@ -1338,6 +1338,60 @@
       "memory-phase-profile/observer.so": "6af2185d5fff0236b5b818a08ba09504c4283f7f3dafd318439584ff66a3f081",
       "memory-phase-profile/warm-ram.cpp": "100ed9e73c8dc3cb49cf5cee1324cd48ea66e47c9fe66c4290bdb6d3df17dc83",
       "memory-phase-profile/ram-run.log": "0b55865dfd945393438e7da69918618006ebbb2034c82f87166343a4510368e7"
+    },
+    "repeat_with_line_locality": {
+      "guest": {
+        "frames": 969,
+        "seconds": 53.0,
+        "fps": 18.3,
+        "mode": "320x200",
+        "sound": "SB2 DMA1 11025 Hz"
+      },
+      "game_context": {
+        "cs": "00a4",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "cpl": 0,
+        "cs_base": "10000000",
+        "cs_limit": "00efffff",
+        "iopl": 3
+      },
+      "loud_windows": 490,
+      "interior_windows": 511,
+      "counters": {
+        "gates": 971,
+        "original": 2539570948,
+        "with_data": 1269784476,
+        "ram_ins": 1269784476,
+        "video_ins": 194000,
+        "other_ins": 0,
+        "ram_read": 943655088,
+        "ram_write": 392371637,
+        "video_read": 0,
+        "video_write": 15520000,
+        "ram_read_lines": 945486755,
+        "ram_write_lines": 392914030,
+        "ram_read_hits": 903501840,
+        "ram_write_hits": 257072389,
+        "ram_bytes_read": 3218998128,
+        "ram_bytes_written": 1397930965,
+        "vga_bytes_written": 62080000
+      },
+      "read_line_hit_fraction": 0.9555943911662729,
+      "assumptions": "A cold 1,024-entry direct-mapped physical tag array with 16-byte lines models read allocation and write-no-allocation. Ordinary RAM callbacks in original game text drive it. It does not model other code, DMA, tag-port collisions, or bus clocks.",
+      "postscore_recovery": "After the score, the console received uit followed by pending y. A separate ordinary guest Backspace/quit/Enter/y sequence recovered EXIT; the complete gate interval and guest score preceded recovery.",
+      "sha256": {
+        "ring0-ram-locality/result.json": "4fd48586a7ea9498f527fa2f0587cd65f89f2411c9b697993fe580f3db81667d",
+        "ring0-ram-locality/command.json": "e4b5c432ac01827616feab2da575fc66b84cbbd939a5c32b707a2ce5126cc731",
+        "ring0-ram-locality/memory.txt": "1b8f1e2758080c2d48ff6e43b6c65d7970af262f794456871299e817fa57027c",
+        "ring0-ram-locality/frames.txt": "41006e11d942d5aa4ed0558f34cbb215440637773bd59c7101e48f1c4581768f",
+        "ring0-ram-locality/console-recovery.json": "a97ec78d2346d880db90f4e98575f57ba1d1e1460f3f44b4170239d944574c4f",
+        "ring0-ram-locality/after-quit-attempt.ppm": "8c179405c2a933ec713569b13e7e1dab6c9f2813043564e962c9360680baf20b",
+        "ring0-ram-locality/qconsole.log": "3ad606843f0f5d340051d5ee6711af9234c48d3ee35c915ab81079fa7e457a34",
+        "memory-locality-profile/observer.c": "d4783f6fb1dca492fb810fd8179eee548aec4902fffbb72f80afef2457f457f1",
+        "memory-locality-profile/observer.so": "3e6d7d798588179f5c104cbe0102c6824bb8e2264fc9fd8daf599ac4bf249292"
+      }
     }
   }
 }
