@@ -143,7 +143,7 @@ module pcp5_boot16 (
         .iret_wide(protected_iret_wide),
         .ready(gate_ready),.done(gate_done),.fault(gate_fault),.unsupported(gate_unsupported),
         .vector(int_vector),.software(!hardware_interrupt && !processor_exception),.external_event(hardware_interrupt),
-        .push_error(page_exception),.error_code({28'd0,exception_code}),.cpl(current_cpl),
+        .fault_event(processor_exception),.push_error(page_exception),.error_code({28'd0,exception_code}),.cpl(current_cpl),
         .eip(pending_ip),.esp(data_a),.eflags,.cs,
         .ss_base,.ss_limit,.ss_big(ss_ar[14]),.ss_expand_down(ss_ar[2]),
         .idtr_base(idt_base),.gdtr_base(gdt_base),.ldtr_base(ldt_base),.ldtr_limit(ldt_limit),
@@ -666,7 +666,8 @@ module pcp5_boot16 (
                     rhs=op==8'h83 ? {{24{following_imm[7]}},following_imm[7:0]} : following_imm;
                 end else rhs=source(data_a,byte_mode,field[2],wide);
             end else if (divide) begin
-                supported=!cr0[0] && !code32; byte_mode=!op[0];
+                supported=(!cr0[0] && !code32) || (cr0[0] && wide && op==8'hf7 && mr[7:6]==3);
+                byte_mode=!op[0];
                 length=length+1+(mr[7:6]==3 ? 5'd0 : 5'(disp_len));
             end else if (multiply) begin
                 byte_mode=op==8'hf6;
@@ -1040,6 +1041,7 @@ module pcp5_boot16 (
         end
         DIV_REMAINDER: begin
             reg_we=1; write_reg=2; write_data=merge(data_a,saved,0,0,mem_alu_wide);
+            if (eflags[16]) begin flag_we=1; flags[16]=0; end // successful #DE retry
         end
         PTR_SELECTOR,PTR_OFFSET: begin
             mem_valid=1; mem_addr=pending_addr; mem_be=phase==PTR_OFFSET && pref32 ? 15 : 3;
@@ -1628,8 +1630,12 @@ module pcp5_boot16 (
                 DIV_START: phase<=DIV_WAIT;
                 DIV_WAIT: if (div_done) begin
                     if (div_fault) begin
-                        // Divide error restarts the faulting instruction and bypasses PIC INTA.
-                        pending_ip<=ip; int_vector<=0; hardware_interrupt<=1; phase<=IRQ_STACK;
+                        if (cr0[0]) begin
+                            if (protected_irq_enable) enter_exception(ip,8'd0,32'd0,4'd0);
+                            else begin stopped<=1; stop_reason<=3; end
+                        end else begin
+                            pending_ip<=ip; int_vector<=0; hardware_interrupt<=1; phase<=IRQ_STACK;
+                        end
                     end else if (mem_alu_byte) begin ip<=pending_ip; retired<=1; phase<=RUN; end
                     else begin saved<=div_remainder; phase<=DIV_REMAINDER; end
                 end

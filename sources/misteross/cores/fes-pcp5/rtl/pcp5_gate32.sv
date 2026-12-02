@@ -6,7 +6,7 @@ module pcp5_gate32 (
     input logic clk, reset, start, iret, iret_wide,
     output logic ready, done, fault, unsupported,
     input logic [7:0] vector,
-    input logic software, external_event, push_error,
+    input logic software, external_event, fault_event, push_error,
     input logic [31:0] error_code,
     input logic [1:0] cpl,
     input logic [31:0] eip, esp, eflags,
@@ -91,7 +91,7 @@ module pcp5_gate32 (
         mem_wdata = desc_mem_wdata;
         if (phase == PUSH_FRAME) begin
             case (slot)
-                0: mem_wdata = eflags;
+                0: mem_wdata = eflags | (fault_event ? 32'h0001_0000 : 32'd0);
                 1: mem_wdata = {16'd0,cs};
                 2: mem_wdata = eip;
                 default: mem_wdata = error_code;

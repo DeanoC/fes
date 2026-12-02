@@ -128,6 +128,60 @@ void div_case(Oracle &ref,Memory &bus,const DivideCase &x,DivCounts &c) {
     }
 }
 
+// CWSDPR0's Ring 0 application uses F7 FE and F7 F3. Keep the protected
+// data segments bounded to select the scalar engine in this oracle.
+void protected_divide(Oracle &ref,Memory &bus,bool sign,uint32_t low,uint32_t high,uint32_t divisor,bool fault) {
+    Example setup; install(bus,setup); bus.acks=0; bus.ports.clear();
+    auto put=[&](unsigned address,Bytes bytes) { std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address); };
+    put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+              0x66,0xea,0,1,0,0,8,0}); // LGDT, LIDT, PE=1, JMP 0008:0100
+    put(0x300,{23,0,0,0x40,0,0,0,0,7,0,0,0x60,0,0});
+    put(0x4008,{0xff,0xff,0,0,0,0x9a,0x40,0,0xff,0xff,0,0,0,0x92,0x40,0});
+    constexpr unsigned service=0x1200;
+    put(0x6000,{0,0x12,8,0,0,0x8e,0,0});
+    Bytes program={0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,0,0,0xfb};
+    auto immediate=[&](unsigned reg,uint32_t n) {
+        program.insert(program.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});
+    };
+    immediate(REG_EAX,low); immediate(REG_EDX,high); immediate(sign ? REG_ESI : REG_EBX,divisor);
+    const unsigned ip=0x100+program.size(); program.insert(program.end(),{0xf7, uint8_t(sign ? 0xfe : 0xf3),0xf4});
+    put(0x100,program);
+    put(service,{0xba,0,0,0,0, uint8_t(sign ? 0xbe : 0xbb),7,0,0,0,0xcf}); // Repair EDX and divisor, IRETD/retry.
+    ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+    auto reset=ref.get_state(); reset.gpr[REG_EDX]=0x543; ref.set_state(reset);
+    ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    Machine m(bus);
+    bool entered=false,returned=false,retired=false;
+    uint32_t flag_mask=UINT32_MAX;
+    while (!m.cpu.stopped) {
+        m.tick(setup);
+        if (m.cpu.pc==service && !entered) {
+            auto before=ref.get_state(); auto step=ref.step();
+            check(fault && !m.cpu.retire_count && before.eip==ip && !step.retired && step.events.size()==1 &&
+                  step.events[0].kind==EventKind::Exception && step.events[0].vector==0 && !step.events[0].writes_before &&
+                  step.writes.size()==3 && m.reg(REG_ESP)==0x6ff4 && m.reg(REG_EAX)==low && m.reg(REG_EDX)==high,
+                  "protected #DE lost DIV state, produced an error code, or retired");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+            check((m.mem.ram[0x6ffe]&1) && !(m.cpu.eflags&0x10300) && !bus.acks,
+                  "#DE did not stack RF and clear live RF/TF/IF");
+            entered=true;
+        }
+        if (m.cpu.retire_count) {
+            auto before=ref.get_state(); auto step=ref.step();
+            check(step.retired && step.events.empty(),"protected division retired a different architectural event");
+            if (before.eip==service+10) { check(entered && m.cpu.pc==ip,"IRETD did not retry DIV"); returned=true; }
+            if (before.eip==ip && before.seg[SEG_CS].selector==8) {
+                check(!retired && (!fault || returned),"protected DIV retired twice or before repair");
+                flag_mask &= ~0x8d5u; // arithmetic condition flags are undefined
+                retired=true;
+            }
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state(),flag_mask);
+        }
+    }
+    check(m.cpu.stop_reason==1 && m.cpu.pc==ip+2 && fault==entered && retired && !m.acked && !bus.acks,
+          "protected DIV did not reach its HLT sentinel");
+}
+
 void divide_suite(Oracle &ref,Memory &mem) {
     DivCounts counts;
     auto test=[&](const DivideCase &x) {
@@ -160,6 +214,12 @@ void divide_suite(Oracle &ref,Memory &mem) {
         }
         x.mod=3; x.rm=REG_EBX; x.segment=0; x.hi=0; x.lo=51; x.divisor=0; x.repair=true; test(x);
     }
-    std::printf("{\"status\":\"pass\",\"divide_retirements\":%u,\"real_de_frames\":%u,"
+    protected_divide(ref,mem,false,0x80000000,1,3,false);
+    protected_divide(ref,mem,true,0xfffffff6,0xffffffff,3,false);
+    protected_divide(ref,mem,false,79,0,0,true);
+    protected_divide(ref,mem,true,79,0,0,true);
+    protected_divide(ref,mem,false,1,7,7,true);
+    protected_divide(ref,mem,true,0x80000000,0xffffffff,0xffffffff,true);
+    std::printf("{\"status\":\"pass\",\"divide_retirements\":%u,\"real_de_frames\":%u,\"protected_register_divides\":6,\"protected_de_retries\":4,"
                 "\"iret_retries\":%u,\"source_limit_faults\":%u}\n",counts.normal,counts.errors,counts.retries,counts.limit);
 }

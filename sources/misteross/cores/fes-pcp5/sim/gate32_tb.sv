@@ -4,7 +4,7 @@ module gate32_tb;
     always #1 clk = ~clk;
     logic reset = 1, start = 0, iret = 0, iret_wide = 1, ready, done, fault, unsupported;
     logic [7:0] vector = 8'h21;
-    logic software = 1, external_event = 0, push_error = 0;
+    logic software = 1, external_event = 0, fault_event = 0, push_error = 0;
     logic [31:0] error_code = 32'h32408165;
     logic [1:0] cpl = 0;
     logic [31:0] eip = 32'h12345678, esp = 32'h8000, eflags = 32'h0001_4347;
@@ -89,13 +89,13 @@ module gate32_tb;
             else $fatal(1,"wrong same-privilege IRETD result");
         iret = 0;
         esp = next_esp;
-        eflags = next_flags;
+        eflags = next_flags & ~32'h10000;
         software = 0;
-        push_error = 1;
+        push_error = 1; fault_event = 1;
         put(GATE+4,32'h12348f00);
         perform();
         assert (!fault && !unsupported && writes == 4 && next_esp == esp-16 &&
-                word_at('h7ff0) == error_code && next_flags == (eflags & ~32'h34100))
+                word_at('h7ffc) == (eflags | 32'h10000) && word_at('h7ff0) == error_code && next_flags == (eflags & ~32'h34100))
             else $fatal(1,"wrong trap gate/error-code frame");
         external_event = 1;
         idtr_limit = 'h10f;
@@ -115,7 +115,7 @@ module gate32_tb;
             else $fatal(1,"target limit fault updated A or made a frame: fault=%d vector=%d writes=%d A=%h",fault,fault_vector,writes,ram['h100d]);
         software = 1;
         external_event = 0;
-        push_error = 0;
+        push_error = 0; fault_event = 0;
         eip = 'h5678;
         esp = 32'habcd8000;
         eflags = 32'h00240347;
