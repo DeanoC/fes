@@ -43,7 +43,8 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_ready, exec_stopped;
     logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
     logic [31:0] cr3, cr4, fault_linear;
-    logic [3:0] cpu_be, cpu_span, fault_code;
+    logic [6:0] cpu_span;
+    logic [3:0] cpu_be, fault_code;
     logic [1:0] exec_reason;
     logic cpu_user, tlb_flush;
     logic boundary, cpu_inflight, protected_irq_enable, access_wait, irq_shadow, interrupt_stop, inta_pending;

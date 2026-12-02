@@ -148,6 +148,9 @@ static void paging() {
     m.transfer(0x10000ffc,15,true,0xdeadbeef,false,8);
     check(m.cpu_faulted && m.mem[0x7ffc]==0 && m.mem[0x7ffd]==0 && m.mem[0x7ffe]==0xf0,
           "qword preflight allowed the first dword to modify RAM");
+    m.transfer(0x10000fc0,15,true,0xdeadbeef,false,104);
+    check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 && m.mem[0x7fc0]==0,
+          "full TSS preflight missed an absent trailing page");
     m.rtl.pc=0x10000ffc;
     for (unsigned i=0;i<60;i++) {
         m.step();

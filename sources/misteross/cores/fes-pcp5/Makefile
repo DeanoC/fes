@@ -8,7 +8,7 @@ RTL := rtl/pcp5_uv.sv rtl/pcp5_fp.sv rtl/pcp5_exec.sv
 PAGING_RTL := $(addprefix $(X87)/,fes_i386_pkg.sv fes_i386_tlb.sv) rtl/pcp5_page_walk.sv rtl/pcp5_page_map.sv
 .PHONY: sim quake-span bochs-lockstep
 
-sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory scalar-fetch at-irq $(OUT)/divide/Vpcp5_divide page-walk page-map gate32
+sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory scalar-fetch at-irq $(OUT)/divide/Vpcp5_divide page-walk page-map gate32 task32
 	$(VERILATOR) --lint-only --top-module pcp5_at_cpu $(PAGING_RTL) $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide.sv descriptor.sv gate32.sv boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv)
 	$<
 	$(OUT)/exec/Vpcp5_exec
@@ -108,3 +108,12 @@ $(OUT)/gate32/Vgate32_tb: rtl/pcp5_descriptor.sv rtl/pcp5_gate32.sv sim/gate32_t
 	mkdir -p $(OUT)/gate32
 	$(VERILATOR) --binary --timing --assert -j $(JOBS) -O2 --top-module gate32_tb \
 	    --Mdir $(OUT)/gate32 $^
+
+.PHONY: task32
+task32: $(OUT)/task32/Vtask32_tb
+	$<
+
+$(OUT)/task32/Vtask32_tb: rtl/pcp5_task32.sv sim/task32_tb.sv
+	mkdir -p $(OUT)/task32
+	$(VERILATOR) --binary --timing --assert -j $(JOBS) -O2 --top-module task32_tb \
+	    --Mdir $(OUT)/task32 $^

@@ -15,7 +15,8 @@ module pcp5_system_exec (
     output logic [4:0] fetch_required,
     output logic mem_valid, mem_write, mem_lock, mem_user,
     output logic [31:0] mem_addr, mem_wdata,
-    output logic [3:0] mem_be, mem_span,
+    output logic [3:0] mem_be,
+    output logic [6:0] mem_span,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     input logic fetch_exception,
@@ -52,7 +53,7 @@ module pcp5_system_exec (
     wire [4:0] fast_count = insn_count < code_room ? insn_count : code_room;
     wire code_limit_fault = flat_active &&
                             (code_room == 0 || (insn_count != 0 && flat_need > code_room));
-    assign mem_span = flat_active ? flat_span : 4'd0;
+    assign mem_span = flat_active ? {3'd0,flat_span} : 7'd0;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
