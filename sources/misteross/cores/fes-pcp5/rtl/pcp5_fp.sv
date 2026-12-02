@@ -55,12 +55,19 @@ module pcp5_fp (
         format = REAL32;
         case (opcode)
             8'h9b: action = WAIT_FP;
-            8'hd8, 8'hdc, 8'hde: begin
-                if (memory && opcode == 8'hdc) format = REAL64;
-                if (opcode != 8'hde || !memory) begin
+            8'hd8, 8'hda, 8'hdc, 8'hde: begin
+                if (memory) begin
+                    case (opcode)
+                        8'hda: format = INT32;
+                        8'hdc: format = REAL64;
+                        8'hde: format = INT16;
+                        default: ;
+                    endcase
+                end
+                if (memory || opcode != 8'hda) begin
                     action = ARITH;
                     to_i = !memory && opcode != 8'hd8;
-                    pop = opcode == 8'hde;
+                    pop = !memory && opcode == 8'hde;
                     case (modrm[5:3])
                         0: operation = OP_ADD;
                         1: operation = OP_MUL;
@@ -81,6 +88,12 @@ module pcp5_fp (
                             reverse_args = modrm[3] ^ to_i;
                         end
                     endcase
+                end else if (modrm == 8'he9) begin // FUCOMPP ST(0), ST(1)
+                    action = ARITH;
+                    operation = OP_UCMP;
+                    compare_op = 1;
+                    pop = 1;
+                    compare_pop2 = 1;
                 end
             end
             8'hd9: begin
@@ -118,13 +131,6 @@ module pcp5_fp (
                     action = STORE_INT;
                     pop = modrm[3];
                 end
-            end
-            8'hda: if (modrm == 8'he9) begin // FUCOMPP ST(0), ST(1)
-                action = ARITH;
-                operation = OP_UCMP;
-                compare_op = 1;
-                pop = 1;
-                compare_pop2 = 1;
             end
             8'hdd: begin
                 if (memory && modrm[5:3] == 0) begin action = LOAD; format = REAL64; end

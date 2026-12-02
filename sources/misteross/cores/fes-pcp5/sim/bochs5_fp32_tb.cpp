@@ -227,9 +227,9 @@ class Comparison {
     }
 
     void wide_load(uint8_t opcode, uint8_t modrm, unsigned width, uint64_t lo, uint16_t hi,
-                   bool fail_last = false, bool multiply = false) {
+                   bool fail_last = false, bool preset_st0 = false) {
         prepare(0x037f);
-        if (multiply)
+        if (preset_st0)
             both({0xd9,0xe8}); // FLD1
         const bool initially_valid = d.fp_st0_valid;
         constexpr uint32_t src = 0x4ffd; // An unaligned operand straddling a page boundary.
@@ -261,20 +261,26 @@ class Comparison {
         }
         if (fail_last) {
             require(d.stopped && d.stop_reason == 2 && !d.retire_count && d.pc == pc &&
-                    !d.fp_st0_valid && d.fp_status == initial_status && !d.wide_operand_active,
+                    bool(d.fp_st0_valid) == initially_valid && d.fp_status == initial_status &&
+                    !d.wide_operand_active,
                     "faulting wide load changed x87 state");
             ++wide_faults;
             return;
         }
         require(d.retire_count == 1 && d.pc == pc + load.size() && !d.stopped, "wide load retirement");
         present(d, {});
-        for (unsigned cycles = 0; d.fp_busy && cycles < 60; ++cycles)
+        // A 64-bit-significand FIDIV takes longer than the load path.
+        for (unsigned cycles = 0; d.fp_busy && cycles < 100; ++cycles)
             tick(d);
-        require(!d.fp_busy && step(load).retired, "oracle wide load");
+        require(!d.fp_busy, "wide operand queue did not drain");
+        require(step(load).retired, "oracle wide load");
         const auto fpu = ref->x87_state();
-        const auto st = fpu.r[(fpu.status >> 11) & 7];
-        require(d.fp_st0_valid && d.fp_status == fpu.status && d.fp_st0[0] == uint32_t(st.significand) &&
-                d.fp_st0[1] == uint32_t(st.significand >> 32) && d.fp_st0[2] == st.sign_exponent,
+        const auto top = (fpu.status >> 11) & 7;
+        const bool valid = ((fpu.tag >> (2*top)) & 3) != 3;
+        const auto st = fpu.r[top];
+        require(bool(d.fp_st0_valid) == valid && d.fp_status == fpu.status &&
+                (!valid || (d.fp_st0[0] == uint32_t(st.significand) &&
+                d.fp_st0[1] == uint32_t(st.significand >> 32) && d.fp_st0[2] == st.sign_exponent)),
                 "wide operand state disagrees with Pentium");
         ++wide_loads;
     }
@@ -452,6 +458,13 @@ int main() try {
     test.wide_load(0xdb, 0x2d, 10, 0x8000000000000000ull, 0x3fff, true);
     for (auto bits : doubles)
         test.wide_load(0xdc, 0x0d, 8, bits, 0, false, true); // FMUL m64real
+    for (unsigned field = 0; field < 8; ++field) {
+        const uint8_t modrm = uint8_t((field << 3) | 5);
+        for (auto operand : {0, 1, 3, -1, -3, 32767, -32768})
+            test.wide_load(0xde, modrm, 2, uint16_t(operand), 0, false, true);
+        for (auto operand : {0, 1, 3, -1, -3, 2147483647, -2147483647-1})
+            test.wide_load(0xda, modrm, 4, uint32_t(operand), 0, false, true);
+    }
     for (unsigned pc : {0u, 2u, 3u}) {
         for (unsigned rc = 0; rc < 4; ++rc) {
             const unsigned cw = 0x7f | (pc << 8) | (rc << 10);
