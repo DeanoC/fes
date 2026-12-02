@@ -41,7 +41,7 @@ module pcp5_uv (
         logic [1:0] scale;
         logic base_used, index_used, immediate, memory, store, byte_size, word_size, byte_src, word_src;
         logic [31:0] imm, displacement;
-        logic writes_reg, memory_left, stack_access;
+        logic writes_reg, memory_left, stack_access, rotate_right;
         logic [7:0] reads;
         logic [3:0] cc;
     } decoded_t;
@@ -245,9 +245,10 @@ module pcp5_uv (
                 8'hc1,8'hd1: begin
                     has_modrm = 1;
                     dest_rm = 1;
-                    d.supported = mode == 3 && (extension == 4 || extension == 5 || extension == 7);
+                    d.supported = mode == 3 && (extension inside {3'd1,3'd4,3'd5,3'd7});
+                    d.rotate_right = extension == 1;
                     case (extension)
-                        4: d.op = SHL; 5: d.op = SHR; default: d.op = SAR;
+                        4: d.op = SHL; 1,5: d.op = SHR; default: d.op = SAR;
                     endcase
                     d.writes_reg = 1;
                     read_dst = 1;
@@ -427,7 +428,7 @@ module pcp5_uv (
     typedef struct packed {logic [31:0] value, flags;} result_t;
     function automatic result_t execute(input decoded_t d, input logic [31:0] f, input logic full_lane);
         result_t r;
-        logic [31:0] a, b, value, old;
+        logic [31:0] a, b, value, old, right_fill;
         logic [32:0] sum;
         logic subtract, arithmetic, carry, shift, sign_a, sign_b, sign_value;
         logic [4:0] count;
@@ -451,6 +452,7 @@ module pcp5_uv (
         arithmetic = subtract || d.op == ADD || d.op == ADC || d.op == INC;
         shift = full_lane && (d.op == SHL || d.op == SHR || d.op == SAR);
         count = b[4:0];
+        right_fill = d.rotate_right ? a : {32{d.op == SAR && a[31]}};
         carry = (d.op == ADC || d.op == SBB) && f[0];
         sum = {1'b0,a} + {1'b0, (subtract ? ~b : b)} + {32'b0,(subtract ^ carry)};
         case (d.op)
@@ -469,8 +471,7 @@ module pcp5_uv (
             SETCC: value = {31'd0,branch_taken(d.cc,f)};
             LAHF_OP: value = (f & 32'hd5) | 32'h02;
             SHL: value = full_lane ? a << count : 0;
-            SHR: value = full_lane ? a >> count : 0;
-            SAR: value = full_lane ? ($signed(a) >>> count) : 32'sd0;
+            SHR,SAR: value = full_lane ? 32'({right_fill,a} >> count) : 0;
             default: value = b;
         endcase
         if (d.byte_size) value[31:8] = 0;
@@ -492,7 +493,10 @@ module pcp5_uv (
                 r.flags[0] = arithmetic && (subtract ^
                     (subtract ? sum[32] : d.byte_size ? sum[8] : d.word_size ? sum[16] : sum[32]));
         end
-        if (shift && count != 0) begin
+        if (shift && count != 0 && d.rotate_right) begin
+            r.flags[0] = value[31];
+            if (count == 1) r.flags[11] = value[31] ^ value[30];
+        end else if (shift && count != 0) begin
             r.flags[0] = d.op == SHL ? a[5'd0 - count] : a[count - 5'd1];
             r.flags[2] = ~^value[7:0];
             r.flags[4] = 0;

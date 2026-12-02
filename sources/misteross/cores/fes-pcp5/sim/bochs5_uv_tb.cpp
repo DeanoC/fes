@@ -75,7 +75,7 @@ Bytes program() {
         case 7: emit({0x8a,0x05|(dst<<3)}); append32(code,address); break;
         case 8: emit({0x89,0x05|(src<<3)}); append32(code,address); break;
         case 9: emit({3+(group<<3),0x05|(dst<<3)}); append32(code,address); break;
-        case 10: emit({0xc1,0xc0|(std::array<unsigned,3>{4,5,7}[group%3]<<3)|dst,rng()%39}); break;
+        case 10: emit({0xc1,0xc0|(std::array<unsigned,4>{1,4,5,7}[group%4]<<3)|dst,rng()%39}); break;
         case 11:
             // Branch skips a one-byte INC. Future instruction bytes remain valid
             // in both directions and the flagged dependency can issue as U/V.
@@ -84,6 +84,13 @@ Bytes program() {
         default: emit({0x85,0xc0|(src<<3)|dst}); break;
         }
     }
+    for (uint8_t count : {0,1,16,31,32,33,255}) {
+        code.push_back(0xb8);
+        append32(code,0x810017f3);
+        // Quake's C1 C8 10 and adjacent carry consumption in V.
+        code.insert(code.end(),{0xc1,0xc8,count,0x0f,0x92,0xc3});
+    }
+    code.insert(code.end(),{0xd1,0xc8,0x0f,0x90,0xc7}); // Single-bit ROR, then SETO BH.
     code.push_back(0xf4);
     return code;
 }
@@ -232,9 +239,11 @@ Bytes unary_registers() {
 uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
     if (code.at(ip)==0x66) ++ip;
     const unsigned op=code.at(ip);
-    if (op==0xc1) {
-        const unsigned count=code.at(ip+2)&31;
+    if (op==0xc1 || op==0xd1) {
+        const unsigned count=op==0xc1 ? code.at(ip+2)&31 : 1;
         if (count==0) return mask;
+        if (((code.at(ip+1)>>3)&7)==1)
+            return count==1 ? mask|0x801 : (mask&~0x800u)|1;
         return count==1 ? 0x8c7 : 0xc7;
     }
     if (op==0x9e) return (mask & 0x800) | 0xd7;
