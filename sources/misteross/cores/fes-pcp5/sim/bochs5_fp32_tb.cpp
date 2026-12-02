@@ -71,6 +71,7 @@ class Comparison {
     unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
     unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0, double_stores = 0;
+    unsigned environments = 0;
 
     Comparison() {
         require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
@@ -98,6 +99,7 @@ class Comparison {
         mem.dword(destination, sentinel);
         d.insn_count = 0;
         d.fp_cr0 = 0;
+        d.fp_cs = 8; d.fp_ds = 16; d.fp_ss = 16;
         d.mem_ready = 1;
         d.mem_fault = 0;
         d.reset = 1;
@@ -123,6 +125,73 @@ class Comparison {
         require(d.retire_count == 1 && !d.stopped, "RTL setup");
         present(d, {});
         tick(d);
+    }
+
+    void transfer_environment(uint32_t address, bool store, bool fault = false) {
+        std::array<uint32_t,7> rtl_image{};
+        const Bytes operation{0xd9,uint8_t(store ? 0x35 : 0x25),
+                              uint8_t(address),uint8_t(address>>8),0,0};
+        const auto start = d.pc;
+        const auto before_control = d.fp_control;
+        const auto before_status = d.fp_status;
+        present(d,operation);
+        for (unsigned beat=0; beat<7; ++beat) {
+            const unsigned word = store ? beat : 6-beat;
+            d.mem_ready=0;
+            d.mem_rdata=mem.dword(address+4*word);
+            tick(d);
+            require(d.mem_valid && bool(d.mem_write)==store && d.mem_be==15 &&
+                    d.mem_addr==address+4*word && d.mem_span==(store && !beat ? 28u : 0u) &&
+                    !d.retire_count && d.pc==start,
+                    "held x87 environment operand");
+            if (store) rtl_image[word]=d.mem_wdata;
+            d.mem_ready=1;
+            d.mem_fault=fault && beat==6;
+            tick(d);
+            if (beat!=6) {
+                require(!d.retire_count && d.fp_control==before_control && d.fp_status==before_status &&
+                        d.wide_operand_active, "environment committed before final word");
+                present(d,{});
+            }
+        }
+        if (fault) {
+            require(d.stopped && d.stop_reason==2 && !d.retire_count && d.pc==start &&
+                    d.fp_control==before_control && d.fp_status==before_status,
+                    "faulting FLDENV changed committed state");
+            return;
+        }
+        require(d.retire_count==1 && step(operation).retired, "x87 environment retirement");
+        const auto compared=ref->x87_state();
+        require(d.fp_control==compared.control && d.fp_status==compared.status,
+                "environment status or control differed from Pentium");
+        if (store) {
+            for (unsigned word=0; word<7; ++word) {
+                if (rtl_image[word]!=mem.dword(address+4*word))
+                    std::fprintf(stderr,"environment word %u RTL %08x reference %08x\n",
+                                 word,rtl_image[word],mem.dword(address+4*word));
+                require(rtl_image[word]==mem.dword(address+4*word),"x87 environment bytes");
+            }
+        }
+        present(d,{});
+        tick(d);
+        ++environments;
+    }
+
+    void environment_round_trip() {
+        constexpr unsigned address = 0x5ff6;
+        prepare(0x037f);
+        mem.dword(0x4100,0x3fc00000); // m32real at a known DS offset
+        d.mem_rdata=0x3fc00000;
+        both({0xd9,0x05,0,0x41,0,0});
+        both({0xd9,0xee}); // FLDZ
+        both({0xd9,0xc9}); // FXCH ST(1); two nonempty types
+        transfer_environment(address,true);
+        mem.dword(address,0xffff077e); // unmask invalid, round toward minus infinity
+        mem.dword(address+4,mem.dword(address+4)|0x0201); // Restore C1 and an unmasked IE.
+        transfer_environment(address,false);
+        transfer_environment(address,true);
+        require((d.fp_control&0x3f)==0x3f, "FNSTENV did not mask exceptions after saving");
+        transfer_environment(address,false,true);
     }
 
     void extended_store(X87Register source, bool empty, bool fail_upper = false) {
@@ -428,6 +497,7 @@ class Comparison {
 
 int main() try {
     Comparison test;
+    test.environment_round_trip();
     const std::array<uint16_t, 15> exponents{0,      1,      0x3f67, 0x3f68, 0x3f69, 0x3f6a, 0x3f7f, 0x3f80,
                                              0x3f81, 0x3fff, 0x4000, 0x407e, 0x407f, 0x7ffe, 0x7fff};
     const std::array<uint64_t, 13> mantissas{0,
@@ -516,7 +586,7 @@ int main() try {
               << ",\"underflows\":" << test.underflow << ",\"overflows\":" << test.overflow
               << ",\"invalid\":" << test.invalid << ",\"stack_faults\":" << test.raised_sf
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
-              << ",\"forwarded_stores\":" << test.forwarded_stores
+              << ",\"forwarded_stores\":" << test.forwarded_stores << ",\"environments\":" << test.environments
               << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << "}\n";
     return 0;
 } catch (const std::exception &e) {

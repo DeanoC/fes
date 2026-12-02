@@ -37,7 +37,7 @@ module pcp5_boot16 (
     output wire boundary,
     output logic [1:0] stop_reason,
     output wire [31:0] flat_pc,
-    output logic [15:0] cs,
+    output logic [15:0] cs, ds_sel, ss_sel,
     output logic [31:0] ip, cr0, cr2, cr3, cr4,
     output logic tlb_flush,
     output wire mem_user,
@@ -127,7 +127,7 @@ module pcp5_boot16 (
         .mem_wdata(desc_mem_wdata),.mem_be(desc_mem_be),.mem_ready(mem_ready && loading_descriptor),
         .mem_fault,.mem_rdata,.mem_fault_error({28'd0,fault_code})
     );
-    logic [15:0] gdt_limit, es_sel, ds_sel, ss_sel, fs_sel, gs_sel;
+    logic [15:0] gdt_limit, es_sel, fs_sel, gs_sel;
     logic [31:0] idt_base;
     logic [15:0] idt_limit;
     logic idt_loaded, load_idt_pending, protected_iret, protected_iret_wide;

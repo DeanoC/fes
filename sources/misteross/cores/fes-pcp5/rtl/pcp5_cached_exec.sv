@@ -32,7 +32,7 @@ module pcp5_cached_exec (
         .insn_bytes(window_bytes),.insn_count(window_count)
     );
     pcp5_exec exec (
-        .fp_cr0(3'd0),.fp_unavailable(),
+        .fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),.fp_unavailable(),
         .clk,.reset,.pair_enable,.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
         .scalar_a(),.scalar_b(),.scalar_gpr_we(1'b0),.scalar_flags_we(1'b0),
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),

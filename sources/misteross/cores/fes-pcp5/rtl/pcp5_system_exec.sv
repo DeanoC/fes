@@ -44,9 +44,10 @@ module pcp5_system_exec (
     logic [31:0] write_data, write_flags, operand_a, operand_b;
     logic flat_mem, flat_store, boot_mem, boot_store;
     logic [31:0] flat_addr, boot_addr, flat_wdata, boot_wdata;
-    logic [3:0] flat_be, flat_span, boot_be;
+    logic [3:0] flat_be, boot_be;
+    logic [15:0] ds_sel, ss_sel;
     logic boot_mem_user;
-    logic [6:0] boot_span;
+    logic [6:0] flat_span, boot_span;
     logic [4:0] flat_need, boot_need;
     wire [32:0] to_code_end = {1'b0,cs_limit} - {1'b0,flat_fetch};
     wire [4:0] code_room = to_code_end[32] ? 5'd0 :
@@ -54,7 +55,7 @@ module pcp5_system_exec (
     wire [4:0] fast_count = insn_count < code_room ? insn_count : code_room;
     wire code_limit_fault = flat_active &&
                             (code_room == 0 || (insn_count != 0 && flat_need > code_room));
-    assign mem_span = flat_active ? {3'd0,flat_span} : boot_span;
+    assign mem_span = flat_active ? flat_span : boot_span;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
@@ -162,11 +163,11 @@ module pcp5_system_exec (
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_lock,.mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
-        .cs,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
+        .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
         .cs_base,.cs_limit,.ds_base,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec fast (
-        .fp_cr0(cr0[3:1]),.fp_unavailable(flat_fp_unavailable),
+        .fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),

@@ -5,6 +5,7 @@
 module pcp5_exec (
     input logic clk, reset, pair_enable,
     input logic [3:1] fp_cr0,
+    input logic [15:0] fp_cs, fp_ds, fp_ss,
     input logic redirect_valid,
     input logic [31:0] redirect_pc,
     input logic scalar_active, scalar_gpr_we, scalar_flags_we,
@@ -18,7 +19,8 @@ module pcp5_exec (
     output logic [31:0] pc,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
-    output logic [3:0] mem_be, mem_span,
+    output logic [3:0] mem_be,
+    output logic [6:0] mem_span,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     output logic stopped,
@@ -30,10 +32,11 @@ module pcp5_exec (
     output logic [79:0] fp_st0,
     output logic [15:0] fp_status, fp_control
 );
-    logic [1:0] fp_word;
+    logic [2:0] fp_word;
     logic [7:0] fp_latched_opcode, fp_latched_modrm;
     logic [3:0] fp_latched_length;
     logic [31:0] fp_latched_address;
+    logic [15:0] fp_latched_selector;
     assign wide_operand_active = fp_word != 0;
     wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
     wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
@@ -58,11 +61,19 @@ module pcp5_exec (
     logic [31:0] uv_addr, uv_data, fp_data;
     logic [47:0] fp_upper_data;
     logic [3:0] uv_be, fp_be;
-    logic [1:0] fp_extra_words;
+    logic [2:0] fp_extra_words;
+    logic fp_env;
     logic [31:0] fp_low, fp_middle;
+    logic [191:0] fp_env_read;
     wire fp_final_word = fp_word == fp_extra_words;
     wire [31:0] fp_operand_low = fp_word == 0 ? mem_rdata : fp_low;
     wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_rdata[15:0],fp_middle} : {16'd0,mem_rdata};
+    wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : addr;
+    wire [15:0] fp_operand_selector = wide_operand_active ? fp_latched_selector :
+                                     !no_base && (base == 4 || base == 5) ? fp_ss : fp_ds;
+    // FLDENV loads the control word last. Its preceding words are held until
+    // all seven reads succeed. FNSTENV emits the same image in address order.
+    wire [2:0] fp_beat = fp_env && !fp_write ? 3'd6 - fp_word : fp_word;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
     assign fetch_required = fp_head ? {1'b0,length} : uv_fetch_required;
@@ -86,14 +97,17 @@ module pcp5_exec (
 
     assign mem_valid = fp_head ? fp_request && fp_be != 0 : uv_mem_valid;
     assign mem_write = fp_head ? fp_write : uv_mem_write;
-    assign mem_addr = fp_head ? (wide_operand_active ? fp_latched_address + {28'd0,fp_word,2'd0} : addr) : uv_addr;
-    assign mem_wdata = !fp_head ? uv_data :
+    assign mem_addr = !fp_head ? uv_addr :
+                      (!wide_operand_active && (!fp_env || fp_write)) ? addr :
+                      fp_operand_address + {27'd0,fp_beat,2'd0};
+    assign mem_wdata = !fp_head ? uv_data : fp_env ? fp_data :
                        fp_word == 2 ? {16'd0,fp_upper_data[47:32]} :
                        fp_word == 1 ? fp_upper_data[31:0] : fp_data;
-    // The lower qword of m80real must pass both page checks before its
-    // first write. The upper word is a separate architectural transfer.
-    assign mem_span = fp_head && fp_write && fp_extra_words != 0 && fp_word == 0 ? 4'd8 : 4'd0;
-    assign mem_be = fp_head ? (fp_word == 2 ? 4'h3 : fp_be) : uv_be;
+    // Preflight the environment image and the lower qword of m80real
+    // before writing the first dword. The m80real upper word is separate.
+    assign mem_span = fp_head && fp_write && fp_extra_words != 0 && fp_word == 0 ?
+                      (fp_env ? 7'd28 : 7'd8) : 7'd0;
+    assign mem_be = fp_head ? (!fp_env && fp_word == 2 ? 4'h3 : fp_be) : uv_be;
     assign retire_count = fp_retired ? 2'd1 : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
 
@@ -107,15 +121,18 @@ module pcp5_exec (
             fp_fault <= 1;
             fp_word <= 0;
         end else if (fp_mem_success) begin
-            fp_word <= fp_final_word ? 2'd0 : fp_word + 2'd1;
+            fp_word <= fp_final_word ? 3'd0 : fp_word + 3'd1;
             if (fp_word == 0 && !fp_final_word) begin
                 fp_low <= mem_rdata;
                 fp_latched_opcode <= opcode;
                 fp_latched_modrm <= modrm;
                 fp_latched_length <= length;
                 fp_latched_address <= addr;
+                fp_latched_selector <= fp_operand_selector;
             end
             if (fp_word == 1) fp_middle <= mem_rdata;
+            if (fp_env && !fp_write && !fp_final_word)
+                fp_env_read[{fp_beat-3'd1,5'd0}+:32] <= mem_rdata;
         end
     end
 
@@ -136,7 +153,10 @@ module pcp5_exec (
 
     pcp5_fp floats (
         .clk, .reset, .opcode, .modrm, .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
+        .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
+        .code_selector(fp_cs),.data_selector(fp_operand_selector),
         .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
+        .mem_env(fp_env),
         .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)
     );

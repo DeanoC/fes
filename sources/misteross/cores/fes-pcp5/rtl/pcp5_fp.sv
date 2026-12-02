@@ -7,11 +7,15 @@ module pcp5_fp (
     input logic [7:0] opcode, modrm,
     input logic [31:0] mem_rdata,
     input logic [47:0] mem_upper,
+    input logic [223:0] env_read,
+    input logic [2:0] env_index,
+    input logic [31:0] instruction_offset, data_offset,
+    input logic [15:0] code_selector, data_selector,
     input logic issue,
     output logic supported, ready, busy,
     output logic [3:0] mem_be,
-    output logic [1:0] mem_extra_words,
-    output logic mem_store,
+    output logic [2:0] mem_extra_words,
+    output logic mem_store, mem_env,
     output logic [31:0] mem_wdata,
     output logic [47:0] mem_upper_wdata,
     output logic [15:0] status, control_word,
@@ -19,9 +23,10 @@ module pcp5_fp (
     output logic st0_valid
 );
     import fes_x87_pkg::*;
-    typedef enum logic [3:0] {
+    typedef enum logic [4:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
-        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80
+        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80,
+        LOAD_ENV, STORE_ENV
     } action_t;
     action_t action;
     op_t operation;
@@ -101,7 +106,9 @@ module pcp5_fp (
                     case (modrm[5:3])
                         0: action = LOAD;
                         2, 3: begin action = STORE_REAL; pop = modrm[3]; end
+                        4: action = LOAD_ENV;
                         5: action = LOAD_CONTROL;
+                        6: action = STORE_ENV;
                         7: action = STORE_CONTROL;
                         default: ;
                     endcase
@@ -236,9 +243,27 @@ module pcp5_fp (
     assign rhs = to_i ? arg0 : argi;
     assign busy = count != 0;
     assign retire = busy && done[head];
-    assign status = {1'b0,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],1'b0,sticky};
+    wire pending_error = |(sticky[5:0] & ~control_word[5:0]);
+    assign status = {pending_error,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],pending_error,sticky};
     assign st0 = arg0;
     assign st0_valid = valid[src0] && available(src0);
+
+    logic [31:0] last_ip, last_data;
+    logic [15:0] last_cs, last_ds;
+    logic [10:0] last_opcode;
+    function automatic logic [1:0] register_tag(input logic [2:0] name);
+        logic [79:0] value;
+        value = regs[name];
+        if (!valid[name]) return 2'b11;
+        if (is_zero(value)) return 2'b01;
+        if (value[63] && value[78:64] != 0 && value[78:64] != 15'h7fff) return 2'b00;
+        return 2'b10;
+    endfunction
+    logic [15:0] tag_word;
+    always_comb begin
+        for (int i=0; i<8; i++) tag_word[2*i+:2] = register_tag(names[i]);
+    end
+    assign mem_env = action == LOAD_ENV || action == STORE_ENV;
 
     // FIST(P) m32. Convert once at the guest precision/rounding boundary.
     logic [32:0] integer_magnitude;
@@ -327,7 +352,8 @@ module pcp5_fp (
         supported = action != INVALID;
         ready = count < 8;
         mem_be = 0;
-        mem_extra_words = format == REAL80 ? 2'd2 : (format == REAL64 || format == INT64) ? 2'd1 : 2'd0;
+        mem_extra_words = mem_env ? 3'd6 : format == REAL80 ? 3'd2 :
+                          (format == REAL64 || format == INT64) ? 3'd1 : 3'd0;
         mem_store = 0;
         mem_wdata = 0;
         mem_upper_wdata = 0;
@@ -373,6 +399,25 @@ module pcp5_fp (
                 mem_store = memory && action != LOAD_CONTROL;
                 mem_wdata = {16'b0, action == STORE_STATUS ? status : control_word};
             end
+            LOAD_ENV: begin
+                supported = !pending_error;
+                ready &= !busy;
+                mem_be = 4'hf;
+            end
+            STORE_ENV: begin
+                ready &= !busy;
+                mem_be = 4'hf;
+                mem_store = 1;
+                case (env_index)
+                    0: mem_wdata = {16'hffff,control_word};
+                    1: mem_wdata = {16'hffff,status};
+                    2: mem_wdata = {16'hffff,tag_word};
+                    3: mem_wdata = last_ip;
+                    4: mem_wdata = {5'd0,last_opcode,last_cs};
+                    5: mem_wdata = last_data;
+                    default: mem_wdata = {16'hffff,last_ds};
+                endcase
+            end
             WAIT_FP, INIT, CLEAR_FLAGS: ready &= !busy;
             default: ;
         endcase
@@ -399,7 +444,8 @@ module pcp5_fp (
             head <= 0;
             tail <= 0;
             count <= 0;
-            for (int i = 0; i < 8; i++) names[i] <= 3'(i);
+            last_ip <= 0; last_data <= 0; last_cs <= 0; last_ds <= 0; last_opcode <= 0;
+            if (reset) for (int i = 0; i < 8; i++) names[i] <= 3'(i);
         end else begin
             if (retire) begin
                 sticky <= sticky | flags[head];
@@ -423,6 +469,16 @@ module pcp5_fp (
                 increments[result_slot] <= result.incremented;
             end
             if (issue) begin
+                if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
+                                   ROUND_INTEGER,STORE_REAL80}) begin
+                    last_ip <= instruction_offset;
+                    last_cs <= code_selector;
+                    last_opcode <= {opcode[2:0],modrm};
+                    if (memory) begin
+                        last_data <= data_offset;
+                        last_ds <= data_selector;
+                    end
+                end
                 done[tail] <= action != ARITH || empty_compare;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 if (empty_compare) cc[tail] <= 3'b111;
@@ -456,6 +512,20 @@ module pcp5_fp (
                     SIGN_CHANGE: regs[src0] <= {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]};
                     ARITH: if (!compare_op) pending[destination] <= 1;
                     LOAD_CONTROL: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
+                    STORE_ENV: control_word[5:0] <= 6'h3f;
+                    LOAD_ENV: begin
+                        control_word <= (env_read[15:0] & 16'h1f3f) | 16'h0040;
+                        sticky <= env_read[38:32];
+                        top <= env_read[45:43];
+                        {condition_codes[2],condition_codes[1],c1,condition_codes[0]}
+                            <= {env_read[46],env_read[42:40]};
+                        for (int i=0; i<8; i++) valid[names[i]] <= env_read[64+2*i+:2] != 2'b11;
+                        last_ip <= env_read[127:96];
+                        last_cs <= env_read[143:128];
+                        last_opcode <= env_read[154:144];
+                        last_data <= env_read[191:160];
+                        last_ds <= env_read[207:192];
+                    end
                     CLEAR_FLAGS: sticky <= 0;
                     default: ;
                 endcase
