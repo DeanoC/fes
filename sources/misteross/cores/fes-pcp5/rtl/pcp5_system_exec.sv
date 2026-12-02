@@ -66,7 +66,7 @@ module pcp5_system_exec (
                         ((opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
                        (insn_count > opcode_count && opcode == 8'h0f &&
-                        (extended_opcode inside {8'h00,8'h01,8'h20,8'h22}));
+                        (extended_opcode inside {8'h00,8'h01,8'h20,8'h21,8'h22,8'h23}));
     logic stopped_system_head;
     always_ff @(posedge clk) begin
         if (reset || !flat_active) stopped_system_head <= 0;

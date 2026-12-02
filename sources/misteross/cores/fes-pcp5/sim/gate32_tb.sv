@@ -2,7 +2,7 @@
 module gate32_tb;
     logic clk = 0;
     always #1 clk = ~clk;
-    logic reset = 1, start = 0, iret = 0, ready, done, fault, unsupported;
+    logic reset = 1, start = 0, iret = 0, iret_wide = 1, ready, done, fault, unsupported;
     logic [7:0] vector = 8'h21;
     logic software = 1, external_event = 0, push_error = 0;
     logic [31:0] error_code = 32'h32408165;
@@ -113,7 +113,42 @@ module gate32_tb;
         perform();
         assert (fault && fault_vector == 13 && writes == 0 && ram['h100d] == 8'h9a)
             else $fatal(1,"target limit fault updated A or made a frame: fault=%d vector=%d writes=%d A=%h",fault,fault_vector,writes,ram['h100d]);
-        $display("PASS same-privilege 32-bit protected-mode interrupt/trap gates and IRETD");
+        software = 1;
+        external_event = 0;
+        push_error = 0;
+        eip = 'h5678;
+        esp = 32'habcd8000;
+        eflags = 32'h00240347;
+        ss_limit = 'hffff;
+        ss_big = 0;
+        put(GATE,32'h00081122);
+        put(GATE+4,32'h00008600);
+        put('h8000,32'h5aa5_0110);
+        perform();
+        assert (!fault && !unsupported && next_eip == 'h1122 && next_cs == cs &&
+                next_esp == 32'habcd7ffa && next_flags == (eflags & ~32'h34300) &&
+                writes == 4 && word_at('h7ffa) == 32'h00085678 &&
+                word_at('h7ffe) == 32'h01100347 && word_at('h8000) == 32'h5aa50110)
+            else $fatal(1,"incorrect word interrupt frame or wrapping stack");
+        esp = next_esp;
+        eflags = next_flags;
+        iret = 1;
+        iret_wide = 0;
+        perform();
+        assert (!fault && !unsupported && writes == 0 && next_esp == 32'habcd8000 &&
+                next_flags == 32'h00240347 && next_eip == eip && next_cs == cs)
+            else $fatal(1,"wrong same-privilege IRET result");
+        iret = 0;
+        software = 0;
+        esp = next_esp;
+        eflags = next_flags;
+        push_error = 1;
+        put(GATE+4,32'h00008700);
+        perform();
+        assert (!fault && !unsupported && writes == 4 && next_esp == 32'habcd7ff8 &&
+                word_at('h7ff8) == 32'h56788165 && next_flags == (eflags & ~32'h34100))
+            else $fatal(1,"wrong word trap gate error frame");
+        $display("PASS same-privilege 16-bit and 32-bit protected interrupt/trap gates and returns");
         $finish;
     end
 endmodule

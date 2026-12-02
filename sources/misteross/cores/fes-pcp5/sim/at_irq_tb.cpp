@@ -250,7 +250,7 @@ void flat_system_reentry(unsigned padding) {
           "flat system instruction replay did not retire exactly once");
 }
 
-void protected_gate(bool external_irq) {
+void protected_gate(bool external_irq, bool wide = true) {
     // Load protected descriptor table, enter protected mode and transfer to
     // 32-bit code. LIDT runs through the U/V side exit.
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
@@ -258,11 +258,11 @@ void protected_gate(bool external_irq) {
     m.put(0x200,{23,0,0,3,0,0});
     m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
     m.put(0x210,{0xff,0x07,0,0x09,0,0});
-    m.put(0x940,{0x00,0x03,8,0,0,0x8e,0,0}); // Vector 8 is a 32-bit interrupt gate to 300h.
+    m.put(0x940,{0x00,0x03,8,0,0,uint8_t(wide ? 0x8e : 0x86),0,0});
     m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
                  0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
                  0xfb,0x90,0xcd,0x08,0x43,0xf4});
-    m.put(0x300,{0x41,0xcf}); // INC ECX; IRETD
+    m.put(0x300,{0x41,uint8_t(wide ? 0xcf : 0x66),0xcf}); // INC ECX; IRETD or IRET
     const unsigned resume_ip=external_irq ? 0x119 : 0x11b;
     if (external_irq) {
         m.put(0x119,{0x90,0x90});
@@ -271,12 +271,14 @@ void protected_gate(bool external_irq) {
         m.irq(resume_ip,0);
     }
     m.until([&]{return m.cpu.pc==0x300;});
-    check(m.cpu.last_vector==8 && m.reg(4)==0x6ff4 && m.word(0x6ff4)==resume_ip &&
-          m.word(0x6ff8)==8 && (m.word(0x6ffc)&0x200) && !(m.cpu.eflags&0x200),
+    const unsigned step = wide ? 4 : 2;
+    const unsigned frame = 0x7000-3*step;
+    check(m.cpu.last_vector==8 && m.reg(4)==frame && m.word(frame)==resume_ip &&
+          m.word(frame+step)==8 && (m.word(frame+2*step)&0x200) && !(m.cpu.eflags&0x200),
           "incorrect protected mode interrupt frame");
     m.until([&]{return m.cpu.pc==resume_ip && m.reg(4)==0x7000;});
     check((m.cpu.eflags&0x200) && m.reg(1)==1 &&
-          m.acks==unsigned(external_irq), "protected mode IRETD or PIC entry retired incorrectly");
+          m.acks==unsigned(external_irq), "protected mode interrupt return or PIC entry retired incorrectly");
 }
 
 void protected_port_io() {
@@ -294,6 +296,22 @@ void protected_port_io() {
     m.until([&]{return bool(m.cpu.stopped);});
     check(m.reg(0)==0x44335aa5 && m.cpu.pc==0x11b && m.io_writes==4,
           "protected mode I/O did not preserve width, EIP or return data");
+}
+
+void protected_debug_registers() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0x34,0x12,0,0,0x0f,0x23,0xc0,0x0f,0x21,0xc1,
+                 0xb8,0x0f,0xe0,0,0,0x0f,0x23,0xf0,0x0f,0x21,0xe2,
+                 0x31,0xc0,0x0f,0x23,0xf8,0x0f,0x21,0xeb,
+                 0xb8,1,0,0,0,0x0f,0x23,0xf8});
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x12e && m.cpu.stop_reason==1 && m.reg(1)==0x1234 &&
+          m.reg(2)==0xffffefff && m.reg(3)==0x400,
+          "debug register aliases or disabled-breakpoint check failed");
 }
 
 void protected_segment_base(bool short_code) {
@@ -428,7 +446,9 @@ int main() {
         shadow({0xbc,0,0x70,0xfb,0x90,0x16,0x17,0x43,0x90},7,8); // POP SS
         shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
         held_access(false); held_access(true);
-        reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14); protected_gate(false); protected_gate(true); protected_port_io(); level_through_iret(); stack_flags();
+        reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
+        protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
+        protected_port_io(); protected_debug_registers(); level_through_iret(); stack_flags();
         protected_segment_base(false);
         protected_segment_base(true);
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::Fetch, PagedAccess::SplitFetch})

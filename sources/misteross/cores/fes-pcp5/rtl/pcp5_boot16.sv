@@ -56,6 +56,8 @@ module pcp5_boot16 (
     assign boundary=(phase==RUN || phase==STRING_BOUNDARY) && !stopped && !handoff;
     logic [31:0] es_base, fs_base, gs_base, gdt_base;
     logic [31:0] es_limit, ds_limit, ss_limit, ldt_base, ldt_limit, tr_base, tr_limit;
+    logic [31:0] debug_addr [0:3];
+    logic [31:0] dr6, dr7;
     logic [15:0] ds_ar, ss_ar, es_ar, ldt_sel, tr_sel;
     logic ds_valid, ss_valid, es_valid, ldt_valid, tr_valid;
     logic [1:0] current_cpl;
@@ -84,7 +86,7 @@ module pcp5_boot16 (
     logic [15:0] gdt_limit, es_sel, ds_sel, ss_sel, fs_sel, gs_sel;
     logic [31:0] idt_base;
     logic [15:0] idt_limit;
-    logic idt_loaded, load_idt_pending, protected_iret;
+    logic idt_loaded, load_idt_pending, protected_iret, protected_iret_wide;
     assign protected_irq_enable = cr0[0] && idt_loaded && current_cpl==0;
     wire event_gate = phase==PM_EVENT;
     wire gate_ready, gate_done, gate_fault, gate_unsupported;
@@ -94,6 +96,7 @@ module pcp5_boot16 (
     wire [15:0] gate_cs, gate_cs_ar;
     pcp5_gate32 gate (
         .clk,.reset,.start(event_gate && gate_ready && !gate_done),.iret(protected_iret),
+        .iret_wide(protected_iret_wide),
         .ready(gate_ready),.done(gate_done),.fault(gate_fault),.unsupported(gate_unsupported),
         .vector(int_vector),.software(!hardware_interrupt && !page_exception),.external_event(hardware_interrupt),
         .push_error(page_exception),.error_code({28'd0,exception_code}),.cpl(current_cpl),
@@ -257,7 +260,7 @@ module pcp5_boot16 (
     wire alu_store=(alu_group || (alu_binary && !op[1])) && alu_op!=7;
     wire memory_alu=mr[7:6]!=3 && (group_incdec || alu_binary || alu_group || imm_test || binary_test || unary_group);
     logic [4:0] length;
-    logic valid, supported, range_error, reg_we, flag_we, load_gdt, load_idt, load_segment, write_cr0, far_jump;
+    logic valid, supported, range_error, reg_we, flag_we, load_gdt, load_idt, load_segment, write_cr0, write_debug, far_jump;
     logic stack_pop, memory_fault, complete, pop_segment;
     logic [31:0] n_ip, write_data, flags, lhs, rhs, result, operand_mask;
     logic [2:0] write_reg, wanted_segment;
@@ -457,7 +460,7 @@ module pcp5_boot16 (
         io_valid=0; io_write=0;
         mem_valid=0; mem_write=0; mem_be=4'b0011; mem_addr=0; mem_wdata=0;
         wanted_selector=0; wanted_segment=0; wanted_target=0;
-        load_gdt=0; load_idt=0; load_segment=0; write_cr0=0; far_jump=0; stack_pop=0;
+        load_gdt=0; load_idt=0; load_segment=0; write_cr0=0; write_debug=0; far_jump=0; stack_pop=0;
         n_ip=ip; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
         pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; sum=0; shift_amount=0; shift_sign=0; rotate_fill=0; loop_taken=0; shift_input=0;
         mul_left=0; mul_right=0; run_alu=0;
@@ -633,7 +636,7 @@ module pcp5_boot16 (
                 end
                 8'h60,8'h61: supported=!code32 && !cr0[0];
                 8'hcd,8'hcf: begin
-                    supported=cr0[0] ? protected_irq_enable && (op==8'hcd || wide) : !wide && !code32;
+                    supported=cr0[0] ? protected_irq_enable : !wide && !code32;
                     if (op==8'hcd) length=length+1;
                 end
                 8'h9c,8'h9d: begin
@@ -807,6 +810,18 @@ module pcp5_boot16 (
                                 4: supported=supported && (data_a & ~32'h10)==0;
                                 default: supported=0;
                             endcase
+                        end
+                    end else if ((mr==8'h21 || mr==8'h23) && bytes[23:22]==3) begin
+                        // With CR4.DE clear, DR4 and DR5 alias DR6 and DR7.
+                        supported=current_cpl==0 && !eflags[17];
+                        if (mr==8'h21) begin
+                            reg_we=1; write_reg=reg_a;
+                            write_data=!bytes[21] ? debug_addr[bytes[20:19]] : bytes[19] ? dr7 : dr6;
+                        end else begin
+                            // The DOS extender saves and restores disabled
+                            // breakpoints. Active breakpoints still need #DB.
+                            if (bytes[21] && bytes[19]) supported=supported && (data_a & 32'h000020ff)==0;
+                            write_debug=1;
                         end
                     end else if (mr==8'h00 && bytes[23:22]==3 && bytes[21:20]==0) begin
                         // SLDT/STR write the visible selector. A 32-bit register
@@ -1131,6 +1146,8 @@ module pcp5_boot16 (
         if (reset) begin
             hardware_interrupt<=0; page_exception<=0; exception_code<=0; sti_shadow<=0; ss_shadow<=0; last_vector<=0;
             phase<=RESET_DX; ip<=32'hfff0; cs<=16'hf000; cs_base<=32'hffff0000;
+            for (int i=0; i<4; i++) debug_addr[i]<=0;
+            dr6<=32'hffff0ff0; dr7<=32'h00000400;
             cr0<=32'h60000010; code32<=0; stopped<=0; stop_reason<=0; handoff<=0; reclaimed<=0;
             es_sel<=0; ds_sel<=0; ss_sel<=0; fs_sel<=0; gs_sel<=0; es_base<=0; ds_base<=0; ss_base<=0; gdt_base<=0; gdt_limit<=0;
             cr2<=0; cr3<=0; cr4<=0; current_cpl<=0;
@@ -1195,6 +1212,7 @@ module pcp5_boot16 (
                         stack_cursor<=data_a[15:0]; pending_ip<=n_ip; int_vector<=mr;
                         if (cr0[0]) begin
                             protected_iret<=op==8'hcf;
+                            protected_iret_wide<=wide;
                             phase<=PM_EVENT;
                         end else phase<=op==8'hcd ? INT_FLAGS : IRET_IP;
                     end else if (op==8'h9a || op==8'hca || op==8'hcb) begin
@@ -1262,6 +1280,11 @@ module pcp5_boot16 (
                         phase<=POP_WRITE; pref32<=wide; saved<=mem_rdata; segment<=group_pop ? rm : op[2:0]; pending_ip<=n_ip;
                     end else begin
                         ip<=n_ip; retired<=1;
+                        if (write_debug) begin
+                            if (!bytes[21]) debug_addr[bytes[20:19]]<=data_a;
+                            else if (bytes[19]) dr7<=(data_a & 32'hffff03ff) | 32'h400;
+                            else dr6<=(data_a & 32'h0000e00f) | 32'hffff0ff0;
+                        end
                         if (write_cr0) case (bytes[21:19])
                             0: begin
                                 cr0<=(data_a&32'he005003f)|32'h10;
