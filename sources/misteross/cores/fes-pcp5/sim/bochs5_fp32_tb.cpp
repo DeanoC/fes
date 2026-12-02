@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: MIT
+// Compare actual Pentium FST/FSTP m32real instructions with the PCP5 memory
+// port. Deposit arbitrary 80-bit inputs into an already allocated ST(0) so
+// FLD m32 cannot bias the tests toward values already rounded to binary32.
+#include "Vpcp5_exec.h"
+#include "Vpcp5_exec___024root.h"
+#include "i386_oracle.h"
+#include <array>
+#include <cstdio>
+#include <iostream>
+#include <random>
+
+namespace {
+using namespace fes_i386;
+constexpr uint32_t cw_address = 0x4000, destination = 0x5000, sentinel = 0x5a39c67e;
+using Bytes = std::vector<uint8_t>;
+
+void require(bool ok, const char *reason) {
+    if (!ok)
+        throw std::runtime_error(reason);
+}
+
+class Memory final : public Bus {
+  public:
+    PageMemory ram{65536};
+    uint8_t *page(uint32_t addr, bool) override {
+        return addr < ram.size() ? ram.data() + (addr & ~4095u) : nullptr;
+    }
+    void read(uint32_t addr, unsigned n, uint8_t *p) override {
+        require(uint64_t(addr) + n <= ram.size(), "unmapped read");
+        std::memcpy(p, ram.data() + addr, n);
+    }
+    void write(uint32_t addr, unsigned n, const uint8_t *p) override {
+        require(uint64_t(addr) + n <= ram.size(), "unmapped write");
+        std::memcpy(ram.data() + addr, p, n);
+    }
+    uint32_t in(uint16_t, unsigned) override { throw std::runtime_error("I/O"); }
+    void out(uint16_t, unsigned, uint32_t) override { throw std::runtime_error("I/O"); }
+    uint8_t interrupt_acknowledge() override { throw std::runtime_error("interrupt"); }
+    void dword(uint32_t a, uint32_t v) { write(a, 4, reinterpret_cast<uint8_t *>(&v)); }
+    uint32_t dword(uint32_t a) {
+        uint32_t value;
+        read(a, 4, reinterpret_cast<uint8_t *>(&value));
+        return value;
+    }
+};
+
+void tick(Vpcp5_exec &d) {
+    d.clk = 0;
+    d.eval();
+    d.clk = 1;
+    d.eval();
+    d.clk = 0;
+    d.eval();
+}
+
+void present(Vpcp5_exec &d, const Bytes &code) {
+    for (unsigned i = 0; i < 4; ++i)
+        d.insn_bytes[i] = 0;
+    for (unsigned i = 0; i < code.size(); ++i)
+        d.insn_bytes[i / 4] |= uint32_t(code[i]) << ((i % 4) * 8);
+    d.insn_count = code.size();
+    d.eval();
+}
+
+class Comparison {
+  public:
+    Memory mem;
+    std::unique_ptr<Oracle> ref{make_oracle(mem)};
+    Vpcp5_exec d;
+    unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
+    unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
+
+    Comparison() {
+        require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
+        // Ring 0 code/data GDT and an interrupt gate for the #GP fault cases.
+        const uint8_t descriptors[] = {0xff, 0xff, 0, 0, 0, 0x9b, 0xcf, 0,
+                                       0xff, 0xff, 0, 0, 0, 0x93, 0xcf, 0};
+        const uint8_t gate[] = {0x00, 0x30, 0x08, 0, 0, 0x8e, 0, 0};
+        mem.write(0x1008, sizeof(descriptors), descriptors);
+        mem.write(0x2000 + 13 * 8, sizeof(gate), gate);
+    }
+
+    void prepare(unsigned cw) {
+        State s;
+        s.cr0 = 0x11;
+        for (auto &seg : s.seg)
+            seg = {16, 0, 0xffffffff, 0xc093, true};
+        s.seg[SEG_CS] = {8, 0, 0xffffffff, 0xc09b, true};
+        s.gdtr = {0x1000, 23};
+        s.idtr = {0x2000, 2047};
+        s.gpr[REG_ESP] = 0xf000;
+        ref->reset();
+        ref->set_a20(true);
+        ref->set_state(s);
+        mem.dword(cw_address, cw);
+        mem.dword(destination, sentinel);
+        d.insn_count = 0;
+        d.mem_ready = 1;
+        d.mem_fault = 0;
+        d.reset = 1;
+        tick(d);
+        d.reset = 0;
+        both({0xdb, 0xe3}); // FNINIT
+        d.mem_rdata = cw;
+        both({0xd9, 0x2d, 0, 0x40, 0, 0}); // FLDCW [4000h]
+    }
+
+    StepResult step(const Bytes &op) {
+        const auto ip = ref->get_state().eip;
+        mem.write(ip, op.size(), op.data());
+        ref->invalidate(ip, op.size());
+        return ref->step();
+    }
+
+    void both(const Bytes &op) {
+        auto event = step(op);
+        require(event.retired && event.events.empty(), "oracle setup");
+        present(d, op);
+        tick(d);
+        require(d.retire_count == 1 && !d.stopped, "RTL setup");
+        present(d, {});
+        tick(d);
+    }
+
+    void set_prior_flags() {
+        // Push the smallest binary32 subnormal, then convert and pop it.
+        // The previous store leaves DE and PE sticky and may set C1.
+        mem.dword(0x4100, 1);
+        d.mem_rdata = 1;
+        both({0xd9, 0x05, 0, 0x41, 0, 0});
+        both({0xdb, 0x1d, 0, 0x42, 0, 0});
+        require((d.fp_status & 0x22) == 0x22 && d.fp_status == ref->x87_state().status,
+                "sticky precondition");
+        ++sticky_cases;
+    }
+
+    void forwarded(unsigned cw, bool pop) {
+        prepare(cw);
+        both({0xd9, 0xe8}); // start with an exact 1
+        // 1 + 2^-24 is halfway between consecutive binary32 values. Issue
+        // the store immediately, while the extended add still owns ST(0).
+        mem.dword(0x4100, 0x33800000);
+        d.mem_rdata = 0x33800000;
+        const Bytes add = {0xd8, 0x05, 0, 0x41, 0, 0};
+        require(step(add).retired, "reference add");
+        present(d, add);
+        tick(d);
+        require(d.retire_count == 1, "RTL add dispatch");
+        const Bytes store = {0xd9, uint8_t(pop ? 0x1d : 0x15), 0, 0x50, 0, 0};
+        require(step(store).retired, "reference forwarded store");
+        present(d, store);
+        unsigned stalls = 0;
+        while (!d.mem_valid && stalls < 100) {
+            tick(d);
+            ++stalls;
+        }
+        require(stalls && d.mem_valid && d.mem_write && d.mem_wdata == mem.dword(destination),
+                "pending producer did not forward its rounded result");
+        tick(d);
+        require(d.retire_count == 1, "forwarded store completion");
+        present(d, {});
+        for (unsigned n = 0; d.fp_busy && n < 100; ++n)
+            tick(d);
+        auto state = ref->x87_state();
+        require(!d.fp_busy && d.fp_status == state.status && bool(d.fp_st0_valid) == !pop,
+                "ordered status retirement of producer/store");
+        ++forwarded_stores;
+    }
+
+    void run(X87Register source, unsigned cw, bool pop, bool empty, bool fault, bool prior = false) {
+        prepare(cw);
+        if (!empty) {
+            both({0xd9, 0xe8}); // FLD1 allocates physical register 7 at TOP.
+            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
+            v[0] = uint32_t(source.significand);
+            v[1] = uint32_t(source.significand >> 32);
+            v[2] = source.sign_exponent;
+            ref->set_x87_register(7, source);
+            tick(d); // settle the test-only deposit before presenting the store
+        }
+        if (prior)
+            set_prior_flags();
+        const auto before = ref->x87_state();
+        if (fault) {
+            // Read-only DS faults on the guest store. The ring 0 handler is
+            // entered through a real interrupt gate, with SS still writable.
+            auto s = ref->get_state();
+            s.seg[SEG_DS].ar = 0xc091;
+            ref->set_state(s);
+        }
+        const Bytes store = {0xd9, uint8_t(pop ? 0x1d : 0x15), 0, 0x50, 0, 0};
+        auto event = step(store);
+        auto after = ref->x87_state();
+        // Delay write acknowledgement and verify that neither flags nor TOP
+        // move during the stall. On a successful transfer the outgoing bytes
+        // are sampled before FSTP changes the physical ST(0) mapping.
+        d.mem_ready = 0;
+        present(d, store);
+        require(d.mem_valid && d.mem_write && d.mem_be == 15 && d.mem_addr == destination, "RTL store port");
+        uint32_t value = d.mem_wdata;
+        for (unsigned i = 0; i < 3; ++i) {
+            tick(d);
+            if (d.fp_status != before.status)
+                error(source, cw, pop, "stalled status", d.fp_status, before.status);
+            if (d.mem_wdata != value)
+                error(source, cw, pop, "stalled bytes", d.mem_wdata, value);
+            require(!d.retire_count && d.mem_valid, "store advanced before acknowledgement");
+        }
+        const auto store_pc = d.pc;
+        d.mem_ready = 1;
+        d.mem_fault = fault;
+        tick(d);
+        if (fault) {
+            require(!event.retired && !event.events.empty() && event.events[0].vector == 13,
+                    "missing oracle #GP");
+            require(d.stopped && d.stop_reason == 2 && !d.retire_count && d.pc == store_pc,
+                    "faulting store retired");
+            require(before.status == after.status && before.tag == after.tag &&
+                        mem.dword(destination) == sentinel,
+                    "fault changed oracle status, tag or destination");
+            ++faults;
+        } else {
+            require(event.retired && event.events.empty() && event.writes.size() == 1 &&
+                        event.writes[0].linear == destination && event.writes[0].length == 4,
+                    "oracle FST transfer");
+            require(d.retire_count == 1 && d.retire_pc0 == store_pc && !d.stopped, "RTL FST retirement");
+            if (value != mem.dword(destination))
+                error(source, cw, pop, "stored bytes", value, mem.dword(destination));
+        }
+        present(d, {});
+        tick(d);
+        if (after.status != d.fp_status)
+            error(source, cw, pop, "status", d.fp_status, after.status);
+        const unsigned top = (after.status >> 11) & 7;
+        bool valid = ((after.tag >> (top * 2)) & 3) != 3;
+        require(bool(d.fp_st0_valid) == valid && d.fp_control == after.control,
+                "stack tag or control changed");
+        if (valid) {
+            auto &st = after.r[top];
+            require(st.sign_exponent == d.fp_st0[2] &&
+                        st.significand == ((uint64_t(d.fp_st0[1]) << 32) | d.fp_st0[0]),
+                    "ST(0) value changed");
+        }
+        ++cases;
+        underflow += (after.status & 0x10) != 0;
+        overflow += (after.status & 8) != 0;
+        invalid += (after.status & 1) != 0;
+        increment += (after.status & 0x200) != 0;
+        raised_sf += (after.status & 0x40) != 0;
+        if (empty && !fault) {
+            both({0xdb, 0xe2}); // FNCLEX clears the new sticky stack fault with the exception bits.
+            require(d.fp_status == ref->x87_state().status && (d.fp_status & 0x7f) == 0, "FNCLEX");
+        }
+    }
+
+    [[noreturn]] static void error(X87Register v, unsigned cw, bool pop, const char *reason, uint32_t got,
+                                   uint32_t expected) {
+        std::fprintf(stderr, "%s: CW=%04x value=%04x:%016llx pop=%u got=%08x expected=%08x\n", reason, cw,
+                     v.sign_exponent, (unsigned long long)v.significand, unsigned(pop), got, expected);
+        throw std::runtime_error("x87 store comparison");
+    }
+};
+} // namespace
+
+int main() try {
+    Comparison test;
+    const std::array<uint16_t, 15> exponents{0,      1,      0x3f67, 0x3f68, 0x3f69, 0x3f6a, 0x3f7f, 0x3f80,
+                                             0x3f81, 0x3fff, 0x4000, 0x407e, 0x407f, 0x7ffe, 0x7fff};
+    const std::array<uint64_t, 13> mantissas{0,
+                                             1,
+                                             0x8000000000000000ull,
+                                             0x8000000000000001ull,
+                                             0x8000007fffffffffull,
+                                             0x8000008000000000ull,
+                                             0x8000008000000001ull,
+                                             0x8000018000000000ull,
+                                             0xffffff0000000000ull,
+                                             0xffffff7fffffffffull,
+                                             0xffffff8000000000ull,
+                                             0xffffffc000000000ull,
+                                             0xffffffffffffffffull};
+    std::mt19937_64 rng(0x5035465354);
+    for (unsigned pc : {0u, 2u, 3u}) {
+        for (unsigned rc = 0; rc < 4; ++rc) {
+            const unsigned cw = 0x7f | (pc << 8) | (rc << 10);
+            for (auto exponent : exponents)
+                for (auto sig : mantissas)
+                    for (unsigned sign : {0u, 0x8000u})
+                        for (bool pop : {false, true})
+                            test.run({sig, uint16_t(sign | exponent)}, cw, pop, false, false);
+            for (unsigned i = 0; i < 100; ++i) {
+                const uint16_t exponent = uint16_t(16227 + rng() % 300) | uint16_t((rng() & 1) << 15);
+                test.run({rng() | (uint64_t(1) << 63), exponent}, cw, rng() & 1, false, false);
+            }
+            for (bool pop : {false, true})
+                test.forwarded(cw, pop);
+            for (bool pop : {false, true})
+                for (bool fault : {false, true})
+                    for (bool empty : {false, true})
+                        for (bool prior : {false, true})
+                            test.run({0x8000018000000000ull, 0x3fff}, cw, pop, empty, fault, prior);
+        }
+    }
+    require(test.underflow && test.overflow && test.increment && test.invalid && test.raised_sf &&
+                test.faults,
+            "missing flag or fault coverage");
+    std::cout << "{\"cases\":" << test.cases << ",\"faults\":" << test.faults
+              << ",\"underflows\":" << test.underflow << ",\"overflows\":" << test.overflow
+              << ",\"invalid\":" << test.invalid << ",\"stack_faults\":" << test.raised_sf
+              << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
+              << ",\"forwarded_stores\":" << test.forwarded_stores << "}\n";
+    return 0;
+} catch (const std::exception &e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

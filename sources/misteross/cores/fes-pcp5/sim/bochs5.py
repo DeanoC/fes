@@ -78,7 +78,9 @@ def oracle(jobs: int, download: bool) -> tuple[Path, list[Path]]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--download', action='store_true', help='fetch the pinned Bochs revision if missing')
-    parser.add_argument('--boot', action='store_true', help='check the reset sequencer and protected-mode transition')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--fp32', action='store_true', help='check masked FST and FSTP m32real against the Pentium')
+    group.add_argument('--boot', action='store_true', help='check the reset sequencer and protected-mode transition')
     parser.add_argument('--bios', type=Path, help='locked 64 KiB Bochs system ROM; used with --boot')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--build-only', action='store_true', help='build the independent oracle only')
@@ -96,6 +98,12 @@ def main() -> None:
     label = 'bochs5-uv'
     test = HERE / 'bochs5_uv_tb.cpp'
     arguments = []
+    if args.boot or args.fp32:
+        common = ROOT / 'cores/fes-common/rtl/i386'
+        rtl = [*(common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')),
+               *rtl, HERE.parent/'rtl/pcp5_fp.sv', HERE.parent/'rtl/pcp5_exec.sv']
+    if args.fp32:
+        test, top, label = HERE/'bochs5_fp32_tb.cpp', 'pcp5_exec', 'bochs5-fp32'
     if args.boot:
         from scripts import build_pc386_firmware as firmware
         rom = args.bios if args.bios else firmware.images(args.download, args.jobs)['bios']
@@ -103,10 +111,7 @@ def main() -> None:
         if rom.stat().st_size != lock['bytes'] or digest(rom) != lock['sha256']:
             parser.error('BIOS differs from the pc386 firmware lock')
         arguments = [str(rom.resolve())]
-        common = ROOT / 'cores/fes-common/rtl/i386'
-        rtl = [*(common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')),
-               *rtl, *(HERE.parent/'rtl'/name for name in ('pcp5_fp.sv', 'pcp5_exec.sv',
-                                                           'pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
+        rtl = [*rtl, *(HERE.parent/'rtl'/name for name in ('pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
                                                            'pcp5_cached_exec.sv', 'pcp5_at_memory.sv', 'pcp5_at_cpu.sv')),
                *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_hid_keyboard.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv')),
                HERE/'pcp5_boot_probe.sv']
@@ -130,7 +135,7 @@ def main() -> None:
                'result': json.loads(result.stdout)}
     if args.boot:
         receipt['bios_sha256'] = digest(rom)
-    else:
+    elif not args.fp32:
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
     (sim / (label + '.json')).write_text(json.dumps(receipt, indent=2) + '\n')
 

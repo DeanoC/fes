@@ -18,7 +18,7 @@ module pcp5_fp (
     import fes_x87_pkg::*;
     typedef enum logic [3:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
-        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE
+        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL32
     } action_t;
     action_t action;
     op_t operation;
@@ -83,6 +83,7 @@ module pcp5_fp (
                 if (memory) begin
                     case (modrm[5:3])
                         0: action = LOAD;
+                        2, 3: begin action = STORE_REAL32; pop = modrm[3]; end
                         5: action = LOAD_CONTROL;
                         7: action = STORE_CONTROL;
                         default: ;
@@ -160,7 +161,8 @@ module pcp5_fp (
     logic [2:0] head, tail, result_dest [8];
     logic [3:0] count;
     logic [7:0] done, writes_value, writes_cc;
-    logic [5:0] flags [8], incoming_flags [8], sticky;
+    logic [5:0] incoming_flags [8];
+    logic [6:0] flags [8], sticky;  // SF and the six exception bits
     logic [2:0] cc [8], condition_codes;
     logic [7:0] increments, writes_c1;
     logic c1, raw_valid, result_valid, arith_ready, retire;
@@ -184,7 +186,7 @@ module pcp5_fp (
     assign rhs = to_i ? arg0 : argi;
     assign busy = count != 0;
     assign retire = busy && done[head];
-    assign status = {1'b0,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],2'b00,sticky};
+    assign status = {1'b0,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],1'b0,sticky};
     assign st0 = arg0;
     assign st0_valid = valid[src0] && available(src0);
 
@@ -219,6 +221,56 @@ module pcp5_fp (
         end
     end
 
+    // FST(P) m32real rounds extended ST(0) directly to 24 significand
+    // bits under RC. PC controls arithmetic operations, not this narrowing.
+    logic [31:0] real32_result;
+    logic [6:0] real32_flags;
+    logic real32_increment;
+    always_comb begin
+        logic [14:0] exponent;
+        logic [25:0] aligned;
+        logic [4:0] shift;
+        logic [7:0] biased;
+        logic subnormal, discarded_bits, directed_up, overflow_to_inf, tiny;
+        exponent = arg0[78:64];
+        subnormal = exponent < 15'd16257; // 16383 - 126
+        biased = subnormal ? 8'd0 : 8'(exponent - 15'd16256);
+        shift = !subnormal ? 5'd0 : exponent < 15'd16233 ? 5'd25 : 5'(15'd16257 - exponent);
+        // Keep the implicit bit, 23 fraction bits, guard and sticky. Each
+        // mux stage jams all shifted-out bits into the retained sticky bit.
+        aligned = {arg0[63:39], |arg0[38:0]};
+        for (int k = 0; k < 5; k++)
+            if (shift[k]) aligned = (aligned >> (1 << k)) |
+                26'(|(aligned & ((26'd1 << (1 << k)) - 1'b1)));
+        discarded_bits = |aligned[1:0];
+        directed_up = (control_word[11:10] == 1 && arg0[79]) ||
+                      (control_word[11:10] == 2 && !arg0[79]);
+        overflow_to_inf = directed_up || control_word[11:10] == 0;
+        real32_increment = control_word[11:10] == 0 ? aligned[1] && (aligned[0] || aligned[2]) :
+                                                      directed_up && discarded_bits;
+        real32_result[31] = arg0[79];
+        real32_result[30:0] = {biased,aligned[24:2]} + 31'(real32_increment);
+        // Tininess is tested after rounding at the target precision with an
+        // unbounded exponent. This matters next to the least normal value.
+        tiny = subnormal && !(exponent == 15'd16256 && (&arg0[63:40]) &&
+               (control_word[11:10] == 0 ? arg0[39] : directed_up && (|arg0[39:0])));
+        real32_flags = {1'b0,discarded_bits,tiny && discarded_bits,4'b0};
+        if (!valid[src0] || is_unsupported(arg0)) begin
+            real32_result = 32'hffc00000;
+            real32_flags = {!valid[src0],6'd1};
+            real32_increment = 0;
+        end else if (exponent == 15'h7fff) begin
+            real32_result = {arg0[79],8'hff,is_nan(arg0),arg0[61:40]};
+            real32_flags = {6'b0,is_snan(arg0)};
+            real32_increment = 0;
+        end else if (exponent > 15'd16510 ||
+                     (exponent == 15'd16510 && (&arg0[63:40]) && real32_increment)) begin
+            real32_result = {arg0[79],overflow_to_inf ? 31'h7f800000 : 31'h7f7fffff};
+            real32_flags = 7'h28; // masked overflow also raises precision
+            real32_increment = overflow_to_inf;
+        end
+    end
+
     always_comb begin
         supported = action != INVALID;
         ready = count < 8;
@@ -237,12 +289,12 @@ module pcp5_fp (
                 ready &= arith_ready && available(src0) && (memory || operation == OP_SQRT || available(srci));
                 if (memory) mem_be = 4'hf;
             end
-            STORE_INT: begin
-                supported = valid[src0] && (&control_word[5:0]);
-                ready &= available(src0);
+            STORE_INT, STORE_REAL32: begin
+                supported = (action == STORE_REAL32 || valid[src0]) && (&control_word[5:0]);
+                ready &= !valid[src0] || available(src0);
                 mem_be = 4'hf;
                 mem_store = 1;
-                mem_wdata = int_result;
+                mem_wdata = action == STORE_REAL32 ? real32_result : int_result;
             end
             SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
@@ -296,18 +348,19 @@ module pcp5_fp (
                     pending[returned] <= 0;
                 end
                 done[result_slot] <= 1;
-                flags[result_slot] <= result.flags | incoming_flags[result_slot];
+                flags[result_slot] <= {1'b0, result.flags | incoming_flags[result_slot]};
                 cc[result_slot] <= result.cc;
                 increments[result_slot] <= result.incremented;
             end
             if (issue) begin
                 done[tail] <= action != ARITH;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
-                flags[tail] <= action == STORE_INT ? int_flags :
-                               action == LOAD && memory ? operand_flags : 6'b0;
+                flags[tail] <= action == STORE_REAL32 ? real32_flags :
+                               {1'b0, action == STORE_INT ? int_flags :
+                                      action == LOAD && memory ? operand_flags : 6'b0};
                 writes_cc[tail] <= compare_op;
-                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT};
-                increments[tail] <= action == STORE_INT && int_increment;
+                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL32};
+                increments[tail] <= action == STORE_REAL32 ? real32_increment : action == STORE_INT && int_increment;
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;
