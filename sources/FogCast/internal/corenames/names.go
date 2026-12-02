@@ -51,6 +51,7 @@ var externalNames = map[string]string{
 	"mister.gba":       "Game Boy Advance",
 	"mister.nes":       "NES",
 	"mister.snes":      "SNES",
+	"mister.megacd":    "Sega CD",
 	"mister.pce":       "PC Engine",
 	"mister.saturn":    "Sega Saturn",
 	"mister.psx":       "PlayStation",

@@ -703,6 +703,7 @@ public:
 				info.descriptor.target.programming_profile != "mister-snes-v1" &&
 				info.descriptor.target.programming_profile != "mister-nes-v1" &&
 				info.descriptor.target.programming_profile != "mister-pce-v1" &&
+				info.descriptor.target.programming_profile != "mister-megacd-v1" &&
 				(info.descriptor.abi.id == "fes.simple-game" ||
 				info.descriptor.abi.id == "fes.simple-computer" ||
 				info.descriptor.abi.id == "fes.application" ||

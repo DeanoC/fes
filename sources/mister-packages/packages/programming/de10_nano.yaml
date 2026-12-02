@@ -50,6 +50,11 @@ profiles:
     abis:
       - id: fes.application
         major: 1
+  - id: mister-megacd-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
   # Splash, idle, and raw development RBFs stay contained.
   - id: development-contained-v1
     diagnostic_only: true

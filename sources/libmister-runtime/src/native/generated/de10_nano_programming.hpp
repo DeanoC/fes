@@ -34,9 +34,10 @@ static constexpr GeneratedDe10NanoProgrammingProfilePair kDe10NanoProgrammingPro
   {"mister-snes-v1", "fes.application", 1, false},
   {"mister-nes-v1", "fes.application", 1, false},
   {"mister-pce-v1", "fes.application", 1, false},
+  {"mister-megacd-v1", "fes.application", 1, false},
   {"development-contained-v1", nullptr, 0, true},
 };
-constexpr std::size_t kDe10NanoProgrammingProfilePairCount = 11;
+constexpr std::size_t kDe10NanoProgrammingProfilePairCount = 12;
 
 } // namespace generated
 } // namespace native

@@ -306,6 +306,11 @@ for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
 See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
 
+The `segacd` library shares disc preparation and streaming. It resolves
+the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios` before sending it to the target.
+The runtime selects the Mega-CD drive and backup protocol for this package.
+
 Writable PC/XT library floppy launches send the exact immutable 360 KiB start
 disk with the package: a format-2 package on its own, or a format-3 package
 (the DE25 PC/XT) as a firmware upload with the start disk alongside the linked

@@ -154,6 +154,50 @@ public:
 	}
 };
 
+void TestMegaCdLeadIn()
+{
+	constexpr unsigned offset = 16 + 12 + kMegaCdBiosBytes;
+	std::vector<std::uint8_t> image(offset + kRawSectorBytes);
+	const std::uint8_t header[] = {
+		'F', 'E', 'S', 'M', 'C', 'D', '1', 0,
+		1, 0, 0, 0, 1, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+	};
+	std::copy(std::begin(header), std::end(header), image.begin());
+	image[offset + 16] = 0x53;
+	image[offset + 17] = 0x45;
+	char path[] = "/tmp/fes-test-megacd-disc-XXXXXX";
+	const int fd = mkstemp(path);
+	assert(fd >= 0);
+	assert(write(fd, image.data(), image.size()) == static_cast<ssize_t>(image.size()));
+	assert(close(fd) == 0);
+
+	TestCdClock clock;
+	Sha256 hash;
+	hash.Update(image.data(), image.size());
+	std::vector<std::uint8_t> bios;
+	std::unique_ptr<RawCdFile> media;
+	assert(RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, image.size(),
+		Sha256Hex(hash.Final()), clock, clock.NowMs() + 2000, &bios, &media).ok());
+	assert(unlink(path) == 0 && media && bios.size() == kMegaCdBiosBytes);
+
+	Wire wire;
+	// PLAY at 00:01:73 requests two lead-in sectors before the program area.
+	wire.cd_request = {1, 0, 0x0003, 0x3710, 0x4000};
+	MisterMegaCd cd(wire, std::move(media));
+	for (unsigned tick = 0; tick != 17; ++tick)
+		assert(cd.Poll(tick * 14, 1000).ok());
+	std::vector<std::vector<std::uint16_t>> sectors;
+	for (const auto& words : wire.requests) {
+		if (words[0] == 0x54) sectors.push_back(words);
+	}
+	assert(sectors.size() == 3);
+	assert(sectors[0].size() == 1 + kRawSectorBytes / 2);
+	assert(sectors[0][7] == 0x0100 && sectors[0][8] == 0x0173 && sectors[0][9] == 0);
+	assert(sectors[1][7] == 0x0100 && sectors[1][8] == 0x0174 && sectors[1][9] == 0);
+	assert(sectors[2][7] == 0x0200 && sectors[2][8] == 0x0100 && sectors[2][9] == 0x4553);
+}
+
 void TestPceRawDisc()
 {
 	constexpr unsigned sector = 2352;
@@ -307,6 +351,7 @@ int main()
 	TestPceCd();
 	TestPceCdLifecycle();
 	TestPceRawDisc();
+	TestMegaCdLeadIn();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;

@@ -1571,3 +1571,18 @@ Mode 1 track within the 1 MiB limit. It uses up to two-sector bursts.
 Cartridge, pad, backup and CD traffic serialize on the same port. Stop
 joins the drive worker and releases the retained file before FPGA
 reconfiguration to MENU.
+
+### DE10-Nano MiSTer Sega CD
+
+The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
+bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
+track and optional CD audio. The shared raw-disc reader verifies and
+retains the staged file. The Mega-CD worker answers the core's drive
+commands and sends data and CDDA through its two file slots. It shares the
+cartridge driver's SPI lock with input and backup transfers.
+
+The core mounts a 16-sector virtual backup disk through file slot 5. The
+runtime restores internal backup RAM before releasing reset and reads it
+back on Stop. The persistent record binds the exact media digest to the
+library game. Stop joins the drive worker before native MENU replaces the
+core.

@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"io"
 	"os"
@@ -12,12 +13,29 @@ import (
 	"testing"
 )
 
-func TestPceCHDMatchesCueEnvelope(t *testing.T) {
+func TestCDCHDMatchesCueEnvelope(t *testing.T) {
 	for _, tool := range []string{"chdman", "prlimit"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is required for CHD extraction", tool)
 		}
 	}
+	for _, test := range []struct {
+		name      string
+		biosBytes int
+		signature string
+		open      func(context.Context, string, string, string) (*PceCDImage, error)
+	}{
+		{"PC Engine CD", pceSystemCardBytes, "FESPCD2\x00", OpenPceCD},
+		{"Sega CD", 128 << 10, "FESMCD1\x00", OpenMegaCD},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testCDCHDMatchesCueEnvelope(t, test.biosBytes, test.signature, test.open)
+		})
+	}
+}
+
+func testCDCHDMatchesCueEnvelope(t *testing.T, biosBytes int, signature string, open func(context.Context, string, string, string) (*PceCDImage, error)) {
+	t.Helper()
 	root := t.TempDir()
 	bios := filepath.Join(root, "system.pce")
 	cue := `FILE "disc.bin" BINARY
@@ -28,7 +46,7 @@ func TestPceCHDMatchesCueEnvelope(t *testing.T) {
     INDEX 01 00:00:06
 `
 	for name, data := range map[string][]byte{
-		"system.pce": bytes.Repeat([]byte{7}, pceSystemCardBytes),
+		"system.pce": bytes.Repeat([]byte{7}, biosBytes),
 		"disc.cue":   []byte(cue),
 		"disc.bin":   bytes.Repeat([]byte{1, 23, 45, 217}, 10*pceSectorBytes/4),
 	} {
@@ -41,12 +59,12 @@ func TestPceCHDMatchesCueEnvelope(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("create fixture: %v\n%s", err, output)
 	}
-	raw, err := OpenPceCD(t.Context(), root, "disc.cue", bios)
+	raw, err := open(t.Context(), root, "disc.cue", bios)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer raw.Close()
-	chd, err := OpenPceCD(t.Context(), root, "disc.CHD", bios)
+	chd, err := open(t.Context(), root, "disc.CHD", bios)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +73,7 @@ func TestPceCHDMatchesCueEnvelope(t *testing.T) {
 		t.Fatalf("normalized disc differs: CUE %d/%s, CHD %d/%s", raw.Size, raw.Digest, chd.Size, chd.Digest)
 	}
 	transferred, err := io.ReadAll(chd)
-	if err != nil || int64(len(transferred)) != chd.Size {
+	if err != nil || int64(len(transferred)) != chd.Size || !bytes.HasPrefix(transferred, []byte(signature)) {
 		t.Fatalf("stream after extraction cleanup: %d bytes, %v", len(transferred), err)
 	}
 }
