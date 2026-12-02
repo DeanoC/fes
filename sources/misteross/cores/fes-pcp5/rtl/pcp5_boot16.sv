@@ -1252,8 +1252,8 @@ module pcp5_boot16 (
         if (phase==FAR_PTR_CS && mem_alu_disp==16'hffff) range_error=1;
         if ((phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call)) &&
             {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
-        if (phase==RUN && has_seg && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
-        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
+        if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
+        if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && address_prefix && !pm_operand && !real_lea && !addr_movs && op!=8'h90) supported=0;
         if (phase==RUN && cr0[0] && op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags) && n_ip>cs_limit)
             range_error=1;

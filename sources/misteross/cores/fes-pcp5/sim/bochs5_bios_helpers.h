@@ -10,6 +10,7 @@ struct HelperCase {
     unsigned stop=0;
     std::vector<std::pair<unsigned,Bytes>> initial_memory;
     uint32_t flags_mask=UINT32_MAX;
+    unsigned software_int_ip=UINT32_MAX, software_vector=0;
     bool forbid_stack_reads=true;
     std::vector<unsigned> no_data_lines;
     unsigned read_intent_ip=UINT32_MAX, read_intent_addr=0, read_intent_size=0;
@@ -43,9 +44,12 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
             check(m.cpu.retire_count==1,"unexpected paired BIOS helper retirement");
             const auto before=ref.get_state();
             auto step=ref.step();
-            if (!step.retired || !step.events.empty())
+            bool expected_event=before.eip==h.software_int_ip ?
+                step.events.size()==1 && step.events[0].kind==EventKind::SoftwareInterrupt &&
+                step.events[0].vector==h.software_vector : step.events.empty();
+            if (!step.retired || !expected_event)
                 std::fprintf(stderr,"unexpected reference event at %08x\n",before.seg[SEG_CS].base+before.eip);
-            check(step.retired && step.events.empty(),"BIOS helper retired a fault");
+            check(step.retired && expected_event,"BIOS helper retired a fault");
             if (before.eip==h.read_intent_ip) {
                 // Bochs reports the BX_RW permission check as a write intent.
                 // A masked-zero shift reads the operand and issues no data write.

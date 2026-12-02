@@ -110,5 +110,24 @@ void mode_controls(Oracle &ref,Memory &bus) {
     fault({}, {0x0f,0xb2,0x26,0,3},13); // LSS cannot change its GPR if the descriptor fails
     fault({0xbc,1,0}, {0x1e},12); // PUSH DS spans the end of SS
     fault({0xbc,1,0}, {0x6a,0x30},12);
-    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5}");
+    // CWSDPR0 restores its real IVT through a CS-relative pseudo-descriptor.
+    // Prove the selected table by entering and returning from its own handler.
+    for (unsigned seg=0;seg<6;++seg) {
+        HelperCase ivt;
+        const unsigned segno[]={0x1200,0xf000,0x1400,0x1600,0x1800,0x1a00};
+        const uint8_t prefix[]={0x26,0x2e,0x36,0x3e,0x64,0x65};
+        for (unsigned s=0;s<6;++s) if (s!=1) {
+            ivt.code.insert(ivt.code.end(),{0xb8,uint8_t(segno[s]),uint8_t(segno[s]>>8),
+                                              0x8e,uint8_t(0xc0+s*8)});
+        }
+        ivt.code.insert(ivt.code.end(),{0xbc,0,0x70,prefix[seg],0x0f,0x01,0x1e,0x44,0x27});
+        ivt.software_int_ip=ivt.code.size(); ivt.software_vector=0x32;
+        ivt.code.insert(ivt.code.end(),{0xcd,0x32,0x43});
+        ivt.transfer_at=0x580; ivt.transfer={0x41,0xcf};
+        ivt.initial_memory.push_back({(segno[seg]<<4)+0x2744,{0xff,3,0,0x50,0,0}});
+        ivt.initial_memory.push_back({0x5000+0x32*4,{0x80,5,0,0xf0}});
+        ivt.stop=ivt.code.size();
+        run_helper(ref,bus,ivt);
+    }
+    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6}");
 }
