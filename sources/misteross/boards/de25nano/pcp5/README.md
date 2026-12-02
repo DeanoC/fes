@@ -36,6 +36,7 @@ TimeQuest results has a completed route.
 | Full shell with paired CPU slice | 28,572.6 | 123 | 30 | −15.183 ns | 0.000 ns | 41.46 MHz |
 | Full shell with revised paired slice | 28,076.4 | 123 | 30 | −9.195 ns | +0.001 ns | 55.15 MHz |
 | Executable lean boot board at `6f135359d6` | 27,784.5 | 121 | 29 | −7.534 ns | +0.001 ns | 60.72 MHz |
+| Executable lean boot board at `dd158c082d` | 28,680.9 | 122 | 29 | −5.427 ns | 0.000 ns | 69.62 MHz |
 
 All reported timing rows passed for both shell-only builds. Removing
 EMS and the floppy hardware together saved 985.3 ALMs, two M20Ks and
@@ -45,13 +46,24 @@ line buffer and ended at x87 dispatch or operand capture. Registering
 the RAM response and revising the integer execution path moved the
 paired limit to an 18.476 ns path from the fetch buffer to the D-cache.
 
-The executable boot board left 19,015.5 ALMs available. Its worst path
+The executable boot board at `6f135359d6` left 19,015.5 ALMs available. Its worst path
 ran from the scalar instruction pointer to the fetch line buffer, with
 16.362 ns of data delay. This build failed the 111.905 MHz setup gate.
 It includes the BIOS reset sequencer, integer/x87 execution, coherent DMA,
 real byte I/O, the interrupt boundary and the complete lean motherboard.
 The snapshot stops at an enabled external interrupt. The receipt records
 timing on the routed design. The board has no timedemo or kit result.
+
+At `dd158c082d`, the machine setup deficit fell by 2.107 ns. The
+longest data path still began at the scalar instruction pointer and now
+ended in the fetch alignment shifter after 14.411 ns. TimeQuest traced 21
+logic levels through aligned instruction bytes, fast operand decode, scalar
+arithmetic and range checking, and the U/V next-PC mux. The fit used
+896.4 additional ALMs and one additional M20K, leaving 18,119.1 ALMs.
+The seed, clock, routed QSF and AT netlist matched the earlier boot board.
+The new revision changed the scalar instruction packet and ISA support,
+x87 stores and D-cache write-through hits. It also generated a new embedded
+build ID. The measurement covers those changes together. [Routed receipt](measurements/boot-dd158c08-seed2.json)
 
 ## Reproduce a project
 
