@@ -43,9 +43,17 @@ module pcp5_exec (
     logic [15:0] fp_latched_selector;
     logic fp_latched_ss;
     assign wide_operand_active = fp_word != 0;
-    wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
-    wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
-    wire [7:0] sib = insn_bytes[23:16];
+    // FLDCW and FNSTCW always access a word, including in a 32-bit
+    // segment with 66h. Wait for the ModR/M before classifying D9 /4 or
+    // /6: those environment forms have a different layout when prefixed.
+    wire [7:0] prefix_modrm = insn_bytes[23:16];
+    wire cw_prefix = insn_count >= 2 && insn_bytes[15:0] == 16'hd966 &&
+                     (insn_count == 2 || (prefix_modrm[7:6] != 3 &&
+                                          (prefix_modrm[5:3] inside {3'd5,3'd7})));
+    wire [55:0] fp_bytes = cw_prefix ? insn_bytes[63:8] : insn_bytes[55:0];
+    wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : fp_bytes[7:0];
+    wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : fp_bytes[15:8];
+    wire [7:0] sib = fp_bytes[23:16];
     wire is_wait = opcode == 8'h9b;
     wire fp_head = !scalar_active && (wide_operand_active ||
                    (insn_count != 0 && (opcode[7:3] == 5'b11011 || is_wait)));
@@ -55,8 +63,10 @@ module pcp5_exec (
     wire no_base = modrm[7:6] == 0 && base == 5;
     wire [2:0] disp_len = !has_operand ? 3'd0 :
                            no_base || modrm[7:6] == 2 ? 3'd4 : modrm[7:6] == 1 ? 3'd1 : 3'd0;
-    wire [3:0] length = wide_operand_active ? fp_latched_length : is_wait ? 4'd1 : 4'd2 + 4'(has_sib) + 4'(disp_len);
-    wire [31:0] disp_bytes = has_sib ? insn_bytes[55:24] : insn_bytes[47:16];
+    wire [3:0] header_length = cw_prefix ? 4'd3 : 4'd2;
+    wire [3:0] length = wide_operand_active ? fp_latched_length : is_wait ? 4'd1 :
+                        header_length + 4'(has_sib) + 4'(disp_len);
+    wire [31:0] disp_bytes = has_sib ? fp_bytes[55:24] : fp_bytes[47:16];
     wire [31:0] displacement = disp_len == 1 ? {{24{disp_bytes[7]}},disp_bytes[7:0]} :
                                disp_len == 4 ? disp_bytes : 32'd0;
     logic [31:0] base_value, index_value;
@@ -90,7 +100,11 @@ module pcp5_exec (
     wire [2:0] fp_beat = fp_env && !fp_write ? 3'd6 - fp_word : fp_word;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
-    assign fetch_required = fp_head ? {1'b0,length} : uv_fetch_required;
+    wire [4:0] fp_required = !wide_operand_active && !is_wait && insn_count < {1'b0,header_length} ?
+                             {1'b0,header_length} :
+                             !wide_operand_active && has_sib && insn_count == {1'b0,header_length} ?
+                             {1'b0,header_length} + 5'd1 : {1'b0,length};
+    assign fetch_required = fp_head ? fp_required : uv_fetch_required;
     logic [31:0] uv_pc0;
     logic fp_fault, fp_retired;
     logic [31:0] fp_retired_pc;

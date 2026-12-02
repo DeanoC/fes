@@ -129,6 +129,68 @@ class Comparison {
         tick(d);
     }
 
+    void prefixed_control_words() {
+        const Bytes load{0x66,0xd9,0x6d,0xfe}; // Original FLDCW [EBP-2].
+        const Bytes store{0x66,0xd9,0x7c,0x8d,0xfc}; // FNSTCW [EBP+ECX*4-4].
+        auto setup = [&] {
+            prepare(0x037f);
+            both({0xbd,0x02,0x40,0,0});
+            both({0xb9,0x02,0,0,0});
+        };
+        setup();
+        mem.dword(cw_address,0xface0b7f);
+        d.mem_rdata=mem.dword(cw_address);
+        for (unsigned count=1; count<load.size(); ++count) {
+            present(d,load);
+            d.insn_count=count;
+            d.eval();
+            require(!d.mem_valid && d.fetch_required>count,"incomplete prefixed FLDCW");
+            tick(d);
+            require(!d.stopped && d.retire_count==0,"partial FLDCW retired");
+        }
+        present(d,load);
+        d.mem_ready=0;
+        tick(d);
+        require(d.mem_valid && !d.mem_write && d.mem_be==3 && d.mem_addr==cw_address &&
+                d.fp_mem_ss && d.fp_control==0x037f,"FLDCW held SS word operand");
+        d.mem_ready=1;
+        both(load);
+        require(d.fp_control==ref->x87_state().control && d.fp_control==0x0b7f &&
+                d.pc==ref->get_state().eip,"prefixed FLDCW commit");
+
+        mem.dword(cw_address+6,sentinel);
+        present(d,store);
+        d.insn_count=3;
+        d.eval();
+        require(d.fetch_required==4 && !d.mem_valid,"partial x87 SIB fetch");
+        present(d,store);
+        require(d.mem_valid && d.mem_write && d.mem_addr==cw_address+6 && d.mem_be==3 &&
+                d.fp_mem_ss,"prefixed FNSTCW SIB word operand");
+        const uint32_t stored=(sentinel&0xffff0000u)|(d.mem_wdata&0xffff);
+        both(store);
+        require(mem.dword(cw_address+6)==stored && d.pc==ref->get_state().eip,"FNSTCW word and IP");
+
+        for (const auto &op : {load,store}) {
+            setup();
+            const auto start=d.pc;
+            d.mem_rdata=0x0b7f; d.mem_fault=1;
+            present(d,op);
+            tick(d);
+            require(d.stopped && d.pc==start && d.retire_count==0 && d.fp_control==0x037f,
+                    "faulting prefixed control word altered x87 state");
+            d.mem_fault=0;
+        }
+        // The prefixed environment encodings request a 14-byte layout.
+        // They must not enter the 28-byte environment sequencer.
+        for (uint8_t mr : {0x65,0x75}) {
+            setup();
+            present(d,{0x66,0xd9,mr,0xfe});
+            require(!d.mem_valid,"prefixed environment touched a word");
+            tick(d);
+            require(d.stopped && d.retire_count==0,"prefixed environment aliased a control word");
+        }
+    }
+
     void transfer_environment(uint32_t address, bool store, bool fault = false) {
         std::array<uint32_t,7> rtl_image{};
         const Bytes operation{0xd9,uint8_t(store ? 0x35 : 0x25),
@@ -556,6 +618,7 @@ class Comparison {
 
 int main() try {
     Comparison test;
+    test.prefixed_control_words();
     test.environment_round_trip();
     test.native_unmasked(false);
     test.native_unmasked(true);
