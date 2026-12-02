@@ -505,16 +505,23 @@ module fes_sh4_bram_system #(
         // holds its payload through the ready edge. A waiting CPU request
         // cannot change another client's address or completion enable.
         wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
+        wire direct_request = c2_pvr_valid && direct_selected;
+        // Park on the framebuffer between pixels. A waiting client can take
+        // the port at the next write boundary, including during an idle gap.
+        wire writer_boundary = select_writer && (!writer_valid || pvr_mem_ready);
         always_ff @(posedge clk) begin
-            if (reset || (port_granted && (!pvr_mem_valid || pvr_mem_ready)))
+            if (reset)
                 {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
-            else if (!port_granted) begin
+            else if (!port_granted || writer_boundary) begin
+                {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
                 if (pvr_port_valid) select_port <= 1;
-                else if (c2_pvr_valid && direct_selected) select_direct <= 1;
-                else if (writer_valid) select_writer <= 1;
+                else if (direct_request) select_direct <= 1;
+                else if (!select_writer && writer_valid) select_writer <= 1;
                 else if (texture_valid) select_texture <= 1;
                 else if (scene_valid) select_scene <= 1;
-            end
+                else if (select_writer) select_writer <= 1;
+            end else if (!pvr_mem_valid || pvr_mem_ready)
+                {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
         end
         assign pvr_mem_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
                                (select_writer && writer_valid) || (select_texture && texture_valid) ||
