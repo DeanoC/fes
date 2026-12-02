@@ -111,6 +111,26 @@ module fes_dreamcast_vram_axi (
     always_ff @(posedge clk)
         sys_rvalid <= !reset && sys_ready && sys_mask == 0;
 
+    // System readers (CPU and DMA) share the same physical main RAM. Keep
+    // the full beat across unrelated texture, scanout and loader traffic.
+    logic ram_line_valid;
+    logic [23:5] ram_line_tag;
+    logic [7:0][31:0] ram_line;
+    wire ram_line_hit = ram_line_valid && ram_line_tag == sys_address[23:5];
+    always_ff @(posedge clk) begin
+        if (reset)
+            ram_line_valid <= 0;
+        else if (state == IDLE && memory_ready && selected_write && word_address[24] &&
+                 (loader_valid || grant_system) && word_address[23:5] == ram_line_tag)
+            ram_line_valid <= 0;
+        else if (state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
+                 !fault && captured_address[24] && system_owner && !loader_owner) begin
+            ram_line <= axi_rdata;
+            ram_line_tag <= captured_address[23:5];
+            ram_line_valid <= 1;
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
@@ -167,6 +187,9 @@ module fes_dreamcast_vram_axi (
                             aw_pending <= 1;
                             w_pending <= 1;
                             state <= WRITE_BEAT;
+                        end else if (!loader_valid && grant_system && sys_ram && ram_line_hit) begin
+                            rdata <= ram_line[sys_address[4:2]];
+                            state <= DONE;
                         end else begin
                             state <= READ_ADDR;
                         end

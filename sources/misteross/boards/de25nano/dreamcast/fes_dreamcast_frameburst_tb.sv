@@ -17,22 +17,27 @@ module fes_dreamcast_frameburst_tb;
     logic [31:0] wstrb;
     bit awready, wready, bvalid, rvalid;
     logic loader_started, loader_ready, idle;
-    logic unused_sys_ready, unused_sys_rvalid;
-    logic [31:0] unused_sys_data;
+    bit sys_valid, loader_write;
+    logic sys_ready, sys_rvalid;
+    logic [23:0] sys_address;
+    logic [3:0] sys_mask;
+    logic [24:2] loader_word;
+    logic [31:0] sys_data;
+    logic [255:0] read_beat = READ_BEAT;
     fes_dreamcast_vram_axi dut (
         .clk, .reset, .memory_ready(1'b1), .valid, .write(writing),
         .framebuffer_write(fb), .framebuffer_pixels(pixels), .framebuffer_last_lane(last_lane), .address, .mask,
         .wdata(data), .ready, .fault, .rdata(read_data), .read_line,
-        .sys_valid(1'b0), .sys_ram(1'b0), .sys_flash(1'b0), .sys_address('0),
-        .sys_mask('0), .sys_wdata('0), .sys_ready(unused_sys_ready),
-        .sys_rvalid(unused_sys_rvalid), .sys_rdata(unused_sys_data),
-        .loader_valid, .loader_write(1'b0), .loader_word('0), .loader_mask('0),
+        .sys_valid, .sys_ram(1'b1), .sys_flash(1'b0), .sys_address,
+        .sys_mask, .sys_wdata(32'hff), .sys_ready,
+        .sys_rvalid, .sys_rdata(sys_data),
+        .loader_valid, .loader_write, .loader_word, .loader_mask(4'b0001),
         .loader_wdata('0), .loader_started, .loader_ready, .idle,
         .axi_awaddr(awaddr), .axi_awlen(awlen), .axi_araddr(araddr), .axi_awvalid(awvalid),
         .axi_arvalid(arvalid), .axi_wvalid(wvalid), .axi_wlast(wlast), .axi_awready(awready),
         .axi_arready(1'b1), .axi_wready(wready), .axi_wdata(wdata), .axi_wstrb(wstrb),
         .axi_bvalid(bvalid), .axi_rvalid(rvalid), .axi_rlast(1'b1), .axi_bresp('0),
-        .axi_rresp('0), .axi_rdata(READ_BEAT), .axi_bready(bready), .axi_rready(rready)
+        .axi_rresp('0), .axi_rdata(read_beat), .axi_bready(bready), .axi_rready(rready)
     );
 
     task automatic row(input bit bank, input int first, last);
@@ -87,6 +92,50 @@ module fes_dreamcast_frameburst_tb;
         @(negedge clk); bvalid = 0;
     endtask
 
+    task automatic ram_read(input logic [23:0] addr, input bit miss, input logic [31:0] expected);
+        sys_address = addr;
+        sys_valid = 1;
+        if (miss) begin
+            do @(posedge clk); while (!arvalid);
+            assert (araddr == {1'b1,addr[23:5],5'b0});
+            @(negedge clk); rvalid = 1;
+            @(posedge clk); assert (rready);
+            @(negedge clk); rvalid = 0;
+        end
+        do begin
+            @(posedge clk);
+            assert (!arvalid);
+        end while (!sys_ready);
+        @(negedge clk);
+        sys_valid = 0;
+        assert (sys_rvalid && sys_data == expected);
+    endtask
+
+    task automatic ram_write(input bit loader);
+        sys_address = 24'h104;
+        loader_word = 23'h400041;
+        sys_mask = 4'b0001;
+        loader_write = loader;
+        loader_valid = loader;
+        sys_valid = !loader;
+        awready = 1;
+        wready = 1;
+        do @(posedge clk); while (!wvalid);
+        assert (awvalid && awaddr == 25'h1000100 && wstrb == 32'h10);
+        @(negedge clk);
+        bvalid = 1;
+        @(posedge clk); assert (bready);
+        @(negedge clk); bvalid = 0;
+        do @(posedge clk); while (!(loader ? loader_ready : sys_ready));
+        @(negedge clk);
+        loader_valid = 0;
+        sys_valid = 0;
+        sys_mask = 0;
+        loader_write = 0;
+        awready = 0;
+        wready = 0;
+    endtask
+
     initial begin
         reset = 1;
         repeat (2) @(negedge clk);
@@ -124,6 +173,18 @@ module fes_dreamcast_frameburst_tb;
             end
         join
         @(negedge clk); assert (idle);
+        ram_read(24'h118, 1, 6);
+        for (int i=0; i<8; i++)
+            ram_read(24'h100 + 24'(4*i), 0, READ_BEAT[i*32+:32]);
+        ram_write(0);
+        read_beat[63:32] = 32'haabbccff;
+        ram_read(24'h104, 1, 32'haabbccff);
+        ram_write(1);
+        read_beat[63:32] = 32'h11223344;
+        ram_read(24'h104, 1, 32'h11223344);
+        ram_read(24'h124, 1, 32'h11223344);
+        ram_read(24'h104, 1, 32'h11223344);
+        $display("PASS full main-RAM beat reuse, line replacement and CPU/loader write invalidation");
         $display("PASS framebuffer AXI tile bursts, clipped strobes, alias fence and independent channels");
         $finish;
     end
