@@ -451,11 +451,11 @@ private:
         }
         std::printf("IDENTITY %s\n", words.c_str());
         // Magic, transport 1.0, fes.computer 1.1, then the capability words:
-        // video, keyboard, audio, mouse, HPS DDR and session display; bits
-        // 16-19, plus 22 where floppy drives are fitted.
-        constexpr uint16_t high = FITTED_FLOPPIES ? 0x004f : 0x000f;
+        // video, audio, mouse, HPS DDR and session display; bits 16-19 and
+        // 24 (key events), plus 22 where floppy drives are fitted.
+        constexpr uint16_t high = FITTED_FLOPPIES ? 0x014f : 0x010f;
         if (w[0] != 0x4546 || w[1] != 0x3153 || w[2] != 1 || w[3] != 0 || w[4] != 4 || w[5] != 1 || w[6] != 1 ||
-            w[7] != 0x310b || w[16] != high)
+            w[7] != 0x3109 || w[16] != high)
             throw MailboxError("identity is not fes.computer 1.1 with the pc386 interfaces");
     }
 
