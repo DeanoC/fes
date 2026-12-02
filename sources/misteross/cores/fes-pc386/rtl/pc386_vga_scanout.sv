@@ -634,10 +634,13 @@ module pc386_vga_scanout #(
         localparam [2:0] CLEAR_SLOTS = 0, IDLE = 1, INVALIDATE = 2, STAMP = 3, SIGNATURE = 4, COMMIT = 5;
         reg [2:0] state;
         reg [1:0] slot;
-        reg [31:0] token = 0;  // Never reuse a generation across a machine hold.
+        reg [31:0] token;
         reg [63:0] stamp;
         reg rectangular;
         reg [31:0] crc;
+
+        // Initialize at configuration. A machine hold must not reuse a generation.
+        initial token = 32'd0;
 
         wire [31:0] crc_input = crc ^ pixel_word;
         wire [31:0] next_crc;
