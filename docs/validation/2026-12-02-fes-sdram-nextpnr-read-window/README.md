@@ -70,3 +70,15 @@ Choices, none taken:
    the full window on the Quartus check build. That is a narrower gate than
    the plan wrote, so it is your call.
 3. **Park slice 4** with the window gated on Quartus only, as now.
+
+## Fork work (Deano chose option 1)
+
+Filed as DeanoC/nextpnr#341.
+
+- **Early bounds on registered outputs: DeanoC/nextpnr#342.** At the declared flights, write hold goes from −1.975 to −0.195 ns and command hold from −2.088 to −0.308 ns. The bitstream is the same as `4087c767`'s replay. Setup is unchanged.
+- **Per-corner check against the forwarded clock: built, but it fails its acceptance** (nextpnr branch `fix/issue-341-correlated-sdram-pads`, `replay_window.py --reference-pin`). At the declared flights it is more optimistic than Quartus's window on its own fit:
+  - write setup +1.912 (30 pF) / +2.362 (0 pF) against Quartus +1.337 ns;
+  - command setup +2.061 / +2.461 against +1.571 ns.
+
+  Decomposing `quartus_write_detail.tcl`'s worst path (DQ5 OE, slow −40C) puts the cause in the global clock network. Quartus's routes to the DQ5 register and to the AD20 mux differ by 1.127 ns; nextpnr's by about 0.26 ns. Clock uncertainty is 0.240 ns. Correlating only the pad arcs exposes that gap.
+- **Read setup** is slow corner against slow corner, so no correlation helps it. It needs the declared clock load below 30 pF (#339 item 4).

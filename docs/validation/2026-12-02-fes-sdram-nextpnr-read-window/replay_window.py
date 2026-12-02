@@ -57,6 +57,9 @@ def replay(args, out: Path, name: str, data: dict | None, sdc: str | None, recip
     return report
 
 
+LOAD = "30P"
+
+
 def profiled(build: Path) -> tuple[dict, dict]:
     data = json.loads((build / "routed.json").read_text())
     cells = data["modules"]["top"]["cells"]
@@ -70,7 +73,7 @@ def profiled(build: Path) -> tuple[dict, dict]:
         census[c["type"]] = census.get(c["type"], 0) + 1
     for cell in (forwarders[0], *pads):
         cell["attributes"]["NEXTPNR_GPIO_TIMING_PROFILE"] = "QUARTUS_17_0_2_RAMTEST"
-        cell["attributes"]["BOARD_MODEL_FAR_C"] = "30P"
+        cell["attributes"]["BOARD_MODEL_FAR_C"] = LOAD
     return data, census
 
 
@@ -99,6 +102,25 @@ def window_sdc(c_pad: list[float], c: tuple, d: tuple, r: tuple) -> tuple[str, d
     for ports in ("SDRAM_DQ[*]", COMMAND):
         text += (f"set_output_delay -clock {{{MEMORY}}} -clock_fall -max {omax:.3f} [get_ports {{{ports}}}]\n"
                  f"set_output_delay -clock {{{MEMORY}}} -clock_fall -min {omin:.3f} [get_ports {{{ports}}}]\n")
+    return text, delays
+
+
+def reference_sdc(c: tuple, d: tuple, r: tuple) -> tuple[str, dict]:
+    # The same window written against the forwarded clock as it leaves the
+    # SDRAM_CLK pad (-reference_pin): nextpnr adds the forwarder's route and
+    # pad arc itself, per corner where both pads are characterized.
+    delays = {
+        "read": (round(c[0] + T_OH + r[0] - PERIOD, 3), round(c[1] + T_AC + r[1] - PERIOD, 3)),
+        "out": (round(d[0] - c[1] - T_IH, 3), round(d[1] + T_IS - c[0], 3)),
+    }
+    ref = "-reference_pin [get_ports {SDRAM_CLK}]"
+    rmin, rmax = delays["read"]
+    omin, omax = delays["out"]
+    text = (f"set_input_delay -clock {{{MEMORY}}} -clock_fall {ref} -max {rmax:.3f} [get_ports {{SDRAM_DQ[*]}}]\n"
+            f"set_input_delay -clock {{{MEMORY}}} -clock_fall {ref} -min {rmin:.3f} [get_ports {{SDRAM_DQ[*]}}]\n")
+    for ports in ("SDRAM_DQ[*]", COMMAND):
+        text += (f"set_output_delay -clock {{{MEMORY}}} -clock_fall {ref} -max {omax:.3f} [get_ports {{{ports}}}]\n"
+                 f"set_output_delay -clock {{{MEMORY}}} -clock_fall {ref} -min {omin:.3f} [get_ports {{{ports}}}]\n")
     return text, delays
 
 
@@ -139,7 +161,12 @@ def main() -> int:
     parser.add_argument("--clocks-sdc", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--flight", nargs=2, type=float, default=(0.1, 0.7))
+    parser.add_argument("--reference-pin", action="store_true",
+                        help="write the window against the SDRAM_CLK pad (nextpnr -reference_pin) instead of folding a probe")
+    parser.add_argument("--load", default="30P", help="declared BOARD_MODEL_FAR_C on every profiled pad")
     args = parser.parse_args()
+    global LOAD
+    LOAD = args.load
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     flight = tuple(args.flight)
@@ -152,7 +179,7 @@ def main() -> int:
     c_pad = clock_at_pad(probe)
     runs = {}
     for name, f in (("zero-flight", (0.0, 0.0)), ("declared-flight", flight)):
-        sdc, delays = window_sdc(c_pad, f, f, f)
+        sdc, delays = reference_sdc(f, f, f) if args.reference_pin else window_sdc(c_pad, f, f, f)
         report = replay(args, out, name, profiled(args.build)[0], sdc)
         rows = groups(report)
         runs[name] = {"flight_ns": f, "delays_ns": delays, "rbf_sha256": report["_rbf_sha256"],
@@ -167,6 +194,8 @@ def main() -> int:
         "baseline_fmax": baseline["fmax"],
         "pad_census": census,
         "clock_at_pad_ns": c_pad,
+        "mode": "reference_pin" if args.reference_pin else "probe_fold",
+        "declared_load": LOAD,
         "chip_ns": {"tAC": T_AC, "tOH": T_OH, "tIS": T_IS, "tIH": T_IH},
         "runs": runs,
         "script_sha256": sha(Path(__file__)),
