@@ -1,7 +1,8 @@
 # DE25 Pentium-class resource fits
 
-The diagnostic arms use the DE25 `A5EB013BB23BE4SCS` and the
-111.904762 MHz AT motherboard clock. They retain the board's HPS DDR
+The diagnostic arms use the DE25 `A5EB013BB23BE4SCS`. Performance fits use a
+111.904762 MHz AT motherboard clock. The executable boot board also has a
+61.437908 MHz bring-up profile. They retain the board's HPS DDR
 window, firmware ROMs, VGA capture, 720p presenter and audio. Each omits
 the 486DX CPU and its 32 KiB physical read cache.
 
@@ -126,16 +127,24 @@ comparisons still require their corresponding staged controls.
 ## Stage the executable motherboard
 
 Select the commit used for the full-system boot simulation. The command
-reads the AT wiring, lean profile, nine CPU RTL files and five x87
+reads the AT wiring, lean profile, CPU RTL and five x87
 dependencies from that commit. Yosys elaborates the AT fabric with the
 CPU port declaration. Quartus compiles the real CPU behind those ports.
 The standalone project has no synthetic stimulus generator.
 
 ```sh
-python3 boards/de25nano/pcp5/fit_boot.py --revision "$boot_commit" --seed 2 \
+python3 boards/de25nano/pcp5/fit_boot.py --revision "$boot_commit" --seed 2 --clock bringup \
   --vendor-archive "$vendor_zip" --cache-root "$tool_cache" --output "$runs/boot"
 python3 -m unittest -v boards.de25nano.pcp5.test_boot
 ```
+
+Use `--clock performance` for the 111.904762 MHz target. The bring-up profile
+selects the 61.437908 MHz machine PLL in both the FPGA and the whole-board
+simulator. VGA needs two machine cycles for each 28.322 MHz dot, so its current
+minimum is 56.644 MHz. Both profiles retain the HDMI pixel clock and I²S master
+clock. The guest-rate generator derives PIT, DMA, VGA, RTC and audio enables
+and the ATA reset interval from the selected frequency. Replay uses the clock
+profile recorded for that project.
 
 The test compares the six derived motherboard RTL files, including
 the complete CPU connection, against the actual simulation inputs.
@@ -177,5 +186,5 @@ anonymous wires using paths encountered during elaboration.
 
 A completed fit writes `shell-fit.json` with the input identities, ALMs
 needed, block RAM, DSPs, full timing summary status, machine setup/hold
-slack, and restricted Fmax estimate. The constraints test 111.904762 MHz.
+slack, and restricted Fmax estimate. The executable board uses the selected PLL frequency for timing analysis.
 A higher frequency requires a new constrained fit.

@@ -157,7 +157,27 @@ def check_matched_project(control_dir, directory, *, lean_shell=False, engine_it
     return {"identical_staged_files": len(left) - 1, "normalized_netlist_sha256": left[netlist]}
 
 
-def timing(project):
+def routed_clock_periods(report, machine_hz):
+    """Verify the three PLL outputs from the TimeQuest Clocks table."""
+    expected_hz = {
+        "fes_machine_pll|machine_pll_outclk0": machine_hz,
+        "fes_machine_pll|machine_pll_outclk1": 12287582,
+        "fes_video_inst|video_clock|iopll_0_outclk0": 74250000,
+    }
+    periods = {}
+    for name, hz in expected_hz.items():
+        row = re.search(r"^; " + re.escape(name) + r"\s*; Generated\s*; ([\d.]+)\s*;", report, re.M)
+        if not row:
+            raise ValueError("missing routed PLL clock: " + name)
+        period = float(row[1])
+        # TimeQuest displays periods in picosecond increments.
+        if abs(period - 1e9 / hz) > 0.002:
+            raise ValueError(f"routed PLL clock {name} has unexpected period {period} ns")
+        periods[name] = period
+    return periods
+
+
+def timing(project, machine_hz=None):
     directory = project / "output_files"
     summary = (directory / "golden_top.sta.summary").read_text()
     clock = "fes_machine_pll|machine_pll_outclk0"
@@ -168,7 +188,8 @@ def timing(project):
     line = re.search(r"; ([\d.]+) MHz\s*; ([\d.]+) MHz\s*; " + re.escape(clock) + r"\s*;", fmax_report)
     if not line:
         raise ValueError("missing TimeQuest machine-clock Fmax row")
-    return {"machine_slack_ns": machine, "restricted_fmax_reported_mhz": float(line[2]),
+    clock_evidence = {} if machine_hz is None else {"routed_period_ns": routed_clock_periods(fmax_report, machine_hz)}
+    return {**clock_evidence, "machine_slack_ns": machine, "restricted_fmax_reported_mhz": float(line[2]),
             "all_summary_rows_nonnegative": all(float(x) >= 0 for x in re.findall(r"^Slack : (-?[\d.]+)", summary, re.M)),
             "sta_summary_sha256": sha(summary.encode())}
 
@@ -205,7 +226,7 @@ def fit_prepared(output, quartus_root):
         hps.compile_project(directory, tool)
         pc.board.verify(pc, output, scanout, hps, display)
     record.update(fitted_qsf_sha256=sha((project / "golden_top.qsf").read_bytes()),
-                  quartus=version, resources=resources(project), timing=timing(project),
+                  quartus=version, resources=resources(project), timing=timing(project, record["machine_clock_hz"]),
                   fit_summary_sha256=sha((project / "output_files/golden_top.fit.summary").read_bytes()))
     receipt.write_text(json.dumps(record, indent=2) + "\n")
     print(receipt.read_text(), flush=True)

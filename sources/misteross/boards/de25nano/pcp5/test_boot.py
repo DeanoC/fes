@@ -25,6 +25,19 @@ class BootTests(unittest.TestCase):
             self.assertEqual(time_bases['ATA_RESET_CLOCKS'], 615)
         self.assertEqual(pc.model_clock(boot.fit.MODEL), perf)
 
+    def test_routed_machine_and_media_clocks_match_the_selected_profile(self):
+        report = ("; fes_machine_pll|machine_pll_outclk0 ; Generated ; 16.277 ; 61.44 MHz ;\n"
+                  "; fes_machine_pll|machine_pll_outclk1 ; Generated ; 81.382 ; 12.29 MHz ;\n"
+                  "; fes_video_inst|video_clock|iopll_0_outclk0 ; Generated ; 13.468 ; 74.25 MHz ;\n")
+        periods = fit.routed_clock_periods(report, 61437908)
+        self.assertEqual(len(periods), 3)
+        with self.assertRaisesRegex(ValueError, "unexpected period"):
+            fit.routed_clock_periods(report, 111904762)
+        with self.assertRaisesRegex(ValueError, "missing routed PLL"):
+            fit.routed_clock_periods(report.splitlines(keepends=True)[0], 61437908)
+        with self.assertRaisesRegex(ValueError, "unexpected period"):
+            fit.routed_clock_periods(report.replace("81.382", "80.000"), 61437908)
+
     def test_sim_and_physical_motherboard_equivalence(self):
         path = fit.MODULE / "cores/fes-pcp5/sim/at_system.py"
         spec = importlib.util.spec_from_file_location("pcp5_fit_sim_comparison", path)
