@@ -70,6 +70,8 @@ The protected-mode instruction decoders at revision `7aed752684` recognized 20,6
 | ROR r32,16, first at linear 1003E260h | 0 | 545,037 | 14,123,735 |
 | BTS [ESP+18h],EDI at linear 10032F50h | 19 | 39,055,138 | 3,402 |
 
+Revision `8602bf60db` recognizes both FISTP qword forms and all 12 register rotates. The sole remaining encoding there was memory BTS. At `0ff834ef83` every one of the 20,631 demo pairs has a decoder path and the exact native length. A second capture followed 19,798 first-visited original startup addresses from the 32-bit client entry to the first demo gate. It marks where the guest expanded DS/SS, so ordinary instructions before that call are checked against the bounded scalar path. All 19,798 match the decoder and native length at `0ff834ef83`.
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.

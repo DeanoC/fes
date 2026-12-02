@@ -1154,6 +1154,50 @@
       "demo-audit-7aed/inputs.hex": "3ca5a1ff82d44eb3a12e5bf7bd8a249e00cb4c3717373955258d8860a941a4d4",
       "demo-audit-7aed/result.txt": "7c0ce8d6e9d68ae49240ee810e48138f90b2becd438e354588110e2172687ef8",
       "demo-audit-7aed/matched.json": "703f29c71424ac41e629ce02143aa3274257ba3a8798f2ddb41f04eafe044898"
-    }
+    },
+    "followup_decoder_replays": [
+      {
+        "revision": "8602bf60dbc1c3bb672d715e78ab71d1daca5340",
+        "original_demo_address_encodings": 20631,
+        "missing_demo_encodings": 1,
+        "missing_demo_callbacks": 3402,
+        "recognized_demo_length_disagreements": 0,
+        "startup_first_visited_addresses": 19798,
+        "startup_bounded_addresses": 3350,
+        "startup_missing_or_length_disagreements": 0,
+        "sha256": {
+          "native-coverage-8602bf60db/inputs.hex": "3ca5a1ff82d44eb3a12e5bf7bd8a249e00cb4c3717373955258d8860a941a4d4",
+          "native-coverage-8602bf60db/result.txt": "2dd82d1365bcc26717d1979606c503c4ed22b84f76351d0bc30ea1b03fb9ed9a",
+          "native-coverage-8602bf60db/matched.json": "f1094f11b111f64ed1298a2570b63530e339ec8bf24ccb62f576d9b1515c7486",
+          "native-coverage-8602bf60db/startup.hex": "70f047951f427cf6bbf942494f3965b0fee4f01a30158add10d00b33b21dda75",
+          "native-coverage-8602bf60db/startup.json": "4babaa90df9a31b19d5c883ccc5a0c6a29308360ef2d78fb0219da6af5566e46",
+          "native-coverage-8602bf60db/probe.sv": "598a6fe3b0544095f72ccec7f3c61cf2df3e09d871152621ab96420124f3a9f3",
+          "ring0-first-frame-modes/startup.txt": "a220d7d317531869db4ed38810ab57bfbb7b716831d5a8daaeb7d2726ebc5dfd",
+          "client-first-frame-modes.c": "9afa79746b4eb1337f8ec18e671c29bad1eb6cc0a3f0335709147ab1fd468a42",
+          "quick-demo-audit.py": "a80f0055e97e39224b0ef35a6611fbc33d6eb25d29dc16d708f759943c33e7ec"
+        }
+      },
+      {
+        "revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+        "original_demo_address_encodings": 20631,
+        "missing_demo_encodings": 0,
+        "missing_demo_callbacks": 0,
+        "recognized_demo_length_disagreements": 0,
+        "startup_first_visited_addresses": 19798,
+        "startup_bounded_addresses": 3350,
+        "startup_missing_or_length_disagreements": 0,
+        "sha256": {
+          "native-coverage-0ff834ef83/inputs.hex": "3ca5a1ff82d44eb3a12e5bf7bd8a249e00cb4c3717373955258d8860a941a4d4",
+          "native-coverage-0ff834ef83/result.txt": "b37e6399cb6de516ea71f1ba1ad7c570b7c31685f9c4401086f83f05fa89aab1",
+          "native-coverage-0ff834ef83/matched.json": "346db49d0124cd8d6572e865cf89240198b52a1bf7085ea1676fda35d9bc9e9b",
+          "native-coverage-0ff834ef83/startup.hex": "70f047951f427cf6bbf942494f3965b0fee4f01a30158add10d00b33b21dda75",
+          "native-coverage-0ff834ef83/startup.json": "4babaa90df9a31b19d5c883ccc5a0c6a29308360ef2d78fb0219da6af5566e46",
+          "native-coverage-0ff834ef83/probe.sv": "598a6fe3b0544095f72ccec7f3c61cf2df3e09d871152621ab96420124f3a9f3",
+          "ring0-first-frame-modes/startup.txt": "a220d7d317531869db4ed38810ab57bfbb7b716831d5a8daaeb7d2726ebc5dfd",
+          "client-first-frame-modes.c": "9afa79746b4eb1337f8ec18e671c29bad1eb6cc0a3f0335709147ab1fd468a42",
+          "quick-demo-audit.py": "a80f0055e97e39224b0ef35a6611fbc33d6eb25d29dc16d708f759943c33e7ec"
+        }
+      }
+    ]
   }
 }
