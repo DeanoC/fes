@@ -294,7 +294,21 @@
         "physical_hex": "2183b",
         "bytes_hex": "0fa5c233db0fa5d8c38bdac1fb0f0fad"
       },
-      "instruction": "SHLD DX,AX,CL"
+      "instruction": "SHLD DX,AX,CL",
+      "independent_control": {
+        "cpu_revision": "c90c4b3ae13d7ef749b785fab1f3bb802fbf7cf4",
+        "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+        "binary_sha256": "6a5ba41e37f6b10080a2fd5f51d9517ab59f8941dc73a5069368469f379b1684",
+        "log_sha256": "f1844bcd7aa0d5a80188ee309761da74938f70f28e90b22c433f7ee08bc54155",
+        "retired": 29349147,
+        "end": "END stopped cycles=163464896 seconds=2.661",
+        "linear": "0002183b",
+        "cr0": "60000010",
+        "cr3": "00000000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 5,
+        "instruction_bytes_le": "0fa5c233db"
+      }
     }
   ],
   "p5_frame_rate": null,

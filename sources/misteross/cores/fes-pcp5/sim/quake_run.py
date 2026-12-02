@@ -60,6 +60,15 @@ def checked_score(log):
     return {'frames':969,'seconds':seconds,'fps':fps,'mode':'320x200','sound':'SB2 DMA1 11025 Hz'}
 
 
+def stopped_fetch(line):
+    values=dict(re.findall(r'(\w+)=([\da-f]+)',line))
+    count=int(values.pop('count'))
+    window=bytes.fromhex(values.pop('bytes'))[::-1]
+    if not 0<=count<=len(window)==16:
+        raise ValueError('invalid CPU fetch window length')
+    return {**values,'fetch_valid_bytes':count,'instruction_bytes_le':window[:count].hex()}
+
+
 def checked_context(context, host):
     expected_cpl = {'CWSDPMI': 3, 'CWSDPR0': 0}[host]
     if not context or (int(context['cs'],16)&3)!=expected_cpl or (
@@ -141,10 +150,12 @@ def run(fixture_dir, out, build, seed, seconds):
                 if line.startswith('QUAKE-CONTEXT '):
                     evidence['game_context']=dict(re.findall(r'(\w+)=([\da-f]+)',line))
                 if line.startswith('QUAKE-CPU-STOP '):
-                    evidence['stopped_cpu']=dict(re.findall(r'(\w+)=([\da-f]+)',line))
+                    evidence['stopped_cpu']=stopped_fetch(line)
                 if line.startswith('QUAKE-REAL-ADDRESS '):
                     _,offset,data=line.split()
-                    evidence['real_mode_address_candidate']={'physical_hex':offset,'bytes_hex':data}
+                    cpu=evidence.get('stopped_cpu')
+                    if cpu and not int(cpu['cr0'],16)&1 and int(offset,16)==int(cpu['linear'],16):
+                        evidence['real_mode_ram']={'physical_hex':offset,'bytes_hex':data}
                 if line.startswith('STATUS '):
                     evidence['final_cpu_status']=dict(re.findall(r'(\w+)=([\da-f]+)',line))
                 if line.startswith('END '):

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from quake_disk import HZ
-from quake_run import checked_context, checked_score, measured_demo
+from quake_run import checked_context, checked_score, measured_demo, stopped_fetch
 
 
 class QuakeResult(unittest.TestCase):
@@ -43,6 +43,13 @@ class QuakeResult(unittest.TestCase):
                               ('320x200','640x480'),('Version 2 SB startup','No sound')):
             with self.subTest(before), self.assertRaises(ValueError):
                 checked_score(self.log.replace(before,after))
+
+    def test_only_valid_stop_bytes(self):
+        raw='QUAKE-CPU-STOP cs=216b eip=0000018b linear=0002183b cr0=60000010 cr3=0 cr4=0 '
+        result=stopped_fetch(raw+'count=5 bytes=044603d733e804b1d23306db33c2a50f')
+        self.assertEqual(result['instruction_bytes_le'],'0fa5c233db')
+        with self.assertRaises(ValueError):
+            stopped_fetch(raw+'count=17 bytes=044603d733e804b1d23306db33c2a50f')
 
     def test_requested_dpmi_context(self):
         regs={'cs':'00a4','cr0':'e0000011','cr3':'00036000','cr4':'00000010'}
