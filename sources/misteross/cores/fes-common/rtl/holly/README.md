@@ -121,3 +121,34 @@ reproduced renderer failure. Compare the fault flags, state and packet words
 with the original BIOS run.
 
 Use `frame_replay --snapshot capture-prefix output.rgb565` to render the region lists already stored in a captured VRAM image with its saved PVR registers.
+
+### Cube tile-walk profile
+
+Build `make frame-walk-profile BUILD_DIR=/tmp/holly-profile` in this directory.
+The resulting frame replay takes the usual packet and VRAM inputs. For these
+640×480 captures the seven layout arguments were `0x300000 0x3e0000 0x380000
+0x3dffff 0x37ffff 0x3a0000 0x303`, followed by RGB565 write control `9`.
+Phases 0, 1 and 2 are visibility, opaque resolve and forward rendering.
+The monitor counts a walker advance once even if the sampler backpressures
+the fragment. The bounding box includes pixel centers at the vertex extrema.
+
+| Captured pose | Tiles with resolve work | Positions per pass | Inside box per pass | Covered per pass | Winners shaded | RGB565 pixels differing from Flycast llvmpipe |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 110 | 538,624 | 345,616 | 168,200 | 84,100 | 0 |
+| 2 | 110 | 500,736 | 348,741 | 167,884 | 83,942 | 3 |
+| 120 | 169 | 782,336 | 622,256 | 175,700 | 87,850 | 4 |
+
+Each scene submitted 12 triangles. Both opaque passes visited the same
+positions. A winner-tag scan over just the active tiles would read 112,640,
+112,640 and 173,056 entries respectively. Those counts exclude material lookup
+and interpolation, which the triangle walk currently supplies.
+
+On Powerboat, Flycast booted the kit cube GDI with the retail BIOS and software
+OpenGL. After the payload signature appeared at guest address 0x8c010000,
+we sampled FB_R_SOF1 and FB_R_SOF2 once per emulated vblank. During steady
+cube rendering, the first-field base alternated between 0x0f6280 and 0x4f6280
+on every one of 302 consecutive transitions. The second-field base stayed
+0x500 bytes above the first. Scanout was enabled and interlaced throughout.
+Flycast reported 3,336,375 emulated SH-4 clocks per field, or 59.95 flips/s
+at 200 MHz. This measures emulator guest cadence. Each flip supplies a new
+buffer for one field of interlaced video.
