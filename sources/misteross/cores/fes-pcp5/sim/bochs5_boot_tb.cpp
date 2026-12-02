@@ -127,6 +127,38 @@ void multiplication_fixture(Bytes &code) {
     }
 }
 
+void scalar_alu_fixture(Bytes &code) {
+    // Mix alias positions and direction encodings, including same-GPR high
+    // and low byte operations. The CMP preset gives ADC/SBB both carry inputs.
+    for (unsigned width:{8u,16u,32u}) {
+        const uint32_t sign=uint32_t(1)<<(width-1);
+        for (unsigned fn=0;fn<8;++fn) {
+            for (unsigned form=0;form<4;++form) {
+                for (uint32_t carry:{0u,1u}) {
+                    mov32(code,1,1-carry);
+                    code.insert(code.end(),{0x66,0x83,0xf9,1});
+                    mov32(code,0,width==8 ? 0x4758807f : 0x80008000 | (sign-1));
+                    mov32(code,3,width==8 ? 0x276cfe81 : sign|1);
+                    if (width==32) code.push_back(0x66);
+                    const uint8_t op=uint8_t((fn<<3)+(width==8 ? 0 : 1));
+                    if (form<=1) {
+                        code.push_back(op+form*2);
+                        // r/m = AH, reg = AL for one form; r/m = BL, reg = AH for the other.
+                        code.push_back(width==8 ? (form ? 0xe3 : 0xc4) : 0xd8);
+                    } else if (form==2) {
+                        code.push_back(op+4);
+                        append32(code,carry ? 0xffffffff : 1,width/8);
+                    } else {
+                        code.push_back(width==8 ? 0x80 : 0x83);
+                        code.push_back(uint8_t(0xc0+(fn<<3)+(width==8 ? 7 : 3)));
+                        code.push_back(carry ? 0x80 : 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
 Bytes protected_fixture() {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0x00,0x00,0x00,0xf0};
@@ -143,6 +175,7 @@ Bytes protected_fixture() {
                           0x66,0xea,0,1,0,0,8,0};
     Bytes program;
     multiplication_fixture(program);
+    scalar_alu_fixture(program);
     program.insert(program.end(),prologue.begin(),prologue.end());
     require(program.size()<0xfff0,"reset fixture overflowed its ROM");
     std::copy(program.begin(),program.end(),rom.begin());
@@ -190,7 +223,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
     dut.clk=1; dut.eval(); dut.clk=0; dut.reset=0; dut.eval();
     Counts c;
     bool entered_flat=false, cleared_bda=false;
-    uint32_t flags_mask=0xec7;
+    uint32_t flags_mask=0xed7;
     std::vector<unsigned> written;
     size_t verified_io=0;
     std::array<uint32_t,4> line{};
@@ -237,18 +270,24 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
                 const bool implicit=(opcode==0xf6 || opcode==0xf7) && (field==4 || field==5);
                 const bool multiply=implicit || opcode==0x69 || opcode==0x6b ||
                                     (opcode==0x0f && refbus.ram[at+1]==0xaf);
-                constexpr unsigned szp=0xc4;
+                constexpr unsigned szp=0xc4, af=0x10, of=0x800;
+                const bool group=opcode==0x80 || opcode==0x81 || opcode==0x83;
                 if (multiply) {
-                    flags_mask=(flags_mask & ~szp) | 0x801; // MUL defines CF and OF
-                } else if (opcode==0xc0 || opcode==0xc1) {
-                    const unsigned count=refbus.ram[at+2]&31;
-                    if (count) flags_mask |= szp;
-                    if (count>1) flags_mask &= ~0x800u;
-                    else if (count==1) flags_mask |= 0x800;
-                } else if ((opcode<0x40 && (opcode&7)<6) || (opcode>=0x40 && opcode<0x50) ||
-                           opcode==0x80 || opcode==0x81 || opcode==0x83 || opcode==0x84 ||
-                           opcode==0x85 || opcode==0xa8 || opcode==0xd0 || opcode==0xd1) {
-                    flags_mask |= 0x800 | szp;
+                    flags_mask=(flags_mask & ~(szp|af)) | of | 1; // MUL defines CF and OF
+                } else if (opcode==0xc0 || opcode==0xc1 || opcode==0xd0 || opcode==0xd1) {
+                    const unsigned count=(opcode&0x10) ? 1 : refbus.ram[at+2]&31;
+                    if (count) flags_mask=(flags_mask | szp) & ~af;
+                    if (count>1) flags_mask &= ~of;
+                    else if (count==1) flags_mask |= of;
+                } else if ((opcode<0x40 && (opcode&7)<6) || group) {
+                    const unsigned fn=group ? field : opcode>>3;
+                    flags_mask |= of|szp;
+                    if (fn==1 || fn==4 || fn==6) flags_mask &= ~af;
+                    else flags_mask |= af;
+                } else if (opcode>=0x40 && opcode<0x50) {
+                    flags_mask |= of|szp|af;
+                } else if (opcode==0x84 || opcode==0x85 || opcode==0xa8) {
+                    flags_mask=(flags_mask | of | szp) & ~af;
                 }
                 auto step=ref.step();
                 require(step.retired && step.events.empty(),"exception in reference before reported RTL retirement");
@@ -305,8 +344,10 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
             } else {
                 // This is an explicit capability boundary. Extending the scalar
                 // instruction set must advance its recorded stop and regression.
-                require(!entered_flat && c.multiplies==1 && c.stop==0xf9ac5 && dutbus.ram[c.stop]==0 && dutbus.ram[c.stop+1]==0xd8,
-                        "firmware stopped outside ADD AL,BL after CMOS MUL BH");
+                const std::array<uint8_t,6> signature_cmp={0x81,0x3e,0,0,0x55,0xaa};
+                require(!entered_flat && c.multiplies==7 && c.stop==0xf9c65 &&
+                        std::equal(signature_cmp.begin(),signature_cmp.end(),dutbus.ram.data()+c.stop),
+                        "firmware stopped outside option ROM signature comparison");
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
             }

@@ -4,7 +4,7 @@
 // ownership occurs after the code/data/stack descriptors have been checked.
 module pcp5_system_exec (
     input logic clk, reset, pair_enable,
-    output logic [31:0] fetch_addr,
+    output logic [31:0] fetch_addr, eip,
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
     output logic mem_valid, mem_write,
@@ -17,15 +17,15 @@ module pcp5_system_exec (
     output logic [7:0] io_wdata,
     input logic io_ready,
     input logic [7:0] io_rdata,
-    output logic stopped, flat_active,
+    output logic stopped, flat_active, boundary,
     output logic [1:0] stop_reason, retire_count,
     input logic [2:0] debug_reg,
     output logic [31:0] debug_data, eflags,
     output logic [15:0] cs,
     output logic [31:0] cr0
 );
-    logic [31:0] boot_fetch, handoff_pc, flat_fetch;
-    logic handoff, boot_stop, boot_retire, flat_stop;
+    logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch;
+    logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary;
     logic [1:0] boot_reason, flat_reason, flat_retire;
     logic gpr_we, flags_we;
     logic [2:0] write_reg, read_a, read_b;
@@ -37,7 +37,9 @@ module pcp5_system_exec (
         if (reset) flat_active <= 0;
         else if (handoff) flat_active <= 1;
     end
+    assign boundary = flat_active || boot_boundary;
     assign fetch_addr = flat_active ? flat_fetch : boot_fetch;
+    assign eip = flat_active ? flat_fetch : boot_ip;
     assign mem_valid = flat_active ? flat_mem : boot_mem;
     assign mem_write = flat_active ? flat_store : boot_store;
     assign mem_addr = flat_active ? flat_addr : boot_addr;
@@ -53,8 +55,8 @@ module pcp5_system_exec (
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_wdata,.io_ready,.io_rdata,
-        .stopped(boot_stop),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
-        .cs,.ip(),.cr0
+        .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
+        .cs,.ip(boot_ip),.cr0
     );
     pcp5_exec fast (
         .clk,.reset,.pair_enable,.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),

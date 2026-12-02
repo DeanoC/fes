@@ -25,6 +25,7 @@ module pcp5_boot16 (
     input wire io_ready,
     input wire [7:0] io_rdata,
     output logic stopped, handoff, retired,
+    output wire boundary,
     output logic [1:0] stop_reason,
     output wire [31:0] flat_pc,
     output logic [15:0] cs,
@@ -34,6 +35,7 @@ module pcp5_boot16 (
                               DESC_LOW, DESC_HIGH, DESC_ACCESSED, POP_WRITE, REP_STORE, PUSH_STACK,
                               MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH} phase_t;
     phase_t phase;
+    assign boundary=phase==RUN;
     logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
     logic [15:0] gdt_limit, es_sel, ds_sel, ss_sel;
     logic code32, ds_flat, es_flat, ss_flat;
@@ -74,6 +76,11 @@ module pcp5_boot16 (
     wire [7:0] mr = bytes[15:8];
     wire [2:0] rm = mr[2:0], field = mr[5:3];
     wire wide = code32 ^ prefix;
+    // 00..3D encode the operation in [5:3] and the direction/width in [2:0].
+    wire alu_binary=op[7:6]==0 && !op[2];
+    wire alu_acc=op[7:6]==0 && op[2:1]==2'b10;
+    wire alu_group=op==8'h80 || op==8'h81 || op==8'h83;
+    wire [2:0] alu_op=alu_group ? field : op[5:3];
     logic [4:0] length;
     logic valid, supported, range_error, reg_we, flag_we, load_gdt, load_segment, write_cr0, far_jump;
     logic repeat_store, stack_pop, memory_fault, complete, push_read, pop_segment;
@@ -149,18 +156,22 @@ module pcp5_boot16 (
                 if (multiply) begin
                     reg_a=multiply_one ? 3'd0 : addr_mr[5:3];
                     reg_b=addr_mr[7:6]!=3 ? ea_reg : op==8'hf6 ? {1'b0,addr_rm[1:0]} : addr_rm;
-                end else if (op>=8'hb0 && op<=8'hbf) reg_a=op[3] ? op[2:0] : {1'b0,op[1:0]};
+                end else if (alu_binary) begin
+                    reg_a=op[1] ? field : rm;
+                    reg_b=op[1] ? rm : field;
+                    if (!op[0]) begin reg_a[2]=0; reg_b[2]=0; end
+                end else if (alu_group) reg_a=op[0] ? rm : {1'b0,rm[1:0]};
+                else if (op>=8'hb0 && op<=8'hbf) reg_a=op[3] ? op[2:0] : {1'b0,op[1:0]};
                 else if (op>=8'h40 && op<=8'h4f) reg_a=op[2:0];
                 else if (op>=8'h50 && op<=8'h5f) begin reg_a=op[2:0]; reg_b=4; end
                 else case (op)
-                    8'h08,8'h09,8'h30,8'h31,8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
+                    8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
                         reg_a=mr[7:6]!=3 || op[1] ? field : rm;
                         reg_b=op[1] ? rm : field;
                         if (!op[0]) begin reg_a[2]=0; reg_b[2]=0; end
                         if (mr[7:6]!=3) reg_b=ea_reg;
                     end
-                    8'h80: reg_a={1'b0,rm[1:0]};
-                    8'h81,8'h83,8'h8c,8'hc1,8'hd1: reg_a=rm;
+                    8'h8c,8'hc1,8'hd1: reg_a=rm;
                     8'hc0,8'hd0: reg_a={1'b0,rm[1:0]};
                     8'hc4,8'hc5: begin reg_a=field; reg_b=ea_reg; end
                     8'hc6,8'hc7: begin reg_a=op[0] ? rm : {1'b0,rm[1:0]}; reg_b=ea_reg; end
@@ -215,6 +226,32 @@ module pcp5_boot16 (
                     endcase
                     if (op==8'h6b) mul_left={{24{mul_left[7]}},mul_left[7:0]};
                 end
+            end else if (alu_binary || alu_acc || alu_group) begin
+                byte_mode=!op[0];
+                operand_mask=byte_mode ? 32'hff : operand_mask;
+                high=!alu_acc && (alu_binary && op[1] ? field[2] : rm[2]);
+                lhs=source(data_a,byte_mode,high,wide);
+                if (alu_binary) begin
+                    length=length+1; supported=mr[7:6]==3;
+                    rhs=source(data_b,byte_mode,op[1] ? rm[2] : field[2],wide);
+                end else if (alu_acc) begin
+                    length=length+(byte_mode ? 1 : wide ? 4 : 2);
+                    rhs=bytes[39:8]&operand_mask;
+                end else begin
+                    length=length+1+(op!=8'h81 ? 1 : wide ? 4 : 2);
+                    supported=mr[7:6]==3;
+                    rhs=(op==8'h83 ? {{24{bytes[23]}},bytes[23:16]} : bytes[47:16]) & operand_mask;
+                end
+                set_logic=1; reg_we=alu_op!=7; write_reg=reg_a;
+                carry_in=(alu_op==2 || alu_op==3) && eflags[0];
+                case (alu_op)
+                    0,2: begin add_flags=1; result=lhs+rhs+32'(carry_in); end
+                    3,5,7: begin compare=1; result=lhs-rhs-32'(carry_in); end
+                    1: result=lhs|rhs;
+                    4: result=lhs&rhs;
+                    default: result=lhs^rhs;
+                endcase
+                write_data=merge(data_a,result,byte_mode,high,wide);
             end else if (op>=8'hb0 && op<=8'hbf) begin
                 byte_mode=!op[3];
 
@@ -250,7 +287,7 @@ module pcp5_boot16 (
                     io_valid=1; io_write=op[1];
                     reg_we=!io_write; write_data=merge(data_a,{24'd0,io_rdata},1,0,0);
                 end
-                8'h08,8'h09,8'h30,8'h31,8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
+                8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
                     length=length+1;
                     byte_mode=!op[0]; high=(op[1] ? field[2] : rm[2]);
                     if (mr[7:6]==3) begin
@@ -259,9 +296,7 @@ module pcp5_boot16 (
                         lhs=source(data_a,byte_mode,high,wide);
                         rhs=source(data_b,byte_mode,(op[1] ? rm[2] : field[2]),wide);
                         if (op==8'h8d) supported=0;
-                        if (op==8'h08 || op==8'h09) begin set_logic=1; result=lhs|rhs; end
-                        else if (op==8'h84 || op==8'h85) begin set_logic=1; result=lhs&rhs; reg_we=0; end
-                        else if (op==8'h30 || op==8'h31) begin set_logic=1; result=lhs^rhs; end
+                        if (op==8'h84 || op==8'h85) begin set_logic=1; result=lhs&rhs; reg_we=0; end
                         else result=rhs;
                         write_data=merge(data_a,result,byte_mode,high,wide);
                     end else if (simple_ea && op>=8'h88 && op<=8'h8d) begin
@@ -273,34 +308,9 @@ module pcp5_boot16 (
                         write_data=merge(data_a,op==8'h8d ? {16'd0,ea_off} : mem_rdata,byte_mode,field[2],wide);
                     end else supported=0;
                 end
-                8'h25: begin
-                    length=length+(wide ? 4 : 2); set_logic=1; reg_we=1;
-                    result=data_a & bytes[39:8]; write_data=merge(data_a,result,0,0,wide);
-                end
-                8'h3c,8'ha8,8'h24,8'h0c: begin
-                    // 3C CMP AL,imm8; A8 TEST AL,imm8; 0C OR AL,imm8.
-                        byte_mode=1; length=length+1;
-                        lhs={24'd0,data_a[7:0]}; rhs={24'd0,mr}; compare=op==8'h3c;
-                        set_logic=1; result=compare ? lhs-rhs : (op==8'ha8 || op==8'h24) ? lhs&rhs : lhs|rhs;
-                        reg_we=op==8'h0c || op==8'h24; write_data=merge(data_a,result,1,0,0);
-                end
-                8'h80,8'h81,8'h83: begin
-                    supported=mr[7:6]==3;
-                    byte_mode=op==8'h80;
-                    operand_mask=byte_mode ? 32'hff : operand_mask;
-                    length=length+1+(op!=8'h81 ? 1 : wide ? 4 : 2);
-                    lhs=source(data_a,byte_mode,rm[2],wide);
-                    rhs=(op==8'h83 ? {{24{bytes[23]}},bytes[23:16]} : bytes[47:16]) & operand_mask;
-                    set_logic=1; reg_we=field!=7; write_reg=reg_a;
-                    carry_in=(field==2 || field==3) && eflags[0];
-                    case (field)
-                        0,2: begin add_flags=1; result=lhs+rhs+32'(carry_in); end
-                        3,5,7: begin compare=1; result=lhs-rhs-32'(carry_in); end
-                        1: result=lhs|rhs;
-                        4: result=lhs&rhs;
-                        default: result=lhs^rhs;
-                    endcase
-                    write_data=merge(data_a,result,byte_mode,rm[2],wide);
+                8'ha8: begin
+                    byte_mode=1; length=length+1; set_logic=1;
+                    result={24'd0,data_a[7:0]&mr};
                 end
                 8'h8c: begin
                     supported=mr[7:6]==3 && field<=3;

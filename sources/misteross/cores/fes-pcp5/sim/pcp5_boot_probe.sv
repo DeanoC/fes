@@ -39,12 +39,12 @@ module pcp5_boot_probe (
         .mouse_buttons(2'd0),.mouse_ready()
     );
     pcp5_at_cpu cpu (
-        .clk,.reset,.cpu_reset(cpu_reset || fast_reset),.hold(1'b0),.pair_enable,.a20m(!a20 && !fast_a20),.idle(),
+        .clk,.reset,.cpu_reset(cpu_reset || fast_reset),.intr(1'b0),.hold(1'b0),.pair_enable,.a20m(!a20 && !fast_a20),.idle(),
         .io_valid,.io_write,.io_port,.io_wdata,.io_ready,.io_rdata((kbc || sys) ? device_data : io_rdata),
         .dma_valid(1'b0),.dma_write(1'b0),.dma_addr(24'd0),.dma_wdata(8'd0),.dma_done(),.dma_rdata(),
         .mmio_valid,.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),
         .mmio_ready(1'b0),.mmio_rvalid(1'b0),.mmio_rdata(32'd0),
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
-        .pc(fetch_addr),.cr0,.eflags,.cs,.debug_reg,.debug_data,.stopped,.flat_active,.stop_reason,.retire_count
+        .pc(fetch_addr),.eip(),.cr0,.eflags,.cs,.debug_reg,.debug_data,.stopped,.flat_active,.stop_reason,.retire_count
     );
 endmodule

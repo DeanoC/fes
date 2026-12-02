@@ -7,7 +7,7 @@ module pcp5_at_memory #(
     parameter logic [31:0] RAM_BASE = 32'h3400_0000
 ) (
     input logic clk, reset, hold, a20m,
-    output logic idle,
+    output logic idle, cpu_inflight,
     input logic [31:0] pc,
     output logic [127:0] insn_bytes,
     output logic [4:0] insn_count,
@@ -70,6 +70,7 @@ module pcp5_at_memory #(
     typedef enum logic [1:0] {AVAILABLE, TRANSFER, MMIO_RESPONSE} phase_t;
     phase_t phase;
     logic master_dma, store, mask_a20, split;
+    assign cpu_inflight = phase != AVAILABLE && !master_dma;
     logic [1:0] index;
     logic [3:0] enables;
     logic [31:0] raw, wdata, assembled;
