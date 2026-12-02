@@ -110,3 +110,13 @@ S4. **Negative controls.** Unit tests: a negative hold, an unchecked read, a
     negative fails.
 S5. **Kits A and B.** Byte preflight, full scan with `ERR 00000000`, HPS DDR
     ports 0-2, and the usual restore.
+
+### Results
+
+| Gate | Verdict |
+|---|---|
+| S1. Lock | **pass.** First the producer refused 4087c767's CLI: it adds 27 opt-in options. `pnr_recipe.py` now classifies the 134-option set with each option's source default; nothing changes a producer argv. The lock-only build (`12eee9a8…`, seed 2) closed at memory 100.41 and pixel 77.10 MHz. |
+| S2. Seal timing | **pass.** `make build-fes-ramtest-100` at `74be307e`, HIP, seed 2: memory **104.28**, pixel **79.88**, capture 197.06 MHz. BUILD_ID `9ec11b32e62c07d18d9680fa34b4f546`, package `344d7d1d58b2c84a2e06d68edb13ce8dca4fa23677058cc5f2d4aaabab50bf2b`, `core.rbf` `308c7ac8d992a2fb8068709013a6764292abe0ed8309f3e469bd2f91f6837a42` (`seal.log`, `seal-build-summary.json`). It supersedes `6e0ba931`. |
+| S3. Read hold in the producer | **pass**, inside the seal (`seal-build-summary.json` `sdram_read_hold`). All 16 reads are hold-checked, worst read hold **+0.444 ns**, and the replay's bitstream equals the routed one. The forwarded clock reaches the pad 3.084 to 6.790 ns after the memory clock's fall. Read setup is −0.709 ns and not gated; the Quartus check build gates it. |
+| S4. Negative controls | **pass.** `tests/test_ramtest_sdram_window.py` fails a negative hold, an unchecked read, a missing read and a changed bitstream, and the producer turns a failed gate into a build error. On the seal, each leg's minimum flight is lowered to −0.25 ns, so C and R together go from +0.2 to −0.5 ns, an input minimum 0.700 ns earlier. That fails with read hold −0.256 ns (`gate-negative-control.json`). |
+| S5. Kits A and B | pending |
