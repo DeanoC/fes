@@ -36,8 +36,10 @@ static void addressing_and_faults() {
     check(m.writes==2 && m.mem[107]==0x56 && m.mem[110]==0x12, "unaligned SIB and AH store");
     check(m.reg(0)==0x123456aa && m.reg(2)==0x123456aa, "byte write merge and alias interlock");
     check(m.reg(1)==0x5601 && m.reg(7)==107, "AH/CH aliases and LEA");
-    m.cpu.ea_base_reg=3; m.cpu.ea_index_reg=6; m.cpu.eval();
-    check(m.cpu.ea_base_data==100 && m.cpu.ea_index_data==2, "shared EA read ports");
+    m.cpu.ea_base_reg=3; m.cpu.ea_index_reg=6;
+    m.cpu.scalar_read_a=0; m.cpu.scalar_read_b=7; m.cpu.eval();
+    check(m.cpu.ea_base_data==100 && m.cpu.ea_index_data==2 &&
+          m.cpu.scalar_a==0x123456aa && m.cpu.scalar_b==107, "independent scalar and EA reads from shared GPRs");
 
     Machine both({0x89,0x03,0x89,0x0b,0xf4});
     both.step();

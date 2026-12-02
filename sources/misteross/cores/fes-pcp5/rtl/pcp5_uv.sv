@@ -5,7 +5,10 @@
 module pcp5_uv (
     input wire clk, reset, redirect_valid, advance_external, pair_enable,
     input wire [31:0] redirect_pc,
-    // A scalar sequencer can write the same architectural state between issues.
+    // Scalar operands and x87 effective addresses read the same register file
+    // independently. A scalar write still holds U/V issue for that clock.
+    input wire [2:0] scalar_read_a, scalar_read_b,
+    output wire [31:0] scalar_a, scalar_b,
     input wire scalar_gpr_we, scalar_flags_we,
     input wire [2:0] scalar_gpr_addr,
     input wire [31:0] scalar_gpr_data, scalar_flags_data,
@@ -240,6 +243,8 @@ module pcp5_uv (
     endfunction
 
     logic [31:0] gpr[8];
+    assign scalar_a = gpr[scalar_read_a];
+    assign scalar_b = gpr[scalar_read_b];
     assign debug_data = gpr[debug_reg];
     assign ea_base_data = gpr[ea_base_reg];
     assign ea_index_data = gpr[ea_index_reg];

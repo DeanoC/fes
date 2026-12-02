@@ -42,8 +42,6 @@ module pcp5_exec (
     wire [31:0] displacement = disp_len == 1 ? {{24{disp_bytes[7]}},disp_bytes[7:0]} :
                                disp_len == 4 ? disp_bytes : 32'd0;
     logic [31:0] base_value, index_value;
-    assign scalar_a = base_value;
-    assign scalar_b = index_value;
     wire [31:0] addr = displacement + (no_base ? 32'd0 : base_value)
                       + (has_sib && sib[5:3] != 4 ? index_value << sib[7:6] : 32'd0);
     logic uv_stopped, uv_mem_valid, uv_mem_write, supported, ready, fp_write;
@@ -83,8 +81,8 @@ module pcp5_exec (
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .mem_ready(mem_ready && !fp_head), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,
-        .debug_reg, .debug_data, .ea_base_reg(scalar_active ? scalar_read_a : base),
-        .ea_index_reg(scalar_active ? scalar_read_b : sib[5:3]),
+        .scalar_read_a, .scalar_read_b, .scalar_a, .scalar_b,
+        .debug_reg, .debug_data, .ea_base_reg(base), .ea_index_reg(sib[5:3]),
         .ea_base_data(base_value), .ea_index_data(index_value), .eflags
     );
 
