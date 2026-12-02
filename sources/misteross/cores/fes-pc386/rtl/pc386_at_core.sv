@@ -73,7 +73,11 @@ module pc386_at_core #(
     output reg [15:0] debug_port,
     output reg [7:0] debug_byte,
     // Keyboard and mouse
-    input wire [143:0] keyboard_rows,
+    input wire key_event_valid,
+    input wire [7:0] key_event_code,
+    input wire key_event_press,
+    output wire key_event_accept, key_event_queued,
+    output wire [11:0] key_event_status,
     input wire mouse_valid,
     input wire signed [7:0] mouse_dx, mouse_dy,
     input wire [1:0] mouse_buttons,
@@ -355,7 +359,9 @@ module pc386_at_core #(
         .clk(clk), .reset(reset), .access(access && select_kbc), .write(cycle_write), .a2(port[2]),
         .wdata(cycle_wdata[7:0]), .rdata(kbc_data), .irq1(irq1), .irq12(irq12),
         .a20(kbc_a20), .cpu_reset(kbc_reset),
-        .keyboard_rows(keyboard_rows),
+        .key_event_valid(key_event_valid), .key_event_code(key_event_code), .key_event_press(key_event_press),
+        .key_event_accept(key_event_accept), .key_event_queued(key_event_queued),
+        .key_event_status(key_event_status),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
         .mouse_ready(mouse_ready)
     );

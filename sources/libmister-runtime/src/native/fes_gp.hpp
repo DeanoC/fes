@@ -5,6 +5,7 @@
 
 #include "libmister-runtime/runtime.h"
 #include "native/core_driver.hpp"
+#include "native/keyboard_events.hpp"
 
 #include <cstdint>
 #include <ctime>
@@ -115,6 +116,7 @@ public:
 	// fes.computer. Rows that equal the last acknowledged state are not
 	// written; after Start every row is written once, in ascending order.
 	Error SetKeyboardHid(const KeyboardHidRows& rows, std::uint64_t deadline) override;
+	Error ServiceKeyboard(std::uint64_t deadline, bool* pending) override;
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons,
 		std::uint64_t deadline);
 	Error CaptureMedia(std::uint8_t unit, Clock&, std::uint64_t deadline, std::vector<unsigned char>*);
@@ -245,6 +247,9 @@ private:
 	bool stream_pending_ = false;
 	bool home_computer_ = false;
 	bool keyboard_hid_ = false;
+	// fes.keyboard.events in place of the rows: key state stays here.
+	bool keyboard_events_ = false;
+	KeyboardEvents key_events_;
 	bool mouse_relative_ = false;
 	bool floppy_write_ = false;
 	bool pcxt_floppy_write_ = false;

@@ -154,7 +154,8 @@ public:
 		: mutex_(), condition_(), hardware_(hardware),
 		  log_(log), status_(), faults_(), busy_(false), started_(false),
 		  stopping_(false), next_generation_(0), active_generation_(0),
-		  pending_fault_generation_(0), fault_thread_(&Impl::DrainFaults, this)
+		  pending_fault_generation_(0), fault_thread_(&Impl::DrainFaults, this),
+		  keyboard_thread_(&Impl::ServiceKeyboard, this)
 	{
 		instance_ = test_instance ? *test_instance : NewRuntimeInstance();
 		hardware_.SetFaultSink(this);
@@ -171,6 +172,7 @@ public:
 		}
 		condition_.notify_all();
 		if (fault_thread_.joinable()) fault_thread_.join();
+		if (keyboard_thread_.joinable()) keyboard_thread_.join();
 	}
 
 	void ReportHardwareFault(HardwareFault fault) override
@@ -1095,7 +1097,9 @@ public:
 				package_id != status_.active_package.package_id)
 				return Invalid("keyboard package or generation changed");
 			if (!DeclaresComputerInterface(status_.active_package.descriptor,
-				FesComputerInterfaceKeyboardHidID))
+					FesComputerInterfaceKeyboardHidID) &&
+				!DeclaresComputerInterface(status_.active_package.descriptor,
+					FesComputerInterfaceKeyboardEventsID))
 				return {ErrorCode::unsupported_interface,
 					"keyboard HID requires fes.computer with fes.keyboard.hid", "compatibility"};
 			bool neutral = true;
@@ -1109,9 +1113,14 @@ public:
 		if (!error.ok() && error.code != ErrorCode::invalid_request &&
 			error.code != ErrorCode::unsupported_interface)
 			ReportHardwareFault({generation, error});
+		const bool pending = error.ok() && hardware_.KeyboardPending();
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			busy_ = false;
+			// Key events the core refused or has not delivered yet: the
+			// keyboard thread takes the later steps.
+			keyboard_generation_ = pending ? generation : 0;
+			keyboard_steps_ = 0;
 		}
 		condition_.notify_all();
 		return error;
@@ -1609,6 +1618,41 @@ public:
 		return idle_error;
 	}
 
+	// fes.keyboard.events' later steps (mister-packages docs/computer-io.md,
+	// "Key events"): while the last keyboard snapshot left the core with
+	// events refused or not yet delivered, one hardware step a millisecond,
+	// and one every ten once that has gone on for 32 steps. A step takes the
+	// hardware as any request does, and waits its turn when another has it.
+	void ServiceKeyboard()
+	{
+		std::unique_lock<std::mutex> lock(mutex_);
+		for (;;) {
+			condition_.wait(lock, [this]() { return stopping_ || keyboard_generation_ != 0; });
+			if (stopping_) return;
+			const auto interval = std::chrono::milliseconds(keyboard_steps_ < 32 ? 1 : 10);
+			if (condition_.wait_for(lock, interval, [this]() { return stopping_; })) return;
+			const std::uint64_t generation = keyboard_generation_;
+			if (generation == 0) continue;
+			if (generation != active_generation_ || pending_fault_generation_ != 0 ||
+				status_.state != State::running_development) {
+				keyboard_generation_ = 0;
+				continue;
+			}
+			if (busy_) continue;
+			busy_ = true;
+			lock.unlock();
+			const Error error = hardware_.ServiceKeyboard();
+			const bool pending = error.ok() && hardware_.KeyboardPending();
+			if (!error.ok()) ReportHardwareFault({generation, error});
+			lock.lock();
+			busy_ = false;
+			// A snapshot posted meanwhile could not: this step held busy_.
+			if (!pending) keyboard_generation_ = 0;
+			else if (keyboard_steps_ < 32) ++keyboard_steps_;
+			condition_.notify_all();
+		}
+	}
+
 	void DrainFaults()
 	{
 		for (;;) {
@@ -1713,7 +1757,11 @@ public:
  std::uint64_t prepared_generation_=0,preparations_=0;
 	std::uint64_t active_generation_;
 	std::uint64_t pending_fault_generation_;
+	// The generation whose keyboard still needs steps, and how many it has had.
+	std::uint64_t keyboard_generation_ = 0;
+	unsigned keyboard_steps_ = 0;
 	std::thread fault_thread_;
+	std::thread keyboard_thread_;
 };
 
 Runtime::Runtime(Hardware& hardware, LogSink& log)

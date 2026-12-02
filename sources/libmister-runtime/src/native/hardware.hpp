@@ -167,6 +167,8 @@ public:
 	Error LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge = {}) override;
 	Error SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons) override;
 	Error SetKeyboardHid(const KeyboardHidRows& rows) override;
+	bool KeyboardPending() override { return keyboard_pending_; }
+	Error ServiceKeyboard() override;
 	Error InsertComputerMedia(std::uint8_t unit, const std::string& path,
 		std::uint32_t size) override;
     Error InsertLibraryComputerMedia(std::uint8_t, const std::string&, std::uint32_t,
@@ -264,6 +266,7 @@ private:
 	CoreDriverContext active_context_;
 	std::unique_ptr<AdmittedCorePackage> active_package_;
 	std::mutex fault_sink_mutex_;
+	bool keyboard_pending_ = false;
 	HardwareFaultSink* fault_sink_;
 	bool input_open_;
 	std::shared_ptr<std::atomic<bool>> input_identity_verified_;

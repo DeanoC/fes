@@ -1254,6 +1254,17 @@ void TestComputerKeyboardBindingSerializationAndFaults()
 	assert(f.runtime.SetKeyboardHid(f.runtime.status().runtime_instance, id, generation, rows).ok());
 	assert(f.hardware.keyboard_hid_calls == 1 && f.hardware.keyboard_hid_rows == rows);
 	f.hardware.on_keyboard_hid = {};
+	// A keyboard that takes key events may leave some refused or undelivered:
+	// the runtime takes the later steps itself, and stops when none is left.
+	assert(f.hardware.keyboard_service_calls == 0);
+	f.hardware.on_keyboard_hid = [&] { f.hardware.keyboard_steps_pending = 3; };
+	assert(f.runtime.SetKeyboardHid(f.runtime.status().runtime_instance, id, generation, rows).ok());
+	f.hardware.on_keyboard_hid = {};
+	for (int waited = 0; f.hardware.keyboard_steps_pending > 0 && waited < 2000; ++waited)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	assert(f.hardware.keyboard_steps_pending == 0 && f.hardware.keyboard_service_calls == 3);
+	std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	assert(f.hardware.keyboard_service_calls == 3);
 	f.hardware.keyboard_hid_result = {ErrorCode::unsupported_interface, "inactive", "input"};
 	assert(f.runtime.SetKeyboardHid(f.runtime.status().runtime_instance, id, generation, rows).code == ErrorCode::unsupported_interface);
 	assert(f.runtime.status().state == State::running_development);

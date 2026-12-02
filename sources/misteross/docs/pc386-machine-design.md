@@ -62,7 +62,7 @@ The scope is the CPU design's list and nothing more:
 | AT core | Two 8259 PICs, an 8254 PIT, two 8237 DMA controllers, an 8042 with A20, reset and a PS/2 aux port, port 92h, an MC146818 RTC with CMOS, an 82077AA-subset floppy controller and its CMOS configuration ([removable media](../../../docs/design/pc386-removable-media.md), slices F1 and F2) | Serial and parallel ports, game port |
 | Video | Register-level VGA: text modes, mode 13h, unchained 256-colour | SVGA, VESA BIOS extensions |
 | Audio | PC speaker (PIT channel 2 and direct port 61h), OPL2, Sound Blaster 2.0-class DSP with 8-bit PCM and ADPCM DMA | OPL3 and Sound Blaster Pro, MT-32, CMS, Sound Source |
-| Input | HID keyboard through the 8042, PS/2 mouse from `fes.mouse.relative` | Joystick, wheel mouse |
+| Input | Host key events through the 8042, PS/2 mouse from `fes.mouse.relative` | Joystick, wheel mouse |
 | Storage | One ATA hard-disk image in HPS DDR; floppy drives in simulation (`machine_tb`) | Second disk, CD-ROM, floppy media on the kit ([removable media](../../../docs/design/pc386-removable-media.md) slices F3–F4 and C1–C5) |
 
 ## Block diagram
@@ -131,7 +131,7 @@ contract when a card needs it.
 - Memory router, ROM port and attribute-map setup on the CPU side.
 - I/O decoder with ISA-era access timing per device class.
 - Port 61h, port 92h, and the POST and debug ports.
-- 8042 keyboard controller, HID keyboard model and PS/2 aux mouse.
+- 8042 keyboard controller, host key events and PS/2 aux mouse.
 - MC146818-compatible RTC with 128 bytes of CMOS.
 - Register-level VGA, frame capture and the 720p presenter.
 - OPL2 wrapper around an imported core, Sound Blaster 2.0 DSP, mixer.
@@ -466,16 +466,20 @@ cannot appear between the reset ACK and AA.
 
 ### Keyboard model
 
-The host sends USB HID key state as nine rows
-([keyboard](../../mister-packages/docs/computer-io.md#keyboard)). The model:
+The host sends one key's press or release in each request
+([key events](../../mister-packages/docs/computer-io.md#key-events)) and keeps
+the key state itself: which keys are down, which the machine has accepted,
+and which accepted events are still on their way to the guest. The machine
+holds none of that. It:
 
-1. Treats the rows as one change once they have been stable for 1 ms, as the
-   contract asks.
-2. Diffs the new state against the old: releases first, then presses;
-   modifiers pressed before other keys and released after them.
-3. Emits scan code set 2 make and break codes from a 256-entry table, including
+1. Accepts an event when scanning is enabled and no earlier sequence is still
+   being sent, and otherwise refuses it for the host to send again.
+2. Emits scan code set 2 make and break codes from a 256-entry table, including
    E0-prefixed keys, Print Screen's E0 12 E0 7C sequence and Pause's make-only
    E1 sequence.
+3. Counts each queued event delivered when its last byte reaches the 8042, or
+   dropped when the guest empties the keyboard's buffer first, so the host
+   can send a dropped one again.
 4. Repeats the most recently pressed non-modifier key after the typematic
    delay at the typematic rate, as a PS/2 keyboard does (defaults 500 ms and
    10.9 characters per second). A new press or that key's release stops it.
@@ -493,55 +497,59 @@ Host keys reach the guest only while the machine has input focus; the runtime
 already neutralises the keyboard when the launcher takes focus
 ([session display](../../mister-packages/docs/session-display.md)).
 
-**As built** ([`pc386_hid_keyboard`](../cores/fes-pc386/rtl/pc386_hid_keyboard.sv),
-inside the 8042 ahead of its PS/2 keyboard):
+**As built** (`pc386_key_events` in
+[`pc386_kbc.sv`](../cores/fes-pc386/rtl/pc386_kbc.sv), inside the 8042 ahead
+of its PS/2 keyboard; `pc386_key_port` beside it answers the mailbox):
 
-- The table is Microsoft's USB HID to PS/2 scan code translation for the
-  usages the rows carry, 00h–7Fh and the eight modifiers. The unit bench
-  checks every entry against Linux's HID and AT keyboard tables
+- The machine first took `fes.keyboard.hid`'s nine rows, and held, settled
+  and diffed them itself (`pc386_hid_keyboard`, about 420 ALMs of the DE25
+  486DX, with another 144 flip-flops of rows in the mailbox). #2569 moved the
+  key state to the host and replaced that model with this one.
+- The table is Microsoft's USB HID to PS/2 scan code translation, a block ROM
+  read at the event's key code: usages 00h–7Fh and the eight modifiers
+  E0h–E7h. The unit bench checks every entry against Linux's HID and AT
+  keyboard tables
   ([`hid_set2_reference.py`](../cores/fes-pc386/sim/hid_set2_reference.py)),
   which agree on every standard key; for F13–F24 Linux's AT driver uses other
-  codes, and Microsoft's are taken. Usages with no set 2 code (the HID error
-  codes, and Execute to Find at 74h–7Eh) are ignored.
-- The 1 ms is 1000 ticks of the 8042's microsecond enable. A change is
-  copied into a snapshot one bit a clock, then diffed against the projected
-  guest state one bit a clock, each group in usage order. A transition is
-  projected when its final byte enters the keyboard FIFO and committed when
-  that byte reaches the 8042 output buffer. If F5, F6 or FF clears queued
-  bytes, the projections still in the FIFO are rolled back, newest first, and
-  the complete transitions are reconciled again.
-- The snapshot and the projected state are 136-entry M10K tables, and the
-  transitions in the keyboard FIFO a 16-entry one; only the rows' last value is
-  in flip-flops (#1768: the four 136-bit flip-flop vectors cost 1,399 ALMs
-  alone, the tables' model 618). Pause's reported state is a flip-flop too:
-  its release has no bytes, so it invalidates any earlier Pause makes still
-  in the FIFO. Their later completions cannot undo the release, while a newer
-  delivered make still commits. A clear restores this reported state. Two flags stand in for whole-vector compares
-  and err only towards a diff that finds nothing: the rows changed since the
-  snapshot, and the snapshot may differ from the projected state (after a
-  clear, or a diff position passed while scanning was disabled). A typematic
-  press takes effect the clock after its completion, once the tables are read
-  at its bit; a stop in the completion's own clock still wins over it.
-- While scanning is disabled, host bytes are discarded and do not change the
-  guest-visible key state. Stable HID rows are reconciled against that state
-  when scanning resumes: a release of a key the guest saw is delivered, while
-  a press and release wholly inside the disabled window stays invisible.
+  codes, and Microsoft's are taken. A key code with no set 2 code (the HID
+  error codes, Execute to Find at 74h–7Eh, and everything else) and Pause's
+  release send nothing: they are accepted and not queued.
+- An event is looked up in the clock after it is accepted, and its bytes
+  enter the keyboard FIFO as the keyboard takes them. The next event is
+  refused until the last of them has entered. Events arrive one key at a
+  time in the order the host sent them, so there is no settling time: a
+  press and its release a few microseconds apart both reach the guest.
+- While scanning is disabled every event is refused, so the host's accepted
+  set stays what the guest saw. When scanning resumes the host sends the
+  difference: a release of a key the guest saw is delivered, a key still
+  down is pressed, and a press and release wholly inside the disabled window
+  stay invisible.
+- F5, F6 and FF empty the keyboard FIFO. The events in it, and the one being
+  sent, are counted dropped; a byte the 8042 takes in that clock is
+  delivered. The host undoes the dropped events in its accepted set, newest
+  first, and sends the difference again. An event the host sends before it
+  has read a drop can reach the guest although the one before it did not (a
+  break whose make was dropped); the guest ignores a break for a key it has
+  not seen down.
 - Recorded deviations: no "fake shift" codes around E0 keys while Num Lock
   or Shift is down, and Print Screen and Pause send their plain sequences
   whatever modifiers are down, where a keyboard sends 84h for Alt+Print
   Screen and E0 7E for Ctrl+Pause. The Bochs BIOS and the target games read
   none of these.
 - Typematic: F3's byte sets the delay ((D + 1) × 250 ms) and the rate
-  ((8 + A) × 2^B / 240 s, exact on average); FF, F5 and F6 restore 2Bh and stop
-  the repeat, as they clear a keyboard's typematic key. As in Bochs's keyboard,
-  F5 and F6 also empty the keyboard's output buffer, and F6 enables scanning
-  where F5 disables it. The delay counts from
-  the end of the press's make. A release stops its repeat as soon as the break
-  is projected into the keyboard FIFO, before it can be queued behind an unread
-  8042 output byte. Modifiers neither repeat nor stop another key's
-  repeat (a PS/2 keyboard repeats a held Shift itself; nothing reads it). Pause
-  does not stop another key's repeat. A repeat that falls due while the
-  keyboard's FIFO is full is sent once, not queued.
+  ((8 + A) × 2^B / 240 s); FF, F5 and F6 restore 2Bh and stop the repeat, as
+  they clear a keyboard's typematic key. As in Bochs's keyboard, F5 and F6
+  also empty the keyboard's output buffer, and F6 enables scanning where F5
+  disables it. Time is counted in units of 1/240 s (12500 thirds of a
+  microsecond), in which both are whole numbers. A press of a key other than
+  a modifier or Pause stops the current repeat when it is accepted and
+  becomes the typematic key; its repeat starts, the delay counting from
+  then, when its make reaches the 8042, if it is still down and no later
+  such press is queued. Its release stops the repeat when it is accepted,
+  before the break can be queued behind an unread 8042 output byte. Modifiers
+  neither repeat nor stop another key's repeat (a PS/2 keyboard repeats a
+  held Shift itself; nothing reads it), and nor does Pause. A repeat that
+  falls due while the keyboard's FIFO is full is sent once, not queued.
 
 ### PS/2 aux mouse
 
@@ -1658,7 +1666,7 @@ It declares, all required:
 | Interface | Capability bit | Status |
 | --- | --- | --- |
 | `fes.video.fixed-720p60` 1.0 | 0 | Exists |
-| `fes.keyboard.hid` 1.0 | 1 | Exists |
+| `fes.keyboard.events` 1.0 | 24 | Exists (#2569); `fes.keyboard.hid` until then |
 | `fes.audio.pcm-s16-stereo-48k` 1.0 | 3 | Exists |
 | `fes.mouse.relative` 1.0 | 8 | Exists; the dy sign gets stated |
 | `fes.memory.hps-ddr` 1.0 | 12 | Exists |
@@ -1831,8 +1839,9 @@ the runtime's ATA disk with the core's CRC pass, save fence and dirty map on
 port 2, the `fes.pc386.machine` record (the straps, and CMOS through the RTC)
 and the wall clock, and the system simulation now launches and stops the
 machine through the mailbox as the runtime does. The keyboard and mouse
-slice declares `fes.keyboard.hid` and `fes.mouse.relative`: the mailbox's rows
-go to the HID row model ahead of the 8042's keyboard and its packets to the
+slice declared `fes.keyboard.hid` and `fes.mouse.relative`: the mailbox's rows
+went to a HID row model ahead of the 8042's keyboard (since replaced by
+`fes.keyboard.events`, [keyboard model](#keyboard-model)) and its packets go to the
 aux mouse, and the system simulation types at the FreeDOS prompt and drives
 the mouse through the BIOS's PS/2 services. The five games follow.
 

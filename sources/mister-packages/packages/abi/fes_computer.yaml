@@ -132,6 +132,11 @@ constants:
     value: 27
   - name: FesComputerOpcodeWallClock
     value: 28
+  # fes.keyboard.events 1.0. Opcodes 29..32 are fes.fabric.firmware-upload's.
+  - name: FesComputerOpcodeKeyboardEvent
+    value: 33
+  - name: FesComputerOpcodeKeyboardStatus
+    value: 34
   - name: FesComputerMouseButtonMask
     value: 3
   - name: FesComputerMediaSnapshotInfoStride
@@ -203,6 +208,27 @@ constants:
     value: 0x00ff
   - name: FesComputerKeyboardModifierFirstUsage
     value: 0xe0
+  # fes.keyboard.events 1.0: one key a request. The index is the key's USB
+  # HID Keyboard/Keypad usage ID, the argument Release or Press. The response
+  # is the status word: whether this event was accepted, whether it is queued
+  # for delivery, and free-running six-bit counts of queued events delivered
+  # to the machine and dropped.
+  - name: FesComputerKeyboardEventRelease
+    value: 0
+  - name: FesComputerKeyboardEventPress
+    value: 1
+  - name: FesComputerKeyboardStatusAcceptedMask
+    value: 0x8000
+  - name: FesComputerKeyboardStatusQueuedMask
+    value: 0x4000
+  - name: FesComputerKeyboardStatusDeliveredMask
+    value: 0x003f
+  - name: FesComputerKeyboardStatusDroppedShift
+    value: 8
+  - name: FesComputerKeyboardStatusDroppedMask
+    value: 0x3f00
+  - name: FesComputerKeyboardStatusCountModulus
+    value: 64
   - name: FesComputerControllerPortCount
     value: 2
   - name: FesComputerControllerButtonMask
@@ -700,3 +726,8 @@ interfaces:
     major: 1
     minor: 0
     capability_bit: 23
+  # Key press and release events; a core declares this or fes.keyboard.hid.
+  - id: fes.keyboard.events
+    major: 1
+    minor: 0
+    capability_bit: 24

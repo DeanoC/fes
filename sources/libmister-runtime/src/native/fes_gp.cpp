@@ -155,7 +155,7 @@ constexpr std::uint16_t kComputerHighCapabilityMask = static_cast<std::uint16_t>
 	 FesComputerCapabilityRtcWallClock | FesComputerCapabilityPc386Machine |
 	 FesComputerCapabilityPcxtMachine |
 	 FesComputerCapabilityMediaPcxtFloppy | FesComputerCapabilityMediaPcxtFloppyWrite |
-	 FesComputerCapabilityMediaPcFloppy) >> 16);
+	 FesComputerCapabilityMediaPcFloppy | FesComputerCapabilityKeyboardEvents) >> 16);
 
 std::uint64_t AddDeadline(std::uint64_t now, std::uint64_t duration)
 {
@@ -646,6 +646,8 @@ Error FesGp::Identify(const CoreDescriptor& descriptor, std::uint64_t deadline,
 				capabilities |= FesComputerCapabilityPc386Machine;
 			else if (interface.id == FesComputerInterfacePcxtMachineID)
 				capabilities |= FesComputerCapabilityPcxtMachine;
+			else if (interface.id == FesComputerInterfaceKeyboardEventsID)
+				capabilities |= FesComputerCapabilityKeyboardEvents;
 			else if (interface.id == FesComputerInterfaceRtcWallClockID)
 				capabilities |= FesComputerCapabilityRtcWallClock;
 			continue;
@@ -807,6 +809,8 @@ void FesGpCoreDriver::BeginSession()
 	stream_pending_ = false;
 	home_computer_ = false;
 	keyboard_hid_ = false;
+	keyboard_events_ = false;
+	key_events_.Reset();
 	mouse_relative_ = false;
 	floppy_write_ = false;
 	pcxt_floppy_write_ = false;
@@ -853,6 +857,7 @@ CoreDriverResult FesGpCoreDriver::Quiesce(const CoreDriverContext&,
 			// core itself; the host input state is neutral from here on.
 			hid_rows_ = {};
 			hid_rows_known_ = true;
+			key_events_.Reset();
 		} else {
 			result.error = NeutralizeControllers(deadline);
 		}
@@ -912,6 +917,8 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	ata_disk_ = false;
 	pc_floppy_ = false;
 	keyboard_hid_ = false;
+	keyboard_events_ = false;
+	key_events_.Reset();
 	mouse_relative_ = false;
 	floppy_write_ = false;
 	pcxt_floppy_write_ = false;
@@ -927,6 +934,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 		for (const auto& interface : context.descriptor->interfaces) {
 			if (!interface.required || !ComputerInterfaceCurrent(interface)) continue;
 			if (interface.id == FesComputerInterfaceKeyboardHidID) keyboard_hid_ = true;
+			if (interface.id == FesComputerInterfaceKeyboardEventsID) keyboard_events_ = true;
 			if (interface.id == FesComputerInterfaceMouseRelativeID) mouse_relative_ = true;
 			if (interface.id == FesComputerInterfaceMediaAtariStFloppyWriteID) floppy_write_ = true;
 			if (interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID) pcxt_floppy_write_ = true;
@@ -1017,6 +1025,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 		}
 		if (!error.ok()) {
 			keyboard_hid_ = false;
+			keyboard_events_ = false;
 			mouse_relative_ = false;
 			floppy_write_ = false;
 			pcxt_floppy_write_ = false;
@@ -1942,13 +1951,35 @@ Error FesGpCoreDriver::SendMouseRelative(std::int16_t dx, std::int16_t dy,
 	return {};
 }
 
+// fes.keyboard.events: one pass of the host's side. Held, the core takes no
+// event and has nothing queued, so the keys wait for the release.
+Error FesGpCoreDriver::ServiceKeyboard(std::uint64_t deadline, bool* pending)
+{
+	*pending = false;
+	if (!home_computer_ || !keyboard_events_ || reset_held_) return {};
+	Error error = key_events_.Service([&](std::uint8_t opcode, std::uint8_t index,
+		std::uint16_t argument, std::uint16_t* response) {
+		return gp_.Exchange(opcode, index, argument, deadline, response);
+	});
+	if (!error.ok()) return WithPhase(error, "input");
+	*pending = key_events_.pending();
+	return {};
+}
+
 Error FesGpCoreDriver::SetKeyboardHid(const KeyboardHidRows& rows, std::uint64_t deadline)
 {
-	if (!home_computer_ || !keyboard_hid_)
+	if (!home_computer_ || (!keyboard_hid_ && !keyboard_events_))
 		return {ErrorCode::unsupported_interface, "keyboard HID is inactive", "input"};
 	if ((rows[0] & FesComputerKeyboardReservedRow0Mask) != 0 ||
 		(rows[FesComputerKeyboardModifierRow] & ~FesComputerKeyboardModifierMask) != 0)
 		return {ErrorCode::invalid_request, "invalid keyboard HID rows", "input"};
+	if (keyboard_events_) {
+		// The snapshot is the keys that are down. The difference from what
+		// the core has accepted goes as events in ServiceKeyboard's steps,
+		// the first of them straight after this.
+		key_events_.SetDesired(rows);
+		return {};
+	}
 	const bool known = hid_rows_known_;
 	// Each row is a separate, observable transaction, with no upper bound on
 	// the time between rows. Split a change into releases and makes so a key

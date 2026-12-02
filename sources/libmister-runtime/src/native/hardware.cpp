@@ -1215,6 +1215,9 @@ Capabilities NativeHardware::capabilities() const
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePersistenceWordsID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePc386MachineID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePcxtMachineID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceKeyboardEventsID,
+			generated::FesComputerInterfaceKeyboardEventsMajor,
+			generated::FesComputerInterfaceKeyboardEventsMinor});
 		computer_11.interfaces.push_back({generated::FesComputerInterfaceRtcWallClockID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaPcxtFloppyID,
 			generated::FesComputerInterfaceMediaPcxtFloppyMajor,
@@ -1470,7 +1473,17 @@ Error NativeHardware::SetKeyboardHid(const KeyboardHidRows& rows)
 {
 	if (active_driver_ == nullptr)
 		return {ErrorCode::unsupported_interface, "FES computer is not active", "input"};
-	return active_driver_->SetKeyboardHid(rows, Deadline(clock_, timeouts_.core_io_ms));
+	const std::uint64_t deadline = Deadline(clock_, timeouts_.core_io_ms);
+	Error error = active_driver_->SetKeyboardHid(rows, deadline);
+	keyboard_pending_ = false;
+	return error.ok() ? active_driver_->ServiceKeyboard(deadline, &keyboard_pending_) : error;
+}
+
+Error NativeHardware::ServiceKeyboard()
+{
+	keyboard_pending_ = false;
+	if (active_driver_ == nullptr) return {};
+	return active_driver_->ServiceKeyboard(Deadline(clock_, timeouts_.core_io_ms), &keyboard_pending_);
 }
 
 Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& path,

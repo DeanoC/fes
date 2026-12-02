@@ -106,6 +106,7 @@ TEST_BINS := \
 	$(BUILD_DIR)/tests/unit/artifacts_test \
 	$(BUILD_DIR)/tests/unit/core_package_test \
 	$(BUILD_DIR)/tests/unit/core_composition_test \
+	$(BUILD_DIR)/tests/unit/keyboard_events_test \
 	$(BUILD_DIR)/tests/unit/core_data_test \
 	$(BUILD_DIR)/tests/unit/ata_disk_test \
 	$(BUILD_DIR)/tests/unit/media_data_test \
@@ -231,6 +232,10 @@ $(BUILD_DIR)/tests/unit/core_package_test: tests/unit/core_package_test.cpp \
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/core_package_test.cpp \
 		src/native/core_package.cpp src/native/core_driver.cpp src/native/sha256.cpp \
 		src/native/artifacts.cpp src/native/diagnostic.cpp src/daemon/json.cpp -o "$@"
+
+$(BUILD_DIR)/tests/unit/keyboard_events_test: tests/unit/keyboard_events_test.cpp src/native/keyboard_events.hpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/keyboard_events_test.cpp -o "$@"
 
 $(BUILD_DIR)/tests/unit/core_composition_test: tests/unit/core_composition_test.cpp src/native/core_composition.cpp src/native/core_package.cpp src/native/core_driver.cpp src/native/sha256.cpp src/native/artifacts.cpp src/native/diagnostic.cpp src/daemon/json.cpp
 	@mkdir -p "$(dir $@)"
