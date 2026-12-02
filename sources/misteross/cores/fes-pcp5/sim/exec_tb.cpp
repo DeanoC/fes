@@ -119,11 +119,13 @@ static void check_compare_and_stack() {
     Machine unmasked;
     unmasked.word(0x700,0x037b);
     unmasked.bytes({0xd9,0xe8,0xd9,0xee,0xd9,0x2d}); unmasked.imm(0x700);
-    const auto fault=unmasked.cursor;
-    unmasked.bytes({0xd8,0xf9});
+    const auto offset=unmasked.cursor;
+    unmasked.bytes({0xd8,0xf9,0xdf,0xe0,0x9b}); // FDIVR; FNSTSW AX; WAIT
     unmasked.run();
-    check(unmasked.rtl.pc==fault && unmasked.rtl.stop_reason==1 && unmasked.rtl.fp_control==0x037b,
-          "unmasked arithmetic entered masked fast path");
+    check(unmasked.rtl.pc==offset+4 && unmasked.rtl.stop_reason==1 &&
+          unmasked.rtl.fp_control==0x037b && (unmasked.rtl.fp_status&0xb884)==0xb084 &&
+          unmasked.rtl.fp_st0_valid && unmasked.rtl.fp_st0[0]==0 && unmasked.rtl.fp_st0[1]==0,
+          "unmasked divide changed ST(0) or failed to defer its exception");
 }
 
 static void check_store_fault() {

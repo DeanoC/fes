@@ -72,6 +72,7 @@ class Comparison {
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
     unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0, double_stores = 0;
     unsigned environments = 0;
+    unsigned mixed_masks = 0;
 
     Comparison() {
         require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
@@ -192,6 +193,24 @@ class Comparison {
         transfer_environment(address,true);
         require((d.fp_control&0x3f)==0x3f, "FNSTENV did not mask exceptions after saving");
         transfer_environment(address,false,true);
+    }
+
+    void native_unmasked(bool raises) {
+        prepare(0x037a); // Quake clears IM and ZM.
+        both({0xd9,0xe8});
+        both({0xd9,uint8_t(raises ? 0xee : 0xe8)});
+        both({0xde,uint8_t(raises ? 0xf9 : 0xc1)}); // FDIVP or FADDP ST(1),ST(0).
+        for (unsigned cycles=0; d.fp_busy && cycles<100; ++cycles)
+            tick(d);
+        require(!d.fp_busy,"serial x87 arithmetic did not drain");
+        both({0xdf,0xe0}); // Read status while a native exception is pending.
+        const auto fpu=ref->x87_state();
+        const auto st=fpu.r[(fpu.status>>11)&7];
+        require(d.fp_st0_valid && d.fp_status==fpu.status && d.fp_st0[0]==uint32_t(st.significand) &&
+                d.fp_st0[1]==uint32_t(st.significand>>32) && d.fp_st0[2]==st.sign_exponent,
+                "unmasked x87 result, pending status or suppressed pop differed from Pentium");
+        require(bool(d.fp_status&0x80)==raises,"mixed-mask fixture did not exercise the expected exception");
+        ++mixed_masks;
     }
 
     void extended_store(X87Register source, bool empty, bool fail_upper = false) {
@@ -498,6 +517,8 @@ class Comparison {
 int main() try {
     Comparison test;
     test.environment_round_trip();
+    test.native_unmasked(false);
+    test.native_unmasked(true);
     const std::array<uint16_t, 15> exponents{0,      1,      0x3f67, 0x3f68, 0x3f69, 0x3f6a, 0x3f7f, 0x3f80,
                                              0x3f81, 0x3fff, 0x4000, 0x407e, 0x407f, 0x7ffe, 0x7fff};
     const std::array<uint64_t, 13> mantissas{0,
@@ -587,6 +608,7 @@ int main() try {
               << ",\"invalid\":" << test.invalid << ",\"stack_faults\":" << test.raised_sf
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
               << ",\"forwarded_stores\":" << test.forwarded_stores << ",\"environments\":" << test.environments
+              << ",\"mixed_masks\":" << test.mixed_masks
               << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << "}\n";
     return 0;
 } catch (const std::exception &e) {
