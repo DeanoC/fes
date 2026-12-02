@@ -179,6 +179,7 @@ const char* MisterCartridgeDriver::CoreName() const
 	case MisterCartridge::nes: return "NES";
 	case MisterCartridge::pce: return "TGFX16";
 	case MisterCartridge::megacd: return "MEGACD";
+	case MisterCartridge::gba: return "GBA";
 	}
 	return "";
 }
@@ -186,6 +187,7 @@ const char* MisterCartridgeDriver::CoreName() const
 Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline, std::uint32_t flags)
 {
 	// The bundled Game Boy boot ROM provides a short boot path for diagnostics.
+	if (cartridge_ == MisterCartridge::gba) flags |= 1u << 15; // use onboard DDR3
 	const std::uint16_t fast_boot = cartridge_ == MisterCartridge::gameboy ? 0x0400 : 0;
 	// Lite selects SDRAM through the status bit. The standard build
 	// uses the installed-memory notification instead.
@@ -209,7 +211,8 @@ CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::
 		return {{ErrorCode::core_mismatch, "unexpected MiSTer configuration string"}, true, {}};
 	identified_ = true;
 	// The standard TGFX16 build selects DDR3 when MiSTer advertises no SDRAM.
-	if (cartridge_ == MisterCartridge::pce) error = spi_.Exchange(kUserIoTarget, {0x31, 0}, nullptr, deadline);
+	if (cartridge_ == MisterCartridge::pce || cartridge_ == MisterCartridge::gba)
+		error = spi_.Exchange(kUserIoTarget, {0x31, 0}, nullptr, deadline);
 	if (error.ok()) error = Status(true, deadline);
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, Menu720p60Recipe().timing_words, nullptr, deadline);
 	// sys_top clears cfg_set during SET_VIDEOMODE. SET_CONFIG latches the
@@ -336,6 +339,30 @@ Error MisterCartridgeDriver::LoadRawPceCd(const std::vector<std::uint8_t>& bios,
 	return LoadCartridgeMedia(bios, backup, deadline, std::move(disc));
 }
 
+Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
+	const std::function<Error()>& stage, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (cartridge_ != MisterCartridge::gba || transfer_failed_ || cartridge_loaded_ ||
+		bytes.size() != kGbaDiagnosticBytes || bytes[0xb2] != 0x96 || !stage)
+		return {ErrorCode::invalid_request, "expected a 32 KiB GBA diagnostic"};
+	std::uint8_t checksum = 0xe7;
+	for (std::size_t i = 0xa0; i < 0xbd; ++i) checksum -= bytes[i];
+	if (checksum != bytes[0xbd])
+		return {ErrorCode::invalid_request, "GBA header checksum does not match"};
+	auto error = spi_.Exchange(kUserIoTarget, {0x39, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 1}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e47, 0x4241}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff, kGbaDiagnosticBytes, 0}, nullptr, deadline);
+	if (error.ok()) error = stage();
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (error.ok()) error = Status(false, deadline);
+	cartridge_loaded_ = error.ok();
+	transfer_failed_ = !error.ok();
+	return error;
+}
+
 Error MisterCartridgeDriver::LoadMegaCd(const std::vector<std::uint8_t>& bios,
 	std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t>& backup, std::uint64_t deadline)
 {
@@ -386,6 +413,8 @@ Error MisterCartridgeDriver::LoadCartridgeMedia(const std::vector<std::uint8_t>&
 	const bool cd = pce && HasPceCdHeader(bytes);
 	if (cartridge_ == MisterCartridge::megacd)
 		return {ErrorCode::invalid_request, "Sega CD requires a bound raw disc"};
+	if (cartridge_ == MisterCartridge::gba)
+		return {ErrorCode::invalid_request, "GBA requires its DDR-backed stream"};
 	if (cd && ((!disc && !IsPceCdMedia(bytes)) || !clock_))
 		return {ErrorCode::invalid_request, "expected a Japanese System Card and complete Mode 1 CD sectors"};
 	const std::size_t rom_offset = cd ? 8 : 0;

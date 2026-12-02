@@ -12,7 +12,7 @@ namespace mister {
 namespace native {
 
 // The upstream shell serializes file and user I/O on the same HPS pins.
-enum class MisterCartridge { megadrive, master_system, gameboy, snes, nes, pce, megacd };
+enum class MisterCartridge { megadrive, master_system, gameboy, snes, nes, pce, megacd, gba };
 
 constexpr std::size_t kGameBoyRomOnlyBytes = 32u << 10;
 constexpr std::size_t kGameBoyMbc1RomBytes = 64u << 10;
@@ -32,6 +32,8 @@ bool IsNesMmc1BatteryCartridge(const std::vector<std::uint8_t>&);
 constexpr std::size_t kPceRomBankBytes = 8u << 10;
 constexpr std::size_t kPceMaximumRomBytes = 1u << 20;
 constexpr std::size_t kPceBackupBytes = 2u << 10;
+
+constexpr std::size_t kGbaDiagnosticBytes = 32u << 10;
 
 class MisterCartridgeDriver final : public CoreDriver {
 public:
@@ -53,6 +55,7 @@ public:
 		Clock&, std::uint64_t deadline, std::vector<std::uint8_t>* bios, std::unique_ptr<MisterPceCd>*);
 	Error LoadRawPceCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<MisterPceCd>,
 		std::vector<std::uint8_t>* backup, std::uint64_t deadline);
+	Error LoadGba(const std::vector<std::uint8_t>&, const std::function<Error()>&, std::uint64_t deadline);
 	Error LoadMegaCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
 		std::vector<std::uint8_t>& backup, std::uint64_t deadline);
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline);
