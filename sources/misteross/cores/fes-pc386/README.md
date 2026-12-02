@@ -403,8 +403,10 @@ duration before accepting the recording. TCP EOF alone only proves that the
 connection ended. `--split-cpus CAPTURE_CPU SENDER_CPU` can keep acquisition and
 the Ethernet interrupt work on separate HPS CPUs.
 With split affinity, `--capture-rt` runs only acquisition at the lowest
-round-robin real-time priority and reports idle polling delays. The sender
-keeps its existing scheduling policy.
+round-robin real-time priority. After each validated frame it sleeps early,
+then polls during a bounded window around the next expected 70 Hz publication.
+The profile reports idle polling delays. The sender keeps its existing
+scheduling policy.
 For network bursts use `--queue-frames` to set the bounded video queue depth.
 `--video-size WIDTH HEIGHT` sizes each queue slot for the fixed expected VGA
 mode and fails if the mode changes. At 320×400, 64 frame slots use 32.8 MB for

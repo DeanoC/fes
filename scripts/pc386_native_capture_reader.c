@@ -603,7 +603,7 @@ static int service_audio(volatile const uint32_t *audio, uint32_t initial, uint3
 static int run(const struct video_view *view, volatile const uint32_t *audio,
                uint32_t *scratch, struct sender *sender, const struct video_layout *layout, bool single,
                unsigned seconds, unsigned fps, bool source_rate,
-               bool strict, struct profile *profile)
+               bool strict, bool capture_rt, struct profile *profile)
 {
     uint32_t initial[SLOT_COUNT];
     for (unsigned i = 0; i < SLOT_COUNT; ++i)
@@ -697,6 +697,13 @@ static int run(const struct video_view *view, volatile const uint32_t *audio,
                 }
             }
         }
+        // The VGA/HDMI triple buffer can recycle a publication in little
+        // more than one 70 Hz interval. Sleep early, then poll around the
+        // next publication instead of arming a timer across it. The window
+        // is bounded even when the guest pauses or changes mode.
+        uint64_t elapsed = now - last_progress;
+        if (capture_rt && last && elapsed >= 6000000 && elapsed < 19000000)
+            continue;
         uint64_t idle_started = profile ? now_ns() : 0;
         nanosleep(&pause, NULL);
         if (profile)
@@ -774,7 +781,8 @@ static int capture(const struct video_view *view, volatile const uint32_t *audio
         perror("pc386 capture: set capture thread scheduling policy");
         result = 1;
     } else {
-        result = run(view, audio, pixels, discard_video ? NULL : &s, layout, single, seconds, fps, source_rate, strict, profile);
+        result = run(view, audio, pixels, discard_video ? NULL : &s, layout, single, seconds, fps,
+                     source_rate, strict, capture_rt, profile);
     }
     if (capture_rt) {
         struct sched_param normal = {0};
