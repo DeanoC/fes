@@ -22,6 +22,10 @@ The [DPMI entry observations in the receipt](receipt.json) come from QEMU instru
 
 The original ring-0 monitor saves CPUID leaf 1 EDX at DS:271Ah. Its protected setup tests bit 4 before enabling CR4.PSE. The P5 advertised EDX=9h (FPU and PSE) on this run, so the guest skipped the enable. Disabling only TSC in the QEMU control also left CR4 zero. Quake completed 969 frames in 12.1 seconds with 102 of 102 measured audio windows above threshold. In QEMU, the same monitor pushed flags 3046h on a 32-bit stack and later restored them. LSS ESP,CS:[3B7Ch] then loaded 008Ch:0000076Ch. The original 32-bit client began with PUSH DS, POP ES, and cleared its BSS with REP STOSD before requesting DPMI service 0507h. The receipt records separate QEMU instruction and register capture digests.
 
+The first original game x87 instruction is FNINIT at 00A4:5256C. At that instruction the CS, DS, SS and ES caches all use base 10000000h and inclusive limit 0011FFFFh. CR0.TS causes a device-not-available exception. The ring-0 handler at 0018:3B82 executes CLTS and IRETD, and the same FNINIT completes on retry. Later the original program requests limit FFFFFFFFh for selector 00ACh at 00A4:4E70F. On return at 4E711h, DS, SS and ES are full while the CS limit remains 00EFFFFFh. QEMU captured both sides of that transition.
+
+A separate QEMU trace counted 411,321,579 x87 instruction callbacks inside the original COFF text section between the first and last timedemo gates, approximately 424,000 per scored frame. FXCH accounted for 79.56 million (19.3%), followed by FMUL m32real at 52.18 million, FLD m32real at 47.96 million, and FADDP at 37.63 million. These counts include retried instructions. They describe the guest workload, while P5 issue rate and wall-clock FPS require a P5 run.
+
 ## Reproduce
 
 Run from a pinned FES checkout. The benchmark requires the locally provisioned licensed DOSBench media, mtools, Verilator, the locked PC firmware and Tesseract. The reference additionally uses the recorded QEMU 10 executable and matching plugin header, glib development files, and the pinned BIOS binaries.
