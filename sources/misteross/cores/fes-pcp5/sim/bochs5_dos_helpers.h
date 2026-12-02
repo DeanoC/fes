@@ -226,5 +226,62 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         }
         h.code.insert(h.code.end(),{0x67,0x66,0x8d,0x04,0x11,0x67,0x90}); run(h);
     }
+    for (unsigned width:{1u,2u,4u}) for (bool down:{false,true}) {
+        for (unsigned repeat:{0u,0xf2u,0xf3u}) for (unsigned count:{0u,1u,3u}) {
+            HelperCase h; h.code=segments; mov32(h.code,REG_ECX,count);
+            mov32(h.code,REG_ESI,count ? 0x5010 : 0x110000); mov32(h.code,REG_EDI,count ? 0x7050 : 0x220000);
+            if (!repeat && !count) continue;
+            h.initial_memory={{0x15008,little(0xe24b5ac4,4)},{0x1500c,little(0x1143ea73,4)},
+                              {0x15010,little(0xb5e1690a,4)},{0x15014,little(0x7f9bd2ae,4)}};
+            h.code.push_back(down ? 0xfd : 0xfc);
+            if (repeat) h.code.push_back(repeat);
+            h.code.push_back(0x67); if (width==4) h.code.push_back(0x66);
+            h.code.push_back(width==1 ? 0xa4 : 0xa5);run(h);
+        }
+        for (unsigned source_seg:{0u,0x36u}) for (bool source:{false,true}) for (bool partial:{false,true}) {
+            HelperCase h;h.code=segments;mov32(h.code,REG_ESP,0x7000);mov32(h.code,REG_ECX,partial ? 2 : 1);
+            unsigned bad=partial ? (down ? 0 : 0x10000-width) : 0x10000;
+            mov32(h.code,REG_ESI,source ? bad : 0x6110);
+            mov32(h.code,REG_EDI,source ? 0x7210 : bad);
+            h.delivered_vector=source && source_seg ? 12 : 13;
+            h.initial_memory={{4*h.delivered_vector,{0x00,0x08,0,0}},
+                              {0x800,{0x66,uint8_t(source ? 0xbe : 0xbf),0x40,0x51,0,0,0xcf}}};
+            h.code.push_back(down ? 0xfd : 0xfc);
+            if (source_seg) h.code.push_back(source_seg);
+            h.code.push_back(0xf3); h.code.push_back(0x67); if (width==4) h.code.push_back(0x66);
+            h.code.push_back(width==1 ? 0xa4 : 0xa5);run(h);
+        }
+    }
+    // HIMEMX uses #GP to briefly enter protected mode, cache a 4 GiB DS/ES
+    // limit, restore real mode/segment selectors and restart the same REP MOVS.
+    {
+        HelperCase h;
+        mov32(h.code,REG_ESP,0x7000); mov32(h.code,REG_ESI,0x2fffe);
+        mov32(h.code,REG_EDI,0x4a00f); mov32(h.code,REG_ECX,3);
+        h.delivered_vector=13;
+        h.initial_memory={{0x34,{0,8,0,0}},{0x910,{15,0,0,9,0,0}},
+                          {0x908,{0xff,0xff,0,0,0,0x93,0xcf,0}},
+                          {0x2fffe,{0x23,0xf4,0xd9,0x57,0x8a,0xae,0x32,0xb4,0x64,0x85,0x75,0xe9}},
+                          {0x800,{0x1e,0x06,0x66,0x50,0x2e,0x0f,0x01,0x16,0x10,0x09,
+                                  0x0f,0x20,0xc0,0x40,0x0f,0x22,0xc0,0xeb,0x00,0xba,8,0,0x48,
+                                  0x8e,0xda,0x8e,0xc2,0x0f,0x22,0xc0,0x66,0x58,0x07,0x1f,0xcf}}};
+        h.code.insert(h.code.end(),{0xf3,0x67,0x66,0xa5,0x67,0x90});run(h);
+    }
+    // Includes FreeCOM's ES:MOV DX,AX at upper-memory C993:0930.
+    for (unsigned seg:{0x26u,0x2eu,0x36u,0x3eu,0x64u,0x65u}) for (bool wide:{false,true}) {
+        HelperCase h;h.code=segments;
+        for (unsigned r=0;r<8;++r) mov32(h.code,r,0xe7124bc9u*r+0x851239efu);
+        for (unsigned op:{0x88u,0x89u,0x8au,0x8bu,0x01u,0x13u,0x2au,0x31u,0x39u,0x84u,0x85u,
+                          0xfeu,0xffu,0xf6u,0xf7u,0x80u,0x81u,0x83u}) {
+            unsigned field=(op==0xfe || op==0xff) ? 1 : (op==0xf6 || op==0xf7) ? 2 : op&7;
+            if (wide && (op&1)) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{uint8_t(seg),uint8_t(op),uint8_t(0xc0|(field<<3)|((op>>1)&7))});
+            if (op==0x80 || op==0x83) h.code.push_back(0xff);
+            if (op==0x81) {
+                h.code.insert(h.code.end(),{0x0a,0xc1}); if (wide) h.code.insert(h.code.end(),{0xe1,0x13});
+            }
+        }
+        h.code.insert(h.code.end(),{0x26,0x89,0xc2});run(h);
+    }
     std::printf("{\"status\":\"pass\",\"post_banner_programs\":%u,\"precise_faults\":%u}\n",runs,faults);
 }

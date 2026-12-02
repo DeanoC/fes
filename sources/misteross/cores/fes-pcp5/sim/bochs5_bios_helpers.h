@@ -6,6 +6,7 @@ struct HelperCase {
     Bytes transfer;
     unsigned fault=0;
     bool unsupported=false;
+    unsigned delivered_vector=0;
     unsigned stop=0;
     std::vector<std::pair<unsigned,Bytes>> initial_memory;
     uint32_t flags_mask=UINT32_MAX;
@@ -28,8 +29,16 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
     auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
     ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
     Machine m(bus);
+    bool delivered=false;
     while (!m.cpu.stopped) {
         m.tick(setup);
+        if (h.delivered_vector && !delivered && m.cpu.pc==0x800) {
+            const auto step=ref.step();
+            check(!step.retired && step.events.size()==1 && step.events[0].kind==EventKind::Exception &&
+                  step.events[0].vector==h.delivered_vector && !m.cpu.retire_count && !m.acked && !bus.acks,
+                  "memory-copy segment fault did not enter the original IVT handler");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state()); delivered=true;
+        }
         if (m.cpu.retire_count) {
             check(m.cpu.retire_count==1,"unexpected paired BIOS helper retirement");
             const auto before=ref.get_state();
@@ -50,6 +59,7 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
             m.state(ref.get_state(),h.flags_mask);
         }
     }
+    check(delivered==bool(h.delivered_vector),"missing real-mode exception delivery");
     const auto before=ref.get_state();
     m.state(before,h.flags_mask);
     for (auto a:h.no_data_lines)
