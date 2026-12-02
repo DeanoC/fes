@@ -22,12 +22,33 @@ int main() {
         display.reg_valid = 0;
         tick();
     };
+    const auto write_soft_reset = [&](unsigned previous, unsigned value) {
+        display.reg_address = 0x005f8008 >> 2;
+        display.reg_wdata = value;
+        display.reg_wstrb = 15;
+        display.reg_valid = 1;
+        tick();
+        assert(display.soft_reset == previous);
+
+        // The pending write takes effect on this edge. The simultaneous
+        // read still sees the previous value.
+        display.reg_wstrb = 0;
+        tick();
+        assert(display.soft_reset == value);
+        assert(display.reg_rvalid && display.reg_rdata == previous);
+        tick();
+        assert(display.reg_rvalid && display.reg_rdata == value);
+        display.reg_valid = 0;
+    };
 
     display.reset = 1;
     display.reference_tick = 1;
     tick();
+    assert(display.soft_reset == 7);
     display.reset = 0;
-    write(0x008, 0);
+    write_soft_reset(7, 0);
+    write_soft_reset(0, 1);
+    write_soft_reset(1, 0);
     write(0x044, 0);
     write(0x0d0, 0x00000150);
     write(0x0d8, 0x020c0359);

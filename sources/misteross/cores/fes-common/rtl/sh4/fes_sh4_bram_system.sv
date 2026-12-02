@@ -424,7 +424,6 @@ module fes_sh4_bram_system #(
 
     // Hold the selected source through stalls and to the end of its TA unit.
     assign sq_ta_selected = mem_sq && addr[28:23] inside {6'h20, 6'h24};
-    assign sq_ta_valid = valid && sq_ta_selected;
     assign pvr_source = pvr_owned ? pvr_owner : sort_pvr_valid ? PVR_SORT :
                         sq_ta_valid ? PVR_SQ : PVR_C2;
     always_comb begin
@@ -455,8 +454,8 @@ module fes_sh4_bram_system #(
     if (INTERNAL_HOLLY) begin : renderer
         logic ta_selected, direct_selected, renderer_ready, renderer_progress;
         logic frame_begin, frame_end, pixel_ready;
-        logic writer_valid, writer_ready, select_writer, select_texture, port_held;
-        logic held_writer, held_texture, held_direct, select_direct, direct_ready;
+        logic writer_valid, writer_ready, select_writer, select_texture;
+        logic select_port, select_direct, direct_ready;
         logic texture_valid, texture_ready, texture_half_offset;
         logic [28:0] texture_address;
         logic texture_write, texture_invalidate;
@@ -466,13 +465,15 @@ module fes_sh4_bram_system #(
         logic [31:0] writer_data;
         logic [4:0] completed_lists;
         logic [19:0] submitted_primitives;
-        logic scene_valid, scene_write, select_scene, held_scene;
+        logic scene_valid, scene_write, select_scene;
         logic [22:0] scene_address;
         logic [31:0] scene_wdata;
         logic [23:0] next_opb, itp;
         logic [3:0] render_context;
-        assign ta_selected = pvr_address[28:23] inside {6'h20, 6'h24};
-        assign direct_selected = pvr_address[28:23] inside {6'h22, 6'h23, 6'h26, 6'h27};
+        // SQ and sort both submit TA packets. Only channel 2 supplies a
+        // direct texture upload, including its aperture, address and data.
+        assign ta_selected = pvr_source != PVR_C2 || c2_pvr_address[28:23] inside {6'h20, 6'h24};
+        assign direct_selected = pvr_source == PVR_C2 && c2_pvr_address[28:23] inside {6'h22, 6'h23, 6'h26, 6'h27};
         // Capture the TA request before its wide packet decoder. The bus
         // owner holds its beat until the decoder actually accepts it.
         logic ta_pending, ta_last_word;
@@ -496,33 +497,43 @@ module fes_sh4_bram_system #(
         assign ta_itp_current = pvr_ta_progress ? pvr_ta_itp_current : {8'd0,itp};
         assign holly_frame_accept = holly_frame_valid && pixel_ready && holly_frame_ready;
 
-        // CPU/DMA, direct uploads, the sampler and framebuffer writes
-        // share one port. A stalled beat holds its grant through completion.
-        assign select_direct = port_held ? held_direct :
-                               pvr_valid && direct_selected && !pvr_port_valid;
-        assign select_writer = port_held ? held_writer :
-                               writer_valid && !pvr_port_valid && !select_direct;
-        assign select_texture = port_held ? held_texture :
-                                texture_valid && !writer_valid && !pvr_port_valid && !select_direct;
-        assign select_scene = port_held ? held_scene :
-                              scene_valid && !pvr_port_valid && !select_direct && !select_texture && !select_writer;
-        assign pvr_mem_valid = select_scene ? scene_valid : select_writer ? writer_valid :
-                               select_texture ? texture_valid :
-                               select_direct ? pvr_valid : pvr_port_valid;
-        assign pvr_mem_write = select_scene ? scene_write : select_writer || select_direct || (!select_texture && pvr_port_write);
-        assign pvr_mem_pio = !select_scene && !select_writer && !select_texture && !select_direct && pvr_port_pio;
-        assign pvr_mem_last = select_scene || select_writer || select_texture || (select_direct ? pvr_last : pvr_port_last);
-        assign pvr_mem_address = select_scene ? {6'h0a,scene_address} : select_writer ? writer_address :
-                                 select_texture ? texture_address :
-                                 select_direct ? {5'h04 + 5'(pvr_lmmode), pvr_address[23:0]} : pvr_port_address;
-        assign pvr_mem_mask = select_scene ? 4'hf : select_writer ? writer_mask :
-                              (select_texture || select_direct) ? 4'hf : pvr_port_mask;
-        assign pvr_mem_wdata = select_scene ? scene_wdata : select_writer ? writer_data : select_direct ? pvr_data : pvr_port_wdata;
+        // Register the winner before driving the shared port. Each client
+        // holds its payload through the ready edge. A waiting CPU request
+        // cannot change another client's address or completion enable.
+        wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
+        always_ff @(posedge clk) begin
+            if (reset || (port_granted && (!pvr_mem_valid || pvr_mem_ready)))
+                {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
+            else if (!port_granted) begin
+                if (pvr_port_valid) select_port <= 1;
+                else if (c2_pvr_valid && direct_selected) select_direct <= 1;
+                else if (writer_valid) select_writer <= 1;
+                else if (texture_valid) select_texture <= 1;
+                else if (scene_valid) select_scene <= 1;
+            end
+        end
+        assign pvr_mem_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
+                               (select_writer && writer_valid) || (select_texture && texture_valid) ||
+                               (select_scene && scene_valid);
+        assign pvr_mem_write = (select_scene && scene_write) || select_writer || select_direct ||
+                               (select_port && pvr_port_write);
+        assign pvr_mem_pio = select_port && pvr_port_pio;
+        assign pvr_mem_last = select_scene || select_writer || select_texture ||
+                              (select_direct && c2_pvr_last) || (select_port && pvr_port_last);
+        assign pvr_mem_address = ({29{select_scene}} & {6'h0a,scene_address}) |
+                                 ({29{select_writer}} & writer_address) |
+                                 ({29{select_texture}} & texture_address) |
+                                 ({29{select_direct}} & {5'h04 + 5'(c2_pvr_lmmode),c2_pvr_address[23:0]}) |
+                                 ({29{select_port}} & pvr_port_address);
+        assign pvr_mem_mask = {4{select_scene || select_texture || select_direct}} |
+                              ({4{select_writer}} & writer_mask) | ({4{select_port}} & pvr_port_mask);
+        assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) | ({32{select_writer}} & writer_data) |
+                               ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
         assign framebuffer_write = select_writer && writer_valid;
         assign writer_ready = select_writer && pvr_mem_ready;
         assign texture_ready = select_texture && pvr_mem_ready;
         assign direct_ready = select_direct && pvr_mem_ready;
-        assign pvr_port_ready = !select_scene && !select_writer && !select_texture && !select_direct && pvr_mem_ready;
+        assign pvr_port_ready = select_port && pvr_mem_ready;
 
         // The linear and interleaved apertures alias the same words. Raw TA
         // direct writes bypass this port and invalidate the cache on acceptance.
@@ -534,22 +545,9 @@ module fes_sh4_bram_system #(
         assign texture_invalidate = pvr_accept && !ta_selected;
 
         always_ff @(posedge clk) begin
-            if (reset) begin
-                port_held <= 0;
-                held_writer <= 0;
-                held_scene <= 0;
-                held_texture <= 0;
-                held_direct <= 0;
-                texture_half_offset <= 1;
-            end else begin
-                port_held <= pvr_mem_valid && !pvr_mem_ready;
-                held_writer <= select_writer;
-                held_scene <= select_scene;
-                held_texture <= select_texture;
-                held_direct <= select_direct;
-                if (pvr_render_update && pvr_render_word == 7'h20)
-                    texture_half_offset <= pvr_render_data[2];
-            end
+            if (reset) texture_half_offset <= 1;
+            else if (pvr_render_update && pvr_render_word == 7'h20)
+                texture_half_offset <= pvr_render_data[2];
         end
 
         always_ff @(posedge clk) begin
@@ -722,6 +720,10 @@ module fes_sh4_bram_system #(
         assign unused_loader = {load_we, load_word_addr, load_data};
         assign rvalid = ext_mem_rvalid;
         assign memory_rdata = ext_mem_rdata;
+        // Decode the store queue at capture rather than feeding the SEND
+        // strobe and the physical address back through PVR arbitration.
+        logic sq_request;
+        assign sq_ta_valid = sq_request && !reset;
         assign valid = request_state == SEND && !reset;
         assign cpu_mem_ready = request_state == ACKNOWLEDGE && !reset;
 
@@ -734,18 +736,22 @@ module fes_sh4_bram_system #(
                 cpu_mem_rdata <= rdata;
             if (reset) begin
                 request_state <= CAPTURE;
+                sq_request <= 0;
             end else begin
                 case (request_state)
                     CAPTURE: if (cpu_mem_valid) begin
                         addr <= cpu_mem_addr;
+                        sq_request <= cpu_mem_sq && cpu_mem_addr[28:23] inside {6'h20, 6'h24};
                         mem_sq <= cpu_mem_sq;
                         wdata <= cpu_mem_wdata;
                         wstrb <= cpu_mem_wstrb;
                         unused_mem_rmask <= cpu_mem_rmask;
                         request_state <= SEND;
                     end
-                    SEND: if (ready)
+                    SEND: if (ready) begin
+                        sq_request <= 0;
                         request_state <= ACKNOWLEDGE;
+                    end
                     ACKNOWLEDGE: request_state <= CAPTURE;
                     default: request_state <= CAPTURE;
                 endcase
@@ -758,6 +764,7 @@ module fes_sh4_bram_system #(
         logic [8:0] ram_addr;
         logic ram_read, in_range, read_in_range;
 
+        assign sq_ta_valid = cpu_mem_valid && sq_ta_selected;
         assign valid = cpu_mem_valid;
         assign addr = cpu_mem_addr;
         assign mem_sq = cpu_mem_sq;
