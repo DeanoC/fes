@@ -105,6 +105,8 @@ The matched seed-2 reroute at `9d7387f109` changed only the unpaged data-cache l
 
 The expanded CPU at `2e506ecde0` routed with the same clock and seed after staging its x87 ROM with Agilex M20K hints. It used 40,970 ALMs, 130 M20Ks and 29 DSPs. Setup was **−2.600 ns** and hold was **+0.002 ns**, with restricted Fmax **52.98 MHz**. The one failed timing row includes the protected gate stack-address calculations in its 30-level critical path. Eleven Design Assistant rules also remain open. The same CPU revision reached FreeCOM, echoed typed text and accumulated ten mouse packets in the input fixture before encountering a separate guest instruction stop. [Route, ROM derivation and same-revision simulation](measurements/boot-2e506ecd-bringup-seed2.json)
 
+Revision `6daea1fc2e` adds privileged stack switching and registers each gate frame slot before checking its address. At 61.438 MHz its seed-2 fit used 41,908 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−9.304 ns** setup and **−2.721 ns** hold, with seven failed timing rows and a restricted Fmax estimate of **39.09 MHz**. The 39-level setup path ran from the U/V PC through address generation to the fetch-window hold register. The worst hold path crossed from the pixel counter copy to the machine counter snapshot. Ten Design Assistant rules remain open. The same revision booted FreeCOM and echoed typed input in simulation. [Routed receipt and raw report hashes](measurements/boot-6daea1fc-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
