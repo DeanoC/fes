@@ -288,21 +288,23 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
-For a `pcecd` library, the scanner lists the CUE as a raw catalog game and
-omits its referenced BIN files from the game list. Tenfoot sends the CUE's
+For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
+games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
 game ID through the ordinary session launch API. The host resolves a
 transient library entry against the single installed format-2 `mister.pce`
 package. The entry carries the raw game's ID and uses the installed package's
 normal compatibility and launch checks.
 
-`catalog.OpenPceCD` opens the CUE and its BIN files within the configured
-library root, combines their track table with the configured Japanese
+`catalog.OpenPceCD` opens the disc within the configured library root.
+On the Linux host, `chdman` decodes a standalone CD CHD to private temporary
+files under a file-size limit. Both formats use the same CUE track parser.
+The host combines the track table with the configured Japanese
 System Card, and hashes the streamed disc envelope. The host sends this
 stream with the game ID and media digest after the package is active.
 The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
-See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue).
+See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
 
 Writable PC/XT library floppy launches send the exact immutable 360 KiB start
 disk with the package: a format-2 package on its own, or a format-3 package

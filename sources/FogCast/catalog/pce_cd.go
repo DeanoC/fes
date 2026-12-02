@@ -22,6 +22,8 @@ import (
 const pceSectorBytes = 2352
 const pceSystemCardBytes = 256 << 10
 
+var ErrPceCHDUnavailable = errors.New("PC Engine CD CHD launch requires chdman and prlimit on the Linux FogCast host")
+
 type pceCueTrack struct {
 	file           int
 	mode           uint32
@@ -167,7 +169,24 @@ func (pceSilence) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func OpenPceCD(ctx context.Context, libraryRoot, cuePath, systemCard string) (_ *PceCDImage, resultErr error) {
+// IsPceCDImage identifies the disc formats accepted by the PC Engine CD launch path.
+func IsPceCDImage(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".cue", ".chd":
+		return true
+	default:
+		return false
+	}
+}
+
+func OpenPceCD(ctx context.Context, libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
+	if strings.EqualFold(path.Ext(discPath), ".chd") {
+		return openPceCHD(ctx, libraryRoot, discPath, systemCard)
+	}
+	return openPceCue(ctx, libraryRoot, discPath, systemCard)
+}
+
+func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
