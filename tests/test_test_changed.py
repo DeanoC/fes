@@ -84,7 +84,7 @@ class TestChangedTest(unittest.TestCase):
         result = self.plan()
         self.assertEqual(result["impact"]["cores"], ["c64", "coleco", "menu", "pc386", "pcp5", "spectrum", "zx81"])
         for target in ("sim-fes-c64", "sim-fes-menu", "sim-fes-spectrum", "sim-fes-zx81", "sim-fes-coleco-session",
-                       "sim-fes-pc386"):
+                       "sim-fes-pc386", "sim-fes-pcp5"):
             self.assertTrue(any(target in c["argv"] for c in result["commands"]))
 
     def setUp(self):
