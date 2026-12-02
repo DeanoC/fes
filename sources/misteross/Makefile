@@ -270,6 +270,7 @@ sim-fes-application:
 .PHONY: sim-fes-pcp5
 sim-fes-pcp5:
 	$(MAKE) -C cores/fes-pcp5 sim
+	$(PYTHON) -m unittest discover -s boards/de25nano/pcp5 -p 'test_*.py'
 
 .PHONY: sim-fes-de25-x87
 sim-fes-de25-x87:

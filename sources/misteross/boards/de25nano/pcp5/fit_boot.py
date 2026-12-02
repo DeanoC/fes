@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Stage the executable lean P5 motherboard for a standalone DE25 diagnostic fit."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2]))
+from boards.de25nano.pcp5 import fit_shell as fit  # noqa: E402
+
+pc = fit.pc
+ROOT = pc.MISTEROSS + "cores/fes-pcp5/"
+RTL = ROOT + "rtl/"
+AT_FILES = (*fit.ENGINE, "pcp5_boot16.sv", "pcp5_system_exec.sv", "pcp5_at_memory.sv", "pcp5_at_cpu.sv")
+
+
+def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_configure, elaborate, derivations):
+    if model != fit.MODEL or unused_cpu is None:
+        raise ValueError("the executable diagnostic requires the 111.905 MHz DE25 motherboard")
+    derive = pc.board.module(sources, pc.DERIVE, "pcp5_boot_board_derive")
+    files = files.copy()
+    del files[pc.DX_READ_CACHE]
+    files["pc386_system.sv"], _ = derive.retarget_system(sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
+    files["pc386_rtc.sv"] = sources[pc.MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"]
+    files = lean_configure(files)
+    files["pc386_system.sv"] = connect(files["pc386_system.sv"], bus)
+    derivations.update({name: fit.sha(data) for name, data in files.items()})
+
+    # The motherboard frontend must see the same parameter and ports as the
+    # native Quartus CPU. It elaborates only their connection, without a stub driver.
+    name = b"module pcp5_at_cpu #("
+    header, separator, _ = core["pcp5_at_cpu.sv"].partition(b"\n);")
+    if header.count(name) != 1 or not separator:
+        raise ValueError("P5 CPU declaration changed")
+    files["pcp5_at_cpu_decl.sv"] = header.replace(name, b"(* blackbox *) " + name) + separator + b"\nendmodule\n"
+    # The DX recipe requires a file for its legacy CPU source. Its unreferenced
+    # declaration meets that requirement without synthesizing a legacy CPU.
+    old_header, separator, _ = unused_cpu.partition(b"\n);\n")
+    if b"module fes_i486dx_cpu #(" not in old_header or not separator:
+        raise ValueError("legacy source declaration changed")
+    netlist, evidence = elaborate(sources, files, model, old_header + separator + b"endmodule\n")
+    if netlist.count(b"  pcp5_at_cpu ") != 1 or b"shell_stimulus" in netlist or b"cpu_fit_engine" in netlist:
+        raise ValueError("expected one real P5 CPU connected to the AT fabric")
+    return netlist, evidence
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", required=True, help="commit containing the boot engine, board connection and adapter")
+    parser.add_argument("--vendor-archive", type=Path, required=True)
+    parser.add_argument("--cache-root", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--seed", type=int, default=2)
+    parser.add_argument("--replay", type=Path, help="reuse the embedded ID of an earlier boot diagnostic and verify its hardware")
+    args = parser.parse_args()
+    revision = subprocess.check_output(["git", "rev-parse", "--verify", args.revision + "^{commit}"],
+                                       cwd=fit.MODULE, text=True).strip()
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("expected a full revision")
+
+    def read(path):
+        return subprocess.check_output(["git", "show", revision + ":" + path], cwd=fit.MODULE)
+
+    core = {name: read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name) for name in fit.FP}
+    core.update({name: read(RTL + name) for name in AT_FILES})
+    adaptor_path = ROOT + "at_machine.py"
+    adaptor = read(adaptor_path)
+    bus = read(RTL + "pcp5_at_bus.svh")
+    connect = pc.board.module({adaptor_path: adaptor}, adaptor_path, "pcp5_selected_at_machine").connect
+    lean_path = pc.BOARD + "pcp5/lean.py"
+    lean_source = read(lean_path)
+    lean_configure = pc.board.module({lean_path: lean_source}, lean_path, "pcp5_selected_lean_profile").configure
+    derivations = {}
+    record = {
+        "classification": fit.BOOT_CLASS, "arm": "boot", "motherboard_revision": revision,
+        "engine_sources_sha256": {name: fit.sha(data) for name, data in core.items()},
+        "at_connection_sha256": fit.sha(bus), "at_adaptor_sha256": fit.sha(adaptor),
+        "lean_derivation_sha256": fit.sha(lean_source),
+        "driver_sha256": fit.sha(Path(__file__).read_bytes()), "fit_driver_sha256": fit.sha(Path(fit.__file__).read_bytes()),
+        "machine_clock_hz": pc.model_clock(fit.MODEL)["hz"], "seed": args.seed, "hardware_acceptance": False,
+    }
+    build_id = fit.sha(json.dumps(record, sort_keys=True).encode())[:32]
+    replay = None
+    if args.replay:
+        replay = json.loads(args.replay.read_bytes())
+        for key in record.keys() - {"driver_sha256", "fit_driver_sha256"}:
+            if replay[key] != record[key]:
+                raise ValueError("boot replay input changed: " + key)
+        build_id = replay["build_id"]
+        if not re.fullmatch("[0-9a-f]{32}", build_id):
+            raise ValueError("invalid boot replay endpoint ID")
+    pc.authenticate_front_end(cache_root=args.cache_root)
+    elaborate = pc.machine_netlist
+    standard = pc.component_files
+
+    def component(sources, model):
+        files, derived = standard(sources, model)
+        qsys = "fes_de25_pc386_standard_hw.tcl"
+        for name, data in core.items():
+            files[name] = data
+            files[qsys] += f"\nadd_fileset_file {name} SYSTEM_VERILOG PATH {name}\n".encode()
+        derived["pc386_system.v"].update(cpu="pcp5_at_cpu", x87="pcp5_fp", forks={},
+                                         diagnostic_classification=fit.BOOT_CLASS,
+                                         boot_motherboard_sha256=derivations)
+        return files, derived
+
+    with patch.object(pc, "component_files", component), patch.object(
+            pc, "machine_netlist", lambda *a: boot_netlist(*a, connect=connect, bus=bus, core=core,
+                                                          lean_configure=lean_configure, elaborate=elaborate,
+                                                          derivations=derivations)):
+        output, *_ = pc.board.prepare(pc, args.vendor_archive, args.output, revision, fit.MODEL,
+                                      package_build_id=build_id, seed=args.seed)
+    netlist = output / "combined/hps/project/fes_mailbox/pc386_system.v"
+    record.update(build_id=build_id, derived_motherboard_sha256=derivations, machine_netlist_sha256=fit.sha(netlist.read_bytes()))
+    if replay and (replay["machine_netlist_sha256"] != record["machine_netlist_sha256"]
+                   or replay["derived_motherboard_sha256"] != derivations):
+        raise ValueError("replayed executable motherboard differs from original")
+    receipt = output / "shell-fit.json"
+    receipt.write_text(json.dumps(record, indent=2) + "\n")
+    print(receipt, flush=True)
+
+
+if __name__ == "__main__":
+    main()

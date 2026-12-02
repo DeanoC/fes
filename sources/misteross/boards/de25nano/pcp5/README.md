@@ -1,0 +1,121 @@
+# DE25 Pentium-class resource fits
+
+The diagnostic arms use the DE25 `A5EB013BB23BE4SCS` and the
+111.904762 MHz AT motherboard clock. They retain the board's HPS DDR
+window, firmware ROMs, VGA capture, 720p presenter and audio. Each omits
+the 486DX CPU and its 32 KiB physical read cache.
+
+| Arm | Hardware under measurement |
+| --- | --- |
+| `shell` | A 512-bit shift register drives distinct CPU-side signals and samples the dynamic responses to keep the shell interfaces live. |
+| `lean` | The same shift register and endpoint ID as `shell`. Removes the EMS board, floppy controller and floppy image verifier. CMOS advertises ATA-only boot and zero EMS pages. |
+| `scalar` | The cached execution engine owns the 128-bit Avalon ROM/RAM path, with the second integer slot tied low at synthesis. |
+| `boot` | The executable scalar/P5 CPU exclusively drives the lean AT motherboard. Uses the same reset ROM, memory, byte I/O, IRQ boundary and DMA connections as the whole-machine boot simulation. |
+| `paired` | The scalar arm's hardware and endpoint ID with the second slot tied high. The comparison checks that the tie accounts for the entire machine-netlist difference. |
+
+The scalar and paired slice arms include fetch alignment and the CPU's I/D caches. They
+use synthetic cold-start, I/O, IRQ, DMA and MMIO stimulus. These fits
+measure physical area and timing. DOS boot, gameplay, sealing and kit
+testing require the complete runtime machine. The boot arm measures the actual
+guest CPU and its implemented system features. The shell total includes the
+stimulus generator. CPU headroom estimated by subtraction depends
+on packing and routing once the CPU and peripherals share the fabric.
+
+The [measurement receipts](measurements) contain the physical results and
+input hashes. The revised scalar receipt covers project staging for the
+paired iteration. Only a receipt carrying a fitter resource summary and
+TimeQuest results has a completed route.
+
+## Seed 2 results
+
+| Board and CPU | ALMs needed / 46,800 | M20Ks / 358 | DSPs / 188 | Machine setup at 111.905 MHz | Machine hold | Restricted Fmax estimate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full shell | 17,313.5 | 111 | 21 | +1.061 ns | 0.000 ns | 127.11 MHz |
+| Lean shell | 16,328.2 | 109 | 20 | +1.109 ns | 0.000 ns | 127.76 MHz |
+| Full shell with scalar CPU slice | 26,636.3 | 123 | 30 | −7.907 ns | +0.001 ns | 59.37 MHz |
+| Full shell with paired CPU slice | 28,572.6 | 123 | 30 | −15.183 ns | 0.000 ns | 41.46 MHz |
+| Full shell with revised paired slice | 28,076.4 | 123 | 30 | −9.195 ns | +0.001 ns | 55.15 MHz |
+
+All reported timing rows passed for both shell-only builds. Removing
+EMS and the floppy hardware together saved 985.3 ALMs, two M20Ks and
+one DSP at this seed. All three execution-slice builds failed machine setup.
+The original scalar and paired worst paths started in the instruction
+line buffer and ended at x87 dispatch or operand capture. Registering
+the RAM response and revising the integer execution path moved the
+paired limit to an 18.476 ns path from the fetch buffer to the D-cache.
+
+## Reproduce a project
+
+From `sources/misteross`, prepare the locked
+`build/firmware/pc386/pc386-rom.hex` using
+`scripts/build_pc386_firmware.py`. Supply the DE25 vendor archive and
+the pc386 recipe's authenticated toolchain cache. The Git revision
+selects the original motherboard and shared x87 sources. For CPU
+comparisons, freeze the five execution-engine files together and use
+the same directory for both arms. Each receipt records their SHA-256
+digests. Use a fresh output directory for each project.
+
+```sh
+fit=boards/de25nano/pcp5/fit_shell.py
+common=(--project-only --seed 2 --vendor-archive "$vendor_zip" --cache-root "$tool_cache")
+
+python3 "$fit" "${common[@]}" --arm shell --output "$runs/shell"
+python3 "$fit" "${common[@]}" --arm lean --full-shell-control "$runs/shell" --output "$runs/lean"
+python3 "$fit" "${common[@]}" --arm scalar --engine-dir "$engine_snapshot" --output "$runs/scalar"
+python3 "$fit" "${common[@]}" --arm paired --engine-dir "$engine_snapshot" \
+  --scalar-control "$runs/scalar" --output "$runs/paired"
+
+python3 -m unittest -v boards.de25nano.pcp5.test_fit_shell boards.de25nano.pcp5.test_lean
+```
+
+To reproduce a measured project separately, add `--replay FILE` to its
+staging command and supply its original `shell-fit.json`. This verifies
+the seed, fixture, motherboard, clock and CPU source hashes, uses the
+same embedded diagnostic build ID, and checks the newly elaborated
+machine against the recorded netlist digest. The paired and lean
+comparisons still require their corresponding staged controls.
+
+## Stage the executable motherboard
+
+Select the commit used for the full-system boot simulation. The command
+reads the AT wiring, lean profile, nine CPU RTL files and five x87
+dependencies from that commit. Yosys elaborates the AT fabric with the
+CPU port declaration. Quartus compiles the real CPU behind those ports.
+The standalone project has no synthetic stimulus generator.
+
+```sh
+python3 boards/de25nano/pcp5/fit_boot.py --revision "$boot_commit" --seed 2 \
+  --vendor-archive "$vendor_zip" --cache-root "$tool_cache" --output "$runs/boot"
+python3 -m unittest -v boards.de25nano.pcp5.test_boot
+```
+
+The test compares the six derived motherboard RTL files, including
+the complete CPU connection, against the actual simulation inputs.
+The boot receipt records each digest. Use `--replay` and the boot
+receipt for an exact netlist and embedded-ID check when restaging.
+
+## Run Quartus
+
+Select build storage with at least 30 GiB free and set `QUARTUS_ROOTDIR`
+to the locked Quartus Pro installation. The execution host may differ
+from the staging host. Copy the complete prepared directory to the
+same absolute path and use the matching Git revision. The lease runner
+provides the heartbeat, time cap and completion status.
+
+```sh
+python3 scripts/quartus_jobs.py run --edition pro --label "pcp5-$arm" --cap-minutes 160 -- \
+  python3 "$fit" --run-prepared --output "$runs/$arm"
+```
+
+For an engine iteration, stage its scalar control with
+`--previous-scalar-control "$runs/scalar"`, then stage its paired arm
+against the new scalar control. This reuses the original endpoint ID and
+checks that the only functional changes from the previous scalar board
+are the changed execution-engine files. Use the original checkout path
+for staging this comparison and for exact receipt replay. Yosys names
+anonymous wires using paths encountered during elaboration.
+
+A completed fit writes `shell-fit.json` with the input identities, ALMs
+needed, block RAM, DSPs, full timing summary status, machine setup/hold
+slack, and restricted Fmax estimate. The constraints test 111.904762 MHz.
+A higher frequency requires a new constrained fit.
