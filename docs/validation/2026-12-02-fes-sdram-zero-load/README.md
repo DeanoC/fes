@@ -70,8 +70,9 @@ the IO edges.
 CPU replays of seal `9ac0f618` (`routed.json` and `core.rbf` `bec534e0…`)
 with `replay_load.py`, which runs the producer's gate code
 (`scripts/ramtest_sdram_window.run_gate`) with its `LOAD` replaced. nextpnr
-`d58836ae` (DeanoC/nextpnr#343), built against Mistral `5e31152`; the
-bitstream check below shows it writes the seal's bits. Diagnostic, not seal
+`d58836ae` (DeanoC/nextpnr#343), built against Mistral `5e31152`, not the
+tester's `8fcc4cb4`. Z2 is what shows this build fits: at 30P it reproduces
+the seal's own gate numbers and bitstream exactly. Diagnostic, not seal
 evidence.
 
 | Load | Bitstream | Clock at pad | Read hold | Read setup |
@@ -88,13 +89,14 @@ evidence.
 | Z3. 0P read hold | **pass** (`replay-0P/`): +0.444 ns, same bitstream. |
 | Z4. nextpnr gates read setup at 0P | **fail.** Read setup is +0.511 ns, so it is >= 0, but it is 0.484 ns more optimistic than Quartus's +0.027 ns. As written, read setup stays reported and ungated, and the Quartus check build keeps gating it. |
 
-Where the 0.484 ns goes: the forwarder is no longer the difference. nextpnr
-puts the forwarded clock's late arrival at the pad at 5.570 ns, against
-5.47 ns on the Quartus fit with no board load (#339). Quartus subtracts
-0.240 ns of clock uncertainty (`derive_clock_uncertainty`), which nextpnr
-does not model. The rest is on the capture side, not decomposed here; the
-#341 decomposition found nextpnr understating clock-network skew between the
-IO edges.
+Where the 0.484 ns goes, roughly: nextpnr puts the forwarded clock's late
+arrival at the pad at 5.570 ns. #339 quotes 5.47 ns for a Quartus fit with
+no board load; that is an earlier fit, not measured here. If it holds,
+nextpnr's clock is 0.10 ns later, so the capture side is about 0.58 ns more
+optimistic. Of that, 0.240 ns is the clock uncertainty Quartus subtracts
+(`derive_clock_uncertainty`) and nextpnr does not model. The rest is not
+decomposed here; the #341 decomposition found nextpnr understating
+clock-network skew between the IO edges.
 
 ## For Deano
 
