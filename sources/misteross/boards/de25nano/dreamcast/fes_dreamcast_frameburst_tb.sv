@@ -1,10 +1,13 @@
 // Exercise the board adapter directly, independently backpressuring AW, W and B.
 module fes_dreamcast_frameburst_tb;
-    bit clk, reset, valid, row_end, fb, writing = 1, loader_valid;
+    bit clk, reset, valid, fb, writing = 1, loader_valid;
     always #5 clk <= !clk;
+    logic [31:0][15:0] pixels;
+    logic [4:0] last_lane;
     logic [28:0] address;
-    logic [3:0] mask;
-    logic [31:0] data, read_data;
+    wire [3:0] mask = 0;
+    wire [31:0] data = 0;
+    logic [31:0] read_data;
     logic ready, fault, awvalid, wvalid, wlast, bready, arvalid, rready;
     logic [24:0] awaddr, araddr;
     logic [7:0] awlen;
@@ -16,7 +19,7 @@ module fes_dreamcast_frameburst_tb;
     logic [31:0] unused_sys_data;
     fes_dreamcast_vram_axi dut (
         .clk, .reset, .memory_ready(1'b1), .valid, .write(writing),
-        .framebuffer_write(fb), .framebuffer_row_end(row_end), .address, .mask,
+        .framebuffer_write(fb), .framebuffer_pixels(pixels), .framebuffer_last_lane(last_lane), .address, .mask,
         .wdata(data), .ready, .fault, .rdata(read_data),
         .sys_valid(1'b0), .sys_ram(1'b0), .sys_flash(1'b0), .sys_address('0),
         .sys_mask('0), .sys_wdata('0), .sys_ready(unused_sys_ready),
@@ -30,15 +33,12 @@ module fes_dreamcast_frameburst_tb;
         .axi_rresp('0), .axi_rdata({8{32'hcafe1234}}), .axi_bready(bready), .axi_rready(rready)
     );
 
-    task automatic pixel(input bit bank, input int x, input bit last);
-        logic [15:0] color;
-        color = 16'hd000 + 16'(x);
-        address = 29'h05000000 + (bank ? 29'h400000 : 0) + 29'((x & ~1)*2);
-        data = {2{color}};
-        mask = x[0] ? 4'b1100 : 4'b0011;
+    task automatic row(input bit bank, input int first, last);
+        address = 29'h05000000 + (bank ? 29'h400000 : 0) + 29'(first*2);
+        last_lane = 5'(last);
+        for (int x=first; x<=last; x++) pixels[x%32] = 16'hd000 + 16'(x);
         valid = 1;
         fb = 1;
-        row_end = last;
         do @(posedge clk); while (!ready);
         @(negedge clk);
         valid = 0;
@@ -92,11 +92,17 @@ module fes_dreamcast_frameburst_tb;
         // Full row, then an unaligned clipped row crossing a 128-byte AXI group.
         fork
             begin
-                for (int i=0; i<32; i++) pixel(0,i,i==31);
-                for (int i=29; i<=38; i++) pixel(1,i,i==38);
-                pixel(0,2,0);
-                // A loader read through the alias must wait for the partial row.
-                loader_valid = 1;
+                row(0,0,31);
+                row(1,29,38);
+                // Request the loader while the single-pixel row is already in flight.
+                fork
+                    row(0,2,2);
+                    begin
+                        wait (awvalid);
+                        @(negedge clk);
+                        loader_valid = 1;
+                    end
+                join
                 do @(posedge clk); while (!loader_started);
                 do @(posedge clk); while (!arvalid);
                 assert (araddr == 0);

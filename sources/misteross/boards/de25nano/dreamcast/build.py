@@ -96,13 +96,13 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
-    exposed_core = {name: spec for name, spec in core.items() if name not in ("trace_c2dma", "trace_render", "framebuffer_write", "framebuffer_row_end")}
+    exposed_core = {name: spec for name, spec in core.items() if name not in ("trace_c2dma", "trace_render", "framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane")}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
     text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
-    for name in ("framebuffer_write", "framebuffer_row_end"):
+    for name in ("framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane"):
         text += wire(name, core[name])
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
@@ -255,7 +255,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     text += instance(AXI, "vram", {
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
         "memory_ready": "memory_ready",
-        "framebuffer_write": "framebuffer_write", "framebuffer_row_end": "framebuffer_row_end",
+        "framebuffer_write": "framebuffer_write", "framebuffer_pixels": "framebuffer_pixels",
+        "framebuffer_last_lane": "framebuffer_last_lane",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",

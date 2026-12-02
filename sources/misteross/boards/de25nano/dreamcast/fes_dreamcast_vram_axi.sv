@@ -1,8 +1,10 @@
-// Shared Dreamcast memory in FPGA-side LPDDR4. Pack framebuffer tile rows
+// Shared Dreamcast memory in FPGA-side LPDDR4. Drain queued framebuffer tile rows
 // into AXI bursts of up to four physically interleaved 256-bit beats.
 module fes_dreamcast_vram_axi (
     input  logic clk, reset, memory_ready,
-    input  logic valid, write, framebuffer_write, framebuffer_row_end,
+    input  logic valid, write, framebuffer_write,
+    input  logic [511:0] framebuffer_pixels,
+    input  logic [4:0] framebuffer_last_lane,
     input  logic [28:0] address,
     input  logic [3:0] mask,
     input  logic [31:0] wdata,
@@ -43,16 +45,13 @@ module fes_dreamcast_vram_axi (
 
     // Each 32-pixel row spans up to 64 linear bytes. Physical VRAM interleaves
     // the two banks by 32-bit word: a beat carries eight pixels of this bank.
-    logic [3:0][7:0][15:0] row_pixels;
-    logic [3:0][7:0] row_mask;
+    // Holly holds this request, including its payload, until the final B response.
+    wire [3:0][7:0][15:0] row_pixels = framebuffer_pixels;
     logic [22:6] row_group;
-    logic [1:0] first_beat, last_beat, send_beat;
-    logic dirty, burst, finish_writer;
-    logic [3:0] quiet_cycles;
-    wire append_pixel = valid && framebuffer_write && !grant_system && !loader_valid;
-    wire drain = dirty && (loader_valid || (&quiet_cycles) ||
-                 (valid && !grant_system && (!framebuffer_write || address[22:6] != row_group)));
-    wire [2:0] pixel_lane = {address[3:2], mask[2]};
+    logic [4:0] first_lane, last_lane;
+    wire [1:0] first_beat = first_lane[4:3], last_beat = last_lane[4:3];
+    logic [1:0] send_beat;
+    logic burst, split_row;
 
     // WSTRB protects the opposite bank and clipped pixels. Replicating the
     // payload into both bank lanes keeps the data path independent of bank.
@@ -63,7 +62,11 @@ module fes_dreamcast_vram_axi (
     function automatic logic [31:0] beat_mask(input logic [1:0] index);
         for (int i=0; i<4; i++) begin
             logic [3:0] bytes_enabled;
-            bytes_enabled = {{2{row_mask[index][2*i+1]}}, {2{row_mask[index][2*i]}}};
+            logic [4:0] even_lane, odd_lane;
+            even_lane = {index, 3'(2*i)};
+            odd_lane = even_lane + 1'b1;
+            bytes_enabled = {{2{odd_lane >= first_lane && odd_lane <= last_lane}},
+                             {2{even_lane >= first_lane && even_lane <= last_lane}}};
             beat_mask[i*8+:8] = row_group[22] ? {bytes_enabled, 4'b0} : {4'b0, bytes_enabled};
         end
     endfunction
@@ -99,7 +102,7 @@ module fes_dreamcast_vram_axi (
     assign axi_bready = !reset && state == WRITE_REPLY;
     assign axi_arvalid = !reset && state == READ_ADDR;
     assign axi_rready = !reset && state == READ_REPLY;
-    assign idle = !reset && state == IDLE && !dirty;
+    assign idle = !reset && state == IDLE;
     assign loader_started = idle && memory_ready && loader_valid;
     assign loader_ready = !reset && state == DONE && loader_owner;
     assign ready = !reset && state == DONE && !loader_owner && !system_owner;
@@ -114,36 +117,22 @@ module fes_dreamcast_vram_axi (
             system_owner <= 0;
             loader_owner <= 0;
             fault <= 0;
-            dirty <= 0;
             burst <= 0;
-            row_mask <= 0;
-            quiet_cycles <= 0;
+            split_row <= 0;
         end else begin
-            if (!dirty || (state == IDLE && append_pixel && !drain))
-                quiet_cycles <= 0;
-            else if (!(&quiet_cycles))
-                quiet_cycles <= quiet_cycles + 1'b1;
             case (state)
-                IDLE: if (memory_ready && drain) begin
-                    // Keep the conflicting request pending until its predecessor's B response.
-                    finish_writer <= 0;
-                    state <= ROW_START;
-                end else if ((valid || sys_valid || loader_valid) && memory_ready) begin
+                IDLE: if ((valid || sys_valid || loader_valid) && memory_ready) begin
                     if (!loader_valid)
                         system_owner <= grant_system;
                     loader_owner <= loader_valid;
                     programming <= 0;
                     erasing <= 0;
-                    if (append_pixel) begin
-                        dirty <= 1;
+                    if (valid && framebuffer_write && !grant_system && !loader_valid) begin
                         row_group <= address[22:6];
-                        if (!dirty)
-                            first_beat <= address[5:4];
-                        last_beat <= address[5:4];
-                        row_pixels[address[5:4]][pixel_lane] <= wdata[15:0];
-                        row_mask[address[5:4]][pixel_lane] <= 1;
-                        finish_writer <= framebuffer_row_end;
-                        state <= framebuffer_row_end ? ROW_START : DONE;
+                        first_lane <= address[5:1];
+                        split_row <= framebuffer_last_lane < address[5:1];
+                        last_lane <= framebuffer_last_lane < address[5:1] ? 5'd31 : framebuffer_last_lane;
+                        state <= ROW_START;
                     end else if (!loader_valid && grant_system && sys_flash && selected_write) begin
                         captured_address <= word_address;
                         state <= DONE;
@@ -212,9 +201,13 @@ module fes_dreamcast_vram_axi (
                     fault <= fault || axi_bresp != 0;
                     if (burst) begin
                         burst <= 0;
-                        dirty <= 0;
-                        row_mask <= 0;
-                        state <= finish_writer ? DONE : IDLE;
+                        if (split_row) begin
+                            row_group <= row_group + 1'b1;
+                            first_lane <= 0;
+                            last_lane <= framebuffer_last_lane;
+                            split_row <= 0;
+                            state <= ROW_START;
+                        end else state <= DONE;
                     end else if (erasing && captured_address[16:5] != erase_end && axi_bresp == 0) begin
                         // Chip erase skips the factory-protected 8 KiB sector.
                         captured_address[16:5] <= captured_address[16:5] == 12'hcff ?

@@ -1,5 +1,4 @@
-// Convert the opaque renderer's RGB565 pixel stream to masked writes on
-// Holly's 32-bit VRAM aperture. A frame completes after the last write.
+// Build the next tile row while the shared VRAM port drains the queued row.
 module fes_holly_framebuffer (
     input  logic clk, reset,
     input  logic reg_valid,
@@ -12,11 +11,11 @@ module fes_holly_framebuffer (
     input  logic [9:0] pixel_x,
     input  logic [8:0] pixel_y,
     input  logic [15:0] pixel_color,
-    output logic write_valid, write_row_end,
+    output logic write_valid,
     input  logic write_ready,
     output logic [28:0] write_address,
-    output logic [3:0] write_mask,
-    output logic [31:0] write_data
+    output logic [4:0] write_last_lane,
+    output logic [511:0] write_pixels
 );
     localparam logic [6:0] START_RENDER = 7'h05, LINESTRIDE = 7'h13,
                            FRAME_BASE = 7'h18, CLIP_X = 7'h1a, CLIP_Y = 7'h1b;
@@ -26,23 +25,21 @@ module fes_holly_framebuffer (
         logic [9:0] x_min, x_max, y_min, y_max;
     } config_t;
     config_t programmed, pending, active;
-    typedef enum logic [1:0] {EMPTY, OFFSET, ADDRESS, WRITE} state_t;
+    typedef enum logic [2:0] {EMPTY, OFFSET, FIRST_PIXEL, COLLECT, QUEUE_ROW} state_t;
     state_t state;
-    logic end_pending, inside_clip;
-    logic [9:0] x;
-    logic [15:0] color;
+    logic end_pending, inside_clip, single_pixel;
+    logic [9:0] first_x;
+    logic [15:0] first_color;
     (* multstyle = "dsp" *) logic [17:0] row_words;
-    logic [19:0] halfword_offset;
-    logic [22:1] address;
+    logic [22:1] first_address;
+    logic [4:0] lane, last_lane;
+    logic [31:0][15:0] pixels;
+    wire row_end = (&pixel_x[4:0]) || pixel_x == active.x_max;
 
     assign inside_clip = active.stride != 0 &&
                          pixel_x >= active.x_min && pixel_x <= active.x_max &&
                          {1'b0, pixel_y} >= active.y_min && {1'b0, pixel_y} <= active.y_max;
-    assign pixel_ready = !reset && state == EMPTY;
-    assign write_valid = !reset && state == WRITE;
-    assign write_address = {6'h0a, address[22:2], 2'b00};
-    assign write_mask = address[1] ? 4'b1100 : 4'b0011;
-    assign write_data = {color, color};
+    assign pixel_ready = !reset && (state == EMPTY || state == COLLECT);
 
     always_ff @(posedge clk) begin
         frame_done <= 0;
@@ -51,8 +48,10 @@ module fes_holly_framebuffer (
             pending <= '0;
             active <= '0;
             state <= EMPTY;
+            write_valid <= 0;
             end_pending <= 0;
         end else begin
+            if (write_valid && write_ready) write_valid <= 0;
             if (reg_valid) begin
                 case (reg_word)
                     LINESTRIDE: programmed.stride <= reg_data[8:0];
@@ -67,7 +66,7 @@ module fes_holly_framebuffer (
                 active <= pending;
             if (frame_end)
                 end_pending <= 1;
-            if ((frame_end || end_pending) && state == EMPTY) begin
+            if ((frame_end || end_pending) && state == EMPTY && !write_valid && !(pixel_valid && inside_clip)) begin
                 frame_done <= 1;
                 end_pending <= 0;
             end
@@ -75,21 +74,34 @@ module fes_holly_framebuffer (
             case (state)
                 EMPTY: if (pixel_valid && inside_clip) begin
                     row_words <= pixel_y * active.stride;
-                    write_row_end <= (&pixel_x[4:0]) || pixel_x == active.x_max;
-                    x <= pixel_x;
-                    color <= pixel_color;
+                    first_x <= pixel_x;
+                    first_color <= pixel_color;
+                    single_pixel <= row_end;
                     state <= OFFSET;
                 end
                 OFFSET: begin
-                    halfword_offset <= {row_words, 2'b0} + {10'b0, x};
-                    state <= ADDRESS;
+                    first_address <= {active.base, 1'b0} + {2'b0, row_words, 2'b0} + 22'(first_x);
+                    state <= FIRST_PIXEL;
                 end
-                ADDRESS: begin
-                    address <= {active.base, 1'b0} + {2'b00, halfword_offset};
-                    state <= WRITE;
+                FIRST_PIXEL: begin
+                    pixels[first_address[5:1]] <= first_color;
+                    lane <= first_address[5:1] + 1'b1;
+                    last_lane <= first_address[5:1];
+                    state <= single_pixel ? QUEUE_ROW : COLLECT;
                 end
-                WRITE: if (write_ready)
+                COLLECT: if (pixel_valid) begin
+                    pixels[lane] <= pixel_color;
+                    lane <= lane + 1'b1;
+                    last_lane <= lane;
+                    if (row_end) state <= QUEUE_ROW;
+                end
+                QUEUE_ROW: if (!write_valid || write_ready) begin
+                    write_address <= {6'h0a, first_address, 1'b0};
+                    write_last_lane <= last_lane;
+                    write_pixels <= pixels;
+                    write_valid <= 1;
                     state <= EMPTY;
+                end
                 default: state <= EMPTY;
             endcase
         end

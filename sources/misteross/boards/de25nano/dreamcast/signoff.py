@@ -41,7 +41,7 @@ REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv'}
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
-    'dreamcast/fes_de25_dreamcast_system.sv': '76e3cf2dd1de5a19323b648d6a3334ff3e1ccee46eba698fa7ef40ef86cc0d14',
+    'dreamcast/fes_de25_dreamcast_system.sv': '20ed5177c8a2dcd01aca703c62d6b626e39fc4299887dc9d842b10d928fe6009',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': '299f12af0e32d65c5671be5161a33d7b5357f71b4b34c1ac0cd8e1a9eefd01f9',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
@@ -60,7 +60,7 @@ SOURCES = {
 }
 GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': '2c2a0cf5a024d1282bd446cdcf86692c9649ebaa004dca6d2a6f81edd516e264',
-    'dreamcast/fes_de25_dreamcast_system.sv': 'f7a82f510a62572fa890db8a2516be6d0f7856f38393cf3879c95c484a4fba7a',
+    'dreamcast/fes_de25_dreamcast_system.sv': '0a0bf79c97c70c6fc77872a73875a532793bba572872461f0b14bd07f72b68e0',
 }
 
 LIVE_VIDEO_WRAPPERS = {

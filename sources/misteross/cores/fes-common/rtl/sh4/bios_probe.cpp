@@ -990,8 +990,23 @@ int main(int argc, char** argv) {
             }
         }
         if (cpu.pvr_mem_valid) {
-            cpu.pvr_mem_rdata = pvr_memory.access(cpu.pvr_mem_address, cpu.pvr_mem_write,
-                                                 cpu.pvr_mem_mask, cpu.pvr_mem_wdata);
+#if !FES_BIOS_AXI_VRAM
+            if (cpu.framebuffer_write) {
+                uint32_t offset = cpu.pvr_mem_address & 0x7ffffe;
+                for (;;) {
+                    const unsigned lane = (offset >> 1) & 31;
+                    const uint32_t packed = cpu.framebuffer_pixels[lane >> 1];
+                    pvr_memory.access(0x05000000 | (offset & ~3u), true,
+                                      (lane & 1) ? 12 : 3, packed);
+                    if (lane == cpu.framebuffer_last_lane) break;
+                    offset = (offset + 2) & 0x7fffff;
+                }
+            } else
+#endif
+            {
+                cpu.pvr_mem_rdata = pvr_memory.access(cpu.pvr_mem_address, cpu.pvr_mem_write,
+                                                      cpu.pvr_mem_mask, cpu.pvr_mem_wdata);
+            }
             cpu.pvr_mem_ready = 1;
             cpu.eval();
         }

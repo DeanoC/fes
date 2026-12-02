@@ -111,7 +111,9 @@ module fes_sh4_bram_system #(
     output logic [31:0] retired_pc,
     output logic [3:0]  fault,
     output logic [31:0] fault_pc,
-    output logic        framebuffer_write, framebuffer_row_end,
+    output logic        framebuffer_write,
+    output logic [511:0] framebuffer_pixels,
+    output logic [4:0] framebuffer_last_lane,
     output logic [4:0] trace_render,
     output logic [95:0] trace_c2dma
 );
@@ -461,8 +463,6 @@ module fes_sh4_bram_system #(
         logic texture_write, texture_invalidate;
         logic [22:2] texture_write_word;
         logic [28:0] writer_address;
-        logic [3:0] writer_mask;
-        logic [31:0] writer_data;
         logic [4:0] completed_lists;
         logic [19:0] submitted_primitives;
         logic scene_valid, scene_write, select_scene;
@@ -506,20 +506,15 @@ module fes_sh4_bram_system #(
         // cannot change another client's address or completion enable.
         wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
         wire direct_request = c2_pvr_valid && direct_selected;
-        // Park on the framebuffer between pixels. A waiting client can take
-        // the port at the next write boundary, including during an idle gap.
-        wire writer_boundary = select_writer && (!writer_valid || pvr_mem_ready);
         always_ff @(posedge clk) begin
             if (reset)
                 {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
-            else if (!port_granted || writer_boundary) begin
-                {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
-                if (pvr_port_valid) select_port <= 1;
+            else if (!port_granted) begin
+                if (writer_valid) select_writer <= 1;
+                else if (pvr_port_valid) select_port <= 1;
                 else if (direct_request) select_direct <= 1;
-                else if (!select_writer && writer_valid) select_writer <= 1;
                 else if (texture_valid) select_texture <= 1;
                 else if (scene_valid) select_scene <= 1;
-                else if (select_writer) select_writer <= 1;
             end else if (!pvr_mem_valid || pvr_mem_ready)
                 {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
         end
@@ -537,8 +532,8 @@ module fes_sh4_bram_system #(
                                  ({29{select_direct}} & {5'h04 + 5'(c2_pvr_lmmode),c2_pvr_address[23:0]}) |
                                  ({29{select_port}} & pvr_port_address);
         assign pvr_mem_mask = {4{select_scene || select_texture || select_direct}} |
-                              ({4{select_writer}} & writer_mask) | ({4{select_port}} & pvr_port_mask);
-        assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) | ({32{select_writer}} & writer_data) |
+                              ({4{select_port}} & pvr_port_mask);
+        assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
                                ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
         assign framebuffer_write = select_writer && writer_valid;
         assign writer_ready = select_writer && pvr_mem_ready;
@@ -553,7 +548,8 @@ module fes_sh4_bram_system #(
         assign texture_write_word = pvr_mem_address[24] ?
                                     {pvr_mem_address[21:2], pvr_mem_address[22]} :
                                     pvr_mem_address[22:2];
-        assign texture_invalidate = pvr_accept && !ta_selected;
+        // A whole row can replace several cached physical words in one transaction.
+        assign texture_invalidate = (pvr_accept && !ta_selected) || (writer_valid && writer_ready);
 
         always_ff @(posedge clk) begin
             if (reset) texture_half_offset <= 1;
@@ -604,11 +600,11 @@ module fes_sh4_bram_system #(
             .frame_begin, .frame_end, .frame_done(holly_frame_done),
             .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,
             .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color),
-            .write_row_end(framebuffer_row_end), .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
-            .write_mask(writer_mask), .write_data(writer_data)
+            .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
+            .write_last_lane(framebuffer_last_lane), .write_pixels(framebuffer_pixels)
         );
     end else begin : external_renderer
-        assign {framebuffer_write, framebuffer_row_end} = 0;
+        assign {framebuffer_write, framebuffer_last_lane, framebuffer_pixels} = 0;
         assign trace_render = 0;
         logic unused_frame_ready;
         assign unused_frame_ready = holly_frame_ready;
