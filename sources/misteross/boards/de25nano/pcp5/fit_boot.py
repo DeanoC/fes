@@ -18,9 +18,21 @@ RTL = ROOT + "rtl/"
 AT_FILES = (*fit.ENGINE, "pcp5_boot16.sv", "pcp5_system_exec.sv", "pcp5_at_memory.sv", "pcp5_at_cpu.sv")
 
 
+def cpu_files(revision):
+    """Match the board simulator's synthesizable RTL set at the selected Git revision."""
+    tree = revision + ":" + RTL.rstrip("/")
+    names = subprocess.check_output(["git", "ls-tree", "--full-tree", "--name-only", tree],
+                                    cwd=fit.MODULE, text=True).splitlines()
+    modules = {name for name in names if name.endswith(".sv")}
+    if missing := set(AT_FILES) - modules:
+        raise ValueError("missing CPU RTL: " + ", ".join(sorted(missing)))
+    # Retain the original Qsys file order when replaying an older board.
+    return (*AT_FILES, *sorted(modules - set(AT_FILES)))
+
+
 def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_configure, elaborate, derivations):
     if model != fit.MODEL or unused_cpu is None:
-        raise ValueError("the executable diagnostic requires the 111.905 MHz DE25 motherboard")
+        raise ValueError("the executable diagnostic requires the DE25 AT motherboard")
     derive = pc.board.module(sources, pc.DERIVE, "pcp5_boot_board_derive")
     files = files.copy()
     del files[pc.DX_READ_CACHE]
@@ -76,12 +88,7 @@ def stage(args, profile, replay):
         return subprocess.check_output(["git", "show", revision + ":" + path], cwd=fit.MODULE)
 
     core = {name: read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name) for name in fit.FP}
-    core.update({name: read(RTL + name) for name in AT_FILES})
-    # The original boot snapshots predate the iterative integer divider.
-    files_at_revision = subprocess.check_output(["git", "ls-tree", "--name-only", revision+":"+RTL.rstrip("/")],
-                                                cwd=fit.MODULE, text=True).splitlines()
-    if "pcp5_divide.sv" in files_at_revision:
-        core["pcp5_divide.sv"] = read(RTL + "pcp5_divide.sv")
+    core.update({name: read(RTL + name) for name in cpu_files(revision)})
     adaptor_path = ROOT + "at_machine.py"
     adaptor = read(adaptor_path)
     bus = read(RTL + "pcp5_at_bus.svh")

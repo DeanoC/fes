@@ -38,6 +38,13 @@ class BootTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected period"):
             fit.routed_clock_periods(report.replace("81.382", "80.000"), 61437908)
 
+    def test_component_checkout_finds_all_synthesizable_cpu_sources(self):
+        selected = boot.cpu_files("HEAD")
+        rtl = fit.MODULE / "cores/fes-pcp5/rtl"
+        self.assertEqual(set(selected), {path.name for path in rtl.glob("*.sv")})
+        self.assertIn("pcp5_divide.sv", selected)
+        self.assertEqual(selected[:len(boot.AT_FILES)], boot.AT_FILES)
+
     def test_sim_and_physical_motherboard_equivalence(self):
         path = fit.MODULE / "cores/fes-pcp5/sim/at_system.py"
         spec = importlib.util.spec_from_file_location("pcp5_fit_sim_comparison", path)
