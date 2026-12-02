@@ -49,6 +49,34 @@ void ExpectError(const std::string& text, ErrorCode code)
 	assert(Parse(text, &request).code == code);
 }
 
+void TestNativeCaptureProtocol()
+{
+	const std::string id(64,'a'), package(64,'b'), ticket(64,'c');
+	const std::string fields = "\",\"capture_id\":\"" + id + "\",\"package_id\":\"" + package +
+		"\",\"core_generation\":7,\"runtime_instance\":\"" + std::string(32,'d') + "\"";
+	const auto start = "{\"protocol\":2,\"operation\":\"native_capture_start" + fields;
+	const auto endpoint = ",\"address\":\"192.168.1.14\",\"port\":5,\"ticket\":\"" + ticket + "\"}";
+	Request parsed;
+	assert(Parse(start + endpoint, &parsed).ok());
+	assert(parsed.operation == Operation::native_capture && parsed.capture.address == "192.168.1.14" &&
+		parsed.capture.id == id && parsed.capture.generation == 7 && parsed.capture.port == 5 && parsed.capture.ticket == ticket);
+	ExpectError(start + "}", ErrorCode::invalid_request);
+	ExpectError(start + ",\"address\":\"192.168.1.14\",\"port\":65536,\"ticket\":\"" + ticket + "\"}", ErrorCode::invalid_request);
+	for (const std::string name : {"status", "stop", "abort"}) {
+		auto bound = "{\"protocol\":2,\"operation\":\"native_capture_" + name + fields;
+		assert(Parse(bound + "}", &parsed).ok() && parsed.capture.port == 0 && parsed.capture.ticket.empty());
+		ExpectError(bound + endpoint, ErrorCode::invalid_request);
+	}
+	Status current;
+	mister::NativeCaptureStatus capture{id, "failed", "capture reader exited 19"};
+	auto result = mister::daemon::EncodeResponse(2,true,current,"test",nullptr,nullptr,nullptr,nullptr,&capture);
+	assert(result.find("\"capture_id\":\"" + id + "\"") != std::string::npos);
+	assert(result.find("\"capture_state\":\"failed\",\"capture_error\":\"capture reader exited 19\"") != std::string::npos);
+	capture = {id,"complete",{}};
+	result = mister::daemon::EncodeResponse(2,true,current,"test",nullptr,nullptr,nullptr,nullptr,&capture);
+	assert(result.find("\"capture_error\":") == std::string::npos);
+}
+
 void TestControllerSnapshotRequest()
 {
 	const std::string prefix = "{\"protocol\":2,\"operation\":\"set_controller\",\"package_id\":\"" + std::string(64, 'a') + "\",\"expected_generation\":7,";
@@ -1778,6 +1806,7 @@ void TestMediaDataRecordProtocol()
 
 int main(int argc, char** argv)
 {
+ TestNativeCaptureProtocol();
  TestMediaDataRecordProtocol();
  TestDeveloperPartsProtocol();
  TestLibraryDiskProtocol();

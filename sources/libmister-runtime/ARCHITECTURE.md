@@ -691,6 +691,35 @@ The production archive contains only the sources in the Makefile manifest.
 Archive regeneration removes obsolete members; archive and active-tree guards
 verify construction and reject old mutation authority.
 
+## Native PC capture
+
+A protocol 2 client can request native capture for the sealed DE10-Nano
+`fes.pc386` package `c7a771ba32cc08b32c4a77da36cc922b59b536c1f7ad89a623ba2d344542357e`
+on 32-bit ARM Linux. The runtime instance, active package and core generation
+bind every call.
+The runtime starts one sibling `pc386-native-capture-reader` beside its running
+executable. The reader streams strict 320×400 BGRX video and 48 kHz mono PCM
+to the trusted agent's private IPv4 receiver for up to 1,800 seconds. The
+receiver authenticates the connection using a single-use ticket. The worker
+inherits neither hardware handles nor client sockets.
+
+The four operations are `native_capture_start`, `native_capture_status`,
+`native_capture_stop` and `native_capture_abort`. Each takes `capture_id`,
+`package_id`, `runtime_instance` and `core_generation`. Start additionally takes `address`,
+`port` and `ticket`. The capture ID, package ID and ticket are 64 lowercase hexadecimal digits.
+The 32-digit runtime instance comes from the existing local status.
+Successful operations add `capture_id` and `capture_state` to the standard
+reply. A failed worker includes a `capture_error` string. A graceful stop may
+initially report `running` while queued records drain. Poll the same capture
+until it reports `complete` or `failed`. Only a clean worker exit reports
+`complete`. The host verifies the stream before publishing the encoded file.
+
+The lifecycle mutex binds worker creation to the current generation. Explicit
+abort, generation retirement, hardware fault recovery and runtime shutdown
+reap the worker before the framebuffer can be reused. A dedicated thread
+parents and waits for the worker. Linux parent-death signalling terminates
+it if the daemon dies abruptly.
+
 ## Menu presentation primitives
 
 `LinuxDe25Menu` supplies both interfaces for one allocated Linux grant. Its

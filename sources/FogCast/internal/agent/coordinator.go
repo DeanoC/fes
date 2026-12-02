@@ -106,6 +106,8 @@ func WithSessionDisplayIPC(launcherSocket, targetID string) CoordinatorOption {
 const defaultReadWaitTimeout = 2 * time.Second
 
 type Coordinator struct {
+	captureMu                sync.Mutex
+	capture                  *nativeCaptureSession
 	runtime                  Runtime
 	operationContext         context.Context
 	launchTimeout            time.Duration

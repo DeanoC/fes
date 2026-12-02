@@ -5,6 +5,7 @@
 #include "native/atari_st_geometry.hpp"
 
 #include "libmister-runtime/runtime.h"
+#include "linux/native_capture.hpp"
 #include "native/diagnostic.hpp"
 #include "native/media_data.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -150,11 +151,12 @@ bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
 class Runtime::Impl final : public HardwareFaultSink {
  enum class FailureScope { lifecycle, menu_frame };
 public:
-	Impl(Hardware& hardware, LogSink& log, const std::string* test_instance = nullptr)
+	Impl(Hardware& hardware, LogSink& log, const std::string* test_instance = nullptr,
+		const std::string& test_capture_reader = {})
 		: mutex_(), condition_(), hardware_(hardware),
 		  log_(log), status_(), faults_(), busy_(false), started_(false),
 		  stopping_(false), next_generation_(0), active_generation_(0),
-		  pending_fault_generation_(0), fault_thread_(&Impl::DrainFaults, this)
+		  pending_fault_generation_(0), test_capture_reader_(test_capture_reader), fault_thread_(&Impl::DrainFaults, this)
 	{
 		instance_ = test_instance ? *test_instance : NewRuntimeInstance();
 		hardware_.SetFaultSink(this);
@@ -167,6 +169,7 @@ public:
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			stopping_ = true;
+			capture_.Retire();
 			faults_.clear();
 		}
 		condition_.notify_all();
@@ -623,7 +626,7 @@ public:
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				retired_generation = active_generation_;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 			}
 			const Error saved = hardware_.FlushSave();
 			if (!saved.ok()) {
@@ -1042,7 +1045,7 @@ public:
 				status_.state = State::reboot_required;
 				// The terminal recovery error owns reconciliation now. A fault queued
 				// while busy must not leave Stop permanently blocked by its marker.
-				active_generation_ = 0;
+				RetireCoreGeneration();
 				pending_fault_generation_ = 0;
 			}
 			busy_ = false;
@@ -1256,6 +1259,30 @@ public:
 		return error;
 	}
 
+	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
+	{
+		if (!result || !ValidPackageId(request.id) || !ValidPackageId(request.package_id) ||
+			(request.action == NativeCaptureAction::start && !ValidPackageId(request.ticket)))
+			return Invalid("invalid capture identity");
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (!started_ || stopping_ || pending_fault_generation_ || status_.state != State::running_development)
+			return Busy("capture requires an active core");
+		if (instance_.empty() || request.instance != instance_ ||
+			!request.generation || request.generation != active_generation_ || request.generation != status_.generation ||
+			request.package_id != status_.active_package.package_id)
+			return Invalid("capture runtime, package or generation changed");
+		const auto& descriptor = status_.active_package.descriptor;
+		constexpr char qualified[] = "c7a771ba32cc08b32c4a77da36cc922b59b536c1f7ad89a623ba2d344542357e";
+		if (request.package_id != qualified || descriptor.core.id != "fes.pc386" ||
+			descriptor.target.platform != "de10_nano" || descriptor.target.programming_profile != "fes-gp-v1")
+			return {ErrorCode::unsupported_target, "unqualified native capture package or board", "capture"};
+#if !defined(__linux__) || !defined(__arm__)
+		if (test_capture_reader_.empty()) return {ErrorCode::unsupported_target, "native capture requires DE10 ARM Linux", "capture"};
+#endif
+		if (request.action == NativeCaptureAction::start && busy_) return Busy("core lifecycle mutation is busy");
+		return capture_.Command(request, result, test_capture_reader_);
+	}
+
 	Error Stop()
 	{
 		LogRecord immediate;
@@ -1286,7 +1313,7 @@ public:
 				busy_ = true;
 				// Input is being retired even if persistence needs a later retry.
 				retired_generation = active_generation_;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 			}
 		}
 		if (return_immediately) {
@@ -1388,6 +1415,12 @@ public:
 	}
 
 	private:
+	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
+	void RetireCoreGeneration()
+	{
+		capture_.Retire();
+		active_generation_ = 0;
+	}
  // Give one lifecycle operation a bounded chance to claim the runtime after
  // the current display transfer. New frames cannot enter while it waits.
  // Launch, core-data, ZX81 SAVE capture/ack, Stop, development load,
@@ -1492,7 +1525,7 @@ public:
 		const Error recovery = IdleFailure(restored);
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			active_generation_ = 0;
+			RetireCoreGeneration();
 			pending_fault_generation_ = 0;
 			if (status_.core_data.mode == "persistent")
 				status_.state = State::reboot_required;
@@ -1543,7 +1576,7 @@ public:
 
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			active_generation_ = 0;
+			RetireCoreGeneration();
 			pending_fault_generation_ = 0;
    if(scope==FailureScope::menu_frame)retained_lifecycle_error=status_.error;
 		}
@@ -1631,7 +1664,7 @@ public:
 					status_.state != State::running_development)
 					continue;
 				busy_ = true;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 				pending_fault_generation_ = 0;
 				system = status_.system;
 				core = status_.core;
@@ -1713,17 +1746,24 @@ public:
  std::uint64_t prepared_generation_=0,preparations_=0;
 	std::uint64_t active_generation_;
 	std::uint64_t pending_fault_generation_;
+	const std::string test_capture_reader_;
+	NativeCaptureWorker capture_;
 	std::thread fault_thread_;
 };
 
 Runtime::Runtime(Hardware& hardware, LogSink& log)
 	: impl_(new Impl(hardware, log)) {}
 #ifdef MISTER_RUNTIME_TESTING
-Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_instance)
-	: impl_(new Impl(hardware, log, &test_instance)) {}
+Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_instance, const std::string& test_capture_reader)
+	: impl_(new Impl(hardware, log, &test_instance, test_capture_reader)) {}
 #endif
 
 Runtime::~Runtime() = default;
+
+Error Runtime::NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
+{
+	return impl_->NativeCapture(request, result);
+}
 
 Error Runtime::Start(const std::string& directory, const std::string& id) { return impl_->Start(directory, id); }
 Error Runtime::ConfigureMenuPackage(const std::string& directory,const std::string& id) {return impl_->ConfigureMenuPackage(directory,id);}

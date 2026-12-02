@@ -2,6 +2,11 @@
 
 Hardware-supported package paths: 0.
 
+DE10 native PC capture is opt-in for the single sealed package identified in
+[Native PC capture](../ARCHITECTURE.md#native-pc-capture). Host tests exercise
+managed start, graceful stop, failure, abort and worker retirement on a core
+change or fault. The managed command path awaits exact-bundle kit qualification.
+
 Selected-MENU startup and its DE10 splash fallback have host unit coverage.
 When MENU fails and splash loads successfully, the runtime remains idle without
 a MENU display. DE25 rejects the Cyclone V splash before programming. Failure
