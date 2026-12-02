@@ -605,17 +605,32 @@ func (m *Manager) EnqueueTheme(sourceID string, th corecatalog.ThemeV2) (JobSnap
 	})
 }
 
-func (m *Manager) startJob(kind JobKind, sourceID, targetID, label string, run func(context.Context, string) error) (JobSnapshot, error) {
-	id := fmt.Sprintf("job-%d", m.nextID.Add(1))
-	now := time.Now()
-	jobCtx, jobCancel := context.WithCancel(m.ctx)
+func isActiveJobPhase(phase JobPhase) bool {
+	switch phase {
+	case PhaseQueued, PhaseDownloading, PhaseVerifying, PhaseWrapping, PhaseInstalling:
+		return true
+	default:
+		return false
+	}
+}
 
+func (m *Manager) startJob(kind JobKind, sourceID, targetID, label string, run func(context.Context, string) error) (JobSnapshot, error) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		jobCancel()
 		return JobSnapshot{}, errors.New("catalog manager: closed")
 	}
+	for _, existing := range m.jobs {
+		if existing != nil && isActiveJobPhase(existing.snap.Phase) &&
+			existing.snap.Kind == kind && existing.snap.TargetID == targetID {
+			snap := existing.snap
+			m.mu.Unlock()
+			return snap, nil
+		}
+	}
+	id := fmt.Sprintf("job-%d", m.nextID.Add(1))
+	now := time.Now()
+	jobCtx, jobCancel := context.WithCancel(m.ctx)
 	entry := &jobEntry{
 		snap: JobSnapshot{
 			ID:        id,

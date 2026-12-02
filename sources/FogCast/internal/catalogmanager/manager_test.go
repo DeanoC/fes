@@ -987,3 +987,77 @@ func TestManagerAddToggleAndRemoveCustomSources(t *testing.T) {
 		t.Fatalf("expected only official source remaining, got %+v", sources)
 	}
 }
+
+func TestManagerDeduplicatesActiveJobs(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	themeBytes := []byte("name = \"Paper\"\nbackground = \"#f4f0e8\"\nhighlight = \"#235a46\"\n")
+	sum := sha256.Sum256(themeBytes)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var downloads atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/paper.toml" {
+			if downloads.Add(1) == 1 {
+				close(started)
+			}
+			<-release
+			_, _ = w.Write(themeBytes)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	mgr, err := New(Config{
+		Remote: &corecatalog.RemoteClient{
+			HTTPClient:     srv.Client(),
+			BlobHTTPClient: srv.Client(),
+			CacheDir:       filepath.Join(t.TempDir(), "cache"),
+		},
+		ThemesDir: filepath.Join(t.TempDir(), "themes"),
+		WorkDir:   filepath.Join(t.TempDir(), "work"),
+		Sources: []corecatalog.Source{{
+			ID:        "custom.themes",
+			Label:     "Custom Themes",
+			BaseURL:   srv.URL,
+			Channel:   "stable",
+			PublicKey: pub,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	th := corecatalog.ThemeV2{
+		ID:     "paper",
+		Title:  "Paper",
+		URL:    "paper.toml",
+		SHA256: hex.EncodeToString(sum[:]),
+		Size:   int64(len(themeBytes)),
+	}
+	first, err := mgr.EnqueueTheme("custom.themes", th)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	dup, err := mgr.EnqueueTheme("custom.themes", th)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dup.ID != first.ID {
+		t.Fatalf("expected active job deduplication to return %q, got %q", first.ID, dup.ID)
+	}
+	close(release)
+	if ready := waitForJob(t, mgr, first.ID); ready.Phase != PhaseReady {
+		t.Fatalf("job = %+v, want ready", ready)
+	}
+	if downloads.Load() != 1 {
+		t.Fatalf("downloads = %d, want 1", downloads.Load())
+	}
+}

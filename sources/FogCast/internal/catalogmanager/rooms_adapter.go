@@ -166,15 +166,12 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			}
 			pack, installed := installedRooms[rm.ID]
 			updateAvail := false
-			if installed && rm.SHA256 != "" {
-				installedSHA := ""
-				if pack.Revision != "" {
-					installedSHA = roomDigests[rm.ID][pack.Revision]
-				}
-				if installedSHA != "" {
+			// RoomV2.Version is published independently of room.toml's integer Manifest.Version
+			// and IndexV2 does not carry unpacked revision hashes, so only compare when we have
+			// a recorded archive SHA-256 for the installed revision.
+			if installed && rm.SHA256 != "" && pack.Revision != "" {
+				if installedSHA := roomDigests[rm.ID][pack.Revision]; installedSHA != "" {
 					updateAvail = !strings.EqualFold(installedSHA, rm.SHA256)
-				} else if major, ok := parseLeadingMajorVersion(rm.Version); ok && pack.Version > 0 && major > pack.Version {
-					updateAvail = true
 				}
 			}
 			snap.Rooms = append(snap.Rooms, rooms.CatalogPackItem{

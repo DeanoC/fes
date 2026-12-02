@@ -120,8 +120,10 @@ func (a *App) updateAllCompatibleLocked() {
 	if a == nil || a.catalogSvc == nil || a.updatesBulkBusy {
 		return
 	}
-	if !a.updatesHaveSnap {
-		a.refreshSettingsUpdatesLocked(true)
+	if !a.updatesHaveSnap || a.updatesLoading {
+		if !a.updatesLoading {
+			a.refreshSettingsUpdatesLocked(true)
+		}
 		a.settingsStatus = "Checking for updates..."
 		a.status = a.settingsStatus
 		return

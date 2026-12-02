@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -93,29 +92,4 @@ func loadInstalledRoomDigests(roomsDir string) map[string]map[string]string {
 		return out
 	}
 	return parsed
-}
-
-func parseLeadingMajorVersion(raw string) (int, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return 0, false
-	}
-	if s[0] == 'v' || s[0] == 'V' {
-		s = s[1:]
-	}
-	end := 0
-	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
-		end++
-	}
-	if end == 0 {
-		return 0, false
-	}
-	if end < len(s) && s[end] != '.' && s[end] != '-' {
-		return 0, false
-	}
-	v, err := strconv.Atoi(s[:end])
-	if err != nil || v <= 0 {
-		return 0, false
-	}
-	return v, true
 }

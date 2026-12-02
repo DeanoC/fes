@@ -633,6 +633,7 @@ func TestRoomsAdapterRoomInstallAndUpdateAvailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	zipV1, shaV1 := buildRoomZipFixture(t, "example.testroom", "Test Room", 1, "function render() end\n")
+	zipV1_1, shaV1_1 := buildRoomZipFixture(t, "example.testroom", "Test Room", 1, "function render() return 1 end\n")
 	zipV2, shaV2 := buildRoomZipFixture(t, "example.testroom", "Test Room", 2, "function render() return 2 end\n")
 
 	var mu sync.Mutex
@@ -746,30 +747,51 @@ func TestRoomsAdapterRoomInstallAndUpdateAvailable(t *testing.T) {
 		t.Fatalf("after v1 install snap = %+v, err=%v", snap1.Rooms, err)
 	}
 
-	// Simulate an existing room installed before catalog-digests.json existed:
-	// version 1 matches catalog "1.0.0" -> UpdateAvailable must stay false.
+	// Same manifest version=1 with minor catalog bump 1.0.0 -> 1.1.0 and new SHA-256
+	// must be detected via catalog-digests.json.
+	mu.Lock()
+	curZip = zipV1_1
+	curRoom.Version = "1.1.0"
+	curRoom.Description = "v1.1"
+	curRoom.SHA256 = shaV1_1
+	curRoom.Size = int64(len(zipV1_1))
+	mu.Unlock()
+
+	snapMinor, err := adapter.Snapshot(ctx, true)
+	if err != nil || len(snapMinor.Rooms) != 1 || !snapMinor.Rooms[0].Installed || !snapMinor.Rooms[0].UpdateAvailable {
+		t.Fatalf("expected UpdateAvailable=true for 1.0.0 -> 1.1.0 digest change, got %+v (err=%v)", snapMinor.Rooms, err)
+	}
+	jobMinor, err := adapter.InstallRoom(ctx, corecatalog.OfficialSourceID, "example.testroom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReady(jobMinor.ID)
+
+	snapMinorInstalled, err := adapter.Snapshot(ctx, false)
+	if err != nil || len(snapMinorInstalled.Rooms) != 1 || !snapMinorInstalled.Rooms[0].Installed || snapMinorInstalled.Rooms[0].UpdateAvailable {
+		t.Fatalf("after 1.1.0 install expected UpdateAvailable=false, got %+v (err=%v)", snapMinorInstalled.Rooms, err)
+	}
+
+	// Legacy room installed without catalog-digests.json must not guess from version numbers
+	// (e.g. calendar-style catalog version "2026.12.0").
 	digestsPath := filepath.Join(dir, "rooms", ".installed", roomCatalogDigestsFile)
 	if err := os.Remove(digestsPath); err != nil {
 		t.Fatal(err)
 	}
-	snapLegacySame, err := adapter.Snapshot(ctx, false)
-	if err != nil || len(snapLegacySame.Rooms) != 1 || !snapLegacySame.Rooms[0].Installed || snapLegacySame.Rooms[0].UpdateAvailable {
-		t.Fatalf("legacy room with matching major version should not falsely show UpdateAvailable, got %+v (err=%v)", snapLegacySame.Rooms, err)
-	}
-
 	mu.Lock()
 	curZip = zipV2
-	curRoom.Version = "2.0.0"
-	curRoom.Description = "v2"
+	curRoom.Version = "2026.12.0"
+	curRoom.Description = "calendar"
 	curRoom.SHA256 = shaV2
 	curRoom.Size = int64(len(zipV2))
 	mu.Unlock()
 
-	snap2, err := adapter.Snapshot(ctx, true)
-	if err != nil || len(snap2.Rooms) != 1 || !snap2.Rooms[0].Installed || !snap2.Rooms[0].UpdateAvailable {
-		t.Fatalf("expected UpdateAvailable=true when v2 published (even without prior digest), got %+v (err=%v)", snap2.Rooms, err)
+	snapLegacy, err := adapter.Snapshot(ctx, true)
+	if err != nil || len(snapLegacy.Rooms) != 1 || !snapLegacy.Rooms[0].Installed || snapLegacy.Rooms[0].UpdateAvailable {
+		t.Fatalf("legacy room without catalog-digests.json must not falsely report UpdateAvailable, got %+v (err=%v)", snapLegacy.Rooms, err)
 	}
 
+	// Installing updates the digest map so subsequent updates track by SHA-256.
 	job2, err := adapter.InstallRoom(ctx, corecatalog.OfficialSourceID, "example.testroom")
 	if err != nil {
 		t.Fatal(err)

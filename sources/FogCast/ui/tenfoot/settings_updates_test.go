@@ -453,9 +453,27 @@ func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 	app.HandleCommand(CmdSelect, now.Add(time.Second))
 	time.Sleep(50 * time.Millisecond)
 	svc.mu.Lock()
+	if len(svc.installed) != 3 {
+		svc.mu.Unlock()
+		t.Fatalf("second Update all while jobs active should not enqueue duplicates, got %v", svc.installed)
+	}
+	// Clear jobs in the stale snapshot while marking a refresh in flight; Update all must wait.
+	svc.snap.Jobs = nil
+	svc.mu.Unlock()
+
+	app.mu.Lock()
+	app.updatesSnap.Jobs = nil
+	app.updatesLoading = true
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now.Add(2*time.Second))
+	time.Sleep(50 * time.Millisecond)
+	svc.mu.Lock()
 	defer svc.mu.Unlock()
 	if len(svc.installed) != 3 {
-		t.Fatalf("second Update all while jobs active should not enqueue duplicates, got %v", svc.installed)
+		t.Fatalf("Update all while refresh in flight should wait instead of queueing from stale snapshot, got %v", svc.installed)
+	}
+	if snap := app.Snapshot(); snap.Settings.Status != "Checking for updates..." {
+		t.Fatalf("expected Checking for updates... status while refresh in flight, got %q", snap.Settings.Status)
 	}
 }
 
