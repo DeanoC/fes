@@ -13,12 +13,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/DeanoC/FogCast/internal/catalogmanager"
 	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/theme"
 )
@@ -319,5 +322,275 @@ func TestConfiguredAppWiresCatalogServiceAndAppliesTheme(t *testing.T) {
 	}
 	if !selected.Load() {
 		t.Fatal("expected target core selection via PUT /api/v1/target/core-selections/fes.pong")
+	}
+}
+
+type fakeUpdatesCatalogSvc struct {
+	mu        sync.Mutex
+	snap      rooms.CatalogSnapshot
+	installed []string
+}
+
+func (f *fakeUpdatesCatalogSvc) Snapshot(_ context.Context, _ bool) (rooms.CatalogSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.snap, nil
+}
+
+func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.installed = append(f.installed, "core:"+sourceID+":"+coreID)
+	return rooms.CatalogJobItem{ID: "job-" + coreID, Kind: "core", SourceID: sourceID, TargetID: coreID, Phase: "queued"}, nil
+}
+
+func (f *fakeUpdatesCatalogSvc) RemoveCore(_ context.Context, _ string) error { return nil }
+
+func (f *fakeUpdatesCatalogSvc) InstallRoom(_ context.Context, sourceID, roomID string) (rooms.CatalogJobItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.installed = append(f.installed, "room:"+sourceID+":"+roomID)
+	return rooms.CatalogJobItem{ID: "job-" + roomID, Kind: "room", SourceID: sourceID, TargetID: roomID, Phase: "queued"}, nil
+}
+
+func (f *fakeUpdatesCatalogSvc) InstallTheme(_ context.Context, sourceID, themeID string) (rooms.CatalogJobItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.installed = append(f.installed, "theme:"+sourceID+":"+themeID)
+	return rooms.CatalogJobItem{ID: "job-" + themeID, Kind: "theme", SourceID: sourceID, TargetID: themeID, Phase: "queued"}, nil
+}
+
+func (f *fakeUpdatesCatalogSvc) ApplyTheme(_ context.Context, _ string) error   { return nil }
+func (f *fakeUpdatesCatalogSvc) CancelJob(_ context.Context, _ string) bool { return false }
+
+func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
+	svc := &fakeUpdatesCatalogSvc{
+		snap: rooms.CatalogSnapshot{
+			Cores: []rooms.CatalogCoreItem{
+				{SourceID: "org.fes.official", CoreID: "fes.zx81", Installed: true, UpdateAvailable: true, Status: "ready"},
+				{SourceID: "org.fes.official", CoreID: "mister.saturn", Installed: true, UpdateAvailable: true, Status: "needs-software-update"},
+			},
+			Rooms: []rooms.CatalogPackItem{
+				{SourceID: "org.fes.official", ID: "example.console", Installed: true, UpdateAvailable: true},
+			},
+			Themes: []rooms.CatalogPackItem{
+				{SourceID: "org.fes.official", ID: "sunset", Installed: true, UpdateAvailable: true},
+			},
+		},
+	}
+
+	app := NewApp(nil, 1280, 720, 10)
+	app.SetCatalogService(svc)
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+
+	// Wait for live update count fetch triggered by opening Settings.
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, row := range s.Settings.Rows {
+			if row.ID == settingsSectionRowPrefix+settingsSectionUpdates && strings.Contains(row.Value, "3 updates available") {
+				return true
+			}
+		}
+		return false
+	})
+
+	focusSettingsRow(t, app, "update-all", now)
+	if got := settingsRowByID(t, app, "update-all").Value; !strings.Contains(got, "3 updates ready") {
+		t.Fatalf("update-all value = %q, want 3 updates ready", got)
+	}
+	if got := settingsRowByID(t, app, "systems").Value; !strings.Contains(got, "1 update") {
+		t.Fatalf("systems value = %q, want 1 update", got)
+	}
+	if got := settingsRowByID(t, app, "rooms-installed").Value; !strings.Contains(got, "1 update") {
+		t.Fatalf("rooms value = %q, want 1 update", got)
+	}
+	if got := settingsRowByID(t, app, "themes-installed").Value; !strings.Contains(got, "1 update") {
+		t.Fatalf("themes value = %q, want 1 update", got)
+	}
+
+	app.HandleCommand(CmdSelect, now)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		svc.mu.Lock()
+		n := len(svc.installed)
+		svc.mu.Unlock()
+		if n == 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if len(svc.installed) != 3 {
+		t.Fatalf("expected 3 compatible updates queued (skipping incompatible saturn), got %v", svc.installed)
+	}
+	for _, call := range svc.installed {
+		if strings.Contains(call, "mister.saturn") {
+			t.Fatalf("incompatible core update should not be queued: %v", svc.installed)
+		}
+	}
+}
+
+func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
+	dir := t.TempDir()
+	sourcesPath := filepath.Join(dir, "catalog-sources.json")
+	officialPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customKeyHex := hex.EncodeToString(customPub)
+	customFeedDir := t.TempDir()
+
+	mgr, err := catalogmanager.New(catalogmanager.Config{
+		Sources: []corecatalog.Source{{
+			ID:        corecatalog.OfficialSourceID,
+			Label:     "FES Official",
+			BaseURL:   "https://catalog.example.invalid/{channel}",
+			Channel:   "stable",
+			PublicKey: officialPub,
+			Official:  true,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	app := NewApp(nil, 1280, 720, 10)
+	app.SetCatalogService(&fakeUpdatesCatalogSvc{})
+	app.SetCatalogSourcesService(&catalogSourcesAdapter{
+		mgr:            mgr,
+		sourcesPath:    sourcesPath,
+		defaultChannel: func() string { return "stable" },
+	})
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionUpdates, now)
+	app.HandleCommand(CmdSelect, now)
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionCatalogSources, now)
+	app.HandleCommand(CmdSelect, now)
+
+	// Open 3-step OSK wizard from Add catalog source.
+	focusSettingsRow(t, app, "add-catalog-source", now)
+	app.HandleCommand(CmdSelect, now)
+	if snap := app.Snapshot(); !snap.OSK.Open || snap.OSK.Prompt != "Catalog source name" {
+		t.Fatalf("step 1 OSK = %+v", snap.OSK)
+	}
+	app.mu.Lock()
+	app.settingsOSKField.Buffer = "Community Arcade"
+	app.submitSettingsOSKLocked()
+	app.mu.Unlock()
+
+	if snap := app.Snapshot(); !snap.OSK.Open || snap.OSK.Prompt != "Catalog source URL" {
+		t.Fatalf("step 2 OSK = %+v", snap.OSK)
+	}
+	app.mu.Lock()
+	app.settingsOSKField.Buffer = customFeedDir
+	app.submitSettingsOSKLocked()
+	app.mu.Unlock()
+
+	if snap := app.Snapshot(); !snap.OSK.Open || !strings.Contains(snap.OSK.Prompt, "Ed25519") {
+		t.Fatalf("step 3 OSK = %+v", snap.OSK)
+	}
+	app.mu.Lock()
+	app.settingsOSKField.Buffer = customKeyHex
+	app.submitSettingsOSKLocked()
+	app.mu.Unlock()
+
+	if snap := app.Snapshot(); snap.OSK.Open {
+		t.Fatalf("expected OSK to close after submitting source key, got status=%q", snap.Settings.Status)
+	}
+	if got := settingsRowByID(t, app, "catalog-source-community-arcade").Value; !strings.Contains(got, "Enabled") {
+		t.Fatalf("added source row = %q", got)
+	}
+
+	// Verify atomic persistence to catalog-sources.json with Official: false.
+	loaded, err := loadCatalogSources(sourcesPath, "stable")
+	if err != nil || len(loaded) != 2 || loaded[1].ID != "community-arcade" || loaded[1].Official || !loaded[1].Enabled {
+		t.Fatalf("reloaded sources = %+v, err=%v", loaded, err)
+	}
+
+	// Toggle disabled, then test official removal protection.
+	focusSettingsRow(t, app, "catalog-source-community-arcade", now)
+	app.HandleCommand(CmdSelect, now)
+	if got := settingsRowByID(t, app, "catalog-source-community-arcade").Value; !strings.Contains(got, "Disabled") {
+		t.Fatalf("after toggle row = %q, want Disabled", got)
+	}
+	focusSettingsRow(t, app, "catalog-source-"+corecatalog.OfficialSourceID, now)
+	app.HandleCommand(CmdDetails, now)
+	if snap := app.Snapshot(); !strings.Contains(snap.Settings.Status, "Official source cannot be removed") {
+		t.Fatalf("expected official source removal refusal, status=%q", snap.Settings.Status)
+	}
+
+	// Two-step remove custom source.
+	focusSettingsRow(t, app, "catalog-source-community-arcade", now)
+	app.HandleCommand(CmdDetails, now)
+	if got := settingsRowByID(t, app, "catalog-source-community-arcade").Value; got != "A again to remove" {
+		t.Fatalf("arm confirm = %q", got)
+	}
+	app.HandleCommand(CmdSelect, now)
+	loadedAfter, err := loadCatalogSources(sourcesPath, "stable")
+	if err != nil || len(loadedAfter) != 1 || loadedAfter[0].ID != corecatalog.OfficialSourceID {
+		t.Fatalf("expected custom source removed from file, got %+v err=%v", loadedAfter, err)
+	}
+}
+
+func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
+	dir := t.TempDir()
+	prefsPath := filepath.Join(dir, "tenfoot.json")
+	app := NewApp(nil, 1280, 720, 10)
+	app.SetPrefsPath(prefsPath)
+
+	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	app.HandleCommand(CmdSettings, t0)
+	focusSettingsRow(t, app, "theme", t0)
+
+	// 1. Cycle to Paper and revert immediately with CmdBack.
+	app.HandleCommand(CmdRight, t0)
+	if got := app.Snapshot().Theme.Name; got != theme.NamePaper {
+		t.Fatalf("after CmdRight theme = %q, want %q", got, theme.NamePaper)
+	}
+	if val := settingsRowByID(t, app, "theme").Value; !strings.Contains(val, "A keep / B revert (10s)") {
+		t.Fatalf("theme row value = %q, want countdown", val)
+	}
+	app.HandleCommand(CmdBack, t0.Add(2*time.Second))
+	if got := app.Snapshot().Theme.Name; got != theme.NameDefault {
+		t.Fatalf("after CmdBack revert theme = %q, want %q", got, theme.NameDefault)
+	}
+	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NameDefault {
+		t.Fatalf("prefs after revert = %+v err=%v", prefs.Theme, err)
+	}
+
+	// 2. Cycle to Paper, tick +5s (kept), then tick +10s (auto-reverted).
+	t1 := t0.Add(20 * time.Second)
+	app.HandleCommand(CmdRight, t1)
+	app.Tick(t1.Add(5 * time.Second))
+	if got := app.Snapshot().Theme.Name; got != theme.NamePaper {
+		t.Fatalf("before deadline theme = %q, want %q", got, theme.NamePaper)
+	}
+	if val := settingsRowByID(t, app, "theme").Value; !strings.Contains(val, "(5s)") {
+		t.Fatalf("mid-countdown row value = %q, want (5s)", val)
+	}
+	app.Tick(t1.Add(10 * time.Second))
+	if got := app.Snapshot().Theme.Name; got != theme.NameDefault {
+		t.Fatalf("after 10s expiry theme = %q, want %q", got, theme.NameDefault)
+	}
+
+	// 3. Cycle to Paper and confirm with CmdSelect; stays Paper after +15s.
+	t2 := t0.Add(40 * time.Second)
+	app.HandleCommand(CmdRight, t2)
+	app.HandleCommand(CmdSelect, t2.Add(1*time.Second))
+	app.Tick(t2.Add(15 * time.Second))
+	if got := app.Snapshot().Theme.Name; got != theme.NamePaper {
+		t.Fatalf("confirmed theme should stay %q after 15s, got %q", theme.NamePaper, got)
+	}
+	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NamePaper {
+		t.Fatalf("prefs after confirm = %+v err=%v", prefs.Theme, err)
 	}
 }

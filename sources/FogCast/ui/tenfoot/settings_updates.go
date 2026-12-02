@@ -1,0 +1,612 @@
+package tenfoot
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/DeanoC/FogCast/ui/theme"
+)
+
+const (
+	themeRevertDuration    = 10 * time.Second
+	catalogSourceRowPrefix = "catalog-source-"
+)
+
+func (a *App) clockNowLocked() time.Time {
+	if a != nil && !a.lastTickAt.IsZero() {
+		return a.lastTickAt
+	}
+	return time.Now()
+}
+
+func (a *App) updatesCountsLocked() (cores, roomsCount, themes, activeJobs int) {
+	if a == nil || !a.updatesHaveSnap {
+		return 0, 0, 0, 0
+	}
+	for _, c := range a.updatesSnap.Cores {
+		if c.Installed && c.UpdateAvailable && c.Status == "ready" {
+			cores++
+		}
+	}
+	for _, rm := range a.updatesSnap.Rooms {
+		if rm.Installed && rm.UpdateAvailable {
+			roomsCount++
+		}
+	}
+	for _, th := range a.updatesSnap.Themes {
+		if th.Installed && th.UpdateAvailable {
+			themes++
+		}
+	}
+	for _, j := range a.updatesSnap.Jobs {
+		switch j.Phase {
+		case "queued", "downloading", "verifying", "wrapping", "installing":
+			activeJobs++
+		}
+	}
+	return cores, roomsCount, themes, activeJobs
+}
+
+func (a *App) refreshSettingsUpdatesLocked(force bool) {
+	if a == nil || a.catalogSvc == nil {
+		return
+	}
+	a.updatesGen++
+	gen := a.updatesGen
+	svc := a.catalogSvc
+	a.updatesLoading = true
+	a.updatesErr = ""
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		snap, err := svc.Snapshot(ctx, force)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if gen != a.updatesGen {
+			return
+		}
+		a.updatesLoading = false
+		if err != nil {
+			a.updatesErr = err.Error()
+			return
+		}
+		a.updatesSnap = snap
+		a.updatesHaveSnap = true
+		a.updatesErr = ""
+	}()
+}
+
+func (a *App) updateAllCompatibleLocked() {
+	if a == nil || a.catalogSvc == nil || a.updatesBulkBusy {
+		return
+	}
+	if !a.updatesHaveSnap {
+		a.refreshSettingsUpdatesLocked(true)
+		a.settingsStatus = "Checking for updates..."
+		a.status = a.settingsStatus
+		return
+	}
+	type bulkTarget struct {
+		kind     string
+		sourceID string
+		targetID string
+	}
+	seen := make(map[string]struct{})
+	var targets []bulkTarget
+	addTarget := func(kind, sourceID, targetID string) {
+		key := kind + ":" + targetID
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		targets = append(targets, bulkTarget{kind: kind, sourceID: sourceID, targetID: targetID})
+	}
+	for _, c := range a.updatesSnap.Cores {
+		if c.Installed && c.UpdateAvailable && c.Status == "ready" {
+			addTarget("core", c.SourceID, c.CoreID)
+		}
+	}
+	for _, rm := range a.updatesSnap.Rooms {
+		if rm.Installed && rm.UpdateAvailable {
+			addTarget("room", rm.SourceID, rm.ID)
+		}
+	}
+	for _, th := range a.updatesSnap.Themes {
+		if th.Installed && th.UpdateAvailable {
+			addTarget("theme", th.SourceID, th.ID)
+		}
+	}
+	if len(targets) == 0 {
+		a.refreshSettingsUpdatesLocked(true)
+		a.settingsStatus = "Checking for updates..."
+		a.status = a.settingsStatus
+		return
+	}
+	a.updatesBulkBusy = true
+	a.settingsBusy = true
+	a.settingsStatus = fmt.Sprintf("Queueing %d updates...", len(targets))
+	a.status = a.settingsStatus
+	svc := a.catalogSvc
+	gen := a.updatesGen
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		queued := 0
+		failed := 0
+		for _, target := range targets {
+			var err error
+			switch target.kind {
+			case "core":
+				_, err = svc.InstallCore(ctx, target.sourceID, target.targetID)
+			case "room":
+				_, err = svc.InstallRoom(ctx, target.sourceID, target.targetID)
+			case "theme":
+				_, err = svc.InstallTheme(ctx, target.sourceID, target.targetID)
+			}
+			if err != nil {
+				failed++
+			} else {
+				queued++
+			}
+		}
+		a.mu.Lock()
+		a.updatesBulkBusy = false
+		a.settingsBusy = false
+		switch {
+		case failed > 0 && queued == 0:
+			a.settingsStatus = fmt.Sprintf("Failed to queue %d updates", failed)
+		case failed > 0:
+			a.settingsStatus = fmt.Sprintf("Queued %d updates (%d failed)", queued, failed)
+		default:
+			a.settingsStatus = fmt.Sprintf("Queued %d updates", queued)
+		}
+		a.status = a.settingsStatus
+		if a.updatesGen == gen {
+			a.refreshSettingsUpdatesLocked(false)
+		}
+		a.mu.Unlock()
+	}()
+}
+
+func (a *App) settingsUpdatesSectionSummaryLocked() string {
+	cores, roomsCount, themes, active := a.updatesCountsLocked()
+	total := cores + roomsCount + themes
+	channel := a.settingsUpdateChannelValueLocked()
+	if total > 0 {
+		if total == 1 {
+			return "1 update available  ·  " + channel
+		}
+		return fmt.Sprintf("%d updates available  ·  %s", total, channel)
+	}
+	if active > 0 {
+		return fmt.Sprintf("Updating (%d active)  ·  %s", active, channel)
+	}
+	return "Get More, cores, channel"
+}
+
+func (a *App) settingsUpdateAllValueLocked() string {
+	if a.updatesBulkBusy {
+		return "Queueing updates..."
+	}
+	if a.updatesLoading && !a.updatesHaveSnap {
+		return "Checking catalog..."
+	}
+	if a.updatesErr != "" && !a.updatesHaveSnap {
+		return "Select to retry check"
+	}
+	cores, roomsCount, themes, active := a.updatesCountsLocked()
+	total := cores + roomsCount + themes
+	if total > 0 {
+		if total == 1 {
+			return "1 update ready  ·  Select to install"
+		}
+		return fmt.Sprintf("%d updates ready  ·  Select to install", total)
+	}
+	if active > 0 {
+		return fmt.Sprintf("%d active downloads  ·  Select to refresh", active)
+	}
+	if a.updatesHaveSnap {
+		return "Up to date  ·  Select to check again"
+	}
+	return "Select to check for updates"
+}
+
+func (a *App) settingsUpdatesSystemsValueLocked() string {
+	cores, _, _, _ := a.updatesCountsLocked()
+	base := "Install cores and add games"
+	if cores == 1 {
+		return base + "  ·  1 update"
+	}
+	if cores > 1 {
+		return fmt.Sprintf("%s  ·  %d updates", base, cores)
+	}
+	return base
+}
+
+func (a *App) settingsUpdatesRoomsValueLocked() string {
+	base := fmt.Sprintf("%d installed", a.publicRoomCountLocked())
+	_, roomsCount, _, _ := a.updatesCountsLocked()
+	if roomsCount == 1 {
+		return base + "  ·  1 update"
+	}
+	if roomsCount > 1 {
+		return fmt.Sprintf("%s  ·  %d updates", base, roomsCount)
+	}
+	return base
+}
+
+func (a *App) settingsUpdatesThemesValueLocked() string {
+	base := a.settingsThemesSummaryLocked()
+	_, _, themes, _ := a.updatesCountsLocked()
+	if themes == 1 {
+		return base + "  ·  1 update"
+	}
+	if themes > 1 {
+		return fmt.Sprintf("%s  ·  %d updates", base, themes)
+	}
+	return base
+}
+
+func (a *App) settingsCatalogSourcesSummaryLocked() string {
+	if a.catalogSourcesSvc == nil {
+		return "Unavailable"
+	}
+	sources := a.catalogSourcesSvc.ListSources()
+	enabled := 0
+	for _, s := range sources {
+		if s.Enabled {
+			enabled++
+		}
+	}
+	disabled := len(sources) - enabled
+	if disabled > 0 {
+		return fmt.Sprintf("%d enabled  ·  %d disabled", enabled, disabled)
+	}
+	if enabled == 1 {
+		return "1 enabled"
+	}
+	return fmt.Sprintf("%d enabled", enabled)
+}
+
+func (a *App) settingsCatalogSourcesRowsLocked() []SettingsRow {
+	var rows []SettingsRow
+	if a.catalogSourcesSvc != nil {
+		for _, src := range a.catalogSourcesSvc.ListSources() {
+			rowID := catalogSourceRowPrefix + src.ID
+			label := strings.TrimSpace(src.Label)
+			if label == "" {
+				label = src.ID
+			}
+			state := "Enabled"
+			if !src.Enabled {
+				state = "Disabled"
+			}
+			var val string
+			switch {
+			case a.settingsConfirm == rowID:
+				val = "A again to remove"
+			case src.Official:
+				val = "Official  ·  " + state
+			case src.Error != "":
+				val = state + "  ·  " + src.Error
+			case strings.TrimSpace(src.BaseURL) != "":
+				val = state + "  ·  " + src.BaseURL
+			default:
+				val = state
+			}
+			rows = append(rows, SettingsRow{ID: rowID, Label: label, Value: val})
+		}
+	}
+	rows = append(rows, SettingsRow{
+		ID:    "add-catalog-source",
+		Label: "Add catalog source",
+		Value: "URL + Ed25519 public key",
+	})
+	return rows
+}
+
+func parseCatalogSourceRowID(id string) (string, bool) {
+	return strings.CutPrefix(id, catalogSourceRowPrefix)
+}
+
+func (a *App) findCatalogSourceLocked(id string) (CatalogSourceInfo, bool) {
+	if a.catalogSourcesSvc == nil {
+		return CatalogSourceInfo{}, false
+	}
+	for _, src := range a.catalogSourcesSvc.ListSources() {
+		if src.ID == id {
+			return src, true
+		}
+	}
+	return CatalogSourceInfo{}, false
+}
+
+func (a *App) handleCatalogSourceRowLocked(cmd Command, rowID, sourceID string) {
+	src, ok := a.findCatalogSourceLocked(sourceID)
+	if !ok {
+		a.settingsStatus = "catalog source not found"
+		a.status = a.settingsStatus
+		return
+	}
+	switch cmd {
+	case CmdDetails, CmdSortCycle:
+		if src.Official {
+			a.settingsConfirm = ""
+			a.settingsStatus = "Official source cannot be removed"
+			a.status = a.settingsStatus
+			return
+		}
+		if a.settingsConfirm != rowID {
+			a.settingsConfirm = rowID
+			a.settingsStatus = "Select or Details again to remove " + sourceID
+			a.status = a.settingsStatus
+			return
+		}
+		a.removeCatalogSourceLocked(sourceID)
+	case CmdSelect:
+		if !src.Official && a.settingsConfirm == rowID {
+			a.removeCatalogSourceLocked(sourceID)
+			return
+		}
+		a.settingsConfirm = ""
+		a.toggleCatalogSourceEnabledLocked(src)
+	case CmdLeft, CmdRight:
+		a.settingsConfirm = ""
+		a.toggleCatalogSourceEnabledLocked(src)
+	}
+}
+
+func (a *App) toggleCatalogSourceEnabledLocked(src CatalogSourceInfo) {
+	if a.catalogSourcesSvc == nil {
+		return
+	}
+	next := !src.Enabled
+	if err := a.catalogSourcesSvc.SetSourceEnabled(src.ID, next); err != nil {
+		a.settingsStatus = err.Error()
+		a.status = a.settingsStatus
+		return
+	}
+	label := strings.TrimSpace(src.Label)
+	if label == "" {
+		label = src.ID
+	}
+	if next {
+		a.settingsStatus = "Enabled " + label
+	} else {
+		a.settingsStatus = "Disabled " + label
+	}
+	a.status = a.settingsStatus
+	a.refreshSettingsUpdatesLocked(true)
+}
+
+func (a *App) removeCatalogSourceLocked(sourceID string) {
+	if a.catalogSourcesSvc == nil {
+		return
+	}
+	a.settingsConfirm = ""
+	if err := a.catalogSourcesSvc.RemoveSource(sourceID); err != nil {
+		a.settingsStatus = err.Error()
+		a.status = a.settingsStatus
+		return
+	}
+	a.settingsStatus = "Removed " + sourceID
+	a.status = a.settingsStatus
+	a.clampSettingsIndexLocked()
+	a.refreshSettingsUpdatesLocked(true)
+}
+
+func (a *App) startAddCatalogSourceWizardLocked() {
+	if a.catalogSourcesSvc == nil {
+		a.settingsStatus = "catalog sources unavailable"
+		a.status = a.settingsStatus
+		return
+	}
+	a.catalogSourceDraftLabel = ""
+	a.catalogSourceDraftURL = ""
+	a.openSettingsTextOSKLocked(settingsOSKCatalogSourceLabel, "")
+}
+
+func (a *App) openSettingsTextOSKLocked(kind settingsOSKKind, initial string) {
+	a.settingsOSKKind = kind
+	a.settingsOSKIndex = 0
+	a.settingsOSKIsAdd = true
+	a.settingsOSKField = shared.TextField{Buffer: initial}
+	a.settingsOSKField.OSK.Reset()
+	if kind == settingsOSKCatalogSourceURL || kind == settingsOSKCatalogSourceKey {
+		a.settingsOSKField.OSK.CyclePage(1)
+	}
+	a.settingsStatus = ""
+}
+
+func (a *App) submitCatalogSourceLabelOSKLocked() {
+	label := strings.TrimSpace(a.settingsOSKField.Buffer)
+	if label == "" {
+		a.settingsStatus = "catalog source name is required"
+		a.status = a.settingsStatus
+		return
+	}
+	a.catalogSourceDraftLabel = label
+	a.openSettingsTextOSKLocked(settingsOSKCatalogSourceURL, a.catalogSourceDraftURL)
+}
+
+func (a *App) submitCatalogSourceURLOSKLocked() {
+	rawURL := strings.TrimSpace(a.settingsOSKField.Buffer)
+	if rawURL == "" {
+		a.settingsStatus = "catalog source URL is required"
+		a.status = a.settingsStatus
+		return
+	}
+	a.catalogSourceDraftURL = rawURL
+	a.openSettingsTextOSKLocked(settingsOSKCatalogSourceKey, "")
+}
+
+func (a *App) submitCatalogSourceKeyOSKLocked() {
+	if a.catalogSourcesSvc == nil {
+		a.clearCatalogSourceDraftLocked()
+		a.closeSettingsOSKLocked()
+		return
+	}
+	keyHex := strings.ToLower(strings.TrimSpace(a.settingsOSKField.Buffer))
+	rawKey, err := hex.DecodeString(keyHex)
+	if err != nil || len(rawKey) != 32 {
+		a.settingsStatus = "Ed25519 public key must be 64 hex characters"
+		a.status = a.settingsStatus
+		return
+	}
+	label := strings.TrimSpace(a.catalogSourceDraftLabel)
+	baseURL := strings.TrimSpace(a.catalogSourceDraftURL)
+	id := nextCatalogSourceID(label, a.catalogSourcesSvc.ListSources())
+	if err := a.catalogSourcesSvc.AddSource(CatalogSourceInfo{
+		ID:           id,
+		Label:        label,
+		BaseURL:      baseURL,
+		Channel:      normalizeUpdateChannel(a.updateChannel),
+		PublicKeyHex: keyHex,
+		Official:     false,
+		Enabled:      true,
+	}); err != nil {
+		a.settingsStatus = err.Error()
+		a.status = a.settingsStatus
+		return
+	}
+	a.clearCatalogSourceDraftLocked()
+	a.closeSettingsOSKLocked()
+	a.focusSettingsRowLocked(catalogSourceRowPrefix + id)
+	a.settingsStatus = "Added " + label
+	a.status = a.settingsStatus
+	a.refreshSettingsUpdatesLocked(true)
+}
+
+func (a *App) clearCatalogSourceDraftLocked() {
+	a.catalogSourceDraftLabel = ""
+	a.catalogSourceDraftURL = ""
+}
+
+func nextCatalogSourceID(label string, existing []CatalogSourceInfo) string {
+	var b strings.Builder
+	prevDot := false
+	for _, r := range strings.ToLower(strings.TrimSpace(label)) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			prevDot = false
+		case r == '.' || r == '-' || r == '_' || r == ' ':
+			if b.Len() > 0 && !prevDot {
+				if r == ' ' {
+					b.WriteByte('-')
+				} else {
+					b.WriteRune(r)
+				}
+				prevDot = true
+			}
+		}
+		if b.Len() >= 48 {
+			break
+		}
+	}
+	base := strings.Trim(b.String(), ".-_")
+	if base == "" || base == "org.fes.official" {
+		base = "custom"
+	}
+	used := make(map[string]struct{}, len(existing)+1)
+	used["org.fes.official"] = struct{}{}
+	for _, src := range existing {
+		used[strings.ToLower(strings.TrimSpace(src.ID))] = struct{}{}
+	}
+	if _, ok := used[base]; !ok {
+		return base
+	}
+	for n := 2; ; n++ {
+		cand := fmt.Sprintf("%s-%d", base, n)
+		if _, ok := used[cand]; !ok {
+			return cand
+		}
+	}
+}
+
+func (a *App) applyThemePreviewLocked(th theme.Theme, spec string, now time.Time) {
+	if a == nil {
+		return
+	}
+	if !a.themeRevertActive {
+		a.themeRevertPrevTheme = a.theme.Complete()
+		prevSpec := strings.TrimSpace(a.themeSpec)
+		if prevSpec == "" {
+			prevSpec = strings.TrimSpace(a.theme.Name)
+		}
+		a.themeRevertPrevSpec = prevSpec
+	}
+	a.theme = th.Complete()
+	a.themeSpec = spec
+	a.persistPrefsLocked("theme")
+	if !strings.EqualFold(strings.TrimSpace(spec), strings.TrimSpace(a.themeRevertPrevSpec)) {
+		a.themeRevertActive = true
+		a.themeRevertDeadline = now.Add(themeRevertDuration)
+		a.status = fmt.Sprintf("Theme %s · A keep / B revert (%ds)", a.settingsThemeBaseNameLocked(), int(themeRevertDuration/time.Second))
+	} else {
+		a.themeRevertActive = false
+		a.themeRevertDeadline = time.Time{}
+		a.status = "theme " + a.settingsThemeBaseNameLocked()
+	}
+	if a.room != nil && a.roomsIndex != nil {
+		a.openRoomLocked(a.room.ID())
+	}
+}
+
+func (a *App) confirmThemeLocked() {
+	if a == nil || !a.themeRevertActive {
+		return
+	}
+	a.themeRevertActive = false
+	a.themeRevertDeadline = time.Time{}
+	a.persistPrefsLocked("theme")
+	name := a.settingsThemeBaseNameLocked()
+	a.settingsStatus = "Theme confirmed: " + name
+	a.status = "theme " + name
+}
+
+func (a *App) revertThemeLocked() {
+	if a == nil || !a.themeRevertActive {
+		return
+	}
+	a.theme = a.themeRevertPrevTheme.Complete()
+	a.themeSpec = a.themeRevertPrevSpec
+	a.themeRevertActive = false
+	a.themeRevertDeadline = time.Time{}
+	a.persistPrefsLocked("theme")
+	name := a.settingsThemeBaseNameLocked()
+	a.settingsStatus = "Theme reverted to " + name
+	a.status = "Theme reverted to " + name
+	if a.room != nil && a.roomsIndex != nil {
+		a.openRoomLocked(a.room.ID())
+	}
+}
+
+func (a *App) tickThemeRevertLocked(now time.Time) {
+	if a != nil && a.themeRevertActive && !now.Before(a.themeRevertDeadline) {
+		a.revertThemeLocked()
+	}
+}
+
+func (a *App) themeRevertRemainingSecondsLocked(now time.Time) int {
+	if a == nil || !a.themeRevertActive {
+		return 0
+	}
+	rem := a.themeRevertDeadline.Sub(now)
+	if rem <= 0 {
+		return 0
+	}
+	secs := int((rem + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return secs
+}

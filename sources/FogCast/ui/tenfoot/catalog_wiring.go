@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DeanoC/FogCast/corecatalog"
@@ -261,13 +262,7 @@ func (a *App) configureCatalogService(opts Options) {
 				return err
 			}
 			a.mu.Lock()
-			a.theme = th.Complete()
-			a.themeSpec = spec
-			a.persistPrefsLocked("theme")
-			a.status = "theme " + a.settingsThemeValueLocked()
-			if a.room != nil && a.roomsIndex != nil {
-				a.openRoomLocked(a.room.ID())
-			}
+			a.applyThemePreviewLocked(th, spec, a.clockNowLocked())
 			a.mu.Unlock()
 			return nil
 		},
@@ -291,10 +286,138 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 
 	a.SetCatalogService(adapter)
+	a.SetCatalogSourcesService(&catalogSourcesAdapter{
+		mgr:         mgr,
+		sourcesPath: sourcesPath,
+		defaultChannel: func() string {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return normalizeUpdateChannel(a.updateChannel)
+		},
+	})
 	a.mu.Lock()
 	a.catalogClose = mgr.Close
 	a.catalogSetChannel = mgr.SetChannel
 	a.mu.Unlock()
+}
+
+type catalogSourcesAdapter struct {
+	mu             sync.Mutex
+	mgr            *catalogmanager.Manager
+	sourcesPath    string
+	defaultChannel func() string
+}
+
+func (c *catalogSourcesAdapter) ListSources() []CatalogSourceInfo {
+	if c == nil || c.mgr == nil {
+		return nil
+	}
+	states := c.mgr.Sources()
+	out := make([]CatalogSourceInfo, 0, len(states))
+	for _, st := range states {
+		out = append(out, CatalogSourceInfo{
+			ID:           st.Source.ID,
+			Label:        st.Source.Label,
+			BaseURL:      st.Source.BaseURL,
+			Channel:      st.Source.Channel,
+			PublicKeyHex: hex.EncodeToString(st.Source.PublicKey),
+			Official:     st.Source.Official,
+			Enabled:      st.Source.Enabled,
+			Error:        st.Error,
+		})
+	}
+	return out
+}
+
+func (c *catalogSourcesAdapter) AddSource(info CatalogSourceInfo) error {
+	if c == nil || c.mgr == nil {
+		return errors.New("catalog manager unavailable")
+	}
+	keyBytes, err := hex.DecodeString(strings.TrimSpace(info.PublicKeyHex))
+	if err != nil || len(keyBytes) != ed25519.PublicKeySize {
+		return errors.New("public key must be 64 hexadecimal characters")
+	}
+	ch := strings.TrimSpace(info.Channel)
+	if ch == "" && c.defaultChannel != nil {
+		ch = c.defaultChannel()
+	}
+	src := corecatalog.Source{
+		ID:        strings.TrimSpace(info.ID),
+		Label:     strings.TrimSpace(info.Label),
+		BaseURL:   strings.TrimSpace(info.BaseURL),
+		Channel:   ch,
+		PublicKey: ed25519.PublicKey(keyBytes),
+		Official:  false,
+		Enabled:   info.Enabled,
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.mgr.AddSource(src); err != nil {
+		return err
+	}
+	if err := c.persistLocked(); err != nil {
+		_ = c.mgr.RemoveSource(src.ID)
+		return err
+	}
+	return nil
+}
+
+func (c *catalogSourcesAdapter) SetSourceEnabled(id string, enabled bool) error {
+	if c == nil || c.mgr == nil {
+		return errors.New("catalog manager unavailable")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	prev := !enabled
+	havePrev := false
+	for _, st := range c.mgr.Sources() {
+		if st.Source.ID == strings.TrimSpace(id) {
+			prev = st.Source.Enabled
+			havePrev = true
+			break
+		}
+	}
+	if err := c.mgr.SetSourceEnabled(id, enabled); err != nil {
+		return err
+	}
+	if err := c.persistLocked(); err != nil && havePrev {
+		_ = c.mgr.SetSourceEnabled(id, prev)
+		return err
+	}
+	return nil
+}
+
+func (c *catalogSourcesAdapter) RemoveSource(id string) error {
+	if c == nil || c.mgr == nil {
+		return errors.New("catalog manager unavailable")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var prev *corecatalog.Source
+	for _, st := range c.mgr.Sources() {
+		if st.Source.ID == strings.TrimSpace(id) {
+			cp := st.Source
+			prev = &cp
+			break
+		}
+	}
+	if err := c.mgr.RemoveSource(id); err != nil {
+		return err
+	}
+	if err := c.persistLocked(); err != nil {
+		if prev != nil && !prev.Official {
+			_ = c.mgr.AddSource(*prev)
+		}
+		return err
+	}
+	return nil
+}
+
+func (c *catalogSourcesAdapter) persistLocked() error {
+	if strings.TrimSpace(c.sourcesPath) == "" {
+		return nil
+	}
+	return saveCatalogSources(c.sourcesPath, c.mgr.Sources())
 }
 
 func (a *App) detectSuggestedCoreFolders(ctx context.Context, system string, suggested []string, extensions []string, searchOverrides []string) ([]rooms.CatalogFolderMatch, error) {
@@ -560,4 +683,60 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 	}
 	sources = append(sources, parsed...)
 	return sources, nil
+}
+
+func saveCatalogSources(path string, states []catalogmanager.SourceState) error {
+	path = filepath.Clean(strings.TrimSpace(path))
+	if path == "" || path == "." {
+		return errors.New("catalog sources path is empty")
+	}
+	entries := make([]catalogSourceFileEntry, 0, len(states))
+	for _, st := range states {
+		s := st.Source
+		entries = append(entries, catalogSourceFileEntry{
+			ID:           s.ID,
+			Label:        s.Label,
+			BaseURL:      s.BaseURL,
+			ChannelURLs:  s.ChannelURLs,
+			Channel:      s.Channel,
+			PublicKeyHex: hex.EncodeToString(s.PublicKey),
+			Official:     s.Official,
+			Enabled:      s.Enabled,
+		})
+	}
+	raw, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".catalog-sources-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(raw); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

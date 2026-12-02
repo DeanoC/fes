@@ -5,6 +5,7 @@ package catalogmanager
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -215,12 +217,7 @@ func (m *Manager) SetChannel(channel string) {
 	if m == nil {
 		return
 	}
-	ch := strings.ToLower(strings.TrimSpace(channel))
-	switch ch {
-	case "experimental", "nightly":
-	default:
-		ch = "stable"
-	}
+	ch := normalizeSourceChannel(channel)
 	m.mu.Lock()
 	m.sourceGen++
 	for i := range m.sources {
@@ -230,6 +227,137 @@ func (m *Manager) SetChannel(channel string) {
 		m.sources[i].Error = ""
 	}
 	m.mu.Unlock()
+}
+
+var validCustomSourceIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+func normalizeSourceChannel(channel string) string {
+	switch strings.ToLower(strings.TrimSpace(channel)) {
+	case "experimental", "nightly":
+		return strings.ToLower(strings.TrimSpace(channel))
+	default:
+		return "stable"
+	}
+}
+
+func validateSourceBaseURL(raw string) (string, error) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return "", errors.New("catalog source URL or directory is required")
+	}
+	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		parsed, err := url.Parse(u)
+		if err != nil || parsed.Host == "" {
+			return "", fmt.Errorf("invalid catalog source URL %q", raw)
+		}
+		return u, nil
+	}
+	clean := filepath.Clean(u)
+	info, err := os.Stat(clean)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("catalog source URL %q must be http(s):// or an existing directory", raw)
+	}
+	return clean, nil
+}
+
+// AddSource registers a non-official signed Catalog v2 source at runtime.
+func (m *Manager) AddSource(src corecatalog.Source) error {
+	if m == nil {
+		return errors.New("catalog manager unavailable")
+	}
+	id := strings.ToLower(strings.TrimSpace(src.ID))
+	if !validCustomSourceIDRE.MatchString(id) {
+		return fmt.Errorf("invalid catalog source ID %q", src.ID)
+	}
+	if id == corecatalog.OfficialSourceID {
+		return errors.New("cannot add or replace official catalog source")
+	}
+	baseURL, err := validateSourceBaseURL(src.BaseURL)
+	if err != nil {
+		return err
+	}
+	if len(src.PublicKey) != ed25519.PublicKeySize {
+		return fmt.Errorf("catalog source %q requires a %d-byte Ed25519 public key", id, ed25519.PublicKeySize)
+	}
+	label := strings.TrimSpace(src.Label)
+	if label == "" {
+		label = id
+	}
+	cleanSrc := corecatalog.Source{
+		ID:          id,
+		Label:       label,
+		BaseURL:     baseURL,
+		ChannelURLs: src.ChannelURLs,
+		Channel:     normalizeSourceChannel(src.Channel),
+		PublicKey:   append(ed25519.PublicKey(nil), src.PublicKey...),
+		Official:    false,
+		Enabled:     src.Enabled,
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errors.New("catalog manager is closed")
+	}
+	for _, st := range m.sources {
+		if strings.EqualFold(st.Source.ID, id) {
+			return fmt.Errorf("catalog source %q already exists", id)
+		}
+	}
+	m.sourceGen++
+	m.sources = append(m.sources, SourceState{Source: cleanSrc})
+	return nil
+}
+
+// SetSourceEnabled enables or disables a configured catalog source.
+func (m *Manager) SetSourceEnabled(id string, enabled bool) error {
+	if m == nil {
+		return errors.New("catalog manager unavailable")
+	}
+	id = strings.TrimSpace(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errors.New("catalog manager is closed")
+	}
+	for i := range m.sources {
+		if m.sources[i].Source.ID == id {
+			m.sourceGen++
+			m.sources[i].Source.Enabled = enabled
+			m.sources[i].Index = nil
+			m.sources[i].FromCache = false
+			m.sources[i].Error = ""
+			return nil
+		}
+	}
+	return fmt.Errorf("catalog source %q not found", id)
+}
+
+// RemoveSource deletes a custom catalog source; official sources are protected.
+func (m *Manager) RemoveSource(id string) error {
+	if m == nil {
+		return errors.New("catalog manager unavailable")
+	}
+	id = strings.TrimSpace(id)
+	if id == corecatalog.OfficialSourceID {
+		return errors.New("official catalog source cannot be removed")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errors.New("catalog manager is closed")
+	}
+	for i := range m.sources {
+		if m.sources[i].Source.ID == id {
+			if m.sources[i].Source.Official {
+				return errors.New("official catalog source cannot be removed")
+			}
+			m.sourceGen++
+			m.sources = append(m.sources[:i], m.sources[i+1:]...)
+			return nil
+		}
+	}
+	return fmt.Errorf("catalog source %q not found", id)
 }
 
 func (m *Manager) copySourcesLocked() []SourceState {

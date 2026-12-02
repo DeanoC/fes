@@ -18,6 +18,7 @@ func (a *App) HandleCommand(cmd Command, now time.Time) {
 }
 
 func (a *App) handleCommandLocked(cmd Command, now time.Time) {
+	a.lastTickAt = now
 	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
 		return
 	}
@@ -155,6 +156,10 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 	}
 	if a.settingsOSKOpenLocked() {
 		a.handleSettingsOSKLocked(cmd)
+		return
+	}
+	if cmd == CmdBack && a.themeRevertActive {
+		a.revertThemeLocked()
 		return
 	}
 	// Settings › Firmware opens a family's card over Settings.
@@ -312,6 +317,8 @@ func (a *App) Tick(now time.Time) Command {
 	a.drainResults()
 	a.drainAttractResults()
 	a.mu.Lock()
+	a.lastTickAt = now
+	a.tickThemeRevertLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()
 	a.frameLua = rooms.StepTiming{}
 	a.flushSearchLocked(now)

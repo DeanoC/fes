@@ -910,3 +910,80 @@ func TestManagerEnqueueRoomRejectsMismatchedManifestID(t *testing.T) {
 		t.Fatalf("unexpected rooms state after rejected install: %+v", packs)
 	}
 }
+
+func TestManagerAddToggleAndRemoveCustomSources(t *testing.T) {
+	officialPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, err := New(Config{
+		Sources: []corecatalog.Source{{
+			ID:        corecatalog.OfficialSourceID,
+			Label:     "FES Official",
+			BaseURL:   "https://catalog.example.invalid/{channel}",
+			Channel:   "stable",
+			PublicKey: officialPub,
+			Official:  true,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	// Official protection & invalid inputs.
+	if err := mgr.RemoveSource(corecatalog.OfficialSourceID); err == nil {
+		t.Fatal("expected removing official source to fail")
+	}
+	if err := mgr.AddSource(corecatalog.Source{ID: corecatalog.OfficialSourceID, BaseURL: "https://evil.example", PublicKey: customPub, Enabled: true}); err == nil {
+		t.Fatal("expected replacing official source ID to fail")
+	}
+	if err := mgr.AddSource(corecatalog.Source{ID: "bad key", BaseURL: "https://custom.example", PublicKey: customPub, Enabled: true}); err == nil {
+		t.Fatal("expected invalid source ID to fail")
+	}
+	if err := mgr.AddSource(corecatalog.Source{ID: "custom.arcade", BaseURL: "https://custom.example", PublicKey: []byte("short"), Enabled: true}); err == nil {
+		t.Fatal("expected short Ed25519 key to fail")
+	}
+
+	// Custom source forces Official=false even if caller tries to set Official=true.
+	if err := mgr.AddSource(corecatalog.Source{
+		ID:        "custom.arcade",
+		Label:     "Custom Arcade",
+		BaseURL:   "https://custom.example/catalog",
+		Channel:   "nightly",
+		PublicKey: customPub,
+		Official:  true,
+		Enabled:   true,
+	}); err != nil {
+		t.Fatalf("AddSource(custom.arcade): %v", err)
+	}
+	if err := mgr.AddSource(corecatalog.Source{ID: "custom.arcade", BaseURL: "https://custom.example/catalog", PublicKey: customPub, Enabled: true}); err == nil {
+		t.Fatal("expected duplicate source ID to fail")
+	}
+	sources := mgr.Sources()
+	if len(sources) != 2 || sources[1].Source.Official || !sources[1].Source.Enabled {
+		t.Fatalf("unexpected sources after AddSource: %+v", sources)
+	}
+
+	// Toggle enabled state and verify removal.
+	if err := mgr.SetSourceEnabled("custom.arcade", false); err != nil {
+		t.Fatalf("SetSourceEnabled(false): %v", err)
+	}
+	if sources := mgr.Sources(); sources[1].Source.Enabled {
+		t.Fatalf("expected custom source disabled, got %+v", sources[1])
+	}
+	if err := mgr.SetSourceEnabled("missing.id", true); err == nil {
+		t.Fatal("expected missing source toggle to fail")
+	}
+	if err := mgr.RemoveSource("custom.arcade"); err != nil {
+		t.Fatalf("RemoveSource(custom.arcade): %v", err)
+	}
+	if sources := mgr.Sources(); len(sources) != 1 || sources[0].Source.ID != corecatalog.OfficialSourceID {
+		t.Fatalf("expected only official source remaining, got %+v", sources)
+	}
+}
