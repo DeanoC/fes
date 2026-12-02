@@ -19,12 +19,19 @@ make sim-fes-pcp5
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--download
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--download --boot'
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--fp32
-make -C cores/fes-pcp5 quake-span QUAKE_EXE=/path/to/QUAKE.EXE
+make -C cores/fes-pcp5 quake-span quake-at-span QUAKE_EXE=/path/to/QUAKE.EXE
 python3 cores/fes-pcp5/sim/at_system.py --build-only
 python3 cores/fes-pcp5/sim/at_system.py --download
 ```
 
 `quake-span` verifies the executable SHA-256 and executes two original eight-pixel span segments. It checks the pixels, guard bytes and integer retirement counts in both configurations. With a zero-wait data port, 222 retired instructions take 291 scalar clocks or 234 paired clocks. The first cold-cache implementation took 773 or 709 clocks under a three-clock read return and periodic wait requests. Registering the RAM response to break a measured timing path took 863 or 801. Updating resident bytes on write-through hits reduced this to 806 or 751. Keeping a conflicting store miss from evicting a resident data line reduced it further to 701 or 667. Choose the configuration using both its **routed** clock and its workload clocks. These measurements cover 16 pixels.
+
+The `quake-at-span` target includes the AT address translation and RAM arbitration used by the board. Both CPU modes start on the same modeled Avalon phase. The sampler checks all 222 retirements, the registers, x87 state, memory and pixel guards. Moving the cache line lookup into arbitration reduced clocks without changing the 44 reads and 42 write beats in either mode.
+
+| Modeled Avalon wait, read data three clocks later | Before, scalar / paired | Early lookup, scalar / paired |
+| --- | ---: | ---: |
+| Two wait clocks per seven | 801 / 744 | 742 / 716 |
+| One wait clock per five | 765 / 722 | 706 / 668 |
 
 The machine simulator uses the existing PC system testbench to deliver a disk via the managed mailbox and run firmware on the real DE25 AT RTL. A CPU stop exits unsuccessfully and reports its PC. At commit `6c45709762`, the locked FreeDOS image passed mailbox CRC, the BIOS passed POST 77 and validated all 32 KiB of the VGA option ROM. The firmware entered the ROM, installed INT 10h and called its video handler. Whole-board simulation stopped on `PUSHF` at C000:0122 after 511,235 retirements. The independent Bochs comparison reached the same instruction after 603,917 retirements with its own device model. Both stops precede DOS boot. The repository carries the executable hash, test harness and input recipes. The game executables and disk stay with the benchmark owner.
 
