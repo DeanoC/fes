@@ -211,6 +211,18 @@ Bytes unary_registers() {
     }
     code.insert(code.end(),{0xf7,0x05}); append32(code,data_start+3);
     append32(code,0x80000001);
+    for (uint32_t operand : {0u,0x00000080u,0x00008000u,0x80007f7fu,0xffffffffu}) {
+        for (uint8_t opcode : {0x98,0x99}) {
+            for (bool word : {false,true}) {
+                code.insert(code.end(),{0xb4,0xd5,0x9e,0xb8});
+                append32(code,operand);
+                code.push_back(0xba);
+                append32(code,0x12345678);
+                if (word) code.push_back(0x66);
+                code.insert(code.end(),{opcode,0x89,0xc3,0x89,0xd1});
+            }
+        }
+    }
     code.push_back(0xf4);
     return code;
 }

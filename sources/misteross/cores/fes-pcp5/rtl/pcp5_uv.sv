@@ -32,7 +32,7 @@ module pcp5_uv (
     typedef enum logic [4:0] {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP,
                               TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR, CALL_NEAR, RET_NEAR,
                               SAHF_OP, LAHF_OP, SET_DF, LEAVE_FRAME, JMP_INDIRECT, CALL_INDIRECT, MOV_ZX, MOV_SX,
-                              SETCC, NOT_OP, NEG_OP} operation_t;
+                              SETCC, NOT_OP, NEG_OP, SIGN_EXTEND} operation_t;
     typedef struct packed {
         logic supported;
         logic [3:0] len;
@@ -148,6 +148,14 @@ module pcp5_uv (
         end else begin
             case (op)
                 8'h90: d.supported = 1; // NOP
+                8'h98,8'h99: begin // CWDE/CBW, CDQ/CWD
+                    d.supported = 1;
+                    d.op = SIGN_EXTEND;
+                    d.dst = op[0] ? 3'd2 : 3'd0;
+                    d.src = 0;
+                    d.writes_reg = 1;
+                    read_src = 1;
+                end
                 8'hfc,8'hfd: begin // CLD / STD
                     d.supported = 1;
                     d.op = SET_DF;
@@ -356,7 +364,7 @@ module pcp5_uv (
             // pointer and stack update rules.
             d.supported &= !d.stack_access && (d.op inside
                 {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP, TEST_OP, INC, DEC, LEA, SAHF_OP, LAHF_OP,
-                 SET_DF, SETCC, NOT_OP, NEG_OP} ||
+                 SET_DF, SETCC, NOT_OP, NEG_OP, SIGN_EXTEND} ||
                 ((d.op inside {MOV_SX, MOV_ZX}) && d.byte_src));
             d.word_size = !d.byte_size && (d.op != SET_DF);
             if (immediate_bytes == 4 && d.word_size) immediate_bytes = 2;
@@ -444,6 +452,10 @@ module pcp5_uv (
             LEA: value = address_of(d);
             MOV_ZX: value = d.byte_src ? {24'd0,b[7:0]} : {16'd0,b[15:0]};
             MOV_SX: value = d.byte_src ? sx8(b[7:0]) : {{16{b[15]}}, b[15:0]};
+            SIGN_EXTEND: begin
+                if (d.dst == 2) value = {32{d.word_size ? b[15] : b[31]}};
+                else value = d.word_size ? sx8(b[7:0]) : {{16{b[15]}}, b[15:0]};
+            end
             SETCC: value = {31'd0,branch_taken(d.cc,f)};
             LAHF_OP: value = (f & 32'hd5) | 32'h02;
             SHL: value = full_lane ? a << count : 0;
