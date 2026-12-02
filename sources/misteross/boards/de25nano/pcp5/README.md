@@ -37,6 +37,7 @@ TimeQuest results has a completed route.
 | Full shell with revised paired slice | 28,076.4 | 123 | 30 | −9.195 ns | +0.001 ns | 55.15 MHz |
 | Executable lean boot board at `6f135359d6` | 27,784.5 | 121 | 29 | −7.534 ns | +0.001 ns | 60.72 MHz |
 | Executable lean boot board at `dd158c082d` | 28,680.9 | 122 | 29 | −5.427 ns | 0.000 ns | 69.62 MHz |
+| Executable lean boot board at `fb9e9b34fa` | 30,809.0 | 123 | 29 | −7.285 ns | +0.003 ns | 61.65 MHz |
 
 All reported timing rows passed for both shell-only builds. Removing
 EMS and the floppy hardware together saved 985.3 ALMs, two M20Ks and
@@ -64,6 +65,18 @@ The seed, clock, routed QSF and AT netlist matched the earlier boot board.
 The new revision changed the scalar instruction packet and ISA support,
 x87 stores and D-cache write-through hits. It also generated a new embedded
 build ID. The measurement covers those changes together. [Routed receipt](measurements/boot-dd158c08-seed2.json)
+
+At `fb9e9b34fa`, the scalar sequencer and x87 read their operands
+independently from the same architectural register file. The board also
+includes the intervening PIC, scalar firmware execution and cache changes.
+Eight staged files differed from `dd158c082d`, including its AT netlist.
+With the same clock, seed and routed QSF, the integrated board used
+2,128.1 more ALMs and one more M20K. Its setup deficit grew by 1.858 ns.
+The worst path moved to the fast pipeline. It ran from locked fetch bytes
+through U instruction length, V decode and pairing, memory operand
+selection and effective-address calculation, then through cache lookup to
+the RAM bus-line register. TimeQuest reported 27 logic levels and 16.258 ns
+of data delay. The fit leaves 15,991 ALMs available. [Routed receipt](measurements/boot-fb9e9b34-seed2.json)
 
 ## Reproduce a project
 
