@@ -298,6 +298,8 @@ module pcp5_uv (
                 end
                 8'h0f: begin
                     d.len = 2;
+                    if (modrm inside {8'ha4,8'ha5,8'hac,8'had})
+                        d.len = 3; // The scalar double-shift side exit needs ModR/M.
                     d.supported = modrm[7:4] == 4'h8;
                     d.op = JCC;
                     d.cc = modrm[3:0];

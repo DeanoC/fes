@@ -65,6 +65,7 @@ module pcp5_system_exec (
     wire operand_prefix = first_opcode == 8'h66;
     wire [7:0] opcode = operand_prefix ? insn_bytes[15:8] : first_opcode;
     wire [7:0] second_opcode_byte = operand_prefix ? insn_bytes[23:16] : insn_bytes[15:8];
+    wire [7:0] third_opcode_byte = operand_prefix ? insn_bytes[31:24] : insn_bytes[23:16];
     wire [4:0] opcode_count = operand_prefix ? 5'd2 : 5'd1;
     wire memory_mode = second_opcode_byte[7:6]!=3;
     wire memory_alu_head = memory_mode &&
@@ -79,6 +80,8 @@ module pcp5_system_exec (
     wire modrm_multiply_head = !operand_prefix &&
                               ((opcode==8'hf7 && second_opcode_byte[5:4]==2) ||
                                (opcode==8'h0f && second_opcode_byte==8'haf));
+    wire double_shift_head = insn_count>opcode_count+1'b1 && opcode==8'h0f && third_opcode_byte[7:6]==3 &&
+                             (second_opcode_byte inside {8'ha4,8'ha5,8'hac,8'had});
     function automatic logic is_buffer_string_opcode(input logic [7:0] op);
         return op[7:1] inside {7'h52,7'h53,7'h55,7'h57};
     endfunction
@@ -91,7 +94,7 @@ module pcp5_system_exec (
                         (string_head || immediate_multiply_head || (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h64,8'h65,8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
                        (insn_count > opcode_count && (memory_alu_head || memory_stack_head ||
-                        register_divide_head || modrm_multiply_head || repeated_string_head ||
+                        register_divide_head || modrm_multiply_head || double_shift_head || repeated_string_head ||
                         (opcode == 8'h0f &&
                          (second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23}))));
     logic stopped_system_head;
