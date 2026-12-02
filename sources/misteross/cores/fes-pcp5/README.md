@@ -37,6 +37,13 @@ The `quake-at-span` target includes the AT address translation and RAM arbitrati
 
 The machine simulator uses the existing PC system testbench to deliver a disk via the managed mailbox and run firmware on the real DE25 AT RTL. A CPU stop exits unsuccessfully and reports its PC. At commit `943b07fc32`, the locked FreeDOS image passed mailbox CRC, the BIOS passed POST 77 and validated all 32 KiB of the VGA option ROM. The firmware entered the ROM, installed INT 10h and called its video handler. Whole-board simulation stopped on `INC CL` at C000:6864 after 512,261 retirements. The independent Bochs comparison reached the same opcode after 603,917 retirements, including 1,679 instructions executed inside the VGA ROM. The system had yet to boot DOS. The repository carries the executable hash, test harness and input recipes. The game executables and disk stay with the benchmark owner.
 
+## Remaining game milestones
+
+1. Boot the locked ATA disk to a FreeDOS prompt on the complete motherboard. Compare new scalar instructions and interrupt frames with the Pentium oracle as firmware exercises them.
+2. Run the DOS extender and original game through a complete demo. This needs protected-mode interrupt and exception delivery, the memory and I/O widths the guest uses, and the remaining integer and x87 operations. Check the final score, framebuffer activity and digital sound.
+3. Fit and seal the executable board under the normal DE25 timing gates. Compare routed clock and whole-demo cycles when selecting the integer pairing and cache configuration.
+4. Run the sealed package on J8G. The acceptance driver measures two fresh audible demos and a muted control, captures the HDMI output, reads the scores from the saved disks and verifies the kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
+
 ## What the shell costs
 
 At the same Quartus Pro 26.3 seed and 111.904762 MHz constraint, removing EMS, the floppy controller and its verifier reduced the shell from 17,313.5 to 16,328.2 ALMs. It saved 2 M20Ks and 1 DSP and retained positive machine setup slack. The saving is for the combined configuration. Both builds already omit the old 486 execution engine and its 32 KiB read cache. The P5 runs without the older CPU speed governor. The fitted motherboard includes BIOS ROM, VGA, digital sound, FM, ATA and the AT devices; the enclosing DE25 platform supplies managed memory and display. Quake uses the Sound Blaster digital path. OPL2 stays for FM music in other DOS games. [Full and lean shell receipts](../../boards/de25nano/pcp5/measurements)
