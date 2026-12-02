@@ -89,7 +89,134 @@
       970
     ],
     "bios_video_mode_at_0449": "13",
-    "inputs_manifest_sha256": "cc9a0106747d7decccbe2ebce1bd5a63b4ebe292e907fd5515eb2f98f418e67c"
+    "inputs_manifest_sha256": "cc9a0106747d7decccbe2ebce1bd5a63b4ebe292e907fd5515eb2f98f418e67c",
+    "game_context": {
+      "cs": "00a4",
+      "cr0": "e0000011",
+      "cr3": "00036000",
+      "cr4": "00000010",
+      "cpl": 0,
+      "cs_base": "10000000",
+      "cs_limit": "00efffff",
+      "iopl": 3
+    },
+    "dpmi_entry": {
+      "command_sha256": "e24ee5477bc446e216db82b80ee8b0426169c468cc8c6079ab3b46669c72b254",
+      "input_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "guest_observations": [
+        {
+          "event": "original DJGPP MZ stub entry",
+          "file_offset_in_original_quake_exe": "0254",
+          "linear": "0002bb44",
+          "cs": "2baf",
+          "eip": "00000054",
+          "cr0": "60000010",
+          "cr3": "00000000",
+          "cr4": "00000000",
+          "ss": "2baf 0002baf0 0000ffff 00009300",
+          "esp": "00000770",
+          "qmp_registers_sha256": "3713a2886e849cd35ed0719f52c64d770ef9e0300519224b3a7f95e330ce8f5b"
+        },
+        {
+          "event": "DPMI installation query AX=1687h",
+          "file_offset_in_original_quake_exe": "02de",
+          "linear": "0002bbce",
+          "cs": "2baf",
+          "eip": "000000de",
+          "cr0": "60000010",
+          "cr3": "00000000",
+          "cr4": "00000000",
+          "ss": "2baf 0002baf0 0000ffff 00009300",
+          "esp": "0000076c",
+          "qmp_registers_sha256": "f374c292b79b24be6d8abf8ced597614186ae57110b38a7ce5baa09988a83842"
+        },
+        {
+          "event": "call the returned real-mode entry point with AX=1",
+          "file_offset_in_original_quake_exe": "042f",
+          "linear": "0002bd1f",
+          "cs": "2baf",
+          "eip": "0000022f",
+          "cr0": "60000010",
+          "cr3": "00000000",
+          "cr4": "00000000",
+          "ss": "2baf 0002baf0 0000ffff 00009300",
+          "esp": "00000770",
+          "qmp_registers_sha256": "53ff1c295eacb241e165a9399e8e4c0dd7c714db3597a5f2f99e4d31dcfc63a8"
+        },
+        {
+          "event": "CWSDPR0 sets CR0.PE",
+          "file_offset_in_original_quake_exe": null,
+          "linear": "00023e61",
+          "cs": "216b",
+          "eip": "000027b1",
+          "cr0": "60000010",
+          "cr3": "00000000",
+          "cr4": "00000000",
+          "ss": "25c6 00025c60 0000ffff 00009300",
+          "esp": "00005d60",
+          "qmp_registers_sha256": "9738248ecf52fc03d04cefa0d8eedb5306be26d8643498eca77ae30377d2598e"
+        },
+        {
+          "event": "far jump to 32-bit TSS selector 0060",
+          "file_offset_in_original_quake_exe": null,
+          "linear": "00023ee9",
+          "cs": "0018",
+          "eip": "00002839",
+          "cr0": "e0000011",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "0020 00025c60 0000ffff 00409300",
+          "esp": "00005d60",
+          "qmp_registers_sha256": "ffb3617a1e0142cbaf07dfb8d4782a57d48dbb1a14bca2ded2be8481ad680ff1"
+        },
+        {
+          "event": "INT 31h AX=0000 CX=1, allocate one LDT descriptor",
+          "file_offset_in_original_quake_exe": "044c",
+          "linear": "0002bd3c",
+          "cs": "0084",
+          "eip": "0000024c",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409200",
+          "esp": "00000770",
+          "qmp_registers_sha256": "df3da85a449df7e979ac75ea5d557adf0328dc82a709d71ec7b2d58d70406198"
+        },
+        {
+          "event": "DPMI interrupt handler",
+          "file_offset_in_original_quake_exe": null,
+          "linear": "000251bd",
+          "cs": "0028",
+          "eip": "00003b0d",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409200",
+          "esp": "00000764",
+          "qmp_registers_sha256": "7c65f0c368b4e49bec2a06d6f4e46be91e44060724fe25c0df99ff2d16fb63f7"
+        },
+        {
+          "event": "DPMI returns AX=00A4 and ESP=00000770",
+          "file_offset_in_original_quake_exe": "044e",
+          "linear": "0002bd3e",
+          "cs": "0084",
+          "eip": "0000024e",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409300",
+          "esp": "00000770",
+          "qmp_registers_sha256": "811da1aab54e80e9372415648f53beed3452b40e90fc005d41d012578da7cdc7"
+        }
+      ],
+      "idt_31h": {
+        "address": "00026648",
+        "low_dword": "00283b0d",
+        "high_dword": "0000ee00",
+        "gate_type": "32-bit interrupt gate, DPL 3",
+        "caller": "CPL 0, CS.D 0, SS.B 1"
+      }
+    }
   },
   "p5_rtl": [
     {
@@ -118,7 +245,17 @@
       "eip": "00008391",
       "retired": 30284376,
       "end": "END stopped cycles=160819520 seconds=2.618",
-      "raw_stop": null
+      "raw_stop": {
+        "physical_hex": "0e341",
+        "bytes_hex": "c166f2048146f20e018b56ee8b5ef289"
+      },
+      "raw_replay": {
+        "scalar_git_revision": "1d4875be02c6e561083d2fed250d799b2611c87d",
+        "binary_sha256": "de4eb3e7b2e165cd6687e8222fe3f0b860c178f8ac01d8960de0ab0bcf1b3d32",
+        "machine_log_sha256": "b2490b9dde8c157e165c3ee0addae8f7c5ae1da630570ae6dbe7b91f907b7614",
+        "matching_earlier_retirement_and_cycle_counts": true,
+        "instruction": "SHL word [BP-0Eh],4"
+      }
     },
     {
       "fixture": "simple FreeDOS, FILES=20, CWSDPR0",
@@ -138,6 +275,26 @@
         "physical_hex": "23e92",
         "bytes_hex": "660fbbf06650669d669c66586633c366"
       }
+    },
+    {
+      "fixture": "simple FreeDOS, FILES=30, original CWSDPR0",
+      "cpu_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "cb4a026bc4add3dded4ce4f60e5c53e5dd9227cb80d023bf29993c5c7245819b",
+      "build_receipt_sha256": "9ee92c73a713841f708efd877bc41cc3a0155a6afda54b0eb288538b7a335b02",
+      "log_sha256": "5b3d25d25b6df60a6bde9fcabd8dab12814e26ed2e73bfa899f0bcfde027592f",
+      "guest_markers": [
+        "DOS"
+      ],
+      "cs": "216b",
+      "eip": "0000018b",
+      "retired": 29349147,
+      "end": "END stopped cycles=163464896 seconds=2.661",
+      "raw_stop": {
+        "physical_hex": "2183b",
+        "bytes_hex": "0fa5c233db0fa5d8c38bdac1fb0f0fad"
+      },
+      "instruction": "SHLD DX,AX,CL"
     }
   ],
   "p5_frame_rate": null,

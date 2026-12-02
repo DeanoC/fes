@@ -8,11 +8,14 @@ The 61,437,908 Hz P5 motherboard test starts at reset with an ATA disk and its B
 | Game-frame provenance | Four sign-on messages followed by 971 alternating timedemo gates and successful reads. The original frame counter ran from 0 to 970. Quake reported 969 scored frames. |
 | Measured reference audio | 158 of 162 interior 100 ms windows met RMS 450 in the stereo 44,100 Hz QEMU WAV. The check excluded one second of mixer buffering at both ends of the original frame-gate interval. |
 | P5 whole-board RTL, revision 7e558e2e | Executed FreeCOM and entered the original CWSDPR0 installer. Stopped at 2146:2A32 after 29,254,090 retirements, at `66 0F BB F0` (BTC EAX,ESI). |
+| P5 whole-board RTL, revision ac27c61c, same ring-0 disk as the QEMU score | Passed the installer’s BTC/CPUID test. Stopped at 216B:018B after 29,349,147 retirements. The original real-mode instruction is SHLD DX,AX,CL. |
 | P5 performance and hardware | A full P5 timedemo and a J8G measurement are pending. |
 
 The original DOSBench disk ships CWSDPMI r1 next to Quake. CWSDPR0.EXE comes from the original DOSBench `MARKS/MTRRLFBE` distribution. Both private startup variants invoke the selected host with `-p -s-`. In the ring-0 reference Quake ran at CPL 0, IOPL 3, CS base 10000000h, CR0 E0000011h, CR3 00036000h and CR4 10h. Paging, nonzero segment bases and the Pentium page-size extension are active. The [standard CWSDPMI reference](../2026-12-02-pcp5-boot-reference/receipt.json) records CPL 3. A separate ring-0 console-triggered reference scored 95.8 QEMU FPS with an empty audio capture. Its score establishes launch compatibility only.
 
 The DOSBench kernel is 46,256 bytes. The simple FreeDOS control supplies a 68,386-byte kernel, its command processor and a short FDCONFIG. At its original `FILES=20`, Quake initialized ISA VGA and SB2 but reported failures opening MODE0.CFG and demo1. Raising only the private handle table to `FILES=30` completed the same original game, confirmed by a separate control at 969 frames in 29.3 seconds. The fixture builder records the resulting configuration digest. Alternative arms keep the DOSBench Games menu with the measured FreeDOS kernel or retain the entire original DOSBench boot stack.
+
+The [DPMI entry observations in the receipt](receipt.json) come from QEMU instruction breakpoints on the identical disk. The DOS stub starts at real 2BAF:0054, queries INT 2Fh with AX=1687h, and calls the returned entry pointer at file offset 042Fh. The first INT 31h at file offset 044Ch allocates one LDT descriptor. Its CPL0 caller uses a 16-bit code segment and a stack with a 32-bit pointer. Gate vector 31h dispatches through a 32-bit interrupt gate to 0028:3B0D. The handler returns selector 00A4h and restores ESP=0770h. The subsequent 32-bit Quake code therefore requires both the 16-bit DPMI client state and the paged 32-bit application state.
 
 ## Reproduce
 
