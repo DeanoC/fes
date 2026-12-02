@@ -85,7 +85,7 @@ slice.
 ## What the slice does
 
 - **Host keyboard model**
-  ([`pc386_hid_keyboard.sv`](../../../sources/misteross/cores/fes-pc386/rtl/pc386_hid_keyboard.sv)),
+  ([`pc386_hid_keyboard.sv`](https://github.com/DeanoC/fes/blob/f2b12145aa/sources/misteross/cores/fes-pc386/rtl/pc386_hid_keyboard.sv)),
   inside the 8042 ahead of its PS/2 keyboard:
   - The rows count as one change once they have been unchanged for 1 ms: 1000
     ticks of the 8042's microsecond enable.
