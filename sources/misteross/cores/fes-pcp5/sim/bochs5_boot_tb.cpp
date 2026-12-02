@@ -222,13 +222,33 @@ Bytes protected_fixture() {
     return rom;
 }
 
-enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap };
+enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault };
 Bytes reset_fixture(const Bytes &program) {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0,0,0,0xf0};
     std::copy(reset.begin(),reset.end(),rom.begin()+0xfff0);
     std::copy(program.begin(),program.end(),rom.begin());
     return rom;
+}
+
+Bytes register_stack_fixture() {
+    Bytes program={0xb8,0,0x20,0x8e,0xd0,0x8e,0xd8}; // SS=DS=2000
+    for (unsigned size:{2u,4u}) {
+        const unsigned sp=size*2;
+        for (unsigned reg=0;reg<8;++reg)
+            mov32(program,reg,reg==4 ? 0xabc00000+sp : 0x18ad1369+reg*0x1010101);
+        if (size==4) program.push_back(0x66);
+        program.push_back(0x60);
+        // POPA discards the stack value in the SP/ESP slot even if changed.
+        if (size==4) program.push_back(0x66);
+        program.insert(program.end(),{0xc7,0x06});
+        append32(program,(sp-5*size)&0xffff,2); append32(program,0x55aa77cc,size);
+        for (unsigned reg=0;reg<8;++reg)
+            if (reg!=4) mov32(program,reg,0xfe318644-reg*0x01010101);
+        if (size==4) program.push_back(0x66);
+        program.push_back(0x61);
+    }
+    return reset_fixture(program);
 }
 
 Bytes interrupt_fixture() {
@@ -274,7 +294,7 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
 }
 
 struct Counts {
-    unsigned instructions=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0;
+    unsigned instructions=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0, push_all=0, pop_all=0;
     unsigned implicit[3][2][2]{}; // width, signedness, CF
     uint32_t stop=0;
 };
@@ -389,6 +409,14 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 } else {
                     require(step.retired && step.events.empty(),"exception in reference before reported RTL retirement");
                     if (opcode==0xcf) ++c.irets;
+                    if (opcode==0x60) {
+                        ++c.push_all;
+                        std::vector<unsigned> frame;
+                        for (const auto &w:step.writes)
+                            for (unsigned byte=0;byte<w.length;++byte) frame.push_back(w.physical+byte);
+                        require(frame==written,"PUSHA stack writes differ from reference order");
+                    }
+                    if (opcode==0x61) ++c.pop_all;
                 }
                 if (multiply) {
                     ++c.multiplies;
@@ -428,6 +456,26 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         }
         if (dut.stopped) {
             c.stop=dut.fetch_addr;
+            if (fixture==Fixture::PushAllFault) {
+                const State before=ref.get_state();
+                const unsigned size=dutbus.ram[c.stop]==0x66 ? 4 : 2;
+                unsigned offset=before.gpr[4]&0xffff;
+                std::vector<unsigned> expected;
+                for (unsigned reg=0;reg<8;++reg) {
+                    offset=(offset-size)&0xffff;
+                    if (offset+size>0x10000) break;
+                    for (unsigned b=0;b<size;++b) {
+                        expected.push_back(offset+b);
+                        require(dutbus.ram[offset+b]==uint8_t(before.gpr[reg]>>(8*b)),
+                                "late PUSHA fault lost a preceding frame write");
+                    }
+                }
+                dut.debug_reg=4; dut.eval();
+                require(dut.stop_reason==3 && written==expected && dut.debug_data==before.gpr[4] &&
+                        dut.eflags==before.eflags && c.stop==before.seg[SEG_CS].base+before.eip,
+                        "late PUSHA fault committed SP or crossed SS limit");
+                return c;
+            }
             if (fixture==Fixture::IntFault) {
                 // A real CPU cannot deliver #SS on this same unusable stack.
                 // The engine exits at the failing word with the earlier frame
@@ -451,6 +499,10 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                         dut.debug_data==before.gpr[4] && dut.eflags==before.eflags &&
                         c.stop==before.seg[SEG_CS].base+before.eip,
                         "cross-limit instruction changed state");
+                for (unsigned r=0;r<8;++r) {
+                    dut.debug_reg=r; dut.eval();
+                    require(dut.debug_data==before.gpr[r],"fault partially committed a register");
+                }
                 const auto fault=ref.step();
                 require(!fault.retired && !fault.events.empty() && fault.events[0].vector==fault_vector,
                         "Bochs segment exception differs");
@@ -462,6 +514,9 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 require(c.interrupts==2 && c.irets==3 && c.stop==0xf0022 && end.gpr[0]==0x135b &&
                         end.gpr[4]==0xabcd0002 && (end.eflags&0xf03)==0xf03,
                         "nested interrupt handlers or final IRET incomplete");
+            } else if (fixture==Fixture::AllRegisters) {
+                require(c.push_all==2 && c.pop_all==2 && dutbus.ram[c.stop]==0xf4,
+                        "word/dword register stacks did not run to completion");
             } else if (fixture==Fixture::VectorOverlap) {
                 require(c.interrupts==1 && c.stop==0xf0005 && ref.get_state().gpr[4]==0x98,
                         "INT fetched an overlapping IVT entry before writing its frame");
@@ -485,8 +540,9 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                             dutbus.ram[c.stop]==0xd3 && dutbus.ram[c.stop+1]==0xe0,
                             "headless POST did not return through its installed interrupt handlers");
                 } else {
-                    require(!entered_flat && c.interrupts==0 && c.stop==0xf9b79 && dutbus.ram[c.stop]==0x60,
-                            "option-ROM POST stopped outside the VGA checksum helper's PUSHA");
+                    require(!entered_flat && c.interrupts==0 && c.push_all==1 && c.stop==0xf9b90 &&
+                            dutbus.ram[c.stop]==0x02 && dutbus.ram[c.stop+1]==0x07,
+                            "option-ROM POST stopped outside VGA checksum byte accumulation");
                 }
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
@@ -525,6 +581,23 @@ int main(int argc,char **argv) {
             run(*ref,refbus,reset_fixture({0xbc,uint8_t(0x100-sp),0xff,0xcf}),Fixture::IretFault,12);
         }
         run(*ref,refbus,reset_fixture({0xbc,0x9e,0,0xcd,0x26}),Fixture::VectorOverlap);
+        for (unsigned size:{2u,4u}) {
+            // Force late #SS in the reserved SP slot. No earlier POPA result
+            // can be visible after DI, SI and BP have successfully read.
+            Bytes code;
+            for (unsigned reg:{5u,6u,7u}) mov32(code,reg,0x84a55a00+reg);
+            code.insert(code.end(),{0xbc,uint8_t(size==2 ? 0xf9 : 0xf3),0xff});
+            if (size==4) code.push_back(0x66);
+            code.push_back(0x61);
+            run(*ref,refbus,reset_fixture(code),Fixture::PopAllFault,12);
+            code.clear();
+            for (unsigned reg=0;reg<3;++reg) mov32(code,reg,0x9218abc0+reg);
+            mov32(code,4,size==2 ? 0x87540007 : 0x8754000e);
+            if (size==4) code.push_back(0x66);
+            code.push_back(0x60);
+            run(*ref,refbus,reset_fixture(code),Fixture::PushAllFault);
+        }
+        Counts stack=run(*ref,refbus,register_stack_fixture(),Fixture::AllRegisters);
         Counts nested=run(*ref,refbus,interrupt_fixture(),Fixture::NestedInterrupts);
         Counts firmware=run(*ref,refbus,rom,Fixture::Post);
         Counts optionrom=run(*ref,refbus,rom,Fixture::VgaPost,0,vga);
@@ -534,10 +607,10 @@ int main(int argc,char **argv) {
                     "\"vga_post_retirements\":%u,\"vga_post_next_physical\":\"%08x\","
                     "\"nested_interrupts\":%u,\"nested_irets\":%u,\"stack_limit_cases\":6,\"ivt_overlap_cases\":1,"
                     "\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,"
-                    "\"segment_faults\":2,\"flat_pairs\":%u}\n",
+                    "\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":2,\"flat_pairs\":%u}\n",
                     firmware.instructions,firmware.stores,firmware.stop,firmware.interrupts,firmware.irets,
                     optionrom.instructions,optionrom.stop,nested.interrupts,nested.irets,
-                    pm.instructions,pm.multiplies,pm.memory_compares,pm.pairs);
+                    pm.instructions,pm.multiplies,pm.memory_compares,stack.push_all,stack.pop_all,pm.pairs);
     } catch (const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what()); return 1;
     }
