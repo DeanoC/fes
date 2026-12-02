@@ -48,11 +48,26 @@ output file's 70 fps cadence repeats frames when the reader misses a source
 sequence. The DDR copy and write both run in the reader, so their elapsed
 times add within each frame interval.
 
+A separate probe queued the reader's output in a 2 MiB pipe and moved it to
+the socket with `splice()` from a second process. With cached reads it sent
+2,814 validated source frames in 45 seconds, or 62.49 fps, and 8,444 contiguous
+PCM blocks. It missed 341 publications. Mean time in the reader was 2.31 ms
+for copy and token check, 3.56 ms for revoke, 3.13 ms for CRC, and 5.40 ms to
+write a video record into the pipe. Uncached reads with the relay reached
+55.79 fps in 18 seconds.
+
+Video scanout, presenter and plane underflow counters and the FPGA capture-drop
+counter stayed at zero during the profiles. Each session restored the image
+and bundle named in the kit status file before releasing the kit. The kit
+software baseline was promoted from `7121d09d` to `30e7be32` between the direct
+TCP and relay runs. Both runs used the same OS image and sealed FPGA package.
+
 ## Evidence
 
 - FPGA package ID `c7a771ba32cc08b32c4a77da36cc922b59b536c1f7ad89a623ba2d344542357e`.
 - Initial profiling reader SHA-256 `f956cb5f95cb77ccf17acca14862a0358959352ba7f99bd97f060b3e59b1c92e`.
 - Source-rate reader SHA-256 `640680d6f998a4612d4274799c703ab56eff754f4e787507dcb494bfab684d8b`.
 - TCP test adapter SHA-256 `0420db34606fb0a2776549f041f3ad957fe4d1e4333450b7ab93f6795ab453ac`.
+- TCP relay test adapter SHA-256 `2444527ffd5d21d194a9b61e55a5058e09ab738b3c5aaecd5290678b80e99353`.
 - The [core guide](../../sources/misteross/cores/fes-pc386/README.md#native-capture-on-de10)
   describes the capture and profiling switches.
