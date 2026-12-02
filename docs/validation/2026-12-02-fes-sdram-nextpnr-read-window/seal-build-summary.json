@@ -1,5 +1,5 @@
 {
-  "build_id": "9ec11b32e62c07d18d9680fa34b4f546",
+  "build_id": "1786a4953529a0e72f9bc60eeac8e47c",
   "device": "5CSEBA6U23I7",
   "execution": {
     "environment": {
@@ -449,13 +449,13 @@
     "scripts/source_repository.py": "29ab5ad573767ebe32c171a391e675852b968a4c570365ad3a2ec9637c0ca003"
   },
   "rbf": {
-    "sha256": "308c7ac8d992a2fb8068709013a6764292abe0ed8309f3e469bd2f91f6837a42",
-    "size": 2337827
+    "sha256": "bec534e083124ea8d1107370c0df968f66df0a77750b5a62a175ae8ff6e4d0c0",
+    "size": 2338493
   },
   "resources": {
     "MISTRAL_BUF": {
       "available": 0,
-      "used": 8933
+      "used": 8861
     },
     "MISTRAL_CLKENA": {
       "available": 8,
@@ -467,7 +467,7 @@
     },
     "MISTRAL_COMB": {
       "available": 83820,
-      "used": 11638
+      "used": 11646
     },
     "MISTRAL_FF": {
       "available": 167640,
@@ -654,11 +654,11 @@
     "$specify2": 8,
     "$specify3": 2,
     "$specrule": 7,
-    "MISTRAL_ALUT2": 959,
-    "MISTRAL_ALUT3": 1569,
-    "MISTRAL_ALUT4": 1696,
-    "MISTRAL_ALUT5": 3511,
-    "MISTRAL_ALUT6": 1562,
+    "MISTRAL_ALUT2": 960,
+    "MISTRAL_ALUT3": 1568,
+    "MISTRAL_ALUT4": 1704,
+    "MISTRAL_ALUT5": 3512,
+    "MISTRAL_ALUT6": 1561,
     "MISTRAL_ALUT_ARITH": 2138,
     "MISTRAL_CLKBUF": 4,
     "MISTRAL_FF": 13849,
@@ -675,21 +675,21 @@
   },
   "timing": {
     "capture": {
-      "achieved_mhz": 197.06080627441406,
+      "achieved_mhz": 177.240966796875,
       "clock": "ram_clock.clocks[1]",
       "constraint_mhz": 100.0,
       "requested_mhz": 100.0,
       "status": "pass"
     },
     "memory": {
-      "achieved_mhz": 104.27528381347656,
+      "achieved_mhz": 104.62440490722656,
       "clock": "ram_clock.clocks[0]",
       "constraint_mhz": 100.0,
       "requested_mhz": 100.0,
       "status": "pass"
     },
     "pixel": {
-      "achieved_mhz": 79.88497161865234,
+      "achieved_mhz": 81.30742645263672,
       "clock": "display.pixel_clk",
       "constraint_mhz": 74.25006866455078,
       "requested_mhz": 74.25,
