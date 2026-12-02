@@ -118,7 +118,33 @@ module fes_holly_region (
     assign write_tile = state == WRITEOUT;
     assign done = state == FINISH;
     assign fault = state == FAILED;
-    assign valid = state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR, SORT_Z};
+    // Visibility already reads the parameters that shading will need. Keep a
+    // tile-local, direct-mapped copy. Resolve misses use the same VRAM port.
+    wire parameter_word = list_word == 1 && (state inside {HEADER, VERTEX});
+    wire lookup = parameter_word && resolving;
+    (* ramstyle = "M20K, no_rw_check" *) logic [44:0] parameters [256];
+    logic [255:0] parameter_valid;
+    logic [44:0] parameter_q;
+    logic [22:2] lookup_word;
+    logic lookup_valid;
+    wire lookup_ready = lookup_valid && lookup_word == word_ptr[22:2];
+    wire hit = parameter_valid[word_ptr[9:2]] && parameter_q[44:32] == word_ptr[22:10];
+    wire parameter_ready = lookup ? lookup_ready && (hit || ready) : ready;
+    wire [31:0] parameter_data = lookup && hit ? parameter_q[31:0] : rdata;
+    assign valid = (state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR, SORT_Z})
+                   && (!lookup || (lookup_ready && !hit));
+    always_ff @(posedge clk) begin
+        lookup_valid <= lookup && !reset;
+        if (lookup) begin
+            lookup_word <= word_ptr[22:2];
+            parameter_q <= parameters[word_ptr[9:2]];
+        end
+        if (reset || state == REGION) parameter_valid <= 0;
+        else if (parameter_word && valid && ready) begin
+            parameter_valid[word_ptr[9:2]] <= 1;
+            parameters[word_ptr[9:2]] <= {word_ptr[22:10], rdata};
+        end
+    end
     always_comb case (state)
         REGION: address = region_ptr;
         POINTER: address = region_ptr + (23'(list_word)<<2);
@@ -193,11 +219,11 @@ module fes_holly_region (
                     state <= scan ? SELECT_TRI : HEADER;
                 end else state <= FAILED;
             end
-            HEADER: if (ready) begin
+            HEADER: if (parameter_ready) begin
                 case (header_word)
-                    0: isp <= rdata;
-                    1: tsp <= rdata;
-                    default: tcw <= rdata;
+                    0: isp <= parameter_data;
+                    1: tsp <= parameter_data;
+                    default: tcw <= parameter_data;
                 endcase
                 word_ptr <= word_ptr + 4;
                 header_word <= header_word + 1'b1;
@@ -275,21 +301,21 @@ module fes_holly_region (
                 field_index <= 0;
                 state <= VERTEX;
             end
-            VERTEX: if (ready) begin
+            VERTEX: if (parameter_ready) begin
                 word_ptr <= word_ptr + 4;
                 case (field_index)
-                    0: x[vertex_index] <= screen_fixed(rdata);
-                    1: y[vertex_index] <= screen_fixed(rdata);
+                    0: x[vertex_index] <= screen_fixed(parameter_data);
+                    1: y[vertex_index] <= screen_fixed(parameter_data);
                     2: begin
-                        z[vertex_index] <= depth_fixed(rdata);
-                        exponent[vertex_index] <= rdata[30:23];
-                        significand[vertex_index] <= {|rdata[30:23], rdata[22:0]};
+                        z[vertex_index] <= depth_fixed(parameter_data);
+                        exponent[vertex_index] <= parameter_data[30:23];
+                        significand[vertex_index] <= {|parameter_data[30:23], parameter_data[22:0]};
                     end
-                    3: if (isp[25]) u[vertex_index] <= uv_fixed(rdata);
-                       else colors[vertex_index] <= rdata;
-                    4: v[vertex_index] <= uv_fixed(rdata);
-                    5: colors[vertex_index] <= rdata;
-                    6: offsets[vertex_index] <= rdata[23:0];
+                    3: if (isp[25]) u[vertex_index] <= uv_fixed(parameter_data);
+                       else colors[vertex_index] <= parameter_data;
+                    4: v[vertex_index] <= uv_fixed(parameter_data);
+                    5: colors[vertex_index] <= parameter_data;
+                    6: offsets[vertex_index] <= parameter_data[23:0];
                     default: ;
                 endcase
                 if (field_index == skip+3'd2) begin

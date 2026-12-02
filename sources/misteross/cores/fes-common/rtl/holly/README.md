@@ -28,7 +28,8 @@ Visibility depth-tests covered fragments and stores the winning parameter-block
 address, vertex stride and triangle index in a 1,024-entry M20K tag buffer.
 Opaque resolve reads the tags in tile-row order. Each contiguous run of
 matching valid tags becomes a shading span. The region reader reuses the last
-decoded primitive across spans and fetches its replacement directly from VRAM.
+decoded primitive across spans. A 256-word direct-mapped parameter cache fills
+during visibility and serves subsequent spans. Misses fetch the word from VRAM.
 The walker sets up edge weights at the first pixel center of each span and
 stops at its last pixel. Resolve preserves the depth from visibility.
 The resolved color and depth remain in the tile for translucent blending
@@ -144,11 +145,14 @@ The triangle-order baseline at `ec3e19ec4` measured the following.
 
 The same 120 Flycast cube packet streams replayed through both RTL versions
 produced byte-identical 640×480 RGB565 images. Total frame-replay cycles fell
-from 420,914,240 to 365,776,183 (13.10%). These cycles include the replay
+from 420,914,240 to 366,143,360 (13.01%). These cycles include the replay
 driver's synthetic memory backpressure. For poses 1, 2 and 120, tile-order
 resolve read 112,640, 112,640 and 173,056 tags and shaded 84,100, 83,942 and
-87,850 winning pixels. Parameter fetches during resolve consumed 14,049,
-13,860 and 40,278 32-bit words on the same poses.
+87,850 winning pixels. All three poses hit in the tile-local parameter cache throughout resolve.
+With scene memory accepting one word every 64 clocks, pose 120 took 3,368,117
+cycles versus 3,973,750 on the triangle-order baseline. A synthetic tile with
+64 small triangles forced 1,344 external resolve reads and matched the baseline
+frame byte for byte.
 
 On Powerboat, Flycast booted the kit cube GDI with the retail BIOS and software
 OpenGL. After the payload signature appeared at guest address 0x8c010000,
