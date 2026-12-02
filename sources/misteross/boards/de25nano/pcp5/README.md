@@ -35,6 +35,7 @@ TimeQuest results has a completed route.
 | Full shell with scalar CPU slice | 26,636.3 | 123 | 30 | −7.907 ns | +0.001 ns | 59.37 MHz |
 | Full shell with paired CPU slice | 28,572.6 | 123 | 30 | −15.183 ns | 0.000 ns | 41.46 MHz |
 | Full shell with revised paired slice | 28,076.4 | 123 | 30 | −9.195 ns | +0.001 ns | 55.15 MHz |
+| Executable lean boot board at `6f135359d6` | 27,784.5 | 121 | 29 | −7.534 ns | +0.001 ns | 60.72 MHz |
 
 All reported timing rows passed for both shell-only builds. Removing
 EMS and the floppy hardware together saved 985.3 ALMs, two M20Ks and
@@ -43,6 +44,14 @@ The original scalar and paired worst paths started in the instruction
 line buffer and ended at x87 dispatch or operand capture. Registering
 the RAM response and revising the integer execution path moved the
 paired limit to an 18.476 ns path from the fetch buffer to the D-cache.
+
+The executable boot board left 19,015.5 ALMs available. Its worst path
+ran from the scalar instruction pointer to the fetch line buffer, with
+16.362 ns of data delay. This build failed the 111.905 MHz setup gate.
+It includes the BIOS reset sequencer, integer/x87 execution, coherent DMA,
+real byte I/O, the interrupt boundary and the complete lean motherboard.
+The snapshot stops at an enabled external interrupt. The receipt records
+timing on the routed design. The board has no timedemo or kit result.
 
 ## Reproduce a project
 
