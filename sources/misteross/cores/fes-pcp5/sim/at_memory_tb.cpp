@@ -109,6 +109,15 @@ int main() {
         m.transfer(0xbfffe,15,true,0x12345678);
         check(m.vga[0x1fffe]==0x78 && m.vga[0x1ffff]==0x56 && m.mem[0xc0000]==0,"VGA/ROM split");
         check(m.io_cycles==8,"MMIO command duplication");
+        // Native VGA accepts all enabled lanes of one addressed dword.
+        const unsigned before = m.io_cycles;
+        m.transfer(0xa1000,15,true,0x76543210);
+        m.transfer(0xa1001,3,true,0xcdab);
+        check(m.transfer(0xa1000,15)==0x76cdab10, "packed VGA dword or word lanes");
+        check((m.transfer(0xa1001,3)&0xffff)==0xcdab, "unaligned VGA word response");
+        check(m.io_cycles-before==4, "single VGA dword was serialized into byte requests");
+        m.transfer(0xa1003,3,true,0xfeec);
+        check((m.transfer(0xa1003,3)&0xffff)==0xfeec && m.vga[0x1005]==0, "VGA word crossing a dword");
         m.transfer(0x200,15,true,0xccbbaa90);
         m.fetch(0x200,0xccbbaa90);
         m.transfer(0x200,1,true,0x75,true);

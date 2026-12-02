@@ -75,8 +75,10 @@ module pcp5_at_memory #(
     logic [3:0] enables;
     logic [31:0] raw, wdata, assembled;
     // Each CPU operand is at most four bytes. Split on a 4 KiB boundary
-    // before translating either side, or inside device space for ordered
-    // byte accesses using the VGA bus's original lane.
+    // before translating either side. VGA takes one dword address and four
+    // ordered byte enables. Requests crossing that word use the byte walker.
+    wire crosses_word = (cpu_be[2] && |cpu_addr[1:0]) ||
+                        (cpu_be[1] && &cpu_addr[1:0]);
     wire [31:0] byte_address = raw + {30'd0,index};
     wire [31:0] pa = physical(byte_address,mask_a20);
     wire kind_t region = kind(pa);
@@ -87,18 +89,18 @@ module pcp5_at_memory #(
     logic ram_ready;
     logic [31:0] ram_rdata;
     assign mmio_addr = pa[19:2];
-    assign mmio_be = 4'b0001 << pa[1:0];
+    assign mmio_be = (split ? 4'b0001 : enables) << pa[1:0];
     assign mmio_write = store;
     assign mmio_valid = phase == TRANSFER && region == DEVICE;
-    assign mmio_wdata = {4{byte_wdata}};
+    assign mmio_wdata = split ? {4{byte_wdata}} : (wdata << {pa[1:0],3'd0});
     wire mmio_accept = mmio_valid && mmio_ready;
     wire mmio_finished = (mmio_accept && (store || mmio_rvalid)) ||
                          (phase == MMIO_RESPONSE && mmio_rvalid);
     wire finished = mmio_finished ||
                     (phase == TRANSFER && (cacheable ? ram_ready : region != DEVICE));
-    wire [7:0] mmio_byte = 8'(mmio_rdata >> {pa[1:0],3'd0});
+    wire [31:0] mmio_value = mmio_rdata >> {pa[1:0],3'd0};
     wire [31:0] value = cacheable ? ram_rdata :
-                        region == DEVICE ? {24'd0,mmio_byte} : 32'hffff_ffff;
+                        region == DEVICE ? mmio_value : 32'hffff_ffff;
     wire [31:0] result = split ? assembled | ({24'd0,value[7:0]} << {index,3'd0}) : value;
     assign cpu_rdata = result;
     assign dma_rdata = result[7:0];
@@ -118,7 +120,7 @@ module pcp5_at_memory #(
                 enables <= dma_valid ? 4'd1 : cpu_be;
                 wdata <= dma_valid ? {24'd0,dma_wdata} : cpu_wdata;
                 // A valid CPU operand has a contiguous mask 1, 3 or F.
-                split <= !dma_valid && (cpu_addr[11:2] == 10'h3ff ||
+                split <= !dma_valid && crosses_word && (cpu_addr[11:2] == 10'h3ff ||
                                        kind(physical(cpu_addr,a20m)) == DEVICE);
                 index <= 0;
                 assembled <= 0;
