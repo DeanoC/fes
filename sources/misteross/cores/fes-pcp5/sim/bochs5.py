@@ -82,10 +82,11 @@ def main() -> None:
     group.add_argument('--fp32', action='store_true', help='check masked FST and FSTP m32real against the Pentium')
     group.add_argument('--boot', action='store_true', help='check the reset sequencer and protected-mode transition')
     parser.add_argument('--bios', type=Path, help='locked 64 KiB Bochs system ROM; used with --boot')
+    parser.add_argument('--vgabios', type=Path, help='locked VGA option ROM, default next to --bios')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--build-only', action='store_true', help='build the independent oracle only')
     args = parser.parse_args()
-    if args.bios and not args.boot:
+    if (args.bios or args.vgabios) and not args.boot:
         parser.error('--bios is used with --boot')
     if args.jobs < 1:
         parser.error('--jobs must be positive')
@@ -110,7 +111,11 @@ def main() -> None:
         lock = json.loads((ROOT/'cores/fes-pc386/firmware/firmware.lock').read_text())['images']['bios']
         if rom.stat().st_size != lock['bytes'] or digest(rom) != lock['sha256']:
             parser.error('BIOS differs from the pc386 firmware lock')
-        arguments = [str(rom.resolve())]
+        vga = args.vgabios or rom.with_name('pc386-vgabios.bin')
+        vga_lock = json.loads((ROOT/'cores/fes-pc386/firmware/firmware.lock').read_text())['images']['vgabios']
+        if vga.stat().st_size != vga_lock['bytes'] or digest(vga) != vga_lock['sha256']:
+            parser.error('VGA BIOS differs from the pc386 firmware lock')
+        arguments = [str(rom.resolve()), str(vga.resolve())]
         rtl = [*rtl, *(HERE.parent/'rtl'/name for name in ('pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
                                                            'pcp5_cached_exec.sv', 'pcp5_at_memory.sv', 'pcp5_at_cpu.sv')),
                *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_hid_keyboard.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv',
@@ -136,6 +141,7 @@ def main() -> None:
                'result': json.loads(result.stdout)}
     if args.boot:
         receipt['bios_sha256'] = digest(rom)
+        receipt['vgabios_sha256'] = digest(vga)
     elif not args.fp32:
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
     (sim / (label + '.json')).write_text(json.dumps(receipt, indent=2) + '\n')

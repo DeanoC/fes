@@ -222,12 +222,42 @@ Bytes protected_fixture() {
     return rom;
 }
 
-void boot_image(BusModel &bus,const Bytes &rom,bool pm) {
+enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap };
+Bytes reset_fixture(const Bytes &program) {
+    Bytes rom(65536,0xf4);
+    const Bytes reset={0xea,0,0,0,0xf0};
+    std::copy(reset.begin(),reset.end(),rom.begin()+0xfff0);
+    std::copy(program.begin(),program.end(),rom.begin());
+    return rom;
+}
+
+Bytes interrupt_fixture() {
+    Bytes rom=reset_fixture({});
+    auto emit=[&](unsigned at,Bytes code) { std::copy(code.begin(),code.end(),rom.begin()+at); };
+    // IRET with SP=FFFC pops through offset zero. The INT at the restored
+    // address pushes back through zero. ESP's high half must survive both.
+    emit(0,{0xb8,0,0x20,0x8e,0xd0,0x66,0xbc,0xfc,0xff,0xcd,0xab,0xcf});
+    emit(0x0020,{0xcd,0x10,0xf4});
+    emit(0x0110,{0xb8,0x57,0x13,0xcd,0x61,0x83,0xc0,3,0xcf});
+    emit(0x1000,{0x83,0xc0,1,0xcf});
+    return rom;
+}
+
+void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga) {
     std::memset(bus.ram.data(),0,bus.ram.size());
     bus.io.clear();
     std::copy(rom.begin(),rom.end(),bus.ram.data()+0xf0000);
     std::fill_n(bus.ram.data()+0x400,256,0xa5);
-    if (pm) {
+    if (fixture==Fixture::VgaPost) std::copy(vga.begin(),vga.end(),bus.ram.data()+0xc0000);
+    if (fixture==Fixture::NestedInterrupts) {
+        const Bytes outer={0x20,0x01,0xff,0xef}; // EFFF:0120 aliases F000:0110
+        const Bytes inner={0x00,0,0x00,0xf1};
+        std::copy(outer.begin(),outer.end(),bus.ram.data()+0x10*4);
+        std::copy(inner.begin(),inner.end(),bus.ram.data()+0x61*4);
+        bus.ram[0x2fffc]=0x20; bus.ram[0x2ffff]=0xf0; // bootstrap IP=0020, CS=F000
+        bus.ram[0x20000]=3; bus.ram[0x20001]=0x0f; // CF, TF, IF, DF and OF
+    }
+    if (fixture==Fixture::Protected) {
         uint32_t pattern=0x54f35bc1;
         for (unsigned a=0x1000;a<0x4000;++a) {
             pattern^=pattern<<13; pattern^=pattern>>17; pattern^=pattern<<5;
@@ -244,16 +274,17 @@ void boot_image(BusModel &bus,const Bytes &rom,bool pm) {
 }
 
 struct Counts {
-    unsigned instructions=0, stores=0, pairs=0, multiplies=0, memory_compares=0;
+    unsigned instructions=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0;
     unsigned implicit[3][2][2]{}; // width, signedness, CF
     uint32_t stop=0;
 };
 
-Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm,unsigned fault_vector=0) {
+Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigned fault_vector=0,const Bytes &vga={}) {
+    const bool pm=fixture==Fixture::Protected;
     BusModel dutbus;
     refbus.observed=&dutbus.io;
-    boot_image(refbus,rom,pm);
-    boot_image(dutbus,rom,pm);
+    boot_image(refbus,rom,fixture,vga);
+    boot_image(dutbus,rom,fixture,vga);
     ref.reset(); ref.set_a20(true);
     auto initial=ref.get_state();
     // Stock Bochs clears EDX on reset. P5's reset EDX carries the processor
@@ -268,7 +299,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm,unsigned fault_
     dut.clk=1; dut.eval(); dut.clk=0; dut.reset=0; dut.eval();
     Counts c;
     bool entered_flat=false, cleared_bda=false;
-    uint32_t flags_mask=0xed7;
+    uint32_t flags_mask=0x7fd7;
     std::vector<unsigned> written;
     size_t verified_io=0;
     std::array<uint32_t,4> line{};
@@ -289,7 +320,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm,unsigned fault_
         if (!dut.av_wait && (dut.av_read || dut.av_write)) {
             require(dut.av_address>=0x3400000 && dut.av_address<0x3410000,"DDR escaped fixture window");
             const unsigned base=(dut.av_address-0x3400000)<<4;
-            if (fault_vector) require(base!=0xfff0 && base!=0x10000,"faulting memory compare reached DDR");
+            if (fixture==Fixture::LimitFault) require(base!=0xfff0 && base!=0x10000,"faulting memory compare reached DDR");
             if (dut.av_read) {
                 require(return_tick<=tick,"multiple outstanding Avalon reads");
                 return_tick=tick+3; line.fill(0);
@@ -343,7 +374,22 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm,unsigned fault_
                     flags_mask=(flags_mask | of | szp) & ~af;
                 }
                 auto step=ref.step();
-                require(step.retired && step.events.empty(),"exception in reference before reported RTL retirement");
+                if (opcode==0xcd) {
+                    require(step.retired && step.events.size()==1 &&
+                            step.events[0].kind==EventKind::SoftwareInterrupt &&
+                            step.events[0].vector==refbus.ram[at+1], "software interrupt vector differs");
+                    require(step.writes.size()==3,"software interrupt frame write count");
+                    std::vector<unsigned> frame_bytes;
+                    for (const auto &w:step.writes) {
+                        require(w.length==2,"software interrupt frame write width");
+                        frame_bytes.push_back(w.physical); frame_bytes.push_back(w.physical+1);
+                    }
+                    require(frame_bytes==written,"software interrupt frame address order differs");
+                    ++c.interrupts;
+                } else {
+                    require(step.retired && step.events.empty(),"exception in reference before reported RTL retirement");
+                    if (opcode==0xcf) ++c.irets;
+                }
                 if (multiply) {
                     ++c.multiplies;
                     if (implicit) {
@@ -382,18 +428,44 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm,unsigned fault_
         }
         if (dut.stopped) {
             c.stop=dut.fetch_addr;
+            if (fixture==Fixture::IntFault) {
+                // A real CPU cannot deliver #SS on this same unusable stack.
+                // The engine exits at the failing word with the earlier frame
+                // writes visible, before committing SP or clearing the flags.
+                const State before=ref.get_state();
+                const unsigned sp=before.gpr[4]&0xffff;
+                std::vector<unsigned> expected;
+                for (unsigned offset=sp;offset>1;offset-=2) {
+                    expected.push_back(offset-2); expected.push_back(offset-1);
+                }
+                dut.debug_reg=4; dut.eval();
+                require(dut.stop_reason==3 && written==expected && dut.debug_data==before.gpr[4] &&
+                        dut.eflags==before.eflags && c.stop==before.seg[SEG_CS].base+before.eip,
+                        "interrupt stack crossed its segment limit");
+                return c;
+            }
             if (fault_vector) {
                 const auto before=ref.get_state();
+                dut.debug_reg=4; dut.eval();
                 require(dut.stop_reason==3 && c.stores==0 && c.memory_compares==0 &&
-                        dut.eflags==before.eflags && c.stop==before.seg[SEG_CS].base+before.eip,
-                        "cross-limit comparison changed state");
+                        dut.debug_data==before.gpr[4] && dut.eflags==before.eflags &&
+                        c.stop==before.seg[SEG_CS].base+before.eip,
+                        "cross-limit instruction changed state");
                 const auto fault=ref.step();
                 require(!fault.retired && !fault.events.empty() && fault.events[0].vector==fault_vector,
                         "Bochs segment exception differs");
                 return c;
             }
             require(dut.stop_reason==1,"unexpected fault before capability stop");
-            if (pm) {
+            if (fixture==Fixture::NestedInterrupts) {
+                const State end=ref.get_state();
+                require(c.interrupts==2 && c.irets==3 && c.stop==0xf0022 && end.gpr[0]==0x135b &&
+                        end.gpr[4]==0xabcd0002 && (end.eflags&0xf03)==0xf03,
+                        "nested interrupt handlers or final IRET incomplete");
+            } else if (fixture==Fixture::VectorOverlap) {
+                require(c.interrupts==1 && c.stop==0xf0005 && ref.get_state().gpr[4]==0x98,
+                        "INT fetched an overlapping IVT entry before writing its frame");
+            } else if (pm) {
                 if (!entered_flat)
                     std::fprintf(stderr,"protected fixture stopped at %08x (%02x %02x %02x), %u multiplies\n",
                                  c.stop,dutbus.ram[c.stop],dutbus.ram[c.stop+1],dutbus.ram[c.stop+2],c.multiplies);
@@ -408,9 +480,14 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm,unsigned fault_
             } else {
                 // This is an explicit capability boundary. Extending the scalar
                 // instruction set must advance its recorded stop and regression.
-                require(!entered_flat && c.multiplies==7 && c.memory_compares==16 && c.stop==0xfe229 &&
-                        dutbus.ram[c.stop]==0xcd && dutbus.ram[c.stop+1]==0x10,
-                        "firmware stopped outside software video interrupt");
+                if (fixture==Fixture::Post) {
+                    require(!entered_flat && c.interrupts==57 && c.irets==57 && c.stop==0xf1a06 &&
+                            dutbus.ram[c.stop]==0xd3 && dutbus.ram[c.stop+1]==0xe0,
+                            "headless POST did not return through its installed interrupt handlers");
+                } else {
+                    require(!entered_flat && c.interrupts==0 && c.stop==0xf9b79 && dutbus.ram[c.stop]==0x60,
+                            "option-ROM POST stopped outside the VGA checksum helper's PUSHA");
+                }
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
             }
@@ -424,10 +501,13 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm,unsigned fault_
 
 int main(int argc,char **argv) {
     try {
-        require(argc==2,"supply locked BIOS path");
+        require(argc==3,"supply locked system BIOS and VGA BIOS paths");
         std::ifstream stream(argv[1],std::ios::binary);
         Bytes rom{std::istreambuf_iterator<char>(stream),{}};
         require(rom.size()==65536,"invalid BIOS length");
+        std::ifstream vga_stream(argv[2],std::ios::binary);
+        Bytes vga{std::istreambuf_iterator<char>(vga_stream),{}};
+        require(vga.size()==32768,"invalid VGA BIOS length");
         BusModel refbus;
         auto ref=make_oracle(refbus);
         for (unsigned vector:{13u,12u}) {
@@ -438,13 +518,26 @@ int main(int argc,char **argv) {
             if (vector==12) fault_code.push_back(0x36); // SS instead of DS
             fault_code.insert(fault_code.end(),{0x81,0x3e,0xff,0xff,0x55,0xaa});
             std::copy(fault_code.begin(),fault_code.end(),fault_rom.begin());
-            run(*ref,refbus,fault_rom,false,vector);
+            run(*ref,refbus,fault_rom,Fixture::LimitFault,vector);
         }
-        Counts firmware=run(*ref,refbus,rom,false);
-        Counts pm=run(*ref,refbus,protected_fixture(),true);
+        for (uint8_t sp:{1,3,5}) {
+            run(*ref,refbus,reset_fixture({0xbc,sp,0,0xcd,0x10}),Fixture::IntFault);
+            run(*ref,refbus,reset_fixture({0xbc,uint8_t(0x100-sp),0xff,0xcf}),Fixture::IretFault,12);
+        }
+        run(*ref,refbus,reset_fixture({0xbc,0x9e,0,0xcd,0x26}),Fixture::VectorOverlap);
+        Counts nested=run(*ref,refbus,interrupt_fixture(),Fixture::NestedInterrupts);
+        Counts firmware=run(*ref,refbus,rom,Fixture::Post);
+        Counts optionrom=run(*ref,refbus,rom,Fixture::VgaPost,0,vga);
+        Counts pm=run(*ref,refbus,protected_fixture(),Fixture::Protected);
         std::printf("{\"status\":\"pass\",\"firmware_retirements\":%u,\"firmware_ddr_write_beats\":%u,"
-                    "\"firmware_next_physical\":\"%08x\",\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,\"segment_faults\":2,\"flat_pairs\":%u}\n",
-                    firmware.instructions,firmware.stores,firmware.stop,pm.instructions,pm.multiplies,pm.memory_compares,pm.pairs);
+                    "\"firmware_next_physical\":\"%08x\",\"firmware_software_interrupts\":%u,\"firmware_irets\":%u,"
+                    "\"vga_post_retirements\":%u,\"vga_post_next_physical\":\"%08x\","
+                    "\"nested_interrupts\":%u,\"nested_irets\":%u,\"stack_limit_cases\":6,\"ivt_overlap_cases\":1,"
+                    "\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,"
+                    "\"segment_faults\":2,\"flat_pairs\":%u}\n",
+                    firmware.instructions,firmware.stores,firmware.stop,firmware.interrupts,firmware.irets,
+                    optionrom.instructions,optionrom.stop,nested.interrupts,nested.irets,
+                    pm.instructions,pm.multiplies,pm.memory_compares,pm.pairs);
     } catch (const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what()); return 1;
     }

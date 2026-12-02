@@ -34,7 +34,8 @@ module pcp5_boot16 (
     typedef enum logic [4:0] {RUN, RESET_DX, REPEAT_CX, GDTR_BASE,
                               DESC_LOW, DESC_HIGH, DESC_ACCESSED, POP_WRITE, REP_STORE, PUSH_STACK,
                               MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH,
-                              CMP_EA, CMP_READ, CMP_FLAGS} phase_t;
+                              CMP_EA, CMP_READ, CMP_FLAGS, INT_FLAGS, INT_CS, INT_IP, INT_VECTOR,
+                              IRET_IP, IRET_CS, IRET_FLAGS} phase_t;
     phase_t phase;
     assign boundary=phase==RUN;
     logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
@@ -44,6 +45,11 @@ module pcp5_boot16 (
     logic [15:0] selector;
     logic [2:0] segment;   // ordinary x86 segment register encoding, 1 for far JMP
     logic pref32, rep_dword;
+    logic [15:0] stack_cursor;
+    logic [7:0] int_vector;
+    wire int_push=phase==INT_FLAGS || phase==INT_CS || phase==INT_IP;
+    wire iret_pop=phase==IRET_IP || phase==IRET_CS || phase==IRET_FLAGS;
+    wire [15:0] frame_offset=int_push ? stack_cursor-16'd2 : stack_cursor;
     assign fetch_addr = cs_base + ip;
     assign flat_pc = ip;
 
@@ -179,7 +185,7 @@ module pcp5_boot16 (
             end
             MUL_WRITE_LOW: reg_a=mul_dest;
             MUL_WRITE_HIGH: reg_a=2;
-            PUSH_STACK: reg_a=4;
+            PUSH_STACK,INT_VECTOR,IRET_FLAGS: reg_a=4;
             REP_STORE: reg_b=7;
             REPEAT_CX: begin reg_a=1; reg_b=7; end
             POP_WRITE: reg_a=segment;
@@ -215,7 +221,7 @@ module pcp5_boot16 (
                     8'h06,8'h0e,8'h16,8'h1e,8'h07,8'h17,8'h1f: reg_a=4;
                     8'h0f: reg_a=bytes[18:16];
                     8'hf3: begin reg_a=1; reg_b=7; end
-                    8'he8,8'hc3: reg_a=4;
+                    8'he8,8'hc3,8'hcd,8'hcf: reg_a=4;
                     default: ;
                 endcase
             end
@@ -320,6 +326,12 @@ module pcp5_boot16 (
                     wanted_selector=wide ? bytes[55:40] : bytes[39:24];
                     wanted_segment=1; load_segment=cr0[0];
                     if (!cr0[0] && wanted_target>32'hffff) supported=0;
+                end
+                8'hcd,8'hcf: begin
+                    // A protected-mode IDT gate and a 32-bit IRET need
+                    // different validation and frame formats.
+                    supported=!cr0[0] && !wide && !code32;
+                    if (op==8'hcd) length=length+1;
                 end
                 8'hfa: begin flags[9]=0; flag_we=1; end
                 8'hfc: begin flags[10]=0; flag_we=1; end
@@ -493,6 +505,29 @@ module pcp5_boot16 (
             if (op==8'he8 || op==8'he9) n_ip=advance(n_ip,{{16{bytes[23]}},bytes[23:8]},0);
             if (op==8'hc3) n_ip={16'd0,mem_rdata[15:0]};
         end
+        INT_FLAGS,INT_CS,INT_IP: begin
+            mem_valid=1; mem_write=1; mem_addr=ss_base+{16'd0,frame_offset};
+            case (phase)
+                INT_FLAGS: mem_wdata={16'd0,eflags[15:0]};
+                INT_CS: mem_wdata={16'd0,cs};
+                default: mem_wdata={16'd0,pending_ip[15:0]};
+            endcase
+        end
+        INT_VECTOR: begin
+            // Reset IDTR base is zero. The sequencer stops on LIDT before an
+            // alternate table can take effect. The three preceding writes are
+            // visible to this read if the frame overlaps the vector.
+            mem_valid=1; mem_be=15; mem_addr={22'd0,int_vector,2'd0};
+            reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor};
+            flag_we=1; flags=eflags & ~32'h00050300; // AC, RF, IF, TF
+        end
+        IRET_IP,IRET_CS,IRET_FLAGS: begin
+            mem_valid=1; mem_addr=ss_base+{16'd0,frame_offset};
+            if (phase==IRET_FLAGS) begin
+                reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor+16'd2};
+                flag_we=1; flags={eflags[31:16],(mem_rdata[15:0]&16'h7fd5)|16'h0002};
+            end
+        end
         CMP_READ: begin
             mem_valid=1; mem_addr=pending_addr; mem_be=cmp_byte ? 1 : cmp_wide ? 15 : 3;
         end
@@ -562,6 +597,7 @@ module pcp5_boot16 (
         // partial data write, segment change, or wrap into an adjacent segment.
         range_error=phase==RUN && !code32 &&
                     ({1'b0,ip[15:0]} + 17'(length) > 17'h10000);
+        if ((int_push || iret_pop) && frame_offset==16'hffff) range_error=1;
         if (phase==RUN && has_seg && !memory_compare) supported=0;
         if (phase==CMP_EA && {1'b0,cmp_offset}+(cmp_byte ? 17'd1 : cmp_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
@@ -619,7 +655,10 @@ module pcp5_boot16 (
             case (phase)
                 RESET_DX: phase<=RUN;
                 RUN: begin
-                    if (memory_compare) begin
+                    if (op==8'hcd || op==8'hcf) begin
+                        stack_cursor<=data_a[15:0]; pending_ip<=n_ip; int_vector<=mr;
+                        phase<=op==8'hcd ? INT_FLAGS : IRET_IP;
+                    end else if (memory_compare) begin
                         cmp_rm<=rm; cmp_direct<=direct16; cmp_wide<=wide; cmp_byte<=byte_mode;
                         cmp_reverse<=alu_binary && op[1]; cmp_test<=imm_test || binary_test;
                         cmp_operand<=source(rhs,byte_mode,0,wide);
@@ -667,6 +706,23 @@ module pcp5_boot16 (
                             endcase
                         end
                     end
+                end
+                INT_FLAGS,INT_CS,INT_IP: begin
+                    stack_cursor<=frame_offset;
+                    case (phase)
+                        INT_FLAGS: phase<=INT_CS;
+                        INT_CS: phase<=INT_IP;
+                        default: phase<=INT_VECTOR;
+                    endcase
+                end
+                INT_VECTOR: begin
+                    cs<=mem_rdata[31:16]; cs_base<={12'd0,mem_rdata[31:16],4'd0};
+                    ip<={16'd0,mem_rdata[15:0]}; retired<=1; phase<=RUN;
+                end
+                IRET_IP: begin target_ip<={16'd0,mem_rdata[15:0]}; stack_cursor<=stack_cursor+16'd2; phase<=IRET_CS; end
+                IRET_CS: begin selector<=mem_rdata[15:0]; stack_cursor<=stack_cursor+16'd2; phase<=IRET_FLAGS; end
+                IRET_FLAGS: begin
+                    cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
                 end
                 CMP_EA: begin pending_addr<=cmp_segment+{16'd0,cmp_offset}; phase<=CMP_READ; end
                 CMP_READ: begin saved<=source(mem_rdata,cmp_byte,0,cmp_wide); phase<=CMP_FLAGS; end
