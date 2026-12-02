@@ -4,7 +4,7 @@
 module fes_holly_texture (
     output logic perspective_dividing,
     input  logic clk, reset, invalidate_all, write_valid,
-    input  logic [22:2] write_word,
+    input  logic [24:2] write_word,
     input  logic fragment_valid,
     output logic fragment_ready,
     input  logic [2:0][34:0] weights,
@@ -18,7 +18,7 @@ module fes_holly_texture (
     output logic read_valid,
     input  logic read_ready,
     output logic [28:0] read_address,
-    input  logic [31:0] read_data,
+    input  logic [255:0] read_data,
     output logic color_valid,
     input  logic color_ready,
     output logic [31:0] color

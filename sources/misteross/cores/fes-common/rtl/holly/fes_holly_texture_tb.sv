@@ -13,9 +13,9 @@ module fes_holly_texture_tb;
     logic frame_begin, frame_valid, frame_done, fault;
     logic frame_ready = 1, texture_half_offset = 1, texture_valid, texture_ready;
     logic texture_invalidate = 0, texture_write = 0;
-    logic [22:2] texture_write_word = '0;
+    logic [24:2] texture_write_word = '0;
     logic [28:0] texture_address;
-    logic [31:0] texture_data;
+    logic [255:0] texture_data;
     logic [9:0] frame_x;
     logic [8:0] frame_y;
     logic [15:0] frame_color;
@@ -39,24 +39,27 @@ module fes_holly_texture_tb;
 
     // Twiddled 8x8 texture: alpha 8, red follows X, green follows Y.
     // Adjacent halfwords are adjacent in Y in each Morton pair.
-    always_comb begin
-        logic [5:0] index;
-        logic [2:0] x, y;
-        index = {texture_address[6:2], 1'b0};
-        x = {index[5], index[3], index[1]};
-        y = {index[4], index[2], index[0]};
-        texture_data = {4'h8, 1'b0, x, 1'b0, (y + 3'd1), 4'h0,
-                        4'h8, 1'b0, x, 1'b0, y, 4'h0};
-        if (format_test) begin
-            // In a 16x8 texture, (9,2) is halfword 41 in row order
-            // and halfword 70 in the second 8x8 Morton block.
-            texture_data = linear_layout ? {format_texel, 16'b0} : {16'b0, format_texel};
-        end else if (white_texture)
-            texture_data = 32'hffff_ffff;
-        if (overlap_test)
-            texture_data = texture_address == 29'h0400_0100 ? 32'h07e007e0 : 32'hf800f800;
-        if (overwrite_word && texture_address == CHANGED_WORD)
-            texture_data = 0;
+    for (genvar lane=0; lane<8; lane++) begin : memory_lane
+        wire [28:0] word_address = {texture_address[28:5], 3'(lane), 2'b0};
+        always_comb begin
+            logic [5:0] index;
+            logic [2:0] x, y;
+            index = {word_address[6:2], 1'b0};
+            x = {index[5], index[3], index[1]};
+            y = {index[4], index[2], index[0]};
+            texture_data[lane*32+:32] = {4'h8, 1'b0, x, 1'b0, (y + 3'd1), 4'h0,
+                            4'h8, 1'b0, x, 1'b0, y, 4'h0};
+            if (format_test) begin
+                // In a 16x8 texture, (9,2) is halfword 41 in row order
+                // and halfword 70 in the second 8x8 Morton block.
+                texture_data[lane*32+:32] = linear_layout ? {format_texel, 16'b0} : {16'b0, format_texel};
+            end else if (white_texture)
+                texture_data[lane*32+:32] = 32'hffff_ffff;
+            if (overlap_test)
+                texture_data[lane*32+:32] = word_address == 29'h0400_0100 ? 32'h07e007e0 : 32'hf800f800;
+            if (overwrite_word && word_address == CHANGED_WORD)
+                texture_data[lane*32+:32] = 0;
+        end
     end
     assign texture_ready = cycles % 4 == 0;
 
@@ -81,11 +84,11 @@ module fes_holly_texture_tb;
                 if (overlap_test) begin
                     assert (texture_address == 29'h0400_0100);
                 end else if (format_test) begin
-                    assert (texture_address == (linear_layout ? 29'h0400_0150 : 29'h0400_018c));
+                    assert (texture_address == (linear_layout ? 29'h0400_0140 : 29'h0400_0180));
                 end else begin
                     assert (texture_address >= 29'h0400_0100 && texture_address < 29'h0400_0180);
                 end
-                assert (texture_address[1:0] == 0);
+                assert (texture_address[4:0] == 0);
                 reads <= reads + 1;
             end
             if (frame_valid && frame_ready) begin
@@ -272,7 +275,7 @@ module fes_holly_texture_tb;
                 do @(negedge clk); while (!(dut.raster.texture_raster.sampler.cache.state == dut.raster.texture_raster.sampler.cache.LOOKUP &&
                     dut.raster.texture_raster.sampler.cache.active_address[22:2] == CHANGED_WORD[22:2]));
                 overwrite_word = 1;
-                texture_write_word = CHANGED_WORD[22:2];
+                texture_write_word = CHANGED_WORD[24:2];
                 texture_write = 1;
                 @(negedge clk);
                 texture_write = 0;

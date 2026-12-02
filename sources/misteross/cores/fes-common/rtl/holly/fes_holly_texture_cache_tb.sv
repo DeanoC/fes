@@ -1,12 +1,12 @@
 // Exercise entries which share a RAM-resident validity mask.
 module fes_holly_texture_cache_tb;
     logic clk = 0, reset = 1, invalidate_all = 0, write_valid = 0;
-    logic [22:2] write_word = 0;
+    logic [24:2] write_word = 0;
     logic request_valid = 0, request_ready, response_valid, read_valid, read_ready = 0;
     logic [22:1] request_address = 0;
     logic [15:0] response_data;
     logic [28:0] read_address;
-    logic [31:0] read_data = 0;
+    logic [255:0] read_data = 0;
     always #5ns clk <= !clk;
     fes_holly_texture_cache dut (.*);
 
@@ -20,8 +20,8 @@ module fes_holly_texture_cache_tb;
         while (!response_valid && !read_valid) @(negedge clk);
         assert (read_valid == expect_miss);
         if (read_valid) begin
-            assert (read_address == {6'h08, word_addr, 2'b0});
-            read_data = {16'b0, color};
+            assert (read_address == {6'h08, word_addr[22:5], 5'b0});
+            for (int i=0; i<16; ++i) read_data[16*i+:16] = color + 16'(i);
             read_ready = 1;
             write_valid = snoop_on_fill;
             write_word = 0;
@@ -30,7 +30,7 @@ module fes_holly_texture_cache_tb;
             write_valid = 0;
             while (!response_valid) @(negedge clk);
         end
-        assert (response_data == color);
+        assert (response_data == color + {12'b0, word_addr[4:2], 1'b0});
         @(negedge clk);
     endtask
 
@@ -41,25 +41,62 @@ module fes_holly_texture_cache_tb;
     initial begin
         repeat (2) @(negedge clk);
         reset = 0;
-        // Word addresses 0, 0x108 and 0x210 fold to indices 0, 0x100 and 0x200.
+        // Line addresses 0, 0x108 and 0x210 fold to indices 0, 0x100 and 0x200.
         fetch(0, 'h1234, 1);
-        fetch('h108, 'h5678, 1);
-        fetch(1, 'h1111, 1);
-        fetch(0, 'h1234, 0);
-        fetch('h108, 'h5678, 0);
+        fetch('h840, 'h5678, 1);
+        fetch(8, 'h1111, 1);
+        fetch(7, 'h1234, 0);
+        fetch('h840, 'h5678, 0);
         // A concurrent write to word zero discards the old mask as 0x210 fills.
-        fetch('h210, 'h3333, 1, 1);
-        fetch('h210, 'h3333, 0);
-        fetch(1, 'h1111, 0);
-        fetch('h108, 'haaaa, 1);
+        fetch('h1080, 'h3333, 1, 1);
+        fetch('h1080, 'h3333, 0);
+        fetch(8, 'h1111, 0);
+        fetch('h840, 'haaaa, 1);
         fetch(0, 'hbbbb, 1);
+        // Write a sibling in line 0x108 through the interleaved aperture,
+        // then through each bank of the linear aperture. All must evict it.
+        for (int aperture=0; aperture<3; ++aperture) begin
+            case (aperture)
+                0: write_word = 'h847;
+                1: write_word = 23'(25'h100108c >> 2);
+                2: write_word = 23'(25'h140108c >> 2);
+            endcase
+            write_valid = 1;
+            @(negedge clk);
+            write_valid = 0;
+            fetch('h840, 'haaaa, 1);
+            fetch('h847, 'haaaa, 0);
+            fetch(8, 'h1111, 0);
+        end
         invalidate_all = 1;
         @(negedge clk);
         invalidate_all = 0;
-        fetch('h108, 'hcccc, 1);
+        fetch('h840, 'hcccc, 1);
         fetch(0, 'hdddd, 1);
-        fetch('h210, 'heeee, 1);
-        fetch(1, 'hffff, 1);
+        fetch('h1080, 'heeee, 1);
+        fetch(8, 'hffff, 1);
+        // A sibling write after issue but before the returning beat forces
+        // a retry. Check the high halfword in the final VRAM line as well.
+        request_address = '1;
+        request_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        wait (read_valid);
+        @(negedge clk);
+        assert (read_address == 29'h047fffe0);
+        write_word = 23'(25'h17ffff0 >> 2);
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        read_ready = 1;
+        read_data = '0;
+        @(negedge clk);
+        assert (read_valid && !response_valid);
+        read_data[255:240] = 16'hf00d;
+        @(negedge clk);
+        read_ready = 0;
+        wait (response_valid);
+        assert (response_data == 16'hf00d);
         $display("Texture cache group refill, concurrent snoop and global flush PASS");
         $finish;
     end

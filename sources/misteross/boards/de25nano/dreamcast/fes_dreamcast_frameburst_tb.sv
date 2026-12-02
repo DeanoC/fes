@@ -8,6 +8,8 @@ module fes_dreamcast_frameburst_tb;
     wire [3:0] mask = 0;
     wire [31:0] data = 0;
     logic [31:0] read_data;
+    logic [255:0] read_line;
+    localparam logic [255:0] READ_BEAT = {32'd7,32'd6,32'd5,32'd4,32'd3,32'd2,32'd1,32'hcafe1234};
     logic ready, fault, awvalid, wvalid, wlast, bready, arvalid, rready;
     logic [24:0] awaddr, araddr;
     logic [7:0] awlen;
@@ -20,7 +22,7 @@ module fes_dreamcast_frameburst_tb;
     fes_dreamcast_vram_axi dut (
         .clk, .reset, .memory_ready(1'b1), .valid, .write(writing),
         .framebuffer_write(fb), .framebuffer_pixels(pixels), .framebuffer_last_lane(last_lane), .address, .mask,
-        .wdata(data), .ready, .fault, .rdata(read_data),
+        .wdata(data), .ready, .fault, .rdata(read_data), .read_line,
         .sys_valid(1'b0), .sys_ram(1'b0), .sys_flash(1'b0), .sys_address('0),
         .sys_mask('0), .sys_wdata('0), .sys_ready(unused_sys_ready),
         .sys_rvalid(unused_sys_rvalid), .sys_rdata(unused_sys_data),
@@ -30,7 +32,7 @@ module fes_dreamcast_frameburst_tb;
         .axi_arvalid(arvalid), .axi_wvalid(wvalid), .axi_wlast(wlast), .axi_awready(awready),
         .axi_arready(1'b1), .axi_wready(wready), .axi_wdata(wdata), .axi_wstrb(wstrb),
         .axi_bvalid(bvalid), .axi_rvalid(rvalid), .axi_rlast(1'b1), .axi_bresp('0),
-        .axi_rresp('0), .axi_rdata({8{32'hcafe1234}}), .axi_bready(bready), .axi_rready(rready)
+        .axi_rresp('0), .axi_rdata(READ_BEAT), .axi_bready(bready), .axi_rready(rready)
     );
 
     task automatic row(input bit bank, input int first, last);
@@ -110,6 +112,7 @@ module fes_dreamcast_frameburst_tb;
                 @(posedge clk); assert (rready);
                 @(negedge clk); rvalid = 0;
                 wait (loader_ready);
+                assert (read_line == READ_BEAT);
                 assert (read_data == 32'hcafe1234 && !fault);
                 @(negedge clk); loader_valid = 0;
             end

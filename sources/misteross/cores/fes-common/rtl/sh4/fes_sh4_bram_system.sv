@@ -48,6 +48,7 @@ module fes_sh4_bram_system #(
     output logic [31:0] pvr_mem_wdata,
     input  logic        pvr_mem_ready,
     input  logic [31:0] pvr_mem_rdata,
+    input  logic [255:0] texture_line,
     output logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config,
     input  logic        pvr_ta_progress,
     input  logic [31:0] pvr_ta_next_opb, pvr_ta_itp_current,
@@ -461,7 +462,7 @@ module fes_sh4_bram_system #(
         logic texture_valid, texture_ready, texture_half_offset;
         logic [28:0] texture_address;
         logic texture_write, texture_invalidate;
-        logic [22:2] texture_write_word;
+        logic [24:2] texture_write_word;
         logic [28:0] writer_address;
         logic [4:0] completed_lists;
         logic [19:0] submitted_primitives;
@@ -545,9 +546,7 @@ module fes_sh4_bram_system #(
         // direct writes bypass this port and invalidate the cache on acceptance.
         assign texture_write = pvr_mem_valid && pvr_mem_ready && pvr_mem_write &&
                                (pvr_mem_address[28:23] inside {6'h08, 6'h0a});
-        assign texture_write_word = pvr_mem_address[24] ?
-                                    {pvr_mem_address[21:2], pvr_mem_address[22]} :
-                                    pvr_mem_address[22:2];
+        assign texture_write_word = pvr_mem_address[24:2];
         // A whole row can replace several cached physical words in one transaction.
         assign texture_invalidate = (pvr_accept && !ta_selected) || (writer_valid && writer_ready);
 
@@ -589,7 +588,7 @@ module fes_sh4_bram_system #(
             .primitive_count(submitted_primitives), .fault(holly_scene_fault),
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
             .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
-            .texture_valid, .texture_ready, .texture_address, .texture_data(pvr_mem_rdata),
+            .texture_valid, .texture_ready, .texture_address, .texture_data(texture_line),
             .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
             .frame_y(holly_frame_y), .frame_color(holly_frame_color)
         );
@@ -604,6 +603,7 @@ module fes_sh4_bram_system #(
             .write_last_lane(framebuffer_last_lane), .write_pixels(framebuffer_pixels)
         );
     end else begin : external_renderer
+        wire unused_texture_line = &{1'b0, texture_line};
         assign {framebuffer_write, framebuffer_last_lane, framebuffer_pixels} = 0;
         assign trace_render = 0;
         logic unused_frame_ready;

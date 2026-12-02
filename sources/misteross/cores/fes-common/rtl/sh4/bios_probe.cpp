@@ -1004,6 +1004,13 @@ int main(int argc, char** argv) {
             } else
 #endif
             {
+#if !FES_BIOS_AXI_VRAM
+                if (!cpu.pvr_mem_write && (cpu.pvr_mem_address >> 23) == 8) {
+                    const uint32_t base = cpu.pvr_mem_address & ~31u;
+                    for (unsigned i = 0; i < 8; ++i)
+                        cpu.texture_line[i] = pvr_memory.access(base + i * 4, false, 15, 0);
+                }
+#endif
                 cpu.pvr_mem_rdata = pvr_memory.access(cpu.pvr_mem_address, cpu.pvr_mem_write,
                                                       cpu.pvr_mem_mask, cpu.pvr_mem_wdata);
             }

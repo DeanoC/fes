@@ -22,11 +22,11 @@ module fes_holly_frame #(
     output logic [19:0] primitive_count,
     output logic frame_begin, frame_valid, frame_done, fault,
     input  logic frame_ready, texture_half_offset, texture_invalidate, texture_write,
-    input  logic [22:2] texture_write_word,
+    input  logic [24:2] texture_write_word,
     output logic texture_valid,
     input  logic texture_ready,
     output logic [28:0] texture_address,
-    input  logic [31:0] texture_data,
+    input  logic [255:0] texture_data,
     output logic [9:0] frame_x,
     output logic [8:0] frame_y,
     output logic [15:0] frame_color

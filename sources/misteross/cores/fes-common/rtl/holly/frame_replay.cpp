@@ -21,6 +21,16 @@ uint32_t linear_word(unsigned address) {
 void write_word(unsigned address, uint32_t value) {
     std::memcpy(&vram.at(linear_word(address)), &value, 4);
 }
+void read_texture_line(Vfes_holly_frame& renderer) {
+    const uint32_t offset = renderer.texture_address - vram_base;
+    if (offset >= vram_size || (offset & 31))
+        throw std::runtime_error("Invalid texture line address");
+    for (unsigned w = 0; w < 8; ++w) {
+        const auto* p = vram.data() + offset + w * 4;
+        renderer.texture_data[w] = uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
+                                   (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+    }
+}
 void tick(Vfes_holly_frame& renderer) {
     renderer.scene_ready = ++clocks % 5 != 0;
     renderer.eval();
@@ -47,9 +57,7 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
     auto advance = [&] {
         r.eval();
         if (r.texture_valid) {
-            if (r.texture_address < vram_base || r.texture_address >= vram_base + vram_size)
-                throw std::runtime_error("Invalid captured-scene texture address");
-            std::memcpy(&r.texture_data, &vram.at(r.texture_address-vram_base), 4);
+            read_texture_line(r);
         }
         tick(r);
         if (r.fault)
@@ -137,7 +145,7 @@ int main(int argc, char** argv) {
         renderer.texture_write = 0;
         renderer.texture_write_word = 0;
         renderer.texture_ready = 0;
-        renderer.texture_data = 0;
+        for (unsigned w = 0; w < 8; ++w) renderer.texture_data[w] = 0;
         renderer.eval();
         tick(renderer);
         renderer.reset = 0;
@@ -222,14 +230,9 @@ int main(int argc, char** argv) {
             renderer.texture_ready = elapsed % 4 != 0;
             if (renderer.texture_valid && renderer.texture_ready) {
                 ++texture_reads;
-                const uint32_t address = renderer.texture_address;
                 if (argc < 3)
                     throw std::runtime_error("Textured replay requires a VRAM image");
-                if (address < vram_base || address > vram_base + vram_size - 4 || address % 4)
-                    throw std::runtime_error("Invalid texture read address");
-                const uint32_t offset = address - vram_base;
-                renderer.texture_data = uint32_t(vram[offset]) | (uint32_t(vram[offset + 1]) << 8) |
-                                        (uint32_t(vram[offset + 2]) << 16) | (uint32_t(vram[offset + 3]) << 24);
+                read_texture_line(renderer);
             }
             renderer.eval();
             if (renderer.frame_valid && renderer.frame_ready) {

@@ -10,6 +10,7 @@ module fes_dreamcast_vram_axi (
     input  logic [31:0] wdata,
     output logic ready, fault,
     output logic [31:0] rdata,
+    output logic [255:0] read_line,
     input  logic sys_valid, sys_ram, sys_flash,
     input  logic [23:0] sys_address,
     input  logic [3:0] sys_mask,
@@ -41,7 +42,6 @@ module fes_dreamcast_vram_axi (
     logic [3:0] selected_mask;
     logic [31:0] selected_data;
     logic aw_pending, w_pending;
-    logic [255:0] read_line;
 
     // Each 32-pixel row spans up to 64 linear bytes. Physical VRAM interleaves
     // the two banks by 32-bit word: a beat carries eight pixels of this bank.
