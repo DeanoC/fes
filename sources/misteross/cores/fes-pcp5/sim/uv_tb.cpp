@@ -18,7 +18,7 @@ static void issue_and_flags() {
     Machine taken({0x31,0xc0, 0x0f,0x84,3,0,0,0, 0xb0,1,0xf4, 0xb0,2,0xf4});
     taken.run();
     check(taken.reg(0)==2 && taken.retired==std::vector<unsigned>({0,2,11}), "near taken Jcc");
-    Machine prefix({0x0f,0x85,0,0,0,0,0x66,0x90});
+    Machine prefix({0x0f,0x85,0,0,0,0,0x66,0xe5,0x80}); // Word IN uses the system sequencer.
     prefix.step(1);
     check(!prefix.cpu.stopped && prefix.cpu.pc==0, "incomplete extended opcode");
     prefix.run();
