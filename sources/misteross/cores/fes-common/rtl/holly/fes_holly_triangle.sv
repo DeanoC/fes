@@ -2,7 +2,7 @@
 // coordinates relative to the tile, with unsigned 32-bit reciprocal depth.
 module fes_holly_triangle (
     input  logic clk, reset,
-    input  logic tri_valid, skip_depth,
+    input  logic tri_valid, clip_rows, skip_depth,
     input logic [9:0] span_first,
     input logic [4:0] span_last_x,
     output logic tri_ready,
@@ -20,7 +20,7 @@ module fes_holly_triangle (
     typedef logic signed [80:0] plane_t;
     typedef enum logic [3:0] {
         IDLE, EDGE_DELTA, EDGE_PRODUCTS, EDGE_COEFFICIENTS, ORIENT,
-        DEPTH_PRODUCTS, DEPTH_SUM, DIVIDE_LOAD, DIVIDE, DIVIDE_SAVE, WALK
+        DEPTH_PRODUCTS, DEPTH_SUM, DIVIDE_LOAD, DIVIDE, DIVIDE_SAVE, ROW_BOUNDS, ROW_OFFSET, ROW_START, WALK
     } state_t;
     state_t state;
 
@@ -71,6 +71,41 @@ module fes_holly_triangle (
     assign quotient_bit = !trial_remainder[35];
     assign signed_quotient = negative ? -plane_t'(quotient) : plane_t'(quotient);
 
+    // While the depth divider is busy, find each half-plane's transition
+    // on all 32 scanlines. At x, probe is negative inside the prefix:
+    // excluded pixels for a rising edge, included pixels for a falling edge.
+    // The transition moves monotonically across successive rows.
+    logic scanning;
+    logic [4:0] scan_y;
+    logic [5:0] boundary [3], lower [3], upper [3];
+    logic [2:0] move_left, move_right;
+    wire row_found = !(|move_left) && !(|move_right);
+    wire [5:0] lower01 = lower[0] > lower[1] ? lower[0] : lower[1];
+    wire [5:0] upper01 = upper[0] < upper[1] ? upper[0] : upper[1];
+    wire [5:0] left_x = lower01 > lower[2] ? lower01 : lower[2];
+    wire [5:0] end_x = upper01 < upper[2] ? upper01 : upper[2];
+    logic [11:0] row_bounds [32];
+    wire [5:0] row_left, row_end;
+    assign {row_left,row_end} = row_bounds[fragment_y];
+    logic [4:0] offset_bits;
+    logic [2:0] offset_count;
+    plane_t depth_offset;
+    wire end_row = clip_rows ? fragment_x == last_x : new_row;
+    wire empty_row = state == ROW_BOUNDS && !scanning && row_left >= row_end;
+    wire step_y = (advance && end_row) || empty_row;
+
+    always_ff @(posedge clk) begin
+        if (reset) scanning <= 0;
+        else if (state == ORIENT) begin
+            scanning <= clip_rows && (area >= 64 || area <= -64);
+            scan_y <= 0;
+        end else if (scanning && row_found) begin
+            row_bounds[scan_y] <= {left_x,end_x};
+            scan_y <= scan_y + 1'b1;
+            if (&scan_y) scanning <= 0;
+        end
+    end
+
     for (genvar i = 0; i < 3; ++i) begin : edges
         localparam int NEXT = (i + 1) % 3;
         localparam int OPPOSITE = (i + 2) % 3;
@@ -78,6 +113,40 @@ module fes_holly_triangle (
         assign covered[i] = !edge_value[i][40] && (edge_value[i] != 0 || top_left[i]);
         assign weight[i] = coefficient == 0 ? edge_origin[i][40:6] :
                            coefficient == 1 ? edge_dx[i][40:6] : edge_dy[i][40:6];
+
+        edge_t probe, stride, row_delta, edge_offset;
+        wire flipped = area[40];
+        wire falling = flipped ? edge_dx[i] > 0 : edge_dx[i] < 0;
+        wire edge_t oriented_origin = flipped ? -edge_origin[i] : edge_origin[i];
+        wire inclusive = top_left[i] ^ flipped;
+        assign lower[i] = edge_dx[i][40] ? 6'd0 : boundary[i];
+        assign upper[i] = edge_dx[i][40] ? boundary[i] : 6'd32;
+        assign move_right[i] = boundary[i] < 32 && probe[40];
+        assign move_left[i] = boundary[i] != 0 && probe >= stride;
+        always_ff @(posedge clk) begin
+            if (state == ORIENT) begin
+                boundary[i] <= 0;
+                // Rising: E for an inclusive edge, E-1 for an exclusive one.
+                // Falling: complement that integer to invert membership.
+                if (falling)
+                    probe <= inclusive ? ~oriented_origin : -oriented_origin;
+                else
+                    probe <= inclusive ? oriented_origin : oriented_origin - 1'b1;
+                stride <= edge_dx[i][40] ? -edge_dx[i] : edge_dx[i];
+                row_delta <= (flipped ^ falling) ? -edge_dy[i] : edge_dy[i];
+            end else if (scanning) begin
+                if (move_right[i]) begin
+                    probe <= probe + stride;
+                    boundary[i] <= boundary[i] + 1'b1;
+                end else if (move_left[i]) begin
+                    probe <= probe - stride;
+                    boundary[i] <= boundary[i] - 1'b1;
+                end else if (row_found) probe <= probe + row_delta;
+            end
+            if (state == ROW_BOUNDS) edge_offset <= 0;
+            if (state == ROW_OFFSET)
+                edge_offset <= (edge_offset <<< 1) + (offset_bits[4] ? edge_dx[i] : '0);
+        end
 
         always_ff @(posedge clk) begin
             if (state == EDGE_DELTA) begin
@@ -109,8 +178,9 @@ module fes_holly_triangle (
             end
             if (state == DEPTH_PRODUCTS)
                 depth_product[i] <= weight[i] * $signed({1'b0, vz[OPPOSITE]});
-            if (advance) begin
-                if (new_row) begin
+            if (state == ROW_START) edge_value[i] <= edge_row[i] + edge_offset;
+            if (advance || empty_row) begin
+                if (step_y) begin
                     edge_row[i] <= edge_row[i] + edge_dy[i];
                     edge_value[i] <= edge_row[i] + edge_dy[i];
                 end else begin
@@ -157,8 +227,12 @@ module fes_holly_triangle (
                 default: ;
             endcase
         end
-        if (advance) begin
-            if (new_row) begin
+        if (state == ROW_BOUNDS) depth_offset <= 0;
+        if (state == ROW_OFFSET)
+            depth_offset <= (depth_offset <<< 1) + (offset_bits[4] ? depth_dx : '0);
+        if (state == ROW_START) depth_value <= depth_row + depth_offset;
+        if (advance || empty_row) begin
+            if (step_y) begin
                 depth_row <= next_row_depth;
                 depth_value <= next_row_depth;
             end else begin
@@ -198,15 +272,33 @@ module fes_holly_triangle (
                     state <= DIVIDE_SAVE;
                 DIVIDE_SAVE: begin
                     coefficient <= coefficient + 1'b1;
-                    state <= coefficient == 2 ? WALK : DEPTH_PRODUCTS;
+                    state <= coefficient == 2 ? (clip_rows ? ROW_BOUNDS : WALK) : DEPTH_PRODUCTS;
                 end
+                ROW_BOUNDS: if (!scanning) begin
+                    if (empty_row) begin
+                        fragment_y <= fragment_y + 1'b1;
+                        if (&fragment_y) state <= IDLE;
+                    end else begin
+                        fragment_x <= row_left[4:0];
+                        last_x <= row_end[4:0] - 1'b1;
+                        offset_bits <= row_left[4:0];
+                        offset_count <= 4;
+                        state <= row_left == 0 ? ROW_START : ROW_OFFSET;
+                    end
+                end
+                ROW_OFFSET: begin
+                    offset_bits <= offset_bits << 1;
+                    offset_count <= offset_count - 1'b1;
+                    if (offset_count == 0) state <= ROW_START;
+                end
+                ROW_START: state <= WALK;
                 WALK: if (advance) begin
                     fragment_x <= fragment_x + 1'b1;
                     if (skip_depth && fragment_x == last_x) state <= IDLE;
-                    else if (new_row) begin
+                    else if (end_row) begin
                         fragment_y <= fragment_y + 1'b1;
-                        if (&fragment_y)
-                            state <= IDLE;
+                        if (&fragment_y) state <= IDLE;
+                        else if (clip_rows) state <= ROW_BOUNDS;
                     end
                 end
                 default: state <= IDLE;
