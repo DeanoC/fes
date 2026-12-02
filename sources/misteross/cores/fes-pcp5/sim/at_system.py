@@ -53,10 +53,12 @@ def main():
     with clocks.select(build, args.clock) as selected_clock:
         parameters = {**build.machine_parameters('486dx'), 'ROM_HEX': f'"{rom}"', 'I486': "1'b1"}
     # Empty optional debug outputs are intentional on this simulation top.
-    sim.verilate(os.environ.get('VERILATOR','verilator'), 'machine', 'pc386_de25_sim', selected,
+    verilator = os.environ.get('VERILATOR', 'verilator')
+    board_lint = (str(CORE/'sim/at_board_5054.vlt'),) if sim.verilator_supports_procassinit(verilator) else ()
+    sim.verilate(verilator, 'machine', 'pc386_de25_sim', selected,
                  sim.CORE/'sim/system_tb.cpp', [], args.jobs, parameters,
                  include=(board.HERE/'generated',),
-                 flags=('-Wno-TIMESCALEMOD', '-Wno-PINCONNECTEMPTY', '--prefix','Vpc386_system',
+                 flags=(*board_lint, '-Wno-TIMESCALEMOD', '-Wno-PINCONNECTEMPTY', '--prefix','Vpc386_system',
                         '-CFLAGS','-DFES_PC386_DE25'), defines=('FES_PC386_DE25',))
     if args.build_only:
         return 0
