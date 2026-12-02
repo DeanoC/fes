@@ -298,5 +298,35 @@
     }
   ],
   "p5_frame_rate": null,
-  "hardware_acceptance": false
+  "hardware_acceptance": false,
+  "host_compiler_comparison": {
+    "cpu_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+    "simulated_hz": 61437908,
+    "seed": 0,
+    "guest_limit_seconds": 0.3,
+    "options": [
+      "-O3",
+      "-O3 -march=native -flto=2; link -flto=2"
+    ],
+    "results": [
+      {
+        "label": "stock",
+        "returncode": 1,
+        "cpu": 71.414199,
+        "wall": 72.61218275781721,
+        "log_sha256": "14ff09a319e560c87e99cd7b452ea2865f665232efd0df91eb4c1292b32cdd68",
+        "end": "END limit cycles=18431373 seconds=0.300",
+        "binary_sha256": "cb4a026bc4add3dded4ce4f60e5c53e5dd9227cb80d023bf29993c5c7245819b"
+      },
+      {
+        "label": "native-lto",
+        "returncode": 1,
+        "cpu": 55.069486000000005,
+        "wall": 55.2935571228154,
+        "log_sha256": "14ff09a319e560c87e99cd7b452ea2865f665232efd0df91eb4c1292b32cdd68",
+        "end": "END limit cycles=18431373 seconds=0.300",
+        "binary_sha256": "0aebe35631b07eed4082ebd12285a79bbc555477d3a8e569b367c442a8461aa1"
+      }
+    ]
+  }
 }

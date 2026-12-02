@@ -34,6 +34,14 @@ python3 "$sim/test_quake_run.py"
 
 Omit `--ring0` to select the game's original CWSDPMI. Replace `--boot-base` with `--kernel-disk` to retain the Games driver configuration, or omit both options to retain its kernel and full boot stack. Repeat from the same SHA-256-identified `fixture/boot.img`, seed and model build for deterministic RTL replay. Each run directory contains the actual invocation, guest-written disk, extracted QCONSOLE.LOG, machine log and result. The QEMU runner supports `--readback` against the retained output. The actual control registers, paging, segment and mode values can be inspected in its `guest.regs` and `bda.txt`.
 
+For longer RTL runs the native-host compiler can reuse the portable model's exact generated C++. On one fixed 18,431,373-clock ac27c61c startup window, the stock binary used 71.41 CPU seconds. Native GCC with two-way link-time optimization used 55.07 CPU seconds and produced the identical guest and motherboard log. This measures host simulation throughput over startup. To use the optimized executable on its build host, first run the portable build above, then run the following commands.
+
+```sh
+python3 "$sim/quake_native.py" sources/misteross/build/sim/fes-pcp5/quake-machine "$RUN/native"
+python3 "$sim/quake_run.py" "$RUN/fixture" "$RUN/rtl-native" --build "$RUN/native" \
+  --seed 0 --limit-seconds 300
+```
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
