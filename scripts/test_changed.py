@@ -185,7 +185,7 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
     return {"format": 1, "root": str(root), "base": base_commit, "head": selected,
             "checkout_head": current, "merge_base": ancestor, "local_paths": local,
             "impact": impact, "commands": commands,
-            "limits": [*impact["not_run"], "platform/image packaging suite", "required browser integration suite",
+            "limits": [*impact["not_run"], "platform/image packaging suite",
                        "committed-source/release validation (make check remains separate)"],
             "status": "planned"}
 

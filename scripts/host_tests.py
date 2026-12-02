@@ -24,7 +24,7 @@ except ImportError:
 
 
 def ui_requirement(selection_scope, go_changes):
-    """Return whether verified host inputs require the browser UI suite."""
+    """Return whether verified host inputs require the full UI boundary target (`test-ui`)."""
     required = (selection_scope != 'affected' or
                 any(not path.endswith('_test.go') or
                     path.startswith(('sources/FogCast/internal/hostapi/',
@@ -49,10 +49,10 @@ def ui_schedule(required, shard=None):
 
 
 def plan_ui(root, paths, full=False, shard=None, environment=None):
-    """Resolve the host UI target for a parent-level plan.
+    """Resolve the host UI boundary target for a parent-level plan.
 
-    Go package ownership must be verified before browser tests can be skipped.
-    Any failure to resolve that graph keeps the browser suite selected.
+    Go package ownership must be verified before narrowing `test-ui` to `test-ui-boundary`.
+    Any failure to resolve that graph keeps `test-ui` selected.
     """
     root = Path(root).resolve()
     environment = dict(os.environ) if environment is None else dict(environment)
