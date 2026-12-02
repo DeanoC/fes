@@ -50,6 +50,8 @@ class MachineSimulationTests(unittest.TestCase):
         self.simulate("pcxt", 3600)
 
     @unittest.skipUnless(TOOLS, "requires Verilator and C++")
+    # The waiver's reach can only be measured where the rule exists (Verilator 5.054).
+    @unittest.skipUnless(TOOLS and verilator_config.knows("verilator", "PROCASSINIT"), "requires a Verilator with PROCASSINIT")
     def test_pcxt_video_keeps_procassinit_for_other_signals(self):
         # Mutation check: the real DE25 mailbox's power-on values are waived,
         # but a new initialized register in the same generated file must fail.
@@ -67,8 +69,7 @@ class MachineSimulationTests(unittest.TestCase):
             video.write_bytes(source.replace(before, b"reg [10:0] horizontal = 0;"))
             result = subprocess.run([
                 "verilator", "--lint-only", "-Wall", "-Wno-WIDTHEXPAND", "-Wno-DECLFILENAME",
-                "--timescale-override", "1ns/1ps", verilator_config.config("verilator", pcxt / "sim/cpu.vlt", Path(tmp)),
-                verilator_config.config("verilator", board / "video.vlt", Path(tmp)),
+                "--timescale-override", "1ns/1ps", str(pcxt / "sim/cpu.vlt"), str(board / "video.vlt"),
                 "--top-module", "video_top", "-I" + str(common / "generated"),
                 str(common / "rtl/coleco_video_dpram.v"), str(common / "rtl/fes_video_part_direct.v"),
                 str(common / "rtl/fes_video_part_scanlines.v"), str(video),
