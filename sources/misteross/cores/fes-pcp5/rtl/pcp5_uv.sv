@@ -29,7 +29,8 @@ module pcp5_uv (
     output logic [31:0] eflags
 );
     typedef enum logic [4:0] {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP,
-                              TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR, CALL_NEAR, RET_NEAR} operation_t;
+                              TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR, CALL_NEAR, RET_NEAR,
+                              SAHF_OP, LAHF_OP} operation_t;
     typedef struct packed {
         logic supported;
         logic [3:0] len;
@@ -141,6 +142,15 @@ module pcp5_uv (
         end else begin
             case (op)
                 8'h90: d.supported = 1; // NOP
+                8'h9e,8'h9f: begin
+                    d.supported = 1;
+                    d.op = op[0] ? LAHF_OP : SAHF_OP;
+                    d.byte_size = 1;
+                    d.src = 4; // AH
+                    d.dst = 4;
+                    read_src = !op[0];
+                    d.writes_reg = op[0];
+                end
                 8'h88,8'h89,8'h8a,8'h8b: begin
                     d.supported = 1;
                     d.byte_size = !op[0];
@@ -190,14 +200,24 @@ module pcp5_uv (
                         d.imm = 1;
                     end
                 end
-                8'h81,8'h83: begin
+                8'h80,8'h81,8'h83: begin
                     has_modrm = 1;
                     dest_rm = 1;
+                    d.byte_size = op == 8'h80;
                     d.op = group_op(extension);
                     d.supported = mode == 3 || d.op == CMP;
                     d.writes_reg = d.op != CMP;
                     read_dst = 1;
                     immediate_bytes = op == 8'h81 ? 4 : 1;
+                end
+                8'hf6: begin
+                    d.op = TEST_OP;
+                    d.supported = extension == 0;
+                    d.byte_size = 1;
+                    has_modrm = 1;
+                    dest_rm = 1;
+                    read_dst = 1;
+                    immediate_bytes = 1;
                 end
                 8'h85,8'ha9: begin
                     d.op = TEST_OP;
@@ -312,6 +332,10 @@ module pcp5_uv (
             if (d.op != MOV && !d.writes_reg && d.memory_left) a = mem_rdata;
             else b = mem_rdata;
         end
+        if (d.byte_size) begin
+            a = {24'd0,a[7:0]};
+            b = {24'd0,b[7:0]};
+        end
         if (d.op == INC || d.op == DEC) b = 1;
         subtract = d.op == SUB || d.op == CMP || d.op == SBB || d.op == DEC;
         arithmetic = subtract || d.op == ADD || d.op == ADC || d.op == INC;
@@ -325,22 +349,26 @@ module pcp5_uv (
             LOR: value = a | b;
             LXOR: value = a ^ b;
             LEA: value = address_of(d);
+            LAHF_OP: value = (f & 32'hd5) | 32'h02;
             SHL: value = full_lane ? a << count : 0;
             SHR: value = full_lane ? a >> count : 0;
             SAR: value = full_lane ? ($signed(a) >>> count) : 32'sd0;
             default: value = b;
         endcase
+        if (d.byte_size) value[31:8] = 0;
         r.flags = f;
+        if (d.op == SAHF_OP) r.flags = (f & ~32'hd5) | (b & 32'hd5);
         if (arithmetic || d.op == TEST_OP || d.op == LAND || d.op == LOR || d.op == LXOR) begin
-            r.flags[7] = value[31];
+            r.flags[7] = d.byte_size ? value[7] : value[31];
             r.flags[6] = value == 0;
             r.flags[2] = ~^value[7:0];
             // Logical operations leave AF architecturally undefined; this engine clears it.
             r.flags[4] = arithmetic && (a[4] ^ b[4] ^ value[4]);
-            r.flags[11] = arithmetic && (a[31] ^ value[31]) &&
-                          (subtract ? a[31] != b[31] : a[31] == b[31]);
+            r.flags[11] = arithmetic && (d.byte_size ?
+                          ((a[7] ^ value[7]) && ((a[7] ^ b[7]) == subtract)) :
+                          ((a[31] ^ value[31]) && ((a[31] ^ b[31]) == subtract)));
             if (d.op != INC && d.op != DEC)
-                r.flags[0] = arithmetic && (subtract ^ sum[32]);
+                r.flags[0] = arithmetic && (subtract ^ (d.byte_size && !subtract ? sum[8] : sum[32]));
         end
         if (shift && count != 0) begin
             r.flags[0] = d.op == SHL ? a[5'd0 - count] : a[count - 5'd1];

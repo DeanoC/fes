@@ -112,6 +112,24 @@ Bytes nested_calls() {
     return code;
 }
 
+Bytes byte_flags() {
+    Bytes code;
+    for (unsigned rm=0; rm<8; ++rm) { // AL .. BH
+        for (unsigned group=0; group<8; ++group) {
+            for (unsigned byte : {0u,0x7fu,0x80u,0xffu}) {
+                code.insert(code.end(),{0xb4,0xd5,0x9e}); // SAHF also sets carry-in for ADC/SBB
+                code.push_back(0xb0+rm); code.push_back(byte);
+                code.push_back(0x80); code.push_back(0xc0|(group<<3)|rm); code.push_back(1);
+            }
+        }
+    }
+    // An unaligned byte is surrounded by nonzero bytes in both fixtures.
+    code.insert(code.end(),{0xf6,0x05}); append32(code,data_start+5); code.push_back(0x80);
+    code.insert(code.end(),{0x80,0x3d}); append32(code,data_start+5); code.push_back(0xb8);
+    code.insert(code.end(),{0x9f,0x9e,0xf4}); // LAHF, SAHF
+    return code;
+}
+
 // Logical x86 instructions leave AF undefined. Shift OF is undefined for
 // nonunit counts. A zero shift retains the prior mask, as do MOV and branches.
 uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
@@ -121,9 +139,10 @@ uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
         if (count==0) return mask;
         return count==1 ? 0x8c7 : 0xc7;
     }
-    if (op==0x83 || op==0x85 || op==0x39 || (op<0x40 && ((op&7)==1 || (op&7)==3))) {
-        unsigned group=op==0x83 ? ((code.at(ip+1)>>3)&7) : ((op>>3)&7);
-        return op==0x85 || group==1 || group==4 || group==6 ? 0x8c7 : 0x8d7;
+    if (op==0x9e) return (mask & 0x800) | 0xd7;
+    if (op==0x80 || op==0x83 || op==0x85 || op==0xf6 || op==0x39 || (op<0x40 && ((op&7)==1 || (op&7)==3))) {
+        unsigned group=op==0x80 || op==0x83 ? ((code.at(ip+1)>>3)&7) : ((op>>3)&7);
+        return op==0x85 || op==0xf6 || group==1 || group==4 || group==6 ? 0x8c7 : 0x8d7;
     }
     if (op>=0x40 && op<=0x4f) return (mask & 1) | 0x8d6;
     return mask;
@@ -217,9 +236,13 @@ int main() {
         const auto stack_single=with_model(*oracle,bus,calls,false);
         const auto stack_dual=with_model(*oracle,bus,calls,true);
         check(stack_single.steps==stack_dual.steps,"stack control retirement count");
+        const auto bytes=byte_flags();
+        const auto byte_single=with_model(*oracle,bus,bytes,false);
+        const auto byte_dual=with_model(*oracle,bus,bytes,true);
+        check(byte_single.steps==byte_dual.steps,"byte operation retirement count");
         std::printf("{\"status\":\"pass\",\"scalar_retirements\":%u,\"paired_retirements\":%u,"
-                    "\"double_issue_groups\":%u,\"precise_fault_positions\":2,\"stack_path_retirements\":%u}\n",
-                    single.steps,dual.steps,dual.pairs,stack_dual.steps);
+                    "\"double_issue_groups\":%u,\"precise_fault_positions\":2,\"stack_path_retirements\":%u,"
+                    "\"byte_flags_retirements\":%u}\n",single.steps,dual.steps,dual.pairs,stack_dual.steps,byte_dual.steps);
     } catch(const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what());
         return 1;
