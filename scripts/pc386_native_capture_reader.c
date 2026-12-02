@@ -152,8 +152,20 @@ static bool copy_frame(struct frame frame, uint32_t *pixels)
     uint32_t *out = pixels;
     for (unsigned y = 0; y < frame.height; ++y) {
         volatile const uint32_t *row = frame.slot + y * (STRIDE / 4);
-        for (unsigned x = 0; x < frame.width; ++x)
-            *out++ = row[x];
+        unsigned words = frame.width;
+#if defined(__arm__)
+        // The DDR slots and stride are 32-byte aligned, so an eight-word
+        // load cannot cross a page. The packed destination stays word-aligned
+        // even in odd-width VGA modes.
+        while (words >= 8) {
+            __asm__ volatile("ldmia %0!, {r2-r9}\n\tstmia %1!, {r2-r9}"
+                             : "+&r"(row), "+&r"(out) :
+                             : "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "memory");
+            words -= 8;
+        }
+#endif
+        while (words--)
+            *out++ = *row++;
     }
     window_fence();
     return frame.slot[TRAILER / 4] == frame.sequence &&
