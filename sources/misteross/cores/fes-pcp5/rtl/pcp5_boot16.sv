@@ -315,7 +315,7 @@ module pcp5_boot16 (
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
     wire [15:0] frame_slot=op[0] ? data_a[15:0] : data_b[15:0]-frame_bytes;
     wire imm_push=op==8'h68 || op==8'h6a;
-    logic checked_far_transfer;
+    logic checked_far_transfer, protected_segment_pop;
     logic read_far_pointer, read_near_pointer, branch_call, transfer_mov, read_selector;
     wire wide = code32 ^ prefix;
     wire [31:0] stack_write_offset=stack_offset(data_a-(pref32 ? 32'd4 : 32'd2));
@@ -707,7 +707,7 @@ module pcp5_boot16 (
                     write_data=merge(data_a,extended_operand(source(data_b,byte_mode,addr_rm[2],0),byte_mode,mr[3]),0,0,wide);
                 end
             end else if (seg_stack) begin
-                supported=!code32;
+                supported=cr0[0] || !code32;
                 length=length+5'(ext_seg_stack); pop_segment=ext_seg_stack ? mr[0] : op[0];
                 // A widened selector stack slot advances SP by four. The
                 // Pentium oracle transfers only the low word for PUSH and POP.
@@ -1243,7 +1243,7 @@ module pcp5_boot16 (
             mem_valid=desc_mem_valid; mem_write=desc_mem_write; mem_addr=desc_mem_addr;
             mem_be=desc_mem_be; mem_wdata=desc_mem_wdata;
             reg_we=desc_done && !desc_fault && desc_write_gpr;
-            if (phase==DESCRIPTOR_LOAD && checked_far_transfer && desc_done && !desc_fault && eflags[16]) begin
+            if (phase==DESCRIPTOR_LOAD && (checked_far_transfer || protected_segment_pop) && desc_done && !desc_fault && eflags[16]) begin
                 flag_we=1; flags[16]=0;
             end
             write_reg=desc_dest; write_data=desc_value;
@@ -1395,7 +1395,7 @@ module pcp5_boot16 (
                 if ({1'b0,ea_off} + (mem_be==15 ? 17'd4 : mem_be==3 ? 17'd2 : 17'd1) > 17'h10000)
                     range_error=1;
             end else if (!stack_addr32 && (phase==PUSH_STACK || (phase==RUN &&
-                      (seg_stack || op==8'he8))) &&
+                      ((seg_stack && !cr0[0]) || op==8'he8))) &&
                      (mem_addr-ss_base)==32'hffff)
                 range_error=1;
         end
@@ -1405,7 +1405,7 @@ module pcp5_boot16 (
         io_valid=io_valid && valid && supported && !range_error;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
-        if (stack_addr32 && eflags[16] && ((direct_stack_access && !pop_segment) ||
+        if ((stack_addr32 || (phase==RUN && seg_stack && cr0[0])) && eflags[16] && ((direct_stack_access && !pop_segment) ||
             phase==RET_NEAR || (phase==MOV_MEM && group_pop_mem))) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && phase==ALU_EXEC) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && string_addr32 && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
@@ -1483,7 +1483,7 @@ module pcp5_boot16 (
         end else if (protected_irq_enable && cr0[31] &&
                      ((fetch_exception && boundary) || (valid && memory_fault))) begin
             enter_exception(ip,8'd14,fault_linear,fault_code);
-        end else if (valid && protected_irq_enable && (stack_addr32 || protected_return_read) && stack_limit_fault) begin
+        end else if (valid && protected_irq_enable && (stack_addr32 || protected_return_read || (phase==RUN && seg_stack)) && stack_limit_fault) begin
             enter_exception(ip,8'd12,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable &&
                      ((checked_far_transfer && (phase==ALU_EA || phase==FAR_PTR_CS)) || (stack_addr32 && phase==RET_NEAR) || (code32 && phase==DIV_EA) ||
@@ -1516,6 +1516,7 @@ module pcp5_boot16 (
                         mul_implicit<=multiply_one; mul_size<=byte_mode ? 0 : wide ? 2 : 1;
                     end
                     checked_far_transfer<=protected_far_jump || protected_far_return;
+                    protected_segment_pop<=cr0[0] && seg_stack && pop_segment;
                     if (near_branch || far_mem) begin branch_call<=field==2 || field==3; pref32<=wide; end
                     if (cpuid) begin
                         // The Pentium returns its highest standard leaf for unsupported leaves.
@@ -1917,7 +1918,8 @@ module pcp5_boot16 (
                 DESCRIPTOR_LOAD,TASK_SEGMENT: if (desc_done) begin
                     if (desc_fault) begin
                         if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
-                        else if (checked_far_transfer && protected_irq_enable && (desc_vector==11 || desc_vector==13)) begin
+                        else if ((checked_far_transfer || protected_segment_pop) && protected_irq_enable &&
+                                 (desc_vector==11 || desc_vector==12 || desc_vector==13)) begin
                             enter_exception(ip,{3'd0,desc_vector},32'd0,4'd0); exception_code<=desc_error[15:0];
                         end else begin stopped<=1; stop_reason<=3; end
                     end else begin

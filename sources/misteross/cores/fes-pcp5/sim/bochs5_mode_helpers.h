@@ -118,6 +118,92 @@ void protected_far_return(Oracle &ref,Memory &bus,bool wide,FarReturn kind) {
     run_helper(ref,bus,h);
 }
 
+enum class SegmentStack { Client, All, WordAtPageEnd, PageFault, ShortStack, MissingES, MissingSS, NullSS,
+                          BadSelector, DescriptorPage, NullES };
+
+void protected_segment_stack(Oracle &ref,Memory &bus,bool wide,bool big_stack,SegmentStack kind) {
+    HelperCase h;
+    const unsigned size=wide ? 4 : 2;
+    const bool capture=kind==SegmentStack::Client;
+    const bool wraps=kind==SegmentStack::All && !big_stack;
+    const unsigned ss_base=capture ? 0x2baf0 : 0x20000;
+    const unsigned sp=capture ? 0x770 : wraps ? 1 : kind==SegmentStack::WordAtPageEnd ? 0xffe + size :
+                      kind==SegmentStack::PageFault ? 0x1000 : big_stack ? 0x10770 : 0x770;
+    const unsigned old_esp=sp | (big_stack ? 0 : 0xacdc0000);
+    const bool pair=capture || kind==SegmentStack::All || kind==SegmentStack::WordAtPageEnd;
+    const unsigned stack_slot=pair ? ((sp-size)&(big_stack ? UINT32_MAX : 0xffff)) : sp;
+    const bool pop_ss=kind==SegmentStack::MissingSS || kind==SegmentStack::NullSS;
+    auto put=[&](unsigned a,Bytes bytes){h.initial_memory.push_back({a,bytes});};
+    auto dword=[&](unsigned a,unsigned n){put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    auto descriptor=[&](unsigned address,unsigned b,unsigned l,unsigned access,unsigned flags) {
+        put(address,{uint8_t(l),uint8_t(l>>8),uint8_t(b),uint8_t(b>>8),uint8_t(b>>16),uint8_t(access),
+                     uint8_t(flags | ((l>>16)&15)),uint8_t(b>>24)});
+    };
+    put(0x300,{39,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
+    descriptor(0x4008,bios,0xffff,0x9b,0);
+    // A second LDT page supplies the selector of the faulting POP, so the
+    // current CS, data, stack and exception handler can still be accessed.
+    descriptor(0x4020,0x5000,0x1fff,0x82,0);
+    descriptor(0x5088,ss_base,kind==SegmentStack::ShortStack ? stack_slot : 0x1ffff,0x93,big_stack ? 0x40 : 0);
+    descriptor(0x50a0,0x10000000,0xdffff,0x9b,0x40);
+    descriptor(0x50a8,0x10000000,0xdffff,0x93,0x40);
+    descriptor(0x5150,0x10000000,0xdffff,0x13,0x40); // nonpresent segment
+    for (unsigned vector:{11u,12u,13u,14u}) put(0x7000+8*vector,{0,8,8,0,0,0x8e,0,0});
+    put(0x30a,{0,0x70,0,0}); // IDT is outside the second LDT page
+    dword(0x9000,0xa067); dword(0x9000+0x100,0xb067);
+    dword(0xb000+4,0x34067); // original client linear page 10001000
+    for (unsigned page:{0u,4u,5u,6u,7u,0xau,0x20u,0x21u,0x2cu,0x2fu,0x30u,0xf0u})
+        dword(0xa000+4*page,page*4096+0x67);
+    if (kind==SegmentStack::WordAtPageEnd || kind==SegmentStack::PageFault) dword(0xa000+4*0x21,0);
+    if (kind==SegmentStack::DescriptorPage) dword(0xa000+4*6,0);
+    const unsigned selector=kind==SegmentStack::NullSS || kind==SegmentStack::NullES ? 0 :
+                            kind==SegmentStack::BadSelector ? 0xfff8 : kind==SegmentStack::DescriptorPage ? 0x1004 : 0x154;
+    dword(ss_base+stack_slot,pair ? 0x008c3246 : 0x008c0000|selector);
+    h.code={0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xea,0,2,8,0};
+    h.transfer_at=0x200;
+    auto &c=h.transfer;
+    c={0xb8,0x20,0,0x0f,0x00,0xd0,0xb8,0x8c,0,0x8e,0xd0,0x8e,0xc0,0x8e,0xe0,0xb8,0xac,0,0x8e,0xd8};
+    mov32(c,REG_ESP,old_esp); mov32(c,REG_EAX,0x9000); c.insert(c.end(),{0x0f,0x22,0xd8});
+    mov32(c,REG_EAX,0xe0010011); c.insert(c.end(),{0x0f,0x22,0xc0,0x66,0xea,0xa8,0x10,0,0,0xa4,0});
+    Bytes client;
+    auto op=[&](unsigned seg,bool pop){
+        if (!wide) client.push_back(0x66);
+        if (seg<4) client.push_back(uint8_t(6+seg*8+pop));
+        else client.insert(client.end(),{0x0f,uint8_t(0xa0+8*(seg-4)+pop)});
+    };
+    unsigned dst=pop_ss ? 2 : 0;
+    if (pair) op(3,false);
+    const unsigned pop_ip=0x10a8+client.size();
+    op(dst,true);
+    client.insert(client.end(),{0x8c,uint8_t(0xc2+8*dst)}); // selector -> EDX, compare with Bochs
+    if (kind==SegmentStack::All) {
+        for (unsigned seg:{0u,1u,2u,3u,4u,5u}) {
+            unsigned dest=seg==1 ? 0 : seg;
+            op(seg,false); op(dest,true);
+            client.insert(client.end(),{0x8c,uint8_t(0xc2+8*dest)});
+        }
+    }
+    client.insert(client.end(),{0xea,0,8,0,0,8,0});
+    put(0x340a8,client); h.stop=0x800;
+    if (!pair && kind!=SegmentStack::NullES) {
+        bool paging=kind==SegmentStack::PageFault || kind==SegmentStack::DescriptorPage;
+        h.delivered_vector=paging ? 14 : kind==SegmentStack::MissingES ? 11 :
+                           kind==SegmentStack::ShortStack || kind==SegmentStack::MissingSS ? 12 : 13;
+        h.handler_linear=bios+0x800;
+        put(h.handler_linear,{0x8c,uint8_t(0xc2+8*dst),0xf4}); h.stop=0x802;
+        if (paging) {
+            h.page_fault_ip=pop_ip;
+            h.fault_address=kind==SegmentStack::PageFault ? ss_base+sp : 0x6000;
+        }
+    }
+    run_helper(ref,bus,h);
+    if (capture) {
+        check(bus.ram[ss_base+stack_slot]==0xac && !bus.ram[ss_base+stack_slot+1] &&
+              bus.ram[ss_base+stack_slot+2]==0x8c && !bus.ram[ss_base+stack_slot+3],
+              "32-bit PUSH DS must preserve the two bytes above the selector");
+    }
+}
+
 enum class MemTransferFault { None, Source, Stack, Both, Target };
 
 void protected_stack_operand(Oracle &ref,Memory &bus,bool call,MemTransferFault fault) {
@@ -510,6 +596,13 @@ void mode_controls(Oracle &ref,Memory &bus) {
         try { protected_far_return(ref,bus,wide,form); }
         catch (...) { std::fprintf(stderr,"far return wide=%d form=%d\n",int(wide),int(form)); throw; }
     }
+    for (bool wide:{false,true}) for (bool stack32:{false,true})
+        for (SegmentStack form:{SegmentStack::Client,SegmentStack::All,SegmentStack::WordAtPageEnd,SegmentStack::PageFault,
+               SegmentStack::ShortStack,SegmentStack::MissingES,SegmentStack::MissingSS,SegmentStack::NullSS,
+               SegmentStack::BadSelector,SegmentStack::DescriptorPage,SegmentStack::NullES}) {
+            try { protected_segment_stack(ref,bus,wide,stack32,form); }
+            catch (...) { std::fprintf(stderr,"segment stack wide=%d big=%d form=%d\n",int(wide),int(stack32),int(form)); throw; }
+        }
     unsigned double_shifts=2;
     for (bool real:{false,true}) for (bool wide:{false,true}) for (bool right:{false,true}) for (bool cl:{false,true})
         for (unsigned count:{0u,1u,8u,15u,16u,17u,27u,31u,32u,33u,255u}) {
@@ -518,5 +611,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"mixed_stack_programs\":3,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"mixed_stack_programs\":3,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"double_shift_retirements\":%u}\n",double_shifts);
 }
