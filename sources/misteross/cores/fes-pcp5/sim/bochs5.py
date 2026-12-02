@@ -103,6 +103,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--download', action='store_true', help='fetch the pinned Bochs revision if missing')
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--stores', action='store_true', help='check real-mode STOS and register/immediate arithmetic on memory')
     group.add_argument('--divide', action='store_true', help='check real-mode DIV/IDIV and divide-error delivery')
     group.add_argument('--string-io', action='store_true', help='check Pentium INS and OUTS through the AT ISA sequencer')
     group.add_argument('--helpers', action='store_true', help='check BIOS stack, LOOP, rotates and sign extension')
@@ -131,7 +132,7 @@ def main() -> None:
     arguments = []
     verilator_options = []
     headers = []
-    at_test = args.movs or args.scas or args.helpers or args.string_io or args.divide
+    at_test = args.movs or args.scas or args.helpers or args.string_io or args.divide or args.stores
     if args.boot or args.fp32 or args.compare or at_test:
         common = ROOT / 'cores/fes-common/rtl/i386'
         arithmetic = [common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')]
@@ -153,7 +154,7 @@ def main() -> None:
         rtl.extend([ROOT/'cores/fes-pc386/sim/pc386.vlt', ROOT/'cores/fes-pc386/rtl/pc386_io.sv',
                     ROOT/'cores/fes-pc386/rtl/pc386_pic.sv', *sorted(pic.glob('*.sv')), HERE/'at_irq_probe.sv'])
         test, top = HERE/'bochs5_strings_tb.cpp', 'at_irq_probe'
-        mode = next(name for name in ('helpers', 'scas', 'movs', 'string_io', 'divide') if getattr(args, name)).replace('_', '-')
+        mode = next(name for name in ('helpers', 'scas', 'movs', 'string_io', 'divide', 'stores') if getattr(args, name)).replace('_', '-')
         label = 'bochs5-' + mode
         arguments = [mode]
     if args.boot:
@@ -195,7 +196,7 @@ def main() -> None:
         receipt['bios_sha256'] = digest(rom)
         receipt['vgabios_sha256'] = digest(vga)
     elif at_test:
-        for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h'):
+        for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h', 'bochs5_memory_alu.h'):
             receipt['test_sha256'][header] = digest(HERE/header)
     elif not (args.fp32 or args.compare):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')

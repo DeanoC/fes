@@ -60,7 +60,7 @@ struct Example {
     enum Io { None, Input, Output } io=None;
     unsigned width=1, count=3, si=0x401d, di=0x703f;
     uint16_t port=0x1f0;
-    bool backwards=false, scan=false, entry_zf=false;
+    bool backwards=false, scan=false, store=false, protected_store=false, entry_zf=false;
     uint32_t accumulator=0x41e58082, plain_operand=0;
     unsigned break_on=0; // 1-based REP comparison that reverses its continuation condition
     Bytes prefixes;
@@ -105,9 +105,12 @@ unsigned install(Memory &bus,const Example &x) {
         }
     }
     if (x.io!=Example::None) mov32(program,REG_EDX,0xab460000|x.port);
+    if (x.protected_store)
+        program.insert(program.end(),{0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0});
+    if (x.store) mov32(program,REG_EAX,x.accumulator);
     unsigned ip=program.size();
     program.insert(program.end(),x.prefixes.begin(),x.prefixes.end());
-    uint8_t op=x.io==Example::Input ? 0x6c : x.io==Example::Output ? 0x6e : x.scan ? 0xae : 0xa4;
+    uint8_t op=x.io==Example::Input ? 0x6c : x.io==Example::Output ? 0x6e : x.scan ? 0xae : x.store ? 0xaa : 0xa4;
     program.push_back(op+(x.width!=1)); program.push_back(0xf4);
     std::copy(program.begin(),program.end(),bus.ram.data()+bios);
     Bytes reset={0xea,0,0,0,0xf0}, ivt={0,8,0,0};
@@ -445,6 +448,7 @@ void string_io_suite(Oracle &ref,Memory &bus) {
 
 #include "bochs5_bios_helpers.h"
 #include "bochs5_divide_cases.h"
+#include "bochs5_memory_alu.h"
 } // namespace
 
 int main(int argc,char **argv) {
@@ -452,6 +456,7 @@ int main(int argc,char **argv) {
         Memory bus; auto ref=make_oracle(bus);
         check(argc==2,"choose movs, scas or helpers");
         if (std::string(argv[1])=="string-io") { string_io_suite(*ref,bus); return 0; }
+        if (std::string(argv[1])=="stores") { stores_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="divide") { divide_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="helpers") { bios_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="scas") { scan_suite(*ref,bus); return 0; }
