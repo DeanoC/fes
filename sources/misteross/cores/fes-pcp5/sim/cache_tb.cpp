@@ -7,6 +7,7 @@ struct CachedMachine : GuestMemory {
     Vpcp5_cached_exec rtl;
     unsigned cycles=0, issued=0, pairs=0, integer_during_fp=0;
     unsigned reads=0, writes=0;
+    std::vector<uint32_t> read_lines;
     // Separate from resettable measurement counters.
     unsigned clock=0, return_at=0;
     std::array<uint32_t,4> reply{};
@@ -29,6 +30,7 @@ struct CachedMachine : GuestMemory {
                 for (unsigned i=0;i<4;++i) reply[i]=word(a+4*i);
                 return_at=clock+3;
                 ++reads;
+                read_lines.push_back(a);
             } else {
                 for (unsigned i=0;i<16;++i) if (rtl.av_be&(1u<<i))
                     mem.at(a+i)=rtl.av_wdata[i/4] >> (8*(i%4));
@@ -70,6 +72,19 @@ static void split_and_self_modify() {
     check(m.word(0x340)==0x12345671,"stale instruction after code write");
 }
 
+static void resident_store() {
+    CachedMachine m;
+    m.word(0x600,0x01234567);
+    m.bytes({0xa1}); m.imm(0x600);          // allocate the D-cache line
+    m.bytes({0xc6,0x05}); m.imm(0x601); m.bytes({0xab});
+    m.bytes({0x8b,0x0d}); m.imm(0x600);
+    m.bytes({0x89,0x0d}); m.imm(0x800);
+    m.bytes({0x0f,0x0b});
+    m.run();
+    check(m.word(0x800)==0x0123ab67 && m.word(0x600)==0x0123ab67, "write-through byte merge");
+    check(std::count(m.read_lines.begin(),m.read_lines.end(),0x600)==1, "write hit re-fetched the resident line");
+}
+
 static void dma_against_refill() {
     CachedMachine m;
     m.word(0x400,1);
@@ -92,6 +107,7 @@ int main(int argc, char** argv) {
     try {
         split_and_self_modify();
         dma_against_refill();
+        resident_store();
         if (argc==2) benchmark<CachedMachine>(argv[1]);
         std::cout << "PASS PCP5 cached fetch/data, DMA and code coherence\n";
         return 0;

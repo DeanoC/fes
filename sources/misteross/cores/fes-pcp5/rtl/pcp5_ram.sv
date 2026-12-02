@@ -2,7 +2,7 @@
 // One synchronous lookup and one fill port. Only validity needs clearing.
 // Keep the output invalid during a same-index read/write collision, including
 // on parts configured to return the old RAM contents on that clock.
-module pcp5_line_cache #(parameter int INDEX_BITS = 9) (
+module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STORES = 0) (
     input logic clk, reset,
     input logic [27:0] lookup,
     output logic lookup_done, hit,
@@ -13,7 +13,9 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9) (
     input logic invalidate,
     input logic [27:0] invalid_line,
     input logic cpu_store,
-    input logic [27:0] store_line
+    input logic [27:0] store_line,
+    input logic [15:0] store_be,
+    input logic [127:0] store_data
 );
     localparam int SETS = 1 << INDEX_BITS;
     (* ramstyle = "M20K" *) logic [127:0] lines [SETS];
@@ -23,20 +25,28 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9) (
     logic [27:INDEX_BITS] tag_q;
     logic collision;
     wire [INDEX_BITS-1:0] index = lookup[INDEX_BITS-1:0];
+    wire update_store = UPDATE_STORES && cpu_store && lookup == store_line && hit;
+    wire [INDEX_BITS-1:0] write_index = fill ? fill_line[INDEX_BITS-1:0] : store_line[INDEX_BITS-1:0];
+    // A write-through miss does not allocate. On a hit the physical store
+    // updates the resident bytes, avoiding an otherwise compulsory refill.
+    for (genvar lane=0; lane<16; lane++) begin : byte_write
+        always_ff @(posedge clk)
+            if (fill || (update_store && store_be[lane]))
+                lines[write_index][8*lane+:8] <= fill ? fill_data[8*lane+:8] : store_data[8*lane+:8];
+    end
     always_ff @(posedge clk) begin
         tag_q <= tags[index];
         data <= lines[index];
         request_q <= lookup;
-        collision <= fill && fill_line[INDEX_BITS-1:0] == index;
+        collision <= (fill || update_store) && write_index == index;
         if (fill) begin
             tags[fill_line[INDEX_BITS-1:0]] <= fill_line[27:INDEX_BITS];
-            lines[fill_line[INDEX_BITS-1:0]] <= fill_data;
         end
         if (reset) valid <= '0;
         else begin
             if (fill) valid[fill_line[INDEX_BITS-1:0]] <= 1;
             if (invalidate) valid[invalid_line[INDEX_BITS-1:0]] <= 0;
-            if (cpu_store) valid[store_line[INDEX_BITS-1:0]] <= 0;
+            if (cpu_store && !update_store) valid[store_line[INDEX_BITS-1:0]] <= 0;
         end
     end
     assign lookup_done = !reset && request_q == lookup && !collision;
@@ -107,12 +117,12 @@ module pcp5_ram #(
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
         .clk,.reset,.lookup(if_line),.lookup_done(i_lookup_done),.hit(if_ready),.data(if_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
-        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line
+        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(16'd0),.store_data(128'd0)
     );
-    pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS)) dcache (
+    pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
         .clk,.reset,.lookup(d_line),.lookup_done(d_lookup_done),.hit(d_hit),.data(d_line_data),
         .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
-        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line
+        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(bus_be),.store_data(bus_wdata)
     );
 
     wire need_d_fill = d_valid && !d_write && d_lookup_done && !d_hit;
