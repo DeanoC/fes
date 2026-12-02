@@ -1161,7 +1161,113 @@ void client_indirect_branch(Oracle &ref,Memory &bus,bool call,bool wide,NearIndi
     }
 }
 
+enum class MemBTS { Stack, Indexed, Addr16, Split, Missing, ReadOnlyPage, LimitSS, LimitDS,
+                    ReadOnlyDS, OverrideFS, Wrap16, IllegalRegister };
+
+void protected_memory_bts(Oracle &ref,Memory &bus,bool wide,bool locked,MemBTS form,int32_t index) {
+    const unsigned width=wide ? 4 : 2;
+    const int64_t signed_index=wide ? int64_t(index) : int64_t(int16_t(index));
+    const int64_t element=signed_index>=0 ? signed_index/(8*width) : -((-signed_index+8*width-1)/(8*width));
+    const uint32_t delta=uint32_t(element*width);
+    const bool addr16=form==MemBTS::Addr16 || form==MemBTS::OverrideFS || form==MemBTS::Wrap16;
+    const bool selected_ss=form==MemBTS::Stack || form==MemBTS::LimitSS;
+    const bool under_ss=selected_ss || form==MemBTS::OverrideFS;
+    const bool page=form==MemBTS::Missing || form==MemBTS::ReadOnlyPage || form==MemBTS::Split;
+    const bool segment=form==MemBTS::LimitSS || form==MemBTS::LimitDS || form==MemBTS::ReadOnlyDS;
+    const bool register_form=form==MemBTS::IllegalRegister;
+    constexpr unsigned ip=0x32f50;
+    const unsigned offset=form==MemBTS::Wrap16 ? 2 : form==MemBTS::Split ? 0xfff : page ? 0x1200 : 0x750;
+    const unsigned base=under_ss ? 0x20000 : 0x2f000,phys=base+offset;
+    // Large signed indices are compensated by the base, so bounds checks
+    // must use the final word address, even if the nominal EA is outside SS/DS.
+    const unsigned ea=offset-delta;
+    const unsigned sp=selected_ss ? ea-0x18 : 0x740;
+    auto h=client_stack_fixture(0x20000,form==MemBTS::LimitSS ? offset+width-2 : 0x1ffff,true,sp);
+    auto put=[&](unsigned a,Bytes bytes){h.initial_memory.push_back({a,bytes});};
+    auto dword=[&](unsigned a,uint32_t n){put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    const unsigned ds_limit=form==MemBTS::LimitDS ? offset+width-2 : 0x1ffff;
+    put(0x50a8,{uint8_t(ds_limit),uint8_t(ds_limit>>8),0,0xf0,2,uint8_t(form==MemBTS::ReadOnlyDS ? 0x91 : 0x93),
+                uint8_t(0x40|(ds_limit>>16)),0});
+    put(0x7000+6*8,{0,8,8,0,0,0x8e,0,0});
+    dword(0xb000+4*(ip>>12),0x34067);
+    dword(phys,0xa0870801u);
+    if (page) dword(0xa000+4*((phys+(form==MemBTS::Split ? 1 : 0))>>12),form==MemBTS::ReadOnlyPage ? (phys&~4095u)|0x65 : 0);
+    Bytes setup;
+    mov32(setup,REG_EDI,uint32_t(index)); mov32(setup,REG_EBX,4);
+    mov32(setup,REG_ESI,addr16 ? ea-4-0x10 : ea-8-0x10);
+    h.transfer.insert(h.transfer.end()-8,setup.begin(),setup.end());
+    for (unsigned n=0;n<4;++n) h.transfer[h.transfer.size()-6+n]=uint8_t(ip>>(8*n));
+    Bytes code;
+    if (locked && form!=MemBTS::OverrideFS) code.push_back(0xf0);
+    if (addr16) code.push_back(0x67);
+    if (!wide) code.push_back(0x66);
+    if (form==MemBTS::OverrideFS) {
+        code.push_back(0x64);
+        if (locked) code.push_back(0xf0);
+    }
+    code.insert(code.end(),{0x0f,0xab});
+    if (register_form) code.push_back(0xf8); // BTS EAX,EDI; LOCK is illegal.
+    else if (selected_ss) code.insert(code.end(),{0x7c,0x24,0x18});
+    else if (addr16) code.insert(code.end(),{0x78,0x10}); // [BX+SI+10h], EDI/DI
+    else code.insert(code.end(),{0x7c,0x5e,0x10}); // [ESI+EBX*2+10h], EDI/DI
+    code.insert(code.end(),{0xea,0,8,0,0,8,0}); put(0x34f50,code); h.stop=0x800;
+    if (page || segment || (register_form && locked)) {
+        h.delivered_vector=register_form ? 6 : page ? 14 : selected_ss ? 12 : 13;
+        h.handler_linear=bios+0x800;
+        if (page) {
+            h.page_fault_ip=ip; h.page_error=form==MemBTS::ReadOnlyPage ? 3 : 2;
+            h.fault_address=phys+(form==MemBTS::Split ? 1 : 0);
+        }
+    } else if (!register_form) {
+        h.bit_test_pc=0x10000000+ip; h.bit_locked=locked;
+        h.bit_dma_address=phys+((uint32_t(index)&(8*width-1))>>3);
+    }
+    run_helper(ref,bus,h);
+}
+
+void quake_memory_bts(Oracle &ref,Memory &bus) {
+    constexpr unsigned ip=0x32f50, esp=0xec380, physical=0x38398;
+    auto h=client_stack_fixture(0x20000,0xffff,true,esp);
+    auto put=[&](unsigned a,Bytes bytes){h.initial_memory.push_back({a,bytes});};
+    auto dword=[&](unsigned a,uint32_t n){put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    put(0x50a0,{0x1f,0x0f,0,0,0,0x9b,0xc0,0x10}); // CS base 10000000, limit 00F1FFFF
+    put(0x50a8,{0xff,0xff,0,0,0,0x93,0xcf,0x10}); // common full SS/DS/ES
+    dword(0xb000+4*(ip>>12),0x34067); dword(0xb000+4*(esp>>12),0x38067); dword(physical,0);
+    Bytes setup;
+    mov32(setup,REG_ESP,0x700);
+    setup.insert(setup.end(),{0x66,0x68,0x87,0x32,0,0,0x66,0x9d});
+    setup.insert(setup.end(),{0xb8,0xac,0,0x8e,0xc0,0x8e,0xd0});
+    mov32(setup,REG_EAX,0x20); mov32(setup,REG_EBX,0); mov32(setup,REG_ECX,0xb7f00);
+    mov32(setup,REG_EDX,0xb48c0); mov32(setup,REG_ESI,0x42800000); mov32(setup,REG_EDI,0);
+    mov32(setup,REG_EBP,0xb48c0);
+    mov32(setup,REG_ESP,esp);
+    h.transfer.insert(h.transfer.end()-8,setup.begin(),setup.end());
+    for (unsigned n=0;n<4;++n) h.transfer[h.transfer.size()-6+n]=uint8_t(ip>>(8*n));
+    put(0x34f50,{0x0f,0xab,0x7c,0x24,0x18,0xea,0,8,0,0,8,0});
+    h.bit_test_pc=0x10000000+ip; h.stop=0x800; run_helper(ref,bus,h);
+    const auto state=ref.get_state();
+    check(state.eflags==0x3286 && state.gpr[REG_ESP]==esp && bus.ram[physical]==1 &&
+          bus.ram[physical+1]==0 && bus.ram[physical+2]==0 && bus.ram[physical+3]==0,
+          "original Quake BTS changed a different stack operand or flags");
+}
+
 void mode_controls(Oracle &ref,Memory &bus) {
+    unsigned bit_sets=0;
+    for (bool wide:{false,true}) for (bool locked:{false,true}) {
+        for (int index:{0,1,15,16,31,32,63,-1,-16,-32,-33,127,-256,32767,-32768,INT32_MAX,INT32_MIN})
+            for (auto form:{MemBTS::Stack,MemBTS::Indexed,MemBTS::Addr16}) {
+                try {protected_memory_bts(ref,bus,wide,locked,form,index);}
+                catch (...) {std::fprintf(stderr,"BTS wide=%u lock=%u form=%u index=%d\n",wide,locked,unsigned(form),index);throw;}
+                ++bit_sets;
+            }
+        for (auto form:{MemBTS::Split,MemBTS::Missing,MemBTS::ReadOnlyPage,MemBTS::LimitSS,MemBTS::LimitDS,
+                        MemBTS::ReadOnlyDS,MemBTS::OverrideFS,MemBTS::Wrap16,MemBTS::IllegalRegister}) {
+            try {protected_memory_bts(ref,bus,wide,locked,form,wide ? 32 : 16);}
+            catch (...) {std::fprintf(stderr,"BTS fault wide=%u lock=%u form=%u\n",wide,locked,unsigned(form));throw;}
+            ++bit_sets;
+        }
+    }
+    quake_memory_bts(ref,bus); ++bit_sets;
     for (bool call:{false,true}) for (bool wide:{false,true}) for (auto mode:{
         NearIndirect::Captured,NearIndirect::Register,NearIndirect::Memory,NearIndirect::Address16,
         NearIndirect::SourcePage,NearIndirect::SourceLimit,NearIndirect::TargetLimit,NearIndirect::StackPage,
@@ -1403,5 +1509,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_indirect_near\":52,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"protected_memory_shifts\":%u,\"protected_register_shifts\":6,\"double_shift_retirements\":%u}\n",frames,shifts,double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_indirect_near\":52,\"protected_memory_bts\":%u,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"protected_memory_shifts\":%u,\"protected_register_shifts\":6,\"double_shift_retirements\":%u}\n",bit_sets,frames,shifts,double_shifts);
 }

@@ -10,6 +10,7 @@ module at_irq_probe (
     input wire dma_valid, dma_write,
     input wire [23:0] dma_addr,
     input wire [7:0] dma_wdata,
+    output wire operand_lock, operand_rmw_read, operand_store,
     output wire dma_done,
     output wire [7:0] dma_rdata,
     input wire fixture_io,
@@ -64,4 +65,7 @@ module at_irq_probe (
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .debug_reg,.debug_data,.pc,.eip(),.cr0,.eflags,.cs,.stopped,.flat_active(),.stop_reason,.retire_count
     );
+    assign operand_lock=cpu.mem_lock;
+    assign operand_rmw_read=cpu.cpu_valid && !cpu.cpu_write && cpu.cpu_write_intent;
+    assign operand_store=cpu.cpu_valid && cpu.cpu_write && cpu.cpu_ready;
 endmodule

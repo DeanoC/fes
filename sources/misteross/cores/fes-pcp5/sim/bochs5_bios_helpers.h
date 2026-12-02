@@ -15,6 +15,8 @@ struct HelperCase {
     unsigned software_int_ip=UINT32_MAX, software_vector=0;
     unsigned page_fault_ip=UINT32_MAX, handler_linear=0x800, fault_address=0, page_error=0;
     bool forbid_stack_reads=true;
+    unsigned bit_test_pc=UINT32_MAX, bit_dma_address=0;
+    bool bit_locked=false;
     std::vector<unsigned> no_data_lines;
     unsigned read_intent_ip=UINT32_MAX, read_intent_addr=0, read_intent_size=0;
 };
@@ -33,8 +35,24 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
     auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
     ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
     Machine m(bus);
-    bool delivered=false;
+    bool delivered=false, bit_read=false, bit_write=false, dma_read=false;
+    uint8_t dma_result=0;
     while (!m.cpu.stopped) {
+        if (m.cpu.pc==h.bit_test_pc && m.cpu.operand_rmw_read) {
+            bit_read=true;
+            check(bool(m.cpu.operand_lock)==h.bit_locked,"BTS acquired the wrong data-bus lock");
+            if (h.bit_locked) {
+                m.cpu.dma_valid=1; m.cpu.dma_write=0; m.cpu.dma_addr=h.bit_dma_address;
+            }
+        }
+        if (bit_read && !bit_write && m.cpu.pc==h.bit_test_pc) {
+            check(bool(m.cpu.operand_lock)==h.bit_locked,"BTS released its data-bus lock before writing");
+            if (m.cpu.operand_store) bit_write=true;
+        }
+        if (h.bit_locked && m.cpu.dma_done) {
+            check(bit_write,"DMA observed the incomplete BTS operand");
+            dma_read=true; dma_result=m.cpu.dma_rdata; m.cpu.dma_valid=0;
+        }
         m.tick(setup);
         if (h.delivered_vector && !delivered && m.cpu.pc==h.handler_linear) {
             const auto before=ref.get_state(); const auto step=ref.step();
@@ -78,6 +96,11 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
             }
             m.state(ref.get_state(),h.flags_mask);
         }
+    }
+    if (h.bit_test_pc!=UINT32_MAX) {
+        check(bit_read && bit_write,"BTS did not read and write the tested element");
+        if (h.bit_locked) check(dma_read && dma_result==bus.ram[h.bit_dma_address],
+                                "waiting DMA did not see the completed locked BTS");
     }
     check(delivered==bool(h.delivered_vector),"missing synchronous exception delivery");
     const auto before=ref.get_state();
