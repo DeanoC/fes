@@ -317,7 +317,24 @@ void mode_controls(Oracle &ref,Memory &bus) {
         if (kind<6) protected_multiplication(ref,bus,kind,true);
     }
     for (unsigned op=0;op<6;++op) for (unsigned error:{0u,2u,3u}) protected_rmw(ref,bus,op,error);
-    unsigned double_shifts=0;
+    // The real-mode extender clears ESP's high half before it enables PE.
+    // Its paragraph-to-linear helper then carries AX into DX via CL.
+    HelperCase loader;
+    mov32(loader.code,REG_ESP,0xaabb7012);
+    mov32(loader.code,REG_EAX,0x110dabc1);
+    mov32(loader.code,REG_EDX,0xabf00000);
+    mov32(loader.code,REG_EBX,0x12ffabcd);
+    loader.code.insert(loader.code.end(),{0x66,0x0f,0xb7,0xe4,0xb1,4,0xe8,0,0});
+    loader.stop=loader.code.size();
+    loader.transfer_at=0x100;
+    unsigned displacement=loader.transfer_at-loader.stop;
+    loader.code[loader.stop-2]=uint8_t(displacement);
+    loader.code[loader.stop-1]=uint8_t(displacement>>8);
+    loader.transfer={0x0f,0xa5,0xc2,0x33,0xdb,0x0f,0xa5,0xd8,0xc3};
+    loader.flags_mask &= ~0x810u; // AF and OF are undefined for a four-bit SHLD
+    run_helper(ref,bus,loader);
+
+    unsigned double_shifts=2;
     for (bool real:{false,true}) for (bool wide:{false,true}) for (bool right:{false,true}) for (bool cl:{false,true})
         for (unsigned count:{0u,1u,8u,15u,16u,17u,27u,31u,32u,33u,255u}) {
             double_shift_program(ref,bus,right,count,0,real,wide,cl); double_shifts+=4;
