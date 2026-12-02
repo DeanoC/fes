@@ -36,6 +36,9 @@ NAME = "pc386"
 DIRECTORY = "pc386"
 CORE_ID = "fes.pc386"
 COMPONENT = "fes_de25_pc386_standard"
+# The 486s fill the device, so the memory path's response FIFOs are kept in block RAM, of which
+# half is free, instead of registers (machine/board.py, "Response FIFO storage").
+RESPONSE_FIFO_STORAGE = "response-fifo-memory-blocks-v1"
 SDC = BOARD + "pc386/pc386-clocks.sdc"
 DERIVE = BOARD + "pc386/derive.py"
 MODELS = {"486sx": None, "486dx": None}
