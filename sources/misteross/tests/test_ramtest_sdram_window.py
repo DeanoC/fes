@@ -51,8 +51,21 @@ class ReadHoldGateTest(unittest.TestCase):
 
     def test_the_read_window_uses_the_declared_flights_on_both_legs(self):
         low, high = window.read_delays((3.084, 6.79))
-        self.assertEqual(low, round(3.084 + 0.1 + 2.5 + 0.1 - 10.0, 3))
-        self.assertEqual(high, round(6.79 + 0.7 + 6.0 + 0.7 - 10.0, 3))
+        self.assertEqual(low, -4.216)
+        self.assertEqual(high, 4.19)
+
+    def test_near_zero_negative_hold_minimum_keeps_full_clock_precision(self):
+        timing = {"detailed_net_timings": [{"net": "SDRAM_CLK", "endpoints": [
+            {"port": "PAD$timing$write$rise$external", "source": {"event": f"negedge {window.MEMORY}"},
+             "delay": [3.0846, 6.7899]}]}]}
+        c_pad = window.clock_at_pad(timing)
+        self.assertEqual(c_pad, (3.0846, 6.7899))
+
+        low, high = window.read_delays(c_pad)
+        self.assertEqual(low, -4.216)
+        self.assertLessEqual(low, -4.2154)
+        self.assertEqual(high, 4.19)
+        self.assertIn("-min -4.216", window.read_sdc((low, high)))
 
     def test_sixteen_checked_non_negative_holds_and_the_same_bitstream_pass(self):
         rows = window.read_rows(report([read_row(i, hold=0.4 + i / 100) for i in range(16)]))
@@ -85,7 +98,7 @@ class ReadHoldGateTest(unittest.TestCase):
         good = {"detailed_net_timings": [{"net": "SDRAM_CLK", "endpoints": [
             {"port": "PAD$timing$write$rise$external", "source": {"event": f"negedge {window.MEMORY}"},
              "delay": [3.0844, 6.7899]}]}]}
-        self.assertEqual(window.clock_at_pad(good), (3.084, 6.79))
+        self.assertEqual(window.clock_at_pad(good), (3.0844, 6.7899))
         bad = {"detailed_net_timings": [{"net": "SDRAM_CLK", "endpoints": [
             {"port": "PAD$timing$write$rise$external", "source": {"event": f"posedge {window.MEMORY}"},
              "delay": [1, 2]}]}]}

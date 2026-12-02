@@ -849,3 +849,20 @@ bucket = "program"
 launch = "win|"
 keys = []
 limit = 12.0
+
+# Windows 95 OSR2.5 (4.00.950 C) on the 486SX, #2548: the OEM CD's SETUP in
+# QEMU (isapc, 486, 16 MiB), then MSDOS.SYS BootGUI=0 and Logo=0 so the drive
+# stops at C:\> and the bench types win. docs/pc386-windows-corpus.md.
+[drives.win95-osr2]
+kind = "image"
+cylinders = 260
+sha256 = "4365ef010f2a13e1f4f4fbf73eb50f8ff96904b9b47849364c95c0231a835c55"
+description = "Windows 95 OSR2.5 (4.00.950 C), compact install, BootGUI=0"
+
+[[drives.win95-osr2.titles]]
+id = "win95"
+title = "Windows 95 OSR2.5, WIN from C:\\> to the desktop"
+bucket = "program"
+launch = "win|"
+keys = []
+limit = 30.0

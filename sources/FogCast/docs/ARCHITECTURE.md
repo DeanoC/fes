@@ -306,6 +306,11 @@ for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
 See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
 
+The `segacd` library shares disc preparation and streaming. It resolves
+the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios` before sending it to the target.
+The runtime selects the Mega-CD drive and backup protocol for this package.
+
 Writable PC/XT library floppy launches send the exact immutable 360 KiB start
 disk with the package: a format-2 package on its own, or a format-3 package
 (the DE25 PC/XT) as a firmware upload with the start disk alongside the linked
@@ -4234,7 +4239,8 @@ uses the explicit stream transport. The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
-8192..1048576 bytes for PC Engine HuCards. Game Boy,
+8192..1048576 bytes for PC Engine HuCards, and exactly 32768 bytes for the
+volatile Game Boy Advance diagnostic. Game Boy,
 SNES, NES, and PC Engine library launches bind the ROM digest and game ID
 for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown

@@ -631,8 +631,11 @@ func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *prot
 	stopping.LastError = nil
 	c.set(stopping)
 	stopBudget := c.stopTimeout
-	if protocol.PersistentMediaBound(current.CorePackage) && stopBudget < 135*time.Second {
-		stopBudget = 135 * time.Second
+	if protocol.PersistentMediaBound(current.CorePackage) {
+		stopBudget = max(stopBudget, 135*time.Second)
+	} else if current.CorePackage != nil && current.CorePackage.ProgrammingProfile == protocol.MegaCDProfile {
+		// Stop reads the disc's internal backup RAM and then loads MENU.
+		stopBudget = max(stopBudget, 15*time.Second)
 	}
 	var observed string
 	var recovery string

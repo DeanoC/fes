@@ -11,6 +11,13 @@ func MediaStreamInterface() RuntimeContract {
 const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMaxBytes)
 
 const PceCDPlatform System = "pcecd"
+const MegaCDPlatform System = "segacd"
+const MegaCDProfile = "mister-megacd-v1"
+
+func IsDirectCDPlatform(system System) bool {
+	return system == PceCDPlatform || system == MegaCDPlatform
+}
+
 const PceCDMaxBytes int64 = 900 << 20
 
 // StreamTransportLimit admits larger, content-bound streams at the wire
@@ -36,7 +43,7 @@ func (c *MediaStreamCapability) Valid() bool {
 }
 
 func (c *MediaStreamCapability) ValidForProfile(profile string) bool {
-	if profile == "mister-pce-v1" {
+	if profile == "mister-pce-v1" || profile == MegaCDProfile {
 		return c.validWithin(PceCDMaxBytes)
 	}
 	return c.Valid()
@@ -62,6 +69,9 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 	if s.CorePackage.ProgrammingProfile == "mister-pce-v1" && b.GameID != "" {
 		declaredMax = PceCDMaxBytes
 	}
+	if s.CorePackage.ProgrammingProfile == MegaCDProfile && b.GameID == "" {
+		return false
+	}
 	maxBytes = min(maxBytes, declaredMax)
 	return size >= int64(c.MinBytes) && size <= maxBytes && size <= b.StreamTransportLimit()
 }
@@ -85,11 +95,17 @@ func mediaStreamProfileMaximum(profile string) int64 {
 	if profile == "mister-gameboy-v1" {
 		return 64 << 10
 	}
+	if profile == MegaCDProfile {
+		return PceCDMaxBytes
+	}
 	if profile == "mister-pce-v1" {
 		return 1 << 20
 	}
 	if profile == "mister-nes-v1" {
 		return 16 + 40*1024
+	}
+	if profile == "mister-gba-v1" {
+		return 32 << 10
 	}
 	if profile == "mister-sms-v1" {
 		return 512 << 10

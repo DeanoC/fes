@@ -241,7 +241,26 @@ The same profile launches raw PC Engine CD BIN/CUE discs from Tenfoot with
 external SDRAM and a local Japanese System Card. It supports raw 2352-byte
 Mode 1 and stereo CD audio tracks from one or more BIN files. The bound
 disc stream limit is 900 MiB, including the track table and System Card.
-Full-size streams require mounted FESDATA3 storage. Kit A booted the
+Full-size streams require mounted FESDATA3 storage. Disc launches bind
+internal 2 KiB backup RAM to the game ID and disc stream digest. A fresh
+image has a valid empty System Card backup directory. Kit A booted the
 37-track Doraemon disc, drained 166 data sectors, matched three CD audio
 tracks over HDMI and returned to native MENU on Stop.
 [Kit A BIN/CUE evidence](../../../docs/validation/mister-pce-cue-kit-a-2026-12-01.md)
+
+### MiSTer Sega CD
+
+The experimental DE10-Nano `mister-megacd-v1` profile pins
+`MegaCD_20260603.rbf`. The library path delivers a local 128 KiB BIOS and
+a content-bound disc with a raw Mode 1 boot track. The driver implements
+drive status, data sectors, CDDA, one gamepad and internal backup RAM.
+[Kit A Lunar evidence](../../../docs/validation/mister-megacd-kit-a-2026-12-02/README.md)
+records BIN/CUE, CHD, controls, HDMI CD audio, MENU, Pong and internal
+backup RAM save/load on the identified development bundle.
+
+### MiSTer Game Boy Advance
+
+The experimental DE10-Nano `mister-gba-v1` profile pins `GBA_20260530.rbf`.
+It uses a short grant inside the reserved HPS DDR window to stage an unbound
+32 KiB diagnostic for the stock core. The stream and transfer ordering are
+software-tested. Kit acceptance and cartridge persistence are separate gates.

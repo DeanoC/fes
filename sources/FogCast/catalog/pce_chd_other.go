@@ -4,6 +4,6 @@ package catalog
 
 import "context"
 
-func openPceCHD(context.Context, string, string, string) (*PceCDImage, error) {
+func openPceCHD(context.Context, string, string, string, bool) (*PceCDImage, error) {
 	return nil, ErrPceCHDUnavailable
 }

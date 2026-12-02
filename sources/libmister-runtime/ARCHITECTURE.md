@@ -1543,7 +1543,9 @@ The driver advertises zero external SDRAM and selects the core's DDR3
 setting while reset is held. It checks the TGFX16 identity, sends a
 headerless HuCard in multiples of 8 KiB up to 1 MiB through the first
 word-wide cartridge slot, and maps one standard two-button controller.
-For bound library launches, the runtime mounts a ROM-bound backup image.
+For bound library launches, the runtime mounts an image bound to the selected
+game and the ROM or disc stream digest. A new 2 KiB image has a formatted
+header and a zero-length first directory entry for the System Card.
 The stock core requests internal BRAM and Memory Base 128 on load, so the
 runtime supplies the 2 KiB BRAM followed by an erased extension. Memory
 Base 128 is disabled. On Stop the core exports only the four internal
@@ -1571,3 +1573,29 @@ Mode 1 track within the 1 MiB limit. It uses up to two-sector bursts.
 Cartridge, pad, backup and CD traffic serialize on the same port. Stop
 joins the drive worker and releases the retained file before FPGA
 reconfiguration to MENU.
+
+### DE10-Nano MiSTer Sega CD
+
+The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
+bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
+track and optional CD audio. The shared raw-disc reader verifies and
+retains the staged file. The Mega-CD worker answers the core's drive
+commands and sends data and CDDA through its two file slots. It shares the
+cartridge driver's SPI lock with input and backup transfers.
+
+The core mounts a 16-sector virtual backup disk through file slot 5. The
+runtime restores internal backup RAM before releasing reset and reads it
+back on Stop. The persistent record binds the exact media digest to the
+library game. Stop joins the drive worker before native MENU replaces the
+core.
+
+### DE10-Nano MiSTer Game Boy Advance
+
+The experimental `mister-gba-v1` profile admits the pinned upstream
+`GBA_20260530.rbf` and an unbound 32 KiB diagnostic with a valid GBA header
+checksum. The stock core's cartridge slot reads from the reserved HPS DDR
+window at physical address `0x300c0000`. After MENU is retired, the runtime
+stages the exact ROM with a short window grant and revokes it to write back
+the CPU caches. Only then does the driver end the file transfer and release
+reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
+Cartridge saves, external BIOS and retail ROM sizes are outside this trial.

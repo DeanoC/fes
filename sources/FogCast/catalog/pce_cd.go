@@ -180,13 +180,21 @@ func IsPceCDImage(name string) bool {
 }
 
 func OpenPceCD(ctx context.Context, libraryRoot, discPath, systemCard string) (*PceCDImage, error) {
-	if strings.EqualFold(path.Ext(discPath), ".chd") {
-		return openPceCHD(ctx, libraryRoot, discPath, systemCard)
-	}
-	return openPceCue(ctx, libraryRoot, discPath, systemCard)
+	return openRawCD(ctx, libraryRoot, discPath, systemCard, false)
 }
 
-func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string) (_ *PceCDImage, resultErr error) {
+func OpenMegaCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCDImage, error) {
+	return openRawCD(ctx, libraryRoot, discPath, bios, true)
+}
+
+func openRawCD(ctx context.Context, libraryRoot, discPath, systemCard string, megaCD bool) (*PceCDImage, error) {
+	if strings.EqualFold(path.Ext(discPath), ".chd") {
+		return openPceCHD(ctx, libraryRoot, discPath, systemCard, megaCD)
+	}
+	return openPceCue(ctx, libraryRoot, discPath, systemCard, megaCD)
+}
+
+func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, megaCD bool) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -219,9 +227,13 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string) (_
 			resultErr = errors.Join(resultErr, image.Close())
 		}
 	}()
+	magic, biosBytes := "FESPCD2\x00", int64(pceSystemCardBytes)
+	if megaCD {
+		magic, biosBytes = "FESMCD1\x00", 128<<10
+	}
 	info, err := bios.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != pceSystemCardBytes {
-		return nil, errors.New("PC Engine CD requires a 256 KiB Japanese System Card")
+	if err != nil || !info.Mode().IsRegular() || info.Size() != biosBytes {
+		return nil, fmt.Errorf("CD launch requires a %d KiB BIOS", biosBytes>>10)
 	}
 	fileSectors := make([]int64, len(names))
 	for i, name := range names {
@@ -237,7 +249,7 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string) (_
 		fileSectors[i] = info.Size() / pceSectorBytes
 	}
 	header := make([]byte, 16+len(tracks)*12)
-	copy(header, "FESPCD2\x00")
+	copy(header, magic)
 	binary.LittleEndian.PutUint32(header[8:12], uint32(len(tracks)))
 	var sectors int64
 	var dataTrack bool
@@ -278,13 +290,13 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string) (_
 		spans = append(spans, section{image.files[1+track.file], start * pceSectorBytes, (end - start) * pceSectorBytes})
 		sectors += track.pregap + end - start
 	}
-	image.Size = int64(len(header)) + pceSystemCardBytes + sectors*pceSectorBytes
+	image.Size = int64(len(header)) + biosBytes + sectors*pceSectorBytes
 	if !dataTrack || sectors+150 >= 100*60*75 || image.Size > protocol.PceCDMaxBytes {
 		return nil, errors.New("PC Engine CD disc geometry is unsupported")
 	}
 	binary.LittleEndian.PutUint32(header[12:16], uint32(sectors))
 	reader := func() io.Reader {
-		sections := []io.Reader{bytes.NewReader(header), io.NewSectionReader(bios, 0, pceSystemCardBytes)}
+		sections := []io.Reader{bytes.NewReader(header), io.NewSectionReader(bios, 0, biosBytes)}
 		for _, span := range spans {
 			if span.file == nil {
 				sections = append(sections, io.LimitReader(pceSilence{}, span.size))

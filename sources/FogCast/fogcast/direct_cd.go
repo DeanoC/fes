@@ -8,9 +8,13 @@ import (
 	"github.com/DeanoC/FogCast/protocol"
 )
 
-func (s *Service) pceCDEntry(ctx context.Context, game catalog.Game) (catalog.CoreEntry, error) {
-	if s.pceCDSystemCard == "" {
-		return catalog.CoreEntry{}, protocol.FirmwareAdmissionError("configure a Japanese PC Engine CD System Card")
+func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog.CoreEntry, error) {
+	core, profile, name, bios := "mister.pce", "mister-pce-v1", "MiSTer PC Engine", s.pceCDSystemCard
+	if game.System == protocol.MegaCDPlatform {
+		core, profile, name, bios = "mister.megacd", protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
+	}
+	if bios == "" {
+		return catalog.CoreEntry{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
 	}
 	if game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
 		!game.RootOnline || !catalog.IsPceCDImage(game.RelativePath) {
@@ -23,45 +27,49 @@ func (s *Service) pceCDEntry(ctx context.Context, game catalog.Game) (catalog.Co
 	if err != nil {
 		return catalog.CoreEntry{}, installedCoreError(err)
 	}
-	entry := catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: "mister.pce"}
+	entry := catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: core}
 	for _, p := range packages {
 		d := p.Descriptor
-		if d.Core.ID == entry.CoreID && d.Target.ProgrammingProfile == "mister-pce-v1" &&
+		if d.Core.ID == entry.CoreID && d.Target.ProgrammingProfile == profile &&
 			d.Format == 2 && protocol.RequiresCoreMedia(d) {
 			if entry.PackageID != "" {
-				return catalog.CoreEntry{}, pceCDPackageError("PC Engine CD requires a single installed MiSTer PC Engine package")
+				return catalog.CoreEntry{}, directCDPackageError("install only one " + name + " package")
 			}
 			entry.PackageID = p.PackageID
 		}
 	}
 	if entry.PackageID == "" {
-		return catalog.CoreEntry{}, pceCDPackageError("install the MiSTer PC Engine package to launch this disc")
+		return catalog.CoreEntry{}, directCDPackageError("install the " + name + " package to launch this disc")
 	}
 	return entry, nil
 }
 
-func pceCDPackageError(message string) error {
+func directCDPackageError(message string) error {
 	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "prepare", Message: message}
 }
 
-func (s *Service) readPceCD(ctx context.Context, id string) (*coreEntryMedia, string, error) {
+func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia, string, error) {
 	game, err := s.Game(ctx, id)
 	if err != nil {
 		return nil, "", err
 	}
 	root, ok := s.libraryRoot(game.LibraryID)
-	if !ok || root.System != protocol.PceCDPlatform || game.System != root.System ||
+	if !ok || !protocol.IsDirectCDPlatform(root.System) || game.System != root.System ||
 		game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
 		!game.RootOnline || !catalog.IsPceCDImage(game.RelativePath) {
 		return nil, "", canonicalError(protocol.CodeROMNotFound, nil)
 	}
-	image, err := catalog.OpenPceCD(ctx, root.Path, game.RelativePath, s.pceCDSystemCard)
+	open, bios := catalog.OpenPceCD, s.pceCDSystemCard
+	if game.System == protocol.MegaCDPlatform {
+		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
+	}
+	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if errors.Is(err, catalog.ErrPceCHDUnavailable) {
-		return nil, "", pceCDPackageError(err.Error())
+		return nil, "", directCDPackageError(err.Error())
 	}
 	if err != nil {
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-			Message: "could not prepare PC Engine CD disc and System Card", Cause: err}
+			Message: "could not prepare CD disc and BIOS", Cause: err}
 	}
 	return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 }
