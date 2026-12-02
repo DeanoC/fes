@@ -24,9 +24,10 @@ module pcp5_boot16 (
     input wire [31:0] mem_rdata,
     output logic io_valid, io_write,
     output logic [15:0] io_port,
-    output logic [7:0] io_wdata,
+    output logic [1:0] io_size,
+    output logic [31:0] io_wdata,
     input wire io_ready,
-    input wire [7:0] io_rdata,
+    input wire [31:0] io_rdata,
     output logic stopped, handoff, retired,
     output wire boundary,
     output logic [1:0] stop_reason,
@@ -198,7 +199,8 @@ module pcp5_boot16 (
     logic desc_ok;
 
     assign io_port=op[3] ? data_b[15:0] : {8'd0,mr};
-    assign io_wdata=data_a[7:0];
+    assign io_size=!op[0] ? 2'd0 : wide ? 2'd2 : 2'd1;
+    assign io_wdata=data_a;
     // Indices depend only on decode/state; RAM data and I/O responses must
     // never form a combinational loop back through the register-file addresses.
     always_comb begin
@@ -252,7 +254,7 @@ module pcp5_boot16 (
                     8'he2: reg_a=1;
                     8'h8e: begin reg_a=rm; reg_b=ea_reg; end
                     8'hff: reg_b=ea_reg;
-                    8'hec,8'hee: reg_b=2;
+                    8'hec,8'hed,8'hee,8'hef: reg_b=2;
                     8'h06,8'h0e,8'h16,8'h1e,8'h07,8'h17,8'h1f: reg_a=4;
                     8'h0f: reg_a=bytes[18:16];
                     8'hf3: begin reg_a=1; reg_b=7; end
@@ -397,10 +399,12 @@ module pcp5_boot16 (
                 8'hfa,8'hfb: begin flags[9]=op[0]; flag_we=1; end
                 8'hfc: begin flags[10]=0; flag_we=1; end
                 8'h90: ;
-                8'he6,8'he4,8'hee,8'hec: begin
+                8'he4,8'he5,8'he6,8'he7,8'hec,8'hed,8'hee,8'hef: begin
+                    // Protected port I/O requires IOPL/TSS bitmap checks.
+                    supported=!cr0[0];
                     if (!op[3]) length=length+1;
                     io_valid=1; io_write=op[1];
-                    reg_we=!io_write; write_data=merge(data_a,{24'd0,io_rdata},1,0,0);
+                    reg_we=!io_write; write_data=merge(data_a,io_rdata,!op[0],0,wide);
                 end
                 8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
                     length=length+1;

@@ -6,7 +6,7 @@ module at_irq_probe (
     output wire [7:0] last_vector,
     output wire io_valid, io_done,
     output wire [15:0] io_port,
-    output wire [7:0] io_wdata,
+    output wire [31:0] io_wdata,
     output wire av_read, av_write,
     output wire [27:0] av_address,
     output wire [15:0] av_be,
@@ -22,14 +22,15 @@ module at_irq_probe (
     wire io_write, busy, pic_ack;
     wire [7:0] pic_data, vector;
     wire [31:0] io_rdata;
+    wire [1:0] io_size;
     wire [15:0] port, wdata;
     wire cycle_cs, strobe, write, inta;
     wire admit=!busy && !io_done && !pic_ack && !cpu_reset;
     assign inta_ack=manual ? manual_ack : pic_ack;
     assign inta_strobe=inta && strobe;
     pc386_io isa (
-        .clk,.reset,.io_valid(admit && io_valid),.io_write,.io_port,.io_size(2'd0),
-        .io_wdata({24'd0,io_wdata}),.inta_valid(admit && !manual && inta_req && !io_valid),
+        .clk,.reset,.io_valid(admit && io_valid),.io_write,.io_port,.io_size,
+        .io_wdata,.inta_valid(admit && !manual && inta_req && !io_valid),
         .busy,.io_done,.inta_done(pic_ack),.io_rdata,.inta_vector(vector),
         .cycle_port(port),.cycle_write(write),.cycle_word(),.cycle_inta(inta),.cycle_wdata(wdata),
         .cycle_cs,.cycle_strobe(strobe),.cycle_access(),.cycle_rdata({8'hff,pic_data}),
@@ -44,7 +45,7 @@ module at_irq_probe (
     pcp5_at_cpu cpu (
         .clk,.reset,.cpu_reset,.hold,.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
         .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,
-        .io_valid,.io_write,.io_port,.io_wdata,.io_ready(io_done),.io_rdata(io_rdata[7:0]),
+        .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata,
         .dma_valid(1'b0),.dma_write(1'b0),.dma_addr(24'd0),.dma_wdata(8'd0),.dma_done(),.dma_rdata(),
         .mmio_valid(),.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),
         .mmio_ready(1'b0),.mmio_rvalid(1'b0),.mmio_rdata(32'd0),

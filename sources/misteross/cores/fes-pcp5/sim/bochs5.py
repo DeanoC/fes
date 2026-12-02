@@ -119,7 +119,7 @@ def main() -> None:
         rtl = [*rtl, *(HERE.parent/'rtl'/name for name in ('pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
                                                            'pcp5_cached_exec.sv', 'pcp5_at_memory.sv', 'pcp5_at_cpu.sv')),
                *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_hid_keyboard.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv',
-                                                           'pc386_ram.sv', 'pc386_vga_scanout.sv', 'pc386_vga.sv')),
+                                                           'pc386_ram.sv', 'pc386_io.sv', 'pc386_ata.sv', 'pc386_vga_scanout.sv', 'pc386_vga.sv')),
                HERE/'pcp5_boot_probe.sv']
         test = HERE/'bochs5_boot_tb.cpp'
         top = 'pcp5_boot_probe'

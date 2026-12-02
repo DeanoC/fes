@@ -6,15 +6,12 @@ wire unused_legacy_cpu_options = ^{GOV_N,GOV_D,I486,ATTR_UPPER};
 wire [1:0] p5_retired, p5_reason;
 wire [15:0] p5_cs;
 wire [31:0] p5_flags;
-wire [7:0] p5_out;
 wire p5_stop;
 assign cpu_stopped = p5_stop;
 assign cpu_retire = |p5_retired;
 assign cpu_sel = {64'd0,p5_cs,16'd0};
 assign cpu_ddr_burstcount = 8'd1;
 assign cpu_mmio_address[fes_i386_pkg::PA-3:18] = '0;
-assign cpu_io_size = 2'd0;
-assign cpu_io_wdata = {24'd0,p5_out};
 assign cpu_halt = 1'b0;
 assign gov_hold = 1'b0;
 assign cpu_shutdown = 1'b0;
@@ -26,8 +23,8 @@ pcp5_at_cpu #(.EMS(EMS_PAGES != 0)) cpu (
     .inta_req(cpu_inta_req),.inta_ack,.inta_vector(inta_result),.last_vector(cpu_vector),
     .idle(cpu_mem_idle),.pc(),.eip(cpu_eip),.cs(p5_cs),.eflags(p5_flags),.cr0(),.flat_active(),
     .debug_reg(3'd0),.debug_data(),.retire_count(p5_retired),.stopped(p5_stop),.stop_reason(p5_reason),
-    .io_valid(cpu_io_req),.io_write(cpu_io_write),.io_port(cpu_io_port),.io_wdata(p5_out),
-    .io_ready(io_ack),.io_rdata(io_result[7:0]),
+    .io_valid(cpu_io_req),.io_write(cpu_io_write),.io_port(cpu_io_port),.io_size(cpu_io_size),.io_wdata(cpu_io_wdata),
+    .io_ready(io_ack),.io_rdata(io_result),
     .dma_valid,.dma_write,.dma_addr(dma_address),.dma_wdata,.dma_done,.dma_rdata,
     .mmio_valid(mem_valid),.mmio_write(mem_write),.mmio_addr(cpu_mmio_address[17:0]),
     .mmio_wdata(mem_wdata),.mmio_be(mem_byteenable),.mmio_ready(mem_ready),

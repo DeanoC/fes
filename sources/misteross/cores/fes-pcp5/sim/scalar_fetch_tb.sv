@@ -30,7 +30,7 @@ module scalar_fetch_tb;
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.last_vector(),
         .clk,.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.insn_bytes(bytes),.insn_count(count),
         .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_ready,.mem_fault(1'b0),
-        .mem_rdata(32'h5678),.io_valid,.io_write,.io_port(port),.io_wdata(),.io_ready,.io_rdata(8'd0),
+        .mem_rdata(32'h5678),.io_valid,.io_write,.io_port(port),.io_size(),.io_wdata(),.io_ready,.io_rdata(32'd0),
         .stopped,.flat_active(),.boundary(),.stop_reason(),.retire_count(retired),
         .debug_reg(3'd0),.debug_data(eax),.eflags(),.cs(),.cr0()
     );

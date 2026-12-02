@@ -18,9 +18,10 @@ module pcp5_system_exec (
     input logic [31:0] mem_rdata,
     output logic io_valid, io_write,
     output logic [15:0] io_port,
-    output logic [7:0] io_wdata,
+    output logic [1:0] io_size,
+    output logic [31:0] io_wdata,
     input logic io_ready,
-    input logic [7:0] io_rdata,
+    input logic [31:0] io_rdata,
     output logic stopped, flat_active, boundary,
     output logic [1:0] stop_reason, retire_count,
     input logic [2:0] debug_reg,
@@ -94,7 +95,7 @@ module pcp5_system_exec (
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
-        .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_wdata,.io_ready,.io_rdata,
+        .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
         .cs,.ip(boot_ip),.cr0
     );

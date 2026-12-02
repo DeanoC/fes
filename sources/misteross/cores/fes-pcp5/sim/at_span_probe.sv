@@ -20,7 +20,8 @@ module at_span_probe(
         .clk,.reset,.pair_enable,.fetch_addr(pc),.eflags,.cr0(),.cs(),.flat_active,
         .stopped,.mmio_valid,.retire_count,.stop_reason,.debug_reg,.debug_data,
         .av_read,.av_write,.av_address,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
-        .io_valid,.io_write(),.io_accepted(),.io_port(),.io_wdata(),.device_data(),
+        .io_valid,.io_write(),.io_accepted(),.io_port(),.io_size(),.io_wdata(),.device_data(),
+        .device_access(),.device_write(),.device_word(),.disk_valid(),.device_port(),.device_wdata(),
         .io_ready(1'b1),.io_rdata(8'hff)
     );
     assign fp_busy=boot.cpu.engine.fast.fp_busy;
