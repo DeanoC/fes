@@ -1,5 +1,5 @@
 {
-  "classification": "Intermediate whole-board Verilator milestone on the original DOSBench disk; the raw log ends at the first sampled game startup message.",
+  "classification": "Intermediate whole-board Verilator milestone on the original DOSBench disk. The excerpt ends during the second game memory checksum.",
   "dut_revision": "d5f6335b3293877197e800b03c4ab5f8de383df1",
   "clock_hz": 61437908,
   "verilator": "5.054",
@@ -34,6 +34,76 @@
   },
   "scope": "Quake client startup before the first demo frame.",
   "raw_log": "original-dosbench-quake-locked-image.log",
-  "raw_log_sha256": "f566e34d496ef87cc6a1940e2c5423689e7ce3d163316455d3d25dd24d3014de",
-  "timedemo_fps": null
+  "raw_log_sha256": "1d94a79bc9f756e881b0e2e89104be07ba749b9a54220ec10bc0b8ad2fcecd5c",
+  "timedemo_fps": null,
+  "startup_intervals": [
+    {
+      "first": "BOOT-TRACE 159383552 retired=21446543 00a7:00045699 Locked 1 Mb image",
+      "last": "BOOT-TRACE 272629760 retired=30225639 00a7:000456a0 Locked 1 Mb image",
+      "reference": {
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0012ffff",
+          "00c0fb00"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "esp": "0011b2c0",
+        "index": "00123ffc",
+        "eip": "00045694",
+        "cr3": "0007d000",
+        "bytes": "10045694: 0xa1 0xa0 0xa7 0x0d 0x00 0x03 0x02 0xa3"
+      },
+      "elapsed_clocks": 113246208,
+      "retirements": 8779096,
+      "clocks_per_retirement": 12.89953
+    },
+    {
+      "first": "BOOT-TRACE 281018368 retired=31927133 00a7:00044d6d Locked 13 Mb data",
+      "last": "BOOT-TRACE 289406976 retired=32569223 00a7:00044d65 Locked 13 Mb data",
+      "reference": {
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "00f1ffff",
+          "00c0fb00"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "00f1ffff",
+          "00c0f300"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "00f1ffff",
+          "00c0f300"
+        ],
+        "esp": "0011b26c",
+        "index": "00123ffc",
+        "eip": "00044d60",
+        "cr3": "0007d000",
+        "bytes": "10044d60: 0xa1 0xa0 0xa7 0x0d 0x00 0x03 0x04 0x32"
+      },
+      "elapsed_clocks": 8388608,
+      "retirements": 642090,
+      "clocks_per_retirement": 13.06454
+    }
+  ],
+  "native_reference": "GDB execution breakpoints on the original CWSDPMI r1 and Quake running on the separate QEMU Pentium control disk.",
+  "interval_scope": "Sample-to-sample, including guest interrupt activity. Both native DS/SS bounds keep these integer operations in the checked scalar engine."
 }
