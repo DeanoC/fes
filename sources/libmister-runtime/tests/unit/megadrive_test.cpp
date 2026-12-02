@@ -154,6 +154,32 @@ public:
 	}
 };
 
+void TestGbaDdrDownload()
+{
+	Wire wire;
+	wire.core_name = "GBA;";
+	MisterCartridgeDriver driver(wire, MisterCartridge::gba);
+	assert(driver.Identify({}, 100).error.ok());
+	assert((wire.requests[1] == std::vector<std::uint16_t>{0x31, 0}));
+	assert(wire.requests[2][1] == 0x8001);
+	std::vector<std::uint8_t> rom(kGbaDiagnosticBytes);
+	rom[0xb2] = 0x96;
+	bool staged = false;
+	auto stage = [&]() -> Error {
+		staged = true;
+		assert((wire.requests.back() == std::vector<std::uint16_t>{0x53, 0xff, 32768, 0}));
+		return {};
+	};
+	wire.requests.clear();
+	assert(!driver.LoadGba(rom, stage, 100).ok());
+	assert(!staged && wire.requests.empty());
+	rom[0xbd] = 0x51;
+	assert(driver.LoadGba(rom, stage, 100).ok());
+	assert(staged && wire.requests.size() == 6);
+	assert((wire.requests[4] == std::vector<std::uint16_t>{0x53, 0}));
+	assert(wire.requests[5][0] == 0x1e && wire.requests[5][1] == 0x8000);
+}
+
 void TestMegaCdLeadIn()
 {
 	constexpr unsigned offset = 16 + 12 + kMegaCdBiosBytes;
@@ -352,6 +378,7 @@ int main()
 	TestPceCdLifecycle();
 	TestPceRawDisc();
 	TestMegaCdLeadIn();
+	TestGbaDdrDownload();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;

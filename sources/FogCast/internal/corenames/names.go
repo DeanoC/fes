@@ -46,6 +46,7 @@ var models = map[string]model{
 var externalNames = map[string]string{
 	"mister.megadrive": "Sega Mega Drive",
 	"mister.sms":       "Sega Master System",
+	"mister.gba":       "Game Boy Advance",
 	"mister.gameboy":   "Game Boy",
 	"mister.gbc":       "Game Boy Color",
 	"mister.gba":       "Game Boy Advance",

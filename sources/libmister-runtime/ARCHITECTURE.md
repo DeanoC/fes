@@ -1586,3 +1586,14 @@ runtime restores internal backup RAM before releasing reset and reads it
 back on Stop. The persistent record binds the exact media digest to the
 library game. Stop joins the drive worker before native MENU replaces the
 core.
+
+### DE10-Nano MiSTer Game Boy Advance
+
+The experimental `mister-gba-v1` profile admits the pinned upstream
+`GBA_20260530.rbf` and an unbound 32 KiB diagnostic with a valid GBA header
+checksum. The stock core's cartridge slot reads from the reserved HPS DDR
+window at physical address `0x300c0000`. After MENU is retired, the runtime
+stages the exact ROM with a short window grant and revokes it to write back
+the CPU caches. Only then does the driver end the file transfer and release
+reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
+Cartridge saves, external BIOS and retail ROM sizes are outside this trial.

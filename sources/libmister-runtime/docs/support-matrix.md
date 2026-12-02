@@ -255,3 +255,10 @@ drive status, data sectors, CDDA, one gamepad and internal backup RAM.
 [Kit A Lunar evidence](../../../docs/validation/mister-megacd-kit-a-2026-12-02/README.md)
 records BIN/CUE, CHD, controls, HDMI CD audio, MENU, Pong and internal
 backup RAM save/load on the identified development bundle.
+
+### MiSTer Game Boy Advance
+
+The experimental DE10-Nano `mister-gba-v1` profile pins `GBA_20260530.rbf`.
+It uses a short grant inside the reserved HPS DDR window to stage an unbound
+32 KiB diagnostic for the stock core. The stream and transfer ordering are
+software-tested. Kit acceptance and cartridge persistence are separate gates.

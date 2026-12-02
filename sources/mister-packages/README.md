@@ -127,7 +127,7 @@ does not admit physical programming or a production device backend.
 The [DE10 programming registry](packages/programming/de10_nano.yaml) pairs
 `fes-gp-v1` with `fes.simple-game`, `fes.simple-computer`, `fes.application`
 and `fes.computer`. It also declares the pinned MiSTer application
-profiles, including `mister-megacd-v1` with `fes.application` major 1.
+profiles, including `mister-megacd-v1` and `mister-gba-v1` with `fes.application` major 1.
 The DE10 runtime verifies the exact Sega CD package and RBF before
 programming. The diagnostic-only `development-contained-v1` has no ABI pair.
 Format-2 structural fixtures may describe arbitrary ABIs. Syntax validity
