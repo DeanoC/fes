@@ -257,6 +257,7 @@ module pcp5_uv (
                         d.imm = 1;
                     end
                 end
+                8'hc0,8'hd0,8'hd2,8'hd3: d.len = 2; // The scalar shift side exit needs ModR/M.
                 8'h80,8'h81,8'h83: begin
                     has_modrm = 1;
                     dest_rm = 1;

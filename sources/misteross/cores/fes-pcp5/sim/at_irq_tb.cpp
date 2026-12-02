@@ -475,6 +475,37 @@ void protected_bit_register_side_exit() {
           "protected BT family lost the operand width, resulting flags, or U/V handoff");
 }
 
+void protected_shift_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0xef,0xbe,0xce,0x81,0xb9,8,0,0,0,
+                 0x66,0xc1,0xe0,8,0xd3,0xf8,   // Original SHL AX,8 and SAR EAX,CL
+                 0xbc,0,0x70,0,0,
+                 0xc1,0x7c,0x24,0x1c,8,0xf4}); // Original SAR [ESP+1Ch],8
+    m.put_dword(0x701c,0xfff);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x125 && m.cpu.stop_reason==1 && m.reg(0)==0xff81ceef &&
+          m.dword(0x701c)==0xf && (m.cpu.eflags&0xc5)==0x05,
+          "protected shift side exit lost word lanes, signed result, memory, or flags");
+}
+
+void protected_word_call_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0xb8,0,4,0x34,0x12,
+                 0x66,0xff,0xd0,0xf4}); // CALL AX
+    m.put(0x400,{0xf4});
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x400 && m.cpu.stop_reason==1 && m.reg(4)==0x6ffe && m.word(0x6ffe)==0x118,
+          "protected word CALL side exit lost the destination or return address");
+}
+
 void protected_x87_unavailable(bool wait_traps) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -838,6 +869,7 @@ int main() {
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
         protected_debug_registers(); protected_bit_register_side_exit();
+        protected_shift_side_exit(); protected_word_call_side_exit();
         protected_multiply_side_exit(); protected_double_shift_side_exit();
         protected_memory_divide_side_exit(); protected_far_transfer_side_exit();
         protected_segment_stack_side_exit();
