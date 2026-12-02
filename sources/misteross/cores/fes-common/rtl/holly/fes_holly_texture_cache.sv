@@ -25,9 +25,14 @@ module fes_holly_texture_cache (
     logic [31:0] fetched_word, response_word;
     logic hit, invalidated, fill, request, lookup_complete;
 
-    assign request_index = request_address[INDEX_BITS+1:2];
-    assign write_index = write_word[INDEX_BITS+1:2];
-    assign index = active_address[INDEX_BITS+1:2];
+    // Fold word-address bits across rows so strided texture taps can coexist.
+    // For a given high tag, this XOR is a one-to-one mapping of the low bits.
+    function automatic logic [INDEX_BITS-1:0] line_index(input logic [22:2] word_addr);
+        return INDEX_BITS'(word_addr ^ (word_addr >> 5));
+    endfunction
+    assign request_index = line_index(request_address[22:2]);
+    assign write_index = line_index(write_word);
+    assign index = line_index(active_address[22:2]);
     assign invalidated = invalidate_all ||
                          (write_valid && write_word == active_address[22:2]);
     // Sample the write collision and tag together before advancing the lookup FSM.
