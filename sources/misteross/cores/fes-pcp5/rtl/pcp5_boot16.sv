@@ -325,6 +325,7 @@ module pcp5_boot16 (
     logic desc_ok;
 
     wire string_port=phase==INS_PORT || phase==OUTS_PORT;
+    wire direct_io_privilege = !cr0[0] || (!eflags[17] && cs[1:0]<=eflags[13:12]);
     assign io_port=string_port ? data_a[15:0] : op[3] ? data_b[15:0] : {8'd0,mr};
     assign io_size=string_port ? (mem_alu_byte ? 2'd0 : mem_alu_wide ? 2'd2 : 2'd1) :
                              !op[0] ? 2'd0 : wide ? 2'd2 : 2'd1;
@@ -609,7 +610,7 @@ module pcp5_boot16 (
                     if (wide) begin flags[21]=mem_rdata[21]; flags[18]=mem_rdata[18]; flags[16]=0; end // ID and AC
                 end
                 8'hf5,8'hf8,8'hf9: begin flags[0]=op==8'hf5 ? !eflags[0] : op[0]; flag_we=1; end
-                8'hfa,8'hfb: begin flags[9]=op[0]; flag_we=1; end
+                8'hfa,8'hfb: begin supported=direct_io_privilege; flags[9]=op[0]; flag_we=1; end
                 8'hfc,8'hfd: begin flags[10]=op[0]; flag_we=1; end
                 8'hac,8'had: begin
                     supported=!code32 && !cr0[0]; byte_mode=!op[0];
@@ -621,8 +622,9 @@ module pcp5_boot16 (
                     reg_we=1; write_data={data_a[31:16],((eflags[7:0]&8'hd5)|8'h02),data_a[7:0]};
                 end
                 8'he4,8'he5,8'he6,8'he7,8'hec,8'hed,8'hee,8'hef: begin
-                    // Protected port I/O requires IOPL/TSS bitmap checks.
-                    supported=!cr0[0];
+                    // Lower-privilege I/O can also be admitted by a TSS
+                    // bitmap. That path is outside this direct IOPL check.
+                    supported=direct_io_privilege;
                     if (!op[3]) length=length+1;
                     io_valid=1; io_write=op[1];
                     reg_we=!io_write; write_data=merge(data_a,io_rdata,!op[0],0,wide);

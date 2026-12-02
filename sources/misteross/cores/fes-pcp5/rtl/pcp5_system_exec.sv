@@ -44,7 +44,11 @@ module pcp5_system_exec (
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
     // U stops at that instruction. Drain older x87 status before reclaim.
-    wire system_head = (insn_count != 0 && (insn_bytes[7:0] inside {8'hfa,8'hfb,8'hcd,8'hcf})) ||
+    wire [7:0] first_opcode = insn_bytes[7:0];
+    wire [7:0] port_opcode = first_opcode==8'h66 ? insn_bytes[15:8] : first_opcode;
+    wire port_head = (insn_count >= (first_opcode==8'h66 ? 5'd2 : 5'd1)) &&
+                     (port_opcode[7:2] inside {6'h39,6'h3b});
+    wire system_head = port_head || (insn_count != 0 && (insn_bytes[7:0] inside {8'hfa,8'hfb,8'hcd,8'hcf})) ||
                        (insn_count >= 2 && insn_bytes[7:0] == 8'h0f &&
                         (insn_bytes[15:8] inside {8'h01,8'h20,8'h22}));
     logic stopped_system_head;

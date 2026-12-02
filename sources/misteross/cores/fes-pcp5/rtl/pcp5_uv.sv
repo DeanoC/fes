@@ -144,6 +144,7 @@ module pcp5_uv (
             immediate_bytes = d.byte_size ? 1 : 4;
         end else begin
             case (op)
+                8'h66: d.len = 2; // The scalar I/O side exit needs the following opcode.
                 8'h90: d.supported = 1; // NOP
                 8'hfc,8'hfd: begin // CLD / STD
                     d.supported = 1;
