@@ -260,6 +260,7 @@ module pcp5_uv (
                     read_dst = 1;
                     immediate_bytes = 1;
                 end
+                8'hf7: d.len = 2; // The scalar divide side exit needs ModR/M.
                 8'h84,8'h85,8'ha8,8'ha9: begin
                     d.op = TEST_OP;
                     d.supported = 1;
@@ -539,6 +540,7 @@ module pcp5_uv (
         end else if (redirect_valid || advance_external || scalar_gpr_we || scalar_flags_we) begin
             if (scalar_gpr_we) gpr[scalar_gpr_addr] <= scalar_gpr_data;
             if (scalar_flags_we) eflags <= scalar_flags_data;
+            else if (advance_external) eflags[16] <= 0;
             if (redirect_valid || advance_external) begin
                 pc <= redirect_pc;
                 stopped <= 0;
@@ -550,7 +552,7 @@ module pcp5_uv (
                 stop_reason <= 2;
                 if (memory_in_v) begin
                     if (u.writes_reg) gpr[ud] <= ru.value;
-                    eflags <= ru.flags;
+                    eflags <= ru.flags & ~32'h0001_0000;
                     retire_count <= 1;
                     retire_pc0 <= pc;
                     pc <= vpc;
@@ -561,7 +563,7 @@ module pcp5_uv (
                 if (u.stack_access && !(u.writes_reg && ud == 4))
                     gpr[4] <= u.store ? u_store_addr : u_store_addr + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
                 else if (paired && v.writes_reg) gpr[vd] <= rv.value;
-                eflags <= paired ? rv.flags : ru.flags;
+                eflags <= (paired ? rv.flags : ru.flags) & ~32'h0001_0000;
                 retire_count <= paired ? 2 : 1;
                 retire_pc0 <= pc;
                 retire_pc1 <= vpc;

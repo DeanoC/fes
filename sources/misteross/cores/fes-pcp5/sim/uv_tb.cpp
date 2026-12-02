@@ -23,6 +23,11 @@ static void issue_and_flags() {
     check(!prefix.cpu.stopped && prefix.cpu.pc==0, "incomplete extended opcode");
     prefix.run();
     check(prefix.cpu.pc==6, "prefix side exit");
+    Machine divide({0xf7,0xf3,0xf4});
+    divide.step(1);
+    check(!divide.cpu.stopped && !divide.cpu.retire_count, "scalar divide needs the second opcode byte");
+    divide.step(2);
+    check(divide.cpu.stopped && divide.cpu.pc==0 && !divide.cpu.retire_count, "scalar divide lost its restart address");
 }
 
 static void addressing_and_faults() {
@@ -94,14 +99,15 @@ static void writable_instruction_bytes() {
 static void external_architecture() {
     Machine m({0x40,0xf4});
     m.cpu.scalar_gpr_we=1; m.cpu.scalar_gpr_addr=0; m.cpu.scalar_gpr_data=0x12345678;
-    m.cpu.scalar_flags_we=1; m.cpu.scalar_flags_data=0x203;
+    m.cpu.scalar_flags_we=1; m.cpu.scalar_flags_data=0x10203;
     m.step();
-    check(m.cpu.pc==0 && m.cpu.retire_count==0 && m.reg(0)==0x12345678 && m.cpu.eflags==0x203,
+    check(m.cpu.pc==0 && m.cpu.retire_count==0 && m.reg(0)==0x12345678 && m.cpu.eflags==0x10203,
           "scalar write/flag port must hold the issue window");
     m.cpu.scalar_gpr_we=0; m.cpu.scalar_flags_we=0;
     m.step();
     check(m.cpu.retire_count==1 && m.reg(0)==0x12345679 && (m.cpu.eflags&0x201)==0x201,
           "integer execution must see external state, INC must preserve carry and IF");
+    check(!(m.cpu.eflags&0x10000), "successful integer retirement did not clear the resume flag");
 }
 
 static void shifts_and_memory_alu() {
