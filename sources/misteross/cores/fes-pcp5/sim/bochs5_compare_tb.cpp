@@ -93,6 +93,27 @@ struct Bench {
         check(d.status&0x20,"FNSTSW AX missed the older divide's precision flag");
         ++reordered;
     }
+    void register_store(unsigned idx, bool pop, bool source_valid, bool dest_valid) {
+        start();
+        if (source_valid)
+            seed(0,{0x8123456789abcdefull,0x3fff});
+        if (idx && dest_valid)
+            seed(idx,{0xffff000011112222ull,0x4001});
+        tick();
+        send(0xdd,0xd0+(pop?8:0)+idx);
+        status();
+    }
+    void pending_store() {
+        start();
+        seed(0,{0xc000000000000000ull,0x4000});
+        seed(3,{0x8000000000000000ull,0x3fff});
+        tick();
+        send(0xdc,0xfb); // FDIV ST(3), ST(0)
+        d.opcode=0xdd; d.modrm=0xdb; d.eval();
+        check(d.busy && !d.ready,"FSTP clobbered an older destination");
+        send(0xdd,0xdb); // FSTP ST(3)
+        status();
+    }
     void compare(uint8_t op,uint8_t modrm,X87Register a,X87Register b,unsigned mask,bool prior=false) {
         start();
         const unsigned idx=modrm&7;
@@ -133,6 +154,12 @@ int main() {
             b.compare(0xdd,0xea,values[2],values[3],mask,true);
         }
         b.older_divide();
-        std::printf("{\"status\":\"pass\",\"compare_cases\":%u,\"empty_operand_cases\":%u,\"prior_sticky_cases\":%u,\"status_waits\":%u,\"older_divide\":%u}\n",b.cases,b.empty,b.sticky,b.waits,b.reordered);
+        for (unsigned i=0;i<8;++i)
+            for (bool pop:{false,true})
+                for (bool src:{false,true})
+                    for (bool dst:{false,true})
+                        b.register_store(i,pop,src,dst);
+        b.pending_store();
+        std::printf("{\"status\":\"pass\",\"compare_cases\":%u,\"empty_operand_cases\":%u,\"prior_sticky_cases\":%u,\"status_waits\":%u,\"older_divide\":%u,\"register_stores\":65}\n",b.cases,b.empty,b.sticky,b.waits,b.reordered);
     } catch (const std::exception &e) { std::fprintf(stderr,"FAIL: %s\n",e.what()); return 1; }
 }
