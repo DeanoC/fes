@@ -70,6 +70,7 @@ struct stage {
 
 struct profile {
     struct stage select, cache_map, cache_invalidate, copy, cache_revoke, crc, video_send, audio, audio_send;
+    struct stage idle_wait;
     uint64_t start, first_valid, last_valid, first_pts, last_pts;
     uint64_t copied_bytes, sent_bytes, sequence_gaps;
     unsigned valid, sent, token_failures, crc_failures;
@@ -182,6 +183,7 @@ static void report_profile(const struct profile *p, bool discard_video, int stat
     print_stage("video_send", &p->video_send);
     print_stage("audio_service", &p->audio);
     print_stage("audio_send", &p->audio_send);
+    print_stage("idle_wait", &p->idle_wait);
     fprintf(stderr, ",\"video_crc_on_receiver\":%s,\"queue_video_drops\":%u,\"queue_audio_overflows\":%u,"
             "\"video_queue_peak\":%u,\"audio_queue_peak\":%u,\"sender_errno\":%d,"
             "\"producer_ns\":%" PRIu64 ",\"flush_ns\":%" PRIu64,
@@ -695,7 +697,10 @@ static int run(const struct video_view *view, volatile const uint32_t *audio,
                 }
             }
         }
+        uint64_t idle_started = profile ? now_ns() : 0;
         nanosleep(&pause, NULL);
+        if (profile)
+            record_stage(&profile->idle_wait, now_ns() - idle_started);
     }
     if (audio) {
         uint64_t audio_deadline = now_ns() + second / 10;
@@ -733,7 +738,8 @@ static int start_sender(struct sender *s, int cpu)
 
 static int capture(const struct video_view *view, volatile const uint32_t *audio, uint32_t *pixels,
                    const struct video_layout *layout, bool single, unsigned seconds, unsigned fps, bool source_rate, bool discard_video,
-                   bool strict, int output, int sender_cpu, bool video_crc_on_receiver, struct profile *profile)
+                   bool strict, int output, int sender_cpu, bool video_crc_on_receiver, bool capture_rt,
+                   struct profile *profile)
 {
     // Fault the destination pages before sampling the first publication.
     // A newly used queue slot must not stall acquisition on hundreds of
@@ -761,7 +767,22 @@ static int capture(const struct video_view *view, volatile const uint32_t *audio
         }
     }
     uint64_t start = profile ? now_ns() : 0;
-    result = run(view, audio, pixels, discard_video ? NULL : &s, layout, single, seconds, fps, source_rate, strict, profile);
+    // Only the pinned acquisition thread is elevated. The sender has
+    // already started under its ordinary policy on the other CPU.
+    struct sched_param realtime = {.sched_priority = 1};
+    if (capture_rt && sched_setscheduler(0, SCHED_RR | SCHED_RESET_ON_FORK, &realtime) < 0) {
+        perror("pc386 capture: set capture thread scheduling policy");
+        result = 1;
+    } else {
+        result = run(view, audio, pixels, discard_video ? NULL : &s, layout, single, seconds, fps, source_rate, strict, profile);
+    }
+    if (capture_rt) {
+        struct sched_param normal = {0};
+        if (sched_setscheduler(0, SCHED_OTHER, &normal) < 0 && result == 0) {
+            perror("pc386 capture: restore capture thread scheduling policy");
+            result = 1;
+        }
+    }
     if (profile)
         profile->producer_ns = now_ns() - start;
     if (!discard_video)
@@ -916,6 +937,7 @@ int main(int argc, char **argv)
     struct sockaddr_in destination = {.sin_family = AF_INET};
     int capture_cpu = -1, sender_cpu = -1;
     struct video_layout layout = {.width = MAX_WIDTH, .height = MAX_HEIGHT, .queue_frames = VIDEO_QUEUE};
+    bool capture_rt = false;
     unsigned seconds = 10, fps = 75;
     const char *path = "/dev/mem";
     off_t offset = window_base;
@@ -958,6 +980,8 @@ int main(int argc, char **argv)
             layout.fixed = true;
         } else if (!strcmp(argv[i], "--queue-frames") && i + 1 < argc) {
             layout.queue_frames = number(argv[++i], MAX_VIDEO_QUEUE);
+        } else if (!strcmp(argv[i], "--capture-rt")) {
+            capture_rt = true;
         } else if (!strcmp(argv[i], "--tcp-output") && !destination.sin_port && i + 2 < argc) {
             const char *address = argv[++i];
             unsigned port = number(argv[++i], 65535);
@@ -978,12 +1002,12 @@ int main(int argc, char **argv)
             break;
         }
     }
-    if (!seconds || !fps || !layout.width || !layout.height || !layout.queue_frames ||
+    if (!seconds || !fps || !layout.width || !layout.height || !layout.queue_frames || (capture_rt && capture_cpu < 0) ||
         (with_audio && (single || discard_video)) ||
         (mode != VIDEO_UNCACHED && offset == 0) || (discard_video && (destination.sin_port || sender_cpu >= 0))) {
         fputs("Usage: pc386_native_capture_reader [--single | --seconds 1..300] [--fps 1..75 | --source-rate]\n"
               "       [--audio | --discard-video] [--strict] [--profile] [--tcp-output IPV4 PORT]\n"
-              "       [--split-cpus CAPTURE_CPU SENDER_CPU]\n"
+              "       [--split-cpus CAPTURE_CPU SENDER_CPU [--capture-rt]]\n"
               "       [--video-size WIDTH HEIGHT] [--queue-frames 1..64]\n"
               "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n", stderr);
         return 2;
@@ -1043,7 +1067,7 @@ int main(int argc, char **argv)
             stats.start = now_ns();
         result = capture(&view, audio, pixels, &layout, single, seconds, fps, source_rate,
                          discard_video, strict, output, sender_cpu, destination.sin_port != 0,
-                         profiling ? &stats : NULL);
+                         capture_rt, profiling ? &stats : NULL);
         if (use_stdout && fcntl(output, F_SETFL, flags) < 0 && result == 0) {
             perror("pc386 capture: restore output flags");
             result = 1;
