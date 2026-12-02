@@ -1,0 +1,135 @@
+// Small original-instruction programs around the FreeDOS build-2046 paths.
+void dos_helpers(Oracle &ref,Memory &bus) {
+    const Bytes segments={0xb8,0,0x20,0x8e,0xd0,0xb8,0,0x10,0x8e,0xd8,0xb0,0,0x3c,1};
+    unsigned runs=0,faults=0;
+    auto run=[&](HelperCase &h) {
+        if (!h.fault && !h.stop) h.stop=h.code.size();
+        try { run_helper(ref,bus,h); }
+        catch (...) {
+            std::fprintf(stderr,"FreeDOS helper case %u stopped at expected IP %04x vector %u; final bytes",runs,h.stop,h.fault);
+            for (size_t i=h.code.size()>12 ? h.code.size()-12 : 0;i<h.code.size();++i) std::fprintf(stderr," %02x",h.code[i]);
+            std::fputc('\n',stderr); throw;
+        }
+        ++runs; faults+=bool(h.fault);
+    };
+    auto little=[](uint32_t v,unsigned n) { Bytes b; while (n--) { b.push_back(v); v>>=8; } return b; };
+    for (bool wide:{false,true}) {
+        unsigned size=wide ? 4 : 2;
+        auto prefix=[&](Bytes &b) { if (wide) b.push_back(0x66); };
+        for (bool immediate:{false,true}) for (unsigned sp:{0x700fu,65536-size,0xffffu}) {
+            HelperCase h; h.code=segments; mov32(h.code,REG_ESP,0xad2e0000|sp);
+            h.initial_memory.push_back({0x20000+sp,little(0x390,size)});
+            h.stop=h.code.size(); prefix(h.code); h.code.push_back(immediate ? 0xc2 : 0xc3);
+            if (immediate) h.code.insert(h.code.end(),{2,0}); // actual RET 2 at 8FD3:C717
+            if (sp==0xffff) h.fault=12;
+            else { h.stop=0x391; h.transfer_at=0x390; h.transfer={0x43,0xf4}; }
+            run(h);
+        }
+        if (wide) {
+            HelperCase h; h.code=segments; mov32(h.code,REG_ESP,0x7100);
+            h.initial_memory.push_back({0x27100,little(0x10007,4)});
+            h.stop=h.code.size(); h.fault=13; h.code.insert(h.code.end(),{0x66,0xc2,0xfa,0xff}); run(h);
+        }
+        for (unsigned seg:{0u,2u,3u,4u,5u}) {
+            for (unsigned offset:{0x730fu,65536-size,65535u,65535-size}) {
+                HelperCase h; h.code=segments; mov32(h.code,REG_EBX,0xa1230000|offset);
+                mov32(h.code,REG_EDX,0x503a92bc); h.stop=h.code.size();
+                h.initial_memory={{0x10000+offset,little(0xb5167342,size)},{0x10000+((offset+size)&65535),little(0x3000,2)}};
+                unsigned opcode=seg==0 ? 0xc4 : seg==3 ? 0xc5 : seg==2 ? 0xb2 : seg==4 ? 0xb4 : 0xb5;
+                prefix(h.code); if (seg!=0 && seg!=3) h.code.push_back(0x0f);
+                h.code.insert(h.code.end(),{uint8_t(opcode),0x17});
+                if (offset==65535 || offset==65535-size) h.fault=13;
+                else {
+                    h.code.insert(h.code.end(),{0x8c,uint8_t(0xc0+(seg<<3)+REG_ECX)});
+                    const unsigned pre[]={0x26,0x2e,0x36,0x3e,0x64,0x65};
+                    h.code.insert(h.code.end(),{uint8_t(pre[seg]),0xa0,0x01,0x02});
+                    h.initial_memory.push_back({0x30201,{0x5e}}); h.stop=h.code.size();
+                }
+                run(h);
+            }
+        }
+        {
+            HelperCase h; h.code=segments;
+            for (unsigned r=0;r<8;++r) mov32(h.code,r,0xa143def2u^(0x19070d25u*r));
+            for (unsigned r:{0u,1u,4u,7u}) {
+                prefix(h.code); h.code.push_back(0x90+r);
+                prefix(h.code); h.code.insert(h.code.end(),{0x87,uint8_t(0xc0+(r<<3)+REG_EAX)});
+            }
+            h.code.insert(h.code.end(),{0x86,0xe0,0x86,0xec,0x86,0xc0}); // AL/AH, AH/CH, identical
+            run(h);
+        }
+        for (unsigned sp:{0x740fu,4u,65536-size}) {
+            HelperCase h; h.code=segments; mov32(h.code,REG_ESP,0xaaa10000|sp);
+            mov32(h.code,REG_EBP,0xeeee4000); mov32(h.code,REG_EDI,0xbadf0300);
+            prefix(h.code); h.code.insert(h.code.end(),{0xff,0x73,0xf8}); // PUSH [SS:BP+DI-8]
+            prefix(h.code); h.code.insert(h.code.end(),{0x8f,0x06,0x11,0x76}); // POP [DS:7611]
+            mov32(h.code,REG_EAX,0x21abc771);
+            prefix(h.code); h.code.insert(h.code.end(),{0xff,0xf0}); // PUSH AX or EAX
+            prefix(h.code); h.code.insert(h.code.end(),{0x8f,0xc4}); // POP SP/ESP wins over increment
+            run(h);
+        }
+        for (bool pop:{false,true}) for (bool stack_fault:{false,true}) {
+            HelperCase h; h.code=segments;
+            unsigned sp=stack_fault ? (pop ? 65535 : size-1) : 0x7110;
+            mov32(h.code,REG_ESP,0xa9bd0000|sp);
+            h.stop=h.code.size(); h.fault=stack_fault ? 12 : 13;
+            prefix(h.code); h.code.insert(h.code.end(),{uint8_t(pop ? 0x8f : 0xff),uint8_t(pop ? 0x06 : 0x36),
+                                                       uint8_t(stack_fault ? 0x2f : 0xff),uint8_t(stack_fault ? 0x74 : 0xff)});
+            run(h);
+        }
+    }
+    for (unsigned cc=0;cc<16;++cc) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EBX,0x971a776f);
+        for (auto [a,b] : {std::pair<unsigned,unsigned>{0,0},{0,1},{0x80,1},{0x7f,0xff}}) {
+            h.code.insert(h.code.end(),{0xb0,uint8_t(a),0x3c,uint8_t(b),
+                0x0f,uint8_t(0x90+cc),0xc4,0x0f,uint8_t(0x90+cc),0x07,0xf8,0xf5,0xf9,0xf5});
+        }
+        run(h);
+    }
+    for (unsigned width:{1u,2u,4u}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EBX,0x2194733f); h.initial_memory={{0x1733f,{0xe2,0x8f,0x61,0x90}}};
+        for (uint8_t fn:{uint8_t(2),uint8_t(4),uint8_t(5)}) {
+            mov32(h.code,REG_EAX,0x30009283); mov32(h.code,REG_EDX,0xb9184321);
+            if (width==4) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{uint8_t(width==1 ? 0xf6 : 0xf7),uint8_t((fn<<3)|7)});
+        }
+        h.flags_mask=~uint32_t(0x4|0x10|0x40|0x80); // PF AF ZF SF undefined by MUL/IMUL
+        run(h);
+    }
+    for (bool wide:{false,true}) for (unsigned seg:{0u,0x26u,0x2eu,0x36u,0x3eu,0x64u,0x65u}) {
+        HelperCase h; h.code=segments;
+        mov32(h.code,REG_EBX,0x7895602f); mov32(h.code,REG_EBP,0x30d16040);
+        mov32(h.code,REG_ESI,0x242c0003); mov32(h.code,REG_EDI,0x41581040);
+        for (unsigned mod=0;mod<3;++mod) for (unsigned rm=0;rm<8;++rm) {
+            if (seg) h.code.push_back(seg);
+            if (wide) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{0x8d,uint8_t((mod<<6)|(REG_EAX<<3)|rm)});
+            if (mod==1) h.code.push_back(0xfc);
+            if (mod==2 || (mod==0 && rm==6)) h.code.insert(h.code.end(),{0x0f,0x60});
+        }
+        h.code.insert(h.code.end(),{0x8d,0x7b,0xfc}); // 8FD3:9C6A LEA DI,[BP+DI-4]
+        if (wide) h.code.push_back(0x66);
+        h.code.insert(h.code.end(),{0x8d,0x06,0xff,0xff});
+        // Actual effective 0xffff can be computed at either width, without a data load.
+        h.no_data_lines={0x1fff0u,0x2fff0u};
+        for (unsigned rm:{0xc0u,0xe0u,0xe7u}) {
+            if (seg) h.code.push_back(seg);
+            h.code.insert(h.code.end(),{0x84,uint8_t(rm)});
+            if (seg) h.code.push_back(seg);
+            if (wide) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{0x85,uint8_t(rm)});
+        }
+        run(h);
+    }
+    for (bool wide:{false,true}) {
+        HelperCase f; f.code=segments; f.stop=f.code.size(); f.fault=6;
+        if (wide) f.code.push_back(0x66);
+        f.code.insert(f.code.end(),{0x8d,0xc3}); run(f);
+        HelperCase u; u.code=segments; u.stop=u.code.size(); u.unsupported=true;
+        u.code.push_back(0x67); if (wide) u.code.push_back(0x66);
+        u.code.insert(u.code.end(),{0x8d,0x4c,0x98,0xf8}); run(u);
+    }
+    std::printf("{\"status\":\"pass\",\"post_banner_programs\":%u,\"precise_faults\":%u}\n",runs,faults);
+}

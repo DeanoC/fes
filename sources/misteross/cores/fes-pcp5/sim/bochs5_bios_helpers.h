@@ -7,6 +7,10 @@ struct HelperCase {
     unsigned fault=0;
     bool unsupported=false;
     unsigned stop=0;
+    std::vector<std::pair<unsigned,Bytes>> initial_memory;
+    uint32_t flags_mask=UINT32_MAX;
+    bool forbid_stack_reads=true;
+    std::vector<unsigned> no_data_lines;
 };
 
 void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
@@ -17,6 +21,8 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
     std::copy(reset.begin(),reset.end(),bus.ram.data()+0xffff0);
     std::copy(h.code.begin(),h.code.end(),bus.ram.data()+bios);
     std::copy(h.transfer.begin(),h.transfer.end(),bus.ram.data()+bios+h.transfer_at);
+    for (const auto &[address, data]:h.initial_memory)
+        std::copy(data.begin(),data.end(),bus.ram.data()+address);
     ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
     auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
     ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
@@ -30,20 +36,22 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
             if (!step.retired || !step.events.empty())
                 std::fprintf(stderr,"unexpected reference event at %08x\n",before.seg[SEG_CS].base+before.eip);
             check(step.retired && step.events.empty(),"BIOS helper retired a fault");
-            m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state(),h.flags_mask);
         }
     }
     const auto before=ref.get_state();
-    m.state(before);
+    m.state(before,h.flags_mask);
+    for (auto a:h.no_data_lines)
+        check(std::find(m.reads.begin(),m.reads.end(),a)==m.reads.end(),"effective-address-only operation read memory");
     if (m.cpu.pc!=bios+h.stop)
         std::fprintf(stderr,"expected helper stop %05x, got %08x (reason %u)\n",bios+h.stop,m.cpu.pc,m.cpu.stop_reason);
     check(m.cpu.pc==bios+h.stop && m.written.empty(),"BIOS helper terminal or memory footprint differs");
     if (h.fault) {
         auto event=ref.step();
-        check(m.cpu.stop_reason==3 && !event.retired && !event.events.empty() &&
+        check(m.cpu.stop_reason==(h.fault==6 ? 1 : 3) && !event.retired && !event.events.empty() &&
               event.events[0].kind==EventKind::Exception && event.events[0].vector==h.fault &&
               !event.events[0].writes_before,"fault class or pre-exception writes differ");
-        if (h.fault==12)
+        if (h.fault==12 && h.forbid_stack_reads)
             check(std::none_of(m.reads.begin(),m.reads.end(),[](uint32_t a) {
                     return a>=0x20000 && a<=0x30000;
                   }),"invalid register stack operand reached DDR");
