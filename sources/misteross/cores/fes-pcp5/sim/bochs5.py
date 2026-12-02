@@ -79,6 +79,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--download', action='store_true', help='fetch the pinned Bochs revision if missing')
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--scas', action='store_true', help='check real-mode SCAS, REP exits, restart and register NOT')
     group.add_argument('--movs', action='store_true', help='check real-mode MOVS, precise faults and REP interrupt restart')
     group.add_argument('--fp32', action='store_true', help='check masked FST and FSTP m32real against the Pentium')
     group.add_argument('--boot', action='store_true', help='check the reset sequencer and protected-mode transition')
@@ -102,22 +103,25 @@ def main() -> None:
     arguments = []
     verilator_options = []
     headers = []
-    if args.boot or args.fp32 or args.movs:
+    string_test = args.movs or args.scas
+    if args.boot or args.fp32 or string_test:
         common = ROOT / 'cores/fes-common/rtl/i386'
         rtl = [*(common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')),
                *rtl, HERE.parent/'rtl/pcp5_fp.sv', HERE.parent/'rtl/pcp5_exec.sv']
     if args.fp32:
         test, top, label = HERE/'bochs5_fp32_tb.cpp', 'pcp5_exec', 'bochs5-fp32'
-    if args.boot or args.movs:
+    if args.boot or string_test:
         rtl.extend(HERE.parent/'rtl'/name for name in ('pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
                                                        'pcp5_cached_exec.sv', 'pcp5_at_memory.sv', 'pcp5_at_cpu.sv'))
-    if args.movs:
+    if string_test:
         pic = ROOT/'cores/fes-common/vendor/kf8259'
         verilator_options = ['-I' + str(pic)]
         headers = sorted(pic.glob('*.svh'))
         rtl.extend([ROOT/'cores/fes-pc386/sim/pc386.vlt', ROOT/'cores/fes-pc386/rtl/pc386_io.sv',
                     ROOT/'cores/fes-pc386/rtl/pc386_pic.sv', *sorted(pic.glob('*.sv')), HERE/'at_irq_probe.sv'])
-        test, top, label = HERE/'bochs5_movs_tb.cpp', 'at_irq_probe', 'bochs5-movs'
+        test, top = HERE/'bochs5_strings_tb.cpp', 'at_irq_probe'
+        label = 'bochs5-scas' if args.scas else 'bochs5-movs'
+        arguments = ['scas' if args.scas else 'movs']
     if args.boot:
         from scripts import build_pc386_firmware as firmware
         rom = args.bios if args.bios else firmware.images(args.download, args.jobs)['bios']
@@ -153,7 +157,7 @@ def main() -> None:
     if args.boot:
         receipt['bios_sha256'] = digest(rom)
         receipt['vgabios_sha256'] = digest(vga)
-    elif not (args.fp32 or args.movs):
+    elif not (args.fp32 or string_test):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
     (sim / (label + '.json')).write_text(json.dumps(receipt, indent=2) + '\n')
 
