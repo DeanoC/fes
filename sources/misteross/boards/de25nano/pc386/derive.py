@@ -263,7 +263,7 @@ READ_CACHE_WIRES = b"""    wire [27:0] ram_address;
 
 """
 READ_CACHE_PORT = b"""
-    fes_i486dx_read_cache #(.MAX_BURST(2)) read_cache (
+    fes_i486dx_read_cache #(.INDEX_BITS(12), .MAX_BURST(2)) read_cache (
         .clk(clk), .reset(p0_reset), .invalidate(cpu_reset || flush_done),
         .address(ram_address), .burstcount(ram_burstcount), .read(ram_read), .write(ram_write),
         .writedata(ram_writedata), .byteenable(ram_byteenable), .waitrequest(ram_waitrequest),
