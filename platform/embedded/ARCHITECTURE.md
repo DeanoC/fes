@@ -85,8 +85,9 @@ flowchart LR
     Bridges["CPUHooks +\nFirmwareBridges"]
   end
 
-  subgraph Storage["Storage & Packages"]
+  subgraph Storage["Storage, Packages & OTA"]
     PkgStore["packagestore.Store\n(retain, link, install, prefs)"]
+    OTA["ota.Manager\n(opt-in A/B slots,\nFES/OTA/*)"]
     FS["storagepolicy / fat.Volume\n(FAT32 + CoW ReplaceFile,\nRemoveFile, swappable SD)"]
     Cache["block.Cache\n(LRU write-through)"]
     SDCtrl["sdcontrol.Session\n(EL3 SD lease)"]
@@ -99,7 +100,9 @@ flowchart LR
     HID["input/usbhub + controllers\n+ bt (HCI/L2CAP/HIDP)"]
     Comp["computer\n(fes.computer GP mailbox)"]
     Scan["scanout\n(8 MiB 2-slot DDR menu)"]
-    Net["network.Interface\n(lneto + DHCP/DNS/SNTP)"]
+    HDMI["i2c + adv7513\n(opt-in HDMIController,\nEDID + 500ms HPD poll)"]
+    Agent["agentapi.Service + mdns\n(opt-in targethttp, /v1/ota*,\n/v1/diagnostics, FATPackageStore)"]
+    Net["network.Interface\n(lneto + DHCP/DNS +\nperiodic SNTPSyncer)"]
     XGMAC["xgmac.Device\n(opt-in / dormant on Nano)"]
   end
 
@@ -121,6 +124,7 @@ flowchart LR
   Service --> PkgStore
   Service --> Comp
   Service --> Scan
+  Service -. "opt-in\n(hdmi_i2c)" .-> HDMI
   Service -. "opt-in" .-> Net
 
   Loader --> Bridges
@@ -128,12 +132,17 @@ flowchart LR
   Bridges -->|"0xc2000301"| EL3
 
   PkgStore --> FS --> Cache --> SDCtrl --> SDHCI
+  OTA -. "opt-in writable plan" .-> FS
   SDCtrl -->|"0xc2000302"| EL3
 
   InputPlat --> USBCtrl --> DWC2
   DWC2 --> HID
   USBCtrl -->|"0xc2000303"| EL3
 
+  Agent -. "opt-in\n(network profile)" .-> Net
+  Agent -. "opt-in\n(writable plan)" .-> OTA
+  Agent -. "opt-in\n(writable plan)" .-> FS
+  Agent -. "diagnostics" .-> HDMI
   Net --> XGMAC
   XGMAC -->|"0xc2000305"| EL3
 
@@ -149,13 +158,13 @@ flowchart LR
 | UI & software renderer | `FogCast/ui/tenfoot`, `ui/gfx` | `http.RoundTripper`, `tenfoot.Platform`, `PreferenceStore` | `cmd/fpgaload`, `cmd/tenfoot` |
 | Platform decorators | `nativefabric` (`ProgramMenuPlatform`, `ProgramInputPlatform`, `ProgramMultiInputPlatform`, `ProgramSerialPlatform`) | `ProgramService`, `ProgramBackend`, `usbcontrol`, `input/usbhub`, `input/controllers`, `serial`, `scanout` | `tenfoot.RunPlatform` |
 | Session actor & API | `nativefabric` (`ProgramBackend`, `ProgramService`, `ProgramLoader`) | `packagestore.Store`, `ConfigurationTransfer`, `FirmwareBridges`, `computer`, `scanout`, `network` | `tenfoot.Client`, `Program*Platform` |
-| Package, media & OTA store | `packagestore`, `ota` | `FogCast/corepackage`, `storagepolicy`, `fat.Volume`, `sdcontrol.Session` | `nativefabric` (`ProgramService`, `ReadProgramStartup`), `agentapi` (QEMU `cmd/tenfoot`) |
-| FAT32 & block stack | `storagepolicy` (incl. swappable SD appliance mode) → `fat` → `block` → `sdcontrol` → `sdhci` | `dmaops` (ADMA2), `gic`, EL3 SMC `0xc2000302` | `packagestore`, `ota`, `cmd/fpgaload` |
+| Package, media & OTA store | `packagestore`, `ota`, `agentapi.OpenFATPackageStore` | `FogCast/corepackage`, `storagepolicy`, `fat.Volume`, `sdcontrol.Session` | `nativefabric` (`ProgramService`, `ReadProgramStartup`), `agentapi` (opt-in in `cmd/tenfoot` and `cmd/fpgaload` with explicit writable storage plan) |
+| FAT32 & block stack | `storagepolicy` (incl. swappable SD appliance mode) → `fat` → `block` → `sdcontrol` → `sdhci` | `dmaops` (ADMA2), `gic`, EL3 SMC `0xc2000302` | `packagestore`, `ota`, `agentapi`, `cmd/fpgaload` |
 | FPGA config & bridges | `nativefabric` (`ConfigurationTransfer`, `FirmwareBridges`, `CPUHooks`) | `board/arm64map`, EL3 SMC `0xc2000301` | `ProgramService`, `ProgramLoader` |
 | Core mailbox & display | `computer`, `scanout` | `CPUHooks` (Avalon CSRs), `dmaops` / pinned DDR menu slots | `ProgramService`, `MenuSession` |
 | HDMI TX & I2C | `adv7513` (HDMI TX, 720p60/audio bring-up, EDID 1.4/CEA-861, hotplug `HDMIController`) → `i2c` (`DW_apb_i2c`) | Agilex 5 HPS I2C MMIO (`0x10c02800..0x10c02c00`), `PER1MODRST` reset release | `board/de25nano.OpenI2C`/`OpenHDMI`, `board.OpenHDMI`, `agentapi` `/v1/diagnostics`, opt-in `cmd/tenfoot`, `cmd/fpgaload`, `cmd/display` |
 | USB & Bluetooth input | `usbcontrol` → `dwc2` (Nano) / `usb` (QEMU) → `input/usbhub` + `input/controllers` (DualSense, DS4, XInput, Xbox GIP, Switch Pro, generic HID) + `bt` (`hci`/`l2cap`/`hidp`, e.g. RTL8761BU) | `gic`, EL3 SMC `0xc2000303` | `cmd/fpgaload`, `ProgramInputPlatform`, `ProgramMultiInputPlatform`, `ProgramKeyboard` |
-| Networking & target API | `agentapi` (`FogCast/targethttp`, `/v1/ota*`, `/v1/diagnostics` telemetry for `block.Metrics`/`wdt.Supervisor`/`rtc.Clock`/`gic.Controller`/`adv7513`) + `mdns` (RFC 6762/6763 `_fogcast._tcp`) + `network` (`lneto`, `HTTPServer`/`HTTPClient`, DHCPv4/DNSv4/SNTP) → `xgmac` (Nano) / VirtIO (QEMU) | `dmaops`, `gic`, EL3 SMC `0xc2000305`, `ota.Manager` | `cmd/tenfoot` (QEMU opt-in `agent_port`/`agent_mdns`/`agent_ota`), `cmd/network`, opt-in `cmd/fpgaload` (dormant on shipped SD profiles) |
+| Networking & target API | `agentapi` (`FogCast/targethttp`, `/v1/ota*`, `FATPackageStore`, `/v1/diagnostics` telemetry for `block.Metrics`/`wdt.Supervisor`/`rtc.Clock`/`gic.Controller`/`adv7513`/`SNTPSyncer`) + `mdns` (RFC 6762/6763 `_fogcast._tcp`) + `network` (`lneto`, `HTTPServer`/`HTTPClient`, DHCPv4/DNSv4, periodic `SNTPSyncer`) → `xgmac` (Nano) / VirtIO (QEMU) | `dmaops`, `gic`, EL3 SMC `0xc2000305`, `ota.Manager` | `cmd/tenfoot` (QEMU opt-in `agent_port`/`agent_mdns`/`agent_ota`), `cmd/network`, opt-in `cmd/fpgaload` (dormant on shipped SD profiles) |
 | Board & core services | `board` (`de25nano` / `qemuvirt`), `arm64map`, `gic`, `dmaops`, `fpgairq`, `wdt`, `rtc`, `psci`, `serial` | ARMv8 sysregs, GIC-600/GICv3, MMIO, EL3 PSCI/SMCs | All packages above |
 
 ---
@@ -163,9 +172,11 @@ flowchart LR
 ## 3. Core Launch, Play, and Return Flow
 
 On DE25-Nano, **SD storage and an active FPGA core are mutually exclusive**
-under the current closed-bridge containment model: SD is open while reading
+under the default closed-bridge containment model: SD is open while reading
 packages or checkpointing settings, then closed before SDM reconfiguration and
-reopened only after verified FPGA master drain and return.
+reopened only after verified FPGA master drain and return. (An opt-in shared
+concurrent SD, FPGA, and Ethernet lease mode also exists in EL3 `nano_sd.c` /
+`nano_mac.c` and `nativefabric`, `#2374`.)
 
 ```mermaid
 sequenceDiagram
@@ -247,11 +258,11 @@ flowchart LR
 | --- | --- | --- |
 | Primary app | `cmd/tenfoot` | `cmd/fpgaload` (with `-tags de25tenfootserial`) |
 | Boot memory map | Fixed `virt` layout (`0x40000000` Go RAM, `0x50000000` DMA) | Generated from schema-8 JSON profile (disjoint Go RAM + reserved regions) |
-| Storage & OTA | VirtIO block + `fat` + opt-in `ota.Manager` (`FES/OTA/*`) | Owned Cadence SDHCI (`0x10808000`) + `sdcontrol` + `block.Cache` + `storagepolicy` (incl. swappable SD mode) + `fat` |
+| Storage & OTA | VirtIO block + `fat` + opt-in `ota.Manager` (`FES/OTA/*`) | Owned Cadence SDHCI (`0x10808000`) + `sdcontrol` + `block.Cache` + `storagepolicy` (incl. swappable SD mode) + `fat` + opt-in `ota.Manager` & `FATPackageStore` (writable plan) |
 | USB & BT input | xHCI (`usb/`) | Owned DWC2 PIO (`0x10b00000`) via `usbcontrol` + `dwc2` (single or 16-ch `MultiHost`) + `input/usbhub` + `input/controllers` + `bt/` |
-| Display & HDMI TX | `ramfb` framebuffer | 8 MiB two-slot DDR `scanout` through paired MENU FPGA shell; standalone `i2c` + `adv7513` driver packages for HDMI TX/EDID |
+| Display & HDMI TX | `ramfb` framebuffer | 8 MiB two-slot DDR `scanout` through paired MENU FPGA shell; opt-in `de25nano.OpenHDMI` (`i2c` + `adv7513.HDMIController`, gated on `hdmi_i2c` profile) |
 | FPGA lifecycle | `modelbackend` + `fabricmodel` (software model) | `nativefabric` + `computer` + EL3 BL31 SMCs (`firmware/`) |
-| Network & target API | VirtIO-net + `network` (`lneto`, `HTTPServer`, DHCPv4/DNSv4/SNTP) + opt-in `agentapi` (`targethttp`, `/v1/ota*`) & `mdns` | `xgmac` + `network` (disabled/dormant in default Nano SD profile) |
+| Network & target API | VirtIO-net + `network` (`lneto`, `HTTPServer`, DHCPv4/DNSv4/SNTP) + opt-in `agentapi` (`targethttp`, `/v1/ota*`) & `mdns` | `xgmac` + `network` (periodic `SNTPSyncer`) + opt-in `agentapi`/`mdns` in `cmd/fpgaload` (disabled/dormant in default Nano SD profile) |
 | Watchdog / RTC | PL031 RTC (`rtc/`) | DesignWare APB `L4WD0`/`L4WD1` (`wdt/`), optional SNTP wall clock |
 
 ---
