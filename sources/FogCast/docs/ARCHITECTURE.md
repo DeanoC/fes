@@ -5209,10 +5209,13 @@ and `POST /v1/core-packages/prune`, with typed wrappers on
 `corecatalog` defines the signed Catalog v2 manifest (`IndexV2`, `CoreV2`,
 `RoomV2`, `ThemeV2`, `SoftwareV2`) verified by Ed25519 signature
 (`VerifyIndexV2`). `RemoteClient` enforces `idx.Channel == src.Channel`,
-isolates cached manifests per `sources/<source_id>/<channel>`, and checks full
-`CoreV2` metadata (`PackageID`, core ID, version, system, platform,
-programming profile, ABI, and required interfaces) on downloaded `.fcore`
-archives alongside SHA-256 and byte-size checks on every blob. `WrapMiSTerRBF`
+isolates cached manifests per `sources/<source_id>/<channel>`, and checks
+`CoreV2` metadata (`PackageID`, core ID, version, platform, programming
+profile, ABI, required interfaces, and `system` when present in the archive;
+when a sealed `.fcore` omits `core.system` per runtime admission, Catalog v2
+supplies `system` and `RemoteClient` enforces `d.Core.System == entry.System`
+only if non-empty) on downloaded `.fcore` archives alongside SHA-256 and
+byte-size checks on every blob. `WrapMiSTerRBF`
 and `MatchLocalRBF` wrap verified MiSTer `.rbf` files into Format-2 `.fcore`
 archives for install into the durable package store. Tenfoot presents catalog
 origin and standing claims only when their configured source is marked
@@ -5228,7 +5231,9 @@ files.
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
 file creation unless `--force` is set) to inspect and validate `.fcore`
-archives plus companion `video_parts` (`AdmitFactoryVideoPart`), verify
+archives (accepting `.fcore` manifests that omit `core.system` when the
+publisher spec declares `system`) plus companion `video_parts`
+(`AdmitFactoryVideoPart`), verify
 `mister-rbf-recipe` `.rbf` hashes via `WrapMiSTerRBF`, export/validate room
 packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
 preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
