@@ -47,10 +47,12 @@ module fes_sh4_icache (
     logic [15:0] valid_bank_bits;
     logic [3:0] valid_bank_select;
     logic line_valid_q, use_cache;
+    logic valid_write, valid_value;
+    logic [7:0] valid_index;
     logic [2:0] fill_word;
     logic start_lookup, start_ram_read, fill, last_fill;
 
-    assign start_lookup = state == LOOKUP && !array_request && lookup && !lookup_pc[0] && !flush;
+    assign start_lookup = state == LOOKUP && !array_request && lookup && !lookup_pc[0];
     assign array_ready = state == LOOKUP && !flush;
     assign array_complete = state == ARRAY_DONE;
     assign start_array = array_request && array_ready;
@@ -83,6 +85,19 @@ module fes_sh4_icache (
             words[ram_write_addr] <= array_word_write ? array_wdata : response_data;
         if (last_fill || array_tag_write)
             tags[tag_write_addr] <= array_tag_write ? array_wdata[28:10] : pc[28:10];
+
+        // A flush may discard these lookup inputs without using them.
+        if (start_lookup) begin
+            pc <= lookup_pc[31:1];
+            index <= lookup_index;
+            use_cache <= cacheable;
+        end
+        // A miss or flush cannot publish the candidate word. Every later
+        // transition to PRESENT has captured its own word.
+        if (state == CHECK)
+            requested_word <= word_q;
+        else if (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2]))
+            requested_word <= response_data;
     end
 
     // Read one bit from each bank alongside the M20K lookup. Select the
@@ -95,16 +110,26 @@ module fes_sh4_icache (
         end
     end
 
+    // Apply the cache's local validity write during the following state
+    // (REQUEST, PRESENT or ARRAY_DONE), before the next possible lookup.
+    // This keeps immediate flush qualification out of the 256-bit write fanout.
+    // A newer external invalidation wins if it overlaps the pending write.
     always_ff @(posedge clk) begin
+        if (reset || invalidate_all)
+            valid_lines <= '0;
+        else begin
+            if (valid_write)
+                valid_lines[valid_index] <= valid_value;
+            if (invalidate)
+                valid_lines[invalidate_index] <= 1'b0;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        valid_write <= 1'b0;
         if (reset) begin
             state <= LOOKUP;
-            valid_lines <= '0;
         end else begin
-            if (invalidate_all)
-                valid_lines <= '0;
-            else if (invalidate)
-                valid_lines[invalidate_index] <= 1'b0;
-
             if (flush) begin
                 // Once the arbiter has accepted a read it must complete it.
                 // Drain its response without changing the cache or issuing it.
@@ -117,29 +142,28 @@ module fes_sh4_icache (
                     LOOKUP: if (start_array)
                         state <= ARRAY_ACCESS;
                     else if (start_lookup) begin
-                        pc <= lookup_pc[31:1];
-                        index <= lookup_index;
-                        use_cache <= cacheable;
                         fill_word <= 3'd0;
                         state <= cacheable ? CHECK : REQUEST;
                     end
                     CHECK: begin
                         if (line_valid_q && tag_q == pc[28:10]) begin
-                            requested_word <= word_q;
                             state <= PRESENT;
                         end else begin
-                            valid_lines[index] <= 1'b0;
+                            valid_write <= 1'b1;
+                            valid_index <= index;
+                            valid_value <= 1'b0;
                             state <= REQUEST;
                         end
                     end
                     REQUEST: if (read_ready)
                         state <= REPLY;
                     REPLY: if (response_valid) begin
-                        if (!use_cache || fill_word == pc[4:2])
-                            requested_word <= response_data;
                         if (!use_cache || last_fill) begin
-                            if (last_fill)
-                                valid_lines[index] <= 1'b1;
+                            if (last_fill) begin
+                                valid_write <= 1'b1;
+                                valid_index <= index;
+                                valid_value <= 1'b1;
+                            end
                             state <= PRESENT;
                         end else begin
                             fill_word <= fill_word + 3'd1;
@@ -148,8 +172,11 @@ module fes_sh4_icache (
                     end
                     ARRAY_ACCESS: begin
                         if (array_update && !array_data &&
-                            (!array_assoc || (line_valid_q && tag_q == array_wdata[28:10])))
-                            valid_lines[array_address[12:5]] <= array_wdata[0];
+                            (!array_assoc || (line_valid_q && tag_q == array_wdata[28:10]))) begin
+                            valid_write <= 1'b1;
+                            valid_index <= array_address[12:5];
+                            valid_value <= array_wdata[0];
+                        end
                         state <= ARRAY_DONE;
                     end
                     ARRAY_DONE: state <= LOOKUP;

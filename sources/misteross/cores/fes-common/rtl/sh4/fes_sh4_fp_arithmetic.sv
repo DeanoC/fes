@@ -27,7 +27,8 @@ module fes_sh4_fp_arithmetic (
         COLUMN_4, PRODUCT_NORMALIZE, DIVIDE_PREP, ROOT_PREP,
         DIGIT_TEST, DIGIT_NEXT, DIGIT_RESULT,
         CONVERT, COMPARE, INTEGER_FINE, INTEGER_RESULT,
-        MAC_CLASSIFY, MAC_PRODUCT, MAC_ORDER, MAC_ALIGN, RECIPROCAL_PREP
+        MAC_CLASSIFY, MAC_PRODUCT, MAC_ORDER, MAC_ALIGN, RECIPROCAL_PREP,
+        NORMALIZE_SHIFT
     } state_t;
     state_t state;
     localparam logic [2:0] ARITHMETIC = 0, CMP_EQ = 1, CMP_GT = 2, FROM_INT = 3,
@@ -55,6 +56,8 @@ module fes_sh4_fp_arithmetic (
     logic b_larger, negative, subtract_magnitude;
     logic [5:0] distance;
     logic [10:0] exp_result;
+    logic [3:0] normalize_shift;
+    logic normalize_more;
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
     logic [53:0] product_a, product_b;
@@ -569,10 +572,20 @@ module fes_sh4_fp_arithmetic (
                 end
             end
             NORMALIZE: begin
-                norm_sig <= norm_sig << left_count;
-                exp_result <= exp_result - {7'b0, left_count};
-                if (leading != 8 || exp_result <= 8)
+                // Bypass a zero shift. Otherwise register the exponent-clamped
+                // count before driving the wide shifter and exponent subtractor.
+                if (norm_sig[55] || exp_result == 1)
                     state <= ROUND;
+                else begin
+                    normalize_shift <= left_count;
+                    normalize_more <= leading == 8 && exp_result > 8;
+                    state <= NORMALIZE_SHIFT;
+                end
+            end
+            NORMALIZE_SHIFT: begin
+                norm_sig <= norm_sig << normalize_shift;
+                exp_result <= exp_result - {7'b0, normalize_shift};
+                state <= normalize_more ? NORMALIZE : ROUND;
             end
             ROUND: begin
                 rounded <= (result_wide ? {1'b0, norm_sig[55:3]} : {30'b0, norm_sig[55:32]}) +
