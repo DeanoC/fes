@@ -55,6 +55,9 @@ module pcp5_exec (
     wire fp_active = complete_fp && !reset && !redirect_valid && !uv_stopped && !fp_fault;
     wire fp_request = fp_active && supported && ready;
     wire fp_handshake = fp_request && (fp_be == 0 || (mem_ready && !mem_fault));
+    // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
+    // x87 unit drains older status updates before accepting FNSTSW AX.
+    wire store_ax = fp_request && opcode == 8'hdf && modrm == 8'he0;
     assign stopped = uv_stopped || fp_fault || (fp_active && !supported && !fp_busy);
     assign stop_reason = uv_stopped ? uv_reason : fp_fault ? 2'd2 : stopped ? 2'd1 : 2'd0;
 
@@ -74,8 +77,10 @@ module pcp5_exec (
     end
 
     pcp5_uv integer_pipes (
-        .clk, .reset, .pair_enable, .scalar_gpr_we, .scalar_flags_we, .scalar_gpr_addr,
-        .scalar_gpr_data, .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
+        .clk, .reset, .pair_enable, .scalar_gpr_we(scalar_gpr_we || store_ax), .scalar_flags_we,
+        .scalar_gpr_addr(store_ax ? 3'd0 : scalar_gpr_addr),
+        .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
+        .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
         .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
         .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
