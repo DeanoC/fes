@@ -295,6 +295,77 @@ void client_near_control(Oracle &ref,Memory &bus,bool wide,bool big_stack,NearCl
     run_helper(ref,bus,h);
 }
 
+enum class ClientFrame { PushByte, PushImmediate, Leave, SplitPush, SplitLeave,
+                         PushLimit, LeaveLimit, WordStackWrap, LeaveWrap };
+
+// The original CRT uses a bounded SS with base 10000000 and limit 0011FFFF.
+void client_frame(Oracle &ref,Memory &bus,bool wide,bool big,ClientFrame form,bool captured) {
+    const bool leave=form==ClientFrame::Leave || form==ClientFrame::SplitLeave || form==ClientFrame::LeaveLimit || form==ClientFrame::LeaveWrap;
+    const bool page=form==ClientFrame::SplitPush || form==ClientFrame::SplitLeave;
+    const bool limit=form==ClientFrame::PushLimit || form==ClientFrame::LeaveLimit;
+    const bool wrap=form==ClientFrame::WordStackWrap || form==ClientFrame::LeaveWrap;
+    const unsigned width=wide ? 4 : 2;
+    const unsigned offset=captured ? (leave ? 0x11b2dc : 0x11b308) :
+                          page ? 0xfff : wrap ? 0xffff : big ? 0x10770 : 0x770;
+    const unsigned base=captured ? 0x10000000 : 0x20000;
+    const unsigned esp=captured ? (leave ? 0x11b2d4 : 0x11b30c) :
+                       (big ? 0 : 0x3acb0000) | (leave ? 0x740 : (offset+width)&(big ? ~0u : 0xffffu));
+    const unsigned ebp=(big ? 0 : 0x507d0000) | offset;
+    const unsigned eip=captured ? (leave ? 0x5231a : form==ClientFrame::PushByte ? 0x4d41f : 0x4d440) : 0x10a8;
+    const unsigned destination=captured ? 0x38000+(offset&0xfff) : base+offset;
+    auto h=client_stack_fixture(base,limit ? offset+width-2 : captured ? 0x11ffff : 0x1ffff,big,esp);
+    auto put=[&](unsigned a,Bytes bytes){h.initial_memory.push_back({a,bytes});};
+    auto dword=[&](unsigned a,uint32_t n){put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    if (captured) {
+        // CS32 code and the relocated stack occupy different physical pages.
+        dword(0xb000+4*(eip>>12),0x34067);
+        dword(0xb000+4*(offset>>12),0x38067);
+        put(0x50a0,{0x1f,1,0,0,0,0x9b,0xc0,0x10}); // CS=A4
+        put(0x50a8,{0x1f,1,0,0,0,0x93,0xc0,0x10}); // SS=DS=AC, page-granular limit 11FFFF
+    }
+    Bytes setup;
+    if (captured) setup={0xb8,0xac,0,0x8e,0xd0};
+    mov32(setup,REG_EBP,ebp);
+    h.transfer.insert(h.transfer.end()-8,setup.begin(),setup.end());
+    for (unsigned i=0;i<4;++i) h.transfer[h.transfer.size()-6+i]=uint8_t(eip>>(8*i));
+    dword(destination,leave ? (captured ? 0x0011b304 : 0x579bc0de) : 0xace04e3f);
+    Bytes insn;
+    if (!wide) insn.push_back(0x66);
+    if (leave) insn.push_back(0xc9);
+    else if (form==ClientFrame::PushByte) insn.insert(insn.end(),{0x6a,uint8_t(captured ? 1 : 0x80)});
+    else {
+        insn.push_back(0x68);
+        const uint32_t imm=captured ? 0x00ffffff : 0x894eec10;
+        for (unsigned i=0;i<width;++i) insn.push_back(uint8_t(imm>>(8*i)));
+    }
+    insn.insert(insn.end(),{0xea,0,8,0,0,8,0});
+    put(0x34000+(eip&0xfff),insn); h.stop=0x800;
+    if (page) dword(0xa000+4*0x21,0); // first byte can translate, second page is absent
+    if (page || limit) {
+        if (leave) {
+            h.delivered_vector=page ? 14 : 12; h.handler_linear=bios+0x800;
+            if (page) {h.page_fault_ip=eip; h.fault_address=base+0x1000;}
+        } else {
+            // This stack cannot accept an exception frame; compare the first fault.
+            h.code.erase(h.code.begin()+5,h.code.begin()+10);
+            put(0x40,Bytes(8,0)); put(0x68,Bytes(16,0));
+            h.fault=page ? 14 : 12; h.page_error=page ? 2 : 0;
+            h.stop=0x10000000+eip-bios; h.undelivered_write_bytes=0;
+        }
+    }
+    run_helper(ref,bus,h);
+    if (captured) {
+        const auto state=ref.get_state();
+        if (leave) check(state.gpr[REG_ESP]==0x11b2e0 && state.gpr[REG_EBP]==0x11b304,"original Quake LEAVE frame");
+        else {
+            uint32_t word=0;
+            for (unsigned i=0;i<4;++i) word|=uint32_t(bus.ram[destination+i])<<(8*i);
+            check(state.gpr[REG_ESP]==0x11b308 && word==(form==ClientFrame::PushByte ? 1u : 0xffffffu),
+                  "original Quake immediate-push frame");
+        }
+    }
+}
+
 enum class FarCall { Thunk, SourcePage, SourceLimit, NotPresent, BadSelector, TargetLimit, StackLimit,
                      FirstSlotPage, SecondSlotPage, DescriptorWrite, TypePriority, CallGate, DescriptorAlias };
 
@@ -1065,6 +1136,19 @@ void mode_controls(Oracle &ref,Memory &bus) {
             try { client_near_control(ref,bus,wide,big,form); }
             catch (...) { std::fprintf(stderr,"client near wide=%d big=%d form=%d\n",int(wide),int(big),int(form)); throw; }
         }
+    unsigned frames=0;
+    for (bool wide:{false,true}) for (bool big:{false,true})
+        for (ClientFrame form:{ClientFrame::PushByte,ClientFrame::PushImmediate,ClientFrame::Leave,
+                ClientFrame::SplitPush,ClientFrame::SplitLeave,ClientFrame::PushLimit,
+                ClientFrame::LeaveLimit,ClientFrame::WordStackWrap,ClientFrame::LeaveWrap}) {
+            if ((form==ClientFrame::WordStackWrap || form==ClientFrame::LeaveWrap) && big) continue;
+            try { client_frame(ref,bus,wide,big,form,false); }
+            catch (...) { std::fprintf(stderr,"client frame wide=%d big=%d form=%d\n",int(wide),int(big),int(form)); throw; }
+            ++frames;
+        }
+    for (ClientFrame form:{ClientFrame::PushByte,ClientFrame::PushImmediate,ClientFrame::Leave}) {
+        client_frame(ref,bus,true,true,form,true); ++frames;
+    }
     for (bool wide:{false,true}) for (FarCall form:{FarCall::Thunk,FarCall::SourcePage,FarCall::SourceLimit,
             FarCall::NotPresent,FarCall::BadSelector,FarCall::TargetLimit,FarCall::StackLimit,FarCall::FirstSlotPage,
             FarCall::SecondSlotPage,FarCall::DescriptorWrite,FarCall::TypePriority,FarCall::CallGate,FarCall::DescriptorAlias}) {
@@ -1079,5 +1163,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_far_calls\":26,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"double_shift_retirements\":%u}\n",frames,double_shifts);
 }

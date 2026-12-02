@@ -329,6 +329,7 @@ module pcp5_boot16 (
     wire near_ret=op==8'hc2 || op==8'hc3;
     wire protected_relative=cr0[0] && code32 && (op==8'he8 || op==8'he9 || op==8'heb);
     wire stack_frame=op==8'hc8 || op==8'hc9;
+    wire protected_leave=cr0[0] && code32 && op==8'hc9;
     logic allocating_frame;
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
     wire [15:0] frame_slot=op[0] ? data_a[15:0] : data_b[15:0]-frame_bytes;
@@ -338,7 +339,7 @@ module pcp5_boot16 (
     wire wide = code32 ^ prefix;
     wire [31:0] stack_write_offset=stack_offset(data_a-(pref32 ? 32'd4 : 32'd2));
     wire flags_stack=op==8'h9c || op==8'h9d;
-    wire direct_stack_access=phase==RUN && (seg_stack || register_stack || flags_stack || op==8'he8);
+    wire direct_stack_access=phase==RUN && (seg_stack || register_stack || flags_stack || protected_leave || op==8'he8);
     wire protected_return_read=phase==PM_RET_CS || phase==PM_RET_IP;
     wire protected_call_write=phase==PM_CALL_CS || phase==PM_CALL_IP;
     wire staged_stack_access=protected_call_write || protected_return_read || phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call) ||
@@ -725,10 +726,10 @@ module pcp5_boot16 (
                 supported=!code32 && addr_mr[7:6]!=3;
                 length=length+(ext_ptr ? 2 : 1)+5'(disp_len);
             end else if (stack_frame) begin
-                supported=!code32 && !cr0[0] && (op[0] || bytes[28:24]==0);
+                supported=protected_leave || (!code32 && !cr0[0] && (op[0] || bytes[28:24]==0));
                 length=length+(op[0] ? 0 : 3);
                 mem_valid=1; mem_write=!op[0]; mem_be=wide ? 15 : 3;
-                mem_addr=ss_base+{16'd0,frame_slot}; mem_wdata=data_a;
+                mem_addr=ss_base+(op[0] ? stack_offset(data_a) : {16'd0,frame_slot}); mem_wdata=data_a;
             end else if (ext_move) begin
                 supported=cr0[0] || !code32; byte_mode=!mr[0];
                 length=length+2+5'(modrm_extra);
@@ -866,7 +867,7 @@ module pcp5_boot16 (
                     if (!cr0[0] && wanted_target>32'hffff) supported=0;
                 end
                 8'h68,8'h6a: begin
-                    supported=!code32;
+                    supported=cr0[0] || !code32;
                     length=length+(op==8'h6a ? 1 : wide ? 4 : 2);
                 end
                 8'h9a,8'hca,8'hcb: begin
@@ -1185,7 +1186,7 @@ module pcp5_boot16 (
         XCHG_WRITE: begin
             reg_we=1; write_reg=reg_a; write_data=merge(data_a,saved,mem_alu_byte,exchange_high,pref32);
         end
-        FRAME_SP: begin reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]}; end
+        FRAME_SP: begin reg_we=1; write_reg=4; write_data=stack_pointer(data_a,stack_cursor); end
         FRAME_BP: begin reg_we=1; write_reg=5; write_data=merge(data_a,saved,0,0,pref32); end
         POP_MEM_READ: begin
             mem_valid=1; mem_addr=ss_base+stack_offset(data_a); mem_be=pref32 ? 15 : 3;
@@ -1384,7 +1385,7 @@ module pcp5_boot16 (
         if (phase==RET_NEAR && (cr0[0] ? !target_in_cs : target_ip[31:16]!=0)) range_error=1;
         if (phase==PTR_EA && !mem_checked && ptr_selector_offset==16'hffff) range_error=1;
         if (phase==PTR_OFFSET && !mem_checked && {1'b0,mem_alu_disp}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
-        if (phase==RUN && stack_frame && supported && {1'b0,frame_slot}+{1'b0,frame_bytes}>17'h10000) range_error=1;
+        if (phase==RUN && stack_frame && !protected_leave && supported && {1'b0,frame_slot}+{1'b0,frame_bytes}>17'h10000) range_error=1;
         // ENTER checks the final allocated stack operand after the saved BP write.
         if (phase==FRAME_SP && allocating_frame &&
             {1'b0,stack_cursor[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
@@ -1392,7 +1393,7 @@ module pcp5_boot16 (
         if ((int_push || iret_pop || call_push || (ret_pop && !(return_near && (stack_addr32 || (cr0[0] && code32)))) || all_access) &&
             {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
         if (phase==FAR_PTR_CS && !mem_checked && mem_alu_disp==16'hffff) range_error=1;
-        if (!stack_addr32 && (phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call)) &&
+        if (!stack_addr32 && ((phase==PUSH_STACK && !(cr0[0] && code32)) || (phase==NEAR_TRANSFER && branch_call)) &&
             {1'b0,stack_write_offset[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
@@ -1434,7 +1435,7 @@ module pcp5_boot16 (
                           op==8'hc6 || op==8'hc7)) begin
                 if ({1'b0,ea_off} + (mem_be==15 ? 17'd4 : mem_be==3 ? 17'd2 : 17'd1) > 17'h10000)
                     range_error=1;
-            end else if (!stack_addr32 && (phase==PUSH_STACK || (phase==RUN &&
+            end else if (!stack_addr32 && ((phase==PUSH_STACK && !(cr0[0] && code32)) || (phase==RUN &&
                       ((seg_stack && !cr0[0]) || op==8'he8))) &&
                      (mem_addr-ss_base)==32'hffff)
                 range_error=1;
@@ -1591,7 +1592,7 @@ module pcp5_boot16 (
                         phase<=RET_IP;
                     end else if (stack_frame) begin
                         allocating_frame<=!op[0]; pref32<=wide; pending_ip<=n_ip;
-                        stack_cursor<=op[0] ? 32'(frame_slot+frame_bytes) : 32'(frame_slot-bytes[23:8]);
+                        stack_cursor<=op[0] ? data_a+{16'd0,frame_bytes} : 32'(frame_slot-bytes[23:8]);
                         saved<=op[0] ? mem_rdata : {data_b[31:16],frame_slot};
                         phase<=FRAME_SP;
                     end else if (op==8'h60 || op==8'h61) begin
