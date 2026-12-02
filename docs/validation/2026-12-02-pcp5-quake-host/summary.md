@@ -5,6 +5,7 @@ The 61,437,908 Hz P5 motherboard test starts at reset with an ATA disk and its B
 | Evidence | Result |
 | --- | --- |
 | QEMU Pentium, ISA VGA, Sound Blaster 2, locked simple FreeDOS disk and shipped ring-0 DPMI host | 969 frames in 18.8 seconds, 51.7 **host-reference FPS**. BIOS video mode 13h, 320×200, DMA1 at 11,025 Hz. |
+| QEMU Pentium, same FreeDOS and game files with original standard CWSDPMI r1 | 969 frames in 11.8 seconds, 82.2 **host-reference FPS**. CPL3, IOPL3, CR0 E0000011h, CR3 0007E000h and CR4 zero. The same gate/message sequence and audible SB2 measurement passed. |
 | Game-frame provenance | Four sign-on messages followed by 971 alternating timedemo gates and successful reads. The original frame counter ran from 0 to 970. Quake reported 969 scored frames. |
 | Measured reference audio | 158 of 162 interior 100 ms windows met RMS 450 in the stereo 44,100 Hz QEMU WAV. The check excluded one second of mixer buffering at both ends of the original frame-gate interval. |
 | P5 whole-board RTL, revision 7e558e2e | Executed FreeCOM and entered the original CWSDPR0 installer. Stopped at 2146:2A32 after 29,254,090 retirements, at `66 0F BB F0` (BTC EAX,ESI). |

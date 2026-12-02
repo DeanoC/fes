@@ -342,5 +342,62 @@
         "binary_sha256": "0aebe35631b07eed4082ebd12285a79bbc555477d3a8e569b367c442a8461aa1"
       }
     ]
+  },
+  "standard_cwsdpmi_qemu": {
+    "fixture_boot_sha256": "97f0e8fdc1f3ff75bf0826cc78f7993d97433cb5dc2bfab857ee7e88191bb3b8",
+    "dpmi_sha256": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "measurement": {
+      "classification": "QEMU host reference",
+      "hardware_acceptance": false,
+      "fpga_fps": null,
+      "guest": {
+        "frames": 969,
+        "seconds": 11.8,
+        "fps": 82.2,
+        "mode": "320x200",
+        "sound": "SB2 DMA1 11025 Hz"
+      },
+      "game_context": {
+        "cs": "00a7",
+        "cr0": "e0000011",
+        "cr3": "0007e000",
+        "cr4": "00000000",
+        "cpl": 3,
+        "cs_base": "10000000",
+        "cs_limit": "00f3ffff",
+        "iopl": 3
+      },
+      "gate_count": 971,
+      "message_count": 975,
+      "audio": {
+        "rate_hz": 44100,
+        "channels": 2,
+        "sample_frames": 658159,
+        "frame_gate_wav_offsets": [
+          299008,
+          2392064
+        ],
+        "trimmed_100ms_windows": 98,
+        "loud_windows": 98
+      },
+      "sha256": {
+        "qemu-system-i386": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+        "bios.bin": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4",
+        "vgabios-stdvga.bin": "8522568e32a33b2f5649109260fec70b0b2cd0d80a6216ac7af6a1041c102e02",
+        "qemu-plugin.h": "ceca12f3ba448340b38223617b1c66d7b92e0e0d78687d1e108c42287542836e",
+        "quake_frame_trace.c": "46e086b315cd4ede7c9620969c1a6423693d913c5e00147090ecc0541aa39d4a",
+        "frames.so": "735b91fa3145f34f1d4081c63d1e4c8ef5fa62a980768e3fbb8a7ecbd19d2678",
+        "boot.img": "97f0e8fdc1f3ff75bf0826cc78f7993d97433cb5dc2bfab857ee7e88191bb3b8",
+        "fixture.json": "909353c2574ebd0682d8417150bac7797094d8f3e429c3bb9a98b3c512026086",
+        "frames.txt": "49cc49714921293548178973da8992eafcc843e358d3acea32094b0563a5c5f7",
+        "guest.regs": "53033c18f30ed2b9c934b45751e8cb63dd437179cb55f785f6b1fa4a92354bb4",
+        "bda.txt": "7c7a6bdf4c7fb2d74cb4c0994719ca1d76a0aaca04268d4c6e088e768b857e69",
+        "score.ppm": "428c25c0947a128b705262d45940b5a079ef2338b9b933eca449e1cfba7fa67c",
+        "audio.wav": "4e609d5c150470548e45b4fc9026f3de381d1b8b619407be92e3a984f0b52dd4",
+        "qconsole.log": "64c576ebb6e9beff760cd26a5ce9ed7cdf095013103b8e30cb0ccfe2cf80766d",
+        "saved.img": "5d6e7e84911658a9569e234cf23091ed828635d16af6d234ec2a0c1b87a06757",
+        "command.json": "f03f7067555631c626b74740bf6d162eb5d59b5a0414396be35a830604943459"
+      }
+    }
   }
 }
