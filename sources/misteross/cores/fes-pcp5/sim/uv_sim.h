@@ -64,8 +64,8 @@ struct Machine {
         cpu.eval();
         bool access = cpu.mem_valid;
         if (access && ready && !fault) {
-            unsigned n = cpu.mem_be == 1 ? 1 : 4;
-            check(cpu.mem_be == 1 || cpu.mem_be == 15, "invalid byte enable");
+            unsigned n = cpu.mem_be == 1 ? 1 : cpu.mem_be == 3 ? 2 : 4;
+            check(cpu.mem_be == 1 || cpu.mem_be == 3 || cpu.mem_be == 15, "invalid byte enable");
             check(cpu.mem_addr <= mem.size()-n, "memory address out of fixture bounds");
             for (unsigned i=0; i<n; ++i) {
                 uint8_t& byte = mem[cpu.mem_addr+i];

@@ -30,14 +30,14 @@ module pcp5_uv (
 );
     typedef enum logic [4:0] {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP,
                               TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR, CALL_NEAR, RET_NEAR,
-                              SAHF_OP, LAHF_OP, SET_DF, LEAVE_FRAME, JMP_INDIRECT, CALL_INDIRECT} operation_t;
+                              SAHF_OP, LAHF_OP, SET_DF, LEAVE_FRAME, JMP_INDIRECT, CALL_INDIRECT, MOV_ZX, MOV_SX} operation_t;
     typedef struct packed {
         logic supported;
         logic [3:0] len;
         operation_t op;
         logic [2:0] dst, src, base, index;
         logic [1:0] scale;
-        logic base_used, index_used, immediate, memory, store, byte_size;
+        logic base_used, index_used, immediate, memory, store, byte_size, byte_src, word_src;
         logic [31:0] imm, displacement;
         logic writes_reg, memory_left, stack_access;
         logic [7:0] reads;
@@ -69,7 +69,7 @@ module pcp5_uv (
         logic [1:0] mode;
         logic [2:0] rm, extension;
         logic has_modrm, dest_rm, read_dst, read_src;
-        logic [3:0] immediate_bytes, pos;
+        logic [3:0] immediate_bytes, pos, modrm_end;
         logic [127:0] tail;
         d = '0;
         op = bytes[7:0];
@@ -79,6 +79,7 @@ module pcp5_uv (
         extension = modrm[5:3];
         rm = modrm[2:0];
         d.len = 1;
+        modrm_end = 2;
         d.op = MOV;
         has_modrm = 0;
         dest_rm = 0;
@@ -87,15 +88,16 @@ module pcp5_uv (
         immediate_bytes = 0;
         // An ALU memory destination would require an atomic read-modify-write
         // transaction. Leave those instructions at the dispatcher's side exit.
-        if (op < 8'h40 && (op[2:0] == 1 || op[2:0] == 3 || op[2:0] == 5)) begin
+        if (op < 8'h40 && op[2:0] < 6) begin
             d.op = group_op(op[5:3]);
-            has_modrm = op[2:0] != 5;
-            dest_rm = op[2:0] == 1;
+            has_modrm = !op[2];
+            dest_rm = !op[1];
+            d.byte_size = !op[0];
             d.supported = !has_modrm || mode == 3 || !dest_rm || d.op == CMP;
             d.writes_reg = d.op != CMP;
             read_dst = 1;
             read_src = has_modrm;
-            if (!has_modrm) immediate_bytes = 4;
+            if (!has_modrm) immediate_bytes = d.byte_size ? 1 : 4;
         end else if (op >= 8'h40 && op <= 8'h4f) begin
             d.supported = 1;
             d.op = op[3] ? DEC : INC;
@@ -255,14 +257,15 @@ module pcp5_uv (
                     read_dst = 1;
                     immediate_bytes = 1;
                 end
-                8'h85,8'ha9: begin
+                8'h84,8'h85,8'ha8,8'ha9: begin
                     d.op = TEST_OP;
                     d.supported = 1;
-                    dest_rm = op == 8'h85;
+                    d.byte_size = !op[0];
+                    dest_rm = !op[3];
                     has_modrm = dest_rm;
                     read_dst = 1;
                     read_src = dest_rm;
-                    if (!has_modrm) immediate_bytes = 4;
+                    if (!has_modrm) immediate_bytes = d.byte_size ? 1 : 4;
                 end
                 8'h0f: begin
                     d.len = 2;
@@ -270,6 +273,21 @@ module pcp5_uv (
                     d.op = JCC;
                     d.cc = modrm[3:0];
                     immediate_bytes = d.supported ? 4 : 0;
+                    if (modrm inside {8'hb6,8'hb7,8'hbe,8'hbf}) begin
+                        d.supported = 1;
+                        d.op = modrm[3] ? MOV_SX : MOV_ZX;
+                        d.byte_src = !modrm[0];
+                        d.word_src = modrm[0];
+                        modrm = sib;
+                        sib = bytes[31:24];
+                        mode = modrm[7:6];
+                        extension = modrm[5:3];
+                        rm = modrm[2:0];
+                        has_modrm = 1;
+                        modrm_end = 3;
+                        d.writes_reg = 1;
+                        read_src = 1;
+                    end
                 end
                 8'he9,8'heb: begin
                     d.supported = 1;
@@ -281,7 +299,7 @@ module pcp5_uv (
         end
 
         if (has_modrm) begin
-            d.len = 2;
+            d.len = modrm_end;
             d.dst = dest_rm ? rm : extension;
             d.src = dest_rm ? extension : rm;
             if (mode != 3) begin
@@ -290,7 +308,7 @@ module pcp5_uv (
                 d.base_used = !(mode == 0 && rm == 5);
                 d.base = rm;
                 if (rm == 4) begin
-                    d.len = 3;
+                    d.len = modrm_end + 1;
                     d.scale = sib[7:6];
                     d.index = sib[5:3];
                     d.index_used = d.index != 4;
@@ -318,7 +336,7 @@ module pcp5_uv (
             d.len = d.len + immediate_bytes;
         end
         if (read_dst) d.reads |= mask(reg_id(d.dst, d.byte_size));
-        if (read_src) d.reads |= mask(reg_id(d.src, d.byte_size));
+        if (read_src) d.reads |= mask(reg_id(d.src, d.byte_size || d.byte_src));
         if (d.base_used) d.reads |= mask(d.base);
         if (d.index_used) d.reads |= mask(d.index);
         return d;
@@ -362,7 +380,7 @@ module pcp5_uv (
         logic subtract, arithmetic, carry, shift;
         logic [4:0] count;
         a = read_reg(d.dst, d.byte_size);
-        b = d.immediate ? d.imm : read_reg(d.src, d.byte_size);
+        b = d.immediate ? d.imm : read_reg(d.src, d.byte_size || d.byte_src);
         if (d.memory && !d.store) begin
             // CMP r/m32,r32, CMP r/m32,imm and TEST r/m32,r32 read memory on the left.
             if (d.op != MOV && !d.writes_reg && d.memory_left) a = mem_rdata;
@@ -385,6 +403,8 @@ module pcp5_uv (
             LOR: value = a | b;
             LXOR: value = a ^ b;
             LEA: value = address_of(d);
+            MOV_ZX: value = d.byte_src ? {24'd0,b[7:0]} : {16'd0,b[15:0]};
+            MOV_SX: value = d.byte_src ? sx8(b[7:0]) : {{16{b[15]}}, b[15:0]};
             LAHF_OP: value = (f & 32'hd5) | 32'h02;
             SHL: value = full_lane ? a << count : 0;
             SHR: value = full_lane ? a >> count : 0;
@@ -461,7 +481,8 @@ module pcp5_uv (
         stack_limit = u.stack_access && u_store_addr > 32'hffff_fffc;
         mem_valid = issue && !stack_limit && (u.memory || memory_in_v);
         mem_write = mem_valid && memory_insn.store;
-        mem_be = memory_insn.byte_size ? 4'b0001 : 4'b1111;
+        mem_be = (memory_insn.byte_size || memory_insn.byte_src) ? 4'b0001 :
+                 memory_insn.word_src ? 4'b0011 : 4'b1111;
         mem_addr = address_of(memory_insn);
         mem_wdata = (u.op == CALL_NEAR || u.op == CALL_INDIRECT) ? vpc : memory_insn.immediate ? memory_insn.imm :
                     read_reg(memory_insn.src, memory_insn.byte_size);

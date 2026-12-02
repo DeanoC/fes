@@ -123,6 +123,28 @@ Bytes byte_flags() {
             }
         }
     }
+    for (unsigned group=0; group<8; ++group) {
+        for (unsigned reg=0; reg<8; ++reg) {
+            for (unsigned form : {0u,2u,4u}) {
+                code.insert(code.end(),{0xb4,0xd5,0x9e}); // known carry and condition flags
+                code.insert(code.end(),{uint8_t(0xb0+reg),0x80});
+                code.push_back(uint8_t((group<<3)|form));
+                code.push_back(form==4 ? 0x7f : uint8_t(0xe8|reg)); // AH/CH aliases included
+            }
+        }
+    }
+    for (unsigned reg=0; reg<8; ++reg) {
+        code.insert(code.end(),{uint8_t(0xb0+reg),0x81});
+        for (uint8_t op : {0xb6,0xb7,0xbe,0xbf}) {
+            code.insert(code.end(),{0x0f,op,uint8_t(0xc0|(reg<<3)|((reg+4)&7))});
+            code.insert(code.end(),{0x0f,op,uint8_t((reg<<3)|5)});
+            append32(code,data_start+3);
+        }
+    }
+    // A word extension via [EBX+EDI*2+disp8] and a byte TEST.
+    code.push_back(0xbb); append32(code,data_start);
+    code.push_back(0xbf); append32(code,2);
+    code.insert(code.end(),{0x0f,0xbf,0x54,0x7b,0xff,0x84,0xe4,0xa8,0x80});
     // An unaligned byte is surrounded by nonzero bytes in both fixtures.
     code.insert(code.end(),{0xf6,0x05}); append32(code,data_start+5); code.push_back(0x80);
     code.insert(code.end(),{0x80,0x3d}); append32(code,data_start+5); code.push_back(0xb8);
@@ -140,9 +162,11 @@ uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
         return count==1 ? 0x8c7 : 0xc7;
     }
     if (op==0x9e) return (mask & 0x800) | 0xd7;
-    if (op==0x80 || op==0x83 || op==0x85 || op==0xf6 || op==0x39 || (op<0x40 && ((op&7)==1 || (op&7)==3))) {
+    if (op==0xfc || op==0xfd) return mask | 0x400;
+    if (op==0x80 || op==0x83 || op==0x84 || op==0x85 || op==0xa8 || op==0xa9 ||
+        op==0xf6 || (op<0x40 && (op&7)<6)) {
         unsigned group=op==0x80 || op==0x83 ? ((code.at(ip+1)>>3)&7) : ((op>>3)&7);
-        return op==0x85 || op==0xf6 || group==1 || group==4 || group==6 ? 0x8c7 : 0x8d7;
+        return op==0x84 || op==0x85 || op==0xa8 || op==0xa9 || op==0xf6 || group==1 || group==4 || group==6 ? 0x8c7 : 0x8d7;
     }
     if (op>=0x40 && op<=0x4f) return (mask & 1) | 0x8d6;
     return mask;
