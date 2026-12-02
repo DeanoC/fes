@@ -426,14 +426,16 @@ module pcp5_boot16 (
     wire protected_divisor=cr0[0] && code32 && wide && !address_prefix && op==8'hf7 && divide && mr[7:6]!=3;
     wire protected_far_return=cr0[0] && (op==8'hcb || op==8'hca);
     wire protected_far_jump=cr0[0] && far_mem && field==5;
-    wire pm_operand=protected_far_jump || pm_mov || pm_alu || indirect32 || protected_multiply || protected_divisor;
+    wire protected_extend=cr0[0] && ext_move && addr_mr[7:6]!=3;
+    wire pm_operand=protected_far_jump || protected_extend || pm_mov || pm_alu ||
+                    indirect32 || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || real_lea) && (code32 ^ address_prefix);
     wire staged_mov=pm_mov || (!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
                     ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg))));
     wire [2:0] ea_reg=(addr_rm==4) ? 6 : (addr_rm==5) ? 7 : (addr_rm==6) ? 5 : 3;
     wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
-    // 0F AF places ModR/M (and its optional SIB/displacement) one byte later.
-    wire [63:0] operand_encoding=imul_two ? bytes[71:8] : bytes[63:0];
+    // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
+    wire [63:0] operand_encoding=imul_two || ext_move ? bytes[71:8] : bytes[63:0];
     wire sib=ea32 && !mov_moffs && addr_rm==4 && addr_mr[7:6]!=3;
     wire [2:0] ea_base_reg=sib ? operand_encoding[18:16] : addr_rm;
     wire no_base32=mov_moffs || (addr_mr[7:6]==0 && ea_base_reg==5);
@@ -711,8 +713,8 @@ module pcp5_boot16 (
                 mem_valid=1; mem_write=!op[0]; mem_be=wide ? 15 : 3;
                 mem_addr=ss_base+{16'd0,frame_slot}; mem_wdata=data_a;
             end else if (ext_move) begin
-                supported=!code32 && !cr0[0]; byte_mode=!mr[0];
-                length=length+2+5'(disp_len);
+                supported=cr0[0] || !code32; byte_mode=!mr[0];
+                length=length+2+5'(modrm_extra);
                 if (addr_mr[7:6]==3) begin
                     reg_we=1; write_reg=reg_a;
                     write_data=merge(data_a,extended_operand(source(data_b,byte_mode,addr_rm[2],0),byte_mode,mr[3]),0,0,wide);
@@ -1423,6 +1425,8 @@ module pcp5_boot16 (
         if ((stack_addr32 || (cr0[0] && (code32 || (phase==RUN && seg_stack)))) && eflags[16] && ((direct_stack_access && !pop_segment) ||
             phase==RET_NEAR || (phase==MOV_MEM && group_pop_mem))) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && phase==ALU_EXEC) begin flag_we=1; flags[16]=0; end
+        if (cr0[0] && eflags[16] && (phase==EXT_WRITE ||
+            (phase==RUN && ext_move && addr_mr[7:6]==3))) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && string_addr32 && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
             flag_we=1; flags[16]=0;
         end
@@ -1504,7 +1508,7 @@ module pcp5_boot16 (
         end else if (valid && range_error && protected_irq_enable &&
                      ((checked_far_transfer && (phase==ALU_EA || phase==FAR_PTR_CS)) || ((stack_addr32 || code32) && phase==RET_NEAR) || (code32 && phase==DIV_EA) ||
                       (phase==ALU_EA && (code32 && (group_push_mem || read_near_pointer || read_multiply) ||
-                                        stack_addr32 && group_pop_mem)))) begin
+                                        memory_extend || stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
         end else if (valid && range_error && string_addr32 && (phase==MOVS_READ || string_destination)) begin
             // The real-mode XMS copy handler repairs its segment state on #GP

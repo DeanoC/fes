@@ -600,7 +600,41 @@ void user_task_gate(Oracle &ref,Memory &bus) {
     check(entered==1 && gates==4 && returned==1 && faults==3 && back==1,"user task missed a checkpoint");
 }
 
+void protected_extension(Oracle &ref, Memory &bus, bool limit_fault) {
+    HelperCase h;
+    h.code={0x0f,0x01,0x16,0,0x20,0x0f,0x01,0x1e,6,0x20,
+            0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,2,0,0,8,0};
+    h.initial_memory.push_back({0x2000,{31,0,0,0x40,0,0,0xff,7,0,0x60,0,0}});
+    h.initial_memory.push_back({0x4008,{0xff,0xff,0,0,0x0f,0x9a,0x40,0,
+                                      0xff,0xff,0,0,1,0x92,0x4d,0,
+                                      0xff,0xff,0,0,2,0x92,0x40,0}});
+    h.transfer_at=0x200;
+    h.transfer={0xb8,16,0,0,0,0x8e,0xd8,
+                0xb8,24,0,0,0,0x8e,0xd0,0x8e,0xe0,0xbc,0,0x78,0,0};
+    if (limit_fault) {
+        h.transfer.insert(h.transfer.end(),{0x64,0x0f,0xb7,0x1d,0xff,0xff,0,0});
+        h.initial_memory.push_back({0x6068,{0,4,8,0,0,0x8e,0,0}});
+        h.delivered_vector=13;
+        h.handler_linear=bios+0x400;
+        h.stop=0x400;
+        h.no_data_lines={0x2fff0,0x30000};
+    } else {
+        h.initial_memory.push_back({0x6c00c,{0x34,0xf2}});
+        h.initial_memory.push_back({0x1011c,{0x89}});
+        h.initial_memory.push_back({0x21508,{0x42,0x81}});
+        h.transfer.insert(h.transfer.end(),{
+            0x0f,0xb7,0x1d,0x0c,0xc0,5,0,       // original MOVZX EBX,[5C00Ch]
+            0xbf,3,0,0,0,0x0f,0xbe,0x14,0xbd,0x10,1,0,0, // MOVSX EDX,[EDI*4+110h]
+            0x64,0x0f,0xbf,0x35,8,0x15,0,0,    // MOVSX ESI,FS:[1508h]
+            0xb8,0x27,0xd9,0,0,0x66,0x0f,0xbe,0xd4}); // MOVSX DX,AH
+        h.stop=h.transfer_at+h.transfer.size();
+    }
+    run_helper(ref,bus,h);
+}
+
 void mode_controls(Oracle &ref,Memory &bus) {
+    protected_extension(ref,bus,false);
+    protected_extension(ref,bus,true);
     user_task_gate(ref,bus);
     mixed_monitor_stack(ref,bus);
     HelperCase h;
@@ -791,5 +825,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":2,\"user_interrupt_gates\":1,\"user_page_faults\":1,\"user_privilege_faults\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":2,\"user_interrupt_gates\":1,\"user_page_faults\":1,\"user_privilege_faults\":2,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"double_shift_retirements\":%u}\n",double_shifts);
 }
