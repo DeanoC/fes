@@ -11,11 +11,12 @@ module pcp5_fp (
     input logic [2:0] env_index,
     input logic [31:0] instruction_offset, data_offset,
     input logic [15:0] code_selector, data_selector,
-    input logic issue,
+    input logic issue, register_issue,
     output logic supported, ready, busy, error_pending, waits_for_error,
     output logic [3:0] mem_be,
     output logic [2:0] mem_extra_words,
-    output logic mem_store, mem_env,
+    output logic mem_store, mem_env, mem_load_env,
+    output logic [6:0] operand_span,
     output logic [31:0] mem_wdata,
     output logic [47:0] mem_upper_wdata,
     output logic [15:0] status, control_word,
@@ -319,7 +320,8 @@ module pcp5_fp (
     always_comb begin
         for (int i=0; i<8; i++) tag_word[2*i+:2] = register_tag(names[i]);
     end
-    assign mem_env = action == LOAD_ENV || action == STORE_ENV;
+    assign mem_load_env = action == LOAD_ENV;
+    assign mem_env = mem_load_env || action == STORE_ENV;
 
     // FIST(P) m32/m64 round once, then test the signed destination range.
     wire qword_integer_store = action == STORE_INT && format == INT64;
@@ -421,12 +423,18 @@ module pcp5_fp (
     wire await_arithmetic = serial && action == ARITH && !empty_compare;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
+    // Segment bounds depend on the encoded operand. An unmasked store
+    // exception suppresses its request but does not select a different span.
+    logic [3:0] operand_be;
+    wire [2:0] operand_extra_words = mem_env ? 3'd6 : format == REAL80 ? 3'd2 :
+                                     (format == REAL64 || format == INT64) ? 3'd1 : 3'd0;
+    assign operand_span = mem_load_env ? 7'd28 :
+                          !mem_env && env_index==0 && operand_extra_words!=0 ? 7'd8 :
+                          (!mem_env && env_index==2) || operand_be==3 ? 7'd2 : 7'd4;
     always_comb begin
         supported = action != INVALID;
         ready = count < 8 && !trig_active && (!serial || !busy);
-        mem_be = 0;
-        mem_extra_words = mem_env ? 3'd6 : format == REAL80 ? 3'd2 :
-                          (format == REAL64 || format == INT64) ? 3'd1 : 3'd0;
+        operand_be = 0;
         mem_store = 0;
         mem_wdata = 0;
         mem_upper_wdata = 0;
@@ -434,7 +442,7 @@ module pcp5_fp (
             LOAD: begin
                 supported = !valid[push_reg] && (!load_copy || valid[srci]) && masks_supported;
                 ready &= available(push_reg) && (!load_copy || available(srci));
-                if (memory) mem_be = format == INT16 ? 4'h3 : 4'hf;
+                if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
             end
             EXCHANGE: supported = valid[src0] && valid[srci];
             ARITH: begin
@@ -442,12 +450,12 @@ module pcp5_fp (
                             (valid[src0] && (memory || operation == OP_SQRT || valid[srci])));
                 ready &= empty_compare || (arith_ready && available(src0) &&
                          (memory || operation == OP_SQRT || available(srci)));
-                if (memory) mem_be = format == INT16 ? 4'h3 : 4'hf;
+                if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
             end
             STORE_INT, STORE_REAL: begin
                 supported = qword_integer_store || ((action == STORE_REAL || valid[src0]) && masks_supported);
                 ready &= !valid[src0] || available(src0);
-                mem_be = 4'hf;
+                operand_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
                 if (qword_integer_store) mem_upper_wdata = {16'd0,int_result[63:32]};
@@ -456,7 +464,7 @@ module pcp5_fp (
             STORE_REAL80: begin
                 supported = masks_supported;
                 ready &= empty_extended_store || available(src0);
-                mem_be = 4'hf;
+                operand_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = raw_store[31:0];
                 mem_upper_wdata = raw_store[79:32];
@@ -474,17 +482,17 @@ module pcp5_fp (
             SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
                 ready &= !busy;
-                mem_be = memory ? 4'b0011 : 4'b0000;
+                operand_be = memory ? 4'b0011 : 4'b0000;
                 mem_store = memory && action != LOAD_CONTROL;
                 mem_wdata = {16'b0, action == STORE_STATUS ? status : control_word};
             end
             LOAD_ENV: begin
                 ready &= !busy;
-                mem_be = 4'hf;
+                operand_be = 4'hf;
             end
             STORE_ENV: begin
                 ready &= !busy;
-                mem_be = 4'hf;
+                operand_be = 4'hf;
                 mem_store = 1;
                 case (env_index)
                     0: mem_wdata = {16'hffff,control_word};
@@ -499,6 +507,8 @@ module pcp5_fp (
             WAIT_FP, INIT, CLEAR_FLAGS: ready &= !busy;
             default: ;
         endcase
+        mem_be = operand_be;
+        mem_extra_words = operand_extra_words;
         if (waits_for_error) supported = 0;
         if (dispatch_unmasked && (action inside {STORE_INT,STORE_REAL,STORE_REAL80})) begin
             mem_be = 0;
@@ -522,7 +532,7 @@ module pcp5_fp (
                            .raw(round_input), .out_valid(result_valid), .res(result));
 
     always_ff @(posedge clk) begin
-        if (reset || (issue && action == INIT)) begin
+        if (reset || (register_issue && action == INIT)) begin
             control_word <= 16'h037f;
             top <= 0;
             sticky <= 0;
@@ -577,6 +587,11 @@ module pcp5_fp (
                 end
                 deferred_pop <= 0;
             end
+            // These two dispatch results belong to register instructions.
+            // They can share the result port without waiting for operand memory.
+            if (register_issue && empty_compare) cc[tail] <= 3'b111;
+            if (register_issue && action == TRIG)
+                cc[tail] <= {condition_codes[2],trig_range,condition_codes[0]};
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
                                    ROUND_INTEGER,STORE_REAL80,TRIG}) begin
@@ -590,8 +605,6 @@ module pcp5_fp (
                 end
                 done[tail] <= (action != ARITH || empty_compare) && !trig_calculate;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
-                if (empty_compare) cc[tail] <= 3'b111;
-                if (action == TRIG) cc[tail] <= {condition_codes[2],trig_range,condition_codes[0]};
                 flags[tail] <= dispatch_flags;
                 writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG;
                 writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,

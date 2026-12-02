@@ -39,11 +39,11 @@ struct Bench {
         unsigned stall=0;
         while (!d.ready && ++stall<120) tick();
         check(d.ready,"x87 dispatch timed out");
-        d.issue=1; tick(); d.issue=0; d.eval();
+        d.issue=1; d.register_issue=1; tick(); d.issue=0; d.register_issue=0; d.eval();
         step(op,modrm);
     }
     void start() {
-        d.issue=0; d.reset=1; tick(); d.reset=0;
+        d.issue=0; d.register_issue=0; d.reset=1; d.clk=0; d.eval(); tick(); d.reset=0;
         ref->reset(); ref->set_a20(true);
         auto s=ref->get_state(); s.eip=0x200; s.seg[SEG_CS]={0,0,0xffff,0x9b,true};
         s.gpr[REG_EAX]=0x6a7c1234; ref->set_state(s);

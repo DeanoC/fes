@@ -66,7 +66,8 @@ module pcp5_system_exec (
     wire code_limit_fault = flat_active &&
                             (code_room == 0 || (allow_fast_head && insn_count != 0 && flat_need > code_room));
     wire bounded_code_fault = bounded_x87 && code_limit_fault && protected_irq_enable;
-    wire [32:0] fp_mem_last = {1'b0,fp_mem_offset} + {26'd0,fp_mem_size} - 33'd1;
+    wire [6:0] fp_last_byte = fp_mem_size - 7'd1;
+    wire [32:0] fp_mem_last = {1'b0,fp_mem_offset} + {26'd0,fp_last_byte};
     wire bounded_operand_fault = flat_active && bounded_x87 && fp_mem_valid &&
                                  fp_mem_last>{1'b0,ds_limit};
     assign mem_span = flat_active ? flat_span : boot_span;

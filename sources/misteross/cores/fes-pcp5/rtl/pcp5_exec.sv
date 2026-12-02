@@ -77,7 +77,7 @@ module pcp5_exec (
     logic [47:0] fp_upper_data;
     logic [3:0] uv_be, fp_be;
     logic [2:0] fp_extra_words;
-    logic fp_env;
+    logic fp_env, fp_load_env;
     logic [31:0] fp_low, fp_middle;
     logic [191:0] fp_env_read;
     wire fp_final_word = fp_word == fp_extra_words;
@@ -89,17 +89,14 @@ module pcp5_exec (
                                      fp_uses_ss ? fp_ss : fp_ds;
     // FLDENV loads the control word last. Its preceding words are held until
     // all seven reads succeed. FNSTENV emits the same image in address order.
-    wire [2:0] fp_beat = fp_env && !fp_write ? 3'd6 - fp_word : fp_word;
-    wire [31:0] fp_beat_addr = !wide_operand_active && (!fp_env || fp_write) ? addr :
+    wire [2:0] fp_beat = fp_load_env ? 3'd6 - fp_word : fp_word;
+    wire [31:0] fp_beat_addr = !wide_operand_active && !fp_load_env ? addr :
                               fp_operand_address + {27'd0,fp_beat,2'd0};
     wire [3:0] fp_beat_be = !fp_env && fp_word == 2 ? 4'h3 : fp_be;
     // The Pentium uses a qword and a separate upper word for m80real.
     // FNSTENV stores independent fields. Preflight FLDENV before its
     // reversed reads can wrap the effective offset on the first beat.
-    assign fp_mem_offset = fp_env && !fp_write ? fp_operand_address : fp_beat_addr;
-    assign fp_mem_size = fp_env && !fp_write ? 7'd28 :
-                         !fp_env && fp_word==0 && fp_extra_words!=0 ? 7'd8 :
-                         fp_beat_be==3 ? 7'd2 : 7'd4;
+    assign fp_mem_offset = fp_load_env ? fp_operand_address : fp_beat_addr;
     assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
@@ -164,7 +161,7 @@ module pcp5_exec (
                 fp_latched_ss <= fp_uses_ss;
             end
             if (fp_word == 1) fp_middle <= mem_rdata;
-            if (fp_env && !fp_write && !fp_final_word)
+            if (fp_load_env && !fp_final_word)
                 fp_env_read[{fp_beat-3'd1,5'd0}+:32] <= mem_rdata;
         end
     end
@@ -186,11 +183,12 @@ module pcp5_exec (
 
     pcp5_fp floats (
         .clk, .reset, .opcode, .modrm, .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
+        .register_issue(fp_request && !has_operand),
         .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
         .code_selector(fp_cs),.data_selector(fp_operand_selector),
         .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
-        .mem_env(fp_env),
+        .mem_env(fp_env), .mem_load_env(fp_load_env), .operand_span(fp_mem_size),
         .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)
     );
