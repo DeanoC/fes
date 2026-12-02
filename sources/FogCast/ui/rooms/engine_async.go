@@ -141,6 +141,8 @@ func (r *Instance) applyResult(res asyncResult) {
 		payload = r.catalogSnapshotTable(*res.catalogSnap)
 	case res.catalogJob != nil:
 		payload = r.catalogJobTable(*res.catalogJob)
+	case res.catalogFolders != nil:
+		payload = r.catalogFoldersTable(*res.catalogFolders)
 	case res.catalogAck:
 		payload = lua.LTrue
 	}

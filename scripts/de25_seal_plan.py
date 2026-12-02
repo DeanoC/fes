@@ -86,6 +86,23 @@ for recipe in json.loads(sys.argv[2]):
                      module.MACHINE.tool_set(module.MACHINE.spec(source))
                      if getattr(module, "MACHINE", None) is not None and hasattr(module.MACHINE, "tool_set")
                      else ("quartus", "qsys", "ipgenerate", "pfg"))})
+        def package_core_ids(module, recipe_core_id, names):
+            named = getattr(module, "MODEL_CORE_IDS", None)
+            machine = getattr(module, "MACHINE", None)
+            mapping = {}
+            for name in names:
+                if named is not None:
+                    if name is None or name not in named:
+                        raise ValueError("producer MODEL_CORE_IDS must name every model")
+                    ident = named[name]
+                elif machine is not None and hasattr(machine, "core_id_for"):
+                    ident = machine.core_id_for(name)
+                else:
+                    ident = recipe_core_id
+                if type(ident) is not str or not ident.startswith("fes."):
+                    raise ValueError("package core id must be a fes.* identifier")
+                mapping[name or ""] = ident
+            return mapping
         for name in names:
             extra = {} if name is None else {"model": name}
             record = json.loads(module.create_build_record(
@@ -100,6 +117,7 @@ for recipe in json.loads(sys.argv[2]):
                     json.dumps(fw_gen, sort_keys=True, separators=(",", ":")).encode()
                 ).hexdigest()
             entry["identities"][name or ""] = row
+        entry["package_core_ids"] = package_core_ids(module, recipe["core_id"], names)
         entry["models"] = names
     except Exception as error:  # reported per recipe; the caller decides
         entry["error"] = type(error).__name__ + ": " + str(error)
@@ -169,6 +187,31 @@ def slug(core_id, model):
     return core_id if model is None else core_id + '-' + model
 
 
+def package_core_id(module, recipe_core_id, model):
+    """The runtime contract id a producer writes for one model of a recipe."""
+    named = getattr(module, 'MODEL_CORE_IDS', None)
+    machine = getattr(module, 'MACHINE', None)
+    if named is not None:
+        if model is None or model not in named:
+            raise PlanError(f'{recipe_core_id}: producer MODEL_CORE_IDS must name every model')
+        ident = named[model]
+    elif machine is not None and hasattr(machine, 'core_id_for'):
+        ident = machine.core_id_for(model)
+    else:
+        ident = recipe_core_id
+    if type(ident) is not str or not ident.startswith('fes.'):
+        raise PlanError(f'{recipe_core_id}: package core id must be a fes.* identifier')
+    return ident
+
+
+def planned_package_core_id(head_entry, core_id, model):
+    """Expected package core id from a probe result, defaulting to the recipe id."""
+    ident = (head_entry.get('package_core_ids') or {}).get(model or '', core_id)
+    if type(ident) is not str or not ident.startswith('fes.'):
+        raise PlanError(f'{core_id}: producer did not report a package core id for {model or "-"}')
+    return ident
+
+
 def plan(recipes, head, selection, base=None):
     """Turn probe results into ordered jobs; head errors always fail closed."""
     broken = {core_id: entry['error'] for core_id, entry in head.items() if entry.get('error')}
@@ -177,7 +220,8 @@ def plan(recipes, head, selection, base=None):
     def add(core_id, model, reason):
         recipe = recipes[core_id]
         jobs.append({'core_id': core_id, 'model': model, 'slug': slug(core_id, model),
-                     'producer_script': recipe.producer_script, 'reason': reason})
+                     'producer_script': recipe.producer_script, 'reason': reason,
+                     'package_core_id': planned_package_core_id(head[core_id], core_id, model)})
 
     def models_of(core_id):
         if core_id in broken:
@@ -219,7 +263,7 @@ def main(argv=None):
     parser.add_argument('--select', required=True, help='auto, all, or core_id[@model][,...]')
     parser.add_argument('--base-root', type=Path, help='clean checkout of the merge base (auto only)')
     parser.add_argument('--output-dir', type=Path, required=True,
-                        help='writes de25-plan.json and de25-jobs.tsv (slug, producer, model or -, core) here')
+                        help='writes de25-plan.json and de25-jobs.tsv (slug, producer, model or -, recipe core, package core) here')
     args = parser.parse_args(argv)
     try:
         recipes = registered()
@@ -244,7 +288,8 @@ def main(argv=None):
         {'format': 1, 'select': args.select, 'jobs': jobs,
          'head': head, 'base': base}, indent=2, sort_keys=True) + '\n')
     (args.output_dir / 'de25-jobs.tsv').write_text(''.join(
-        '\t'.join((job['slug'], job['producer_script'], job['model'] or '-', job['core_id'])) + '\n'
+        '\t'.join((job['slug'], job['producer_script'], job['model'] or '-', job['core_id'],
+                     job['package_core_id'])) + '\n'
         for job in jobs))
     for job in jobs:
         print(f"{job['slug']}: {job['producer_script']}" + (f" --model {job['model']}" if job['model'] else '')

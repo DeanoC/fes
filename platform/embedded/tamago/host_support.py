@@ -136,8 +136,8 @@ class Guest:
             # wait=on holds CPU startup until this socket is attached, retaining
             # the first guest log byte without a competing serial reader.
             self.serial = self.connect(self.serial_path)
-            self.qmp = self.connect(self.qmp_path)
             self.serial.setblocking(False)
+            self.qmp = self.connect(self.qmp_path)
             self.negotiate_qmp()
             self.qmp_ready = True
         except BaseException:

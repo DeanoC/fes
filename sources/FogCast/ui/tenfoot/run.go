@@ -104,6 +104,9 @@ type Options struct {
 	CatalogSourcesPath string
 	// CatalogCacheDir overrides the signed Catalog v2 index and blob cache directory.
 	CatalogCacheDir string
+	// CatalogFolderSearchRoots overrides local directories scanned for
+	// suggested game folders after catalog core installs (primarily for tests).
+	CatalogFolderSearchRoots []string
 }
 
 // RoomInstallDirectory resolves the same room directory as the running launcher.
