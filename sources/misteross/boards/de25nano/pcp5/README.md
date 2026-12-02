@@ -99,6 +99,8 @@ At revision `64dd21ffb6`, Quartus Pro 26.3 routed the kernel-banner board at see
 
 The limiting path goes from the scalar instruction pointer to the AT memory address register, with 28 logic levels and 15.891 ns of data delay. This is the path to revisit when raising the clock after DOS and Quake run. The package-signoff parser reports nine unreviewed Design Assistant rules and zero waivers. This result covers one diagnostic route. Kit boot and timedemo acceptance remain open. [Routed receipt and signoff inventory](measurements/boot-64dd21ff-bringup-seed2.json) · [Simulated FreeDOS boot from the same source](../../../../../docs/validation/2026-12-02-pcp5-boot-reference/bringup-banner.json)
 
+Revision `e567293f4c` reached the FreeCOM prompt in whole-board simulation with the writable-directory DOS fixture. Its seed-2 fit used 32,877.6 ALMs, 123 M20Ks and 29 DSPs. TimeQuest reported **−0.377 ns** setup and **+0.001 ns** hold at the same clock, with a restricted Fmax of **60.05 MHz**. The failed setup path crossed fetch alignment, U/V decode and the AT data-cache address. Of 166 timing rows, one failed. Eleven Design Assistant rules still require review. [Routed receipt and simulation boundary](measurements/boot-e567293f-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
