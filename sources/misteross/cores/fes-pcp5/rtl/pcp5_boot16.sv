@@ -56,6 +56,9 @@ module pcp5_boot16 (
     assign boundary=(phase==RUN || phase==STRING_BOUNDARY) && !stopped && !handoff;
     logic [31:0] es_base, fs_base, gs_base, gdt_base;
     logic [31:0] es_limit, ds_limit, ss_limit, ldt_base, ldt_limit, tr_base, tr_limit;
+    logic [31:0] fs_limit, gs_limit;
+    logic [15:0] cs_ar, fs_ar, gs_ar;
+    logic fs_valid, gs_valid;
     logic [31:0] debug_addr [0:3];
     logic [31:0] dr6, dr7;
     logic [15:0] ds_ar, ss_ar, es_ar, ldt_sel, tr_sel;
@@ -168,15 +171,22 @@ module pcp5_boot16 (
     function automatic logic seg_prefix(input logic [7:0] b);
         return b==8'h26 || b==8'h2e || b==8'h36 || b==8'h3e || b==8'h64 || b==8'h65;
     endfunction
-    wire [7:0] first=insn_bytes[7:0], second=insn_bytes[15:8];
-    wire first_seg=seg_prefix(first);
-    wire second_seg=first==8'h66 && seg_prefix(second);
-    wire has_seg=first_seg || second_seg;
-    wire [7:0] segment_prefix=first_seg ? first : second;
+    // The extender combines a segment, operand size and address size in
+    // different orders. Consume up to three prefix bytes before its opcode.
+    function automatic logic scalar_prefix(input logic [7:0] b, input logic pm);
+        return seg_prefix(b) || b==8'h66 || (pm && b==8'h67);
+    endfunction
+    wire [7:0] first=insn_bytes[7:0], second=insn_bytes[15:8], third=insn_bytes[23:16];
+    wire p0=scalar_prefix(first,cr0[0]);
+    wire p1=p0 && scalar_prefix(second,cr0[0]);
+    wire p2=p1 && scalar_prefix(third,cr0[0]);
+    wire has_seg=(p0 && seg_prefix(first)) || (p1 && seg_prefix(second)) || (p2 && seg_prefix(third));
+    wire [7:0] segment_prefix=p2 && seg_prefix(third) ? third : p1 && seg_prefix(second) ? second : first;
     wire [2:0] seg_id=segment_prefix[6] ? {2'b10,segment_prefix[0]} : {1'b0,segment_prefix[4:3]};
-    wire prefix=first==8'h66 || (first_seg && second==8'h66);
-    wire [1:0] prefix_count={1'b0,has_seg}+{1'b0,prefix};
-    wire [127:0] bytes=prefix_count==2 ? insn_bytes>>16 : prefix_count==1 ? insn_bytes>>8 : insn_bytes;
+    wire prefix=first==8'h66 || (p1 && second==8'h66) || (p2 && third==8'h66);
+    wire address_prefix=(p0 && first==8'h67) || (p1 && second==8'h67) || (p2 && third==8'h67);
+    wire [1:0] prefix_count=p2 ? 3 : p1 ? 2 : {1'b0,p0};
+    wire [127:0] bytes=p2 ? insn_bytes>>24 : p1 ? insn_bytes>>16 : p0 ? insn_bytes>>8 : insn_bytes;
     wire [7:0] op = bytes[7:0];
     wire lods=op==8'hac || op==8'had;
     wire [7:0] mr = bytes[15:8];
@@ -312,10 +322,20 @@ module pcp5_boot16 (
     wire mov_moffs=op[7:2]==6'b101000;
     // The direct scalar path already handles an unprefixed single base.
     // A second address register or a segment override uses the registered EA.
-    wire staged_mov=!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
-                    ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg)));
+    wire pm_mov=cr0[0] && (mov_moffs || (mr[7:6]!=3 && (op[7:2]==6'b100010 || mov_imm || store_selector)));
+    wire pm_alu=cr0[0] && memory_alu && (alu_binary || alu_group || binary_test || imm_test);
+    wire pm_operand=pm_mov || pm_alu;
+    wire ea32=pm_operand && (code32 ^ address_prefix);
+    wire staged_mov=pm_mov || (!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
+                    ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg))));
     wire [2:0] ea_reg=(addr_rm==4) ? 6 : (addr_rm==5) ? 7 : (addr_rm==6) ? 5 : 3;
     wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
+    wire sib=ea32 && !mov_moffs && rm==4 && mr[7:6]!=3;
+    wire [2:0] ea_base_reg=sib ? bytes[18:16] : rm;
+    wire no_base32=mov_moffs || (mr[7:6]==0 && ea_base_reg==5);
+    wire [2:0] disp32_len=no_base32 || mr[7:6]==2 ? 4 : mr[7:6]==1 ? 1 : 0;
+    wire [2:0] modrm_extra=ea32 ? disp32_len+3'(sib) : disp_len;
+    wire [31:0] ea32_displacement=sib ? bytes[55:24] : bytes[47:16];
     wire [15:0] ea_off=(direct16 ? 16'd0 : data_b[15:0]) +
                       (disp_len==2 ? displacement : disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0);
     wire [31:0] ea=({16'd0,ea_off} + ((addr_rm==6 && !direct16) ? ss_base : ds_base));
@@ -341,7 +361,34 @@ module pcp5_boot16 (
                             (mem_alu_rm[2] ? 16'd0 : data_b[15:0]) + mem_alu_disp;
     wire [15:0] ptr_selector_offset=mem_alu_offset+(pref32 ? 16'd4 : 16'd2);
     wire [1:0] mem_alu_default_seg=((addr_rm==2 || addr_rm==3 || (addr_rm==6 && !direct16)) ? 2'd2 : 2'd3);
-    wire [31:0] following_imm=disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
+    logic mem_ea32, mem_no_base, mem_has_index, mem_checked, mem_store;
+    logic [2:0] mem_base_reg, mem_index_reg, mem_segment_id;
+    logic [1:0] mem_scale;
+    logic [31:0] mem_disp32;
+    wire [31:0] operand_offset=mem_ea32 ? (mem_no_base ? 32'd0 : data_a) +
+                    (mem_has_index ? (data_b << mem_scale) : 32'd0) + mem_disp32 : {16'd0,mem_alu_offset};
+    wire [2:0] selected_segment=has_seg ? seg_id : mov_moffs ? 3'd3 :
+                              ea32 ? (!no_base32 && (ea_base_reg==4 || ea_base_reg==5) ? 3'd2 : 3'd3) :
+                                     {1'b0,mem_alu_default_seg};
+    logic seg_valid;
+    logic [15:0] access_ar;
+    logic [31:0] access_limit;
+    always_comb begin
+        case (mem_segment_id)
+            0: {seg_valid,access_ar,access_limit}={es_valid,es_ar,es_limit};
+            1: {seg_valid,access_ar,access_limit}={1'b1,cs_ar,cs_limit};
+            2: {seg_valid,access_ar,access_limit}={ss_valid,ss_ar,ss_limit};
+            4: {seg_valid,access_ar,access_limit}={fs_valid,fs_ar,fs_limit};
+            5: {seg_valid,access_ar,access_limit}={gs_valid,gs_ar,gs_limit};
+            default: {seg_valid,access_ar,access_limit}={ds_valid,ds_ar,ds_limit};
+        endcase
+    end
+    wire [32:0] operand_last={1'b0,operand_offset} + (mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
+    wire expand_down=!access_ar[3] && access_ar[2];
+    wire segment_permits=seg_valid && (mem_store ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
+                        (expand_down ? operand_offset>access_limit && operand_last<=(access_ar[14] ? 33'hffffffff : 33'hffff)
+                                     : operand_last<={1'b0,access_limit});
+    wire [31:0] following_imm=ea32 ? 32'(bytes >> ((2+int'(modrm_extra))*8)) : disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
     wire flag_wide=(phase==ALU_EXEC || phase==STRING_COMPARE) ? mem_alu_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
     logic mul_signed, mul_implicit, mul_negative;
@@ -390,6 +437,7 @@ module pcp5_boot16 (
                     default: reg_a=7; // DI
                 endcase
                 reg_b=mem_alu_rm[0] ? 7 : 6;
+                if (mem_ea32) begin reg_a=mem_base_reg; reg_b=mem_index_reg; end
             end
             ALU_EXEC,MOV_MEM: reg_a=phase==MOV_MEM && group_pop_mem ? 4 : mem_alu_byte ? {1'b0,mem_alu_dest[1:0]} : mem_alu_dest;
             MUL_WRITE_LOW: reg_a=mul_dest;
@@ -532,7 +580,7 @@ module pcp5_boot16 (
                 length=length+1+5'(disp_len);
             end else if (staged_mov) begin
                 byte_mode=!op[0] && !selector_memory;
-                length=length+(mov_moffs ? 5'd2 : 5'd1+5'(disp_len));
+                length=length+(mov_moffs ? (ea32 ? 5'd4 : 5'd2) : 5'd1+5'(modrm_extra));
                 rhs=store_selector ? {16'd0,selector_value(field)} : source(data_a,byte_mode,!mov_moffs && field[2],wide);
                 if (selector_memory) supported=field<=5 && (!load_selector_mem || field!=1);
                 if (mov_imm) begin
@@ -542,8 +590,8 @@ module pcp5_boot16 (
             end else if (memory_alu) begin
                 // First capture the non-memory operand. Base and index get
                 // both architectural read ports in the next cycle.
-                supported=!code32 && (!(group_incdec || alu_store || unary_group) || !cr0[0]); byte_mode=!op[0];
-                length=length+1+5'(disp_len);
+                supported=pm_alu || (!code32 && (!(group_incdec || alu_store || unary_group) || !cr0[0])); byte_mode=!op[0];
+                length=length+1+5'(modrm_extra);
                 if (unary_group) rhs=0;
                 else if (group_incdec) rhs=1;
                 else if (imm_test || alu_group) begin
@@ -1111,11 +1159,15 @@ module pcp5_boot16 (
         if ((phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call)) &&
             {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !register_test && !memory_xchg && !memory_shift) supported=0;
-        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !register_test && !memory_xchg && !memory_shift) supported=0;
+        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !register_test && !memory_xchg && !memory_shift) supported=0;
+        if (phase==RUN && address_prefix && !pm_operand) supported=0;
+        if (phase==RUN && cr0[0] && op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags) && n_ip>cs_limit)
+            range_error=1;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000) range_error=1;
-        if (((phase==ALU_EA && !address_only) || phase==DIV_EA) && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
+        if (((phase==ALU_EA && !address_only && !mem_checked) || phase==DIV_EA) && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
+        if (phase==ALU_EA && mem_checked && !segment_permits) range_error=1;
         if (mem_valid && (phase==RUN || phase==PUSH_STACK)) begin
             if ((phase==RUN && (op==8'h0f && load_gdt)) && bytes[39:24]>16'hfffa)
                 range_error=1;
@@ -1173,6 +1225,7 @@ module pcp5_boot16 (
             cs_limit<=32'hffff; ds_limit<=32'hffff; ss_limit<=32'hffff; es_limit<=32'hffff;
             ds_ar<=16'h93; ss_ar<=16'h93; es_ar<=16'h93;
             ds_valid<=1; ss_valid<=1; es_valid<=1;
+            fs_valid<=1; gs_valid<=1; fs_limit<=32'hffff; gs_limit<=32'hffff; cs_ar<=16'h9b; fs_ar<=16'h93; gs_ar<=16'h93;
             fs_base<=0; gs_base<=0; ldt_base<=0; ldt_limit<=0; ldt_sel<=0; ldt_valid<=0;
             tr_base<=0; tr_limit<=0; tr_sel<=0; tr_valid<=0;
             idt_base<=0; idt_limit<=16'h03ff; idt_loaded<=0;
@@ -1254,7 +1307,13 @@ module pcp5_boot16 (
                         mem_alu_operand<=string_transfer && (scas || cmps) ? eflags : source(rhs,byte_mode,0,wide);
                         mem_alu_disp<=mov_moffs ? bytes[23:8] : disp_len==2 ? displacement :
                                   disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0;
-                        case (string_transfer ? string_segment : has_seg ? seg_id : lods ? 3'd3 : {1'b0,mem_alu_default_seg})
+                        mem_ea32<=ea32; mem_checked<=pm_operand; mem_segment_id<=selected_segment;
+                        mem_base_reg<=ea_base_reg; mem_no_base<=no_base32;
+                        mem_has_index<=sib && bytes[21:19]!=4; mem_index_reg<=bytes[21:19]; mem_scale<=bytes[23:22];
+                        mem_disp32<=mov_moffs ? bytes[39:8] : disp32_len==4 ? ea32_displacement :
+                                   disp32_len==1 ? {{24{ea32_displacement[7]}},ea32_displacement[7:0]} : 32'd0;
+                        mem_store<=pm_mov ? (store_selector || mov_imm || (mov_moffs ? op[1] : !op[1])) : alu_store;
+                        case (string_transfer ? string_segment : lods && !has_seg ? 3'd3 : selected_segment)
                             0: mem_alu_segment<=es_base;
                             1: mem_alu_segment<=cs_base;
                             2: mem_alu_segment<=ss_base;
@@ -1353,7 +1412,7 @@ module pcp5_boot16 (
                     cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
                 end
                 ALU_EA,DIV_EA: begin
-                    pending_addr<=mem_alu_segment+{16'd0,mem_alu_offset};
+                    pending_addr<=mem_alu_segment+operand_offset;
                     phase<=phase==DIV_EA ? DIV_READ : read_far_pointer ? FAR_PTR_IP : read_near_pointer ? NEAR_READ : memory_extend ? EXT_READ : group_push_mem ? PUSH_MEM_READ : transfer_mov ? MOV_MEM : ALU_READ;
                     if (phase==ALU_EA && address_only) begin
                         saved<={16'd0,mem_alu_offset}; phase<=POP_WRITE;
@@ -1482,7 +1541,7 @@ module pcp5_boot16 (
                     if (gate_fault || gate_unsupported) begin
                         stopped<=1; stop_reason<=gate_fault ? 3 : 1;
                     end else begin
-                        ip<=gate_ip; cs<=gate_cs; cs_base<=gate_cs_base; cs_limit<=gate_cs_limit; code32<=gate_cs_ar[14]; current_cpl<=gate_cs[1:0];
+                        ip<=gate_ip; cs<=gate_cs; cs_base<=gate_cs_base; cs_limit<=gate_cs_limit; cs_ar<=gate_cs_ar; code32<=gate_cs_ar[14]; current_cpl<=gate_cs[1:0];
                         phase<=RUN; retired<=!hardware_interrupt && !page_exception;
                         if (gate_cs_ar[14] && gate_cs_base==ds_base && gate_cs_base==ss_base && ds_full && es_full && ss_full) begin
                             handoff<=1; reclaimed<=0;
@@ -1507,11 +1566,11 @@ module pcp5_boot16 (
                         phase<=RUN; retired<=1; ip<=pending_ip;
                         case (segment)
                             0: begin es_sel<=desc_selector; es_base<=desc_base; es_ar<=desc_ar; es_limit<=desc_limit; es_valid<=desc_valid; end
-                            1: begin cs<=desc_selector; cs_base<=desc_base; cs_limit<=desc_limit; code32<=desc_ar[14]; ip<=target_ip; end
+                            1: begin cs<=desc_selector; cs_base<=desc_base; cs_limit<=desc_limit; cs_ar<=desc_ar; code32<=desc_ar[14]; ip<=target_ip; end
                             2: begin ss_sel<=desc_selector; ss_base<=desc_base; ss_ar<=desc_ar; ss_limit<=desc_limit; ss_valid<=desc_valid; end
                             3: begin ds_sel<=desc_selector; ds_base<=desc_base; ds_ar<=desc_ar; ds_limit<=desc_limit; ds_valid<=desc_valid; end
-                            4: begin fs_sel<=desc_selector; fs_base<=desc_base; end
-                            5: begin gs_sel<=desc_selector; gs_base<=desc_base; end
+                            4: begin fs_sel<=desc_selector; fs_base<=desc_base; fs_ar<=desc_ar; fs_limit<=desc_limit; fs_valid<=desc_valid; end
+                            5: begin gs_sel<=desc_selector; gs_base<=desc_base; gs_ar<=desc_ar; gs_limit<=desc_limit; gs_valid<=desc_valid; end
                             6: begin ldt_sel<=desc_selector; ldt_base<=desc_base; ldt_limit<=desc_limit; ldt_valid<=desc_valid; end
                             7: begin tr_sel<=desc_selector; tr_base<=desc_base; tr_limit<=desc_limit; tr_valid<=desc_valid; end
                         endcase
@@ -1530,11 +1589,11 @@ module pcp5_boot16 (
                 ss_shadow<=load_segment && wanted_segment==2 && !ss_shadow;
             if (load_segment && !cr0[0] && !far_jump) begin
                 case (wanted_segment)
-                    0: begin es_sel<=wanted_selector; es_base<={12'd0,wanted_selector,4'd0}; end
-                    2: begin ss_sel<=wanted_selector; ss_base<={12'd0,wanted_selector,4'd0}; end
-                    4: begin fs_sel<=wanted_selector; fs_base<={12'd0,wanted_selector,4'd0}; end
-                    5: begin gs_sel<=wanted_selector; gs_base<={12'd0,wanted_selector,4'd0}; end
-                    default: begin ds_sel<=wanted_selector; ds_base<={12'd0,wanted_selector,4'd0}; end
+                    0: begin es_sel<=wanted_selector; es_base<={12'd0,wanted_selector,4'd0}; es_valid<=1; end
+                    2: begin ss_sel<=wanted_selector; ss_base<={12'd0,wanted_selector,4'd0}; ss_valid<=1; end
+                    4: begin fs_sel<=wanted_selector; fs_base<={12'd0,wanted_selector,4'd0}; fs_valid<=1; end
+                    5: begin gs_sel<=wanted_selector; gs_base<={12'd0,wanted_selector,4'd0}; gs_valid<=1; end
+                    default: begin ds_sel<=wanted_selector; ds_base<={12'd0,wanted_selector,4'd0}; ds_valid<=1; end
                 endcase
             end
         end
