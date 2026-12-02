@@ -135,6 +135,7 @@ module fes_sh4 #(
     logic [31:0] data_wdata;
     logic [3:0] data_wstrb, operand_read_mask;
     logic byte_access, byte_writes, ordinary_store, cache_maintenance;
+    logic longword_store;
     logic [1:0] cache_command;
     logic [7:0] byte_result;
     logic [31:0] load_word, load_value, local_read_value;
@@ -540,6 +541,12 @@ module fes_sh4 #(
         endcase
     end
 
+    // Register the transfer type before decoding the memory-mapped control
+    // registers in DATA_TRANSLATE. It holds across retries and split accesses.
+    always_ff @(posedge clk)
+        if (in_stage(stage, EXECUTE))
+            longword_store <= size == LONGWORD && is_store;
+
     assign byte_access = op == TAS || op == MEMORY_BYTE;
     assign byte_writes = op == TAS || (op == MEMORY_BYTE && ir[9:8] != 0);
     assign ordinary_store = op == STORE || op == MOVCA;
@@ -901,11 +908,11 @@ module fes_sh4 #(
     assign operand_ram = oc_enable && oc_ram_mode && data_addr[31:26] == 6'b011111;
     assign ccr_register = data_addr == 30'h3fc0_0007;
     assign ccr_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && ccr_register &&
-                       size == LONGWORD && is_store;
+                       longword_store;
     assign ccn_status_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
                             (mmu_register_index inside {4'd8, 4'd9, 4'd10, 4'd12});
     assign mmu_reg_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && mmu_register &&
-                           size == LONGWORD && is_store;
+                           longword_store;
     assign mmu_request = (in_stage(stage, DATA_TRANSLATE) && !bad_data_region &&
                           ((mmu_array || (cache_assoc && mmu_enabled)) ? size == LONGWORD : data_mapped) &&
                           (!plain_prefetch || oc_enable) && (!sq_region || sq_store || op == PREF)) ||
