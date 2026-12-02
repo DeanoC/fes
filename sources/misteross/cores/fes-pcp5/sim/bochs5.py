@@ -107,6 +107,7 @@ def main() -> None:
     group.add_argument('--helpers', action='store_true', help='check BIOS stack, LOOP, rotates and sign extension')
     group.add_argument('--scas', action='store_true', help='check real-mode SCAS, REP exits, restart and register NOT')
     group.add_argument('--movs', action='store_true', help='check real-mode MOVS, precise faults and REP interrupt restart')
+    group.add_argument('--compare', action='store_true', help='check masked x87 comparisons and FNSTSW AX')
     group.add_argument('--fp32', action='store_true', help='check masked FST and FSTP m32real against the Pentium')
     group.add_argument('--boot', action='store_true', help='check the reset sequencer and protected-mode transition')
     parser.add_argument('--bios', type=Path, help='locked 64 KiB Bochs system ROM; used with --boot')
@@ -130,10 +131,15 @@ def main() -> None:
     verilator_options = []
     headers = []
     at_test = args.movs or args.scas or args.helpers or args.string_io
-    if args.boot or args.fp32 or at_test:
+    if args.boot or args.fp32 or args.compare or at_test:
         common = ROOT / 'cores/fes-common/rtl/i386'
-        rtl = [*(common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')),
-               *rtl, HERE.parent/'rtl/pcp5_fp.sv', HERE.parent/'rtl/pcp5_exec.sv']
+        arithmetic = [common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')]
+        if args.compare:
+            rtl = [*arithmetic, HERE.parent/'rtl/pcp5_fp.sv']
+        else:
+            rtl = [*arithmetic, *rtl, HERE.parent/'rtl/pcp5_fp.sv', HERE.parent/'rtl/pcp5_exec.sv']
+    if args.compare:
+        test, top, label = HERE/'bochs5_compare_tb.cpp', 'pcp5_fp', 'bochs5-compare'
     if args.fp32:
         test, top, label = HERE/'bochs5_fp32_tb.cpp', 'pcp5_exec', 'bochs5-fp32'
     if args.boot or at_test:
@@ -189,7 +195,7 @@ def main() -> None:
         receipt['vgabios_sha256'] = digest(vga)
     elif at_test:
         receipt['test_sha256']['bochs5_bios_helpers.h'] = digest(HERE/'bochs5_bios_helpers.h')
-    elif not args.fp32:
+    elif not (args.fp32 or args.compare):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
     (sim / (label + '.json')).write_text(json.dumps(receipt, indent=2) + '\n')
 

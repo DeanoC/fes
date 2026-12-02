@@ -112,7 +112,23 @@ module pcp5_fp (
                     pop = modrm[3];
                 end
             end
-            8'hdd: if (memory && modrm[5:3] == 7) action = STORE_STATUS;
+            8'hda: if (modrm == 8'he9) begin // FUCOMPP ST(0), ST(1)
+                action = ARITH;
+                operation = OP_UCMP;
+                compare_op = 1;
+                pop = 1;
+                compare_pop2 = 1;
+            end
+            8'hdd: begin
+                if (memory && modrm[5:3] == 7) action = STORE_STATUS;
+                if (!memory && modrm[5:4] == 2'b10) begin // FUCOM / FUCOMP ST(i)
+                    action = ARITH;
+                    operation = OP_UCMP;
+                    compare_op = 1;
+                    pop = modrm[3];
+                end
+            end
+            8'hdf: if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
             default: ;
         endcase
     end
@@ -271,6 +287,7 @@ module pcp5_fp (
         end
     end
 
+    wire empty_compare = compare_op && !memory && (!valid[src0] || !valid[srci]);
     always_comb begin
         supported = action != INVALID;
         ready = count < 8;
@@ -285,8 +302,10 @@ module pcp5_fp (
             end
             EXCHANGE: supported = valid[src0] && valid[srci];
             ARITH: begin
-                supported = valid[src0] && (memory || operation == OP_SQRT || valid[srci]) && (&control_word[5:0]);
-                ready &= arith_ready && available(src0) && (memory || operation == OP_SQRT || available(srci));
+                supported = (&control_word[5:0]) && (empty_compare ||
+                            (valid[src0] && (memory || operation == OP_SQRT || valid[srci])));
+                ready &= empty_compare || (arith_ready && available(src0) &&
+                         (memory || operation == OP_SQRT || available(srci)));
                 if (memory) mem_be = 4'hf;
             end
             STORE_INT, STORE_REAL32: begin
@@ -299,8 +318,8 @@ module pcp5_fp (
             SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
                 ready &= !busy;
-                mem_be = 4'b0011;
-                mem_store = action != LOAD_CONTROL;
+                mem_be = memory ? 4'b0011 : 4'b0000;
+                mem_store = memory && action != LOAD_CONTROL;
                 mem_wdata = {16'b0, action == STORE_STATUS ? status : control_word};
             end
             WAIT_FP, INIT, CLEAR_FLAGS: ready &= !busy;
@@ -309,7 +328,7 @@ module pcp5_fp (
     end
 
     fes_x87_core #(.PIPELINED(1)) arithmetic (
-        .clk, .reset, .flush(1'b0), .req_valid(issue && action == ARITH), .ext_ready(count < 8), .req_ready(arith_ready),
+        .clk, .reset, .flush(1'b0), .req_valid(issue && action == ARITH && !empty_compare), .ext_ready(count < 8), .req_ready(arith_ready),
         .req_op(operation), .req_a(reverse_args ? rhs : lhs), .req_b(reverse_args ? lhs : rhs),
         .req_pc(control_word[9:8]), .req_rc(control_word[11:10]), .req_slot({1'b0,tail}), .raw_valid, .raw
     );
@@ -353,9 +372,10 @@ module pcp5_fp (
                 increments[result_slot] <= result.incremented;
             end
             if (issue) begin
-                done[tail] <= action != ARITH;
+                done[tail] <= action != ARITH || empty_compare;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
-                flags[tail] <= action == STORE_REAL32 ? real32_flags :
+                if (empty_compare) cc[tail] <= 3'b111;
+                flags[tail] <= empty_compare ? 7'h41 : action == STORE_REAL32 ? real32_flags :
                                {1'b0, action == STORE_INT ? int_flags :
                                       action == LOAD && memory ? operand_flags : 6'b0};
                 writes_cc[tail] <= compare_op;

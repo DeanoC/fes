@@ -19,6 +19,7 @@ make sim-fes-pcp5
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--download
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS='--download --boot'
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--fp32
+make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--compare
 make -C cores/fes-pcp5 quake-span quake-at-span QUAKE_EXE=/path/to/QUAKE.EXE
 python3 cores/fes-pcp5/sim/at_system.py --build-only
 python3 cores/fes-pcp5/sim/at_system.py --download
