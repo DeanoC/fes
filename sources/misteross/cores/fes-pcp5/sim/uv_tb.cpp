@@ -199,6 +199,32 @@ static void randomized_oracle(bool pairing) {
     check(!pairing || m.pairs>100, "random double issues");
 }
 
+static void stack_restart() {
+    Machine m({0xbc,0x00,0x02,0,0, 0xe8,1,0,0,0, 0xf4, 0xc3});
+    m.step();
+    check(m.cpu.pc==5 && m.reg(4)==0x200, "CALL paired before stack initialization");
+    m.step(4);
+    check(!m.cpu.retire_count && !m.writes, "truncated CALL touched the stack");
+    for (unsigned i=0; i<3; ++i) {
+        m.step(16,false);
+        check(m.cpu.mem_valid && m.cpu.mem_addr==0x1fc && m.cpu.mem_wdata==10 &&
+              !m.cpu.retire_count && m.reg(4)==0x200, "CALL changed during wait");
+    }
+    m.step(16,true,true);
+    check(m.cpu.stop_reason==2 && m.cpu.pc==5 && !m.writes && m.reg(4)==0x200, "faulted CALL committed");
+    m.resume(5); m.step();
+    check(m.cpu.pc==11 && m.reg(4)==0x1fc && m.writes==1, "CALL retry");
+    m.step(16,true,true);
+    check(m.cpu.stop_reason==2 && m.cpu.pc==11 && m.reg(4)==0x1fc, "faulted RET committed");
+    m.resume(11); m.step();
+    check(m.cpu.pc==10 && m.reg(4)==0x200 && m.writes==1, "RET retry");
+
+    Machine wrap({0xbc,1,0,0,0,0x54});
+    wrap.step(); wrap.step();
+    check(wrap.cpu.stop_reason==2 && !wrap.cpu.mem_valid && wrap.cpu.pc==5 &&
+          !wrap.writes && wrap.reg(4)==1, "stack store crossed the segment limit");
+}
+
 int main() {
     try {
         issue_and_flags();
@@ -206,6 +232,7 @@ int main() {
         writable_instruction_bytes();
         external_architecture();
         shifts_and_memory_alu();
+        stack_restart();
         randomized_oracle(false);
         randomized_oracle(true);
         std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 12000 differential instructions");

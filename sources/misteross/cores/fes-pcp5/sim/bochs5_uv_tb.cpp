@@ -90,6 +90,28 @@ Bytes program() {
 
 struct Counts { unsigned steps=0, pairs=0; };
 
+Bytes nested_calls() {
+    Bytes code{0xeb,0}; // Jump over the two callees at startup.
+    auto call = [&](unsigned target) {
+        code.push_back(0xe8);
+        append32(code,target - uint32_t(code.size()+4));
+    };
+    const unsigned inner=code.size();
+    code.insert(code.end(),{0x50,0x59,0x6a,0x80,0x5b,0xc3}); // EAX -> ECX, -128 -> EBX, RET
+    const unsigned outer=code.size();
+    code.insert(code.end(),{0x55,0x89,0xe5}); // PUSH EBP; MOV EBP,ESP
+    call(inner);
+    code.insert(code.end(),{0x5d,0xc2,8,0}); // restore EBP, RET 8
+    code[1]=uint8_t(code.size()-2);
+    code.push_back(0xbc); append32(code,data_start+113); // exercise unaligned stack words
+    code.push_back(0xb8); append32(code,0xf0a539c2);
+    code.insert(code.end(),{0x54,0x5a,0x52,0x5c}); // PUSH ESP, POP EDX, PUSH EDX, POP ESP
+    code.insert(code.end(),{0x6a,0xff,0x68}); append32(code,0x89abcdef);
+    call(outer);
+    code.push_back(0xf4);
+    return code;
+}
+
 // Logical x86 instructions leave AF undefined. Shift OF is undefined for
 // nonunit counts. A zero shift retains the prior mask, as do MOV and branches.
 uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
@@ -141,7 +163,6 @@ Counts with_model(Oracle &ref, BusModel &bus, const Bytes &code, bool pair) {
         check(std::memcmp(bus.ram.data()+data_start,m.mem.data()+data_start,128)==0,
               "written bytes differ from level-5 Bochs");
     }
-    check(pair ? counts.pairs>500 : !counts.pairs, "expected issue pattern missing");
     return counts;
 }
 void paired_fault(Oracle &ref, BusModel &bus, bool second) {
@@ -191,9 +212,14 @@ int main() {
         const Bytes code=program();
         const Counts single=with_model(*oracle,bus,code,false);
         const Counts dual=with_model(*oracle,bus,code,true);
-        check(single.steps==dual.steps,"controls retired different paths");
+        check(!single.pairs && dual.pairs>500 && single.steps==dual.steps,"unexpected issue or retirement count");
+        const auto calls=nested_calls();
+        const auto stack_single=with_model(*oracle,bus,calls,false);
+        const auto stack_dual=with_model(*oracle,bus,calls,true);
+        check(stack_single.steps==stack_dual.steps,"stack control retirement count");
         std::printf("{\"status\":\"pass\",\"scalar_retirements\":%u,\"paired_retirements\":%u,"
-                    "\"double_issue_groups\":%u,\"precise_fault_positions\":2}\n",single.steps,dual.steps,dual.pairs);
+                    "\"double_issue_groups\":%u,\"precise_fault_positions\":2,\"stack_path_retirements\":%u}\n",
+                    single.steps,dual.steps,dual.pairs,stack_dual.steps);
     } catch(const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what());
         return 1;

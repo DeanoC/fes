@@ -29,7 +29,7 @@ module pcp5_uv (
     output logic [31:0] eflags
 );
     typedef enum logic [4:0] {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP,
-                              TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR} operation_t;
+                              TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR, CALL_NEAR, RET_NEAR} operation_t;
     typedef struct packed {
         logic supported;
         logic [3:0] len;
@@ -38,7 +38,7 @@ module pcp5_uv (
         logic [1:0] scale;
         logic base_used, index_used, immediate, memory, store, byte_size;
         logic [31:0] imm, displacement;
-        logic writes_reg, memory_left;
+        logic writes_reg, memory_left, stack_access;
         logic [7:0] reads;
         logic [3:0] cc;
     } decoded_t;
@@ -101,6 +101,32 @@ module pcp5_uv (
             d.dst = op[2:0];
             d.writes_reg = 1;
             read_dst = 1;
+        end else if (op[7:4] == 4'h5 || op == 8'h68 || op == 8'h6a ||
+                     op == 8'he8 || op == 8'hc2 || op == 8'hc3) begin
+            // In the flat 32-bit engine SS has base zero and a 32-bit stack.
+            // Issue stack operations alone until both ESP and the data access commit.
+            d.supported = 1;
+            d.stack_access = 1;
+            d.memory = 1;
+            d.base_used = 1;
+            d.base = 4; // ESP
+            d.store = op[7:3] == 5'b01010 || op == 8'h68 || op == 8'h6a || op == 8'he8;
+            d.displacement = d.store ? -32'd4 : 32'd0;
+            if (op[7:4] == 4'h5) begin
+                d.src = op[2:0];
+                d.dst = op[2:0];
+                read_src = d.store;
+                d.writes_reg = !d.store;
+            end else if (op == 8'hc2 || op == 8'hc3) begin
+                d.op = RET_NEAR;
+                if (op == 8'hc2) begin
+                    d.len = 3;
+                    d.imm = {16'd0,bytes[23:8]};
+                end
+            end else begin
+                if (op == 8'he8) d.op = CALL_NEAR;
+                immediate_bytes = op == 8'h6a ? 1 : 4;
+            end
         end else if (op >= 8'h70 && op <= 8'h7f) begin
             d.supported = 1;
             d.op = JCC;
@@ -344,7 +370,7 @@ module pcp5_uv (
     logic issue, paired, memory_in_v;
     logic [2:0] ud, vd;
     logic [31:0] vpc, nextpc, u_store_addr;
-    logic patches_v;
+    logic patches_v, stack_limit;
     always_comb begin
         u = decode(insn_bytes);
         v = decode(insn_bytes >> {u.len,3'b000});
@@ -359,7 +385,7 @@ module pcp5_uv (
                      (vpc - u_store_addr < (u.byte_size ? 32'd1 : 32'd4)));
         issue = !reset && !redirect_valid && !scalar_gpr_we && !scalar_flags_we && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported;
-        paired = issue && pair_enable && !patches_v && v.supported &&
+        paired = issue && pair_enable && !patches_v && v.supported && !u.stack_access && !v.stack_access &&
                  ({1'b0,u.len} + {1'b0,v.len} <= insn_count) &&
                  v.op != SHL && v.op != SHR && v.op != SAR &&
                  !(u.memory && v.memory) && u.op != JCC && u.op != JMP &&
@@ -367,11 +393,12 @@ module pcp5_uv (
                  !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
         memory_in_v = paired && v.memory;
         memory_insn = memory_in_v ? v : u;
-        mem_valid = issue && (u.memory || memory_in_v);
+        stack_limit = u.stack_access && u_store_addr > 32'hffff_fffc;
+        mem_valid = issue && !stack_limit && (u.memory || memory_in_v);
         mem_write = mem_valid && memory_insn.store;
         mem_be = memory_insn.byte_size ? 4'b0001 : 4'b1111;
         mem_addr = address_of(memory_insn);
-        mem_wdata = memory_insn.immediate ? memory_insn.imm :
+        mem_wdata = u.op == CALL_NEAR ? vpc : memory_insn.immediate ? memory_insn.imm :
                     read_reg(memory_insn.src, memory_insn.byte_size);
     end
 
@@ -379,7 +406,8 @@ module pcp5_uv (
         ru = execute(u, eflags, 1'b1);
         rv = execute(v, ru.flags, 1'b0);
         nextpc = vpc;
-        if (u.op == JMP || (u.op == JCC && branch_taken(u.cc, eflags)))
+        if (u.op == RET_NEAR) nextpc = mem_rdata;
+        else if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && branch_taken(u.cc, eflags)))
             nextpc = vpc + u.imm;
         if (paired) begin
             nextpc = vpc + {28'b0,v.len};
@@ -407,7 +435,7 @@ module pcp5_uv (
                 stop_reason <= 0;
             end
         end else if (issue && (!mem_valid || mem_ready)) begin
-            if (mem_valid && mem_fault) begin
+            if (stack_limit || (mem_valid && mem_fault)) begin
                 stopped <= 1;
                 stop_reason <= 2;
                 if (memory_in_v) begin
@@ -419,7 +447,10 @@ module pcp5_uv (
                 end
             end else begin
                 if (u.writes_reg) gpr[ud] <= ru.value;
-                if (paired && v.writes_reg) gpr[vd] <= rv.value;
+                // POP ESP uses the popped value already written by U.
+                if (u.stack_access && !(u.writes_reg && ud == 4))
+                    gpr[4] <= u.store ? u_store_addr : gpr[4] + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
+                else if (paired && v.writes_reg) gpr[vd] <= rv.value;
                 eflags <= paired ? rv.flags : ru.flags;
                 retire_count <= paired ? 2 : 1;
                 retire_pc0 <= pc;
