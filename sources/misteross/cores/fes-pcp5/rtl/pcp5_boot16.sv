@@ -42,14 +42,14 @@ module pcp5_boot16 (
                               IRET_IP, IRET_CS, IRET_FLAGS, PUSH_ALL, PUSH_ALL_SP, POP_ALL_READ, POP_ALL_WRITE,
                               FAR_PTR_IP, FAR_PTR_CS, CALL_CS, CALL_IP, RET_IP, RET_CS, IRQ_STACK, MOV_MEM,
                               LODS_READ, LODS_INDEX, NEAR_READ, NEAR_TRANSFER,
-                              MOVS_READ, MOVS_WRITE, MOVS_INDEX, STRING_COUNT, STRING_BOUNDARY, SCAS_READ, SCAS_COMPARE, INS_PORT, OUTS_PORT,
+                              MOVS_READ, MOVS_WRITE, MOVS_INDEX, STRING_COUNT, STRING_BOUNDARY, STRING_READ_DST, STRING_COMPARE, INS_PORT, OUTS_PORT,
                               DIV_EA, DIV_READ, DIV_START, DIV_WAIT, DIV_REMAINDER} phase_t;
     phase_t phase;
     assign boundary=(phase==RUN || phase==STRING_BOUNDARY) && !stopped && !handoff;
     logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
     logic [15:0] gdt_limit, es_sel, ds_sel, ss_sel, fs_sel, gs_sel;
     logic code32, ds_flat, es_flat, ss_flat;
-    logic [31:0] pending_ip, pending_addr, saved, target_ip;
+    logic [31:0] pending_ip, pending_addr, saved, target_ip, compare_source;
     logic [15:0] selector;
     logic [2:0] segment;   // ordinary x86 segment register encoding, 1 for far JMP
     logic pref32;
@@ -116,24 +116,27 @@ module pcp5_boot16 (
     wire post_size=mr==8'h66 || (seg_prefix(mr) && after_mr==8'h66);
     wire [1:0] post_count={1'b0,post_seg}+{1'b0,post_size};
     wire [7:0] string_op=!rep_prefix ? op : post_count==2 ? bytes[31:24] : post_count==1 ? after_mr : mr;
-    typedef enum logic [2:0] {STR_MOVS, STR_SCAS, STR_INS, STR_OUTS, STR_STOS} string_kind_t;
+    typedef enum logic [2:0] {STR_MOVS, STR_SCAS, STR_INS, STR_OUTS, STR_STOS, STR_CMPS} string_kind_t;
     wire scas=string_op[7:1]==7'h57;
+    wire cmps=string_op[7:1]==7'h53;
     wire stos=string_op[7:1]==7'h55;
     wire protected_stos=op==8'hf3 && !has_seg &&
                         (mr==8'hab || (!prefix && mr==8'h66 && after_mr==8'hab));
     wire string_io=string_op[7:2]==6'h1b;
-    wire string_kind_t decoded_string=stos ? STR_STOS : scas ? STR_SCAS : !string_io ? STR_MOVS :
+    wire string_kind_t decoded_string=cmps ? STR_CMPS : stos ? STR_STOS : scas ? STR_SCAS : !string_io ? STR_MOVS :
                                          string_op[1] ? STR_OUTS : STR_INS;
     string_kind_t active_string;
+    wire compare_string=active_string==STR_CMPS || active_string==STR_SCAS;
+    wire compare_read=phase==STRING_READ_DST || (phase==MOVS_READ && active_string==STR_CMPS);
     function automatic phase_t first_string_phase(input string_kind_t kind);
         case (kind)
             STR_STOS: return MOVS_WRITE;
-            STR_SCAS: return SCAS_READ;
+            STR_SCAS: return STRING_READ_DST;
             STR_INS: return INS_PORT;
             default: return MOVS_READ;
         endcase
     endfunction
-    wire string_transfer=(string_op[7:1]==7'h52 || scas || stos || string_io) &&
+    wire string_transfer=(string_op[7:1]==7'h52 || scas || cmps || stos || string_io) &&
                          !(rep_prefix && ((has_seg && post_seg) || (prefix && post_size)));
     wire [7:0] post_segment=seg_prefix(mr) ? mr : after_mr;
     wire [2:0] string_segment=rep_prefix && post_seg ?
@@ -226,7 +229,7 @@ module pcp5_boot16 (
                             (mem_alu_rm[2] ? 16'd0 : data_b[15:0]) + mem_alu_disp;
     wire [1:0] mem_alu_default_seg=((rm==2 || rm==3 || (rm==6 && !direct16)) ? 2'd2 : 2'd3);
     wire [31:0] following_imm=disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
-    wire flag_wide=(phase==ALU_EXEC || phase==SCAS_COMPARE) ? mem_alu_wide : wide;
+    wire flag_wide=(phase==ALU_EXEC || phase==STRING_COMPARE) ? mem_alu_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
     logic mul_signed, mul_implicit, mul_negative;
     logic [2:0] mul_dest;
@@ -280,7 +283,7 @@ module pcp5_boot16 (
             MUL_WRITE_HIGH: reg_a=2;
             PUSH_ALL,POP_ALL_WRITE: reg_a=all_reg;
             IRQ_STACK,PUSH_STACK,NEAR_TRANSFER,PUSH_ALL_SP,INT_VECTOR,IRET_FLAGS,CALL_IP,RET_CS: reg_a=4;
-            MOVS_WRITE,SCAS_READ,SCAS_COMPARE: reg_b=7;
+            MOVS_WRITE,STRING_READ_DST,STRING_COMPARE: reg_b=7;
             LODS_READ,LODS_INDEX,MOVS_READ,MOVS_INDEX: reg_b=6;
             STRING_COUNT: reg_a=1;
             INS_PORT,OUTS_PORT: begin reg_a=2; reg_b=7; end
@@ -772,19 +775,19 @@ module pcp5_boot16 (
             reg_we=mem_valid && (phase==PUSH_STACK || target_ip[31:16]==0);
             write_reg=4; write_data={data_a[31:16],push_offset};
         end
-        LODS_READ,MOVS_READ,MOVS_WRITE,SCAS_READ: begin
+        LODS_READ,MOVS_READ,MOVS_WRITE,STRING_READ_DST: begin
             mem_valid=1; mem_write=phase==MOVS_WRITE;
-            mem_addr=(mem_write || phase==SCAS_READ ? es_base : mem_alu_segment)+{16'd0,data_b[15:0]};
+            mem_addr=(mem_write || phase==STRING_READ_DST ? es_base : mem_alu_segment)+{16'd0,data_b[15:0]};
             mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
             mem_wdata=active_string==STR_STOS ? data_a : saved;
             reg_we=phase==LODS_READ || mem_write; write_reg=mem_write ? 7 : 0;
             write_data=mem_write ? next_index : merge(data_a,mem_rdata,mem_alu_byte,0,mem_alu_wide);
         end
         INS_PORT,OUTS_PORT: begin io_valid=1; io_write=phase==OUTS_PORT; end
-        SCAS_COMPARE: begin
+        STRING_COMPARE: begin
             byte_mode=mem_alu_byte;
             operand_mask=mem_alu_wide ? 32'hffffffff : 32'hffff;
-            lhs=source(data_a,byte_mode,0,mem_alu_wide);
+            lhs=source(active_string==STR_CMPS ? compare_source : data_a,byte_mode,0,mem_alu_wide);
             rhs=source(saved,byte_mode,0,mem_alu_wide);
             result=lhs-rhs; set_logic=1; compare=1;
             reg_we=1; write_reg=7; write_data=next_index;
@@ -850,7 +853,7 @@ module pcp5_boot16 (
             {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide) supported=0;
         if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !(memory_alu && !cr0[0]) && !lods && !near_branch && !string_transfer && !divide) supported=0;
-        if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==SCAS_READ || phase==INS_PORT) &&
+        if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000) range_error=1;
         if ((phase==ALU_EA || phase==DIV_EA) && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
@@ -880,10 +883,10 @@ module pcp5_boot16 (
         memory_fault=mem_valid && mem_ready && mem_fault;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
         scalar_gpr_we=complete && reg_we;
-        // REPE/REPNE SCAS restores entry flags on a synchronous operand fault.
-        scalar_flags_we=(complete && flag_we) || (phase==SCAS_READ && string_repeated &&
+        // A repeated string comparison restores entry flags on a synchronous operand fault.
+        scalar_flags_we=(complete && flag_we) || (compare_read && string_repeated &&
                         valid && (range_error || memory_fault));
-        scalar_gpr_addr=write_reg; scalar_gpr_data=write_data; scalar_flags_data=phase==SCAS_READ ? mem_alu_operand : flags;
+        scalar_gpr_addr=write_reg; scalar_gpr_data=write_data; scalar_flags_data=compare_read ? mem_alu_operand : flags;
     end
     always_comb begin
         desc_base={mem_rdata[31:24],mem_rdata[7:0],saved[31:16]};
@@ -942,7 +945,7 @@ module pcp5_boot16 (
                         mem_alu_op<=imm_test || binary_test ? 3'd4 : alu_op;
                         mem_alu_write<=staged_mov ? (mov_moffs ? !op[1] : op[1] && !mov_imm) :
                                        register_from_memory && alu_op!=7;
-                        mem_alu_operand<=string_transfer && scas ? eflags : source(rhs,byte_mode,0,wide);
+                        mem_alu_operand<=string_transfer && (scas || cmps) ? eflags : source(rhs,byte_mode,0,wide);
                         mem_alu_disp<=mov_moffs ? bytes[23:8] : disp_len==2 ? displacement :
                                   disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0;
                         case (string_transfer ? string_segment : has_seg ? seg_id : lods ? 3'd3 : {1'b0,mem_alu_default_seg})
@@ -1098,17 +1101,21 @@ module pcp5_boot16 (
                     else begin phase<=RUN; ip<=pending_ip; retired<=1; end
                 end
                 PUSH_STACK: begin ip<=pending_ip; retired<=1; phase<=RUN; end
-                MOVS_READ: begin saved<=mem_rdata; phase<=active_string==STR_OUTS ? OUTS_PORT : MOVS_WRITE; end
+                MOVS_READ: begin
+                    if (active_string==STR_CMPS) begin compare_source<=mem_rdata; phase<=STRING_READ_DST; end
+                    else begin saved<=mem_rdata; phase<=active_string==STR_OUTS ? OUTS_PORT : MOVS_WRITE; end
+                end
                 INS_PORT: begin saved<=io_rdata; phase<=MOVS_WRITE; end
                 OUTS_PORT: phase<=MOVS_INDEX;
-                SCAS_READ: begin saved<=mem_rdata; phase<=SCAS_COMPARE; end
-                MOVS_WRITE,MOVS_INDEX,SCAS_COMPARE: begin
-                    if (phase==MOVS_WRITE && active_string==STR_MOVS) phase<=MOVS_INDEX;
+                STRING_READ_DST: begin saved<=mem_rdata; phase<=STRING_COMPARE; end
+                MOVS_WRITE,MOVS_INDEX,STRING_COMPARE: begin
+                    if ((phase==MOVS_WRITE && active_string==STR_MOVS) || (phase==STRING_COMPARE && active_string==STR_CMPS))
+                        phase<=MOVS_INDEX;
                     else if (string_repeated) phase<=STRING_COUNT;
                     else begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 end
                 STRING_COUNT: begin
-                    if (data_a[15:0]==1 || (active_string==STR_SCAS && eflags[6]!=repeat_equal)) begin ip<=pending_ip; retired<=1; phase<=RUN; end
+                    if (data_a[15:0]==1 || (compare_string && eflags[6]!=repeat_equal)) begin ip<=pending_ip; retired<=1; phase<=RUN; end
                     else phase<=STRING_BOUNDARY;
                 end
                 // Each completed element is restartable at the first prefix.
