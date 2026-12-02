@@ -477,6 +477,7 @@ void string_io_suite(Oracle &ref,Memory &bus) {
 #include "bochs5_bios_helpers.h"
 #include "bochs5_divide_cases.h"
 #include "bochs5_memory_alu.h"
+#include "bochs5_kernel.h"
 } // namespace
 
 int main(int argc,char **argv) {
@@ -487,6 +488,7 @@ int main(int argc,char **argv) {
         if (std::string(argv[1])=="stores") { stores_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="divide") { divide_suite(*ref,bus); return 0; }
         if (std::string(argv[1])=="helpers") { bios_helpers(*ref,bus); return 0; }
+        if (std::string(argv[1])=="kernel") { kernel_helpers(*ref,bus); return 0; }
         if (std::string(argv[1])=="scas" || std::string(argv[1])=="cmps") {
             comparison_suite(*ref,bus,std::string(argv[1])=="cmps"); return 0;
         }
