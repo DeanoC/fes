@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -275,6 +277,8 @@ func (a *App) updateAllCompatibleLocked() {
 			}
 			if activeCount > 0 {
 				a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", activeCount)
+			} else if errCount, firstErr := snapshotSourceErrors(targetSnap); errCount > 0 {
+				a.settingsStatus = "Catalog check failed: " + firstErr
 			} else {
 				a.settingsStatus = "All compatible items up to date"
 			}
@@ -344,6 +348,20 @@ func (a *App) updateAllCompatibleLocked() {
 	}()
 }
 
+func snapshotSourceErrors(snap rooms.CatalogSnapshot) (int, string) {
+	count := 0
+	first := ""
+	for _, src := range snap.Sources {
+		if msg := strings.TrimSpace(src.Error); msg != "" {
+			count++
+			if first == "" {
+				first = msg
+			}
+		}
+	}
+	return count, first
+}
+
 func (a *App) settingsUpdatesSectionSummaryLocked() string {
 	cores, roomsCount, themes, active := a.updatesCountsLocked()
 	total := cores + roomsCount + themes
@@ -356,6 +374,11 @@ func (a *App) settingsUpdatesSectionSummaryLocked() string {
 	}
 	if active > 0 {
 		return fmt.Sprintf("Updating (%d active)  ·  %s", active, channel)
+	}
+	if a.updatesHaveSnap {
+		if errCount, _ := snapshotSourceErrors(a.updatesSnap); errCount > 0 {
+			return "Check failed  ·  " + channel
+		}
 	}
 	return "Get More, cores, channel"
 }
@@ -372,16 +395,29 @@ func (a *App) settingsUpdateAllValueLocked() string {
 	}
 	cores, roomsCount, themes, active := a.updatesCountsLocked()
 	total := cores + roomsCount + themes
+	errCount := 0
+	if a.updatesHaveSnap {
+		errCount, _ = snapshotSourceErrors(a.updatesSnap)
+	}
 	if total > 0 {
-		if total == 1 {
-			return "1 update ready  ·  Select to install"
+		errNote := ""
+		if errCount == 1 {
+			errNote = " (1 source error)"
+		} else if errCount > 1 {
+			errNote = fmt.Sprintf(" (%d source errors)", errCount)
 		}
-		return fmt.Sprintf("%d updates ready  ·  Select to install", total)
+		if total == 1 {
+			return "1 update ready" + errNote + "  ·  Select to install"
+		}
+		return fmt.Sprintf("%d updates ready%s  ·  Select to install", total, errNote)
 	}
 	if active > 0 {
 		return fmt.Sprintf("%d active downloads  ·  Select to refresh", active)
 	}
 	if a.updatesHaveSnap {
+		if errCount > 0 {
+			return "Catalog check failed  ·  Select to retry"
+		}
 		return "Up to date  ·  Select to check again"
 	}
 	return "Select to check for updates"
@@ -609,6 +645,17 @@ func (a *App) submitCatalogSourceURLOSKLocked() {
 	rawURL := strings.TrimSpace(a.settingsOSKField.Buffer)
 	if rawURL == "" {
 		a.settingsStatus = "catalog source URL is required"
+		a.status = a.settingsStatus
+		return
+	}
+	if strings.HasPrefix(rawURL, "https://") {
+		if parsed, err := url.Parse(rawURL); err != nil || parsed.Host == "" {
+			a.settingsStatus = "catalog source URL must be a valid https:// URL or absolute directory"
+			a.status = a.settingsStatus
+			return
+		}
+	} else if !filepath.IsAbs(rawURL) {
+		a.settingsStatus = "catalog source URL must be https:// or an absolute directory"
 		a.status = a.settingsStatus
 		return
 	}

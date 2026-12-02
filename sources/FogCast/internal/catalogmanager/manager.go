@@ -246,17 +246,20 @@ func validateSourceBaseURL(raw string) (string, error) {
 	if u == "" {
 		return "", errors.New("catalog source URL or directory is required")
 	}
-	if strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+	if strings.HasPrefix(u, "https://") {
 		parsed, err := url.Parse(u)
 		if err != nil || parsed.Host == "" {
 			return "", fmt.Errorf("invalid catalog source URL %q", raw)
 		}
 		return u, nil
 	}
+	if !filepath.IsAbs(u) {
+		return "", fmt.Errorf("catalog source URL %q must be https:// or an existing absolute directory", raw)
+	}
 	clean := filepath.Clean(u)
 	info, err := os.Stat(clean)
 	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("catalog source URL %q must be http(s):// or an existing directory", raw)
+		return "", fmt.Errorf("catalog source URL %q must be https:// or an existing absolute directory", raw)
 	}
 	return clean, nil
 }

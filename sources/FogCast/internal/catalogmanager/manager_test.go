@@ -949,6 +949,12 @@ func TestManagerAddToggleAndRemoveCustomSources(t *testing.T) {
 	if err := mgr.AddSource(corecatalog.Source{ID: "custom.arcade", BaseURL: "https://custom.example", PublicKey: []byte("short"), Enabled: true}); err == nil {
 		t.Fatal("expected short Ed25519 key to fail")
 	}
+	if err := mgr.AddSource(corecatalog.Source{ID: "insecure.arcade", BaseURL: "http://insecure.example/catalog", PublicKey: customPub, Enabled: true}); err == nil {
+		t.Fatal("expected http:// source URL to fail")
+	}
+	if err := mgr.AddSource(corecatalog.Source{ID: "rel.arcade", BaseURL: "./relative/dir", PublicKey: customPub, Enabled: true}); err == nil {
+		t.Fatal("expected relative directory source to fail")
+	}
 
 	// Custom source forces Official=false even if caller tries to set Official=true.
 	if err := mgr.AddSource(corecatalog.Source{

@@ -570,6 +570,63 @@ func TestSettingsUpdatesExcludesAmbiguousCrossSourceTargets(t *testing.T) {
 	}
 }
 
+func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "catalog temporarily unavailable", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	mgr, err := catalogmanager.New(catalogmanager.Config{
+		Remote: &corecatalog.RemoteClient{
+			HTTPClient:     srv.Client(),
+			BlobHTTPClient: srv.Client(),
+			CacheDir:       filepath.Join(dir, "cache"),
+		},
+		WorkDir: filepath.Join(dir, "work"),
+		Sources: []corecatalog.Source{{
+			ID:        corecatalog.OfficialSourceID,
+			Label:     "FES Official",
+			BaseURL:   srv.URL,
+			Channel:   "stable",
+			PublicKey: pub,
+			Official:  true,
+			Enabled:   true,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	app := NewApp(nil, 1280, 720, 10)
+	app.SetCatalogService(&catalogmanager.RoomsAdapter{Manager: mgr})
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, row := range s.Settings.Rows {
+			if row.ID == settingsSectionRowPrefix+settingsSectionUpdates && strings.Contains(row.Value, "Check failed") {
+				return true
+			}
+		}
+		return false
+	})
+
+	focusSettingsRow(t, app, "update-all", now)
+	if got := settingsRowByID(t, app, "update-all").Value; !strings.Contains(got, "Catalog check failed") {
+		t.Fatalf("update-all value = %q, want Catalog check failed (not Up to date)", got)
+	}
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return strings.Contains(s.Settings.Status, "Catalog check failed:") && !s.Settings.Busy
+	})
+}
+
 func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	dir := t.TempDir()
 	sourcesPath := filepath.Join(dir, "catalog-sources.json")
