@@ -480,6 +480,46 @@ void protected_x87_unavailable(bool wait_traps) {
           "CLTS and IRETD failed to restart the x87 instruction");
 }
 
+void bounded_x87(bool use_stack, bool fault) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x01,0x1e,0x10,2,
+             0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x210,{0xff,7,0,6,0,0});
+    m.put(0x308,{0xff,0xff,0,0,1,0x9a,0x40,0,0xff,0xff,0,0,1,0x92,0x42,0});
+    m.put(0x638,{0,4,8,0,0,0x8e,0,0}); // #NM
+    m.put(0x660,{0x90,4,8,0,0,0x8e,0,0}); // #SS
+    m.put(0x668,{0xa0,4,8,0,0,0x8e,0,0}); // #GP
+    m.put(0x10400,{0x0f,0x06,0xcf}); // CLTS; IRETD
+    m.put(0x10490,{0x0f,0x20,0xd2,0xf4}); // MOV EDX,CR2; HLT
+    m.put(0x104a0,{0x0f,0x20,0xd2,0xf4});
+    m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,0,0});
+    if (fault) {
+        m.put(0x10110,{0xb8,0x23,1,0,0,0x0f,0x22,0xd0,0xbd,0xff,0xff,2,0});
+        if (use_stack) m.put(0x1011d,{0xd9,0x7d,0,0xf4}); // FNSTCW [EBP]
+        else m.put(0x1011d,{0xd9,0x35,0xf0,0xff,2,0,0xf4}); // FNSTENV writes fields through the DS limit
+        m.put_dword(0x3fff0,0xa5c3d2e1);
+        m.ram[0x3ffff]=0x4f;
+        m.ram[0x40000]=0x73;
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==(use_stack ? 0x10493u : 0x104a3u) && m.cpu.last_vector==(use_stack ? 12 : 13) &&
+              m.reg(2)==0x123 && m.dword(0x16ff0)==0 && m.dword(0x16ff4)==0x11d &&
+              m.ram[0x40000]==0x73 && (use_stack ? m.ram[0x3ffff]==0x4f : m.word(0x3fff0)==0x037f),
+              "bounded x87 changed the faulting field or lost the protected segment fault");
+    } else {
+        m.put(0x10110,{0x0f,0x20,0xc0,0x0c,8,0x0f,0x22,0xc0, // raise TS
+                       0xdb,0xe3,0xd9,0x3d,0,0x20,1,0,       // FNINIT; FNSTCW
+                       0xbb,0x71,0x43,0x28,0x16,              // integer operation returns to scalar
+                       0xd9,0xe8,0xd9,0x1d,4,0x20,1,0,0xf4}); // FLD1; FSTP; HLT
+        m.until([&]{return m.cpu.pc==0x10400;});
+        check(m.cpu.last_vector==7 && m.dword(0x16ff4)==0x118,
+              "bounded FNINIT missed the original #NM resume address");
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==0x1012d && m.cpu.stop_reason==1 && !(m.cpu.cr0&8) &&
+              m.reg(3)==0x16284371 && m.word(0x22000)==0x037f && m.dword(0x22004)==0x3f800000,
+              "bounded x87 handoff lost the retry, scalar operation or FP state");
+    }
+}
+
 void protected_x87_numeric_error(bool native) {
     Guest m({0xb0,0x11,0xe6,0x20,0xb0,0x08,0xe6,0x21,0xb0,0x04,0xe6,0x21,
              0xb0,0x01,0xe6,0x21,0xb0,0xfb,0xe6,0x21, // master IRQ2 cascade
@@ -767,6 +807,7 @@ int main() {
         protected_segment_stack_side_exit();
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
+        bounded_x87(false,false); bounded_x87(false,true); bounded_x87(true,true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
         protected_task_jump(false); protected_task_jump(true); protected_task_jump(false,true);
         protected_segment_base(false);

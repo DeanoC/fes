@@ -31,13 +31,17 @@ module pcp5_exec (
     output logic fp_busy, fp_st0_valid, wide_operand_active, fp_unavailable,
     output logic fp_error_pending, fp_error_wait,
     output logic [79:0] fp_st0,
-    output logic [15:0] fp_status, fp_control
+    output logic [15:0] fp_status, fp_control,
+    output logic [31:0] fp_mem_offset,
+    output logic [6:0] fp_mem_size,
+    output logic fp_mem_ss
 );
     logic [2:0] fp_word;
     logic [7:0] fp_latched_opcode, fp_latched_modrm;
     logic [3:0] fp_latched_length;
     logic [31:0] fp_latched_address;
     logic [15:0] fp_latched_selector;
+    logic fp_latched_ss;
     assign wide_operand_active = fp_word != 0;
     wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
     wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
@@ -70,8 +74,17 @@ module pcp5_exec (
     wire [31:0] fp_operand_low = fp_word == 0 ? mem_rdata : fp_low;
     wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_rdata[15:0],fp_middle} : {16'd0,mem_rdata};
     wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : addr;
+    wire fp_uses_ss = !no_base && (base == 4 || base == 5);
     wire [15:0] fp_operand_selector = wide_operand_active ? fp_latched_selector :
-                                     !no_base && (base == 4 || base == 5) ? fp_ss : fp_ds;
+                                     fp_uses_ss ? fp_ss : fp_ds;
+    // The Pentium uses a qword and a separate upper word for m80real.
+    // FNSTENV stores independent fields. Preflight FLDENV before its
+    // reversed reads can wrap the effective offset on the first beat.
+    assign fp_mem_offset = fp_env && !fp_write ? fp_operand_address : mem_addr;
+    assign fp_mem_size = fp_env && !fp_write ? 7'd28 :
+                         !fp_env && fp_word==0 && fp_extra_words!=0 ? 7'd8 :
+                         mem_be==3 ? 7'd2 : 7'd4;
+    assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     // FLDENV loads the control word last. Its preceding words are held until
     // all seven reads succeed. FNSTENV emits the same image in address order.
     wire [2:0] fp_beat = fp_env && !fp_write ? 3'd6 - fp_word : fp_word;
@@ -106,10 +119,10 @@ module pcp5_exec (
     assign mem_wdata = !fp_head ? uv_data : fp_env ? fp_data :
                        fp_word == 2 ? {16'd0,fp_upper_data[47:32]} :
                        fp_word == 1 ? fp_upper_data[31:0] : fp_data;
-    // Preflight the environment image and the lower qword of m80real
-    // before writing the first dword. The m80real upper word is separate.
-    assign mem_span = fp_head && fp_write && fp_extra_words != 0 && fp_word == 0 ?
-                      (fp_env ? 7'd28 : 7'd8) : 7'd0;
+    // A qword store preflights its two dwords together. FNSTENV writes
+    // each field independently, as does the upper word of m80real.
+    assign mem_span = fp_head && fp_write && !fp_env && fp_extra_words != 0 && fp_word == 0 ?
+                      7'd8 : 7'd0;
     assign mem_be = fp_head ? (!fp_env && fp_word == 2 ? 4'h3 : fp_be) : uv_be;
     assign retire_count = fp_retired ? 2'd1 : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
@@ -132,6 +145,7 @@ module pcp5_exec (
                 fp_latched_length <= length;
                 fp_latched_address <= addr;
                 fp_latched_selector <= fp_operand_selector;
+                fp_latched_ss <= fp_uses_ss;
             end
             if (fp_word == 1) fp_middle <= mem_rdata;
             if (fp_env && !fp_write && !fp_final_word)

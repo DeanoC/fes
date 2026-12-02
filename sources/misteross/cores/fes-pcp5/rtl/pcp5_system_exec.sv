@@ -37,6 +37,9 @@ module pcp5_system_exec (
     output logic tlb_flush
 );
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
+    logic [31:0] ds_limit, fp_mem_offset;
+    logic [6:0] fp_mem_size;
+    logic bounded_x87, fp_mem_ss;
     logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
@@ -54,14 +57,20 @@ module pcp5_system_exec (
     wire [4:0] code_room = to_code_end[32] ? 5'd0 :
                            |to_code_end[31:4] ? 5'd16 : {1'b0,to_code_end[3:0]} + 5'd1;
     wire [4:0] fast_count = insn_count < code_room ? insn_count : code_room;
+    wire [7:0] first_opcode = insn_bytes[7:0];
+    wire x87_opcode = first_opcode[7:3]==5'b11011 || first_opcode==8'h9b;
+    wire allow_fast_head = !bounded_x87 || x87_opcode || wide_operand_active;
     wire code_limit_fault = flat_active &&
-                            (code_room == 0 || (insn_count != 0 && flat_need > code_room));
+                            (code_room == 0 || (allow_fast_head && insn_count != 0 && flat_need > code_room));
+    wire bounded_code_fault = bounded_x87 && code_limit_fault && protected_irq_enable;
+    wire [32:0] fp_mem_last = {1'b0,fp_mem_offset} + {26'd0,fp_mem_size} - 33'd1;
+    wire bounded_operand_fault = flat_active && bounded_x87 && flat_mem &&
+                                 fp_mem_last>{1'b0,ds_limit};
     assign mem_span = flat_active ? flat_span : boot_span;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
     // U stops at that instruction. Drain older x87 status before reclaim.
-    wire [7:0] first_opcode = insn_bytes[7:0];
     wire operand_prefix = first_opcode == 8'h66;
     wire [7:0] opcode = operand_prefix ? insn_bytes[15:8] : first_opcode;
     wire [7:0] second_opcode_byte = operand_prefix ? insn_bytes[23:16] : insn_bytes[15:8];
@@ -106,11 +115,17 @@ module pcp5_system_exec (
         if (reset || !flat_active) stopped_system_head <= 0;
         else if (!flat_stop) stopped_system_head <= system_head;
     end
-    wire awaiting_scalar = flat_active && flat_stop && flat_reason == 1 && stopped_system_head;
+    wire awaiting_scalar = flat_active &&
+                           ((flat_stop && flat_reason == 1 && stopped_system_head) ||
+                            (insn_count != 0 && !allow_fast_head));
     logic flat_fault_pending;
+    logic [7:0] flat_fault_vector;
     logic [31:0] flat_fault_linear;
     logic [3:0] flat_fault_code;
-    wire reclaim_exception = flat_fault_pending || (fetch_exception && !flat_stop && !wide_operand_active);
+    wire reclaim_exception = flat_fault_pending || bounded_code_fault ||
+                             (fetch_exception && !flat_stop && !wide_operand_active);
+    wire [7:0] reclaim_vector = flat_fault_pending ? flat_fault_vector :
+                                 bounded_code_fault ? 8'd13 : 8'd14;
     wire reclaim_fp_unavailable = flat_fp_unavailable && protected_irq_enable;
     wire reclaim_fp_error = flat_fp_error_wait && cr0[5] && protected_irq_enable;
     wire reclaim = (flat_active && irq_enter) ||
@@ -119,12 +134,14 @@ module pcp5_system_exec (
     assign x87_irq13 = fp_error_pending && !cr0[5];
     always_ff @(posedge clk) begin
         if (reset || reclaim || !flat_active) flat_fault_pending <= 0;
-        else if (protected_irq_enable && cr0[31] && flat_mem && mem_ready && mem_fault) begin
+        else if (protected_irq_enable &&
+                 (bounded_operand_fault || (cr0[31] && flat_mem && mem_ready && mem_fault))) begin
             // U may retire before a faulting V. Wait for the fast path's
             // registered EIP before handing this operand fault to the gate.
             flat_fault_pending <= 1;
+            flat_fault_vector <= bounded_operand_fault ? (fp_mem_ss ? 8'd12 : 8'd13) : 8'd14;
             flat_fault_linear <= fault_linear;
-            flat_fault_code <= fault_code;
+            flat_fault_code <= bounded_operand_fault ? 4'd0 : fault_code;
         end
     end
     always_ff @(posedge clk) begin
@@ -148,7 +165,7 @@ module pcp5_system_exec (
     assign fetch_required = flat_active ? (flat_need <= code_room ? flat_need : 5'd0) : boot_need;
     assign fetch_addr = flat_active ? cs_base + flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
-    assign mem_valid = flat_active ? flat_mem : boot_mem;
+    assign mem_valid = flat_active ? flat_mem && !bounded_operand_fault : boot_mem;
     assign mem_write = flat_active ? flat_store : boot_store;
     assign mem_write_intent = !flat_active && boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
@@ -158,7 +175,7 @@ module pcp5_system_exec (
     wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
     wire pending_fp_exception = flat_fp_error_wait && protected_irq_enable;
     assign stopped = flat_active ?
-                     code_limit_fault || unhandled_fp_exception ||
+                     (code_limit_fault && !bounded_code_fault) || unhandled_fp_exception ||
                      (flat_stop && !awaiting_scalar && !flat_fault_pending && !pending_fp_exception) : boot_stop;
     assign stop_reason = flat_active ? (code_limit_fault || unhandled_fp_exception ? 2'd3 : flat_reason) : boot_reason;
     assign retire_count = flat_active ? flat_retire : {1'b0,boot_retire};
@@ -192,9 +209,9 @@ module pcp5_system_exec (
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || insn_count >= boot_count) ? boot_count : 5'd0;
     pcp5_boot16 scalar (
         .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
-        .reclaim_exception,.reclaim_fp_unavailable,.reclaim_fp_error,.fetch_exception,
+        .reclaim_exception,.reclaim_vector,.reclaim_fp_unavailable,.reclaim_fp_error,.fetch_exception,
         .fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
-        .fault_code(flat_fault_pending ? flat_fault_code : fault_code),
+        .fault_code(flat_fault_pending ? flat_fault_code : bounded_code_fault ? 4'd0 : fault_code),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
@@ -202,7 +219,7 @@ module pcp5_system_exec (
         .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
-        .cs_base,.cs_limit,.ds_base,.ss_base(),.ds_full(),.ss_full()
+        .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec fast (
         .fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
@@ -210,10 +227,12 @@ module pcp5_system_exec (
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes,.insn_count(fast_count),.fetch_required(flat_need),.pc(flat_fetch),
+        .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes,
+        .insn_count(allow_fast_head ? fast_count : 5'd0),.fetch_required(flat_need),.pc(flat_fetch),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
-        .mem_ready,.mem_fault,.mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
+        .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
+        .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
-        .fp_status(),.fp_control()
+        .fp_status(),.fp_control(),.fp_mem_offset,.fp_mem_size,.fp_mem_ss
     );
 endmodule

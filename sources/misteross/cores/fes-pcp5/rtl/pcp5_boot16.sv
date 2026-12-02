@@ -7,6 +7,7 @@ module pcp5_boot16 (
     input wire clk, reset, irq_enter,
     input wire [7:0] irq_vector,
     input wire reclaim, reclaim_shadow, reclaim_exception, reclaim_fp_unavailable, reclaim_fp_error, fetch_exception,
+    input wire [7:0] reclaim_vector,
     input wire [31:0] fault_linear,
     input wire [3:0] fault_code,
     input wire [31:0] reclaim_ip,
@@ -42,6 +43,8 @@ module pcp5_boot16 (
     output logic tlb_flush,
     output wire mem_user,
     output logic [31:0] cs_base, cs_limit, ds_base, ss_base,
+    output logic [31:0] ds_limit,
+    output wire bounded_x87,
     output wire ds_full, ss_full
 );
     typedef enum logic [6:0] {RUN, RESET_DX, GDTR_BASE,
@@ -59,7 +62,7 @@ module pcp5_boot16 (
     logic [1:0] cpuid_register;
     assign boundary=(phase==RUN || phase==STRING_BOUNDARY) && !stopped && !handoff;
     logic [31:0] es_base, fs_base, gs_base, gdt_base;
-    logic [31:0] es_limit, ds_limit, ss_limit, ldt_base, ldt_limit, tr_base, tr_limit;
+    logic [31:0] es_limit, ss_limit, ldt_base, ldt_limit, tr_base, tr_limit;
     logic [31:0] fs_limit, gs_limit;
     logic [15:0] cs_ar, fs_ar, gs_ar;
     logic fs_valid, gs_valid;
@@ -168,6 +171,12 @@ module pcp5_boot16 (
     assign ss_full=full_writable(ss_valid,ss_limit,ss_ar);
     wire es_full=full_writable(es_valid,es_limit,es_ar);
     wire accelerate=code32 && ds_full && ss_full && es_full && cs_base==ds_base && cs_base==ss_base;
+    // The extender initially gives Quake a common, bounded data/stack
+    // window. Dispatch only x87 through the fast engine until it grows.
+    assign bounded_x87=cr0[0] && code32 && ds_limit!=32'hffffffff && ds_limit==ss_limit &&
+                       ds_valid && ss_valid && ds_ar[14] && ss_ar[14] &&
+                       ds_ar[4:1]==4'b1001 && ss_ar[4:1]==4'b1001 &&
+                       cs_base==ds_base && cs_base==ss_base;
     wire new_full=full_writable(desc_valid,desc_limit,desc_ar);
     logic [31:0] pending_ip, pending_addr, saved, target_ip, compare_source;
     logic [15:0] selector;
@@ -1496,7 +1505,7 @@ module pcp5_boot16 (
                 pending_ip<=reclaim_ip; int_vector<=irq_vector;
                 interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
                 protected_iret<=0; phase<=PM_EVENT;
-            end else if (reclaim_exception) enter_exception(reclaim_ip,8'd14,fault_linear,fault_code);
+            end else if (reclaim_exception) enter_exception(reclaim_ip,reclaim_vector,fault_linear,fault_code);
             else if (reclaim_fp_unavailable) enter_exception(reclaim_ip,8'd7,32'd0,4'd0);
             else if (reclaim_fp_error) enter_exception(reclaim_ip,8'd16,32'd0,4'd0);
         end else if (reclaimed && retired && boundary && cr0[0] && accelerate) begin
@@ -1529,6 +1538,9 @@ module pcp5_boot16 (
             end
         end else if (valid && phase==RUN && protected_irq_enable && user_privileged) begin
             enter_exception(ip,8'd13,32'd0,4'd0);
+        end else if (valid && phase==RUN && bounded_x87 && prefix_count==0 &&
+                     (op[7:3]==5'b11011 || op==8'h9b)) begin
+            handoff<=1; reclaimed<=0;
         end else if (valid && (!supported || memory_fault || range_error)) begin
             stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
         end else if (complete) begin
