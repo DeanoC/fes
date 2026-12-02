@@ -127,7 +127,7 @@ void dos_helpers(Oracle &ref,Memory &bus) {
         HelperCase f; f.code=segments; f.stop=f.code.size(); f.fault=6;
         if (wide) f.code.push_back(0x66);
         f.code.insert(f.code.end(),{0x8d,0xc3}); run(f);
-        HelperCase u; u.code=segments; u.stop=u.code.size(); u.unsupported=true;
+        HelperCase u; u.code=segments;
         u.code.push_back(0x67); if (wide) u.code.push_back(0x66);
         u.code.insert(u.code.end(),{0x8d,0x4c,0x98,0xf8}); run(u);
     }
@@ -180,6 +180,51 @@ void dos_helpers(Oracle &ref,Memory &bus) {
             f.code.push_back(seg);if (width==4) f.code.push_back(0x66);
             f.code.insert(f.code.end(),{0xd1,uint8_t(0x06 | (kind<<3)),0xff,0xff});run(f);
         }
+    }
+    for (unsigned op:{0x27u,0x2fu}) for (unsigned af:{0u,16u}) for (unsigned cf:{0u,1u}) {
+        HelperCase h; h.code=segments; mov32(h.code,REG_EAX,0x7f563412); h.flags_mask=~0x800u;
+        for (unsigned al=0;al<256;++al) {
+            // SAHF supplies both input BCD flags independently of AL.
+            h.code.insert(h.code.end(),{0xb4,uint8_t(af|cf|0xc4),0x9e,0xb0,uint8_t(al)});
+            if (al&1) h.code.push_back(0x66);
+            h.code.push_back(op);
+        }
+        run(h);
+    }
+    for (bool memory:{false,true}) for (bool wide:{false,true}) {
+        for (unsigned bits:{0u,2u,4u,8u,14u}) {
+            HelperCase h; h.code=segments; mov32(h.code,REG_EAX,0x89ab0000|bits);
+            mov32(h.code,REG_EDX,0xae7b0934); mov32(h.code,REG_EBX,0xcf13401f);
+            h.initial_memory={{0x1401f,little(0x76540000|bits,4)}};
+            if (wide) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{0x0f,0x01,uint8_t(memory ? 0x37 : 0xf0)});
+            if (wide) h.code.push_back(0x66);
+            h.code.insert(h.code.end(),{0x0f,0x01,uint8_t(memory ? 0x27 : 0xe2)});
+            if (memory) h.code.insert(h.code.end(),{0x66,0x8b,0x17}); // following two bytes must survive SMSW
+            run(h);
+        }
+    }
+    for (unsigned field:{4u,6u}) for (unsigned seg:{0x36u,0x3eu}) {
+        HelperCase f; f.code=segments; f.stop=f.code.size();f.fault=seg==0x36 ? 12 : 13;
+        f.code.insert(f.code.end(),{uint8_t(seg),0x66,0x0f,0x01,uint8_t((field<<3)|6),0xff,0xff});run(f);
+    }
+    for (bool wide:{false,true}) for (unsigned mod:{0u,1u,2u}) {
+        HelperCase h; h.code=segments;
+        for (unsigned i=0;i<8;++i) mov32(h.code,i,0x98654321u+0x10a7d531u*i);
+        for (unsigned rm=0;rm<8;++rm) for (unsigned sib=0;sib<(rm==4 ? 256u : 1u);++sib) {
+            // Use different prefix orders, including the real HIMEMX LEA.
+            if (sib&1) h.code.push_back(0x64);
+            if (wide && !(sib&2)) h.code.push_back(0x66);
+            h.code.push_back(0x67);
+            if (wide && (sib&2)) h.code.push_back(0x66);
+            unsigned dest=(sib+rm)&7;
+            h.code.insert(h.code.end(),{0x8d,uint8_t((mod<<6)|(dest<<3)|rm)});
+            if (rm==4) h.code.push_back(sib);
+            if (mod==1) h.code.push_back(0xf9);
+            if (mod==2 || (mod==0 && ((rm==4 ? sib&7 : rm)==5)))
+                 h.code.insert(h.code.end(),{0x8f,0x53,0xee,0xa1});
+        }
+        h.code.insert(h.code.end(),{0x67,0x66,0x8d,0x04,0x11,0x67,0x90}); run(h);
     }
     std::printf("{\"status\":\"pass\",\"post_banner_programs\":%u,\"precise_faults\":%u}\n",runs,faults);
 }
