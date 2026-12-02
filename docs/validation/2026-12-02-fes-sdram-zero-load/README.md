@@ -18,7 +18,7 @@ the same).
 ## Fork change
 
 The registered-pad profile's late bounds become load-selected (nextpnr
-branch `fix/issue-339-zero-load-late-bounds`, on DeanoC/nextpnr#342). At a
+DeanoC/nextpnr#343, merged as `219c260e` after #342 as `7bafcdf8`). At a
 declared 0 pF they come from the 0 pF slow-corner maxima, rounded up to
 10 ps; at any other load in (0, 30] pF, from the 30 pF ones, as before:
 
@@ -100,8 +100,7 @@ clock-network skew between the IO edges.
 
 ## For Deano
 
-The 0 pF declaration is in the fork (DeanoC/nextpnr#343, stacked on #342).
-Nothing in the tester's producer has changed. Options:
+Written before the lock move; the tester's producer had not changed. Options:
 
 1. **Record only.** When #342 and #343 land, move the tester's lock and set
    the gate's load to 0P. Read hold stays gated (unchanged at +0.444 ns), and
@@ -135,3 +134,27 @@ R4. **Kits A and B.** Byte preflight, full scan with `ERR 00000000`, HPS
 Expected, not gated: the forwarded clock's late arrival at the pad near
 5.57 ns and read setup near +0.5 ns at the declared flights, as in the 0P
 replay; the winning seed's own fit may move both.
+
+### Results
+
+| Gate | Verdict |
+|---|---|
+| R1. Lock | **pass.** The toolchain built at `219c260e` (`nextpnr-mistral` `31ba536c…`, HIP for gfx1100 and gfx1201), and the producer accepted its CLI. |
+| R2. Seal timing | **pass.** `make build-fes-ramtest-100` at `c29a98ba`, HIP under a `gpu-run` lease, seed 2: memory **100.74**, pixel **82.73** (74.25 constraint), capture 228.83 MHz. BUILD_ID `8ab1b672334d4f80c8235799e8422520`, package `473c7315e5ecf4846fdfb4cc5cdfe023ac18d85c2169a29db733de4acf4cfde3`, `core.rbf` `b1a8c0f479ce1c3ee7c61aa41b486f5becc1df2f13c98a4524ef1ddd617aaad5` (`seal.log`, `seal-build-summary.json`). |
+| R3. Read hold in the producer | **pass** (`seal-build-summary.json` `sdram_read_hold`, declared load `0P`). All 16 reads are hold-checked, worst read hold **+0.444 ns**, and the replay's bitstream equals the sealed one. The forwarded clock reaches the pad 3.084 to **5.570** ns after the memory clock's fall (6.790 ns at 30 pF). Read setup is **+0.510 ns**, not gated; the Quartus check build gates it. |
+| R4. Kits A and B | **pass** on `473c7315`, on both kits: byte preflight 0x80/0x80 cases and 0x200/0x200 reads, full scan of six patterns through `03ffffff` with `ERR 00000000`, HPS DDR ports 0-2 PASS, SDRAM latency 12 clocks first word and 222 for the line's last ([Kit A](kitA-473c7315-pass.png), [Kit B](kitB-473c7315-pass.png)). Core-only development load of `.fcore` `d66b4ca3…`, no install. Both restored: same boot and image, bundle `fac7c392` active before and after, idle and lease-free. Receipts: `~/fes-hil/fes-sdram-s2-hil/ramtest-kitA-20261202T221756Z/` and `ramtest-kitB-20261202T222314Z/`. |
+
+The expected figures held: the clock's late arrival and read setup match the
+0P replay of `9ac0f618` exactly, on a different fit. Memory closes at 100.74
+MHz against `9ac0f618`'s 104.62; both pass the 100 MHz gate.
+
+This seal supersedes `9ac0f618` and also covers `06ae2909` ("Preserve RAM
+Tester delay precision"), the last commit of #2579, which changed the gate's
+source after `9ac0f618`. A seal of that commit, `fdf7314b`, was captured on
+both kits on 2 December (`ramtest-kitA-20261202T204945Z/`,
+`ramtest-kitB-20261202T205502Z/`) but is not recorded on main; it is
+superseded here too.
+
+Tests: `tests.test_ramtest_sdram_window`, `tests.test_pnr_recipes` and
+`tests.test_fes_ramtest` pass, and the 56 test modules that touch the tester,
+recipes, locks or source closures pass (952 tests, 15 skipped).
