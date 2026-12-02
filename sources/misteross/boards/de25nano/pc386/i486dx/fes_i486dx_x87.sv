@@ -72,19 +72,13 @@
 //   387 keeps the tag word itself, so an FLDENV whose tags disagree with its
 //   registers reads back differently; divergences.toml records it.
 //
-// - **Shifts are multiplies.** Option A has no barrel shifter: a left shift
-//   by n is a multiply by 2^n and the product's low half, a right shift by n
-//   a multiply by 2^(64-n) with the product's high half and the low half as
-//   the sticky bit. The one multiplier is the 9-DSP block below, and slice
-//   3's multiply shares it: every step that needs it goes through S_SHIFT
-//   and S_MUL and returns to the state `sh_ret` names, so an operation that
-//   pre-normalises both operands, aligns them and renormalises the result
-//   takes four passes of the same block and no second multiplier.
-//
-// - **Operand registers.** The multiplier and the adder take their operands
-//   from registers of their own (`ua_mul`/`ub_mul` and `ua_add`/`ub_add`),
-//   which is the fit spike's remedy for the one shared operand register its
-//   standalone fits could not route, and Deano's D5 decision on #1768.
+// - **One shifter, written as a product.** A left shift by n is the low
+//   half of the significand times 2^n, and a right shift by n the high half
+//   of the significand times 2^(64-n), with the low half as the sticky bit.
+//   Every step that shifts goes through S_SHIFT and S_MUL and returns to
+//   the state `sh_ret` names. fes_i386_x87 does this on its multiplier; the
+//   arithmetic here is fes_x87_core's, so the only multiplicand left is a
+//   power of two and the product is one 128-bit left shift (`mul_p`).
 //
 // The 80-bit value this unit stores is {sign, exponent[14:0],
 // significand[63:0]}, the memory format, and its value is
@@ -277,18 +271,26 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     always_comb for (int n = 0; n < 8; n++) rf_q[n] = rf_a[reg_name[n]];
     always_comb for (int n = 0; n < 8; n++) regs_o[80*n +: 80] = rf_a[reg_name[n]];
 
-    // ---- Shifts, on the multiplier. ----
-    // A left shift by n is a multiply by 2^n and the product's low half; a
-    // right shift by n a multiply by 2^(64-n), the product's high half and
-    // its low half as the sticky bit. n is 1 to 63; 0 needs no multiply and
-    // 64 or more leaves nothing but the sticky bit.
+    // ---- Shifts. ----
+    // `mul_p` is sh_src times 2^sh_pow: a left shift by n is its low half
+    // with sh_pow = n, and a right shift by n its high half with sh_pow =
+    // 64 - n and the low half as the sticky bit. n is 1 to 63; 0 needs no
+    // shift and 64 or more leaves nothing but the sticky bit. S_SHIFT
+    // settles sh_pow and raises `mul_start`, which loads the product, and
+    // `mul_done` comes four clocks after `mul_start`, the time
+    // fes_i386_x87's multiply takes, so the two units' sequencers keep the
+    // same timing. The product holds until the next shift.
     logic         mul_start;
-    logic [63:0]  ua_mul, ub_mul;   // the multiplier's own operand registers
     logic         mul_done;
     logic [127:0] mul_p;
-    fes_i386_x87_mul mul (
-        .clk, .reset, .start(mul_start), .a(ua_mul), .b(ub_mul), .done(mul_done), .p(mul_p)
-    );
+    logic [3:0]   mul_v;
+    logic [63:0]  sh_src;
+    logic [5:0]   sh_pow;
+    always_ff @(posedge clk) begin
+        mul_v <= reset ? 4'd0 : {mul_v[2:0], mul_start};
+        if (mul_start) mul_p <= {64'd0, sh_src} << sh_pow;
+    end
+    assign mul_done = mul_v[3];
 
     // The leading-zero count of a 64-bit magnitude (64 when it is zero).
     function automatic logic [6:0] clz64(input logic [63:0] v);
@@ -376,7 +378,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // it stays set until the operation finishes, which for a load is after
     // the instruction has retired, as a real 387's does.
     // Every shift -- a load's, a store's, a conversion's and a denormal's --
-    // goes through S_SHIFT and S_MUL on the multiplier and comes back to the
+    // goes through S_SHIFT and S_MUL on the shifter and comes back to the
     // state `sh_ret` names. The arithmetic itself is fes_x87_core's (B_*),
     // and the transcendentals and the exact forms are fes_x87_trans's (T_GO,
     // T_RUN).
@@ -855,13 +857,12 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic [6:0]  sh_k;        // the shift the sequencer started
     logic [63:0] sh_in;
     logic [14:0] sh_exp;      // a normalising load's exponent after the shift
-    // The shift's operands, registered so the multiplier's one-hot
-    // multiplicand is a decode of a register and not the end of the
-    // exponent arithmetic: that chain, from the register stack through the
-    // exponent subtract and the shift amount into the decoder, was the
-    // critical path once the rounding was split.
-    logic [63:0] sh_src;
-    logic [5:0]  sh_pow;      // the shift is a multiply by 2^sh_pow
+    // The shift's operands (sh_src and sh_pow, above) are registers, so the
+    // shifter starts from them and not from the end of the exponent
+    // arithmetic. A normalising shift (sh_norm) leaves its count to S_SHIFT,
+    // which has the one leading-zero counter: it sets sh_pow and takes the
+    // count off the exponent `sh_ret` says the shift belongs to.
+    logic        sh_norm;
     assign shm = sh_k == 7'd0 ? sh_in : sh_k >= 7'd64 ? 64'd0 : mul_p[127:64];
     assign shs = sh_k == 7'd0 ? 1'b0 : sh_k >= 7'd64 ? sh_in != 64'd0 : mul_p[63:0] != 64'd0;
     logic               c_sign, c_f64, c_int;
@@ -1037,10 +1038,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // with the empty bit it was read with, and `pb`'s sign is flipped for a
     // subtract only where the arithmetic uses it: a NaN operand is delivered
     // with its own sign, so the NaN rule below reads the values as they are.
-    // The adder and the multiplier take their operands from registers of
-    // their own, which is the fit spike's remedy and Deano's D5 decision on
-    // #1768; `ua_mul`/`ub_mul` are the multiplier's and `ua_add`/`ub_add`
-    // the adder's.
     logic [79:0] pa, pb;
     logic        pa_e0, pb_e0;      // ... and whether each was empty
     logic [79:0] m_val;             // a memory form's operand, converted
@@ -1719,8 +1716,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         sh_in <= ld_mag;
                         sh_k <= 7'd0;
                         sh_src <= ld_mag;
-                        sh_pow <= 6'(clz64(ld_mag));
-                        sh_exp <= 15'(ld_expb - 17'(clz64(ld_mag)));
+                        sh_norm <= 1'b1;
+                        sh_exp <= ld_expb[14:0];
                         sh_ret <= S_APPLY;
                         seq <= S_SHIFT;
                     end else
@@ -1742,8 +1739,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                            ? pc : PC_EXT;
                     if (a_mem && ld_shift) begin
                         sh_src <= ld_mag;
-                        sh_pow <= 6'(clz64(ld_mag));
-                        sh_exp <= 15'(ld_expb - 17'(clz64(ld_mag)));
+                        sh_norm <= 1'b1;
+                        sh_exp <= ld_expb[14:0];
                         sh_ret <= A_CVT;
                         seq <= S_SHIFT;
                     end else begin
@@ -1770,6 +1767,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         seq <= S_RDY;
                     end else if (st_shift && st_k < 7'd64) begin
                         sh_src <= st_sig;
+                        sh_norm <= 1'b0;
                         sh_pow <= 6'(7'd64 - st_k);
                         sh_ret <= S_POST;
                         seq <= S_SHIFT;
@@ -1777,8 +1775,16 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         seq <= S_POST;
                 end
                 S_SHIFT: begin
-                    ua_mul <= sh_src;
-                    ub_mul <= 64'd1 << sh_pow;
+                    logic [6:0] lz;
+                    lz = clz64(sh_src);
+                    if (sh_norm) begin
+                        sh_pow <= lz[5:0];
+                        case (sh_ret)
+                            A_PNA: oa_e <= oa_e - 18'(lz);
+                            A_PNB: ob_e <= ob_e - 18'(lz);
+                            default: sh_exp <= sh_exp - 15'(lz);
+                        endcase
+                    end
                     mul_start <= 1'b1;
                     seq <= S_MUL;
                 end
@@ -1825,9 +1831,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 // and its exponent follows; the exponent is signed and
                 // 18 bits wide, so it may go below zero and come back.
                 A_SETUP: begin
-                    logic [6:0] lza, lzb;
-                    lza = clz64(pa[63:0]);
-                    lzb = clz64(pb[63:0]);
                     oa_m <= pa[63:0];
                     ob_m <= pb[63:0];
                     oa_e <= eff_e(pa);
@@ -2025,15 +2028,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             // G9: a denormal operand raises DE and is normalised.
                             pfl <= pfl | (ca == C_DEN || (t_two && cb == C_DEN) ? 6'b000010 : 6'd0);
                             if (ca == C_DEN) begin
-                                oa_e <= eff_e(pa) - 18'(lza);
                                 sh_src <= pa[63:0];
-                                sh_pow <= 6'(lza);
+                                sh_norm <= 1'b1;
                                 sh_ret <= A_PNA;
                                 seq <= S_SHIFT;
                             end else if (t_two && cb == C_DEN) begin
-                                ob_e <= eff_e(pb) - 18'(lzb);
                                 sh_src <= pb[63:0];
-                                sh_pow <= 6'(lzb);
+                                sh_norm <= 1'b1;
                                 sh_ret <= A_PNB;
                                 seq <= S_SHIFT;
                             end else
@@ -2087,9 +2088,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             ares <= pa;
                             seq <= S_APPLY;
                         end else if (ca == C_DEN) begin
-                            oa_e <= eff_e(pa) - 18'(lza);
                             sh_src <= pa[63:0];
-                            sh_pow <= 6'(lza);
+                            sh_norm <= 1'b1;
                             sh_ret <= A_PNA;
                             seq <= S_SHIFT;
                         end else
@@ -2137,15 +2137,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         end else begin
                             pfl <= pfl | (ca == C_DEN || cb == C_DEN ? 6'b000010 : 6'd0);
                             if (ca == C_DEN) begin
-                                oa_e <= eff_e(pa) - 18'(lza);
                                 sh_src <= pa[63:0];
-                                sh_pow <= 6'(lza);
+                                sh_norm <= 1'b1;
                                 sh_ret <= A_PNA;
                                 seq <= S_SHIFT;
                             end else if (cb == C_DEN) begin
-                                ob_e <= eff_e(pb) - 18'(lzb);
                                 sh_src <= pb[63:0];
-                                sh_pow <= 6'(lzb);
+                                sh_norm <= 1'b1;
                                 sh_ret <= A_PNB;
                                 seq <= S_SHIFT;
                             end else
@@ -2190,15 +2188,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         end else begin
                             pfl <= pfl | (ca == C_DEN || cb == C_DEN ? 6'b000010 : 6'd0);
                             if (ca == C_DEN) begin
-                                oa_e <= eff_e(pa) - 18'(lza);
                                 sh_src <= pa[63:0];
-                                sh_pow <= 6'(lza);
+                                sh_norm <= 1'b1;
                                 sh_ret <= A_PNA;
                                 seq <= S_SHIFT;
                             end else if (cb == C_DEN) begin
-                                ob_e <= eff_e(pb) - 18'(lzb);
                                 sh_src <= pb[63:0];
-                                sh_pow <= 6'(lzb);
+                                sh_norm <= 1'b1;
                                 sh_ret <= A_PNB;
                                 seq <= S_SHIFT;
                             end else
@@ -2231,15 +2227,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         wsign <= sign_a;
                         pfl <= pfl | (ca == C_DEN || cb == C_DEN ? 6'b000010 : 6'd0);
                         if (ca == C_DEN) begin
-                            oa_e <= eff_e(pa) - 18'(lza);
                             sh_src <= pa[63:0];
-                            sh_pow <= 6'(lza);
+                            sh_norm <= 1'b1;
                             sh_ret <= A_PNA;
                             seq <= S_SHIFT;
                         end else if (cb == C_DEN) begin
-                            ob_e <= eff_e(pb) - 18'(lzb);
                             sh_src <= pb[63:0];
-                            sh_pow <= 6'(lzb);
+                            sh_norm <= 1'b1;
                             sh_ret <= A_PNB;
                             seq <= S_SHIFT;
                         end else
@@ -2250,9 +2244,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 A_PNA: begin
                     oa_m <= mul_p[63:0];
                     if (cb == C_DEN && cur != X87_RNDINT && cur != X87_XTRACT) begin
-                        ob_e <= ob_e - 18'(clz64(ob_m));
                         sh_src <= ob_m;
-                        sh_pow <= 6'(clz64(ob_m));
+                        sh_norm <= 1'b1;
                         sh_ret <= A_PNB;
                         seq <= S_SHIFT;
                     end else
@@ -2413,6 +2406,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             we <= 18'sd1;
                             if (k < 7'd65) begin
                                 sh_src <= wm;
+                                sh_norm <= 1'b0;
                                 sh_pow <= 6'(7'd64 - k);
                                 sh_ret <= A_TINY;
                                 seq <= S_SHIFT;
