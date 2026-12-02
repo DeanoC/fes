@@ -103,6 +103,8 @@ Revision `e567293f4c` reached the FreeCOM prompt in whole-board simulation with 
 
 The matched seed-2 reroute at `9d7387f109` changed only the unpaged data-cache lookup to use the registered AT address. Setup improved by **0.393 ns** to **+0.016 ns**. Hold was **+0.001 ns**, all 166 timing rows passed, and restricted Fmax reached **61.50 MHz**. The fit used 33,038.1 ALMs, 123 M20Ks and 29 DSPs. The worst path now runs from the scalar handoff state to the U/V next-PC register through 24 logic levels. The diagnostic has nine unreviewed Design Assistant failures and zero waivers. The package parser also rejected the comma-formatted violation count in the design-rule inventory. Whole-board simulation reached the FreeCOM prompt on the same revision. [Matched route, raw report hashes and board result](measurements/boot-9d7387f1-bringup-seed2.json)
 
+The expanded CPU at `2e506ecde0` routed with the same clock and seed after staging its x87 ROM with Agilex M20K hints. It used 40,970 ALMs, 130 M20Ks and 29 DSPs. Setup was **−2.600 ns** and hold was **+0.002 ns**, with restricted Fmax **52.98 MHz**. The one failed timing row includes the protected gate stack-address calculations in its 30-level critical path. Eleven Design Assistant rules also remain open. The same CPU revision reached FreeCOM, echoed typed text and accumulated ten mouse packets in the input fixture before encountering a separate guest instruction stop. [Route, ROM derivation and same-revision simulation](measurements/boot-2e506ecd-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
