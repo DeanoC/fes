@@ -109,6 +109,42 @@ void protected_multiplication(Oracle &ref,Memory &bus,unsigned kind,bool source_
     h.stop=h.transfer_at+c.size(); run_helper(ref,bus,h);
 }
 
+void protected_rmw(Oracle &ref,Memory &bus,unsigned kind,unsigned error) {
+    HelperCase h;
+    h.code={0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+            0x66,0xea,0,2,0,0,8,0};
+    auto dword=[&](unsigned a,uint32_t n) { h.initial_memory.push_back({a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)}}); };
+    h.initial_memory.push_back({0x300,{23,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0}});
+    h.initial_memory.push_back({0x4008,{0xff,0xff,0,0,0xf,0x9a,0x40,0,0xff,0xff,0,0,0,0x92,0xcf,0}});
+    h.initial_memory.push_back({0x6070,{0,4,8,0,0,0x8e,0,0}});
+    h.initial_memory.push_back({bios+0x400,{0x0f,0x20,0xdb,0xc7,5,0x88,0xa1,0,0,0x67,0x20,6,0,0x83,0xc4,4,0xcf}});
+    dword(0x9000,0xa067);
+    for (unsigned page:{0u,4u,6u,7u,0xau,0x62u,0xf0u}) dword(0xa000+4*page,page*4096+0x67);
+    if (error) dword(0xa188,error==3 ? 0x62065 : 0);
+    constexpr unsigned operand=0x62524;
+    dword(operand,kind==0 ? 0x7fffffff : kind==1 ? 0x80000000 : 0x12ffff7f);
+    auto &c=h.transfer; h.transfer_at=0x200;
+    c={0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0};
+    auto imm=[&](unsigned reg,uint32_t n){c.insert(c.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    imm(REG_ESP,0x7800); imm(REG_EAX,0x9000); c.insert(c.end(),{0x0f,0x22,0xd8});
+    imm(REG_EAX,0xe0010011); c.insert(c.end(),{0x0f,0x22,0xc0});
+    imm(REG_EBP,operand+8); imm(REG_ESI,operand); imm(REG_EAX,0x1234567f);
+    c.push_back(kind==1 ? 0xf8 : 0xf9); // INC preserves set CF, DEC preserves clear CF.
+    if (error) {
+        h.page_fault_ip=h.transfer_at+c.size(); h.handler_linear=bios+0x400;
+        h.delivered_vector=14; h.fault_address=operand; h.page_error=error;
+    }
+    switch (kind) {
+        case 0: c.insert(c.end(),{0xff,0x45,0xf8}); break; // Quake INC dword [EBP-8]
+        case 1: c.insert(c.end(),{0xff,0x4d,0xf8}); break;
+        case 2: c.insert(c.end(),{0xfe,0x06}); break;
+        case 3: c.insert(c.end(),{0x66,0xff,0x0e}); break;
+        case 4: c.insert(c.end(),{0x11,0x06}); break; // ADC [ESI],EAX
+        default: c.insert(c.end(),{0x80,0x16,0x80}); break; // ADC byte [ESI],80
+    }
+    h.stop=h.transfer_at+c.size(); run_helper(ref,bus,h);
+}
+
 // Run through a 16-bit protected code segment like the CWSDPMI mode stub,
 // using actual system instructions and architectural readback.
 void mode_controls(Oracle &ref,Memory &bus) {
@@ -248,5 +284,6 @@ void mode_controls(Oracle &ref,Memory &bus) {
         protected_multiplication(ref,bus,kind,false);
         if (kind<6) protected_multiplication(ref,bus,kind,true);
     }
-    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14}");
+    for (unsigned op=0;op<6;++op) for (unsigned error:{0u,2u,3u}) protected_rmw(ref,bus,op,error);
+    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18}");
 }

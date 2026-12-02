@@ -395,7 +395,7 @@ module pcp5_boot16 (
     // The direct scalar path already handles an unprefixed single base.
     // A second address register or a segment override uses the registered EA.
     wire pm_mov=cr0[0] && (mov_moffs || (mr[7:6]!=3 && (op[7:2]==6'b100010 || mov_imm || selector_memory)));
-    wire pm_alu=cr0[0] && memory_alu && (alu_binary || alu_group || binary_test || imm_test);
+    wire pm_alu=cr0[0] && memory_alu && (alu_binary || alu_group || binary_test || imm_test || group_incdec);
     wire indirect32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
                     op==8'hff && mr[7:6]!=3 && (field==2 || field==6);
     wire pm_operand=pm_mov || pm_alu || indirect32 || protected_multiply;
@@ -1349,6 +1349,7 @@ module pcp5_boot16 (
         io_valid=io_valid && valid && supported && !range_error;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
+        if (cr0[0] && eflags[16] && phase==ALU_EXEC) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && string_addr32 && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
             flag_we=1; flags[16]=0;
         end

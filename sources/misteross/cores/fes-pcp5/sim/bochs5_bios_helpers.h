@@ -12,7 +12,7 @@ struct HelperCase {
     std::vector<std::pair<unsigned,Bytes>> initial_memory;
     uint32_t flags_mask=UINT32_MAX;
     unsigned software_int_ip=UINT32_MAX, software_vector=0;
-    unsigned page_fault_ip=UINT32_MAX, handler_linear=0x800, fault_address=0;
+    unsigned page_fault_ip=UINT32_MAX, handler_linear=0x800, fault_address=0, page_error=0;
     bool forbid_stack_reads=true;
     std::vector<unsigned> no_data_lines;
     unsigned read_intent_ip=UINT32_MAX, read_intent_addr=0, read_intent_size=0;
@@ -41,8 +41,10 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
                   step.events[0].vector==h.delivered_vector && !m.cpu.retire_count && !m.acked && !bus.acks,
                   "synchronous fault did not enter the expected exception handler");
             if (h.page_fault_ip!=UINT32_MAX) {
-                check(before.eip==h.page_fault_ip && !step.events[0].error_code && !step.events[0].writes_before &&
-                      ref.get_state().cr2==h.fault_address,"source page fault did not precede instruction writeback");
+                check(before.eip==h.page_fault_ip && step.events[0].error_code==h.page_error && !step.events[0].writes_before &&
+                      ref.get_state().cr2==h.fault_address,"page fault preceded the wrong operand or instruction writeback");
+                check(std::find(m.reads.begin(),m.reads.end(),h.fault_address&~15u)==m.reads.end(),
+                      "faulting operand read data before checking its page permissions");
             }
             m.writes(step,step.writes.size(),bus); m.state(ref.get_state(),h.flags_mask); delivered=true;
         }
