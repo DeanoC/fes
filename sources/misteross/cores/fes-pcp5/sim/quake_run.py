@@ -60,6 +60,14 @@ def checked_score(log):
     return {'frames':969,'seconds':seconds,'fps':fps,'mode':'320x200','sound':'SB2 DMA1 11025 Hz'}
 
 
+def checked_context(context, host):
+    expected_cpl = {'CWSDPMI': 3, 'CWSDPR0': 0}[host]
+    if not context or (int(context['cs'],16)&3)!=expected_cpl or (
+            int(context['cr0'],16)&0x80000001)!=0x80000001:
+        raise ValueError('original game did not execute in the requested paged DPMI privilege level')
+    return {**context,'cpl':expected_cpl}
+
+
 def measured_demo(anchors, pcm, score, score_cycle):
     # Original demo1 has four sign-on messages, then 971 successful reads
     # paired with its timedemo frame gate. Quake excludes its startup frames.
@@ -130,6 +138,8 @@ def run(fixture_dir, out, build, seed, seconds):
                     if marker=='DPMI': state='resident DPMI host returned success'
                     if marker=='DPMIERROR': state='DPMI install failed'
                     if marker=='EXIT': state='returned to DOS'
+                if line.startswith('QUAKE-CONTEXT '):
+                    evidence['game_context']=dict(re.findall(r'(\w+)=([\da-f]+)',line))
                 if line.startswith('QUAKE-CPU-STOP '):
                     evidence['stopped_cpu']=dict(re.findall(r'(\w+)=([\da-f]+)',line))
                 if line.startswith('QUAKE-REAL-ADDRESS '):
@@ -168,6 +178,7 @@ def run(fixture_dir, out, build, seed, seconds):
     if code==0 and state=='returned to DOS' and evidence['guest_markers']==['DOS','DPMI','EXIT']:
         try:
             score = checked_score(text(raw))
+            evidence['game_context']=checked_context(evidence.get('game_context'),media['dpmi_host'])
             if score_cycle is None:
                 raise ValueError('score was not observed on the board clock')
             measurement = measured_demo(anchors, pcm, score, score_cycle)

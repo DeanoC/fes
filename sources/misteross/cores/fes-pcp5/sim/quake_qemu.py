@@ -160,11 +160,17 @@ def assess(args, out):
         raise ValueError('missing real in-demo loud mixer windows or mode 13h')
     if fixture.sha(source)!=media['boot_sha256'] or (out/'debug.log').read_text().splitlines() != [' DOS',' DPMI',' EXIT']:
         raise ValueError('input disk changed or DOS markers differ')
+    regs = (out/'guest.regs').read_text()
+    cs = re.search(r'(?m)^CS =(\w+) 10000000 (\w+) ',regs)
+    if not cs: raise ValueError('original game segment base missing from QMP')
+    registers = {k.lower():v for k,v in re.findall(r'\b(CR[034])=([0-9a-fA-F]+)',regs)}
+    context = board.checked_context({'cs':cs[1],**registers},media['dpmi_host'])
+    context.update(cs_base='10000000',cs_limit=cs[2],iopl=(int(re.search(r'EFL=(\w+)',regs)[1],16)>>12)&3)
     artifacts = {p.name:fixture.sha(p) for p in (args.qemu,bios,vga,args.header_dir/'qemu-plugin.h',
                  plugin_source,out/'frames.so',source,out/'fixture.json',trace,out/'guest.regs',out/'bda.txt',out/'score.ppm',
                  wav,out/'qconsole.log',disk,out/'command.json')}
     return {'classification':'QEMU host reference','hardware_acceptance':False,'fpga_fps':None,'guest':score,
-            'gate_count':len(gates),'message_count':len(events)-len(gates),'audio':samples,'sha256':artifacts}
+            'game_context':context,'gate_count':len(gates),'message_count':len(events)-len(gates),'audio':samples,'sha256':artifacts}
 
 
 if __name__=='__main__':

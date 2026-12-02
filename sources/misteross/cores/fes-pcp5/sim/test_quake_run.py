@@ -1,7 +1,11 @@
 """Reject partial, aliased, muted or slow P5 timedemos."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 from quake_disk import HZ
-from quake_run import checked_score, measured_demo
+from quake_run import checked_context, checked_score, measured_demo
 
 
 class QuakeResult(unittest.TestCase):
@@ -17,6 +21,17 @@ class QuakeResult(unittest.TestCase):
         self.pcm = [(n*HZ,n*HZ+HZ//10,1000,4800*501**2,0x13,0x13) for n in (2,3,4)]
         self.end = 40*HZ+500
 
+    @unittest.skipUnless(shutil.which('verilator'),'Verilator is required for the retirement observer')
+    def test_rtl_observer(self):
+        sim = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as output:
+            subprocess.run(['verilator','--binary','-j','2','--top-module','frame_probe_tb','--Mdir',output,
+                            sim/'quake_pc_probe_tb.sv',sim/'quake_pc_probe.sv'],check=True,stdout=subprocess.DEVNULL)
+            log = subprocess.check_output([Path(output)/'Vframe_probe_tb'],text=True)
+        observed = [line.split() for line in log.splitlines() if line.startswith('QUAKE-ANCHOR ')]
+        self.assertEqual([(r[1],int(r[3])) for r in observed],[('gate',44),('message',45)])
+        self.assertEqual(log.count('QUAKE-CONTEXT cs=00a4'),1)
+
     def test_complete(self):
         result = measured_demo(self.anchors,self.pcm,self.score,self.end)
         self.assertTrue(result['meets_20_fps_this_run'])
@@ -28,6 +43,12 @@ class QuakeResult(unittest.TestCase):
                               ('320x200','640x480'),('Version 2 SB startup','No sound')):
             with self.subTest(before), self.assertRaises(ValueError):
                 checked_score(self.log.replace(before,after))
+
+    def test_requested_dpmi_context(self):
+        regs={'cs':'00a4','cr0':'e0000011','cr3':'00036000','cr4':'00000010'}
+        self.assertEqual(checked_context(regs,'CWSDPR0')['cpl'],0)
+        for context,host in ((None,'CWSDPR0'),(regs,'CWSDPMI'),({**regs,'cr0':'11'},'CWSDPR0')):
+            with self.subTest(context=context,host=host),self.assertRaises(ValueError): checked_context(context,host)
 
     def test_extra_score(self):
         with self.assertRaises(ValueError):

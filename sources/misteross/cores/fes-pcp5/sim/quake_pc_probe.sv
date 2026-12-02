@@ -11,7 +11,7 @@ module quake_pc_probe (
 );
     localparam logic [31:0] Gate = 32'h3aad, Message = 32'h3ba2;
     logic [63:0] cycle = 0;
-    logic gate_fetched, message_fetched, prior_stop;
+    logic gate_fetched, message_fetched, prior_stop, context_logged;
 
     function automatic logic signature(input logic [31:0] address,
                                        input logic [47:0] opcode, input int length);
@@ -34,6 +34,12 @@ module quake_pc_probe (
         if (!reset && stopped && !prior_stop)
             $display("QUAKE-CPU-STOP cs=%04x eip=%08x linear=%08x cr0=%08x cr3=%08x cr4=%08x count=%0d bytes=%032x",
                      cs,eip,linear_pc,cr0,cr3,cr4,count,bytes);
+        if (reset) context_logged <= 0;
+        else if (paged_game && !context_logged &&
+                 ((gate_fetched && committed(Gate)) || (message_fetched && committed(Message)))) begin
+            $display("QUAKE-CONTEXT cs=%04x cr0=%08x cr3=%08x cr4=%08x",cs,cr0,cr3,cr4);
+            context_logged <= 1;
+        end
         if (reset || !paged_game) begin
             gate_fetched <= 0;
             message_fetched <= 0;
