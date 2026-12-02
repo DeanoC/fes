@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DeanoC/FogCast/protocol"
 )
@@ -61,10 +63,11 @@ func TestNativeRecordingPublication(t *testing.T) {
 	for _, tc := range []struct {
 		name, state     string
 		footer, success bool
-		failedStop      bool
+		stopReply       string
 	}{
-		{"complete", "complete", true, true, false}, {"record-aligned truncation", "complete", false, false, false},
-		{"failed producer", "failed", true, false, false}, {"failed stop before EOF", "complete", true, false, true},
+		{"complete", "complete", true, true, ""}, {"record-aligned truncation", "complete", false, false, ""},
+		{"failed producer", "failed", true, false, ""}, {"failed stop before EOF", "complete", true, false, "failed"},
+		{"lost stop reply before EOF", "complete", true, false, "lost"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -83,9 +86,26 @@ func TestNativeRecordingPublication(t *testing.T) {
 			}
 			id, ticket := strings.Repeat("a", 64), strings.Repeat("f", 64)
 			r := &hostRecording{result: recordingResult{State: "recording", ID: id}, request: protocol.NativeCaptureRequest{CaptureID: id}}
+			lostReply := errors.New("stop response lost")
+			abortStarted := make(chan struct{}, 1)
+			abortWait, releaseAbort := context.WithCancel(context.Background())
+			defer releaseAbort()
 			r.control = func(ctx context.Context, req protocol.NativeCaptureRequest) (protocol.NativeCaptureResult, error) {
 				v := protocol.NativeCaptureResult{CaptureID: req.CaptureID, CaptureState: tc.state}
-				if tc.state == "failed" || (tc.failedStop && req.Action == "stop") {
+				if tc.stopReply == "lost" {
+					switch req.Action {
+					case "stop":
+						return protocol.NativeCaptureResult{}, lostReply
+					case "abort":
+						abortStarted <- struct{}{}
+						select {
+						case <-abortWait.Done():
+						case <-ctx.Done():
+							t.Error("recording status blocked behind best-effort abort")
+						}
+					}
+				}
+				if tc.state == "failed" || (tc.stopReply == "failed" && req.Action == "stop") {
 					v.CaptureState = "failed"
 					v.CaptureError = "reader exited 1"
 				}
@@ -94,9 +114,15 @@ func TestNativeRecordingPublication(t *testing.T) {
 			m := &recordingManager{dir: dir, encoder: encoder, current: r}
 			completed := make(chan struct{})
 			go func() { m.finish(r, work, l, peer, ticket, raw); close(completed) }()
-			if tc.failedStop {
+			if tc.stopReply != "" {
 				for _, action := range []string{"stop", "status"} {
 					result, err := m.currentAction(context.Background(), r.session, r.binding, id, action)
+					if tc.stopReply == "lost" && action == "stop" {
+						if !errors.Is(err, lostReply) {
+							t.Fatalf("lost stop reply = %v", err)
+						}
+						continue
+					}
 					if err != nil || result.State != "failed" || result.Error == "" || result.ID != id || result.File != "" {
 						t.Fatalf("immediate %s = %+v, %v", action, result, err)
 					}
@@ -106,6 +132,16 @@ func TestNativeRecordingPublication(t *testing.T) {
 				if err != nil || result.State != "failed" || result.ID != id {
 					t.Fatalf("repeated start = %+v, %v", result, err)
 				}
+			}
+			if tc.stopReply == "lost" {
+				select {
+				case <-abortStarted:
+				case <-time.After(time.Second):
+					t.Fatal("lost stop reply did not abort its bound capture")
+				}
+				// The target processed Stop before the response was lost; let the
+				// delayed Abort finish after clients could already observe failure.
+				releaseAbort()
 			}
 			for _, prefix := range []string{strings.Repeat("e", 64), ticket} {
 				conn, err := net.Dial("tcp4", l.Addr().String())

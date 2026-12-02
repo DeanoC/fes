@@ -220,11 +220,15 @@ func (m *recordingManager) currentAction(ctx context.Context, session string, b 
 	}
 	result := r.status()
 	if action == "stop" && (result.State == "recording" || result.State == "stopping") {
+		r.result.State = "stopping"
 		v, err := r.command(ctx, "stop")
 		if err != nil {
+			// Stop may have reached the target. Latch the failure under the
+			// publication lock even if a complete stream and receipt follow.
+			r.result.Error = "target did not confirm recording stop"
+			go r.abort()
 			return recordingResult{}, err
 		}
-		r.result.State = "stopping"
 		if v.CaptureState == "failed" {
 			r.result.Error = "target reported capture failure"
 		}
@@ -234,7 +238,14 @@ func (m *recordingManager) currentAction(ctx context.Context, session string, b 
 
 func (m *recordingManager) finish(r *hostRecording, folder string, listener *net.TCPListener, peer net.IP, ticket string, raw *os.File) {
 	defer os.RemoveAll(folder)
-	failure := func(msg string) { m.mu.Lock(); r.result.State = "failed"; r.result.Error = msg; m.mu.Unlock() }
+	failure := func(msg string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		r.result.State = "failed"
+		if r.result.Error == "" {
+			r.result.Error = msg
+		}
+	}
 	err := receiveRecording(listener, peer, ticket, raw)
 	if closeErr := raw.Close(); err == nil {
 		err = closeErr

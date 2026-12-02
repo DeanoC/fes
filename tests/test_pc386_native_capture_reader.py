@@ -73,6 +73,34 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         struct.pack_into('<I', self.view, slot, seq)
         struct.pack_into('<I4s', self.view, AUDIO_HEAD, seq, b'PCM1')
 
+    def publish_until_video(self, child):
+        # A child still faulting in its queue can sample the latest fixture
+        # sequence as its initial token. Keep publishing until it emits video.
+        deadline = time.monotonic() + 3
+        output = bytearray()
+        header = struct.Struct('<4sHHQQ')
+        offset = seq = 0
+        while time.monotonic() < deadline:
+            seq += 1
+            self.publish_audio(seq)
+            self.publish(0, seq)
+            if not select.select([child.stdout], [], [], 0.02)[0]:
+                continue
+            chunk = os.read(child.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            output.extend(chunk)
+            while len(output) - offset >= header.size:
+                kind, width, height, _, _ = header.unpack_from(output, offset)
+                self.assertIn(kind, (b'FAC1', b'FVC1'))
+                size = header.size + (width * 2 if kind == b'FAC1' else width * height * 4)
+                if len(output) - offset < size:
+                    break
+                if kind == b'FVC1':
+                    return seq, bytes(output)
+                offset += size
+        self.fail('reader did not consume a fixture video frame')
+
     def test_only_fresh_valid_frame_and_packed_active_rows(self):
         self.publish(0, 100)  # DDR can retain an earlier session's token.
         with self.capture() as child:
@@ -296,11 +324,9 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         command = [self.reader, '--audio', '--seconds', '1', '--memory-file', self.fixture]
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             try:
-                for seq in range(1, 8):
-                    self.publish_audio(seq)
-                    self.publish(0, seq)
-                    time.sleep(0.01)
-                output, error = child.communicate(timeout=3)
+                _, first = self.publish_until_video(child)
+                remaining, error = child.communicate(timeout=3)
+                output = first + remaining
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -327,10 +353,8 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         command = [self.reader, '--audio', '--seconds', '1', '--memory-file', self.fixture]
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             try:
-                for seq in range(1, 8):
-                    self.publish_audio(seq, corrupt=seq >= 6)
-                    self.publish(0, seq)
-                    time.sleep(0.01)
+                seq, _ = self.publish_until_video(child)
+                self.publish_audio(seq + 1, corrupt=True)
                 _, error = child.communicate(timeout=3)
             finally:
                 if child.poll() is None:
