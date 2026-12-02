@@ -56,8 +56,8 @@ module fes_holly_frame #(
     logic [22:0] region_base, pending_region;
     logic [26:0] background_tag, pending_background_tag;
     logic [31:0] background_depth, pending_background_depth;
-    logic [2:0] submit_context;
-    logic dither, pending_dither;
+    logic [2:0] submit_context, active_context;
+    logic dither, pending_dither, active_dither;
     logic feed_presort, pending_feed_presort;
     logic six_words,pending_six,continuation,continue_pending;
     logic strip_valid, strip_ready, textured, bin_idle, bin_fault, bin_valid, bin_write;
@@ -83,17 +83,47 @@ module fes_holly_frame #(
     logic [27:0] tag_data;
 
     assign continuation = reg_valid && reg_word == 7'h58 && reg_data[31];
-    assign reset_lists = state == COLLECT && bin_idle && (init_pending || continue_pending);
-    assign decoder_valid = ta_valid && state == COLLECT && bin_idle && !reset_lists && !list_init && !continuation && !(start_pending && ta_idle);
-    assign ta_ready = decoder_ready && state == COLLECT && bin_idle && !reset_lists && !list_init && !continuation && !(start_pending && ta_idle);
+    // The BIOS alternates parameter banks. Keep same-context submissions
+    // behind rasterization, including a pending initialization of that bank.
+    wire list_pending = init_pending || continue_pending;
+    wire [2:0] init_context = init_pending ? pending.isp_base[22:20] : submit_context;
+    assign reset_lists = bin_idle && list_pending &&
+                         (state == COLLECT || init_context != active_context);
+    wire collect_words = (state == COLLECT || submit_context != active_context) &&
+                         bin_idle && !list_pending && !list_init && !continuation &&
+                         !(start_pending && ta_idle);
+    assign decoder_valid = ta_valid && collect_words;
+    assign ta_ready = decoder_ready && collect_words;
     assign fault = ta_fault || bin_fault || region_fault || frame_fault;
     // Packet idle is independent of reset so it cannot gate the packet store.
     assign frame_begin = !reset && !ta_reset && state == COLLECT && start_pending && ta_idle && bin_idle &&
                          !reset_lists && !list_init && !continuation;
-    assign primitive_count = counts[pending_render_context[2:0]];
-    assign scene_valid = bin_valid || region_valid;
-    assign scene_address = bin_valid ? bin_address : region_address;
-    assign scene_write = bin_valid && bin_write;
+    assign primitive_count = counts[state == COLLECT ? pending_render_context[2:0] : active_context];
+
+    // Latch each scene-memory transaction until acknowledged. Alternate owners
+    // on contention. A TA reset can cancel its consumer while the write drains.
+    logic bin_owner, bin_cancelled;
+    logic [31:0] bin_wdata;
+    wire choose_bin = bin_valid && !ta_reset && (!region_valid || !bin_owner);
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            scene_valid <= 0;
+            bin_owner <= 0;
+            bin_cancelled <= 0;
+        end else if (!scene_valid) begin
+            if (choose_bin || region_valid) begin
+                scene_valid <= 1;
+                bin_owner <= choose_bin;
+                bin_cancelled <= 0;
+                scene_address <= choose_bin ? bin_address : region_address;
+                scene_write <= choose_bin && bin_write;
+                scene_wdata <= bin_wdata;
+            end
+        end else begin
+            if (ta_reset && bin_owner) bin_cancelled <= 1;
+            if (scene_ready) scene_valid <= 0;
+        end
+    end
     fes_holly_ta decoder (
         .clk,.reset(reset || ta_reset || reset_lists),.valid(decoder_valid),.last(ta_last),
         .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
@@ -107,11 +137,11 @@ module fes_holly_frame #(
         .clip_y(pending.clip_y), .alloc(pending.alloc),.strip_valid,.strip_ready,.strip_size,.list,.textured,
         .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.idle(bin_idle),.fault(bin_fault),
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
-        .wdata(scene_wdata),.ready(scene_ready),.rdata(scene_rdata)
+        .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !bin_cancelled),.rdata(scene_rdata)
     );
     fes_holly_region regions (
         .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
-        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_ready),
+        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_valid && scene_ready && !bin_owner),
         .rdata(scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .u(stored_uv[107:54]),.v(stored_uv[53:0])
@@ -148,7 +178,7 @@ module fes_holly_frame #(
 
     fes_holly_opaque #(.TEXTURES(1)) raster (
         .perspective_dividing,
-        .clk, .reset, .dither(pending_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
+        .clk, .reset, .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(read_address[4:0]), .cmd_y(read_address[9:5]), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]),
@@ -220,6 +250,8 @@ module fes_holly_frame #(
             case (state)
                 COLLECT: if (frame_begin) begin
                     start_pending <= start;
+                    active_context <= pending_render_context[2:0];
+                    active_dither <= pending_dither;
                     state <= REGIONS;
                 end
                 REGIONS: if (region_done) begin

@@ -19,6 +19,11 @@ module fes_holly_gouraud_tb;
     logic [9:0] frame_x;
     logic [8:0] frame_y;
     logic [15:0] frame_color;
+    bit began, finished;
+    always_ff @(posedge clk) begin
+        if (frame_begin) began <= 1;
+        if (frame_done) finished <= 1;
+    end
     int cycle = 0, written = 0, progress = 0, lists = 0;
     logic seen[2][32][32];
     logic unused;
@@ -45,10 +50,14 @@ module fes_holly_gouraud_tb;
             assert (!fault && !texture_valid);
             if (parameter_progress) begin
                 progress <= progress + 1;
-                assert (32'(itp) == (progress < 2 ? (progress+1)*60 : 196 + (progress-2)*76));
+                if (progress == 4) begin
+                    assert (itp == 24'h10003c);
+                end else begin
+                    assert (32'(itp) == (progress < 2 ? (progress+1)*60 : 196 + (progress-2)*76));
+                end
             end
             if (|list_done) begin
-                assert (list_done == (lists == 0 ? 5'b00001 : 5'b00100));
+                assert (list_done == (lists == 1 ? 5'b00100 : 5'b00001));
                 lists <= lists + 1;
             end
             if (frame_valid && frame_ready) begin
@@ -156,9 +165,22 @@ module fes_holly_gouraud_tb;
         @(negedge clk);
         start = 0;
         reg_write('h12,1); // Current frame keeps its latched dither setting.
+        wait (began);
+        @(negedge clk);
+        list_context = 1;
+        configure_context();
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        packet('{32'h80800002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, COLOR_0, 0});
+        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, COLOR_1, 0});
+        packet('{32'hf0000000, 0, 32'h41800000, 32'h3f800000, 0, 0, COLOR_2, 0});
+        packet('{default:0});
+        assert (!finished && !frame_done);
         wait (frame_done);
         @(negedge clk);
-        assert (progress == 4 && lists == 2 && primitive_count == 6 && written == 2048);
+        assert (progress == 5 && lists == 3 && primitive_count == 6 && written == 2048);
         $display("Gouraud and translucent flat strips across two tiles PASS");
         $finish;
     end

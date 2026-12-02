@@ -39,7 +39,7 @@ module fes_holly_region (
     logic [1:0] vertex_index, header_word;
     logic [2:0] tri_index;
     logic [5:0] mask_bits;
-    logic six, last_region, no_writeout;
+    logic six, presort, last_region, no_writeout;
     logic [31:0] isp,tsp,tcw;
     logic [2:0][31:0] colors;
     logic [2:0][25:0] x,y;
@@ -162,6 +162,7 @@ module fes_holly_region (
                 region_ptr <= region_base;
                 origin <= {render_context[2:0],20'd0};
                 six <= six_words;
+                presort <= feed_presort;
                 bg_enabled <= 0;
                 bg_z <= background_depth;
                 word_ptr <= {render_context[2:0],20'd0} + {background_tag[23:3],2'b00};
@@ -189,7 +190,7 @@ module fes_holly_region (
             BG_FIRST: if (accepted) state <= BG_SECOND;
             BG_SECOND: if (accepted) state <= POINTER;
             REGION: if (ready) begin
-                auto_sort <= !(six ? rdata[29] : feed_presort);
+                auto_sort <= !(six ? rdata[29] : presort);
                 entry_count <= 0;
                 output_index <= 0;
                 scan_ordinal <= 0;

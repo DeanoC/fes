@@ -9,7 +9,11 @@
     logic [12:0] scene_index;
     assign scene_index = {scene_address[20],scene_address[13:2]};
     assign scene_rdata = scene_ram[scene_index];
-    assign scene_ready = 1;
+    bit [1:0] scene_phase;
+    always_ff @(posedge clk) scene_phase <= scene_phase + 1'b1;
+    assign scene_ready = scene_phase == 0;
+    assert property (@(posedge clk) disable iff (reset)
+        scene_valid && !scene_ready |=> scene_valid && $stable({scene_address, scene_write, scene_wdata}));
     always_ff @(posedge clk)
         if (scene_valid && scene_write && scene_ready) scene_ram[scene_index] <= scene_wdata;
     wire unused_scene = &{1'b0,next_opb,scene_address};
