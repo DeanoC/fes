@@ -104,6 +104,25 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertEqual(output, b'')
         self.assertIn(b'no fresh complete frame', error)
 
+    def test_limit_has_room_for_a_continuous_thirty_minute_soak(self):
+        command = [self.reader, '--memory-file', self.fixture, '--single', '--seconds']
+        rejected = subprocess.run([*command, '1801'], capture_output=True, timeout=1)
+        self.assertEqual(rejected.returncode, 2)
+        with subprocess.Popen([*command, '1800'], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            try:
+                for seq in range(1, 21):
+                    self.publish(0, seq)
+                    time.sleep(0.01)
+                    if child.poll() is not None:
+                        break
+                output, error = child.communicate(timeout=3)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate()
+        self.assertEqual(child.returncode, 0, error)
+        self.assertEqual(output[:4], b'FVC1')
+
     def test_explicit_queue_geometry_refuses_a_larger_frame(self):
         with self.capture('--video-size', '1', '1', '--queue-frames', '64') as child:
             try:

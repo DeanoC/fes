@@ -45,6 +45,7 @@ enum {
     AUDIO_HEAD = AUDIO_SLOTS * AUDIO_SLOT_BYTES,
     AUDIO_VIEW_BYTES = AUDIO_HEAD + 4096,
     AUDIO_FIXTURE_OFFSET = 0x605000,
+    MAX_CAPTURE_SECONDS = 1800,
 };
 
 static const off_t window_base = 0x30a00000;
@@ -999,7 +1000,7 @@ int main(int argc, char **argv)
             }
             destination.sin_port = htons(port);
         } else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) {
-            seconds = number(argv[++i], 300);
+            seconds = number(argv[++i], MAX_CAPTURE_SECONDS);
         } else if (!strcmp(argv[i], "--fps") && i + 1 < argc) {
             fps = number(argv[++i], 75);
         } else if (!strcmp(argv[i], "--memory-file") && i + 1 < argc) {
@@ -1013,7 +1014,7 @@ int main(int argc, char **argv)
     if (!seconds || !fps || !layout.width || !layout.height || !layout.queue_frames || (capture_rt && capture_cpu < 0) ||
         (with_audio && (single || discard_video)) ||
         (mode != VIDEO_UNCACHED && offset == 0) || (discard_video && (destination.sin_port || sender_cpu >= 0))) {
-        fputs("Usage: pc386_native_capture_reader [--single | --seconds 1..300] [--fps 1..75 | --source-rate]\n"
+        fputs("Usage: pc386_native_capture_reader [--single | --seconds 1..1800] [--fps 1..75 | --source-rate]\n"
               "       [--audio | --discard-video] [--strict] [--profile] [--tcp-output IPV4 PORT]\n"
               "       [--split-cpus CAPTURE_CPU SENDER_CPU [--capture-rt]]\n"
               "       [--video-size WIDTH HEIGHT] [--queue-frames 1..64]\n"
