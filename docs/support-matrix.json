@@ -1933,6 +1933,53 @@
       }
     },
     {
+      "id": "pcp5",
+      "label": "PCP5 (DE25 diagnostic)",
+      "tier": "bring-up",
+      "covers": [
+        "fes-pcp5"
+      ],
+      "paths": [],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "DE25-Nano development source targeting Agilex 5.",
+      "quartus": "Quartus Pro 26.3 diagnostic fits measure the lean AT motherboard and the Pentium-class execution engine.",
+      "features": "Verilator exercises the U/V integer engine, x87, cache and AT devices. Single-precision floating-point stores and instruction-pair samples are checked against the Pentium-level Bochs reference.",
+      "notes": "The design has no registered package or library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
+      "evidence": [
+        "sources/misteross/cores/fes-pcp5/README.md",
+        "sources/misteross/boards/de25nano/pcp5/README.md"
+      ],
+      "oss_note": "Agilex 5 uses Quartus Pro.",
+      "tier_role": "bring-up",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "diagnostic",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null,
+      "check_level": "full"
+    },
+    {
       "id": "i386",
       "label": "`fes_i386_cpu`",
       "tier": "shared",

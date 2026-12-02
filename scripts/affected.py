@@ -283,13 +283,13 @@ SHARED_RTL = {
     'fes_audio_output.v': ('zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc386', 'pcxt'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
-    'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc386', 'pcxt'),
+    'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc386', 'pcp5', 'pcxt'),
     't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
     'fes_video_part_scanlines.v': ('coleco', 'atari-st', 'pcxt'),
-    'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386'),
-    'fes_dma8237.sv': ('pcxt', 'pc386'),
-    'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386'),
+    'fes_display_plane.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
+    'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
+    'fes_display_cdc.v': ('zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'),
 }
 # Apple II socket generator and card producer regenerate or build its RTL.
 APPLE2_SCRIPTS = frozenset({'apple2_slots.py', 'build_apple2_slot_card.py'})
@@ -376,6 +376,9 @@ def fpga_cores(path):
         if parts[2] == 'pcxt':
             return ('pcxt',), 'DE25 PC/XT integration and its derivations'
         if parts[2] == 'pc386':
+            if (relative.suffix in ('.v', '.sv', '.vh', '.svh')
+                    or parts[3:] in (('derive.py',), ('sim.py',), ('build.py',))):
+                return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
         if parts[2] == 'machine':
             return ('spectrum', 'atari-st', 'c64', 'pcxt', 'pc386'), 'DE25 standard machine builder'
@@ -421,12 +424,14 @@ def fpga_cores(path):
     if relative.as_posix() == 'cores/fes-common/generated/fes_pcxt_isa.vh':
         return ('pcxt',), 'PC/XT ISA fabric consumer'
     if relative.as_posix() == 'cores/fes-common/generated/fes_display_plane.vh':
-        return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386'), 'display-plane fabric consumers'
+        return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', 'pc386', 'pcp5'), 'display-plane fabric consumers'
     if relative.as_posix() in ('cores/fes-common/sim/hps_ddr_guard_tb.sv',
                                 'tests/test_fes_hps_ddr_guard.py',
                                 'tests/test_sim_fes_ramtest_hook.py'):
         return ('ramtest',), 'shared HPS DDR guard simulation'
     if len(parts) >= 3 and parts[0] == 'cores':
+        if parts[1:5] == ('fes-common', 'rtl', 'i386', 'fes_i386_pkg.sv'):
+            return ('pc386', 'pcp5'), 'i386 bus definitions used by both AT machines'
         if parts[1:4] == ('fes-common', 'rtl', 'i386') and parts[-1] in {
                 'fes_x87_pkg.sv', 'fes_x87_core.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_round.sv'}:
             return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic and rounding'
@@ -464,17 +469,20 @@ def fpga_cores(path):
             # the timing-checking chip model.
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
-            return ('pcxt', 'pc386'), 'shared PIC and PIT imports'
+            return ('pcxt', 'pc386', 'pcp5'), 'shared PIC and PIT imports'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):
             return (), 'i386 oracle adapter, testbenches, timing spikes and divergence list; no core consumer'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'rtl', 'i386'):
             return ('pc386',), 'i386 CPU RTL and its pc386 consumer'
         if parts[1] == 'fes-menu' and '/'.join(parts[2:]) in MENU_SESSION_INPUTS:
             # pc386 uses the plane's RTL with its own DDR model.
-            pc386 = ('pc386',) if parts[2] == 'rtl' else ()
+            pc386 = ('pc386', 'pcp5') if parts[2] == 'rtl' else ()
             return ('menu', 'zx81', 'spectrum', 'c64', 'coleco', *pc386), 'idle and running-session display consumers'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
+        if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
+                or parts[2:] in (('sim', 'system_tb.cpp'), ('sim', 'pc386_ddr_model.h')))):
+            return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'
         if parts[1] in CORE_DIRECTORIES:
             return CORE_DIRECTORIES[parts[1]], 'core family and dependent consumers'
         if parts[1:3] == ('fes-common', 'rtl'):
@@ -495,9 +503,10 @@ def fpga_cores(path):
                        for suffix in ('', '_oss'))
         if producer or parts[1] in FPGA_PRODUCER_HELPERS:
             return (), 'FPGA producer/package software tests; RTL unchanged'
+        if parts[1] in ('sim_fes_pc386.py', 'build_pc386_firmware.py', 'build_pc386_freedos_image.py'):
+            return ('pc386', 'pcp5'), 'AT simulation sources, firmware and DOS image'
         if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_riscv.py', 'sim_fes_pcxt.py',
-                        'sim_fes_ramtest.py', 'sim_fes_sdram.py',
-                        'sim_fes_pc386.py'):
+                        'sim_fes_ramtest.py', 'sim_fes_sdram.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]
             return (core,), core + ' simulation recipe'
         if parts[1] in ('pcxt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
@@ -520,7 +529,7 @@ def fpga_cores(path):
             return ('spectrum',), 'Spectrum socket recipe'
         if parts[1] in ATARI_ST_SCRIPTS:
             return ('atari-st',), 'Atari ST socket/card/ROM test recipe'
-        if parts[1] in ('build_pc386_firmware.py', 'build_pc386_freedos_image.py', 'build_pc386_game_drive.py',
+        if parts[1] in ('build_pc386_game_drive.py',
                         'pc386_quartus.py', 'yosys_netlist.py'):
             return ('pc386',), 'pc386 firmware, simulation disk and producer (the system simulation takes its rates)'
         if parts[1] == 'synth_fes_pc386.py':
