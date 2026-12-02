@@ -3,6 +3,7 @@
 package tenfoot
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -29,11 +30,11 @@ import (
 
 type catalogSourceFileEntry struct {
 	ID           string            `json:"id"`
-	Label        string            `json:"label"`
-	BaseURL      string            `json:"base_url"`
+	Label        string            `json:"label,omitempty"`
+	BaseURL      string            `json:"base_url,omitempty"`
 	ChannelURLs  map[string]string `json:"channel_urls,omitempty"`
-	Channel      string            `json:"channel"`
-	PublicKeyHex string            `json:"public_key_hex"`
+	Channel      string            `json:"channel,omitempty"`
+	PublicKeyHex string            `json:"public_key_hex,omitempty"`
 	Official     bool              `json:"official"`
 	Enabled      bool              `json:"enabled"`
 }
@@ -286,7 +287,7 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 
 	a.SetCatalogService(adapter)
-	a.SetCatalogSourcesService(&catalogSourcesAdapter{
+	sourcesSvc := &catalogSourcesAdapter{
 		mgr:         mgr,
 		sourcesPath: sourcesPath,
 		defaultChannel: func() string {
@@ -294,10 +295,11 @@ func (a *App) configureCatalogService(opts Options) {
 			defer a.mu.Unlock()
 			return normalizeUpdateChannel(a.updateChannel)
 		},
-	})
+	}
+	a.SetCatalogSourcesService(sourcesSvc)
 	a.mu.Lock()
 	a.catalogClose = mgr.Close
-	a.catalogSetChannel = mgr.SetChannel
+	a.catalogSetChannel = sourcesSvc.SetChannel
 	a.mu.Unlock()
 }
 
@@ -411,6 +413,22 @@ func (c *catalogSourcesAdapter) RemoveSource(id string) error {
 		return err
 	}
 	return nil
+}
+
+func (c *catalogSourcesAdapter) SetChannel(channel string) {
+	if c == nil || c.mgr == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mgr.SetChannel(channel)
+	if strings.TrimSpace(c.sourcesPath) != "" {
+		if _, err := os.Stat(c.sourcesPath); err == nil {
+			if err := c.persistLocked(); err != nil {
+				fmt.Fprintf(os.Stderr, "tenfoot: save catalog sources %s: %v\n", c.sourcesPath, err)
+			}
+		}
+	}
 }
 
 func (c *catalogSourcesAdapter) persistLocked() error {
@@ -634,6 +652,25 @@ func nextLibraryRootID(system string, existing []hostclient.LibraryRoot) string 
 	}
 }
 
+func isDefaultOfficialSource(s corecatalog.Source) bool {
+	def := corecatalog.DefaultOfficialSource(s.Channel)
+	if strings.TrimSpace(s.ID) != corecatalog.OfficialSourceID || !s.Official {
+		return false
+	}
+	if strings.TrimSpace(s.BaseURL) != def.BaseURL || !bytes.Equal(s.PublicKey, def.PublicKey) {
+		return false
+	}
+	if len(s.ChannelURLs) != len(def.ChannelURLs) {
+		return false
+	}
+	for k, v := range def.ChannelURLs {
+		if s.ChannelURLs[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
 func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, error) {
 	chFallback := normalizeUpdateChannel(defaultChannel)
 	official := corecatalog.DefaultOfficialSource(chFallback)
@@ -652,9 +689,16 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 		return []corecatalog.Source{official}, err
 	}
 	sources := make([]corecatalog.Source, 0, 1+len(entries))
-	hasOfficial := false
+	hasExplicitOfficial := false
 	parsed := make([]corecatalog.Source, 0, len(entries))
 	for _, entry := range entries {
+		entryID := strings.TrimSpace(entry.ID)
+		if entryID == corecatalog.OfficialSourceID || entry.Official {
+			if strings.TrimSpace(entry.BaseURL) == "" && strings.TrimSpace(entry.PublicKeyHex) == "" && len(entry.ChannelURLs) == 0 {
+				official.Enabled = entry.Enabled
+				continue
+			}
+		}
 		keyBytes, err := hex.DecodeString(strings.TrimSpace(entry.PublicKeyHex))
 		if err != nil || len(keyBytes) != ed25519.PublicKeySize {
 			continue
@@ -664,7 +708,7 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 			ch = chFallback
 		}
 		src := corecatalog.Source{
-			ID:          strings.TrimSpace(entry.ID),
+			ID:          entryID,
 			Label:       strings.TrimSpace(entry.Label),
 			BaseURL:     strings.TrimSpace(entry.BaseURL),
 			ChannelURLs: entry.ChannelURLs,
@@ -674,11 +718,11 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 			Enabled:     entry.Enabled,
 		}
 		if src.ID == corecatalog.OfficialSourceID || src.Official {
-			hasOfficial = true
+			hasExplicitOfficial = true
 		}
 		parsed = append(parsed, src)
 	}
-	if !hasOfficial {
+	if !hasExplicitOfficial {
 		sources = append(sources, official)
 	}
 	sources = append(sources, parsed...)
@@ -693,6 +737,14 @@ func saveCatalogSources(path string, states []catalogmanager.SourceState) error 
 	entries := make([]catalogSourceFileEntry, 0, len(states))
 	for _, st := range states {
 		s := st.Source
+		if isDefaultOfficialSource(s) {
+			entries = append(entries, catalogSourceFileEntry{
+				ID:       corecatalog.OfficialSourceID,
+				Official: true,
+				Enabled:  s.Enabled,
+			})
+			continue
+		}
 		entries = append(entries, catalogSourceFileEntry{
 			ID:           s.ID,
 			Label:        s.Label,

@@ -116,8 +116,9 @@ type Manager struct {
 	jobs      map[string]*jobEntry
 	closed    bool
 
-	stageMu    sync.Mutex
-	stageLocks map[string]*stagingLock
+	stageMu      sync.Mutex
+	stageLocks   map[string]*stagingLock
+	roomDigestMu sync.Mutex
 }
 
 func New(cfg Config) (*Manager, error) {
@@ -551,6 +552,9 @@ func (m *Manager) EnqueueRoom(sourceID string, room corecatalog.RoomV2) (JobSnap
 		}
 		if pack.ID != room.ID {
 			return fmt.Errorf("installed room id %q does not match catalog id %q", pack.ID, room.ID)
+		}
+		if err := m.recordInstalledRoomDigest(pack.ID, pack.Revision, room.SHA256); err != nil {
+			return err
 		}
 		_ = os.RemoveAll(tmpDir)
 		return nil

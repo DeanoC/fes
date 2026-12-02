@@ -540,7 +540,10 @@ func (a *App) applyThemePreviewLocked(th theme.Theme, spec string, now time.Time
 		a.themeRevertPrevTheme = a.theme.Complete()
 		prevSpec := strings.TrimSpace(a.themeSpec)
 		if prevSpec == "" {
-			prevSpec = strings.TrimSpace(a.theme.Name)
+			prevSpec = strings.TrimSpace(a.themeRevertPrevTheme.Name)
+		}
+		if prevSpec == "" {
+			prevSpec = theme.NameDefault
 		}
 		a.themeRevertPrevSpec = prevSpec
 	}

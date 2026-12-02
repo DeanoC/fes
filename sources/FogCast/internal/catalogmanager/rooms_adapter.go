@@ -65,16 +65,17 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			installedCores = m
 		}
 	}
-	installedRooms := map[string]bool{}
+	installedRooms := map[string]rooms.Pack{}
 	if a.Manager.roomsDir != "" {
 		if packs, err := rooms.LoadDir(a.Manager.roomsDir); err == nil {
 			for _, p := range packs {
 				if p.Valid() {
-					installedRooms[p.ID] = true
+					installedRooms[p.ID] = p
 				}
 			}
 		}
 	}
+	roomDigests := loadInstalledRoomDigests(a.Manager.roomsDir)
 	installedThemes := map[string]string{}
 	if a.Manager.themesDir != "" {
 		if ths, err := theme.ListInstalled(a.Manager.themesDir); err == nil {
@@ -163,16 +164,27 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			if rm.MinUIAPI > SupportedUIAPI {
 				continue
 			}
+			pack, installed := installedRooms[rm.ID]
+			updateAvail := false
+			if installed && rm.SHA256 != "" {
+				if pack.Revision != "" {
+					installedSHA := roomDigests[rm.ID][pack.Revision]
+					updateAvail = !strings.EqualFold(installedSHA, rm.SHA256)
+				} else if major, ok := parseLeadingMajorVersion(rm.Version); ok && pack.Version > 0 && major > pack.Version {
+					updateAvail = true
+				}
+			}
 			snap.Rooms = append(snap.Rooms, rooms.CatalogPackItem{
-				SourceID:    st.Source.ID,
-				ID:          rm.ID,
-				Title:       rm.Title,
-				Author:      rm.Author,
-				Version:     rm.Version,
-				Description: rm.Description,
-				Size:        rm.Size,
-				Installed:   installedRooms[rm.ID],
-				Active:      activeRoom != "" && activeRoom == rm.ID,
+				SourceID:        st.Source.ID,
+				ID:              rm.ID,
+				Title:           rm.Title,
+				Author:          rm.Author,
+				Version:         rm.Version,
+				Description:     rm.Description,
+				Size:            rm.Size,
+				Installed:       installed,
+				Active:          activeRoom != "" && activeRoom == rm.ID,
+				UpdateAvailable: updateAvail,
 			})
 		}
 		for _, th := range st.Index.Themes {

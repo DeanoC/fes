@@ -434,10 +434,6 @@ func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	dir := t.TempDir()
 	sourcesPath := filepath.Join(dir, "catalog-sources.json")
-	officialPub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	customPub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -446,15 +442,7 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	customFeedDir := t.TempDir()
 
 	mgr, err := catalogmanager.New(catalogmanager.Config{
-		Sources: []corecatalog.Source{{
-			ID:        corecatalog.OfficialSourceID,
-			Label:     "FES Official",
-			BaseURL:   "https://catalog.example.invalid/{channel}",
-			Channel:   "stable",
-			PublicKey: officialPub,
-			Official:  true,
-			Enabled:   true,
-		}},
+		Sources: []corecatalog.Source{corecatalog.DefaultOfficialSource("stable")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -462,12 +450,17 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	defer mgr.Close()
 
 	app := NewApp(nil, 1280, 720, 10)
+	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetCatalogService(&fakeUpdatesCatalogSvc{})
-	app.SetCatalogSourcesService(&catalogSourcesAdapter{
+	sourcesSvc := &catalogSourcesAdapter{
 		mgr:            mgr,
 		sourcesPath:    sourcesPath,
 		defaultChannel: func() string { return "stable" },
-	})
+	}
+	app.SetCatalogSourcesService(sourcesSvc)
+	app.mu.Lock()
+	app.catalogSetChannel = sourcesSvc.SetChannel
+	app.mu.Unlock()
 
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -516,12 +509,43 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 		t.Fatalf("reloaded sources = %+v, err=%v", loaded, err)
 	}
 
-	// Toggle disabled, then test official removal protection.
+	// Toggle disabled, then test official toggle/channel persistence without pinning official config.
 	focusSettingsRow(t, app, "catalog-source-community-arcade", now)
 	app.HandleCommand(CmdSelect, now)
 	if got := settingsRowByID(t, app, "catalog-source-community-arcade").Value; !strings.Contains(got, "Disabled") {
 		t.Fatalf("after toggle row = %q, want Disabled", got)
 	}
+	focusSettingsRow(t, app, "catalog-source-"+corecatalog.OfficialSourceID, now)
+	app.HandleCommand(CmdSelect, now)
+	if got := settingsRowByID(t, app, "catalog-source-"+corecatalog.OfficialSourceID).Value; !strings.Contains(got, "Disabled") {
+		t.Fatalf("expected official source toggle to Disabled, got %q", got)
+	}
+	rawSources, err := os.ReadFile(sourcesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diskEntries []catalogSourceFileEntry
+	if err := json.Unmarshal(rawSources, &diskEntries); err != nil {
+		t.Fatal(err)
+	}
+	if len(diskEntries) != 2 || diskEntries[0].ID != corecatalog.OfficialSourceID || diskEntries[0].BaseURL != "" || diskEntries[0].PublicKeyHex != "" || diskEntries[0].Channel != "" || diskEntries[0].Enabled {
+		t.Fatalf("built-in official entry should persist only enabled state, got %+v", diskEntries)
+	}
+	// Cycle Update channel to experimental and verify catalog-sources.json preserves it across reload.
+	app.HandleCommand(CmdBack, now) // Updates
+	focusSettingsRow(t, app, "update-channel", now)
+	app.HandleCommand(CmdRight, now)
+	reloadedCh, err := loadCatalogSources(sourcesPath, "stable")
+	if err != nil || len(reloadedCh) != 2 || reloadedCh[1].Channel != "experimental" || reloadedCh[0].BaseURL != corecatalog.OfficialCatalogBaseURL || reloadedCh[0].Enabled {
+		t.Fatalf("expected custom source channel=experimental and unpinned official disabled, got %+v (err=%v)", reloadedCh, err)
+	}
+	reloadedNightly, err := loadCatalogSources(sourcesPath, "nightly")
+	if err != nil || reloadedNightly[0].Channel != "nightly" || reloadedNightly[0].Enabled {
+		t.Fatalf("expected built-in official source channel to follow defaultChannel, got %+v (err=%v)", reloadedNightly[0], err)
+	}
+
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionCatalogSources, now)
+	app.HandleCommand(CmdSelect, now)
 	focusSettingsRow(t, app, "catalog-source-"+corecatalog.OfficialSourceID, now)
 	app.HandleCommand(CmdDetails, now)
 	if snap := app.Snapshot(); !strings.Contains(snap.Settings.Status, "Official source cannot be removed") {
@@ -592,5 +616,69 @@ func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
 	}
 	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NamePaper {
 		t.Fatalf("prefs after confirm = %+v err=%v", prefs.Theme, err)
+	}
+}
+
+func TestCatalogApplyThemeTenSecondConfirmAndRevert(t *testing.T) {
+	dir := t.TempDir()
+	prefsPath := filepath.Join(dir, "tenfoot.json")
+	app := NewApp(nil, 1280, 720, 10)
+	app.SetPrefsPath(prefsPath)
+
+	svc := &catalogmanager.RoomsAdapter{
+		ApplyThemeByName: func(name string) error {
+			th, err := theme.ResolveWithDir("", name)
+			if err != nil {
+				return err
+			}
+			app.mu.Lock()
+			app.applyThemePreviewLocked(th, name, app.clockNowLocked())
+			app.mu.Unlock()
+			return nil
+		},
+	}
+
+	t0 := time.Date(2026, 12, 2, 10, 30, 0, 0, time.UTC)
+	app.Tick(t0)
+
+	// 1. Apply from catalog outside Settings -> CmdBack reverts.
+	if err := svc.ApplyTheme(context.Background(), theme.NamePaper); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.Snapshot().Theme.Name; got != theme.NamePaper {
+		t.Fatalf("after ApplyTheme theme = %q, want %q", got, theme.NamePaper)
+	}
+	app.HandleCommand(CmdBack, t0.Add(2*time.Second))
+	if got := app.Snapshot().Theme.Name; got != theme.NameDefault {
+		t.Fatalf("after CmdBack theme = %q, want %q", got, theme.NameDefault)
+	}
+	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NameDefault {
+		t.Fatalf("prefs after catalog revert = %q err=%v", prefs.Theme, err)
+	}
+
+	// 2. Apply from catalog -> auto-reverts after 10s.
+	t1 := t0.Add(20 * time.Second)
+	app.Tick(t1)
+	if err := svc.ApplyTheme(context.Background(), theme.NamePaper); err != nil {
+		t.Fatal(err)
+	}
+	app.Tick(t1.Add(10 * time.Second))
+	if got := app.Snapshot().Theme.Name; got != theme.NameDefault {
+		t.Fatalf("after 10s expiry theme = %q, want %q", got, theme.NameDefault)
+	}
+
+	// 3. Apply from catalog -> CmdSelect outside Settings confirms and persists beyond 10s.
+	t2 := t0.Add(40 * time.Second)
+	app.Tick(t2)
+	if err := svc.ApplyTheme(context.Background(), theme.NamePaper); err != nil {
+		t.Fatal(err)
+	}
+	app.HandleCommand(CmdSelect, t2.Add(2*time.Second))
+	app.Tick(t2.Add(15 * time.Second))
+	if got := app.Snapshot().Theme.Name; got != theme.NamePaper {
+		t.Fatalf("confirmed catalog theme should stay %q after 15s, got %q", theme.NamePaper, got)
+	}
+	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NamePaper {
+		t.Fatalf("prefs after catalog confirm = %q err=%v", prefs.Theme, err)
 	}
 }

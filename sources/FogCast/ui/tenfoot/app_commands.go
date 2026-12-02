@@ -158,9 +158,15 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 		a.handleSettingsOSKLocked(cmd)
 		return
 	}
-	if cmd == CmdBack && a.themeRevertActive {
-		a.revertThemeLocked()
-		return
+	if a.themeRevertActive {
+		if cmd == CmdBack {
+			a.revertThemeLocked()
+			return
+		}
+		if cmd == CmdSelect {
+			a.confirmThemeLocked()
+			return
+		}
 	}
 	// Settings › Firmware opens a family's card over Settings.
 	if a.firmwareCard.Open {
