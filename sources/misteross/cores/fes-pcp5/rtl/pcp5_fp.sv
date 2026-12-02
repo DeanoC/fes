@@ -20,7 +20,7 @@ module pcp5_fp (
     import fes_x87_pkg::*;
     typedef enum logic [3:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
-        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL32, STORE_REGISTER
+        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL32, STORE_REGISTER, ROUND_INTEGER
     } action_t;
     action_t action;
     op_t operation;
@@ -102,6 +102,7 @@ module pcp5_fp (
                         8'he8: begin action = LOAD; load_one = 1; end
                         8'hee: begin action = LOAD; load_zero = 1; end
                         8'hfa: begin action = ARITH; operation = OP_SQRT; end
+                        8'hfc: action = ROUND_INTEGER;
                         default: ;
                     endcase
                 end
@@ -231,21 +232,22 @@ module pcp5_fp (
     logic [63:0] discarded;
     logic [5:0] int_flags;
     logic [31:0] int_result;
-    logic int_increment, guard_bit, lower_bits;
+    logic int_increment, round_increment, guard_bit, lower_bits;
     logic [6:0] distance;
     always_comb begin
         distance = arg0[78:64] < 15'd16382 ? 7'd65 :
-                   arg0[78:64] > 15'd16414 ? 7'd32 : 7'(15'd16446 - arg0[78:64]);
+                   arg0[78:64] >= 15'd16446 ? 7'd0 : 7'(15'd16446 - arg0[78:64]);
         integer_magnitude = 33'(arg0[63:0] >> distance);
         discarded = distance >= 64 ? arg0[63:0] : arg0[63:0] << (7'd64 - distance);
         guard_bit = distance <= 64 && discarded[63];
         lower_bits = distance > 64 ? |discarded : |discarded[62:0];
         case (control_word[11:10])
-            0: int_increment = guard_bit && (lower_bits || integer_magnitude[0]);
-            1: int_increment = arg0[79] && (guard_bit || lower_bits);
-            2: int_increment = !arg0[79] && (guard_bit || lower_bits);
-            default: int_increment = 0;
+            0: round_increment = guard_bit && (lower_bits || integer_magnitude[0]);
+            1: round_increment = arg0[79] && (guard_bit || lower_bits);
+            2: round_increment = !arg0[79] && (guard_bit || lower_bits);
+            default: round_increment = 0;
         endcase
+        int_increment = round_increment;
         integer_magnitude = integer_magnitude + 33'(int_increment);
         int_flags = {guard_bit || lower_bits,5'b0};
         int_result = arg0[79] ? -integer_magnitude[31:0] : integer_magnitude[31:0];
@@ -254,6 +256,35 @@ module pcp5_fp (
             int_result = 32'h80000000;
             int_flags = 6'd1;
             int_increment = 0;
+        end
+    end
+
+    logic [79:0] integral_value;
+    logic [6:0] integral_flags;
+    logic integral_up;
+    always_comb begin
+        logic [63:0] unit;
+        logic [64:0] rounded;
+        unit = 64'd1 << distance;
+        rounded = {1'b0,arg0[63:0] & ~(unit - 1)} + (round_increment ? {1'b0,unit} : 65'd0);
+        integral_value = arg0;
+        integral_up = 0;
+        integral_flags = 0;
+        if (!valid[src0] || is_unsupported(arg0)) begin
+            integral_value = 80'hffffc000000000000000;
+            integral_flags = !valid[src0] ? 7'h41 : 7'h01;
+        end else if (is_snan(arg0)) begin
+            integral_value[62] = 1;
+            integral_flags = 1;
+        end else if (arg0[78:64] < 15'd16446 && arg0[63:0] != 0) begin
+            integral_up = round_increment;
+            integral_flags[5] = guard_bit || lower_bits;
+            integral_flags[1] = arg0[78:64] == 0;
+            if (arg0[78:64] < 15'd16383)
+                integral_value = round_increment ? {arg0[79],15'h3fff,64'h8000000000000000} : {arg0[79],79'd0};
+            else if (rounded[64])
+                integral_value = {arg0[79],arg0[78:64] + 15'd1,64'h8000000000000000};
+            else integral_value[63:0] = rounded[63:0];
         end
     end
 
@@ -341,6 +372,7 @@ module pcp5_fp (
                 supported = &control_word[5:0];
                 ready &= (empty_copy || available(src0)) && available(srci);
             end
+            ROUND_INTEGER: begin supported = &control_word[5:0]; ready &= available(src0); end
             SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
                 ready &= !busy;
@@ -402,11 +434,13 @@ module pcp5_fp (
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 if (empty_compare) cc[tail] <= 3'b111;
                 flags[tail] <= empty_compare || empty_copy ? 7'h41 : action == STORE_REAL32 ? real32_flags :
+                               action == ROUND_INTEGER ? integral_flags :
                                {1'b0, action == STORE_INT ? int_flags :
                                       action == LOAD && memory ? operand_flags : 6'b0};
                 writes_cc[tail] <= compare_op;
-                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL32,STORE_REGISTER};
-                increments[tail] <= action == STORE_REAL32 ? real32_increment : action == STORE_INT && int_increment;
+                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL32,STORE_REGISTER,ROUND_INTEGER};
+                increments[tail] <= action == STORE_REAL32 ? real32_increment :
+                                    action == ROUND_INTEGER ? integral_up : action == STORE_INT && int_increment;
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;
@@ -421,6 +455,10 @@ module pcp5_fp (
                     STORE_REGISTER: begin
                         valid[srci] <= 1;
                         regs[srci] <= empty_copy ? 80'hffffc000000000000000 : arg0;
+                    end
+                    ROUND_INTEGER: begin
+                        valid[src0] <= 1;
+                        regs[src0] <= integral_value;
                     end
                     SIGN_CHANGE: regs[src0] <= {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]};
                     ARITH: if (!compare_op) pending[destination] <= 1;

@@ -70,7 +70,7 @@ class Comparison {
     Vpcp5_exec d;
     unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
-    unsigned wide_loads = 0, wide_faults = 0;
+    unsigned wide_loads = 0, wide_faults = 0, rounded = 0;
 
     Comparison() {
         require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
@@ -122,6 +122,26 @@ class Comparison {
         require(d.retire_count == 1 && !d.stopped, "RTL setup");
         present(d, {});
         tick(d);
+    }
+
+    void round_to_integer(X87Register source, unsigned cw, bool empty = false) {
+        prepare(cw);
+        if (!empty) {
+            both({0xd9,0xe8});
+            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
+            v[0] = uint32_t(source.significand);
+            v[1] = uint32_t(source.significand >> 32);
+            v[2] = source.sign_exponent;
+            ref->set_x87_register(7, source);
+            tick(d);
+        }
+        both({0xd9,0xfc});
+        const auto fpu = ref->x87_state();
+        const auto st = fpu.r[(fpu.status >> 11) & 7];
+        if (!d.fp_st0_valid || d.fp_status != fpu.status || d.fp_st0[0] != uint32_t(st.significand) ||
+            d.fp_st0[1] != uint32_t(st.significand >> 32) || d.fp_st0[2] != st.sign_exponent)
+            error(source,cw,false,"rounded integer",d.fp_status,fpu.status);
+        ++rounded;
     }
 
     void wide_load(uint8_t opcode, uint8_t modrm, unsigned width, uint64_t lo, uint16_t hi,
@@ -371,6 +391,14 @@ int main() try {
                             test.run({0x8000018000000000ull, 0x3fff}, cw, pop, empty, fault, prior);
         }
     }
+    for (unsigned rc=0;rc<4;++rc) {
+        const unsigned cw=0x037f|(rc<<10);
+        test.round_to_integer({0,0},cw,true);
+        for (auto exponent : {0, 0x3ffc, 0x3ffe, 0x3fff, 0x4000, 0x403d, 0x403e, 0x7fff})
+            for (auto sig : mantissas)
+                for (auto sign : {0,0x8000})
+                    test.round_to_integer({sig,uint16_t(exponent|sign)},cw);
+    }
     require(test.underflow && test.overflow && test.increment && test.invalid && test.raised_sf &&
                 test.faults,
             "missing flag or fault coverage");
@@ -379,7 +407,7 @@ int main() try {
               << ",\"invalid\":" << test.invalid << ",\"stack_faults\":" << test.raised_sf
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
               << ",\"forwarded_stores\":" << test.forwarded_stores
-              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << "}\n";
+              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << "}\n";
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
