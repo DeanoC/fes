@@ -145,11 +145,11 @@ module pcp5_boot16 (
     wire [4:0] rep_length=5'd2+5'(prefix_count)+5'(post_count);
     logic string_repeated, repeat_equal;
     wire [2:0] rm = mr[2:0], field = mr[5:3];
-    wire far_mem=op==8'hff && field==3 && mr[7:6]!=3;
+    wire far_mem=op==8'hff && (field==3 || field==5) && mr[7:6]!=3;
     wire loop_branch=op[7:2]==6'b111000;
     wire near_branch=op==8'hff && (field==2 || field==4);
     wire imm_push=op==8'h68 || op==8'h6a;
-    logic read_far_pointer, read_near_pointer, near_call, transfer_mov;
+    logic read_far_pointer, read_near_pointer, branch_call, transfer_mov;
     wire [15:0] push_offset=data_a[15:0]-(pref32 ? 16'd4 : 16'd2);
     wire wide = code32 ^ prefix;
     // 00..3D encode the operation in [5:3] and the direction/width in [2:0].
@@ -357,7 +357,7 @@ module pcp5_boot16 (
             end else if (near_branch) begin
                 supported=!code32 && !cr0[0]; length=length+1+5'(disp_len);
             end else if (far_mem) begin
-                supported=!code32 && !cr0[0] && !wide;
+                supported=!code32 && !cr0[0] && (!wide || field==5);
                 length=length+1+5'(disp_len);
             end else if (staged_mov) begin
                 byte_mode=!op[0] && !store_selector;
@@ -690,7 +690,7 @@ module pcp5_boot16 (
                        merge(data_a,popped[all_reg],0,0,all_wide);
         end
         FAR_PTR_IP,FAR_PTR_CS,NEAR_READ: begin
-            mem_valid=1; mem_addr=pending_addr; mem_be=phase==NEAR_READ && pref32 ? 15 : 3;
+            mem_valid=1; mem_addr=pending_addr; mem_be=phase!=FAR_PTR_CS && pref32 ? 15 : 3;
         end
         CALL_CS,CALL_IP: begin
             mem_valid=1; mem_write=1; mem_addr=ss_base+{16'd0,frame_offset};
@@ -767,7 +767,7 @@ module pcp5_boot16 (
             flag_we=1; flags[0]=mul_overflow; flags[11]=mul_overflow;
         end
         PUSH_STACK,NEAR_TRANSFER: begin
-            mem_valid=phase==PUSH_STACK || near_call; mem_write=mem_valid;
+            mem_valid=phase==PUSH_STACK || branch_call; mem_write=mem_valid;
             mem_addr=ss_base+{16'd0,push_offset}; mem_be=pref32 ? 15 : 3;
             mem_wdata=phase==PUSH_STACK ? saved : pending_ip;
             // A 32-bit CALL whose target exceeds CS can leave the return
@@ -849,10 +849,10 @@ module pcp5_boot16 (
         if ((int_push || iret_pop || call_push || ret_pop || all_access) &&
             {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
         if (phase==FAR_PTR_CS && mem_alu_disp==16'hffff) range_error=1;
-        if ((phase==PUSH_STACK || (phase==NEAR_TRANSFER && near_call)) &&
+        if ((phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call)) &&
             {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide) supported=0;
-        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !(memory_alu && !cr0[0]) && !lods && !near_branch && !string_transfer && !divide) supported=0;
+        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide) supported=0;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000) range_error=1;
         if ((phase==ALU_EA || phase==DIV_EA) && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
@@ -923,7 +923,7 @@ module pcp5_boot16 (
                     sti_shadow<=op==8'hfb && !eflags[9];
                     ss_shadow<=load_segment && wanted_segment==2 && !ss_shadow;
                     hardware_interrupt<=0;
-                    if (near_branch) begin near_call<=field==2; pref32<=wide; end
+                    if (near_branch || far_mem) begin branch_call<=field==2 || field==3; pref32<=wide; end
                     if (op==8'h60 || op==8'h61) begin
                         stack_cursor<=data_a[15:0]; pending_ip<=n_ip; all_wide<=wide;
                         all_reg<=op[0] ? 3'd7 : 3'd0; phase<=op[0] ? POP_ALL_READ : PUSH_ALL;
@@ -939,7 +939,7 @@ module pcp5_boot16 (
                     end else if (memory_alu || far_mem || near_branch || staged_mov || lods || string_transfer || divide) begin
                         read_far_pointer<=far_mem; read_near_pointer<=near_branch;
                         transfer_mov<=staged_mov; mem_rmw<=group_incdec || alu_store; mem_keep_carry<=group_incdec;
-                        if (far_mem) stack_cursor<=data_a[15:0];
+                        if (far_mem && field==3) stack_cursor<=data_a[15:0];
                         mem_alu_rm<=mov_moffs ? 6 : rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=(wide && !store_selector) || (string_transfer && rep_prefix && post_size); mem_alu_byte<=byte_mode;
                         mem_alu_reverse<=register_from_memory; mem_alu_dest<=mov_moffs ? 0 : field;
                         mem_alu_op<=imm_test || binary_test ? 3'd4 : alu_op;
@@ -1039,7 +1039,7 @@ module pcp5_boot16 (
                 ALU_EA,DIV_EA: begin
                     pending_addr<=mem_alu_segment+{16'd0,mem_alu_offset};
                     phase<=phase==DIV_EA ? DIV_READ : read_far_pointer ? FAR_PTR_IP : read_near_pointer ? NEAR_READ : transfer_mov ? MOV_MEM : ALU_READ;
-                    if (read_far_pointer) mem_alu_disp<=mem_alu_offset+16'd2;
+                    if (read_far_pointer) mem_alu_disp<=mem_alu_offset+(pref32 ? 16'd4 : 16'd2);
                 end
                 NEAR_READ: begin target_ip<=source(mem_rdata,0,0,pref32); phase<=NEAR_TRANSFER; end
                 NEAR_TRANSFER: begin
@@ -1047,12 +1047,19 @@ module pcp5_boot16 (
                     else begin ip<=target_ip; retired<=1; phase<=RUN; end
                 end
                 FAR_PTR_IP: begin
-                    target_ip<={16'd0,mem_rdata[15:0]};
-                    // Each word is a separate 16-bit effective address. A
-                    // pointer at FFFE reads its selector at offset zero.
+                    target_ip<=source(mem_rdata,0,0,pref32);
+                    // The selector has its own 16-bit effective address. It
+                    // can wrap to zero after a complete offset at the segment end.
                     pending_addr<=mem_alu_segment+{16'd0,mem_alu_disp}; phase<=FAR_PTR_CS;
                 end
-                FAR_PTR_CS: begin selector<=mem_rdata[15:0]; phase<=CALL_CS; end
+                FAR_PTR_CS: begin
+                    if (branch_call) begin selector<=mem_rdata[15:0]; phase<=CALL_CS; end
+                    else if (target_ip[31:16]!=0) begin stopped<=1; stop_reason<=3; end
+                    else begin
+                        cs<=mem_rdata[15:0]; cs_base<={12'd0,mem_rdata[15:0],4'd0};
+                        ip<=target_ip; retired<=1; phase<=RUN;
+                    end
+                end
                 CALL_CS: begin stack_cursor<=frame_offset; phase<=CALL_IP; end
                 CALL_IP: begin
                     cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
