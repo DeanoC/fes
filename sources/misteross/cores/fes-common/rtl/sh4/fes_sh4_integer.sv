@@ -3,7 +3,7 @@
 module fes_sh4_integer (
     input  logic        clk,
     input  logic        capture,
-    input  logic [15:0] ir,
+    input  logic [15:0] instruction,
     output logic        recognized,
     output logic        use_r0,
     input  logic [31:0] lhs, rhs,
@@ -31,7 +31,7 @@ module fes_sh4_integer (
     logic signed [32:0] right_operand;
 
     always_comb begin
-        casez (ir)
+        casez (instruction)
             16'h3??f: decoded = ADDV;
             16'h3??b: decoded = SUBV;
             16'h6??b: decoded = NEG_OP;
@@ -71,11 +71,13 @@ module fes_sh4_integer (
             default: decoded = ILLEGAL;
         endcase
     end
-    assign recognized = decoded != ILLEGAL;
-    assign use_r0 = decoded inside {TSTI, ANDI, XORI, ORI};
+    // Capture controls with the fetched instruction, ahead of the operand mux.
     always_ff @(posedge clk)
-        if (capture)
+        if (capture) begin
             kind <= decoded;
+            recognized <= decoded != ILLEGAL;
+            use_r0 <= instruction[15:10] == 6'b110010; // C8xx through CBxx
+        end
 
     assign is_m = flags[2];
     assign is_q = flags[1];

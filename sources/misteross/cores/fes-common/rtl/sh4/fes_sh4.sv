@@ -184,7 +184,7 @@ module fes_sh4 #(
     end
 
     fes_sh4_integer integer_extra (
-        .clk, .capture(in_stage(stage, DECODE)), .ir, .recognized(alu_recognized), .use_r0(alu_r0),
+        .clk, .capture(fetch_consume), .instruction(fetch_instruction), .recognized(alu_recognized), .use_r0(alu_r0),
         .lhs(a), .rhs(b), .flags({sr[9:8], sr[0]}),
         .result(alu_result), .write_gpr(alu_write), .flag_mask(alu_flag_mask), .flag_value(alu_flag_value)
     );
@@ -432,7 +432,7 @@ module fes_sh4 #(
             default: ;
         endcase
 
-        if (alu_recognized && alu_r0) begin
+        if (alu_r0) begin
             dec_a = gpr[0];
             dec_b = {24'b0, ir[7:0]};
         end
