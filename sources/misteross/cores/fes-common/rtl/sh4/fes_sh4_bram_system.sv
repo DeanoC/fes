@@ -473,7 +473,21 @@ module fes_sh4_bram_system #(
         logic [3:0] render_context;
         assign ta_selected = pvr_address[28:23] inside {6'h20, 6'h24};
         assign direct_selected = pvr_address[28:23] inside {6'h22, 6'h23, 6'h26, 6'h27};
-        assign pvr_target_ready = ta_selected ? renderer_ready : direct_selected ? direct_ready : pvr_ready;
+        // Capture the TA request before its wide packet decoder. The bus
+        // owner holds its beat until the decoder actually accepts it.
+        logic ta_pending, ta_last_word;
+        logic [31:0] ta_word;
+        always_ff @(posedge clk) begin
+            if (reset || pvr_soft_reset[0] || (ta_pending && renderer_ready)) begin
+                ta_pending <= 0;
+            end else if (!ta_pending && pvr_valid && ta_selected) begin
+                ta_pending <= 1;
+                ta_last_word <= pvr_last;
+                ta_word <= pvr_data;
+            end
+        end
+        assign pvr_target_ready = ta_selected ? (ta_pending && renderer_ready) :
+                                  direct_selected ? direct_ready : pvr_ready;
         assign render_events = {completed_lists[4], 10'b0, completed_lists[3:0], 4'b0,
                                 {3{holly_frame_done}}};
         // Publish the TA allocation cursors on parameter or OPB allocation.
@@ -561,8 +575,8 @@ module fes_sh4_bram_system #(
             .list_init(pvr_render_update && pvr_render_word == 7'h51),
             .render_context,
             .start(pvr_render_update && pvr_render_word == 7'h05),
-            .ta_valid(pvr_valid && ta_selected), .ta_last(pvr_last),
-            .ta_ready(renderer_ready), .ta_data(pvr_data), .list_done(completed_lists),
+            .ta_valid(ta_pending), .ta_last(ta_last_word),
+            .ta_ready(renderer_ready), .ta_data(ta_word), .list_done(completed_lists),
             .parameter_progress(renderer_progress), .next_opb, .itp,
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
             .scene_valid, .scene_write, .scene_address, .scene_wdata,
