@@ -74,6 +74,7 @@ module pcp5_boot16 (
     wire [15:0] desc_ar, desc_selector;
     wire [3:0] desc_mem_be;
     wire [4:0] desc_vector;
+    wire [31:0] desc_error;
     logic [2:0] desc_operation;
     wire [63:0] desc_raw;
     logic [63:0] task_descriptor;
@@ -123,7 +124,7 @@ module pcp5_boot16 (
         .operation(desc_operation),.selector,.cpl(current_cpl),
         .check_offset(segment==1),.target_offset(target_ip),
         .gdtr_base(gdt_base),.gdtr_limit(gdt_limit),.ldtr_base(ldt_base),.ldtr_limit(ldt_limit),.ldtr_valid(ldt_valid),
-        .done(desc_done),.fault(desc_fault),.fault_vector(desc_vector),.fault_error(),
+        .done(desc_done),.fault(desc_fault),.fault_vector(desc_vector),.fault_error(desc_error),
         .cache_valid(desc_valid),.cache_selector(desc_selector),.cache_ar(desc_ar),
         .cache_base(desc_base),.cache_limit(desc_limit),.raw_descriptor(desc_raw),
         .mem_valid(desc_mem_valid),.mem_write(desc_mem_write),.mem_lock(desc_mem_lock),.mem_addr(desc_mem_addr),
@@ -147,7 +148,7 @@ module pcp5_boot16 (
         .ready(gate_ready),.done(gate_done),.fault(gate_fault),.unsupported(gate_unsupported),
         .vector(int_vector),.software(!hardware_interrupt && !processor_exception),.external_event(hardware_interrupt),
         // Both faults and external interrupts between REP iterations stack RF.
-        .fault_event(processor_exception || (hardware_interrupt && interrupt_during_rep)),.push_error(page_exception || (processor_exception && (int_vector==8'd12 || int_vector==8'd13))),.error_code({28'd0,exception_code}),.cpl(current_cpl),
+        .fault_event(processor_exception || (hardware_interrupt && interrupt_during_rep)),.push_error(page_exception || (processor_exception && (int_vector==8'd11 || int_vector==8'd12 || int_vector==8'd13))),.error_code({16'd0,exception_code}),.cpl(current_cpl),
         .eip(pending_ip),.esp(data_a),.eflags,.cs,
         .ss_base,.ss_limit,.ss_big(ss_ar[14]),.ss_expand_down(ss_ar[2]),
         .idtr_base(idt_base),.gdtr_base(gdt_base),.ldtr_base(ldt_base),.ldtr_limit(ldt_limit),
@@ -181,7 +182,7 @@ module pcp5_boot16 (
     endfunction
     logic [7:0] int_vector;
     logic hardware_interrupt, processor_exception, page_exception, interrupt_during_rep, sti_shadow, ss_shadow;
-    logic [3:0] exception_code;
+    logic [15:0] exception_code;
     assign irq_shadow=sti_shadow || ss_shadow;
     wire int_push=phase==INT_FLAGS || phase==INT_CS || phase==INT_IP;
     wire call_push=phase==CALL_CS || phase==CALL_IP;
@@ -314,6 +315,7 @@ module pcp5_boot16 (
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
     wire [15:0] frame_slot=op[0] ? data_a[15:0] : data_b[15:0]-frame_bytes;
     wire imm_push=op==8'h68 || op==8'h6a;
+    logic indirect_protected_jump;
     logic read_far_pointer, read_near_pointer, branch_call, transfer_mov, read_selector;
     wire wide = code32 ^ prefix;
     wire [31:0] stack_write_offset=stack_offset(data_a-(pref32 ? 32'd4 : 32'd2));
@@ -418,7 +420,8 @@ module pcp5_boot16 (
     wire indirect32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
                     op==8'hff && mr[7:6]!=3 && (field==2 || field==6);
     wire protected_divisor=cr0[0] && code32 && wide && !address_prefix && op==8'hf7 && divide && mr[7:6]!=3;
-    wire pm_operand=pm_mov || pm_alu || indirect32 || protected_multiply || protected_divisor;
+    wire protected_far_jump=cr0[0] && far_mem && field==5;
+    wire pm_operand=protected_far_jump || pm_mov || pm_alu || indirect32 || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || real_lea) && (code32 ^ address_prefix);
     wire staged_mov=pm_mov || (!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
                     ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg))));
@@ -486,8 +489,10 @@ module pcp5_boot16 (
             default: {seg_valid,access_ar,access_limit}={ds_valid,ds_ar,ds_limit};
         endcase
     end
-    wire [31:0] checked_offset=checked_string ? string_offset : phase==PTR_EA ? {16'd0,ptr_selector_offset} : phase==PTR_OFFSET ? {16'd0,mem_alu_disp} : operand_offset;
-    wire [32:0] operand_last={1'b0,checked_offset} + (phase==PTR_EA ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
+    // The selector's address wraps at the address size after the offset field.
+    wire [31:0] far_selector_offset=mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp};
+    wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset : checked_string ? string_offset : phase==PTR_EA ? {16'd0,ptr_selector_offset} : phase==PTR_OFFSET ? {16'd0,mem_alu_disp} : operand_offset;
+    wire [32:0] operand_last={1'b0,checked_offset} + ((phase==PTR_EA || phase==FAR_PTR_CS) ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
     wire expand_down=!access_ar[3] && access_ar[2];
     // A flat 4 GiB segment on the Pentium permits operand bytes to wrap at 4 GiB.
     wire string_wrap=checked_string && (string_destination ? es_base : mem_alu_segment)==0 && access_limit==32'hffffffff;
@@ -715,8 +720,8 @@ module pcp5_boot16 (
             end else if (near_branch) begin
                 supported=indirect32 || (!code32 && !cr0[0]); length=length+1+5'(modrm_extra);
             end else if (far_mem) begin
-                supported=!code32 && !cr0[0] && (!wide || field==5);
-                length=length+1+5'(disp_len);
+                supported=protected_far_jump || (!code32 && !cr0[0] && (!wide || field==5));
+                length=length+1+5'(modrm_extra);
             end else if (staged_mov) begin
                 byte_mode=!op[0] && !selector_memory;
                 length=length+(mov_moffs ? (ea32 ? 5'd4 : 5'd2) : 5'd1+5'(modrm_extra));
@@ -1336,7 +1341,7 @@ module pcp5_boot16 (
         if (phase==RUN && loop_taken && wide && n_ip[31:16]!=0) range_error=1;
         if ((int_push || iret_pop || call_push || (ret_pop && !(return_near && stack_addr32)) || all_access) &&
             {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
-        if (phase==FAR_PTR_CS && mem_alu_disp==16'hffff) range_error=1;
+        if (phase==FAR_PTR_CS && !mem_checked && mem_alu_disp==16'hffff) range_error=1;
         if (!stack_addr32 && (phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call)) &&
             {1'b0,stack_write_offset[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
@@ -1351,7 +1356,7 @@ module pcp5_boot16 (
                               {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000)) range_error=1;
         if (((phase==ALU_EA && !address_only) || phase==DIV_EA) && !mem_checked && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
-        if ((phase==ALU_EA || phase==DIV_EA || phase==PTR_EA || phase==PTR_OFFSET) && mem_checked && !segment_permits) range_error=1;
+        if ((phase==ALU_EA || phase==DIV_EA || phase==PTR_EA || phase==PTR_OFFSET || phase==FAR_PTR_CS) && mem_checked && !segment_permits) range_error=1;
         stack_limit_fault=0;
         if (cr0[0] && mem_valid && (direct_stack_access || staged_stack_access)) begin
             // SS.B chooses the address size independently of the bytes pushed.
@@ -1417,7 +1422,7 @@ module pcp5_boot16 (
         pending_ip<=return_ip;
         int_vector<=vector;
         if (vector==8'd14) cr2<=linear;
-        exception_code<=code;
+        exception_code<={12'd0,code};
         hardware_interrupt<=0;
         processor_exception<=1;
         page_exception<=vector==8'd14;
@@ -1471,7 +1476,7 @@ module pcp5_boot16 (
         end else if (valid && protected_irq_enable && stack_addr32 && stack_limit_fault) begin
             enter_exception(ip,8'd12,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable &&
-                     ((stack_addr32 && phase==RET_NEAR) || (code32 && phase==DIV_EA) ||
+                     ((indirect_protected_jump && (phase==ALU_EA || phase==FAR_PTR_CS)) || (stack_addr32 && phase==RET_NEAR) || (code32 && phase==DIV_EA) ||
                       (phase==ALU_EA && (code32 && (group_push_mem || read_near_pointer || read_multiply) ||
                                         stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
@@ -1500,6 +1505,7 @@ module pcp5_boot16 (
                         mul_lo<=mul_left; mul_dest<=reg_a; mul_signed<=!multiply_one || field==5;
                         mul_implicit<=multiply_one; mul_size<=byte_mode ? 0 : wide ? 2 : 1;
                     end
+                    indirect_protected_jump<=protected_far_jump;
                     if (near_branch || far_mem) begin branch_call<=field==2 || field==3; pref32<=wide; end
                     if (cpuid) begin
                         // The Pentium returns its highest standard leaf for unsupported leaves.
@@ -1671,7 +1677,10 @@ module pcp5_boot16 (
                     if (phase==ALU_EA && address_only) begin
                         saved<=operand_offset; phase<=POP_WRITE;
                     end
-                    if (read_far_pointer) mem_alu_disp<=mem_alu_offset+(pref32 ? 16'd4 : 16'd2);
+                    if (read_far_pointer) begin
+                        mem_alu_disp<=mem_alu_offset+(pref32 ? 16'd4 : 16'd2);
+                        mem_disp32<=operand_offset+(pref32 ? 32'd4 : 32'd2);
+                    end
                 end
                 NEAR_READ: begin target_ip<=source(mem_rdata,0,0,pref32); phase<=NEAR_TRANSFER; end
                 NEAR_TRANSFER: begin
@@ -1681,12 +1690,12 @@ module pcp5_boot16 (
                 end
                 FAR_PTR_IP: begin
                     target_ip<=source(mem_rdata,0,0,pref32);
-                    // The selector has its own 16-bit effective address. It
-                    // can wrap to zero after a complete offset at the segment end.
-                    pending_addr<=mem_alu_segment+{16'd0,mem_alu_disp}; phase<=FAR_PTR_CS;
+                    pending_addr<=mem_alu_segment+far_selector_offset; phase<=FAR_PTR_CS;
                 end
                 FAR_PTR_CS: begin
-                    if (branch_call) begin selector<=mem_rdata[15:0]; phase<=CALL_CS; end
+                    if (indirect_protected_jump) begin
+                        selector<=mem_rdata[15:0]; segment<=1; desc_operation<=5; desc_write_gpr<=0; phase<=FAR_TARGET;
+                    end else if (branch_call) begin selector<=mem_rdata[15:0]; phase<=CALL_CS; end
                     else if (target_ip[31:16]!=0) begin stopped<=1; stop_reason<=3; end
                     else begin
                         cs<=mem_rdata[15:0]; cs_base<={12'd0,mem_rdata[15:0],4'd0};
@@ -1842,7 +1851,9 @@ module pcp5_boot16 (
                 FAR_TARGET: if (desc_done) begin
                     if (desc_fault) begin
                         if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
-                        else begin stopped<=1; stop_reason<=3; end
+                        else if (indirect_protected_jump && protected_irq_enable && (desc_vector==11 || desc_vector==13)) begin
+                            enter_exception(ip,{3'd0,desc_vector},32'd0,4'd0); exception_code<=desc_error[15:0];
+                        end else begin stopped<=1; stop_reason<=3; end
                     end else if (desc_raw[44]) begin
                         desc_operation<=2; phase<=DESCRIPTOR_LOAD;
                     end else begin
@@ -1877,7 +1888,9 @@ module pcp5_boot16 (
                 DESCRIPTOR_LOAD,TASK_SEGMENT: if (desc_done) begin
                     if (desc_fault) begin
                         if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
-                        else begin stopped<=1; stop_reason<=3; end
+                        else if (indirect_protected_jump && protected_irq_enable && (desc_vector==11 || desc_vector==13)) begin
+                            enter_exception(ip,{3'd0,desc_vector},32'd0,4'd0); exception_code<=desc_error[15:0];
+                        end else begin stopped<=1; stop_reason<=3; end
                     end else begin
                         if (phase==DESCRIPTOR_LOAD) begin phase<=RUN; retired<=1; ip<=pending_ip; end
                         case (segment)

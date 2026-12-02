@@ -594,7 +594,7 @@ void protected_page_fault(PagedAccess access) {
     }
 }
 
-void protected_task_jump(bool paged) {
+void protected_task_jump(bool paged,bool far_memory=false) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     m.put(0x200,{47,0,0,5,0,0});
@@ -610,7 +610,14 @@ void protected_task_jump(bool paged) {
                  0xea,0,0,0,0,0x20,0,0xf4});   // LTR AX; JMP TSS 20h; HLT sentinel
     m.put(0x300,{0x42,0xea,0,0,0,0,0x18,0});   // INC EDX; JMP back to the old task.
     const unsigned task_b_entry=paged ? 0x5300 : 0x300;
-    const unsigned task_a_resume=paged ? 0x1112 : 0x11a;
+    const unsigned task_a_resume=paged ? 0x1112 : far_memory ? 0x18a : 0x11a;
+    if (far_memory) {
+        m.put(0x200,{55,0,0,5,0,0});
+        m.put(0x530,{0xff,0xff,0,0,0,0x9a,0,0}); // private 16-bit monitor code selector
+        m.put(0x113,{0xea,0x80,1,0,0,0x30,0});
+        m.put(0x180,{0x8c,0xdb,0x8e,0xe3,0x66,0x64,0xff,0x2e,0x20,6,0xf4});
+        m.put(0x620,{0xef,0xbe,0xad,0xde,0x20,0}); // task entry uses TSS.EIP, not this offset
+    }
     if (paged) {
         m.put_dword(directory_a,table_a|3);
         m.put_dword(directory_b,table_b|3);
@@ -653,7 +660,7 @@ void protected_task_jump(bool paged) {
           m.dword(0x2020)==task_a_resume && m.dword(0x2028)==0x18 && m.ram[ldt_page+13]==0x9b,
           "task switch did not install GPR/LDT state and update both task descriptors");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==task_a_resume+(paged ? 9u : 0u) && m.cpu.stop_reason==1 && m.cpu.cs==8 && m.reg(0)==0x18 &&
+    check(m.cpu.pc==task_a_resume+(paged ? 9u : 0u) && m.cpu.stop_reason==1 && m.cpu.cs==(far_memory ? 0x30 : 8) && m.reg(0)==0x18 &&
           m.ram[0x51d]==0x8b && m.ram[0x525]==0x89 && m.dword(0x3030)==0x9abcde01,
           "reverse task switch lost the old resume PC or the new task image");
     if (paged) {
@@ -719,7 +726,7 @@ int main() {
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
-        protected_task_jump(false); protected_task_jump(true);
+        protected_task_jump(false); protected_task_jump(true); protected_task_jump(false,true);
         protected_segment_base(false);
         protected_segment_base(true);
         protected_segment_override();

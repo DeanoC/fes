@@ -1,3 +1,65 @@
+enum class FarOperand { Direct, Sib, Wrap, OffsetPage, SelectorPage, OffsetLimit, SelectorLimit, StackLimit,
+                        TargetLimit, NotPresent, BadSelector };
+
+void protected_far_pointer(Oracle &ref,Memory &bus,bool wide,FarOperand kind) {
+    HelperCase h;
+    const bool wrapped=kind==FarOperand::Wrap, sib=kind==FarOperand::Sib;
+    const bool page_fault=kind==FarOperand::OffsetPage || kind==FarOperand::SelectorPage;
+    const bool segment_fault=kind==FarOperand::OffsetLimit || kind==FarOperand::SelectorLimit || kind==FarOperand::StackLimit;
+    const bool ss=kind==FarOperand::StackLimit;
+    const unsigned size=wide ? 4 : 2;
+    const unsigned offset=wrapped ? 0x10000-size : (segment_fault || page_fault) ? 0x1000-size : 0x620;
+    const unsigned selector_offset=(offset+size)&0xffff;
+    const unsigned base=ss ? 0 : 0x21000;
+    const unsigned limit=kind==FarOperand::OffsetLimit ? offset+size-2 : segment_fault ? 0x1000 : 0xffff;
+    auto put=[&](unsigned address,Bytes bytes){h.initial_memory.push_back({address,bytes});};
+    auto dword=[&](unsigned address,unsigned data){put(address,{uint8_t(data),uint8_t(data>>8),uint8_t(data>>16),uint8_t(data>>24)});};
+    auto descriptor=[&](unsigned address,unsigned b,unsigned l,unsigned access,unsigned flags) {
+        put(address,{uint8_t(l),uint8_t(l>>8),uint8_t(b),uint8_t(b>>8),uint8_t(b>>16),uint8_t(access),
+                     uint8_t(flags | ((l>>16)&15)),uint8_t(b>>24)});
+    };
+    put(0x300,{39,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
+    descriptor(0x4008,bios,0xffff,0x9b,0); // 16-bit monitor CS
+    descriptor(0x4010,0,ss ? limit : 0xffff,0x93,0x40);
+    descriptor(0x4018,base,limit,0x93,0x40);
+    descriptor(0x4020,0x5000,0xff,0x82,0);
+    const unsigned target=wide ? 0x11080 : 0x1080;
+    descriptor(0x50a0,wide ? bios-0x10000 : bios,kind==FarOperand::TargetLimit ? target-1 : target,
+               kind==FarOperand::NotPresent ? 0x1a : 0x9a,0x40);
+    dword(base+offset,target);
+    put(base+selector_offset,{uint8_t(kind==FarOperand::BadSelector ? 0xf8 : 0xa4),0});
+    for (unsigned vector:{11u,12u,13u,14u})
+        put(0x6000+8*vector,{0,8,8,0,0,0x8e,0,0});
+    dword(0x9000,0xa067);
+    for (unsigned page:{0u,1u,4u,5u,6u,7u,0xau,0x21u,0x22u,0x30u,0xf0u,0xf1u})
+        dword(0xa000+4*page,page*4096+0x67);
+    if (page_fault || segment_fault) dword(0xa000+4*((base+offset+(kind==FarOperand::OffsetPage ? 0 : size))>>12),0);
+    h.code={0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+            0xea,0,2,8,0};
+    h.transfer_at=0x200;
+    auto &c=h.transfer;
+    c={0xb8,0x20,0,0x0f,0x00,0xd0,0xb8,0x10,0,0x8e,0xd0,0xbc,0xf0,0x0f,0xb8,0x18,0,0x8e,0xe0};
+    if (sib) {mov32(c,REG_EBX,0x600); mov32(c,REG_ESI,0x10);}
+    mov32(c,REG_EAX,0x9000); c.insert(c.end(),{0x0f,0x22,0xd8});
+    mov32(c,REG_EAX,0xe0010011); c.insert(c.end(),{0x0f,0x22,0xc0});
+    const unsigned fault_ip=h.transfer_at+c.size();
+    if (wide) c.push_back(0x66);
+    if (sib) c.push_back(0x67);
+    c.push_back(ss ? 0x36 : 0x64);
+    if (sib) c.insert(c.end(),{0xff,0x2c,0x73}); // FS:[EBX+ESI*2]
+    else c.insert(c.end(),{0xff,0x2e,uint8_t(offset),uint8_t(offset>>8)});
+    h.stop=0x1080;
+    if (page_fault || segment_fault || kind==FarOperand::NotPresent || kind==FarOperand::TargetLimit || kind==FarOperand::BadSelector) {
+        h.delivered_vector=page_fault ? 14 : ss ? 12 : kind==FarOperand::NotPresent ? 11 : 13;
+        h.stop=0x800; h.handler_linear=bios+h.stop;
+        if (page_fault) {
+            h.page_fault_ip=fault_ip; h.fault_address=base+offset+(kind==FarOperand::SelectorPage ? size : 0);
+        }
+        if (page_fault || segment_fault) h.no_data_lines.push_back(0x50a0);
+    }
+    run_helper(ref,bus,h);
+}
+
 enum class MemTransferFault { None, Source, Stack, Both, Target };
 
 void protected_stack_operand(Oracle &ref,Memory &bus,bool call,MemTransferFault fault) {
@@ -378,6 +440,12 @@ void mode_controls(Oracle &ref,Memory &bus) {
     loader.flags_mask &= ~0x810u; // AF and OF are undefined for a four-bit SHLD
     run_helper(ref,bus,loader);
 
+    for (bool wide:{false,true}) for (FarOperand form:{FarOperand::Direct,FarOperand::Sib,FarOperand::Wrap,
+            FarOperand::OffsetPage,FarOperand::SelectorPage,FarOperand::OffsetLimit,FarOperand::SelectorLimit,
+            FarOperand::StackLimit,FarOperand::TargetLimit,FarOperand::NotPresent,FarOperand::BadSelector}) {
+        try { protected_far_pointer(ref,bus,wide,form); }
+        catch (...) { std::fprintf(stderr,"far pointer wide=%d form=%d\n",int(wide),int(form)); throw; }
+    }
     unsigned double_shifts=2;
     for (bool real:{false,true}) for (bool wide:{false,true}) for (bool right:{false,true}) for (bool cl:{false,true})
         for (unsigned count:{0u,1u,8u,15u,16u,17u,27u,31u,32u,33u,255u}) {
@@ -386,5 +454,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"mixed_stack_programs\":3,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"mixed_stack_programs\":3,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"double_shift_retirements\":%u}\n",double_shifts);
 }
