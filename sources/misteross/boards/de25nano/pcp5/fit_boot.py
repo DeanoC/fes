@@ -67,6 +67,11 @@ def main():
 
     core = {name: read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name) for name in fit.FP}
     core.update({name: read(RTL + name) for name in AT_FILES})
+    # The original boot snapshots predate the iterative integer divider.
+    files_at_revision = subprocess.check_output(["git", "ls-tree", "--name-only", revision+":"+RTL.rstrip("/")],
+                                                cwd=fit.MODULE, text=True).splitlines()
+    if "pcp5_divide.sv" in files_at_revision:
+        core["pcp5_divide.sv"] = read(RTL + "pcp5_divide.sv")
     adaptor_path = ROOT + "at_machine.py"
     adaptor = read(adaptor_path)
     bus = read(RTL + "pcp5_at_bus.svh")
