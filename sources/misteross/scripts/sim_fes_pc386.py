@@ -152,7 +152,7 @@ docs/pc386-machine-design.md, "Verification" and phases M1-M3.
            oracle runs only on its stops; --rtl-at-prompt boots on the oracle
            and hands over at the prompt. Writes game-<name>[-rtl]/. Runs share
            machine/'s build, so start a second run only once the first has
-           built it.
+           built it (a --threads N run builds and runs machine-tN/ instead).
   wfw      Windows for Workgroups 3.11 to Program Manager on the RTL
            (docs/pc386-windows-corpus.md): boots the user-supplied wfw-msdos
            drive (build_pc386_game_drive.py; MS-DOS 6.22, WfW 3.11, 32-bit
@@ -217,9 +217,14 @@ Examples:
   python3 scripts/sim_fes_pc386.py --suite game --game ultima6
   python3 scripts/sim_fes_pc386.py --suite game --game wolf3d --cpu rtl
   python3 scripts/sim_fes_pc386.py --suite wfw --cpu rtl
+  python3 scripts/sim_fes_pc386.py --suite wfw --cpu rtl --threads 4
   python3 scripts/sim_fes_pc386.py --suite vga
   python3 scripts/sim_fes_pc386.py --suite governor
   python3 scripts/sim_fes_pc386.py --suite system --preset 1
+
+--threads N builds machine_tb with Verilator --threads N in machine-tN/, beside
+the single-threaded machine/. It speeds long --cpu rtl runs and slows oracle
+runs; the default is one thread.
 """
 from __future__ import annotations
 
@@ -375,6 +380,11 @@ VGA_SNAPS = ('text', 'text-font', 'text-bright', 'mode13', 'mode13-cycle', 'mode
              'modey-split', 'modey-fade', 'mode12', 'final')
 
 
+# The suites that build and run machine_tb (machine_testbench).
+MACHINE_SUITES = frozenset(('boot', 'vga', 'sound', 'game', 'wfw', 'rtl-stops', 'a20', 'c2xx', 'floppy',
+                            'floppy-boot', 'ems', 'share', 'wait', 'speaker', 'x87', 'scroll', 'cpu-profile'))
+
+
 class SimError(RuntimeError):
     pass
 
@@ -400,13 +410,15 @@ def verilator_supports_procassinit(verilator: str) -> bool:
 
 def verilate(verilator: str, name: str, top: str, rtl: tuple[Path, ...], testbench: Path | None,
              linked: list[Path], jobs: int, parameters: dict[str, int] | None = None,
-             include: tuple[Path, ...] = (), flags: tuple[str, ...] = (), defines: tuple[str, ...] = ()) -> Path:
+             include: tuple[Path, ...] = (), flags: tuple[str, ...] = (), defines: tuple[str, ...] = (),
+             threads: int = 1) -> Path:
     output = OUTPUT / name / ('obj' if testbench else f'obj-{top}')
     output.mkdir(parents=True, exist_ok=True)
     includes = ' '.join(f'-I{path}' for path in (COMMON / 'sim/i386', CORE / 'sim', NUKED, *include))
     procassinit_supported = verilator_supports_procassinit(verilator)
     command = [verilator, '--cc', *(['--exe'] if testbench else []), '--build', '-j', str(jobs), '-O3', '--top-module', top,
                '-Wall', '-Wno-UNUSEDSIGNAL', '-Wno-DECLFILENAME', *flags,
+               *(['--threads', str(threads)] if threads > 1 else []),
                *(str(CORE / 'sim' / name) for name in ('pc386.vlt', 'pc386_audio.vlt', 'pc386_vga.vlt')),
                *(['-DFES_PC386_VERILATOR_5054', str(CORE / 'sim/pc386_verilator_5054.vlt')]
                  if procassinit_supported else []),
@@ -561,17 +573,25 @@ def timing_failures(report: dict) -> list[str]:
     return failures
 
 
+def machine_build(base: str, threads: int) -> str:
+    """machine_tb's build directory: a --threads N build goes in <base>-t<N>/, so it never overwrites the
+    single-threaded build that a running sim may be executing."""
+    return base if threads <= 1 else f'{base}-t{threads}'
+
+
 def machine_testbench(args, linked: list[Path]) -> Path:
     # cpu_profile.vlt exposes the signals --cpu-profile reads (cpu_profile.h).
     # At --cpu-level 4 the RTL is the 486SX identity (I486 = 1), as the level-4 oracle backs it.
     parameters = {'I486': "1'b1"} if args.cpu_level == 4 else None
+    threads = getattr(args, 'threads', 1)
     if getattr(args, 'cpu_core', 'i386') == 'i486dx':
         return i486dx_machine_testbench(args, linked, parameters)
-    cpu = verilate(args.verilator, 'machine', 'fes_i386_cpu', CPU_RTL + (CORE / 'sim/cpu_profile.vlt',), None, [],
-                   args.jobs, parameters)
+    name = machine_build('machine', threads)
+    cpu = verilate(args.verilator, name, 'fes_i386_cpu', CPU_RTL + (CORE / 'sim/cpu_profile.vlt',), None, [],
+                   args.jobs, parameters, threads=threads)
     write_cpu_profile_layout(cpu.parent)
-    return verilate_with_audio(args, 'machine', CORE / 'sim/machine_tb.cpp', [*linked, cpu],
-                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent,))
+    return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, cpu],
+                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent,), threads=threads)
 
 
 def i486dx_machine_testbench(args, linked: list[Path], parameters: dict | None) -> Path:
@@ -583,13 +603,14 @@ def i486dx_machine_testbench(args, linked: list[Path], parameters: dict | None) 
     spec = importlib.util.spec_from_file_location('de25_pc386_i486dx_derive', path)
     dx = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(dx)
-    name = 'machine-i486dx'
+    threads = getattr(args, 'threads', 1)
+    name = machine_build('machine-i486dx', threads)
     rtl = dx.sim_sources(OUTPUT / name / 'derived', ROOT)
     cpu = verilate(args.verilator, name, 'fes_i386_cpu', rtl + (CORE / 'sim/cpu_profile.vlt',), None, [],
-                   args.jobs, parameters)
+                   args.jobs, parameters, threads=threads)
     write_cpu_profile_layout(cpu.parent)
     return verilate_with_audio(args, name, CORE / 'sim/machine_tb.cpp', [*linked, cpu],
-                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent,))
+                               top='pc386_machine', rtl=MACHINE_RTL, include=(cpu.parent,), threads=threads)
 
 
 PIPE_STAGES = ('ag_s', 'm1_s', 'm2_s', 'ex_s', 'wb_s')
@@ -615,11 +636,12 @@ def write_cpu_profile_layout(obj: Path) -> Path:
 
 def verilate_with_audio(args, name: str, testbench: Path, linked: list[Path],
                         parameters: dict[str, int] | None = None, top: str = TOP,
-                        rtl: tuple[Path, ...] = AT_RTL, include: tuple[Path, ...] = ()) -> Path:
+                        rtl: tuple[Path, ...] = AT_RTL, include: tuple[Path, ...] = (), threads: int = 1) -> Path:
     """Build the audio model and link it beside the AT core in a testbench."""
-    audio = verilate(args.verilator, name, 'pc386_audio', AUDIO_RTL, None, [], args.jobs)
+    audio = verilate(args.verilator, name, 'pc386_audio', AUDIO_RTL, None, [], args.jobs, threads=threads)
     return verilate(args.verilator, name, top, rtl, testbench,
-                    [*linked, audio, NUKED / 'opl3.c'], args.jobs, parameters, (audio.parent, *include))
+                    [*linked, audio, NUKED / 'opl3.c'], args.jobs, parameters, (audio.parent, *include),
+                    threads=threads)
 
 
 def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict, watch=None) -> dict:
@@ -2331,7 +2353,17 @@ def main() -> int:
     parser.add_argument('--turbo', type=int, default=0, choices=(0, 1), help='turbo at launch: 1 runs at max')
     parser.add_argument('--verilator', default=os.environ.get('VERILATOR', 'verilator'))
     parser.add_argument('--jobs', type=int, default=min(os.cpu_count() or 2, 16))
+    parser.add_argument('--threads', type=int, default=1, metavar='N',
+                        help="machine_tb's suites: build the CPU, audio and machine models with Verilator "
+                             '--threads N, in machine-tN/ (machine-i486dx-tN/) beside the single-threaded '
+                             'machine/. Use it for long --cpu rtl runs (about 1.5x faster at 4 threads); it makes '
+                             'oracle runs slower (about 3x at 4 threads), as each clock has too little RTL work to '
+                             'split. Default 1')
     args = parser.parse_args()
+    if args.threads < 1:
+        parser.error('--threads is 1 or more')
+    if args.threads > 1 and args.suite not in MACHINE_SUITES:
+        parser.error('--threads builds machine_tb: ' + ', '.join(sorted(MACHINE_SUITES)) + ' only')
     if args.cpu == 'rtl' and args.suite not in ('boot', 'game', 'wfw', 'a20', 'c2xx', 'ems', 'share', 'wait',
                                                 'speaker', 'scroll', 'floppy', 'floppy-boot'):
         parser.error('--cpu rtl runs the boot, game, wfw, a20, c2xx, ems, share, wait, speaker, scroll, floppy and '
