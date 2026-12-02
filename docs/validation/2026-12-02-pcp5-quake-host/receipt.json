@@ -812,6 +812,35 @@
       "original_quake_exe_file_offset": "0000093c",
       "complete_instruction_from_independent_native_trace": "0F B7 1D 0C C0 05 00, MOVZX EBX,word [0005C00Ch]",
       "rtl_fps": null
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "05a87f65f030419a1ffb320e2903390dbfe9c3b0",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "31871fc635a782f392987bf4ac300e9892c79194805075b3baca19e727567faa",
+      "build_receipt_sha256": "59f0f4a783e3e99f3d87aa3e25d273316e9c30c6dd0b44ad5a28f3142fd14c2a",
+      "machine_log_sha256": "e79e4703202384eba9a935aa84f90fd5a3d239a71826e5d23530bb807b41b964",
+      "result_sha256": "087996336181977792c537fe3d46d13a6c6bb0003f8ca06e988d12356ea66db4",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "retired": 30080274,
+      "last_vector": "31",
+      "end": "END stopped cycles=176970976 seconds=2.880",
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "0004d41f",
+        "linear": "1004d41f",
+        "cr0": "e0000019",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "6a01e88612000083c40483f8ff750c66"
+      },
+      "original_quake_exe_file_offset": "0004cc1f",
+      "instruction": "PUSH +1, signed imm8 in original 32-bit client",
+      "rtl_fps": null
     }
   ],
   "p5_frame_rate": null,
