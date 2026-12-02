@@ -7,16 +7,19 @@ from pathlib import Path, PurePosixPath
 import shlex
 import subprocess
 import sys
+import tempfile
 
 DEFAULT_HOST = 'wizball'
 DEFAULT_DEST = '/beast/archive/fes-validation'
+MANIFEST_NAME = 'ARCHIVE_SHA256SUMS'
 
 
 def _validate_name(name):
     """Ensure archive record names are safe single-component or clean relative paths."""
     candidate = PurePosixPath(name)
     posix = candidate.as_posix()
-    if not name or posix in ('.', '..') or candidate.is_absolute() or '..' in candidate.parts or any(p in ('', '.') for p in candidate.parts):
+    if (not name or posix in ('.', '..') or candidate.is_absolute() or
+            '..' in candidate.parts or any(p in ('', '.') for p in candidate.parts)):
         raise ValueError(f'invalid archive name: {name!r}')
     return posix
 
@@ -31,8 +34,6 @@ def collect_manifest(record_dir):
         if not path.is_file() or path.is_symlink():
             continue
         rel = path.relative_to(root).as_posix()
-        if rel == 'SHA256SUMS':
-            continue
         digest = hashlib.sha256()
         with path.open('rb') as handle:
             for chunk in iter(lambda: handle.read(65536), b''):
@@ -60,7 +61,7 @@ def format_pointer_markdown(name, host, dest, entries, manifest_sha256):
         f'- **Location:** `{host}:{remote_dir}`',
         f'- **Files archived:** {len(entries)}',
         f'- **Total bytes:** {total_bytes:,}',
-        f'- **SHA256SUMS digest:** `{manifest_sha256}`',
+        f'- **{MANIFEST_NAME} digest:** `{manifest_sha256}`',
         '',
         'Retrieve with:',
         '',
@@ -70,6 +71,34 @@ def format_pointer_markdown(name, host, dest, entries, manifest_sha256):
         '',
     ]
     return '\n'.join(lines)
+
+
+def _stream_archive(root, rel_files, sums_text, host, remote_dir):
+    """Stream record files plus a separate verification manifest to the remote host."""
+    if MANIFEST_NAME in rel_files:
+        raise ValueError(f'record directory must not already contain {MANIFEST_NAME}')
+    quoted_dir = shlex.quote(remote_dir)
+    subprocess.run(['ssh', '-o', 'BatchMode=yes', host, f'mkdir -p {quoted_dir}'], check=True)
+    with tempfile.TemporaryDirectory(prefix='fes-archive-') as staging:
+        manifest_path = Path(staging) / MANIFEST_NAME
+        manifest_path.write_text(sums_text, encoding='utf-8')
+        tar_proc = subprocess.Popen(
+            ['tar', '-C', str(root), '-cf', '-', *rel_files, '-C', staging, MANIFEST_NAME],
+            stdout=subprocess.PIPE,
+            env={**os.environ, 'COPYFILE_DISABLE': '1'},
+        )
+        try:
+            subprocess.run(
+                ['ssh', '-o', 'BatchMode=yes', host,
+                 f'tar -xf - -C {quoted_dir} && cd {quoted_dir} && sha256sum -c {MANIFEST_NAME} >/dev/null'],
+                stdin=tar_proc.stdout,
+                check=True,
+            )
+        finally:
+            if tar_proc.stdout is not None:
+                tar_proc.stdout.close()
+            if tar_proc.wait() != 0:
+                raise subprocess.CalledProcessError(tar_proc.returncode, tar_proc.args)
 
 
 def archive_record(record_dir, name, *, host=DEFAULT_HOST, dest=DEFAULT_DEST,
@@ -84,31 +113,7 @@ def archive_record(record_dir, name, *, host=DEFAULT_HOST, dest=DEFAULT_DEST,
     rel_files = [rel for rel, _, _ in entries]
 
     if not dry_run:
-        sums_path = root / 'SHA256SUMS'
-        sums_path.write_text(sums_text, encoding='utf-8')
-        try:
-            quoted_dir = shlex.quote(remote_dir)
-            subprocess.run(['ssh', '-o', 'BatchMode=yes', host, f'mkdir -p {quoted_dir}'], check=True)
-            tar_proc = subprocess.Popen(
-                ['tar', '-C', str(root), '-cf', '-', 'SHA256SUMS', *rel_files],
-                stdout=subprocess.PIPE,
-                env={**os.environ, 'COPYFILE_DISABLE': '1'},
-            )
-            try:
-                ssh_proc = subprocess.run(
-                    ['ssh', '-o', 'BatchMode=yes', host, f'tar -xf - -C {quoted_dir} && cd {quoted_dir} && sha256sum -c SHA256SUMS >/dev/null'],
-                    stdin=tar_proc.stdout,
-                    check=True,
-                )
-            finally:
-                if tar_proc.stdout is not None:
-                    tar_proc.stdout.close()
-                if tar_proc.wait() != 0:
-                    raise subprocess.CalledProcessError(tar_proc.returncode, tar_proc.args)
-            _ = ssh_proc
-        finally:
-            if sums_path.exists():
-                sums_path.unlink()
+        _stream_archive(root, rel_files, sums_text, host, remote_dir)
 
     pointer_path = None
     if pointer_dir is not None:

@@ -16,7 +16,7 @@ FORBIDDEN_VALIDATION_SUFFIXES = frozenset({
 
 def _check_validation_payloads(root, base, head):
     changed = subprocess.run(
-        ['git', '-C', str(root), 'diff', '-z', '--name-only', '--diff-filter=AM',
+        ['git', '-C', str(root), 'diff', '-z', '--no-renames', '--name-only', '--diff-filter=AM',
          base, head, '--', *VALIDATION_ROOTS],
         check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, input=b'',
     ).stdout

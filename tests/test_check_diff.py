@@ -131,4 +131,16 @@ class ImportWhitespaceTests(unittest.TestCase):
         self.commit('add oversized json')
         with self.assertRaisesRegex(ValueError, r'exceeds 102400 byte limit.*archive_validation\.py'):
             check_diff.check(self.root, bad_base)
+
+        # Reset branch tip and verify renaming an existing binary into docs/validation fails.
+        self.git('reset', '--hard', bad_base)
+        outside_png = self.root / 'fixtures/captured.png'
+        outside_png.parent.mkdir(parents=True, exist_ok=True)
+        outside_png.write_bytes(b'pngbytes-not-trivial-size' * 10)
+        self.commit('seed png outside validation')
+        rename_base = self.git('rev-parse', 'HEAD')
+        self.git('mv', 'fixtures/captured.png', 'docs/validation/2026-12-01-sample/captured.png')
+        self.commit('move png into validation')
+        with self.assertRaisesRegex(ValueError, r'bulk validation payload \(\.png\).*archive_validation\.py'):
+            check_diff.check(self.root, rename_base)
         _ = baseline
