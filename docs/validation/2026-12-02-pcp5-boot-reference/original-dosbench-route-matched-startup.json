@@ -1,5 +1,5 @@
 {
-  "classification": "In-progress original DOSBench whole-motherboard simulation of the same committed RTL selected for the 61.438 MHz area/timing diagnostic.",
+  "classification": "Original DOSBench whole-motherboard host simulation of d5cf3bf2db, a 61.438 MHz candidate selected before the x87 operand-handshake change.",
   "dut_revision": "d5cf3bf2db02138259036f6a5563265451c03dab",
   "observer_base_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
   "observer_patch": "dosbench-long-gate-state-observer.patch",
@@ -173,5 +173,10 @@
     },
     "verilator": "Verilator 5.054 2026-11-01 rev v5.054"
   },
-  "timedemo_fps": null
+  "timedemo_fps": null,
+  "physical_comparison": {
+    "routed_revision": "799a6232eb",
+    "difference": "A later x87-only operand range check changes the compiled RTL. Its routed timing and area belong to its own revision.",
+    "measurement": "../../../sources/misteross/boards/de25nano/pcp5/measurements/boot-799a6232-bringup-seed2.json"
+  }
 }
