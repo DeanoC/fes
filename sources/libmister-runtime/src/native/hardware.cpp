@@ -1441,9 +1441,12 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 		if (record.revision == "absent") {
 			record.bytes.assign(pce ? kPceBackupBytes : nes ? kNesBackupBytes : (snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes)), 0xff);
 			if (pce) {
-				// Normal HuCards see a freshly formatted internal BRAM directory.
-				const std::uint8_t header[] = {'H', 'U', 'B', 'M', 0x00, 0x88, 0x10, 0x80, 0, 0};
+				// The System Card follows the first entry at 0x8010. A formatted
+				// empty directory ends in a zero length, not erased bytes.
+				constexpr std::size_t directory = 0x10;
+				const std::uint8_t header[] = {'H', 'U', 'B', 'M', 0x00, 0x88, directory, 0x80, 0, 0};
 				std::copy(std::begin(header), std::end(header), record.bytes.begin());
+				std::fill_n(record.bytes.begin() + directory, 2, 0);
 			}
 		}
 		error = disc ? pce_cartridge->LoadRawPceCd(bytes,

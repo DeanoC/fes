@@ -241,7 +241,9 @@ The same profile launches raw PC Engine CD BIN/CUE discs from Tenfoot with
 external SDRAM and a local Japanese System Card. It supports raw 2352-byte
 Mode 1 and stereo CD audio tracks from one or more BIN files. The bound
 disc stream limit is 900 MiB, including the track table and System Card.
-Full-size streams require mounted FESDATA3 storage. Kit A booted the
+Full-size streams require mounted FESDATA3 storage. Disc launches bind
+internal 2 KiB backup RAM to the game ID and disc stream digest. A fresh
+image has a valid empty System Card backup directory. Kit A booted the
 37-track Doraemon disc, drained 166 data sectors, matched three CD audio
 tracks over HDMI and returned to native MENU on Stop.
 [Kit A BIN/CUE evidence](../../../docs/validation/mister-pce-cue-kit-a-2026-12-01.md)
