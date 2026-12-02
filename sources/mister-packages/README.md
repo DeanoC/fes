@@ -123,12 +123,15 @@ DE25 PR slot. [DE25 PR control](docs/de25-pr-control.md) specifies its base and
 persona identity checks, command completion and permanent fault rules. It
 does not admit physical programming or a production device backend.
 
-The programming registry contains `fes-gp-v1` for `fes.simple-game`,
-`fes.simple-computer`, `fes.application` and `fes.computer`, plus the diagnostic-only
-`development-contained-v1`. Conventional game profile/source pins and the
-MiSTer programming/ABI pair are retired. Format-2 structural fixtures may
-still describe arbitrary ABIs; syntax validity does not confer activation
-support. Historical oracle records remain provenance.
+The [DE10 programming registry](packages/programming/de10_nano.yaml) pairs
+`fes-gp-v1` with `fes.simple-game`, `fes.simple-computer`, `fes.application`
+and `fes.computer`. It also declares the pinned MiSTer application
+profiles, including `mister-megacd-v1` with `fes.application` major 1.
+The DE10 runtime verifies the exact Sega CD package and RBF before
+programming. The diagnostic-only `development-contained-v1` has no ABI pair.
+Format-2 structural fixtures may describe arbitrary ABIs. Syntax validity
+does not confer activation support. Historical oracle records remain
+provenance.
 
 The DE25 registry pairs `de25-hps-first-v1` with `fes.computer` major1 and
 `de25-linux-menu-v1` with `fes.application` major1 on the SCS board part.
