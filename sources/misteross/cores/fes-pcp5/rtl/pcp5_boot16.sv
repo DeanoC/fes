@@ -40,7 +40,8 @@ module pcp5_boot16 (
                               MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH,
                               ALU_EA, ALU_READ, ALU_EXEC, INT_FLAGS, INT_CS, INT_IP, INT_VECTOR,
                               IRET_IP, IRET_CS, IRET_FLAGS, PUSH_ALL, PUSH_ALL_SP, POP_ALL_READ, POP_ALL_WRITE,
-                              FAR_PTR_IP, FAR_PTR_CS, CALL_CS, CALL_IP, RET_IP, RET_CS, IRQ_STACK, MOV_MEM} phase_t;
+                              FAR_PTR_IP, FAR_PTR_CS, CALL_CS, CALL_IP, RET_IP, RET_CS, IRQ_STACK, MOV_MEM,
+                              LODS_READ, LODS_INDEX} phase_t;
     phase_t phase;
     assign boundary=phase==RUN && !stopped && !handoff;
     logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
@@ -104,6 +105,7 @@ module pcp5_boot16 (
     wire [1:0] prefix_count={1'b0,has_seg}+{1'b0,prefix};
     wire [127:0] bytes=prefix_count==2 ? insn_bytes>>16 : prefix_count==1 ? insn_bytes>>8 : insn_bytes;
     wire [7:0] op = bytes[7:0];
+    wire lods=op==8'hac || op==8'had;
     wire [7:0] mr = bytes[15:8];
     wire [2:0] rm = mr[2:0], field = mr[5:3];
     wire far_mem=op==8'hff && field==3 && mr[7:6]!=3;
@@ -159,6 +161,7 @@ module pcp5_boot16 (
     wire [31:0] ea=({16'd0,ea_off} + ((addr_rm==6 && !direct16) ? ss_base : ds_base));
     logic [2:0] mem_alu_rm;
     logic mem_alu_direct, mem_alu_wide, mem_alu_byte, mem_alu_write, mem_alu_reverse, mem_rmw;
+    wire [15:0] lods_step=mem_alu_byte ? 16'd1 : mem_alu_wide ? 16'd4 : 16'd2;
     logic [2:0] mem_alu_dest, mem_alu_op;
     logic run_alu;
     wire [2:0] selected_alu=phase==ALU_EXEC ? mem_alu_op : alu_op;
@@ -221,6 +224,7 @@ module pcp5_boot16 (
             PUSH_ALL,POP_ALL_WRITE: reg_a=all_reg;
             IRQ_STACK,PUSH_STACK,PUSH_ALL_SP,INT_VECTOR,IRET_FLAGS,CALL_IP,RET_CS: reg_a=4;
             REP_STORE: reg_b=7;
+            LODS_READ,LODS_INDEX: reg_b=6;
             REPEAT_CX: begin reg_a=1; reg_b=7; end
             POP_WRITE: reg_a=segment;
             RUN: begin
@@ -397,7 +401,10 @@ module pcp5_boot16 (
                     if (wide) begin flags[21]=mem_rdata[21]; flags[18]=mem_rdata[18]; flags[16]=0; end // ID and AC
                 end
                 8'hfa,8'hfb: begin flags[9]=op[0]; flag_we=1; end
-                8'hfc: begin flags[10]=0; flag_we=1; end
+                8'hfc,8'hfd: begin flags[10]=op[0]; flag_we=1; end
+                8'hac,8'had: begin
+                    supported=!code32 && !cr0[0]; byte_mode=!op[0];
+                end
                 8'h90: ;
                 8'he4,8'he5,8'he6,8'he7,8'hec,8'hed,8'hee,8'hef: begin
                     // Protected port I/O requires IOPL/TSS bitmap checks.
@@ -660,6 +667,15 @@ module pcp5_boot16 (
             write_reg=7; reg_we=1; write_data=merge(data_b,eflags[10] ? data_b-(rep_dword ? 4 : 2) :
                                                             data_b+(rep_dword ? 4 : 2),0,0,0);
         end
+        LODS_READ: begin
+            mem_valid=1; mem_addr=mem_alu_segment+{16'd0,data_b[15:0]};
+            mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
+            reg_we=1; write_data=merge(data_a,mem_rdata,mem_alu_byte,0,mem_alu_wide);
+        end
+        LODS_INDEX: begin
+            reg_we=1; write_reg=6;
+            write_data={data_b[31:16],eflags[10] ? data_b[15:0]-lods_step : data_b[15:0]+lods_step};
+        end
         REPEAT_CX: begin
             write_reg=1; reg_we=1;
             write_data=merge(data_a,data_a-1,0,0,0);
@@ -716,8 +732,9 @@ module pcp5_boot16 (
             {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
         if (phase==FAR_PTR_CS && mem_alu_disp==16'hffff) range_error=1;
         if (phase==PUSH_STACK && {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
-        if (phase==RUN && has_seg && !memory_alu && !far_mem && !staged_mov) supported=0;
-        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !group_incdec) supported=0;
+        if (phase==RUN && has_seg && !memory_alu && !far_mem && !staged_mov && !lods) supported=0;
+        if (phase==RUN && has_seg && seg_id[2] && !staged_mov && !group_incdec && !lods) supported=0;
+        if (phase==LODS_READ && {1'b0,data_b[15:0]}+{1'b0,lods_step}>17'h10000) range_error=1;
         if (phase==ALU_EA && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
         if (mem_valid && (phase==RUN || phase==PUSH_STACK || phase==REP_STORE)) begin
@@ -795,7 +812,7 @@ module pcp5_boot16 (
                         pending_ip<=n_ip; stack_cursor<=data_a[15:0]; phase<=op==8'h9a ? CALL_CS : RET_IP;
                         target_ip<={16'd0,bytes[23:8]}; selector<=bytes[39:24];
                         saved<=op==8'hca ? {16'd0,bytes[23:8]} : 0;
-                    end else if (memory_alu || far_mem || staged_mov) begin
+                    end else if (memory_alu || far_mem || staged_mov || lods) begin
                         read_far_pointer<=far_mem; transfer_mov<=staged_mov; mem_rmw<=group_incdec;
                         if (far_mem) stack_cursor<=data_a[15:0];
                         mem_alu_rm<=mov_moffs ? 6 : rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=wide; mem_alu_byte<=byte_mode;
@@ -806,7 +823,7 @@ module pcp5_boot16 (
                         mem_alu_operand<=source(rhs,byte_mode,0,wide);
                         mem_alu_disp<=mov_moffs ? bytes[23:8] : disp_len==2 ? displacement :
                                   disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0;
-                        case (has_seg ? seg_id : {1'b0,mem_alu_default_seg})
+                        case (has_seg ? seg_id : lods ? 3'd3 : {1'b0,mem_alu_default_seg})
                             0: mem_alu_segment<=es_base;
                             1: mem_alu_segment<=cs_base;
                             2: mem_alu_segment<=ss_base;
@@ -814,7 +831,7 @@ module pcp5_boot16 (
                             5: mem_alu_segment<={12'd0,gs_sel,4'd0};
                             default: mem_alu_segment<=ds_base;
                         endcase
-                        pending_ip<=n_ip; phase<=ALU_EA;
+                        pending_ip<=n_ip; phase<=lods ? LODS_READ : ALU_EA;
                     end else if (multiply) begin
                         // A memory operand has completed successfully before any writeback.
                         mul_lo<=mul_left; mul_term<=mul_right; mul_dest<=reg_a;
@@ -935,6 +952,8 @@ module pcp5_boot16 (
                 end
                 PUSH_STACK: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 REP_STORE: phase<=REPEAT_CX;
+                LODS_READ: phase<=LODS_INDEX;
+                LODS_INDEX: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 REPEAT_CX: begin
                     if (data_a[15:0]==1) begin phase<=RUN; ip<=pending_ip; retired<=1; end
                     else phase<=REP_STORE;

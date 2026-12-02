@@ -255,7 +255,7 @@ Bytes protected_fixture() {
     return rom;
 }
 
-enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags, MemoryMov, IncDecReg, IncDecMem, ShiftCl, PortIo, UnsupportedIo };
+enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault, StackFlags, MemoryMov, IncDecReg, IncDecMem, ShiftCl, PortIo, UnsupportedIo, Lods, UnsupportedLods };
 Bytes reset_fixture(const Bytes &program) {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0,0,0,0xf0};
@@ -426,6 +426,28 @@ Bytes shift_cl_fixture() {
     return reset_fixture(code);
 }
 
+Bytes lods_fixture() {
+    Bytes code;
+    mov_test_segments(code);
+    for (uint8_t seg : {0,0x26,0x2e,0x36,0x3e,0x64,0x65}) {
+        for (unsigned size : {1u,2u,4u}) for (bool reverse : {false,true}) {
+            for (unsigned offset : {0u,0x650fu,0x10000u-size}) {
+                // Use separate segment images, an unaligned cache-line split,
+                // both SI wrap directions and distinctive upper halves.
+                mov32(code,REG_ESI,0xbcde0000|offset);
+                mov32(code,REG_EAX,0x9a76fc3d);
+                code.insert(code.end(),{0x3c,0x80,uint8_t(reverse ? 0xfd : 0xfc)});
+                if (size==4 && reverse) code.push_back(0x66);
+                if (seg) code.push_back(seg);
+                if (size==4 && !reverse) code.push_back(0x66);
+                code.push_back(size==1 ? 0xac : 0xad);
+            }
+        }
+    }
+    code.push_back(0xf4);
+    return reset_fixture(code);
+}
+
 Bytes port_io_fixture() {
     Bytes code={0x3c,0x80}; // known flags must survive every IN and OUT
     for (unsigned dx : {0u,1u}) for (unsigned size : {1u,2u,4u}) {
@@ -455,7 +477,7 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
     bus.io.clear();
     std::copy(rom.begin(),rom.end(),bus.ram.data()+0xf0000);
     std::fill_n(bus.ram.data()+0x400,256,0xa5);
-    if (fixture==Fixture::MemoryMov || fixture==Fixture::IncDecMem || fixture==Fixture::IncDecReg) {
+    if (fixture==Fixture::Lods || fixture==Fixture::MemoryMov || fixture==Fixture::IncDecMem || fixture==Fixture::IncDecReg) {
         uint32_t seed=0xc42bc135;
         for (unsigned i=0x10000;i<0xa0000;i++) {
             seed^=seed<<13; seed^=seed>>17; seed^=seed<<5; bus.ram[i]=uint8_t(seed);
@@ -494,7 +516,7 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
 }
 
 struct Counts {
-    unsigned cl_shifts=0, port_ops=0, device_cycles=0;
+    unsigned cl_shifts=0, port_ops=0, device_cycles=0, lods=0;
     unsigned instructions=0, memory_moves=0, incdec=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0, push_all=0, pop_all=0, memory_alu=0, checksum_bytes=0, far_calls=0, far_returns=0, vga_ops=0, immediate_pushes=0;
     unsigned implicit[3][2][2]{}; // width, signedness, CF
     uint32_t stop=0;
@@ -534,7 +556,25 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         for (unsigned i=0;i<4;++i) dut.av_rdata[i]=line[i];
         dut.io_ready=tick%7!=3;
         dut.eval();
-        require(!dut.mmio_valid,"VGA device input required");
+        if (dut.mmio_valid) {
+            // Scanout and video memory live in the full motherboard model.
+            // Stop at the first text clear, before the probe accepts a write.
+            const State s=ref.get_state();
+            c.stop=dut.fetch_addr;
+            const bool vga_write=std::any_of(dutbus.io.begin(),dutbus.io.end(),[](const Io &io) {
+                return io.write && io.port>=0x3b0 && io.port<=0x3df && io.length==2;
+            });
+            require(fixture==Fixture::VgaPost && vga_write && !entered_flat && cleared_bda &&
+                    c.stop==s.seg[SEG_CS].base+s.eip && c.stop==0xc68b3 &&
+                    dutbus.ram[c.stop]==0xf3 && dutbus.ram[c.stop+1]==0xab &&
+                    s.seg[SEG_ES].selector==0xb800 && (s.gpr[REG_EDI]&0xffff)==0 &&
+                    (s.gpr[REG_EAX]&0xffff)==0x0720 && (s.gpr[REG_ECX]&0xffff)!=0 &&
+                    c.interrupts==1 && !c.irets && c.far_calls==1 && c.push_all>=1 && c.pop_all>=1 &&
+                    c.vga_ops==4274 && c.lods==192 && c.cl_shifts==8 && c.checksum_bytes==vga.size() &&
+                    dutbus.ram[0x40]==0x22 && dutbus.ram[0x41]==1 && dutbus.ram[0x42]==0 && dutbus.ram[0x43]==0xc0,
+                    "VGA option ROM did not reach its first B800:0000 REP STOSW text clear");
+            return c;
+        }
         require(!dut.disk_valid,"disk image request beyond differential probe");
         const unsigned io_bytes=1u<<dut.io_size;
         const Io request={dut.io_port,bool(dut.io_write),dut.io_wdata,io_bytes};
@@ -569,6 +609,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         if (!dut.av_wait && (dut.av_read || dut.av_write)) {
             require(dut.av_address>=0x3400000 && dut.av_address<0x3410000,"DDR escaped fixture window");
             const unsigned base=(dut.av_address-0x3400000)<<4;
+            if (fixture==Fixture::UnsupportedLods) require(base!=0x8000,"unsupported LODS form read data");
             if (fixture==Fixture::LimitFault) require(base!=0xfff0 && base!=0x10000,"faulting memory compare reached DDR");
             if (dut.av_read) {
                 require(return_tick<=tick,"multiple outstanding Avalon reads");
@@ -601,6 +642,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                                     (opcode==0x0f && refbus.ram[at+1]==0xaf);
                 const bool register_mem=opcode<0x38 && ((opcode&7)==2 || (opcode&7)==3) &&
                                         (refbus.ram[at+1]>>6)!=3;
+                if (opcode==0xac || opcode==0xad) ++c.lods;
                 if (opcode==0x68 || opcode==0x6a) ++c.immediate_pushes;
                 if (opcode==0x9a || (opcode==0xff && field==3)) ++c.far_calls;
                 if (opcode==0xca || opcode==0xcb) ++c.far_returns;
@@ -794,6 +836,14 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 const State end=ref.get_state();
                 require(dutbus.ram[c.stop]==0xf4 && end.eflags==0x247ed7 && end.gpr[4]==0x7000,
                         "word/dword stack flags did not complete");
+            } else if (fixture==Fixture::Lods) {
+                require(c.lods==126 && !c.stores && dutbus.ram[c.stop]==0xf4,"LODS matrix incomplete");
+            } else if (fixture==Fixture::UnsupportedLods) {
+                const auto s=ref.get_state();
+                const auto first=dutbus.ram[c.stop];
+                require(!c.lods && !c.stores && c.stop==s.seg[SEG_CS].base+s.eip &&
+                        (first==0xf2 || first==0xf3 || first==0x67 || ((s.cr0&1) && first==0xac)),
+                        "unsupported LODS form changed state");
             } else if (fixture==Fixture::PortIo) {
                 const auto s=ref.get_state();
                 require(dutbus.ram[c.stop]==0xf4 && c.port_ops==18 && c.device_cycles==40 &&
@@ -835,24 +885,13 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
             } else {
                 // This is an explicit capability boundary. Extending the scalar
                 // instruction set must advance its recorded stop and regression.
-                if (fixture==Fixture::Post) {
-                    const bool ata_read=std::any_of(dutbus.io.begin(),dutbus.io.end(),[](const Io &io) {
-                        return !io.write && io.port==0x1f2 && io.length==1;
-                    });
-                    require(ata_read && !entered_flat && c.interrupts==57 && c.irets==57 && c.cl_shifts==20 &&
-                            c.stop==0xf0112 && dutbus.ram[c.stop]==0x66 && dutbus.ram[c.stop+1]==0x51,
-                            "headless POST did not reach PUSH ECX after reading its ATA task file");
-                } else {
-                    const bool vga_write=std::any_of(dutbus.io.begin(),dutbus.io.end(),[](const Io &io) {
-                        return io.write && io.port>=0x3b0 && io.port<=0x3df && io.length==2;
-                    });
-                    require(vga_write && !entered_flat && c.interrupts==1 && c.checksum_bytes==vga.size() &&
-                            c.push_all>=1 && c.pop_all>=1 && c.far_calls==1 && c.irets==0 && c.vga_ops==2298 &&
-                            c.cl_shifts==7 && c.stop==0xc38a9 && dutbus.ram[c.stop]==0xac &&
-                            dutbus.ram[0x40]==0x22 && dutbus.ram[0x41]==1 &&
-                            dutbus.ram[0x42]==0 && dutbus.ram[0x43]==0xc0,
-                            "VGA option ROM did not reach LODSB after a word port write");
-                }
+                const bool ata_read=std::any_of(dutbus.io.begin(),dutbus.io.end(),[](const Io &io) {
+                    return !io.write && io.port==0x1f2 && io.length==1;
+                });
+                require(fixture==Fixture::Post && ata_read && !entered_flat && c.interrupts==57 &&
+                        c.irets==57 && c.cl_shifts==20 && c.stop==0xf0112 &&
+                        dutbus.ram[c.stop]==0x66 && dutbus.ram[c.stop+1]==0x51,
+                        "headless POST did not reach PUSH ECX after reading its ATA task file");
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
             }
@@ -893,6 +932,24 @@ int main(int argc,char **argv) {
             code.push_back(op);
             run(*ref,refbus,reset_fixture(code),Fixture::LimitFault,12);
         }
+        Counts loads=run(*ref,refbus,lods_fixture(),Fixture::Lods);
+        unsigned lods_faults=0;
+        for (uint8_t seg : {0,0x26,0x2e,0x36,0x3e,0x64,0x65}) for (bool wide : {false,true}) {
+            for (unsigned offset=wide ? 0xfffd : 0xffff; offset<=0xffff; ++offset) {
+                Bytes code={0xbc,0,0x70,0x3c,1,0xfd};
+                mov32(code,REG_ESI,0xabcd0000|offset); mov32(code,REG_EAX,0x9a76fc3d);
+                if (seg) code.push_back(seg);
+                if (wide) code.push_back(0x66);
+                code.push_back(0xad);
+                run(*ref,refbus,reset_fixture(code),Fixture::LimitFault,seg==0x36 ? 12 : 13);
+                ++lods_faults;
+            }
+        }
+        for (uint8_t pref : {0xf2,0xf3,0x67}) for (uint8_t count : {0,3}) {
+            Bytes code={0xbe,0,0x80,0xb9,count,0,pref,0xad};
+            run(*ref,refbus,reset_fixture(code),Fixture::UnsupportedLods);
+        }
+        run(*ref,refbus,reset_fixture({0xbe,0,0x80,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xac}),Fixture::UnsupportedLods);
         Counts port_io=run(*ref,refbus,port_io_fixture(),Fixture::PortIo);
         run(*ref,refbus,reset_fixture({0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xef}),Fixture::UnsupportedIo);
         for (uint8_t string_op : {0x6c,0x6d,0x6e,0x6f})
@@ -988,11 +1045,11 @@ int main(int argc,char **argv) {
                     "\"vga_instructions\":%u,\"far_calls\":%u,\"far_returns\":%u,\"immediate_push_forms\":%u,\"far_stack_limit_cases\":5,\"stack_flag_forms\":4,\"stack_flag_limit_cases\":4,"
                     "\"nested_interrupts\":%u,\"nested_irets\":%u,\"stack_limit_cases\":6,\"ivt_overlap_cases\":1,"
                     "\"incdec_register_cases\":%u,\"incdec_memory_cases\":%u,\"incdec_limit_cases\":%u,\"memory_mov_forms\":%u,\"memory_mov_limit_cases\":%u,\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,\"register_memory_alu\":%u,"
-                    "\"port_io_instructions\":%u,\"port_io_device_cycles\":%u,\"cl_register_shifts\":%u,\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":4,\"masked_alu_cases\":1,\"vga_checksum_bytes\":%u,\"flat_pairs\":%u}\n",
+                    "\"vga_post_lods\":%u,\"lods_forms\":%u,\"lods_limit_faults\":%u,\"port_io_instructions\":%u,\"port_io_device_cycles\":%u,\"cl_register_shifts\":%u,\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":4,\"masked_alu_cases\":1,\"vga_checksum_bytes\":%u,\"flat_pairs\":%u}\n",
                     firmware.instructions,firmware.stores,firmware.stop,firmware.interrupts,firmware.irets,
                     optionrom.instructions,optionrom.stop,optionrom.vga_ops,far.far_calls,far.far_returns,far.immediate_pushes,
                     nested.interrupts,nested.irets,
-                    incdec_regs,incdec_memory,incdec_faults,memory_moves,mov_faults,pm.instructions,pm.multiplies,pm.memory_compares,pm.memory_alu,port_io.port_ops,port_io.device_cycles,cl_shifts,stack.push_all,stack.pop_all,optionrom.checksum_bytes,pm.pairs);
+                    incdec_regs,incdec_memory,incdec_faults,memory_moves,mov_faults,pm.instructions,pm.multiplies,pm.memory_compares,pm.memory_alu,optionrom.lods,loads.lods,lods_faults,port_io.port_ops,port_io.device_cycles,cl_shifts,stack.push_all,stack.pop_all,optionrom.checksum_bytes,pm.pairs);
     } catch (const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what()); return 1;
     }
