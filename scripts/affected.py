@@ -48,8 +48,8 @@ def tamago_input(path):
 # Application, z80, pc386 and the DE25 x87 backend are simulation-only
 # families; PC/XT also has a package producer.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
-         'pc386', 'de25-x87', 'de25-ramtest', 'sdram')
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'de25-x87', 'de25-ramtest', 'sdram'})
+         'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sdram')
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'sdram'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -252,6 +252,7 @@ CORE_DIRECTORIES = {
     'fes-menu': ('menu',), 'fes-sg1000': ('sg1000',), 'fes-sms': ('sms',), 'fes-apple2': ('apple2',),
     'fes-c64': ('c64',), 'fes-spectrum': ('spectrum',), 'fes-atari-st': ('atari-st',),
     'fes-ramtest': ('ramtest',), 'fes-riscv': ('riscv',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
+    'fes-pcp5': ('pcp5',),
 }
 # The shared session-display plane reuses these MENU scanout units and DDR model.
 # Other MENU implementation files remain owned solely by the idle core.
@@ -334,6 +335,8 @@ def fpga_cores(path):
             return ('de25-ramtest', 'spectrum', 'atari-st', 'pcxt'), 'shared DE25 board SDRAM controller'
         if parts[2:4] == ('producers', 'build_ramtest_package.py'):
             return ('de25-ramtest',), 'DE25 managed RAM tester producer'
+        if parts[2] == 'pcp5':
+            return ('pcp5',), 'DE25 Pentium-class core diagnostics'
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
         if len(parts) >= 4 and parts[2] == 'producers':
@@ -424,14 +427,15 @@ def fpga_cores(path):
                                 'tests/test_sim_fes_ramtest_hook.py'):
         return ('ramtest',), 'shared HPS DDR guard simulation'
     if len(parts) >= 3 and parts[0] == 'cores':
+        if parts[1:4] == ('fes-common', 'rtl', 'i386') and parts[-1] in {
+                'fes_x87_pkg.sv', 'fes_x87_core.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_round.sv'}:
+            return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic and rounding'
         # The x87 arithmetic backend is i386 RTL -- fes_i386_x87
         # instantiates fes_x87_core -- but the
         # standalone fes_x87_pipe built from the same files is still checked
         # by the de25-x87 family, so a change to them must run both.
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'rtl/i386/fes_x87_pkg.sv', 'rtl/i386/fes_x87_fast.sv',
-                'rtl/i386/fes_x87_slow.sv', 'rtl/i386/fes_x87_core.sv',
-                'rtl/i386/fes_x87_round.sv', 'rtl/i386/fes_x87_pipe.sv',
+                'rtl/i386/fes_x87_pipe.sv',
                 'rtl/i386/fes_x87_trans_pkg.sv', 'rtl/i386/fes_x87_trans_rom.sv',
                 'rtl/i386/fes_x87_trans.sv'):
             return ('pc386', 'de25-x87'), 'the x87 arithmetic backend, shared by the i386 CPU and the standalone DE25 pipeline'
