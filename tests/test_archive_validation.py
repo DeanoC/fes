@@ -83,6 +83,32 @@ class ArchiveValidationTests(unittest.TestCase):
                     )
             mock_run.assert_not_called()
 
+    def test_unwritable_pointer_dir_fails_before_ssh_and_stream_failure_cleans_stage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            record = base / 'record'
+            record.mkdir()
+            (record / 'data.txt').write_text('payload\n')
+
+            # Uncreatable pointer_dir (parent is a regular file): must fail before SSH.
+            file_parent = base / 'not-a-dir'
+            file_parent.write_text('file\n')
+            with patch.object(archive_validation.subprocess, 'run') as mock_run:
+                with self.assertRaises(OSError):
+                    archive_validation.archive_record(
+                        record, '2026-12-02-bad-ptr', pointer_dir=file_parent / 'sub',
+                    )
+            mock_run.assert_not_called()
+
+            # Streaming failure cleans up staged temp file and leaves no ARCHIVE.md.
+            pdir = base / 'clean-ptr'
+            with patch.object(archive_validation, '_stream_archive', side_effect=RuntimeError('ssh failed')):
+                with self.assertRaises(RuntimeError):
+                    archive_validation.archive_record(
+                        record, '2026-12-02-ssh-fail', pointer_dir=pdir,
+                    )
+            self.assertEqual(list(pdir.iterdir()), [])
+
     def test_stream_archive_preserves_existing_sha256sums_even_on_ssh_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'record'

@@ -176,20 +176,34 @@ def archive_record(record_dir, name, *, host=DEFAULT_HOST, dest=DEFAULT_DEST,
     rel_files = [rel for rel, _, _ in entries]
 
     pointer_path = None
+    staged_path = None
     if pointer_dir is not None:
         pdir = Path(pointer_dir)
         pointer_path = pdir / POINTER_NAME
         if pointer_path.exists():
             raise FileExistsError(f'refusing to overwrite existing archive pointer: {pointer_path}')
-
-    if not dry_run:
-        _stream_archive(root, rel_files, sums_text, host, remote_dir)
-        if pointer_path is not None:
+        if not dry_run:
+            pointer_text = format_pointer_markdown(clean_name, host, dest, entries, manifest_sha256)
             pdir.mkdir(parents=True, exist_ok=True)
-            pointer_path.write_text(
-                format_pointer_markdown(clean_name, host, dest, entries, manifest_sha256),
-                encoding='utf-8',
-            )
+            fd, tmp_name = tempfile.mkstemp(dir=pdir, prefix='.tmp-archive-md-')
+            staged_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+                    handle.write(pointer_text)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except BaseException:
+                staged_path.unlink(missing_ok=True)
+                raise
+
+    try:
+        if not dry_run:
+            _stream_archive(root, rel_files, sums_text, host, remote_dir)
+            if staged_path is not None:
+                os.link(staged_path, pointer_path)
+    finally:
+        if staged_path is not None:
+            staged_path.unlink(missing_ok=True)
 
     return {
         'name': clean_name,
