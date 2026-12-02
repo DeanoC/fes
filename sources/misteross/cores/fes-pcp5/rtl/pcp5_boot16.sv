@@ -254,7 +254,7 @@ module pcp5_boot16 (
     wire protected_stos=op==8'hf3 && !has_seg &&
                         (mr==8'hab || (!prefix && mr==8'h66 && after_mr==8'hab));
     wire flat_string=cr0[0] && code32 && !has_seg && !post_seg && !address_prefix && !post_address &&
-                     es_full && (stos || (ds_full && string_op[7:1]==7'h52));
+                     es_full && (stos || scas || (ds_full && (cmps || string_op[7:1]==7'h52)));
     wire full_index_string=addr_movs || flat_string;
     wire string_io=string_op[7:2]==6'h1b;
     wire string_kind_t decoded_string=cmps ? STR_CMPS : stos ? STR_STOS : scas ? STR_SCAS : !string_io ? STR_MOVS :
@@ -415,6 +415,7 @@ module pcp5_boot16 (
     logic mem_alu_direct, mem_alu_wide, mem_alu_byte, mem_alu_write, mem_alu_reverse, mem_rmw, mem_keep_carry, complement_mem;
     wire [15:0] string_step=mem_alu_byte ? 16'd1 : mem_alu_wide ? 16'd4 : 16'd2;
     wire [31:0] string_offset=string_addr32 ? data_b : {16'd0,data_b[15:0]};
+    wire string_destination=phase==MOVS_WRITE || phase==STRING_READ_DST;
     wire [31:0] string_next=eflags[10] ? data_b-{16'd0,string_step} : data_b+{16'd0,string_step};
     wire [31:0] next_index=string_addr32 ? string_next : {data_b[31:16],string_next[15:0]};
     logic div_signed;
@@ -1156,7 +1157,7 @@ module pcp5_boot16 (
         end
         LODS_READ,MOVS_READ,MOVS_WRITE,STRING_READ_DST: begin
             mem_valid=1; mem_write=phase==MOVS_WRITE;
-            mem_addr=(mem_write || phase==STRING_READ_DST ? es_base : mem_alu_segment)+string_offset;
+            mem_addr=(string_destination ? es_base : mem_alu_segment)+string_offset;
             mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
             mem_wdata=active_string==STR_STOS ? data_a : saved;
             reg_we=phase==LODS_READ || mem_write; write_reg=mem_write ? 7 : 0;
@@ -1304,9 +1305,9 @@ module pcp5_boot16 (
         if (phase==RUN && cr0[0] && op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags) && n_ip>cs_limit)
             range_error=1;
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
-            (string_addr32 ? !(cr0[0] && (phase==MOVS_WRITE ? es_base : mem_alu_segment)==0) &&
+            (string_addr32 ? !(cr0[0] && (string_destination ? es_base : mem_alu_segment)==0) &&
                               ({1'b0,string_offset}+33'(string_step)-33'd1) >
-                              {1'b0,(phase==MOVS_WRITE ? es_limit : access_limit)} :
+                              {1'b0,(string_destination ? es_limit : access_limit)} :
                               {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000)) range_error=1;
         if (((phase==ALU_EA && !address_only && !mem_checked) || phase==DIV_EA) && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
@@ -1348,7 +1349,7 @@ module pcp5_boot16 (
         io_valid=io_valid && valid && supported && !range_error;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
-        if (cr0[0] && eflags[16] && string_addr32 && phase==MOVS_WRITE) begin
+        if (cr0[0] && eflags[16] && string_addr32 && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
             flag_we=1; flags[16]=0;
         end
         if (phase==RUN && flat_string && rep_prefix && data_a==0) begin flag_we=1; flags[16]=0; end
@@ -1426,7 +1427,7 @@ module pcp5_boot16 (
         end else if (valid && range_error && protected_irq_enable && code32 &&
                      (push32 || (phase==ALU_EA && (group_push_mem || read_near_pointer)))) begin
             enter_exception(ip,(push32 || mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
-        end else if (valid && range_error && string_addr32 && (phase==MOVS_READ || phase==MOVS_WRITE)) begin
+        end else if (valid && range_error && string_addr32 && (phase==MOVS_READ || string_destination)) begin
             // The real-mode XMS copy handler repairs its segment state on #GP
             // and IRETs to the first prefix. Completed REP elements stay committed.
             if (cr0[0]) begin

@@ -70,14 +70,14 @@ module pcp5_system_exec (
                            second_opcode_byte[7:6]!=3 && second_opcode_byte[5:3]!=7;
     wire register_divide_head = !operand_prefix && opcode==8'hf7 &&
                                 second_opcode_byte[7:6]==3 && second_opcode_byte[5:4]==3;
-    function automatic logic is_copy_opcode(input logic [7:0] op);
-        return op inside {8'ha4,8'ha5,8'haa,8'hab};
+    function automatic logic is_buffer_string_opcode(input logic [7:0] op);
+        return op[7:1] inside {7'h52,7'h53,7'h55,7'h57};
     endfunction
-    wire string_head = is_copy_opcode(opcode);
+    wire string_head = is_buffer_string_opcode(opcode);
     wire repeated_string_head = (opcode inside {8'hf2,8'hf3}) &&
-                                (is_copy_opcode(second_opcode_byte) ||
+                                (is_buffer_string_opcode(second_opcode_byte) ||
                                  (!operand_prefix && second_opcode_byte==8'h66 &&
-                                  insn_count>=3 && is_copy_opcode(insn_bytes[23:16])));
+                                  insn_count>=3 && is_buffer_string_opcode(insn_bytes[23:16])));
     wire system_head = (insn_count >= opcode_count &&
                         (string_head || (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h64,8'h65,8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||

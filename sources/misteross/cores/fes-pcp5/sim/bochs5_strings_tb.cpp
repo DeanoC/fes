@@ -1,4 +1,4 @@
-// Real-mode string instructions under the Pentium oracle and the cached AT memory bus.
+// String instructions under the Pentium oracle and the cached AT memory bus.
 #include "Vat_irq_probe.h"
 #include "i386_oracle.h"
 #include <algorithm>
@@ -361,7 +361,116 @@ unsigned not_registers(Oracle &ref,Memory &mem) {
     return retired;
 }
 
+void protected_compare(Oracle &ref,Memory &bus,bool cmps,unsigned width,bool backwards,
+                       uint8_t repeat,bool page_fault) {
+    Example setup;
+    install(bus,setup);
+    bus.acks=0;
+    bus.ports.clear();
+    auto put=[&](unsigned address, const Bytes &bytes) {
+        std::copy(bytes.begin(),bytes.end(),bus.ram.data()+address);
+    };
+    auto dword=[&](unsigned address, uint32_t value) {
+        put(address,{uint8_t(value),uint8_t(value>>8),uint8_t(value>>16),uint8_t(value>>24)});
+    };
+    put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+              0x66,0xea,0,2,0,0,8,0});
+    put(0x300,{23,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
+    put(0x4008,{0xff,0xff,0,0,0xf,0x9a,0x40,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    put(0x6070,{0,4,8,0,0,0x8e,0,0});
+    // Install the missing page and discard the #PF error before IRETD.
+    put(bios+0x400,{0xc7,5,0xc4,0xa0,0,0,0x67,0x10,3,0,0x83,0xc4,4,0xcf});
+    dword(0x9000,0xa067);
+    for (unsigned page : {0u,4u,6u,7u,0xau,0x22u,0x30u,0xf0u})
+        dword(0xa000+4*page,page*4096+0x67);
+    dword(0xa000+4*0x31,0);
+    const uint32_t src=0x22110, dst=page_fault ? 0x31000-2*width : 0x30110;
+    const uint32_t value=0x4ab1a493;
+    const int stride=backwards ? -int(width) : int(width);
+    auto operand=[&](unsigned address, uint32_t data) {
+        for (unsigned byte=0;byte<width;++byte) bus.ram[address+byte]=data>>(8*byte);
+    };
+    for (unsigned element=0;element<4;++element) {
+        const bool equal=(element==2) == (repeat==0xf2);
+        operand(src+element*stride,value);
+        operand(dst+element*stride,value+(equal ? 0 : 1));
+    }
+
+    Bytes code={0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0};
+    auto imm=[&](unsigned reg, uint32_t data) {
+        code.insert(code.end(),{uint8_t(0xb8+reg),uint8_t(data),uint8_t(data>>8),uint8_t(data>>16),uint8_t(data>>24)});
+    };
+    imm(REG_ESP,0x7800);
+    if (page_fault) {
+        imm(REG_EAX,0x9000); code.insert(code.end(),{0x0f,0x22,0xd8});
+        imm(REG_EAX,0xe0010011); code.insert(code.end(),{0x0f,0x22,0xc0});
+    }
+    imm(REG_EAX,value); imm(REG_ECX,0x10000); imm(REG_ESI,src); imm(REG_EDI,dst);
+    code.insert(code.end(),{0x38,0xc0,uint8_t(backwards ? 0xfd : 0xfc)}); // establish ZF and DF
+    const unsigned ip=0x200+code.size();
+    if (width==2 && !backwards) code.push_back(0x66);
+    if (repeat) code.push_back(repeat);
+    if (width==2 && backwards) code.push_back(0x66);
+    code.push_back((cmps ? 0xa6 : 0xae)+(width!=1));
+    const unsigned stop=0x200+code.size();
+    code.push_back(0xf4); put(bios+0x200,code);
+
+    ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+    auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
+    ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    Machine m(bus);
+    bool faulted=false;
+    while (!m.cpu.stopped) {
+        m.tick(setup);
+        if (m.cpu.pc==bios+0x400 && !faulted) {
+            const auto before=ref.get_state();
+            uint32_t iteration_flags=before.eflags;
+            ref.set_iteration_hook([&](unsigned) { iteration_flags=ref.get_state().eflags; });
+            const auto step=ref.step();
+            ref.set_iteration_hook({});
+            check(page_fault && before.eip==ip && !step.retired && step.events.size()==1 &&
+                  step.events[0].kind==EventKind::Exception && step.events[0].vector==14 &&
+                  m.reg(REG_ECX)==0xfffe && m.reg(REG_EDI)==0x31000 &&
+                  (m.mem.ram[0x77fc]&0x40)!=0,
+                  "protected comparison fault lost restart state or entry flags");
+            // Intel REP restores compare flags at entry. Pinned Bochs can
+            // instead save the last comparison, as in the real-mode cases.
+            constexpr uint32_t compare_flags=0x8d5;
+            unsigned saved=bus.ram[0x77fc]|unsigned(bus.ram[0x77fd])<<8;
+            check(!((saved^before.eflags)&compare_flags) || !((saved^iteration_flags)&compare_flags),
+                  "Pentium reference did not save entry or last comparison flags");
+            saved=(saved & ~compare_flags)|(before.eflags & compare_flags);
+            bus.ram[0x77fc]=saved; bus.ram[0x77fd]=saved>>8;
+            auto after=ref.get_state();
+            after.eflags=(after.eflags & ~compare_flags)|(before.eflags & compare_flags);
+            ref.set_state(after);
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+            faulted=true;
+        }
+        if (m.cpu.retire_count) {
+            const auto step=ref.step();
+            check(step.retired && step.events.empty(),"protected comparison retired an exception");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+        }
+    }
+    const unsigned elements=repeat ? 3 : 1;
+    check(faulted==page_fault && m.cpu.pc==bios+stop && m.cpu.stop_reason==1 &&
+          m.reg(REG_ECX)==0x10000-(repeat ? elements : 0) &&
+          m.reg(REG_EDI)==dst+elements*stride && m.reg(REG_ESI)==src+(cmps ? elements*stride : 0),
+          "protected comparison missed its REP termination");
+}
+
 void comparison_suite(Oracle &ref,Memory &bus,bool cmps) {
+    unsigned protected_forms=0;
+    for (unsigned width : {1u,2u,4u}) {
+        for (bool backwards : {false,true})
+            for (uint8_t repeat : {0,0xf2,0xf3}) {
+                protected_compare(ref,bus,cmps,width,backwards,repeat,false);
+                ++protected_forms;
+            }
+        protected_compare(ref,bus,cmps,width,false,0xf2,true);
+        ++protected_forms;
+    }
     unsigned alias=0, forms=0,wrap=0,zero=0,faults=0,irqs=0,reference_flags=0;
     auto test=[&](const Example &x,unsigned &count) {
         try { reference_flags+=run(ref,bus,x); } catch (...) {
@@ -427,9 +536,9 @@ void comparison_suite(Oracle &ref,Memory &bus,bool cmps) {
     std::printf("{\"status\":\"pass\",");
     if (cmps) std::printf("\"cmps_forms\":%u,\"aliased_sources\":%u,",forms,alias);
     else std::printf("\"not_registers\":%u,\"scas_forms\":%u,",not_registers(ref,bus),forms);
-    std::printf("\"zero_count\":%u,\"index_wrap\":%u,\"segment_faults\":%u,"
+    std::printf("\"protected_forms\":%u,\"zero_count\":%u,\"index_wrap\":%u,\"segment_faults\":%u,"
                 "\"bochs_saved_last_compare_flags\":%u,\"interrupt_restarts\":%u}\n",
-                zero,wrap,faults,reference_flags,irqs);
+                protected_forms,zero,wrap,faults,reference_flags,irqs);
 }
 void string_io_suite(Oracle &ref,Memory &bus) {
     unsigned forms=0,zero=0,wrap=0,faults=0,interrupts=0;
