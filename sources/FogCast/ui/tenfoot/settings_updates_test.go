@@ -571,30 +571,86 @@ func TestSettingsUpdatesExcludesAmbiguousCrossSourceTargets(t *testing.T) {
 }
 
 func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	failPub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
+	healthyPub, healthyPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	themesDir := filepath.Join(dir, "themes")
+	v1Theme := []byte("name = \"Sunset\"\nbackground = \"#120806\"\nhighlight = \"#f08030\"\n")
+	if _, err := theme.InstallTheme(themesDir, "sunset", v1Theme, ".toml"); err != nil {
+		t.Fatal(err)
+	}
+	v2Theme := []byte("name = \"Sunset v2\"\nbackground = \"#24100c\"\nhighlight = \"#ff9944\"\n")
+	v2Sum := sha256.Sum256(v2Theme)
+	healthyFeedDir := filepath.Join(dir, "healthy-feed")
+	if err := os.MkdirAll(filepath.Join(healthyFeedDir, "blobs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(healthyFeedDir, "blobs", "sunset.toml"), v2Theme, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idx := corecatalog.IndexV2{
+		SchemaVersion: 2,
+		PublisherID:   "custom.healthy",
+		Channel:       "stable",
+		PublishedAt:   "2026-12-02T09:00:00Z",
+		Themes: []corecatalog.ThemeV2{{
+			ID:          "sunset",
+			Title:       "Sunset v2",
+			Author:      "Community",
+			Version:     "2.0.0",
+			MinUIAPI:    1,
+			Description: "Updated sunset",
+			URL:         "blobs/sunset.toml",
+			SHA256:      hex.EncodeToString(v2Sum[:]),
+			Size:        int64(len(v2Theme)),
+		}},
+	}
+	rawIdx, _ := json.Marshal(idx)
+	sig, err := corecatalog.SignIndexV2(rawIdx, healthyPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(healthyFeedDir, "index.json"), rawIdx, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(healthyFeedDir, "index.json.sig"), []byte(sig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "catalog temporarily unavailable", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
-	dir := t.TempDir()
 	mgr, err := catalogmanager.New(catalogmanager.Config{
 		Remote: &corecatalog.RemoteClient{
 			HTTPClient:     srv.Client(),
 			BlobHTTPClient: srv.Client(),
 			CacheDir:       filepath.Join(dir, "cache"),
 		},
-		WorkDir: filepath.Join(dir, "work"),
+		ThemesDir: themesDir,
+		WorkDir:   filepath.Join(dir, "work"),
 		Sources: []corecatalog.Source{{
 			ID:        corecatalog.OfficialSourceID,
 			Label:     "FES Official",
 			BaseURL:   srv.URL,
 			Channel:   "stable",
-			PublicKey: pub,
+			PublicKey: failPub,
 			Official:  true,
+			Enabled:   true,
+		}, {
+			ID:        "custom.healthy",
+			Label:     "Healthy Custom",
+			BaseURL:   healthyFeedDir,
+			Channel:   "stable",
+			PublicKey: healthyPub,
+			Official:  false,
 			Enabled:   true,
 		}},
 	})
@@ -618,13 +674,16 @@ func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
 	})
 
 	focusSettingsRow(t, app, "update-all", now)
-	if got := settingsRowByID(t, app, "update-all").Value; !strings.Contains(got, "Catalog check failed") {
-		t.Fatalf("update-all value = %q, want Catalog check failed (not Up to date)", got)
+	if got := settingsRowByID(t, app, "update-all").Value; !strings.Contains(got, "Catalog check failed") || strings.Contains(got, "Select to install") {
+		t.Fatalf("update-all value = %q, want Catalog check failed (must not offer Select to install on partial failure)", got)
 	}
 	app.HandleCommand(CmdSelect, now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		return strings.Contains(s.Settings.Status, "Catalog check failed:") && !s.Settings.Busy
 	})
+	if jobs := mgr.Jobs(); len(jobs) != 0 {
+		t.Fatalf("expected bulk install to be blocked on partial source failure, got jobs=%+v", jobs)
+	}
 }
 
 func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {

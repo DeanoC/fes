@@ -63,6 +63,11 @@ func collectBulkUpdateTargets(snap rooms.CatalogSnapshot) ([]bulkUpdateTarget, i
 	if seen == nil {
 		seen = make(map[string]struct{})
 	}
+	// If any enabled feed failed without cache, cross-source ambiguity cannot be
+	// checked safely against that feed's items, so block bulk resolution.
+	if errCount, _ := snapshotSourceErrors(snap); errCount > 0 {
+		return nil, activeCount
+	}
 	allSources := make(map[string]map[string]struct{})
 	upToDate := make(map[string]bool)
 	recordInstalled := func(kind, sourceID, targetID string, updateAvail bool) {
@@ -190,7 +195,11 @@ func (a *App) updateAllCompatibleLocked() {
 		return
 	}
 	preTargets, preActive := collectBulkUpdateTargets(a.updatesSnap)
-	if a.updatesHaveSnap && !a.updatesLoading && len(preTargets) == 0 {
+	preErrCount := 0
+	if a.updatesHaveSnap {
+		preErrCount, _ = snapshotSourceErrors(a.updatesSnap)
+	}
+	if a.updatesHaveSnap && !a.updatesLoading && len(preTargets) == 0 && preErrCount == 0 {
 		if preActive > 0 {
 			a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", preActive)
 			a.status = a.settingsStatus
@@ -211,6 +220,7 @@ func (a *App) updateAllCompatibleLocked() {
 	}
 	a.status = a.settingsStatus
 	svc := a.catalogSvc
+	forceRetry := !a.updatesLoading && preErrCount > 0
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -251,8 +261,8 @@ func (a *App) updateAllCompatibleLocked() {
 			return
 		}
 
-		// Consult live active jobs on top of the freshly refreshed catalog.
-		fresh, snapErr := svc.Snapshot(ctx, false)
+		// Consult live active jobs on top of the freshly refreshed catalog (retrying failed feeds).
+		fresh, snapErr := svc.Snapshot(ctx, forceRetry)
 		targetSnap := baseSnap
 		if snapErr == nil {
 			targetSnap = fresh
@@ -275,10 +285,10 @@ func (a *App) updateAllCompatibleLocked() {
 				a.updatesHaveSnap = true
 				a.updatesErr = ""
 			}
-			if activeCount > 0 {
-				a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", activeCount)
-			} else if errCount, firstErr := snapshotSourceErrors(targetSnap); errCount > 0 {
+			if errCount, firstErr := snapshotSourceErrors(targetSnap); errCount > 0 {
 				a.settingsStatus = "Catalog check failed: " + firstErr
+			} else if activeCount > 0 {
+				a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", activeCount)
 			} else {
 				a.settingsStatus = "All compatible items up to date"
 			}
@@ -400,16 +410,10 @@ func (a *App) settingsUpdateAllValueLocked() string {
 		errCount, _ = snapshotSourceErrors(a.updatesSnap)
 	}
 	if total > 0 {
-		errNote := ""
-		if errCount == 1 {
-			errNote = " (1 source error)"
-		} else if errCount > 1 {
-			errNote = fmt.Sprintf(" (%d source errors)", errCount)
-		}
 		if total == 1 {
-			return "1 update ready" + errNote + "  ·  Select to install"
+			return "1 update ready  ·  Select to install"
 		}
-		return fmt.Sprintf("%d updates ready%s  ·  Select to install", total, errNote)
+		return fmt.Sprintf("%d updates ready  ·  Select to install", total)
 	}
 	if active > 0 {
 		return fmt.Sprintf("%d active downloads  ·  Select to refresh", active)
