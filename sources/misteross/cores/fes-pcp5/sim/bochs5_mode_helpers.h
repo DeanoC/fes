@@ -1,3 +1,79 @@
+enum class MemTransferFault { None, Source, Stack, Both, Target };
+
+void protected_stack_operand(Oracle &ref,Memory &bus,bool call,MemTransferFault fault) {
+    const bool source_fault=fault==MemTransferFault::Source || fault==MemTransferFault::Both;
+    const bool stack_fault=fault==MemTransferFault::Stack || fault==MemTransferFault::Both;
+    const bool target_fault=fault==MemTransferFault::Target;
+    Example setup; install(bus,setup); bus.acks=0; bus.ports.clear();
+    auto put=[&](unsigned a,Bytes bytes){ std::copy(bytes.begin(),bytes.end(),bus.ram.data()+a); };
+    auto dword=[&](unsigned a,uint32_t n){ put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)}); };
+    put(bios,{0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+              0x66,0xea,0,2,0,0,8,0});
+    put(0x300,{31,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
+    put(0x4008,{0xff,0xff,0,0,0,0x9a,0x41,0,0xff,0xff,0,0,0,0x92,0xcf,0,
+                0xff,0xff,0,0,0,0x92,0x43,0}); // CS 1FFFFh and 32-bit SS 3FFFFh
+    put(0x6070,{0,8,8,0,0,0x8e,0,0}); put(0x6068,{0x80,8,8,0,0,0x8e,0,0});
+    dword(0x9000,0xa067);
+    for (unsigned page:{0u,4u,6u,0xau,0x22u,0x23u,0x34u,0x35u,0x15u}) dword(0xa000+4*page,page*4096+0x67);
+    if (source_fault) dword(0xa000+4*0x23,0);
+    if (stack_fault) dword(0xa000+4*0x35,0);
+    constexpr unsigned source=0x22ffe,sp=0x35002,call_target=0x15000;
+    const unsigned value=call ? (target_fault ? 0x20000 : call_target) : 0x9152aa57;
+    dword(source,value); put(call_target,{0xf4});
+    put(0x800,{0x0f,0x20,0xd3,0xc7,5,0x8c,0xa0,0,0,0x67,0x30,2,0,0x83,0xc4,4,0xcf});
+    put(0x880,{0xc7,5,0xfe,0x2f,2,0,0,0x50,1,0,0x83,0xc4,4,0xcf});
+    Bytes code={0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0xb8,24,0,0,0,0x8e,0xd0};
+    auto imm=[&](unsigned reg,uint32_t n){code.insert(code.end(),{uint8_t(0xb8+reg),uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    imm(REG_ESP,sp); imm(REG_EBP,source+0x98);
+    imm(REG_EAX,0x9000); code.insert(code.end(),{0x0f,0x22,0xd8});
+    imm(REG_EAX,0xe0010011); code.insert(code.end(),{0x0f,0x22,0xc0});
+    const unsigned ip=0x200+code.size(),next=ip+6;
+    code.insert(code.end(),{0xff,uint8_t(call ? 0x95 : 0xb5),0x68,0xff,0xff,0xff,0xf4});
+    put(0x200,code);
+    ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+    auto initial=ref.get_state(); initial.gpr[REG_EDX]=0x543; ref.set_state(initial);
+    ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    Machine m(bus); bool handler=false,retired=false;
+    while (!m.cpu.stopped) {
+        m.tick(setup);
+        if ((m.cpu.pc==0x800 || m.cpu.pc==0x880) && !handler) {
+            const auto before=ref.get_state(); const auto step=ref.step();
+            check(!step.retired && !m.cpu.retire_count && before.eip==ip && !step.events.empty() &&
+                  step.events[0].kind==EventKind::Exception && step.events[0].vector==(target_fault ? 13 : 14) &&
+                  step.events[0].error_code==0 && step.events[0].writes_before==(target_fault ? 2 : 0) &&
+                  m.reg(REG_ESP)==sp-16,"source or target fault lost its original EIP, stack, or write ordering");
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state()); handler=true;
+        }
+        if (m.cpu.retire_count) {
+            const auto before=ref.get_state(); const auto step=ref.step();
+            check(step.retired && step.events.empty(),"memory stack operand retired before a Pentium fault");
+            if (m.cpu.pc!=ref.get_state().eip+ref.get_state().seg[SEG_CS].base || m.cpu.eflags!=ref.get_state().eflags)
+                std::fprintf(stderr,"memory stack op call %d fault %u before %x actual pc %x flags %x reference pc %x flags %x\n",call,unsigned(fault),before.eip,m.cpu.pc,m.cpu.eflags,ref.get_state().eip,ref.get_state().eflags);
+            if (before.eip==ip && before.seg[SEG_CS].selector==8) {
+                check(!retired && (handler==(source_fault || target_fault)),"spurious memory stack retirement"); retired=true;
+            }
+            m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
+        }
+    }
+    if (stack_fault) {
+        // The faulting stack cannot accept its own same-ring #PF frame. The
+        // oracle reports the original fault before its nested delivery faults.
+        const auto before=ref.get_state(); auto step=ref.step();
+        check(m.cpu.stop_reason==3 && m.cpu.pc==ip && !retired && !handler && before.eip==ip &&
+              !step.retired && !step.events.empty() && step.events[0].vector==14 &&
+              step.events[0].error_code==(source_fault ? 0u : 2u) && !step.events[0].writes_before &&
+              m.reg(REG_ESP)==sp && m.written.empty(),"source vs stack page-fault priority or speculative ESP differs");
+        const bool fetched=std::find(m.reads.begin(),m.reads.end(),source&~15u)!=m.reads.end();
+        check(fetched!=source_fault,"failed source page preflight exposed data or skipped the valid source read");
+    } else {
+        auto saved=uint32_t(m.mem.ram[sp-4])|(uint32_t(m.mem.ram[sp-3])<<8)|
+                   (uint32_t(m.mem.ram[sp-2])<<16)|(uint32_t(m.mem.ram[sp-1])<<24);
+        check(retired && m.cpu.stop_reason==1 && m.cpu.pc==(call ? call_target : next) && m.reg(REG_ESP)==sp-4 &&
+              saved==(call ? next : value) && (!source_fault || m.reg(REG_EBX)==0x23000),
+              "32-bit memory PUSH/CALL lost its operand or return address");
+    }
+}
+
 // Run through a 16-bit protected code segment like the CWSDPMI mode stub,
 // using actual system instructions and architectural readback.
 void mode_controls(Oracle &ref,Memory &bus) {
@@ -129,5 +205,9 @@ void mode_controls(Oracle &ref,Memory &bus) {
         ivt.stop=ivt.code.size();
         run_helper(ref,bus,ivt);
     }
-    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6}");
+    for (bool call:{false,true})
+        for (auto fault:{MemTransferFault::None,MemTransferFault::Source,MemTransferFault::Stack,MemTransferFault::Both})
+            protected_stack_operand(ref,bus,call,fault);
+    protected_stack_operand(ref,bus,true,MemTransferFault::Target);
+    std::puts("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9}");
 }
