@@ -45,7 +45,7 @@ module pcp5_boot16 (
     output wire ds_full, ss_full
 );
     typedef enum logic [6:0] {RUN, RESET_DX, GDTR_BASE,
-                              DESCRIPTOR_LOAD, FAR_TARGET, TASK_IMAGE, TASK_GPR, TASK_SEGMENT, POP_WRITE, PUSH_STACK,
+                              DESCRIPTOR_LOAD, DOUBLE_SHIFT, FAR_TARGET, TASK_IMAGE, TASK_GPR, TASK_SEGMENT, POP_WRITE, PUSH_STACK,
                               MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH,
                               ALU_EA, ALU_READ, ALU_EXEC, INT_FLAGS, INT_CS, INT_IP, INT_VECTOR,
                               IRET_IP, IRET_CS, IRET_FLAGS, PUSH_ALL, PUSH_ALL_SP, POP_ALL_READ, POP_ALL_WRITE,
@@ -346,6 +346,14 @@ module pcp5_boot16 (
     logic byte_mode, high, set_logic, compare, add_flags, keep_carry, carry_in;
     wire group_shift=op[7:1]==7'h60 || op[7:1]==7'h68 || op[7:1]==7'h69;
     wire memory_shift=group_shift && mr[7:6]!=3 && !code32 && !address_prefix;
+    wire double_shift=cr0[0] && code32 && wide && !address_prefix && op==8'h0f &&
+                      (mr==8'ha4 || mr==8'hac) && bytes[23:22]==3;
+    logic funnel_right;
+    logic [4:0] funnel_count;
+    wire [64:0] funnel=funnel_right ? {mem_alu_operand,saved,1'b0} : {saved,mem_alu_operand,1'b0};
+    // Keep the bits on either side of the result. The shifted operand supplies
+    // carry at bit 0 for SHRD and at bit 33 for SHLD.
+    wire [33:0] funnel_output=34'(funnel >> funnel_count);
     logic shifted_memory, run_shift;
     wire held_shift=phase==ALU_EXEC && shifted_memory;
     wire [2:0] shift_kind=held_shift ? mem_alu_op : field;
@@ -584,7 +592,7 @@ module pcp5_boot16 (
                     8'h8e: begin reg_a=rm; reg_b=ea_reg; end
                     8'hff: reg_b=ea_reg;
                     8'hec,8'hed,8'hee,8'hef: reg_b=2;
-                    8'h0f: reg_a=bytes[18:16];
+                    8'h0f: begin reg_a=bytes[18:16]; if (double_shift) reg_b=bytes[21:19]; end
                     8'hf3: begin reg_a=1; reg_b=7; end
                     8'h9c,8'h9d,8'he8,8'hc2,8'hc3,8'hcd,8'hcf,8'h60,8'h61,8'h9a,8'hca,8'hcb: reg_a=4;
                     default: ;
@@ -941,7 +949,10 @@ module pcp5_boot16 (
                 end
                 8'h0f: begin
                     length=length+2;
-                    if (mr==8'h06) begin
+                    if (double_shift) begin
+                        length=length+1;
+                        if (bytes[28:24]==0 && eflags[16]) begin flag_we=1; flags[16]=0; end
+                    end else if (mr==8'h06) begin
                         length=length-1'b1;
                         supported=current_cpl==0 && !eflags[17];
                     end else if (mr[7:4]==8) begin
@@ -1082,6 +1093,12 @@ module pcp5_boot16 (
                 write_data=mem_alu_byte ? {data_a[31:16],div_remainder[7:0],div_quotient[7:0]} :
                                           merge(data_a,div_quotient,0,0,mem_alu_wide);
             end
+        end
+        DOUBLE_SHIFT: begin
+            reg_we=1; write_reg=mem_alu_dest; write_data=funnel_output[32:1];
+            flag_we=1; flags[16]=0; flags[0]=funnel_right ? funnel_output[0] : funnel_output[33];
+            flags[11]=funnel_output[32] ^ (funnel_right ? funnel_output[31] : funnel_output[33]);
+            flags[7]=funnel_output[32]; flags[6]=funnel_output[32:1]==0; flags[4]=0; flags[2]=~^funnel_output[8:1];
         end
         DIV_REMAINDER: begin
             reg_we=1; write_reg=2; write_data=merge(data_a,saved,0,0,mem_alu_wide);
@@ -1462,6 +1479,10 @@ module pcp5_boot16 (
                         saved<=source(data_a,byte_mode,rm[2],wide); mem_alu_dest<=reg_b;
                         mem_alu_byte<=byte_mode; exchange_high<=field[2]; pref32<=wide;
                         pending_ip<=n_ip; phase<=XCHG_WRITE;
+                    end else if (double_shift && bytes[28:24]!=0) begin
+                        saved<=data_a; mem_alu_operand<=data_b; mem_alu_dest<=bytes[18:16];
+                        funnel_right<=mr[3]; funnel_count<=mr[3] ? bytes[28:24] : 5'd0-bytes[28:24];
+                        pending_ip<=n_ip; phase<=DOUBLE_SHIFT;
                     end else if (near_ret) begin
                         return_near<=1; pref32<=wide; stack_cursor<=data_a[15:0]; saved<=op[0] ? 0 : {16'd0,bytes[23:8]};
                         phase<=RET_IP;
@@ -1711,7 +1732,7 @@ module pcp5_boot16 (
                     end else if (mem_alu_byte) begin ip<=pending_ip; retired<=1; phase<=RUN; end
                     else begin saved<=div_remainder; phase<=DIV_REMAINDER; end
                 end
-                DIV_REMAINDER: begin ip<=pending_ip; retired<=1; phase<=RUN; end
+                DOUBLE_SHIFT,DIV_REMAINDER: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 MUL_PREP: begin
                     mul_negative<=mul_signed && (mul_x[31]^mul_y[31]);
                     mul_lo<=mul_signed && mul_x[31] ? -mul_x : mul_x;
