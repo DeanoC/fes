@@ -662,7 +662,7 @@ void protected_memory_alu() {
           "fast-path side exit lost protected register-sourced memory arithmetic");
 }
 
-enum class PagedAccess { Data, SplitStore, SplitEnvironment, Fetch, SplitFetch };
+enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch };
 
 void protected_page_fault(PagedAccess access) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
@@ -682,7 +682,8 @@ void protected_page_fault(PagedAccess access) {
                  0xc7,0x05,0x10,0xa0,0,0,0x03,0x80,0,0, // map 4000h -> 8000h, writable
                  0x83,0xc4,0x04,0xcf}); // discard #PF error and IRETD
     const unsigned fault_ip=access==PagedAccess::Fetch ? 0x4000 :
-                            access==PagedAccess::SplitFetch ? 0x3ffe : 0x12c;
+                            access==PagedAccess::SplitFetch ? 0x3ffe :
+                            access==PagedAccess::SplitInteger ? 0x137 : 0x12c;
     switch (access) {
     case PagedAccess::Data:
         m.put(0x12c,{0x8b,0x15,0,0x40,0,0,0xf4}); // MOV EDX,[4000h]
@@ -699,6 +700,14 @@ void protected_page_fault(PagedAccess access) {
             m.put_dword(address,0xdeadbeef);
         m.put_dword(0x8000,0xfeedcafe);
         break;
+    case PagedAccess::SplitInteger:
+        m.put(0x12c,{0xdb,0xe3,0xd9,0xe8,0xd9,0xe0,0xbc,0xf0,0x3f,0,0, // FNINIT; FLD1; FCHS; MOV ESP,3FF0h
+                     0xdf,0x7c,0x24,0x0c,0xdf,0xe0,0xf4}); // FISTP qword [ESP+0Ch]; FNSTSW AX
+        m.put_dword(0x3ffc,0x11223344);
+        m.put_dword(0x8000,0xa1b2c3d4);
+        m.put(0x400,{0xdd,0x3d,0,0x32,0,0,0x0f,0x20,0xd6, // save pre-retry status; MOV ESI,CR2
+                     0xc7,0x05,0x10,0xa0,0,0,0x03,0x80,0,0,0x83,0xc4,4,0xcf});
+        break;
     case PagedAccess::Fetch:
         m.put(0x12c,{0xe9,0xcf,0x3e,0,0}); // JMP 4000h
         m.put(0x8000,{0xb8,0x78,0x56,0x34,0x12,0xf4});
@@ -710,11 +719,16 @@ void protected_page_fault(PagedAccess access) {
         break;
     }
     m.until([&]{return m.cpu.pc==0x400;});
-    const unsigned error=access==PagedAccess::SplitStore || access==PagedAccess::SplitEnvironment ? 2 : 0;
-    check(m.cpu.last_vector==14 && !m.cpu.retire_count && m.reg(4)==0x6ff0 &&
-          m.dword(0x6ff4)==fault_ip && m.dword(0x6ff8)==8 &&
-          m.dword(0x6ff0)==error,
+    const unsigned error=access==PagedAccess::SplitStore || access==PagedAccess::SplitEnvironment ||
+                         access==PagedAccess::SplitInteger ? 2 : 0;
+    const unsigned stack=access==PagedAccess::SplitInteger ? 0x3ff0 : 0x7000;
+    check(m.cpu.last_vector==14 && !m.cpu.retire_count && m.reg(4)==stack-16 &&
+          m.dword(stack-12)==fault_ip && m.dword(stack-8)==8 &&
+          m.dword(stack-16)==error,
           "incorrect paged fault frame or retirement");
+    if (access==PagedAccess::SplitInteger)
+        check(m.dword(0x3ffc)==0x11223344 && m.dword(0x8000)==0xa1b2c3d4,
+              "FISTP wrote before the second page passed translation");
     if (access==PagedAccess::SplitStore)
         check(m.word(0x3ffe)==0xadde && m.word(0x8000)==0xefbe,
               "split store changed either page before its full translation");
@@ -723,7 +737,7 @@ void protected_page_fault(PagedAccess access) {
               m.dword(0x3ffc)!=0xdeadbeef && m.dword(0x8000)==0xfeedcafe,
               "FNSTENV did not write each valid field before its page fault");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.reg(4)==0x7000 && m.reg(6)==0x4000 && (m.dword(0xa010)&1),
+    check(m.reg(4)==stack && m.reg(6)==0x4000 && (m.dword(0xa010)&1),
           "IRETD lost ESP or page fault linear address");
     switch (access) {
     case PagedAccess::Data:
@@ -737,6 +751,11 @@ void protected_page_fault(PagedAccess access) {
         check(m.word(0x3ff0)==0x037f && m.word(0x3ff8)==0xffff &&
               m.dword(0x8000)!=0xfeedcafe && m.cpu.pc==0x132,
               "FNSTENV did not restart across the repaired page");
+        break;
+    case PagedAccess::SplitInteger:
+        check(m.word(0x3200)==0x3800 && uint16_t(m.reg(0))==0 &&
+              m.dword(0x3ffc)==0xffffffff && m.dword(0x8000)==0xffffffff && m.cpu.pc==0x13d,
+              "retried FISTP did not pop once after writing both physical pages");
         break;
     case PagedAccess::Fetch:
     case PagedAccess::SplitFetch:
@@ -887,7 +906,7 @@ int main() {
         protected_segment_override();
         protected_memory_alu();
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
-                            PagedAccess::Fetch, PagedAccess::SplitFetch})
+                            PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch})
             protected_page_fault(access);
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
     } catch (const std::exception& error) {

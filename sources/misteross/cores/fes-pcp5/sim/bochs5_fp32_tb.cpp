@@ -71,7 +71,7 @@ class Comparison {
     unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
     unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0, double_stores = 0;
-    unsigned environments = 0;
+    unsigned environments = 0, integer64_stores = 0;
     unsigned mixed_masks = 0;
     unsigned trigonometric = 0;
 
@@ -397,6 +397,71 @@ class Comparison {
         ++double_stores;
     }
 
+    void integer64_store(X87Register source, unsigned cw, bool empty, bool displacement) {
+        prepare(0x037f);
+        if (!empty) {
+            both({0xd9,0xe8});
+            auto &v=d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
+            v[0]=uint32_t(source.significand);
+            v[1]=uint32_t(source.significand>>32);
+            v[2]=source.sign_exponent;
+            ref->set_x87_register(7,source);
+            tick(d);
+        }
+        constexpr uint32_t address=0x5ffc;
+        const Bytes store=displacement ? Bytes{0xdf,0x7c,0x24,0x0c} : Bytes{0xdf,0x3c,0x24};
+        both({0xbc,uint8_t(displacement ? 0xf0 : 0xfc),0x5f,0,0});
+        mem.dword(cw_address,cw);
+        d.mem_rdata=cw;
+        both({0xd9,0x2d,0,0x40,0,0});
+        const auto pc=d.pc, initial_status=unsigned(d.fp_status);
+        mem.dword(address,sentinel);
+        mem.dword(address+4,~sentinel);
+        const auto event=step(store);
+        const auto state=ref->x87_state();
+        require(event.retired && event.events.empty(),"oracle FISTP m64int");
+        const bool stored=!event.writes.empty();
+        for (unsigned n=1;n<store.size();++n) {
+            present(d,store);
+            d.insn_count=n;
+            d.eval();
+            require(d.fetch_required>n && !d.mem_valid,"partial FISTP fetch issued");
+        }
+        present(d,store);
+        if (stored) {
+            for (unsigned i=0;i<2;i++) {
+                d.mem_ready=0;
+                tick(d);
+                require(d.mem_valid && d.mem_write && d.mem_addr==address+4*i && d.mem_be==15 &&
+                        d.mem_span==(i==0?8:0) && d.fp_mem_ss && d.pc==pc && !d.retire_count &&
+                        bool(d.fp_st0_valid)==!empty && d.fp_status==initial_status,"held FISTP m64int");
+                if (d.mem_wdata!=mem.dword(address+4*i))
+                    error(source,cw,true,"FISTP bytes",d.mem_wdata,mem.dword(address+4*i));
+                d.mem_ready=1;
+                tick(d);
+                if (i==0) present(d,{});
+            }
+        } else {
+            require(!d.mem_valid && mem.dword(address)==sentinel && mem.dword(address+4)==~sentinel,
+                    "unmasked FISTP invalid wrote the destination");
+            tick(d);
+        }
+        require(!d.stopped && d.retire_count==1 && d.pc==pc+store.size(),"FISTP retirement");
+        present(d,{});
+        tick(d);
+        if (d.fp_status!=state.status)
+            error(source,cw,true,"FISTP m64int status",d.fp_status,state.status);
+        const unsigned top=(state.status>>11)&7;
+        require(bool(d.fp_st0_valid)==(((state.tag>>(2*top))&3)!=3) && d.fp_control==state.control,
+                "FISTP m64int tag/control");
+        if (d.fp_st0_valid)
+            require(d.fp_st0[0]==uint32_t(source.significand) && d.fp_st0[1]==uint32_t(source.significand>>32) &&
+                    d.fp_st0[2]==source.sign_exponent,"unmasked integer invalid changed ST0");
+        present(d,{0x9b});
+        require(bool(d.fp_error_wait)==bool(state.status&0x80),"FISTP pending numeric exception");
+        ++integer64_stores;
+    }
+
     void round_to_integer(X87Register source, unsigned cw, bool empty = false) {
         prepare(cw);
         if (!empty) {
@@ -695,6 +760,25 @@ int main() try {
                 for (auto sign : {0,0x8000})
                     test.round_to_integer({sig,uint16_t(exponent|sign)},cw);
     }
+    for (unsigned rc=0;rc<4;rc++) {
+        for (unsigned masks : {0x3fu,0x3eu,0x1fu,0u}) {
+            const unsigned cw=0x0340|masks|(rc<<10);
+            for (bool disp : {false,true}) {
+                test.integer64_store({0,0},cw,true,disp);
+                for (auto value : {X87Register{0,0}, {1,0}, {0x8000000000000000ull,0x3ffe},
+                                   {0xc000000000000000ull,0x3fff}, {0xa000000000000000ull,0x4000},
+                                   {0x8123456789abcdefull,0x4034}, {0xfffffffffffffffeull,0x403d},
+                                   {0xffffffffffffffffull,0x403d}, {0x8000000000000000ull,0x403e},
+                                   {0x8000000000000001ull,0x403e}, {0x8000000000000000ull,0x403f},
+                                   {0x8000000000000000ull,0x7fff}, {0xc000000000000000ull,0x7fff},
+                                   {0x8000000000000001ull,0x7fff}, {0x4000000000000000ull,0x3fff}}) {
+                    test.integer64_store(value,cw,false,disp);
+                    value.sign_exponent|=0x8000;
+                    test.integer64_store(value,cw,false,disp);
+                }
+            }
+        }
+    }
     test.extended_store({0,0},true);
     test.extended_store({0x8000000000000000ull,0x3fff},false,true);
     for (auto exponent : exponents)
@@ -718,7 +802,7 @@ int main() try {
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
               << ",\"forwarded_stores\":" << test.forwarded_stores << ",\"environments\":" << test.environments
               << ",\"mixed_masks\":" << test.mixed_masks << ",\"trigonometric\":" << test.trigonometric
-              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << "}\n";
+              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << ",\"integer64_stores\":" << test.integer64_stores << "}\n";
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

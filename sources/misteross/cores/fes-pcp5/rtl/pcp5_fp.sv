@@ -164,6 +164,7 @@ module pcp5_fp (
                 if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
                 if (memory && modrm[5:3] == 0) begin action = LOAD; format = INT16; end
                 if (memory && modrm[5:3] == 5) begin action = LOAD; format = INT64; end
+                if (memory && modrm[5:3] == 7) begin action = STORE_INT; format = INT64; pop = 1; end
             end
             default: ;
         endcase
@@ -320,17 +321,18 @@ module pcp5_fp (
     end
     assign mem_env = action == LOAD_ENV || action == STORE_ENV;
 
-    // FIST(P) m32. Convert once at the guest precision/rounding boundary.
-    logic [32:0] integer_magnitude;
+    // FIST(P) m32/m64 round once, then test the signed destination range.
+    wire qword_integer_store = action == STORE_INT && format == INT64;
+    logic [63:0] integer_magnitude;
     logic [63:0] discarded;
     logic [5:0] int_flags;
-    logic [31:0] int_result;
+    logic [63:0] int_result;
     logic int_increment, round_increment, guard_bit, lower_bits;
     logic [6:0] distance;
     always_comb begin
         distance = arg0[78:64] < 15'd16382 ? 7'd65 :
                    arg0[78:64] >= 15'd16446 ? 7'd0 : 7'(15'd16446 - arg0[78:64]);
-        integer_magnitude = 33'(arg0[63:0] >> distance);
+        integer_magnitude = arg0[63:0] >> distance;
         discarded = distance >= 64 ? arg0[63:0] : arg0[63:0] << (7'd64 - distance);
         guard_bit = distance <= 64 && discarded[63];
         lower_bits = distance > 64 ? |discarded : |discarded[62:0];
@@ -341,12 +343,15 @@ module pcp5_fp (
             default: round_increment = 0;
         endcase
         int_increment = round_increment;
-        integer_magnitude = integer_magnitude + 33'(int_increment);
+        integer_magnitude = integer_magnitude + 64'(int_increment);
         int_flags = {guard_bit || lower_bits,5'b0};
-        int_result = arg0[79] ? -integer_magnitude[31:0] : integer_magnitude[31:0];
-        if (arg0[78:64] > 15'd16414 || is_unsupported(arg0) ||
-            integer_magnitude > (arg0[79] ? 33'h080000000 : 33'h07fffffff)) begin
-            int_result = 32'h80000000;
+        int_result = arg0[79] ? -integer_magnitude : integer_magnitude;
+        if (!valid[src0] || is_unsupported(arg0) ||
+            arg0[78:64] > (qword_integer_store ? 15'd16446 : 15'd16414) ||
+            integer_magnitude > (qword_integer_store ?
+                                 (arg0[79] ? 64'h8000000000000000 : 64'h7fffffffffffffff) :
+                                 (arg0[79] ? 64'h80000000 : 64'h7fffffff))) begin
+            int_result = qword_integer_store ? 64'h8000000000000000 : 64'h80000000;
             int_flags = 6'd1;
             int_increment = 0;
         end
@@ -403,12 +408,16 @@ module pcp5_fp (
     wire empty_compare = compare_op && !memory && (!valid[src0] || !valid[srci]);
     wire [79:0] raw_store = valid[src0] ? arg0 : 80'hffffc000000000000000;
     wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
-    wire [6:0] dispatch_flags = empty_compare || empty_copy || empty_extended_store ? 7'h41 :
+    wire [6:0] dispatch_flags = empty_compare || empty_copy || empty_extended_store ||
+                                (qword_integer_store && !valid[src0]) ? 7'h41 :
                                 action == STORE_REAL ? real_store_flags :
                                 action == ROUND_INTEGER ? integral_flags :
                                 {1'b0,action == STORE_INT ? int_flags :
                                  action == LOAD && memory ? operand_flags : 6'd0};
-    wire dispatch_unmasked = |(dispatch_flags[5:0] & unmasked);
+    // On FISTP the Pentium still stores and pops for unmasked precision,
+    // then reports that exception at the next waiting x87 instruction.
+    wire dispatch_unmasked = |(dispatch_flags[5:0] & unmasked &
+                               (qword_integer_store ? 6'b011111 : 6'b111111));
     wire await_arithmetic = serial && action == ARITH && !empty_compare;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
@@ -436,12 +445,13 @@ module pcp5_fp (
                 if (memory) mem_be = format == INT16 ? 4'h3 : 4'hf;
             end
             STORE_INT, STORE_REAL: begin
-                supported = (action == STORE_REAL || valid[src0]) && masks_supported;
+                supported = qword_integer_store || ((action == STORE_REAL || valid[src0]) && masks_supported);
                 ready &= !valid[src0] || available(src0);
                 mem_be = 4'hf;
                 mem_store = 1;
-                mem_wdata = action == STORE_INT ? int_result : wide_real_store ? real64_result[31:0] : real32_result;
-                if (wide_real_store) mem_upper_wdata = {16'd0,real64_result[63:32]};
+                mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
+                if (qword_integer_store) mem_upper_wdata = {16'd0,int_result[63:32]};
+                else if (wide_real_store) mem_upper_wdata = {16'd0,real64_result[63:32]};
             end
             STORE_REAL80: begin
                 supported = masks_supported;
