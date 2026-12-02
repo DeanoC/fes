@@ -7,7 +7,7 @@ FP_SOURCES := $(addprefix $(X87)/fes_x87_,pkg.sv fast.sv slow.sv core.sv round.s
 RTL := rtl/pcp5_uv.sv rtl/pcp5_fp.sv rtl/pcp5_exec.sv
 .PHONY: sim quake-span bochs-lockstep
 
-sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory
+sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory scalar-fetch
 	$(VERILATOR) --lint-only --top-module pcp5_at_cpu $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv)
 	$<
 	$(OUT)/exec/Vpcp5_exec
@@ -42,3 +42,12 @@ $(OUT)/at/Vpcp5_at_memory: rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_m
 
 bochs-lockstep:
 	python3 sim/bochs5.py $(BOCHS_ARGS)
+
+.PHONY: scalar-fetch
+scalar-fetch: $(OUT)/scalar-fetch/Vscalar_fetch_tb
+	@set -e; for test in a20 tail partial growth io memory; do $< +case=$$test; done
+
+$(OUT)/scalar-fetch/Vscalar_fetch_tb: $(FP_SOURCES) $(RTL) rtl/pcp5_boot16.sv rtl/pcp5_system_exec.sv rtl/pcp5_cached_exec.sv sim/scalar_fetch_tb.sv Makefile
+	mkdir -p $(OUT)/scalar-fetch
+	$(VERILATOR) --binary --timing -j $(JOBS) -O2 --top-module scalar_fetch_tb \
+	    --Mdir $(OUT)/scalar-fetch $(filter %.sv,$^)

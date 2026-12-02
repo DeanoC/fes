@@ -52,23 +52,30 @@ module pcp5_system_exec (
     // Firmware runs on the slow sequencer. Latch its aligned instruction
     // before decode: the first executable P5 fit put fetch alignment,
     // scalar execution and the next architectural IP on one critical path.
-    // Refill a short boundary window when the following line arrives. A
-    // retirement forces a fresh packet even when a branch returns to itself.
+    // A change of the live byte count marks a fill, invalidation or address
+    // remap at this PC. A growing window preserves the registered prefix.
+    // The fetch window already locks a pending memory access. I/O has its
+    // own ready handshake, so retain the decoded packet across an I/O wait.
     logic [127:0] boot_bytes;
     logic [4:0] boot_count;
     logic [31:0] packet_pc;
-    logic packet_valid;
+    logic packet_valid, io_held;
     wire matching_packet = packet_valid && packet_pc == boot_fetch;
     always_ff @(posedge clk) begin
-        if (reset || flat_active) packet_valid <= 0;
-        else if (!matching_packet || boot_retire || (boot_boundary && insn_count > boot_count)) begin
-            packet_valid <= insn_count != 0;
-            packet_pc <= boot_fetch;
-            boot_count <= insn_count;
-            boot_bytes <= insn_bytes;
+        if (reset || flat_active) begin
+            packet_valid <= 0;
+            io_held <= 0;
+        end else begin
+            io_held <= io_valid && !io_ready;
+            if (!matching_packet || boot_retire || (boot_boundary && !io_held && insn_count != boot_count)) begin
+                packet_valid <= insn_count != 0;
+                packet_pc <= boot_fetch;
+                boot_count <= insn_count;
+                boot_bytes <= insn_bytes;
+            end
         end
     end
-    wire [4:0] scalar_count = matching_packet && !boot_retire && insn_count != 0 ? boot_count : 5'd0;
+    wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || insn_count >= boot_count) ? boot_count : 5'd0;
     pcp5_boot16 scalar (
         .clk,.reset,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.reg_a(read_a),.reg_b(read_b),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
