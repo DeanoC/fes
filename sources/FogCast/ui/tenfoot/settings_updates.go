@@ -33,13 +33,16 @@ func isActiveCatalogJobPhase(phase string) bool {
 	}
 }
 
-func (a *App) activeUpdateTargetsLocked() (map[string]struct{}, int) {
-	if a == nil || !a.updatesHaveSnap {
-		return nil, 0
-	}
+type bulkUpdateTarget struct {
+	kind     string
+	sourceID string
+	targetID string
+}
+
+func activeUpdateTargetsFromSnap(snap rooms.CatalogSnapshot) (map[string]struct{}, int) {
 	activeTargets := make(map[string]struct{})
 	activeCount := 0
-	for _, j := range a.updatesSnap.Jobs {
+	for _, j := range snap.Jobs {
 		if !isActiveCatalogJobPhase(j.Phase) {
 			continue
 		}
@@ -51,6 +54,45 @@ func (a *App) activeUpdateTargetsLocked() (map[string]struct{}, int) {
 		}
 	}
 	return activeTargets, activeCount
+}
+
+func collectBulkUpdateTargets(snap rooms.CatalogSnapshot) ([]bulkUpdateTarget, int) {
+	seen, activeCount := activeUpdateTargetsFromSnap(snap)
+	if seen == nil {
+		seen = make(map[string]struct{})
+	}
+	var targets []bulkUpdateTarget
+	addTarget := func(kind, sourceID, targetID string) {
+		key := kind + ":" + strings.TrimSpace(targetID)
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		targets = append(targets, bulkUpdateTarget{kind: kind, sourceID: sourceID, targetID: targetID})
+	}
+	for _, c := range snap.Cores {
+		if c.Installed && c.UpdateAvailable && c.Status == "ready" {
+			addTarget("core", c.SourceID, c.CoreID)
+		}
+	}
+	for _, rm := range snap.Rooms {
+		if rm.Installed && rm.UpdateAvailable {
+			addTarget("room", rm.SourceID, rm.ID)
+		}
+	}
+	for _, th := range snap.Themes {
+		if th.Installed && th.UpdateAvailable {
+			addTarget("theme", th.SourceID, th.ID)
+		}
+	}
+	return targets, activeCount
+}
+
+func (a *App) activeUpdateTargetsLocked() (map[string]struct{}, int) {
+	if a == nil || !a.updatesHaveSnap {
+		return nil, 0
+	}
+	return activeUpdateTargetsFromSnap(a.updatesSnap)
 }
 
 func (a *App) updatesCountsLocked() (cores, roomsCount, themes, activeJobs int) {
@@ -120,7 +162,7 @@ func (a *App) updateAllCompatibleLocked() {
 	if a == nil || a.catalogSvc == nil || a.updatesBulkBusy {
 		return
 	}
-	if !a.updatesHaveSnap || a.updatesLoading {
+	if !a.updatesHaveSnap {
 		if !a.updatesLoading {
 			a.refreshSettingsUpdatesLocked(true)
 		}
@@ -128,42 +170,10 @@ func (a *App) updateAllCompatibleLocked() {
 		a.status = a.settingsStatus
 		return
 	}
-	type bulkTarget struct {
-		kind     string
-		sourceID string
-		targetID string
-	}
-	seen, activeJobs := a.activeUpdateTargetsLocked()
-	if seen == nil {
-		seen = make(map[string]struct{})
-	}
-	var targets []bulkTarget
-	addTarget := func(kind, sourceID, targetID string) {
-		key := kind + ":" + strings.TrimSpace(targetID)
-		if _, dup := seen[key]; dup {
-			return
-		}
-		seen[key] = struct{}{}
-		targets = append(targets, bulkTarget{kind: kind, sourceID: sourceID, targetID: targetID})
-	}
-	for _, c := range a.updatesSnap.Cores {
-		if c.Installed && c.UpdateAvailable && c.Status == "ready" {
-			addTarget("core", c.SourceID, c.CoreID)
-		}
-	}
-	for _, rm := range a.updatesSnap.Rooms {
-		if rm.Installed && rm.UpdateAvailable {
-			addTarget("room", rm.SourceID, rm.ID)
-		}
-	}
-	for _, th := range a.updatesSnap.Themes {
-		if th.Installed && th.UpdateAvailable {
-			addTarget("theme", th.SourceID, th.ID)
-		}
-	}
-	if len(targets) == 0 {
-		if activeJobs > 0 {
-			a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", activeJobs)
+	preTargets, preActive := collectBulkUpdateTargets(a.updatesSnap)
+	if len(preTargets) == 0 && !a.updatesLoading {
+		if preActive > 0 {
+			a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", preActive)
 			a.status = a.settingsStatus
 			a.refreshSettingsUpdatesLocked(false)
 			return
@@ -175,15 +185,56 @@ func (a *App) updateAllCompatibleLocked() {
 	}
 	a.updatesBulkBusy = true
 	a.settingsBusy = true
-	a.settingsStatus = fmt.Sprintf("Queueing %d updates...", len(targets))
+	if !a.updatesLoading && len(preTargets) > 0 {
+		a.settingsStatus = fmt.Sprintf("Queueing %d updates...", len(preTargets))
+	} else {
+		a.settingsStatus = "Checking for updates..."
+	}
 	a.status = a.settingsStatus
 	svc := a.catalogSvc
+	wasLoading := a.updatesLoading
 	gen := a.updatesGen
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	go func() {
+		targets := preTargets
+		activeCount := preActive
+		// Consult the live catalog snapshot + active jobs first so a stale
+		// retained snapshot never duplicates jobs started elsewhere (e.g. Get More).
+		fresh, snapErr := svc.Snapshot(ctx, false)
+		if snapErr == nil {
+			targets, activeCount = collectBulkUpdateTargets(fresh)
+		} else if wasLoading {
+			a.mu.Lock()
+			a.updatesBulkBusy = false
+			a.settingsBusy = false
+			a.settingsStatus = snapErr.Error()
+			a.status = a.settingsStatus
+			a.mu.Unlock()
+			return
+		}
+		if len(targets) == 0 {
+			a.mu.Lock()
+			a.updatesBulkBusy = false
+			a.settingsBusy = false
+			if snapErr == nil && a.updatesGen == gen {
+				a.updatesGen++
+				a.updatesSnap = fresh
+				a.updatesHaveSnap = true
+				a.updatesLoading = false
+				a.updatesErr = ""
+			}
+			if activeCount > 0 {
+				a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", activeCount)
+			} else {
+				a.settingsStatus = "All compatible items up to date"
+			}
+			a.status = a.settingsStatus
+			a.mu.Unlock()
+			return
+		}
 		queued := 0
 		failed := 0
 		var created []rooms.CatalogJobItem
@@ -212,6 +263,13 @@ func (a *App) updateAllCompatibleLocked() {
 		a.mu.Lock()
 		a.updatesBulkBusy = false
 		a.settingsBusy = false
+		if snapErr == nil && a.updatesGen == gen {
+			a.updatesGen++
+			gen = a.updatesGen
+			a.updatesSnap = fresh
+			a.updatesHaveSnap = true
+			a.updatesLoading = false
+		}
 		if len(created) > 0 {
 			haveJob := make(map[string]struct{}, len(a.updatesSnap.Jobs))
 			for _, existing := range a.updatesSnap.Jobs {
