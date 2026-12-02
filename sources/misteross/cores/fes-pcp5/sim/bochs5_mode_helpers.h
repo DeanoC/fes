@@ -60,6 +60,64 @@ void protected_far_pointer(Oracle &ref,Memory &bus,bool wide,FarOperand kind) {
     run_helper(ref,bus,h);
 }
 
+enum class FarReturn { Loader, HighStack, DropArguments, WrapSp, MissingStackPage, SplitSelector,
+                       SelectorLimit, TargetLimit, NotPresent, NullSelector };
+
+void protected_far_return(Oracle &ref,Memory &bus,bool wide,FarReturn kind) {
+    const bool stack32=kind!=FarReturn::WrapSp;
+    const bool page_fault=kind==FarReturn::MissingStackPage || kind==FarReturn::SplitSelector;
+    const bool clean=kind==FarReturn::DropArguments || kind==FarReturn::WrapSp;
+    const unsigned size=wide ? 4 : 2, base=kind==FarReturn::Loader ? 0x2baf0 : 0x20000;
+    const unsigned stack=kind==FarReturn::HighStack ? 0x1074c : kind==FarReturn::WrapSp ? 0xfff0 :
+        kind==FarReturn::MissingStackPage ? 0x1000 : kind==FarReturn::SplitSelector ? 0x1000-size-1 : 0x74c;
+    const unsigned limit=kind==FarReturn::SelectorLimit ? stack+2*size-2 : 0x1ffff;
+    // Live CWSDPR0 stack 008C:074C contains the dwords 1358,A4.
+    const unsigned target=wide && kind!=FarReturn::Loader ? 0x11358 : 0x1358;
+    HelperCase h;
+    auto put=[&](unsigned address,Bytes bytes){h.initial_memory.push_back({address,bytes});};
+    auto dword=[&](unsigned address,unsigned data){put(address,{uint8_t(data),uint8_t(data>>8),uint8_t(data>>16),uint8_t(data>>24)});};
+    auto descriptor=[&](unsigned address,unsigned b,unsigned l,unsigned access,unsigned flags) {
+        put(address,{uint8_t(l),uint8_t(l>>8),uint8_t(b),uint8_t(b>>8),uint8_t(b>>16),uint8_t(access),
+                     uint8_t(flags | ((l>>16)&15)),uint8_t(b>>24)});
+    };
+    put(0x300,{39,0,0,0x40,0,0,0,0,0xff,7,0,0x60,0,0});
+    descriptor(0x4008,bios,0xffff,0x9b,0);
+    descriptor(0x4010,base,limit,0x93,stack32 ? 0x40 : 0);
+    descriptor(0x4020,0x5000,0xff,0x82,0);
+    descriptor(0x50a0,target>0xffff ? bios-0x10000 : bios,kind==FarReturn::TargetLimit ? target-1 : target,
+               kind==FarReturn::NotPresent ? 0x1a : 0x9a,0x40);
+    for (unsigned vector:{11u,12u,13u,14u}) put(0x6000+8*vector,{0,8,8,0,0,0x8e,0,0});
+    dword(base+stack,target);
+    dword(base+stack+size,kind==FarReturn::NullSelector ? 0xabcd0000 : kind==FarReturn::Loader ? 0xa4 : 0xabc000a4);
+    dword(0x9000,0xa067);
+    for (unsigned page:{0u,4u,5u,6u,0xau,0x20u,0x21u,0x2cu,0x2fu,0x30u,0xf0u,0xf1u})
+        dword(0xa000+4*page,page*4096+0x67);
+    if (page_fault) dword(0xa000+4*0x21,0);
+    h.code={0x0f,0x01,0x16,0,3,0x0f,0x01,0x1e,8,3,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+            0xea,0,2,8,0};
+    h.transfer_at=0x200;
+    auto &c=h.transfer;
+    c={0xb8,0x20,0,0x0f,0x00,0xd0,0xb8,0x10,0,0x8e,0xd0};
+    mov32(c,REG_ESP,stack|(stack32 ? 0u : 0xaabb0000u));
+    mov32(c,REG_EAX,0x9000);c.insert(c.end(),{0x0f,0x22,0xd8});
+    mov32(c,REG_EAX,0xe0010011);c.insert(c.end(),{0x0f,0x22,0xc0});
+    const unsigned fault_ip=h.transfer_at+c.size();
+    if (wide) c.push_back(0x66);
+    if (clean) c.insert(c.end(),{0xca,0x40,0}); else c.push_back(0xcb);
+    h.stop=0x1358;
+    if (page_fault || kind==FarReturn::SelectorLimit || kind==FarReturn::TargetLimit ||
+            kind==FarReturn::NotPresent || kind==FarReturn::NullSelector) {
+        h.delivered_vector=page_fault ? 14 : kind==FarReturn::SelectorLimit ? 12 : kind==FarReturn::NotPresent ? 11 : 13;
+        h.stop=0x800; h.handler_linear=bios+h.stop;
+        if (page_fault) {
+            h.page_fault_ip=fault_ip;
+            h.fault_address=kind==FarReturn::SplitSelector ? base+0x1000 : base+stack+size;
+        }
+        if (page_fault || kind==FarReturn::SelectorLimit) h.no_data_lines.push_back(0x50a0);
+    }
+    run_helper(ref,bus,h);
+}
+
 enum class MemTransferFault { None, Source, Stack, Both, Target };
 
 void protected_stack_operand(Oracle &ref,Memory &bus,bool call,MemTransferFault fault) {
@@ -446,6 +504,12 @@ void mode_controls(Oracle &ref,Memory &bus) {
         try { protected_far_pointer(ref,bus,wide,form); }
         catch (...) { std::fprintf(stderr,"far pointer wide=%d form=%d\n",int(wide),int(form)); throw; }
     }
+    for (bool wide:{false,true}) for (FarReturn form:{FarReturn::Loader,FarReturn::HighStack,FarReturn::DropArguments,
+            FarReturn::WrapSp,FarReturn::MissingStackPage,FarReturn::SplitSelector,FarReturn::SelectorLimit,
+            FarReturn::TargetLimit,FarReturn::NotPresent,FarReturn::NullSelector}) {
+        try { protected_far_return(ref,bus,wide,form); }
+        catch (...) { std::fprintf(stderr,"far return wide=%d form=%d\n",int(wide),int(form)); throw; }
+    }
     unsigned double_shifts=2;
     for (bool real:{false,true}) for (bool wide:{false,true}) for (bool right:{false,true}) for (bool cl:{false,true})
         for (unsigned count:{0u,1u,8u,15u,16u,17u,27u,31u,32u,33u,255u}) {
@@ -454,5 +518,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"mixed_stack_programs\":3,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"mixed_stack_programs\":3,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"double_shift_retirements\":%u}\n",double_shifts);
 }
