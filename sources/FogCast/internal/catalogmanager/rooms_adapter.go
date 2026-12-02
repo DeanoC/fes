@@ -167,8 +167,11 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			pack, installed := installedRooms[rm.ID]
 			updateAvail := false
 			if installed && rm.SHA256 != "" {
+				installedSHA := ""
 				if pack.Revision != "" {
-					installedSHA := roomDigests[rm.ID][pack.Revision]
+					installedSHA = roomDigests[rm.ID][pack.Revision]
+				}
+				if installedSHA != "" {
 					updateAvail = !strings.EqualFold(installedSHA, rm.SHA256)
 				} else if major, ok := parseLeadingMajorVersion(rm.Version); ok && pack.Version > 0 && major > pack.Version {
 					updateAvail = true

@@ -746,6 +746,17 @@ func TestRoomsAdapterRoomInstallAndUpdateAvailable(t *testing.T) {
 		t.Fatalf("after v1 install snap = %+v, err=%v", snap1.Rooms, err)
 	}
 
+	// Simulate an existing room installed before catalog-digests.json existed:
+	// version 1 matches catalog "1.0.0" -> UpdateAvailable must stay false.
+	digestsPath := filepath.Join(dir, "rooms", ".installed", roomCatalogDigestsFile)
+	if err := os.Remove(digestsPath); err != nil {
+		t.Fatal(err)
+	}
+	snapLegacySame, err := adapter.Snapshot(ctx, false)
+	if err != nil || len(snapLegacySame.Rooms) != 1 || !snapLegacySame.Rooms[0].Installed || snapLegacySame.Rooms[0].UpdateAvailable {
+		t.Fatalf("legacy room with matching major version should not falsely show UpdateAvailable, got %+v (err=%v)", snapLegacySame.Rooms, err)
+	}
+
 	mu.Lock()
 	curZip = zipV2
 	curRoom.Version = "2.0.0"
@@ -756,7 +767,7 @@ func TestRoomsAdapterRoomInstallAndUpdateAvailable(t *testing.T) {
 
 	snap2, err := adapter.Snapshot(ctx, true)
 	if err != nil || len(snap2.Rooms) != 1 || !snap2.Rooms[0].Installed || !snap2.Rooms[0].UpdateAvailable {
-		t.Fatalf("expected UpdateAvailable=true when v2 published, got %+v (err=%v)", snap2.Rooms, err)
+		t.Fatalf("expected UpdateAvailable=true when v2 published (even without prior digest), got %+v (err=%v)", snap2.Rooms, err)
 	}
 
 	job2, err := adapter.InstallRoom(ctx, corecatalog.OfficialSourceID, "example.testroom")
@@ -768,5 +779,8 @@ func TestRoomsAdapterRoomInstallAndUpdateAvailable(t *testing.T) {
 	snap3, err := adapter.Snapshot(ctx, false)
 	if err != nil || len(snap3.Rooms) != 1 || !snap3.Rooms[0].Installed || snap3.Rooms[0].UpdateAvailable {
 		t.Fatalf("after v2 install expected UpdateAvailable=false, got %+v (err=%v)", snap3.Rooms, err)
+	}
+	if _, err := os.Stat(digestsPath); err != nil {
+		t.Fatalf("expected catalog-digests.json after v2 install: %v", err)
 	}
 }
