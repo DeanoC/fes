@@ -59,9 +59,10 @@ twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dime
 shading and source-alpha blending. The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. The normalization, division and sampling stages can each hold a fragment.
 Parallel radix-four U/V dividers emit two quotient bits per clock and finish
-in nine clocks. A 256-word M20K cache holds 32-bit words
-from the 64-bit VRAM aperture. Accepted VRAM writes invalidate their cache
-set through either aperture. Raw TA uploads invalidate all lines. The cache
+in nine clocks. A 32 KiB direct-mapped M20K cache holds 8,192 raw 32-bit words
+from the 64-bit VRAM aperture. Its validity masks live in RAM. A write through
+either aperture invalidates the affected group of 32 interleaved entries. Raw
+TA uploads invalidate all groups in one clock. The cache
 registers the hit decision after checking concurrent writes. It can accept
 the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights
