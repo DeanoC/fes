@@ -977,7 +977,102 @@ void protected_extension(Oracle &ref, Memory &bus, bool limit_fault) {
     run_helper(ref,bus,h);
 }
 
+enum class NearIndirect { Captured, Register, Memory, Address16, SourcePage, SourceLimit, TargetLimit,
+                          StackPage, StackLimit, StackAlias, StackBase, OverrideFS, StackSourceLimit, StackWrap, ResumeFlag };
+
+void client_indirect_branch(Oracle &ref,Memory &bus,bool call,bool wide,NearIndirect mode) {
+    const bool captured=mode==NearIndirect::Captured;
+    const bool memory=mode!=NearIndirect::Register && (!captured || !call);
+    const bool addr16=mode==NearIndirect::Address16;
+    const bool source_page=mode==NearIndirect::SourcePage,source_limit=mode==NearIndirect::SourceLimit,target_limit=mode==NearIndirect::TargetLimit;
+    const bool stack_page=mode==NearIndirect::StackPage,stack_limit=mode==NearIndirect::StackLimit,alias_sp=mode==NearIndirect::StackAlias;
+    const bool stack_source=mode==NearIndirect::StackBase || mode==NearIndirect::StackSourceLimit;
+    const bool overridden=mode==NearIndirect::OverrideFS, wrap=mode==NearIndirect::StackWrap;
+    const unsigned original_ip=call ? 0x515b4 : 0x53e6c;
+    const unsigned start=captured ? original_ip-5 : 0x10a8;
+    const unsigned target=captured ? (call ? 0x507e0 : 0x54146) : target_limit ? 0x2300 : alias_sp ? 0x11b0 : 0x11a0;
+    const unsigned sp=captured ? (call ? 0x11b2f4 : 0x119ef8) : wrap ? 0xa5a50001 : mode==NearIndirect::StackSourceLimit ? 0xe70 : stack_page || stack_limit ? 0x1004 : alias_sp ? target : 0x1470;
+    auto h=client_stack_fixture(captured ? 0x10000000 : 0x20000,stack_limit || mode==NearIndirect::StackSourceLimit ? 0xfff : 0x1ffff,!wrap,sp,
+                                target_limit ? 0x1fff : 0xdffff);
+    auto put=[&](unsigned a,Bytes bytes){h.initial_memory.push_back({a,bytes});};
+    auto dword=[&](unsigned a,uint32_t value) {put(a,{uint8_t(value),uint8_t(value>>8),uint8_t(value>>16),uint8_t(value>>24)});};
+    auto append=[&](Bytes &b,unsigned n){for(unsigned i=0;i<4;++i) b.push_back(uint8_t(n>>(8*i)));};
+    const Bytes exit={0xea,0,8,0,0,8,0};
+    const unsigned client_page=captured ? (call ? 0x51 : 0x53) : 1;
+    if (captured) {
+        h.transfer[7]=0xac; // The captured CS=00A4h and SS=DS=ES=00ACh.
+        const unsigned lim=call ? 0x11f : 0x12f;
+        for (const auto &[address,access]:{std::pair<unsigned,uint8_t>{0x50a0,0x9b},{0x50a8,0x93},{0x5088,0x93}})
+            put(address,{uint8_t(lim),uint8_t(lim>>8),0,0,0,access,0xc0,0x10});
+        dword(0xb000+client_page*4,0x34067); dword(0xb000+4*(target>>12),0x35067);
+        dword(0xb000+4*(sp>>12),0x68067);
+    } else {
+        dword(0xb008,0x36067); dword(0xb00c,source_page ? 0 : 0x37067);
+        if (source_limit) put(0x50a8,{0xff,0x2f,0,0,0,0x93,0x40,0x10});
+        if (stack_page) dword(0xa084,0);
+    }
+    for(unsigned i=0;i<4;++i) h.transfer[h.transfer.size()-6+i]=uint8_t(start>>(8*i));
+    Bytes code={0xb8}; append(code,captured && !call ? 0x34 : memory && !captured ? 0 : target);
+    if (stack_source) {code.push_back(0xbd); append(code,0xfff);} // [EBP+0] defaults to SS.
+    if (mode==NearIndirect::ResumeFlag) {
+        code.push_back(0xcf);
+        dword(0x20000+sp,start+code.size()); dword(0x20004+sp,0xa4); dword(0x20008+sp,0x10093);
+    }
+    const unsigned at=start+code.size();
+    if (overridden) code.push_back(0x64);
+    if (!wide) code.push_back(0x66);
+    if (addr16) code.push_back(0x67);
+    code.push_back(0xff);
+    if (captured && !call) {
+        code.insert(code.end(),{0x24,0x85,0x74,0x3e,5,0}); // JMP [EAX*4+53E74h]
+        dword(0x34f44,target);
+    } else if (alias_sp) code.push_back(uint8_t(call ? 0xd4 : 0xe4));
+    else if (stack_source || overridden) {
+        if (stack_source) code.insert(code.end(),{uint8_t(call ? 0x55 : 0x65),0});
+        else {code.push_back(uint8_t(call ? 0x15 : 0x25)); append(code,0xfff);}
+        dword(0x20fff,target); // FS and SS select this low memory alias, DS has a different base.
+    } else if (memory) {
+        code.push_back(uint8_t(addr16 ? (call ? 0x16 : 0x26) : (call ? 0x15 : 0x25)));
+        if (addr16) code.insert(code.end(),{0xff,0x2f}); else append(code,0x2fff);
+        Bytes bytes; append(bytes,target);
+        put(0x36fff,{bytes[0]}); put(0x37000,{bytes[1],bytes[2],bytes[3]});
+    } else code.push_back(uint8_t(call ? 0xd0 : 0xe0));
+    const unsigned return_ip=start+code.size();
+    code.insert(code.end(),exit.begin(),exit.end()); put(0x34000+(start&4095),code);
+    const bool fault=mode==NearIndirect::StackSourceLimit || source_page || source_limit || target_limit || stack_page || stack_limit;
+    if (!fault) {
+        Bytes destination=call ? (wide ? Bytes{0xc3} : Bytes{0x66,0xc3}) : exit;
+        put((captured ? 0x35000 : 0x34000)+(target&4095),destination);
+    }
+    h.stop=0x800;
+    if (stack_page || stack_limit) {
+        h.code.erase(h.code.begin()+5,h.code.begin()+10);
+        put(0x40,Bytes(8,0)); put(0x68,Bytes(16,0));
+        h.stop=0x10000000+at-bios; h.fault=stack_page ? 14 : 12; h.page_error=stack_page ? 2 : 0;
+        h.undelivered_write_bytes=0;
+    } else if (fault) {
+        h.delivered_vector=source_page ? 14 : mode==NearIndirect::StackSourceLimit ? 12 : 13; h.handler_linear=bios+0x800;
+        if (source_page) {h.page_fault_ip=at; h.fault_address=0x10003000; h.page_error=0;}
+    }
+    run_helper(ref,bus,h);
+    if (captured && call) {
+        const unsigned a=0x68000+((sp-4)&4095);
+        const uint32_t value=uint32_t(bus.ram[a])|uint32_t(bus.ram[a+1])<<8|uint32_t(bus.ram[a+2])<<16|uint32_t(bus.ram[a+3])<<24;
+        check(value==return_ip && value==0x515b6 && ref.get_state().gpr[REG_ESP]==sp,
+              "original indirect Quake CALL did not return from its captured target");
+    }
+}
+
 void mode_controls(Oracle &ref,Memory &bus) {
+    for (bool call:{false,true}) for (bool wide:{false,true}) for (auto mode:{
+        NearIndirect::Captured,NearIndirect::Register,NearIndirect::Memory,NearIndirect::Address16,
+        NearIndirect::SourcePage,NearIndirect::SourceLimit,NearIndirect::TargetLimit,NearIndirect::StackPage,
+        NearIndirect::StackLimit,NearIndirect::StackAlias,NearIndirect::StackBase,NearIndirect::OverrideFS,
+        NearIndirect::StackSourceLimit,NearIndirect::StackWrap,NearIndirect::ResumeFlag}) {
+        if ((!wide && mode==NearIndirect::Captured) || (!call && (mode==NearIndirect::StackPage || mode==NearIndirect::StackLimit || mode==NearIndirect::StackWrap))) continue;
+        try {client_indirect_branch(ref,bus,call,wide,mode);}
+        catch (...) {std::fprintf(stderr,"bounded indirect call=%u wide=%u mode=%u\n",call,wide,unsigned(mode));throw;}
+    }
     for (unsigned scenario:{4u,5u,6u,7u}) user_task_gate(ref,bus,scenario);
     protected_extension(ref,bus,false);
     protected_extension(ref,bus,true);
@@ -1195,5 +1290,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"double_shift_retirements\":%u}\n",frames,double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_indirect_near\":52,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"double_shift_retirements\":%u}\n",frames,double_shifts);
 }

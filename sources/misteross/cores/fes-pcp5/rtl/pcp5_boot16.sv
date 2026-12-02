@@ -440,14 +440,15 @@ module pcp5_boot16 (
     // A second address register or a segment override uses the registered EA.
     wire pm_mov=cr0[0] && (mov_moffs || (mr[7:6]!=3 && (op[7:2]==6'b100010 || mov_imm || selector_memory)));
     wire pm_alu=cr0[0] && memory_alu && (alu_binary || alu_group || binary_test || imm_test || group_incdec);
-    wire indirect32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
-                    op==8'hff && mr[7:6]!=3 && (field==2 || field==6);
+    wire protected_push_mem32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
+                    op==8'hff && mr[7:6]!=3 && field==6;
+    wire protected_near=cr0[0] && code32 && near_branch;
     wire protected_divisor=cr0[0] && code32 && wide && !address_prefix && op==8'hf7 && divide && mr[7:6]!=3;
     wire protected_far_return=cr0[0] && (op==8'hcb || op==8'hca);
     wire protected_far_operand=cr0[0] && far_mem;
     wire protected_extend=cr0[0] && ext_move && addr_mr[7:6]!=3;
     wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu ||
-                    indirect32 || protected_multiply || protected_divisor;
+                    protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     wire staged_mov=pm_mov || (!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
                     ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg))));
@@ -710,7 +711,7 @@ module pcp5_boot16 (
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,rhs,1,addr_rm[2],0);
                 end
             end else if (memory_stack) begin
-                supported=indirect32 || !code32; length=length+1+5'(modrm_extra);
+                supported=protected_push_mem32 || !code32; length=length+1+5'(modrm_extra);
             end else if (memory_xchg) begin
                 supported=!code32 && !cr0[0]; byte_mode=!op[0]; length=length+1+5'(disp_len);
                 rhs=source(data_b,byte_mode,field[2],wide);
@@ -753,7 +754,7 @@ module pcp5_boot16 (
                 supported=protected_string32 || (!code32 && (!cr0[0] || protected_stos || addr_movs));
                 byte_mode=!string_op[0];
             end else if (near_branch) begin
-                supported=indirect32 || (!code32 && !cr0[0]); length=length+1+5'(modrm_extra);
+                supported=protected_near || (!code32 && !cr0[0]); length=length+1+5'(modrm_extra);
             end else if (far_mem) begin
                 supported=protected_far_operand || (!code32 && !cr0[0] && (!wide || field==5));
                 length=length+1+5'(modrm_extra);
@@ -1394,7 +1395,7 @@ module pcp5_boot16 (
         if ((int_push || iret_pop || call_push || (ret_pop && !(return_near && (stack_addr32 || (cr0[0] && code32)))) || all_access) &&
             {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
         if (phase==FAR_PTR_CS && !mem_checked && mem_alu_disp==16'hffff) range_error=1;
-        if (!stack_addr32 && ((phase==PUSH_STACK && !(cr0[0] && code32)) || (phase==NEAR_TRANSFER && branch_call)) &&
+        if (!stack_addr32 && ((phase==PUSH_STACK && !(cr0[0] && code32)) || (!cr0[0] && phase==NEAR_TRANSFER && branch_call)) &&
             {1'b0,stack_write_offset[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
