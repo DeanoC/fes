@@ -143,7 +143,8 @@ def main() -> None:
     at_test = args.mode_controls or args.dos_helpers or args.kernel or args.movs or args.scas or args.helpers or args.string_io or args.divide or args.stores or args.cmps
     if args.boot or args.fp32 or args.compare or at_test:
         common = ROOT / 'cores/fes-common/rtl/i386'
-        arithmetic = [common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')]
+        arithmetic = [common / ('fes_x87_' + name + '.sv') for name in
+                      ('pkg', 'fast', 'slow', 'core', 'round', 'trans_pkg', 'trans_rom', 'trans')]
         if args.compare:
             rtl = [*arithmetic, HERE.parent/'rtl/pcp5_fp.sv']
         else:

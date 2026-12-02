@@ -28,6 +28,13 @@ CLASS = "de25-at-shell-live-cpu-boundary-area-diagnostic"
 BOOT_CLASS = "de25-lean-at-executable-pcp5-boot-area-diagnostic"
 ENGINE = ("pcp5_uv.sv", "pcp5_fp.sv", "pcp5_exec.sv", "pcp5_ram.sv", "pcp5_cached_exec.sv")
 FP = tuple("fes_x87_" + part + ".sv" for part in ("pkg", "fast", "slow", "core", "round"))
+FP_TRANS = tuple("fes_x87_" + part + ".sv" for part in ("trans_pkg", "trans_rom", "trans"))
+
+
+def fp_sources(engine):
+    if b"import fes_x87_trans_pkg::" in engine["pcp5_fp.sv"]:
+        return (*FP, *FP_TRANS)
+    return FP
 
 
 def sha(data):
@@ -267,10 +274,11 @@ def main():
             raise ValueError("control receipt lacks a full Git revision")
     core = {}
     if args.arm in ("scalar", "paired"):
-        for name in FP:
+        engine = {name: (args.engine_dir / name).read_bytes() for name in ENGINE}
+        for name in fp_sources(engine):
             core[name] = subprocess.check_output(["git", "show", revision + ":sources/misteross/cores/fes-common/rtl/i386/" + name],
                                                  cwd=MODULE)
-        core.update({name: (args.engine_dir / name).read_bytes() for name in ENGINE})
+        core.update(engine)
     boundary, declarations = fixture(args.arm, core)
     record = {"classification": CLASS, "motherboard_revision": revision, "seed": args.seed,
               "arm": args.arm, "engine_sources_sha256": {name: sha(data) for name, data in core.items()},

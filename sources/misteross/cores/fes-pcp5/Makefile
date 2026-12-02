@@ -3,7 +3,7 @@ VERILATOR ?= verilator
 JOBS ?= 4
 OUT := $(abspath ../../build/sim/fes-pcp5)
 X87 := ../fes-common/rtl/i386
-FP_SOURCES := $(addprefix $(X87)/fes_x87_,pkg.sv fast.sv slow.sv core.sv round.sv)
+FP_SOURCES := $(addprefix $(X87)/fes_x87_,pkg.sv fast.sv slow.sv core.sv round.sv trans_pkg.sv trans_rom.sv trans.sv)
 RTL := rtl/pcp5_uv.sv rtl/pcp5_fp.sv rtl/pcp5_exec.sv
 PAGING_RTL := $(addprefix $(X87)/,fes_i386_pkg.sv fes_i386_tlb.sv) rtl/pcp5_page_walk.sv rtl/pcp5_page_map.sv
 .PHONY: sim quake-span bochs-lockstep

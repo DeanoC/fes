@@ -88,12 +88,13 @@ def stage(args, profile, replay):
     def read(path):
         return subprocess.check_output(["git", "show", revision + ":" + path], cwd=fit.MODULE)
 
-    core = {name: read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name) for name in fit.FP}
     cpu = cpu_files(revision)
+    engine = {name: read(RTL + name) for name in cpu}
+    core = {name: read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name) for name in fit.fp_sources(engine)}
     if "pcp5_page_map.sv" in cpu:
         for name in ("fes_i386_pkg.sv", "fes_i386_tlb.sv"):
             core[name] = read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name)
-    core.update({name: read(RTL + name) for name in cpu})
+    core.update(engine)
     adaptor_path = ROOT + "at_machine.py"
     adaptor = read(adaptor_path)
     bus = read(RTL + "pcp5_at_bus.svh")

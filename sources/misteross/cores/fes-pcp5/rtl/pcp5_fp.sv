@@ -23,10 +23,11 @@ module pcp5_fp (
     output logic st0_valid
 );
     import fes_x87_pkg::*;
+    import fes_x87_trans_pkg::*;
     typedef enum logic [4:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
         INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80,
-        LOAD_ENV, STORE_ENV
+        LOAD_ENV, STORE_ENV, TRIG
     } action_t;
     action_t action;
     op_t operation;
@@ -123,6 +124,7 @@ module pcp5_fp (
                         8'he8: begin action = LOAD; load_one = 1; end
                         8'hee: begin action = LOAD; load_zero = 1; end
                         8'hfa: begin action = ARITH; operation = OP_SQRT; end
+                        8'hf2,8'hfb,8'hfe,8'hff: action = TRIG;
                         8'hfc: action = ROUND_INTEGER;
                         default: ;
                     endcase
@@ -224,7 +226,13 @@ module pcp5_fp (
     logic [7:0] increments, writes_c1;
     logic c1, raw_valid, result_valid, arith_ready, retire;
     logic deferred_pop, deferred_pop_two;
-    raw_t raw;
+    logic trig_active, trig_push, trig_cosine, trig_done, trig_req, trig_zero, trig_sign;
+    logic trig_denormal;
+    logic [2:0] trig_slot, trig_backend_op;
+    logic [66:0] trig_significand;
+    logic signed [17:0] trig_exponent;
+    logic [79:0] trig_left, trig_right, trig_second;
+    raw_t raw, round_input;
     result_t result;
     wire [2:0] result_slot = result.slot[2:0];
     wire [2:0] returned = result_dest[result_slot];
@@ -235,7 +243,7 @@ module pcp5_fp (
     wire masks_supported = (unmasked & 6'b111010) == 0;
     wire [5:0] result_flags = result.flags | incoming_flags[result_slot];
     wire result_unmasked = |(result_flags & unmasked);
-    wire forwarding = result_valid && writes_value[result_slot] && !result_unmasked;
+    wire forwarding = result_valid && !trig_active && writes_value[result_slot] && !result_unmasked;
 
     function automatic logic available(input logic [2:0] tag);
         return !pending[tag] || (forwarding && returned == tag);
@@ -256,6 +264,44 @@ module pcp5_fp (
     assign status = {pending_error,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],pending_error,sticky};
     assign st0 = arg0;
     assign st0_valid = valid[src0] && available(src0);
+
+    wire trig_wants_push = modrm inside {8'hf2,8'hfb};
+    wire trig_range = arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
+    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range;
+    wire trig_start = issue && trig_calculate;
+    wire [3:0] trig_instruction = modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
+                                  modrm == 8'hfe ? TR_FSIN : TR_FCOS;
+    wire [5:0] trig_shift = normalization_shift(arg0[63:0]);
+    wire signed [17:0] trig_input_exp = (arg0[78:64] == 0 ? 18'sd1 : $signed({3'd0,arg0[78:64]}))
+                                        - 18'sd16383 - $signed({12'd0,trig_shift});
+    localparam logic [79:0] ONE = 80'h3fff8000000000000000;
+
+    // Transcendentals borrow the integer-significand arithmetic backend.
+    // Their internal operations are private to the microsequence.
+    fes_x87_trans trig (
+        .clk,.reset,.cancel(1'b0),.start(trig_start),.instruction(trig_instruction),.rc(control_word[11:10]),
+        .xs(arg0[79]),.xe(trig_input_exp),.xm(arg0[63:0] << trig_shift),
+        .ys(1'b0),.ye(18'sd0),.ym(64'd0),.bcd(72'd0),
+        .req_valid(trig_req),.req_ready(arith_ready),.req_op(trig_backend_op),.req_a(trig_left),.req_b(trig_right),
+        .raw_valid(raw_valid && trig_active),.raw,.busy(),.done(trig_done),.fin_zero(trig_zero),.fin_sign(trig_sign),
+        .fin_exp(trig_exponent),.fin_sig(trig_significand),.second_mode(),.second(trig_second),
+        .prem_q(),.prem_part(),.rnd_pe(),.rnd_c1()
+    );
+    always_comb begin
+        round_input = raw;
+        if (trig_active) begin
+            round_input = '0;
+            round_input.slot = {1'b0,trig_slot};
+            round_input.pc = 2'b11;
+            round_input.rc = control_word[11:10];
+            round_input.sign = trig_sign;
+            round_input.exponent = trig_exponent;
+            round_input.significand = trig_significand;
+            round_input.special = trig_zero;
+            round_input.value = {trig_sign,79'd0};
+            round_input.flags = {1'b1,3'd0,trig_denormal,1'b0};
+        end
+    end
 
     logic [31:0] last_ip, last_data;
     logic [15:0] last_cs, last_ds;
@@ -410,6 +456,11 @@ module pcp5_fp (
                 ready &= (empty_copy || available(src0)) && available(srci);
             end
             ROUND_INTEGER: begin supported = masks_supported; ready &= available(src0); end
+            TRIG: begin
+                supported = masks_supported && valid[src0] && !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) &&
+                            (!trig_wants_push || !valid[push_reg] || trig_range);
+                ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
+            end
             SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
                 ready &= !busy;
@@ -447,12 +498,18 @@ module pcp5_fp (
     end
 
     fes_x87_core #(.PIPELINED(1)) arithmetic (
-        .clk, .reset, .flush(1'b0), .req_valid(issue && action == ARITH && !empty_compare), .ext_ready(count < 8), .req_ready(arith_ready),
-        .req_op(operation), .req_a(reverse_args ? rhs : lhs), .req_b(reverse_args ? lhs : rhs),
-        .req_pc(control_word[9:8]), .req_rc(control_word[11:10]), .req_slot({1'b0,tail}), .raw_valid, .raw
+        .clk, .reset, .flush(1'b0),
+        .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_compare),
+        .ext_ready(count < 8), .req_ready(arith_ready),
+        .req_op(trig_active ? op_t'(trig_backend_op) : operation),
+        .req_a(trig_active ? trig_left : reverse_args ? rhs : lhs),
+        .req_b(trig_active ? trig_right : reverse_args ? lhs : rhs),
+        .req_pc(trig_active ? 2'b11 : control_word[9:8]),
+        .req_rc(trig_active ? 2'b00 : control_word[11:10]),
+        .req_slot({1'b0,tail}), .raw_valid, .raw
     );
-    fes_x87_round rounding(.clk, .reset, .flush(1'b0), .in_valid(raw_valid), .raw,
-                           .out_valid(result_valid), .res(result));
+    fes_x87_round rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+                           .raw(round_input), .out_valid(result_valid), .res(result));
 
     always_ff @(posedge clk) begin
         if (reset || (issue && action == INIT)) begin
@@ -469,6 +526,7 @@ module pcp5_fp (
             count <= 0;
             deferred_pop <= 0;
             deferred_pop_two <= 0;
+            trig_active <= 0;
             last_ip <= 0; last_data <= 0; last_cs <= 0; last_ds <= 0; last_opcode <= 0;
             if (reset) for (int i = 0; i < 8; i++) names[i] <= 3'(i);
         end else begin
@@ -483,7 +541,18 @@ module pcp5_fp (
                 2'b01: count <= count - 1'b1;
                 default: ;
             endcase
-            if (result_valid) begin
+            if (result_valid && trig_active) begin
+                trig_active <= 0;
+                regs[src0] <= result.value;
+                if (trig_push) begin
+                    valid[push_reg] <= 1;
+                    regs[push_reg] <= trig_cosine ? trig_second : ONE;
+                    top <= top-1'b1;
+                end
+                done[trig_slot] <= 1;
+                flags[trig_slot] <= {1'b0,result.flags};
+                increments[trig_slot] <= result.incremented;
+            end else if (result_valid) begin
                 if (writes_value[result_slot]) pending[returned] <= 0;
                 if (forwarding) regs[returned] <= result.value;
                 done[result_slot] <= 1;
@@ -500,7 +569,7 @@ module pcp5_fp (
             end
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
-                                   ROUND_INTEGER,STORE_REAL80}) begin
+                                   ROUND_INTEGER,STORE_REAL80,TRIG}) begin
                     last_ip <= instruction_offset;
                     last_cs <= code_selector;
                     last_opcode <= {opcode[2:0],modrm};
@@ -509,12 +578,14 @@ module pcp5_fp (
                         last_ds <= data_selector;
                     end
                 end
-                done[tail] <= action != ARITH || empty_compare;
+                done[tail] <= (action != ARITH || empty_compare) && !trig_calculate;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 if (empty_compare) cc[tail] <= 3'b111;
+                if (action == TRIG) cc[tail] <= {condition_codes[2],trig_range,condition_codes[0]};
                 flags[tail] <= dispatch_flags;
-                writes_cc[tail] <= compare_op && !dispatch_unmasked;
-                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,STORE_REGISTER,ROUND_INTEGER,STORE_REAL80};
+                writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG;
+                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
+                                                 STORE_REGISTER,ROUND_INTEGER,STORE_REAL80,TRIG};
                 increments[tail] <= action == STORE_REAL ? real_store_increment :
                                     action == ROUND_INTEGER ? integral_up : action == STORE_INT && int_increment;
                 writes_value[tail] <= action == ARITH && !compare_op;
@@ -542,6 +613,20 @@ module pcp5_fp (
                     end
                     SIGN_CHANGE: regs[src0] <= {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]};
                     ARITH: if (!compare_op) pending[destination] <= 1;
+                    TRIG: if (trig_calculate) begin
+                        trig_active <= 1;
+                        trig_slot <= tail;
+                        trig_push <= trig_wants_push;
+                        trig_cosine <= modrm == 8'hfb;
+                        trig_denormal <= is_denormal(arg0);
+                    end else if (!trig_range) begin
+                        if (modrm == 8'hff) regs[src0] <= ONE;
+                        if (trig_wants_push) begin
+                            valid[push_reg] <= 1;
+                            regs[push_reg] <= ONE;
+                            top <= top-1'b1;
+                        end
+                    end
                     LOAD_CONTROL: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
                     STORE_ENV: control_word[5:0] <= 6'h3f;
                     LOAD_ENV: begin

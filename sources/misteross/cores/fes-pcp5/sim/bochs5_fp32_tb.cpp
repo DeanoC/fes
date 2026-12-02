@@ -73,6 +73,7 @@ class Comparison {
     unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0, double_stores = 0;
     unsigned environments = 0;
     unsigned mixed_masks = 0;
+    unsigned trigonometric = 0;
 
     Comparison() {
         require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
@@ -211,6 +212,38 @@ class Comparison {
                 "unmasked x87 result, pending status or suppressed pop differed from Pentium");
         require(bool(d.fp_status&0x80)==raises,"mixed-mask fixture did not exercise the expected exception");
         ++mixed_masks;
+    }
+
+    void trig(uint8_t form, X87Register operand) {
+        wide_load(0xdb,0x2d,10,operand.significand,operand.sign_exponent);
+        both({0xd9,form});
+        for (unsigned cycles=0; d.fp_busy && cycles<20000; ++cycles)
+            tick(d);
+        require(!d.fp_busy,"transcendental microsequence did not drain");
+        auto compare_top = [&](bool exact) {
+            const auto fpu=ref->x87_state();
+            const auto top=(fpu.status>>11)&7;
+            const auto st=fpu.r[top];
+            const uint64_t significand=d.fp_st0[0] | (uint64_t(d.fp_st0[1])<<32);
+            const uint64_t distance=st.significand>significand ?
+                st.significand-significand : significand-st.significand;
+            if (!d.fp_st0_valid || d.fp_st0[2]!=st.sign_exponent || distance>(exact ? 0u : 16u))
+                std::fprintf(stderr,"x87 trig %02x input %04x:%016llx, result %04x:%016llx vs %04x:%016llx\n",
+                             form,operand.sign_exponent,(unsigned long long)operand.significand,
+                             unsigned(d.fp_st0[2]),(unsigned long long)significand,
+                             st.sign_exponent,(unsigned long long)st.significand);
+            require(d.fp_st0_valid && d.fp_st0[2]==st.sign_exponent && distance<=(exact ? 0u : 16u),
+                    "trigonometric result outside oracle tolerance");
+            require(((d.fp_status^fpu.status)&~0x0200)==0,"trigonometric status or stack position");
+        };
+        const bool range=(operand.sign_exponent&0x7fff)>=0x403e;
+        const bool exact=range || !operand.significand;
+        compare_top(exact || form==0xf2);
+        if (!range && (form==0xf2 || form==0xfb)) {
+            both({0xdd,0xd8}); // The result under the push.
+            compare_top(exact);
+        }
+        ++trigonometric;
     }
 
     void extended_store(X87Register source, bool empty, bool fail_upper = false) {
@@ -519,6 +552,12 @@ int main() try {
     test.environment_round_trip();
     test.native_unmasked(false);
     test.native_unmasked(true);
+    for (uint8_t form : {0xf2,0xfb,0xfe,0xff}) {
+        for (auto operand : {X87Register{0,0}, X87Register{0,0x8000},
+                             X87Register{0x8000000000000000ull,0x3ffe}, X87Register{0x8000000000000000ull,0xbffe},
+                             X87Register{0x8000000000000000ull,0x3fff}, X87Register{0x8000000000000000ull,0x403e}})
+            test.trig(form,operand);
+    }
     const std::array<uint16_t, 15> exponents{0,      1,      0x3f67, 0x3f68, 0x3f69, 0x3f6a, 0x3f7f, 0x3f80,
                                              0x3f81, 0x3fff, 0x4000, 0x407e, 0x407f, 0x7ffe, 0x7fff};
     const std::array<uint64_t, 13> mantissas{0,
@@ -608,7 +647,7 @@ int main() try {
               << ",\"invalid\":" << test.invalid << ",\"stack_faults\":" << test.raised_sf
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
               << ",\"forwarded_stores\":" << test.forwarded_stores << ",\"environments\":" << test.environments
-              << ",\"mixed_masks\":" << test.mixed_masks
+              << ",\"mixed_masks\":" << test.mixed_masks << ",\"trigonometric\":" << test.trigonometric
               << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << ",\"double_stores\":" << test.double_stores << "}\n";
     return 0;
 } catch (const std::exception &e) {
