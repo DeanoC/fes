@@ -54,6 +54,11 @@ func TestSettingsUpdatesThemeChannelAndCatalogOpen(t *testing.T) {
 		}
 	}
 
+	// Unconfirmed preview should not overwrite tenfoot.json until confirmed with CmdSelect.
+	if prefs, err := loadTenfootPrefs(prefsPath); err == nil && prefs.Theme == "amber" {
+		t.Fatalf("unconfirmed theme preview persisted prematurely: %+v", prefs)
+	}
+	app.HandleCommand(CmdSelect, now)
 	prefs, err := loadTenfootPrefs(prefsPath)
 	if err != nil || prefs.Theme != "amber" {
 		t.Fatalf("persisted theme = %+v, err=%v", prefs.Theme, err)
@@ -307,6 +312,10 @@ func TestConfiguredAppWiresCatalogServiceAndAppliesTheme(t *testing.T) {
 	if got := app.Snapshot().Theme.Name; got != "Sunset" {
 		t.Fatalf("active theme = %q, want Sunset", got)
 	}
+	if prefs, err := loadTenfootPrefs(prefsPath); err == nil && prefs.Theme == "sunset" {
+		t.Fatalf("unconfirmed catalog theme preview persisted prematurely: %+v", prefs)
+	}
+	app.HandleCommand(CmdSelect, time.Now())
 	prefs, err := loadTenfootPrefs(prefsPath)
 	if err != nil || prefs.Theme != "sunset" {
 		t.Fatalf("persisted theme = %q, err=%v", prefs.Theme, err)
@@ -341,7 +350,9 @@ func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.installed = append(f.installed, "core:"+sourceID+":"+coreID)
-	return rooms.CatalogJobItem{ID: "job-" + coreID, Kind: "core", SourceID: sourceID, TargetID: coreID, Phase: "queued"}, nil
+	job := rooms.CatalogJobItem{ID: "job-" + coreID, Kind: "core", SourceID: sourceID, TargetID: coreID, Phase: "queued"}
+	f.snap.Jobs = append(f.snap.Jobs, job)
+	return job, nil
 }
 
 func (f *fakeUpdatesCatalogSvc) RemoveCore(_ context.Context, _ string) error { return nil }
@@ -350,14 +361,18 @@ func (f *fakeUpdatesCatalogSvc) InstallRoom(_ context.Context, sourceID, roomID 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.installed = append(f.installed, "room:"+sourceID+":"+roomID)
-	return rooms.CatalogJobItem{ID: "job-" + roomID, Kind: "room", SourceID: sourceID, TargetID: roomID, Phase: "queued"}, nil
+	job := rooms.CatalogJobItem{ID: "job-" + roomID, Kind: "room", SourceID: sourceID, TargetID: roomID, Phase: "queued"}
+	f.snap.Jobs = append(f.snap.Jobs, job)
+	return job, nil
 }
 
 func (f *fakeUpdatesCatalogSvc) InstallTheme(_ context.Context, sourceID, themeID string) (rooms.CatalogJobItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.installed = append(f.installed, "theme:"+sourceID+":"+themeID)
-	return rooms.CatalogJobItem{ID: "job-" + themeID, Kind: "theme", SourceID: sourceID, TargetID: themeID, Phase: "queued"}, nil
+	job := rooms.CatalogJobItem{ID: "job-" + themeID, Kind: "theme", SourceID: sourceID, TargetID: themeID, Phase: "queued"}
+	f.snap.Jobs = append(f.snap.Jobs, job)
+	return job, nil
 }
 
 func (f *fakeUpdatesCatalogSvc) ApplyTheme(_ context.Context, _ string) error   { return nil }
@@ -428,6 +443,20 @@ func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 		if strings.Contains(call, "mister.saturn") {
 			t.Fatalf("incompatible core update should not be queued: %v", svc.installed)
 		}
+	}
+	svc.mu.Unlock()
+
+	// Wait for the bulk queueing worker to clear updatesBulkBusy and sync active jobs,
+	// then press Select again and verify duplicate jobs are NOT enqueued.
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return !s.Settings.Busy
+	})
+	app.HandleCommand(CmdSelect, now.Add(time.Second))
+	time.Sleep(50 * time.Millisecond)
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if len(svc.installed) != 3 {
+		t.Fatalf("second Update all while jobs active should not enqueue duplicates, got %v", svc.installed)
 	}
 }
 
@@ -568,6 +597,9 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
 	dir := t.TempDir()
 	prefsPath := filepath.Join(dir, "tenfoot.json")
+	if err := saveTenfootPrefs(prefsPath, tenfootPrefs{Theme: theme.NameDefault}); err != nil {
+		t.Fatal(err)
+	}
 	app := NewApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(prefsPath)
 
@@ -575,10 +607,13 @@ func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
 	app.HandleCommand(CmdSettings, t0)
 	focusSettingsRow(t, app, "theme", t0)
 
-	// 1. Cycle to Paper and revert immediately with CmdBack.
+	// 1. Cycle to Paper (unconfirmed preview does NOT overwrite tenfoot.json) and revert with CmdBack.
 	app.HandleCommand(CmdRight, t0)
 	if got := app.Snapshot().Theme.Name; got != theme.NamePaper {
 		t.Fatalf("after CmdRight theme = %q, want %q", got, theme.NamePaper)
+	}
+	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NameDefault {
+		t.Fatalf("unconfirmed preview modified tenfoot.json: got %+v err=%v", prefs.Theme, err)
 	}
 	if val := settingsRowByID(t, app, "theme").Value; !strings.Contains(val, "A keep / B revert (10s)") {
 		t.Fatalf("theme row value = %q, want countdown", val)
@@ -606,7 +641,7 @@ func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
 		t.Fatalf("after 10s expiry theme = %q, want %q", got, theme.NameDefault)
 	}
 
-	// 3. Cycle to Paper and confirm with CmdSelect; stays Paper after +15s.
+	// 3. Cycle to Paper and confirm with CmdSelect; stays Paper after +15s and persists to tenfoot.json.
 	t2 := t0.Add(40 * time.Second)
 	app.HandleCommand(CmdRight, t2)
 	app.HandleCommand(CmdSelect, t2.Add(1*time.Second))
@@ -622,6 +657,9 @@ func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
 func TestCatalogApplyThemeTenSecondConfirmAndRevert(t *testing.T) {
 	dir := t.TempDir()
 	prefsPath := filepath.Join(dir, "tenfoot.json")
+	if err := saveTenfootPrefs(prefsPath, tenfootPrefs{Theme: theme.NameDefault}); err != nil {
+		t.Fatal(err)
+	}
 	app := NewApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(prefsPath)
 
@@ -641,12 +679,15 @@ func TestCatalogApplyThemeTenSecondConfirmAndRevert(t *testing.T) {
 	t0 := time.Date(2026, 12, 2, 10, 30, 0, 0, time.UTC)
 	app.Tick(t0)
 
-	// 1. Apply from catalog outside Settings -> CmdBack reverts.
+	// 1. Apply from catalog outside Settings -> stays Default in tenfoot.json until confirmed; CmdBack reverts.
 	if err := svc.ApplyTheme(context.Background(), theme.NamePaper); err != nil {
 		t.Fatal(err)
 	}
 	if got := app.Snapshot().Theme.Name; got != theme.NamePaper {
 		t.Fatalf("after ApplyTheme theme = %q, want %q", got, theme.NamePaper)
+	}
+	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NameDefault {
+		t.Fatalf("unconfirmed catalog preview persisted prematurely: %+v err=%v", prefs.Theme, err)
 	}
 	app.HandleCommand(CmdBack, t0.Add(2*time.Second))
 	if got := app.Snapshot().Theme.Name; got != theme.NameDefault {
@@ -680,5 +721,20 @@ func TestCatalogApplyThemeTenSecondConfirmAndRevert(t *testing.T) {
 	}
 	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NamePaper {
 		t.Fatalf("prefs after catalog confirm = %q err=%v", prefs.Theme, err)
+	}
+
+	// 4. Apply from catalog -> PointerClick outside Settings confirms and persists beyond 10s.
+	t3 := t0.Add(70 * time.Second)
+	app.Tick(t3)
+	if err := svc.ApplyTheme(context.Background(), theme.NameArcade); err != nil {
+		t.Fatal(err)
+	}
+	app.PointerClick(640, 360, t3.Add(2*time.Second))
+	app.Tick(t3.Add(15 * time.Second))
+	if got := app.Snapshot().Theme.Name; got != theme.NameArcade {
+		t.Fatalf("pointer-confirmed catalog theme should stay %q after 15s, got %q", theme.NameArcade, got)
+	}
+	if prefs, err := loadTenfootPrefs(prefsPath); err != nil || prefs.Theme != theme.NameArcade {
+		t.Fatalf("prefs after pointer catalog confirm = %q err=%v", prefs.Theme, err)
 	}
 }

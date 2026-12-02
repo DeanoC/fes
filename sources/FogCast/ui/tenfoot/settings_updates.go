@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/shared"
 	"github.com/DeanoC/FogCast/ui/theme"
 )
@@ -23,32 +24,65 @@ func (a *App) clockNowLocked() time.Time {
 	return time.Now()
 }
 
+func isActiveCatalogJobPhase(phase string) bool {
+	switch strings.ToLower(strings.TrimSpace(phase)) {
+	case "queued", "downloading", "verifying", "wrapping", "installing":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) activeUpdateTargetsLocked() (map[string]struct{}, int) {
+	if a == nil || !a.updatesHaveSnap {
+		return nil, 0
+	}
+	activeTargets := make(map[string]struct{})
+	activeCount := 0
+	for _, j := range a.updatesSnap.Jobs {
+		if !isActiveCatalogJobPhase(j.Phase) {
+			continue
+		}
+		activeCount++
+		kind := strings.ToLower(strings.TrimSpace(j.Kind))
+		target := strings.TrimSpace(j.TargetID)
+		if kind != "" && target != "" {
+			activeTargets[kind+":"+target] = struct{}{}
+		}
+	}
+	return activeTargets, activeCount
+}
+
 func (a *App) updatesCountsLocked() (cores, roomsCount, themes, activeJobs int) {
 	if a == nil || !a.updatesHaveSnap {
 		return 0, 0, 0, 0
 	}
+	activeTargets, activeCount := a.activeUpdateTargetsLocked()
 	for _, c := range a.updatesSnap.Cores {
+		if _, active := activeTargets["core:"+strings.TrimSpace(c.CoreID)]; active {
+			continue
+		}
 		if c.Installed && c.UpdateAvailable && c.Status == "ready" {
 			cores++
 		}
 	}
 	for _, rm := range a.updatesSnap.Rooms {
+		if _, active := activeTargets["room:"+strings.TrimSpace(rm.ID)]; active {
+			continue
+		}
 		if rm.Installed && rm.UpdateAvailable {
 			roomsCount++
 		}
 	}
 	for _, th := range a.updatesSnap.Themes {
+		if _, active := activeTargets["theme:"+strings.TrimSpace(th.ID)]; active {
+			continue
+		}
 		if th.Installed && th.UpdateAvailable {
 			themes++
 		}
 	}
-	for _, j := range a.updatesSnap.Jobs {
-		switch j.Phase {
-		case "queued", "downloading", "verifying", "wrapping", "installing":
-			activeJobs++
-		}
-	}
-	return cores, roomsCount, themes, activeJobs
+	return cores, roomsCount, themes, activeCount
 }
 
 func (a *App) refreshSettingsUpdatesLocked(force bool) {
@@ -97,10 +131,13 @@ func (a *App) updateAllCompatibleLocked() {
 		sourceID string
 		targetID string
 	}
-	seen := make(map[string]struct{})
+	seen, activeJobs := a.activeUpdateTargetsLocked()
+	if seen == nil {
+		seen = make(map[string]struct{})
+	}
 	var targets []bulkTarget
 	addTarget := func(kind, sourceID, targetID string) {
-		key := kind + ":" + targetID
+		key := kind + ":" + strings.TrimSpace(targetID)
 		if _, dup := seen[key]; dup {
 			return
 		}
@@ -123,6 +160,12 @@ func (a *App) updateAllCompatibleLocked() {
 		}
 	}
 	if len(targets) == 0 {
+		if activeJobs > 0 {
+			a.settingsStatus = fmt.Sprintf("Updates already in progress (%d active)", activeJobs)
+			a.status = a.settingsStatus
+			a.refreshSettingsUpdatesLocked(false)
+			return
+		}
 		a.refreshSettingsUpdatesLocked(true)
 		a.settingsStatus = "Checking for updates..."
 		a.status = a.settingsStatus
@@ -141,25 +184,45 @@ func (a *App) updateAllCompatibleLocked() {
 	go func() {
 		queued := 0
 		failed := 0
+		var created []rooms.CatalogJobItem
 		for _, target := range targets {
-			var err error
+			var (
+				job rooms.CatalogJobItem
+				err error
+			)
 			switch target.kind {
 			case "core":
-				_, err = svc.InstallCore(ctx, target.sourceID, target.targetID)
+				job, err = svc.InstallCore(ctx, target.sourceID, target.targetID)
 			case "room":
-				_, err = svc.InstallRoom(ctx, target.sourceID, target.targetID)
+				job, err = svc.InstallRoom(ctx, target.sourceID, target.targetID)
 			case "theme":
-				_, err = svc.InstallTheme(ctx, target.sourceID, target.targetID)
+				job, err = svc.InstallTheme(ctx, target.sourceID, target.targetID)
 			}
 			if err != nil {
 				failed++
 			} else {
 				queued++
+				if job.ID != "" {
+					created = append(created, job)
+				}
 			}
 		}
 		a.mu.Lock()
 		a.updatesBulkBusy = false
 		a.settingsBusy = false
+		if len(created) > 0 {
+			haveJob := make(map[string]struct{}, len(a.updatesSnap.Jobs))
+			for _, existing := range a.updatesSnap.Jobs {
+				haveJob[existing.ID] = struct{}{}
+			}
+			for _, j := range created {
+				if _, ok := haveJob[j.ID]; !ok {
+					haveJob[j.ID] = struct{}{}
+					a.updatesSnap.Jobs = append(a.updatesSnap.Jobs, j)
+				}
+			}
+			a.updatesHaveSnap = true
+		}
 		switch {
 		case failed > 0 && queued == 0:
 			a.settingsStatus = fmt.Sprintf("Failed to queue %d updates", failed)
@@ -549,7 +612,6 @@ func (a *App) applyThemePreviewLocked(th theme.Theme, spec string, now time.Time
 	}
 	a.theme = th.Complete()
 	a.themeSpec = spec
-	a.persistPrefsLocked("theme")
 	if !strings.EqualFold(strings.TrimSpace(spec), strings.TrimSpace(a.themeRevertPrevSpec)) {
 		a.themeRevertActive = true
 		a.themeRevertDeadline = now.Add(themeRevertDuration)
@@ -584,7 +646,6 @@ func (a *App) revertThemeLocked() {
 	a.themeSpec = a.themeRevertPrevSpec
 	a.themeRevertActive = false
 	a.themeRevertDeadline = time.Time{}
-	a.persistPrefsLocked("theme")
 	name := a.settingsThemeBaseNameLocked()
 	a.settingsStatus = "Theme reverted to " + name
 	a.status = "Theme reverted to " + name
