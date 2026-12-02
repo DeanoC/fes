@@ -189,23 +189,6 @@ class Host:
                     process.wait()
                 conf.unlink()
 
-    def entry(self, package_id, title='Manic Miner'):
-        if self.cli('core-install', self.args.package).get('package_id') != package_id:
-            raise RuntimeError('private host installed a different package')
-        media = self.args.checkpoint or self.args.tape
-        media_sha = kit.digest(media)
-        for path, digest in ((self.args.rom, ROM_SHA), (media, media_sha)):
-            if self.cli('core-media-install', path).get('media_id') != digest:
-                raise RuntimeError('private library returned a different media identity')
-        entry = self.cli('core-entry', title + ' HDMI ' + self.args.out.name,
-                         package_id, 'cassette', media_sha, 'firmware')
-        game = entry['game_id']
-        bound = self.api(f'/api/v1/library/core-entries/{game}/rom',
-                         dict(package_id=package_id, rom_id=ROM_ID, expected_media_id='', media_id=ROM_SHA), 'PUT')
-        if bound.get('media_id') != ROM_SHA:
-            raise RuntimeError('private library returned a different firmware binding')
-        return game
-
 
 def session_view(session):
     core = session.get('core_package', {})
