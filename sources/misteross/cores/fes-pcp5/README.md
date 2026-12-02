@@ -40,7 +40,7 @@ The machine simulator uses the existing PC system testbench to deliver a disk vi
 ## Remaining game milestones
 
 1. Boot the locked ATA disk to a FreeDOS prompt on the complete motherboard. Compare new scalar instructions and interrupt frames with the Pentium oracle as firmware exercises them.
-2. Run the DOS extender and original game through a complete demo. This needs protected-mode interrupt and exception delivery, the memory and I/O widths the guest uses, and the remaining integer and x87 operations. Check the final score, framebuffer activity and digital sound.
+2. Run the benchmark disk’s CWSDPMI and the original DJGPP go32 v2 Quake executable through a complete demo. This needs protected-mode interrupt and exception delivery, the memory and I/O widths the guest uses, and the remaining integer and x87 operations. Check the final score, framebuffer activity and digital sound.
 3. Fit and seal the executable board under the normal DE25 timing gates. Compare routed clock and whole-demo cycles when selecting the integer pairing and cache configuration.
 4. Run the sealed package on J8G. The acceptance driver measures two fresh audible demos and a muted control, captures the HDMI output, reads the scores from the saved disks and verifies the kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
 
