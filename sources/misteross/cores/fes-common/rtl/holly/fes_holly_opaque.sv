@@ -9,7 +9,12 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [15:0] cmd_color,
     input  logic [31:0] clear_depth,
     input  logic cmd_depth_equal, visibility, resolve,
-    input  logic [23:0] primitive_tag,
+    input logic tag_read,
+    input logic [9:0] tag_address,
+    output logic [27:0] tag_data,
+    input logic [9:0] span_first,
+    input logic [4:0] span_last_x,
+    input  logic [26:0] primitive_tag,
     input  logic signed [2:0][25:0] tri_x, tri_y,
     input  logic [2:0][31:0] tri_depth,
     input  logic [2:0][23:0] texture_depth,
@@ -43,10 +48,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic [4:0] shaded_x, shaded_y;
     logic [31:0] shaded_depth;
 
-    logic visibility_pass, resolve_pass, winner;
-    logic [23:0] active_tag;
-    logic [9:0] next_pixel;
-    wire shade = !visibility_pass && (!resolve_pass || winner);
+    logic visibility_pass, resolve_pass;
+    logic [26:0] active_tag;
+    wire shade = !visibility_pass;
     wire shade_valid = fragment_valid && shade;
 
     assign draw = (!tri_ready || texture_busy) && !reset;
@@ -65,7 +69,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         end
 
     fes_holly_triangle triangle (
-        .clk, .reset, .tri_valid(submit_triangle), .skip_depth(resolve_pass), .next_pixel, .tri_ready, .tri_x, .tri_y, .tri_depth,
+        .clk, .reset, .tri_valid(submit_triangle), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
         .fragment_valid, .fragment_ready,
         .fragment_x, .fragment_y, .fragment_depth, .triangle_area, .fragment_weights
     );
@@ -184,7 +188,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     fes_holly_tile #(.BLENDING(TEXTURES)) tile_buffer (
         .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? ((visibility_pass || resolve_pass) ? 2'd3 : TRIANGLE) : cmd_op),
-        .visibility(visibility_pass), .primitive_tag(active_tag), .next_pixel, .winner,
+        .visibility(visibility_pass), .primitive_tag(active_tag), .tag_read, .tag_address, .tag_data,
         .cmd_x(draw ? (textured && !visibility_pass ? shaded_x : fragment_x) : cmd_x),
         .cmd_y(draw ? (textured && !visibility_pass ? shaded_y : fragment_y) : cmd_y),
         .cmd_color(draw ? triangle_color : cmd_color),

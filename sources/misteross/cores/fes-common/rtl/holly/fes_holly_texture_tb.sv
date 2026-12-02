@@ -28,7 +28,7 @@ module fes_holly_texture_tb;
     logic [15:0] format_texel;
     logic overlap_test = 0;
     logic [15:0] first_order[32][32];
-    int shaded_winners = 0;
+    int shaded_winners = 0, tag_reads = 0;
     logic stalled = 0;
     logic [28:0] stalled_address;
     logic unused;
@@ -68,6 +68,10 @@ module fes_holly_texture_tb;
                 assert (texture_valid && texture_address == stalled_address);
             stalled <= texture_valid && !texture_ready;
             stalled_address <= texture_address;
+            if (overlap_test && dut.tag_read) begin
+                assert (dut.tag_address == tag_reads[9:0]);
+                tag_reads <= tag_reads + 1;
+            end
             if (overlap_test && dut.raster.texture_raster.enqueue) begin
                 assert (dut.raster.resolve_pass && dut.raster.texture_raster.active_material[19:0] == 20'h20)
                     else $fatal(1, "hidden opaque fragment reached the texture sampler");
@@ -171,7 +175,8 @@ module fes_holly_texture_tb;
     endtask
 
     task automatic check_visibility(input bit near_first);
-        int visible_pixels, samples_before, reads_before;
+        int visible_pixels, samples_before, reads_before, tags_before;
+        tags_before = tag_reads;
         visible_pixels = 0;
         samples_before = shaded_winners;
         reads_before = reads;
@@ -191,7 +196,7 @@ module fes_holly_texture_tb;
             if (near_first) assert (pixels[y][x] == first_order[y][x]);
             else first_order[y][x] = pixels[y][x];
         end
-        assert (visible_pixels > 0 && shaded_winners-samples_before == visible_pixels &&
+        assert (tag_reads - tags_before == 1024 && visible_pixels > 0 && shaded_winners-samples_before == visible_pixels &&
                 reads-reads_before == 1 && pixels[1][1] == 16'h07e0);
         overlap_test = 0;
     endtask

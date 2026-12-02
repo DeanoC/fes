@@ -3,7 +3,8 @@
 module fes_holly_triangle (
     input  logic clk, reset,
     input  logic tri_valid, skip_depth,
-    output logic [9:0] next_pixel,
+    input logic [9:0] span_first,
+    input logic [4:0] span_last_x,
     output logic tri_ready,
     input  logic signed [2:0][25:0] tri_x, tri_y,
     input  logic [2:0][31:0] tri_depth,
@@ -56,7 +57,10 @@ module fes_holly_triangle (
     assign tri_ready = state == IDLE && !reset;
     assign fragment_valid = state == WALK && (&covered) && !reset;
     assign advance = state == WALK && (!fragment_valid || fragment_ready);
-    assign next_pixel = {fragment_y, fragment_x} + 10'(advance);
+    logic [9:0] first_pixel;
+    logic [4:0] last_x;
+    wire signed [26:0] center_x = $signed({8'b0,first_pixel[4:0],1'b1,13'b0});
+    wire signed [26:0] center_y = $signed({8'b0,first_pixel[9:5],1'b1,13'b0});
     assign new_row = &fragment_x;
     assign next_row_depth = depth_row + depth_dy;
     // Q12 coefficients each truncate toward zero. Saturate after interpolation.
@@ -79,8 +83,8 @@ module fes_holly_triangle (
             if (state == EDGE_DELTA) begin
                 dx[i] <= 27'($signed(vx[NEXT])) - 27'($signed(vx[i]));
                 dy[i] <= 27'($signed(vy[NEXT])) - 27'($signed(vy[i]));
-                ox[i] <= 27'sd8192 - 27'($signed(vx[i]));
-                oy[i] <= 27'sd8192 - 27'($signed(vy[i]));
+                ox[i] <= center_x - 27'($signed(vx[i]));
+                oy[i] <= center_y - 27'($signed(vy[i]));
             end
             if (state == EDGE_PRODUCTS) begin
                 products_x[i] <= dx[i] * oy[i];
@@ -172,6 +176,8 @@ module fes_holly_triangle (
         end else begin
             case (state)
                 IDLE: if (tri_valid) begin
+                    first_pixel <= span_first;
+                    last_x <= span_last_x;
                     vx <= tri_x;
                     vy <= tri_y;
                     vz <= tri_depth;
@@ -182,8 +188,7 @@ module fes_holly_triangle (
                 EDGE_COEFFICIENTS: state <= ORIENT;
                 ORIENT: begin
                     coefficient <= 0;
-                    fragment_x <= 0;
-                    fragment_y <= 0;
+                    {fragment_y,fragment_x} <= first_pixel;
                     state <= (area > -64 && area < 64) ? IDLE : DEPTH_PRODUCTS;
                 end
                 DEPTH_PRODUCTS: state <= skip_depth ? WALK : DEPTH_SUM;
@@ -197,7 +202,8 @@ module fes_holly_triangle (
                 end
                 WALK: if (advance) begin
                     fragment_x <= fragment_x + 1'b1;
-                    if (new_row) begin
+                    if (skip_depth && fragment_x == last_x) state <= IDLE;
+                    else if (new_row) begin
                         fragment_y <= fragment_y + 1'b1;
                         if (&fragment_y)
                             state <= IDLE;

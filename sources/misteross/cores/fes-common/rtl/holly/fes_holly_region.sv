@@ -12,7 +12,12 @@ module fes_holly_region (
     input logic [31:0] rdata,
     output logic clear_tile, draw, write_tile, done, fault,
     output logic visibility, resolve,
-    output logic [23:0] primitive_tag,
+    output logic [26:0] primitive_tag,
+    input logic raster_idle,
+    output logic tag_read,
+    output logic [9:0] tag_address, span_first,
+    output logic [4:0] span_last_x,
+    input logic [27:0] tag_data,
     input logic accepted,
     output logic [5:0] tile_x, tile_y,
     output logic [268:0] triangle,
@@ -25,7 +30,7 @@ module fes_holly_region (
     import fes_holly_coords::*;
     typedef enum logic [4:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
         HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED, BG_HEADER, BG_COLOR, BG_FIRST, BG_SECOND,
-        SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_DISPATCH, SORT_VERTEX} state_t;
+        SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_DISPATCH, SORT_VERTEX, TAG_START, TAG_SCAN, TAG_FLUSH, TAG_LOAD} state_t;
     state_t state;
     logic [22:0] region_ptr, object_ptr, block_ptr, word_ptr;
     logic [22:0] origin;
@@ -96,12 +101,18 @@ module fes_holly_region (
     logic [2:0][23:0] offsets;
     assign offset_rgb = isp[24] && skip == 4 ? offsets : '0;
     assign argb = bg ? {bg_colors[2], (second ? bg_colors[2] : bg_colors[1])} : colors[2:1];
-    logic opaque_replay, saw_opaque;
-    // Identify the OPB entry and triangle in its strip. The same primitive
-    // has the same tag when the list is traversed for color resolve.
-    assign primitive_tag = {object_ptr[22:2], tri_index};
-    assign visibility = state == DRAW && list_word == 1 && !opaque_replay;
-    assign resolve = state == DRAW && list_word == 1 && opaque_replay;
+    logic resolving, saw_opaque;
+    // Each winner carries its parameter-block address, vertex stride and strip index.
+    assign primitive_tag = {block_ptr[22:2], skip, tri_index};
+    logic [9:0] scan_pixel, run_first;
+    logic [27:0] run_owner;
+    logic [26:0] requested, cached;
+    logic exhausted, cached_valid;
+    wire boundary = tag_data != run_owner || scan_pixel[4:0] == 0;
+    assign tag_read = (state == TAG_START && raster_idle) || (state == TAG_SCAN && !(&scan_pixel));
+    assign tag_address = state == TAG_START ? 10'd0 : scan_pixel + 1'b1;
+    assign visibility = state == DRAW && list_word == 1 && !resolving;
+    assign resolve = state == DRAW && list_word == 1 && resolving;
     assign clear_tile = state == CLEAR;
     assign draw = state == DRAW || bg;
     assign write_tile = state == WRITEOUT;
@@ -157,7 +168,7 @@ module fes_holly_region (
                 tile_y <= rdata[13:8];
                 last_region <= rdata[31];
                 no_writeout <= rdata[28];
-                opaque_replay <= 0;
+                resolving <= 0;
                 saw_opaque <= 0;
                 list_word <= 1;
                 state <= rdata[30] ? POINTER : CLEAR;
@@ -190,7 +201,7 @@ module fes_holly_region (
                 endcase
                 word_ptr <= word_ptr + 4;
                 header_word <= header_word + 1'b1;
-                if (header_word == 2) state <= drawing_sorted ? SORT_VERTEX : SELECT_TRI;
+                if (header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
             end
             SELECT_TRI: if (mask_bits == 0) state <= OBJECT;
             else if (!mask_bits[5]) begin
@@ -288,19 +299,64 @@ module fes_holly_region (
                 end else field_index <= field_index + 1'b1;
             end
             DRAW: if (accepted) begin
-                if (visibility) saw_opaque <= 1;
-                mask_bits <= mask_bits << 1;
-                tri_index <= tri_index + 1'b1;
-                state <= drawing_sorted ? SORT_DISPATCH : SELECT_TRI;
+                if (resolving) state <= exhausted ? TAG_FLUSH : TAG_SCAN;
+                else begin
+                    if (visibility) saw_opaque <= 1;
+                    mask_bits <= mask_bits << 1;
+                    tri_index <= tri_index + 1'b1;
+                    state <= drawing_sorted ? SORT_DISPATCH : SELECT_TRI;
+                end
             end
-            NEXT_LIST: if (list_word == 1 && saw_opaque && !opaque_replay) begin
-                opaque_replay <= 1;
-                state <= POINTER;
+            NEXT_LIST: if (list_word == 1 && saw_opaque && !resolving) begin
+                resolving <= 1;
+                state <= TAG_START;
             end else if (list_word == (six ? 5 : 4))
                 state <= no_writeout ? NEXT_REGION : WRITEOUT;
             else begin
+                resolving <= 0;
                 list_word <= list_word + 1'b1;
                 state <= POINTER;
+            end
+            TAG_START: if (raster_idle) begin
+                scan_pixel <= 0;
+                run_owner <= 0;
+                cached_valid <= 0;
+                exhausted <= 0;
+                state <= TAG_SCAN;
+            end
+            // Look one owner ahead. The synchronous read port holds its result
+            // while the preceding span fetches parameters or waits for shading.
+            TAG_SCAN: begin
+                scan_pixel <= scan_pixel + 1'b1;
+                exhausted <= &scan_pixel;
+                if (&scan_pixel) state <= TAG_FLUSH;
+                if (boundary) begin
+                    run_first <= scan_pixel;
+                    run_owner <= tag_data;
+                    if (run_owner[27]) begin
+                        requested <= run_owner[26:0];
+                        span_first <= run_first;
+                        span_last_x <= scan_pixel[4:0] - 1'b1;
+                        state <= TAG_LOAD;
+                    end
+                end
+            end
+            TAG_FLUSH: if (run_owner[27]) begin
+                span_first <= run_first;
+                span_last_x <= 31;
+                requested <= run_owner[26:0];
+                run_owner <= 0;
+                state <= TAG_LOAD;
+            end else state <= NEXT_LIST;
+            TAG_LOAD: if (cached_valid && cached == requested) state <= DRAW;
+            else begin
+                {block_ptr[22:2],skip,tri_index} <= requested;
+                block_ptr[1:0] <= 0;
+                word_ptr <= {requested[26:6],2'b00};
+                header_word <= 0;
+                cached <= requested;
+                cached_valid <= 1;
+                state <= HEADER;
             end
             WRITEOUT: if (accepted) state <= NEXT_REGION;
             NEXT_REGION: begin

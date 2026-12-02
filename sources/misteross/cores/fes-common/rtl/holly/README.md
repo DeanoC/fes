@@ -24,11 +24,13 @@ tile. Depth setup uses a shared iterative divider with 12 fractional bits.
 The walker adds the edge and depth increments per sample and waits for
 the tile buffer before issuing another covered fragment.
 
-In the integrated renderer each opaque tile list runs in two passes. The
-first pass depth-tests covered fragments and stores the winning OPB entry
-and strip triangle in a 1,024-entry M20K tag buffer. Resolve walks the
-same list, reconstructs the edge weights at each pixel and sends only the
-tagged winner to the shader. It skips depth-plane setup on this pass.
+Visibility depth-tests covered fragments and stores the winning parameter-block
+address, vertex stride and triangle index in a 1,024-entry M20K tag buffer.
+Opaque resolve reads the tags in tile-row order. Each contiguous run of
+matching valid tags becomes a shading span. The region reader reuses the last
+decoded primitive across spans and fetches its replacement directly from VRAM.
+The walker sets up edge weights at the first pixel center of each span and
+stops at its last pixel. Resolve preserves the depth from visibility.
 The resolved color and depth remain in the tile for translucent blending
 before framebuffer writeout.
 
@@ -132,16 +134,21 @@ Phases 0, 1 and 2 are visibility, opaque resolve and forward rendering.
 The monitor counts a walker advance once even if the sampler backpressures
 the fragment. The bounding box includes pixel centers at the vertex extrema.
 
+The triangle-order baseline at `ec3e19ec4` measured the following.
+
 | Captured pose | Tiles with resolve work | Positions per pass | Inside box per pass | Covered per pass | Winners shaded | RGB565 pixels differing from Flycast llvmpipe |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 110 | 538,624 | 345,616 | 168,200 | 84,100 | 0 |
 | 2 | 110 | 500,736 | 348,741 | 167,884 | 83,942 | 3 |
 | 120 | 169 | 782,336 | 622,256 | 175,700 | 87,850 | 4 |
 
-Each scene submitted 12 triangles. Both opaque passes visited the same
-positions. A winner-tag scan over just the active tiles would read 112,640,
-112,640 and 173,056 entries respectively. Those counts exclude material lookup
-and interpolation, which the triangle walk currently supplies.
+The same 120 Flycast cube packet streams replayed through both RTL versions
+produced byte-identical 640×480 RGB565 images. Total frame-replay cycles fell
+from 420,914,240 to 365,776,183 (13.10%). These cycles include the replay
+driver's synthetic memory backpressure. For poses 1, 2 and 120, tile-order
+resolve read 112,640, 112,640 and 173,056 tags and shaded 84,100, 83,942 and
+87,850 winning pixels. Parameter fetches during resolve consumed 14,049,
+13,860 and 40,278 32-bit words on the same poses.
 
 On Powerboat, Flycast booted the kit cube GDI with the retail BIOS and software
 OpenGL. After the payload signature appeared at guest address 0x8c010000,

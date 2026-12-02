@@ -5,9 +5,10 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     output logic               cmd_ready,
     input  logic [1:0]         cmd_op,
     input  logic               visibility,
-    input  logic [23:0]        primitive_tag,
-    input  logic [9:0]         next_pixel,
-    output logic               winner,
+    input  logic [26:0]        primitive_tag,
+    input logic tag_read,
+    input logic [9:0] tag_address,
+    output logic [27:0] tag_data,
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
     input  logic [31:0]        cmd_depth,
@@ -66,15 +67,14 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     end
 
     if (BLENDING) begin : alpha_blending
-        (* ramstyle = "M20K, no_rw_check" *) logic [24:0] owners [1024];
-        logic [24:0] owner;
-        logic [23:0] write_tag;
+        (* ramstyle = "M20K, no_rw_check" *) logic [27:0] owners [1024];
+
+        logic [26:0] write_tag;
         always_ff @(posedge clk) begin
-            owner <= owners[next_pixel];
+            if (tag_read) tag_data <= owners[tag_address];
             if (accepted) write_tag <= primitive_tag;
             if (write_enable) owners[address] <= {fast_pending && fast_visibility, write_tag};
         end
-        assign winner = owner == {1'b1, primitive_tag};
         logic [31:0] source_argb, blended;
         logic [8:0] source_factor, destination_factor;
         // Top-down framebuffer coordinates. A tile spans eight whole dither periods.
@@ -112,8 +112,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
         end
     end else begin : opaque_only
         logic unused;
-        assign winner = 0;
-        assign unused = &{1'b0, next_pixel, primitive_tag, cmd_blend, cmd_argb, dither};
+        assign tag_data = 0;
+        assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, dither};
         assign pixel_color = tile_read[15:0];
         assign write_color = color;
         assign blend = 0;
