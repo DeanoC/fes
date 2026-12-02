@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Boot the P5 on the DE25 AT machine and DDR window in host simulation."""
 import argparse
+import hashlib
+import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -40,27 +43,65 @@ def sources(output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--disk', type=Path, help='read-only partitioned DOS image, defaults to the locked FreeDOS disk')
+    parser.add_argument('--quake-bench', action='store_true', help='build the PCP5 Quake full-disk testbench')
     parser.add_argument('--build-only', action='store_true')
     parser.add_argument('--download', action='store_true', help='provision the locked firmware/disk if missing')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--clock', choices=clocks.PROFILES, default=clocks.DEFAULT_PROFILE, help='machine PLL and AT device rates')
     args = parser.parse_args()
+    if args.quake_bench and (not args.build_only or args.clock != 'bringup'):
+        parser.error('--quake-bench requires --build-only --clock bringup')
     sim.OUTPUT = ROOT / 'build/sim/fes-pcp5'
     rom = ROOT / 'build/firmware/pc386/pc386-rom.hex'
     if not rom.exists():
         sim.firmware.write_rom_hex(sim.firmware.images(args.download,args.jobs))
     build.sealer.check_rom(ROOT)
-    selected = sources(sim.OUTPUT/'machine-src/rtl')
+    name = 'quake-machine' if args.quake_bench else 'machine'
+    selected = sources(sim.OUTPUT/(name+'-src')/'rtl')
     with clocks.select(build, args.clock) as selected_clock:
         parameters = {**build.machine_parameters('486dx'), 'ROM_HEX': f'"{rom}"', 'I486': "1'b1"}
     # Empty optional debug outputs are intentional on this simulation top.
     verilator = os.environ.get('VERILATOR', 'verilator')
     board_lint = (str(CORE/'sim/at_board_5054.vlt'),) if sim.verilator_supports_procassinit(verilator) else ()
-    sim.verilate(verilator, 'machine', 'pc386_de25_sim', selected,
+    bench_flags = f'-DFES_PC386_DE25 -DFES_PCP5_QUAKE -I{CORE}/sim' if args.quake_bench else '-DFES_PC386_DE25'
+    if args.quake_bench:
+        selected = (*selected, CORE/'sim/quake_pc_probe.sv')
+        # Freeze the paths the compiler actually reads, including the generated
+        # lean motherboard. An independently rebuilt game run can compare bytes.
+        def sha(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        include_dirs = (sim.COMMON/'generated', sim.COMMON/'vendor/kf8259', sim.COMMON/'vendor/kf8253',
+                        board.HERE/'generated')
+        dependencies = set(selected)
+        todo = list(selected)
+        while todo:
+            source = todo.pop()
+            for include_name in re.findall(rb'(?m)^\s*`include\s+"([^"]+)"', source.read_bytes()):
+                path = next((folder/os.fsdecode(include_name) for folder in (source.parent,*include_dirs)
+                             if (folder/os.fsdecode(include_name)).is_file()), None)
+                if path is None:
+                    raise ValueError(f'unresolved Verilator include {include_name!r} in {source}')
+                if path not in dependencies:
+                    dependencies.add(path)
+                    todo.append(path)
+        inputs = [*sorted(dependencies), CORE/'sim/quake_system.inc', sim.CORE/'sim/system_tb.cpp',
+                  sim.CORE/'sim/pc386_ddr_model.h', rom, Path(__file__)]
+        digests = {p.name: sha(p) for p in inputs}
+        if len(digests)!=len(inputs):
+            raise ValueError('ambiguous source basename in Quake build receipt')
+    sim.verilate(verilator, name, 'pc386_de25_sim', selected,
                  sim.CORE/'sim/system_tb.cpp', [], args.jobs, parameters,
                  include=(board.HERE/'generated',),
                  flags=(*board_lint, '-Wno-TIMESCALEMOD', '-Wno-PINCONNECTEMPTY', '--prefix','Vpc386_system',
-                        '-CFLAGS','-DFES_PC386_DE25'), defines=('FES_PC386_DE25',))
+                        '-CFLAGS',bench_flags), defines=('FES_PC386_DE25',))
+    if args.quake_bench:
+        binary = sim.OUTPUT/name/'obj/Vpc386_system'
+        if any(sha(p) != digests[p.name] for p in inputs):
+            raise RuntimeError('Quake motherboard input changed during compilation')
+        receipt = {'model': 'pcp5', 'clock_profile': args.clock, 'clock_hz': selected_clock['hz'],
+                   'binary_sha256': sha(binary), 'source_sha256': digests, 'parameters': parameters,
+                   'verilator': subprocess.check_output([verilator, '--version'], text=True).strip()}
+        (sim.OUTPUT/name/'quake-build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     if args.build_only:
         return 0
     disk = args.disk.resolve() if args.disk else sim.freedos.image(args.download,args.jobs)

@@ -1,0 +1,145 @@
+{
+  "fixture": {
+    "base_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+    "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "system_disk_sha256": "ebe980026a3fe6fd771a4a3303c9de052248b149dd82b0f4189623f4579a8b7e",
+    "kernel_source_disk_sha256": "ebe980026a3fe6fd771a4a3303c9de052248b149dd82b0f4189623f4579a8b7e",
+    "kernel_bytes": 68386,
+    "kernel_sha256": "a356b365ab069b692aeb2360718d8b3a802c994e23e7e63ea282c12a2c916302",
+    "dpmi_host": "CWSDPR0",
+    "dpmi_sha256": "f94bf7a4ecb9748a12b9e12ff43deb182116000ef116590638841332214ae1a4",
+    "guest": {
+      "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+      "mode0_cfg_sha256": "21749242ed4ce16260ae563eef471c1cc735cc5a71832b0956bbaf6a16fead49",
+      "pak0_sha256": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af",
+      "demo1_sha256": "893e5279e3a84fed0416a1101dfc2b6bca1ebd28787323daa8e22cefe54883c1"
+    },
+    "autoexec_sha256": "5991417dceb5e01f3be54690c05d8d6166dd6b5964d89ed059f81e62317a036c",
+    "marker_sha256": "edc05ad2215bc3f6239c84ddd8a00076464366c4bb6876923884bdd1ff127529",
+    "clock_hz": 61437908,
+    "geometry": [
+      65,
+      16,
+      63
+    ],
+    "dos_config_sha256": "e06684cc23e224a9e223667d1eb2bf4f856d6bbc9e2ead94f6fdafb234ab5cee"
+  },
+  "qemu": {
+    "classification": "QEMU host reference",
+    "hardware_acceptance": false,
+    "fpga_fps": null,
+    "guest": {
+      "frames": 969,
+      "seconds": 18.8,
+      "fps": 51.7,
+      "mode": "320x200",
+      "sound": "SB2 DMA1 11025 Hz"
+    },
+    "gate_count": 971,
+    "message_count": 975,
+    "audio": {
+      "rate_hz": 44100,
+      "channels": 2,
+      "sample_frames": 1220892,
+      "frame_gate_wav_offsets": [
+        1421312,
+        4640768
+      ],
+      "trimmed_100ms_windows": 162,
+      "loud_windows": 158
+    },
+    "sha256": {
+      "qemu-system-i386": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+      "bios.bin": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4",
+      "vgabios-stdvga.bin": "8522568e32a33b2f5649109260fec70b0b2cd0d80a6216ac7af6a1041c102e02",
+      "qemu-plugin.h": "ceca12f3ba448340b38223617b1c66d7b92e0e0d78687d1e108c42287542836e",
+      "quake_frame_trace.c": "46e086b315cd4ede7c9620969c1a6423693d913c5e00147090ecc0541aa39d4a",
+      "frames.so": "735b91fa3145f34f1d4081c63d1e4c8ef5fa62a980768e3fbb8a7ecbd19d2678",
+      "boot.img": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "fixture.json": "aeef593b2143faa5dbf9a7497dd831d049562b05e1c7f0acbbcb4822adafeece",
+      "frames.txt": "80e964ce2e13a183cdf291c0c7ad0bc4b59e999acc7de8b73ab9e7d166823841",
+      "guest.regs": "5f5ff11b5f9b349fbd602e168cca35adc33b7cccf93a3042bb24446e6d7dce54",
+      "bda.txt": "7c7a6bdf4c7fb2d74cb4c0994719ca1d76a0aaca04268d4c6e088e768b857e69",
+      "score.ppm": "464885961713bde5b5004306ec99605b2d991ce370341cf9b0995f9d762d6dca",
+      "audio.wav": "d6e6c43699a634ce2d86e2bde54dfd47a6547f41678ce6f87230f93d544b3b58",
+      "qconsole.log": "345b2b421a478ce0fa40d18acde4f0bf9f476ca7038db7b32847c08508a9ded2",
+      "saved.img": "b8c8e385c89d28f552fa4876aff898a6537fdba279bd4fd3ab269cc72dd05557",
+      "command.json": "d9a111f81b8fc338c8c60d16ffc6af3e7246ec70b3e8b02a5ac69e4f84806e74"
+    },
+    "guest_registers": {
+      "CS": "00a4",
+      "CS_base": "10000000",
+      "CS_limit": "00efffff",
+      "CPL": 0,
+      "IOPL": 3,
+      "DS_ES_SS": "00ac base 10000000 limit ffffffff",
+      "FS_GS": "00cc base 00000000 limit 00ffffff",
+      "CR0": "e0000011",
+      "CR3": "00036000",
+      "CR4": "00000010",
+      "A20": true
+    },
+    "expected_dos_markers": [
+      "DOS",
+      "DPMI",
+      "EXIT"
+    ],
+    "game_frame_ordinals": [
+      0,
+      970
+    ],
+    "bios_video_mode_at_0449": "13",
+    "inputs_manifest_sha256": "cc9a0106747d7decccbe2ebce1bd5a63b4ebe292e907fd5515eb2f98f418e67c"
+  },
+  "p5_rtl": [
+    {
+      "fixture": "Games configuration and locked FreeDOS kernel",
+      "cpu_revision": null,
+      "boot_sha256": "0ad885899b820aa61a167b782d98a027f9829f22e3b8513e975e298ad8fb384d",
+      "binary_sha256": "faace49369e597d354936b1f52a31eab4bfd3d75442e70e773046be9201ef81b",
+      "build_receipt_sha256": "4e7dd5344fe8967e9317d420c71202190fe3a508a101c9f609d0631e33a53ea6",
+      "log_sha256": "3ae71770737aa1fc0ede364be36550a78c20d1fadfd7c55ab56db60db2815544",
+      "guest_markers": [],
+      "cs": "0295",
+      "eip": "0000018b",
+      "retired": 56448728,
+      "end": "END stopped cycles=291427072 seconds=4.743",
+      "raw_stop": null
+    },
+    {
+      "fixture": "simple FreeDOS kernel and original startup FILES=20",
+      "cpu_revision": null,
+      "boot_sha256": "8c144aabe55f8b73cb5dde3393f83f397468d4fa4df842f1bbe07cb35693b14d",
+      "binary_sha256": "faace49369e597d354936b1f52a31eab4bfd3d75442e70e773046be9201ef81b",
+      "build_receipt_sha256": "4e7dd5344fe8967e9317d420c71202190fe3a508a101c9f609d0631e33a53ea6",
+      "log_sha256": "2eef3e98b32253a136f69b52d4e69273585407d6ddeb51798b206771e422b4ab",
+      "guest_markers": [],
+      "cs": "05fb",
+      "eip": "00008391",
+      "retired": 30284376,
+      "end": "END stopped cycles=160819520 seconds=2.618",
+      "raw_stop": null
+    },
+    {
+      "fixture": "simple FreeDOS, FILES=20, CWSDPR0",
+      "cpu_revision": "7e558e2e3a476e89b93d08b5669dab77a7c8e030",
+      "boot_sha256": "81379096bd6c95397b9abb7b59ad8caa368637de1b767ee618bf31cec23068d6",
+      "binary_sha256": "38e3d2b6e967a7b908647ea45752c76016ed55a885c5e603893534179a92c8d2",
+      "build_receipt_sha256": "28a1882ce76568c0a8582c56fec4d92d0776811d966424bbd1eb31b77039a4f4",
+      "log_sha256": "4bd8ec63b6209f28a9c28c1f865cb3bc80fcdc6feb62ca95535e60972df59e79",
+      "guest_markers": [
+        "DOS"
+      ],
+      "cs": "2146",
+      "eip": "00002a32",
+      "retired": 29254090,
+      "end": "END stopped cycles=162556192 seconds=2.646",
+      "raw_stop": {
+        "physical_hex": "23e92",
+        "bytes_hex": "660fbbf06650669d669c66586633c366"
+      }
+    }
+  ],
+  "p5_frame_rate": null,
+  "hardware_acceptance": false
+}

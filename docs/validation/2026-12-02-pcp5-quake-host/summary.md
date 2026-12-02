@@ -1,0 +1,38 @@
+# P5 original DOS Quake disk benchmark
+
+The 61,437,908 Hz P5 motherboard test starts at reset with an ATA disk and its BIOS option ROM. An immutable copy of the original DOS game, demo and Sound Blaster configuration boots through the guest command processor and its DPMI host. Each simulation uses a fresh private writable disk and the recorded DDR wait-state seed. The [receipt](receipt.json) records the software identities and observed guest boundaries.
+
+| Evidence | Result |
+| --- | --- |
+| QEMU Pentium, ISA VGA, Sound Blaster 2, locked simple FreeDOS disk and shipped ring-0 DPMI host | 969 frames in 18.8 seconds, 51.7 **host-reference FPS**. BIOS video mode 13h, 320×200, DMA1 at 11,025 Hz. |
+| Game-frame provenance | Four sign-on messages followed by 971 alternating timedemo gates and successful reads. The original frame counter ran from 0 to 970. Quake reported 969 scored frames. |
+| Measured reference audio | 158 of 162 interior 100 ms windows met RMS 450 in the stereo 44,100 Hz QEMU WAV. The check excluded one second of mixer buffering at both ends of the original frame-gate interval. |
+| P5 whole-board RTL, revision 7e558e2e | Executed FreeCOM and entered the original CWSDPR0 installer. Stopped at 2146:2A32 after 29,254,090 retirements, at `66 0F BB F0` (BTC EAX,ESI). |
+| P5 performance and hardware | A full P5 timedemo and a J8G measurement are pending. |
+
+The original DOSBench disk ships CWSDPMI r1 next to Quake. CWSDPR0.EXE comes from the original DOSBench `MARKS/MTRRLFBE` distribution. Both private startup variants invoke the selected host with `-p -s-`. In the ring-0 reference Quake ran at CPL 0, IOPL 3, CS base 10000000h, CR0 E0000011h, CR3 00036000h and CR4 10h. Paging, nonzero segment bases and the Pentium page-size extension are active. The [standard CWSDPMI reference](../2026-12-02-pcp5-boot-reference/receipt.json) records CPL 3. A separate ring-0 console-triggered reference scored 95.8 QEMU FPS with an empty audio capture. Its score establishes launch compatibility only.
+
+The DOSBench kernel is 46,256 bytes. The simple FreeDOS control supplies a 68,386-byte kernel, its command processor and a short FDCONFIG. At its original `FILES=20`, Quake initialized ISA VGA and SB2 but reported failures opening MODE0.CFG and demo1. Raising only the private handle table to `FILES=30` completed the same original game, confirmed by a separate control at 969 frames in 29.3 seconds. The fixture builder records the resulting configuration digest. Alternative arms keep the DOSBench Games menu with the measured FreeDOS kernel or retain the entire original DOSBench boot stack.
+
+## Reproduce
+
+Run from a pinned FES checkout. The benchmark requires the locally provisioned licensed DOSBench media, mtools, Verilator, the locked PC firmware and Tesseract. The reference additionally uses the recorded QEMU 10 executable and matching plugin header, glib development files, and the pinned BIOS binaries.
+
+```sh
+sim=sources/misteross/cores/fes-pcp5/sim
+python3 "$sim/quake_disk.py" "$DOSBENCH_IMG" "$RUN/fixture" \
+  --boot-base "$FREEDOS_IMG" --ring0 "$DOSBENCH_TREE/MARKS/MTRRLFBE/CWSDPR0.EXE"
+python3 "$sim/at_system.py" --clock bringup --quake-bench --build-only --jobs 4
+python3 "$sim/quake_run.py" "$RUN/fixture" "$RUN/rtl" --seed 0 --limit-seconds 300
+python3 "$sim/quake_qemu.py" "$RUN/fixture" "$RUN/reference" \
+  --qemu "$QEMU" --header-dir "$QEMU_HEADERS" --rom-dir "$ROMS"
+python3 "$sim/test_quake_run.py"
+```
+
+Omit `--ring0` to select the game's original CWSDPMI. Replace `--boot-base` with `--kernel-disk` to retain the Games driver configuration, or omit both options to retain its kernel and full boot stack. Repeat from the same SHA-256-identified `fixture/boot.img`, seed and model build for deterministic RTL replay. Each run directory contains the actual invocation, guest-written disk, extracted QCONSOLE.LOG, machine log and result. The QEMU runner supports `--readback` against the retained output. The actual control registers, paging, segment and mode values can be inspected in its `guest.regs` and `bda.txt`.
+
+## What counts
+
+The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
+
+The RTL runner requires that complete measured sequence, one 969-frame score from the guest FAT file, a positive DPMI entry and return to DOS, mode 13h throughout sampled windows, guest SB2 and DMA1 detection and at least three loud 4,800-sample windows with active DSP DMA during the game. The elapsed board clocks from the first frame gate through score observation conservatively bound the timedemo. A run meeting 20 FPS must satisfy both this upper bound and the unrounded interval permitted by the printed tenths. One host-simulation run can report its own performance only. Two independent sound-on hardware runs and a muted comparison remain the board qualification gate.
