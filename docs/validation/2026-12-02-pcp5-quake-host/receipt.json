@@ -848,7 +848,7 @@
       "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
       "binary_sha256": "9547bc93f0f31b0bcc13ea6d5ef5e75e2f20fdf75025da44e95444ef93e2d421",
       "build_receipt_sha256": "3da2ddbc38706f20db0fb85d23071f53a69870c93088e566d7d9d50695ca90f9",
-      "machine_log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "machine_log_sha256": "a9310f54e48b238c3bd7e4b46667591609d9bb530b4107f6d17935bd61e9cb54",
       "result_sha256": "146d99dac2496eea32209354f91edd39be3a1f839e92b340baa02ac345504196",
       "guest_markers": [
         "DOS",
@@ -869,7 +869,72 @@
       },
       "original_quake_exe_file_offset": "00050db4",
       "instruction": "CALL EAX, original client constructor loop",
-      "rtl_fps": null
+      "rtl_fps": null,
+      "qconsole_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "7aed75268423eba9e0e50c9a98dc558123b1196a",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "e1d09c9639fd814f708638c7da77ab24f18187faabbb650b7f97931d1fff0d2f",
+      "build_receipt_sha256": "4543ac0357b937555302a8341fe07ce56e700c0b5c31f7d1c1987c6d3bf6ddfa",
+      "machine_log_sha256": "554c02aad4cb6bc27fca37faa7a49b8b82a1a3060d1bdb4fe1853815ed38ed08",
+      "qconsole_sha256": "ea373313f1010257ab08dc6ad41e66e4b307c357eec9053cbd5686823df8688c",
+      "result_sha256": "42664e87df476a0913d052734dc13babd2921298de6ef1d88f663cd26d89c81a",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "retired": 229568398,
+      "last_vector": "07",
+      "end": "END stopped cycles=2253969312 seconds=36.687",
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "0003bd78",
+        "linear": "1003bd78",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "df7c240cd96c24188b7c240c8b500c8d"
+      },
+      "original_quake_exe_file_offset": "0003b578",
+      "instruction": "FISTP qword [ESP+0Ch] (DF 7C 24 0C)",
+      "rtl_fps": null,
+      "demo_anchors": [
+        {
+          "kind": "message",
+          "board_clock": 1937946249,
+          "edx": 0
+        },
+        {
+          "kind": "message",
+          "board_clock": 2251922880,
+          "edx": 3434
+        },
+        {
+          "kind": "message",
+          "board_clock": 2253165078,
+          "edx": 3838
+        },
+        {
+          "kind": "message",
+          "board_clock": 2253399818,
+          "edx": 597
+        },
+        {
+          "kind": "gate",
+          "board_clock": 2253413560,
+          "edx": 0
+        },
+        {
+          "kind": "message",
+          "board_clock": 2253415998,
+          "edx": 0
+        }
+      ],
+      "vga_raster_sha256": "2cbfe51460ff23eaff63dfc0b5a76a39b751ddbd7ed33d6dc7ca0d477c88e63b",
+      "timedemo_gate_read_pairs_observed": 1
     }
   ],
   "p5_frame_rate": null,
@@ -1455,5 +1520,47 @@
     "retired": 40810157,
     "clocks": 307189540,
     "description": "Two distinct native P5 motherboard binaries started at reset and independently passed the bounded original startup memory walk, stopping the observation at the same poll in the second checksum loop before any game-frame marker."
+  },
+  "p5_demo_signon_checkpoint": {
+    "cpu_revisions": [
+      "7aed75268423eba9e0e50c9a98dc558123b1196a",
+      "0ff834ef839184adb4d7488f00d0b00cc6878f9f"
+    ],
+    "clock_hz": 61437908,
+    "seed": 0,
+    "fixture_boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "byte_identical_machine_log_prefix": {
+      "bytes": 20157,
+      "sha256": "bb127f121ed37e3a226a72bd5fc93a05b3426f06ac57f44f7de00fb3d6c40c0c",
+      "final_line": "QUAKE-ANCHOR message 1937946249 0"
+    },
+    "byte_identical_guest_fat_qconsole_prefix": {
+      "bytes": 442,
+      "sha256": "7871cf19556494c3fe5ba6998846b353894c2e086279f3b02b868e1179bf41b5",
+      "final_line": "Playing demo from demo1.dem."
+    },
+    "guest_video": [
+      320,
+      200
+    ],
+    "guest_sound": {
+      "device": "Sound Blaster 2",
+      "dma_channel": 1,
+      "sampling_rate_hz": 11025
+    },
+    "first_audible_startup_window": {
+      "clocks": [
+        1864697890,
+        1870840610
+      ],
+      "vga_modes_hex": [
+        "13",
+        "13"
+      ],
+      "samples": 4800,
+      "dma_transfers": 442,
+      "sum_squared_signed_pcm": 34407955281
+    },
+    "basis": "Independently observed at the first original CL_GetDemoMessage successful-read retirement. Startup audio precedes scored frames."
   }
 }
