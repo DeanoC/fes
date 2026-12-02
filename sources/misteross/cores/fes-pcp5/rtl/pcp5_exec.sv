@@ -13,6 +13,7 @@ module pcp5_exec (
     input logic [31:0] scalar_gpr_data, scalar_flags_data,
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
+    output logic [4:0] fetch_required,
     output logic [31:0] pc,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
@@ -61,6 +62,8 @@ module pcp5_exec (
     wire [31:0] fp_operand_low = fp_word == 0 ? mem_rdata : fp_low;
     wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_rdata[15:0],fp_middle} : {16'd0,mem_rdata};
     logic [1:0] uv_count, uv_reason;
+    logic [4:0] uv_fetch_required;
+    assign fetch_required = fp_head ? {1'b0,length} : uv_fetch_required;
     logic [31:0] uv_pc0;
     logic fp_fault, fp_retired;
     logic [31:0] fp_retired_pc;
@@ -111,7 +114,7 @@ module pcp5_exec (
         .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
         .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
         .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
-        .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .mem_ready(mem_ready && !fp_head), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,

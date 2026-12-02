@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MIT
+module gate32_tb;
+    logic clk = 0;
+    always #1 clk = ~clk;
+    logic reset = 1, start = 0, iret = 0, ready, done, fault, unsupported;
+    logic [7:0] vector = 8'h21;
+    logic software = 1, external_event = 0, push_error = 0;
+    logic [31:0] error_code = 32'h32408165;
+    logic [1:0] cpl = 0;
+    logic [31:0] eip = 32'h12345678, esp = 32'h8000, eflags = 32'h0001_4347;
+    logic [15:0] cs = 8;
+    logic [31:0] ss_base = 0, ss_limit = '1;
+    logic ss_big = 1, ss_expand_down = 0;
+    logic [31:0] idtr_base = 32'h2000, gdtr_base = 32'h1000, ldtr_base = 0, ldtr_limit = 0;
+    logic [15:0] idtr_limit = 'h7ff, gdtr_limit = 'h17;
+    logic ldtr_valid = 0;
+    logic [31:0] next_eip, next_esp, next_flags, next_cs_base, next_cs_limit;
+    logic [15:0] next_cs, next_cs_ar;
+    logic [4:0] fault_vector;
+    logic [31:0] fault_error;
+    logic mem_valid, mem_write, mem_user, mem_lock;
+    logic [31:0] mem_addr, mem_wdata, mem_rdata = 0;
+    logic [3:0] mem_be;
+    logic mem_ready = 0, mem_fault = 0;
+    logic [31:0] mem_fault_error = 0;
+    pcp5_gate32 gate(.*);
+
+    byte unsigned ram [0:65535];
+    function automatic logic [31:0] word_at(input logic [31:0] addr);
+        return {ram[addr+3],ram[addr+2],ram[addr+1],ram[addr]};
+    endfunction
+    task automatic put(input logic [31:0] addr, data);
+        for (int i=0;i<4;i++) ram[addr+i]=data[8*i+:8];
+    endtask
+    localparam logic [31:0] GATE = 32'h2108;
+    int writes;
+    task automatic perform();
+        assert (ready);
+        start = 1;
+        writes = 0;
+        @(negedge clk);
+        start = 0;
+        for (int cycle=0; cycle<120 && !done; cycle++) begin
+            if (mem_valid) begin
+                logic [31:0] held_address, held_data;
+                logic held_write;
+                assert (!mem_user && mem_addr < 32'hfffc)
+                    else $fatal(1,"bad bus request");
+                held_address = mem_addr;
+                held_data = mem_wdata;
+                held_write = mem_write;
+                @(negedge clk);
+                assert (mem_valid && mem_addr == held_address && mem_write == held_write &&
+                        (!held_write || mem_wdata == held_data))
+                    else $fatal(1,"lost held request");
+                mem_rdata = word_at(mem_addr);
+                if (mem_write && !mem_fault) begin
+                    for (int i=0;i<4;i++) if (mem_be[i]) ram[mem_addr+i]=mem_wdata[8*i+:8];
+                    writes++;
+                end
+                mem_ready = 1;
+                @(negedge clk);
+                mem_ready = 0;
+            end else @(negedge clk);
+        end
+        assert (done) else $fatal(1,"gate transaction timed out");
+    endtask
+
+    initial begin
+        repeat (2) @(negedge clk);
+        reset = 0;
+        @(negedge clk);
+        put(32'h1008,32'h0000ffff);
+        put(32'h100c,32'h00cf9a00); // present DPL0 32-bit code, A initially clear
+        put(GATE,32'h00085678);
+        put(GATE+4,32'h12348e00);
+        perform();
+        assert (!fault && !unsupported && next_eip == eip && next_cs == cs &&
+                next_esp == esp-12 && next_flags == (eflags & ~32'h34300) &&
+                writes == 4 && word_at('h7ff4) == eip && word_at('h7ff8) == {16'd0,cs} &&
+                word_at('h7ffc) == eflags && ram['h100d] == 8'h9b)
+            else $fatal(1,"wrong interrupt entry state or frame");
+        esp = next_esp;
+        eflags = next_flags;
+        iret = 1;
+        perform();
+        assert (!fault && !unsupported && writes == 0 && next_esp == 32'h8000 &&
+                next_flags == word_at('h7ffc) && next_eip == 32'h12345678 && next_cs == 8)
+            else $fatal(1,"wrong same-privilege IRETD result");
+        iret = 0;
+        esp = next_esp;
+        eflags = next_flags;
+        software = 0;
+        push_error = 1;
+        put(GATE+4,32'h12348f00);
+        perform();
+        assert (!fault && !unsupported && writes == 4 && next_esp == esp-16 &&
+                word_at('h7ff0) == error_code && next_flags == (eflags & ~32'h34100))
+            else $fatal(1,"wrong trap gate/error-code frame");
+        external_event = 1;
+        idtr_limit = 'h10f;
+        put(GATE+4,32'h12340e00);
+        perform();
+        assert (fault && fault_vector == 11 && fault_error == 'h10b && writes == 0)
+            else $fatal(1,"missing IDT #NP with EXT");
+        idtr_limit = 'h10e;
+        perform();
+        assert (fault && fault_vector == 13 && fault_error == 'h10b && writes == 0)
+            else $fatal(1,"IDT bounds fault");
+        idtr_limit = 'h7ff;
+        put(GATE+4,32'h12348e00);
+        put(32'h100c,32'h00409a00); // offset exceeds target limit
+        perform();
+        assert (fault && fault_vector == 13 && writes == 0 && ram['h100d] == 8'h9a)
+            else $fatal(1,"target limit fault updated A or made a frame: fault=%d vector=%d writes=%d A=%h",fault,fault_vector,writes,ram['h100d]);
+        $display("PASS same-privilege 32-bit protected-mode interrupt/trap gates and IRETD");
+        $finish;
+    end
+endmodule

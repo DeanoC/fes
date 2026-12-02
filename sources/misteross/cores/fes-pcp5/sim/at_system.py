@@ -31,7 +31,7 @@ def sources(output):
     guard = output / board.COMMON_GUARD.name
     guard.write_bytes(board.derive.retarget_window_guard(board.COMMON_GUARD.read_bytes())[0])
     shared = ROOT / 'cores/fes-common/rtl/i386'
-    packages = [shared/'fes_i386_pkg.sv', *(shared/f'fes_x87_{part}.sv' for part in ('pkg','fast','slow','core','round'))]
+    packages = [shared/'fes_i386_pkg.sv', shared/'fes_i386_tlb.sv', *(shared/f'fes_x87_{part}.sv' for part in ('pkg','fast','slow','core','round'))]
     motherboard = [swap.get(p,p) for p in sim.SYSTEM_RTL if p not in sim.CPU_RTL]
     return (*packages, *sorted((CORE/'rtl').glob('*.sv')), *motherboard, *board.DE25_RTL, guard)
 

@@ -22,14 +22,14 @@ module scalar_fetch_tb;
         return {line[27:17],line[16] && !a20m,line[15:0]};
     endfunction
     pcp5_fetch_window fetch (
-        .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),
+        .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_valid),.data_ready(mem_ready && mem_valid),
         .if_valid,.requested_line(requested),.if_ready,.if_data,.insn_bytes(bytes),.insn_count(count)
     );
     pcp5_system_exec cpu (
         .mem_lock(),
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.last_vector(),
-        .clk,.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.insn_bytes(bytes),.insn_count(count),
+        .clk,.protected_irq_enable(),.fetch_required(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.insn_bytes(bytes),.insn_count(count),
         .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_ready,.mem_fault(1'b0),
         .mem_rdata(32'h5678),.io_valid,.io_write,.io_port(port),.io_size(),.io_wdata(),.io_ready,.io_rdata(32'd0),
         .stopped,.flat_active(),.boundary(),.stop_reason(),.retire_count(retired),

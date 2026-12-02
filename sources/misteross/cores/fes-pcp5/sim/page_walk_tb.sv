@@ -2,7 +2,7 @@
 module page_walk_tb;
     logic clk = 0;
     always #1 clk = ~clk;
-    logic reset = 1, request = 0, request_ready;
+    logic reset = 1, request = 0, request_ready, busy;
     logic [31:0] linear = 32'h1003_8234;
     logic [19:0] directory = 20'h0007d;
     logic user_access, write_access, write_protect, page_size_extensions;

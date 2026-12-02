@@ -26,7 +26,7 @@ module pcp5_cached_exec (
     logic [31:0] data_addr, data_wdata, data_rdata;
     logic [3:0] data_be;
     pcp5_fetch_window fetch (
-        .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),
+        .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid,.data_ready,
         .if_valid,.requested_line,.if_ready,.if_data,
         .insn_bytes(window_bytes),.insn_count(window_count)
@@ -35,7 +35,7 @@ module pcp5_cached_exec (
         .clk,.reset,.pair_enable,.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
         .scalar_a(),.scalar_b(),.scalar_gpr_we(1'b0),.scalar_flags_we(1'b0),
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
-        .insn_bytes(window_bytes),.insn_count(window_count),
+        .insn_bytes(window_bytes),.insn_count(window_count),.fetch_required(),
         .pc,.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
@@ -57,6 +57,7 @@ module pcp5_fetch_window (
     input logic clk, reset,
     input logic [31:0] pc,
     input logic [27:0] head, ahead,
+    input logic head_valid, ahead_valid,
     input logic snoop, store_pulse, data_valid, data_ready,
     input logic [27:0] snoop_line, store_line,
     output logic if_valid,
@@ -71,11 +72,11 @@ module pcp5_fetch_window (
     logic [1:0] line_valid;
     wire bank = pc[4];
     wire ahead_bank = !bank;
-    wire have_head = line_valid[bank] && line_tag[bank] == head && !(snoop && snoop_line == head);
-    wire have_ahead = line_valid[!bank] && line_tag[!bank] == ahead && !(snoop && snoop_line == ahead);
+    wire have_head = head_valid && line_valid[bank] && line_tag[bank] == head && !(snoop && snoop_line == head);
+    wire have_ahead = ahead_valid && line_valid[!bank] && line_tag[!bank] == ahead && !(snoop && snoop_line == ahead);
     wire fetch_bank = have_head ? ahead_bank : bank;
     assign requested_line = have_head ? ahead : head;
-    assign if_valid = !have_head || !have_ahead;
+    assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
     wire [127:0] window_bytes = 128'(stream >> {pc[3:0],3'b000});
     wire [4:0] window_count = !have_head ? 5'd0 :
@@ -90,7 +91,7 @@ module pcp5_fetch_window (
             line_valid <= 0;
             locked <= 0;
         end else begin
-            if ((!have_head || !have_ahead) && if_ready) begin
+            if (if_valid && if_ready) begin
                 line_valid[fetch_bank] <= 1;
                 line_tag[fetch_bank] <= requested_line;
                 line_buf[fetch_bank] <= if_data;

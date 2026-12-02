@@ -39,18 +39,18 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     output logic [1:0] stop_reason, retire_count
 );
     logic [127:0] bytes;
-    logic [4:0] count;
-    logic fetch_mmio, cpu_valid, cpu_write, cpu_ready, exec_stopped;
+    logic [4:0] count, fetch_required;
+    logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_ready, exec_stopped;
     logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
     logic [3:0] cpu_be;
     logic [1:0] exec_reason;
-    logic boundary, cpu_inflight, access_wait, irq_shadow, interrupt_stop, inta_pending;
+    logic boundary, cpu_inflight, protected_irq_enable, access_wait, irq_shadow, interrupt_stop, inta_pending;
     // Capture a level at a free architectural boundary. Once acknowledged by
     // the PIC the level may drop before the motherboard returns its vector.
     wire irq_boundary = !hold && !reset && !cpu_reset && !fetch_mmio && !interrupt_stop &&
                         !inta_pending && intr && eflags[9] && !irq_shadow && boundary &&
                         !cpu_inflight && !access_wait;
-    wire protected_irq = irq_boundary && cr0[0];
+    wire protected_irq = irq_boundary && cr0[0] && !protected_irq_enable;
     assign inta_req = inta_pending && !reset && !cpu_reset;
     wire take_vector = inta_req && inta_ack;
     always_ff @(posedge clk) begin
@@ -59,30 +59,33 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
             inta_pending <= 0;
             access_wait <= 0;
         end else begin
-            if (irq_boundary && !cr0[0]) inta_pending <= 1;
+            if (irq_boundary && !protected_irq) inta_pending <= 1;
             if (take_vector) inta_pending <= 0;
             if (protected_irq && !exec_stopped) interrupt_stop <= 1;
             access_wait <= (io_valid && !io_ready) || (cpu_valid && !cpu_ready);
         end
     end
-    assign stopped = fetch_mmio || protected_irq || interrupt_stop || exec_stopped;
+    assign stopped = fetch_mmio || fetch_page_fault || protected_irq || interrupt_stop || exec_stopped;
     // A registered CPU fault retains its reason if an interrupt arrives on
     // the edge immediately after the fault. Keep live decode out of IRQ admission.
-    assign stop_reason = fetch_mmio ? 2'd1 : exec_stopped ? exec_reason :
+    assign stop_reason = fetch_mmio ? 2'd1 : fetch_page_fault ? 2'd2 : exec_stopped ? exec_reason :
                          protected_irq || interrupt_stop ? 2'd3 : exec_reason;
     logic mem_lock;
     pcp5_system_exec engine (
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.insn_bytes(bytes),
         .insn_count(interrupt_stop || irq_boundary || inta_pending ? 5'd0 : count),.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
-        .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),
-        .mem_ready(cpu_ready),.mem_fault(1'b0),.mem_rdata(cpu_rdata),
+        .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.fetch_required,
+        .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_rdata(cpu_rdata),
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
-        .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.last_vector,
+        .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.protected_irq_enable,.last_vector,
         .stopped(exec_stopped),.flat_active,.boundary,.stop_reason(exec_reason),.retire_count,
         .debug_reg,.debug_data,.eflags,.cs,.cr0
     );
     pcp5_at_memory #(.EMS(EMS)) memory (
         .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,.insn_bytes(bytes),.insn_count(count),
+        .paging(cr0[31]),.tlb_flush(1'b0),.fetch_user(cs[1:0]==3),.data_user(cs[1:0]==3),
+        .write_protect(cr0[16]),.page_size_extensions(1'b0),.directory(20'd0),.fetch_required,
+        .fetch_page_fault,.cpu_fault,.fault_linear(),.fault_code(),
         .fetch_mmio,.cpu_valid,.cpu_write,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_ready,.cpu_rdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,

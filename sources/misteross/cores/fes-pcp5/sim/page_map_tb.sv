@@ -8,7 +8,7 @@ module page_map_tb;
     logic fetch_user = 1, data_user = 1, data_write = 0;
     logic [1:0] fetch_hit, data_hit, fetch_denied, data_denied;
     logic [1:0][31:0] fetch_physical, data_physical;
-    logic walk_request = 0, walk_fetch, walk_ready, walk_response, walk_fault;
+    logic walk_request = 0, walk_fetch, walk_ready, walk_pending, walk_response, walk_fault;
     logic [31:0] walk_linear, fault_linear;
     logic [3:0] fault_code;
     logic mem_valid, mem_write, mem_ready = 0;

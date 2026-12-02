@@ -15,6 +15,7 @@ module pcp5_uv (
     output logic [31:0] pc,
     input wire [127:0] insn_bytes,
     input wire [4:0] insn_count,
+    output wire [4:0] fetch_required,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
@@ -451,6 +452,7 @@ module pcp5_uv (
     endfunction
 
     decoded_t u, v, memory_insn;
+    assign fetch_required = {1'b0,u.len};
     result_t ru, rv;
     logic issue, paired, memory_in_v;
     logic [2:0] ud, vd;

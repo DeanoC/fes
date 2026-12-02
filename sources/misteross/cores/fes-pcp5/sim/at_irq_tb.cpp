@@ -72,13 +72,13 @@ struct Guest {
         }
     }
     void at(unsigned ip) { until([&]{return cpu.pc==bios+ip;}); }
-    void irq(unsigned ip) {
+    void irq(unsigned ip, unsigned base=bios) {
         until([&]{return cpu.inta_req;});
-        check(cpu.pc==bios+ip,"interrupt accepted at incorrect IP");
+        check(cpu.pc==base+ip,"interrupt accepted at incorrect IP");
         cpu.manual_intr=0; // PIC drops INTR during the INTA sequence.
         for (int i=0;i<12;i++) {
             tick();
-            check(cpu.inta_req && cpu.pc==bios+ip && !cpu.retire_count,"unstable held INTA");
+            check(cpu.inta_req && cpu.pc==base+ip && !cpu.retire_count,"unstable held INTA");
         }
         cpu.manual_ack=1; tick(); tick(); cpu.manual_ack=0; // extended ack
         check(!cpu.inta_req && acks==1,"duplicate INTA acknowledge");
@@ -246,6 +246,35 @@ void flat_system_reentry(unsigned padding) {
           "flat system instruction replay did not retire exactly once");
 }
 
+void protected_gate(bool external_irq) {
+    // Load protected descriptor table, enter protected mode and transfer to
+    // 32-bit code. LIDT runs through the U/V side exit.
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,0x09,0,0});
+    m.put(0x940,{0x00,0x03,8,0,0,0x8e,0,0}); // Vector 8 is a 32-bit interrupt gate to 300h.
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xfb,0x90,0xcd,0x08,0x43,0xf4});
+    m.put(0x300,{0x41,0xcf}); // INC ECX; IRETD
+    const unsigned resume_ip=external_irq ? 0x119 : 0x11b;
+    if (external_irq) {
+        m.put(0x119,{0x90,0x90});
+        m.until([&]{return m.cpu.pc==0x118;});
+        m.cpu.manual_intr=1;
+        m.irq(resume_ip,0);
+    }
+    m.until([&]{return m.cpu.pc==0x300;});
+    check(m.cpu.last_vector==8 && m.reg(4)==0x6ff4 && m.word(0x6ff4)==resume_ip &&
+          m.word(0x6ff8)==8 && (m.word(0x6ffc)&0x200) && !(m.cpu.eflags&0x200),
+          "incorrect protected mode interrupt frame");
+    m.until([&]{return m.cpu.pc==resume_ip && m.reg(4)==0x7000;});
+    check((m.cpu.eflags&0x200) && m.reg(1)==1 &&
+          m.acks==unsigned(external_irq), "protected mode IRETD or PIC entry retired incorrectly");
+}
+
 void level_through_iret() {
     Guest m({0xbc,0,0x70,0xfb,0x90,0x43,0xeb,0xfe});
     m.cpu.manual_intr=1;
@@ -290,7 +319,7 @@ int main() {
         shadow({0xbc,0,0x70,0xfb,0x90,0x16,0x17,0x43,0x90},7,8); // POP SS
         shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
         held_access(false); held_access(true);
-        reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14); level_through_iret(); stack_flags();
+        reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14); protected_gate(false); protected_gate(true); level_through_iret(); stack_flags();
         std::cout<<"PASS PCP5 real-mode AT IRQ0: 8259/ISA acknowledge, interrupt frames, IRET/EOI, shadows, held accesses, reset, stops, PUSHF/POPF\n";
     } catch (const std::exception& error) {
         std::cerr<<"FAIL "<<error.what()<<"\n"; return 1;

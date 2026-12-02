@@ -6,7 +6,7 @@
 module pcp5_page_walk (
     input  logic clk, reset,
     input  logic request,
-    output logic request_ready,
+    output logic request_ready, busy,
     input  logic [31:0] linear,
     input  logic [19:0] directory,
     input  logic user_access, write_access, write_protect, page_size_extensions,
@@ -34,7 +34,8 @@ module pcp5_page_walk (
     wire denied = (user_q && !shared_user) || (write_q && (user_q || wp_q) && !shared_write);
     wire need_leaf = !mem_rdata[5] || (write_q && !mem_rdata[6]);
 
-    assign request_ready = state == IDLE && !reset;
+    assign busy = state != IDLE;
+    assign request_ready = !busy && !reset;
     assign response = state == DONE && !reset;
     assign mem_valid = !reset && (state == READ_PDE || state == READ_PTE ||
                                    state == WRITE_PDE || state == WRITE_LEAF);

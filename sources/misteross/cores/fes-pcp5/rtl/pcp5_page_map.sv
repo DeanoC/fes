@@ -12,7 +12,7 @@ module pcp5_page_map import fes_i386_pkg::*; (
     output logic [1:0][31:0] fetch_physical, data_physical,
     input logic walk_request, walk_fetch,
     input logic [31:0] walk_linear,
-    output logic walk_ready, walk_response, walk_fault,
+    output logic walk_ready, walk_pending, walk_response, walk_fault,
     output logic [31:0] fault_linear,
     output logic [3:0] fault_code,
     output logic mem_valid, mem_write,
@@ -33,7 +33,7 @@ module pcp5_page_map import fes_i386_pkg::*; (
         end else if (!walker_ready && (flush || !enabled)) discard <= 1;
     end
     pcp5_page_walk walk (
-        .clk,.reset,.request(walk_request && walk_ready),.request_ready(walker_ready),
+        .clk,.reset,.request(walk_request && walk_ready),.request_ready(walker_ready),.busy(walk_pending),
         .linear(walk_linear),.directory,
         .user_access(walk_fetch ? fetch_user : data_user),.write_access(!walk_fetch && data_write),
         .write_protect,.page_size_extensions,.response(walker_response),.page_fault(walk_fault),

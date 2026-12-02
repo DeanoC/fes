@@ -17,7 +17,8 @@ struct Machine {
     std::array<uint32_t,4> response{};
     unsigned clock = 0, ram_return = 0, io_return = 0, io_cycles = 0;
     uint32_t io_response = 0, data = 0;
-    bool cpu_done = false, dma_done = false;
+    bool cpu_done = false, dma_done = false, cpu_faulted = false;
+    uint32_t page_fault_at = 0, page_error = 0;
 
     void step() {
         rtl.clk = 0;
@@ -29,6 +30,11 @@ struct Machine {
         for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = response[i];
         rtl.eval();
         cpu_done = rtl.cpu_ready;
+        cpu_faulted = rtl.cpu_fault;
+        if (rtl.fetch_page_fault || rtl.cpu_fault) {
+            page_fault_at = rtl.fault_linear;
+            page_error = rtl.fault_code;
+        }
         dma_done = rtl.dma_done;
         data = dma_done ? rtl.dma_rdata : rtl.cpu_rdata;
         if (!rtl.av_wait && (rtl.av_read || rtl.av_write)) {
@@ -109,8 +115,51 @@ struct Machine {
     }
 };
 
+static void paging() {
+    Machine m;
+    auto put = [&](uint32_t a, uint32_t v) {
+        for (unsigned i=0;i<4;i++) m.mem[a+i]=v>>(8*i);
+    };
+    m.rtl.reset=1;
+    m.step();
+    m.rtl.reset=0;
+    put(0x4100,0x5007);
+    put(0x5000,0x7007);
+    put(0x5004,0x9007);
+    m.mem[0x7ffe]=0x78; m.mem[0x7fff]=0x56;
+    m.mem[0x9000]=0x34; m.mem[0x9001]=0x12;
+    m.rtl.paging=1; m.rtl.directory=4; m.rtl.fetch_user=1; m.rtl.data_user=1; m.rtl.fetch_required=4;
+    m.fetch(0x10000ffe,0x12345678);
+    check((m.mem[0x4100]&0x60)==0x20 && (m.mem[0x5000]&0x60)==0x20 &&
+          (m.mem[0x5004]&0x60)==0x20, "cross-page fetch did not set both accessed bits");
+    check(m.transfer(0x10000ffe,15)==0x12345678 && !m.cpu_faulted, "noncontiguous read pages");
+    m.transfer(0x10000ffe,15,true,0x9abcdef0);
+    check(!m.cpu_faulted && m.mem[0x7ffe]==0xf0 && m.mem[0x7fff]==0xde &&
+          m.mem[0x9000]==0xbc && m.mem[0x9001]==0x9a &&
+          (m.mem[0x5000]&0x60)==0x60 && (m.mem[0x5004]&0x60)==0x60, "split paged store or dirty bits");
+    m.fetch(0x10000ffe,0x9abcdef0); // physical data writes invalidated both instruction lines
+    m.transfer(0x5004,1,true,0x66,true); // DMA is physical and marks the second PTE absent
+    m.rtl.pc=0x10000ff0;
+    m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
+    m.transfer(0x10000ffe,15,true,0xdeadbeef);
+    check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 &&
+          m.mem[0x7ffe]==0xf0 && m.mem[0x7fff]==0xde && m.mem[0x9000]==0xbc,
+          "second-page fault changed data or lost CR2/error-code information");
+    m.rtl.pc=0x10000ffc;
+    for (unsigned i=0;i<60;i++) {
+        m.step();
+        check(!m.rtl.fetch_page_fault,"unused following page fault escaped speculatively");
+    }
+    check(m.rtl.insn_count==4,"available instruction fragment");
+    m.rtl.fetch_required=5;
+    for (unsigned i=0;i<100 && !m.rtl.fetch_page_fault;i++) m.step();
+    check(m.rtl.fetch_page_fault && m.rtl.fault_linear==0x10001000 && m.rtl.fault_code==4,
+          "instruction crossing a missing page did not fault when needed");
+}
+
 int main() {
     try {
+        paging();
         Machine m;
         m.rtl.pc = 0xfffffff0;
         m.mem[0xffff0]=0xea;
