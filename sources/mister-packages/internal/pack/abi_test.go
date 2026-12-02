@@ -261,7 +261,7 @@ func TestLoadProgrammingProfilesKeepsDiagnosticProfileUnpaired(t *testing.T) {
 	if profiles.Platform != "de10_nano" || profiles.Device != "5CSEBA6U23I7" {
 		t.Fatalf("registry target = %#v", profiles)
 	}
-	if len(profiles.Profiles) != 8 {
+	if len(profiles.Profiles) != 9 {
 		t.Fatalf("profiles = %#v", profiles.Profiles)
 	}
 	for _, profile := range profiles.Profiles {
