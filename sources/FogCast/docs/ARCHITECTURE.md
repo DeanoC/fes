@@ -43,10 +43,10 @@ flowchart LR
 
 | Area | Primary packages | Responsibility |
 | --- | --- | --- |
-| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, appliance/software update tools, and bundle packer. |
-| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
-| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `protocol`, `targethttp` | HTTP/launcher/source listeners, catalog/library indexing, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, and live media conversion/delivery. |
+| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
+| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
+| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -288,21 +288,28 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
-For a `pcecd` library, the scanner lists the CUE as a raw catalog game and
-omits its referenced BIN files from the game list. Tenfoot sends the CUE's
+For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
+games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
 game ID through the ordinary session launch API. The host resolves a
 transient library entry against the single installed format-2 `mister.pce`
 package. The entry carries the raw game's ID and uses the installed package's
 normal compatibility and launch checks.
 
-`catalog.OpenPceCD` opens the CUE and its BIN files within the configured
-library root, combines their track table with the configured Japanese
+`catalog.OpenPceCD` opens the disc within the configured library root.
+On the Linux host, `chdman` decodes a standalone CD CHD to private temporary
+files under a file-size limit. Both formats use the same CUE track parser.
+The host combines the track table with the configured Japanese
 System Card, and hashes the streamed disc envelope. The host sends this
 stream with the game ID and media digest after the package is active.
 The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
-See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue).
+See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
+
+The `segacd` library shares disc preparation and streaming. It resolves
+the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios` before sending it to the target.
+The runtime selects the Mega-CD drive and backup protocol for this package.
 
 Writable PC/XT library floppy launches send the exact immutable 360 KiB start
 disk with the package: a format-2 package on its own, or a format-3 package
@@ -592,6 +599,13 @@ installs no resources.
 The host owns the catalog, UI, user intent, content selection, and host-side
 media. The target agent owns its HTTP API, transfers and session requests.
 libmister-runtime owns FPGA programming, media/input delivery and recovery.
+
+On embedded targets, FogCast's portable `targethttp` handler can expose a
+read-only service. A paired host reads the stable target ID and the current
+boot ID from `GET /v1/health`, then calls `GET /v1/kit/lease` with the same
+bearer to read the target's ownership state. The target supplies that state.
+A missing ownership provider returns HTTP 503. The read-only service omits
+the stop, launch, package upload and package selection routes.
 
 The target agent also exposes an authenticated, read-mostly diagnostic surface
 on the existing kit listener: `GET /v1/kit/debug/events` returns the bounded
@@ -5245,8 +5259,15 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
 to the paired target, managing installed themes through
-`ui/theme` with `tenfoot.json` persistence, and updating source channels live when
-**Settings › Updates › Update channel** cycles. For host-backed sessions (`!client.paired`),
+`ui/theme` with `tenfoot.json` persistence (armed with a 10-second live revert
+timer in `App.Tick` until confirmed with `Select`), and updating source
+channels live when **Settings › Updates › Update channel** cycles. **Settings ›
+Updates** fetches live catalog update counts asynchronously, supports queueing all
+ready compatible core, room, and theme updates via **Update all compatible**,
+and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
+over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
+64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
+`catalog-sources.json` (protecting `org.fes.official`). For host-backed sessions (`!client.paired`),
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to

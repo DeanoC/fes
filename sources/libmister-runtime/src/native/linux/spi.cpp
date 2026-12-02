@@ -3,6 +3,8 @@
 
 #include "native/linux/spi.hpp"
 
+#include <chrono>
+
 namespace mister {
 namespace native {
 namespace {
@@ -49,9 +51,14 @@ Error LinuxSpi::WriteFileBurst(const std::vector<std::uint16_t>& request, std::u
 	return ExchangeWords(kFileIoTarget, request, nullptr, deadline, true);
 }
 
+Error LinuxSpi::WriteFilePaced(const std::vector<std::uint16_t>& request, std::uint64_t deadline)
+{
+	return ExchangeWords(kFileIoTarget, request, nullptr, deadline, false, true);
+}
+
 Error LinuxSpi::ExchangeWords(std::uint8_t target,
 	const std::vector<std::uint16_t>& request, std::vector<std::uint16_t>* output,
-	std::uint64_t deadline, bool burst)
+	std::uint64_t deadline, bool burst, bool paced)
 {
 	if (request.empty()) return {ErrorCode::io_failed, "empty SPI request"};
 	std::uint32_t select = 0;
@@ -122,6 +129,11 @@ Error LinuxSpi::ExchangeWords(std::uint8_t target,
 		if (!error.ok()) break;
 		error = await_ack(false, &observed);
 		if (!error.ok()) break;
+		if (paced) {
+			const auto low_until = std::chrono::steady_clock::now() +
+				std::chrono::nanoseconds(500);
+			while (std::chrono::steady_clock::now() < low_until) {}
+		}
 	}
 	if (burst && error.ok() && clock_.NowMs() >= deadline) error = Deadline();
 	const Error deselect = write(original & ~owned);

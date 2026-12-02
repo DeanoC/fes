@@ -629,3 +629,19 @@ func shallowCopyMenuSession(s *MenuSession) *MenuSession {
 	c.active.Store(s.active.Load())
 	return c
 }
+
+func TestMenuReadGroupDiscardsChangedGeneration(t *testing.T) {
+	f := newMenuFixture(t)
+	session := f.open(t, context.Background())
+	f.cpu.after = func(event string) {
+		if event == "read" {
+			f.cpu.state.Generation++
+			f.cpu.after = nil
+		}
+	}
+	values := []uint32{17, 23}
+	err := session.port.Read32Batch([]uint32{0, 4}, values)
+	if err == nil || !session.port.retired || values[0] != 17 || values[1] != 23 {
+		t.Fatal("exposed a mixed or unowned read group", values, err)
+	}
+}

@@ -939,7 +939,7 @@ before idle retirement or retain the machine and its binding in recovery.
 Current validation is host software and RTL simulation; hardware evidence is
 recorded separately.
 
-## PC Engine CD BIN/CUE
+## PC Engine CD BIN/CUE and CHD
 
 On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine
 programming profile. Point a FogCast library at the disc directory and
@@ -955,8 +955,13 @@ root = "/path/to/PC Engine CD"
 pce_cd_system_card = "/path/to/syscard3.pce"
 ```
 
-Tenfoot lists the CUE as the game. Keep its BIN files alongside it or in
-subdirectories under the sheet. Play stages the disc on the kit and boots the
+Tenfoot lists a CUE or a standalone version 5 CD CHD as the game. Keep a
+CUE's BIN files alongside it or in subdirectories under the sheet. For CHD,
+install `chdman` and `prlimit` on the Linux FogCast host and expose both
+commands on the service's PATH. Debian provides them in `mame-tools` and
+`util-linux`. CHD preparation uses temporary host storage for the decoded
+disc, so allow up to 900 MiB of space per disc being prepared.
+Play stages the disc on the kit and boots the
 System Card. Press Run at its prompt. The adapter supports raw 2352-byte
 Mode 1 data tracks and stereo CD audio tracks, in one or several BIN files.
 Full-size discs use the kit's FESDATA3 storage and can take longer to launch

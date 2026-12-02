@@ -654,10 +654,24 @@ def _publish_selection(path, data):
         temporary.unlink(missing_ok=True)
 
 
+def _require_same_selected_source(selection_record, authenticated_record):
+    """Keep the source and declared toolchain fixed while authenticating."""
+    selected = json.loads(selection_record)
+    authenticated = json.loads(authenticated_record)
+    if (artifact_cache.functional_key(selection_record) != artifact_cache.functional_key(authenticated_record)
+            or any(selected.get(name) != authenticated.get(name)
+                   for name in ('repository', 'revision', 'source_path'))
+            or artifact_cache.identity.toolchain_selection(selected) !=
+               artifact_cache.identity.toolchain_selection(authenticated)):
+        raise ValueError("source or toolchain selection changed while authenticating the producer")
+
+
 def resolve_core_package(source, mister_packages_revision, selection_path, force=False, env=None,
-                         recipe=None):
+                         recipe=None, expected_inputs=None):
     """Resolve the unique authenticated package result and emit its closed selection."""
     recipe = recipe_for("fes.pong") if recipe is None else recipe
+    if force and expected_inputs is not None:
+        raise ValueError("a forced build cannot verify a recorded package")
     if HEX40.fullmatch(str(mister_packages_revision)) is None:
         raise ValueError("mister-packages revision must be a full lowercase commit")
     source = Path(source).absolute()
@@ -666,7 +680,13 @@ def resolve_core_package(source, mister_packages_revision, selection_path, force
     require_private_audit_cache(os.environ if env is None else env)
     produce = {} if env is None else {"env": env}
     record = canonical_package_record(source, recipe=recipe, selection_only=not force, **produce)
+    # The selection request identifies the desired source independently of
+    # whether an authenticated producer is needed on this invocation.  Keep it
+    # stable across fresh builds, forced rebuilds and later cache hits.
+    selection_record = (canonical_package_record(source, recipe=recipe, selection_only=True, **produce)
+                        if force else record)
     if force:
+        _require_same_selected_source(selection_record, record)
         _build_package(source, recipe=recipe, **produce)
     def matching(pending=None):
         found = _matching_package_candidates(source, record, recipe=recipe, pending=pending)
@@ -676,7 +696,7 @@ def resolve_core_package(source, mister_packages_revision, selection_path, force
         return found
     pending = []
     candidates = matching(pending)
-    if not candidates and pending and not force:
+    if not candidates and pending and not force and expected_inputs is None:
         # Only evidence changed since a pc386 seal (#1984 S3): reuse it only
         # after a fresh full lockstep of this tree passes. A failure refuses;
         # it never falls back to the old package or to a rebuild.
@@ -686,12 +706,13 @@ def resolve_core_package(source, mister_packages_revision, selection_path, force
         candidates = matching()
         if not candidates:
             raise ValueError('pc386 fresh lockstep was recorded but the sealed package is still not reusable')
+    if not candidates and not force and expected_inputs is not None:
+        raise ValueError("recorded package is unavailable for verification")
     if not candidates and not force:
         # A cache miss adopts the selected pin deliberately. Authentication is
         # deferred until here, so reusing a design does not install a new tool.
         authenticated = canonical_package_record(source, recipe=recipe, **produce)
-        if artifact_cache.functional_key(authenticated) != artifact_cache.functional_key(record):
-            raise ValueError("design selection changed while authenticating the producer")
+        _require_same_selected_source(selection_record, authenticated)
         record = authenticated
         _build_package(source, recipe=recipe, **produce)
         candidates = _matching_package_candidates(source, record, recipe=recipe)
@@ -708,6 +729,16 @@ def resolve_core_package(source, mister_packages_revision, selection_path, force
                 if execution in executions and executions[execution] != outcome:
                     raise ValueError('different payloads claim the same design and toolchain identity')
                 executions[execution] = outcome
+    if expected_inputs is not None:
+        try:
+            package_id = expected_inputs['selection']['package_id']
+            record_sha = expected_inputs['source_selection']['original_record_sha256']
+        except (KeyError, TypeError):
+            raise ValueError("recorded package inputs are malformed") from None
+        candidates = [item for item in candidates if item[2]['package_id'] == package_id
+                      and hashlib.sha256(item[1].read_bytes()).hexdigest() == record_sha]
+        if not candidates:
+            raise ValueError("recorded package is unavailable for verification")
     if force:
         # A forced update must select the exact freshly captured execution,
         # never a previous toolchain's artifact with the same design ID.
@@ -759,7 +790,7 @@ def resolve_core_package(source, mister_packages_revision, selection_path, force
         inputs["rom_map_sha256"] = rom_map_sha256
     original_record = original_record_path.read_bytes()
     original = json.loads(original_record)
-    selected = json.loads(record)
+    selected = json.loads(selection_record)
     # Receipt describes selection of the original bytes; the manifest and
     # original build-input record are never relabelled for the new commit.
     inputs["source_selection"] = {
@@ -772,7 +803,7 @@ def resolve_core_package(source, mister_packages_revision, selection_path, force
         "original_source_path": original["source_path"],
         "functional_inputs_sha256": artifact_cache.functional_key(record),
         "original_record_sha256": hashlib.sha256(original_record).hexdigest(),
-        "selected_record_sha256": hashlib.sha256(record).hexdigest(),
+        "selected_record_sha256": hashlib.sha256(selection_record).hexdigest(),
         "package_id": package_id,
         "core_rbf_sha256": core_rbf_sha256,
     }
@@ -806,13 +837,16 @@ def resolve_core_package(source, mister_packages_revision, selection_path, force
             observed = _inspect_pc386_evidence(source, staged_package, staged_record, staged_evidence)
             if observed != evidence_info['receipt_sha256']:
                 raise ValueError('pc386 evidence changed before cache publication')
-        artifact_cache.publish(ARTIFACT_CACHE_ROOT, original_record_path, package,
-                               evidence=evidence, validate=validate_staged)
         inputs['source_selection']['pc386_evidence_sha256'] = evidence_info['receipt_sha256']
         reuse = evidence_info.get('reuse')
         if reuse is not None and reuse['reuse'] == 'fresh-lockstep':
             inputs['source_selection']['pc386_evidence_drift'] = reuse['evidence_drift']
             inputs['source_selection']['pc386_fresh_lockstep_sha256'] = reuse['fresh_lockstep_sha256']
+    if expected_inputs is not None and inputs != expected_inputs:
+        raise ValueError("recorded package inputs differ from verified selection")
+    if _is_de10_pc386(recipe):
+        artifact_cache.publish(ARTIFACT_CACHE_ROOT, original_record_path, package,
+                               evidence=evidence, validate=validate_staged)
     else:
         artifact_cache.publish(ARTIFACT_CACHE_ROOT, original_record_path, package)
     receipt = json.dumps(inputs["source_selection"], sort_keys=True, indent=2).encode() + b"\n"

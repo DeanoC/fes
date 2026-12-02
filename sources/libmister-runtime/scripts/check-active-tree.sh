@@ -108,9 +108,11 @@ media_data.o
 menu_display.o
 menu_window.o
 mister_cartridge.o
+mister_megacd.o
 mister_pce_cd.o
 mmio.o
 production_hardware.o
+raw_cd_file.o
 runtime.o
 sha256.o
 spi.o

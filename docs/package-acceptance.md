@@ -356,3 +356,17 @@ Evidence is retained beside the original run in
 The updated suite passed 304 parent tests (36 outer delegated-container skips),
 delegated/image tests and consistency checks; the reviewer independently passed
 all 33 focused package tests. Physical display/controller checks remain pending.
+
+## Gameplay milestone and sustained-play lanes
+
+A gameplay case can qualify for routine milestone acceptance with a defined
+visible outcome, controls and applicable media. Independent cold launches
+must bind the result to the candidate artifact. An inconclusive read can
+route to a separate longer scripted campaign after the owned session stops.
+A failed control, changed artifact or session identity, or uncertain cleanup
+stops the run.
+
+C64 Lode Runner is the first case. Its
+[kit commands and schedule](../tests/kit_acceptance/README.md) keep routine
+and sustained-play receipts separate. Package sealing, automatic HIL smoke
+and CPU emulator acceptance retain their own gates.

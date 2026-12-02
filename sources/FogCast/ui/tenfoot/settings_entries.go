@@ -490,6 +490,12 @@ func (a *App) submitSettingsOSKLocked() {
 		a.submitFirmwarePathOSKLocked()
 	case settingsOSKTapePath:
 		a.submitTapePathOSKLocked()
+	case settingsOSKCatalogSourceLabel:
+		a.submitCatalogSourceLabelOSKLocked()
+	case settingsOSKCatalogSourceURL:
+		a.submitCatalogSourceURLOSKLocked()
+	case settingsOSKCatalogSourceKey:
+		a.submitCatalogSourceKeyOSKLocked()
 	default:
 		a.closeSettingsOSKLocked()
 	}
@@ -618,5 +624,7 @@ func (a *App) cancelSettingsOSKLocked() {
 		a.settingsPickSelectedLocked()
 		a.settingsTargetsDirty = !settingsTargetsMatchHost(a.settingsDraftTargets, a.hostSettings.Targets)
 		a.clampSettingsIndexLocked()
+	case settingsOSKCatalogSourceLabel, settingsOSKCatalogSourceURL, settingsOSKCatalogSourceKey:
+		a.clearCatalogSourceDraftLocked()
 	}
 }

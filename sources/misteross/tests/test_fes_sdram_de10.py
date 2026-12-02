@@ -24,8 +24,10 @@ BENCHES = (ROOT / "cores/fes-ramtest/sim/bench.v", ROOT / "cores/fes-ramtest/sim
 # Quartus fit with every SDRAM register in its pad: 6.740 ns + tAC to the
 # period + 1.518 ns + tOH. The declared board round trip is 0.2 to 1.4 ns.
 WINDOW_START_PS, WINDOW_END_PS, FLIGHT_CENTRE_PS = 6740, 1518, 800
-# The 100 MHz memory PLL's VCO is 300 MHz; its phase step is a VCO period / 8.
-STEPS_PER_CLOCK_100 = 24
+# A PLL phase step is an eighth of a VCO period, and Quartus refuses a phase
+# off that grid. The VCO is 300 MHz at 50 and 100 MHz and three times the
+# rate above that, so a clock has 8 * VCO / rate steps.
+STEPS_PER_CLOCK = {50: 48, 100: 24, 120: 24, 133: 24, 143: 24, 167: 24}
 TIMES = {"T_RCD_PS": "t_rcd_ps", "T_RP_PS": "t_rp_ps", "T_RAS_PS": "t_ras_ps",
          "T_RC_PS": "t_rc_ps", "T_RRD_PS": "t_rrd_ps", "T_WR_PS": "t_wr_ps",
          "T_RFC_PS": "t_rfc_ps", "T_MRD_PS": "t_mrd_ps", "T_MRD_CK": "t_mrd_ck",
@@ -64,11 +66,10 @@ class FesSdramDe10Test(unittest.TestCase):
         end = clk_ps + WINDOW_END_PS + part["t_oh_ps"]
         sample = (start + end) // 2 + FLIGHT_CENTRE_PS
         capture = (2 * cas + 1) * clk_ps // 2 + sample
-        if mhz == 100:
-            step = clk_ps / STEPS_PER_CLOCK_100
-            snapped = round(round((capture % clk_ps) / step) * step)
-            sample += snapped - capture % clk_ps
-            capture += snapped - capture % clk_ps
+        step = clk_ps / STEPS_PER_CLOCK[mhz]
+        snapped = round(round((capture % clk_ps) / step) * step)
+        sample += snapped - capture % clk_ps
+        capture += snapped - capture % clk_ps
         return sample, capture % clk_ps, end - start
 
     def test_each_rate_is_inside_its_part_and_samples_by_the_rule(self):
@@ -83,6 +84,7 @@ class FesSdramDe10Test(unittest.TestCase):
             r"RAM_MHZ_(\d+)\n`define RAM_PLL_MHZ \d+\n`define RAM_PLL_FREQ \"([\d.]+) MHz\"\n"
             r"`define RAM_PLL_CAPTURE \"(\d+) ps\"", pll)}
         self.assertEqual(set(table), set(rates))
+        self.assertEqual(set(table), set(STEPS_PER_CLOCK))
         self.assertEqual(set(table), set(samples))
         for bench in BENCHES:
             found = dict((int(mhz), int(ps)) for mhz, ps in re.findall(r"MHZ == (\d+) \? (\d+)",

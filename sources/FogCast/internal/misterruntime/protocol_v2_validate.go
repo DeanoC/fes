@@ -333,6 +333,10 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		return false
 	}
 	switch active.Descriptor.Target.ProgrammingProfile {
+	case protocol.MegaCDProfile:
+		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
+			active.Descriptor.Core.ID == "mister.megacd" && active.Descriptor.Payload.Size == 4185148 &&
+			active.Descriptor.Payload.SHA256 == "520967fd70297bc05a440e82ef2fbe5e079ba4be7a69aae109e9e72e0029d15c"
 	case "mister-pce-v1":
 		return active.Observed.ABI == nil && active.Descriptor.Target.Platform == "de10_nano" &&
 			active.Descriptor.Core.ID == "mister.pce" && active.Descriptor.Payload.Size == 4226552 &&

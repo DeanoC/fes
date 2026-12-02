@@ -17,7 +17,7 @@ import (
 
 func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap launchSnapshot) (result protocol.CachedLaunchResponse, resultErr error) {
 	budget := s.uploadTimeout
-	if snap.pceCD != nil {
+	if snap.directCD != nil {
 		budget = max(budget, 5*time.Minute)
 	}
 	ctx, cancel := serviceTimeout(parent, budget)
@@ -55,8 +55,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 	}()
 	status, err := s.loadCoreLocked(ctx, parent, func(ctx context.Context) (coreLoadSource, error) {
-		if snap.pceCD != nil {
-			entry = *snap.pceCD
+		if snap.directCD != nil {
+			entry = *snap.directCD
 		} else {
 			selected, err := s.CoreEntry(ctx, gameID)
 			if err != nil {
@@ -84,7 +84,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "a package with a hard disk or a pc386 machine record cannot link a ROM"}
 		}
-		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && entry.MediaID == "" && snap.pceCD == nil {
+		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && entry.MediaID == "" && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
 		}
@@ -173,9 +173,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy}, nil
 		}
 		disk := s.pcxtStartDisk(inspection.Descriptor, entry)
-		if snap.pceCD != nil {
+		if snap.directCD != nil {
 			var digest string
-			media, digest, err = s.readPceCD(ctx, entry.GameID)
+			media, digest, err = s.readDirectCD(ctx, entry.GameID)
 			entry.MediaID, entry.MediaRole = digest, "blob"
 		} else {
 			media, err = s.readCoreEntryMedia(ctx, inspection.Descriptor, disk.MediaRole, disk.MediaID)
@@ -293,7 +293,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	}
 	binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 	binding.Stream = media.stream
-	if media.stream && (status.CorePackage.CoreID == "mister.megadrive" || status.CorePackage.CoreID == "mister.gameboy" || status.CorePackage.CoreID == "mister.snes" || status.CorePackage.CoreID == "mister.nes" || status.CorePackage.CoreID == "mister.pce") {
+	if media.stream && (status.CorePackage.CoreID == "mister.megadrive" || status.CorePackage.CoreID == "mister.gameboy" || status.CorePackage.CoreID == "mister.snes" || status.CorePackage.CoreID == "mister.nes" || status.CorePackage.CoreID == "mister.pce" || status.CorePackage.CoreID == "mister.megacd") {
 		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
 	}
 	mediaCtx := ctx

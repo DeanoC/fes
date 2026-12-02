@@ -216,6 +216,12 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 			snap.Prompt = "Firmware ROM path"
 		case settingsOSKTapePath:
 			snap.Prompt = "Media path"
+		case settingsOSKCatalogSourceLabel:
+			snap.Prompt = "Catalog source name"
+		case settingsOSKCatalogSourceURL:
+			snap.Prompt = "Catalog source URL"
+		case settingsOSKCatalogSourceKey:
+			snap.Prompt = "Ed25519 public key (64 hex)"
 		}
 		return a.withOSKHintLocked(snap)
 	}

@@ -63,9 +63,35 @@ func timerNanos() int64
 func uartPut(base uint64, c byte)
 func halt()
 
+var bootID [16]byte
+var rngInitialized bool
+
+// BootID retains one hardware-sampled UUID across MENU and core transitions.
+// On HPS-first systems the SDM provider can become available after MENU loads.
+func BootID() [16]byte {
+	if profileNetworkEnabled && bootID == ([16]byte{}) {
+		var sample [16]byte
+		if n, err := psci.New(psci.SMC()).ReadEntropy(sample[:]); n == len(sample) && err == nil {
+			bootID = psci.HardwareBootUUID(sample, psci.EntropySMCCCTRNG64)
+		}
+	}
+	return bootID
+}
+
 //go:linkname initRNG runtime/goos.InitRNG
 //go:nosplit
-func initRNG() { psci.InitHardwareEntropy(psci.ConduitSMC) }
+func initRNG() {
+	if rngInitialized {
+		return
+	}
+	rngInitialized = true
+	source := psci.InitHardwareEntropy(psci.ConduitSMC)
+	if profileNetworkEnabled && source.IsHardware() {
+		var sample [16]byte
+		psci.FillHardwareEntropy(sample[:])
+		bootID = psci.HardwareBootUUID(sample, psci.HardwareEntropySource())
+	}
+}
 
 //go:linkname getRandomData runtime/goos.GetRandomData
 //go:nosplit
