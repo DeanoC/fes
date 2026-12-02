@@ -55,6 +55,21 @@ namespace mister {
 namespace native {
 namespace {
 
+// The System Card treats the word at 0x8010 as the length of the
+// first entry. The zero-length entry marks the end of an empty directory.
+constexpr std::uint8_t kPceEmptyDirectory[] = {
+	'H', 'U', 'B', 'M', 0x00, 0x88, 0x10, 0x80,
+	0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0x00, 0x00,
+};
+constexpr unsigned kPceFirstEntryOffset =
+	(kPceEmptyDirectory[6] | (kPceEmptyDirectory[7] << 8)) - 0x8000;
+static_assert(sizeof(kPceEmptyDirectory) <= kPceBackupBytes &&
+	kPceFirstEntryOffset == 0x10 && kPceFirstEntryOffset + 2 == sizeof(kPceEmptyDirectory) &&
+	kPceEmptyDirectory[kPceFirstEntryOffset] == 0 &&
+	kPceEmptyDirectory[kPceFirstEntryOffset + 1] == 0,
+	"fresh PC Engine backup RAM must have an empty System Card directory");
+
 std::uint64_t Deadline(Clock& clock, std::uint32_t duration)
 {
 	const std::uint64_t now = clock.NowMs();
@@ -1441,12 +1456,10 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 		if (record.revision == "absent") {
 			record.bytes.assign(pce ? kPceBackupBytes : nes ? kNesBackupBytes : (snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes)), 0xff);
 			if (pce) {
-				// The System Card follows the first entry at 0x8010. A formatted
-				// empty directory ends in a zero length, not erased bytes.
-				constexpr std::size_t directory = 0x10;
-				const std::uint8_t header[] = {'H', 'U', 'B', 'M', 0x00, 0x88, directory, 0x80, 0, 0};
-				std::copy(std::begin(header), std::end(header), record.bytes.begin());
-				std::fill_n(record.bytes.begin() + directory, 2, 0);
+				// Only the directory prefix is initialized. The rest of the
+				// internal RAM retains the erased value.
+				std::copy(std::begin(kPceEmptyDirectory), std::end(kPceEmptyDirectory),
+					record.bytes.begin());
 			}
 		}
 		error = disc ? pce_cartridge->LoadRawPceCd(bytes,
