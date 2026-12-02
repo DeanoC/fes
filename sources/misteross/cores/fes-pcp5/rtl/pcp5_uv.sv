@@ -31,7 +31,8 @@ module pcp5_uv (
 );
     typedef enum logic [4:0] {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP,
                               TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR, CALL_NEAR, RET_NEAR,
-                              SAHF_OP, LAHF_OP, SET_DF, LEAVE_FRAME, JMP_INDIRECT, CALL_INDIRECT, MOV_ZX, MOV_SX} operation_t;
+                              SAHF_OP, LAHF_OP, SET_DF, LEAVE_FRAME, JMP_INDIRECT, CALL_INDIRECT, MOV_ZX, MOV_SX,
+                              SETCC, NOT_OP, NEG_OP} operation_t;
     typedef struct packed {
         logic supported;
         logic [3:0] len;
@@ -251,16 +252,24 @@ module pcp5_uv (
                     read_dst = 1;
                     immediate_bytes = op == 8'h81 ? 4 : 1;
                 end
-                8'hf6: begin
-                    d.op = TEST_OP;
-                    d.supported = extension == 0;
-                    d.byte_size = 1;
-                    has_modrm = 1;
-                    dest_rm = 1;
-                    read_dst = 1;
-                    immediate_bytes = 1;
+                8'hf6,8'hf7: begin
+                    d.len = 2;
+                    d.byte_size = !op[0];
+                    if (extension == 0) begin
+                        d.op = TEST_OP;
+                        d.supported = 1;
+                        has_modrm = 1;
+                        dest_rm = 1;
+                        read_dst = 1;
+                        immediate_bytes = d.byte_size ? 1 : 4;
+                    end else if (mode == 3 && (extension == 2 || extension == 3)) begin
+                        d.op = extension[0] ? NEG_OP : NOT_OP;
+                        d.supported = 1;
+                        d.dst = rm;
+                        d.writes_reg = 1;
+                        read_dst = 1;
+                    end
                 end
-                8'hf7: d.len = 2; // The scalar divide side exit needs ModR/M.
                 8'h84,8'h85,8'ha8,8'ha9: begin
                     d.op = TEST_OP;
                     d.supported = 1;
@@ -277,6 +286,14 @@ module pcp5_uv (
                     d.op = JCC;
                     d.cc = modrm[3:0];
                     immediate_bytes = d.supported ? 4 : 0;
+                    if (modrm[7:4] == 4'h9) begin
+                        d.len = 3;
+                        d.supported = sib[7:6] == 3;
+                        d.op = SETCC;
+                        d.byte_size = 1;
+                        d.dst = sib[2:0];
+                        d.writes_reg = 1;
+                    end
                     if (modrm inside {8'hb6,8'hb7,8'hbe,8'hbf}) begin
                         d.supported = 1;
                         d.op = modrm[3] ? MOV_SX : MOV_ZX;
@@ -337,7 +354,8 @@ module pcp5_uv (
             // Word-sized stack and control transfers have separate
             // pointer and stack update rules.
             d.supported &= !d.stack_access && (d.op inside
-                {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP, TEST_OP, INC, DEC, LEA, SAHF_OP, LAHF_OP, SET_DF} ||
+                {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP, TEST_OP, INC, DEC, LEA, SAHF_OP, LAHF_OP,
+                 SET_DF, SETCC, NOT_OP, NEG_OP} ||
                 ((d.op inside {MOV_SX, MOV_ZX}) && d.byte_src));
             d.word_size = !d.byte_size && (d.op != SET_DF);
             if (immediate_bytes == 4 && d.word_size) immediate_bytes = 2;
@@ -409,20 +427,23 @@ module pcp5_uv (
             b = {16'd0,b[15:0]};
         end
         if (d.op == INC || d.op == DEC) b = 1;
-        subtract = d.op == SUB || d.op == CMP || d.op == SBB || d.op == DEC;
+        if (d.op == NEG_OP) begin b = a; a = 0; end
+        subtract = d.op == SUB || d.op == CMP || d.op == SBB || d.op == DEC || d.op == NEG_OP;
         arithmetic = subtract || d.op == ADD || d.op == ADC || d.op == INC;
         shift = full_lane && (d.op == SHL || d.op == SHR || d.op == SAR);
         count = b[4:0];
         carry = (d.op == ADC || d.op == SBB) && f[0];
         sum = {1'b0,a} + {1'b0, (subtract ? ~b : b)} + {32'b0,(subtract ^ carry)};
         case (d.op)
-            ADD,ADC,SUB,SBB,CMP,INC,DEC: value = sum[31:0];
+            ADD,ADC,SUB,SBB,CMP,INC,DEC,NEG_OP: value = sum[31:0];
+            NOT_OP: value = ~a;
             TEST_OP,LAND: value = a & b;
             LOR: value = a | b;
             LXOR: value = a ^ b;
             LEA: value = address_of(d);
             MOV_ZX: value = d.byte_src ? {24'd0,b[7:0]} : {16'd0,b[15:0]};
             MOV_SX: value = d.byte_src ? sx8(b[7:0]) : {{16{b[15]}}, b[15:0]};
+            SETCC: value = {31'd0,branch_taken(d.cc,f)};
             LAHF_OP: value = (f & 32'hd5) | 32'h02;
             SHL: value = full_lane ? a << count : 0;
             SHR: value = full_lane ? a >> count : 0;

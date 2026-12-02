@@ -177,6 +177,44 @@ Bytes word_flags() {
     return code;
 }
 
+Bytes condition_bytes() {
+    Bytes code;
+    for (unsigned initial : {0u,0x7fffffffu,0x80000000u,0xfffffffeu,0xffffffffu}) {
+        code.push_back(0xb8);
+        append32(code,initial);
+        code.insert(code.end(),{0x83,0xc0,1});
+        for (unsigned condition=0; condition<16; ++condition)
+            for (unsigned slot=0; slot<8; ++slot) {
+                if (slot&1) code.push_back(0x66);
+                code.insert(code.end(),{0x0f,uint8_t(0x90|condition),uint8_t(0xc0|slot)});
+            }
+    }
+    code.push_back(0xf4);
+    return code;
+}
+
+Bytes unary_registers() {
+    Bytes code;
+    for (unsigned width : {8u,16u,32u}) {
+        for (unsigned reg=0; reg<8; ++reg) {
+            for (unsigned operation : {2u,3u}) {
+                for (uint32_t operand : {0u,1u,0x80000000u,0x00008000u,0x00008080u,0xffffffffu}) {
+                    code.insert(code.end(),{0xb4,0xd5,0x9e});
+                    code.push_back(uint8_t(0xb8+(width==8 ? reg&3 : reg)));
+                    append32(code,operand);
+                    if (width==16) code.push_back(0x66);
+                    code.push_back(width==8 ? 0xf6 : 0xf7);
+                    code.push_back(uint8_t(0xc0|(operation<<3)|reg));
+                }
+            }
+        }
+    }
+    code.insert(code.end(),{0xf7,0x05}); append32(code,data_start+3);
+    append32(code,0x80000001);
+    code.push_back(0xf4);
+    return code;
+}
+
 // Logical x86 instructions leave AF undefined. Shift OF is undefined for
 // nonunit counts. A zero shift retains the prior mask, as do MOV and branches.
 uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
@@ -189,10 +227,16 @@ uint32_t next_flags_mask(const Bytes &code, uint32_t ip, uint32_t mask) {
     }
     if (op==0x9e) return (mask & 0x800) | 0xd7;
     if (op==0xfc || op==0xfd) return mask | 0x400;
+    if (op==0xf6 || op==0xf7) {
+        const auto group=(code.at(ip+1)>>3)&7;
+        if (group==0) return 0x8c7;
+        if (group==3) return 0x8d7;
+        return mask;
+    }
     if (op==0x80 || op==0x81 || op==0x83 || op==0x84 || op==0x85 || op==0xa8 || op==0xa9 ||
-        op==0xf6 || (op<0x40 && (op&7)<6)) {
+        (op<0x40 && (op&7)<6)) {
         unsigned group=op==0x80 || op==0x81 || op==0x83 ? ((code.at(ip+1)>>3)&7) : ((op>>3)&7);
-        return op==0x84 || op==0x85 || op==0xa8 || op==0xa9 || op==0xf6 || group==1 || group==4 || group==6 ? 0x8c7 : 0x8d7;
+        return op==0x84 || op==0x85 || op==0xa8 || op==0xa9 || group==1 || group==4 || group==6 ? 0x8c7 : 0x8d7;
     }
     if (op>=0x40 && op<=0x4f) return (mask & 1) | 0x8d6;
     return mask;
@@ -294,10 +338,19 @@ int main() {
         const auto word_single=with_model(*oracle,bus,words,false);
         const auto word_dual=with_model(*oracle,bus,words,true);
         check(word_single.steps==word_dual.steps,"word operation retirement count");
+        const auto conditions=condition_bytes();
+        const auto cc_single=with_model(*oracle,bus,conditions,false);
+        const auto cc_dual=with_model(*oracle,bus,conditions,true);
+        check(cc_single.steps==cc_dual.steps,"SETcc retirement count");
+        const auto unary=unary_registers();
+        const auto unary_single=with_model(*oracle,bus,unary,false);
+        const auto unary_dual=with_model(*oracle,bus,unary,true);
+        check(unary_single.steps==unary_dual.steps,"unary group retirement count");
         std::printf("{\"status\":\"pass\",\"scalar_retirements\":%u,\"paired_retirements\":%u,"
                     "\"double_issue_groups\":%u,\"precise_fault_positions\":2,\"stack_path_retirements\":%u,"
-                    "\"byte_flags_retirements\":%u,\"word_flags_retirements\":%u}\n",
-                    single.steps,dual.steps,dual.pairs,stack_dual.steps,byte_dual.steps,word_dual.steps);
+                    "\"byte_flags_retirements\":%u,\"word_flags_retirements\":%u,\"condition_retirements\":%u,"
+                    "\"unary_retirements\":%u}\n",
+                    single.steps,dual.steps,dual.pairs,stack_dual.steps,byte_dual.steps,word_dual.steps,cc_dual.steps,unary_dual.steps);
     } catch(const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what());
         return 1;
