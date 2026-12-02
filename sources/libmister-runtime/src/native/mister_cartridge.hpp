@@ -3,6 +3,7 @@
 
 #include "native/core_driver.hpp"
 #include "native/mister_pce_cd.hpp"
+#include "native/mister_megacd.hpp"
 #include <atomic>
 #include <thread>
 #include <mutex>
@@ -11,7 +12,7 @@ namespace mister {
 namespace native {
 
 // The upstream shell serializes file and user I/O on the same HPS pins.
-enum class MisterCartridge { megadrive, master_system, gameboy, snes, nes, pce };
+enum class MisterCartridge { megadrive, master_system, gameboy, snes, nes, pce, megacd };
 
 constexpr std::size_t kGameBoyRomOnlyBytes = 32u << 10;
 constexpr std::size_t kGameBoyMbc1RomBytes = 64u << 10;
@@ -52,11 +53,14 @@ public:
 		Clock&, std::uint64_t deadline, std::vector<std::uint8_t>* bios, std::unique_ptr<MisterPceCd>*);
 	Error LoadRawPceCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<MisterPceCd>,
 		std::vector<std::uint8_t>* backup, std::uint64_t deadline);
+	Error LoadMegaCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
+		std::vector<std::uint8_t>& backup, std::uint64_t deadline);
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline);
 private:
 	Error LoadCartridgeMedia(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*,
 		std::uint64_t deadline, std::unique_ptr<MisterPceCd>);
 	Error TransferBackup(bool load, std::vector<std::uint8_t>&, std::uint64_t deadline);
+	Error StartDisc();
 	void RunDisc();
 	void StopDisc();
 	Spi& spi_;
@@ -64,6 +68,7 @@ private:
 	Clock* const clock_;
 	std::mutex mutex_;
 	std::unique_ptr<MisterPceCd> disc_;
+	std::unique_ptr<MisterMegaCd> megacd_disc_;
 	std::thread disc_thread_;
 	std::atomic<bool> poll_disc_{false};
 	Error disc_error_;

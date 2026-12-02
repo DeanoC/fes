@@ -934,6 +934,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		bool stream_required;
 	};
 	const MisterRelease releases[] = {
+		{"mister-megacd-v1", "mister.megacd", "520967fd70297bc05a440e82ef2fbe5e079ba4be7a69aae109e9e72e0029d15c", 4185148, true},
 		{"mister-pce-v1", "mister.pce", "06e07d5a73737d2b7a37c8b9a9fb95f6fe25acfde2a2a0e03b9936df66067988", 4226552, true},
 		{"mister-nes-v1", "mister.nes", "a4c023defa4f7856585e5dba429a3b61aee3e01eb3de2c731bb0036c12f11701", 3282472, true},
 		{"mister-snes-v1", "mister.snes", "0c13347c0939f597ead5f1f835532d4508b10613e82e7316e902eabe712a9c83", 4446024, true},

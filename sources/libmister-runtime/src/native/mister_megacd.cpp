@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "native/mister_megacd.hpp"
+#include "native/diagnostic.hpp"
+
+#include <algorithm>
+#include <numeric>
+
+namespace mister {
+namespace native {
+namespace {
+
+constexpr std::uint16_t kDriveRead = 0x34;
+constexpr std::uint16_t kDriveReply = 0x35;
+
+void Digits(unsigned value, std::uint8_t* result)
+{
+	result[0] = (value / 10) % 10;
+	result[1] = value % 10;
+}
+
+void Msf(unsigned frames, std::uint8_t* result)
+{
+	Digits(frames / 4500, result);
+	Digits((frames / 75) % 60, result + 2);
+	Digits(frames % 75, result + 4);
+}
+
+} // namespace
+
+std::size_t MisterMegaCd::TrackIndex() const
+{
+	const auto& tracks = media_->tracks();
+	auto next = std::upper_bound(tracks.begin(), tracks.end(), lba_,
+		[](std::uint32_t lba, const CdTrack& track) { return lba < track.pregap; });
+	return (next - tracks.begin()) - 1;
+}
+
+bool MisterMegaCd::DataMode() const
+{
+	const auto& track = media_->tracks()[TrackIndex()];
+	return state_ != State::playing || track.data || lba_ < track.start;
+}
+
+void MisterMegaCd::SetReply(State status, unsigned type)
+{
+	reply_ = {};
+	reply_[0] = static_cast<std::uint8_t>(status);
+	reply_[1] = type;
+}
+
+void MisterMegaCd::FillToc()
+{
+	const auto index = TrackIndex();
+	const auto& track = media_->tracks()[index];
+	switch (reply_[1]) {
+	case 0:
+		Msf(lba_ + 150, reply_.data() + 2);
+		reply_[8] = track.data ? 4 : 0;
+		break;
+	case 1:
+		Msf(lba_ < track.start ? track.start - lba_ : lba_ - track.start, reply_.data() + 2);
+		reply_[8] = track.data ? 4 : 0;
+		break;
+	case 2:
+		if (lba_ == media_->sectors()) reply_[2] = reply_[3] = 0xa;
+		else Digits(index + 1, reply_.data() + 2);
+		break;
+	case 3:
+		Msf(media_->sectors() + 150, reply_.data() + 2);
+		break;
+	case 4:
+		reply_[3] = 1;
+		Digits(media_->tracks().size(), reply_.data() + 4);
+		break;
+	}
+}
+
+void MisterMegaCd::Seek(std::uint32_t lba, bool play)
+{
+	const auto target = std::min(lba, media_->sectors());
+	const auto distance = target > lba_ ? target - lba_ : lba_ - target;
+	latency_ = (play ? 11 : 0) + distance * 120 / 270000;
+	lba_ = target;
+	state_ = play ? State::playing : State::seeking;
+	audio_prime_ = true;
+	SetReply(State::seeking, 15);
+}
+
+void MisterMegaCd::Command(const std::vector<std::uint16_t>& words)
+{
+	reply_pending_ = true;
+	if (words[2] == 0xff) {
+		state_ = State::stopped;
+		lba_ = 0;
+		latency_ = 10;
+		audio_prime_ = true;
+		SetReply(state_, 0);
+		return;
+	}
+	std::array<unsigned, 10> command{};
+	for (unsigned i = 0; i < command.size(); ++i)
+		command[i] = (words[2 + i / 4] >> (4 * (i % 4))) & 15;
+	const auto code = command[0];
+	if (code != 0) {
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_megacd.command", "info",
+			{DiagnosticInt("command", code), DiagnosticInt("argument", command[3]),
+			 DiagnosticInt("lba", lba_)});
+	}
+	switch (code) {
+	case 0:
+		if (latency_ <= 3) {
+			reply_[0] = static_cast<std::uint8_t>(state_);
+			if (reply_[1] == 15) SetReply(state_, 0);
+			if (reply_[1] <= 2) FillToc();
+		}
+		break;
+	case 1:
+		state_ = State::stopped;
+		SetReply(state_, 0);
+		break;
+	case 2: {
+		if (state_ == State::stopped) state_ = State::toc;
+		const auto type = command[3];
+		SetReply(state_, type);
+		FillToc();
+		if (type == 5) {
+			const auto number = command[4] * 10 + command[5];
+			if (number == 0 || number > media_->tracks().size()) {
+				SetReply(State::invalid, 15);
+				break;
+			}
+			const auto& track = media_->tracks()[number - 1];
+			Msf(track.start + 150, reply_.data() + 2);
+			if (track.data) reply_[6] |= 8;
+			reply_[8] = number % 10;
+		}
+		break;
+	}
+	case 3:
+	case 4: {
+		const auto minutes = command[2] * 10 + command[3];
+		const auto seconds = command[4] * 10 + command[5];
+		const auto frames = command[6] * 10 + command[7];
+		if (seconds >= 60 || frames >= 75 || minutes >= 100) {
+			SetReply(State::invalid, 15);
+			break;
+		}
+		const auto address = minutes * 4500 + seconds * 75 + frames;
+		Seek(address >= 150 ? address - 150 : 0, code == 3);
+		break;
+	}
+	case 6:
+	case 10:
+		state_ = State::paused;
+		reply_[0] = static_cast<std::uint8_t>(state_);
+		break;
+	case 7:
+		state_ = State::playing;
+		audio_prime_ = true;
+		reply_[0] = static_cast<std::uint8_t>(state_);
+		break;
+	case 8:
+	case 9:
+		scan_step_ = code == 8 ? 30 : -30;
+		state_ = State::scanning;
+		reply_[0] = static_cast<std::uint8_t>(state_);
+		break;
+	case 11: {
+		const auto number = std::max(1u, command[2] * 10 + command[3]);
+		if (number <= media_->tracks().size()) Seek(media_->tracks()[number - 1].start, true);
+		else SetReply(State::invalid, 15);
+		break;
+	}
+	case 12:
+		state_ = State::toc;
+		SetReply(State::stopped, 0);
+		break;
+	case 13:
+		state_ = State::open;
+		SetReply(state_, 0);
+		break;
+	default:
+		SetReply(State::invalid, 15);
+		break;
+	}
+}
+
+Error MisterMegaCd::SendReply(std::uint64_t deadline)
+{
+	const auto sum = std::accumulate(reply_.begin(), reply_.end(), 0u);
+	std::vector<std::uint16_t> words{kDriveReply, 0, 0,
+		std::uint16_t(((~sum & 15) << 4) | (DataMode() ? 0x100u : 0))};
+	for (unsigned i = 0; i < reply_.size(); ++i)
+		words[1 + i / 4] |= std::uint16_t(reply_[i]) << ((i % 4) * 4);
+	return spi_.Exchange(kUserIoTarget, words, nullptr, deadline);
+}
+
+Error MisterMegaCd::SendSector(std::uint64_t deadline)
+{
+	const auto index = TrackIndex();
+	const auto& track = media_->tracks()[index];
+	std::vector<std::uint16_t> ready;
+	if (!track.data) {
+		const auto error = spi_.Exchange(kUserIoTarget, {kDriveRead, 1, 0}, &ready, deadline);
+		if (!error.ok()) return error;
+		if (ready.size() != 3) return {ErrorCode::io_failed, "incomplete Mega-CD FIFO status"};
+		if (!(ready[2] & 1)) return {};
+	}
+	const auto end = index + 1 < media_->tracks().size() ? media_->tracks()[index + 1].pregap : media_->sectors();
+	const auto count = !track.data && audio_prime_ && lba_ + 1 < end ? 2u : 1u;
+	std::array<std::uint8_t, 2 * kRawSectorBytes> bytes{};
+	for (unsigned i = 0; i < count; ++i) {
+		const auto sector = lba_ + i;
+		if (sector >= track.start && !media_->Read(sector, bytes.data() + i * kRawSectorBytes, kRawSectorBytes))
+			return {ErrorCode::io_failed, "cannot read Mega-CD sector"};
+	}
+	auto error = spi_.Exchange(kFileIoTarget, {0x55, std::uint16_t(track.data ? 2 : 4)}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	std::vector<std::uint16_t> words(1 + count * kRawSectorBytes / 2);
+	words[0] = 0x54;
+	for (unsigned i = 0; i + 1 < words.size(); ++i)
+		words[i + 1] = bytes[2 * i] | (std::uint16_t(bytes[2 * i + 1]) << 8);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
+	const auto ended = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (!error.ok()) return error;
+	if (!ended.ok()) return ended;
+	if (last_sector_track_ != static_cast<int>(index)) {
+		last_sector_track_ = index;
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_megacd.track", "info",
+			{DiagnosticInt("track", index + 1), DiagnosticInt("lba", lba_), DiagnosticInt("data", track.data)});
+	}
+	lba_ += count;
+	audio_prime_ = track.data;
+	return {};
+}
+
+Error MisterMegaCd::Poll(std::uint64_t now, std::uint64_t deadline)
+{
+	std::vector<std::uint16_t> response;
+	auto error = spi_.Exchange(kUserIoTarget, {kDriveRead, 0, 0, 0, 0}, &response, deadline);
+	if (!error.ok()) return error;
+	if (response.size() != 5) return {ErrorCode::io_failed, "incomplete Mega-CD drive command"};
+	if (std::uint8_t(response[0]) != request_) {
+		request_ = response[0];
+		Command(response);
+	}
+	const auto tick = now * 75;
+	if (tick < next_tick_) return {};
+	const bool audio = !DataMode() && !latency_;
+	const auto interval = audio ? 750u : 1000u;
+	next_tick_ = std::max(tick + 1, next_tick_ + interval);
+	if (reply_pending_) {
+		error = SendReply(deadline);
+		if (!error.ok()) return error;
+		reply_pending_ = false;
+	}
+	if (latency_) {
+		--latency_;
+		return {};
+	}
+	if (state_ == State::seeking) state_ = State::paused;
+	if (state_ == State::scanning) {
+		lba_ = std::max(0, std::min(int(media_->sectors()), int(lba_) + scan_step_));
+		if (lba_ == 0) state_ = State::paused;
+		if (lba_ == media_->sectors()) state_ = State::end;
+	}
+	if (state_ != State::playing) return {};
+	if (lba_ == media_->sectors()) {
+		state_ = State::end;
+		return {};
+	}
+	return SendSector(deadline);
+}
+
+} // namespace native
+} // namespace mister

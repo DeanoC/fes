@@ -4,6 +4,7 @@
 #include "native/diagnostic.hpp"
 #include "native/hardware.hpp"
 #include <chrono>
+#include <cctype>
 #include <system_error>
 #include <algorithm>
 #include <pthread.h>
@@ -130,10 +131,10 @@ void MisterCartridgeDriver::RunDisc()
 			std::lock_guard<std::mutex> lock(mutex_);
 			if (!poll_disc_.load()) return;
 			const auto now = clock_->NowMs();
-			disc_error_ = disc_->Poll(now, now + 100);
+			disc_error_ = megacd_disc_ ? megacd_disc_->Poll(now, now + 100) : disc_->Poll(now, now + 100);
 			if (!disc_error_.ok()) {
-				EmitDiagnostic(kDiagnosticLayerFpga, "mister_pce.cd", "error",
-					{DiagnosticString("message", disc_error_.message)});
+				EmitDiagnostic(kDiagnosticLayerFpga, megacd_disc_ ? "mister_megacd.cd" : "mister_pce.cd", "error",
+					{DiagnosticString("core", CoreName()), DiagnosticString("message", disc_error_.message)});
 				return;
 			}
 		}
@@ -141,11 +142,24 @@ void MisterCartridgeDriver::RunDisc()
 	}
 }
 
+Error MisterCartridgeDriver::StartDisc()
+{
+	poll_disc_.store(true);
+	try {
+		disc_thread_ = std::thread(&MisterCartridgeDriver::RunDisc, this);
+	} catch (const std::system_error&) {
+		StopDisc();
+		return {ErrorCode::io_failed, "could not start CD service"};
+	}
+	return {};
+}
+
 void MisterCartridgeDriver::StopDisc()
 {
 	poll_disc_.store(false);
 	if (disc_thread_.joinable()) disc_thread_.join();
 	disc_.reset();
+	megacd_disc_.reset();
 }
 
 void MisterCartridgeDriver::BeginSession()
@@ -165,6 +179,7 @@ const char* MisterCartridgeDriver::CoreName() const
 	case MisterCartridge::snes: return "SNES";
 	case MisterCartridge::nes: return "NES";
 	case MisterCartridge::pce: return "TGFX16";
+	case MisterCartridge::megacd: return "MEGACD";
 	}
 	return "";
 }
@@ -191,7 +206,7 @@ CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::
 	if (!error.ok()) return {error, true, {}};
 	const std::string name = std::string(CoreName()) + ";";
 	if (response.size() != request.size() || !std::equal(name.begin(), name.end(),
-		response.begin() + 1, [](char ch, std::uint16_t word) { return ch == (word & 255); }))
+		response.begin() + 1, [](unsigned char ch, std::uint16_t word) { return std::toupper(ch) == std::toupper(word & 255); }))
 		return {{ErrorCode::core_mismatch, "unexpected MiSTer configuration string"}, true, {}};
 	identified_ = true;
 	// The standard TGFX16 build selects DDR3 when MiSTer advertises no SDRAM.
@@ -285,7 +300,7 @@ Error MisterCartridgeDriver::ReadBackup(std::vector<std::uint8_t>* image, std::u
 	const bool snes = cartridge_ == MisterCartridge::snes;
 	const bool nes = cartridge_ == MisterCartridge::nes;
 	const bool pce = cartridge_ == MisterCartridge::pce;
-	const auto expected = pce ? kPceBackupBytes : nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes);
+	const auto expected = cartridge_ == MisterCartridge::megacd ? kMegaCdBackupBytes : pce ? kPceBackupBytes : nes ? kNesBackupBytes : snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : BackupBytes);
 	if (!image || !cartridge_loaded_ || !backup_mounted_)
 		return {ErrorCode::save_failed, "no running battery-backed cartridge"};
 	std::vector<std::uint8_t> snapshot(expected);
@@ -322,6 +337,42 @@ Error MisterCartridgeDriver::LoadRawPceCd(const std::vector<std::uint8_t>& bios,
 	return LoadCartridgeMedia(bios, backup, deadline, std::move(disc));
 }
 
+Error MisterCartridgeDriver::LoadMegaCd(const std::vector<std::uint8_t>& bios,
+	std::unique_ptr<RawCdFile> media, std::vector<std::uint8_t>& backup, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (transfer_failed_ || cartridge_loaded_ || !clock_ || !media ||
+		bios.size() != kMegaCdBiosBytes || backup.size() != kMegaCdBackupBytes)
+		return {ErrorCode::invalid_request, "invalid Sega CD launch"};
+	auto error = spi_.Exchange(kUserIoTarget, {0x39, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x56, 0x2e52, 0x4f4d}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	for (std::size_t offset = 0; error.ok() && offset < bios.size(); offset += 4096) {
+		std::vector<std::uint16_t> words(1 + 2048);
+		words[0] = 0x54;
+		for (std::size_t i = 0; i < 2048; ++i)
+			words[1 + i] = bios[offset + 2 * i] | (std::uint16_t(bios[offset + 2 * i + 1]) << 8);
+		error = spi_.Exchange(kFileIoTarget, words, nullptr, deadline);
+	}
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x55, 5}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1d, kMegaCdBackupBytes, 0, 0, 0}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x1c, 1}, nullptr, deadline);
+	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (error.ok()) error = TransferBackup(true, backup, deadline);
+	if (error.ok()) error = Status(false, deadline);
+	if (error.ok()) {
+		megacd_disc_.reset(new MisterMegaCd(spi_, std::move(media)));
+		error = StartDisc();
+	}
+	cartridge_loaded_ = backup_mounted_ = error.ok();
+	transfer_failed_ = !error.ok();
+	return error;
+}
+
 Error MisterCartridgeDriver::LoadCartridgeMedia(const std::vector<std::uint8_t>& bytes,
 	std::vector<std::uint8_t>* backup, std::uint64_t deadline, std::unique_ptr<MisterPceCd> disc)
 {
@@ -334,6 +385,8 @@ Error MisterCartridgeDriver::LoadCartridgeMedia(const std::vector<std::uint8_t>&
 	const bool nes = cartridge_ == MisterCartridge::nes;
 	const bool pce = cartridge_ == MisterCartridge::pce;
 	const bool cd = pce && HasPceCdHeader(bytes);
+	if (cartridge_ == MisterCartridge::megacd)
+		return {ErrorCode::invalid_request, "Sega CD requires a bound raw disc"};
 	if (cd && ((!disc && !IsPceCdMedia(bytes)) || !clock_))
 		return {ErrorCode::invalid_request, "expected a Japanese System Card and complete Mode 1 CD sectors"};
 	const std::size_t rom_offset = cd ? 8 : 0;
@@ -417,14 +470,7 @@ Error MisterCartridgeDriver::LoadCartridgeMedia(const std::vector<std::uint8_t>&
 	if (error.ok() && cd) {
 		disc_ = std::move(disc);
 		if (!disc_) disc_.reset(new MisterPceCd(spi_, bytes));
-		poll_disc_.store(true);
-		try {
-			disc_thread_ = std::thread(&MisterCartridgeDriver::RunDisc, this);
-		} catch (const std::system_error&) {
-			poll_disc_.store(false);
-			disc_.reset();
-			error = {ErrorCode::io_failed, "could not start PC Engine CD service"};
-		}
+		error = StartDisc();
 	}
 	cartridge_loaded_ = error.ok();
 	backup_mounted_ = cartridge_loaded_ && backup != nullptr;

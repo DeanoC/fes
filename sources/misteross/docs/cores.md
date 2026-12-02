@@ -434,3 +434,8 @@ Compiler source-read auditing retains bounded traces: 128 MiB per process and
 RAM-heavy Atari ST synthesis and its ABC partitions. Overflow cancels the
 private compiler process group; excluded-source and completion checks remain
 required before package qualification.
+
+The experimental DE10 Sega CD profile wraps the pinned upstream Mega-CD RBF
+in a format-2 package with `scripts/package_mister_megacd.py`. The recipe
+verifies the published bytes and records upstream provenance without
+building or repacking the RBF itself.

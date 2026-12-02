@@ -282,7 +282,7 @@ func TestLoadProgrammingProfilesKeepsDiagnosticProfileUnpaired(t *testing.T) {
 			if profile.ABIs[3].ID != "fes.computer" || profile.ABIs[3].Major != 1 {
 				t.Fatalf("FES GP home-computer pairing = %#v", profile.ABIs[3])
 			}
-		case "mister-megadrive-v1", "mister-sms-v1", "mister-gameboy-v1", "mister-snes-v1", "mister-nes-v1", "mister-pce-v1":
+		case "mister-megadrive-v1", "mister-sms-v1", "mister-gameboy-v1", "mister-snes-v1", "mister-nes-v1", "mister-pce-v1", "mister-megacd-v1":
 			if profile.DiagnosticOnly || len(profile.ABIs) != 1 || profile.ABIs[0].ID != "fes.application" || profile.ABIs[0].Major != 1 {
 				t.Fatalf("MiSTer cartridge application pairing = %#v", profile)
 			}
