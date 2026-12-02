@@ -24,7 +24,7 @@ private:
 	void Command(const std::vector<std::uint16_t>&);
 	void SetReply(State, unsigned type);
 	void FillToc();
-	void Seek(std::uint32_t lba, bool play);
+	void Seek(std::int32_t lba, bool play);
 	std::size_t TrackIndex() const;
 	bool DataMode() const;
 	Error SendReply(std::uint64_t deadline);
@@ -34,7 +34,7 @@ private:
 	std::unique_ptr<RawCdFile> media_;
 	State state_ = State::stopped;
 	std::array<std::uint8_t, 9> reply_{};
-	std::uint32_t lba_ = 0;
+	std::int32_t lba_ = 0;
 	std::uint64_t next_tick_ = 0; // 1/75 ms units.
 	std::uint8_t request_ = 255;
 	unsigned latency_ = 10;

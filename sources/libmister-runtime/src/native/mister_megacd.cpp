@@ -3,6 +3,7 @@
 #include "native/diagnostic.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <numeric>
 
 namespace mister {
@@ -11,6 +12,7 @@ namespace {
 
 constexpr std::uint16_t kDriveRead = 0x34;
 constexpr std::uint16_t kDriveReply = 0x35;
+constexpr int kDiscLeadInFrames = 150;
 
 void Digits(unsigned value, std::uint8_t* result)
 {
@@ -30,7 +32,8 @@ void Msf(unsigned frames, std::uint8_t* result)
 std::size_t MisterMegaCd::TrackIndex() const
 {
 	const auto& tracks = media_->tracks();
-	auto next = std::upper_bound(tracks.begin(), tracks.end(), lba_,
+	if (lba_ < 0) return 0;
+	auto next = std::upper_bound(tracks.begin(), tracks.end(), static_cast<std::uint32_t>(lba_),
 		[](std::uint32_t lba, const CdTrack& track) { return lba < track.pregap; });
 	return (next - tracks.begin()) - 1;
 }
@@ -38,7 +41,7 @@ std::size_t MisterMegaCd::TrackIndex() const
 bool MisterMegaCd::DataMode() const
 {
 	const auto& track = media_->tracks()[TrackIndex()];
-	return state_ != State::playing || track.data || lba_ < track.start;
+	return state_ != State::playing || track.data || lba_ < static_cast<int>(track.start);
 }
 
 void MisterMegaCd::SetReply(State status, unsigned type)
@@ -54,19 +57,19 @@ void MisterMegaCd::FillToc()
 	const auto& track = media_->tracks()[index];
 	switch (reply_[1]) {
 	case 0:
-		Msf(lba_ + 150, reply_.data() + 2);
+		Msf(lba_ + kDiscLeadInFrames, reply_.data() + 2);
 		reply_[8] = track.data ? 4 : 0;
 		break;
 	case 1:
-		Msf(lba_ < track.start ? track.start - lba_ : lba_ - track.start, reply_.data() + 2);
+		Msf(std::abs(lba_ - static_cast<int>(track.start)), reply_.data() + 2);
 		reply_[8] = track.data ? 4 : 0;
 		break;
 	case 2:
-		if (lba_ == media_->sectors()) reply_[2] = reply_[3] = 0xa;
+		if (lba_ == static_cast<int>(media_->sectors())) reply_[2] = reply_[3] = 0xa;
 		else Digits(index + 1, reply_.data() + 2);
 		break;
 	case 3:
-		Msf(media_->sectors() + 150, reply_.data() + 2);
+		Msf(media_->sectors() + kDiscLeadInFrames, reply_.data() + 2);
 		break;
 	case 4:
 		reply_[3] = 1;
@@ -75,10 +78,10 @@ void MisterMegaCd::FillToc()
 	}
 }
 
-void MisterMegaCd::Seek(std::uint32_t lba, bool play)
+void MisterMegaCd::Seek(std::int32_t lba, bool play)
 {
-	const auto target = std::min(lba, media_->sectors());
-	const auto distance = target > lba_ ? target - lba_ : lba_ - target;
+	const auto target = std::min(lba, static_cast<int>(media_->sectors()));
+	const auto distance = std::abs(target - lba_);
 	latency_ = (play ? 11 : 0) + distance * 120 / 270000;
 	lba_ = target;
 	last_sector_track_ = -1;
@@ -132,7 +135,7 @@ void MisterMegaCd::Command(const std::vector<std::uint16_t>& words)
 				break;
 			}
 			const auto& track = media_->tracks()[number - 1];
-			Msf(track.start + 150, reply_.data() + 2);
+			Msf(track.start + kDiscLeadInFrames, reply_.data() + 2);
 			if (track.data) reply_[6] |= 8;
 			reply_[8] = number % 10;
 		}
@@ -148,7 +151,7 @@ void MisterMegaCd::Command(const std::vector<std::uint16_t>& words)
 			break;
 		}
 		const auto address = minutes * 4500 + seconds * 75 + frames;
-		Seek(address >= 150 ? address - 150 : 0, code == 3);
+		Seek(static_cast<int>(address) - kDiscLeadInFrames, code == 3);
 		break;
 	}
 	case 6:
@@ -208,13 +211,23 @@ Error MisterMegaCd::SendSector(std::uint64_t deadline)
 		if (ready.size() != 3) return {ErrorCode::io_failed, "incomplete Mega-CD FIFO status"};
 		if (!(ready[2] & 1)) return {};
 	}
-	const auto end = index + 1 < media_->tracks().size() ? media_->tracks()[index + 1].pregap : media_->sectors();
+	const int end = index + 1 < media_->tracks().size() ? media_->tracks()[index + 1].pregap : media_->sectors();
 	const auto count = !track.data && audio_prime_ && lba_ + 1 < end ? 2u : 1u;
 	std::array<std::uint8_t, 2 * kRawSectorBytes> bytes{};
 	for (unsigned i = 0; i < count; ++i) {
-		const auto sector = lba_ + i;
-		if (sector >= track.start && !media_->Read(sector, bytes.data() + i * kRawSectorBytes, kRawSectorBytes))
+		const auto sector = lba_ + static_cast<int>(i);
+		auto* raw = bytes.data() + i * kRawSectorBytes;
+		if (sector >= static_cast<int>(track.start) && !media_->Read(sector, raw, kRawSectorBytes))
 			return {ErrorCode::io_failed, "cannot read Mega-CD sector"};
+		if (track.data) {
+			// The CDC compares this Mode 1 header with its current
+			// position, including the sectors before the program area.
+			std::uint8_t msf[6];
+			Msf(sector + kDiscLeadInFrames, msf);
+			for (unsigned j = 0; j < 3; ++j)
+				raw[12 + j] = (msf[2 * j] << 4) | msf[2 * j + 1];
+			raw[15] = 1;
+		}
 	}
 	auto error = spi_.Exchange(kFileIoTarget, {0x55, std::uint16_t(track.data ? 2 : 4)}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kFileIoTarget, {0x53, 0xff}, nullptr, deadline);
@@ -262,12 +275,12 @@ Error MisterMegaCd::Poll(std::uint64_t now, std::uint64_t deadline)
 	}
 	if (state_ == State::seeking) state_ = State::paused;
 	if (state_ == State::scanning) {
-		lba_ = std::max(0, std::min(int(media_->sectors()), int(lba_) + scan_step_));
+		lba_ = std::max(0, std::min(int(media_->sectors()), lba_ + scan_step_));
 		if (lba_ == 0) state_ = State::paused;
-		if (lba_ == media_->sectors()) state_ = State::end;
+		if (lba_ == static_cast<int>(media_->sectors())) state_ = State::end;
 	}
 	if (state_ != State::playing) return {};
-	if (lba_ == media_->sectors()) {
+	if (lba_ == static_cast<int>(media_->sectors())) {
 		state_ = State::end;
 		return {};
 	}
