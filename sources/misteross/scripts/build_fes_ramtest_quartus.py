@@ -149,6 +149,11 @@ def sweep_sources(top: str, pll: str, sample_ps: int) -> tuple[str, str]:
     return top, block[0] + "`elsif RAM_MHZ_100\n" + body + "`endif" + rest
 
 
+def sweep_capture_ps() -> int | None:
+    """A sweep point's capture phase: its patched ram_pll.v, not the source's."""
+    return None if READ_SAMPLE_PS is None else capture_phase_ps(READ_SAMPLE_PS)
+
+
 def write_sweep_sources(root: Path, project: Path) -> dict[str, Path]:
     if READ_SAMPLE_PS is None:
         return {}
@@ -334,7 +339,7 @@ def compile(root: Path | None = None) -> Path:
     if not sta_built.is_file() or not rbf_built.is_file():
         raise BuildError("Quartus compile did not write the timing report and RBF")
     sta_text = sta_built.read_text(encoding="utf-8", errors="replace")
-    validate_timing(sta_text)
+    validate_timing(sta_text, sweep_capture_ps())
     shutil.copyfile(sta_built, output / "top.sta.rpt")
     shutil.copyfile(rbf_built, output / "core.rbf")
     (output / "quartus-version.log").write_text(version + "\n", encoding="utf-8")
