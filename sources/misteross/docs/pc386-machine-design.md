@@ -110,7 +110,7 @@ controller, not its bus.
 | --- | --- | --- |
 | KF8259 (MIT import) | Master at 20h and slave at A0h in cascade, slave INT on master IR2 | None to the import. New wrapper: the CPU's INTA request runs both acknowledge cycles inside the machine and returns the vector; the slave supplies it for IR2. |
 | KF8253 (MIT import) | 8254 at 40h | Add the 8254 read-back command (control word bits 7:6 = 11) and the status byte as a recorded local change, with an equivalence test of the unchanged paths, as the existing counter change has. Channel 0 drives IRQ0, channel 1 the refresh toggle on port 61h bit 4, channel 2 the speaker. |
-| [`fes_dma8237.sv`](../cores/fes-common/rtl/fes_dma8237.sv) (was `pcxt_dma.sv`) | Two 8237s: 8-bit channels 0–3 at 00h, 16-bit channels 4–7 at C0h | Keep the register model, priority, modes and auto-init. Replace the ISA memory half with the CPU's DMA port and the ISA peripheral half with direct on-board DREQ/DACK. Add AT page registers (81h–8Fh, eight bits, 24-bit addresses) and cascade on channel 4. The second controller keeps its registers, status and word-count semantics but no data path: no device in this scope uses channels 5–7. DMA0 refresh service goes away. |
+| [`fes_dma8237.sv`](../cores/fes-common/rtl/fes_dma8237.sv) (was `pcxt_dma.sv`) | Two 8237s: 8-bit channels 0–3 at 00h, 16-bit channels 4–7 at C0h | Keep the register model, priority, modes and auto-init. Replace the ISA memory half with the CPU's DMA port and the ISA peripheral half with direct on-board DREQ/DACK. Add AT page registers (81h–8Fh, eight bits, 24-bit addresses) and cascade on channel 4. The second controller is not this module: it is [`pc386_dma2_registers.sv`](../cores/fes-pc386/rtl/pc386_dma2_registers.sv), its register file with no transfer engine, since no device in this scope uses channels 5–7 (see [Interrupts and DMA](#interrupts-and-dma)). DMA0 refresh service goes away. |
 | [`pcxt_speaker.sv`](../cores/fes-pcxt/rtl/pcxt_speaker.sv) | PC speaker source in the mixer | Its 48 kHz window becomes a rational enable of the sealed clock instead of fixed 100 MHz constants. |
 | KF8255 PPI | Not used | The AT has no 8255. Port 61h is a small register (below). |
 | XT keyboard transport | Not used | The 8042 replaces it. |
@@ -218,7 +218,7 @@ Unclaimed ports read FFh and drop writes, like a floating ISA bus.
 | 081–08F | DMA page registers | |
 | 092 | System control port A | Bit 0 fast CPU reset, bit 1 A20 |
 | 0A0–0A1 | PIC 2 | |
-| 0C0–0DF | DMA controller 2 | 16-bit channels; channel 4 is the cascade |
+| 0C0–0DF | DMA controller 2 | 16-bit channels; channel 4 is the cascade. Registers only: it runs no transfer |
 | 0F0–0FF | x87 | Reads FFh until the x87 milestone |
 | 1F0–1F7, 3F6 | ATA primary channel | IRQ14 |
 | 3F2, 3F4, 3F5, 3F7 | [Floppy controller](../../../docs/design/pc386-removable-media.md#controller) (`pc386_fdc`) | IRQ6, DMA channel 2. 3F0h, 3F1h and 3F3h read FFh. No drive is fitted until slice F3 commits disks |
@@ -254,6 +254,21 @@ count 18, so bit 4 changes every 15.09 µs
 
 DMA channel 1 is the Sound Blaster's and channel 2 the floppy controller's
 ([removable media](../../../docs/design/pc386-removable-media.md)). No other device uses DMA.
+
+Controller 2 (channels 4–7) is its register file only
+(`pc386_dma2_registers.sv`), on the DE10 386 and on both DE25 models. Base
+addresses and counts read back through the byte flip-flop, the status
+register shows software request bits, the temporary register reads 0, and
+mode, mask and page writes are accepted. It never runs a cycle. This differs
+from `fes_dma8237` in one guest-visible way. The full controller serves a
+block-mode software request (request register D2h) on an unmasked channel,
+and every unmasked channel once command bit 6 inverts the DREQ sense. Here
+such a request is latched and readable but never served, so the channel's
+address and count do not move, no terminal-count status bit is set, and the
+request bit stays set until the guest clears it. No device raises a
+controller-2 DREQ, so nothing else can start a transfer there. The DE10
+carried the full controller until #2590; those transfers ran there (with no
+data path) and no longer do.
 
 ### Sound Blaster setting
 

@@ -283,6 +283,7 @@ AT_RTL = (
     CORE / 'rtl/pc386_ram.sv',
     CORE / 'rtl/pc386_ata.sv',
     CORE / 'rtl/pc386_fdc.sv',
+    CORE / 'rtl/pc386_dma2_registers.sv',
     CORE / 'rtl/pc386_at_core.sv',
 )
 OPL2_RTL = (
