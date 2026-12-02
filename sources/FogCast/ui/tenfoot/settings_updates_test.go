@@ -571,7 +571,7 @@ func TestSettingsUpdatesExcludesAmbiguousCrossSourceTargets(t *testing.T) {
 }
 
 func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
-	failPub, _, err := ed25519.GenerateKey(rand.Reader)
+	failPub, failPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,8 +623,31 @@ func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var officialHealthy atomic.Bool
+	failRawIdx, _ := json.Marshal(corecatalog.IndexV2{
+		SchemaVersion: 2,
+		PublisherID:   corecatalog.OfficialSourceID,
+		Channel:       "stable",
+		PublishedAt:   "2026-12-02T09:00:00Z",
+	})
+	failSig, err := corecatalog.SignIndexV2(failRawIdx, failPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "catalog temporarily unavailable", http.StatusInternalServerError)
+		if !officialHealthy.Load() {
+			http.Error(w, "catalog temporarily unavailable", http.StatusInternalServerError)
+			return
+		}
+		switch r.URL.Path {
+		case "/index.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(failRawIdx)
+		case "/index.json.sig":
+			_, _ = w.Write([]byte(failSig))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer srv.Close()
 
@@ -683,6 +706,22 @@ func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
 	})
 	if jobs := mgr.Jobs(); len(jobs) != 0 {
 		t.Fatalf("expected bulk install to be blocked on partial source failure, got jobs=%+v", jobs)
+	}
+
+	// Simulate the failing source recovering, then starting a non-forced refresh
+	// (such as reopening Settings) and immediately selecting Update all compatible.
+	// Even while updatesLoading is true, updateAllCompatibleLocked must force-retry
+	// after waiting if the refreshed snapshot still reflects the prior source error.
+	officialHealthy.Store(true)
+	app.mu.Lock()
+	app.refreshSettingsUpdatesLocked(false)
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now.Add(time.Second))
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return !s.Settings.Busy && strings.Contains(s.Settings.Status, "Queued 1 compatible update")
+	})
+	if jobs := mgr.Jobs(); len(jobs) != 1 || jobs[0].TargetID != "sunset" {
+		t.Fatalf("expected sunset update queued after force-retrying failed source, got jobs=%+v", jobs)
 	}
 }
 

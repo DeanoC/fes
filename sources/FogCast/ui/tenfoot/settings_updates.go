@@ -220,7 +220,6 @@ func (a *App) updateAllCompatibleLocked() {
 	}
 	a.status = a.settingsStatus
 	svc := a.catalogSvc
-	forceRetry := !a.updatesLoading && preErrCount > 0
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -261,7 +260,13 @@ func (a *App) updateAllCompatibleLocked() {
 			return
 		}
 
-		// Consult live active jobs on top of the freshly refreshed catalog (retrying failed feeds).
+		forceRetry := false
+		if haveSnap {
+			errAfterWait, _ := snapshotSourceErrors(baseSnap)
+			forceRetry = errAfterWait > 0
+		}
+		// Consult live active jobs on top of the freshly refreshed catalog (force-retrying
+		// if a prior or non-forced refresh still reports a source error).
 		fresh, snapErr := svc.Snapshot(ctx, forceRetry)
 		targetSnap := baseSnap
 		if snapErr == nil {
