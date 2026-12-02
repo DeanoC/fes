@@ -74,6 +74,12 @@ Revision `8602bf60db` recognizes both FISTP qword forms and all 12 register rota
 
 A separate QEMU sample measured 171,570,824 original-client instruction callbacks from the client entry to the first demo gate, before timedemo scoring begins. Two startup memory checks account for 124,746,400 of them. The loop at 10045694h runs 1,126,228 times. The loop at 10044D60h runs 14,467,072 times. Each iteration reads two dwords spaced 64 KiB apart and updates the guest checksum twice. This explains why a reset-to-demo RTL run can spend considerable host time at these addresses while the guest continues to retire instructions.
 
+## Data memory service budget
+
+On a separate 969-frame native run with CR4 zero, QEMU observed **1,269,762,985 original instruction executions that touched normal physical RAM**, out of 2,540,928,506 original-text callbacks. Each executed instruction contributes at most one RAM touch to this count, even if it reads and writes or spans two dwords. The count excludes VGA and firmware. Of these instructions, 194,000 also touched VGA. The original game issued 15,520,000 VGA write callbacks. All 417 interior audio windows passed.
+
+At 61,437,908 Hz, 20 FPS permits 2.344 board clocks per RAM-touching instruction on that stream. On revision `0ff834ef83`, the AT memory controller admits one CPU request, the cache enters READ_DONE or SEND_WRITE, and the request completes before the controller accepts another. Even three serial clocks per request yield a memory-only upper bound of 15.63 FPS for this reference stream. A standalone run of that revision measured four clocks per request across 256 back-to-back aligned paged dword reads, writes and alternating requests, with warm caches/TLB, no Avalon wait and no competing master. Four clocks maps to 11.72 FPS before accounting for other work. Actual end-to-end P5 FPS still requires the game's score.
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.

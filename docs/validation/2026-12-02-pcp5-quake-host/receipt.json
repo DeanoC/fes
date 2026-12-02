@@ -1262,5 +1262,82 @@
         "ring0-fistp64-contexts/10045694.regs": "a6e7f48106f8a0822d16a28c1b69563f1e1dfc95fbe7e86df8547ecd00b6a68d"
       }
     }
+  },
+  "native_data_demand": {
+    "source": "QEMU per-original-instruction execution and post-access physical-memory callbacks between EDX gates 0 through 970; at most one RAM-touch count per instruction execution, regardless of access count, unaligned width, or REP",
+    "core_revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+    "guest": {
+      "frames": 969,
+      "seconds": 43.7,
+      "fps": 22.2,
+      "mode": "320x200",
+      "sound": "SB2 DMA1 11025 Hz"
+    },
+    "game_context": {
+      "cs": "00a4",
+      "cr0": "e0000011",
+      "cr3": "00036000",
+      "cr4": "00000000",
+      "cpl": 0,
+      "cs_base": "10000000",
+      "cs_limit": "00efffff",
+      "iopl": 3
+    },
+    "audible_windows": 417,
+    "interior_audio_windows": 417,
+    "gates": 971,
+    "messages": 975,
+    "memory": {
+      "gates": 971,
+      "original": 2540928506,
+      "with_data": 1269762985,
+      "ram_ins": 1269762985,
+      "video_ins": 194000,
+      "other_ins": 0,
+      "ram_read": 944390860,
+      "ram_write": 392637826,
+      "video_read": 0,
+      "video_write": 15520000
+    },
+    "ram_filter": "QEMU physical non-MMIO RAM below A0000h or 100000h..FFFFFFh. Always excludes VGA and firmware. An instruction touching ordinary RAM and VGA counts in both region buckets.",
+    "warm_paged_port": {
+      "case": "256 consecutive aligned dwords; TLB and data cache warm; no Avalon wait states, no competing bus master; four addresses in one line",
+      "reads": {
+        "clocks": 1024,
+        "min_service_clocks": 4,
+        "max_service_clocks": 4
+      },
+      "writes": {
+        "clocks": 1024,
+        "min_service_clocks": 4,
+        "max_service_clocks": 4
+      },
+      "alternating": {
+        "clocks": 1024,
+        "min_service_clocks": 4,
+        "max_service_clocks": 4
+      }
+    },
+    "workload_projection": {
+      "clock_hz": 61437908,
+      "score_frames": 969,
+      "target_fps": 20,
+      "available_clocks_per_ram_touching_instruction": 2.344269503650715,
+      "at_least_three_serial_clocks_per_cacheable_request_fps_ceiling": 15.628463357671432,
+      "measured_four_clock_warm_pattern_only_fps_ceiling": 11.721347518253573,
+      "semantic_limit": "Bounds apply to this native instruction/memory stream if the P5 consumes at least one serial AT RAM request per RAM-touching instruction. Cache misses, other code, VGA and DMA can only add to that accounting. No observed P5 timedemo score."
+    },
+    "sha256": {
+      "ring0-real-memory/command.json": "9f8c8001bcd8b9d72f4e8426e80079e389362052d8491a77b7f039b687e69e02",
+      "ring0-real-memory/result.json": "20576378662fa53b0c2e70c1912e519cacc362c44be572df9167075aba73de9d",
+      "ring0-real-memory/memory.txt": "9fe346d94660da6e29a49d030443dc407ade615dd56ef970f3499e0e601bdb15",
+      "ring0-real-memory/frames.txt": "b5fe40ad883bb9945bad15560d133dc54488f4e03c59c06bf0a641ae6ac1b216",
+      "ring0-real-memory/qconsole.log": "452e319502d0198671656895163ff03c7078ef676852ae51be5bc96a62cc48f3",
+      "ring0-real-memory/guest.regs": "d17c4b3e2479e14d07a563f852bc84ec2085c98628120f381b10134be7ca8bf4",
+      "memory-phase-profile/observer.c": "104f0a93ced08766a96d9604ca966ad9f198ac997f48f251b37b42be803953ea",
+      "memory-phase-profile/observer.so": "6af2185d5fff0236b5b818a08ba09504c4283f7f3dafd318439584ff66a3f081",
+      "memory-phase-profile/warm-ram.cpp": "100ed9e73c8dc3cb49cf5cee1324cd48ea66e47c9fe66c4290bdb6d3df17dc83",
+      "memory-phase-profile/ram-run.log": "0b55865dfd945393438e7da69918618006ebbb2034c82f87166343a4510368e7"
+    }
   }
 }
