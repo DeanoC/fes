@@ -7,25 +7,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
 	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
 	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
 	"github.com/DeanoC/fes/platform/embedded/tamago/xgmac"
 )
 
-// Opt-in build-time linker flags (-X main.expectedNetworkDHCP=1, etc.).
-// When empty (the default), native Ethernet preserves static 1000BASE-T FD
-// fail-closed addressing with no DHCP lease renewal or SNTP clock synchronization.
-//
-// Dormant: build.py refuses every flag that sets these, because fpgaload builds
-// only from nano/sd-profile.json (network: null) and closed-bridge SD ownership
-// excludes Ethernet. No image links them today, so the DHCP, renewal, 100M,
-// link-flap and SNTP code below never runs; a hand-linked image still fails
-// closed in prepareProgramNetwork while NetworkEnabled() is false. See network/README.md.
+// Opt-in network settings from the selected board build. The shipped SD profile
+// currently keeps networking disabled; a matched network-enabled profile must
+// also satisfy the qualified EL3 MAC lease and DMA-drain contract.
 var (
 	expectedNetworkDHCP            string
 	expectedNetworkDHCPHostname    string
@@ -38,6 +37,7 @@ var (
 // This owner is captured under the original accepted cold context, before USB,
 // SD or menu ownership. A source/catalogue cannot select or replace it.
 var programNetworkBootOwner uint64
+var programCardBootID string
 
 func parseProgramNetworkSpec() (network.StartupSpec, error) {
 	return network.ParseStartupFlags(network.StartupFlags{
@@ -75,23 +75,56 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller) (*network.Interface, *network.SNTPSyncer, func(), error) {
+func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*network.Interface, *network.SNTPSyncer, func(), error) {
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
 		return nil, nil, func() {}, err
 	}
 	if !de25nano.NetworkEnabled() {
+		if provision != nil {
+			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=ethernet-disabled")
+		}
 		return nil, nil, func() {}, nil
 	}
-	startupTimeout := 5 * time.Second
-	if spec.DHCP {
-		// Give AcquireDHCP its full 10-second retry budget plus XGMAC open margin.
-		startupTimeout = 15 * time.Second
+	// CNTPCT may repeat after cold reset. The physical target uses one fresh
+	// UUID for this boot, independent of the stable SD-provisioned target ID.
+	adapter := de25nano.NetworkAdapter()
+	if adapter != "" && provision == nil {
+		fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=pairing-required")
+		return nil, nil, func() {}, nil
+	}
+	if adapter != "" {
+		// The first MENU frame has completed. A contained query cannot start
+		// DMA. Only an explicit unsupported reply permits local-only use.
+		available, err := maccontrol.Available(context.Background(), de25nano.FabricCPUTransport{}, programNetworkBootOwner)
+		if err != nil {
+			return nil, nil, func() {}, err
+		}
+		if !available {
+			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=mac-supplier-unavailable")
+			return nil, nil, func() {}, nil
+		}
+	}
+	bootID := programCardBootID
+	if provision != nil {
+		if bootID == "" {
+			if id := de25nano.BootID(); id != ([16]byte{}) {
+				bootID = uuid.UUID(id).String()
+			}
+		}
+		if bootID == "" {
+			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=boot-entropy-unavailable")
+			if adapter != "" {
+				return nil, nil, func() {}, nil
+			}
+			provision = nil
+		}
 	}
 	var activeRenewer atomic.Pointer[network.LeaseRenewer]
 	netOpts := de25nano.NetworkOptions{
 		Allow100Full:    spec.Allow100Full,
 		RecoverLinkLoss: spec.RecoverLinkLoss,
+		ReceiveMDNS:     provision != nil,
 		OnLinkChange: func(up bool, speed xgmac.LinkSpeed) {
 			fmt.Printf("FES_NATIVE_NETWORK_LINK up=%t speed=%d\n", up, speed)
 			if up {
@@ -101,18 +134,25 @@ func startProgramNetwork(g *gic.Controller) (*network.Interface, *network.SNTPSy
 			}
 		},
 	}
+	if adapter != "" {
+		netOpts.TargetID = provision.TargetID
+		fmt.Println("FES_NATIVE_NETWORK_ADAPTER", adapter)
+	}
 	var iface *network.Interface
-	err = programService.StartNetworkWithTimeout(context.Background(), startupTimeout, programNetworkBootOwner, func(ctx, lifetime context.Context, owner uint64) (*network.Controller, error) {
-		var control *network.Controller
+	var controller *network.Controller
+	var networkLifetime context.Context
+	err = programService.StartNetworkWithTimeout(context.Background(), de25nano.NetworkStartupTimeout(spec.DHCP), programNetworkBootOwner, func(ctx, lifetime context.Context, owner uint64) (*network.Controller, error) {
+		networkLifetime = lifetime
+
 		var err error
 		if spec.DHCP {
-			iface, control, err = de25nano.OpenNetworkWithControlDHCPOptions(ctx, lifetime, owner, network.DHCPConfig{
+			iface, controller, err = de25nano.OpenNetworkWithControlDHCPOptions(ctx, lifetime, owner, network.DHCPConfig{
 				Hostname: spec.DHCPHostname,
 			}, netOpts)
 		} else {
-			iface, control, err = de25nano.OpenNetworkWithControlOptions(ctx, lifetime, owner, netOpts)
+			iface, controller, err = de25nano.OpenNetworkWithControlOptions(ctx, lifetime, owner, netOpts)
 		}
-		return control, err
+		return controller, err
 	})
 	if err != nil {
 		return nil, nil, func() {}, err
@@ -136,51 +176,13 @@ func startProgramNetwork(g *gic.Controller) (*network.Interface, *network.SNTPSy
 		}
 	}
 
-	if spec.DHCP && iface != nil {
-		if lease, ok := iface.Lease(); ok {
-			fmt.Printf("FES_NATIVE_NETWORK_DHCP address=%s gateway=%s server=%s lease_s=%d\n",
-				lease.Address, lease.Gateway, lease.Server, int64(lease.LeaseDuration/time.Second))
-		}
-		ren, err := iface.NewLeaseRenewer(network.RenewConfig{
-			Hostname: spec.DHCPHostname,
-			OnRenew: func(l network.DHCPLease) {
-				fmt.Printf("FES_NATIVE_NETWORK_DHCP_RENEW address=%s server=%s lease_s=%d\n",
-					l.Address, l.Server, int64(l.LeaseDuration/time.Second))
-			},
-			OnError: func(err error) {
-				fmt.Printf("FES_NATIVE_NETWORK_DHCP_ERROR err=%v\n", err)
-			},
-		})
-		if err != nil {
-			runCleanups()
-			return nil, nil, func() {}, err
-		}
-		renCtx, renCancel := context.WithCancel(context.Background())
-		if err := ren.Start(renCtx); err != nil {
-			renCancel()
-			runCleanups()
-			return nil, nil, func() {}, err
-		}
-		activeRenewer.Store(ren)
-		cleanups = append(cleanups, func() {
-			activeRenewer.Store(nil)
-			renCancel()
-			ren.Stop()
-		})
-	}
-
 	var sntpSyncer *network.SNTPSyncer
 	if spec.SNTPServer != "" && iface != nil {
 		syncer, err := iface.NewSNTPSyncer(network.SNTPSyncConfig{
-			SNTP: network.SNTPConfig{
-				Servers:    []string{spec.SNTPServer},
-				ServerPort: spec.SNTPPort,
-			},
-			Sink:             de25nano.WallClock(),
-			DeferInitialSync: true,
+			SNTP: network.SNTPConfig{Servers: []string{spec.SNTPServer}, ServerPort: spec.SNTPPort},
+			Sink: de25nano.WallClock(), DeferInitialSync: true,
 			OnSync: func(res network.SNTPResult) {
-				fmt.Printf("FES_NATIVE_NETWORK_SNTP server=%s stratum=%d unix=%d rtt_ms=%d\n",
-					res.Server, res.Stratum, res.Time.Unix(), res.RTT.Milliseconds())
+				fmt.Printf("FES_NATIVE_NETWORK_SNTP server=%s stratum=%d unix=%d rtt_ms=%d\n", res.Server, res.Stratum, res.Time.Unix(), res.RTT.Milliseconds())
 			},
 			OnError: func(syncErr error) {
 				fmt.Printf("FES_NATIVE_NETWORK_SNTP_WARN server=%s err=%v\n", spec.SNTPServer, syncErr)
@@ -191,13 +193,9 @@ func startProgramNetwork(g *gic.Controller) (*network.Interface, *network.SNTPSy
 			return nil, nil, func() {}, err
 		}
 		if programClockTarget != nil {
-			programClockTarget.SetClock(func() time.Time {
-				t, _ := de25nano.WallTime()
-				return t
-			})
+			programClockTarget.SetClock(func() time.Time { t, _ := de25nano.WallTime(); return t })
 		}
-		// SNTP failures warn rather than aborting startup so an offline NTP
-		// server never prevents local native execution; periodic retries continue.
+		// Initial SNTP is advisory; periodic retries continue after startup.
 		sntpCtx, sntpCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, _ = syncer.SyncOnce(sntpCtx)
 		sntpCancel()
@@ -209,11 +207,109 @@ func startProgramNetwork(g *gic.Controller) (*network.Interface, *network.SNTPSy
 			return nil, nil, func() {}, err
 		}
 		sntpSyncer = syncer
-		cleanups = append(cleanups, func() {
-			syncCancel()
-			syncer.Stop()
-		})
+		cleanups = append(cleanups, func() { syncCancel(); syncer.Stop() })
 	}
 
+	// These services bind one leased IP. Replacements only occur behind the
+	// original MAC controller, after all old sockets/taps have been retired.
+	var currentTarget *agentapi.Service
+	var servicesMu sync.Mutex
+	var stopServices func()
+	withdraw := func() {
+		servicesMu.Lock()
+		defer servicesMu.Unlock()
+		if stopServices != nil {
+			stopServices()
+			stopServices = nil
+		}
+	}
+	publish := func(endpoint *network.Interface) error {
+		servicesMu.Lock()
+		defer servicesMu.Unlock()
+		if stopServices != nil {
+			return errors.New("native network endpoint still serving")
+		}
+		var cleanup []func()
+		stop := func() {
+			for n := len(cleanup) - 1; n >= 0; n-- {
+				cleanup[n]()
+			}
+		}
+		if spec.DHCP && endpoint != nil {
+			if lease, ok := endpoint.Lease(); ok {
+				fmt.Printf("FES_NATIVE_NETWORK_DHCP address=%s gateway=%s server=%s lease_s=%d\n",
+					lease.Address, lease.Gateway, lease.Server, int64(lease.LeaseDuration/time.Second))
+			}
+			ren, err := endpoint.NewLeaseRenewer(network.RenewConfig{
+				Hostname: spec.DHCPHostname,
+				OnRenew: func(l network.DHCPLease) {
+					fmt.Printf("FES_NATIVE_NETWORK_DHCP_RENEW address=%s server=%s lease_s=%d\n",
+						l.Address, l.Server, int64(l.LeaseDuration/time.Second))
+				},
+				OnError: func(err error) {
+					fmt.Printf("FES_NATIVE_NETWORK_DHCP_ERROR err=%v\n", err)
+				},
+			})
+			if err != nil {
+				stop()
+				return err
+			}
+			renCtx, renCancel := context.WithCancel(networkLifetime)
+			if err := ren.Start(renCtx); err != nil {
+				renCancel()
+				stop()
+				return err
+			}
+			activeRenewer.Store(ren)
+			cleanup = append(cleanup, func() {
+				activeRenewer.Store(nil)
+				renCancel()
+				ren.Stop()
+			})
+		}
+
+		if provision != nil {
+			var next *agentapi.Service
+			var err error
+			if currentTarget == nil {
+				next, err = programService.NewTargetService(endpoint, *provision, programNetworkBootOwner, bootID, func(err error) {
+					fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
+				})
+			} else {
+				next, err = currentTarget.OnNewEndpoint(endpoint)
+			}
+			if err == nil {
+				err = next.Start(networkLifetime)
+			}
+			if err != nil {
+				stop()
+				return err
+			}
+			cleanup = append(cleanup, func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				if err := next.Stop(ctx); err != nil {
+					fmt.Printf("FES_NATIVE_AGENT_STOP_ERROR err=%q\n", err)
+				}
+			})
+			currentTarget = next
+			fmt.Printf("FES_NATIVE_AGENT_READY addr=%s target_id=%s\n", next.Addr(), provision.TargetID)
+		}
+		stopServices = stop
+		return nil
+	}
+	if err = publish(iface); err != nil {
+		runCleanups()
+		return nil, nil, func() {}, err
+	}
+	cleanups = append(cleanups, withdraw)
+	if spec.DHCP && adapter != "" && provision != nil {
+		err = iface.RecoverDHCPAfterPause(controller, networkLifetime, network.DHCPConfig{Hostname: spec.DHCPHostname},
+			withdraw, publish, func(err error) { fmt.Printf("FES_NATIVE_AGENT_UNAVAILABLE reason=dhcp-reacquisition err=%q\n", err) })
+		if err != nil {
+			runCleanups()
+			return nil, nil, func() {}, err
+		}
+	}
 	return iface, sntpSyncer, runCleanups, nil
 }

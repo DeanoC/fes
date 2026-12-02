@@ -14,7 +14,7 @@ class ReadBindingTest(unittest.TestCase):
 
     def test_a_sample_on_a_whole_clock_takes_that_edge(self):
         self.assertEqual(read_binding(10000, 20000), 2)
-        self.assertEqual(read_binding(20000, 19179), 1)
+        self.assertEqual(read_binding(20000, 19167), 1)
 
 
 class CoverageTest(unittest.TestCase):

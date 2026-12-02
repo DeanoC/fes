@@ -1,10 +1,12 @@
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -248,6 +250,30 @@ class RealProducerEvidenceTests(unittest.TestCase):
         cls.cases = json.loads((cls.root / "cases.json").read_bytes())
         cls.recipe = video.recipes.recipe_for("fes.atari-st" if cls.lane == "st" else "fes.coleco")
 
+        # Reuse the producer fixture above for provenance checks. Advance its
+        # private repository without rebuilding any full-device RBFs, then
+        # retain a real revision with changed source bytes for the rejection.
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(cls.source), *args], text=True).strip()
+        cls.original_revision = git("rev-parse", "HEAD")
+        repo = cls.source.parent.parent
+        (repo / "unrelated.txt").write_text("unrelated fixture change\n")
+        git("add", "--", str(repo / "unrelated.txt"))
+        git("commit", "-qm", "unrelated fixture change")
+        cls.later_revision = git("rev-parse", "HEAD")
+        path = cls.source / "scripts/compiler_read_audit.py"
+        original = path.read_bytes()
+        path.write_bytes(original + b"\n# fixture source change\n")
+        git("add", "--", str(path))
+        git("commit", "-qm", "changed fixture source")
+        cls.changed_revision = git("rev-parse", "HEAD")
+        path.write_bytes(original)
+        git("add", "--", str(path))
+        git("commit", "-qm", "restore fixture source")
+        cls.current_revision = git("rev-parse", "HEAD")
+        for case in cls.cases.values():
+            case["current"]["revision"] = cls.current_revision
+
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
@@ -258,11 +284,33 @@ class RealProducerEvidenceTests(unittest.TestCase):
         return video._inspect(self.source, "part", args, self.recipe, {})
 
     def test_direct_and_scanlines_real_frame_evidence(self):
+        self.assertNotEqual(self.original_revision, self.later_revision)
+        self.assertNotEqual(self.original_revision, self.current_revision)
         for case in ("direct", "scanlines"):
             with self.subTest(case=case):
                 value = self.inspect(case)
                 self.assertEqual(value["profile"], case)
+                self.assertEqual(value["revision"], self.original_revision)
                 self.assertTrue(video.HEX64.fullmatch(value["part_id"]))
+
+    def test_forged_and_missing_historical_revision_fail_closed(self):
+        source = Path(self.cases["direct"]["archive"])
+        for revision, expected in ((self.changed_revision, "differs from Git revision"),
+                                   ("f" * 40, "history is unavailable")):
+            with self.subTest(revision=revision):
+                destination = self.root / ("revision-" + revision + ".tar")
+                with tarfile.open(source, "r:") as old, tarfile.open(destination, "w", format=tarfile.USTAR_FORMAT) as new:
+                    for entry in old:
+                        data = old.extractfile(entry).read()
+                        if entry.name == "manifest.json":
+                            manifest = json.loads(data)
+                            self.assertEqual(manifest["revision"], self.original_revision)
+                            manifest["revision"] = revision
+                            data = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+                        entry.size = len(data)
+                        new.addfile(entry, io.BytesIO(data))
+                with self.assertRaisesRegex(ValueError, expected):
+                    self.inspect("direct", archive=str(destination))
 
     def test_sealed_part_reuse_preserves_original_tools_and_recording(self):
         current = copy.deepcopy(self.cases['direct']['current'])

@@ -23,8 +23,8 @@ module byte_bench (
     // the one the controller is built for, which differs only in a negative
     // control, and the capture phase that follows from it.
     localparam integer READ_SAMPLE_PS =
-        MHZ == 50 ? 19179 : MHZ == 100 ? 14167 : MHZ == 120 ? 13345 :
-        MHZ == 133 ? 12929 : MHZ == 143 ? 12679 : MHZ == 167 ? 11879 : 0;
+        MHZ == 50 ? 19167 : MHZ == 100 ? 14167 : MHZ == 120 ? 13194 :
+        MHZ == 133 ? 12812 : MHZ == 143 ? 12542 : MHZ == 167 ? 12000 : 0;
     parameter integer PHY_READ_SAMPLE_PS = READ_SAMPLE_PS;
     localparam integer CAPTURE_PS = (((2 * CAS + 1) * CLK_PS) / 2 + PHY_READ_SAMPLE_PS) % CLK_PS;
     // The board model holds the chip's word one clock, centred on the table's

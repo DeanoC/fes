@@ -170,6 +170,8 @@ RULES = [
     ('sources/FogCast/cmd/target-image-lock/**', 'overlay', 'host:target-image-lock'),
     # Built on request but not installed by the kit image or software bundle.
     ('sources/FogCast/cmd/fes-parts/**', 'none', None),
+    ('sources/FogCast/cmd/fes-catalog-publish/**', 'none', None),
+    ('sources/FogCast/internal/catalogpublish/**', 'none', None),
     # The Spectrum simulations' restore-stream and disk-image writers; no
     # image, bundle or package ships them, and the host converts snapshots and
     # disks in fogcast-api.

@@ -17,6 +17,9 @@ import (
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
 	"github.com/DeanoC/FogCast/internal/kitpackages"
+	"github.com/DeanoC/FogCast/internal/systems"
+	"github.com/DeanoC/FogCast/protocol"
+	"github.com/DeanoC/FogCast/ui/rooms"
 	uitheme "github.com/DeanoC/FogCast/ui/theme"
 )
 
@@ -391,5 +394,206 @@ func TestRoomsAdapterInstallCoreSelectsPlatformReadyEntry(t *testing.T) {
 	done := waitForJob(t, mgr, job.ID)
 	if done.Phase != PhaseReady || done.PackageID != de25Ins.PackageID {
 		t.Fatalf("installed job = %+v, want DE25 PackageID %s", done, de25Ins.PackageID)
+	}
+}
+
+func TestRoomsAdapterFolderOnboardingDelegatesCoreMediaHints(t *testing.T) {
+	mgr, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	mgr.mu.Lock()
+	mgr.sources = []SourceState{{
+		Source: corecatalog.Source{ID: "official", Enabled: true},
+		Index: &corecatalog.IndexV2{
+			Cores: []corecatalog.CoreV2{{
+				CoreID: "mister.gameboy",
+				System: "gb",
+				MediaProfile: corecatalog.MediaProfileV2{
+					SuggestedFolders: []string{"games/Gameboy", "games/gb"},
+					Extensions:       []string{".gb", ".gbc"},
+				},
+			}},
+		},
+	}}
+	mgr.mu.Unlock()
+
+	var gotSystem string
+	var gotSuggested, gotExt []string
+	var addedSystem, addedPath string
+	adapter := &RoomsAdapter{
+		Manager: mgr,
+		DetectFolders: func(_ context.Context, system string, suggested, extensions []string) ([]rooms.CatalogFolderMatch, error) {
+			gotSystem = system
+			gotSuggested = suggested
+			gotExt = extensions
+			return []rooms.CatalogFolderMatch{{
+				Path:      "/usb/games/Gameboy",
+				Label:     "usb/games/Gameboy",
+				System:    system,
+				GameCount: 12,
+			}}, nil
+		},
+		AddFolder: func(_ context.Context, system, path string) error {
+			addedSystem = system
+			addedPath = path
+			return nil
+		},
+	}
+
+	snap, err := adapter.Snapshot(context.Background(), false)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if !snap.CanOnboardFolders {
+		t.Fatal("expected CanOnboardFolders == true when both DetectFolders and AddFolder are wired")
+	}
+
+	matches, err := adapter.DetectCoreFolders(context.Background(), "official", "mister.gameboy")
+	if err != nil {
+		t.Fatalf("DetectCoreFolders: %v", err)
+	}
+	if gotSystem != "gb" || len(gotSuggested) != 2 || len(gotExt) != 2 || len(matches) != 1 || matches[0].GameCount != 12 {
+		t.Fatalf("DetectCoreFolders mismatch: sys=%q sug=%v ext=%v matches=%+v", gotSystem, gotSuggested, gotExt, matches)
+	}
+	if missing, err := adapter.DetectCoreFolders(context.Background(), "official", "mister.unknown"); err != nil || len(missing) != 0 {
+		t.Fatalf("expected nil,nil for unknown core, got matches=%+v err=%v", missing, err)
+	}
+
+	// Duplicate core_id across two sources restricts hints strictly to the installed sourceID.
+	mgr.mu.Lock()
+	mgr.sources = []SourceState{
+		{
+			Source: corecatalog.Source{ID: "source-a", Enabled: true},
+			Index: &corecatalog.IndexV2{Cores: []corecatalog.CoreV2{{
+				CoreID:       "shared.core",
+				System:       "nes",
+				MediaProfile: corecatalog.MediaProfileV2{SuggestedFolders: []string{"games/NES"}, Extensions: []string{".nes"}},
+			}}},
+		},
+		{
+			Source: corecatalog.Source{ID: "source-b", Enabled: true},
+			Index: &corecatalog.IndexV2{Cores: []corecatalog.CoreV2{{
+				CoreID:       "shared.core",
+				System:       "snes",
+				MediaProfile: corecatalog.MediaProfileV2{SuggestedFolders: []string{"games/SNES"}, Extensions: []string{".sfc"}},
+			}}},
+		},
+	}
+	mgr.mu.Unlock()
+	if _, err := adapter.DetectCoreFolders(context.Background(), "source-b", "shared.core"); err != nil {
+		t.Fatalf("DetectCoreFolders(source-b): %v", err)
+	}
+	if gotSystem != "snes" || len(gotSuggested) != 1 || gotSuggested[0] != "games/SNES" || len(gotExt) != 1 || gotExt[0] != ".sfc" {
+		t.Fatalf("expected source-b hints only, got sys=%q sug=%v ext=%v", gotSystem, gotSuggested, gotExt)
+	}
+	if wrongSrc, err := adapter.DetectCoreFolders(context.Background(), "source-c", "shared.core"); err != nil || len(wrongSrc) != 0 {
+		t.Fatalf("expected unknown source-c to return nil without fallback, got matches=%+v err=%v", wrongSrc, err)
+	}
+
+	if err := adapter.AddCoreFolder(context.Background(), "gb", "/usb/games/Gameboy"); err != nil {
+		t.Fatalf("AddCoreFolder: %v", err)
+	}
+	if addedSystem != "gb" || addedPath != "/usb/games/Gameboy" {
+		t.Fatalf("AddCoreFolder forwarded (%q, %q)", addedSystem, addedPath)
+	}
+}
+
+func TestRoomsAdapterAddCoreFolderRequiresServerDetectedMatch(t *testing.T) {
+	searchRoot := t.TempDir()
+	validPath := filepath.Join(searchRoot, "games", "Gameboy")
+	if err := os.MkdirAll(validPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(validPath, "tetris.gb"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	arbitraryPath := filepath.Join(searchRoot, "unrelated")
+	if err := os.MkdirAll(arbitraryPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(arbitraryPath, "not-a-gameboy.gb"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outsideRoot := t.TempDir()
+	outsidePath := filepath.Join(outsideRoot, "games", "Gameboy")
+	if err := os.MkdirAll(outsidePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsidePath, "outside.gb"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	linkTarget := filepath.Join(t.TempDir(), "linked-gameboy")
+	if err := os.MkdirAll(linkTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linkTarget, "linked.gb"), []byte("rom"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	symlinkPath := filepath.Join(searchRoot, "games", "LinkedBoy")
+	if err := os.Symlink(linkTarget, symlinkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := &Manager{sources: []SourceState{{
+		Source: corecatalog.Source{ID: "official", Enabled: true},
+		Index: &corecatalog.IndexV2{Cores: []corecatalog.CoreV2{{
+			CoreID: "mister.gameboy",
+			System: "gb",
+			MediaProfile: corecatalog.MediaProfileV2{
+				SuggestedFolders: []string{"games/Gameboy", "games/LinkedBoy"},
+				Extensions:       []string{".gb"},
+			},
+		}}},
+	}}}
+	added := 0
+	adapter := &RoomsAdapter{
+		Manager: manager,
+		DetectFolders: func(_ context.Context, system string, suggested, extensions []string) ([]rooms.CatalogFolderMatch, error) {
+			var matches []rooms.CatalogFolderMatch
+			for _, match := range systems.MatchSuggestedFolders(searchRoot, protocol.System(system), suggested, extensions, 500) {
+				matches = append(matches, rooms.CatalogFolderMatch{
+					Path:      match.Path,
+					System:    system,
+					GameCount: match.GameCount,
+				})
+			}
+			return matches, nil
+		},
+		AddFolder: func(context.Context, string, string) error {
+			added++
+			return nil
+		},
+	}
+
+	for _, test := range []struct {
+		name   string
+		system string
+		path   string
+	}{
+		{name: "arbitrary existing directory", system: "gb", path: arbitraryPath},
+		{name: "unknown system", system: "not-a-system", path: validPath},
+		{name: "symlink", system: "gb", path: symlinkPath},
+		{name: "outside search roots", system: "gb", path: outsidePath},
+		{name: "path traversal", system: "gb", path: searchRoot + string(os.PathSeparator) + "games" + string(os.PathSeparator) + ".." + string(os.PathSeparator) + "games" + string(os.PathSeparator) + "Gameboy"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := adapter.AddCoreFolder(context.Background(), test.system, test.path); err == nil {
+				t.Fatalf("AddCoreFolder(%q, %q) accepted an unverified folder", test.system, test.path)
+			}
+		})
+	}
+	if added != 0 {
+		t.Fatalf("AddFolder called %d times for rejected paths", added)
+	}
+	if err := adapter.AddCoreFolder(context.Background(), "gb", validPath); err != nil {
+		t.Fatalf("AddCoreFolder(valid detected folder): %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("AddFolder calls = %d, want 1 for the detected folder", added)
 	}
 }

@@ -16,6 +16,34 @@ type fakeCatalogSvc struct {
 	canceled     []string
 }
 
+type fakeOnboardingCatalogSvc struct {
+	*fakeCatalogSvc
+	foldersByCore  map[string][]CatalogFolderMatch
+	detectedCalls  []string
+	addedFolders   []string
+	addErr         error
+}
+
+func (f *fakeOnboardingCatalogSvc) DetectCoreFolders(_ context.Context, sourceID, coreID string) ([]CatalogFolderMatch, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.detectedCalls = append(f.detectedCalls, sourceID+":"+coreID)
+	list := f.foldersByCore[coreID]
+	out := make([]CatalogFolderMatch, len(list))
+	copy(out, list)
+	return out, nil
+}
+
+func (f *fakeOnboardingCatalogSvc) AddCoreFolder(_ context.Context, system, path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.addErr != nil {
+		return f.addErr
+	}
+	f.addedFolders = append(f.addedFolders, system+":"+path)
+	return nil
+}
+
 func (f *fakeCatalogSvc) Snapshot(_ context.Context, _ bool) (CatalogSnapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -155,6 +183,71 @@ end
 	if svc.appliedTheme != "paper-light" || len(svc.installed) != 3 || len(svc.removed) != 1 || len(svc.canceled) != 1 {
 		t.Fatalf("unexpected service state: %+v", svc)
 	}
+
+	// Optional CatalogFolderOnboarding interface dispatches detect_folders / add_folder cleanly.
+	onbSvc := &fakeOnboardingCatalogSvc{
+		fakeCatalogSvc: &fakeCatalogSvc{
+			snap: CatalogSnapshot{CanOnboardFolders: true},
+		},
+		foldersByCore: map[string][]CatalogFolderMatch{
+			"mister.gameboy": {{
+				Path:         "/media/usb0/games/Gameboy",
+				Label:        "usb0/games/Gameboy",
+				System:       "gb",
+				GameCount:    42,
+				AlreadyAdded: false,
+			}},
+		},
+	}
+	onbPack := memPack(t, "test.catalog-onboarding-api", `
+done = false
+function load()
+  catalog.snapshot(false, function(s, err)
+    assert(err == nil and s.can_onboard_folders == true)
+    catalog.detect_folders("official", "mister.gameboy", function(folders, derr)
+      assert(derr == nil and #folders == 1)
+      assert(folders[1].path == "/media/usb0/games/Gameboy" and folders[1].game_count == 42 and folders[1].already_added == false)
+      catalog.add_folder(folders[1].system, folders[1].path, function(ok, aerr)
+        assert(aerr == nil and ok == true)
+        done = true
+      end)
+    end)
+  end)
+end
+function draw()
+  gfx.clear("#000000")
+  if done then log("onboarding-done") end
+end
+`, nil)
+	onbInst, err := New(onbPack, Options{Width: 640, Height: 360, Catalog: onbSvc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer onbInst.Close()
+	if err := onbInst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, onbInst, func(Frame) bool {
+		for _, line := range onbInst.Logs() {
+			if line == "onboarding-done" {
+				return true
+			}
+		}
+		return false
+	})
+	if onbInst.Err() != nil {
+		t.Fatal(onbInst.Err())
+	}
+	onbSvc.mu.Lock()
+	if len(onbSvc.detectedCalls) != 1 || onbSvc.detectedCalls[0] != "official:mister.gameboy" {
+		onbSvc.mu.Unlock()
+		t.Fatalf("unexpected detectedCalls: %v", onbSvc.detectedCalls)
+	}
+	if len(onbSvc.addedFolders) != 1 || onbSvc.addedFolders[0] != "gb:/media/usb0/games/Gameboy" {
+		onbSvc.mu.Unlock()
+		t.Fatalf("unexpected addedFolders: %v", onbSvc.addedFolders)
+	}
+	onbSvc.mu.Unlock()
 
 	// Nil CatalogService delivers a clean error without crashing.
 	nilPack := memPack(t, "test.catalog-nil", `
