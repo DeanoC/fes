@@ -341,6 +341,26 @@ void protected_memory_stack_side_exit() {
           "protected PUSH/CALL side exit lost the source, return address or ESP");
 }
 
+void protected_multiply_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb9,3,0,0,0,0xb8,0,0,0,0x80,0xf7,0xe1, // MUL ECX, result EDX:EAX
+                 0xba,0x34,0x12,0,0, // keep EAX, pick independent destination
+                 0x69,0x15,0x24,0x25,1,0,0x6d,0x4e,0xc6,0x41, // IMUL EDX,[12524h],imm32
+                 0x0f,0xaf,0x0d,0x24,0x25,1,0,0xf4});         // IMUL ECX,[12524h]; HLT
+    m.put_dword(0x12524,0xfffffff9);
+    m.until([&]{return m.cpu.pc==0x117;});
+    check(m.reg(0)==0x80000000 && m.reg(2)==1 && (m.cpu.eflags&0x801)==0x801,
+          "protected MUL side exit lost the high product or overflow");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x12d && m.cpu.stop_reason==1 && m.reg(1)==0xffffffeb &&
+          m.reg(2)==uint32_t(0x41c64e6du*-7u) && !(m.cpu.eflags&0x801),
+          "protected IMUL side exits lost an operand, EIP or CF/OF");
+}
+
 void protected_debug_registers() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -655,7 +675,7 @@ int main() {
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
-        protected_debug_registers();
+        protected_debug_registers(); protected_multiply_side_exit();
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
