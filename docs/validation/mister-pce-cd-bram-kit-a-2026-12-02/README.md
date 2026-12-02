@@ -1,5 +1,9 @@
 # PC Engine CD backup RAM on Kit A
 
+The captures below show the original control and fix runs. The PR records
+acceptance separately for each tested commit, including the candidate bundle
+ID, backup RAM hashes and baseline restore. [Exact-commit acceptance receipts](https://github.com/DeanoC/fes/pull/2582)
+
 *Ys Book I & II* froze on save confirmation on main `607cbcebef`. Stop
 returned to MENU and found no changed backup RAM to publish. The control
 frame remained unchanged after further pad input. [Control capture](control-frozen.jpg)
@@ -13,4 +17,4 @@ backup RAM record matched byte for byte after the second Stop.
 A fresh *Doraemon* CHD launch used its own disc identity and left the Ys
 record unchanged. The HuCard backup diagnostic and native Pong each
 completed two cycles on the same bundle. Kit A restored its designated
-image and software bundle on the same boot. [Run receipt](result.json)
+image and software bundle on the same boot. [Original fix run receipt](result.json)
