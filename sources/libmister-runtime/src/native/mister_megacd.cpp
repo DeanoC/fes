@@ -244,7 +244,7 @@ Error MisterMegaCd::SendSector(std::uint64_t deadline)
 		EmitDiagnostic(kDiagnosticLayerFpga, "mister_megacd.track", "info",
 			{DiagnosticInt("track", index + 1), DiagnosticInt("lba", lba_), DiagnosticInt("data", track.data)});
 	}
-	lba_ += count;
+	lba_ += static_cast<int>(count);
 	audio_prime_ = track.data;
 	return {};
 }
