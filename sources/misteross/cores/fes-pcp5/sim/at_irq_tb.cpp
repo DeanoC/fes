@@ -381,6 +381,24 @@ void protected_double_shift_side_exit() {
           "protected double-shift side exit lost operands, width or EIP");
 }
 
+void protected_memory_divide_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,1,0,0xb8,20,0,0,0,0x31,0xd2,
+                 0xf7,0x35,0,0x25,1,0,0x89,0xc3, // DIV [12500h]; preserve quotient
+                 0xb8,0xeb,0xff,0xff,0xff,0x99, // EAX=-21; CDQ
+                 0xf7,0x7c,0x24,0x38,0xf4});   // IDIV [ESP+38h]; HLT
+    m.put_dword(0x12500,3);
+    m.put_dword(0x17038,4);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x129 && m.cpu.stop_reason==1 && m.reg(3)==6 &&
+          m.reg(0)==0xfffffffbu && m.reg(2)==0xffffffffu && m.reg(4)==0x17000,
+          "protected memory divide side exit lost operands, quotient, remainder or EIP");
+}
+
 void protected_debug_registers() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -697,6 +715,7 @@ int main() {
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
         protected_debug_registers(); protected_multiply_side_exit(); protected_double_shift_side_exit();
+        protected_memory_divide_side_exit();
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
