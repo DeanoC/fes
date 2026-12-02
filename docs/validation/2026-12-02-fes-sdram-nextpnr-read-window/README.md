@@ -82,3 +82,31 @@ Filed as DeanoC/nextpnr#341.
 
   Decomposing `quartus_write_detail.tcl`'s worst path (DQ5 OE, slow −40C) puts the cause in the global clock network. Quartus's routes to the DQ5 register and to the AD20 mux differ by 1.127 ns; nextpnr's by about 0.26 ns. Clock uncertainty is 0.240 ns. Correlating only the pad arcs exposes that gap.
 - **Read setup** is slow corner against slow corner, so no correlation helps it. It needs the declared clock load below 30 pF (#339 item 4).
+
+## Slice 4 as narrowed: a read-hold gate (Deano, 2 December 2026)
+
+Deano chose "gate read hold only": nextpnr gates the one check it can now
+make soundly, read hold against the forwarded clock's early bound (#340), and
+the Quartus check build keeps the full window. Written before any build:
+
+S1. **Lock.** `cores/fes-ramtest/toolchain.lock` moves nextpnr from
+    `bec82e36` to `4087c767` (Mistral `8fcc4cb4` and Yosys `d273c1cb`
+    unchanged). A lock-only producer run comes first, so any timing change is
+    attributable to the lock alone.
+S2. **Seal timing.** The producer's existing gates pass over its 8 seeds
+    (memory and pixel clocks, packing, HPS DDR), unchanged.
+S3. **Read hold in the producer.** After routing, the producer replays the
+    winning checkpoint (no pack, place or route) with the registered-pad
+    profile on the AD20 forwarder and the 16 DQ pads. It measures the
+    forwarded clock at its pad, then applies the read window at the declared
+    flights (C, R 0.1 to 0.7 ns; tAC 6.0, tOH 2.5 ns). It fails the build
+    unless all 16 reads report `hold_checked` with hold slack >= 0, and the
+    replay emits the sealed `core.rbf` byte for byte. Read setup is recorded,
+    not gated: it pairs the 30 pF late bound with slow-corner capture, and the
+    Quartus check build gates it.
+S4. **Negative controls.** Unit tests: a negative hold, an unchecked read, a
+    missing read and a changed bitstream each fail the gate. On the seal: the
+    same gate with the return flight's minimum lowered until hold must go
+    negative fails.
+S5. **Kits A and B.** Byte preflight, full scan with `ERR 00000000`, HPS DDR
+    ports 0-2, and the usual restore.
