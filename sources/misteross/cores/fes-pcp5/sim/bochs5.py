@@ -79,6 +79,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--download', action='store_true', help='fetch the pinned Bochs revision if missing')
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--movs', action='store_true', help='check real-mode MOVS, precise faults and REP interrupt restart')
     group.add_argument('--fp32', action='store_true', help='check masked FST and FSTP m32real against the Pentium')
     group.add_argument('--boot', action='store_true', help='check the reset sequencer and protected-mode transition')
     parser.add_argument('--bios', type=Path, help='locked 64 KiB Bochs system ROM; used with --boot')
@@ -99,12 +100,24 @@ def main() -> None:
     label = 'bochs5-uv'
     test = HERE / 'bochs5_uv_tb.cpp'
     arguments = []
-    if args.boot or args.fp32:
+    verilator_options = []
+    headers = []
+    if args.boot or args.fp32 or args.movs:
         common = ROOT / 'cores/fes-common/rtl/i386'
         rtl = [*(common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')),
                *rtl, HERE.parent/'rtl/pcp5_fp.sv', HERE.parent/'rtl/pcp5_exec.sv']
     if args.fp32:
         test, top, label = HERE/'bochs5_fp32_tb.cpp', 'pcp5_exec', 'bochs5-fp32'
+    if args.boot or args.movs:
+        rtl.extend(HERE.parent/'rtl'/name for name in ('pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
+                                                       'pcp5_cached_exec.sv', 'pcp5_at_memory.sv', 'pcp5_at_cpu.sv'))
+    if args.movs:
+        pic = ROOT/'cores/fes-common/vendor/kf8259'
+        verilator_options = ['-I' + str(pic)]
+        headers = sorted(pic.glob('*.svh'))
+        rtl.extend([ROOT/'cores/fes-pc386/sim/pc386.vlt', ROOT/'cores/fes-pc386/rtl/pc386_io.sv',
+                    ROOT/'cores/fes-pc386/rtl/pc386_pic.sv', *sorted(pic.glob('*.sv')), HERE/'at_irq_probe.sv'])
+        test, top, label = HERE/'bochs5_movs_tb.cpp', 'at_irq_probe', 'bochs5-movs'
     if args.boot:
         from scripts import build_pc386_firmware as firmware
         rom = args.bios if args.bios else firmware.images(args.download, args.jobs)['bios']
@@ -116,9 +129,7 @@ def main() -> None:
         if vga.stat().st_size != vga_lock['bytes'] or digest(vga) != vga_lock['sha256']:
             parser.error('VGA BIOS differs from the pc386 firmware lock')
         arguments = [str(rom.resolve()), str(vga.resolve())]
-        rtl = [*rtl, *(HERE.parent/'rtl'/name for name in ('pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
-                                                           'pcp5_cached_exec.sv', 'pcp5_at_memory.sv', 'pcp5_at_cpu.sv')),
-               *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_hid_keyboard.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv',
+        rtl = [*rtl, *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_hid_keyboard.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv',
                                                            'pc386_ram.sv', 'pc386_io.sv', 'pc386_ata.sv', 'pc386_vga_scanout.sv', 'pc386_vga.sv')),
                HERE/'pcp5_boot_probe.sv']
         test = HERE/'bochs5_boot_tb.cpp'
@@ -126,7 +137,7 @@ def main() -> None:
         label = 'bochs5-boot'
     obj = sim / (label + '-obj')
     command = [os.environ.get('VERILATOR', 'verilator'), '--cc', '--exe', '--build', '-j', str(args.jobs),
-               '--top-module', top, '--Mdir', str(obj), '-CFLAGS', f'-I{shared.SIM} -I{directory}/bochs -I{directory}/bochs/instrument/fes',
+               *verilator_options, '--top-module', top, '--Mdir', str(obj), '-CFLAGS', f'-I{shared.SIM} -I{directory}/bochs -I{directory}/bochs/instrument/fes',
                '-LDFLAGS', shlex.join([str(p) for p in inputs]), *[str(p) for p in rtl], str(test), str(HERE / 'bochs5_platform.cpp')]
     subprocess.run(command, cwd=sim, check=True)
     result = subprocess.run([str(obj / ('V'+top)), *arguments], text=True, capture_output=True)
@@ -134,7 +145,7 @@ def main() -> None:
     print(result.stderr, end='', file=sys.stderr)
     result.check_returncode()
     receipt = {'source_revision': shared.BOCHS_REVISION, 'cpu_model': 'pentium', 'cpu_level': 5,
-               'configure': FLAGS, 'build_key': directory.name, 'rtl_sha256': {p.name: digest(p) for p in rtl},
+               'configure': FLAGS, 'build_key': directory.name, 'rtl_sha256': {p.name: digest(p) for p in rtl + headers},
                'test_sha256': {p.name: digest(p) for p in
                                (test, HERE/'bochs5_platform.cpp', Path(__file__))},
                'linked_sha256': {p.name: digest(p) for p in inputs},
@@ -142,7 +153,7 @@ def main() -> None:
     if args.boot:
         receipt['bios_sha256'] = digest(rom)
         receipt['vgabios_sha256'] = digest(vga)
-    elif not args.fp32:
+    elif not (args.fp32 or args.movs):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
     (sim / (label + '.json')).write_text(json.dumps(receipt, indent=2) + '\n')
 
