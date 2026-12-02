@@ -54,6 +54,14 @@ static const uint32_t magic = 0x31435646;  // FVC1
 static const uint32_t audio_magic = 0x314d4350;  // PCM1
 static const uint64_t clock_hz = 61440000;
 static const uint64_t second = 1000000000;
+_Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "managed stop requires a lock-free signal flag");
+static atomic_bool stop_requested;
+
+static void request_stop(int signo)
+{
+    (void)signo;
+    atomic_store_explicit(&stop_requested, true, memory_order_relaxed);
+}
 
 struct frame {
     volatile const uint32_t *slot;
@@ -406,6 +414,17 @@ static int send_record(int output, const char *kind, const uint32_t *crc, unsign
     return send_bytes(output, vector, 2, deadline);
 }
 
+static int send_completion(int output, uint64_t video_count, uint64_t audio_count)
+{
+    // Managed streams end on a complete boundary with independently checked
+    // counts. A bare EOF might be a lost tail, even after a whole frame.
+    unsigned char header[24] = {'F', 'V', 'E', '1'};
+    memcpy(header + 8, &video_count, sizeof(video_count));
+    memcpy(header + 16, &audio_count, sizeof(audio_count));
+    struct iovec vec = {header, sizeof(header)};
+    return send_bytes(output, &vec, 1, now_ns() + 2 * second);
+}
+
 // One producer and one sender. An in-flight write retains its buffer until the
 // entire header and payload reach stdout. Video copies straight into a free
 // buffer; audio has its own small buffers and keeps packet order with video.
@@ -435,6 +454,7 @@ struct sender {
     unsigned video_next, audio_next, head, tail, count, videos, audios, drops, audio_overflows;
     unsigned video_peak, audio_peak;
     int output;
+    uint64_t sent_video, sent_audio;
     bool closing, abort, video_crc_on_receiver;
     atomic_int failure;
     uint64_t deadline;
@@ -473,8 +493,13 @@ static void *send_loop(void *context)
             atomic_store(&s->failure, failure ? failure : EIO);
             break;
         }
-        if (p.height) --s->videos;
-        else --s->audios;
+        if (p.height) {
+            --s->videos;
+            ++s->sent_video;
+        } else {
+            --s->audios;
+            ++s->sent_audio;
+        }
         --s->count;
         s->head = (s->head + 1) % RECORD_QUEUE;
     }
@@ -624,6 +649,13 @@ static int run(const struct video_view *view, volatile const uint32_t *audio,
         const uint64_t now = now_ns();
         if (sender && atomic_load(&sender->failure))
             return 1;
+        if (atomic_load_explicit(&stop_requested, memory_order_relaxed)) {
+            if (!frames) {
+                fputs("pc386 capture: stopped before any complete video frame\n", stderr);
+                return 1;
+            }
+            break;
+        }
         if (now - last_progress >= 2 * second) {
             fputs("pc386 capture: no fresh complete frame for two seconds\n", stderr);
             return 1;
@@ -746,7 +778,7 @@ static int start_sender(struct sender *s, int cpu)
 
 static int capture(const struct video_view *view, volatile const uint32_t *audio, uint32_t *pixels,
                    const struct video_layout *layout, bool single, unsigned seconds, unsigned fps, bool source_rate, bool discard_video,
-                   bool strict, int output, int sender_cpu, bool video_crc_on_receiver, bool capture_rt,
+                   bool strict, int output, int sender_cpu, bool video_crc_on_receiver, bool capture_rt, bool managed,
                    struct profile *profile)
 {
     // Fault the destination pages before sampling the first publication.
@@ -796,6 +828,10 @@ static int capture(const struct video_view *view, volatile const uint32_t *audio
         profile->producer_ns = now_ns() - start;
     if (!discard_video)
         result = finish_sender(&s, result);
+    if (managed && result == 0 && send_completion(output, s.sent_video, s.sent_audio) < 0) {
+        perror("pc386 capture: send session completion");
+        result = 1;
+    }
     pthread_cond_destroy(&s.wake);
     pthread_mutex_destroy(&s.lock);
     return result;
@@ -806,6 +842,32 @@ static unsigned number(const char *text, unsigned maximum)
     char *end;
     unsigned long value = strtoul(text, &end, 10);
     return end != text && *end == '\0' && value > 0 && value <= maximum ? (unsigned)value : 0;
+}
+
+static int manage_signals(void)
+{
+    struct sigaction action = {.sa_handler = request_stop};
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGUSR1, &action, NULL) < 0)
+        return -1;
+    action.sa_handler = SIG_IGN;
+    if (sigaction(SIGPIPE, &action, NULL) < 0)
+        return -1;
+    // The supervisor can block SIGUSR1 across exec, so even a stop arriving
+    // before main runs is delivered to the installed handler.
+    sigset_t stop;
+    sigemptyset(&stop);
+    sigaddset(&stop, SIGUSR1);
+    return sigprocmask(SIG_UNBLOCK, &stop, NULL);
+}
+
+static int send_ticket(int output, const char *ticket)
+{
+    char header[65];
+    memcpy(header, ticket, 64);
+    header[64] = '\n';
+    struct iovec vec = {header, sizeof(header)};
+    return send_bytes(output, &vec, 1, now_ns() + 2 * second);
 }
 
 static int cpu_number(const char *text)
@@ -948,6 +1010,7 @@ int main(int argc, char **argv)
     struct video_layout layout = {.width = MAX_WIDTH, .height = MAX_HEIGHT, .queue_frames = VIDEO_QUEUE};
     bool capture_rt = false;
     unsigned seconds = 10, fps = 75;
+    const char *ticket = NULL;
     const char *path = "/dev/mem";
     off_t offset = window_base;
     for (int i = 1; i < argc; ++i) {
@@ -999,6 +1062,8 @@ int main(int argc, char **argv)
                 break;
             }
             destination.sin_port = htons(port);
+        } else if (!strcmp(argv[i], "--tcp-ticket") && !ticket && i + 1 < argc) {
+            ticket = argv[++i];
         } else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) {
             seconds = number(argv[++i], MAX_CAPTURE_SECONDS);
         } else if (!strcmp(argv[i], "--fps") && i + 1 < argc) {
@@ -1012,14 +1077,21 @@ int main(int argc, char **argv)
         }
     }
     if (!seconds || !fps || !layout.width || !layout.height || !layout.queue_frames || (capture_rt && capture_cpu < 0) ||
+        (ticket && (!destination.sin_port || !strict || !with_audio ||
+                    strlen(ticket) != 64 || strspn(ticket, "0123456789abcdef") != 64)) ||
         (with_audio && (single || discard_video)) ||
         (mode != VIDEO_UNCACHED && offset == 0) || (discard_video && (destination.sin_port || sender_cpu >= 0))) {
         fputs("Usage: pc386_native_capture_reader [--single | --seconds 1..1800] [--fps 1..75 | --source-rate]\n"
               "       [--audio | --discard-video] [--strict] [--profile] [--tcp-output IPV4 PORT]\n"
+              "       [--tcp-ticket HEX] (managed strict A/V connection)\n"
               "       [--split-cpus CAPTURE_CPU SENDER_CPU [--capture-rt]]\n"
               "       [--video-size WIDTH HEIGHT] [--queue-frames 1..64]\n"
               "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n", stderr);
         return 2;
+    }
+    if (ticket && manage_signals() < 0) {
+        perror("pc386 capture: install managed signal handlers");
+        return 1;
     }
     if (capture_cpu >= 0 && pin_capture(capture_cpu, sender_cpu) < 0) {
         perror("pc386 capture: pin acquisition CPU");
@@ -1067,6 +1139,8 @@ int main(int argc, char **argv)
         perror("pc386 capture: allocate frame");
     } else if (destination.sin_port && (output = connect_output(&destination)) < 0) {
         perror("pc386 capture: connect TCP output");
+    } else if (ticket && send_ticket(output, ticket) < 0) {
+        perror("pc386 capture: send session ticket");
     } else if (use_stdout && ((flags = fcntl(output, F_GETFL)) < 0 || fcntl(output, F_SETFL, flags | O_NONBLOCK) < 0)) {
         perror("pc386 capture: make output nonblocking");
     } else {
@@ -1076,7 +1150,7 @@ int main(int argc, char **argv)
             stats.start = now_ns();
         result = capture(&view, audio, pixels, &layout, single, seconds, fps, source_rate,
                          discard_video, strict, output, sender_cpu, destination.sin_port != 0,
-                         capture_rt, profiling ? &stats : NULL);
+                         capture_rt, ticket != NULL, profiling ? &stats : NULL);
         if (use_stdout && fcntl(output, F_SETFL, flags) < 0 && result == 0) {
             perror("pc386 capture: restore output flags");
             result = 1;

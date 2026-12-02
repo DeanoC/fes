@@ -169,6 +169,52 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<I', record, 24)[0], zlib.crc32(b'abcdefghijklmnop'))
         self.assertEqual(record[28:], b'abcdefghijklmnop')
 
+    def test_managed_tcp_ticket_and_graceful_stop_on_record_boundary(self):
+        self.enable_audio()
+        ticket = '12af' * 16
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen(1)
+            listener.settimeout(3)
+            address, port = listener.getsockname()
+            with subprocess.Popen([self.reader, '--memory-file', self.fixture, '--audio', '--strict',
+                                   '--seconds', '25', '--tcp-output', address, str(port),
+                                   '--tcp-ticket', ticket], stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as child:
+                try:
+                    with listener.accept()[0] as connection, connection.makefile('rb') as wire:
+                        connection.settimeout(3)
+                        self.assertEqual(wire.read(65), ticket.encode() + b'\n')
+                        for seq in range(1, 21):
+                            self.publish_audio(seq)
+                            self.publish(0, seq)
+                            if select.select([connection], [], [], 0.02)[0]:
+                                break
+                        counts = {b'FVC2': 0, b'FAC1': 0}
+                        while not all(counts.values()):
+                            kind, width, height, _, _ = struct.unpack('<4sHHQQ', wire.read(24))
+                            self.assertIn(kind, counts)
+                            payload = width * height * 4 + 4 if kind == b'FVC2' else width * 2
+                            self.assertEqual(len(wire.read(payload)), payload)
+                            counts[kind] += 1
+                        child.send_signal(signal.SIGUSR1)
+                        tail = wire.read()
+                        while len(tail) > 24:
+                            kind, width, height, _, _ = struct.unpack('<4sHHQQ', tail[:24])
+                            self.assertIn(kind, counts)
+                            counts[kind] += 1
+                            payload = width * height * 4 + 4 if kind == b'FVC2' else width * 2
+                            self.assertGreaterEqual(len(tail), 24 + payload)
+                            tail = tail[24 + payload:]
+                        self.assertEqual(tail, struct.pack('<4sHHQQ', b'FVE1', 0, 0, counts[b'FVC2'], counts[b'FAC1']))
+                    stdout, error = child.communicate(timeout=3)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.communicate()
+        self.assertEqual(child.returncode, 0, error)
+        self.assertEqual(stdout, b'')
+
     def test_refuses_a_published_frame_with_incomplete_pixels(self):
         with self.capture('--profile') as child:
             try:

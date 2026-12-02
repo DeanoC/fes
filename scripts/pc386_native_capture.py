@@ -115,11 +115,18 @@ class PcmTrack:
                        audio_leading_silence=leading_silence, audio_trailing_silence=trailing_silence)
 
 
-def frames(stream, audio):
+def frames(stream, audio, require_fvc2=False, require_completion=False):
+    video_count = 0
     while header := stream.read(HEADER.size):
         if len(header) != HEADER.size:
             raise ValueError("truncated FVC1 frame header")
         magic, width, height, sequence, pts_ns = HEADER.unpack(header)
+        if magic == b"FVE1" and require_completion:
+            if width or height or sequence != video_count or pts_ns != audio.samples // AUDIO_BLOCK:
+                raise ValueError("capture completion does not match the video and PCM counts")
+            if stream.read(1):
+                raise ValueError("unexpected data after capture completion")
+            return
         if magic == b"FAC1":
             if audio is None:
                 raise ValueError("FAC1 audio requires record --audio")
@@ -132,6 +139,8 @@ def frames(stream, audio):
             continue
         if magic not in (b"FVC1", b"FVC2") or not (1 <= width <= 800 and 1 <= height <= 600):
             raise ValueError("invalid native video magic or geometry")
+        if require_fvc2 and magic != b"FVC2":
+            raise ValueError("managed recording requires FVC2 video checksums")
         expected_crc = None
         if magic == b"FVC2":
             checksum = stream.read(CRC32.size)
@@ -144,7 +153,10 @@ def frames(stream, audio):
             raise ValueError(f"truncated {magic.decode('ascii')} BGRX payload")
         if expected_crc is not None and zlib.crc32(pixels) != expected_crc:
             raise ValueError(f"FPGA video CRC mismatch at frame {sequence}")
+        video_count += 1
         yield Frame(width, height, sequence, pts_ns, pixels)
+    if require_completion:
+        raise ValueError("missing capture completion record")
 
 
 @contextmanager
@@ -184,6 +196,8 @@ def encode_video(args, records, destination):
     first = next(records, None)
     if first is None:
         raise ValueError("source supplied no native frames")
+    if args.expect_size is not None and (first.width, first.height) != tuple(args.expect_size):
+        raise ValueError("native geometry differs from --expect-size")
     rate = args.native_rate or args.fps
     command = [
         "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "rawvideo",
@@ -283,6 +297,10 @@ def main():
                       help="require the exact DE10 source rate and save every frame once")
     parser.add_argument("--audio", action="store_true",
                         help="require and mux 48 kHz mono FAC1 audio for a recording")
+    parser.add_argument("--require-fvc2", action="store_true", help="reject video records without FPGA checksums")
+    parser.add_argument("--require-completion", action="store_true", help="verify the managed sender's final record counts")
+    parser.add_argument("--expect-size", nargs=2, type=positive_int, metavar=("WIDTH", "HEIGHT"),
+                        help="require the stated video geometry")
     parser.add_argument("--max-seconds", type=positive_int, default=60,
                         help="maximum source timestamp span (default 60 seconds)")
     source = parser.add_mutually_exclusive_group()
@@ -296,6 +314,8 @@ def main():
         parser.error("--audio requires record")
     if args.native_rate and args.action != "record":
         parser.error("--native-rate requires record")
+    if args.require_completion and (not args.audio or not args.require_fvc2):
+        parser.error("--require-completion requires --audio and --require-fvc2")
 
     def timed_out(_signum, _frame):
         raise TimeoutError("capture timed out waiting for the source or encoder")
@@ -308,7 +328,7 @@ def main():
             with input_stream(args) as stream, tempfile.TemporaryFile(dir=directory) as spool:
                 audio = PcmTrack(spool, args.max_seconds, args.native_rate is not None) if args.audio else None
                 video = output.with_name("video.mkv") if audio else output
-                summary = encode_video(args, frames(stream, audio), video)
+                summary = encode_video(args, frames(stream, audio, args.require_fvc2, args.require_completion), video)
                 if audio:
                     audio.mux(video, output, summary)
             os.replace(output, args.output)

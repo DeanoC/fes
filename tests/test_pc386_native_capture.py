@@ -165,6 +165,38 @@ class Pc386NativeCaptureTests(unittest.TestCase):
             self.assertIn(expected.encode(), bad.stderr)
             self.assertEqual(path.read_bytes(), saved)
 
+    def test_managed_encoding_requires_checksums_and_exact_size(self):
+        path = self.directory / "managed.mkv"
+        bare = frame(3, 1_000_000_000, (125, 99, 52))
+        checked = b"FVC2" + bare[4:24] + struct.pack("<I", zlib.crc32(bare[24:])) + bare[24:]
+        for pixels, width, message in [(bare, "12", b"requires FVC2"),
+                                       (checked, "17", b"geometry differs")]:
+            result = self.run_tool("record", path, "--require-fvc2", "--expect-size", width, "12", data=pixels)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(path.exists())
+        result = self.run_tool("record", path, "--require-fvc2", "--expect-size", "12", "12", data=checked)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_managed_encoding_refuses_prefix_without_exact_completion(self):
+        path = self.directory / "managed.mkv"
+        origin = 1_000_000_000
+        bare = frame(3, origin, (125, 99, 52))
+        checked = b"FVC2" + bare[4:24] + struct.pack("<I", zlib.crc32(bare[24:])) + bare[24:]
+        pcm = b"".join(audio(i + 1, origin + i * 256 * 10**9 // 48_000, 321) for i in range(3))
+        prefix = checked + pcm
+        done = struct.pack("<4sHHQQ", b"FVE1", 0, 0, 1, 3)
+        flags = ("--audio", "--native-rate", "125875/1796", "--require-fvc2", "--require-completion")
+        for wire, reason in [(prefix, b"missing capture completion"),
+                             (prefix + done + b"x", b"unexpected data after capture completion"),
+                             (prefix + struct.pack("<4sHHQQ", b"FVE1", 0, 0, 2, 3), b"does not match")]:
+            bad = self.run_tool("record", path, *flags, data=wire)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn(reason, bad.stderr)
+            self.assertFalse(path.exists())
+        result = self.run_tool("record", path, *flags, data=prefix + done)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_failed_producer_cannot_publish_valid_prefix(self):
         path = self.directory / "input.fvc"
         path.write_bytes(frame(7, 20, (0, 100, 75)))

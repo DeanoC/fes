@@ -660,6 +660,11 @@ explicitly and tells you to run `make kit-sdk`. A missing kernel source fails
 explicitly; `image/scripts/fetch-target-image-sources.sh` fills the bare
 repository the module build reads.
 
+A DE10 kit software bundle also builds and ships the static
+`pc386-native-capture-reader` beside `mister-runtime`. It is used only by the
+opt-in, session-bound pc386 recording path for the qualified package. This
+does not add the companion to the cold factory image or to DE25 bundles.
+
 The image hash is required: an extracted filesystem or a self-authored base
 receipt is not a substitute for the reviewed image identity. The command hashes
 a private image copy before extracting the factory and system-library trees,
