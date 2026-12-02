@@ -31,6 +31,57 @@ class ArchiveValidationTests(unittest.TestCase):
             self.assertIn('wizball:/beast/archive/fes-validation/2026-12-01-sample', md)
             self.assertIn('Files archived:** 3', md)
             self.assertIn('abc123', md)
+            self.assertIn('`frames/boot.png`', md)
+            self.assertIn('`summary.md`', md)
+
+    def test_pointer_lists_runs_jsonl_even_when_truncated(self):
+        entries = [(f'item-{i:03d}.bin', 10, '0' * 64) for i in range(60)]
+        entries.append(('runs.jsonl', 4096, '1' * 64))
+        entries.sort()
+        md = archive_validation.format_pointer_markdown(
+            '2026-12-02-timing', 'wizball', '/beast/archive/fes-validation', entries, 'def456',
+        )
+        self.assertIn('`runs.jsonl` (4,096 bytes)', md)
+        self.assertIn('ARCHIVE_SHA256SUMS', md)
+
+    def test_pointer_preserves_existing_readme_and_refuses_overwrite(self):
+        real_run = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            record = base / 'record'
+            dest = base / 'dest'
+            pointer = base / 'pointer'
+            record.mkdir()
+            pointer.mkdir()
+            (record / 'runs.jsonl').write_text('{"ok":true}\n')
+            (pointer / 'README.md').write_text('# Existing Validation Summary\n')
+
+            def run_local_ssh(cmd, *, stdin=None, check=False, **kwargs):
+                if cmd and cmd[0] == 'ssh':
+                    return real_run(
+                        ['sh', '-c', cmd[-1]],
+                        stdin=stdin, check=check, capture_output=True,
+                    )
+                return real_run(cmd, stdin=stdin, check=check, **kwargs)
+
+            with patch.object(archive_validation.subprocess, 'run', side_effect=run_local_ssh):
+                res = archive_validation.archive_record(
+                    record, '2026-12-02-pointer', dest=str(dest), pointer_dir=pointer,
+                )
+
+            self.assertEqual((pointer / 'README.md').read_text(), '# Existing Validation Summary\n')
+            archive_md = pointer / 'ARCHIVE.md'
+            self.assertTrue(archive_md.is_file())
+            self.assertEqual(res['pointer_path'], str(archive_md))
+            self.assertIn('`runs.jsonl`', archive_md.read_text())
+
+            # Retrying against existing ARCHIVE.md fails before invoking SSH.
+            with patch.object(archive_validation.subprocess, 'run') as mock_run:
+                with self.assertRaises(FileExistsError):
+                    archive_validation.archive_record(
+                        record, '2026-12-02-pointer-2', dest=str(dest), pointer_dir=pointer,
+                    )
+            mock_run.assert_not_called()
 
     def test_stream_archive_preserves_existing_sha256sums_even_on_ssh_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,6 +192,7 @@ class ArchiveValidationTests(unittest.TestCase):
             self.assertTrue(result['dry_run'])
             self.assertEqual(result['file_count'], 1)
             self.assertFalse((pointer / 'README.md').exists())
+            self.assertFalse((pointer / 'ARCHIVE.md').exists())
 
 
 if __name__ == '__main__':

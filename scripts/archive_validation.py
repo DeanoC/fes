@@ -12,6 +12,8 @@ import tempfile
 DEFAULT_HOST = 'wizball'
 DEFAULT_DEST = '/beast/archive/fes-validation'
 MANIFEST_NAME = 'ARCHIVE_SHA256SUMS'
+POINTER_NAME = 'ARCHIVE.md'
+MAX_INLINE_FILES = 50
 
 
 def _validate_name(name):
@@ -63,13 +65,39 @@ def format_pointer_markdown(name, host, dest, entries, manifest_sha256):
         f'- **Total bytes:** {total_bytes:,}',
         f'- **{MANIFEST_NAME} digest:** `{manifest_sha256}`',
         '',
+        '## Archived files',
+        '',
+    ]
+    if len(entries) <= MAX_INLINE_FILES:
+        for rel, size, _ in entries:
+            lines.append(f'- `{rel}` ({size:,} bytes)')
+    else:
+        shown = set()
+        for rel, size, _ in entries:
+            if rel == 'runs.jsonl' or rel.endswith('/runs.jsonl'):
+                lines.append(f'- `{rel}` ({size:,} bytes)')
+                shown.add(rel)
+        remaining = MAX_INLINE_FILES - len(shown)
+        for rel, size, _ in entries:
+            if rel in shown:
+                continue
+            if remaining <= 0:
+                break
+            lines.append(f'- `{rel}` ({size:,} bytes)')
+            shown.add(rel)
+            remaining -= 1
+        omitted = len(entries) - len(shown)
+        if omitted > 0:
+            lines.append(f'- ...and {omitted:,} more files listed in remote `{MANIFEST_NAME}`')
+    lines.extend([
+        '',
         'Retrieve with:',
         '',
         '```sh',
         f'rsync -av {host}:{remote_dir}/ ./out/validation/{name}/',
         '```',
         '',
-    ]
+    ])
     return '\n'.join(lines)
 
 
@@ -147,14 +175,16 @@ def archive_record(record_dir, name, *, host=DEFAULT_HOST, dest=DEFAULT_DEST,
     remote_dir = f'{dest.rstrip("/")}/{clean_name}'
     rel_files = [rel for rel, _, _ in entries]
 
-    if not dry_run:
-        _stream_archive(root, rel_files, sums_text, host, remote_dir)
-
     pointer_path = None
     if pointer_dir is not None:
         pdir = Path(pointer_dir)
-        pointer_path = pdir / 'README.md'
-        if not dry_run:
+        pointer_path = pdir / POINTER_NAME
+        if pointer_path.exists():
+            raise FileExistsError(f'refusing to overwrite existing archive pointer: {pointer_path}')
+
+    if not dry_run:
+        _stream_archive(root, rel_files, sums_text, host, remote_dir)
+        if pointer_path is not None:
             pdir.mkdir(parents=True, exist_ok=True)
             pointer_path.write_text(
                 format_pointer_markdown(clean_name, host, dest, entries, manifest_sha256),
@@ -179,7 +209,7 @@ def main(argv=None):
     parser.add_argument('--name', required=True, help='Archive record directory name under dest')
     parser.add_argument('--host', default=DEFAULT_HOST, help=f'SSH target host (default: {DEFAULT_HOST})')
     parser.add_argument('--dest', default=DEFAULT_DEST, help=f'Remote base directory (default: {DEFAULT_DEST})')
-    parser.add_argument('--pointer-dir', help='Optional repo docs/validation/<name> directory to write README.md pointer')
+    parser.add_argument('--pointer-dir', help=f'Optional repo docs/validation/<name> directory to write {POINTER_NAME} pointer')
     parser.add_argument('--dry-run', action='store_true', help='Compute manifest and print transfer plan without SSH/writes')
     args = parser.parse_args(argv)
     try:
@@ -191,7 +221,7 @@ def main(argv=None):
             pointer_dir=args.pointer_dir,
             dry_run=args.dry_run,
         )
-    except (ValueError, subprocess.SubprocessError) as error:
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, str(error) + '\n')
     print(f"archived {result['file_count']} files ({result['total_bytes']} bytes) -> {result['host']}:{result['remote_dir']} sha256={result['manifest_sha256']}")
     return 0
