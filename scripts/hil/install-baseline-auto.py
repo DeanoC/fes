@@ -28,6 +28,18 @@ SERVICE = 'lander-baseline-promote.service'
 TIMERS = ('lander-baseline-promote.timer', 'lander-baseline-nightly.timer')
 
 
+def job_is_idle(value):
+    """Recognize systemd's empty-job marker in its supported text forms."""
+    if not value.strip():
+        return True
+    value = value.strip()
+    if value.startswith('(') and value.endswith(')'):
+        value = value[1:-1].strip()
+    elif '(' in value or ')' in value:
+        return False
+    return re.fullmatch(r'''0\s*,?\s*(?:/|"/"|'/')''', value) is not None
+
+
 def operator_home():
     return Path(pwd.getpwuid(os.geteuid()).pw_dir)
 
@@ -54,7 +66,7 @@ def require_quiescent(target):
             check=True, capture_output=True, text=True, timeout=10)
         fields = dict(line.split('=', 1) for line in result.stdout.splitlines())
         if (fields.get('LoadState') != 'loaded' or fields.get('ActiveState') != 'inactive'
-                or fields.get('Job') != ''):
+                or not job_is_idle(fields.get('Job', ''))):
             raise RuntimeError(f'{unit} is not inactive with no pending job')
         if unit == SERVICE and set(fields.get('TriggeredBy', '').split()) != set(TIMERS):
             raise RuntimeError('promoter trigger set changed; review cutover')

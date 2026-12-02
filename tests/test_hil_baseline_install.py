@@ -117,6 +117,31 @@ class BaselineInstallTests(unittest.TestCase):
 
 
 class QuiescenceTests(unittest.TestCase):
+    def test_idle_job_representations_are_accepted_and_real_jobs_rejected(self):
+        target = Path('/home/tester/lander-hilq/baseline-auto.py')
+
+        def result(unit, job):
+            triggers = ' '.join(installer.TIMERS) if unit == installer.SERVICE else ''
+            command = f'{{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 {target} ; ignore_errors=no ; }}'
+            return subprocess.CompletedProcess(
+                [], 0,
+                f'LoadState=loaded\nActiveState=inactive\nJob={job}\n'
+                f'TriggeredBy={triggers}\nExecStart={command}\n', '')
+
+        accepted = ('', '(0, "/")', "( 0 , '/' )", '0 /', '0 "/"')
+        for job in accepted:
+            with self.subTest(job=job):
+                with patch.object(installer.subprocess, 'run',
+                                  side_effect=lambda args, job=job, **_: result(args[3], job)):
+                    installer.require_quiescent(target)
+
+        for job in ('12', '863814', '12 /org/freedesktop/systemd1/job/12'):
+            with self.subTest(job=job):
+                with patch.object(installer.subprocess, 'run',
+                                  side_effect=lambda args, job=job, **_: result(args[3], job)):
+                    with self.assertRaises(RuntimeError):
+                        installer.require_quiescent(target)
+
     def test_only_stopped_units_without_jobs_or_unknown_triggers_are_accepted(self):
         target = Path('/home/tester/lander-hilq/baseline-auto.py')
         def result(unit):
