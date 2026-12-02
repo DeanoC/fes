@@ -37,7 +37,7 @@ module pcp5_system_exec (
     output logic tlb_flush
 );
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
-    logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active;
+    logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic [1:0] boot_reason, flat_reason, flat_retire;
     logic gpr_we, flags_we;
     logic [2:0] write_reg, read_a, read_b;
@@ -68,7 +68,7 @@ module pcp5_system_exec (
                         ((opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h64,8'h65,8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
                        (insn_count > opcode_count && opcode == 8'h0f &&
-                        (extended_opcode inside {8'h00,8'h01,8'h20,8'h21,8'h22,8'h23}));
+                        (extended_opcode inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23}));
     logic stopped_system_head;
     always_ff @(posedge clk) begin
         if (reset || !flat_active) stopped_system_head <= 0;
@@ -79,8 +79,9 @@ module pcp5_system_exec (
     logic [31:0] flat_fault_linear;
     logic [3:0] flat_fault_code;
     wire reclaim_exception = flat_fault_pending || (fetch_exception && !flat_stop && !wide_operand_active);
+    wire reclaim_fp_unavailable = flat_fp_unavailable && protected_irq_enable;
     wire reclaim = (flat_active && irq_enter) ||
-                   (!fast_fp_busy && (awaiting_scalar || (flat_active && reclaim_exception)));
+                   (!fast_fp_busy && (awaiting_scalar || (flat_active && (reclaim_exception || reclaim_fp_unavailable))));
     always_ff @(posedge clk) begin
         if (reset || reclaim || !flat_active) flat_fault_pending <= 0;
         else if (protected_irq_enable && cr0[31] && flat_mem && mem_ready && mem_fault) begin
@@ -118,8 +119,11 @@ module pcp5_system_exec (
     assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
     assign mem_be = flat_active ? flat_be : boot_be;
-    assign stopped = flat_active ? code_limit_fault || (flat_stop && !awaiting_scalar && !flat_fault_pending) : boot_stop;
-    assign stop_reason = flat_active ? (code_limit_fault ? 2'd3 : flat_reason) : boot_reason;
+    wire unhandled_fp_unavailable = flat_fp_unavailable && !protected_irq_enable;
+    assign stopped = flat_active ?
+                     code_limit_fault || unhandled_fp_unavailable ||
+                     (flat_stop && !awaiting_scalar && !flat_fault_pending) : boot_stop;
+    assign stop_reason = flat_active ? (code_limit_fault || unhandled_fp_unavailable ? 2'd3 : flat_reason) : boot_reason;
     assign retire_count = flat_active ? flat_retire : {1'b0,boot_retire};
 
     // Firmware runs on the slow sequencer. Latch its aligned instruction
@@ -151,7 +155,7 @@ module pcp5_system_exec (
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || insn_count >= boot_count) ? boot_count : 5'd0;
     pcp5_boot16 scalar (
         .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
-        .reclaim_exception,.fetch_exception,.fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
+        .reclaim_exception,.reclaim_fp_unavailable,.fetch_exception,.fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
         .fault_code(flat_fault_pending ? flat_fault_code : fault_code),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
@@ -162,6 +166,7 @@ module pcp5_system_exec (
         .cs_base,.cs_limit,.ds_base,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec fast (
+        .fp_cr0(cr0[3:1]),.fp_unavailable(flat_fp_unavailable),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),

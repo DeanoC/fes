@@ -860,7 +860,10 @@ module pcp5_boot16 (
                 end
                 8'h0f: begin
                     length=length+2;
-                    if (mr[7:4]==8) begin
+                    if (mr==8'h06) begin
+                        length=length-1'b1;
+                        supported=current_cpl==0 && !eflags[17];
+                    end else if (mr[7:4]==8) begin
                         length=length+(wide ? 3 : 1);
                     end else if ((mr==8'h20 || mr==8'h22) && bytes[23:22]==3) begin
                         supported=!cr0[0] || current_cpl==0;
@@ -1258,13 +1261,15 @@ module pcp5_boot16 (
             system_fault_code<=fault_code;
         end
     end
-    task automatic enter_page_exception(input logic [31:0] return_ip, linear, input logic [3:0] code);
+    task automatic enter_exception(input logic [31:0] return_ip, input logic [7:0] vector,
+                                   input logic [31:0] linear, input logic [3:0] code);
         pending_ip<=return_ip;
-        int_vector<=8'd14;
-        cr2<=linear;
+        int_vector<=vector;
+        if (vector==8'd14) cr2<=linear;
         exception_code<=code;
         hardware_interrupt<=0;
-        page_exception<=1;
+        processor_exception<=1;
+        page_exception<=vector==8'd14;
         protected_iret<=0;
         sti_shadow<=0;
         ss_shadow<=0;
@@ -1274,7 +1279,7 @@ module pcp5_boot16 (
     always_ff @(posedge clk) begin
         retired<=0; tlb_flush<=0;
         if (reset) begin
-            hardware_interrupt<=0; page_exception<=0; exception_code<=0; sti_shadow<=0; ss_shadow<=0; last_vector<=0;
+            hardware_interrupt<=0; processor_exception<=0; page_exception<=0; exception_code<=0; sti_shadow<=0; ss_shadow<=0; last_vector<=0;
             phase<=RESET_DX; ip<=32'hfff0; cs<=16'hf000; cs_base<=32'hffff0000;
             for (int i=0; i<4; i++) debug_addr[i]<=0;
             dr6<=32'hffff0ff0; dr7<=32'h00000400;
@@ -1296,18 +1301,21 @@ module pcp5_boot16 (
             sti_shadow<=0; ss_shadow<=reclaim_shadow;
             handoff<=0; reclaimed<=1;
             if (irq_enter && protected_irq_enable) begin
-                pending_ip<=reclaim_ip; int_vector<=irq_vector; hardware_interrupt<=1; page_exception<=0;
+                pending_ip<=reclaim_ip; int_vector<=irq_vector;
+                hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
                 protected_iret<=0; phase<=PM_EVENT;
-            end else if (reclaim_exception) enter_page_exception(reclaim_ip,fault_linear,fault_code);
+            end else if (reclaim_exception) enter_exception(reclaim_ip,8'd14,fault_linear,fault_code);
+            else if (reclaim_fp_unavailable) enter_exception(reclaim_ip,8'd7,32'd0,4'd0);
         end else if (reclaimed && retired && boundary && cr0[0] && accelerate) begin
             handoff<=1; reclaimed<=0;
         end else if (irq_enter && boundary) begin
-            pending_ip<=ip; int_vector<=irq_vector; hardware_interrupt<=1; page_exception<=0;
+            pending_ip<=ip; int_vector<=irq_vector;
+            hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
             if (protected_irq_enable) begin protected_iret<=0; phase<=PM_EVENT; end
             else phase<=IRQ_STACK;
         end else if (protected_irq_enable && cr0[31] &&
                      ((fetch_exception && boundary) || (valid && memory_fault))) begin
-            enter_page_exception(ip,fault_linear,fault_code);
+            enter_exception(ip,8'd14,fault_linear,fault_code);
         end else if (valid && (!supported || memory_fault || range_error)) begin
             stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
         end else if (complete) begin
@@ -1318,7 +1326,7 @@ module pcp5_boot16 (
                     // STI shadows only when it enables IF. Consecutive SS loads
                     // inhibit IRQs through the second load, as on a Pentium.
                     sti_shadow<=op==8'hfb && !eflags[9];
-                    hardware_interrupt<=0; page_exception<=0;
+                    hardware_interrupt<=0; processor_exception<=0; page_exception<=0;
                     if (multiply) begin
                         mul_lo<=mul_left; mul_dest<=reg_a; mul_signed<=!multiply_one || field==5;
                         mul_implicit<=multiply_one; mul_size<=byte_mode ? 0 : wide ? 2 : 1;
@@ -1422,6 +1430,7 @@ module pcp5_boot16 (
                             else if (bytes[19]) dr7<=(data_a & 32'hffff03ff) | 32'h400;
                             else dr6<=(data_a & 32'h0000e00f) | 32'hffff0ff0;
                         end
+                        if (op==8'h0f && mr==8'h06) cr0[3]<=0;
                         if (write_cr0) case (bytes[21:19])
                             0: begin
                                 cr0<=(data_a&32'he005003f)|32'h10;
@@ -1601,7 +1610,7 @@ module pcp5_boot16 (
                         stopped<=1; stop_reason<=gate_fault ? 3 : 1;
                     end else begin
                         ip<=gate_ip; cs<=gate_cs; cs_base<=gate_cs_base; cs_limit<=gate_cs_limit; cs_ar<=gate_cs_ar; code32<=gate_cs_ar[14]; current_cpl<=gate_cs[1:0];
-                        phase<=RUN; retired<=!hardware_interrupt && !page_exception;
+                        phase<=RUN; retired<=!hardware_interrupt && !processor_exception;
                         if (gate_cs_ar[14] && gate_cs_base==ds_base && gate_cs_base==ss_base && ds_full && es_full && ss_full) begin
                             handoff<=1; reclaimed<=0;
                         end
@@ -1619,7 +1628,7 @@ module pcp5_boot16 (
                 end
                 FAR_TARGET: if (desc_done) begin
                     if (desc_fault) begin
-                        if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_page_exception(ip,system_fault_linear,system_fault_code);
+                        if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
                         else begin stopped<=1; stop_reason<=3; end
                     end else if (desc_raw[44]) begin
                         desc_operation<=2; phase<=DESCRIPTOR_LOAD;
@@ -1630,7 +1639,7 @@ module pcp5_boot16 (
                 end
                 TASK_IMAGE: if (task_done) begin
                     if (task_fault) begin
-                        if (task_fault_vector==14 && protected_irq_enable && cr0[31]) enter_page_exception(ip,system_fault_linear,system_fault_code);
+                        if (task_fault_vector==14 && protected_irq_enable && cr0[31]) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
                         else begin stopped<=1; stop_reason<=3; end
                     end else if (task_flags[17] || task_segments[1][1:0]!=0 || task_trap) begin
                         stopped<=1; stop_reason<=1;
@@ -1654,7 +1663,7 @@ module pcp5_boot16 (
                 end
                 DESCRIPTOR_LOAD,TASK_SEGMENT: if (desc_done) begin
                     if (desc_fault) begin
-                        if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_page_exception(ip,system_fault_linear,system_fault_code);
+                        if (desc_vector==14 && protected_irq_enable && cr0[31]) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
                         else begin stopped<=1; stop_reason<=3; end
                     end else begin
                         if (phase==DESCRIPTOR_LOAD) begin phase<=RUN; retired<=1; ip<=pending_ip; end

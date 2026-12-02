@@ -4,6 +4,7 @@
 // writes take effect only at a successful handshake. This unit has no MMU.
 module pcp5_exec (
     input logic clk, reset, pair_enable,
+    input logic [3:1] fp_cr0,
     input logic redirect_valid,
     input logic [31:0] redirect_pc,
     input logic scalar_active, scalar_gpr_we, scalar_flags_we,
@@ -25,7 +26,7 @@ module pcp5_exec (
     output logic [31:0] retire_pc0, retire_pc1, eflags,
     input logic [2:0] debug_reg,
     output logic [31:0] debug_data,
-    output logic fp_busy, fp_st0_valid, wide_operand_active,
+    output logic fp_busy, fp_st0_valid, wide_operand_active, fp_unavailable,
     output logic [79:0] fp_st0,
     output logic [15:0] fp_status, fp_control
 );
@@ -69,7 +70,11 @@ module pcp5_exec (
     logic fp_fault, fp_retired;
     logic [31:0] fp_retired_pc;
     wire complete_fp = fp_head && (wide_operand_active || insn_count >= {1'b0,length});
-    wire fp_active = complete_fp && !reset && !redirect_valid && !uv_stopped && !fp_fault;
+    wire fp_boundary = complete_fp && !reset && !redirect_valid && !uv_stopped && !fp_fault;
+    // WAIT tests MP and TS. ESC instructions test EM or TS.
+    assign fp_unavailable = fp_boundary && !wide_operand_active &&
+                            (is_wait ? fp_cr0[3] && fp_cr0[1] : fp_cr0[3] || fp_cr0[2]);
+    wire fp_active = fp_boundary && !fp_unavailable;
     wire fp_request = fp_active && supported && ready;
     wire fp_mem_success = fp_request && fp_be != 0 && mem_ready && !mem_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));

@@ -14,6 +14,7 @@ struct Machine : GuestMemory {
     }
     explicit Machine(bool paired = true) {
         rtl.pair_enable = paired;
+        rtl.fp_cr0 = 0;
         rtl.reset = 1;
         step();
         rtl.reset = 0;

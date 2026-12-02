@@ -314,6 +314,30 @@ void protected_debug_registers() {
           "debug register aliases or disabled-breakpoint check failed");
 }
 
+void protected_x87_unavailable(bool wait_traps) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x638,{0,3,8,0,0,0x8e,0,0}); // Vector 7
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0x0f,0x20,0xc0,0x0c,uint8_t(wait_traps ? 0x0a : 0x08),0x0f,0x22,0xc0,
+                 0x9b,0xdb,0xe3,0xf4}); // WAIT; FNINIT
+    m.put(0x300,{0x0f,0x06,0xcf}); // CLTS; IRETD
+    m.until([&]{return m.cpu.pc==0x300;});
+    check(m.cpu.last_vector==7 && m.cpu.retire_count==0 && m.reg(4)==0x6ff4 &&
+          m.dword(0x6ff4)==(wait_traps ? 0x11fu : 0x120u) && m.dword(0x6ff8)==8,
+          "x87 exception frame lost the original WAIT or ESC pointer");
+    m.until([&]{return bool(m.cpu.stopped);});
+    if (m.cpu.pc!=0x122 || m.cpu.stop_reason!=1 || (m.cpu.cr0&8) || m.reg(4)!=0x7000)
+        std::cerr<<"x87 restart pc "<<std::hex<<m.cpu.pc<<" reason "<<unsigned(m.cpu.stop_reason)
+                 <<" CR0 "<<m.cpu.cr0<<" ESP "<<m.reg(4)<<" WAIT trap "<<wait_traps<<"\n";
+    check(m.cpu.pc==0x122 && m.cpu.stop_reason==1 && !(m.cpu.cr0&8) && m.reg(4)==0x7000,
+          "CLTS and IRETD failed to restart the x87 instruction");
+}
+
 void protected_segment_base(bool short_code) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -333,6 +357,23 @@ void protected_segment_base(bool short_code) {
           m.cpu.stop_reason==(short_code ? 3u : 1u) &&
           m.reg(3)==(short_code ? 0u : 0x12345678u),
           "fast path crossed the protected code segment limit");
+}
+
+void protected_segment_override() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{31,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0,
+                 0xff,0xff,0,0,1,0x92,0x40,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,24,0,0,0,0x8e,0xe0,0x64,0xa1,0,0x40,0,0,
+                 0x64,0x8b,0x35,4,0x40,0,0,0xf4});
+    m.put_dword(0x14000,0xdabc1234);
+    m.put_dword(0x14004,0xcafef00d);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x11f && m.cpu.stop_reason==1 &&
+          m.reg(0)==0xdabc1234 && m.reg(6)==0xcafef00d,
+          "fast-path side exits did not execute protected FS loads");
 }
 
 enum class PagedAccess { Data, SplitStore, Fetch, SplitFetch };
@@ -482,9 +523,11 @@ int main() {
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_debug_registers(); level_through_iret(); stack_flags();
+        protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_task_jump();
         protected_segment_base(false);
         protected_segment_base(true);
+        protected_segment_override();
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::Fetch, PagedAccess::SplitFetch})
             protected_page_fault(access);
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";

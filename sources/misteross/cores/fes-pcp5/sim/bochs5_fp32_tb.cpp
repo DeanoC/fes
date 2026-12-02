@@ -97,6 +97,7 @@ class Comparison {
         mem.dword(cw_address, cw);
         mem.dword(destination, sentinel);
         d.insn_count = 0;
+        d.fp_cr0 = 0;
         d.mem_ready = 1;
         d.mem_fault = 0;
         d.reset = 1;
