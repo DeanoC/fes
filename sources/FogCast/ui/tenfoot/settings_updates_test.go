@@ -435,7 +435,6 @@ func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	svc.mu.Lock()
-	defer svc.mu.Unlock()
 	if len(svc.installed) != 3 {
 		t.Fatalf("expected 3 compatible updates queued (skipping incompatible saturn), got %v", svc.installed)
 	}
@@ -454,7 +453,6 @@ func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 	app.HandleCommand(CmdSelect, now.Add(time.Second))
 	time.Sleep(50 * time.Millisecond)
 	svc.mu.Lock()
-	defer svc.mu.Unlock()
 	if len(svc.installed) != 3 {
 		t.Fatalf("second Update all while jobs active should not enqueue duplicates, got %v", svc.installed)
 	}
