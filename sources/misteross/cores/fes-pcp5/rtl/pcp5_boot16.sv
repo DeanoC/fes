@@ -541,11 +541,13 @@ module pcp5_boot16 (
     wire [32:0] operand_last={1'b0,checked_offset} + ((phase==PTR_EA || phase==FAR_PTR_CS) ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
     wire expand_down=!access_ar[3] && access_ar[2];
     // A flat 4 GiB segment on the Pentium permits operand bytes to wrap at 4 GiB.
-    wire string_wrap=checked_string && (string_destination ? es_base : mem_alu_segment)==0 && access_limit==32'hffffffff;
+    wire flat_wrap=access_limit==32'hffffffff &&
+                   (checked_string ? (string_destination ? es_base : mem_alu_segment)==0 :
+                                     phase==ALU_EA && bit_memory_active && mem_alu_segment==0);
     wire checked_write=checked_string ? phase==MOVS_WRITE : mem_store;
     wire segment_permits=seg_valid && (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
                         (expand_down ? checked_offset>access_limit && operand_last<=(access_ar[14] ? 33'hffffffff : 33'hffff)
-                                     : string_wrap || operand_last<={1'b0,access_limit});
+                                     : flat_wrap || operand_last<={1'b0,access_limit});
     wire [31:0] following_imm=ea32 ? 32'(bytes >> ((2+int'(modrm_extra))*8)) : disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
     wire flag_wide=(phase==ALU_EXEC || phase==STRING_COMPARE) ? mem_alu_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword

@@ -14,6 +14,7 @@ struct HelperCase {
     uint32_t flags_mask=UINT32_MAX;
     unsigned software_int_ip=UINT32_MAX, software_vector=0;
     unsigned page_fault_ip=UINT32_MAX, handler_linear=0x800, fault_address=0, page_error=0;
+    unsigned fault_physical=UINT32_MAX;
     bool forbid_stack_reads=true;
     unsigned bit_test_pc=UINT32_MAX, bit_dma_address=0;
     bool bit_locked=false;
@@ -62,7 +63,8 @@ void run_helper(Oracle &ref,Memory &bus,const HelperCase &h) {
             if (h.page_fault_ip!=UINT32_MAX) {
                 check(before.eip==h.page_fault_ip && step.events[0].error_code==h.page_error && !step.events[0].writes_before &&
                       ref.get_state().cr2==h.fault_address,"page fault preceded the wrong operand or instruction writeback");
-                check(std::find(m.reads.begin(),m.reads.end(),h.fault_address&~15u)==m.reads.end(),
+                const unsigned physical=h.fault_physical==UINT32_MAX ? h.fault_address : h.fault_physical;
+                check(std::find(m.reads.begin(),m.reads.end(),physical&~15u)==m.reads.end(),
                       "faulting operand read data before checking its page permissions");
             }
             m.writes(step,step.writes.size(),bus); m.state(ref.get_state(),h.flags_mask); delivered=true;

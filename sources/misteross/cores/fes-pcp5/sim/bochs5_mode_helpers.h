@@ -1251,8 +1251,37 @@ void quake_memory_bts(Oracle &ref,Memory &bus) {
           "original Quake BTS changed a different stack operand or flags");
 }
 
+
+void bit_last_linear_byte(Oracle &ref,Memory &bus,bool wide,bool flat,bool readonly) {
+    constexpr unsigned ip=0x32f50;
+    auto h=client_stack_fixture(0x20000,0x1ffff,true,0x740);
+    auto put=[&](unsigned a,Bytes bytes){h.initial_memory.push_back({a,bytes});};
+    auto dword=[&](unsigned a,uint32_t n){put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});};
+    // A fully flat segment can span linear FFFFFFFFh to zero. A nonzero
+    // base with the same limit must still raise #GP on this operand span.
+    put(0x50a8,{0xff,0xff,0,uint8_t(flat ? 0 : 0xf0),uint8_t(flat ? 0 : 2),0x93,0xcf,0});
+    dword(0x9ffc,0xc067); dword(0xcffc,0x36067);
+    dword(0xb000+4*(ip>>12),0x34067);
+    dword(0xa000,readonly ? 0x37065 : 0x37067);
+    put(0x36fff,{0x84}); put(0x37000,{0xf4,0x30,0xc5});
+    Bytes setup;
+    mov32(setup,REG_ESI,wide ? 3 : 1); mov32(setup,REG_EDI,wide ? uint32_t(-32) : uint32_t(-16));
+    h.transfer.insert(h.transfer.end()-8,setup.begin(),setup.end());
+    for(unsigned n=0;n<4;++n) h.transfer[h.transfer.size()-6+n]=uint8_t(ip>>(8*n));
+    Bytes code; if (!wide) code.push_back(0x66);
+    code.insert(code.end(),{0x0f,0xab,0x3e,0xea,0,8,0,0,8,0}); put(0x34f50,code); h.stop=0x800;
+    if (!flat || readonly) {
+        h.delivered_vector=flat ? 14 : 13; h.handler_linear=bios+0x800;
+        if (flat) {h.page_fault_ip=ip; h.page_error=3; h.fault_address=0; h.fault_physical=0x37000; h.no_data_lines.push_back(0x36ff0);}
+    } else h.bit_test_pc=0x10000000+ip;
+    run_helper(ref,bus,h);
+}
+
 void mode_controls(Oracle &ref,Memory &bus) {
     unsigned bit_sets=0;
+    for (bool wide:{false,true}) for (bool flat:{false,true}) for (bool readonly:{false,true}) {
+        bit_last_linear_byte(ref,bus,wide,flat,readonly); ++bit_sets;
+    }
     for (bool wide:{false,true}) for (bool locked:{false,true}) {
         for (int index:{0,1,15,16,31,32,63,-1,-16,-32,-33,127,-256,32767,-32768,INT32_MAX,INT32_MIN})
             for (auto form:{MemBTS::Stack,MemBTS::Indexed,MemBTS::Addr16}) {
