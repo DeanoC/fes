@@ -38,6 +38,7 @@ TimeQuest results has a completed route.
 | Executable lean boot board at `6f135359d6` | 27,784.5 | 121 | 29 | −7.534 ns | +0.001 ns | 60.72 MHz |
 | Executable lean boot board at `dd158c082d` | 28,680.9 | 122 | 29 | −5.427 ns | 0.000 ns | 69.62 MHz |
 | Executable lean boot board at `fb9e9b34fa` | 30,809.0 | 123 | 29 | −7.285 ns | +0.003 ns | 61.65 MHz |
+| Same `fb9e9b34fa` board with cache lookup patch `2c45c39fef` | 29,464.4 | 123 | 29 | −5.688 ns | +0.001 ns | 68.38 MHz |
 
 All reported timing rows passed for both shell-only builds. Removing
 EMS and the floppy hardware together saved 985.3 ALMs, two M20Ks and
@@ -77,6 +78,16 @@ through U instruction length, V decode and pairing, memory operand
 selection and effective-address calculation, then through cache lookup to
 the RAM bus-line register. TimeQuest reported 27 logic levels and 16.258 ns
 of data delay. The fit leaves 15,991 ALMs available. [Routed receipt](measurements/boot-fb9e9b34-seed2.json)
+
+Applying only the registered cache lookup patch `2c45c39fef` to the
+`fb9e9b34fa` executable board saved 1,344.6 ALMs and improved setup slack
+by 1.597 ns at seed 2. Three of the 155 prepared project files changed.
+The embedded ID, motherboard netlist, routed QSF and all 24 recorded SDC
+files matched. The worst path now starts in AT memory region and read-data
+selection, runs through scalar arithmetic, instruction-pointer selection and
+fetch alignment, and ends in fast integer decode. TimeQuest reported 25 logic
+levels and 14.694 ns of data delay. This route still misses the 111.905 MHz
+constraint by 5.688 ns. [Matched route receipt](measurements/boot-fb9e9b34-cachelookup-seed2.json)
 
 ## Reproduce a project
 
@@ -127,6 +138,18 @@ The test compares the six derived motherboard RTL files, including
 the complete CPU connection, against the actual simulation inputs.
 The boot receipt records each digest. Use `--replay` and the boot
 receipt for an exact netlist and embedded-ID check when restaging.
+
+For the matched cache experiment, copy the original prepared `fb9e9b34fa`
+project before generation. From its `combined/hps/project/fes_mailbox`,
+apply the three-file Git diff from `2f01de2cc2` to `2c45c39fef` with
+`git apply -p6`. Update the three engine source hashes in `shell-fit.json`
+and their staged source hashes in `snapshot.json` and `combined/hps/inputs.json`.
+Check the project and patch digests in the matched receipt. The archived Qsys
+script embeds the original absolute project path. Run the leased command
+below inside a private `bwrap --bind / / --dev-bind /dev /dev --bind
+"$trial" "$control"` mount with `--output "$control"` so Qsys writes to the
+copy. The receipt also records the staging failures and generated scratch
+recovery from the first attempts.
 
 ## Run Quartus
 
