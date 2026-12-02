@@ -6,7 +6,9 @@ module pcp5_exec (
     input logic clk, reset, pair_enable,
     input logic redirect_valid,
     input logic [31:0] redirect_pc,
-    input logic scalar_gpr_we, scalar_flags_we,
+    input logic scalar_active, scalar_gpr_we, scalar_flags_we,
+    input logic [2:0] scalar_read_a, scalar_read_b,
+    output logic [31:0] scalar_a, scalar_b,
     input logic [2:0] scalar_gpr_addr,
     input logic [31:0] scalar_gpr_data, scalar_flags_data,
     input logic [127:0] insn_bytes,
@@ -28,7 +30,7 @@ module pcp5_exec (
 );
     wire [7:0] opcode = insn_bytes[7:0], modrm = insn_bytes[15:8], sib = insn_bytes[23:16];
     wire is_wait = opcode == 8'h9b;
-    wire fp_head = insn_count != 0 && (opcode[7:3] == 5'b11011 || is_wait);
+    wire fp_head = !scalar_active && insn_count != 0 && (opcode[7:3] == 5'b11011 || is_wait);
     wire has_operand = !is_wait && modrm[7:6] != 3;
     wire has_sib = has_operand && modrm[2:0] == 4;
     wire [2:0] base = has_sib ? sib[2:0] : modrm[2:0];
@@ -40,6 +42,8 @@ module pcp5_exec (
     wire [31:0] displacement = disp_len == 1 ? {{24{disp_bytes[7]}},disp_bytes[7:0]} :
                                disp_len == 4 ? disp_bytes : 32'd0;
     logic [31:0] base_value, index_value;
+    assign scalar_a = base_value;
+    assign scalar_b = index_value;
     wire [31:0] addr = displacement + (no_base ? 32'd0 : base_value)
                       + (has_sib && sib[5:3] != 4 ? index_value << sib[7:6] : 32'd0);
     logic uv_stopped, uv_mem_valid, uv_mem_write, supported, ready, fp_write;
@@ -75,11 +79,12 @@ module pcp5_exec (
         .clk, .reset, .pair_enable, .scalar_gpr_we, .scalar_flags_we, .scalar_gpr_addr,
         .scalar_gpr_data, .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
         .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
-        .insn_count(fp_head ? 5'd0 : insn_count), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .mem_ready(mem_ready && !fp_head), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,
-        .debug_reg, .debug_data, .ea_base_reg(base), .ea_index_reg(sib[5:3]),
+        .debug_reg, .debug_data, .ea_base_reg(scalar_active ? scalar_read_a : base),
+        .ea_index_reg(scalar_active ? scalar_read_b : sib[5:3]),
         .ea_base_data(base_value), .ea_index_data(index_value), .eflags
     );
 

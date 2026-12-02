@@ -1,0 +1,44 @@
+# Private DE25 execution-engine simulation. QUAKE_EXE selects the existing DOS fixture.
+VERILATOR ?= verilator
+JOBS ?= 4
+OUT := $(abspath ../../build/sim/fes-pcp5)
+X87 := ../fes-common/rtl/i386
+FP_SOURCES := $(addprefix $(X87)/fes_x87_,pkg.sv fast.sv slow.sv core.sv round.sv)
+RTL := rtl/pcp5_uv.sv rtl/pcp5_fp.sv rtl/pcp5_exec.sv
+.PHONY: sim quake-span bochs-lockstep
+
+sim: $(OUT)/uv/Vpcp5_uv $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec $(OUT)/at/Vpcp5_at_memory
+	$(VERILATOR) --lint-only --top-module pcp5_at_cpu $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv)
+	$<
+	$(OUT)/exec/Vpcp5_exec
+	$(OUT)/cache/Vpcp5_cached_exec
+	$(OUT)/at/Vpcp5_at_memory
+
+quake-span: $(OUT)/exec/Vpcp5_exec $(OUT)/cache/Vpcp5_cached_exec
+	@test -n "$(QUAKE_EXE)" || { echo 'Set QUAKE_EXE to the DOS benchmark pack QUAKE.EXE'; exit 1; }
+	@printf '%s  %s\n' 7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb "$(QUAKE_EXE)" | sha256sum -c -
+	$< "$(QUAKE_EXE)"
+	$(OUT)/cache/Vpcp5_cached_exec "$(QUAKE_EXE)"
+
+$(OUT)/exec/Vpcp5_exec: $(FP_SOURCES) $(RTL) sim/exec_tb.cpp sim/span_fixture.h Makefile
+	mkdir -p $(OUT)/exec
+	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_exec \
+	    --Mdir $(OUT)/exec $(FP_SOURCES) $(RTL) $(abspath sim/exec_tb.cpp)
+
+$(OUT)/uv/Vpcp5_uv: rtl/pcp5_uv.sv sim/uv_tb.cpp sim/uv_sim.h Makefile
+	mkdir -p $(OUT)/uv
+	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_uv \
+	    --Mdir $(OUT)/uv $< $(abspath sim/uv_tb.cpp)
+
+$(OUT)/cache/Vpcp5_cached_exec: $(FP_SOURCES) $(RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv sim/cache_tb.cpp sim/span_fixture.h Makefile
+	mkdir -p $(OUT)/cache
+	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_cached_exec \
+	    --Mdir $(OUT)/cache $(FP_SOURCES) $(RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv $(abspath sim/cache_tb.cpp)
+
+$(OUT)/at/Vpcp5_at_memory: rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_memory.sv sim/at_memory_tb.cpp Makefile
+	mkdir -p $(OUT)/at
+	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_at_memory \
+	    --Mdir $(OUT)/at $(filter %.sv,$^) $(abspath sim/at_memory_tb.cpp)
+
+bochs-lockstep:
+	python3 sim/bochs5.py $(BOCHS_ARGS)

@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MIT
+#include "Vpcp5_exec.h"
+#include "span_fixture.h"
+
+struct Machine : GuestMemory {
+    Vpcp5_exec rtl;
+    uint32_t fault_addr = UINT32_MAX;
+    unsigned cycles = 0, pairs = 0, issued = 0, integer_during_fp = 0;
+    unsigned delay = 0;
+    uint32_t reg(unsigned n) {
+        rtl.debug_reg = n;
+        rtl.eval();
+        return rtl.debug_data;
+    }
+    explicit Machine(bool paired = true) {
+        rtl.pair_enable = paired;
+        rtl.reset = 1;
+        step();
+        rtl.reset = 0;
+    }
+    void step() {
+        rtl.clk = 0;
+        rtl.eval();
+        uint32_t pc = rtl.pc;
+        check(pc <= mem.size()-16, "instruction fetch out of bounds");
+        for (unsigned i = 0; i < 4; i++) rtl.insn_bytes[i] = word(pc+4*i);
+        rtl.insn_count = 16;
+        rtl.mem_ready = delay == 0 || cycles % delay == 0;
+        rtl.eval();
+        uint32_t addr = rtl.mem_addr;
+        rtl.mem_fault = addr == fault_addr;
+        rtl.mem_rdata = addr <= mem.size()-4 ? word(addr) : 0;
+        rtl.eval();
+        bool fp_outstanding = rtl.fp_busy;
+        if (rtl.mem_valid && rtl.mem_ready && !rtl.mem_fault) {
+            check(addr <= mem.size()-4,"data access out of bounds");
+            if (rtl.mem_write) for (unsigned i = 0; i < 4; i++)
+                if (rtl.mem_be & (1u<<i)) mem.at(addr+i) = rtl.mem_wdata >> (8*i);
+        }
+        rtl.clk = 1;
+        rtl.eval();
+        ++cycles;
+        unsigned count = rtl.retire_count;
+        if (count && fp_outstanding && (mem[rtl.retire_pc0] & 0xf8) != 0xd8 && mem[rtl.retire_pc0] != 0x9b)
+            integer_during_fp += count;
+        pairs += count == 2;
+        issued += count;
+        rtl.clk = 0;
+        rtl.eval();
+    }
+    void run() {
+        for (int i = 0; i < 2000; i++) {
+            step();
+            if (rtl.stopped && !rtl.fp_busy) return;
+        }
+        throw std::runtime_error("execution timed out at pc="+std::to_string(rtl.pc));
+    }
+};
+
+static void check_fp(unsigned precision) {
+    Machine m;
+    m.delay = 3;
+    m.word(0x800, 0x3f800000);  // 1
+    m.word(0x804, 0x40400000);  // 3
+    m.word(0x808, 0x40700000);  // 3.75
+    m.word(0x820, 0x0c7f | (precision << 8));  // truncate
+    m.bytes({0xd9,0x2d}); m.imm(0x820); // FLDCW
+    m.fld(0x804);
+    m.fld(0x800);
+    m.bytes({0xd8,0xf1});              // FDIV ST,ST(1)
+    m.bytes({0xd9,0xc9});              // FXCH can pass an in-flight FDIV
+    m.bytes({0xd8,0x0d}); m.imm(0x808); // FMUL ST,m32 -> 11.25
+    m.mov(0,0x810);
+    m.mov(1,0x812);
+    m.bytes({0xdb,0x18});              // FISTP [EAX] -> 11
+    m.fistp(0x814);                   // FISTP -> 0
+    m.bytes({0x9b,0x0f,0x0b});       // FWAIT, then exit
+    m.run();
+    check(m.rtl.stop_reason==1 && m.rtl.pc==m.cursor-2,"incorrect execution boundary");
+    check(m.word(0x810)==11 && m.word(0x814)==0,"out-of-order result or stack exchange");
+    check(m.rtl.fp_control == (0x0c7f | (precision << 8)),"precision lost");
+    check((m.rtl.fp_status & 0x3820)==0x20,"TOP or precision status lost");
+    check(m.integer_during_fp>0 && m.pairs>0,"integer stream stalled behind x87");
+}
+
+// Check the conversion and condition-code paths independently of the core's
+// arithmetic backend (whose own tests cover extended-format results).
+static void check_rounding() {
+    const int32_t answers[4][4] = {{2,4,-2,-4}, {2,3,-3,-4}, {3,4,-2,-3}, {2,3,-2,-3}};
+    const uint32_t numbers[4] = {0x40200000,0x40600000,0xc0200000,0xc0600000};
+    for (unsigned rc=0; rc<4; rc++) {
+        Machine m;
+        m.word(0x700,0x037f | (rc<<10));
+        m.bytes({0xd9,0x2d}); m.imm(0x700);
+        for (unsigned i=0; i<4; i++) {
+            m.word(0x800+i*4,numbers[i]);
+            m.fld(0x800+i*4); m.fistp(0x900+i*4);
+        }
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        for (unsigned i=0; i<4; i++)
+            check(int32_t(m.word(0x900+i*4))==answers[rc][i],"FISTP rounding/sign");
+        check((m.rtl.fp_status & 0x3820)==0x20,"precision flag lost");
+    }
+}
+
+static void check_compare_and_stack() {
+    Machine m;
+    // ST(0)=0, ST(1)=1. FCOMPP must compare older ST0 with ST1 before popping twice.
+    m.bytes({0xd9,0xe8,0xd9,0xee,0xde,0xd9,0x9b,0x0f,0x0b});
+    m.run();
+    check((m.rtl.fp_status & 0x7d00)==0x100 && !m.rtl.fp_st0_valid,"FCOMPP order or stack depth");
+    Machine full;
+    for (int n=0; n<9; n++) full.bytes({0xd9,0xe8});
+    full.run();
+    check(full.rtl.pc==16 && full.rtl.stop_reason==1 && full.rtl.fp_st0_valid,
+          "overflow left imprecise restart address");
+    Machine unmasked;
+    unmasked.word(0x700,0x037b);
+    unmasked.bytes({0xd9,0xe8,0xd9,0xee,0xd9,0x2d}); unmasked.imm(0x700);
+    const auto fault=unmasked.cursor;
+    unmasked.bytes({0xd8,0xf9});
+    unmasked.run();
+    check(unmasked.rtl.pc==fault && unmasked.rtl.stop_reason==1 && unmasked.rtl.fp_control==0x037b,
+          "unmasked arithmetic entered masked fast path");
+}
+
+static void check_store_fault() {
+    Machine m;
+    m.fault_addr=0x880;
+    m.bytes({0xd9,0xe8}); // FLD1
+    m.fistp(0x880);
+    m.run();
+    check(m.rtl.stop_reason==2 && m.rtl.pc==2,"wrong fault restart address");
+    check(m.word(0x880)==0 && m.rtl.fp_st0_valid && (m.rtl.fp_status & 0x3800)==0x3800,
+          "faulting store modified memory or popped stack");
+    m.fault_addr=UINT32_MAX;
+    m.rtl.redirect_valid=1; m.rtl.redirect_pc=2; m.step(); m.rtl.redirect_valid=0;
+    m.bytes({0x0f,0x0b});
+    m.run();
+    check(m.word(0x880)==1 && m.rtl.pc==m.cursor-2,"failed to restart FISTP");
+}
+
+int main(int argc, char** argv) {
+    try {
+        for (unsigned pc : {0,2,3}) check_fp(pc);
+        check_store_fault();
+        check_rounding();
+        check_compare_and_stack();
+        if (argc==2) benchmark<Machine>(argv[1]);
+        std::cout << "PASS PCP5 integer/x87 execution and restart\n";
+        return 0;
+    } catch(const std::exception& e) {
+        std::cerr << "FAIL " << e.what() << '\n';
+        return 1;
+    }
+}

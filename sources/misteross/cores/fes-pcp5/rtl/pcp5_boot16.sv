@@ -1,0 +1,537 @@
+// Scalar reset and mode-entry sequencer. The integer state ports access the
+// U/V core's architectural GPRs/EFLAGS. Unimplemented forms remain at their
+// instruction boundary with stopped asserted. The flat engine may take over
+// once CS and the data/stack segments have been checked against flat ring 0
+// descriptors. Page translation, interrupts, and other privilege levels
+// require further system execution support.
+module pcp5_boot16 (
+    input wire clk, reset,
+    output wire [31:0] fetch_addr,
+    input wire [127:0] insn_bytes,
+    input wire [4:0] insn_count,
+    output logic [2:0] reg_a, reg_b,
+    input wire [31:0] data_a, data_b, eflags,
+    output logic scalar_gpr_we, scalar_flags_we,
+    output logic [2:0] scalar_gpr_addr,
+    output logic [31:0] scalar_gpr_data, scalar_flags_data,
+    output logic mem_valid, mem_write,
+    output logic [31:0] mem_addr, mem_wdata,
+    output logic [3:0] mem_be,
+    input wire mem_ready, mem_fault,
+    input wire [31:0] mem_rdata,
+    output logic io_valid, io_write,
+    output logic [15:0] io_port,
+    output logic [7:0] io_wdata,
+    input wire io_ready,
+    input wire [7:0] io_rdata,
+    output logic stopped, handoff, retired,
+    output logic [1:0] stop_reason,
+    output wire [31:0] flat_pc,
+    output logic [15:0] cs,
+    output logic [31:0] ip, cr0
+);
+    typedef enum logic [3:0] {RUN, RESET_DX, REPEAT_CX, GDTR_BASE,
+                              DESC_LOW, DESC_HIGH, DESC_ACCESSED, POP_WRITE, REP_STORE, PUSH_STACK} phase_t;
+    phase_t phase;
+    logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
+    logic [15:0] gdt_limit, es_sel, ds_sel, ss_sel;
+    logic code32, ds_flat, es_flat, ss_flat;
+    logic [31:0] pending_ip, pending_addr, saved, target_ip;
+    logic [15:0] selector;
+    logic [2:0] segment;   // ordinary x86 segment register encoding, 1 for far JMP
+    logic pref32, rep_dword;
+    assign fetch_addr = cs_base + ip;
+    assign flat_pc = ip;
+
+    function automatic logic [31:0] merge(input logic [31:0] old, val,
+                                           input logic byte_mode, high, wide);
+        if (byte_mode) return high ? {old[31:16],val[7:0],old[7:0]} : {old[31:8],val[7:0]};
+        return wide ? val : {old[31:16],val[15:0]};
+    endfunction
+    function automatic logic [31:0] source(input logic [31:0] v, input logic byte_mode, high, wide);
+        if (byte_mode) return {24'd0, high ? v[15:8] : v[7:0]};
+        return wide ? v : {16'd0,v[15:0]};
+    endfunction
+    function automatic logic condition(input logic [3:0] cc, input logic [31:0] f);
+        logic result;
+        case (cc[3:1])
+            0: result=f[11]; 1: result=f[0]; 2: result=f[6]; 3: result=f[0]||f[6];
+            4: result=f[7]; 5: result=f[2]; 6: result=f[7]!=f[11];
+            default: result=f[6]||(f[7]!=f[11]);
+        endcase
+        return result ^ cc[0];
+    endfunction
+    function automatic logic [31:0] advance(input logic [31:0] address, delta, input logic d32);
+        logic [31:0] result;
+        result=address+delta;
+        return d32 ? result : {16'd0,result[15:0]};
+    endfunction
+
+    wire prefix = insn_bytes[7:0] == 8'h66;
+    wire [127:0] bytes = prefix ? insn_bytes >> 8 : insn_bytes;
+    wire [7:0] op = bytes[7:0];
+    wire [7:0] mr = bytes[15:8];
+    wire [2:0] rm = mr[2:0], field = mr[5:3];
+    wire wide = code32 ^ prefix;
+    logic [4:0] length;
+    logic valid, supported, range_error, reg_we, flag_we, load_gdt, load_segment, write_cr0, far_jump;
+    logic repeat_store, stack_pop, memory_fault, complete, push_read, pop_segment;
+    logic [31:0] n_ip, write_data, flags, lhs, rhs, result, operand_mask;
+    logic [2:0] write_reg, wanted_segment;
+    logic [15:0] wanted_selector;
+    logic [31:0] wanted_target;
+    logic byte_mode, high, set_logic, compare, add_flags, keep_carry, carry_in;
+    logic [15:0] segment_value;
+    logic [4:0] shift_amount;
+    logic shift_sign;
+    logic [31:0] shift_input;
+    logic [32:0] sum;
+    wire direct16=mr[7:6]==0 && rm==6;
+    wire simple_ea=!code32 && mr[7:6]!=3 && rm[2];
+    wire [2:0] ea_reg=(rm==4) ? 6 : (rm==5) ? 7 : (rm==6) ? 5 : 3;
+    wire [2:0] disp_len=direct16 || mr[7:6]==2 ? 2 : mr[7:6]==1 ? 1 : 0;
+    wire [15:0] ea_off=(direct16 ? 16'd0 : data_b[15:0]) +
+                      (disp_len==2 ? bytes[31:16] : disp_len==1 ? {{8{bytes[23]}},bytes[23:16]} : 16'd0);
+    wire [31:0] ea=({16'd0,ea_off} + ((rm==6 && !direct16) ? ss_base : ds_base));
+    logic [31:0] desc_base, desc_limit;
+    logic desc_ok;
+
+    assign io_port=op[3] ? data_b[15:0] : {8'd0,mr};
+    assign io_wdata=data_a[7:0];
+    // Indices depend only on decode/state; RAM data and I/O responses must
+    // never form a combinational loop back through the register-file addresses.
+    always_comb begin
+        reg_a=0; reg_b=0;
+        case (phase)
+            PUSH_STACK: reg_a=4;
+            REP_STORE: reg_b=7;
+            REPEAT_CX: begin reg_a=1; reg_b=7; end
+            POP_WRITE: reg_a=segment;
+            RUN: begin
+                if (op>=8'hb0 && op<=8'hbf) reg_a=op[3] ? op[2:0] : {1'b0,op[1:0]};
+                else if (op>=8'h40 && op<=8'h4f) reg_a=op[2:0];
+                else if (op>=8'h50 && op<=8'h5f) begin reg_a=op[2:0]; reg_b=4; end
+                else case (op)
+                    8'h08,8'h09,8'h30,8'h31,8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
+                        reg_a=mr[7:6]!=3 || op[1] ? field : rm;
+                        reg_b=op[1] ? rm : field;
+                        if (!op[0]) begin reg_a[2]=0; reg_b[2]=0; end
+                        if (mr[7:6]!=3) reg_b=ea_reg;
+                    end
+                    8'h80: reg_a={1'b0,rm[1:0]};
+                    8'h81,8'h83,8'h8c,8'hc1,8'hd1: reg_a=rm;
+                    8'hc0,8'hd0: reg_a={1'b0,rm[1:0]};
+                    8'hc4,8'hc5: begin reg_a=field; reg_b=ea_reg; end
+                    8'hc6,8'hc7: begin reg_a=op[0] ? rm : {1'b0,rm[1:0]}; reg_b=ea_reg; end
+                    8'he2: reg_a=1;
+                    8'h8e: begin reg_a=rm; reg_b=ea_reg; end
+                    8'hff: reg_b=ea_reg;
+                    8'hec,8'hee: reg_b=2;
+                    8'h06,8'h0e,8'h16,8'h1e,8'h07,8'h17,8'h1f: reg_a=4;
+                    8'h0f: reg_a=bytes[18:16];
+                    8'hf3: begin reg_a=1; reg_b=7; end
+                    8'he8,8'hc3: reg_a=4;
+                    default: ;
+                endcase
+            end
+            default: ;
+        endcase
+    end
+
+    always_comb begin
+        write_reg=0; write_data=0; reg_we=0;
+        flags=eflags; flag_we=0; length=1 + 5'(prefix); supported=1;
+        io_valid=0; io_write=0;
+        mem_valid=0; mem_write=0; mem_be=4'b0011; mem_addr=0; mem_wdata=0;
+        wanted_selector=0; wanted_segment=0; wanted_target=0;
+        load_gdt=0; load_segment=0; write_cr0=0; far_jump=0; stack_pop=0; repeat_store=0;
+        n_ip=ip; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
+        push_read=0; pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; sum=0; segment_value=0; shift_amount=0; shift_sign=0; shift_input=0;
+        result=0; operand_mask=wide ? 32'hffffffff : 32'hffff;
+        // Output strobes are suppressed below unless the complete instruction
+        // is present. Multi-cycle accesses retain their registered operands.
+        case (phase)
+        RESET_DX: begin reg_we=1; write_reg=2; write_data=32'h543; end
+        RUN: begin
+            if (op>=8'hb0 && op<=8'hbf) begin
+                byte_mode=!op[3];
+
+                write_reg=reg_a; reg_we=1;
+                length=length+(byte_mode ? 1 : wide ? 4 : 2);
+                write_data=merge(data_a,bytes[39:8],byte_mode,op[2],wide);
+            end else if (op>=8'h70 && op<=8'h7f) begin
+                length=length+1;
+            end else if (op>=8'h40 && op<=8'h4f) begin
+                write_reg=reg_a; reg_we=1; set_logic=1; keep_carry=1;
+                lhs=source(data_a,0,0,wide); rhs=1; compare=op[3]; add_flags=!compare;
+                result=compare ? lhs-1 : lhs+1;
+                write_data=merge(data_a,result,0,0,wide);
+            end else if (op>=8'h50 && op<=8'h5f && !code32 && !wide) begin
+                write_reg=4; reg_we=1;
+                stack_pop=op[3]; mem_valid=1; mem_write=!stack_pop;
+                mem_addr=ss_base + {16'd0, stack_pop ? data_b[15:0] : data_b[15:0]-16'd2};
+                mem_wdata=data_a;
+                write_data=merge(data_b,stack_pop ? data_b+2 : data_b-2,0,0,0);
+            end else case (op)
+                8'hea: begin
+                    far_jump=1; length=length+(wide ? 6 : 4);
+                    wanted_target=wide ? bytes[39:8] : {16'd0,bytes[23:8]};
+                    wanted_selector=wide ? bytes[55:40] : bytes[39:24];
+                    wanted_segment=1; load_segment=cr0[0];
+                    if (!cr0[0] && wanted_target>32'hffff) supported=0;
+                end
+                8'hfa: begin flags[9]=0; flag_we=1; end
+                8'hfc: begin flags[10]=0; flag_we=1; end
+                8'h90: ;
+                8'he6,8'he4,8'hee,8'hec: begin
+                    if (!op[3]) length=length+1;
+                    io_valid=1; io_write=op[1];
+                    reg_we=!io_write; write_data=merge(data_a,{24'd0,io_rdata},1,0,0);
+                end
+                8'h08,8'h09,8'h30,8'h31,8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
+                    length=length+1;
+                    byte_mode=!op[0]; high=(op[1] ? field[2] : rm[2]);
+                    if (mr[7:6]==3) begin
+
+                        write_reg=reg_a; reg_we=1;
+                        lhs=source(data_a,byte_mode,high,wide);
+                        rhs=source(data_b,byte_mode,(op[1] ? rm[2] : field[2]),wide);
+                        if (op==8'h8d) supported=0;
+                        if (op==8'h08 || op==8'h09) begin set_logic=1; result=lhs|rhs; end
+                        else if (op==8'h84 || op==8'h85) begin set_logic=1; result=lhs&rhs; reg_we=0; end
+                        else if (op==8'h30 || op==8'h31) begin set_logic=1; result=lhs^rhs; end
+                        else result=rhs;
+                        write_data=merge(data_a,result,byte_mode,high,wide);
+                    end else if (simple_ea && op>=8'h88 && op<=8'h8d) begin
+                        length=length+5'(disp_len);
+                        reg_we=op[1] || op==8'h8d; write_reg=reg_a;
+                        mem_valid=op!=8'h8d; mem_write=!reg_we; mem_addr=ea;
+                        mem_be=byte_mode ? 1 : wide ? 15 : 3;
+                        mem_wdata=source(data_a,byte_mode,field[2],wide);
+                        write_data=merge(data_a,op==8'h8d ? {16'd0,ea_off} : mem_rdata,byte_mode,field[2],wide);
+                    end else supported=0;
+                end
+                8'h25: begin
+                    length=length+(wide ? 4 : 2); set_logic=1; reg_we=1;
+                    result=data_a & bytes[39:8]; write_data=merge(data_a,result,0,0,wide);
+                end
+                8'h3c,8'ha8,8'h24,8'h0c: begin
+                    // 3C CMP AL,imm8; A8 TEST AL,imm8; 0C OR AL,imm8.
+                        byte_mode=1; length=length+1;
+                        lhs={24'd0,data_a[7:0]}; rhs={24'd0,mr}; compare=op==8'h3c;
+                        set_logic=1; result=compare ? lhs-rhs : (op==8'ha8 || op==8'h24) ? lhs&rhs : lhs|rhs;
+                        reg_we=op==8'h0c || op==8'h24; write_data=merge(data_a,result,1,0,0);
+                end
+                8'h80,8'h81,8'h83: begin
+                    supported=mr[7:6]==3;
+                    byte_mode=op==8'h80;
+                    operand_mask=byte_mode ? 32'hff : operand_mask;
+                    length=length+1+(op!=8'h81 ? 1 : wide ? 4 : 2);
+                    lhs=source(data_a,byte_mode,rm[2],wide);
+                    rhs=(op==8'h83 ? {{24{bytes[23]}},bytes[23:16]} : bytes[47:16]) & operand_mask;
+                    set_logic=1; reg_we=field!=7; write_reg=reg_a;
+                    carry_in=(field==2 || field==3) && eflags[0];
+                    case (field)
+                        0,2: begin add_flags=1; result=lhs+rhs+32'(carry_in); end
+                        3,5,7: begin compare=1; result=lhs-rhs-32'(carry_in); end
+                        1: result=lhs|rhs;
+                        4: result=lhs&rhs;
+                        default: result=lhs^rhs;
+                    endcase
+                    write_data=merge(data_a,result,byte_mode,rm[2],wide);
+                end
+                8'h8c: begin
+                    supported=mr[7:6]==3 && field<=3;
+                    length=length+1; reg_we=1; write_reg=reg_a;
+                    case (field)
+                        0: segment_value=es_sel; 1: segment_value=cs;
+                        2: segment_value=ss_sel; default: segment_value=ds_sel;
+                    endcase
+                    write_data=merge(data_a,{16'd0,segment_value},0,0,wide);
+                end
+                8'hc6,8'hc7: begin
+                    byte_mode=!op[0]; high=rm[2];
+                    supported=field==0 && (mr[7:6]==3 || simple_ea);
+                    length=length+1+(byte_mode ? 1 : wide ? 4 : 2);
+                    if (mr[7:6]==3) begin
+                        reg_we=1; write_reg=reg_a; write_data=merge(data_a,bytes[47:16],byte_mode,high,wide);
+                    end else begin
+                        length=length+5'(disp_len); mem_valid=1; mem_write=1; mem_addr=ea;
+                        mem_be=byte_mode ? 1 : wide ? 15 : 3;
+                        case (disp_len)
+                            0: mem_wdata=bytes[47:16]; 1: mem_wdata=bytes[55:24]; default: mem_wdata=bytes[63:32];
+                        endcase
+                    end
+                end
+                8'hc4,8'hc5: begin
+                    // LES/LDS r16,m16:16. The descriptor and offset are one transaction.
+                    supported=simple_ea && !cr0[0] && !wide; length=length+1+5'(disp_len);
+                    mem_valid=1; mem_addr=ea; mem_be=15;
+                    load_segment=1; wanted_segment=op[0] ? 3 : 0; wanted_selector=mem_rdata[31:16];
+                    reg_we=1; write_reg=field; write_data=merge(data_a,mem_rdata,0,0,0);
+                end
+                8'ha0,8'ha1,8'ha2,8'ha3: begin
+                    supported=!code32; length=length+2; mem_valid=1;
+                    byte_mode=!op[0]; mem_write=op[1]; mem_be=byte_mode ? 1 : wide ? 15 : 3;
+                    mem_addr=ds_base+{16'd0,bytes[23:8]}; mem_wdata=data_a;
+                    reg_we=!mem_write; write_data=merge(data_a,mem_rdata,byte_mode,0,wide);
+                end
+                8'he2: begin
+                    supported=!code32; length=length+1; reg_we=1; write_reg=1;
+                    write_data=merge(data_a,data_a-1,0,0,0);
+                end
+                8'hc0,8'hc1,8'hd0,8'hd1: begin
+                    byte_mode=!op[0]; high=rm[2]; operand_mask=byte_mode ? 32'hff : operand_mask;
+                    length=length+1+(op[4] ? 0 : 1);
+                    supported=mr[7:6]==3 && (field==4 || field==5 || field==7);
+                    shift_amount=op[4] ? 1 : bytes[20:16];
+                    lhs=source(data_a,byte_mode,high,wide);
+                    shift_sign=byte_mode ? lhs[7] : wide ? lhs[31] : lhs[15];
+                    shift_input=field==7 && shift_sign ? lhs | ~operand_mask : lhs;
+                    case (field)
+                        4: result=lhs<<shift_amount;
+                        7: result=$signed(shift_input)>>>shift_amount;
+                        default: result=lhs>>shift_amount;
+                    endcase
+                    reg_we=1; write_reg=reg_a; write_data=merge(data_a,result,byte_mode,high,wide);
+                    if (shift_amount!=0) begin
+                        flags[2]=~^result[7:0]; flags[4]=0; flags[6]=(result&operand_mask)==0;
+                        flags[7]=byte_mode ? result[7] : wide ? result[31] : result[15];
+                        flags[0]=field==4 ? lhs[(byte_mode ? 5'd8 : wide ? 5'd0 : 5'd16)-shift_amount] :
+                                                   shift_input[shift_amount-5'd1];
+                        if (shift_amount==1) flags[11]=field==4 ? flags[7]^flags[0] : field==5 && shift_sign;
+                        flag_we=1;
+                    end
+                end
+                8'hff: begin
+                    supported=simple_ea && field==6 && !wide;
+                    length=length+1+5'(disp_len); mem_valid=1; mem_addr=ea; push_read=1;
+                end
+                8'h06,8'h0e,8'h16,8'h1e,8'h07,8'h17,8'h1f: begin
+                    supported=!wide && !code32 && !cr0[0];
+                    pop_segment=op[0]; mem_valid=1; mem_write=!pop_segment;
+                    mem_addr=ss_base+{16'd0,pop_segment ? data_a[15:0] : data_a[15:0]-16'd2};
+                    case (op[4:3])
+                        0: segment_value=es_sel; 1: segment_value=cs; 2: segment_value=ss_sel; default: segment_value=ds_sel;
+                    endcase
+                    mem_wdata={16'd0,segment_value}; reg_we=1; write_reg=4;
+                    write_data=merge(data_a,pop_segment ? data_a+2 : data_a-2,0,0,0);
+                    wanted_segment={1'b0,op[4:3]}; wanted_selector=mem_rdata[15:0]; load_segment=pop_segment;
+                end
+                8'h8e: begin
+                    supported=(mr[7:6]==3 || simple_ea) && (field==0 || field==2 || field==3);
+                    length=length+1; load_segment=1;
+                    wanted_segment=field; wanted_selector=data_a[15:0];
+                    if (mr[7:6]!=3) begin
+                        length=length+5'(disp_len); mem_valid=1; mem_addr=ea; wanted_selector=mem_rdata[15:0];
+                    end
+                end
+                8'h0f: begin
+                    length=length+2;
+                    if (mr[7:4]==8) begin
+                        length=length+(wide ? 3 : 1);
+                    end else if (mr==8'h20 && bytes[23:19]==5'b11000) begin
+                        write_reg=reg_a; reg_we=1; write_data=cr0;
+                    end else if (mr==8'h22 && bytes[23:19]==5'b11000) begin
+                        write_cr0=1;
+                        // PE alone is handled; all other CR0 fields retain their value.
+                        supported=((data_a^cr0)&32'hfffffffe)==0 && data_a[0];
+                    end else if (!code32 && mr==8'h01 && bytes[23:16]==8'h16) begin
+                        load_gdt=1; length=length+2;
+                        mem_valid=1; mem_addr=ds_base+{16'd0,bytes[39:24]};
+                    end else supported=0;
+                end
+                8'hf3: begin
+                    supported=!code32 && (mr==8'hab || (!prefix && mr==8'h66 && bytes[23:16]==8'hab));
+                    length=length+(mr==8'h66 ? 2 : 1); repeat_store=data_a[15:0]!=0;
+                    // AX is read on the memory phase, and CX updates only after the store.
+                end
+                8'he8,8'hc3,8'heb,8'he9: begin
+                    supported=!wide && !code32;
+                    if (op==8'heb) length=length+1;
+                    else if (op!=8'hc3) length=length+2;
+                    if (op==8'he8 || op==8'hc3) begin
+                        write_reg=4; reg_we=1; mem_valid=1;
+                        mem_write=op==8'he8;
+                        mem_addr=ss_base+{16'd0,(mem_write ? data_a[15:0]-16'd2 : data_a[15:0])};
+                        mem_wdata={16'd0,ip[15:0]+16'(length)};
+                        write_data=merge(data_a,mem_write ? data_a-2 : data_a+2,0,0,0);
+                    end
+                end
+                default: supported=0;
+            endcase
+            if (set_logic) begin
+                operand_mask=byte_mode ? 32'hff : operand_mask;
+                sum={1'b0,lhs}+{1'b0,rhs}+33'(carry_in);
+                if (!keep_carry)
+                    flags[0]=compare ? {1'b0,lhs}<({1'b0,rhs}+33'(carry_in)) : add_flags && (byte_mode ? sum[8] : wide ? sum[32] : sum[16]);
+                flags[4]=(compare || add_flags) && (lhs[4]^rhs[4]^result[4]);
+                flags[2]=~^result[7:0]; flags[6]=(result&operand_mask)==0;
+                flags[7]=byte_mode ? result[7] : wide ? result[31] : result[15];
+                if (byte_mode)
+                    flags[11]=(compare || add_flags) && (compare==(lhs[7]^rhs[7])) && (lhs[7]^result[7]);
+                else if (wide)
+                    flags[11]=(compare || add_flags) && (compare==(lhs[31]^rhs[31])) && (lhs[31]^result[31]);
+                else flags[11]=(compare || add_flags) && (compare==(lhs[15]^rhs[15])) && (lhs[15]^result[15]);
+                flag_we=1;
+            end
+            n_ip=advance(ip,{27'd0,length},code32);
+            if ((op>=8'h70 && op<=8'h7f && condition(op[3:0],eflags)) || op==8'heb ||
+                (op==8'he2 && write_data[15:0]!=0))
+                n_ip=advance(n_ip,{{24{mr[7]}},mr},code32);
+            if (op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags))
+                n_ip=advance(n_ip,wide ? bytes[47:16] : {{16{bytes[31]}},bytes[31:16]},wide);
+            if (op==8'he8 || op==8'he9) n_ip=advance(n_ip,{{16{bytes[23]}},bytes[23:8]},0);
+            if (op==8'hc3) n_ip={16'd0,mem_rdata[15:0]};
+        end
+        PUSH_STACK: begin
+            mem_valid=1; mem_write=1; mem_addr=ss_base+{16'd0,data_a[15:0]-16'd2};
+            mem_wdata=saved; reg_we=1; write_reg=4; write_data=merge(data_a,data_a-2,0,0,0);
+        end
+        REP_STORE: begin
+            mem_valid=1; mem_write=1;
+            mem_addr=es_base+{16'd0,data_b[15:0]}; mem_wdata=data_a; mem_be=rep_dword ? 15 : 3;
+            write_reg=7; reg_we=1; write_data=merge(data_b,eflags[10] ? data_b-(rep_dword ? 4 : 2) :
+                                                            data_b+(rep_dword ? 4 : 2),0,0,0);
+        end
+        REPEAT_CX: begin
+            write_reg=1; reg_we=1;
+            write_data=merge(data_a,data_a-1,0,0,0);
+        end
+        GDTR_BASE: begin mem_valid=1; mem_be=15; mem_addr=pending_addr+2; end
+        DESC_LOW,DESC_HIGH: begin
+            mem_valid=1; mem_be=15;
+            mem_addr=gdt_base+{16'd0,selector[15:3],3'b000}+(phase==DESC_HIGH ? 4 : 0);
+        end
+        DESC_ACCESSED: begin
+            mem_valid=1; mem_write=1; mem_be=1;
+            mem_addr=gdt_base+{16'd0,selector[15:3],3'b000}+5;
+            mem_wdata=saved|1;
+        end
+        POP_WRITE: begin
+            write_reg=reg_a; reg_we=1; write_data=merge(data_a,saved,0,0,0);
+        end
+        default: ;
+        endcase
+        // A 16-bit segment-limit fault requires system exception delivery
+        // beyond this slice. Hold at the offending instruction before any
+        // partial data write, segment change, or wrap into an adjacent segment.
+        range_error=phase==RUN && !code32 &&
+                    ({1'b0,ip[15:0]} + 17'(length) > 17'h10000);
+        if (mem_valid && (phase==RUN || phase==PUSH_STACK || phase==REP_STORE)) begin
+            if ((phase==RUN && (op==8'h0f && load_gdt)) && bytes[39:24]>16'hfffa)
+                range_error=1;
+            if (phase==RUN && (op==8'ha0 || op==8'ha1 || op==8'ha2 || op==8'ha3)) begin
+                if ({1'b0,bytes[23:8]} + (byte_mode ? 17'd1 : wide ? 17'd4 : 17'd2) > 17'h10000)
+                    range_error=1;
+            end else if (phase==RUN && simple_ea &&
+                         (op==8'h88 || op==8'h89 || op==8'h8a || op==8'h8b || op==8'h8e ||
+                          op==8'hc4 || op==8'hc5 || op==8'hc6 || op==8'hc7 || op==8'hff)) begin
+                if ({1'b0,ea_off} + (mem_be==15 ? 17'd4 : mem_be==3 ? 17'd2 : 17'd1) > 17'h10000)
+                    range_error=1;
+            end else if (phase==REP_STORE && {1'b0,data_b[15:0]} + (rep_dword ? 17'd4 : 17'd2) > 17'h10000)
+                range_error=1;
+            else if ((phase==PUSH_STACK || (phase==RUN &&
+                      ((op>=8'h50 && op<=8'h5f) || op==8'h06 || op==8'h0e || op==8'h16 || op==8'h1e ||
+                       op==8'h07 || op==8'h17 || op==8'h1f || op==8'he8 || op==8'hc3))) &&
+                     (mem_addr-ss_base)==32'hffff)
+                range_error=1;
+        end
+        valid=!reset && !stopped && !handoff && (phase!=RUN || insn_count>=length);
+        mem_valid=mem_valid && valid && supported && !range_error;
+        io_valid=io_valid && valid && supported && !range_error;
+        memory_fault=mem_valid && mem_ready && mem_fault;
+        complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
+        scalar_gpr_we=complete && reg_we;
+        scalar_flags_we=complete && flag_we;
+        scalar_gpr_addr=write_reg; scalar_gpr_data=write_data; scalar_flags_data=flags;
+    end
+    always_comb begin
+        desc_base={mem_rdata[31:24],mem_rdata[7:0],saved[31:16]};
+        desc_limit=mem_rdata[23] ? {mem_rdata[19:16],saved[15:0],12'hfff} :
+                    {12'd0,mem_rdata[19:16],saved[15:0]};
+        // Fixed contract at this handoff: ring 0 flat full-size 32-bit memory;
+        // reject conforming code and expand-down data, which need separate checks.
+        desc_ok=desc_base==0 && desc_limit==32'hffffffff &&
+                mem_rdata[23:21]==3'b110 && mem_rdata[15:12]==4'b1001 &&
+                !mem_rdata[10] && mem_rdata[11]==(segment==1) && mem_rdata[9];
+    end
+    wire apply_desc = complete && ((phase==DESC_HIGH && desc_ok && mem_rdata[8]) ||
+                                   phase==DESC_ACCESSED);
+    always_ff @(posedge clk) begin
+        retired<=0;
+        if (reset) begin
+            phase<=RESET_DX; ip<=32'hfff0; cs<=16'hf000; cs_base<=32'hffff0000;
+            cr0<=32'h60000010; code32<=0; stopped<=0; stop_reason<=0; handoff<=0;
+            es_sel<=0; ds_sel<=0; ss_sel<=0; es_base<=0; ds_base<=0; ss_base<=0; gdt_base<=0; gdt_limit<=0;
+            ds_flat<=0; es_flat<=0; ss_flat<=0;
+            pending_ip<=0; pending_addr<=0; saved<=0; target_ip<=0; selector<=0; segment<=0; pref32<=0; rep_dword<=0;
+        end else if (valid && (!supported || memory_fault || range_error)) begin
+            stopped<=1; stop_reason<=range_error ? 3 : memory_fault ? 2 : 1;
+        end else if (complete) begin
+            case (phase)
+                RESET_DX: phase<=RUN;
+                RUN: begin
+                    if (load_gdt) begin
+                        phase<=GDTR_BASE; pending_addr<=mem_addr; saved<=mem_rdata; pref32<=wide; pending_ip<=n_ip;
+                    end else if (load_segment && cr0[0]) begin
+                        if (wanted_selector[2:0]!=0 || wanted_selector==0 ||
+                            {wanted_selector[15:3],3'b111}>gdt_limit) begin
+                            stopped<=1; stop_reason<=3;
+                        end else begin
+                            selector<=wanted_selector; segment<=wanted_segment; target_ip<=wanted_target;
+                            pending_ip<=n_ip; phase<=DESC_LOW;
+                        end
+                    end else if (push_read) begin
+                        pending_ip<=n_ip; saved<=mem_rdata; phase<=PUSH_STACK;
+                    end else if (repeat_store) begin
+                        pending_ip<=n_ip; rep_dword<=wide || mr==8'h66; phase<=REP_STORE;
+                    end else if (stack_pop) begin
+                        phase<=POP_WRITE; saved<=mem_rdata; segment<=op[2:0]; pending_ip<=n_ip;
+                    end else begin
+                        ip<=n_ip; retired<=1;
+                        if (write_cr0) cr0<=data_a;
+                        if (far_jump) begin
+                            cs<=wanted_selector; cs_base<={12'd0,wanted_selector,4'd0}; ip<=wanted_target;
+                        end else if (load_segment) begin
+                            case (wanted_segment)
+                                0: begin es_sel<=wanted_selector; es_base<={12'd0,wanted_selector,4'd0}; end
+                                2: begin ss_sel<=wanted_selector; ss_base<={12'd0,wanted_selector,4'd0}; end
+                                default: begin ds_sel<=wanted_selector; ds_base<={12'd0,wanted_selector,4'd0}; end
+                            endcase
+                        end
+                    end
+                end
+                PUSH_STACK: begin ip<=pending_ip; retired<=1; phase<=RUN; end
+                REP_STORE: phase<=REPEAT_CX;
+                REPEAT_CX: begin
+                    if (data_a[15:0]==1) begin phase<=RUN; ip<=pending_ip; retired<=1; end
+                    else phase<=REP_STORE;
+                end
+                POP_WRITE: begin phase<=RUN; ip<=pending_ip; retired<=1; end
+                GDTR_BASE: begin
+                    gdt_limit<=saved[15:0]; gdt_base<=pref32 ? mem_rdata : {8'd0,mem_rdata[23:0]};
+                    ip<=pending_ip; retired<=1; phase<=RUN;
+                end
+                DESC_LOW: begin saved<=mem_rdata; phase<=DESC_HIGH; end
+                DESC_HIGH: begin
+                    if (!desc_ok) begin stopped<=1; stop_reason<=3; end
+                    else if (!mem_rdata[8]) begin saved<={24'd0,mem_rdata[15:8]}; phase<=DESC_ACCESSED; end
+                end
+                default: ;
+            endcase
+            if (apply_desc) begin
+                phase<=RUN; retired<=1; ip<=pending_ip;
+                case (segment)
+                    0: begin es_base<=0; es_flat<=1; es_sel<=selector; end
+                    1: begin cs<=selector; cs_base<=0; code32<=1; ip<=target_ip; end
+                    2: begin ss_base<=0; ss_flat<=1; ss_sel<=selector; end
+                    3: begin ds_base<=0; ds_flat<=1; ds_sel<=selector; end
+                    default: ;
+                endcase
+                if ((code32 || segment==1) && (es_flat || segment==0) &&
+                    (ss_flat || segment==2) && (ds_flat || segment==3)) handoff<=1;
+            end
+        end
+    end
+endmodule

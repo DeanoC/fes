@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Compile and run the PCP5 RTL lockstep against the stock, pre-MMX Bochs Pentium."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import inspect
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT))
+from scripts import fes_i386_oracle as shared
+
+FLAGS = tuple('--enable-cpu-level=5' if flag.startswith('--enable-cpu-level=') else flag
+              for flag in shared.BOCHS_CONFIGURE)
+LIBRARIES = ('cpu/libcpu.a', 'cpu/fpu/libfpu.a', 'cpu/softfloat3e/libsoftfloat.a', 'cpu/cpudb/libcpudb.a')
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def oracle(jobs: int, download: bool) -> tuple[Path, list[Path]]:
+    """Cache level 5 privately; changes to any source/tool input select a fresh directory."""
+    root = ROOT / 'build/sim/fes-pcp5/bochs5'
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / 'source.lock').open('w') as source_lock:
+        fcntl.flock(source_lock, fcntl.LOCK_EX)
+        source = shared.bochs_source(download)
+    compiler = shared._compiler()
+    key = shared._inputs_key(inspect.getsource(oracle), shared.PROVISIONER_SHA256,
+                             shared.BOCHS_REVISION, FLAGS, LIBRARIES, shared.CXXFLAGS, compiler,
+                             subprocess.check_output([compiler, '--version']),
+                             *(digest(shared.SIM / name) for name in shared.ORACLE_SOURCES),
+                             digest(HERE / 'bochs5-adapter.patch'))
+    directory = root / key
+    with (root / (key + '.lock')).open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not directory.is_dir():
+            with tempfile.TemporaryDirectory(dir=root) as temporary:
+                stage = Path(temporary) / 'artifact'
+                tree = stage / 'bochs'
+                shutil.copytree(source / 'bochs', tree)
+                instrument = tree / 'instrument/fes'
+                instrument.mkdir()
+                shutil.copy2(tree / 'instrument/stubs/Makefile.in', instrument / 'Makefile.in')
+                shutil.copy2(shared.SIM / 'bochs/instrument.h', instrument)
+                log = root / (key + '.build.log')
+                log.write_text('')
+                print('Building pinned Bochs CPU level 5 with the pentium model', flush=True)
+                shared._run(['./configure', *FLAGS, 'CXX=' + compiler], tree, log)
+                for library in LIBRARIES:
+                    archive = Path(library)
+                    shared._run(['make', '-j', str(jobs), archive.name], tree / archive.parent, log)
+                adapter = stage / 'bochs_oracle.cpp'
+                shutil.copy2(shared.SIM / adapter.name, adapter)
+                shared._run(['patch', '--fuzz=0', '--no-backup-if-mismatch', str(adapter),
+                             str(HERE / 'bochs5-adapter.patch')], stage, log)
+                includes = [f'-I{tree}', f'-I{instrument}', f'-I{shared.SIM}']
+                for src, obj in ((tree / 'gui/paramtree.cc', 'paramtree.o'), (adapter, 'adapter.o')):
+                    shared._run([compiler, *shared.CXXFLAGS, *includes, '-c', str(src),
+                                 '-o', str(stage / obj)], stage, log)
+                stage.rename(directory)
+    tree = directory / 'bochs'
+    inputs = [directory/'adapter.o', directory/'paramtree.o', *(tree/lib for lib in LIBRARIES)]
+    return directory, inputs
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--download', action='store_true', help='fetch the pinned Bochs revision if missing')
+    parser.add_argument('--boot', action='store_true', help='check the reset sequencer and protected-mode transition')
+    parser.add_argument('--bios', type=Path, help='locked 64 KiB Bochs system ROM; used with --boot')
+    parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--build-only', action='store_true', help='build the independent oracle only')
+    args = parser.parse_args()
+    if args.bios and not args.boot:
+        parser.error('--bios is used with --boot')
+    if args.jobs < 1:
+        parser.error('--jobs must be positive')
+    directory, inputs = oracle(args.jobs, args.download)
+    if args.build_only:
+        return
+    sim = ROOT / 'build/sim/fes-pcp5'
+    rtl = [HERE.parent / 'rtl/pcp5_uv.sv']
+    top = 'pcp5_uv'
+    label = 'bochs5-uv'
+    test = HERE / 'bochs5_uv_tb.cpp'
+    arguments = []
+    if args.boot:
+        from scripts import build_pc386_firmware as firmware
+        rom = args.bios if args.bios else firmware.images(args.download, args.jobs)['bios']
+        lock = json.loads((ROOT/'cores/fes-pc386/firmware/firmware.lock').read_text())['images']['bios']
+        if rom.stat().st_size != lock['bytes'] or digest(rom) != lock['sha256']:
+            parser.error('BIOS differs from the pc386 firmware lock')
+        arguments = [str(rom.resolve())]
+        common = ROOT / 'cores/fes-common/rtl/i386'
+        rtl = [*(common / ('fes_x87_' + name + '.sv') for name in ('pkg', 'fast', 'slow', 'core', 'round')),
+               *rtl, *(HERE.parent/'rtl'/name for name in ('pcp5_fp.sv', 'pcp5_exec.sv',
+                                                           'pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
+                                                           'pcp5_cached_exec.sv', 'pcp5_at_memory.sv', 'pcp5_at_cpu.sv')),
+               *(ROOT/'cores/fes-pc386/rtl'/name for name in ('pc386_rate.sv', 'pc386_hid_keyboard.sv', 'pc386_kbc.sv', 'pc386_sysctl.sv')),
+               HERE/'pcp5_boot_probe.sv']
+        test = HERE/'bochs5_boot_tb.cpp'
+        top = 'pcp5_boot_probe'
+        label = 'bochs5-boot'
+    obj = sim / (label + '-obj')
+    command = [os.environ.get('VERILATOR', 'verilator'), '--cc', '--exe', '--build', '-j', str(args.jobs),
+               '--top-module', top, '--Mdir', str(obj), '-CFLAGS', f'-I{shared.SIM} -I{directory}/bochs -I{directory}/bochs/instrument/fes',
+               '-LDFLAGS', shlex.join([str(p) for p in inputs]), *[str(p) for p in rtl], str(test), str(HERE / 'bochs5_platform.cpp')]
+    subprocess.run(command, cwd=sim, check=True)
+    result = subprocess.run([str(obj / ('V'+top)), *arguments], text=True, capture_output=True)
+    print(result.stdout, end='')
+    print(result.stderr, end='', file=sys.stderr)
+    result.check_returncode()
+    receipt = {'source_revision': shared.BOCHS_REVISION, 'cpu_model': 'pentium', 'cpu_level': 5,
+               'configure': FLAGS, 'build_key': directory.name, 'rtl_sha256': {p.name: digest(p) for p in rtl},
+               'test_sha256': {p.name: digest(p) for p in
+                               (test, HERE/'bochs5_platform.cpp', Path(__file__))},
+               'linked_sha256': {p.name: digest(p) for p in inputs},
+               'result': json.loads(result.stdout)}
+    if args.boot:
+        receipt['bios_sha256'] = digest(rom)
+    else:
+        receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
+    (sim / (label + '.json')).write_text(json.dumps(receipt, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

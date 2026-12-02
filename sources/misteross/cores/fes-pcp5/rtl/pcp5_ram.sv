@@ -50,6 +50,7 @@ module pcp5_ram #(
     parameter int I_INDEX_BITS = 9, D_INDEX_BITS = 10
 ) (
     input logic clk, reset,
+    output logic idle,
     input logic if_valid,
     input logic [27:0] if_line,
     output logic if_ready,
@@ -70,7 +71,7 @@ module pcp5_ram #(
     input logic av_wait, av_rvalid,
     input logic [127:0] av_rdata
 );
-    typedef enum logic [1:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE} state_t;
+    typedef enum logic [2:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE, READ_DONE} state_t;
     state_t state;
     logic second, read_data_port, discard;
     logic [31:0] low_part;
@@ -87,6 +88,7 @@ module pcp5_ram #(
     wire [31:0] high_read = d_line_data[31:0] << ((5'd16-offset)*8);
     wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
 
+    assign idle = state == IDLE && !second;
     assign av_address = bus_line;
     assign av_read = state == SEND_READ && !reset;
     assign av_write = state == SEND_WRITE && !reset;
@@ -97,8 +99,10 @@ module pcp5_ram #(
     wire read_response = av_rvalid && (state == WAIT_DATA || (av_read && !av_wait));
     wire fill = read_response && !discard && !(snoop && snoop_line == bus_line);
     wire read_hit = state == IDLE && d_valid && !d_write && d_hit;
-    assign d_ready = !reset && (read_hit || store_pulse) && (!split || second);
-    assign d_rdata = second ? low_part | high_read : low_read;
+    // The placed scalar design's worst path traversed instruction alignment,
+    // the effective address, cached data shift and x87 operand conversion
+    // inside one edge. A registered response ends the data path here.
+    assign d_ready = !reset && (state == READ_DONE || (store_pulse && (!split || second)));
 
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
         .clk,.reset,.lookup(if_line),.lookup_done(i_lookup_done),.hit(if_ready),.data(if_data),
@@ -122,7 +126,10 @@ module pcp5_ram #(
             if (snoop && snoop_line == bus_line && state != IDLE) discard <= 1;
             if (read_hit || store_pulse) begin
                 second <= split && !second;
-                if (!second && read_hit) low_part <= low_read;
+                if (read_hit) begin
+                    if (!split || second) d_rdata <= second ? low_part | high_read : low_read;
+                    else low_part <= low_read;
+                end
             end
             case (state)
                 IDLE: begin
@@ -132,6 +139,8 @@ module pcp5_ram #(
                         bus_line <= d_line;
                         bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0];
                         bus_wdata <= second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
+                    end else if (read_hit && (!split || second)) begin
+                        state <= READ_DONE;
                     end else if (need_d_fill || need_i_fill) begin
                         state <= SEND_READ;
                         read_data_port <= need_d_fill;
@@ -140,7 +149,9 @@ module pcp5_ram #(
                 end
                 SEND_READ: if (!av_wait) state <= read_response ? IDLE : WAIT_DATA;
                 WAIT_DATA: if (read_response) state <= IDLE;
+                READ_DONE: state <= IDLE;
                 SEND_WRITE: if (!av_wait) state <= IDLE;
+                default: state <= IDLE;
             endcase
         end
     end

@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT
+// Start at the PC reset vector. The scalar sequencer and the 32-bit fast path
+// use a single architectural integer register file and EFLAGS. A transfer of
+// ownership occurs after the code/data/stack descriptors have been checked.
+module pcp5_system_exec (
+    input logic clk, reset, pair_enable,
+    output logic [31:0] fetch_addr,
+    input logic [127:0] insn_bytes,
+    input logic [4:0] insn_count,
+    output logic mem_valid, mem_write,
+    output logic [31:0] mem_addr, mem_wdata,
+    output logic [3:0] mem_be,
+    input logic mem_ready, mem_fault,
+    input logic [31:0] mem_rdata,
+    output logic io_valid, io_write,
+    output logic [15:0] io_port,
+    output logic [7:0] io_wdata,
+    input logic io_ready,
+    input logic [7:0] io_rdata,
+    output logic stopped, flat_active,
+    output logic [1:0] stop_reason, retire_count,
+    input logic [2:0] debug_reg,
+    output logic [31:0] debug_data, eflags,
+    output logic [15:0] cs,
+    output logic [31:0] cr0
+);
+    logic [31:0] boot_fetch, handoff_pc, flat_fetch;
+    logic handoff, boot_stop, boot_retire, flat_stop;
+    logic [1:0] boot_reason, flat_reason, flat_retire;
+    logic gpr_we, flags_we;
+    logic [2:0] write_reg, read_a, read_b;
+    logic [31:0] write_data, write_flags, operand_a, operand_b;
+    logic flat_mem, flat_store, boot_mem, boot_store;
+    logic [31:0] flat_addr, boot_addr, flat_wdata, boot_wdata;
+    logic [3:0] flat_be, boot_be;
+    always_ff @(posedge clk) begin
+        if (reset) flat_active <= 0;
+        else if (handoff) flat_active <= 1;
+    end
+    assign fetch_addr = flat_active ? flat_fetch : boot_fetch;
+    assign mem_valid = flat_active ? flat_mem : boot_mem;
+    assign mem_write = flat_active ? flat_store : boot_store;
+    assign mem_addr = flat_active ? flat_addr : boot_addr;
+    assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
+    assign mem_be = flat_active ? flat_be : boot_be;
+    assign stopped = flat_active ? flat_stop : boot_stop;
+    assign stop_reason = flat_active ? flat_reason : boot_reason;
+    assign retire_count = flat_active ? flat_retire : {1'b0,boot_retire};
+
+    pcp5_boot16 scalar (
+        .clk,.reset,.fetch_addr(boot_fetch),.insn_bytes,.insn_count,.reg_a(read_a),.reg_b(read_b),
+        .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
+        .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
+        .mem_valid(boot_mem),.mem_write(boot_store),.mem_be(boot_be),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
+        .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_wdata,.io_ready,.io_rdata,
+        .stopped(boot_stop),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
+        .cs,.ip(),.cr0
+    );
+    pcp5_exec fast (
+        .clk,.reset,.pair_enable,.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
+        .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
+        .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
+        .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes,.insn_count,.pc(flat_fetch),
+        .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),
+        .mem_ready,.mem_fault,.mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
+        .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(),.fp_st0_valid(),.fp_st0(),
+        .fp_status(),.fp_control()
+    );
+endmodule
