@@ -107,6 +107,8 @@ The expanded CPU at `2e506ecde0` routed with the same clock and seed after stagi
 
 Revision `6daea1fc2e` adds privileged stack switching and registers each gate frame slot before checking its address. At 61.438 MHz its seed-2 fit used 41,908 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−9.304 ns** setup and **−2.721 ns** hold, with seven failed timing rows and a restricted Fmax estimate of **39.09 MHz**. The 39-level setup path ran from the U/V PC through address generation to the fetch-window hold register. The worst hold path crossed from the pixel counter copy to the machine counter snapshot. Ten Design Assistant rules remain open. The same revision booted FreeCOM and echoed typed input in simulation. [Routed receipt and raw report hashes](measurements/boot-6daea1fc-bringup-seed2.json)
 
+Revision `799a6232eb` includes the remaining Quake timedemo instruction forms, the separate gate bus mux and an x87-only operand range check. Its seed-2 route at 61.438 MHz used 42,191.1 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−7.477 ns** setup and **+0.002 ns** hold. The remaining failed timing row includes a 37-level path from the U/V PC through instruction fetch and the x87 operand handshake to an x87 condition-code register. Restricted Fmax was **42.10 MHz**, and ten Design Assistant rules remain open. The same revision booted FreeCOM and echoed typed input in simulation. [Routed receipt and raw report hashes](measurements/boot-799a6232-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
