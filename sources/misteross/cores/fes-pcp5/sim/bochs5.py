@@ -144,7 +144,7 @@ def main() -> None:
     if args.fp32:
         test, top, label = HERE/'bochs5_fp32_tb.cpp', 'pcp5_exec', 'bochs5-fp32'
     if args.boot or at_test:
-        rtl.extend(HERE.parent/'rtl'/name for name in ('pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
+        rtl.extend(HERE.parent/'rtl'/name for name in ('pcp5_divide.sv', 'pcp5_boot16.sv', 'pcp5_system_exec.sv', 'pcp5_ram.sv',
                                                        'pcp5_cached_exec.sv', 'pcp5_at_memory.sv', 'pcp5_at_cpu.sv'))
     if at_test:
         pic = ROOT/'cores/fes-common/vendor/kf8259'
