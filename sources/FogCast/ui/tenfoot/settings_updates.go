@@ -61,10 +61,45 @@ func collectBulkUpdateTargets(snap rooms.CatalogSnapshot) ([]bulkUpdateTarget, i
 	if seen == nil {
 		seen = make(map[string]struct{})
 	}
+	allSources := make(map[string]map[string]struct{})
+	upToDate := make(map[string]bool)
+	recordInstalled := func(kind, sourceID, targetID string, updateAvail bool) {
+		key := kind + ":" + strings.TrimSpace(targetID)
+		srcs := allSources[key]
+		if srcs == nil {
+			srcs = make(map[string]struct{})
+			allSources[key] = srcs
+		}
+		srcs[strings.TrimSpace(sourceID)] = struct{}{}
+		if !updateAvail {
+			upToDate[key] = true
+		}
+	}
+	for _, c := range snap.Cores {
+		if c.Installed {
+			recordInstalled("core", c.SourceID, c.CoreID, c.UpdateAvailable)
+		}
+	}
+	for _, rm := range snap.Rooms {
+		if rm.Installed {
+			recordInstalled("room", rm.SourceID, rm.ID, rm.UpdateAvailable)
+		}
+	}
+	for _, th := range snap.Themes {
+		if th.Installed {
+			recordInstalled("theme", th.SourceID, th.ID, th.UpdateAvailable)
+		}
+	}
+
 	var targets []bulkUpdateTarget
 	addTarget := func(kind, sourceID, targetID string) {
 		key := kind + ":" + strings.TrimSpace(targetID)
 		if _, dup := seen[key]; dup {
+			return
+		}
+		// Exclude targets already matching an enabled feed or published by
+		// multiple feeds so bulk updates cannot alternate or cross-downgrade.
+		if upToDate[key] || len(allSources[key]) != 1 {
 			return
 		}
 		seen[key] = struct{}{}
@@ -88,39 +123,18 @@ func collectBulkUpdateTargets(snap rooms.CatalogSnapshot) ([]bulkUpdateTarget, i
 	return targets, activeCount
 }
 
-func (a *App) activeUpdateTargetsLocked() (map[string]struct{}, int) {
-	if a == nil || !a.updatesHaveSnap {
-		return nil, 0
-	}
-	return activeUpdateTargetsFromSnap(a.updatesSnap)
-}
-
 func (a *App) updatesCountsLocked() (cores, roomsCount, themes, activeJobs int) {
 	if a == nil || !a.updatesHaveSnap {
 		return 0, 0, 0, 0
 	}
-	activeTargets, activeCount := a.activeUpdateTargetsLocked()
-	for _, c := range a.updatesSnap.Cores {
-		if _, active := activeTargets["core:"+strings.TrimSpace(c.CoreID)]; active {
-			continue
-		}
-		if c.Installed && c.UpdateAvailable && c.Status == "ready" {
+	targets, activeCount := collectBulkUpdateTargets(a.updatesSnap)
+	for _, target := range targets {
+		switch target.kind {
+		case "core":
 			cores++
-		}
-	}
-	for _, rm := range a.updatesSnap.Rooms {
-		if _, active := activeTargets["room:"+strings.TrimSpace(rm.ID)]; active {
-			continue
-		}
-		if rm.Installed && rm.UpdateAvailable {
+		case "room":
 			roomsCount++
-		}
-	}
-	for _, th := range a.updatesSnap.Themes {
-		if _, active := activeTargets["theme:"+strings.TrimSpace(th.ID)]; active {
-			continue
-		}
-		if th.Installed && th.UpdateAvailable {
+		case "theme":
 			themes++
 		}
 	}

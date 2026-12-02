@@ -517,6 +517,59 @@ func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 	}
 }
 
+func TestSettingsUpdatesExcludesAmbiguousCrossSourceTargets(t *testing.T) {
+	svc := &fakeUpdatesCatalogSvc{
+		snap: rooms.CatalogSnapshot{
+			Cores: []rooms.CatalogCoreItem{
+				// Installed artifact already matches org.fes.official -> custom feed mismatch must not overwrite.
+				{SourceID: "org.fes.official", CoreID: "fes.shared", Installed: true, UpdateAvailable: false, Status: "ready"},
+				{SourceID: "custom.feed", CoreID: "fes.shared", Installed: true, UpdateAvailable: true, Status: "ready"},
+				// Competing status across two feeds -> ambiguous, must not silently downgrade from official.
+				{SourceID: "org.fes.official", CoreID: "fes.downgrade", Installed: true, UpdateAvailable: true, Status: "needs-software-update"},
+				{SourceID: "custom.feed", CoreID: "fes.downgrade", Installed: true, UpdateAvailable: true, Status: "ready"},
+			},
+			Rooms: []rooms.CatalogPackItem{
+				// Both feeds offer updates for same room ID -> ambiguous.
+				{SourceID: "org.fes.official", ID: "example.dual", Installed: true, UpdateAvailable: true},
+				{SourceID: "custom.feed", ID: "example.dual", Installed: true, UpdateAvailable: true},
+			},
+			Themes: []rooms.CatalogPackItem{
+				// Unambiguous single-source update -> only this 1 item counts and queues.
+				{SourceID: "org.fes.official", ID: "sunset", Installed: true, UpdateAvailable: true},
+			},
+		},
+	}
+
+	app := NewApp(nil, 1280, 720, 10)
+	app.SetCatalogService(svc)
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, row := range s.Settings.Rows {
+			if row.ID == settingsSectionRowPrefix+settingsSectionUpdates && strings.Contains(row.Value, "1 update available") {
+				return true
+			}
+		}
+		return false
+	})
+
+	focusSettingsRow(t, app, "update-all", now)
+	if got := settingsRowByID(t, app, "update-all").Value; !strings.Contains(got, "1 update ready") {
+		t.Fatalf("update-all value = %q, want 1 update ready", got)
+	}
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return !s.Settings.Busy
+	})
+
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if len(svc.installed) != 1 || svc.installed[0] != "theme:org.fes.official:sunset" {
+		t.Fatalf("expected only unambiguous theme:org.fes.official:sunset queued, got %v", svc.installed)
+	}
+}
+
 func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	dir := t.TempDir()
 	sourcesPath := filepath.Join(dir, "catalog-sources.json")
