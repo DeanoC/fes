@@ -29,6 +29,7 @@ module pcp5_exec (
     input logic [2:0] debug_reg,
     output logic [31:0] debug_data,
     output logic fp_busy, fp_st0_valid, wide_operand_active, fp_unavailable,
+    output logic fp_error_pending, fp_error_wait,
     output logic [79:0] fp_st0,
     output logic [15:0] fp_status, fp_control
 );
@@ -86,6 +87,8 @@ module pcp5_exec (
     assign fp_unavailable = fp_boundary && !wide_operand_active &&
                             (is_wait ? fp_cr0[3] && fp_cr0[1] : fp_cr0[3] || fp_cr0[2]);
     wire fp_active = fp_boundary && !fp_unavailable;
+    logic fp_waits_for_error;
+    assign fp_error_wait = fp_active && !fp_busy && fp_waits_for_error;
     wire fp_request = fp_active && supported && ready;
     wire fp_mem_success = fp_request && fp_be != 0 && mem_ready && !mem_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
@@ -156,6 +159,7 @@ module pcp5_exec (
         .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
         .code_selector(fp_cs),.data_selector(fp_operand_selector),
         .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
+        .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
         .mem_env(fp_env),
         .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)

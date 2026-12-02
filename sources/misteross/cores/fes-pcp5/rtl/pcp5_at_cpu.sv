@@ -5,7 +5,7 @@
 // reset marks a drained or reset external Avalon response epoch.
 module pcp5_at_cpu #(parameter bit EMS = 0) (
     input logic clk, reset, cpu_reset, hold, pair_enable, a20m, intr,
-    output logic idle, inta_req,
+    output logic idle, inta_req, x87_irq13,
     input logic inta_ack,
     input logic [7:0] inta_vector,
     output logic [7:0] last_vector,
@@ -84,7 +84,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
         .fetch_exception,.fault_linear,.fault_code,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
-        .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.protected_irq_enable,.last_vector,
+        .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.protected_irq_enable,.x87_irq13,.last_vector,
         .stopped(exec_stopped),.flat_active,.boundary,.stop_reason(exec_reason),.retire_count,
         .debug_reg,.debug_data,.eflags,.cs,.cr0,.cr3,.cr4,.tlb_flush
     );

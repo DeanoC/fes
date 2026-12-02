@@ -2,7 +2,7 @@
 // original cascaded PICs. The host drives IRQ0 edges and guest DDR.
 module at_irq_probe (
     input wire clk, reset, cpu_reset, hold, irq0, manual, manual_intr, manual_ack,
-    output wire inta_req, inta_ack, inta_strobe, pic_intr,
+    output wire inta_req, inta_ack, inta_strobe, pic_intr, x87_irq13,
     output wire [7:0] last_vector,
     output wire io_valid, io_done, io_write,
     output wire [1:0] io_size,
@@ -52,11 +52,11 @@ module at_irq_probe (
         .clk,.reset,.master_cs(cycle_cs && !inta && port[15:1]==15'h10),
         .slave_cs(cycle_cs && !inta && port[15:1]==15'h50),
         .read_strobe(strobe && !inta && !write),.write_strobe(strobe && !inta && write),
-        .inta_strobe,.a0(port[0]),.wdata(wdata[7:0]),.rdata(pic_data),.irq({15'd0,irq0}),.intr(pic_intr)
+        .inta_strobe,.a0(port[0]),.wdata(wdata[7:0]),.rdata(pic_data),.irq({2'd0,x87_irq13,12'd0,irq0}),.intr(pic_intr)
     );
     pcp5_at_cpu cpu (
         .clk,.reset,.cpu_reset,.hold,.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
-        .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,
+        .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,.x87_irq13,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata,
         .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid(),.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),

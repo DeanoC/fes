@@ -6,7 +6,7 @@
 module pcp5_boot16 (
     input wire clk, reset, irq_enter,
     input wire [7:0] irq_vector,
-    input wire reclaim, reclaim_shadow, reclaim_exception, reclaim_fp_unavailable, fetch_exception,
+    input wire reclaim, reclaim_shadow, reclaim_exception, reclaim_fp_unavailable, reclaim_fp_error, fetch_exception,
     input wire [31:0] fault_linear,
     input wire [3:0] fault_code,
     input wire [31:0] reclaim_ip,
@@ -1357,6 +1357,7 @@ module pcp5_boot16 (
                 protected_iret<=0; phase<=PM_EVENT;
             end else if (reclaim_exception) enter_exception(reclaim_ip,8'd14,fault_linear,fault_code);
             else if (reclaim_fp_unavailable) enter_exception(reclaim_ip,8'd7,32'd0,4'd0);
+            else if (reclaim_fp_error) enter_exception(reclaim_ip,8'd16,32'd0,4'd0);
         end else if (reclaimed && retired && boundary && cr0[0] && accelerate) begin
             handoff<=1; reclaimed<=0;
         end else if (irq_enter && boundary) begin

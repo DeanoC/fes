@@ -12,7 +12,7 @@ module pcp5_fp (
     input logic [31:0] instruction_offset, data_offset,
     input logic [15:0] code_selector, data_selector,
     input logic issue,
-    output logic supported, ready, busy,
+    output logic supported, ready, busy, error_pending, waits_for_error,
     output logic [3:0] mem_be,
     output logic [2:0] mem_extra_words,
     output logic mem_store, mem_env,
@@ -252,6 +252,7 @@ module pcp5_fp (
     assign busy = count != 0;
     assign retire = busy && done[head];
     wire pending_error = |(sticky[5:0] & unmasked);
+    assign error_pending = pending_error;
     assign status = {pending_error,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],pending_error,sticky};
     assign st0 = arg0;
     assign st0_valid = valid[src0] && available(src0);
@@ -364,6 +365,7 @@ module pcp5_fp (
     wire dispatch_unmasked = |(dispatch_flags[5:0] & unmasked);
     wire await_arithmetic = serial && action == ARITH && !empty_compare;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
+    assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     always_comb begin
         supported = action != INVALID;
         ready = count < 8 && (!serial || !busy);
@@ -436,7 +438,7 @@ module pcp5_fp (
             WAIT_FP, INIT, CLEAR_FLAGS: ready &= !busy;
             default: ;
         endcase
-        if (pending_error && !nonwaiting) supported = 0;
+        if (waits_for_error) supported = 0;
         if (dispatch_unmasked && (action inside {STORE_INT,STORE_REAL,STORE_REAL80})) begin
             mem_be = 0;
             mem_extra_words = 0;

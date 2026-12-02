@@ -7,7 +7,7 @@ module pcp5_system_exec (
     input logic clk, reset, pair_enable,
     input logic irq_enter,
     input logic [7:0] irq_vector,
-    output logic irq_shadow, protected_irq_enable,
+    output logic irq_shadow, protected_irq_enable, x87_irq13,
     output logic [7:0] last_vector,
     output logic [31:0] fetch_addr, eip,
     input logic [127:0] insn_bytes,
@@ -38,6 +38,7 @@ module pcp5_system_exec (
 );
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
     logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
+    logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
     logic gpr_we, flags_we;
     logic [2:0] write_reg, read_a, read_b;
@@ -84,8 +85,11 @@ module pcp5_system_exec (
     logic [3:0] flat_fault_code;
     wire reclaim_exception = flat_fault_pending || (fetch_exception && !flat_stop && !wide_operand_active);
     wire reclaim_fp_unavailable = flat_fp_unavailable && protected_irq_enable;
+    wire reclaim_fp_error = flat_fp_error_wait && cr0[5] && protected_irq_enable;
     wire reclaim = (flat_active && irq_enter) ||
-                   (!fast_fp_busy && (awaiting_scalar || (flat_active && (reclaim_exception || reclaim_fp_unavailable))));
+                   (!fast_fp_busy && (awaiting_scalar ||
+                   (flat_active && (reclaim_exception || reclaim_fp_unavailable || reclaim_fp_error))));
+    assign x87_irq13 = fp_error_pending && !cr0[5];
     always_ff @(posedge clk) begin
         if (reset || reclaim || !flat_active) flat_fault_pending <= 0;
         else if (protected_irq_enable && cr0[31] && flat_mem && mem_ready && mem_fault) begin
@@ -104,7 +108,7 @@ module pcp5_system_exec (
         if (reset) begin flat_shadow<=0; flat_stopped<=0; end
         else if (flat_active) begin
             if (flat_retire!=0) flat_shadow<=0;
-            if (flat_stop) flat_stopped<=1;
+            if (flat_stop && !flat_fp_error_wait) flat_stopped<=1;
         end else begin
             flat_stopped<=0;
             if (handoff) flat_shadow<=boot_shadow;
@@ -123,11 +127,12 @@ module pcp5_system_exec (
     assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
     assign mem_be = flat_active ? flat_be : boot_be;
-    wire unhandled_fp_unavailable = flat_fp_unavailable && !protected_irq_enable;
+    wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
+    wire pending_fp_exception = flat_fp_error_wait && protected_irq_enable;
     assign stopped = flat_active ?
-                     code_limit_fault || unhandled_fp_unavailable ||
-                     (flat_stop && !awaiting_scalar && !flat_fault_pending) : boot_stop;
-    assign stop_reason = flat_active ? (code_limit_fault || unhandled_fp_unavailable ? 2'd3 : flat_reason) : boot_reason;
+                     code_limit_fault || unhandled_fp_exception ||
+                     (flat_stop && !awaiting_scalar && !flat_fault_pending && !pending_fp_exception) : boot_stop;
+    assign stop_reason = flat_active ? (code_limit_fault || unhandled_fp_exception ? 2'd3 : flat_reason) : boot_reason;
     assign retire_count = flat_active ? flat_retire : {1'b0,boot_retire};
 
     // Firmware runs on the slow sequencer. Latch its aligned instruction
@@ -159,7 +164,8 @@ module pcp5_system_exec (
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || insn_count >= boot_count) ? boot_count : 5'd0;
     pcp5_boot16 scalar (
         .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
-        .reclaim_exception,.reclaim_fp_unavailable,.fetch_exception,.fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
+        .reclaim_exception,.reclaim_fp_unavailable,.reclaim_fp_error,.fetch_exception,
+        .fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
         .fault_code(flat_fault_pending ? flat_fault_code : fault_code),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
@@ -171,6 +177,7 @@ module pcp5_system_exec (
     );
     pcp5_exec fast (
         .fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
+        .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
