@@ -217,6 +217,14 @@ class Comparison {
     void trig(uint8_t form, X87Register operand) {
         wide_load(0xdb,0x2d,10,operand.significand,operand.sign_exponent);
         both({0xd9,form});
+        const bool range=(operand.sign_exponent&0x7fff)>=0x403e;
+        if (!range && operand.significand) {
+            const auto next=d.pc;
+            present(d,{0xd9,0xe8}); // A younger FLD1 must wait for the backend.
+            tick(d);
+            require(!d.retire_count && d.pc==next && !d.stopped,"x87 issue passed an active transcendental");
+            present(d,{});
+        }
         for (unsigned cycles=0; d.fp_busy && cycles<20000; ++cycles)
             tick(d);
         require(!d.fp_busy,"transcendental microsequence did not drain");
@@ -236,7 +244,6 @@ class Comparison {
                     "trigonometric result outside oracle tolerance");
             require(((d.fp_status^fpu.status)&~0x0200)==0,"trigonometric status or stack position");
         };
-        const bool range=(operand.sign_exponent&0x7fff)>=0x403e;
         const bool exact=range || !operand.significand;
         compare_top(exact || form==0xf2);
         if (!range && (form==0xf2 || form==0xfb)) {

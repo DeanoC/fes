@@ -414,7 +414,7 @@ module pcp5_fp (
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     always_comb begin
         supported = action != INVALID;
-        ready = count < 8 && (!serial || !busy);
+        ready = count < 8 && !trig_active && (!serial || !busy);
         mem_be = 0;
         mem_extra_words = mem_env ? 3'd6 : format == REAL80 ? 3'd2 :
                           (format == REAL64 || format == INT64) ? 3'd1 : 3'd0;
