@@ -223,6 +223,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         end else begin
             cycle <= cycle + 1;
             if (retired) begin
+                assert ($past(dut.redirect) == ($past(dut.fetch_pc) != $past(dut.next_pc)))
+                    else $fatal(1, "Fetch redirect changed at retirement");
                 assert (retired_pc[0] == 0) else $fatal(1, "Retired an odd PC");
                 if (check_alias_load && retired_pc == 32'h14)
                     assert (dut.gpr[6] == 32'hffff_ff80) else $fatal(1, "Aliased load adjusted its base");
@@ -454,6 +456,22 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         assert (read_count == 8 && retire_count == 11 && dut.gpr[0] == 3)
             else $fatal(1, "Warm loop failed or reread its line (%0d reads)", read_count);
         check_warm_loop = 0;
+
+        // These taken branches and a register jump all target the existing
+        // fetch address. The prefetched instruction remains valid.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'h0018); // SETT
+        emit('h02, 'h89ff); // BT 0x04
+        emit('h04, 'h0008); // CLRT
+        emit('h06, 'h8bff); // BF 0x08
+        emit('h08, 'he10e); // MOV #0x0e,R1
+        emit('h0a, 'h412b); // JMP @R1
+        emit('h0c, 'he201); // delay slot
+        emit('h0e, 'h7202); // increment the slot result
+        start_bus();
+        expect_stop(1, 'h10);
+        assert (retire_count == 8 && read_count == 8 && dut.gpr[2] == 3)
+            else $fatal(1, "Branch to the prefetched successor lost its instruction");
 
         // Write the next instruction after it was fetched from the same line.
         image = '{default:32'hfffd_fffd};
