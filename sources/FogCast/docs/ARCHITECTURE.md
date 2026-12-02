@@ -5254,8 +5254,15 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
 to the paired target, managing installed themes through
-`ui/theme` with `tenfoot.json` persistence, and updating source channels live when
-**Settings › Updates › Update channel** cycles. For host-backed sessions (`!client.paired`),
+`ui/theme` with `tenfoot.json` persistence (armed with a 10-second live revert
+timer in `App.Tick` until confirmed with `Select`), and updating source
+channels live when **Settings › Updates › Update channel** cycles. **Settings ›
+Updates** fetches live catalog update counts asynchronously, supports queueing all
+ready compatible core, room, and theme updates via **Update all compatible**,
+and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
+over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
+64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
+`catalog-sources.json` (protecting `org.fes.official`). For host-backed sessions (`!client.paired`),
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
 and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
 and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
