@@ -26,3 +26,9 @@ The ATA controller read 237 sectors across 15,168 eight-byte transfers. The back
 ## FreeDOS kernel banner at the bring-up clock
 
 At `64dd21ffb6`, the full P5 motherboard ran with a 61.437908 MHz machine clock and the locked FreeDOS disk. Verilator 5.054 reached the build-2046 kernel banner in VGA text memory. After 4,647,496 retirements, execution stopped at the unsupported `RET 2` at `8FD3:C717`. The simulation recorded 22 displayed frames, with zero capture drops or underflows at scanout, presentation and the video plane. The simulator returns exit 1 at this instruction boundary. FreeCOM has yet to start. [Whole-board simulation receipt](bringup-banner.json)
+
+## Ring-0 DPMI reference
+
+The DOSBench distribution includes `CWSDPR0.EXE`. On a private copy of the disk, it ran the original Quake executable under QEMU Pentium and completed 969 frames in 10.1 seconds after a console-issued `timedemo demo1`. The console confirmed 320×200 mode and selected Sound Blaster DMA channel 1. The QEMU audio capture contained zero samples. The result is a software reference.
+
+The game ran at CPL 0 with `CR0.PG=1`, `CR4.PSE=1`, and LDT-based CS, DS and SS at linear base `0x10000000`. FS and GS had base zero. This confirms that the ring-0 DPMI path still requires actual paging and segment bases. [Configuration and readback](ring0-reference.json)
