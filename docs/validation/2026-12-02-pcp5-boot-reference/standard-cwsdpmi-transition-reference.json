@@ -555,5 +555,133 @@
     },
     "int31_gate_dwords": "000171f0: 0x002b402e 0x0000ee00",
     "interpretation": "At 0018:2B73 the far JMP selects TSS 0060. The first recorded INT 31h enters 002B:402E without changing CPL or SS. The handler later jumps through TSS 0070; the captured return to 0087:024E restores the original user stack and flags. This native sample does not identify every intervening return instruction."
+  },
+  "first_client_fpu": {
+    "method": "On the same native DOS reference image set one GDB execution breakpoint at linear 1005256Ch. Capture registers and guest memory via QMP, remove the breakpoint and single-step the actual FNINIT. Break at the same address after its exception handler, remove the breakpoint and single-step the retry.",
+    "guest_instruction": "QUAKE.EXE file offset 51D6Ch is DB E3 (FNINIT).",
+    "trap": "The bounded CPL3 client has CR0.TS set. The original 32-bit IDT vector 7 gate targets nonconforming ring-0 code, switches SS:ESP from 00AF:0011B0E0 to 0020:0000384E and pushes the five dwords shown below. The handler clears TS and returns to the original instruction with RF set. After the retry EIP advances two and RF clears.",
+    "breakpoints": [
+      {
+        "stage": "first-esc",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0005256c",
+        "esp": "0011b0e0",
+        "efl": "00003246",
+        "cpl": "3",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "tr": [
+          "0060",
+          "0001a052",
+          "000000f1",
+          "00408900"
+        ],
+        "idt7": "000170a0: 0x001840a3 0x0000ee00",
+        "bytes": "1005256c: 0xdb 0xe3 0x66 0xc7 0x06 0x5a 0x5a 0xdd"
+      },
+      {
+        "stage": "after-first-step",
+        "cs": [
+          "0018",
+          "00010ca0",
+          "0000ffff",
+          "00009a00"
+        ],
+        "ss": [
+          "0020",
+          "000168e0",
+          "0000ffff",
+          "00409300"
+        ],
+        "eip": "000040a3",
+        "esp": "0000384e",
+        "efl": "00003046",
+        "cpl": "0",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "tr": [
+          "0060",
+          "0001a052",
+          "000000f1",
+          "00408900"
+        ],
+        "idt7": "000170a0: 0x001840a3 0x0000ee00",
+        "bytes": "00014d43: 0x66 0x50 0x0f 0x20 0xc0 0x24 0xf3 0x0f",
+        "handler_stack": "0001a12e: 0x0005256c 0x000000a7 0x00013246 0x0011b0e0\r\n0001a13e: 0x000000af 0x00000000"
+      },
+      {
+        "stage": "retry",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0005256c",
+        "esp": "0011b0e0",
+        "efl": "00013246",
+        "cpl": "3",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "tr": [
+          "0060",
+          "0001a052",
+          "000000f1",
+          "00408900"
+        ],
+        "idt7": "000170a0: 0x001840a3 0x0000ee00",
+        "bytes": "1005256c: 0xdb 0xe3 0x66 0xc7 0x06 0x5a 0x5a 0xdd"
+      },
+      {
+        "stage": "completed",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0005256e",
+        "esp": "0011b0e0",
+        "efl": "00003246",
+        "cpl": "3",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "tr": [
+          "0060",
+          "0001a052",
+          "000000f1",
+          "00408900"
+        ],
+        "idt7": "000170a0: 0x001840a3 0x0000ee00",
+        "bytes": "1005256e: 0x66 0xc7 0x06 0x5a 0x5a 0xdd 0x3e 0x80"
+      }
+    ]
   }
 }
