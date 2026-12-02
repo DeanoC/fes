@@ -322,6 +322,25 @@ void protected_string_side_exit() {
           "protected string side exit changed the copy, fill or untouched byte");
 }
 
+void protected_memory_stack_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,1,0,0xbd,0x10,0x20,1,0, // ESP and EBP
+                 0xff,0x75,0xf8,0x5a,                   // PUSH [EBP-8]; POP EDX
+                 0xff,0x54,0x24,4,0xf4});              // CALL [ESP+4]; HLT
+    m.put_dword(0x12008,0x76543210);
+    m.put_dword(0x17004,0x250);
+    m.put(0x250,{0xbb,0xef,0xbe,0xad,0xde,0xc3});       // MOV EBX; RET
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x11d && m.cpu.stop_reason==1 && m.reg(4)==0x17000 &&
+          m.reg(2)==0x76543210 && m.reg(3)==0xdeadbeef &&
+          m.dword(0x16ffc)==0x11d,
+          "protected PUSH/CALL side exit lost the source, return address or ESP");
+}
+
 void protected_debug_registers() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -436,12 +455,17 @@ void protected_memory_alu() {
     m.put(0x200,{23,0,0,5,0,0});
     m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
     m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
-                 0xbe,0,0x40,0,0,0x66,0x81,0x26,0xfa,0xff,0x8b,0x06,0xf4});
+                 0xbe,0,0x40,0,0,0x66,0x81,0x26,0xfa,0xff,0x8b,0x06,
+                 0xbb,5,0,0,0,0x01,0x1e,     // ADD [ESI],EBX
+                 0x28,0x5e,1,0x8b,0x06,0xf4}); // SUB [ESI+1],BL; MOV EAX,[ESI]
     m.put_dword(0x4000,0xa5c3037f);
-    m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==0x117 && m.cpu.stop_reason==1 &&
-          m.reg(0)==0xa5c3037a && m.dword(0x4000)==0xa5c3037a && !(m.cpu.eflags&0x8c1),
+    m.until([&]{return m.reg(0)==0xa5c3037a;});
+    check(m.dword(0x4000)==0xa5c3037a && !(m.cpu.eflags&0x8c1),
           "fast-path side exit did not execute protected word AND and preserve the other lanes");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x123 && m.cpu.stop_reason==1 && m.reg(0)==0xa5c3fe7f &&
+          m.dword(0x4000)==0xa5c3fe7f && (m.cpu.eflags&0x8d1)==0x91,
+          "fast-path side exit lost protected register-sourced memory arithmetic");
 }
 
 enum class PagedAccess { Data, SplitStore, Fetch, SplitFetch };
@@ -630,7 +654,8 @@ int main() {
         held_access(false); held_access(true);
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
-        protected_port_io(); protected_string_side_exit(); protected_debug_registers();
+        protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
+        protected_debug_registers();
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);

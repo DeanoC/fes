@@ -21,7 +21,7 @@ module pcp5_boot16 (
     output logic scalar_gpr_we, scalar_flags_we,
     output logic [2:0] scalar_gpr_addr,
     output logic [31:0] scalar_gpr_data, scalar_flags_data,
-    output logic mem_valid, mem_write, mem_lock,
+    output logic mem_valid, mem_write, mem_write_intent, mem_lock,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output wire [6:0] mem_span,
@@ -294,6 +294,7 @@ module pcp5_boot16 (
     assign mem_lock=(loading_descriptor && desc_mem_lock) || (event_gate && gate_mem_lock) ||
                     (task_image && task_mem_lock) ||
                     (exchange_memory && !stopped && (phase==ALU_READ || phase==MOV_MEM));
+    assign mem_write_intent=phase==ALU_READ && (mem_rmw || shifted_memory || exchange_memory);
     wire group_push=op==8'hff && field==6;
     wire group_pop=op==8'h8f && field==0;
     wire memory_stack=(group_push || group_pop) && mr[7:6]!=3;

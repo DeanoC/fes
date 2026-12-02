@@ -27,7 +27,7 @@ module scalar_fetch_tb;
         .if_valid,.requested_line(requested),.if_ready,.if_data,.insn_bytes(bytes),.insn_count(count)
     );
     pcp5_system_exec cpu (
-        .mem_lock(),.mem_user(),
+        .mem_lock(),.mem_user(),.mem_write_intent(),
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.x87_irq13(),.last_vector(),
         .clk,.protected_irq_enable(),.fetch_required(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.insn_bytes(bytes),.insn_count(count),
         .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_ready,.mem_fault(1'b0),

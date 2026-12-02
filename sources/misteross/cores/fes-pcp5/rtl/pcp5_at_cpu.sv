@@ -40,7 +40,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
 );
     logic [127:0] bytes;
     logic [4:0] count, fetch_required;
-    logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_ready, exec_stopped;
+    logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, exec_stopped;
     logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
     logic [31:0] cr3, cr4, fault_linear;
     logic [6:0] cpu_span;
@@ -80,6 +80,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     pcp5_system_exec engine (
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.insn_bytes(bytes),
         .insn_count(interrupt_stop || irq_boundary || inta_pending ? 5'd0 : count),.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
+        .mem_write_intent(cpu_write_intent),
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
         .fetch_exception,.fault_linear,.fault_code,
@@ -93,7 +94,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
         .fetch_page_fault,.cpu_fault,.fault_linear,.fault_code,
-        .fetch_mmio,.cpu_valid,.cpu_write,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
+        .fetch_mmio,.cpu_valid,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata

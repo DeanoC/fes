@@ -18,7 +18,7 @@ module pcp5_at_memory #(
     output logic [127:0] insn_bytes,
     output logic [4:0] insn_count,
     output logic fetch_mmio,
-    input logic cpu_valid, cpu_write,
+    input logic cpu_valid, cpu_write, cpu_write_intent,
     input logic [31:0] cpu_addr, cpu_wdata,
     // A nonzero span translates the complete access before the first
     // physical beat, even though its write data arrives one dword at a time.
@@ -64,7 +64,7 @@ module pcp5_at_memory #(
     always_ff @(posedge clk) prior_a20 <= a20m;
     wire translation_flush = tlb_flush || prior_a20 != a20m;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
-    logic pending_cpu, request_write;
+    logic pending_cpu, request_write, request_write_access;
     logic [31:0] request_addr, request_data;
     logic [3:0] request_be;
     logic [6:0] request_span;
@@ -81,6 +81,9 @@ module pcp5_at_memory #(
         else if (!pending_cpu && paging && !hold && cpu_valid) begin
             pending_cpu <= 1;
             request_write <= cpu_write;
+            // A read-modify-write checks write access before reading its
+            // operand. Only the subsequent explicit write changes its data.
+            request_write_access <= cpu_write || cpu_write_intent;
             request_addr <= cpu_addr;
             request_data <= cpu_wdata;
             request_be <= cpu_be;
@@ -157,7 +160,7 @@ module pcp5_at_memory #(
                                       (data_hit[0] ? data_linear[1] : request_addr);
     pcp5_page_map map (
         .clk,.reset,.flush(translation_flush),.enabled(paging),.write_protect,.page_size_extensions,.directory,
-        .fetch_linear,.data_linear,.fetch_user,.data_user,.data_write(request_write),
+        .fetch_linear,.data_linear,.fetch_user,.data_user,.data_write(request_write_access),
         .fetch_hit,.data_hit,.fetch_denied,.data_denied,.fetch_physical(fetch_phys),.data_physical(data_phys),
         .walk_request,.walk_fetch,.walk_linear,.walk_ready,.walk_pending,.walk_response,.walk_fault,
         .fault_linear(walk_fault_linear),.fault_code(walker_fault_code),
@@ -172,7 +175,7 @@ module pcp5_at_memory #(
     assign fault_linear = cpu_fault ?
         (data_walk_fault ? walk_fault_linear : second_denied ? data_linear[1] : request_addr) :
         (head_fault ? pc : fetch_linear[1]);
-    assign fault_code = cpu_fault ? (data_walk_fault ? walker_fault_code : {1'b0,data_user,request_write,1'b1}) :
+    assign fault_code = cpu_fault ? (data_walk_fault ? walker_fault_code : {1'b0,data_user,request_write_access,1'b1}) :
         ((head_fault ? fetch_denied[0] : fetch_denied[1]) ? {1'b0,fetch_user,1'b0,1'b1} : failed_if_code);
     assign cpu_inflight = (phase != AVAILABLE && !master_dma) || walk_pending || pending_cpu;
     logic [1:0] index;

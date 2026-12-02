@@ -13,7 +13,7 @@ module pcp5_system_exec (
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
     output logic [4:0] fetch_required,
-    output logic mem_valid, mem_write, mem_lock, mem_user,
+    output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
@@ -47,7 +47,7 @@ module pcp5_system_exec (
     logic [31:0] flat_addr, boot_addr, flat_wdata, boot_wdata;
     logic [3:0] flat_be, boot_be;
     logic [15:0] ds_sel, ss_sel;
-    logic boot_mem_user;
+    logic boot_mem_user, boot_write_intent;
     logic [6:0] flat_span, boot_span;
     logic [4:0] flat_need, boot_need;
     wire [32:0] to_code_end = {1'b0,cs_limit} - {1'b0,flat_fetch};
@@ -66,8 +66,12 @@ module pcp5_system_exec (
     wire [7:0] opcode = operand_prefix ? insn_bytes[15:8] : first_opcode;
     wire [7:0] second_opcode_byte = operand_prefix ? insn_bytes[23:16] : insn_bytes[15:8];
     wire [4:0] opcode_count = operand_prefix ? 5'd2 : 5'd1;
-    wire memory_alu_head = (opcode inside {8'h80,8'h81,8'h83}) &&
-                           second_opcode_byte[7:6]!=3 && second_opcode_byte[5:3]!=7;
+    wire memory_mode = second_opcode_byte[7:6]!=3;
+    wire memory_alu_head = memory_mode &&
+                            ((opcode[7:6]==0 && opcode[2:1]==0 && opcode[5:3]!=7) ||
+                             ((opcode inside {8'h80,8'h81,8'h83}) && second_opcode_byte[5:3]!=7));
+    wire memory_stack_head = !operand_prefix && opcode==8'hff && memory_mode &&
+                             (second_opcode_byte[5:3] inside {3'd2,3'd6});
     wire register_divide_head = !operand_prefix && opcode==8'hf7 &&
                                 second_opcode_byte[7:6]==3 && second_opcode_byte[5:4]==3;
     function automatic logic is_buffer_string_opcode(input logic [7:0] op);
@@ -81,7 +85,8 @@ module pcp5_system_exec (
     wire system_head = (insn_count >= opcode_count &&
                         (string_head || (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h64,8'h65,8'h8c,8'h8e,8'hcd,8'hcf,8'hea,8'hfa,8'hfb}))) ||
-                       (insn_count > opcode_count && (memory_alu_head || register_divide_head || repeated_string_head ||
+                       (insn_count > opcode_count && (memory_alu_head || memory_stack_head ||
+                        register_divide_head || repeated_string_head ||
                         (opcode == 8'h0f &&
                          (second_opcode_byte inside {8'h00,8'h01,8'h06,8'h20,8'h21,8'h22,8'h23}))));
     logic stopped_system_head;
@@ -133,6 +138,7 @@ module pcp5_system_exec (
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign mem_valid = flat_active ? flat_mem : boot_mem;
     assign mem_write = flat_active ? flat_store : boot_store;
+    assign mem_write_intent = !flat_active && boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
     assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
@@ -179,7 +185,8 @@ module pcp5_system_exec (
         .fault_code(flat_fault_pending ? flat_fault_code : fault_code),
         .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .mem_valid(boot_mem),.mem_write(boot_store),.mem_lock,.mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
+        .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
+        .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,

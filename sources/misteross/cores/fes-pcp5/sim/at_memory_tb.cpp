@@ -69,10 +69,12 @@ struct Machine {
         rtl.clk=1; rtl.eval();
         ++clock;
     }
-    uint32_t transfer(uint32_t a, unsigned be, bool write=false, uint32_t v=0, bool dma=false, unsigned span=0) {
+    uint32_t transfer(uint32_t a, unsigned be, bool write=false, uint32_t v=0, bool dma=false,
+                      unsigned span=0, bool write_intent=false) {
         rtl.cpu_valid = !dma; rtl.dma_valid = dma;
         rtl.dma_addr = a; rtl.dma_write = write; rtl.dma_wdata = v;
         rtl.cpu_addr = a; rtl.cpu_write = write; rtl.cpu_wdata = v; rtl.cpu_be = be; rtl.cpu_span = span;
+        rtl.cpu_write_intent = write_intent;
         for (unsigned i = 0; i != 200; ++i) {
             step();
             if (dma ? dma_done : cpu_done) {
@@ -133,6 +135,9 @@ static void paging() {
     check((m.mem[0x4100]&0x60)==0x20 && (m.mem[0x5000]&0x60)==0x20 &&
           (m.mem[0x5004]&0x60)==0x20, "cross-page fetch did not set both accessed bits");
     check(m.transfer(0x10000ffe,15)==0x12345678 && !m.cpu_faulted, "noncontiguous read pages");
+    check(m.transfer(0x10000ffe,15,false,0xdeadbeef,false,0,true)==0x12345678 &&
+          !m.cpu_faulted && m.mem[0x7ffe]==0x78 && m.mem[0x9000]==0x34,
+          "RMW preflight wrote the operand instead of reading it");
     m.transfer(0x10000ffe,15,true,0x9abcdef0);
     check(!m.cpu_faulted && m.mem[0x7ffe]==0xf0 && m.mem[0x7fff]==0xde &&
           m.mem[0x9000]==0xbc && m.mem[0x9001]==0x9a &&
@@ -141,6 +146,10 @@ static void paging() {
     m.transfer(0x5004,1,true,0x66,true); // DMA is physical and marks the second PTE absent
     m.rtl.pc=0x10000ff0;
     m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
+    m.transfer(0x10000ffe,15,false,0,false,0,true);
+    check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 &&
+          m.mem[0x7ffe]==0xf0 && m.mem[0x9000]==0xbc,
+          "RMW preflight lost the write bit on a missing second page");
     m.transfer(0x10000ffe,15,true,0xdeadbeef);
     check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 &&
           m.mem[0x7ffe]==0xf0 && m.mem[0x7fff]==0xde && m.mem[0x9000]==0xbc,
@@ -161,6 +170,13 @@ static void paging() {
     for (unsigned i=0;i<100 && !m.rtl.fetch_page_fault;i++) m.step();
     check(m.rtl.fetch_page_fault && m.rtl.fault_linear==0x10001000 && m.rtl.fault_code==4,
           "instruction crossing a missing page did not fault when needed");
+    m.transfer(0x5004,1,true,0x65,true); // present, read-only user page
+    m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
+    const auto read_only = m.transfer(0x10001000,1);
+    check((read_only&0xff)==0xbc && !m.cpu_faulted, "read-only operand should still be readable");
+    m.transfer(0x10001000,1,false,0,false,0,true);
+    check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==7 && m.mem[0x9000]==0xbc,
+          "RMW preflight ignored write permission on a cached page");
 }
 
 int main() {
