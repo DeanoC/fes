@@ -1,5 +1,5 @@
 {
-  "classification": "Intermediate whole-board Verilator milestone on the original DOSBench disk. The excerpt ends during the second game memory checksum.",
+  "classification": "Original DOSBench whole-motherboard host simulation, stopped by the operator after recording both real Quake startup checks.",
   "dut_revision": "d5f6335b3293877197e800b03c4ab5f8de383df1",
   "clock_hz": 61437908,
   "verilator": "5.054",
@@ -34,7 +34,6 @@
   },
   "scope": "Quake client startup before the first demo frame.",
   "raw_log": "original-dosbench-quake-locked-image.log",
-  "raw_log_sha256": "1d94a79bc9f756e881b0e2e89104be07ba749b9a54220ec10bc0b8ad2fcecd5c",
   "timedemo_fps": null,
   "startup_intervals": [
     {
@@ -105,5 +104,15 @@
     }
   ],
   "native_reference": "GDB execution breakpoints on the original CWSDPMI r1 and Quake running on the separate QEMU Pentium control disk.",
-  "interval_scope": "Sample-to-sample, including guest interrupt activity. Both native DS/SS bounds keep these integer operations in the checked scalar engine."
+  "interval_scope": "Sample-to-sample, including guest interrupt activity. Both native DS/SS bounds keep these integer operations in the checked scalar engine.",
+  "raw_log_sha256": "c6ac0d591abbb146e59c38dae87c844642d9ab93a5a0d4c485c03d05ea548582",
+  "disposition": {
+    "end_utc": "2026-12-02T22:07:38.555135+00:00",
+    "process_return_code": -15,
+    "last_sample": "BOOT-TRACE 452984832 retired=45085016 00a7:00044d74 Locked 13 Mb data",
+    "last_record": "CR0-PE 1 cycles=455778656 retired=45299561 0eba:00002b04",
+    "reason": "Both startup checks were measured. The later d5cf3bf2db route-matched stock replay was healthy and includes the frame-19 memory BTS and other additional timedemo support.",
+    "replacement_receipt": "original-dosbench-route-matched-startup.json",
+    "end_to_end_result": null
+  }
 }
