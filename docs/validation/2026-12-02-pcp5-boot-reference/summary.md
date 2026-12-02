@@ -7,3 +7,18 @@ The working PC configuration used `-machine pc,hpet=off -cpu pentium,apic=off -a
 For the game control, copy the pinned DOSBench disk and replace `AUTOEXEC.BAT` on that copy only, in the partition at LBA 63. Keeping the original startup batch, which redirects DOS environment output to disk, produced a DOS write error before Quake started on this QEMU machine. The replacement started the bundled CWSDPMI with `-p -s-` and launched the original Quake executable with `-nosound -nocdaudio +exec mode0.cfg +timedemo demo1`. Attach the copy with `-drive "file=$copy,format=raw,if=none,id=os" -device ide-hd,drive=os,bus=ide.0,unit=0,cyls=80,heads=16,secs=63,bios-chs-trans=none`. The original disk hash matched again after QEMU stopped.
 
 QMP recorded paged 32-bit code running at privilege level 3. The Quake console displayed 969 frames in 10.8 seconds, 89.4 FPS, with sound disabled. This measures QEMU on the host. The DE25 performance test still requires two independent sound-on runs on the candidate FPGA package.
+
+## P5 RTL disk boot against the Pentium oracle
+
+From the FES root, run `python3 sources/misteross/cores/fes-pcp5/sim/bochs5.py --boot --boot-disk`. Supply `--bios PATH` to reuse a local copy of the locked system ROM and its adjacent VGA ROM. The runner selects the original FreeDOS boot disk from the pc386 fixture and verifies the kernel file against `freedos.lock`. The default `--boot` suite retains its programmed ATA cases.
+
+Starting at reset with zeroed RAM, the P5 executes the system BIOS and VGA option ROM, reads the disk through the existing ATA controller, and runs the master boot record, FAT16 partition bootloader and early FreeDOS kernel. The probe uses the AT RTC/CMOS configuration and the performance clock profile's RTC and ATA reset rates. The guest sees the controller's actual register and data responses. The Bochs Pentium CPU independently executes each retired instruction with a separate RAM image and the observed controller reads. The harness checks the next PC, CS, CR0, all eight general registers, defined flags, port transactions and CPU writes at retirement. The separate whole-motherboard simulation covers external PIC delivery.
+
+| Guest hand-off | Matched retirements | Data verified in both guest RAM images |
+| --- | ---: | --- |
+| Master boot record at physical 7C00h | 4,211,686 | All 512 bytes of disk LBA 0 |
+| Partition boot record at physical 7C00h | 4,213,332 | All 512 bytes of disk LBA 63 |
+| FreeDOS `KERNEL.SYS` at 0060:0000 | 4,511,897 | All 68,386 bytes of the file extracted independently from FAT16 |
+| Relocated kernel at 8FD3:997D | 4,512,754 | 857 further matched retirements following the kernel entry |
+
+The ATA controller read 237 sectors across 15,168 eight-byte transfers. The backing rejects writes and out-of-range requests. Both boot sectors and the kernel reached RAM through guest instructions. The run ends at the transfer to the relocated kernel. FreeDOS command execution, DPMI and Quake on the P5 remain separate milestones. [RTL, media, oracle and per-sector receipt](ata-kernel.json)

@@ -113,11 +113,14 @@ def main() -> None:
     group.add_argument('--compare', action='store_true', help='check masked x87 comparisons and FNSTSW AX')
     group.add_argument('--fp32', action='store_true', help='check masked FST and FSTP m32real against the Pentium')
     group.add_argument('--boot', action='store_true', help='check the reset sequencer and protected-mode transition')
+    parser.add_argument('--boot-disk', action='store_true', help='run the system/VGA ROMs with the locked read-only FreeDOS disk')
     parser.add_argument('--bios', type=Path, help='locked 64 KiB Bochs system ROM; used with --boot')
     parser.add_argument('--vgabios', type=Path, help='locked VGA option ROM, default next to --bios')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--build-only', action='store_true', help='build the independent oracle only')
     args = parser.parse_args()
+    if args.boot_disk and not args.boot:
+        parser.error('--boot-disk requires --boot')
     if (args.bios or args.vgabios) and not args.boot:
         parser.error('--bios is used with --boot')
     if args.jobs < 1:
@@ -176,22 +179,44 @@ def main() -> None:
         test = HERE/'bochs5_boot_tb.cpp'
         top = 'pcp5_boot_probe'
         label = 'bochs5-boot'
+        if args.boot_disk:
+            from scripts import build_pc386_freedos_image as freedos
+            import at_system
+            disk = freedos.image(args.download, args.jobs)
+            if digest(disk) != 'ebe980026a3fe6fd771a4a3303c9de052248b149dd82b0f4189623f4579a8b7e':
+                parser.error('PCP5 boot disk differs from its measured FreeDOS fixture')
+            label += '-disk'
+            board_sources = at_system.sources(sim/'bochs5-boot-disk-src')
+            # Only the verifier reads this file. Guest memory receives every
+            # boot sector and kernel byte through real ATA port transactions.
+            with disk.open('rb') as stream:
+                partition = int.from_bytes(stream.read(512)[454:458], 'little')
+            kernel = sim/'bochs5-boot-disk-src/KERNEL.SYS'
+            with kernel.open('wb') as target:
+                subprocess.run(['mtype', '-b', '-i', f'{disk}@@{partition*512}', '::KERNEL.SYS'],
+                               check=True, stdout=target)
+            if digest(kernel) != freedos.lock()['packages']['kernel']['build']['sha256']:
+                parser.error('KERNEL.SYS extracted from the disk differs from freedos.lock')
+            arguments.extend([str(disk), str(kernel)])
+            rtl.append(next(path for path in board_sources if path.name=='pc386_rtc.sv'))
+            board_parameters = at_system.build.machine_parameters('486dx')
+            disk_parameters = {name: board_parameters[name] for name in ('RTC_N', 'RTC_D', 'ATA_RESET_CLOCKS')}
+            verilator_options.extend(['-DPCP5_DISK_BOOT', *(f'-G{k}={v}' for k, v in disk_parameters.items())])
     obj = sim / (label + '-obj')
     command = [os.environ.get('VERILATOR', 'verilator'), '--cc', '--exe', '--build', '-j', str(args.jobs),
                *verilator_options, '--top-module', top, '--Mdir', str(obj), '-CFLAGS', f'-I{shared.SIM} -I{directory}/bochs -I{directory}/bochs/instrument/fes -I{ROOT}/cores/fes-pc386/sim',
                '-LDFLAGS', shlex.join([str(p) for p in inputs]), *[str(p) for p in rtl], str(test), str(HERE / 'bochs5_platform.cpp')]
-    subprocess.run(command, cwd=sim, check=True)
-    result = subprocess.run([str(obj / ('V'+top)), *arguments], text=True, capture_output=True)
-    print(result.stdout, end='')
-    print(result.stderr, end='', file=sys.stderr)
-    result.check_returncode()
     receipt = {'source_revision': shared.BOCHS_REVISION, 'cpu_model': 'pentium', 'cpu_level': 5,
                'configure': FLAGS, 'build_key': directory.name, 'rtl_sha256': {p.name: digest(p) for p in rtl + headers},
                'test_sha256': {p.name: digest(p) for p in
                                (test, HERE/'bochs5_platform.cpp', Path(__file__))},
-               'linked_sha256': {p.name: digest(p) for p in inputs},
-               'result': json.loads(result.stdout)}
+               'linked_sha256': {p.name: digest(p) for p in inputs}}
     if args.boot:
+        receipt['test_sha256']['bochs5_boot_disk.h'] = digest(HERE/'bochs5_boot_disk.h')
+        if args.boot_disk:
+            receipt['board_parameters'] = disk_parameters
+            receipt['disk_sha256'] = digest(disk)
+            receipt['kernel_sha256'] = digest(kernel)
         receipt['test_sha256']['bochs5_boot_video.h'] = digest(HERE/'bochs5_boot_video.h')
         receipt['test_sha256']['pc386_ddr_model.h'] = digest(ROOT/'cores/fes-pc386/sim/pc386_ddr_model.h')
         receipt['bios_sha256'] = digest(rom)
@@ -201,6 +226,14 @@ def main() -> None:
             receipt['test_sha256'][header] = digest(HERE/header)
     elif not (args.fp32 or args.compare):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
+    subprocess.run(command, cwd=sim, check=True)
+    if args.boot_disk and any(digest(p) != receipt['rtl_sha256'][p.name] for p in rtl):
+        raise RuntimeError('RTL changed while compiling the Bochs boot-disk probe')
+    result = subprocess.run([str(obj / ('V'+top)), *arguments], text=True, capture_output=True)
+    print(result.stdout, end='')
+    print(result.stderr, end='', file=sys.stderr)
+    result.check_returncode()
+    receipt['result'] = json.loads(result.stdout)
     (sim / (label + '.json')).write_text(json.dumps(receipt, indent=2) + '\n')
 
 

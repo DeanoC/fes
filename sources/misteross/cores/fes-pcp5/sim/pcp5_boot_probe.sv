@@ -1,6 +1,11 @@
 // Test bench for the physical PC/AT CPU boundary and original keyboard
 // controller; other mapped I/O devices and guest DDR are driven by the host.
-module pcp5_boot_probe (
+module pcp5_boot_probe #(
+    parameter integer ATA_RESET_CLOCKS=1000
+`ifdef PCP5_DISK_BOOT
+    , parameter integer RTC_N=256, RTC_D=781250
+`endif
+) (
     input wire clk,reset,pair_enable,
     output wire [31:0] fetch_addr, eflags, cr0,
     output wire [15:0] cs,
@@ -30,6 +35,14 @@ module pcp5_boot_probe (
     output wire [31:0] io_wdata,device_data,
     output wire device_access, device_write, device_word, disk_valid,
     output wire [15:0] device_port, device_wdata,
+    input wire [31:0] disk_sectors,
+    input wire [15:0] disk_cylinders,
+    input wire [4:0] disk_heads,
+    input wire [5:0] disk_spt,
+    output wire disk_write,
+    output wire [23:0] disk_address,
+    input wire disk_ready,disk_rvalid,
+    input wire [63:0] disk_rdata,
     input wire io_ready,
     input wire [7:0] io_rdata
 );
@@ -39,9 +52,27 @@ module pcp5_boot_probe (
     wire port_a=device_port==16'h92, post=device_port==16'h80;
     wire ata_block=device_port[15:3]==13'h03e, ata_control=device_port==16'h3f6;
     wire [15:0] ata_data;
+`ifdef PCP5_DISK_BOOT
+    wire rtc_select=device_port[15:1]==15'h38;
+    wire [7:0] rtc_data;
+    pc386_rtc #(.RTC_N(RTC_N),.RTC_D(RTC_D)) rtc (
+        .clk,.reset,.access(access && rtc_select),.write(device_write),.a0(device_port[0]),
+        .wdata(device_wdata[7:0]),.rdata(rtc_data),.irq8(),.nmi_mask(),.busy(),
+        .base_kib(16'd640),.extended_kib(16'd15360),.above16m_64k(16'd0),
+        .disk_present(1'b1),.disk_cylinders,.disk_heads({3'b0,disk_heads}),.disk_spt({2'b0,disk_spt}),
+        .sb_base_high(8'h22),.sb_irq(8'd5),.sb_dma(8'd1),.ems_pages(8'd0),.floppy_type(6'd0),
+        .boot_device(2'd0),.x87_present(1'b1),.wall_valid(1'b0),.wall_year(16'd0),.wall_month(8'd0),
+        .wall_day(8'd0),.wall_hour(8'd0),.wall_minute(8'd0),.wall_second(8'd0),.wall_weekday(8'd0),
+        .record_write(),.record_index(),.record_byte(),.record_load(),.record_pair(),.record_word(16'd0),
+        .record_clock_index(3'd0),.record_clock_pair()
+    );
+`else
+    wire rtc_select=0;
+    wire [7:0] rtc_data=0;
+`endif
     wire busy, io_done, access, vga_valid, vga_done;
     wire [15:0] cycle_rdata=kbc ? {8'hff,kbc_data} : (port_a || post) ? {8'hff,sys_data} :
-                           (ata_block || ata_control) ? ata_data : {8'hff,io_rdata};
+                           (ata_block || ata_control) ? ata_data : rtc_select ? {8'hff,rtc_data} : {8'hff,io_rdata};
     assign io_accepted=io_valid && io_done;
     assign device_access=access || (vga_valid && vga_done);
     pc386_io decoder (
@@ -53,11 +84,11 @@ module pcp5_boot_probe (
     );
     // A primary master supplies task-file and IDENTIFY transactions. Image
     // requests are observable so the host cannot silently serve fixture data.
-    pc386_ata ata (
+    pc386_ata #(.RESET_CLOCKS(ATA_RESET_CLOCKS)) ata (
         .clk,.reset,.access(access && (ata_block || ata_control)),.write(device_write),.word(device_word),
         .command_block(ata_block),.register(device_port[2:0]),.wdata(device_wdata),.rdata(ata_data),.irq14(),
-        .present(1'b1),.sectors(32'd11520),.cylinders(16'd40),.heads(5'd16),.spt(6'd18),
-        .disk_valid,.disk_write(),.disk_address(),.disk_wdata(),.disk_ready(1'b0),.disk_rvalid(1'b0),.disk_rdata(64'd0),
+        .present(1'b1),.sectors(disk_sectors),.cylinders(disk_cylinders),.heads(disk_heads),.spt(disk_spt),
+        .disk_valid,.disk_write,.disk_address,.disk_wdata(),.disk_ready,.disk_rvalid,.disk_rdata,
         .dirty_index(7'd0),.dirty_word(),.frozen(1'b0),.dirty_clear(1'b0),.dirty_clearing(),.writer_busy(),.fenced(),.written()
     );
     // CPU memory and indexed I/O use the same VGA registers and VRAM as the board.

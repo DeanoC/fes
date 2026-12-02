@@ -25,6 +25,8 @@ module at_span_probe(
         .av_read,.av_write,.av_address,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .io_valid,.io_write(),.io_accepted(),.io_port(),.io_size(),.io_wdata(),.device_data(),
         .device_access(),.device_write(),.device_word(),.disk_valid(),.device_port(),.device_wdata(),
+        .disk_write(),.disk_address(),.disk_ready(1'b0),.disk_rvalid(1'b0),.disk_rdata(64'd0),
+        .disk_sectors(32'd11520),.disk_cylinders(16'd40),.disk_heads(5'd16),.disk_spt(6'd18),
         .io_ready(1'b1),.io_rdata(8'hff)
     );
     assign fp_busy=boot.cpu.engine.fast.fp_busy;

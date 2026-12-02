@@ -3,6 +3,7 @@
 #include "Vpcp5_boot_probe.h"
 #include "i386_oracle.h"
 #include "bochs5_boot_video.h"
+#include "bochs5_boot_disk.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -35,6 +36,8 @@ public:
     PageMemory ram{1024*1024};
     std::vector<Io> io;
     const std::vector<Io>* observed=nullptr;
+    bool disk_attached=false;
+    bool controller(unsigned port) const { return device_port(port) || (disk_attached && (port==0x70 || port==0x71)); }
     std::unique_ptr<pc386::VgaReference> video;
     std::vector<VideoByte> video_bytes;
     bool video_address(uint32_t addr) const { return video && addr>=0xa0000 && addr<0xc0000; }
@@ -81,7 +84,7 @@ public:
     }
     uint32_t in(uint16_t port,unsigned length) override {
         uint32_t v=0;
-        if (device_port(port)) {
+        if (controller(port)) {
             // Replay the physical controller reply to Bochs at this instruction.
             // An incorrect I/O request disqualifies that reply.
             require(observed && observed->size()>io.size(),"reference device input without RTL request");
@@ -644,7 +647,7 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
     std::memset(bus.ram.data(),0,bus.ram.size());
     bus.io.clear();
     std::copy(rom.begin(),rom.end(),bus.ram.data()+0xf0000);
-    std::fill_n(bus.ram.data()+0x400,256,0xa5);
+    if (!bus.disk_attached) std::fill_n(bus.ram.data()+0x400,256,0xa5);
     if (fixture==Fixture::SelectorStore || fixture==Fixture::Lods || fixture==Fixture::MemoryMov || fixture==Fixture::IncDecMem || fixture==Fixture::IncDecReg) {
         uint32_t seed=0xc42bc135;
         for (unsigned i=0x10000;i<0xa0000;i++) {
@@ -686,15 +689,17 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
 struct Counts {
     unsigned cl_shifts=0, port_ops=0, device_cycles=0, lods=0;
     unsigned vga_write_bytes=0, vga_read_bytes=0;
+    unsigned mbr_entry=0,pbr_entry=0,kernel_entry=0,relocated_entry=0;
     unsigned instructions=0, selector_stores=0, memory_moves=0, incdec=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0, push_all=0, pop_all=0, memory_alu=0, checksum_bytes=0, far_calls=0, far_returns=0, vga_ops=0, immediate_pushes=0;
     unsigned implicit[3][2][2]{}; // width, signedness, CF
     uint32_t stop=0;
 };
 
-Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigned fault_vector=0,const Bytes &vga={},const NearCase *near=nullptr) {
+Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigned fault_vector=0,const Bytes &vga={},const NearCase *near=nullptr,BootDisk *disk=nullptr) {
     const bool pm=fixture==Fixture::Protected;
     BusModel dutbus;
     refbus.observed=&dutbus.io;
+    refbus.disk_attached=dutbus.disk_attached=disk!=nullptr;
     refbus.video.reset();
     if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) refbus.video=pc386::make_vga_reference();
     refbus.video_bytes.clear();
@@ -712,6 +717,11 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     ref.invalidate(0xffff0000,65536);
     Vpcp5_boot_probe dut;
     dut.reset=1; dut.clk=0; dut.pair_enable=1;
+    dut.disk_sectors=disk ? disk->sectors : 11520;
+    dut.disk_cylinders=disk ? disk->cylinders : 40;
+    dut.disk_heads=disk ? disk->heads : 16;
+    dut.disk_spt=disk ? disk->spt : 18;
+    dut.disk_ready=0; dut.disk_rvalid=0; dut.disk_rdata=0;
     dut.p1_waitrequest=1; dut.p1_readdatavalid=0; dut.p1_readdata=0;
     dut.av_wait=0; dut.av_rvalid=0; dut.io_ready=0; dut.eval();
     dut.clk=1; dut.eval(); dut.clk=0; dut.reset=0; dut.eval();
@@ -736,6 +746,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         for (unsigned i=0;i<4;++i) dut.av_rdata[i]=line[i];
         dut.io_ready=tick%7!=3;
         if (refbus.video) video.drive(dut,tick);
+        if (disk) disk->drive(dut,tick);
         dut.eval();
         if (dut.mmio_valid) require(bool(refbus.video),"unexpected video memory request");
         if (fixture==Fixture::Post && address==0xf0112 && !bios_stack32) {
@@ -767,20 +778,21 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                     s.seg[SEG_ES].selector==0xb800 && (s.gpr[REG_EDI]&0xffff)==0 &&
                     (s.gpr[REG_EAX]&0xffff)==0x0720 && (s.gpr[REG_ECX]&0xffff)!=0 &&
                     c.interrupts==1 && !c.irets && c.far_calls==1 && c.push_all>=1 && c.pop_all>=1 &&
-                    c.vga_ops==4274 && c.lods==192 && c.cl_shifts==8 && c.checksum_bytes==vga.size() &&
+                    (disk || (c.vga_ops==4274 && c.lods==192 && c.cl_shifts==8)) && c.checksum_bytes==vga.size() &&
                     dutbus.ram[0x40]==0x22 && dutbus.ram[0x41]==1 && dutbus.ram[0x42]==0 && dutbus.ram[0x43]==0xc0,
                     "VGA option ROM did not reach its first B800:0000 REP STOSW text clear");
             first_clear=true;
         }
         video.observe(dut);
-        require(!dut.disk_valid,"disk image request beyond differential probe");
+        if (disk) disk->accept(dut,tick);
+        else require(!dut.disk_valid,"disk image request beyond differential probe");
         const unsigned io_bytes=1u<<dut.io_size;
         const Io request={dut.io_port,bool(dut.io_write),dut.io_wdata,io_bytes};
         if (waiting_io) require(dut.io_valid && request==held_io,"held CPU I/O request changed");
         waiting_io=dut.io_valid && !dut.io_accepted;
         if (waiting_io) held_io=request;
         if (dut.device_access) {
-            if (!dut.device_write && !device_port(dut.device_port))
+            if (!dut.device_write && !dutbus.controller(dut.device_port))
                 dut.io_rdata=dutbus.read_port(dut.device_port);
             if (fixture==Fixture::PortIo)
                 device_cycles.push_back({dut.device_port,bool(dut.device_write),dut.device_wdata,dut.device_word ? 2u : 1u});
@@ -993,6 +1005,26 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 cleared_bda=std::all_of(dutbus.ram.data()+0x400,dutbus.ram.data()+0x500,
                                         [](uint8_t b){return b==0;});
             written.clear();
+            if (disk && !c.pbr_entry && refaddr==0x7c00 && address!=refaddr) {
+                const unsigned sector=c.mbr_entry ? disk->partition : 0;
+                require(disk->check_sector(refbus.ram.data()+refaddr,sector) &&
+                        disk->check_sector(dutbus.ram.data()+refaddr,sector),
+                        "boot transfer target differs from the full sector read by ATA");
+                if (!c.mbr_entry) c.mbr_entry=c.instructions;
+                else c.pbr_entry=c.instructions;
+            }
+            if (disk && c.pbr_entry && !c.kernel_entry && refaddr==0x600 && s.seg[SEG_CS].selector==0x60) {
+                require(!disk->kernel.empty() && refaddr+disk->kernel.size()<=refbus.ram.size() &&
+                        std::equal(disk->kernel.begin(),disk->kernel.end(),refbus.ram.data()+refaddr) &&
+                        std::equal(disk->kernel.begin(),disk->kernel.end(),dutbus.ram.data()+refaddr),
+                        "bootloader transferred control before the original KERNEL.SYS was in memory");
+                c.kernel_entry=c.instructions;
+            }
+            if (disk && c.kernel_entry && s.seg[SEG_CS].selector==0x8fd3 && s.eip==0x997d) {
+                c.relocated_entry=c.instructions;
+                c.stop=refaddr;
+                return c;
+            }
         }
         if (dut.stopped) {
             c.stop=dut.fetch_addr;
@@ -1186,7 +1218,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
 
 int main(int argc,char **argv) {
     try {
-        require(argc==3,"supply locked system BIOS and VGA BIOS paths");
+        require(argc==3 || argc==5,"supply locked system/VGA ROMs, optionally disk and KERNEL.SYS verification paths");
         std::ifstream stream(argv[1],std::ios::binary);
         Bytes rom{std::istreambuf_iterator<char>(stream),{}};
         require(rom.size()==65536,"invalid BIOS length");
@@ -1195,6 +1227,24 @@ int main(int argc,char **argv) {
         require(vga.size()==32768,"invalid VGA BIOS length");
         BusModel refbus;
         auto ref=make_oracle(refbus);
+        if (argc==5) {
+            std::ifstream disk_stream(argv[3],std::ios::binary);
+            Bytes disk_image{std::istreambuf_iterator<char>(disk_stream),{}};
+            std::ifstream kernel_stream(argv[4],std::ios::binary);
+            Bytes kernel{std::istreambuf_iterator<char>(kernel_stream),{}};
+            BootDisk disk(disk_image,kernel);
+            Counts c=run(*ref,refbus,rom,Fixture::VgaPost,0,vga,nullptr,&disk);
+            std::fprintf(stderr,"Disk boot after %u retirements at %08x, %u words, MBR %u PBR %u kernel %u relocated %u\n",
+                         c.instructions,c.stop,disk.words,c.mbr_entry,c.pbr_entry,c.kernel_entry,c.relocated_entry);
+            require(c.relocated_entry>c.kernel_entry && c.kernel_entry,
+                    "CPU stopped before the FreeDOS kernel transferred control to its relocated copy");
+            std::printf("{\"status\":\"pass\",\"retirements\":%u,\"next_physical\":\"%08x\","
+                        "\"mbr_entry_retirement\":%u,\"pbr_entry_retirement\":%u,\"kernel_entry_retirement\":%u,\"relocated_kernel_retirement\":%u,\"disk_read_words\":%u,\"lbas\":[",
+                        c.instructions,c.stop,c.mbr_entry,c.pbr_entry,c.kernel_entry,c.relocated_entry,disk.words);
+            for (size_t i=0;i<disk.lbas.size();++i) std::printf("%s%u",i ? "," : "",disk.lbas[i]);
+            std::puts("]}");
+            return 0;
+        }
         for (unsigned vector:{13u,12u}) {
             Bytes fault_rom(65536,0xf4);
             const Bytes jump={0xea,0,0,0,0xf0};
