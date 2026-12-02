@@ -170,7 +170,14 @@ module pcp5_boot16 (
     logic [15:0] selector;
     logic [2:0] segment;   // ordinary x86 segment register encoding, 1 for far JMP
     logic pref32, return_near;
-    logic [15:0] stack_cursor;
+    logic [31:0] stack_cursor;
+    wire stack_addr32=cr0[0] && ss_ar[14];
+    function automatic logic [31:0] stack_offset(input logic [31:0] pointer);
+        return stack_addr32 ? pointer : {16'd0,pointer[15:0]};
+    endfunction
+    function automatic logic [31:0] stack_pointer(input logic [31:0] old, next);
+        return stack_addr32 ? next : {old[31:16],next[15:0]};
+    endfunction
     logic [7:0] int_vector;
     logic hardware_interrupt, processor_exception, page_exception, sti_shadow, ss_shadow;
     logic [3:0] exception_code;
@@ -184,7 +191,8 @@ module pcp5_boot16 (
     logic [31:0] popped [0:7]; // POPA commits only after all eight reads succeed
     wire all_access=phase==PUSH_ALL || phase==POP_ALL_READ;
     wire [15:0] stack_step=((all_access && all_wide) || (phase==RET_IP && return_near && pref32)) ? 16'd4 : 16'd2;
-    wire [15:0] frame_offset=(int_push || call_push || phase==PUSH_ALL) ? stack_cursor-stack_step : stack_cursor;
+    wire [15:0] frame_offset=(int_push || call_push || phase==PUSH_ALL) ?
+                             stack_cursor[15:0]-stack_step : stack_cursor[15:0];
     assign fetch_addr = cs_base + ip;
     assign flat_pc = ip;
 
@@ -250,7 +258,6 @@ module pcp5_boot16 (
     wire scas=string_op[7:1]==7'h57;
     wire cmps=string_op[7:1]==7'h53;
     wire stos=string_op[7:1]==7'h55;
-    wire monitor_stack=cr0[0] && !code32 && !ss_ar[14];
     wire protected_stos=op==8'hf3 && !has_seg &&
                         (mr==8'hab || (!prefix && mr==8'h66 && after_mr==8'hab));
     wire flat_string=cr0[0] && code32 && !has_seg && !post_seg && !address_prefix && !post_address &&
@@ -307,10 +314,11 @@ module pcp5_boot16 (
     wire [15:0] frame_slot=op[0] ? data_a[15:0] : data_b[15:0]-frame_bytes;
     wire imm_push=op==8'h68 || op==8'h6a;
     logic read_far_pointer, read_near_pointer, branch_call, transfer_mov, read_selector;
-    wire [15:0] push_offset=data_a[15:0]-(pref32 ? 16'd4 : 16'd2);
     wire wide = code32 ^ prefix;
-    wire push32=cr0[0] && code32 && ss_ar[14] && (phase==PUSH_STACK || phase==NEAR_TRANSFER);
-    wire [31:0] stack_write_offset=push32 ? data_a-32'd4 : {16'd0,push_offset};
+    wire [31:0] stack_write_offset=stack_offset(data_a-(pref32 ? 32'd4 : 32'd2));
+    wire direct_stack_access=phase==RUN && (seg_stack || register_stack || op==8'he8);
+    wire staged_stack_access=phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call) ||
+                             phase==POP_MEM_READ || (phase==RET_IP && return_near);
     wire target_in_cs=target_ip <= (cr0[0] ? cs_limit : 32'hffff);
     // 00..3D encode the operation in [5:3] and the direction/width in [2:0].
     wire alu_binary=op[7:6]==0 && !op[2];
@@ -337,7 +345,8 @@ module pcp5_boot16 (
     wire alu_store=(alu_group || (alu_binary && !op[1])) && alu_op!=7;
     wire memory_alu=mr[7:6]!=3 && (group_incdec || alu_binary || alu_group || imm_test || binary_test || unary_group);
     logic [4:0] length;
-    logic valid, supported, range_error, reg_we, flag_we, load_gdt, load_idt, load_segment, write_cr0, write_debug, far_jump;
+    logic valid, supported, range_error, stack_limit_fault, reg_we, flag_we,
+          load_gdt, load_idt, load_segment, write_cr0, write_debug, far_jump;
     logic stack_pop, memory_fault, complete, pop_segment;
     logic [31:0] n_ip, write_data, flags, lhs, rhs, result, operand_mask;
     logic [2:0] write_reg, wanted_segment;
@@ -657,7 +666,7 @@ module pcp5_boot16 (
                     reg_we=1; write_reg=reg_a; write_data=merge(data_a,rhs,1,addr_rm[2],0);
                 end
             end else if (memory_stack) begin
-                supported=indirect32 || (!code32 && (!cr0[0] || monitor_stack)); length=length+1+5'(modrm_extra);
+                supported=indirect32 || !code32; length=length+1+5'(modrm_extra);
             end else if (memory_xchg) begin
                 supported=!code32 && !cr0[0]; byte_mode=!op[0]; length=length+1+5'(disp_len);
                 rhs=source(data_b,byte_mode,field[2],wide);
@@ -686,14 +695,14 @@ module pcp5_boot16 (
                     write_data=merge(data_a,extended_operand(source(data_b,byte_mode,addr_rm[2],0),byte_mode,mr[3]),0,0,wide);
                 end
             end else if (seg_stack) begin
-                supported=!code32 && (!cr0[0] || monitor_stack);
+                supported=!code32;
                 length=length+5'(ext_seg_stack); pop_segment=ext_seg_stack ? mr[0] : op[0];
                 // A widened selector stack slot advances SP by four. The
                 // Pentium oracle transfers only the low word for PUSH and POP.
-                write_data={data_a[31:16],pop_segment ? data_a[15:0]+(wide ? 16'd4 : 16'd2) :
-                                                       data_a[15:0]-(wide ? 16'd4 : 16'd2)};
+                write_data=stack_pointer(data_a,pop_segment ? data_a+(wide ? 32'd4 : 32'd2) :
+                                                              data_a-(wide ? 32'd4 : 32'd2));
                 mem_valid=1; mem_write=!pop_segment;
-                mem_addr=ss_base+{16'd0,pop_segment ? data_a[15:0] : write_data[15:0]};
+                mem_addr=ss_base+stack_offset(pop_segment ? data_a : write_data);
                 mem_wdata={16'd0,selector_value(stack_segment)}; reg_we=!cr0[0] || !pop_segment; write_reg=4;
                 wanted_segment=stack_segment; wanted_selector=mem_rdata[15:0]; load_segment=pop_segment;
             end else if (string_transfer) begin
@@ -776,14 +785,14 @@ module pcp5_boot16 (
                 lhs=source(data_a,byte_mode,high,wide); rhs=1; compare=group_incdec ? field[0] : op[3]; add_flags=!compare;
                 result=compare ? lhs-1 : lhs+1;
                 write_data=merge(data_a,result,byte_mode,high,wide);
-            end else if (register_stack && !code32 && (!wide || !cr0[0])) begin
+            end else if (register_stack && !code32 && (!wide || !cr0[0] || stack_addr32)) begin
                 length=length+5'(group_push || group_pop);
                 write_reg=4; reg_we=1;
                 stack_pop=op[7:4]==4'h5 ? op[3] : group_pop; mem_valid=1; mem_write=!stack_pop;
                 mem_be=wide ? 15 : 3; mem_wdata=data_a;
-                write_data={data_b[31:16],stack_pop ? data_b[15:0]+(wide ? 16'd4 : 16'd2) :
-                                                     data_b[15:0]-(wide ? 16'd4 : 16'd2)};
-                mem_addr=ss_base+{16'd0,stack_pop ? data_b[15:0] : write_data[15:0]};
+                write_data=stack_pointer(data_b,stack_pop ? data_b+(wide ? 32'd4 : 32'd2) :
+                                                            data_b-(wide ? 32'd4 : 32'd2));
+                mem_addr=ss_base+stack_offset(stack_pop ? data_b : write_data);
             end else case (op)
                 8'h27,8'h2f: begin // DAA / DAS
                     supported=!code32 && !cr0[0]; reg_we=1; flag_we=1;
@@ -814,7 +823,7 @@ module pcp5_boot16 (
                     if (!cr0[0] && wanted_target>32'hffff) supported=0;
                 end
                 8'h68,8'h6a: begin
-                    supported=!code32 && (!cr0[0] || monitor_stack);
+                    supported=!code32;
                     length=length+(op==8'h6a ? 1 : wide ? 4 : 2);
                 end
                 8'h9a,8'hca,8'hcb: begin
@@ -1016,9 +1025,9 @@ module pcp5_boot16 (
                     else length=length+2;
                     if (op==8'he8) begin
                         write_reg=4; reg_we=1; mem_valid=1;
-                        mem_write=1; mem_addr=ss_base+{16'd0,data_a[15:0]-16'd2};
+                        mem_write=1; mem_addr=ss_base+stack_offset(data_a-32'd2);
                         mem_wdata={16'd0,ip[15:0]+16'(length)};
-                        write_data=merge(data_a,data_a-2,0,0,0);
+                        write_data=stack_pointer(data_a,data_a-32'd2);
                     end
                 end
                 default: supported=0;
@@ -1041,11 +1050,11 @@ module pcp5_boot16 (
             mem_wdata=data_a; // ESP/SP stays at its original value through all pushes
         end
         PUSH_ALL_SP: begin
-            reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor};
+            reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]};
         end
         POP_ALL_WRITE: begin
             reg_we=1; write_reg=all_reg;
-            write_data=all_reg==4 ? {data_a[31:16],stack_cursor} :
+            write_data=all_reg==4 ? {data_a[31:16],stack_cursor[15:0]} :
                        merge(data_a,popped[all_reg],0,0,all_wide);
         end
         FAR_PTR_IP,FAR_PTR_CS,NEAR_READ: begin
@@ -1057,13 +1066,13 @@ module pcp5_boot16 (
             if (phase==CALL_IP) begin reg_we=1; write_reg=4; write_data={data_a[31:16],frame_offset}; end
         end
         RET_NEAR: begin
-            reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor+saved[15:0]};
+            reg_we=1; write_reg=4; write_data=stack_pointer(data_a,stack_cursor+{16'd0,saved[15:0]});
         end
         RET_IP,RET_CS: begin
             mem_be=phase==RET_IP && return_near && pref32 ? 15 : 3;
-            mem_valid=1; mem_addr=ss_base+{16'd0,frame_offset};
+            mem_valid=1; mem_addr=ss_base+(return_near && stack_addr32 ? stack_cursor : {16'd0,frame_offset});
             if (phase==RET_CS) begin
-                reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor+16'd2+saved[15:0]};
+                reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]+16'd2+saved[15:0]};
             end
         end
         INT_FLAGS,INT_CS,INT_IP: begin
@@ -1079,13 +1088,13 @@ module pcp5_boot16 (
             // alternate table can take effect. The three preceding writes are
             // visible to this read if the frame overlaps the vector.
             mem_valid=1; mem_be=15; mem_addr=idt_base+{22'd0,int_vector,2'd0};
-            reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor};
+            reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]};
             flag_we=1; flags=eflags & ~32'h00050300; // AC, RF, IF, TF
         end
         IRET_IP,IRET_CS,IRET_FLAGS: begin
             mem_valid=1; mem_addr=ss_base+{16'd0,frame_offset};
             if (phase==IRET_FLAGS) begin
-                reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor+16'd2};
+                reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]+16'd2};
                 flag_we=1; flags={eflags[31:16],(mem_rdata[15:0]&16'h7fd5)|16'h0002};
             end
         end
@@ -1120,10 +1129,10 @@ module pcp5_boot16 (
         XCHG_WRITE: begin
             reg_we=1; write_reg=reg_a; write_data=merge(data_a,saved,mem_alu_byte,exchange_high,pref32);
         end
-        FRAME_SP: begin reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor}; end
+        FRAME_SP: begin reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor[15:0]}; end
         FRAME_BP: begin reg_we=1; write_reg=5; write_data=merge(data_a,saved,0,0,pref32); end
         POP_MEM_READ: begin
-            mem_valid=1; mem_addr=ss_base+{16'd0,data_a[15:0]}; mem_be=pref32 ? 15 : 3;
+            mem_valid=1; mem_addr=ss_base+stack_offset(data_a); mem_be=pref32 ? 15 : 3;
         end
         EXT_WRITE: begin
             reg_we=1; write_reg=reg_a;
@@ -1137,7 +1146,8 @@ module pcp5_boot16 (
                 mem_write=1; mem_wdata=mem_alu_operand; reg_we=1; write_reg=reg_a;
                 write_data=merge(data_a,saved,mem_alu_byte,mem_alu_dest[2],mem_alu_wide);
             end else if (phase==MOV_MEM && group_pop_mem) begin
-                mem_write=1; mem_wdata=mem_alu_operand; reg_we=1; write_reg=4; write_data={data_a[31:16],stack_cursor};
+                mem_write=1; mem_wdata=mem_alu_operand; reg_we=1; write_reg=4;
+                write_data=stack_pointer(data_a,stack_cursor);
             end else if (phase==MOV_MEM && read_selector) begin
                 load_segment=1; wanted_segment=mem_alu_dest; wanted_selector=mem_rdata[15:0];
             end else if (phase==MOV_MEM) begin
@@ -1175,8 +1185,8 @@ module pcp5_boot16 (
             // A 32-bit CALL whose target exceeds CS can leave the return
             // bytes on the stack, while architectural SP stays at its old value.
             reg_we=mem_valid && (phase==PUSH_STACK || target_in_cs);
-            write_reg=4; write_data=push32 ? stack_write_offset : {data_a[31:16],push_offset};
-            if (push32 && reg_we && eflags[16]) begin flag_we=1; flags[16]=0; end
+            write_reg=4; write_data=stack_pointer(data_a,stack_write_offset);
+            if (stack_addr32 && reg_we && eflags[16]) begin flag_we=1; flags[16]=0; end
         end
         LODS_READ,MOVS_READ,MOVS_WRITE,STRING_READ_DST: begin
             mem_valid=1; mem_write=phase==MOVS_WRITE;
@@ -1309,19 +1319,21 @@ module pcp5_boot16 (
                     ({1'b0,ip[15:0]} + 17'(length) > 17'h10000);
         if (phase==RUN && write_cr0 && bytes[21:19]==0 &&
             ((data_a[31] && !data_a[0]) || (data_a[29] && !data_a[30]))) range_error=1;
-        if (phase==POP_MEM_READ && {1'b0,data_a[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
-        if (phase==RET_NEAR && target_ip[31:16]!=0) range_error=1;
+        if (!stack_addr32 && phase==POP_MEM_READ &&
+            {1'b0,data_a[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
+        if (phase==RET_NEAR && (stack_addr32 ? !target_in_cs : target_ip[31:16]!=0)) range_error=1;
         if (phase==PTR_EA && !mem_checked && ptr_selector_offset==16'hffff) range_error=1;
         if (phase==PTR_OFFSET && !mem_checked && {1'b0,mem_alu_disp}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && stack_frame && supported && {1'b0,frame_slot}+{1'b0,frame_bytes}>17'h10000) range_error=1;
         // ENTER checks the final allocated stack operand after the saved BP write.
-        if (phase==FRAME_SP && allocating_frame && {1'b0,stack_cursor}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
+        if (phase==FRAME_SP && allocating_frame &&
+            {1'b0,stack_cursor[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && loop_taken && wide && n_ip[31:16]!=0) range_error=1;
-        if ((int_push || iret_pop || call_push || ret_pop || all_access) &&
+        if ((int_push || iret_pop || call_push || (ret_pop && !(return_near && stack_addr32)) || all_access) &&
             {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
         if (phase==FAR_PTR_CS && mem_alu_disp==16'hffff) range_error=1;
-        if (!push32 && (phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call)) &&
-            {1'b0,push_offset}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
+        if (!stack_addr32 && (phase==PUSH_STACK || (phase==NEAR_TRANSFER && branch_call)) &&
+            {1'b0,stack_write_offset[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !real_lea && !reg_only_data && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && address_prefix && !cpuid && !bit_register && !pm_operand && !real_lea && !addr_movs && op!=8'h90) supported=0;
@@ -1335,18 +1347,19 @@ module pcp5_boot16 (
         if (((phase==ALU_EA && !address_only) || phase==DIV_EA) && !mem_checked && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
         if ((phase==ALU_EA || phase==DIV_EA || phase==PTR_EA || phase==PTR_OFFSET) && mem_checked && !segment_permits) range_error=1;
-        if (push32 && mem_valid && !(ss_base==0 && ss_full)) begin
-            if (ss_ar[2] ? stack_write_offset<=ss_limit || stack_write_offset>32'hfffffffc :
-                {1'b0,stack_write_offset}+33'd3>{1'b0,ss_limit}) range_error=1;
-        end
-        if (!push32 && cr0[0] && mem_valid && ((phase==RUN && (seg_stack || register_stack || op==8'he8)) ||
-            phase==PUSH_STACK || phase==POP_MEM_READ || (phase==RET_IP && return_near))) begin
-            // This monitor uses the 16-bit stack-address form. Validate the
-            // implicit SS access before issuing any memory request.
-            if (ss_ar[14] || !ss_valid) supported=0;
-            if (ss_ar[2] ? (mem_addr-ss_base)<=ss_limit :
-                ({1'b0,(mem_addr-ss_base)}+(mem_be==15 ? 33'd3 : 33'd1)>{1'b0,ss_limit}))
-                range_error=1;
+        stack_limit_fault=0;
+        if (cr0[0] && mem_valid && (direct_stack_access || staged_stack_access)) begin
+            // SS.B chooses the address size independently of the bytes pushed.
+            if (!ss_valid) supported=0;
+            if (!(ss_base==0 && ss_full)) begin
+                logic [31:0] stack_first;
+                logic [32:0] stack_last;
+                stack_first=mem_addr-ss_base;
+                stack_last={1'b0,stack_first}+(mem_be==15 ? 33'd3 : 33'd1);
+                stack_limit_fault=ss_ar[2] ? stack_first<=ss_limit ||
+                    stack_last>(stack_addr32 ? 33'hffffffff : 33'hffff) : stack_last>{1'b0,ss_limit};
+            end
+            if (stack_limit_fault) range_error=1;
         end
         if (mem_valid && (phase==RUN || phase==PUSH_STACK)) begin
             if ((phase==RUN && (op==8'h0f && load_gdt)) && bytes[39:24]>16'hfffa)
@@ -1354,14 +1367,14 @@ module pcp5_boot16 (
             if (phase==RUN && (op==8'ha0 || op==8'ha1 || op==8'ha2 || op==8'ha3)) begin
                 if ({1'b0,bytes[23:8]} + (byte_mode ? 17'd1 : wide ? 17'd4 : 17'd2) > 17'h10000)
                     range_error=1;
-            end else if (phase==RUN && (op==8'h9c || op==8'h9d || register_stack)) begin
+            end else if (!stack_addr32 && phase==RUN && (op==8'h9c || op==8'h9d || register_stack)) begin
                 if (mem_addr-ss_base > (wide ? 32'hfffc : 32'hfffe)) range_error=1;
             end else if (phase==RUN && simple_ea &&
                          (multiply || op==8'h88 || op==8'h89 || op==8'h8a || op==8'h8b || op==8'h8e ||
                           op==8'hc6 || op==8'hc7)) begin
                 if ({1'b0,ea_off} + (mem_be==15 ? 17'd4 : mem_be==3 ? 17'd2 : 17'd1) > 17'h10000)
                     range_error=1;
-            end else if (!push32 && (phase==PUSH_STACK || (phase==RUN &&
+            end else if (!stack_addr32 && (phase==PUSH_STACK || (phase==RUN &&
                       (seg_stack || op==8'he8))) &&
                      (mem_addr-ss_base)==32'hffff)
                 range_error=1;
@@ -1372,6 +1385,8 @@ module pcp5_boot16 (
         io_valid=io_valid && valid && supported && !range_error;
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
+        if (stack_addr32 && eflags[16] && ((direct_stack_access && !pop_segment) ||
+            phase==RET_NEAR || (phase==MOV_MEM && group_pop_mem))) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && phase==ALU_EXEC) begin flag_we=1; flags[16]=0; end
         if (cr0[0] && eflags[16] && string_addr32 && (phase==MOVS_WRITE || phase==STRING_COMPARE)) begin
             flag_we=1; flags[16]=0;
@@ -1448,9 +1463,13 @@ module pcp5_boot16 (
         end else if (protected_irq_enable && cr0[31] &&
                      ((fetch_exception && boundary) || (valid && memory_fault))) begin
             enter_exception(ip,8'd14,fault_linear,fault_code);
-        end else if (valid && range_error && protected_irq_enable && code32 &&
-                     (push32 || phase==DIV_EA || (phase==ALU_EA && (group_push_mem || read_near_pointer || read_multiply)))) begin
-            enter_exception(ip,(push32 || mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
+        end else if (valid && protected_irq_enable && stack_addr32 && stack_limit_fault) begin
+            enter_exception(ip,8'd12,32'd0,4'd0);
+        end else if (valid && range_error && protected_irq_enable &&
+                     ((stack_addr32 && phase==RET_NEAR) || (code32 && phase==DIV_EA) ||
+                      (phase==ALU_EA && (code32 && (group_push_mem || read_near_pointer || read_multiply) ||
+                                        stack_addr32 && group_pop_mem)))) begin
+            enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
         end else if (valid && range_error && string_addr32 && (phase==MOVS_READ || string_destination)) begin
             // The real-mode XMS copy handler repairs its segment state on #GP
             // and IRETs to the first prefix. Completed REP elements stay committed.
@@ -1466,7 +1485,7 @@ module pcp5_boot16 (
         end else if (complete) begin
             case (phase)
                 RESET_DX: phase<=RUN;
-                IRQ_STACK: begin stack_cursor<=data_a[15:0]; phase<=INT_FLAGS; end
+                IRQ_STACK: begin stack_cursor<={16'd0,data_a[15:0]}; phase<=INT_FLAGS; end
                 RUN: begin
                     // STI shadows only when it enables IF. Consecutive SS loads
                     // inhibit IRQs through the second load, as on a Pentium.
@@ -1491,25 +1510,27 @@ module pcp5_boot16 (
                         funnel_right<=mr[3]; funnel_count<=mr[3] ? bytes[28:24] : 5'd0-bytes[28:24];
                         pending_ip<=n_ip; phase<=mr[0] ? DOUBLE_COUNT : DOUBLE_SHIFT;
                     end else if (near_ret) begin
-                        return_near<=1; pref32<=wide; stack_cursor<=data_a[15:0]; saved<=op[0] ? 0 : {16'd0,bytes[23:8]};
+                        return_near<=1; pref32<=wide; stack_cursor<=stack_offset(data_a);
+                        saved<=op[0] ? 0 : {16'd0,bytes[23:8]};
                         phase<=RET_IP;
                     end else if (stack_frame) begin
                         allocating_frame<=!op[0]; pref32<=wide; pending_ip<=n_ip;
-                        stack_cursor<=op[0] ? frame_slot+frame_bytes : frame_slot-bytes[23:8];
+                        stack_cursor<=op[0] ? 32'(frame_slot+frame_bytes) : 32'(frame_slot-bytes[23:8]);
                         saved<=op[0] ? mem_rdata : {data_b[31:16],frame_slot};
                         phase<=FRAME_SP;
                     end else if (op==8'h60 || op==8'h61) begin
-                        stack_cursor<=data_a[15:0]; pending_ip<=n_ip; all_wide<=wide;
+                        stack_cursor<={16'd0,data_a[15:0]}; pending_ip<=n_ip; all_wide<=wide;
                         all_reg<=op[0] ? 3'd7 : 3'd0; phase<=op[0] ? POP_ALL_READ : PUSH_ALL;
                     end else if (op==8'hcd || op==8'hcf) begin
-                        stack_cursor<=data_a[15:0]; pending_ip<=n_ip; int_vector<=mr;
+                        stack_cursor<={16'd0,data_a[15:0]}; pending_ip<=n_ip; int_vector<=mr;
                         if (cr0[0]) begin
                             protected_iret<=op==8'hcf;
                             protected_iret_wide<=wide;
                             phase<=PM_EVENT;
                         end else phase<=op==8'hcd ? INT_FLAGS : IRET_IP;
                     end else if (op==8'h9a || op==8'hca || op==8'hcb) begin
-                        return_near<=0; pending_ip<=n_ip; stack_cursor<=data_a[15:0]; phase<=op==8'h9a ? CALL_CS : RET_IP;
+                        return_near<=0; pending_ip<=n_ip; stack_cursor<={16'd0,data_a[15:0]};
+                        phase<=op==8'h9a ? CALL_CS : RET_IP;
                         target_ip<={16'd0,bytes[23:8]}; selector<=bytes[39:24];
                         saved<=op==8'hca ? {16'd0,bytes[23:8]} : 0;
                     end else if (near_branch && mr[7:6]==3) begin
@@ -1521,7 +1542,7 @@ module pcp5_boot16 (
                         active_msw<=msw_memory; load_msw<=bytes[20];
                         transfer_mov<=msw_memory || staged_mov || (memory_stack && group_pop) || setcc; read_selector<=load_selector_mem; mem_rmw<=group_incdec || alu_store || unary_group; mem_keep_carry<=group_incdec;
                         complement_mem<=unary_group && field==2;
-                        if (far_mem && field==3) stack_cursor<=data_a[15:0];
+                        if (far_mem && field==3) stack_cursor<={16'd0,data_a[15:0]};
                         mem_alu_rm<=mov_moffs ? 6 : addr_rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=string_transfer ? code32 ^ (prefix || post_size) : wide && !selector_memory && !ext_move && !msw_memory; mem_alu_byte<=byte_mode;
                         mem_alu_reverse<=register_from_memory || unary_group; mem_alu_dest<=mov_moffs ? 0 : addr_mr[5:3];
                         mem_alu_op<=memory_shift ? field : unary_group ? 3'd5 : imm_test || binary_test ? 3'd4 : alu_op;
@@ -1608,14 +1629,14 @@ module pcp5_boot16 (
                     end
                 end
                 PUSH_ALL: begin
-                    stack_cursor<=frame_offset; all_reg<=all_reg+1'b1;
+                    stack_cursor<={16'd0,frame_offset}; all_reg<=all_reg+1'b1;
                     if (all_reg==7) phase<=PUSH_ALL_SP;
                 end
                 PUSH_ALL_SP: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 POP_ALL_READ: begin
                     // Even the ignored SP slot is a stack read on the P5.
                     if (all_reg!=4) popped[all_reg]<=mem_rdata;
-                    stack_cursor<=stack_cursor+stack_step; all_reg<=all_reg-1'b1;
+                    stack_cursor<=stack_cursor+{16'd0,stack_step}; all_reg<=all_reg-1'b1;
                     if (all_reg==0) begin all_reg<=0; phase<=POP_ALL_WRITE; end
                 end
                 POP_ALL_WRITE: begin
@@ -1623,7 +1644,7 @@ module pcp5_boot16 (
                     if (all_reg==7) begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 end
                 INT_FLAGS,INT_CS,INT_IP: begin
-                    stack_cursor<=frame_offset;
+                    stack_cursor<={16'd0,frame_offset};
                     case (phase)
                         INT_FLAGS: phase<=INT_CS;
                         INT_CS: phase<=INT_IP;
@@ -1634,8 +1655,8 @@ module pcp5_boot16 (
                     cs<=mem_rdata[31:16]; cs_base<={12'd0,mem_rdata[31:16],4'd0};
                     ip<={16'd0,mem_rdata[15:0]}; last_vector<=int_vector; retired<=!hardware_interrupt; phase<=RUN;
                 end
-                IRET_IP: begin target_ip<={16'd0,mem_rdata[15:0]}; stack_cursor<=stack_cursor+16'd2; phase<=IRET_CS; end
-                IRET_CS: begin selector<=mem_rdata[15:0]; stack_cursor<=stack_cursor+16'd2; phase<=IRET_FLAGS; end
+                IRET_IP: begin target_ip<={16'd0,mem_rdata[15:0]}; stack_cursor<=stack_cursor+32'd2; phase<=IRET_CS; end
+                IRET_CS: begin selector<=mem_rdata[15:0]; stack_cursor<=stack_cursor+32'd2; phase<=IRET_FLAGS; end
                 IRET_FLAGS: begin
                     cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
                 end
@@ -1667,13 +1688,13 @@ module pcp5_boot16 (
                         ip<=target_ip; retired<=1; phase<=RUN;
                     end
                 end
-                CALL_CS: begin stack_cursor<=frame_offset; phase<=CALL_IP; end
+                CALL_CS: begin stack_cursor<={16'd0,frame_offset}; phase<=CALL_IP; end
                 CALL_IP: begin
                     cs<=selector; cs_base<={12'd0,selector,4'd0}; ip<=target_ip; retired<=1; phase<=RUN;
                 end
                 RET_IP: begin
                     target_ip<=source(mem_rdata,0,0,return_near && pref32);
-                    stack_cursor<=stack_cursor+stack_step; phase<=return_near ? RET_NEAR : RET_CS;
+                    stack_cursor<=stack_cursor+{16'd0,stack_step}; phase<=return_near ? RET_NEAR : RET_CS;
                 end
                 RET_NEAR: begin ip<=target_ip; retired<=1; phase<=RUN; end
                 RET_CS: begin
@@ -1696,7 +1717,7 @@ module pcp5_boot16 (
                     end else begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 end
                 POP_MEM_READ: begin
-                    mem_alu_operand<=mem_rdata; stack_cursor<=data_a[15:0]+(pref32 ? 16'd4 : 16'd2);
+                    mem_alu_operand<=mem_rdata; stack_cursor<=stack_offset(data_a+(pref32 ? 32'd4 : 32'd2));
                     phase<=ALU_EA;
                 end
                 PUSH_MEM_READ: begin saved<=mem_rdata; phase<=PUSH_STACK; end

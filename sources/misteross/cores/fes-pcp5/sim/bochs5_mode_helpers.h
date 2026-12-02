@@ -179,7 +179,51 @@ void double_shift_program(Oracle &ref,Memory &bus,bool right,unsigned count,unsi
 
 // Run through a 16-bit protected code segment like the CWSDPMI mode stub,
 // using actual system instructions and architectural readback.
+void mixed_monitor_stack(Oracle &ref,Memory &bus) {
+    HelperCase setup;
+    setup.code={0x0f,0x01,0x16,0,0x20,0x0f,0x01,0x1e,6,0x20,
+                0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xea,0,2,8,0};
+    setup.initial_memory.push_back({0x2000,{31,0,0,0x40,0,0,0xff,7,0,0x60,0,0}});
+    setup.initial_memory.push_back({0x4008,{0xff,0xff,0,0,0x0f,0x9a,0x00,0,
+                                          0xff,0xff,0,0,0,0x92,0x00,0,
+                                          0xff,0xff,0,0,1,0x92,0x42,0}});
+    setup.transfer_at=0x200;
+    setup.transfer={0xb8,0x10,0,0x8e,0xd8,0xb8,0x18,0,0x8e,0xd0};
+
+    auto interrupt=setup;
+    mov32(interrupt.transfer,REG_ESP,0x17000);
+    interrupt.software_int_ip=interrupt.transfer_at+interrupt.transfer.size();
+    interrupt.software_vector=0x31;
+    interrupt.transfer.insert(interrupt.transfer.end(),{0xcd,0x31,0x43});
+    interrupt.stop=interrupt.transfer_at+interrupt.transfer.size();
+    interrupt.initial_memory.push_back({0x6188,{0,4,8,0,0,0xee,0,0}});
+    interrupt.initial_memory.push_back({bios+0x400,{
+        0x1e,0xe8,2,0,0xf4,0xf4, // PUSH DS; CALL code16
+        0x6a,0x10,0x1f,0x8f,0x06,0x42,0x3c,0x1f, // PUSH imm; POP DS; POP [3C42h]; POP DS
+        0xe8,2,0,0x66,0xcf, // CALL another code16 helper; IRETD
+        0x41,0xc3}}); // INC CX; RET
+    run_helper(ref,bus,interrupt);
+
+    auto crossed=setup;
+    mov32(crossed.transfer,REG_EAX,0x89abcdef);
+    mov32(crossed.transfer,REG_ESP,0x10002);
+    crossed.transfer.insert(crossed.transfer.end(),{0x66,0x50,0x66,0x5a,0x50,0x5b});
+    crossed.stop=crossed.transfer_at+crossed.transfer.size();
+    run_helper(ref,bus,crossed);
+
+    auto fault=setup;
+    mov32(fault.transfer,REG_ESP,0x2ffff);
+    fault.transfer.push_back(0x58); // POP AX crosses the SS expand-up limit.
+    fault.initial_memory.push_back({0x6060,{0x50,4,8,0,0,0x8e,0,0}});
+    fault.delivered_vector=12;
+    fault.handler_linear=bios+0x450;
+    fault.stop=0x450;
+    fault.no_data_lines={0x40000};
+    run_helper(ref,bus,fault);
+}
+
 void mode_controls(Oracle &ref,Memory &bus) {
+    mixed_monitor_stack(ref,bus);
     HelperCase h;
     const unsigned gdt=0x4000,ldt=0x5100;
     auto descriptor=[&](unsigned address,uint32_t base,unsigned limit,unsigned ar) {
@@ -342,5 +386,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"mixed_stack_programs\":3,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"double_shift_retirements\":%u}\n",double_shifts);
 }
