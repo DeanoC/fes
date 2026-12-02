@@ -145,7 +145,11 @@ module pcp5_boot16 (
     wire gate_mem_valid, gate_mem_write, gate_mem_lock;
     wire [3:0] gate_mem_be;
     wire [31:0] gate_mem_addr, gate_mem_wdata, gate_ip, gate_esp, gate_flags, gate_cs_base;
-    wire [15:0] gate_cs, gate_cs_ar;
+    wire [15:0] gate_cs, gate_cs_ar, gate_ss, gate_ss_ar;
+    wire [31:0] gate_ss_base, gate_ss_limit;
+    wire gate_switch_stack;
+    wire [4:0] gate_vector;
+    wire [31:0] gate_error;
     pcp5_gate32 gate (
         .clk,.reset,.start(event_gate && gate_ready && !gate_done),.iret(protected_iret),
         .iret_wide(protected_iret_wide),
@@ -154,11 +158,14 @@ module pcp5_boot16 (
         // Both faults and external interrupts between REP iterations stack RF.
         .fault_event(processor_exception || (hardware_interrupt && interrupt_during_rep)),.push_error(page_exception || (processor_exception && (int_vector==8'd11 || int_vector==8'd12 || int_vector==8'd13))),.error_code({16'd0,exception_code}),.cpl(current_cpl),
         .eip(pending_ip),.esp(data_a),.eflags,.cs,
+        .ss(ss_sel),.tr(tr_sel),.tr_valid,.tr_is_32,.tr_base,.tr_limit,
         .ss_base,.ss_limit,.ss_big(ss_ar[14]),.ss_expand_down(ss_ar[2]),
         .idtr_base(idt_base),.gdtr_base(gdt_base),.ldtr_base(ldt_base),.ldtr_limit(ldt_limit),
         .idtr_limit(idt_limit),.gdtr_limit(gdt_limit),.ldtr_valid(ldt_valid),
         .next_eip(gate_ip),.next_esp(gate_esp),.next_flags(gate_flags),.next_cs_base(gate_cs_base),.next_cs_limit(gate_cs_limit),
-        .next_cs(gate_cs),.next_cs_ar(gate_cs_ar),.fault_vector(),.fault_error(),
+        .next_cs(gate_cs),.next_cs_ar(gate_cs_ar),
+        .change_stack(gate_switch_stack),.next_ss(gate_ss),.next_ss_base(gate_ss_base),
+        .next_ss_limit(gate_ss_limit),.next_ss_ar(gate_ss_ar),.fault_vector(gate_vector),.fault_error(gate_error),
         .mem_valid(gate_mem_valid),.mem_write(gate_mem_write),.mem_user(gate_mem_user),.mem_lock(gate_mem_lock),
         .mem_addr(gate_mem_addr),.mem_wdata(gate_mem_wdata),.mem_be(gate_mem_be),
         .mem_ready(mem_ready && event_gate),.mem_fault,.mem_rdata,.mem_fault_error({28'd0,fault_code})
@@ -1457,7 +1464,7 @@ module pcp5_boot16 (
     logic [31:0] system_fault_linear;
     logic [3:0] system_fault_code;
     always_ff @(posedge clk) begin
-        if (!reset && (loading_descriptor || task_image) && mem_valid && mem_ready && mem_fault) begin
+        if (!reset && (loading_descriptor || task_image || event_gate) && mem_valid && mem_ready && mem_fault) begin
             system_fault_linear<=fault_linear;
             system_fault_code<=fault_code;
         end
@@ -1910,12 +1917,31 @@ module pcp5_boot16 (
                 LODS_INDEX: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 POP_WRITE: begin phase<=RUN; ip<=pending_ip; retired<=1; end
                 PM_EVENT: if (gate_done) begin
-                    if (gate_fault || gate_unsupported) begin
+                    if (gate_fault && protected_iret && gate_switch_stack) begin
+                        // Faults validating an outer return retain the interrupted supervisor frame.
+                        if (gate_vector==14) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
+                        else begin
+                            enter_exception(ip,{3'd0,gate_vector},32'd0,4'd0);
+                            exception_code<=gate_error[15:0];
+                        end
+                    end else if (gate_fault || gate_unsupported) begin
                         stopped<=1; stop_reason<=gate_fault ? 3 : 1;
                     end else begin
                         ip<=gate_ip; cs<=gate_cs; cs_base<=gate_cs_base; cs_limit<=gate_cs_limit; cs_ar<=gate_cs_ar; code32<=gate_cs_ar[14]; current_cpl<=gate_cs[1:0];
+                        if (gate_switch_stack) begin
+                            ss_sel<=gate_ss; ss_base<=gate_ss_base; ss_limit<=gate_ss_limit; ss_ar<=gate_ss_ar; ss_valid<=1;
+                            if (protected_iret) begin
+                                // Invalidate inaccessible data or nonconforming code selectors on return to CPL3.
+                                if (!(ds_ar[3] && ds_ar[2]) && ds_ar[6:5]<3) begin ds_sel<=0; ds_valid<=0; ds_base<=0; ds_limit<=0; ds_ar<=0; end
+                                if (!(es_ar[3] && es_ar[2]) && es_ar[6:5]<3) begin es_sel<=0; es_valid<=0; es_base<=0; es_limit<=0; es_ar<=0; end
+                                if (!(fs_ar[3] && fs_ar[2]) && fs_ar[6:5]<3) begin fs_sel<=0; fs_valid<=0; fs_base<=0; fs_limit<=0; fs_ar<=0; end
+                                if (!(gs_ar[3] && gs_ar[2]) && gs_ar[6:5]<3) begin gs_sel<=0; gs_valid<=0; gs_base<=0; gs_limit<=0; gs_ar<=0; end
+                            end
+                        end
                         phase<=RUN; retired<=!hardware_interrupt && !processor_exception;
-                        if (gate_cs_ar[14] && gate_cs_base==ds_base && gate_cs_base==ss_base && ds_full && es_full && ss_full) begin
+                        if (gate_cs_ar[14] && gate_cs_base==ds_base && gate_cs_base==(gate_switch_stack ? gate_ss_base : ss_base) && ds_full && es_full &&
+                            (gate_switch_stack ? full_writable(1'b1,gate_ss_limit,gate_ss_ar) : ss_full) &&
+                            !(gate_switch_stack && protected_iret && (ds_ar[6:5]!=3 || es_ar[6:5]!=3))) begin
                             handoff<=1; reclaimed<=0;
                         end
                         if (!protected_iret) last_vector<=int_vector;

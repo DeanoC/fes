@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Same-privilege protected-mode interrupt/trap entry and IRET.
+// Protected interrupt/trap entry and IRET, including the 386-format ring-0 stack.
 // The processor holds the architectural inputs stable until done and
 // commits the returned CS, EIP, ESP and flags together.
 module pcp5_gate32 (
@@ -10,7 +10,9 @@ module pcp5_gate32 (
     input logic [31:0] error_code,
     input logic [1:0] cpl,
     input logic [31:0] eip, esp, eflags,
-    input logic [15:0] cs,
+    input logic [15:0] cs, ss, tr,
+    input logic tr_valid, tr_is_32,
+    input logic [31:0] tr_base, tr_limit,
     input logic [31:0] ss_base, ss_limit,
     input logic ss_big, ss_expand_down,
     input logic [31:0] idtr_base, gdtr_base, ldtr_base, ldtr_limit,
@@ -18,6 +20,9 @@ module pcp5_gate32 (
     input logic ldtr_valid,
     output logic [31:0] next_eip, next_esp, next_flags, next_cs_base, next_cs_limit,
     output logic [15:0] next_cs, next_cs_ar,
+    output logic change_stack,
+    output logic [15:0] next_ss, next_ss_ar,
+    output logic [31:0] next_ss_base, next_ss_limit,
     output logic [4:0] fault_vector,
     output logic [31:0] fault_error,
     output logic mem_valid, mem_write, mem_user, mem_lock,
@@ -26,15 +31,19 @@ module pcp5_gate32 (
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata, mem_fault_error
 );
-    typedef enum logic [3:0] {
+    typedef enum logic [4:0] {
         IDLE, IDT_LOW, IDT_HIGH, GATE_CHECK, READ_CS_RAW, CHECK_CS,
-        WAIT_CS_RAW, WAIT_CS, PUSH_FRAME, POP_FRAME, RETURN_CHECK
+        WAIT_CS_RAW, WAIT_CS, PUSH_FRAME, POP_FRAME, RETURN_CHECK, TSS_ESP, TSS_SS, CHECK_SS, WAIT_SS
     } phase_t;
     phase_t phase;
     logic returning, wide_frame, trap_gate, extended_error;
     logic [31:0] gate_low, gate_high, target_ip, popped_flags;
     logic [15:0] target_selector;
-    logic [1:0] slot;
+    logic [2:0] slot;
+    logic [31:0] saved_sp;
+    logic [15:0] saved_ss;
+    wire new_stack_write = change_stack && !returning;
+    wire [1:0] destination_cpl = change_stack ? (returning ? 2'd3 : 2'd0) : cpl;
     wire [15:0] gate_index = {5'd0,vector,3'b000};
     wire [31:0] idt_error = {21'd0,vector,2'b01,external_event};
     wire [7:0] gate_type = gate_high[15:8];
@@ -42,16 +51,23 @@ module pcp5_gate32 (
     wire gate_system = gate_type[4:0] inside {5'h05,5'h06,5'h07,5'h0e,5'h0f};
 
     wire [31:0] frame_bytes = wide_frame ? 32'd4 : 32'd2;
-    wire [31:0] stack_delta = wide_frame ? {28'd0,slot,2'b00} : {29'd0,slot,1'b0};
-    wire [31:0] frame_sp = returning ? esp + stack_delta : esp - frame_bytes - stack_delta;
-    wire [31:0] frame_offset = ss_big ? frame_sp : {16'd0,frame_sp[15:0]};
-    wire [32:0] frame_last = {1'b0,frame_offset} + (wide_frame ? 33'd3 : 33'd1);
-    wire [31:0] stack_max = ss_big ? 32'hffff_ffff : 32'h0000_ffff;
-    wire stack_allowed = ss_expand_down ?
-                         (frame_offset > ss_limit && frame_last <= {1'b0,stack_max}) :
-                         (frame_last <= {1'b0,ss_limit} && frame_last <= {1'b0,stack_max});
+    wire [31:0] stack_delta = wide_frame ? {27'd0,slot,2'b00} : {28'd0,slot,1'b0};
+    wire [31:0] frame_origin = new_stack_write ? saved_sp : esp;
+    wire frame_big = new_stack_write ? next_ss_ar[14] : ss_big;
+    wire frame_down = new_stack_write ? next_ss_ar[2] : ss_expand_down;
+    wire [31:0] frame_limit = new_stack_write ? next_ss_limit : ss_limit;
+    wire [31:0] frame_sp = returning ? esp + stack_delta : frame_origin - frame_bytes - stack_delta;
+    wire [31:0] frame_offset = frame_big ? frame_sp : {16'd0,frame_sp[15:0]};
+    // Outer IRETD reads the saved SS as a word; ESP follows its descriptor check.
+    wire return_ss_word = returning && change_stack && slot==4;
+    wire [32:0] frame_last = {1'b0,frame_offset} + (wide_frame && !return_ss_word ? 33'd3 : 33'd1);
+    wire [31:0] stack_max = frame_big ? 32'hffff_ffff : 32'h0000_ffff;
+    wire stack_allowed = frame_down ?
+                         (frame_offset > frame_limit && frame_last <= {1'b0,stack_max}) :
+                         (frame_last <= {1'b0,frame_limit} && frame_last <= {1'b0,stack_max});
     wire stack_transfer = (phase == PUSH_FRAME || phase == POP_FRAME) && stack_allowed;
-    wire descriptor_selected = phase == WAIT_CS_RAW || phase == WAIT_CS;
+    wire descriptor_selected = phase == WAIT_CS_RAW || phase == WAIT_CS || phase == WAIT_SS;
+    wire [2:0] frame_field = new_stack_write ? slot - 3'd2 : slot;
     wire [31:0] popped_sp = esp + (wide_frame ? 32'd12 : 32'd6);
     wire [31:0] iret_flag_mask = 32'h0025_4dd5 |
         (cpl <= eflags[13:12] ? 32'h200 : 32'd0) | (cpl == 0 ? 32'h0018_3000 : 32'd0);
@@ -64,10 +80,11 @@ module pcp5_gate32 (
     logic [63:0] raw_descriptor;
     logic [3:0] desc_mem_be;
     pcp5_descriptor descriptor (
-        .clk,.reset,.start(desc_ready && (phase == READ_CS_RAW || phase == CHECK_CS)),.ready(desc_ready),
-        .operation(phase == READ_CS_RAW ? 3'd5 : 3'd2),
-        .selector(returning ? target_selector : {target_selector[15:2],cpl}),.cpl,
-        .check_offset(phase == CHECK_CS || phase == WAIT_CS),.target_offset(target_ip),
+        .clk,.reset,.start(desc_ready && (phase == READ_CS_RAW || phase == CHECK_CS || phase == CHECK_SS)),.ready(desc_ready),
+        .operation(phase == READ_CS_RAW ? 3'd5 : phase == CHECK_SS ? 3'd1 : 3'd2),
+        .selector(phase == CHECK_SS ? saved_ss : returning ? target_selector : {target_selector[15:2],destination_cpl}),
+        .cpl(destination_cpl),
+        .check_offset(!change_stack && (phase == CHECK_CS || phase == WAIT_CS)),.target_offset(target_ip),
         .gdtr_base,.gdtr_limit,.ldtr_base,.ldtr_limit,.ldtr_valid,
         .done(desc_done),.fault(desc_fault),.fault_vector(desc_fault_vector),.fault_error(desc_fault_error),
         .cache_valid(),.cache_selector(desc_selector),.cache_ar(desc_ar),.cache_base(desc_base),.cache_limit(desc_limit),
@@ -78,19 +95,22 @@ module pcp5_gate32 (
 
     assign ready = phase == IDLE && !reset;
     assign mem_valid = !reset && (descriptor_selected ? desc_mem_valid :
-                       (phase == IDT_LOW || phase == IDT_HIGH || stack_transfer));
+                       (phase == IDT_LOW || phase == IDT_HIGH || phase == TSS_ESP || phase == TSS_SS || stack_transfer));
     assign mem_write = descriptor_selected ? desc_mem_write : phase == PUSH_FRAME;
-    assign mem_user = stack_transfer && cpl == 3;
+    assign mem_user = stack_transfer && !new_stack_write && cpl == 3;
     assign mem_lock = descriptor_selected && desc_mem_lock;
     assign mem_be = descriptor_selected ? desc_mem_be :
-                    (stack_transfer && !wide_frame) ? 4'h3 : 4'hf;
+                    (phase == TSS_SS || (stack_transfer && (!wide_frame || return_ss_word))) ? 4'h3 : 4'hf;
     always_comb begin
         mem_addr = descriptor_selected ? desc_mem_addr :
-                   stack_transfer ? ss_base + frame_offset :
+                   stack_transfer ? (new_stack_write ? next_ss_base : ss_base) + frame_offset :
+                   phase == TSS_ESP ? tr_base + 32'd4 : phase == TSS_SS ? tr_base + 32'd8 :
                    idtr_base + {16'd0,gate_index} + (phase == IDT_HIGH ? 4 : 0);
         mem_wdata = desc_mem_wdata;
         if (phase == PUSH_FRAME) begin
-            case (slot)
+            case (frame_field)
+                6: mem_wdata = {16'd0,ss};
+                7: mem_wdata = esp;
                 0: mem_wdata = eflags | (fault_event ? 32'h0001_0000 : 32'd0);
                 1: mem_wdata = {16'd0,cs};
                 2: mem_wdata = eip;
@@ -122,6 +142,7 @@ module pcp5_gate32 (
             finish_fault(14,mem_fault_error);
         end else case (phase)
             IDLE: if (start) begin
+                change_stack <= 0;
                 returning <= iret;
                 wide_frame <= iret_wide;
                 fault <= 0;
@@ -153,6 +174,12 @@ module pcp5_gate32 (
                     case (slot)
                         0: target_ip <= wide_frame ? mem_rdata : {16'd0,mem_rdata[15:0]};
                         1: target_selector <= mem_rdata[15:0];
+                        3: if (target_ip>next_cs_limit) finish_fault(13,0);
+                        else begin
+                            next_esp <= next_ss_ar[14] ? mem_rdata : {esp[31:16],mem_rdata[15:0]};
+                            done <= 1; phase <= IDLE;
+                        end
+                        4: begin saved_ss <= mem_rdata[15:0]; phase <= CHECK_SS; end
                         default: begin popped_flags <= wide_frame ? mem_rdata : {16'd0,mem_rdata[15:0]}; phase <= RETURN_CHECK; end
                     endcase
                     slot <= slot + 1'b1;
@@ -160,21 +187,49 @@ module pcp5_gate32 (
             end
             RETURN_CHECK: begin
                 if (cpl == 0 && popped_flags[17]) finish_unsupported(); // virtual-8086 return
-                else if (target_selector[1:0] > cpl) finish_unsupported(); // outer privilege
+                else if (target_selector[1:0] > cpl) begin
+                    if (wide_frame && cpl==0 && target_selector[1:0]==3) begin
+                        change_stack <= 1;
+                        phase <= CHECK_CS;
+                    end else finish_unsupported();
+                end
                 else if (target_selector[1:0] < cpl)
                     finish_fault(13,{16'd0,target_selector[15:2],2'd0});
                 else phase <= CHECK_CS;
             end
             READ_CS_RAW: if (desc_ready) phase <= WAIT_CS_RAW;
             CHECK_CS: if (desc_ready) phase <= WAIT_CS;
+            TSS_ESP: if (mem_ready) begin saved_sp <= mem_rdata; phase <= CHECK_SS; end
+            TSS_SS: if (mem_ready) begin saved_ss <= mem_rdata[15:0]; phase <= TSS_ESP; end
+            CHECK_SS: if (desc_ready) phase <= WAIT_SS;
+            WAIT_SS: if (desc_done) begin
+                if (desc_fault) begin
+                    // An invalid SS from the TSS raises #TS, while an outer
+                    // IRETD uses #GP. A not-present SS raises #SS in either case.
+                    finish_fault(!returning && desc_fault_vector==13 ? 5'd10 : desc_fault_vector,
+                                 desc_fault_vector==14 ? desc_fault_error :
+                                 desc_fault_error | {31'd0,external_event && !returning});
+                end else begin
+                    next_ss <= desc_selector; next_ss_ar <= desc_ar;
+                    next_ss_base <= desc_base; next_ss_limit <= desc_limit;
+                    if (returning) begin
+                        slot <= 3; phase <= POP_FRAME;
+                    end else if (target_ip>next_cs_limit) finish_fault(13,0);
+                    else begin slot <= 0; phase <= PUSH_FRAME; end
+                end
+            end
             WAIT_CS_RAW, WAIT_CS: if (desc_done) begin
                 if (desc_fault) begin
                     finish_fault(desc_fault_vector,
                                  desc_fault_vector == 14 ? desc_fault_error :
                                  desc_fault_error | {31'd0,external_event && !returning});
                 end else if (phase == WAIT_CS_RAW) begin
-                    if (raw_descriptor[47] && raw_descriptor[44:42] == 3'b110 &&
-                        raw_descriptor[46:45] < cpl) finish_unsupported(); // inner privilege
+                    if (raw_descriptor[44:42] == 3'b110 &&
+                        raw_descriptor[46:45] < cpl) begin
+                        if (cpl==3 && raw_descriptor[46:45]==0 && wide_frame) begin
+                            change_stack <= 1; phase <= CHECK_CS;
+                        end else finish_unsupported();
+                    end
                     else phase <= CHECK_CS;
                 end else begin
                     next_cs <= desc_selector;
@@ -185,8 +240,12 @@ module pcp5_gate32 (
                     if (returning) begin
                         next_esp <= ss_big ? popped_sp : {esp[31:16],popped_sp[15:0]};
                         next_flags <= (eflags & ~return_flag_mask) | (popped_flags & return_flag_mask) | 2;
-                        done <= 1;
-                        phase <= IDLE;
+                        if (change_stack) begin slot <= 4; phase <= POP_FRAME; end // Validate SS before reading ESP.
+                        else begin done <= 1; phase <= IDLE; end
+                    end else if (change_stack) begin
+                        if (!tr_valid || tr_limit<32'd11) finish_fault(10,{16'd0,tr[15:2],1'b0,external_event});
+                        else if (!tr_is_32) finish_unsupported();
+                        else phase <= TSS_SS;
                     end else begin
                         slot <= 0;
                         phase <= PUSH_FRAME;
@@ -194,10 +253,10 @@ module pcp5_gate32 (
                 end
             end
             PUSH_FRAME: begin
-                if (!stack_allowed) finish_fault(12,{31'd0,external_event});
+                if (!stack_allowed) finish_fault(12,{16'd0,(new_stack_write ? next_ss[15:2] : 14'd0),1'b0,external_event});
                 else if (mem_ready) begin
-                    if (slot == (extended_error ? 3 : 2)) begin
-                        next_esp <= ss_big ? frame_sp : {esp[31:16],frame_sp[15:0]};
+                    if (frame_field == (extended_error ? 3 : 2)) begin
+                        next_esp <= frame_big ? frame_sp : {esp[31:16],frame_sp[15:0]};
                         next_flags <= eflags & ~(trap_gate ? 32'h0003_4100 : 32'h0003_4300);
                         done <= 1;
                         phase <= IDLE;

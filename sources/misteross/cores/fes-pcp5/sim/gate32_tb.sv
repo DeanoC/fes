@@ -23,6 +23,9 @@ module gate32_tb;
     logic [3:0] mem_be;
     logic mem_ready = 0, mem_fault = 0;
     logic [31:0] mem_fault_error = 0;
+    logic [15:0] ss=16, tr=24, next_ss, next_ss_ar;
+    logic tr_valid=0, tr_is_32=1, change_stack;
+    logic [31:0] tr_base=0, tr_limit=0, next_ss_base, next_ss_limit;
     pcp5_gate32 gate(.*);
 
     byte unsigned ram [0:65535];
@@ -34,13 +37,16 @@ module gate32_tb;
     endtask
     localparam logic [31:0] GATE = 32'h2108;
     int writes;
+    logic inject_page_fault=0;
+    logic [31:0] fault_address=0;
+    int upper_ss_reads;
     task automatic perform();
         assert (ready);
         start = 1;
-        writes = 0;
+        writes = 0; upper_ss_reads=0;
         @(negedge clk);
         start = 0;
-        for (int cycle=0; cycle<120 && !done; cycle++) begin
+        for (int cycle=0; cycle<200 && !done; cycle++) begin
             if (mem_valid) begin
                 logic [31:0] held_address, held_data;
                 logic held_write;
@@ -54,13 +60,19 @@ module gate32_tb;
                         (!held_write || mem_wdata == held_data))
                     else $fatal(1,"lost held request");
                 mem_rdata = word_at(mem_addr);
+                if (!mem_write && (mem_addr==32'h7008 || (iret && cpl==0 && esp==32'h5000 && mem_addr==32'h5010))) begin
+                    assert (mem_be==3) else $fatal(1,"TSS or outer SS read beyond selector");
+                    ++upper_ss_reads;
+                end
+                mem_fault=inject_page_fault && mem_addr==fault_address;
+                mem_fault_error=3;
                 if (mem_write && !mem_fault) begin
                     for (int i=0;i<4;i++) if (mem_be[i]) ram[mem_addr+i]=mem_wdata[8*i+:8];
                     writes++;
                 end
                 mem_ready = 1;
                 @(negedge clk);
-                mem_ready = 0;
+                mem_ready = 0; mem_fault=0;
             end else @(negedge clk);
         end
         assert (done) else $fatal(1,"gate transaction timed out");
@@ -148,6 +160,39 @@ module gate32_tb;
         assert (!fault && !unsupported && writes == 4 && next_esp == 32'habcd7ff8 &&
                 word_at('h7ff8) == 32'h56788165 && next_flags == (eflags & ~32'h34100))
             else $fatal(1,"wrong word trap gate error frame");
+        iret=0; iret_wide=1; cpl=3; cs='h1b; ss='h23; esp='h6200; ss_big=1; eflags='h3202;
+        push_error=0; fault_event=1; gdtr_limit='h27; tr='h28; tr_base='h7000; tr_valid=1;
+        put('h100c,'h00409b00); put('h1010,'h0000ffff); put('h1014,'h00409300);
+        put('h1018,'h0000ffff); put('h101c,'h0040fb00);
+        put('h1020,'h0000ffff); put('h1024,'h0040f300);
+        put(GATE,'h00081234); put(GATE+4,'h0000ee00); put('h7004,'h5014); put('h7008,'h10);
+        tr_limit=10; perform();
+        assert (fault && fault_vector==10 && fault_error=='h28 && writes==0) else $fatal(1,"short TSS");
+        tr_limit='h67;
+        inject_page_fault=1; fault_address='h7008; perform();
+        assert (fault && fault_vector==14 && fault_error==3 && writes==0) else $fatal(1,"SS0 paging");
+        fault_address='h7004; perform();
+        assert (fault && fault_vector==14 && writes==0 && upper_ss_reads==1) else $fatal(1,"ESP0 paging order");
+        inject_page_fault=0;
+        put('h7008,'h13); perform();
+        assert (fault && fault_vector==10 && fault_error=='h10 && writes==0) else $fatal(1,"TSS stack RPL");
+        put('h7008,'h10); put('h1014,'h00401300); perform();
+        assert (fault && fault_vector==12 && fault_error=='h10 && writes==0) else $fatal(1,"absent TSS stack");
+        put('h1014,'h00409300); perform();
+        assert (!fault && !unsupported && change_stack && next_esp=='h5000 && next_ss=='h10 &&
+                next_cs==8 && writes==5 && word_at('h5010)=={16'd0,ss} && word_at('h500c)==esp)
+            else $fatal(1,"inner frame");
+        cpl=0; cs=8; ss='h10; esp='h5000; iret=1;
+        put('h5010,0); perform();
+        assert (fault && fault_vector==13 && fault_error==0 && writes==0) else $fatal(1,"null outer SS");
+        put('h5010,'h23); put('h1024,'h00407300); perform();
+        assert (fault && fault_vector==12 && fault_error=='h20 && writes==0) else $fatal(1,"absent outer SS");
+        put('h1024,'h0040f300); inject_page_fault=1; fault_address='h500c; perform();
+        assert (fault && fault_vector==14 && fault_error==3 && upper_ss_reads==1 && writes==0)
+            else $fatal(1,"outer ESP accessed before SS validation");
+        inject_page_fault=0; perform();
+        assert (!fault && !unsupported && change_stack && next_ss=='h23 && next_esp=='h6200 &&
+                writes==0 && upper_ss_reads==1) else $fatal(1,"outer restore");
         $display("PASS same-privilege 16-bit and 32-bit protected interrupt/trap gates and returns");
         $finish;
     end

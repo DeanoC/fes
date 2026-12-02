@@ -568,6 +568,55 @@ void mixed_monitor_stack(Oracle &ref,Memory &bus) {
 
 // CWSDPMI enters a user task via a hardware TSS, then calls a 32-bit
 // interrupt gate from its 16-bit client stub with an SS.B=1 stack.
+void run_inner_nm(Oracle &ref,Memory &bus,bool bad_ss) {
+    ref.reset(); ref.set_a20(true); ref.set_intr(false); ref.set_iteration_hook({});
+    auto start=ref.get_state(); start.gpr[REG_EDX]=0x543; ref.set_state(start);
+    ref.invalidate(0,1<<20); ref.invalidate(0xffff0000,65536);
+    Machine m(bus);
+    Example inputs;
+    unsigned faults=0,return_faults=0,returns=0,fp_retired=0;
+    while (fp_retired<2) {
+        m.tick(inputs);
+        if (m.cpu.stopped) {
+            std::fprintf(stderr,"user #NM stopped CS=%04x PC=%08x reason=%u\n",m.cpu.cs,m.cpu.pc,unsigned(m.cpu.stop_reason));
+            throw std::runtime_error("unexpected user #NM fixture stop");
+        }
+        const auto before=ref.get_state();
+        const bool entry=!faults && m.cpu.cs==0x38 && m.cpu.pc==0x1800;
+        const bool repair=bad_ss && !return_faults && m.cpu.cs==0x38 && m.cpu.pc==0x1a00;
+        if (!entry && !repair && !m.cpu.retire_count) continue;
+        const auto step=ref.step();
+        const auto after=ref.get_state();
+        if (entry) {
+            check(!step.retired && !m.cpu.retire_count && step.events.size()==1 &&
+                  step.events[0].kind==EventKind::Exception && step.events[0].vector==7,
+                  "user first FNINIT did not deliver Pentium #NM");
+            check(after.seg[SEG_SS].selector==0x10 && after.gpr[REG_ESP]==0x4dec &&
+                  std::equal(bus.ram.data()+0x4dec,bus.ram.data()+0x4e00,m.mem.ram.data()+0x4dec),
+                  "supervisor TSS stack or 20-byte user #NM frame differs from Pentium");
+            ++faults;
+        } else if (repair) {
+            check(!step.retired && !m.cpu.retire_count && step.events.size()==1 &&
+                  step.events[0].kind==EventKind::Exception && step.events[0].vector==13 && step.events[0].error_code==0 &&
+                  before.eip==0x1813 && after.seg[SEG_SS].selector==0x10 && after.gpr[REG_ESP]==0x4ddc &&
+                  std::equal(bus.ram.data()+0x4ddc,bus.ram.data()+0x4e00,m.mem.ram.data()+0x4ddc),
+                  "faulting outer IRETD did not preserve the supervisor frame for a #GP repair");
+            ++return_faults;
+        } else {
+            check(m.cpu.retire_count==1 && step.retired && step.events.empty(),"unexpected user #NM retirement");
+            if (before.eip==(bad_ss ? 0x1813u : 0x180cu)) {
+                check(after.seg[SEG_CS].selector==15 && after.seg[SEG_SS].selector==0x33 &&
+                      after.gpr[REG_ESP]==0x6800 && (after.eflags&0x10000) && !(after.cr0&8),
+                      "outer IRETD did not restore user SS:ESP, RF or the faulting FNINIT");
+                ++returns;
+            }
+            if (before.seg[SEG_CS].selector==15 && (before.eip==0x5000 || before.eip==0x5002)) ++fp_retired;
+        }
+        m.state(after);
+    }
+    check(faults==1 && return_faults==unsigned(bad_ss) && returns==1 && (m.reg(REG_EAX)&65535)==0,"user FNINIT retry or FNSTSW result differs");
+}
+
 void user_task_gate(Oracle &ref,Memory &bus,unsigned scenario) {
     const uint32_t entry_flags=scenario==1 ? 0x202 : 0x3202;
     std::fill_n(bus.ram.data(),bus.ram.size(),0);
@@ -602,6 +651,33 @@ void user_task_gate(Oracle &ref,Memory &bus,unsigned scenario) {
     dword(0x3020,0x5000); dword(0x3024,entry_flags); dword(0x3038,0x6800);
     dword(0x3048,0x33); dword(0x304c,0x0f); dword(0x3050,0x33);
     dword(0x3054,0x33); dword(0x3060,0x28);
+    if (scenario>=4) {
+        // The incoming user task first executes Quake's DB E3. The 32-bit TSS
+        // selects a private supervisor stack; CR0.TS forces a real #NM restart.
+        put(0x4008,{0xff,0xff,0,0,0,0xfa,0xcf,0}); // user CS32 LDT
+        put(0x530,{0xff,0xff,0,0,0,0xf2,0xcf,0,0xff,0xff,0,0,0,0x9a,0,0});
+        put(0x1038,{0,0x18,0x38,0,0,0xee,0,0}); // 32-bit gate to supervisor CS16
+        dword(0x3004,0x4e00); dword(0x3008,0x10);
+        put(0x5000,{0xdb,0xe3,0xdf,0xe0}); // FNINIT; FNSTSW AX
+        put(0x1800,{0x66,0x50,0x0f,0x20,0xc0,0x24,0xf3,0x0f,0x22,0xc0,0x66,0x58,0x66,0xcf});
+        if (scenario==6) {
+            // Native Quake first touched the FPU before CWSDPMI expanded these
+            // CS32 and SS32 descriptors. The client window maps onto the same
+            // physical pages, and supervisor descriptor accesses remain low.
+            put(0x4008,{0x1f,1,0,0,0,0xfa,0xc0,0x10});
+            put(0x530,{0x1f,1,0,0,0,0xf2,0xc0,0x10});
+            dword(0x9100,0xa007);
+        }
+        if (scenario==5) {
+            // Damage the saved SS immediately before the outer IRETD. The
+            // #GP handler repairs that same word and retries the original IRETD.
+            put(0x180c,{0x67,0xc7,0x44,0x24,0x10,0,0,0x66,0xcf});
+            put(0x1068,{0,0x1a,0x38,0,0,0x8e,0,0});
+            put(0x1a00,{0x67,0xc7,0x44,0x24,0x20,0x33,0,0x66,0x83,0xc4,4,0x66,0xcf});
+        }
+        run_inner_nm(ref,bus,scenario==5);
+        return;
+    }
     put(0x5000,{0xcd,0x31,0xa1,0,0x80,0x0f,0x22,0xd8,0x0f,0x00,0xd0,0xea,0,0,0x18,0}); // INT31; MOV AX,[8000]; JMP TSS A
     // Each test fault is repaired by advancing the saved EIP three bytes.
     // Pad shorter privileged instructions so the same handler can resume.
@@ -710,6 +786,7 @@ void protected_extension(Oracle &ref, Memory &bus, bool limit_fault) {
 }
 
 void mode_controls(Oracle &ref,Memory &bus) {
+    for (unsigned scenario:{4u,5u,6u}) user_task_gate(ref,bus,scenario);
     protected_extension(ref,bus,false);
     protected_extension(ref,bus,true);
     for (unsigned scenario=0;scenario<4;++scenario) user_task_gate(ref,bus,scenario);
@@ -908,5 +985,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_far_calls\":26,\"double_shift_retirements\":%u}\n",double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_far_calls\":26,\"double_shift_retirements\":%u}\n",double_shifts);
 }
