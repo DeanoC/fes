@@ -72,6 +72,49 @@ class Pc386NativeCaptureTests(unittest.TestCase):
         expected = b"".join(bytes(colours[i]) * 12 * 12 for i in (0, 2, 2, 3))
         self.assertEqual(self.decoded_pixels(output), expected)
 
+    def test_native_rate_keeps_every_frame_and_aligns_pcm(self):
+        frames = 32
+        origin = 61_440_000
+        colours = [(i, 255 - i, i * 7) for i in range(frames)]
+        colours[2] = colours[1]  # Identical pixels still occupy two guest ticks.
+        stamps = [((origin + (i * 882_769_920 + 17) // 1007) * 10**9) // 61_440_000
+                  for i in range(frames)]
+        source = b"".join(frame(120 + i, stamps[i], colours[i]) for i in range(frames))
+        source += b"".join(audio(i + 1, stamps[0] + i * 256 * 10**9 // 48_000, 321)
+                           for i in range(90))
+        output = self.directory / "native.mkv"
+        result = self.run_tool("record", output, "--native-rate", "125875/1796", "--audio", data=source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        profile = json.loads(result.stdout)
+        self.assertEqual(profile["fps"], "125875/1796")
+        self.assertEqual((profile["source_frames"], profile["output_frames"],
+                          profile["cfr_dropped"], profile["cfr_repeated"],
+                          profile["audio_source_samples_used"]), (32, 32, 0, 0, 21916))
+        self.assertEqual(self.decoded_pixels(output), b"".join(bytes(rgb) * 144 for rgb in colours))
+
+    def test_native_rate_rejects_missing_sequences_and_skipped_source_periods(self):
+        output = self.directory / "failed-native.mkv"
+        first = frame(8, 1_000_000_000, (9, 3, 8))
+        for reason, source in [
+            ("native sequence gap", first + frame(10, 1_014_268_115, (0, 0, 0))),
+            ("native cadence", first + frame(9, 1_028_536_230, (0, 0, 0))),
+        ]:
+            with self.subTest(reason=reason):
+                result = self.run_tool("record", output, "--native-rate", "125875/1796", data=source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason.encode(), result.stderr)
+                self.assertFalse(output.exists())
+
+    def test_native_rate_rejects_off_clock_pcm(self):
+        output = self.directory / "failed-audio.mkv"
+        origin = 1_000_000_000
+        source = (frame(8, origin, (9, 3, 8)) + audio(1, origin, 100) +
+                  audio(2, origin + 5_333_350, 100))  # One FPGA tick late.
+        result = self.run_tool("record", output, "--native-rate", "125875/1796", "--audio", data=source)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"audio block timestamp", result.stderr)
+        self.assertFalse(output.exists())
+
     def test_errors_do_not_publish_partial_output(self):
         output = self.directory / "previous.mkv"
         output.write_bytes(b"existing capture")

@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT
 """Exercise the target reader with a fixture shaped like the pc386 DDR slots."""
 import json
+import errno
 import mmap
 import os
 from pathlib import Path
 import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import tempfile
@@ -29,7 +31,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         cls.addClassCleanup(scratch.cleanup)
         cls.reader = Path(scratch.name) / 'reader'
-        subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+        subprocess.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread',
                         str(SOURCE), '-o', str(cls.reader)], check=True)
 
     def setUp(self):
@@ -101,6 +103,32 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertNotEqual(child.returncode, 0)
         self.assertEqual(output, b'')
         self.assertIn(b'no fresh complete frame', error)
+
+    def test_outbound_tcp_preserves_the_wire_record(self):
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen(1)
+            listener.settimeout(3)
+            with self.capture('--tcp-output', '127.0.0.1', str(listener.getsockname()[1])) as child:
+                try:
+                    with listener.accept()[0] as connection:
+                        connection.settimeout(3)
+                        for seq in range(1, 21):
+                            self.publish(0, seq)
+                            time.sleep(0.01)
+                            if child.poll() is not None:
+                                break
+                        with connection.makefile('rb') as wire:
+                            record = wire.read()
+                    stdout, error = child.communicate(timeout=3)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.communicate()
+        self.assertEqual(child.returncode, 0, error)
+        self.assertEqual(stdout, b'')
+        self.assertEqual(struct.unpack_from('<4sHH', record), (b'FVC1', 2, 2))
+        self.assertEqual(record[24:], b'abcdefghijklmnop')
 
     def test_refuses_a_published_frame_with_incomplete_pixels(self):
         with self.capture('--profile') as child:
@@ -225,3 +253,78 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
                     child.communicate()
         self.assertNotEqual(child.returncode, 0)
         self.assertIn(b'incomplete audio ring', error)
+
+    def start_blocked_sender(self, *options):
+        child = subprocess.Popen([self.reader, '--profile', '--seconds', '1', '--source-rate',
+                                  '--memory-file', self.fixture, *options], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, bufsize=0)
+        def cleanup():
+            if child.poll() is None:
+                child.kill()
+            child.communicate()
+        self.addCleanup(cleanup)
+        # One payload exceeds the pipe capacity. Reading only its header proves
+        # the sender owns that slot while the producer keeps acquiring.
+        for seq in range(1, 60):
+            self.publish_large(seq)
+            if select.select([child.stdout], [], [], 0.015)[0]:
+                header = os.read(child.stdout.fileno(), 24)
+                self.assertEqual(len(header), 24)
+                return child, header
+        self.fail('no complete video header')
+
+    def publish_large(self, seq):
+        self.publish(seq % 3, seq, width=320, height=400,
+                     rows=[struct.pack('<I', seq) * 320] * 400)
+
+    def test_sender_queues_immutable_frames_while_pipe_blocks(self):
+        child, first = self.start_blocked_sender()
+        seq = struct.unpack('<4sHHQQ', first)[3]
+        for i in range(seq + 1, seq + 12):
+            self.publish_large(i)
+            time.sleep(0.02)
+        rest, error = child.communicate(timeout=4)
+        self.assertEqual(child.returncode, 0, error)
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['video_queue_peak'], 8)
+        self.assertGreater(profile['queue_video_drops'], 0)
+        self.assertEqual(profile['sender_errno'], 0)
+        self.assertEqual(profile['valid_frames'], profile['sent_frames'])
+        data = first + rest
+        size = 320 * 400 * 4
+        self.assertEqual(len(data), profile['sent_frames'] * (24 + size))
+        previous = 0
+        for offset in range(0, len(data), 24 + size):
+            magic, w, h, seq, _ = struct.unpack_from('<4sHHQQ', data, offset)
+            self.assertEqual((magic, w, h), (b'FVC1', 320, 400))
+            self.assertGreater(seq, previous)
+            self.assertEqual(data[offset + 24:offset + 24 + size], struct.pack('<I', seq) * (320 * 400))
+            previous = seq
+
+    def test_strict_rejects_queue_loss_and_source_gaps_separately(self):
+        for failure in ('queue', 'sequence'):
+            with self.subTest(failure=failure):
+                child, first = self.start_blocked_sender('--strict')
+                seq = struct.unpack('<4sHHQQ', first)[3]
+                if failure == 'sequence':
+                    self.publish_large(seq + 2)
+                else:
+                    for i in range(seq + 1, seq + 13):
+                        self.publish_large(i)
+                        time.sleep(0.03)
+                _, error = child.communicate(timeout=4)
+                self.assertNotEqual(child.returncode, 0)
+                self.assertIn(b'strict video', error)
+                profile = json.loads(error.splitlines()[-1])
+                self.assertEqual(profile['queue_video_drops'] > 0, failure == 'queue')
+                self.assertEqual(profile['sequence_gaps'] > 0, failure == 'sequence')
+
+    def test_sender_timeout_is_bounded_and_profiled(self):
+        child, _ = self.start_blocked_sender('--single')
+        # Do not drain stdout during the flush.
+        self.assertNotEqual(child.wait(timeout=5), 0)
+        _, error = child.communicate()
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['sender_errno'], errno.ETIMEDOUT)
+        self.assertEqual(profile['valid_frames'], 1)
+        self.assertEqual(profile['sent_frames'], 0)

@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fractions import Fraction
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,12 @@ HEADER = struct.Struct("<4sHHQQ")
 NS = 1_000_000_000
 AUDIO_RATE = 48_000
 AUDIO_BLOCK = 256
+DE10_CLOCK = 61_440_000
+
+
+def de10_tick(pts_ns):
+    # The reader floors FPGA ticks to ns. Round back up to recover them.
+    return (pts_ns * DE10_CLOCK + NS - 1) // NS
 
 
 @dataclass
@@ -30,9 +37,10 @@ class Frame:
 
 
 class PcmTrack:
-    def __init__(self, spool, max_seconds):
+    def __init__(self, spool, max_seconds, strict_clock):
         self.spool = spool
         self.max_seconds = max_seconds
+        self.strict_clock = strict_clock
         self.first_pts = None
         self.last_pts = None
         self.last_sequence = None
@@ -47,7 +55,12 @@ class PcmTrack:
         if elapsed > self.max_seconds * NS:
             raise ValueError("audio timestamp span exceeds --max-seconds")
         index = (elapsed * AUDIO_RATE + NS // 2) // NS
-        if abs(index - self.samples) > 1:
+        if self.strict_clock:
+            ticks = de10_tick(pts_ns) - de10_tick(self.first_pts)
+            valid = ticks * AUDIO_RATE == self.samples * DE10_CLOCK
+        else:
+            valid = abs(index - self.samples) <= 1
+        if not valid:
             raise ValueError("audio block timestamp disagrees with the 48 kHz sample timeline")
         self.spool.write(data)
         self.samples += AUDIO_BLOCK
@@ -57,7 +70,8 @@ class PcmTrack:
     def mux(self, video, destination, summary):
         if self.first_pts is None:
             raise ValueError("--audio requires FAC1 audio blocks")
-        total = (summary["output_frames"] * AUDIO_RATE + summary["fps"] // 2) // summary["fps"]
+        samples = Fraction(summary["output_frames"] * AUDIO_RATE) / Fraction(summary["fps"])
+        total = int(samples + Fraction(1, 2))
         offset = ((self.first_pts - summary["first_pts_ns"]) * AUDIO_RATE + NS // 2) // NS
         leading_silence = max(0, offset)
         skip = max(0, -offset)
@@ -150,10 +164,11 @@ def encode_video(args, records, destination):
     first = next(records, None)
     if first is None:
         raise ValueError("source supplied no native frames")
+    rate = args.native_rate or args.fps
     command = [
         "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "rawvideo",
         "-pix_fmt", "bgr0", "-video_size", f"{first.width}x{first.height}",
-        "-framerate", str(args.fps), "-i", "pipe:0", "-an",
+        "-framerate", str(rate), "-i", "pipe:0", "-an",
     ]
     if args.action == "screenshot":
         if next(records, None) is not None:
@@ -167,6 +182,11 @@ def encode_video(args, records, destination):
     # Keep the captured pixels. VGA's 4:3 display is described by sample aspect.
     command.extend(["-vf", f"setsar=ratio={4 * first.height}/{3 * first.width}:max=65535",
                     "-c:v", "ffv1", "-pix_fmt", "bgr0", "-f", "matroska"])
+    if args.native_rate:
+        command.extend(["-fps_mode", "passthrough"])
+        first_tick = de10_tick(first.pts_ns)
+        period = DE10_CLOCK / args.native_rate
+        max_phase = 0
     with pipe([*command, destination], writing=True) as encoder:
         source_count = 1
         skipped_sequence = 0
@@ -182,24 +202,37 @@ def encode_video(args, records, destination):
             elapsed_ns = incoming.pts_ns - first.pts_ns
             if elapsed_ns > args.max_seconds * NS:
                 raise ValueError("source timestamp span exceeds --max-seconds")
-            # Present the latest available source frame at each output tick.
-            # An input exactly on a tick takes effect on that tick.
-            end_tick = (elapsed_ns * args.fps + NS - 1) // NS
-            copies = end_tick - output_count
+            if args.native_rate:
+                if incoming.sequence != current.sequence + 1:
+                    raise ValueError(f"native sequence gap after frame {current.sequence}")
+                tick = de10_tick(incoming.pts_ns)
+                phase = (tick - first_tick) * period.denominator - source_count * period.numerator
+                if abs(phase) >= period.denominator:
+                    raise ValueError(f"native cadence disagrees with {rate} Hz at frame {incoming.sequence}")
+                max_phase = max(max_phase, abs(phase))
+                copies = 1
+            else:
+                # Present the latest available source frame at each output tick.
+                end_tick = (elapsed_ns * args.fps + NS - 1) // NS
+                copies = end_tick - output_count
             for _ in range(copies):
                 encoder.write(current.bgrx)
             unused += int(copies == 0)
             repeated += max(0, copies - 1)
-            output_count = end_tick
+            output_count += copies
             skipped_sequence += incoming.sequence - current.sequence - 1
             source_count += 1
             current = incoming
         # End on the last acquired frame. Its final display duration is one tick.
         encoder.write(current.bgrx)
-    return {"width": first.width, "height": first.height, "fps": args.fps,
-            "first_pts_ns": first.pts_ns, "last_pts_ns": current.pts_ns,
-            "source_frames": source_count, "sequence_gaps": skipped_sequence,
-            "cfr_dropped": unused, "cfr_repeated": repeated, "output_frames": output_count + 1}
+    summary = {"width": first.width, "height": first.height, "fps": str(rate) if args.native_rate else rate,
+               "first_pts_ns": first.pts_ns, "last_pts_ns": current.pts_ns,
+               "source_frames": source_count, "sequence_gaps": skipped_sequence,
+               "cfr_dropped": unused, "cfr_repeated": repeated, "output_frames": output_count + 1}
+    if args.native_rate:
+        summary.update(first_sequence=first.sequence, last_sequence=current.sequence,
+                       max_phase_error_ticks=str(Fraction(max_phase, period.denominator)))
+    return summary
 
 
 def positive_int(value):
@@ -209,12 +242,25 @@ def positive_int(value):
     return number
 
 
+def native_rate(value):
+    try:
+        rate = Fraction(value)
+    except (ValueError, ZeroDivisionError) as error:
+        raise argparse.ArgumentTypeError("specify an exact rate as numerator/denominator") from error
+    if not 1 <= rate <= 240 or max(rate.numerator, rate.denominator) >= 1 << 31:
+        raise argparse.ArgumentTypeError("native rate must be a representable fraction from 1 to 240 Hz")
+    return rate
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["screenshot", "record"])
     parser.add_argument("output", type=Path)
-    parser.add_argument("--fps", type=positive_int, default=60,
-                        help="recording output rate (default 60)")
+    rate = parser.add_mutually_exclusive_group()
+    rate.add_argument("--fps", type=positive_int, default=60,
+                      help="resample to this recording rate (default 60)")
+    rate.add_argument("--native-rate", type=native_rate,
+                      help="require the exact DE10 source rate and save every frame once")
     parser.add_argument("--audio", action="store_true",
                         help="require and mux 48 kHz mono FAC1 audio for a recording")
     parser.add_argument("--max-seconds", type=positive_int, default=60,
@@ -228,6 +274,8 @@ def main():
         parser.error("--fps must be at most 240")
     if args.audio and args.action != "record":
         parser.error("--audio requires record")
+    if args.native_rate and args.action != "record":
+        parser.error("--native-rate requires record")
 
     def timed_out(_signum, _frame):
         raise TimeoutError("capture timed out waiting for the source or encoder")
@@ -238,7 +286,7 @@ def main():
         with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
             output = Path(directory) / ("frame.png" if args.action == "screenshot" else "clip.mkv")
             with input_stream(args) as stream, tempfile.TemporaryFile(dir=directory) as spool:
-                audio = PcmTrack(spool, args.max_seconds) if args.audio else None
+                audio = PcmTrack(spool, args.max_seconds, args.native_rate is not None) if args.audio else None
                 video = output.with_name("video.mkv") if audio else output
                 summary = encode_video(args, frames(stream, audio), video)
                 if audio:

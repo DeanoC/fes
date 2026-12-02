@@ -361,7 +361,7 @@ mapping covers the reserved capture ranges. Remove the diagnostic binary and
 stop the session before releasing the kit.
 
 ```sh
-"$DE10_SDK/bin/arm-linux-gcc" -std=c11 -O2 -static \
+"$DE10_SDK/bin/arm-linux-gcc" -std=c11 -O2 -static -pthread \
   scripts/pc386_native_capture_reader.c -o pc386_native_capture_reader
 
 python3 scripts/pc386_native_capture.py screenshot vga.png \
@@ -371,8 +371,11 @@ python3 scripts/pc386_native_capture.py record game.mkv --fps 70 --audio \
   --source ssh KIT /tmp/pc386_native_capture_reader --seconds 10 --audio
 ```
 
-The host needs FFmpeg. Use the actual fixed guest rate for `--fps` (typically
-70 for DOS VGA and 60 for 800×600). Screenshots preserve the active pixel grid.
+The host needs FFmpeg. `--fps` resamples to the given integer rate. Use
+`--native-rate 125875/1796` for fixed-mode DOS VGA at 70.0863 Hz on DE10 when
+every guest frame must be preserved. In that mode the host requires consecutive
+sequences, checks the exact video and optional PCM clocks, and writes each video
+frame once. Screenshots preserve the active pixel grid.
 FFV1 recordings keep those pixels and tag a 4:3 display aspect. The host uses
 FPGA timestamps to pace frames and reports sequence gaps and repeated output
 frames. The PCM samples in the Matroska clip share the video clock;
@@ -384,12 +387,25 @@ physical output, effects and overlay. See the [DDR capture layout and ordering
 rules](../../docs/pc386-machine-design.md#native-capture-diagnostics).
 
 For throughput testing, `--source-rate` uses the next available guest frame
-sequence without a polling rate limit. `--profile` writes JSON timing to stderr.
+sequence without a polling rate limit. `--strict` adds a failure on any sequence
+gap or output queue overflow. A separate sender drains a bounded queue of
+private frame buffers and PCM blocks, so a slow network never blocks the FPGA.
+Use the reader's `--tcp-output HOST_IPV4 PORT` to send the same FVC1/FAC1 stream
+directly to a receiver on the kit LAN. Feed that stream to the host recorder's
+stdin or `--source` command. This is diagnostic plain TCP. The host can encode
+while the FPGA continues to drive HDMI from its own presenter.
+
+`--profile` writes JSON timing and queue statistics to stderr.
 `--discard-video` still copies each frame and checks its token and CRC, then
 omits video transport. Compare it with a normal stream to isolate transfer time.
+`--persistent-video nc` holds read-only Normal Non-cacheable mappings of the
+three pixel ranges. `--persistent-video cached` holds read-only cached mappings
+and invalidates the active rows before each acquisition. Both require the
+updated DE10 `fes-window` driver and leave the token pages mapped separately
+and noncached. The reader still checks the token and CRC after copying.
 `--cached-video` uses a read-only `fes-window` mapping for each pixel copy and
-revokes it before the next acquisition. Metadata remains uncached. The profile
-reports map and revoke costs separately from the copy.
+revokes it before the next acquisition. It is a profiling control. The profile
+reports map, invalidate and revoke costs separately from the copy.
 
 ## M5 system
 
