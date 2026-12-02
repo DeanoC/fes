@@ -16,6 +16,7 @@ write and command windows (DeanoC/nextpnr#341).
 from __future__ import annotations
 
 import copy
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 import hashlib
 import json
 import math
@@ -72,16 +73,21 @@ def clock_at_pad(report: dict) -> tuple[float, float]:
     if len(rises) != 1 or rises[0].get("source", {}).get("event") != f"negedge {MEMORY}":
         raise WindowError("forwarded-clock rise endpoint not found")
     low, high = rises[0]["delay"]
-    return round(float(low), 3), round(float(high), 3)
+    return float(low), float(high)
 
 
 def read_delays(c_pad: tuple[float, float], flight=DECLARED_FLIGHT_NS) -> tuple[float, float]:
     """Input delay on DQ, referred to the memory clock's fall, for the read
     window at the declared flights. The capture is one clock after the
     nearest edge, hence the period."""
-    low = round(c_pad[0] + flight[0] + T_OH_NS + flight[0] - PERIOD_NS, 3)
-    high = round(c_pad[1] + flight[1] + T_AC_NS + flight[1] - PERIOD_NS, 3)
-    return low, high
+    c_pad_min, c_pad_max = map(lambda value: Decimal(str(value)), c_pad)
+    flight_in, flight_out = map(lambda value: Decimal(str(value)), flight)
+    low = c_pad_min + flight_in + Decimal(str(T_OH_NS)) + flight_in - Decimal(str(PERIOD_NS))
+    high = c_pad_max + flight_out + Decimal(str(T_AC_NS)) + flight_out - Decimal(str(PERIOD_NS))
+    # SDC has 1 ps resolution: round both bounds outwards after the full sum.
+    picosecond = Decimal("0.001")
+    return (float(low.quantize(picosecond, rounding=ROUND_FLOOR)),
+            float(high.quantize(picosecond, rounding=ROUND_CEILING)))
 
 
 def read_sdc(delays: tuple[float, float]) -> str:
