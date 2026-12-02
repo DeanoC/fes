@@ -85,6 +85,21 @@ static void resident_store() {
     check(std::count(m.read_lines.begin(),m.read_lines.end(),0x600)==1, "write hit re-fetched the resident line");
 }
 
+static void conflicting_store_miss() {
+    CachedMachine m;
+    constexpr uint32_t resident=0x600;
+    constexpr uint32_t conflict=resident+16*1024;
+    m.word(resident,0x01234567);
+    m.bytes({0xa1}); m.imm(resident);         // cache the original dword
+    m.bytes({0xc6,0x05}); m.imm(conflict); m.bytes({0xab});
+    m.bytes({0x8b,0x0d}); m.imm(resident);
+    m.bytes({0x89,0x0d}); m.imm(0x800);
+    m.bytes({0x0f,0x0b});
+    m.run();
+    check(m.word(0x800)==0x01234567 && m.word(conflict)==0xab, "conflicting store changed resident data");
+    check(std::count(m.read_lines.begin(),m.read_lines.end(),resident)==1, "conflicting store evicted a different tag");
+}
+
 static void dma_against_refill() {
     CachedMachine m;
     m.word(0x400,1);
@@ -108,6 +123,7 @@ int main(int argc, char** argv) {
         split_and_self_modify();
         dma_against_refill();
         resident_store();
+        conflicting_store_miss();
         if (argc==2) benchmark<CachedMachine>(argv[1]);
         std::cout << "PASS PCP5 cached fetch/data, DMA and code coherence\n";
         return 0;

@@ -25,7 +25,10 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
     logic [27:INDEX_BITS] tag_q;
     logic collision;
     wire [INDEX_BITS-1:0] index = lookup[INDEX_BITS-1:0];
-    wire update_store = UPDATE_STORES && cpu_store && lookup == store_line && hit;
+    // Only the data port looks up the store tag. With a completed lookup,
+    // a miss leaves the unrelated resident line at this index intact.
+    wire store_lookup = UPDATE_STORES && lookup == store_line && lookup_done;
+    wire update_store = cpu_store && store_lookup && hit;
     wire [INDEX_BITS-1:0] write_index = fill ? fill_line[INDEX_BITS-1:0] : store_line[INDEX_BITS-1:0];
     // A write-through miss does not allocate. On a hit the physical store
     // updates the resident bytes, avoiding an otherwise compulsory refill.
@@ -46,7 +49,7 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
         else begin
             if (fill) valid[fill_line[INDEX_BITS-1:0]] <= 1;
             if (invalidate) valid[invalid_line[INDEX_BITS-1:0]] <= 0;
-            if (cpu_store && !update_store) valid[store_line[INDEX_BITS-1:0]] <= 0;
+            if (cpu_store && !store_lookup) valid[store_line[INDEX_BITS-1:0]] <= 0;
         end
     end
     assign lookup_done = !reset && request_q == lookup && !collision;
