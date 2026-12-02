@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+// Flat 32-bit execution engine. Supply a coherent, contiguous instruction
+// window starting at pc. mem_* is a single ordered byte-addressed data port;
+// writes take effect only at a successful handshake. This unit has no MMU.
+module pcp5_exec (
+    input logic clk, reset, pair_enable,
+    input logic redirect_valid,
+    input logic [31:0] redirect_pc,
+    input logic scalar_gpr_we, scalar_flags_we,
+    input logic [2:0] scalar_gpr_addr,
+    input logic [31:0] scalar_gpr_data, scalar_flags_data,
+    input logic [127:0] insn_bytes,
+    input logic [4:0] insn_count,
+    output logic [31:0] pc,
+    output logic mem_valid, mem_write,
+    output logic [31:0] mem_addr, mem_wdata,
+    output logic [3:0] mem_be,
+    input logic mem_ready, mem_fault,
+    input logic [31:0] mem_rdata,
+    output logic stopped,
+    output logic [1:0] stop_reason, retire_count,
+    output logic [31:0] retire_pc0, retire_pc1, eflags,
+    input logic [2:0] debug_reg,
+    output logic [31:0] debug_data,
+    output logic fp_busy, fp_st0_valid,
+    output logic [79:0] fp_st0,
+    output logic [15:0] fp_status, fp_control
+);
+    wire [7:0] opcode = insn_bytes[7:0], modrm = insn_bytes[15:8], sib = insn_bytes[23:16];
+    wire is_wait = opcode == 8'h9b;
+    wire fp_head = insn_count != 0 && (opcode[7:3] == 5'b11011 || is_wait);
+    wire has_operand = !is_wait && modrm[7:6] != 3;
+    wire has_sib = has_operand && modrm[2:0] == 4;
+    wire [2:0] base = has_sib ? sib[2:0] : modrm[2:0];
+    wire no_base = modrm[7:6] == 0 && base == 5;
+    wire [2:0] disp_len = !has_operand ? 3'd0 :
+                           no_base || modrm[7:6] == 2 ? 3'd4 : modrm[7:6] == 1 ? 3'd1 : 3'd0;
+    wire [3:0] length = is_wait ? 4'd1 : 4'd2 + 4'(has_sib) + 4'(disp_len);
+    wire [31:0] disp_bytes = has_sib ? insn_bytes[55:24] : insn_bytes[47:16];
+    wire [31:0] displacement = disp_len == 1 ? {{24{disp_bytes[7]}},disp_bytes[7:0]} :
+                               disp_len == 4 ? disp_bytes : 32'd0;
+    logic [31:0] base_value, index_value;
+    wire [31:0] addr = displacement + (no_base ? 32'd0 : base_value)
+                      + (has_sib && sib[5:3] != 4 ? index_value << sib[7:6] : 32'd0);
+    logic uv_stopped, uv_mem_valid, uv_mem_write, supported, ready, fp_write;
+    logic [31:0] uv_addr, uv_data, fp_data;
+    logic [3:0] uv_be, fp_be;
+    logic [1:0] uv_count, uv_reason;
+    logic [31:0] uv_pc0;
+    logic fp_fault, fp_retired;
+    logic [31:0] fp_retired_pc;
+    wire complete_fp = fp_head && insn_count >= {1'b0,length};
+    wire fp_active = complete_fp && !reset && !redirect_valid && !uv_stopped && !fp_fault;
+    wire fp_request = fp_active && supported && ready;
+    wire fp_handshake = fp_request && (fp_be == 0 || (mem_ready && !mem_fault));
+    assign stopped = uv_stopped || fp_fault || (fp_active && !supported && !fp_busy);
+    assign stop_reason = uv_stopped ? uv_reason : fp_fault ? 2'd2 : stopped ? 2'd1 : 2'd0;
+
+    assign mem_valid = fp_head ? fp_request && fp_be != 0 : uv_mem_valid;
+    assign mem_write = fp_head ? fp_write : uv_mem_write;
+    assign mem_addr = fp_head ? addr : uv_addr;
+    assign mem_wdata = fp_head ? fp_data : uv_data;
+    assign mem_be = fp_head ? fp_be : uv_be;
+    assign retire_count = fp_retired ? 2'd1 : uv_count;
+    assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
+
+    always_ff @(posedge clk) begin
+        fp_retired <= fp_handshake;
+        if (fp_handshake) fp_retired_pc <= pc;
+        if (reset || redirect_valid) fp_fault <= 0;
+        else if (fp_request && fp_be != 0 && mem_ready && mem_fault) fp_fault <= 1;
+    end
+
+    pcp5_uv integer_pipes (
+        .clk, .reset, .pair_enable, .scalar_gpr_we, .scalar_flags_we, .scalar_gpr_addr,
+        .scalar_gpr_data, .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
+        .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
+        .insn_count(fp_head ? 5'd0 : insn_count), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
+        .mem_ready(mem_ready && !fp_head), .mem_fault, .mem_rdata, .stopped(uv_stopped),
+        .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,
+        .debug_reg, .debug_data, .ea_base_reg(base), .ea_index_reg(sib[5:3]),
+        .ea_base_data(base_value), .ea_index_data(index_value), .eflags
+    );
+
+    pcp5_fp floats (
+        .clk, .reset, .opcode, .modrm, .mem_rdata, .issue(fp_handshake),
+        .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_store(fp_write),
+        .mem_wdata(fp_data), .status(fp_status), .control_word(fp_control),
+        .st0(fp_st0), .st0_valid(fp_st0_valid)
+    );
+endmodule

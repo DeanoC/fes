@@ -1,0 +1,429 @@
+// Two adjacent original x86 instructions, flat 32-bit code and addresses.
+// Instruction bytes start at pc. The producer keeps that window stable until
+// retirement or redirect. Memory transfers use byte addresses and low-justified
+// values; mem_fault cancels the transfer, including any store side effect.
+module pcp5_uv (
+    input wire clk, reset, redirect_valid, advance_external, pair_enable,
+    input wire [31:0] redirect_pc,
+    // A scalar sequencer can write the same architectural state between issues.
+    input wire scalar_gpr_we, scalar_flags_we,
+    input wire [2:0] scalar_gpr_addr,
+    input wire [31:0] scalar_gpr_data, scalar_flags_data,
+    output logic [31:0] pc,
+    input wire [127:0] insn_bytes,
+    input wire [4:0] insn_count,
+    output logic mem_valid, mem_write,
+    output logic [31:0] mem_addr, mem_wdata,
+    output logic [3:0] mem_be,
+    input wire mem_ready, mem_fault,
+    input wire [31:0] mem_rdata,
+    output logic stopped,
+    output logic [1:0] stop_reason,
+    output logic [1:0] retire_count,
+    output logic [31:0] retire_pc0, retire_pc1,
+    input wire [2:0] debug_reg, ea_base_reg, ea_index_reg,
+    output wire [31:0] debug_data, ea_base_data, ea_index_data,
+    output logic [31:0] eflags
+);
+    typedef enum logic [4:0] {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP,
+                              TEST_OP, INC, DEC, LEA, JCC, JMP, SHL, SHR, SAR} operation_t;
+    typedef struct packed {
+        logic supported;
+        logic [3:0] len;
+        operation_t op;
+        logic [2:0] dst, src, base, index;
+        logic [1:0] scale;
+        logic base_used, index_used, immediate, memory, store, byte_size;
+        logic [31:0] imm, displacement;
+        logic writes_reg, memory_left;
+        logic [7:0] reads;
+        logic [3:0] cc;
+    } decoded_t;
+
+    function automatic operation_t group_op(input logic [2:0] code);
+        case (code)
+            0: return ADD; 1: return LOR; 2: return ADC; 3: return SBB;
+            4: return LAND; 5: return SUB; 6: return LXOR; default: return CMP;
+        endcase
+    endfunction
+
+    function automatic logic [2:0] reg_id(input logic [2:0] r, input logic byte_size);
+        return byte_size ? {1'b0, r[1:0]} : r;
+    endfunction
+
+    function automatic logic [7:0] mask(input logic [2:0] r);
+        return 8'b1 << r;
+    endfunction
+
+    function automatic logic [31:0] sx8(input logic [7:0] v);
+        return {{24{v[7]}}, v};
+    endfunction
+
+    function automatic decoded_t decode(input logic [127:0] bytes);
+        decoded_t d;
+        logic [7:0] op, modrm, sib;
+        logic [1:0] mode;
+        logic [2:0] rm, extension;
+        logic has_modrm, dest_rm, read_dst, read_src;
+        logic [3:0] immediate_bytes, pos;
+        logic [127:0] tail;
+        d = '0;
+        op = bytes[7:0];
+        modrm = bytes[15:8];
+        sib = bytes[23:16];
+        mode = modrm[7:6];
+        extension = modrm[5:3];
+        rm = modrm[2:0];
+        d.len = 1;
+        d.op = MOV;
+        has_modrm = 0;
+        dest_rm = 0;
+        read_dst = 0;
+        read_src = 0;
+        immediate_bytes = 0;
+        // An ALU memory destination would require an atomic read-modify-write
+        // transaction. Leave those instructions at the dispatcher's side exit.
+        if (op < 8'h40 && (op[2:0] == 1 || op[2:0] == 3 || op[2:0] == 5)) begin
+            d.op = group_op(op[5:3]);
+            has_modrm = op[2:0] != 5;
+            dest_rm = op[2:0] == 1;
+            d.supported = !has_modrm || mode == 3 || !dest_rm || d.op == CMP;
+            d.writes_reg = d.op != CMP;
+            read_dst = 1;
+            read_src = has_modrm;
+            if (!has_modrm) immediate_bytes = 4;
+        end else if (op >= 8'h40 && op <= 8'h4f) begin
+            d.supported = 1;
+            d.op = op[3] ? DEC : INC;
+            d.dst = op[2:0];
+            d.writes_reg = 1;
+            read_dst = 1;
+        end else if (op >= 8'h70 && op <= 8'h7f) begin
+            d.supported = 1;
+            d.op = JCC;
+            d.cc = op[3:0];
+            immediate_bytes = 1;
+        end else if (op >= 8'hb0 && op <= 8'hbf) begin
+            d.supported = 1;
+            d.byte_size = !op[3];
+            d.dst = op[2:0];
+            d.writes_reg = 1;
+            immediate_bytes = d.byte_size ? 1 : 4;
+        end else begin
+            case (op)
+                8'h90: d.supported = 1; // NOP
+                8'h88,8'h89,8'h8a,8'h8b: begin
+                    d.supported = 1;
+                    d.byte_size = !op[0];
+                    has_modrm = 1;
+                    dest_rm = !op[1];
+                    d.store = dest_rm && mode != 3;
+                    d.writes_reg = !d.store;
+                    read_src = 1;
+                end
+                8'h8d: begin
+                    d.op = LEA;
+                    d.supported = mode != 3;
+                    has_modrm = 1;
+                    d.writes_reg = 1;
+                end
+                8'ha0,8'ha1,8'ha2,8'ha3: begin
+                    d.supported = 1;
+                    d.byte_size = !op[0];
+                    d.memory = 1;
+                    d.store = op[1];
+                    d.writes_reg = !op[1];
+                    d.displacement = bytes[39:8];
+                    d.len = 5;
+                    read_src = op[1];  // EAX/AL for the store
+                end
+                8'hc6,8'hc7: begin
+                    d.byte_size = !op[0];
+                    d.supported = extension == 0;
+                    has_modrm = 1;
+                    dest_rm = 1;
+                    d.store = mode != 3;
+                    d.writes_reg = !d.store;
+                    immediate_bytes = d.byte_size ? 1 : 4;
+                end
+                8'hc1,8'hd1: begin
+                    has_modrm = 1;
+                    dest_rm = 1;
+                    d.supported = mode == 3 && (extension == 4 || extension == 5 || extension == 7);
+                    case (extension)
+                        4: d.op = SHL; 5: d.op = SHR; default: d.op = SAR;
+                    endcase
+                    d.writes_reg = 1;
+                    read_dst = 1;
+                    if (op == 8'hc1) immediate_bytes = 1;
+                    else begin
+                        d.immediate = 1;
+                        d.imm = 1;
+                    end
+                end
+                8'h81,8'h83: begin
+                    has_modrm = 1;
+                    dest_rm = 1;
+                    d.op = group_op(extension);
+                    d.supported = mode == 3 || d.op == CMP;
+                    d.writes_reg = d.op != CMP;
+                    read_dst = 1;
+                    immediate_bytes = op == 8'h81 ? 4 : 1;
+                end
+                8'h85,8'ha9: begin
+                    d.op = TEST_OP;
+                    d.supported = 1;
+                    dest_rm = op == 8'h85;
+                    has_modrm = dest_rm;
+                    read_dst = 1;
+                    read_src = dest_rm;
+                    if (!has_modrm) immediate_bytes = 4;
+                end
+                8'h0f: begin
+                    d.len = 2;
+                    d.supported = modrm[7:4] == 4'h8;
+                    d.op = JCC;
+                    d.cc = modrm[3:0];
+                    immediate_bytes = d.supported ? 4 : 0;
+                end
+                8'he9,8'heb: begin
+                    d.supported = 1;
+                    d.op = JMP;
+                    immediate_bytes = op == 8'heb ? 1 : 4;
+                end
+                default: ;
+            endcase
+        end
+
+        if (has_modrm) begin
+            d.len = 2;
+            d.dst = dest_rm ? rm : extension;
+            d.src = dest_rm ? extension : rm;
+            if (mode != 3) begin
+                d.memory = d.op != LEA;
+                d.memory_left = dest_rm;
+                d.base_used = !(mode == 0 && rm == 5);
+                d.base = rm;
+                if (rm == 4) begin
+                    d.len = 3;
+                    d.scale = sib[7:6];
+                    d.index = sib[5:3];
+                    d.index_used = d.index != 4;
+                    d.base = sib[2:0];
+                    d.base_used = !(mode == 0 && d.base == 5);
+                end
+                pos = d.len;
+                tail = bytes >> {pos,3'b000};
+                if (mode == 1) begin
+                    d.displacement = sx8(tail[7:0]);
+                    d.len = pos + 1;
+                end else if (mode == 2 || !d.base_used) begin
+                    d.displacement = tail[31:0];
+                    d.len = pos + 4;
+                end
+                // The r/m read uses memory rather than a GPR.
+                if (dest_rm) read_dst = 0;
+                else read_src = 0;
+            end
+        end
+        if (immediate_bytes != 0) begin
+            d.immediate = 1;
+            tail = bytes >> {d.len,3'b000};
+            d.imm = immediate_bytes == 1 ? sx8(tail[7:0]) : tail[31:0];
+            d.len = d.len + immediate_bytes;
+        end
+        if (read_dst) d.reads |= mask(reg_id(d.dst, d.byte_size));
+        if (read_src) d.reads |= mask(reg_id(d.src, d.byte_size));
+        if (d.base_used) d.reads |= mask(d.base);
+        if (d.index_used) d.reads |= mask(d.index);
+        return d;
+    endfunction
+
+    logic [31:0] gpr[8];
+    assign debug_data = gpr[debug_reg];
+    assign ea_base_data = gpr[ea_base_reg];
+    assign ea_index_data = gpr[ea_index_reg];
+
+    function automatic logic [31:0] address_of(input decoded_t d);
+        return (d.base_used ? gpr[d.base] : 0) +
+               (d.index_used ? gpr[d.index] << d.scale : 0) + d.displacement;
+    endfunction
+
+    function automatic logic [31:0] read_reg(input logic [2:0] regno, input logic byte_size);
+        logic [31:0] value;
+        value = gpr[reg_id(regno, byte_size)];
+        if (!byte_size) return value;
+        return {24'b0, (regno[2] ? value[15:8] : value[7:0])};
+    endfunction
+
+    function automatic logic branch_taken(input logic [3:0] cc, input logic [31:0] f);
+        logic cond;
+        case (cc[3:1])
+            0: cond = f[11];          1: cond = f[0];
+            2: cond = f[6];           3: cond = f[6] || f[0];
+            4: cond = f[7];           5: cond = f[2];
+            6: cond = f[7] != f[11];  default: cond = f[6] || (f[7] != f[11]);
+        endcase
+        return cond ^ cc[0];
+    endfunction
+
+    typedef struct packed {logic [31:0] value, flags;} result_t;
+    function automatic result_t execute(input decoded_t d, input logic [31:0] f, input logic full_lane);
+        result_t r;
+        logic [31:0] a, b, value, old;
+        logic [32:0] sum;
+        logic subtract, arithmetic, carry, shift;
+        logic [4:0] count;
+        a = read_reg(d.dst, d.byte_size);
+        b = d.immediate ? d.imm : read_reg(d.src, d.byte_size);
+        if (d.memory && !d.store) begin
+            // CMP r/m32,r32, CMP r/m32,imm and TEST r/m32,r32 read memory on the left.
+            if (d.op != MOV && !d.writes_reg && d.memory_left) a = mem_rdata;
+            else b = mem_rdata;
+        end
+        if (d.op == INC || d.op == DEC) b = 1;
+        subtract = d.op == SUB || d.op == CMP || d.op == SBB || d.op == DEC;
+        arithmetic = subtract || d.op == ADD || d.op == ADC || d.op == INC;
+        shift = full_lane && (d.op == SHL || d.op == SHR || d.op == SAR);
+        count = b[4:0];
+        carry = (d.op == ADC || d.op == SBB) && f[0];
+        sum = {1'b0,a} + {1'b0, (subtract ? ~b : b)} + {32'b0,(subtract ^ carry)};
+        case (d.op)
+            ADD,ADC,SUB,SBB,CMP,INC,DEC: value = sum[31:0];
+            TEST_OP,LAND: value = a & b;
+            LOR: value = a | b;
+            LXOR: value = a ^ b;
+            LEA: value = address_of(d);
+            SHL: value = full_lane ? a << count : 0;
+            SHR: value = full_lane ? a >> count : 0;
+            SAR: value = full_lane ? ($signed(a) >>> count) : 32'sd0;
+            default: value = b;
+        endcase
+        r.flags = f;
+        if (arithmetic || d.op == TEST_OP || d.op == LAND || d.op == LOR || d.op == LXOR) begin
+            r.flags[7] = value[31];
+            r.flags[6] = value == 0;
+            r.flags[2] = ~^value[7:0];
+            // Logical operations leave AF architecturally undefined; this engine clears it.
+            r.flags[4] = arithmetic && (a[4] ^ b[4] ^ value[4]);
+            r.flags[11] = arithmetic && (a[31] ^ value[31]) &&
+                          (subtract ? a[31] != b[31] : a[31] == b[31]);
+            if (d.op != INC && d.op != DEC)
+                r.flags[0] = arithmetic && (subtract ^ sum[32]);
+        end
+        if (shift && count != 0) begin
+            r.flags[0] = d.op == SHL ? a[5'd0 - count] : a[count - 5'd1];
+            r.flags[2] = ~^value[7:0];
+            r.flags[4] = 0;
+            r.flags[6] = value == 0;
+            r.flags[7] = value[31];
+            if (count == 1) begin
+                case (d.op)
+                    SHL: r.flags[11] = r.flags[0] ^ value[31];
+                    SHR: r.flags[11] = a[31];
+                    default: r.flags[11] = 0;
+                endcase
+            end
+        end
+        r.value = value;
+        if (d.byte_size) begin
+            old = gpr[reg_id(d.dst, 1'b1)];
+            if (d.dst[2]) r.value = {old[31:16],value[7:0],old[7:0]};
+            else r.value = {old[31:8],value[7:0]};
+        end
+        return r;
+    endfunction
+
+    decoded_t u, v, memory_insn;
+    result_t ru, rv;
+    logic issue, paired, memory_in_v;
+    logic [2:0] ud, vd;
+    logic [31:0] vpc, nextpc, u_store_addr;
+    logic patches_v;
+    always_comb begin
+        u = decode(insn_bytes);
+        v = decode(insn_bytes >> {u.len,3'b000});
+        ud = reg_id(u.dst, u.byte_size);
+        vd = reg_id(v.dst, v.byte_size);
+        vpc = pc + {28'b0,u.len};
+        u_store_addr = address_of(u);
+        // Intervals may cross the 32-bit wrap. With one store, either region's
+        // first byte is inside the other iff these unsigned differences overlap.
+        patches_v = u.memory && u.store &&
+                    ((u_store_addr - vpc < {28'b0,v.len}) ||
+                     (vpc - u_store_addr < (u.byte_size ? 32'd1 : 32'd4)));
+        issue = !reset && !redirect_valid && !scalar_gpr_we && !scalar_flags_we && !stopped &&
+                {1'b0,u.len} <= insn_count && u.supported;
+        paired = issue && pair_enable && !patches_v && v.supported &&
+                 ({1'b0,u.len} + {1'b0,v.len} <= insn_count) &&
+                 v.op != SHL && v.op != SHR && v.op != SAR &&
+                 !(u.memory && v.memory) && u.op != JCC && u.op != JMP &&
+                 !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
+                 !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
+        memory_in_v = paired && v.memory;
+        memory_insn = memory_in_v ? v : u;
+        mem_valid = issue && (u.memory || memory_in_v);
+        mem_write = mem_valid && memory_insn.store;
+        mem_be = memory_insn.byte_size ? 4'b0001 : 4'b1111;
+        mem_addr = address_of(memory_insn);
+        mem_wdata = memory_insn.immediate ? memory_insn.imm :
+                    read_reg(memory_insn.src, memory_insn.byte_size);
+    end
+
+    always_comb begin
+        ru = execute(u, eflags, 1'b1);
+        rv = execute(v, ru.flags, 1'b0);
+        nextpc = vpc;
+        if (u.op == JMP || (u.op == JCC && branch_taken(u.cc, eflags)))
+            nextpc = vpc + u.imm;
+        if (paired) begin
+            nextpc = vpc + {28'b0,v.len};
+            if (v.op == JMP || (v.op == JCC && branch_taken(v.cc, ru.flags)))
+                nextpc = nextpc + v.imm;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        retire_count <= 0;
+        if (reset) begin
+            pc <= 0;
+            eflags <= 2;
+            stopped <= 0;
+            stop_reason <= 0;
+            retire_pc0 <= 0;
+            retire_pc1 <= 0;
+            for (int i = 0; i < 8; i++) gpr[i] <= 0;
+        end else if (redirect_valid || advance_external || scalar_gpr_we || scalar_flags_we) begin
+            if (scalar_gpr_we) gpr[scalar_gpr_addr] <= scalar_gpr_data;
+            if (scalar_flags_we) eflags <= scalar_flags_data;
+            if (redirect_valid || advance_external) begin
+                pc <= redirect_pc;
+                stopped <= 0;
+                stop_reason <= 0;
+            end
+        end else if (issue && (!mem_valid || mem_ready)) begin
+            if (mem_valid && mem_fault) begin
+                stopped <= 1;
+                stop_reason <= 2;
+                if (memory_in_v) begin
+                    if (u.writes_reg) gpr[ud] <= ru.value;
+                    eflags <= ru.flags;
+                    retire_count <= 1;
+                    retire_pc0 <= pc;
+                    pc <= vpc;
+                end
+            end else begin
+                if (u.writes_reg) gpr[ud] <= ru.value;
+                if (paired && v.writes_reg) gpr[vd] <= rv.value;
+                eflags <= paired ? rv.flags : ru.flags;
+                retire_count <= paired ? 2 : 1;
+                retire_pc0 <= pc;
+                retire_pc1 <= vpc;
+                pc <= nextpc;
+            end
+        end else if (!stopped && !u.supported && {1'b0,u.len} <= insn_count) begin
+            stopped <= 1;
+            stop_reason <= 1;
+        end
+    end
+endmodule
