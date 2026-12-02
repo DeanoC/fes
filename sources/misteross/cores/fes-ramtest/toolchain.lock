@@ -12,9 +12,9 @@ rationale = "DeanoC fork master 8fcc4cb4 (squash merge of #11: cyclonev sets eve
 
 [tool.nextpnr]
 repo = "https://github.com/DeanoC/nextpnr.git"
-commit = "4087c767998ff8631a0b7eb8079c090f04af4765"
+commit = "219c260ed3e98e5788cb31e943822915bfe0496f"
 order = 30
-rationale = "DeanoC/nextpnr 4087c767 (squash merge of #340: 1840 ps early bound for the AD20 SDRAM_CLK forwarder under QUARTUS_17_0_2_RAMTEST, so read hold is checkable; FES #2451 slice 4 gates the tester's read hold on it). Paired with Yosys d273c1cb and Mistral 8fcc4cb4. Previous pin bec82e36; its rationale: RAM tester banked-DDR optimization candidate: frozen-netlist CPU diagnostics close the 100 MHz memory and 74.25 MHz pixel clocks on seeds 3 and 2 with bec82e36. The newer 6162fcaa misses the pixel or memory clock on those same seeds. Production sealing and hardware acceptance remain required. Includes the independent opt-in harmonic-clock and flip-flop reset-reference options; recipe defaults remain unchanged. Paired with Yosys d273c1cb and Mistral 8fcc4cb4."
+rationale = "DeanoC/nextpnr 219c260e (squash merge of #343: the QUARTUS_17_0_2_RAMTEST late bounds are selected by declared load, so a pad declared at exactly 0 pF takes the unloaded slow-corner bounds; FES #2451 declares the SDRAM addon at 0 pF, as the Quartus check build times it). Also carries #342 (early bounds for registered SDRAM output pads). No new CLI options. Paired with Yosys d273c1cb and Mistral 8fcc4cb4. Previous pin 4087c767; its rationale: squash merge of #340, a 1840 ps early bound for the AD20 SDRAM_CLK forwarder under QUARTUS_17_0_2_RAMTEST, so read hold is checkable; FES #2451 slice 4 gates the tester's read hold on it. Paired with Yosys d273c1cb and Mistral 8fcc4cb4."
 
 [tool.verilator]
 repo = "https://github.com/verilator/verilator.git"
