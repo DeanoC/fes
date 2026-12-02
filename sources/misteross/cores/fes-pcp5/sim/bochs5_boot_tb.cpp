@@ -65,6 +65,68 @@ public:
     uint8_t interrupt_acknowledge() override { throw std::runtime_error("unexpected external interrupt"); }
 };
 
+void append32(Bytes &code,uint32_t value,unsigned width=4) {
+    for (unsigned i=0;i<width;++i) code.push_back(uint8_t(value>>(8*i)));
+}
+
+void mov32(Bytes &code,uint8_t reg,uint32_t value) {
+    code.insert(code.end(),{0x66,uint8_t(0xb8+reg)});
+    append32(code,value);
+}
+
+void multiplication_fixture(Bytes &code) {
+    // Fresh upper words on every implicit test expose accidental writes to
+    // either half, including EDX as a simultaneous source and destination.
+    uint32_t seed=0xf3b65a21;
+    auto random=[&]() { seed^=seed<<13; seed^=seed>>17; seed^=seed<<5; return seed; };
+    for (unsigned width:{8u,16u,32u}) {
+        const uint32_t mask=UINT32_MAX>>(32-width), sign=uint32_t(1)<<(width-1);
+        const std::array<uint32_t,8> edges={0,1,2,3,sign-1,sign,sign+1,mask};
+        for (unsigned n=0;n<96;++n) {
+            const uint32_t a=n<64 ? edges[n/8] : random();
+            const uint32_t b=n<64 ? edges[n%8] : random();
+            const unsigned rm=width==8 ? n%8 : (n%2 ? 2 : 3);
+            unsigned base=width==8 ? rm%4 : rm;
+            for (unsigned sign_mode=0;sign_mode<2;++sign_mode) {
+                mov32(code,0,((0x5abcfe00u & ~mask) | (a & mask)));
+                mov32(code,2,0xcdeffdff);
+                if (width==8 && rm>=4) {
+                    code.insert(code.end(),{uint8_t(0xb0+rm),uint8_t(b)});
+                } else if (base!=0) {
+                    mov32(code,base,(0xcdeffd00u & ~mask) | (b & mask));
+                }
+                if (width==32) code.push_back(0x66);
+                code.insert(code.end(),{uint8_t(width==8 ? 0xf6 : 0xf7),
+                                         uint8_t(0xe0+(sign_mode<<3)+rm)});
+            }
+        }
+    }
+    // Memory MUL/IMUL and all immediate sizes, with an unaligned source.
+    // Each IMUL destination differs from its memory source.
+    mov32(code,6,0x400);
+    code.insert(code.end(),{0x66,0xc7,0x44,1,0x81,0xff,0xff,0xff}); // [SI+1] = -127
+    for (uint8_t group:{uint8_t(0x20),uint8_t(0x28)}) {
+        mov32(code,0,0xa5b6fe81);
+        code.insert(code.end(),{0xf6,uint8_t(0x06|group),0x01,0x04}); // absolute byte
+        code.insert(code.end(),{0xf7,uint8_t(0x44|group),1}); // word [SI+1]
+        code.insert(code.end(),{0x66,0xf7,uint8_t(0x84|group),1,0}); // dword [SI+1]
+    }
+    for (bool wide:{false,true}) {
+        mov32(code,1,0x74137fff);
+        if (wide) code.push_back(0x66);
+        code.insert(code.end(),{0x0f,0xaf,0x4c,1}); // IMUL (E)CX,[SI+1]
+        if (wide) code.push_back(0x66);
+        code.insert(code.end(),{0x0f,0xaf,0xc9}); // IMUL (E)CX,(E)CX
+        if (wide) code.push_back(0x66);
+        code.insert(code.end(),{0x6b,0x0e,0x01,0x04,0x80}); // (E)CX,[401h],-128
+        if (wide) code.push_back(0x66);
+        code.insert(code.end(),{0x69,0x94,1,0}); // (E)DX,[SI+1],signed immediate
+        append32(code,0x8000f123,wide ? 4 : 2);
+        if (wide) code.push_back(0x66);
+        code.insert(code.end(),{0x6b,0xd1,0xff}); // (E)DX,(E)CX,-1
+    }
+}
+
 Bytes protected_fixture() {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0x00,0x00,0x00,0xf0};
@@ -79,7 +141,11 @@ Bytes protected_fixture() {
         0x81,0xcb,0x00,0xf0,0x83,0xe3,0x80,0x66,0x83,0xf3,0xff,
         0x0f,0x01,0x16,0,2, 0x0f,0x20,0xc0, 0x0c,1, 0x0f,0x22,0xc0,
                           0x66,0xea,0,1,0,0,8,0};
-    std::copy(prologue.begin(),prologue.end(),rom.begin());
+    Bytes program;
+    multiplication_fixture(program);
+    program.insert(program.end(),prologue.begin(),prologue.end());
+    require(program.size()<0xfff0,"reset fixture overflowed its ROM");
+    std::copy(program.begin(),program.end(),rom.begin());
     return rom;
 }
 
@@ -99,7 +165,11 @@ void boot_image(BusModel &bus,const Bytes &rom,bool pm) {
     }
 }
 
-struct Counts { unsigned instructions=0, stores=0, pairs=0; uint32_t stop=0; };
+struct Counts {
+    unsigned instructions=0, stores=0, pairs=0, multiplies=0;
+    unsigned implicit[3][2][2]{}; // width, signedness, CF
+    uint32_t stop=0;
+};
 
 Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
     BusModel dutbus;
@@ -160,19 +230,35 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
             for (unsigned i=0;i<dut.retire_count;++i) {
                 const State before=ref.get_state();
                 unsigned at=BusModel::offset(before.seg[SEG_CS].base+before.eip);
-                if (refbus.ram[at]==0x66) ++at;
+                const bool prefix=refbus.ram[at]==0x66;
+                if (prefix) ++at;
                 const unsigned opcode=refbus.ram[at];
-                if (opcode==0xc0 || opcode==0xc1) {
+                const unsigned field=(refbus.ram[at+1]>>3)&7;
+                const bool implicit=(opcode==0xf6 || opcode==0xf7) && (field==4 || field==5);
+                const bool multiply=implicit || opcode==0x69 || opcode==0x6b ||
+                                    (opcode==0x0f && refbus.ram[at+1]==0xaf);
+                constexpr unsigned szp=0xc4;
+                if (multiply) {
+                    flags_mask=(flags_mask & ~szp) | 0x801; // MUL defines CF and OF
+                } else if (opcode==0xc0 || opcode==0xc1) {
                     const unsigned count=refbus.ram[at+2]&31;
+                    if (count) flags_mask |= szp;
                     if (count>1) flags_mask &= ~0x800u;
                     else if (count==1) flags_mask |= 0x800;
                 } else if ((opcode<0x40 && (opcode&7)<6) || (opcode>=0x40 && opcode<0x50) ||
                            opcode==0x80 || opcode==0x81 || opcode==0x83 || opcode==0x84 ||
                            opcode==0x85 || opcode==0xa8 || opcode==0xd0 || opcode==0xd1) {
-                    flags_mask |= 0x800;
+                    flags_mask |= 0x800 | szp;
                 }
                 auto step=ref.step();
                 require(step.retired && step.events.empty(),"exception in reference before reported RTL retirement");
+                if (multiply) {
+                    ++c.multiplies;
+                    if (implicit) {
+                        const unsigned size=opcode==0xf6 ? 0 : prefix ? 2 : 1; // all in reset fixture CS16
+                        ++c.implicit[size][field==5][ref.get_state().eflags&1];
+                    }
+                }
                 ++c.instructions;
             }
             if (dut.retire_count==2) ++c.pairs;
@@ -206,14 +292,21 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,bool pm) {
             c.stop=dut.fetch_addr;
             require(dut.stop_reason==1,"unexpected fault before capability stop");
             if (pm) {
+                if (!entered_flat)
+                    std::fprintf(stderr,"protected fixture stopped at %08x (%02x %02x %02x), %u multiplies\n",
+                                 c.stop,dutbus.ram[c.stop],dutbus.ram[c.stop+1],dutbus.ram[c.stop+2],c.multiplies);
                 require(entered_flat && c.pairs>0 && dutbus.ram[0x30d]==0x9b &&
                         dutbus.ram[0x315]==0x93, "flat U/V execution or descriptor accessed-bit write missing");
                 require(dutbus.ram[c.stop]==0xf4,"protected-mode fixture failed before sentinel");
+                require(c.multiplies==592,"protected fixture omitted a multiplication");
+                for (const auto &width:c.implicit)
+                    for (const auto &sign:width)
+                        require(sign[0] && sign[1],"implicit multiply missed a CF/OF outcome");
             } else {
                 // This is an explicit capability boundary. Extending the scalar
                 // instruction set must advance its recorded stop and regression.
-                require(!entered_flat && c.stop==0xf9ac3 && dutbus.ram[c.stop]==0xf6 && dutbus.ram[c.stop+1]==0xe7,
-                        "firmware stopped outside the measured CMOS BCD conversion");
+                require(!entered_flat && c.multiplies==1 && c.stop==0xf9ac5 && dutbus.ram[c.stop]==0 && dutbus.ram[c.stop+1]==0xd8,
+                        "firmware stopped outside ADD AL,BL after CMOS MUL BH");
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
             }
@@ -236,8 +329,8 @@ int main(int argc,char **argv) {
         Counts firmware=run(*ref,refbus,rom,false);
         Counts pm=run(*ref,refbus,protected_fixture(),true);
         std::printf("{\"status\":\"pass\",\"firmware_retirements\":%u,\"firmware_ddr_write_beats\":%u,"
-                    "\"firmware_next_physical\":\"%08x\",\"mode_entry_retirements\":%u,\"flat_pairs\":%u}\n",
-                    firmware.instructions,firmware.stores,firmware.stop,pm.instructions,pm.pairs);
+                    "\"firmware_next_physical\":\"%08x\",\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"flat_pairs\":%u}\n",
+                    firmware.instructions,firmware.stores,firmware.stop,pm.instructions,pm.multiplies,pm.pairs);
     } catch (const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what()); return 1;
     }

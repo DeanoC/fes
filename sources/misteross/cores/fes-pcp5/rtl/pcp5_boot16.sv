@@ -31,7 +31,8 @@ module pcp5_boot16 (
     output logic [31:0] ip, cr0
 );
     typedef enum logic [3:0] {RUN, RESET_DX, REPEAT_CX, GDTR_BASE,
-                              DESC_LOW, DESC_HIGH, DESC_ACCESSED, POP_WRITE, REP_STORE, PUSH_STACK} phase_t;
+                              DESC_LOW, DESC_HIGH, DESC_ACCESSED, POP_WRITE, REP_STORE, PUSH_STACK,
+                              MUL_PREP, MUL_STEP, MUL_SIGN, MUL_WRITE_LOW, MUL_WRITE_HIGH} phase_t;
     phase_t phase;
     logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
     logic [15:0] gdt_limit, es_sel, ds_sel, ss_sel;
@@ -86,13 +87,48 @@ module pcp5_boot16 (
     logic shift_sign;
     logic [31:0] shift_input;
     logic [32:0] sum;
-    wire direct16=mr[7:6]==0 && rm==6;
-    wire simple_ea=!code32 && mr[7:6]!=3 && rm[2];
-    wire [2:0] ea_reg=(rm==4) ? 6 : (rm==5) ? 7 : (rm==6) ? 5 : 3;
-    wire [2:0] disp_len=direct16 || mr[7:6]==2 ? 2 : mr[7:6]==1 ? 1 : 0;
+    // AF has a two-byte opcode. All other implemented effective addresses
+    // start immediately after the first opcode byte.
+    wire imul_two=op==8'h0f && mr==8'haf;
+    wire multiply_one=(op==8'hf6 || op==8'hf7) && (field==4 || field==5);
+    wire multiply_imm=op==8'h69 || op==8'h6b;
+    wire multiply=multiply_one || multiply_imm || imul_two;
+    wire [7:0] addr_mr=imul_two ? bytes[23:16] : mr;
+    wire [2:0] addr_rm=addr_mr[2:0];
+    wire [15:0] displacement=imul_two ? bytes[39:24] : bytes[31:16];
+    wire direct16=addr_mr[7:6]==0 && addr_rm==6;
+    wire simple_ea=!code32 && addr_mr[7:6]!=3 && addr_rm[2];
+    wire [2:0] ea_reg=(addr_rm==4) ? 6 : (addr_rm==5) ? 7 : (addr_rm==6) ? 5 : 3;
+    wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
     wire [15:0] ea_off=(direct16 ? 16'd0 : data_b[15:0]) +
-                      (disp_len==2 ? bytes[31:16] : disp_len==1 ? {{8{bytes[23]}},bytes[23:16]} : 16'd0);
-    wire [31:0] ea=({16'd0,ea_off} + ((rm==6 && !direct16) ? ss_base : ds_base));
+                      (disp_len==2 ? displacement : disp_len==1 ? {{8{displacement[7]}},displacement[7:0]} : 16'd0);
+    wire [31:0] ea=({16'd0,ea_off} + ((addr_rm==6 && !direct16) ? ss_base : ds_base));
+    logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
+    logic mul_signed, mul_implicit, mul_negative;
+    logic [2:0] mul_dest;
+    logic [4:0] mul_iteration;
+    logic [31:0] mul_hi, mul_lo, mul_term, mul_left, mul_right;
+    wire [32:0] mul_add={1'b0,mul_hi} + (mul_lo[0] ? {1'b0,mul_term} : 33'd0);
+    wire mul_has_high=mul_implicit && mul_size!=0;
+    function automatic logic [31:0] mul_operand(input logic [31:0] v,
+                                                input logic [1:0] size, input logic sign_extend);
+        case (size)
+            0: return {{24{sign_extend && v[7]}},v[7:0]};
+            1: return {{16{sign_extend && v[15]}},v[15:0]};
+            default: return v;
+        endcase
+    endfunction
+    wire [31:0] mul_x=mul_operand(mul_lo,mul_size,mul_signed);
+    wire [31:0] mul_y=mul_operand(mul_term,mul_size,mul_signed);
+    logic mul_overflow;
+    always_comb begin
+        // The high half must equal sign extension (IMUL) or zero (MUL).
+        case (mul_size)
+            0: mul_overflow=mul_lo[15:8]!={8{mul_signed && mul_lo[7]}};
+            1: mul_overflow=mul_lo[31:16]!={16{mul_signed && mul_lo[15]}};
+            default: mul_overflow=mul_hi!={32{mul_signed && mul_lo[31]}};
+        endcase
+    end
     logic [31:0] desc_base, desc_limit;
     logic desc_ok;
 
@@ -103,12 +139,17 @@ module pcp5_boot16 (
     always_comb begin
         reg_a=0; reg_b=0;
         case (phase)
+            MUL_WRITE_LOW: reg_a=mul_dest;
+            MUL_WRITE_HIGH: reg_a=2;
             PUSH_STACK: reg_a=4;
             REP_STORE: reg_b=7;
             REPEAT_CX: begin reg_a=1; reg_b=7; end
             POP_WRITE: reg_a=segment;
             RUN: begin
-                if (op>=8'hb0 && op<=8'hbf) reg_a=op[3] ? op[2:0] : {1'b0,op[1:0]};
+                if (multiply) begin
+                    reg_a=multiply_one ? 3'd0 : addr_mr[5:3];
+                    reg_b=addr_mr[7:6]!=3 ? ea_reg : op==8'hf6 ? {1'b0,addr_rm[1:0]} : addr_rm;
+                end else if (op>=8'hb0 && op<=8'hbf) reg_a=op[3] ? op[2:0] : {1'b0,op[1:0]};
                 else if (op>=8'h40 && op<=8'h4f) reg_a=op[2:0];
                 else if (op>=8'h50 && op<=8'h5f) begin reg_a=op[2:0]; reg_b=4; end
                 else case (op)
@@ -147,13 +188,34 @@ module pcp5_boot16 (
         load_gdt=0; load_segment=0; write_cr0=0; far_jump=0; stack_pop=0; repeat_store=0;
         n_ip=ip; byte_mode=0; high=0; set_logic=0; compare=0; lhs=0; rhs=0;
         push_read=0; pop_segment=0; add_flags=0; keep_carry=0; carry_in=0; sum=0; segment_value=0; shift_amount=0; shift_sign=0; shift_input=0;
+        mul_left=0; mul_right=0;
         result=0; operand_mask=wide ? 32'hffffffff : 32'hffff;
         // Output strobes are suppressed below unless the complete instruction
         // is present. Multi-cycle accesses retain their registered operands.
         case (phase)
         RESET_DX: begin reg_we=1; write_reg=2; write_data=32'h543; end
         RUN: begin
-            if (op>=8'hb0 && op<=8'hbf) begin
+            if (multiply) begin
+                byte_mode=op==8'hf6;
+                supported=addr_mr[7:6]==3 || simple_ea;
+                length=length+(imul_two ? 2 : 1);
+                mul_left=data_a;
+                mul_right=source(data_b,byte_mode,addr_rm[2],wide);
+                if (addr_mr[7:6]!=3) begin
+                    length=length+5'(disp_len);
+                    mem_valid=1; mem_addr=ea; mem_be=byte_mode ? 1 : wide ? 15 : 3;
+                    mul_right=mem_rdata;
+                end
+                if (multiply_imm) begin
+                    length=length+(op==8'h6b ? 1 : wide ? 4 : 2);
+                    case (addr_mr[7:6]==3 ? 3'd0 : disp_len)
+                        0: mul_left=bytes[47:16];
+                        1: mul_left=bytes[55:24];
+                        default: mul_left=bytes[63:32];
+                    endcase
+                    if (op==8'h6b) mul_left={{24{mul_left[7]}},mul_left[7:0]};
+                end
+            end else if (op>=8'hb0 && op<=8'hbf) begin
                 byte_mode=!op[3];
 
                 write_reg=reg_a; reg_we=1;
@@ -303,6 +365,9 @@ module pcp5_boot16 (
                         flag_we=1;
                     end
                 end
+                // Group membership itself needs the ModR/M byte, including
+                // across a fetch-window boundary.
+                8'hf6,8'hf7: begin length=length+1; supported=0; end
                 8'hff: begin
                     supported=simple_ea && field==6 && !wide;
                     length=length+1+5'(disp_len); mem_valid=1; mem_addr=ea; push_read=1;
@@ -384,6 +449,17 @@ module pcp5_boot16 (
             if (op==8'he8 || op==8'he9) n_ip=advance(n_ip,{{16{bytes[23]}},bytes[23:8]},0);
             if (op==8'hc3) n_ip={16'd0,mem_rdata[15:0]};
         end
+        MUL_WRITE_LOW: begin
+            reg_we=1; write_reg=mul_dest;
+            // The implicit byte result is AX, even though the operands are 8-bit.
+            write_data=merge(data_a,mul_lo,0,0,mul_size==2);
+            flag_we=!mul_has_high; flags[0]=mul_overflow; flags[11]=mul_overflow;
+        end
+        MUL_WRITE_HIGH: begin
+            reg_we=1; write_reg=2;
+            write_data=mul_size==2 ? mul_hi : {data_a[31:16],mul_lo[31:16]};
+            flag_we=1; flags[0]=mul_overflow; flags[11]=mul_overflow;
+        end
         PUSH_STACK: begin
             mem_valid=1; mem_write=1; mem_addr=ss_base+{16'd0,data_a[15:0]-16'd2};
             mem_wdata=saved; reg_we=1; write_reg=4; write_data=merge(data_a,data_a-2,0,0,0);
@@ -425,7 +501,7 @@ module pcp5_boot16 (
                 if ({1'b0,bytes[23:8]} + (byte_mode ? 17'd1 : wide ? 17'd4 : 17'd2) > 17'h10000)
                     range_error=1;
             end else if (phase==RUN && simple_ea &&
-                         (op==8'h88 || op==8'h89 || op==8'h8a || op==8'h8b || op==8'h8e ||
+                         (multiply || op==8'h88 || op==8'h89 || op==8'h8a || op==8'h8b || op==8'h8e ||
                           op==8'hc4 || op==8'hc5 || op==8'hc6 || op==8'hc7 || op==8'hff)) begin
                 if ({1'b0,ea_off} + (mem_be==15 ? 17'd4 : mem_be==3 ? 17'd2 : 17'd1) > 17'h10000)
                     range_error=1;
@@ -472,7 +548,13 @@ module pcp5_boot16 (
             case (phase)
                 RESET_DX: phase<=RUN;
                 RUN: begin
-                    if (load_gdt) begin
+                    if (multiply) begin
+                        // A memory operand has completed successfully before any writeback.
+                        mul_lo<=mul_left; mul_term<=mul_right; mul_dest<=reg_a;
+                        mul_signed<=!multiply_one || field==5; mul_implicit<=multiply_one;
+                        mul_size<=byte_mode ? 0 : wide ? 2 : 1;
+                        pending_ip<=n_ip; phase<=MUL_PREP;
+                    end else if (load_gdt) begin
                         phase<=GDTR_BASE; pending_addr<=mem_addr; saved<=mem_rdata; pref32<=wide; pending_ip<=n_ip;
                     end else if (load_segment && cr0[0]) begin
                         if (wanted_selector[2:0]!=0 || wanted_selector==0 ||
@@ -501,6 +583,30 @@ module pcp5_boot16 (
                             endcase
                         end
                     end
+                end
+                MUL_PREP: begin
+                    mul_negative<=mul_signed && (mul_x[31]^mul_y[31]);
+                    mul_lo<=mul_signed && mul_x[31] ? -mul_x : mul_x;
+                    mul_term<=mul_signed && mul_y[31] ? -mul_y : mul_y;
+                    mul_hi<=0; mul_iteration<=0; phase<=MUL_STEP;
+                end
+                MUL_STEP: begin
+                    {mul_hi,mul_lo}<={mul_add,mul_lo[31:1]};
+                    mul_iteration<=mul_iteration+1'b1;
+                    if (&mul_iteration) phase<=MUL_SIGN;
+                end
+                MUL_SIGN: begin
+                    if (mul_negative) begin
+                        mul_lo<=-mul_lo;
+                        mul_hi<=~mul_hi+32'(mul_lo==0);
+                    end
+                    phase<=MUL_WRITE_LOW;
+                end
+                MUL_WRITE_LOW,MUL_WRITE_HIGH: begin
+                    // Two halves share the architectural write port. Fetch,
+                    // interrupts and retirement wait until both halves commit.
+                    if (phase==MUL_WRITE_LOW && mul_has_high) phase<=MUL_WRITE_HIGH;
+                    else begin phase<=RUN; ip<=pending_ip; retired<=1; end
                 end
                 PUSH_STACK: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 REP_STORE: phase<=REPEAT_CX;
