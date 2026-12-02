@@ -56,6 +56,67 @@ class ArchiveValidationTests(unittest.TestCase):
                 names = set(tf.getnames())
             self.assertEqual(names, {'SHA256SUMS', 'data.txt', archive_validation.MANIFEST_NAME})
 
+    def test_atomic_publish_installs_cleanly_and_refuses_overwrite(self):
+        real_run = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            record = base / 'record'
+            dest = base / 'dest'
+            record.mkdir()
+            original_sums = 'existing-digest  data.txt\n'
+            (record / 'SHA256SUMS').write_text(original_sums)
+            (record / 'data.txt').write_text('first payload\n')
+
+            def run_local_ssh(cmd, *, stdin=None, check=False, **kwargs):
+                if cmd and cmd[0] == 'ssh':
+                    remote_cmd = cmd[-1]
+                    return real_run(
+                        ['sh', '-c', remote_cmd],
+                        stdin=stdin, check=check, capture_output=True,
+                    )
+                return real_run(cmd, stdin=stdin, check=check, **kwargs)
+
+            with patch.object(archive_validation.subprocess, 'run', side_effect=run_local_ssh):
+                res = archive_validation.archive_record(record, '2026-12-01-atomic', dest=str(dest))
+
+            target = dest / '2026-12-01-atomic'
+            self.assertEqual(res['remote_dir'], str(target))
+            self.assertEqual((target / 'data.txt').read_text(), 'first payload\n')
+            self.assertEqual((target / 'SHA256SUMS').read_text(), original_sums)
+            self.assertTrue((target / archive_validation.MANIFEST_NAME).is_file())
+            self.assertEqual(list(dest.glob('.staging-*')), [])
+
+            # Mutate local payload and retry same name: must refuse and preserve target.
+            (record / 'data.txt').write_text('second payload\n')
+            with patch.object(archive_validation.subprocess, 'run', side_effect=run_local_ssh):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    archive_validation.archive_record(record, '2026-12-01-atomic', dest=str(dest))
+
+            self.assertEqual((target / 'data.txt').read_text(), 'first payload\n')
+            self.assertEqual(list(dest.glob('.staging-*')), [])
+
+    def test_corrupt_archive_cleans_staging_and_leaves_no_target(self):
+        real_run = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            dest = base / 'dest'
+            target = dest / '2026-12-01-corrupt'
+            buf = BytesIO()
+            with tarfile.open(fileobj=buf, mode='w') as tf:
+                bad_data = b'tampered\n'
+                info_d = tarfile.TarInfo('data.txt')
+                info_d.size = len(bad_data)
+                tf.addfile(info_d, BytesIO(bad_data))
+                bad_sums = ('0' * 64 + '  data.txt\n').encode('utf-8')
+                info_s = tarfile.TarInfo(archive_validation.MANIFEST_NAME)
+                info_s.size = len(bad_sums)
+                tf.addfile(info_s, BytesIO(bad_sums))
+            script = archive_validation._remote_install_script(str(target))
+            completed = real_run(['sh', '-c', script], input=buf.getvalue(), capture_output=True)
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertFalse(target.exists())
+            self.assertEqual(list(dest.glob('.staging-*')), [])
+
     def test_rejects_traversal_and_absolute_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'record'

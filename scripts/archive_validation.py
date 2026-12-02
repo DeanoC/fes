@@ -73,12 +73,48 @@ def format_pointer_markdown(name, host, dest, entries, manifest_sha256):
     return '\n'.join(lines)
 
 
+def _remote_install_script(remote_dir):
+    """Build a POSIX sh script that stages, verifies, and atomically installs remote_dir."""
+    parent = PurePosixPath(remote_dir).parent.as_posix()
+    q_parent = shlex.quote(parent)
+    q_target = shlex.quote(remote_dir)
+    q_manifest = shlex.quote(MANIFEST_NAME)
+    return '\n'.join([
+        'set -eu',
+        f'parent={q_parent}',
+        f'target={q_target}',
+        'mkdir -p "$parent"',
+        'if [ -e "$target" ]; then',
+        '  echo "archive already exists: $target" >&2',
+        '  exit 1',
+        'fi',
+        'staging=$(mktemp -d "$parent/.staging-XXXXXX")',
+        'cleanup() {',
+        '  if [ -n "${staging:-}" ] && [ -d "$staging" ]; then',
+        '    rm -rf "$staging"',
+        '  fi',
+        '}',
+        'trap cleanup EXIT INT TERM',
+        'tar -xf - -C "$staging"',
+        'if command -v sha256sum >/dev/null 2>&1; then',
+        f'  (cd "$staging" && sha256sum -c {q_manifest} >/dev/null)',
+        'else',
+        f'  (cd "$staging" && shasum -a 256 -c {q_manifest} >/dev/null)',
+        'fi',
+        'if [ -e "$target" ]; then',
+        '  echo "archive already exists: $target" >&2',
+        '  exit 1',
+        'fi',
+        'mv "$staging" "$target"',
+        'staging=""',
+    ])
+
+
 def _stream_archive(root, rel_files, sums_text, host, remote_dir):
-    """Stream record files plus a separate verification manifest to the remote host."""
+    """Stream record files plus a separate verification manifest and install atomically."""
     if MANIFEST_NAME in rel_files:
         raise ValueError(f'record directory must not already contain {MANIFEST_NAME}')
-    quoted_dir = shlex.quote(remote_dir)
-    subprocess.run(['ssh', '-o', 'BatchMode=yes', host, f'mkdir -p {quoted_dir}'], check=True)
+    install_script = _remote_install_script(remote_dir)
     with tempfile.TemporaryDirectory(prefix='fes-archive-') as staging:
         manifest_path = Path(staging) / MANIFEST_NAME
         manifest_path.write_text(sums_text, encoding='utf-8')
@@ -89,8 +125,7 @@ def _stream_archive(root, rel_files, sums_text, host, remote_dir):
         )
         try:
             subprocess.run(
-                ['ssh', '-o', 'BatchMode=yes', host,
-                 f'tar -xf - -C {quoted_dir} && cd {quoted_dir} && sha256sum -c {MANIFEST_NAME} >/dev/null'],
+                ['ssh', '-o', 'BatchMode=yes', host, install_script],
                 stdin=tar_proc.stdout,
                 check=True,
             )
