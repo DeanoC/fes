@@ -149,7 +149,7 @@ module pcp5_boot16 (
     wire loop_branch=op[7:2]==6'b111000;
     wire near_branch=op==8'hff && (field==2 || field==4);
     wire imm_push=op==8'h68 || op==8'h6a;
-    logic read_far_pointer, read_near_pointer, branch_call, transfer_mov;
+    logic read_far_pointer, read_near_pointer, branch_call, transfer_mov, read_selector;
     wire [15:0] push_offset=data_a[15:0]-(pref32 ? 16'd4 : 16'd2);
     wire wide = code32 ^ prefix;
     // 00..3D encode the operation in [5:3] and the direction/width in [2:0].
@@ -190,6 +190,8 @@ module pcp5_boot16 (
     wire direct16=addr_mr[7:6]==0 && addr_rm==6;
     wire simple_ea=!code32 && addr_mr[7:6]!=3 && addr_rm[2];
     wire store_selector=op==8'h8c && mr[7:6]!=3;
+    wire load_selector_mem=op==8'h8e && mr[7:6]!=3 && !cr0[0] && !code32;
+    wire selector_memory=store_selector || load_selector_mem;
     function automatic logic [15:0] selector_value(input logic [2:0] index);
         case (index)
             0: return es_sel; 1: return cs; 2: return ss_sel;
@@ -200,7 +202,7 @@ module pcp5_boot16 (
     wire mov_moffs=op[7:2]==6'b101000;
     // The direct scalar path already handles an unprefixed single base.
     // A second address register or a segment override uses the registered EA.
-    wire staged_mov=!code32 && !cr0[0] && (store_selector || (mov_moffs && has_seg) ||
+    wire staged_mov=!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
                     ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg)));
     wire [2:0] ea_reg=(addr_rm==4) ? 6 : (addr_rm==5) ? 7 : (addr_rm==6) ? 5 : 3;
     wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
@@ -360,10 +362,10 @@ module pcp5_boot16 (
                 supported=!code32 && !cr0[0] && (!wide || field==5);
                 length=length+1+5'(disp_len);
             end else if (staged_mov) begin
-                byte_mode=!op[0] && !store_selector;
+                byte_mode=!op[0] && !selector_memory;
                 length=length+(mov_moffs ? 5'd2 : 5'd1+5'(disp_len));
                 rhs=store_selector ? {16'd0,selector_value(field)} : source(data_a,byte_mode,!mov_moffs && field[2],wide);
-                if (store_selector) supported=field<=5;
+                if (selector_memory) supported=field<=5 && (!load_selector_mem || field!=1);
                 if (mov_imm) begin
                     supported=field==0;
                     length=length+(byte_mode ? 1 : wide ? 4 : 2); rhs=following_imm;
@@ -738,7 +740,9 @@ module pcp5_boot16 (
         end
         ALU_READ,MOV_MEM,DIV_READ: begin
             mem_valid=1; mem_addr=pending_addr; mem_be=mem_alu_byte ? 1 : mem_alu_wide ? 15 : 3;
-            if (phase==MOV_MEM) begin
+            if (phase==MOV_MEM && read_selector) begin
+                load_segment=1; wanted_segment=mem_alu_dest; wanted_selector=mem_rdata[15:0];
+            end else if (phase==MOV_MEM) begin
                 mem_write=!mem_alu_write; mem_wdata=mem_alu_operand;
                 reg_we=mem_alu_write; write_reg=reg_a;
                 write_data=merge(data_a,mem_rdata,mem_alu_byte,mem_alu_dest[2],mem_alu_wide);
@@ -921,7 +925,6 @@ module pcp5_boot16 (
                     // STI shadows only when it enables IF. Consecutive SS loads
                     // inhibit IRQs through the second load, as on a Pentium.
                     sti_shadow<=op==8'hfb && !eflags[9];
-                    ss_shadow<=load_segment && wanted_segment==2 && !ss_shadow;
                     hardware_interrupt<=0;
                     if (near_branch || far_mem) begin branch_call<=field==2 || field==3; pref32<=wide; end
                     if (op==8'h60 || op==8'h61) begin
@@ -938,9 +941,9 @@ module pcp5_boot16 (
                         target_ip<=source(data_a,0,0,wide); pending_ip<=n_ip; phase<=NEAR_TRANSFER;
                     end else if (memory_alu || far_mem || near_branch || staged_mov || lods || string_transfer || divide) begin
                         read_far_pointer<=far_mem; read_near_pointer<=near_branch;
-                        transfer_mov<=staged_mov; mem_rmw<=group_incdec || alu_store; mem_keep_carry<=group_incdec;
+                        transfer_mov<=staged_mov; read_selector<=load_selector_mem; mem_rmw<=group_incdec || alu_store; mem_keep_carry<=group_incdec;
                         if (far_mem && field==3) stack_cursor<=data_a[15:0];
-                        mem_alu_rm<=mov_moffs ? 6 : rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=(wide && !store_selector) || (string_transfer && rep_prefix && post_size); mem_alu_byte<=byte_mode;
+                        mem_alu_rm<=mov_moffs ? 6 : rm; mem_alu_direct<=direct16 || mov_moffs; mem_alu_wide<=(wide && !selector_memory) || (string_transfer && rep_prefix && post_size); mem_alu_byte<=byte_mode;
                         mem_alu_reverse<=register_from_memory; mem_alu_dest<=mov_moffs ? 0 : field;
                         mem_alu_op<=imm_test || binary_test ? 3'd4 : alu_op;
                         mem_alu_write<=staged_mov ? (mov_moffs ? !op[1] : op[1] && !mov_imm) :
@@ -993,14 +996,6 @@ module pcp5_boot16 (
                         if (write_cr0) cr0<=data_a;
                         if (far_jump) begin
                             cs<=wanted_selector; cs_base<={12'd0,wanted_selector,4'd0}; ip<=wanted_target;
-                        end else if (load_segment) begin
-                            case (wanted_segment)
-                                0: begin es_sel<=wanted_selector; es_base<={12'd0,wanted_selector,4'd0}; end
-                                2: begin ss_sel<=wanted_selector; ss_base<={12'd0,wanted_selector,4'd0}; end
-                                4: fs_sel<=wanted_selector;
-                                5: gs_sel<=wanted_selector;
-                                default: begin ds_sel<=wanted_selector; ds_base<={12'd0,wanted_selector,4'd0}; end
-                            endcase
                         end
                     end
                 end
@@ -1142,6 +1137,17 @@ module pcp5_boot16 (
                 end
                 default: ;
             endcase
+            if ((phase==RUN && !load_selector_mem) || (phase==MOV_MEM && read_selector))
+                ss_shadow<=load_segment && wanted_segment==2 && !ss_shadow;
+            if (load_segment && !cr0[0] && !far_jump) begin
+                case (wanted_segment)
+                    0: begin es_sel<=wanted_selector; es_base<={12'd0,wanted_selector,4'd0}; end
+                    2: begin ss_sel<=wanted_selector; ss_base<={12'd0,wanted_selector,4'd0}; end
+                    4: fs_sel<=wanted_selector;
+                    5: gs_sel<=wanted_selector;
+                    default: begin ds_sel<=wanted_selector; ds_base<={12'd0,wanted_selector,4'd0}; end
+                endcase
+            end
             if (apply_desc) begin
                 phase<=RUN; retired<=1; ip<=pending_ip;
                 case (segment)
