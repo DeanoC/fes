@@ -1,7 +1,9 @@
 """Unit tests for scripts/sim_jobs.py."""
 from __future__ import annotations
 
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -106,7 +108,10 @@ class SimJobsTests(unittest.TestCase):
         self.assertIn("ci_verilator.sh", script)
         self.assertIn("xargs -P 4", script)
         self.assertIn("worktree add -q --detach", script)
-        check = subprocess.run(["bash", "-n", "-s"], input=script, text=True, capture_output=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            script_path = Path(tmp) / "remote.sh"
+            script_path.write_text(script, encoding="utf-8")
+            check = subprocess.run(["bash", "-n", str(script_path)], text=True, capture_output=True)
         self.assertEqual(check.returncode, 0, check.stderr)
 
 
