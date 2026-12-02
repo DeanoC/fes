@@ -8,7 +8,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import verilator_config as lint
+try:  # Imports work both as ``scripts.sim_fes_pcxt`` and as a CLI script.
+    from . import verilator_config as lint
+except ImportError:
+    import verilator_config as lint
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (

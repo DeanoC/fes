@@ -16,15 +16,21 @@ RULE = re.compile(r'^\s*lint_(?:off|on)\s+-rule\s+(\w+)')
 @functools.lru_cache(maxsize=None)
 def knows(verilator: str, rule: str) -> bool:
     """Whether this Verilator recognizes the lint rule."""
-    result = subprocess.run([verilator, f'-Wno-{rule}', '--version'], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, timeout=30, check=False)
+    try:
+        result = subprocess.run([verilator, f'-Wno-{rule}', '--version'], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=30, check=False)
+    except OSError:  # No such Verilator: the run that uses it reports that.
+        return True
     return result.returncode == 0
 
 
 def config(verilator: str, path: Path, build: Path) -> str:
     """The configuration file to pass: path itself, or its copy in build
-    without the controls of rules this Verilator would reject."""
+    without the controls of rules this Verilator would reject. Building a
+    command line must not need the file or the Verilator to exist."""
     path = Path(path)
+    if not path.is_file():  # Verilator reports a missing file itself.
+        return str(path)
     lines = path.read_text().splitlines(keepends=True)
     kept = [line for line in lines if not (match := RULE.match(line)) or knows(verilator, match.group(1))]
     if kept == lines:
