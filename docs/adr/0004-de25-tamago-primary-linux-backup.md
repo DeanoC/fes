@@ -6,7 +6,7 @@
 
 ## Context
 
-DE25-Nano currently supports two OS execution paths in parallel: an embedded Yocto Linux image (`platform/` + Kit D25) and a bare-metal TamaGo Go unikernel (`platform/embedded/tamago/`). Carrying full dual-OS parity across networking, USB HID, storage, bitstream admission, and Kit HIL multiplies maintenance and verification cost.
+DE25-Nano currently supports two OS execution paths in parallel: an embedded Buildroot Linux image (`platform/` + Kit D25) and a bare-metal TamaGo Go unikernel (`platform/embedded/tamago/`). Carrying full dual-OS parity across networking, USB HID, storage, bitstream admission, and Kit HIL multiplies maintenance and verification cost.
 
 ## Decision
 
