@@ -37,7 +37,7 @@ module pcp5_cached_exec (
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
         .insn_bytes(window_bytes),.insn_count(window_count),.fetch_required(),
         .pc,.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
-        .mem_be(data_be),.mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
+        .mem_be(data_be),.mem_span(),.mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
         .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
     );

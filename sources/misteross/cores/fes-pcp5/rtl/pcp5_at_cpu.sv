@@ -42,7 +42,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     logic [4:0] count, fetch_required;
     logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_ready, exec_stopped;
     logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
-    logic [3:0] cpu_be;
+    logic [3:0] cpu_be, cpu_span;
     logic [1:0] exec_reason;
     logic boundary, cpu_inflight, protected_irq_enable, access_wait, irq_shadow, interrupt_stop, inta_pending;
     // Capture a level at a free architectural boundary. Once acknowledged by
@@ -74,7 +74,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     pcp5_system_exec engine (
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.insn_bytes(bytes),
         .insn_count(interrupt_stop || irq_boundary || inta_pending ? 5'd0 : count),.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
-        .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.fetch_required,
+        .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_rdata(cpu_rdata),
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.protected_irq_enable,.last_vector,
@@ -86,7 +86,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
         .paging(cr0[31]),.tlb_flush(1'b0),.fetch_user(cs[1:0]==3),.data_user(cs[1:0]==3),
         .write_protect(cr0[16]),.page_size_extensions(1'b0),.directory(20'd0),.fetch_required,
         .fetch_page_fault,.cpu_fault,.fault_linear(),.fault_code(),
-        .fetch_mmio,.cpu_valid,.cpu_write,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_ready,.cpu_rdata,
+        .fetch_mmio,.cpu_valid,.cpu_write,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata

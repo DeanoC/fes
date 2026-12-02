@@ -70,7 +70,7 @@ class Comparison {
     Vpcp5_exec d;
     unsigned cases = 0, faults = 0, underflow = 0, overflow = 0, invalid = 0, increment = 0;
     unsigned raised_sf = 0, forwarded_stores = 0, sticky_cases = 0;
-    unsigned wide_loads = 0, wide_faults = 0, rounded = 0;
+    unsigned wide_loads = 0, wide_faults = 0, rounded = 0, extended_stores = 0;
 
     Comparison() {
         require(ref->name() == "bochs-level5-pentium", "wrong oracle model");
@@ -122,6 +122,51 @@ class Comparison {
         require(d.retire_count == 1 && !d.stopped, "RTL setup");
         present(d, {});
         tick(d);
+    }
+
+    void extended_store(X87Register source, bool empty, bool fail_upper = false) {
+        prepare(0x037f);
+        if (!empty) {
+            both({0xd9,0xe8});
+            auto &v = d.rootp->pcp5_exec__DOT__floats__DOT__regs[7];
+            v[0] = uint32_t(source.significand);
+            v[1] = uint32_t(source.significand >> 32);
+            v[2] = source.sign_exponent;
+            ref->set_x87_register(7, source);
+            tick(d);
+        }
+        constexpr uint16_t address=0x4ffd;
+        const Bytes store = {0xdb,0x3d,uint8_t(address),uint8_t(address>>8),0,0};
+        const auto initial_status = d.fp_status;
+        const auto pc = d.pc;
+        uint32_t value[3];
+        present(d,store);
+        for (unsigned i=0;i<3;i++) {
+            d.mem_ready=0;
+            tick(d);
+            require(d.mem_valid && d.mem_write && d.mem_addr==address+4*i && d.mem_be==(i==2?3:15) &&
+                    d.mem_span==(i==0?8:0) && !d.retire_count && d.fp_status==initial_status &&
+                    bool(d.fp_st0_valid)==!empty && d.pc==pc, "extended store port");
+            value[i]=d.mem_wdata;
+            d.mem_ready=1;
+            d.mem_fault=fail_upper && i==2;
+            tick(d);
+            if (i<2) present(d,{});
+        }
+        if (fail_upper) {
+            require(d.stopped && d.stop_reason==2 && !d.retire_count && d.pc==pc && d.fp_status==initial_status &&
+                    bool(d.fp_st0_valid)==!empty, "upper-word fault retired or popped the x87 store");
+            return;
+        }
+        require(d.retire_count==1 && !d.stopped && d.pc==pc+store.size(), "extended store retirement");
+        present(d,{});
+        tick(d);
+        const auto event = step(store);
+        auto state = ref->x87_state();
+        require(event.retired && event.events.empty() &&
+                std::memcmp(&mem.ram.data()[address],value,10)==0 && d.fp_status==state.status,
+                "extended store differs from Pentium");
+        ++extended_stores;
     }
 
     void round_to_integer(X87Register source, unsigned cw, bool empty = false) {
@@ -399,6 +444,11 @@ int main() try {
                 for (auto sign : {0,0x8000})
                     test.round_to_integer({sig,uint16_t(exponent|sign)},cw);
     }
+    test.extended_store({0,0},true);
+    test.extended_store({0x8000000000000000ull,0x3fff},false,true);
+    for (auto exponent : exponents)
+        for (auto sig : mantissas)
+            test.extended_store({sig,exponent},false);
     require(test.underflow && test.overflow && test.increment && test.invalid && test.raised_sf &&
                 test.faults,
             "missing flag or fault coverage");
@@ -407,7 +457,7 @@ int main() try {
               << ",\"invalid\":" << test.invalid << ",\"stack_faults\":" << test.raised_sf
               << ",\"c1_set\":" << test.increment << ",\"prior_sticky\":" << test.sticky_cases
               << ",\"forwarded_stores\":" << test.forwarded_stores
-              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << "}\n";
+              << ",\"wide_operands\":" << test.wide_loads << ",\"wide_faults\":" << test.wide_faults << ",\"rounded_integers\":" << test.rounded << ",\"extended_stores\":" << test.extended_stores << "}\n";
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

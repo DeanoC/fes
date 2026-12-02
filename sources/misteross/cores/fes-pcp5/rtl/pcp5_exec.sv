@@ -17,7 +17,7 @@ module pcp5_exec (
     output logic [31:0] pc,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
-    output logic [3:0] mem_be,
+    output logic [3:0] mem_be, mem_span,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     output logic stopped,
@@ -55,6 +55,7 @@ module pcp5_exec (
                       + (has_sib && sib[5:3] != 4 ? index_value << sib[7:6] : 32'd0);
     logic uv_stopped, uv_mem_valid, uv_mem_write, supported, ready, fp_write;
     logic [31:0] uv_addr, uv_data, fp_data;
+    logic [47:0] fp_upper_data;
     logic [3:0] uv_be, fp_be;
     logic [1:0] fp_extra_words;
     logic [31:0] fp_low, fp_middle;
@@ -81,7 +82,12 @@ module pcp5_exec (
     assign mem_valid = fp_head ? fp_request && fp_be != 0 : uv_mem_valid;
     assign mem_write = fp_head ? fp_write : uv_mem_write;
     assign mem_addr = fp_head ? (wide_operand_active ? fp_latched_address + {28'd0,fp_word,2'd0} : addr) : uv_addr;
-    assign mem_wdata = fp_head ? fp_data : uv_data;
+    assign mem_wdata = !fp_head ? uv_data :
+                       fp_word == 2 ? {16'd0,fp_upper_data[47:32]} :
+                       fp_word == 1 ? fp_upper_data[31:0] : fp_data;
+    // The lower qword of m80real must pass both page checks before its
+    // first write. The upper word is a separate architectural transfer.
+    assign mem_span = fp_head && fp_write && fp_extra_words != 0 && fp_word == 0 ? 4'd8 : 4'd0;
     assign mem_be = fp_head ? (fp_word == 2 ? 4'h3 : fp_be) : uv_be;
     assign retire_count = fp_retired ? 2'd1 : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
@@ -126,7 +132,7 @@ module pcp5_exec (
     pcp5_fp floats (
         .clk, .reset, .opcode, .modrm, .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
         .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
-        .mem_wdata(fp_data), .status(fp_status), .control_word(fp_control),
+        .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)
     );
 endmodule

@@ -20,7 +20,9 @@ module pcp5_at_memory #(
     output logic fetch_mmio,
     input logic cpu_valid, cpu_write,
     input logic [31:0] cpu_addr, cpu_wdata,
-    input logic [3:0] cpu_be,
+    // A nonzero span translates the complete access before the first
+    // physical beat, even though its write data arrives one dword at a time.
+    input logic [3:0] cpu_be, cpu_span,
     output logic cpu_ready,
     output logic [31:0] cpu_rdata,
     input logic dma_valid, dma_write,
@@ -63,7 +65,7 @@ module pcp5_at_memory #(
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write;
     logic [31:0] request_addr, request_data;
-    logic [3:0] request_be;
+    logic [3:0] request_be, request_span;
     wire [1:0][31:0] data_linear = {{request_addr[31:12]+20'd1,12'd0},request_addr};
     wire [31:0] operand_address = paging ? request_addr : cpu_addr;
     wire [31:0] operand_data = paging ? request_data : cpu_wdata;
@@ -80,6 +82,7 @@ module pcp5_at_memory #(
             request_addr <= cpu_addr;
             request_data <= cpu_wdata;
             request_be <= cpu_be;
+            request_span <= cpu_span;
         end
     end
     logic [1:0][31:0] fetch_phys, data_phys;
@@ -111,8 +114,9 @@ module pcp5_at_memory #(
     wire [12:0] operand_end = {1'b0,operand_address[11:0]} + {11'd0,last_byte};
     wire crosses_page = operand_end[12];
     wire first_denied = data_denied[0];
-    wire [12:0] request_end = {1'b0,request_addr[11:0]} +
-                               (request_be[2] ? 13'd3 : request_be[1] ? 13'd1 : 13'd0);
+    wire [3:0] request_last = request_span!=0 ? request_span-1'b1 :
+                              request_be[2] ? 4'd3 : request_be[1] ? 4'd1 : 4'd0;
+    wire [12:0] request_end = {1'b0,request_addr[11:0]} + {9'd0,request_last};
     wire second_denied = !first_denied && request_end[12] && data_denied[1];
     wire lookup_denied = first_denied || second_denied;
     wire checked_operand = !paging || (data_hit[0] && (!request_end[12] || data_hit[1]) && !lookup_denied);

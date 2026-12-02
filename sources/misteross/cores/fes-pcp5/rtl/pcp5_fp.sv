@@ -13,6 +13,7 @@ module pcp5_fp (
     output logic [1:0] mem_extra_words,
     output logic mem_store,
     output logic [31:0] mem_wdata,
+    output logic [47:0] mem_upper_wdata,
     output logic [15:0] status, control_word,
     output logic [79:0] st0,
     output logic st0_valid
@@ -20,7 +21,7 @@ module pcp5_fp (
     import fes_x87_pkg::*;
     typedef enum logic [3:0] {
         INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
-        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL32, STORE_REGISTER, ROUND_INTEGER
+        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL32, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80
     } action_t;
     action_t action;
     op_t operation;
@@ -112,6 +113,7 @@ module pcp5_fp (
                 if (!memory && modrm == 8'he2) action = CLEAR_FLAGS;
                 if (memory && modrm[5:3] == 0) begin action = LOAD; format = INT32; end
                 if (memory && modrm[5:3] == 5) begin action = LOAD; format = REAL80; end
+                if (memory && modrm[5:3] == 7) begin action = STORE_REAL80; format = REAL80; pop = 1; end
                 if (memory && (modrm[5:3] == 2 || modrm[5:3] == 3)) begin
                     action = STORE_INT;
                     pop = modrm[3];
@@ -340,6 +342,8 @@ module pcp5_fp (
 
     wire empty_copy = action == STORE_REGISTER && !valid[src0];
     wire empty_compare = compare_op && !memory && (!valid[src0] || !valid[srci]);
+    wire [79:0] raw_store = valid[src0] ? arg0 : 80'hffffc000000000000000;
+    wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
     always_comb begin
         supported = action != INVALID;
         ready = count < 8;
@@ -347,6 +351,7 @@ module pcp5_fp (
         mem_extra_words = format == REAL80 ? 2'd2 : (format == REAL64 || format == INT64) ? 2'd1 : 2'd0;
         mem_store = 0;
         mem_wdata = 0;
+        mem_upper_wdata = 0;
         case (action)
             LOAD: begin
                 supported = !valid[push_reg] && (!load_copy || valid[srci]) && (&control_word[5:0]);
@@ -367,6 +372,14 @@ module pcp5_fp (
                 mem_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = action == STORE_REAL32 ? real32_result : int_result;
+            end
+            STORE_REAL80: begin
+                supported = &control_word[5:0];
+                ready &= empty_extended_store || available(src0);
+                mem_be = 4'hf;
+                mem_store = 1;
+                mem_wdata = raw_store[31:0];
+                mem_upper_wdata = raw_store[79:32];
             end
             STORE_REGISTER: begin
                 supported = &control_word[5:0];
@@ -433,12 +446,12 @@ module pcp5_fp (
                 done[tail] <= action != ARITH || empty_compare;
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 if (empty_compare) cc[tail] <= 3'b111;
-                flags[tail] <= empty_compare || empty_copy ? 7'h41 : action == STORE_REAL32 ? real32_flags :
+                flags[tail] <= empty_compare || empty_copy || empty_extended_store ? 7'h41 : action == STORE_REAL32 ? real32_flags :
                                action == ROUND_INTEGER ? integral_flags :
                                {1'b0, action == STORE_INT ? int_flags :
                                       action == LOAD && memory ? operand_flags : 6'b0};
                 writes_cc[tail] <= compare_op;
-                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL32,STORE_REGISTER,ROUND_INTEGER};
+                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL32,STORE_REGISTER,ROUND_INTEGER,STORE_REAL80};
                 increments[tail] <= action == STORE_REAL32 ? real32_increment :
                                     action == ROUND_INTEGER ? integral_up : action == STORE_INT && int_increment;
                 writes_value[tail] <= action == ARITH && !compare_op;

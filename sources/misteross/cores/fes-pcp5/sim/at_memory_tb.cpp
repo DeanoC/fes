@@ -69,10 +69,10 @@ struct Machine {
         rtl.clk=1; rtl.eval();
         ++clock;
     }
-    uint32_t transfer(uint32_t a, unsigned be, bool write=false, uint32_t v=0, bool dma=false) {
+    uint32_t transfer(uint32_t a, unsigned be, bool write=false, uint32_t v=0, bool dma=false, unsigned span=0) {
         rtl.cpu_valid = !dma; rtl.dma_valid = dma;
         rtl.dma_addr = a; rtl.dma_write = write; rtl.dma_wdata = v;
-        rtl.cpu_addr = a; rtl.cpu_write = write; rtl.cpu_wdata = v; rtl.cpu_be = be;
+        rtl.cpu_addr = a; rtl.cpu_write = write; rtl.cpu_wdata = v; rtl.cpu_be = be; rtl.cpu_span = span;
         for (unsigned i = 0; i != 200; ++i) {
             step();
             if (dma ? dma_done : cpu_done) {
@@ -145,6 +145,9 @@ static void paging() {
     check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==6 &&
           m.mem[0x7ffe]==0xf0 && m.mem[0x7fff]==0xde && m.mem[0x9000]==0xbc,
           "second-page fault changed data or lost CR2/error-code information");
+    m.transfer(0x10000ffc,15,true,0xdeadbeef,false,8);
+    check(m.cpu_faulted && m.mem[0x7ffc]==0 && m.mem[0x7ffd]==0 && m.mem[0x7ffe]==0xf0,
+          "qword preflight allowed the first dword to modify RAM");
     m.rtl.pc=0x10000ffc;
     for (unsigned i=0;i<60;i++) {
         m.step();

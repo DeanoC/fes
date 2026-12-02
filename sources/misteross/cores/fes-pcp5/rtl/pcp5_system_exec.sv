@@ -14,7 +14,7 @@ module pcp5_system_exec (
     output logic [4:0] fetch_required,
     output logic mem_valid, mem_write, mem_lock,
     output logic [31:0] mem_addr, mem_wdata,
-    output logic [3:0] mem_be,
+    output logic [3:0] mem_be, mem_span,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     output logic io_valid, io_write,
@@ -38,7 +38,8 @@ module pcp5_system_exec (
     logic [31:0] write_data, write_flags, operand_a, operand_b;
     logic flat_mem, flat_store, boot_mem, boot_store;
     logic [31:0] flat_addr, boot_addr, flat_wdata, boot_wdata;
-    logic [3:0] flat_be, boot_be;
+    logic [3:0] flat_be, flat_span, boot_be;
+    assign mem_span = flat_active ? flat_span : 4'd0;
     logic boot_shadow, flat_shadow, flat_stopped;
     // Keep decode and address generation in U/V. A system instruction the
     // scalar sequencer implements may reclaim the shared register file after
@@ -123,7 +124,7 @@ module pcp5_system_exec (
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes,.insn_count,.fetch_required(flat_need),.pc(flat_fetch),
-        .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),
+        .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
         .mem_ready,.mem_fault,.mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
         .fp_status(),.fp_control()
