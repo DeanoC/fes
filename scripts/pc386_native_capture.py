@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Save a native pc386 FVC1 frame as PNG or a timestamp-paced clip as FFV1."""
+
+import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+
+
+HEADER = struct.Struct("<4sHHQQ")
+NS = 1_000_000_000
+AUDIO_RATE = 48_000
+AUDIO_BLOCK = 256
+
+
+@dataclass
+class Frame:
+    width: int
+    height: int
+    sequence: int
+    pts_ns: int
+    bgrx: bytes
+
+
+class PcmTrack:
+    def __init__(self, spool, max_seconds):
+        self.spool = spool
+        self.max_seconds = max_seconds
+        self.first_pts = None
+        self.last_pts = None
+        self.last_sequence = None
+        self.samples = 0
+
+    def append(self, sequence, pts_ns, data):
+        if self.first_pts is None:
+            self.first_pts = pts_ns
+        elif sequence != self.last_sequence + 1 or pts_ns <= self.last_pts:
+            raise ValueError("audio block sequence gap or non-increasing timestamp")
+        elapsed = pts_ns - self.first_pts
+        if elapsed > self.max_seconds * NS:
+            raise ValueError("audio timestamp span exceeds --max-seconds")
+        index = (elapsed * AUDIO_RATE + NS // 2) // NS
+        if abs(index - self.samples) > 1:
+            raise ValueError("audio block timestamp disagrees with the 48 kHz sample timeline")
+        self.spool.write(data)
+        self.samples += AUDIO_BLOCK
+        self.last_sequence = sequence
+        self.last_pts = pts_ns
+
+    def mux(self, video, destination, summary):
+        if self.first_pts is None:
+            raise ValueError("--audio requires FAC1 audio blocks")
+        total = (summary["output_frames"] * AUDIO_RATE + summary["fps"] // 2) // summary["fps"]
+        offset = ((self.first_pts - summary["first_pts_ns"]) * AUDIO_RATE + NS // 2) // NS
+        leading_silence = max(0, offset)
+        skip = max(0, -offset)
+        use = min(self.samples - skip, total - leading_silence)
+        if use <= 0:
+            raise ValueError("audio and video timelines do not overlap")
+        aligned = destination.with_name("aligned.s16le")
+        with aligned.open("wb") as track:
+            # Size a zero-filled track, then overlay the overlapping real samples.
+            track.truncate(total * 2)
+            track.seek(leading_silence * 2)
+            self.spool.seek(skip * 2)
+            remaining = use * 2
+            while remaining:
+                chunk = self.spool.read(min(remaining, 65536))
+                if not chunk:
+                    raise ValueError("incomplete audio spool")
+                track.write(chunk)
+                remaining -= len(chunk)
+        command = [
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", video,
+            "-f", "s16le", "-ar", str(AUDIO_RATE), "-ac", "1", "-i", aligned,
+            "-map", "0:v:0", "-c:v", "copy", "-map", "1:a:0", "-c:a", "pcm_s16le", destination,
+        ]
+        if subprocess.run(command).returncode:
+            raise ValueError("FFmpeg could not mux native audio and video")
+        summary.update(audio_blocks=self.samples // AUDIO_BLOCK, audio_first_pts_ns=self.first_pts,
+                       audio_output_samples=total, audio_source_samples_used=use,
+                       audio_leading_silence=leading_silence, audio_trailing_silence=total - use - leading_silence)
+
+
+def frames(stream, audio):
+    while header := stream.read(HEADER.size):
+        if len(header) != HEADER.size:
+            raise ValueError("truncated FVC1 frame header")
+        magic, width, height, sequence, pts_ns = HEADER.unpack(header)
+        if magic == b"FAC1":
+            if audio is None:
+                raise ValueError("FAC1 audio requires record --audio")
+            if width != AUDIO_BLOCK or height != 0 or sequence == 0:
+                raise ValueError("invalid FAC1 sample count, reserved field or sequence")
+            data = stream.read(AUDIO_BLOCK * 2)
+            if len(data) != AUDIO_BLOCK * 2:
+                raise ValueError("truncated FAC1 PCM payload")
+            audio.append(sequence, pts_ns, data)
+            continue
+        if magic != b"FVC1" or not (1 <= width <= 800 and 1 <= height <= 600):
+            raise ValueError("invalid FVC1 magic or geometry")
+        size = width * height * 4
+        pixels = stream.read(size)
+        if len(pixels) != size:
+            raise ValueError("truncated FVC1 BGRX payload")
+        yield Frame(width, height, sequence, pts_ns, pixels)
+
+
+@contextmanager
+def pipe(command, *, writing):
+    options = {"stdin": subprocess.PIPE} if writing else {"stdout": subprocess.PIPE}
+    process = subprocess.Popen(command, **options)
+    stream = process.stdin if writing else process.stdout
+    try:
+        yield stream
+        stream.close()
+        status = process.wait()
+        if status:
+            raise ValueError(f"{command[0]} exited with status {status}")
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        if not stream.closed:
+            stream.close()
+
+
+@contextmanager
+def input_stream(args):
+    if args.source is not None:
+        if not args.source:
+            raise ValueError("--source requires a command")
+        with pipe(args.source, writing=False) as stream:
+            yield stream
+    elif args.input:
+        with args.input.open("rb") as stream:
+            yield stream
+    else:
+        yield sys.stdin.buffer
+
+
+def encode_video(args, records, destination):
+    first = next(records, None)
+    if first is None:
+        raise ValueError("source supplied no native frames")
+    command = [
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "rawvideo",
+        "-pix_fmt", "bgr0", "-video_size", f"{first.width}x{first.height}",
+        "-framerate", str(args.fps), "-i", "pipe:0", "-an",
+    ]
+    if args.action == "screenshot":
+        if next(records, None) is not None:
+            raise ValueError("screenshot requires a single source frame (use --single)")
+        command.extend(["-frames:v", "1", "-c:v", "png", "-pix_fmt", "rgb24", "-f", "image2"])
+        with pipe([*command, destination], writing=True) as encoder:
+            encoder.write(first.bgrx)
+        return {"width": first.width, "height": first.height,
+                "sequence": first.sequence, "pts_ns": first.pts_ns}
+
+    # Keep the captured pixels. VGA's 4:3 display is described by sample aspect.
+    command.extend(["-vf", f"setsar=ratio={4 * first.height}/{3 * first.width}:max=65535",
+                    "-c:v", "ffv1", "-pix_fmt", "bgr0", "-f", "matroska"])
+    with pipe([*command, destination], writing=True) as encoder:
+        source_count = 1
+        skipped_sequence = 0
+        unused = 0
+        repeated = 0
+        output_count = 0
+        current = first
+        for incoming in records:
+            if (incoming.width, incoming.height) != (first.width, first.height):
+                raise ValueError("native geometry changed during recording")
+            if incoming.sequence <= current.sequence or incoming.pts_ns <= current.pts_ns:
+                raise ValueError("non-increasing frame sequence or timestamp")
+            elapsed_ns = incoming.pts_ns - first.pts_ns
+            if elapsed_ns > args.max_seconds * NS:
+                raise ValueError("source timestamp span exceeds --max-seconds")
+            # Present the latest available source frame at each output tick.
+            # An input exactly on a tick takes effect on that tick.
+            end_tick = (elapsed_ns * args.fps + NS - 1) // NS
+            copies = end_tick - output_count
+            for _ in range(copies):
+                encoder.write(current.bgrx)
+            unused += int(copies == 0)
+            repeated += max(0, copies - 1)
+            output_count = end_tick
+            skipped_sequence += incoming.sequence - current.sequence - 1
+            source_count += 1
+            current = incoming
+        # End on the last acquired frame. Its final display duration is one tick.
+        encoder.write(current.bgrx)
+    return {"width": first.width, "height": first.height, "fps": args.fps,
+            "first_pts_ns": first.pts_ns, "last_pts_ns": current.pts_ns,
+            "source_frames": source_count, "sequence_gaps": skipped_sequence,
+            "cfr_dropped": unused, "cfr_repeated": repeated, "output_frames": output_count + 1}
+
+
+def positive_int(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be positive")
+    return number
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["screenshot", "record"])
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--fps", type=positive_int, default=60,
+                        help="recording output rate (default 60)")
+    parser.add_argument("--audio", action="store_true",
+                        help="require and mux 48 kHz mono FAC1 audio for a recording")
+    parser.add_argument("--max-seconds", type=positive_int, default=60,
+                        help="maximum source timestamp span (default 60 seconds)")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--input", type=Path, help="saved FVC1 stream (default stdin)")
+    source.add_argument("--source", nargs=argparse.REMAINDER,
+                        help="run this producer, e.g. ssh KIT HELPER --single (place last)")
+    args = parser.parse_args()
+    if args.fps > 240:
+        parser.error("--fps must be at most 240")
+    if args.audio and args.action != "record":
+        parser.error("--audio requires record")
+
+    def timed_out(_signum, _frame):
+        raise TimeoutError("capture timed out waiting for the source or encoder")
+
+    signal.signal(signal.SIGALRM, timed_out)
+    signal.alarm(args.max_seconds + 30)
+    try:
+        with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
+            output = Path(directory) / ("frame.png" if args.action == "screenshot" else "clip.mkv")
+            with input_stream(args) as stream, tempfile.TemporaryFile(dir=directory) as spool:
+                audio = PcmTrack(spool, args.max_seconds) if args.audio else None
+                video = output.with_name("video.mkv") if audio else output
+                summary = encode_video(args, frames(stream, audio), video)
+                if audio:
+                    audio.mux(video, output, summary)
+            os.replace(output, args.output)
+        print(json.dumps(summary))
+    except (ValueError, OSError) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
+    finally:
+        signal.alarm(0)
+
+
+if __name__ == "__main__":
+    main()

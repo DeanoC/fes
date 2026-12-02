@@ -346,6 +346,43 @@ as wires would; the machine top level will instantiate both.
   blink (attribute bit 3 in graphics modes), cursor skew, display enable skew,
   9-dot 256-colour modes.
 
+### Native capture on DE10
+
+The DE10 pc386 producer publishes capture metadata for its existing VGA buffers
+and a separate 48 kHz mono PCM ring. These are diagnostic interfaces for a
+running, leased pc386 session. The native capture excludes the VGA overscan
+border, the 720p scaler and the launcher overlay. The FPGA keeps driving HDMI
+through the local presenter and mixer while the HPS reads the native streams.
+
+Use the FES DE10 SDK to build the standalone reader from the repository root.
+Run the reader as a temporary diagnostic binary under the kit's existing lease,
+after loading the matching package through the agent. Its read-only noncached
+mapping covers the reserved capture ranges. Remove the diagnostic binary and
+stop the session before releasing the kit.
+
+```sh
+"$DE10_SDK/bin/arm-linux-gcc" -std=c11 -O2 -static \
+  scripts/pc386_native_capture_reader.c -o pc386_native_capture_reader
+
+python3 scripts/pc386_native_capture.py screenshot vga.png \
+  --source ssh KIT /tmp/pc386_native_capture_reader --single
+
+python3 scripts/pc386_native_capture.py record game.mkv --fps 70 --audio \
+  --source ssh KIT /tmp/pc386_native_capture_reader --seconds 10 --audio
+```
+
+The host needs FFmpeg. Use the actual fixed guest rate for `--fps` (typically
+70 for DOS VGA and 60 for 800×600). Screenshots preserve the active pixel grid.
+FFV1 recordings keep those pixels and tag a 4:3 display aspect. The host uses
+FPGA timestamps to pace frames and reports sequence gaps and repeated output
+frames. The PCM samples in the Matroska clip share the video clock;
+the host reports any silence it adds at the clip boundaries. Start a new clip
+after a VGA mode change. The reader can cap its sampling rate with `--fps` when
+the HPS or link cannot sustain the guest rate. Higher resolutions can saturate
+the raw transport even on gigabit Ethernet. Use an HDMI grabber for testing the
+physical output, effects and overlay. See the [DDR capture layout and ordering
+rules](../../docs/pc386-machine-design.md#native-capture-diagnostics).
+
 ## M5 system
 
 `fes.pc386` is a format-2 `fes.computer` 1.1 development package: fixed 720p60
