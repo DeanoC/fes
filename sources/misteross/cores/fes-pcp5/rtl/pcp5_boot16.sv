@@ -7,6 +7,8 @@
 module pcp5_boot16 (
     input wire clk, reset, irq_enter,
     input wire [7:0] irq_vector,
+    input wire reclaim, reclaim_shadow,
+    input wire [31:0] reclaim_ip,
     output wire irq_shadow,
     output logic [7:0] last_vector,
     output wire [31:0] fetch_addr,
@@ -48,7 +50,7 @@ module pcp5_boot16 (
     assign boundary=(phase==RUN || phase==STRING_BOUNDARY) && !stopped && !handoff;
     logic [31:0] cs_base, es_base, ds_base, ss_base, gdt_base;
     logic [15:0] gdt_limit, es_sel, ds_sel, ss_sel, fs_sel, gs_sel;
-    logic code32, ds_flat, es_flat, ss_flat;
+    logic code32, ds_flat, es_flat, ss_flat, reclaimed;
     logic [31:0] pending_ip, pending_addr, saved, target_ip, compare_source;
     logic [15:0] selector;
     logic [2:0] segment;   // ordinary x86 segment register encoding, 1 for far JMP
@@ -952,10 +954,19 @@ module pcp5_boot16 (
         if (reset) begin
             hardware_interrupt<=0; sti_shadow<=0; ss_shadow<=0; last_vector<=0;
             phase<=RESET_DX; ip<=32'hfff0; cs<=16'hf000; cs_base<=32'hffff0000;
-            cr0<=32'h60000010; code32<=0; stopped<=0; stop_reason<=0; handoff<=0;
+            cr0<=32'h60000010; code32<=0; stopped<=0; stop_reason<=0; handoff<=0; reclaimed<=0;
             es_sel<=0; ds_sel<=0; ss_sel<=0; fs_sel<=0; gs_sel<=0; es_base<=0; ds_base<=0; ss_base<=0; gdt_base<=0; gdt_limit<=0;
             ds_flat<=0; es_flat<=0; ss_flat<=0;
             pending_ip<=0; pending_addr<=0; saved<=0; target_ip<=0; selector<=0; segment<=0; pref32<=0;
+        end else if (reclaim) begin
+            // The fast path stopped on the system instruction itself. The
+            // scalar sequencer still owns its descriptor caches and mode.
+            ip<=reclaim_ip;
+            sti_shadow<=0; ss_shadow<=reclaim_shadow;
+            handoff<=0; reclaimed<=1;
+        end else if (reclaimed && retired && boundary && cr0[0] && !cr0[31] &&
+                     code32 && ds_flat && es_flat && ss_flat) begin
+            handoff<=1; reclaimed<=0;
         end else if (irq_enter && boundary && !cr0[0]) begin
             pending_ip<=ip; int_vector<=irq_vector; hardware_interrupt<=1; phase<=IRQ_STACK;
         end else if (valid && (!supported || memory_fault || range_error)) begin
@@ -1212,7 +1223,9 @@ module pcp5_boot16 (
                     default: ;
                 endcase
                 if ((code32 || segment==1) && (es_flat || segment==0) &&
-                    (ss_flat || segment==2) && (ds_flat || segment==3)) handoff<=1;
+                    (ss_flat || segment==2) && (ds_flat || segment==3)) begin
+                    handoff<=1; reclaimed<=0;
+                end
             end
         end
     end

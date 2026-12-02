@@ -204,6 +204,31 @@ void flat_irq() {
     }
 }
 
+void flat_system_reentry(unsigned padding) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbb,0x71,0,0,0}); // MOV EBX,71h in U/V
+    std::fill_n(m.ram.begin()+0x110,padding,0x90);
+    m.put(0x110+padding,{0x0f,0x20,0xc2, // MOV EDX,CR0 in the scalar sequencer
+                         0x43,          // INC EBX in U/V
+                         0xfb,0x90,0xfa,// STI; NOP; CLI
+                         0x43,0xf4});   // INC EBX; HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==0x10b;});
+    unsigned retired=0;
+    bool saw_if=false;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+        saw_if|=(m.cpu.eflags&0x200)!=0;
+    } while (!m.cpu.stopped);
+    check(m.cpu.pc==0x118+padding && m.reg(2)==0x60000011 && m.reg(3)==0x73 &&
+          retired==7+padding && saw_if && !(m.cpu.eflags&0x200),
+          "flat system instruction replay did not retire exactly once");
+}
+
 void level_through_iret() {
     Guest m({0xbc,0,0x70,0xfb,0x90,0x43,0xeb,0xfe});
     m.cpu.manual_intr=1;
@@ -248,7 +273,7 @@ int main() {
         shadow({0xbc,0,0x70,0xfb,0x90,0x16,0x17,0x43,0x90},7,8); // POP SS
         shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
         held_access(false); held_access(true);
-        reset_request(); stopped_irq(); flat_irq(); level_through_iret(); stack_flags();
+        reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14); level_through_iret(); stack_flags();
         std::cout<<"PASS PCP5 real-mode AT IRQ0: 8259/ISA acknowledge, interrupt frames, IRET/EOI, shadows, held accesses, reset, stops, PUSHF/POPF\n";
     } catch (const std::exception& error) {
         std::cerr<<"FAIL "<<error.what()<<"\n"; return 1;
