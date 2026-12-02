@@ -1,0 +1,39 @@
+{
+  "classification": "Intermediate whole-board Verilator milestone on the original DOSBench disk; the raw log ends at the first sampled game startup message.",
+  "dut_revision": "d5f6335b3293877197e800b03c4ab5f8de383df1",
+  "clock_hz": 61437908,
+  "verilator": "5.054",
+  "disk_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+  "guest_files_sha256": {
+    "CWSDPMI.EXE": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "QUAKE.EXE": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "ID1/PAK0.PAK": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af"
+  },
+  "diagnostic_executable_sha256": "bd84c0d216b874dd94e9dfe25608c6f4588ee379fe51ccd8ff1f1b39ab7ea3f5",
+  "scalar_rtl_sha256": "64115aecd277020490fb180b547053319dd0511254b62ac2ad67ac3475fb2cdd",
+  "observer_sha256": "08d9e219f4c9db3394d06b278416a6ec91c616e7287ac31a06ac6a3d6eae6a2e",
+  "observer_patch": "dosbench-gate-state-observer.patch",
+  "observer_base_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+  "environment": {
+    "FES_PCP5_DEFAULT_ENTER": "1",
+    "FES_PCP5_UNMODIFIED_DISK": "1",
+    "FES_PCP5_QUAKE_LAUNCH": "1"
+  },
+  "build": "python3 cores/fes-pcp5/sim/at_system.py --clock bringup --build-only --jobs 5",
+  "run": "build/sim/fes-pcp5/machine/obj/Vpc386_system --disk <original DOSBench> --clock-hz 61437908 --limit-seconds 12 --exercise-input 0",
+  "directory": "sources/misteross",
+  "observation": {
+    "screen": "Locked 1 Mb image",
+    "cycles": 159383552,
+    "retired": 21446543,
+    "cs": "00a7",
+    "eip": "00045699",
+    "sampled_instruction": "ADD EAX,[EDX] in the original DJGPP startup checksum loop",
+    "quake_exe_file_offset": "44e99",
+    "original_instruction_bytes": "03 02"
+  },
+  "scope": "Quake client startup before the first demo frame.",
+  "raw_log": "original-dosbench-quake-locked-image.log",
+  "raw_log_sha256": "f566e34d496ef87cc6a1940e2c5423689e7ce3d163316455d3d25dd24d3014de",
+  "timedemo_fps": null
+}
