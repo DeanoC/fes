@@ -251,7 +251,7 @@ Bytes protected_fixture() {
     return rom;
 }
 
-enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20 };
+enum class Fixture { Post, VgaPost, Protected, LimitFault, NestedInterrupts, IretFault, IntFault, VectorOverlap, AllRegisters, PushAllFault, PopAllFault, MaskedA20, FarTransfers, FarFault };
 Bytes reset_fixture(const Bytes &program) {
     Bytes rom(65536,0xf4);
     const Bytes reset={0xea,0,0,0,0xf0};
@@ -278,6 +278,22 @@ Bytes register_stack_fixture() {
         program.push_back(0x61);
     }
     return reset_fixture(program);
+}
+
+Bytes far_transfer_fixture() {
+    Bytes code={0xb8,0,0x20,0x8e,0xd0,0xb8,0,0x30,0x8e,0xd8};
+    mov32(code,4,0xabcd0004);
+    code.insert(code.end(),{0x68,0x76,0x98,0x6a,0x80,0x66,0x68,0x11,0x33,0x44,0x88,0x66,0x6a,0xfe});
+    // The segment override chooses DS over BP's SS default. With a 16-bit
+    // address size a pointer at FFFE has its selector at DS:0000.
+    code.insert(code.end(),{0xc7,0x06,0xfe,0xff,0x10,0x01,0xc7,0x06,0,0,0xff,0xef,
+                            0xbd,0xfe,0xff,0xb8,0x34,0x12,0x3e,0xff,0x5e,0});
+    Bytes rom=reset_fixture(code);
+    const Bytes outer={0x9a,0,0,0,0xf1,0x83,0xc0,3,0xca,4,0};
+    const Bytes inner={0x40,0xcb};
+    std::copy(outer.begin(),outer.end(),rom.begin()+0x100);
+    std::copy(inner.begin(),inner.end(),rom.begin()+0x1000);
+    return rom;
 }
 
 Bytes interrupt_fixture() {
@@ -323,7 +339,7 @@ void boot_image(BusModel &bus,const Bytes &rom,Fixture fixture,const Bytes &vga)
 }
 
 struct Counts {
-    unsigned instructions=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0, push_all=0, pop_all=0, memory_alu=0, checksum_bytes=0;
+    unsigned instructions=0, stores=0, pairs=0, multiplies=0, memory_compares=0, interrupts=0, irets=0, push_all=0, pop_all=0, memory_alu=0, checksum_bytes=0, far_calls=0, far_returns=0, vga_ops=0, immediate_pushes=0;
     unsigned implicit[3][2][2]{}; // width, signedness, CF
     uint32_t stop=0;
 };
@@ -401,6 +417,10 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                                     (opcode==0x0f && refbus.ram[at+1]==0xaf);
                 const bool register_mem=opcode<0x38 && ((opcode&7)==2 || (opcode&7)==3) &&
                                         (refbus.ram[at+1]>>6)!=3;
+                if (opcode==0x68 || opcode==0x6a) ++c.immediate_pushes;
+                if (opcode==0x9a || (opcode==0xff && field==3)) ++c.far_calls;
+                if (opcode==0xca || opcode==0xcb) ++c.far_returns;
+                if (fixture==Fixture::VgaPost && at>=0xc0000 && at<0xc8000) ++c.vga_ops;
                 if (register_mem) {
                     ++c.memory_alu;
                     if (at==0xf9b90) ++c.checksum_bytes;
@@ -443,13 +463,20 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                     ++c.interrupts;
                 } else {
                     require(step.retired && step.events.empty(),"exception in reference before reported RTL retirement");
+                    if (fixture==Fixture::VgaPost && at==0xf9c97) {
+                        const State entry=ref.get_state();
+                        require(opcode==0xff && field==3 && entry.seg[SEG_CS].selector==0xc000 &&
+                                entry.eip==3 && dut.fetch_addr==0xc0003,
+                                "POST did not call the VGA option-ROM entry at C000:0003");
+                    }
                     if (opcode==0xcf) ++c.irets;
-                    if (opcode==0x60) {
-                        ++c.push_all;
+                    if (opcode==0x60) ++c.push_all;
+                    if (opcode==0x60 || opcode==0x68 || opcode==0x6a || opcode==0x9a ||
+                        (opcode==0xff && field==3)) {
                         std::vector<unsigned> frame;
                         for (const auto &w:step.writes)
                             for (unsigned byte=0;byte<w.length;++byte) frame.push_back(w.physical+byte);
-                        require(frame==written,"PUSHA stack writes differ from reference order");
+                        require(frame==written,"stack writes differ from reference order");
                     }
                     if (opcode==0x61) ++c.pop_all;
                 }
@@ -526,7 +553,10 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 dut.debug_reg=4; dut.eval();
                 require(dut.stop_reason==3 && written==expected && dut.debug_data==before.gpr[4] &&
                         dut.eflags==before.eflags && c.stop==before.seg[SEG_CS].base+before.eip,
-                        "interrupt stack crossed its segment limit");
+                        "control transfer stack crossed its segment limit");
+                if (dutbus.ram[c.stop]==0x9a)
+                    require(dutbus.ram[1]==uint8_t(before.seg[SEG_CS].selector) &&
+                            dutbus.ram[2]==before.seg[SEG_CS].selector>>8,"missing old CS after late CALL fault");
                 return c;
             }
             if (fault_vector) {
@@ -551,6 +581,11 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 require(c.interrupts==2 && c.irets==3 && c.stop==0xf0022 && end.gpr[0]==0x135b &&
                         end.gpr[4]==0xabcd0002 && (end.eflags&0xf03)==0xf03,
                         "nested interrupt handlers or final IRET incomplete");
+            } else if (fixture==Fixture::FarTransfers) {
+                const State end=ref.get_state();
+                require(c.far_calls==2 && c.far_returns==2 && c.immediate_pushes==4 &&
+                        end.gpr[0]==0x1238 && end.gpr[4]==0xabcdfffc && end.seg[SEG_CS].selector==0xf000 &&
+                        dutbus.ram[c.stop]==0xf4,"far returns did not restore the caller and clean the stack");
             } else if (fixture==Fixture::MaskedA20) {
                 require(c.memory_alu==1 && ref.get_state().gpr[0]==0x12345686 && dutbus.ram[c.stop]==0xf4,
                         "operand from FFFF:0510 did not use the A20-masked address");
@@ -581,10 +616,12 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                             dutbus.ram[c.stop]==0xd3 && dutbus.ram[c.stop+1]==0xe0,
                             "headless POST did not return through its installed interrupt handlers");
                 } else {
-                    require(!entered_flat && c.interrupts==0 && c.checksum_bytes==vga.size() &&
-                            c.push_all==1 && c.pop_all==1 && c.stop==0xf9c8a &&
-                            dutbus.ram[c.stop]==0x6a && dutbus.ram[c.stop+1]==3,
-                            "VGA option-ROM checksum did not pass and return to BIOS");
+                    require(!entered_flat && c.interrupts==1 && c.checksum_bytes==vga.size() &&
+                            c.push_all>=1 && c.pop_all>=1 && c.far_calls==1 && c.vga_ops==1641 &&
+                            c.stop==0xc0122 && dutbus.ram[c.stop]==0x9c &&
+                            dutbus.ram[0x40]==0x22 && dutbus.ram[0x41]==1 &&
+                            dutbus.ram[0x42]==0 && dutbus.ram[0x43]==0xc0,
+                            "VGA option ROM did not install and enter its INT 10h handler");
                 }
                 require(c.stores>=128 && refbus.io.size()>=8,"POST omitted memory or I/O initialization");
                 require(cleared_bda,"BIOS data area did not clear");
@@ -651,6 +688,20 @@ int main(int argc,char **argv) {
             else code.insert(code.end(),{0x03,0x06,0xff,0xff}); // ADD AX,[FFFF]
             run(*ref,refbus,reset_fixture(code),Fixture::LimitFault,vector);
         }
+        for (unsigned vector:{12u,13u}) {
+            // The pointer offset is readable at FFFD. Its separate selector
+            // read at FFFF raises #SS for BP or #GP for the DS absolute form.
+            Bytes code={0xbc,0,0x09,0xbd,0xfd,0xff};
+            if (vector==12) code.insert(code.end(),{0xff,0x5e,0});
+            else code.insert(code.end(),{0xff,0x1e,0xfd,0xff});
+            run(*ref,refbus,reset_fixture(code),Fixture::FarFault,vector);
+        }
+        run(*ref,refbus,reset_fixture({0xbc,0xfd,0xff,0xcb}),Fixture::FarFault,12);
+        run(*ref,refbus,reset_fixture({0xbc,2,0,0x66,0x6a,0x80}),Fixture::FarFault,12);
+        // A far call with SP=3 writes its old CS at offset 1, then its
+        // return-IP push would straddle offset FFFF. It cannot deliver #SS.
+        run(*ref,refbus,reset_fixture({0xbc,3,0,0x9a,0x10,0,0,0xf1}),Fixture::IntFault);
+        Counts far=run(*ref,refbus,far_transfer_fixture(),Fixture::FarTransfers);
         Counts stack=run(*ref,refbus,register_stack_fixture(),Fixture::AllRegisters);
         Counts nested=run(*ref,refbus,interrupt_fixture(),Fixture::NestedInterrupts);
         Counts firmware=run(*ref,refbus,rom,Fixture::Post);
@@ -659,11 +710,13 @@ int main(int argc,char **argv) {
         std::printf("{\"status\":\"pass\",\"firmware_retirements\":%u,\"firmware_ddr_write_beats\":%u,"
                     "\"firmware_next_physical\":\"%08x\",\"firmware_software_interrupts\":%u,\"firmware_irets\":%u,"
                     "\"vga_post_retirements\":%u,\"vga_post_next_physical\":\"%08x\","
+                    "\"vga_instructions\":%u,\"far_calls\":%u,\"far_returns\":%u,\"immediate_push_forms\":%u,\"far_stack_limit_cases\":5,"
                     "\"nested_interrupts\":%u,\"nested_irets\":%u,\"stack_limit_cases\":6,\"ivt_overlap_cases\":1,"
                     "\"mode_entry_retirements\":%u,\"fixture_multiplies\":%u,\"memory_comparisons\":%u,\"register_memory_alu\":%u,"
                     "\"pusha_forms\":%u,\"popa_forms\":%u,\"all_register_stack_faults\":4,\"segment_faults\":4,\"masked_alu_cases\":1,\"vga_checksum_bytes\":%u,\"flat_pairs\":%u}\n",
                     firmware.instructions,firmware.stores,firmware.stop,firmware.interrupts,firmware.irets,
-                    optionrom.instructions,optionrom.stop,nested.interrupts,nested.irets,
+                    optionrom.instructions,optionrom.stop,optionrom.vga_ops,far.far_calls,far.far_returns,far.immediate_pushes,
+                    nested.interrupts,nested.irets,
                     pm.instructions,pm.multiplies,pm.memory_compares,pm.memory_alu,stack.push_all,stack.pop_all,optionrom.checksum_bytes,pm.pairs);
     } catch (const std::exception &error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what()); return 1;
