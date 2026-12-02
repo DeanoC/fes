@@ -1543,7 +1543,9 @@ The driver advertises zero external SDRAM and selects the core's DDR3
 setting while reset is held. It checks the TGFX16 identity, sends a
 headerless HuCard in multiples of 8 KiB up to 1 MiB through the first
 word-wide cartridge slot, and maps one standard two-button controller.
-For bound library launches, the runtime mounts a ROM-bound backup image.
+For bound library launches, the runtime mounts an image bound to the selected
+game and the ROM or disc stream digest. A new 2 KiB image has a formatted
+header and a zero-length first directory entry for the System Card.
 The stock core requests internal BRAM and Memory Base 128 on load, so the
 runtime supplies the 2 KiB BRAM followed by an erased extension. Memory
 Base 128 is disabled. On Stop the core exports only the four internal
