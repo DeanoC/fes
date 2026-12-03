@@ -134,6 +134,8 @@ module fes_sh4 #(
     logic [31:0] arith_rhs;
     logic write_gpr, write_t, next_t, write_pr, control, delayed, taken, aligned;
     logic [31:0] wb_value, next_pc, link_value, writeback_base;
+    logic [31:0] wb_common_value, wb_arith_value;
+    logic wb_is_arith, wb_is_mova;
     logic wb_gpr, wb_t, wb_t_value, wb_pr, wb_base, start_slot;
     logic ubc_slot_eligible;
     logic [31:2] data_addr;
@@ -591,9 +593,8 @@ module fes_sh4 #(
                     MOV: value = b;
                     MOV_T: value = {31'b0, t};
                     STS: value = sys_value;
-                    MOVA: value = effective_addr;
+                    MOVA: ;
                     ADD, SUB, ADDC, SUBC: begin
-                        value = arithmetic[31:0];
                         write_t = op == ADDC || op == SUBC;
                         next_t = arithmetic[32] ^ arith_subtract;
                     end
@@ -770,6 +771,10 @@ module fes_sh4 #(
                     fp_vector_causes <= fp_vector_causes | fp_dot_causes;
                     fp_vector_row <= fp_vector_row + 2'd1;
                 end
+            end
+            in_stage(stage, FP_CHECK): begin
+                fp_retire_causes <= fp_causes;
+                fp_retire_trap <= fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) || fp_completion_trap;
             end
             in_stage(stage, FP_RETIRE): fp_vector_row <= 0;
             in_stage(stage, FP_VECTOR_WRITE): fp_vector_row <= fp_vector_row + 2'd1;
@@ -1306,6 +1311,8 @@ module fes_sh4 #(
             pc_plus_four <= pc + 32'd4;
             arith_subtract <= decoded inside {SUB, SUBC};
             arith_carry <= (decoded inside {SUB, SUBC}) ^ ((decoded inside {ADDC, SUBC}) && t);
+            wb_is_arith <= decoded inside {ADD, SUB, ADDC, SUBC};
+            wb_is_mova <= decoded == MOVA;
         end else if (in_stage(stage, MAC_READ)) begin
             if (mac_second) begin
                 use_mac_b <= 1'b1;
@@ -1396,36 +1403,41 @@ module fes_sh4 #(
 
     // These are candidate results. The sequencer still qualifies retirement
     // and decides whether a load, ALU instruction, or MAC may write back.
+    // Keep the carry chain out of the result mux before the EXECUTE edge.
+    // MOVA also has its complete address in the existing address latch.
+    assign wb_value = wb_is_arith ? wb_arith_value :
+                      wb_is_mova ? {data_addr, data_addr_lane} : wb_common_value;
     always_ff @(posedge clk) begin
         unique case (1'b1)
             in_stage(stage, EXECUTE): begin
-                wb_value <= op == LDC ? a : value;
+                wb_common_value <= op == LDC ? a : value;
+                wb_arith_value <= arithmetic[31:0];
                 writeback_base <= pre ? effective_addr : a + (32'd1 << size);
             end
-            in_stage(stage, INTEGER_RESULT): wb_value <= alu_result;
+            in_stage(stage, INTEGER_RESULT): wb_common_value <= alu_result;
             in_stage(stage, MAC_HIGH): begin
                 if (n == m)
                     writeback_base <= offset;
                 else
-                    wb_value <= offset;
+                    wb_common_value <= offset;
             end
             in_stage(stage, DATA_TRANSLATE): begin
                 if (qacr_register)
-                    wb_value <= {27'b0, qacr[data_addr[2]], 2'b0};
+                    wb_common_value <= {27'b0, qacr[data_addr[2]], 2'b0};
                 else if (mmu_register || ccn_status_register || ccr_register)
-                    wb_value <= ccr_register ? {16'b0, ic_index_mode, 6'b0, ic_enable, oc_index_mode,
-                                               1'b0, oc_ram_mode, 2'b0, p1_copyback,
-                                               direct_write_through, oc_enable} : local_read_value;
+                    wb_common_value <= ccr_register ? {16'b0, ic_index_mode, 6'b0, ic_enable, oc_index_mode,
+                                                      1'b0, oc_ram_mode, 2'b0, p1_copyback,
+                                                      direct_write_through, oc_enable} : local_read_value;
             end
-            in_stage(stage, DATA_TLB_WAIT): wb_value <= mmu_array_rdata;
+            in_stage(stage, DATA_TLB_WAIT): wb_common_value <= mmu_array_rdata;
             in_stage(stage, DATA_WAIT): begin
                 // While stalled nothing consumes this scratch value. The
                 // completion edge samples valid data before the next stage.
                 if (data_wait_ubc)
-                    wb_value <= size == BYTE ? {{24{ubc_rdata[7]}}, ubc_rdata[7:0]} :
-                                size == WORD ? {{16{ubc_rdata[15]}}, ubc_rdata[15:0]} : ubc_rdata;
+                    wb_common_value <= size == BYTE ? {{24{ubc_rdata[7]}}, ubc_rdata[7:0]} :
+                                       size == WORD ? {{16{ubc_rdata[15]}}, ubc_rdata[15:0]} : ubc_rdata;
                 else
-                    wb_value <= data_wait_ic_array ? ic_array_rdata : load_value;
+                    wb_common_value <= data_wait_ic_array ? ic_array_rdata : load_value;
             end
             default: ;
         endcase
@@ -1685,12 +1697,7 @@ module fes_sh4 #(
                         stage <= stage_code(FP_CHECK);
                     end
                 end
-                in_stage(stage, FP_CHECK): begin
-                    // Resolve FPU exceptions before the shared retirement checks.
-                    fp_retire_causes <= fp_causes;
-                    fp_retire_trap <= fp_causes[5] || |(fp_causes[4:0] & fpscr[11:7]) || fp_completion_trap;
-                    stage <= stage_code(FP_RETIRE);
-                end
+                in_stage(stage, FP_CHECK): stage <= stage_code(FP_RETIRE);
                 in_stage(stage, FP_RETIRE): begin
                     stage <= op == FLOAT_VECTOR ? stage_code(FP_VECTOR_WRITE) : stage_code(COMMIT);
                 end
