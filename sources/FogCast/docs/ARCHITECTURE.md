@@ -5268,6 +5268,22 @@ and prompting in `example.catalog` (`Get More`) when a newly installed core tran
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
+### Computer-family games folders, unrecognised scan counts, and async scan
+`internal/systems` registers the five computer families (`zx81`, `spectrum`,
+`atari-st`, `c64`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
+`FolderAlias: ""`) with canonical MiSTer/FES aliases in `extraFolderAliases` and
+`systems.ComputerFamilies`. `catalog.Scanner.ScanWithProgress` streams
+`ScanProgress` events during root traversal without holding SQLite write locks,
+and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
+files whose extensions match neither `.zip`, the configured system's extensions,
+nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
+exposes `StartLibraryScan`, `LibraryScanStatus` (canceling any active async scan
+on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
+endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
+`GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
+from the paired-launcher allowlist) and typed `hostclient` wrappers
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`).
+
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
 with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot

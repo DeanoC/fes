@@ -88,4 +88,19 @@ func TestCatalogRowsHaveNoImplicitFPGALaunch(t *testing.T) {
 			t.Fatalf("unexpected capability for %s: %s", row.PlatformID, row.Capability)
 		}
 	}
+	for _, id := range ComputerFamilies() {
+		row, ok := Lookup(id)
+		if !ok {
+			t.Fatalf("computer family %q missing from system table", id)
+		}
+		if row.LaunchSystem != "" {
+			t.Fatalf("computer family %q has LaunchSystem %q, want empty", id, row.LaunchSystem)
+		}
+		if Mapped(id) {
+			t.Fatalf("computer family %q must not have FolderAlias/Mapped=true", id)
+		}
+		if len(row.Extensions) == 0 {
+			t.Fatalf("computer family %q missing Extensions", id)
+		}
+	}
 }

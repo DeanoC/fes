@@ -108,6 +108,21 @@ func WithLibraryMedia(index *librarymedia.Index) ServiceOption {
 	return func(service *Service) { service.media = index }
 }
 
+// WithSuggestionRoots configures explicit search roots inspected by
+// SuggestLibraryFolders instead of inferring parents from configured libraries.
+func WithSuggestionRoots(roots ...string) ServiceOption {
+	return func(service *Service) {
+		cleaned := make([]string, 0, len(roots))
+		for _, root := range roots {
+			trimmed := strings.TrimSpace(root)
+			if trimmed != "" {
+				cleaned = append(cleaned, filepath.Clean(trimmed))
+			}
+		}
+		service.suggestionRoots = cleaned
+	}
+}
+
 type Service struct {
 	targetReset       func(string)
 	connectionMu      sync.Mutex
@@ -236,6 +251,12 @@ type Service struct {
 	scanMu                  sync.Mutex
 	scanWG                  sync.WaitGroup
 	closing                 bool
+	scanActive              bool
+	scanGeneration          int64
+	scanCancel              context.CancelFunc
+	scanStatusMu            sync.Mutex
+	scanStatus              LibraryScanStatus
+	suggestionRoots         []string
 	catalogCloseWait        time.Duration
 	activeExecution         string
 	boundKitTarget          string
@@ -534,7 +555,12 @@ func (s *Service) Close() error {
 		}
 		s.scanMu.Lock()
 		s.closing = true
+		cancelScan := s.scanCancel
+		s.scanCancel = nil
 		s.scanMu.Unlock()
+		if cancelScan != nil {
+			cancelScan()
+		}
 		var first error
 		if s.closeKitLeases != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
