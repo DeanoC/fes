@@ -202,7 +202,8 @@ module fes_holly_texture (
     (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
     uv_sum_t u_pair, v_pair, u_tail, v_tail, u_sum, v_sum;
     logic [25:0] weight_pair, denominator;
-    wire full_ready = !full_load && (divider_state == DIVIDER_IDLE || take_uv);
+    wire full_ready = divider_state == DIVIDER_IDLE || take_uv;
+    wire start_full = setup_valid[6] && !point_mode && full_ready;
     assign setup_advance = !setup_valid[6] || (point_mode ? point_advance : full_ready);
     assign fragment_ready = setup_advance && !reset;
     assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
@@ -257,18 +258,19 @@ module fes_holly_texture (
             full_load <= 0;
             divider_state <= DIVIDER_IDLE;
         end else begin
-            full_load <= setup_valid[6] && !point_mode && full_ready;
-            if (setup_valid[6] && !point_mode && full_ready) begin
+            full_load <= start_full;
+            if (start_full) begin
+                // Mark the divider busy at handoff. Its local datapath load
+                // pulse must not directly gate the upstream raster handshake.
+                divider_state <= DIVIDING;
                 load_uv <= {v_sum, u_sum};
                 load_divisor <= denominator;
                 load_weights <= sum_weights;
-            end
-            if (full_load) begin
+            end else if (full_load) begin
                 divisor <= load_divisor;
                 triple_divisor <= {2'b0, load_divisor} + {1'b0, load_divisor, 1'b0};
                 color_weights <= load_weights;
                 divide_digit <= 8;
-                divider_state <= DIVIDING;
             end else if (full_dividing) begin
                 divide_digit <= divide_digit - 1'b1;
                 if (divide_digit == 0) divider_state <= COORDINATES;
