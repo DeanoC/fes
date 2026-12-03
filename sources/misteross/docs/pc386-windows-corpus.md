@@ -248,3 +248,6 @@ card, so the drive has no Sound Blaster driver yet.
 - [2026-12-02 Windows 95 RTL](../../../docs/validation/2026-12-02-pc386-win95-rtl/summary.md):
   the same drive to the desktop on `fes_i386_cpu` at `I486 = 1`, from reset,
   0 oracle steps.
+- [2026-12-03 Windows 95 on Kit D25](../../../docs/validation/2026-12-03-de25-pc386-win95-kit/summary.md):
+  the same drive to the desktop and its Start menu on Kit D25's sealed
+  `fes.pc386@486sx` package.
