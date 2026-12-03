@@ -47,7 +47,7 @@ module fes_sh4_icache (
     logic [15:0] valid_bank_bits;
     logic [3:0] valid_bank_select;
     logic line_valid_q, use_cache;
-    logic valid_value;
+    logic valid_write, valid_value;
     logic [15:0] valid_write_bank, valid_write_line;
     logic [15:0] invalidate_bank, invalidate_line;
     logic [2:0] fill_word;
@@ -121,14 +121,17 @@ module fes_sh4_icache (
             always_ff @(posedge clk) begin
                 if (reset || invalidate_all || (invalidate_bank[bank] && invalidate_line[line]))
                     valid_lines[16*bank+line] <= 1'b0;
-                else if (valid_write_bank[bank] && valid_write_line[line])
+                else if (valid_write && valid_write_bank[bank] && valid_write_line[line])
                     valid_lines[16*bank+line] <= valid_value;
             end
         end
     end
 
     always_ff @(posedge clk) begin
-        valid_write_bank <= '0;
+        // Only the pending bit carries the late flush/match qualification.
+        // A pending update always uses the candidate from that same edge.
+        valid_write <= 1'b0;
+        valid_write_bank <= 16'b1 << (state == ARRAY_ACCESS ? array_address[12:9] : index[7:4]);
         valid_write_line <= 16'b1 << (state == ARRAY_ACCESS ? array_address[8:5] : index[3:0]);
         if (reset) begin
             state <= LOOKUP;
@@ -152,7 +155,7 @@ module fes_sh4_icache (
                         if (line_valid_q && tag_q == pc[28:10]) begin
                             state <= PRESENT;
                         end else begin
-                            valid_write_bank <= 16'b1 << index[7:4];
+                            valid_write <= 1'b1;
                             valid_value <= 1'b0;
                             state <= REQUEST;
                         end
@@ -162,7 +165,7 @@ module fes_sh4_icache (
                     REPLY: if (response_valid) begin
                         if (!use_cache || last_fill) begin
                             if (last_fill) begin
-                                valid_write_bank <= 16'b1 << index[7:4];
+                                valid_write <= 1'b1;
                                 valid_value <= 1'b1;
                             end
                             state <= PRESENT;
@@ -174,7 +177,7 @@ module fes_sh4_icache (
                     ARRAY_ACCESS: begin
                         if (array_update && !array_data &&
                             (!array_assoc || (line_valid_q && tag_q == array_wdata[28:10]))) begin
-                            valid_write_bank <= 16'b1 << array_address[12:9];
+                            valid_write <= 1'b1;
                             valid_value <= array_wdata[0];
                         end
                         state <= ARRAY_DONE;
