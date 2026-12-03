@@ -179,6 +179,69 @@ class HostPoolTests(unittest.TestCase):
             self.assertEqual(qt.peak_rss_gib("pro", "powerboat"), 26)
 
 
+class AdmissionBudgetTests(unittest.TestCase):
+    """Admission arithmetic with injected memory, process and slot state."""
+
+    GIB_KIB = 1024 * 1024
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.pool = qt.QuartusPool(
+            slots={"pro": ("/fake/pro-1", "/fake/pro-2"), "lite": ("/fake/lite-1",)},
+            peaks={"pro": 26, "lite": 6}, ram_gib=62, reserve_gib=24, hostname="powerboat")
+
+    def attempt(self, *, available_gib: int, job_peaks_gib: dict[int, int], rss_gib: dict[int, int]):
+        """Run real admit() against fake meminfo and fake held-job observations."""
+        stderr = io.StringIO()
+        ticks = iter((0.0, 0.0, 2.0))
+        with mock.patch.object(quartus_jobs.quartus_tools, "resolve_pool", return_value=self.pool), \
+                mock.patch.object(quartus_jobs, "_mem_available_kib",
+                                  return_value=available_gib * self.GIB_KIB), \
+                mock.patch.object(quartus_jobs, "_running_job_peaks_kib",
+                                  return_value={pid: peak * self.GIB_KIB
+                                                for pid, peak in job_peaks_gib.items()}), \
+                mock.patch.object(quartus_jobs, "_tree_rss_kib",
+                                  side_effect=lambda pid: rss_gib.get(pid, 0) * self.GIB_KIB), \
+                mock.patch.object(quartus_jobs, "_start_time", return_value="fake-start"), \
+                mock.patch.object(quartus_jobs, "ADMISSION_LOCK", str(self.root / "admission.lock")), \
+                mock.patch.object(quartus_jobs, "ADMISSION_WAITERS", str(self.root / "waiters")), \
+                mock.patch.object(quartus_jobs, "ADMISSION_RETRY_SECONDS", 0), \
+                mock.patch.object(quartus_jobs.time, "monotonic", side_effect=lambda: next(ticks)), \
+                mock.patch.object(quartus_jobs.time, "sleep"), \
+                contextlib.redirect_stderr(stderr):
+            admitted = quartus_jobs.admit("pro", "/fake/pro-next", deadline=1.0)
+        return admitted, stderr.getvalue()
+
+    def test_powerboat_two_pro_jobs_preserve_reserve_while_first_is_still_growing(self):
+        # MemAvailable exceeds the two 26 GiB peaks, but the first job has not
+        # grown yet: its full 26 GiB is still outstanding growth.
+        admitted, message = self.attempt(available_gib=62, job_peaks_gib={101: 26}, rss_gib={101: 0})
+
+        self.assertFalse(admitted)
+        self.assertIn("62.0 GiB available", message)
+        self.assertIn("26.0 GiB reserved by running jobs", message)
+        self.assertIn("24 GiB host reserve", message)
+        self.assertIn("26 GiB needed", message)
+        self.assertIn("committed peaks would be 52 GiB, above the 38 GiB pool cap", message)
+
+    def test_powerboat_pool_cap_blocks_second_pro_even_when_first_reached_peak(self):
+        # With the first job at peak, live memory alone would allow another
+        # Pro job. The 38 GiB pool cap still prevents 52 GiB of commitments.
+        admitted, message = self.attempt(available_gib=62, job_peaks_gib={101: 26}, rss_gib={101: 26})
+
+        self.assertFalse(admitted)
+        self.assertIn("0.0 GiB reserved by running jobs", message)
+        self.assertIn("committed peaks would be 52 GiB, above the 38 GiB pool cap", message)
+
+    def test_powerboat_admits_one_pro_job_at_the_reserve_boundary(self):
+        admitted, message = self.attempt(available_gib=50, job_peaks_gib={}, rss_gib={})
+
+        self.assertTrue(admitted)
+        self.assertEqual(message, "")
+
+
 def _slot_file(path: Path, text: str = "old checkout lock\n") -> Path:
     """A regular slot file as a lock taker leaves it: mode 0644, no ACL."""
     path.write_text(text)
