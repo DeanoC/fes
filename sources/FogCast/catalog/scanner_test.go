@@ -68,7 +68,7 @@ func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {
 		t.Fatalf("Scan(first): %v", err)
 	}
 	wantFirst := ScanReport{Roots: []RootReport{
-		{RootID: "snes-main", System: protocol.SystemSNES, Added: 4, Invalid: 2},
+		{RootID: "snes-main", System: protocol.SystemSNES, Added: 4, Invalid: 2, Unrecognised: 1},
 		{RootID: "snes-offline", System: protocol.SystemSNES, Offline: true, Reason: reasonRootOffline},
 	}}
 	if !reflect.DeepEqual(first, wantFirst) {
@@ -111,7 +111,7 @@ func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {
 		t.Fatalf("Scan(second): %v", err)
 	}
 	wantSecond := ScanReport{Roots: []RootReport{
-		{RootID: "snes-main", System: protocol.SystemSNES, Updated: 1, Unchanged: 2, Invalid: 2, Missing: 1},
+		{RootID: "snes-main", System: protocol.SystemSNES, Updated: 1, Unchanged: 2, Invalid: 2, Missing: 1, Unrecognised: 1},
 	}}
 	if !reflect.DeepEqual(second, wantSecond) {
 		t.Fatalf("second report = %+v, want %+v", second, wantSecond)
@@ -1205,5 +1205,85 @@ func assertReasonsPathFree(t *testing.T, rootPath string, games []Game) {
 		if game.Reason != "" && (strings.Contains(game.Reason, rootPath) || strings.ContainsAny(game.Reason, `/\\`)) {
 			t.Errorf("game %q reason leaks a path: %q", game.RelativePath, game.Reason)
 		}
+	}
+}
+
+func TestScannerCountsUnrecognisedFilesAndScansComputerFamilies(t *testing.T) {
+	ctx := context.Background()
+	store := openScannerStore(t)
+
+	spectrumRoot := t.TempDir()
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "Manic Miner.tzx"), []byte("tzx"))
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "Jet Set Willy.tap"), []byte("tap"))
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "readme.txt"), []byte("doc"))
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "boxart.png"), []byte("png"))
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, ".DS_Store"), []byte("ignored"))
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "._Manic Miner.tzx"), []byte("ignored"))
+
+	outside := t.TempDir()
+	mustWriteScannerFile(t, filepath.Join(outside, "symlink.txt"), []byte("ignored"))
+	_ = os.Symlink(filepath.Join(outside, "symlink.txt"), filepath.Join(spectrumRoot, "linked.txt"))
+
+	pceCDRoot := t.TempDir()
+	mustWriteScannerFile(t, filepath.Join(pceCDRoot, "Track 01.bin"), []byte("audio"))
+	mustWriteScannerFile(t, filepath.Join(pceCDRoot, "Game.cue"), []byte("FILE \"Track 01.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n"))
+	mustWriteScannerFile(t, filepath.Join(pceCDRoot, "notes.pdf"), []byte("pdf"))
+
+	report, err := (Scanner{Store: store}).Scan(ctx, []Root{
+		{ID: "lib-spectrum", System: "spectrum", Path: spectrumRoot},
+		{ID: "lib-pcecd", System: protocol.PceCDPlatform, Path: pceCDRoot},
+	})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	want := []RootReport{
+		{RootID: "lib-spectrum", System: "spectrum", Added: 2, Unrecognised: 2},
+		{RootID: "lib-pcecd", System: protocol.PceCDPlatform, Added: 1, Unrecognised: 1},
+	}
+	if !reflect.DeepEqual(report.Roots, want) {
+		t.Fatalf("report.Roots = %+v, want %+v", report.Roots, want)
+	}
+}
+
+func TestScannerScanWithProgress(t *testing.T) {
+	ctx := context.Background()
+	store := openScannerStore(t)
+
+	zxRoot := t.TempDir()
+	for i := range 17 {
+		mustWriteScannerFile(t, filepath.Join(zxRoot, fmt.Sprintf("prog-%02d.p", i)), []byte("zx81"))
+	}
+	mustWriteScannerFile(t, filepath.Join(zxRoot, "manual.txt"), []byte("txt"))
+
+	var events []ScanProgress
+	report, err := (Scanner{Store: store}).ScanWithProgress(ctx, []Root{
+		{ID: "lib-zx81", System: "zx81", Path: zxRoot},
+		{ID: "lib-c64-missing", System: "c64", Path: filepath.Join(t.TempDir(), "missing")},
+	}, func(p ScanProgress) {
+		events = append(events, p)
+	})
+	if err != nil {
+		t.Fatalf("ScanWithProgress: %v", err)
+	}
+	if len(report.Roots) != 2 || report.Roots[0].Added != 17 || report.Roots[0].Unrecognised != 1 || !report.Roots[1].Offline {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	var sawScanning1, sawScanning16, sawDone, sawOffline bool
+	for _, ev := range events {
+		if ev.RootID == "lib-zx81" && ev.State == "scanning" && ev.Checked == 1 {
+			sawScanning1 = true
+		}
+		if ev.RootID == "lib-zx81" && ev.State == "scanning" && ev.Checked == 16 {
+			sawScanning16 = true
+		}
+		if ev.RootID == "lib-zx81" && ev.State == "done" && ev.Checked == 18 && ev.Unrecognised == 1 && ev.Report != nil {
+			sawDone = true
+		}
+		if ev.RootID == "lib-c64-missing" && ev.State == "offline" && ev.Report != nil && ev.Report.Offline {
+			sawOffline = true
+		}
+	}
+	if !sawScanning1 || !sawScanning16 || !sawDone || !sawOffline {
+		t.Fatalf("missing expected progress transitions in %+v", events)
 	}
 }
