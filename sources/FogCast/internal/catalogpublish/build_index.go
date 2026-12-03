@@ -160,8 +160,8 @@ func (p *publisher) buildFCore(c CoreSpec, iconRef *corecatalog.BlobRef, media c
 	if err != nil {
 		return corecatalog.CoreV2{}, err
 	}
-	if strings.TrimSpace(d.Core.System) == "" {
-		return corecatalog.CoreV2{}, errors.New("fcore descriptor must declare core.system for catalog v2")
+	if strings.TrimSpace(system) == "" {
+		return corecatalog.CoreV2{}, errors.New("system must be declared in spec or fcore descriptor for catalog v2")
 	}
 	platform, err := matchOrDefault("compatibility.platform", c.Compatibility.Platform, d.Target.Platform)
 	if err != nil {

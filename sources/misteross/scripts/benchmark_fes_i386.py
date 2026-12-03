@@ -159,7 +159,7 @@ STAGES = {
         ('M1', r'(.*\.)?(m2_s|m2_load|m2_de|m2_dw|m2_dr|m2_ve|m2_vw|m2_vr|even_q|odd_q|odd_first)$|l1d_'),
         ('AG', r'(.*\.)?(m1_s|m1_out|late_m1)$'),
         # DC's buffer before D, since dfwd and dops take its fields as ports.
-        ('DC', r'(.*\.)?(dc|dc0|dc_skid|dc_valid|dc_skid_valid|rom_ok)$'),
+        ('DC', r'(.*\.)?(dc|dc0|q_skid|dc_skid_exc|xs_far_sel|xs_upc|xs_tsw|dc_valid|dc_skid_valid|rom_ok)$'),
         # D also keeps the string engine's copies and waits.
         ('D', r'(.*\.)?(d_eip|d_stop|d_seg_busy|t_busy|d_out|ag_\w+|r_src|r_dst|r_fp|r_cnt|r_c0|r_c1|r_c2'
               r'|s_end1|s_kill1|s_tgt|s_down|str_busy'

@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"os"
 
 	"github.com/DeanoC/FogCast/catalog"
 	"github.com/DeanoC/FogCast/fogcast"
@@ -144,6 +145,7 @@ func New(service Service, options ...ServerOption) http.Handler {
 	uiEvents := newUIEventRing(uiEventRingCapacity)
 	registerDebugUIRoutes(mux, uiEvents)
 	registerSessionRoutes(mux, service, session, config.mediaPreview)
+	registerRecordingRoute(mux, session, &recordingManager{dir: os.Getenv("FOGCAST_RECORDING_DIR"), encoder: os.Getenv("FOGCAST_RECORDING_ENCODER")})
 	registerSessionInputRoutes(mux, service, session)
 	registerStatusAndCatalogRoutes(mux, service)
 	registerPresentationRoutes(mux, service, config)

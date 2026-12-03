@@ -563,38 +563,43 @@ package fes_i386_pkg;
     // ---- Segments ---------------------------------------------------------------
 
     // A segment's access check, worked out when it is loaded so M1's check
-    // is one compare, or two for an expand-down segment: from its limit and
-    // its access rights (descriptor bits 8-23: type, S, DPL, P, AVL, D/B, G),
-    // as Bochs's read_virtual_checks and write_virtual_checks make it.
-    //   lim[k], tiny[k]: for an access of 1, 2 or 4 bytes (k 0, 1, 2), the
-    //     last offset it may start at, and whether there is none: the limit
-    //     less 0, 1 or 3, or for an expand-down segment its upper bound
-    //     (FFFFh, or FFFFFFFFh with D/B) so less;
-    //   low, expd: an expand-down segment faults at offsets up to its limit;
+    // is one compare, or two for an expand-down segment: from its access
+    // rights (descriptor bits 8-23: type, S, DPL, P, AVL, D/B, G), as Bochs's
+    // read_virtual_checks and write_virtual_checks make it.
+    //   expd, big: an expand-down segment faults at offsets up to its limit,
+    //     and its upper bound is FFFFh, or FFFFFFFFh with D/B (big).
+    //     seg_bound gives the last offset a byte access may start at, the
+    //     limit or that upper bound; seg_lim_at and seg_tiny_at give an
+    //     access of 1, 2 or 4 bytes (size 0, 1, 2) its last offset, the bound
+    //     less 0, 1 or 3, and whether there is none; D works them out for
+    //     the one segment it reads;
     //   rbad, wbad: the segment refuses reads (not present, a system
     //     segment, execute-only code) or writes (not present, a system
     //     segment, code, read-only data).
     typedef struct packed {
-        logic [2:0][31:0] lim;
-        logic [2:0]       tiny;
-        logic [31:0]      low;
+        logic             big;
         logic             expd;
         logic             rbad;
         logic             wbad;
     } seg_chk_t;
-    function automatic seg_chk_t seg_chk(input logic [31:0] limit, input logic [15:0] ar);
+    function automatic seg_chk_t seg_chk(input logic [15:0] ar);
         seg_chk_t c;
-        logic [31:0] upper;
         c.expd = ar[4] && !ar[3] && ar[2];
-        upper = ar[14] ? 32'hffff_ffff : 32'h0000_ffff;
-        c.lim[0] = c.expd ? upper : limit;
-        c.lim[1] = c.expd ? upper - 32'd1 : limit - 32'd1;
-        c.lim[2] = c.expd ? upper - 32'd3 : limit - 32'd3;
-        c.tiny = c.expd ? 3'b000 : {limit < 32'd3, limit < 32'd1, 1'b0};
-        c.low = limit;
+        c.big = ar[14];
         c.rbad = !ar[7] || !ar[4] || ar[3] && !ar[1];
         c.wbad = !ar[7] || !ar[4] || ar[3] || !ar[1];
         return c;
+    endfunction
+    // The bound an access is checked against: the limit, or an expand-down
+    // segment's upper bound (its limit is then the bound below).
+    function automatic logic [31:0] seg_bound(input logic [31:0] limit, input logic expd, input logic big);
+        seg_bound = expd ? {{16{big}}, 16'hffff} : limit;
+    endfunction
+    function automatic logic [31:0] seg_lim_at(input logic [31:0] lim, input logic [1:0] size);
+        seg_lim_at = lim - {30'd0, size[1], |size};
+    endfunction
+    function automatic logic seg_tiny_at(input logic [31:0] lim, input logic [1:0] size);
+        seg_tiny_at = lim < {30'd0, size[1], |size};
     endfunction
 
     // ---- Pipeline ---------------------------------------------------------------

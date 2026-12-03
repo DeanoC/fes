@@ -2,14 +2,14 @@
 #pragma once
 
 #include "native/linux/spi.hpp"
-#include <memory>
+#include "native/raw_cd_file.hpp"
 
 namespace mister {
 namespace native {
 
 constexpr std::size_t kPceCdBiosBytes = 256u << 10;
 constexpr std::size_t kPceCdSectorBytes = 2048;
-constexpr std::uint32_t kPceCdMaximumBytes = 900u << 20;
+constexpr std::uint32_t kPceCdMaximumBytes = kRawCdMaximumBytes;
 constexpr std::size_t kPceCdDiscOffset = 8 + kPceCdBiosBytes;
 
 bool HasPceCdHeader(const std::vector<std::uint8_t>&);
@@ -20,7 +20,6 @@ class Clock;
 class MisterPceCd {
 public:
 	MisterPceCd(Spi& spi, const std::vector<std::uint8_t>& media);
-	~MisterPceCd();
 	static Error OpenRaw(Spi&, const std::string& path, std::uint32_t size,
 		const std::string& digest, Clock&, std::uint64_t deadline,
 		std::vector<std::uint8_t>* bios, std::unique_ptr<MisterPceCd>*);
@@ -32,12 +31,7 @@ private:
 	Error SendData(const std::uint8_t*, std::size_t, std::uint64_t, std::uint16_t index = 2);
 	Error ReportSense(std::uint8_t key, std::uint8_t code, std::uint64_t);
 	void Reset();
-	struct Track {
-		std::uint32_t pregap;
-		std::uint32_t start;
-		bool data;
-	};
-	MisterPceCd(Spi& spi, std::uint32_t sectors);
+	MisterPceCd(Spi& spi, std::unique_ptr<RawCdFile> raw);
 	std::size_t TrackIndex(std::uint32_t lba) const;
 	bool DataRange(std::uint32_t lba, unsigned count) const;
 	bool ReadSector(std::uint32_t lba, bool audio, std::uint8_t* out) const;
@@ -45,9 +39,8 @@ private:
 	Error PollAudio(std::uint64_t now, std::uint64_t deadline);
 	Error SendSubcode(std::uint64_t deadline);
 	const std::uint32_t sectors_;
-	std::vector<Track> tracks_;
-	int raw_fd_ = -1;
-	std::uint32_t raw_offset_ = 0;
+	std::vector<CdTrack> tracks_;
+	std::unique_ptr<RawCdFile> raw_;
 	std::vector<std::uint8_t> disc_;
 	Spi& spi_;
 	std::uint32_t lba_ = 0;
