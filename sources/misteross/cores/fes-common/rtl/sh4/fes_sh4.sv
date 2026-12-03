@@ -135,6 +135,7 @@ module fes_sh4 #(
     logic offset_from_reg;
     logic b_from_other_bank, dec_b_is_direct, b_is_direct, dec_system_store, system_store;
     logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
+    logic [1:0] pc_relative_lane;
     logic [2:0] align_mask, align_base;
     logic align_register, align_nonregister;
 
@@ -578,7 +579,7 @@ module fes_sh4 #(
         target = pc_plus_four + offset;
         effective_addr = a + offset;
         if (pc_relative)
-            effective_addr = (size == WORD ? pc_plus_four : {pc_plus_four[31:2], 2'b0}) + offset;
+            effective_addr = {pc_plus_four[31:2], pc_relative_lane} + offset;
         write_gpr = 1'b0;
         write_t = 1'b0;
         write_pr = 1'b0;
@@ -1444,6 +1445,9 @@ module fes_sh4 #(
             base_reg <= decoded == LOAD && !dec_sys_load && !dec_control_transfer ? m : n;
             pc_plus_two <= pc + 32'd2;
             pc_plus_four <= pc + 32'd4;
+            // PC+4 keeps the low two bits. Reuse the already aligned
+            // decode value so transfer size cannot feed the carry chain.
+            pc_relative_lane <= decode_pc_base[1:0];
             arith_subtract <= decoded inside {SUB, SUBC};
             arith_carry <= (decoded inside {SUB, SUBC}) ^ ((decoded inside {ADDC, SUBC}) && t);
             wb_is_arith <= decoded inside {ADD, SUB, ADDC, SUBC};
