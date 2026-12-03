@@ -997,6 +997,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         emit('h02, 'he308); // Offset from PC+4 to outer callee
         emit('h04, 'h0303); // BSRF R3
         emit('h06, 'h0009);
+        emit('h08, 'ha01a); // BRA 0x40
+        emit('h0a, 'h0009);
         emit('h10, 'h4f22); // STS.L PR,@-R15
         emit('h12, 'hb009); // BSR 0x28
         emit('h14, 'h0009);
@@ -1015,13 +1017,16 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         emit('h3a, 'hc601); // MOV.L @(4,GBR),R0
         emit('h3c, 'h000b);
         emit('h3e, 'h0009);
+        emit('h40, 'he2e0); // MOV #-32,R2
+        emit('h42, 'h0223); // BRAF R2 to 0x26
+        emit('h44, 'he95a); // delay slot
         image['h70 >> 2] = 'h300;
         image['h74 >> 2] = 'h200;
         start_bus();
-        expect_stop(1, 'h8);
+        expect_stop(1, 'h26);
         assert (dut.gpr[4] == 'h200 && dut.gpr[7] == 'h3d && dut.gpr[0] == 'h59 &&
-                dut.gpr[15] == 'h300 && ext_mem['h2fc >> 2] == 8)
-            else $fatal(1, "Call linkage or indexed and GBR-relative memory was incorrect");
+                dut.gpr[9] == 'h5a && dut.gpr[15] == 'h300 && ext_mem['h2fc >> 2] == 8)
+            else $fatal(1, "Relative branch, call linkage or indexed and GBR-relative memory was incorrect");
 
         // TAS.B bypasses a warm operand cache and locks only its addressed
         // byte. The immediate GBR forms use the same byte lane and preserve

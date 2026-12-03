@@ -578,9 +578,11 @@ module fes_sh4 #(
     always_comb begin
         value = 32'b0;
         target = pc_plus_four + offset;
-        effective_addr = a + offset;
+        // Only BRAF/BSRF use the register-selected offset. Their branch
+        // target is live, but they never issue a memory operand address.
+        effective_addr = a + direct_offset;
         if (pc_relative)
-            effective_addr = {pc_plus_four[31:2], pc_relative_lane} + offset;
+            effective_addr = {pc_plus_four[31:2], pc_relative_lane} + direct_offset;
         write_gpr = 1'b0;
         write_t = 1'b0;
         write_pr = 1'b0;
