@@ -1239,15 +1239,14 @@ module fes_sh4 #(
                                                1'b0, oc_ram_mode, 2'b0, p1_copyback,
                                                direct_write_through, oc_enable} : local_read_value;
             end
-            in_stage(stage, DATA_TLB_WAIT): if (mmu_response && mmu_array)
-                wb_value <= mmu_array_rdata;
+            in_stage(stage, DATA_TLB_WAIT): wb_value <= mmu_array_rdata;
             in_stage(stage, DATA_WAIT): begin
-                if (data_wait_ubc) begin
-                    if (ubc_rvalid)
-                        wb_value <= size == BYTE ? {{24{ubc_rdata[7]}}, ubc_rdata[7:0]} :
-                                    size == WORD ? {{16{ubc_rdata[15]}}, ubc_rdata[15:0]} : ubc_rdata;
-                end else if ((data_wait_ic_array ? ic_array_complete : data_complete) &&
-                             (op == LOAD || op == MAC || (byte_access && data_wstrb == 0)))
+                // While stalled nothing consumes this scratch value. The
+                // completion edge samples valid data before the next stage.
+                if (data_wait_ubc)
+                    wb_value <= size == BYTE ? {{24{ubc_rdata[7]}}, ubc_rdata[7:0]} :
+                                size == WORD ? {{16{ubc_rdata[15]}}, ubc_rdata[15:0]} : ubc_rdata;
+                else
                     wb_value <= data_wait_ic_array ? ic_array_rdata : load_value;
             end
             default: ;
