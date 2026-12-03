@@ -824,10 +824,21 @@ module fes_sh4 #(
     assign writes_sr = control_write && control_reg == CR_SR;
     assign load_gpr = !fp_mem && !sys_load && (!control_transfer || control_reg == CR_BANK);
 
+    // The address is a candidate until address_exception is asserted. Keep
+    // validity out of the 32-bit address selection in the exception path.
+    always_comb begin
+        unique case (1'b1)
+            in_stage(stage, EXECUTE): fault_address = effective_addr;
+            in_stage(stage, MAC_READ): fault_address = mac_second_addr;
+            in_stage(stage, DATA_TRANSLATE): fault_address = {area7_access ? area7_virtual_addr : data_addr, data_addr_lane};
+            in_stage(stage, DATA_TLB_WAIT): fault_address = {data_addr, data_addr_lane};
+            default: fault_address = pc;
+        endcase
+    end
+
     always_comb begin
         exception_cause = 4'b0;
         address_exception = 1'b0;
-        fault_address = pc;
         unique case (1'b1)
             in_stage(stage, ISSUE): begin
                 exception_cause = fetch_issue_cause;
@@ -842,7 +853,6 @@ module fes_sh4 #(
                 else if ((op == LOAD || op == MAC || is_store) && !aligned) begin
                     exception_cause = DATA_ALIGN;
                     address_exception = 1'b1;
-                    fault_address = effective_addr;
                 end else if (op == TRAPA)
                     exception_cause = TRAP;
             end
@@ -851,21 +861,18 @@ module fes_sh4 #(
             in_stage(stage, MAC_READ): if (!mac_second && (mac_second_addr[0] || (!mac_word && mac_second_addr[1]))) begin
                 exception_cause = DATA_ALIGN;
                 address_exception = 1'b1;
-                fault_address = mac_second_addr;
             end
             in_stage(stage, DATA_TRANSLATE): if (!plain_prefetch && (bad_data_region ||
                 ((mmu_register || ccn_status_register || ccr_register || qacr_register || mmu_array || cache_array) && size != LONGWORD) ||
                 (sq_region && (!sq_store && op != PREF || (!mmu_enabled && !supervisor && sqmd))))) begin
                 exception_cause = ADDRESS_ERROR;
                 address_exception = 1'b1;
-                fault_address = {area7_access ? area7_virtual_addr : data_addr, data_addr_lane};
             end
             in_stage(stage, DATA_TLB_WAIT): if (mmu_response && !plain_prefetch) begin
                 exception_cause = cache_assoc && mmu_fault != TLB_MULTIPLE ? 4'b0 : mmu_fault;
                 if (sq_region && mmu_fault == 0 && !supervisor && sqmd) begin
                     exception_cause = ADDRESS_ERROR;
                     address_exception = 1'b1;
-                    fault_address = {data_addr, data_addr_lane};
                 end
             end
             default: ;

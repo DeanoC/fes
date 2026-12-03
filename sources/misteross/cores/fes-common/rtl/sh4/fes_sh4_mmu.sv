@@ -67,7 +67,8 @@ module fes_sh4_mmu (
     assign active_asid = asid;
     logic [28:0] ptel;
     logic [3:0] ptea;
-    logic [31:0] ttb, tea;
+    logic [31:0] ttb, tea, tea_candidate, tea_retained;
+    logic tea_pending;
     logic [5:0] urc, urb, lrui;
     logic sv;
 
@@ -177,6 +178,13 @@ module fes_sh4_mmu (
     } : '0;
     assign selected = selected_utlb ? selected_u : selected_i;
 
+    // Publish the CPU fault address on the original edge without using the
+    // late exception decision to enable a 32-bit register. A newer MMU or
+    // register write still wins on the same edge.
+    assign tea = tea_pending ? tea_candidate : tea_retained;
+    always_ff @(posedge clk)
+        tea_candidate <= fault_address;
+
     always_ff @(posedge clk) begin
         if (!reset) begin
             // Mirror key writes into the SELECT read ports. MATCH still uses
@@ -223,6 +231,9 @@ module fes_sh4_mmu (
     end
 
     always_ff @(posedge clk) begin
+        tea_pending <= !reset && address_exception;
+        if (tea_pending)
+            tea_retained <= tea_candidate;
         if (reset) begin
             state <= IDLE;
             utlb_valid <= '0;
@@ -230,7 +241,7 @@ module fes_sh4_mmu (
             if (!preserve_fault) begin
                 pteh_vpn <= '0;
                 asid <= '0;
-                tea <= '0;
+                tea_retained <= '0;
             end
             ptel <= '0;
             ptea <= '0;
@@ -242,8 +253,6 @@ module fes_sh4_mmu (
             sqmd <= 1'b0;
             enabled <= 1'b0;
         end else begin
-            if (address_exception)
-                tea <= fault_address;
             case (state)
                 IDLE: begin
                     if (reg_write) begin
@@ -251,7 +260,10 @@ module fes_sh4_mmu (
                             0: {pteh_vpn, asid} <= {reg_wdata[31:10], reg_wdata[7:0]};
                             1: ptel <= {reg_wdata[28:10], 1'b0, reg_wdata[8:0]};
                             2: ttb <= reg_wdata;
-                            3: tea <= reg_wdata;
+                            3: begin
+                                tea_pending <= 1'b0;
+                                tea_retained <= reg_wdata;
+                            end
                             4: begin
                                 {lrui, urb, urc} <= {reg_wdata[31:26], reg_wdata[23:18], reg_wdata[15:10]};
                                 {sqmd, sv, enabled} <= {reg_wdata[9:8], reg_wdata[0]};
@@ -317,7 +329,8 @@ module fes_sh4_mmu (
                     if (use_utlb)
                         urc <= urb != 0 && urc + 6'd1 == urb ? 6'd0 : urc + 6'd1;
                     if (result_fault != 0 && (!suppress_fault_state || (probing && multiple))) begin
-                        tea <= va;
+                        tea_pending <= 1'b0;
+                        tea_retained <= va;
                         pteh_vpn <= va[31:10];
                     end
                     if (fetch && found && !multiple && !probing) begin
@@ -334,7 +347,8 @@ module fes_sh4_mmu (
                     if (associative) begin
                         if (multiple) begin
                             fault <= MULTIPLE;
-                            tea <= va;
+                            tea_pending <= 1'b0;
+                            tea_retained <= va;
                             pteh_vpn <= comparison_vpn;
                         end else begin
                             for (int i = 0; i < 64; i++) begin
