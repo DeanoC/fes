@@ -133,7 +133,11 @@ def _remote_install_script(remote_dir):
         '  echo "archive already exists: $target" >&2',
         '  exit 1',
         'fi',
-        'mv "$staging" "$target"',
+        'mv -T --no-clobber -- "$staging" "$target"',
+        'if [ -e "$staging" ] || [ ! -d "$target" ]; then',
+        '  echo "archive publish failed: target already exists: $target" >&2',
+        '  exit 1',
+        'fi',
         'staging=""',
     ])
 
@@ -143,11 +147,14 @@ def _stream_archive(root, rel_files, sums_text, host, remote_dir):
     if MANIFEST_NAME in rel_files:
         raise ValueError(f'record directory must not already contain {MANIFEST_NAME}')
     install_script = _remote_install_script(remote_dir)
+    # Tar still parses options after -f's archive operand. A valid archive
+    # member such as --help must be made unambiguously positional.
+    tar_files = [f'./{rel}' if rel.startswith('-') else rel for rel in rel_files]
     with tempfile.TemporaryDirectory(prefix='fes-archive-') as staging:
         manifest_path = Path(staging) / MANIFEST_NAME
         manifest_path.write_text(sums_text, encoding='utf-8')
         tar_proc = subprocess.Popen(
-            ['tar', '-C', str(root), '-cf', '-', *rel_files, '-C', staging, MANIFEST_NAME],
+            ['tar', '-C', str(root), '-cf', '-', *tar_files, '-C', staging, MANIFEST_NAME],
             stdout=subprocess.PIPE,
             env={**os.environ, 'COPYFILE_DISABLE': '1'},
         )

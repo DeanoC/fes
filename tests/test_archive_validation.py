@@ -1,8 +1,12 @@
 from io import BytesIO
+import hashlib
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -132,6 +136,131 @@ class ArchiveValidationTests(unittest.TestCase):
             with tarfile.open(fileobj=BytesIO(bytes(streamed)), mode='r:*') as tf:
                 names = set(tf.getnames())
             self.assertEqual(names, {'SHA256SUMS', 'data.txt', archive_validation.MANIFEST_NAME})
+
+    def test_leading_dash_member_is_archived_and_extracted_as_a_file(self):
+        real_run = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            record = base / 'record'
+            dest = base / 'dest'
+            record.mkdir()
+            (record / '--help').write_bytes(b'valid dash-leading member\n')
+
+            def run_local_ssh(cmd, *, stdin=None, check=False, **kwargs):
+                if cmd and cmd[0] == 'ssh':
+                    return real_run(
+                        ['sh', '-c', cmd[-1]],
+                        stdin=stdin, check=check, capture_output=True,
+                    )
+                return real_run(cmd, stdin=stdin, check=check, **kwargs)
+
+            with patch.object(archive_validation.subprocess, 'run', side_effect=run_local_ssh):
+                archive_validation.archive_record(record, '2026-12-03-dash', dest=str(dest))
+
+            extracted = dest / '2026-12-03-dash' / '--help'
+            self.assertTrue(extracted.is_file())
+            self.assertFalse(extracted.is_symlink())
+            self.assertEqual(extracted.read_bytes(), b'valid dash-leading member\n')
+
+    def test_concurrent_same_name_publish_fails_without_nesting_staging(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            dest = base / 'dest'
+            target = dest / '2026-12-03-race'
+            control = base / 'publish-control'
+            bin_dir = base / 'bin'
+            control.mkdir()
+            bin_dir.mkdir()
+            real_mv = shutil.which('mv')
+            self.assertIsNotNone(real_mv)
+            mv_wrapper = bin_dir / 'mv'
+            mv_wrapper.write_text(
+                '#!/bin/sh\n'
+                'set -eu\n'
+                'id=${PUBLISH_TEST_ID:?}\n'
+                ': > "$PUBLISH_TEST_CONTROL/$id-ready"\n'
+                'while [ ! -e "$PUBLISH_TEST_CONTROL/$id-go" ]; do sleep 0.01; done\n'
+                'exec "$PUBLISH_REAL_MV" "$@"\n',
+                encoding='utf-8',
+            )
+            mv_wrapper.chmod(0o755)
+
+            content = b'first publisher payload\n'
+            entries = [('data.txt', len(content), hashlib.sha256(content).hexdigest())]
+            sums = archive_validation.format_sha256sums(entries).encode('utf-8')
+            archive = BytesIO()
+            with tarfile.open(fileobj=archive, mode='w') as tf:
+                for name, data in (('data.txt', content), (archive_validation.MANIFEST_NAME, sums)):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    tf.addfile(info, BytesIO(data))
+            archive_bytes = archive.getvalue()
+            script = archive_validation._remote_install_script(str(target))
+            env = {
+                **os.environ,
+                'PATH': str(bin_dir) + os.pathsep + os.environ.get('PATH', ''),
+                'PUBLISH_TEST_CONTROL': str(control),
+                'PUBLISH_REAL_MV': real_mv,
+            }
+            processes = []
+
+            def launch(publish_id):
+                proc_env = {**env, 'PUBLISH_TEST_ID': publish_id}
+                proc = subprocess.Popen(
+                    ['sh', '-c', script],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    env=proc_env,
+                )
+                processes.append(proc)
+                proc.stdin.write(archive_bytes)
+                proc.stdin.close()
+                return proc
+
+            def wait_for_marker(proc, marker):
+                deadline = time.monotonic() + 15
+                while not marker.exists():
+                    if proc.poll() is not None:
+                        detail = proc.stderr.read().decode('utf-8', errors='replace')
+                        self.fail(f'publisher exited before reaching publish barrier: {detail}')
+                    if time.monotonic() >= deadline:
+                        self.fail(f'timed out waiting for publish barrier {marker.name}')
+                    time.sleep(0.01)
+
+            def finish(proc):
+                status = proc.wait(timeout=15)
+                stdout = proc.stdout.read()
+                stderr = proc.stderr.read()
+                proc.stdout.close()
+                proc.stderr.close()
+                return status, stdout, stderr
+
+            try:
+                first = launch('first')
+                second = launch('second')
+                wait_for_marker(first, control / 'first-ready')
+                wait_for_marker(second, control / 'second-ready')
+
+                # Both passed the final existence check before either rename.
+                (control / 'first-go').touch()
+                first_status, _, first_stderr = finish(first)
+                self.assertEqual(first_status, 0, first_stderr.decode('utf-8', errors='replace'))
+                self.assertTrue((target / 'data.txt').is_file())
+
+                (control / 'second-go').touch()
+                second_status, _, second_stderr = finish(second)
+                self.assertNotEqual(second_status, 0, second_stderr.decode('utf-8', errors='replace'))
+                self.assertIn(b'already exists', second_stderr)
+                self.assertEqual((target / 'data.txt').read_bytes(), content)
+                self.assertEqual(list(target.glob('.staging-*')), [])
+                self.assertEqual(list(dest.glob('.staging-*')), [])
+            finally:
+                for proc in processes:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    for stream in (proc.stdin, proc.stdout, proc.stderr):
+                        if stream is not None and not stream.closed:
+                            stream.close()
 
     def test_atomic_publish_installs_cleanly_and_refuses_overwrite(self):
         real_run = subprocess.run
