@@ -340,7 +340,15 @@ module pcp5_uv (
         end
 
         if (has_modrm) begin
-            d.len = modrm_end;
+            logic has_sib, displacement_byte, displacement_dword;
+            logic [2:0] address_bytes;
+            has_sib = mode != 3 && rm == 4;
+            displacement_byte = mode == 1;
+            displacement_dword = mode == 2 || (mode == 0 && (rm == 5 || (has_sib && sib[2:0] == 5)));
+            // SIB and disp8 each add one byte. Disp32 adds four and is
+            // mutually exclusive with disp8, so it is an independent bit.
+            address_bytes = {displacement_dword, has_sib && displacement_byte, has_sib ^ displacement_byte};
+            d.len = modrm_end + {1'b0,address_bytes};
             d.dst = dest_rm ? rm : extension;
             d.src = dest_rm ? extension : rm;
             if (mode != 3) begin
@@ -348,22 +356,19 @@ module pcp5_uv (
                 d.memory_left = dest_rm;
                 d.base_used = !(mode == 0 && rm == 5);
                 d.base = rm;
-                if (rm == 4) begin
-                    d.len = modrm_end + 1;
+                if (has_sib) begin
                     d.scale = sib[7:6];
                     d.index = sib[5:3];
                     d.index_used = d.index != 4;
                     d.base = sib[2:0];
                     d.base_used = !(mode == 0 && d.base == 5);
                 end
-                pos = d.len;
+                pos = modrm_end + 4'(has_sib);
                 tail = bytes >> {pos,3'b000};
-                if (mode == 1) begin
+                if (displacement_byte) begin
                     d.displacement = sx8(tail[7:0]);
-                    d.len = pos + 1;
-                end else if (mode == 2 || !d.base_used) begin
+                end else if (displacement_dword) begin
                     d.displacement = tail[31:0];
-                    d.len = pos + 4;
                 end
                 // The r/m read uses memory rather than a GPR.
                 if (dest_rm) read_dst = 0;
@@ -378,7 +383,7 @@ module pcp5_uv (
                  SET_DF, SETCC, NOT_OP, NEG_OP, SIGN_EXTEND} ||
                 ((d.op inside {MOV_SX, MOV_ZX}) && d.byte_src));
             d.word_size = !d.byte_size && (d.op != SET_DF);
-            if (immediate_bytes == 4 && d.word_size) immediate_bytes = 2;
+            if (immediate_bytes == 4) immediate_bytes = 2;
         end
         if (immediate_bytes != 0) begin
             d.immediate = 1;
@@ -523,6 +528,7 @@ module pcp5_uv (
     assign fetch_required = {1'b0,u.len};
     result_t ru, rv;
     logic issue, paired, memory_in_v;
+    logic [4:0] v_available;
     logic [2:0] ud, vd;
     logic [31:0] vpc, nextpc, u_store_addr;
     logic patches_v, stack_limit;
@@ -538,11 +544,14 @@ module pcp5_uv (
         patches_v = u.memory && u.store &&
                     ((u_store_addr - vpc < {28'b0,v.len}) ||
                      (vpc - u_store_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)));
+        // U must fit before pairing. Calculate the rest of the window
+        // from U's length while the second instruction is being decoded.
+        v_available = insn_count - {1'b0,u.len};
         issue = !reset && !redirect_valid && !scalar_gpr_we && !scalar_flags_we && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported;
         paired = issue && pair_enable && !patches_v && v.supported && !u.stack_access && !v.stack_access &&
                  !u.word_size &&
-                 ({1'b0,u.len} + {1'b0,v.len} <= insn_count) &&
+                 {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
                  !(u.memory && v.memory) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
