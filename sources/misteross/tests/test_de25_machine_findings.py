@@ -42,6 +42,18 @@ CDC = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
 TENSION = ['Register Name', 'Register Location', 'Number of Endpoints', 'Endpoint Centroid',
            'Average Distance of Endpoints to Centroid', 'Total Distance of Endpoints to Centroid (Tension)',
            'Waived']
+FLP = ['Physical RAM Location', 'Physical RAM Usage Bits', 'Physical RAM Usage Percentage',
+       'Logical RAM Name', 'Waived']
+F2SDRAM_WRITE_RSP_FIFO = (
+    'soc_inst|mm_interconnect_0|subsys_hps_f2sdram_adapter_axi4_sub_agent|write_rsp_fifo|'
+    'my_altera_avalon_sc_fifo_wr|infer_mem_rtl_0|auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
+MEM_CDC_RSP_FIFO = (
+    'soc_inst|subsys_periph|mm_interconnect_1|fes_mem_cdc_s0_agent_rsp_fifo|infer_mem_rtl_0|'
+    'auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
+SCANOUT_RAM = (
+    'soc_inst|subsys_periph|fes_scanout|fes_scanout|system|'
+    'audio_opl2_opl2_control_operators_ws_mem_genblk1_mem_bank_regs_ram_rtl_0|'
+    'auto_generated|altera_syncram_impl1|ALTERA_SYNCRAM')
 
 
 def cdc(source, sink, launch=MACHINE, latch=PIXEL):
@@ -429,6 +441,33 @@ class MachineFindingsTests(unittest.TestCase):
 
     def bases(self, *names):
         return [b for b in TABLE.BASES if b['name'] in names]
+
+    def test_flp_fifo_advisories_match_only_the_two_reviewed_logical_rams(self):
+        flp_bases = [basis for basis in TABLE.BASES if basis['rule'] == 'FLP-10000']
+        new_bases = [basis for basis in flp_bases if basis['name'] != 'small-rams']
+        self.assertEqual({basis['name'] for basis in new_bases},
+                         {'f2sdram-write-rsp-fifo', 'mem-cdc-rsp-fifo'})
+
+        def new_matches(logical_name):
+            return [basis['name'] for basis in new_bases
+                    if re.fullmatch(basis['match'][3], logical_name)]
+
+        self.assertEqual(new_matches(F2SDRAM_WRITE_RSP_FIFO), ['f2sdram-write-rsp-fifo'])
+        self.assertEqual(new_matches(MEM_CDC_RSP_FIFO), ['mem-cdc-rsp-fifo'])
+        self.assertEqual(new_matches(F2SDRAM_WRITE_RSP_FIFO.replace('write_rsp_fifo', 'read_rsp_fifo')), [])
+        self.assertEqual(new_matches(F2SDRAM_WRITE_RSP_FIFO.replace('mm_interconnect_0', 'mm_interconnect_1')), [])
+        self.assertEqual(new_matches(SCANOUT_RAM), [])
+
+        rows = [
+            ['M20K_X97_Y51_N0', '160', '0.8', F2SDRAM_WRITE_RSP_FIFO, ''],
+            ['M20K_X116_Y51_N0', '1552', '7.6', MEM_CDC_RSP_FIFO, ''],
+            ['M20K_X116_Y11_N0', '44', '0.2', SCANOUT_RAM, ''],
+        ]
+        drc = report({'FLP-10000': (FLP, rows)}, severity='Low')
+        [entry] = mf.review(drc, '', flp_bases)
+        self.assertEqual(entry['violations'], 3)
+        self.assertEqual({group['name']: group['rows'] for group in entry['groups']},
+                         {'small-rams': 1, 'f2sdram-write-rsp-fifo': 1, 'mem-cdc-rsp-fifo': 1})
 
     def test_every_row_matches_exactly_one_basis_with_its_constraint(self):
         drc = report({'CDC-50001': (CDC, self.capture())})
