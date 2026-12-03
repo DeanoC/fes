@@ -139,12 +139,12 @@ module fes_sh4 #(
     logic [32:0] arithmetic;
     logic arith_subtract, arith_carry, unused_arith_low_bit;
     logic [31:0] arith_rhs;
-    logic write_gpr, write_t, next_t, write_pr, control, delayed, taken, aligned;
+    logic write_gpr, write_t, write_pr, control, delayed, taken, aligned;
     logic [31:0] wb_value, next_pc, link_value, writeback_base;
     logic [31:0] wb_common_value, wb_arith_value;
     logic wb_is_arith, wb_is_mova;
     logic wb_gpr, wb_t, wb_t_value, wb_pr, wb_base, start_slot;
-    logic wb_other_t, wb_arith_t;
+    logic wb_arith_t, wb_shift_left_t, wb_shift_right_t, wb_integer_t, wb_byte_t;
     logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
     logic wb_cmp_lhs_negative, wb_cmp_rhs_negative, wb_cmp_unsigned_greater, wb_cmp_signed_greater;
     logic ubc_slot_eligible;
@@ -597,7 +597,6 @@ module fes_sh4 #(
             effective_addr = (size == WORD ? pc_plus_four : {pc_plus_four[31:2], 2'b0}) + offset;
         write_gpr = 1'b0;
         write_t = 1'b0;
-        next_t = 1'b0;
         write_pr = 1'b0;
         control = 1'b0;
         delayed = 1'b0;
@@ -620,14 +619,10 @@ module fes_sh4 #(
                     default: begin
                         value = op == SHLL ? {a[30:0], 1'b0} : {op == SHAR && a[31], a[31:1]};
                         write_t = 1'b1;
-                        next_t = op == SHLL ? a[31] : a[0];
                     end
                 endcase
             end
-            EQ, HS, GE, HI, GT, TST, SET_T: begin
-                write_t = 1'b1;
-                next_t = b[0]; // SET_T uses the direct operand; compares use the local flags.
-            end
+            EQ, HS, GE, HI, GT, TST, SET_T: write_t = 1'b1;
             JMP, CALL, RETURN_OP, BR, BSR, BRAF, BSRF, BT, BF, BTS, BFS, RTE: begin
                 control = 1'b1;
                 delayed = op != BT && op != BF;
@@ -661,6 +656,14 @@ module fes_sh4 #(
         wb_arith_t <= arithmetic[32] ^ arith_subtract;
         wb_cmp_lhs_negative <= a[31];
         wb_cmp_rhs_negative <= b[31];
+        wb_shift_left_t <= a[31];
+        wb_shift_right_t <= a[0];
+    end
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, INTEGER_RESULT))
+            wb_integer_t <= alu_flag_value[0];
+        if (in_stage(stage, BYTE_MODIFY))
+            wb_byte_t <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
     end
     assign wb_cmp_unsigned_greater = wb_cmp_greater[3] ||
         (wb_cmp_equal[3] && wb_cmp_greater[2]) || (&wb_cmp_equal[3:2] && wb_cmp_greater[1]) ||
@@ -676,7 +679,12 @@ module fes_sh4 #(
             HI: wb_t_value = wb_cmp_unsigned_greater;
             GT: wb_t_value = wb_cmp_signed_greater;
             TST: wb_t_value = &wb_test_zero;
-            default: wb_t_value = wb_other_t;
+            SHLL: wb_t_value = wb_shift_left_t;
+            SHLR, SHAR: wb_t_value = wb_shift_right_t;
+            SET_T: wb_t_value = direct_b[0];
+            INTEGER: wb_t_value = wb_integer_t;
+            TAS, MEMORY_BYTE: wb_t_value = wb_byte_t;
+            default: wb_t_value = 1'b0;
         endcase
     end
 
@@ -1021,12 +1029,26 @@ module fes_sh4 #(
             peripheral_restart_pending <= 1'b1;
     end
 
+    // The one-hot sleep bit only enters at COMMIT and exits on a wake,
+    // debug entry or reset. Keep it out of the general next-stage mux.
+    if (ONE_HOT_STAGE) begin : local_sleep
+        always_ff @(posedge clk) begin
+            if (core_reset)
+                sleeping <= 1'b0;
+            else if (in_stage(stage, COMMIT) && !ubc_trap)
+                sleeping <= op == SLEEP && !ubc_commit_hit;
+            else if (sleeping && (take_interrupt || ubc_trap))
+                sleeping <= 1'b0;
+        end
+    end else begin : encoded_sleep
+        assign sleeping = in_stage(stage, ASLEEP);
+    end
+
     // Acknowledge between instructions, after any delayed branch slot and
     // after an outstanding instruction translation has supplied its result.
-    assign sleeping = in_stage(stage, ASLEEP);
     assign standby_wake = standby && interrupt_pending;
     assign nmi_edge = nmi && !nmi_previous;
-    assign nmi_ready = (nmi_pending || nmi_edge) && (!sr[28] || nmi_while_blocked || in_stage(stage, ASLEEP));
+    assign nmi_ready = (nmi_pending || nmi_edge) && (!sr[28] || nmi_while_blocked || sleeping);
     assign irq_unmasked = irq_level > sr[7:4];
     assign irq_ready = (!sr[28] || standby) && irq_unmasked;
     assign interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_ready);
@@ -1150,7 +1172,7 @@ module fes_sh4 #(
     assign fetch_mapped = mmu_enabled && (!fetch_pc[31] || fetch_pc[31:29] == 3'b110);
     assign data_mapped = mmu_enabled && !operand_ram && (!data_addr[31] || data_addr[31:29] == 3'b110 || sq_region);
     assign fetch_cacheable = ic_enable && (fetch_mapped ? fetch_page_cacheable : fetch_pc[31:29] != 3'b101);
-    assign fetch_lookup = !in_stage(stage, STOP) && !in_stage(stage, EXCEPTION) && !in_stage(stage, ASLEEP) && !fetch_pc[0] && !bad_fetch_region && !ic_array_active &&
+    assign fetch_lookup = !in_stage(stage, STOP) && !in_stage(stage, EXCEPTION) && !sleeping && !fetch_pc[0] && !bad_fetch_region && !ic_array_active &&
                           (fetch_mapped ? fetch_tlb_valid : fetch_cacheable || in_stage(stage, ISSUE));
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
                          privilege_write || exception_present || take_interrupt || ubc_trap ||
@@ -1729,7 +1751,6 @@ module fes_sh4 #(
                 in_stage(stage, EXECUTE): if (!ubc_wait) begin
                     wb_gpr <= write_gpr || (op == LDC && control_reg == CR_BANK);
                     wb_t <= write_t;
-                    wb_other_t <= next_t;
                     wb_base <= (op == STORE && pre) || (op == LOAD && post) || op == MAC;
                     mac_second <= 1'b0;
                     fp_second <= 1'b0;
@@ -1799,7 +1820,6 @@ module fes_sh4 #(
                 in_stage(stage, INTEGER_RESULT): begin
                     wb_gpr <= alu_write;
                     wb_t <= alu_flag_mask[0];
-                    wb_other_t <= alu_flag_value[0];
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, MUL_PRODUCTS): stage <= stage_code(MUL_SUM);
@@ -1925,16 +1945,14 @@ module fes_sh4 #(
                              op == MAC ? stage_code(MAC_READ) : byte_access && data_wstrb == 0 ? stage_code(BYTE_MODIFY) : access_commit_stage;
                 end
                 in_stage(stage, BYTE_MODIFY): begin
-                    if (op == TAS || !byte_writes) begin
+                    if (op == TAS || !byte_writes)
                         wb_t <= 1'b1;
-                        wb_other_t <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
-                    end
                     if (byte_writes) begin
                         stage <= stage_code(DATA_REQ);
                     end else
                         stage <= stage_code(COMMIT);
                 end
-                in_stage(stage, ASLEEP), in_stage(stage, STOP): ;
+                sleeping, in_stage(stage, STOP): ;
                 default: stage <= stage_code(STOP);
             endcase
         end
