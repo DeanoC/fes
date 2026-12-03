@@ -76,6 +76,7 @@ module fes_sh4 #(
     logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram;
     logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
+    logic [4:0] system_source;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
     logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
@@ -307,15 +308,11 @@ module fes_sh4 #(
     assign b = b_is_direct ? direct_b : gpr_read_data[1];
     assign offset = offset_from_reg ? gpr_read_data[0] : direct_offset;
 
-    always_comb begin
-        case (ir[7:4])
-            0: sys_value = mach;
-            1: sys_value = macl;
-            5: sys_value = fpul;
-            6: sys_value = fpscr;
-            default: sys_value = pr;
-        endcase
-    end
+    assign sys_value = ({32{system_source[0]}} & mach) |
+                       ({32{system_source[1]}} & macl) |
+                       ({32{system_source[2]}} & fpul) |
+                       ({32{system_source[3]}} & fpscr) |
+                       ({32{system_source[4]}} & pr);
 
     always_comb begin
         case (ir[7:4])
@@ -1387,6 +1384,15 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (instruction_capture) begin
             ir <= fetch_instruction;
+            // Predecode the selector with IR, but read the system register
+            // later so a preceding instruction can still commit its value.
+            case (fetch_instruction[7:4])
+                4'h0: system_source <= 5'b00001;
+                4'h1: system_source <= 5'b00010;
+                4'h5: system_source <= 5'b00100;
+                4'h6: system_source <= 5'b01000;
+                default: system_source <= 5'b10000;
+            endcase
             a_register <= fetched_a_register;
             a_from_gbr <= fetched_a_from_gbr;
             offset_from_reg <= (fetch_instruction & 16'hf0ff) inside {16'h0023, 16'h0003};
