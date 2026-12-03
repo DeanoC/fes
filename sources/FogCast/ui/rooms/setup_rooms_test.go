@@ -779,3 +779,75 @@ func TestSetupFoldersOnResumeAcceptsRestartedHostLowerGeneration(t *testing.T) {
 		t.Fatalf("on_resume results focus = %+v, want setup_continue", d)
 	}
 }
+
+type blockingSaveFolderServices struct {
+	*fakeFolderServices
+	saveEntered chan struct{}
+	releaseSave chan struct{}
+}
+
+func (b *blockingSaveFolderServices) SaveLibraryRoots(ctx context.Context, roots []hostclient.LibraryRoot) (hostclient.LibrarySettings, error) {
+	b.mu.Lock()
+	b.scan = hostclient.LibraryScanStatus{
+		Generation: 1,
+		Running:    true,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "scanning", Checked: 37},
+		},
+	}
+	b.mu.Unlock()
+	close(b.saveEntered)
+	<-b.releaseSave
+	return b.fakeFolderServices.SaveLibraryRoots(ctx, roots)
+}
+
+func TestSetupFoldersShowsScanningProgressWhileSaveFoldersRuns(t *testing.T) {
+	base := &fakeFolderServices{
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB / Spectrum", Path: "/usb/Spectrum", GameCount: 16},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 0, Running: false},
+	}
+	svc := &blockingSaveFolderServices{
+		fakeFolderServices: base,
+		saveEntered:        make(chan struct{}),
+		releaseSave:        make(chan struct{}),
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: svc,
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
+	if !r.Input("select") {
+		t.Fatal("expected select on Scan 1 folder")
+	}
+	<-svc.saveEntered
+
+	// While save_folders is still blocked in flight, room must already show scanning progress.
+	stepUntil(t, r, func(f Frame) bool {
+		text := frameText(f)
+		return strings.Contains(text, "Scanning…") && strings.Contains(text, "37 files checked\n")
+	})
+
+	base.mu.Lock()
+	base.scan = hostclient.LibraryScanStatus{
+		Generation: 1,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Checked: 40, Games: 16},
+		},
+	}
+	base.mu.Unlock()
+	close(svc.releaseSave)
+
+	res := stepUntil(t, r, func(f Frame) bool {
+		text := frameText(f)
+		return strings.Contains(text, "Scan results\n") && strings.Contains(text, "16 games\n")
+	})
+	_ = res
+}

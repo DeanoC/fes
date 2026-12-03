@@ -235,6 +235,11 @@ start_scan_flow = function(save_first)
       busy = false
       if scan_err then
         err_note = scan_err
+        if phase == "scanning" then
+          phase = "results"
+          section = "buttons"
+          btn_focus = 1
+        end
         generation = generation + 1
         publish()
         return
@@ -261,9 +266,19 @@ start_scan_flow = function(save_first)
     return
   end
   local prev_stamp = scan_stamp(scan)
+  scan = { running = true, roots = {}, by_system = {} }
+  phase = "scanning"
+  poll_elapsed = 0
+  section = "buttons"
+  btn_focus = 1
+  generation = generation + 1
+  publish()
   library.save_folders(to_save, function(saved, save_err)
     if save_err then
       busy = false
+      phase = "configure"
+      section = "buttons"
+      btn_focus = 1
       err_note = save_err
       generation = generation + 1
       publish()
@@ -338,13 +353,27 @@ function update(dt)
   polling = true
   library.scan_status(function(sc, err)
     polling = false
+    if phase ~= "scanning" then
+      return
+    end
     if err then
+      if busy then
+        return
+      end
       err_note = err
       phase = "results"
       section = "buttons"
       btn_focus = 1
       generation = generation + 1
       publish()
+      return
+    end
+    if busy then
+      if sc and sc.running then
+        scan = sc
+        generation = generation + 1
+        publish()
+      end
       return
     end
     scan = sc or { running = false, roots = {}, by_system = {} }

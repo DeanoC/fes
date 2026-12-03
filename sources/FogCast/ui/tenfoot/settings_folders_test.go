@@ -1404,3 +1404,97 @@ func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
 		t.Fatalf("scanStarts = %d, want 0 when reusing synchronous PATCH scan after clear", starts)
 	}
 }
+
+func TestSettingsFoldersManualSaveLibrariesRefreshesScanSummary(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+			},
+			Systems: []hostclient.LibrarySystem{{ID: "spectrum", Label: "ZX Spectrum"}},
+		},
+		scan: hostclient.LibraryScanStatus{
+			Generation: 1,
+			Running:    false,
+			Error:      "old error",
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "spectrum", State: "done", Checked: 3, Games: 3},
+			},
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch {
+			fh.mu.Lock()
+			fh.scan = hostclient.LibraryScanStatus{
+				Generation: 2,
+				Running:    false,
+				Roots: []hostclient.LibraryScanRoot{
+					{System: "spectrum", State: "done", Checked: 25, Games: 25},
+				},
+			}
+			fh.mu.Unlock()
+		}
+		fh.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && !s.Settings.Loading && s.Settings.LibraryCount == 1
+	})
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		var specOK, rescanErr bool
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "3 games") {
+				specOK = true
+			}
+			if r.ID == "rescan-folders" && r.Value == "Last scan: old error" {
+				rescanErr = true
+			}
+		}
+		return specOK && rescanErr
+	})
+
+	focusSettingsRow(t, app, "library-0", now)
+	app.HandleCommand(CmdSelect, now)
+	app.HandleCommand(CmdBack, now)
+	app.TypeText("/media/fat/games/Spectrum2", now)
+	app.ConfirmSearch(now)
+
+	focusSettingsRow(t, app, "save-libraries", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
+		var specOK, rescanOK bool
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" &&
+				strings.Contains(r.Value, "/media/fat/games/Spectrum2") &&
+				strings.Contains(r.Value, "25 games") {
+				specOK = true
+			}
+			if r.ID == "rescan-folders" && r.Value == "Scan now" {
+				rescanOK = true
+			}
+		}
+		return specOK && rescanOK
+	})
+
+	fh.mu.Lock()
+	starts := fh.scanStarts
+	fh.mu.Unlock()
+	if starts != 0 {
+		t.Fatalf("scanStarts = %d, want 0 when Save libraries reuses synchronous PATCH scan", starts)
+	}
+}
