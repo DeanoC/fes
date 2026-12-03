@@ -10,8 +10,10 @@ showed File B on Hard at Entry Passage and loaded into Entry Passage when
 selected. The second Stop also returned to MENU. Kit A restored its
 designated software bundle on the same boot.
 
-[Empty slots](01-empty-slots.jpg) · [Native MENU after Stop](02-native-menu.jpg) ·
-[File B after relaunch](03-file-b-hard.jpg) · [Loaded Entry Passage](04-entry-passage.jpg)
+The HDMI frames from that run (empty slots, native MENU after Stop, File B
+after relaunch, and loaded Entry Passage) are archived on Wizball. See
+[ARCHIVE.md](ARCHIVE.md) for the location, manifest digest, and retrieval
+command.
 
 [Validation receipt](result.json) records the first bring-up run at
 `5314baa2b`. The PR discussion records acceptance on the reviewed commit.
