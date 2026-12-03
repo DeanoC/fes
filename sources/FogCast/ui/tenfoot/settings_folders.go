@@ -387,11 +387,18 @@ func (a *App) flushPendingScanResumeLocked() {
 	}
 }
 
+func settingsScanStamp(status hostclient.LibraryScanStatus) string {
+	if status.Generation <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d|%s|%s", status.Generation, status.StartedAt, status.CompletedAt)
+}
+
 // consumePatchScanOrStartLocked inspects the post-PATCH scan status (even
 // when local state still thinks a prior generation is running) so a completed
 // synchronous scan produced by PatchLibrarySettings is reused without queuing
 // or running a redundant full traversal.
-func (a *App) consumePatchScanOrStartLocked(prevGen int64) {
+func (a *App) consumePatchScanOrStartLocked(prevStamp string) {
 	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
 		a.flushPendingScanResumeLocked()
 		return
@@ -425,7 +432,7 @@ func (a *App) consumePatchScanOrStartLocked(prevGen int64) {
 				a.flushPendingScanResumeLocked()
 				return
 			}
-			if status.Generation > prevGen {
+			if curStamp := settingsScanStamp(status); curStamp != "" && curStamp != prevStamp {
 				a.settingsScanQueued = false
 				a.reloadLocked()
 				a.flushPendingScanResumeLocked()
@@ -458,7 +465,7 @@ func (a *App) startSettingsScanLocked() {
 		return
 	}
 	a.settingsScanInFlight = true
-	prevGen := a.settingsScan.Generation
+	prevStamp := settingsScanStamp(a.settingsScan)
 	gen := a.settingsGen
 	scanSeq := a.nextSettingsScanSeqLocked()
 	ctx := a.ctx
@@ -498,7 +505,7 @@ func (a *App) startSettingsScanLocked() {
 			a.flushPendingScanResumeLocked()
 			return
 		}
-		if prevGen > 0 && a.settingsScan.Generation == prevGen {
+		if prevStamp != "" && settingsScanStamp(a.settingsScan) == prevStamp {
 			a.settingsScanQueued = true
 		}
 		a.flushPendingScanResumeLocked()

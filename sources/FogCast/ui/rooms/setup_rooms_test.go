@@ -728,3 +728,54 @@ func TestSetupFoldersSaveErrorRefetchesPersistedRoots(t *testing.T) {
 	})
 	_ = f
 }
+
+func TestSetupFoldersOnResumeAcceptsRestartedHostLowerGeneration(t *testing.T) {
+	svc := &fakeFolderServices{
+		settings: hostclient.LibrarySettings{
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"},
+			},
+		},
+		scan: hostclient.LibraryScanStatus{
+			Generation:  5,
+			Running:     false,
+			StartedAt:   "2026-12-03T10:00:00Z",
+			CompletedAt: "2026-12-03T10:00:01Z",
+		},
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: svc,
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/ZX81\n") })
+
+	// Host restarts while parked behind Games folders, resetting scan generation to 1.
+	svc.mu.Lock()
+	svc.settings.Libraries = append(svc.settings.Libraries,
+		hostclient.LibraryRoot{ID: "spec-1", System: "spectrum", Root: "/usb/Spectrum"},
+	)
+	svc.scan = hostclient.LibraryScanStatus{
+		Generation:  1,
+		Running:     false,
+		StartedAt:   "2026-12-03T10:05:00Z",
+		CompletedAt: "2026-12-03T10:05:01Z",
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Checked: 14, Games: 14},
+		},
+	}
+	svc.mu.Unlock()
+	r.Resume()
+
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results\n") })
+	if !strings.Contains(frameText(f), "14 games\n") {
+		t.Fatalf("on_resume results missing restarted host count:\n%s", frameText(f))
+	}
+	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
+		t.Fatalf("on_resume results focus = %+v, want setup_continue", d)
+	}
+}

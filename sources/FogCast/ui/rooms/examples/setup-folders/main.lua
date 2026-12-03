@@ -43,8 +43,16 @@ local configured_by_sys = {}
 local suggestions_by_sys = {}
 local skipped = {}
 local scan = { running = false, roots = {}, by_system = {} }
-local resume_scan_gen = nil
+local awaiting_resume_scan = false
+local resume_scan_stamp = nil
 local refresh_seq = 0
+
+local function scan_stamp(sc)
+  if not sc then return nil end
+  local gen = sc.generation or 0
+  if gen <= 0 then return nil end
+  return tostring(gen) .. "|" .. (sc.started_at or "") .. "|" .. (sc.completed_at or "")
+end
 
 local function plural(n, singular, plural_word)
   if n == 1 then return "1 " .. singular end
@@ -153,13 +161,16 @@ local function apply_state(state)
     end
   end
   scan = state.scan or { running = false, roots = {}, by_system = {} }
-  local prev_resume_gen = resume_scan_gen
-  resume_scan_gen = nil
+  local was_resuming = awaiting_resume_scan
+  local prev_stamp = resume_scan_stamp
+  awaiting_resume_scan = false
+  resume_scan_stamp = nil
+  local cur_stamp = scan_stamp(scan)
   if scan.running then
     phase = "scanning"
     section = "buttons"
     btn_focus = 1
-  elseif prev_resume_gen ~= nil and (scan.generation or 0) > prev_resume_gen then
+  elseif was_resuming and cur_stamp ~= nil and cur_stamp ~= prev_stamp then
     phase = "results"
     if scan.error and scan.error ~= "" then err_note = scan.error end
     section = "buttons"
@@ -249,7 +260,7 @@ start_scan_flow = function(save_first)
     kick_scan()
     return
   end
-  local prev_gen = scan.generation or 0
+  local prev_stamp = scan_stamp(scan)
   library.save_folders(to_save, function(saved, save_err)
     if save_err then
       busy = false
@@ -284,7 +295,8 @@ start_scan_flow = function(save_first)
     -- PatchLibrarySettings already scans synchronously when roots change;
     -- reuse its completed scan generation instead of traversing a second time.
     library.scan_status(function(sc, status_err)
-      if not status_err and sc and (sc.generation or 0) > prev_gen then
+      local sc_stamp = scan_stamp(sc)
+      if not status_err and sc and (sc.running or (sc_stamp ~= nil and sc_stamp ~= prev_stamp)) then
         busy = false
         finish_scan_status(sc)
         return
@@ -313,7 +325,8 @@ function load()
 end
 
 function on_resume()
-  resume_scan_gen = scan.generation or 0
+  awaiting_resume_scan = true
+  resume_scan_stamp = scan_stamp(scan)
   refresh_state()
 end
 
