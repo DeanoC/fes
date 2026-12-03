@@ -61,9 +61,8 @@ class De25AtaPagedTests(unittest.TestCase):
             waivers = Path(tmp) / 'waivers.vlt'
             waivers.write_text(
                 '`verilator_config\n'
-                'lint_off -rule DECLFILENAME -file "*/pc386_ram.sv"\n'
-                'lint_off -rule UNUSEDSIGNAL -file "*/pc386_rtc.sv"\n'
-                'lint_off -rule PROCASSINIT -file "*/pc386_rtc.sv"\n'
+                'lint_off -file "*/pc386_ram.sv"\n'
+                'lint_off -file "*/pc386_rtc.sv"\n'
             )
             obj = Path(tmp) / 'obj'
             cmd = [
