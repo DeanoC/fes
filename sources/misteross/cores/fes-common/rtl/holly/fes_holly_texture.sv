@@ -24,7 +24,7 @@ module fes_holly_texture (
     output logic [31:0] color
 );
     typedef enum logic [3:0] {
-        IDLE, WEIGHT_GROUPS, GROUP_SELECT, GROUP_SHIFT, BIT_SELECT, BIT_SHIFT,
+        IDLE, WEIGHT_GROUPS, GROUP_SHIFT, BIT_SHIFT,
         PRODUCTS, PARTIAL_SUM, SUM, DIVIDE_LOAD
     } perspective_state_t;
     typedef enum logic [3:0] {
@@ -32,7 +32,7 @@ module fes_holly_texture (
     } sample_state_t;
     perspective_state_t perspective_state;
     sample_state_t sample_state;
-    typedef enum logic [1:0] {DIVIDER_IDLE, DIVIDING, COORDINATES} divider_state_t;
+    typedef enum logic [1:0] {DIVIDER_IDLE, DIVIDING, POINT_ROUND, COORDINATES} divider_state_t;
     divider_state_t divider_state;
     assign perspective_dividing = divider_state == DIVIDING;
     typedef logic signed [44:0] uv_sum_t;
@@ -44,7 +44,12 @@ module fes_holly_texture (
     (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
     uv_sum_t u_pair, v_pair, u_sum, v_sum;
     logic [25:0] denominator, weight_pair;
-    logic [3:0] divide_digit;
+    logic [3:0] divide_digit, tail_digits;
+    wire [3:0] max_texture_log = width_log > height_log ? width_log : height_log;
+    wire [3:0] point_tail_digits = (4'd14 - max_texture_log) >> 1;
+    wire constant_shade = vertex_colors[0] == vertex_colors[1] && vertex_colors[0] == vertex_colors[2] &&
+                          vertex_offsets[0] == vertex_offsets[1] && vertex_offsets[0] == vertex_offsets[2];
+    wire interpolate_shade = packed_gouraud && !constant_shade;
     logic [25:0] divisor;
     logic [27:0] triple_divisor;
     logic [2:0][23:0] color_weights;
@@ -70,6 +75,7 @@ module fes_holly_texture (
     logic [31:0] left_texel, filtered;
     logic [31:0] row0, row1, filter_a, filter_b, face;
     logic first_row_pending;
+    wire point_response = sample_state == FETCH && texel_valid && !bilinear;
     wire quad_response = sample_state == FETCH && texel_valid && quad_mode;
     wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid &&
                            (quad_mode || response_tap[0]);
@@ -141,7 +147,7 @@ module fes_holly_texture (
             if (perspective_state == DIVIDE_LOAD) begin
                 remainder <= 0;
                 quotient <= 0;
-            end else if (perspective_dividing && packed_gouraud && divide_digit < 8) begin
+            end else if (perspective_dividing && interpolate_shade && divide_digit < 8) begin
                 if (sum >= (color_divisor << 1)) begin
                     remainder <= 26'(sum - (color_divisor << 1));
                     quotient <= (quotient << 1) + 8'd2;
@@ -160,12 +166,10 @@ module fes_holly_texture (
     assign color_valid = sample_state == OUTPUT_COLOR && !reset;
 
     assign combined_weights = weighted[0] | weighted[1] | weighted[2];
-    // Align groups to the highest weight bit. Register the coarse and
-    // fine shifts independently so their detection and muxes use separate cycles.
+    // Find the coarse and fine shifts with separate registered stages.
     assign grouped_weights = {combined_weights, 5'b0};
     for (genvar group = 0; group < 8; ++group) begin : weight_groups
-        always_ff @(posedge clk) if (perspective_state == WEIGHT_GROUPS)
-            occupied_groups[group] <= |grouped_weights[8*group+:8];
+        assign occupied_groups[group] = |grouped_weights[8*group+:8];
     end
     // The weighted average fits in signed Q14. The high dividend bits
     // are the initial remainder, so only the 18 result bits need iteration.
@@ -181,6 +185,11 @@ module fes_holly_texture (
         wire unused_high = &{1'b0, minus_one[27:26], minus_two[27:26], minus_three[27:26]};
         logic [1:0] digit;
         logic [25:0] next_remainder;
+        logic [17:0] point_magnitude;
+        wire [3:0] tail_bits = {tail_digits[2:0], 1'b0};
+        wire [17:0] unread_dividend = quotient >> (5'd18 - {1'b0, tail_bits});
+        wire [35:0] unread_remainder = (36'(remainder) << tail_bits) | 36'(unread_dividend);
+        wire [17:0] result_magnitude = tail_digits == 0 ? quotient : point_magnitude;
 
         assign numerator = axis == 0 ? u_sum : v_sum;
         assign magnitude = numerator[44] ? -numerator : numerator;
@@ -214,8 +223,13 @@ module fes_holly_texture (
                 quotient <= {quotient[15:0], digit};
                 remainder <= next_remainder;
             end
+            // Point filtering cannot observe the low UV bits except when
+            // negating a coordinate. Preserve whether any skipped quotient
+            // bit was nonzero so signed right shifts still round correctly.
+            if (divider_state == POINT_ROUND)
+                point_magnitude <= (quotient << tail_bits) | 18'(unread_remainder >= 36'(divisor));
         end
-        assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -quotient : quotient);
+        assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -result_magnitude : result_magnitude);
     end
 
     assign tex_u = 20'((28'($signed(fixed_uv[0])) <<< width_log) >>> 9);
@@ -279,7 +293,8 @@ module fes_holly_texture (
         logic [8:0] channel_a, channel_b;
         assign filter_sum_with_fraction = filter_product_a[i] + filter_product_b[i];
         assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
-        assign channel_a = {1'b0, filtered[8*i+:8]} + 9'(i == 3 && (&filtered[8*i+:8]));
+        wire [7:0] texture_lane = point_response ? expanded_texel[8*i+:8] : filtered[8*i+:8];
+        assign channel_a = {1'b0, texture_lane} + 9'(i == 3 && (&texture_lane));
         assign channel_b = {1'b0, face[8*i+:8]} + 9'(&face[8*i+:8]);
         logic [8:0] shaded;
         if (i < 3) begin : rgb
@@ -292,7 +307,7 @@ module fes_holly_texture (
                 filter_product_a[i] <= filter_a[8*i+:8] * inverse_fraction;
                 filter_product_b[i] <= filter_b[8*i+:8] * fraction;
             end
-            if (sample_state == MODULATE)
+            if (sample_state == MODULATE || point_response)
                 shade_product[i] <= channel_a * channel_b;
             if (sample_state == SHADE)
                 color[8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
@@ -323,14 +338,12 @@ module fes_holly_texture (
             case (perspective_state)
                 IDLE: if (fragment_valid)
                     perspective_state <= WEIGHT_GROUPS;
-                WEIGHT_GROUPS: perspective_state <= GROUP_SELECT;
-                GROUP_SELECT: begin
+                WEIGHT_GROUPS: begin
                     group_shift <= leading_empty(occupied_groups);
                     perspective_state <= GROUP_SHIFT;
                 end
-                GROUP_SHIFT: perspective_state <= BIT_SELECT;
-                BIT_SELECT: begin
-                    bit_shift <= leading_empty(combined_weights[58:51]);
+                GROUP_SHIFT: begin
+                    bit_shift <= leading_empty(grouped_weights[{~group_shift, 3'b0}+:8]);
                     perspective_state <= BIT_SHIFT;
                 end
                 BIT_SHIFT: perspective_state <= PRODUCTS;
@@ -366,11 +379,14 @@ module fes_holly_texture (
             for (int i = 0; i < 3; i++)
                 color_weights[i] <= weighted[i][58:35];
             divide_digit <= 8;
+            tail_digits <= bilinear || interpolate_shade ? 4'd0 : point_tail_digits;
             divider_state <= DIVIDING;
         end else if (perspective_dividing) begin
             divide_digit <= divide_digit - 1'b1;
-            if (divide_digit == 0)
-                divider_state <= COORDINATES;
+            if (divide_digit == tail_digits)
+                divider_state <= tail_digits == 0 ? COORDINATES : POINT_ROUND;
+        end else if (divider_state == POINT_ROUND) begin
+            divider_state <= COORDINATES;
         end else if (divider_state == COORDINATES && sample_state == WAIT_UV) begin
             divider_state <= DIVIDER_IDLE;
         end
@@ -417,8 +433,9 @@ module fes_holly_texture (
         end else begin
             case (sample_state)
                 WAIT_UV: if (divider_state == COORDINATES) begin
-                    face <= packed_gouraud && divisor != 0 ? interpolated_color[31:0] : material[51:20];
-                    sample_offset <= packed_gouraud && divisor != 0 ? interpolated_color[55:32] : vertex_offsets[0];
+                    face <= !packed_gouraud || divisor == 0 ? material[51:20] :
+                            interpolate_shade ? interpolated_color[31:0] : vertex_colors[0];
+                    sample_offset <= interpolate_shade && divisor != 0 ? interpolated_color[55:32] : vertex_offsets[0];
                     {sample_u, fraction_u} <= tex_u - (bilinear && half_offset ? 20'd16 : 20'd0);
                     {sample_v, fraction_v} <= tex_v - (bilinear && half_offset ? 20'd16 : 20'd0);
                     response_tap <= 0;
@@ -428,8 +445,7 @@ module fes_holly_texture (
                     if (!response_tap[0]) left_texel <= expanded_texel;
                     response_tap <= response_tap + 1'b1;
                     if (!bilinear) begin
-                        filtered <= expanded_texel;
-                        sample_state <= MODULATE;
+                        sample_state <= SHADE;
                     end else if (quad_response) begin
                         quad_row1[0] <= expand_texel(adjacent_texels[2], texture_format);
                         quad_row1[1] <= expand_texel(adjacent_texels[3], texture_format);
