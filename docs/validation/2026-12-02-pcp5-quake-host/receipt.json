@@ -1667,6 +1667,24 @@
       },
       "reference_frame_trace_sha256": "5f91f42a15789531b6dc328360feb35d30bca9dc0f8424592d09ab7d8bd78b2e",
       "matching_gate_or_message_edx_pairs": 206
+    },
+    "complete_20_fps_budget_exceeded": {
+      "prefix_through_message": 241,
+      "machine_log_prefix_bytes": 80653,
+      "machine_log_prefix_sha256": "29849283d13eeecce98bcb3cf937b06e209496d34076946e07e9842d1708cdb7",
+      "frame_gate_cycles": [
+        2267268670,
+        5252205655
+      ],
+      "post_initial_intervals": 240,
+      "opening_intervals_per_guest_second": 4.93983557914205,
+      "completed_demo_pcm_windows": 487,
+      "loud_mode13_dma_windows": 382,
+      "elapsed_board_clocks": 2984936985,
+      "board_hz": 61437908,
+      "maximum_whole_board_clocks_at_20_fps": 2976666642,
+      "reached_seconds": 48.58461302100326,
+      "full_timedemo_score": null
     }
   },
   "p5_original_16_pixel_golden": {
