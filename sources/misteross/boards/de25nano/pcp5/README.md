@@ -119,6 +119,8 @@ Revision `25f311eebb` starts integer widening before x87 format selection and de
 
 Revision `d6afbe6687` calculates the bytes available to V during its decode and derives operand length directly from ModR/M and SIB. The seed-2 fit at 61.438 MHz used 42,488.5 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−3.012 ns** setup and **+0.005 ns** hold, with one failed timing row and eleven unreviewed Design Assistant rules. The limiting path still traverses both decoders and the paired PC selection, now across 33 logic levels. The restricted Fmax estimate was **51.85 MHz**. The same revision reproduced the FreeCOM, keyboard and mouse diagnostic boundary. [Routed receipt and raw report hashes](measurements/boot-d6afbe66-bringup-seed2.json)
 
+Revision `5002cfa792` separates instruction length from operand decode. The seed-2 fit at 61.438 MHz used 42,280.9 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−3.238 ns** setup and **0.000 ns** hold, with one failed timing row and twelve unreviewed Design Assistant rules. The worst 37-level path now runs through the ITLB, x87 status-store dispatch and the U/V next-PC logic. The restricted Fmax estimate was **51.25 MHz**. The same revision reproduced the FreeCOM, keyboard and mouse diagnostic boundary. [Routed receipt and raw report hashes](measurements/boot-5002cfa7-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
