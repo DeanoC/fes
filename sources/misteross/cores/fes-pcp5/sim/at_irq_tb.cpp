@@ -688,6 +688,51 @@ void protected_word_call_side_exit() {
           "protected word CALL side exit lost the destination or return address");
 }
 
+enum class ScalarRelative { ShortJcc, Loop, LoopLimit, NearJcc, NearJccLimit, NearJccNotTaken, WordCall, WideJump };
+
+void scalar_relative_widths(ScalarRelative form) {
+    const bool word_call=form==ScalarRelative::WordCall, wide_jump=form==ScalarRelative::WideJump;
+    const bool code32=word_call || wide_jump;
+    const bool fault=form==ScalarRelative::LoopLimit || form==ScalarRelative::NearJccLimit;
+    const unsigned base=0x10000, source=code32 ? 0x1ffd8 : 0xffd8;
+    const uint8_t src_low=uint8_t(source), src_high=uint8_t(source>>8), src_top=uint8_t(source>>16);
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,1,0x9a,uint8_t(code32 ? 0x41 : form==ScalarRelative::NearJccLimit ? 0 : 1),0,
+                 0xff,0xff,0,0,0,0x92,0xcf,0});
+    // The nonflat code base keeps these branches in the scalar sequencer.
+    if (code32) m.put(base+0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                                  0xbc,0,0x70,0,0,0xea,src_low,src_high,src_top,0,8,0});
+    else m.put(base+0x100,{0xb8,16,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,
+                           0xb9,2,0,0x39,0xc0,0x66,0xea,src_low,src_high,0,0,8,0}); // CX=2, ZF=1
+    const unsigned from=base+source;
+    unsigned next=0x10;
+    switch (form) {
+    case ScalarRelative::ShortJcc: m.put(from,{0x66,0x74,0x35}); break; // CS.D, not the override
+    case ScalarRelative::Loop: m.put(from,{0xe2,0x36}); break;          // wrap to 0010h
+    case ScalarRelative::LoopLimit: m.put(from,{0x66,0xe2,0x35}); break;
+    case ScalarRelative::NearJcc:
+    case ScalarRelative::NearJccLimit:
+        m.put(from,{0x66,0x0f,0x84,0x31,0,0,0}); next=0x10010; break;
+    case ScalarRelative::NearJccNotTaken:
+        m.put(from,{0x66,0x0f,0x85,0x31,0,0,0}); next=0xffdf; break;
+    case ScalarRelative::WordCall:
+        m.put(from,{0x66,0xe8,0x34,0}); break; // 1FFDCh + 34h wraps to 0010h
+    case ScalarRelative::WideJump:
+        m.put(from,{0xe9,0x33,0xfe,0xff,0xff}); next=0x1fe10; break;
+    }
+    m.until([&]{return m.cpu.pc==from;});
+    m.until([&]{return m.cpu.pc!=from || m.cpu.stopped;});
+    if (fault) check(m.cpu.stopped && m.cpu.stop_reason==3 && !m.cpu.retire_count &&
+                     m.cpu.pc==from && m.reg(4)==0x7000 && m.reg(1)==2,
+                     "invalid relative branch committed registers or advanced EIP");
+    else check(!m.cpu.stopped && m.cpu.pc==base+next && m.cpu.retire_count==1 &&
+               m.reg(4)==(word_call ? 0x6ffeu : 0x7000u) &&
+               (!word_call || m.word(0x6ffe)==0xffdc) && (form!=ScalarRelative::Loop || m.reg(1)==1),
+               "relative branch selected the wrong target width, loop count, or CALL return IP");
+}
+
 void protected_x87_unavailable(bool wait_traps) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1157,6 +1202,9 @@ int main() {
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
         protected_debug_registers(); protected_bit_register_side_exit(); protected_bit_memory_side_exit();
         protected_shift_side_exit(); protected_word_call_side_exit();
+        for (auto form : {ScalarRelative::ShortJcc, ScalarRelative::Loop, ScalarRelative::LoopLimit,
+                          ScalarRelative::NearJcc, ScalarRelative::NearJccLimit, ScalarRelative::NearJccNotTaken,
+                          ScalarRelative::WordCall, ScalarRelative::WideJump}) scalar_relative_widths(form);
         protected_multiply_side_exit(); protected_double_shift_side_exit();
         protected_memory_divide_side_exit(); protected_far_transfer_side_exit();
         for (auto form : {ImmediateFarCall::Callback, ImmediateFarCall::Word, ImmediateFarCall::FastWide,

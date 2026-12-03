@@ -793,6 +793,8 @@ module pcp5_boot16 (
             end
         end
         RUN: begin
+            logic short_cc_taken, short_relative, near_cc_taken, direct_near;
+            logic [31:0] relative_delta;
             if (cpuid) length=length+1;
             else if (memory_bts) length=length+2+5'(modrm_extra);
             else if (bit_register) begin
@@ -1191,16 +1193,19 @@ module pcp5_boot16 (
             endcase
             if (rep_prefix && length<rep_length) length=rep_length;
             n_ip=advance(ip,{27'd0,length},code32 || ((near_branch || loop_branch) && wide));
-            if ((op>=8'h70 && op<=8'h7f && condition(op[3:0],eflags)) || op==8'heb)
-                n_ip=advance(n_ip,{{24{mr[7]}},mr},op==8'heb ? wide : code32);
             loop_taken=loop_branch && (op==8'he3 ? data_a[15:0]==0 :
                        write_data[15:0]!=0 && (op==8'he2 || op[0]==eflags[6]));
-            if (loop_taken)
-                n_ip=advance(n_ip,{{24{mr[7]}},mr},wide);
-            if (op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags))
-                n_ip=advance(n_ip,wide ? bytes[47:16] : {{16{bytes[31]}},bytes[31:16]},wide);
-            if (op==8'he8 || op==8'he9)
-                n_ip=advance(n_ip,wide ? bytes[39:8] : {{16{bytes[23]}},bytes[23:8]},wide);
+            // These opcode classes are disjoint. Select the relative offset
+            // before the carry chain, keeping each form's IP-width rules.
+            short_cc_taken=op>=8'h70 && op<=8'h7f && condition(op[3:0],eflags);
+            short_relative=short_cc_taken || op==8'heb || loop_taken;
+            near_cc_taken=op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags);
+            direct_near=op==8'he8 || op==8'he9;
+            relative_delta=(short_relative ? {{24{mr[7]}},mr} : 32'd0) |
+                           (near_cc_taken ? (wide ? bytes[47:16] : {{16{bytes[31]}},bytes[31:16]}) : 32'd0) |
+                           (direct_near ? (wide ? bytes[39:8] : {{16{bytes[23]}},bytes[23:8]}) : 32'd0);
+            if (short_relative || near_cc_taken || direct_near)
+                n_ip=advance(n_ip,relative_delta,short_cc_taken ? code32 : wide);
         end
         PUSH_ALL,POP_ALL_READ: begin
             mem_valid=1; mem_write=phase==PUSH_ALL;
