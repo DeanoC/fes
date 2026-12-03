@@ -1259,7 +1259,13 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 		return s.Settings.Open && s.Settings.Title == "Games folders" && !s.Settings.Loading
 	})
 
-	focusSettingsRow(t, app, "family-folder:spectrum", time.Now())
+	for i := 0; i < 32; i++ {
+		snap := app.Snapshot()
+		if snap.Settings.Open && snap.Settings.Index >= 0 && snap.Settings.Rows[snap.Settings.Index].ID == "family-folder:spectrum" {
+			break
+		}
+		app.HandleCommand(CmdDown, time.Now())
+	}
 	app.HandleCommand(CmdSelect, time.Now())
 	if !app.OSKOpen() {
 		t.Fatal("expected OSK to open for family-folder:spectrum")
