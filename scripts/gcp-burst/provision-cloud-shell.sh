@@ -9,6 +9,12 @@
 set -euo pipefail
 
 INSTANCE="${INSTANCE:-fes-gcp-burst}"
+if [ "$INSTANCE" != "fes-gcp-burst" ]; then
+  echo "ERROR: INSTANCE must be 'fes-gcp-burst' (got '$INSTANCE')." >&2
+  echo "FES Quartus lease pools (quartus_tools.py), quartus_jobs.py, and sim_jobs.py" >&2
+  echo "all key on the fixed burst host identity 'fes-gcp-burst'." >&2
+  exit 1
+fi
 ZONE="${ZONE:-europe-west3-a}"
 REGION="${ZONE%-*}"
 NETWORK="${NETWORK:-default}"

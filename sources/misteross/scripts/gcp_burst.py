@@ -23,6 +23,7 @@ import argparse
 import base64
 from dataclasses import dataclass
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -102,8 +103,11 @@ def load_config(path: str | Path | None = None) -> BurstConfig | None:
     if not key_file.is_absolute():
         key_file = (chosen.parent / key_file).resolve()
     raw_timeout = data.get("wake_timeout_seconds", DEFAULT_WAKE_TIMEOUT_SECONDS)
-    if not isinstance(raw_timeout, (int, float)) or raw_timeout <= 0:
-        raise BurstError(f"gcp-burst config {chosen} 'wake_timeout_seconds' must be positive")
+    if (isinstance(raw_timeout, bool)
+            or not isinstance(raw_timeout, (int, float))
+            or not math.isfinite(raw_timeout)
+            or raw_timeout <= 0):
+        raise BurstError(f"gcp-burst config {chosen} 'wake_timeout_seconds' must be a finite positive number")
     return BurstConfig(
         project=project,
         zone=zone,
@@ -281,6 +285,12 @@ def ensure_awake(config: BurstConfig, *, deadline: float | None = None,
                  ssh_cmd: tuple[str, ...] = DEFAULT_SSH) -> dict:
     """Start the burst VM if stopped and wait until GCE reports RUNNING and
     (when wait_ssh is True) SSH responds."""
+    if not math.isfinite(config.wake_timeout_seconds) or config.wake_timeout_seconds <= 0:
+        raise BurstError("wake_timeout_seconds must be a finite positive number")
+    if deadline is not None and not math.isfinite(deadline):
+        raise BurstError("deadline must be a finite number")
+    if not math.isfinite(poll_seconds) or poll_seconds <= 0:
+        raise BurstError("poll_seconds must be a finite positive number")
     started_at = time.monotonic()
     limit = started_at + config.wake_timeout_seconds
     if deadline is not None:

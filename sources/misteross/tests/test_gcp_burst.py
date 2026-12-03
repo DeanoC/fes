@@ -64,6 +64,22 @@ class GcpBurstConfigTests(unittest.TestCase):
                 gcp_burst.load_config(cfg)
 
 
+    def test_rejects_non_finite_and_invalid_wake_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "bad-timeout.toml"
+            for raw in ("nan", "inf", "-inf", "0", "-5", "true"):
+                cfg.write_text(
+                    'project = "fes-burst-123"\n'
+                    'zone = "europe-west3-a"\n'
+                    'instance = "fes-gcp-burst"\n'
+                    'key_file = "waker.json"\n'
+                    f'wake_timeout_seconds = {raw}\n',
+                    encoding="utf-8",
+                )
+                with self.subTest(raw=raw), self.assertRaises(gcp_burst.BurstError):
+                    gcp_burst.load_config(cfg)
+
+
 class GcpBurstJwtAndWakeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("openssl"), "openssl required for RS256 JWT verification")
     def test_build_jwt_signs_verifiable_rs256_token(self):
@@ -99,6 +115,21 @@ class GcpBurstJwtAndWakeTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(verify.returncode, 0, verify.stderr.decode())
+
+    def test_ensure_awake_rejects_non_finite_timeout_or_deadline(self):
+        base = gcp_burst.BurstConfig(
+            project="fes-burst-123",
+            zone="europe-west3-a",
+            instance="fes-gcp-burst",
+            key_file=Path("/nonexistent/waker.json"),
+            ssh_host="fes-gcp-burst",
+            wake_timeout_seconds=float("nan"),
+        )
+        with self.assertRaises(gcp_burst.BurstError):
+            gcp_burst.ensure_awake(base)
+        finite = gcp_burst.BurstConfig(**{**base.__dict__, "wake_timeout_seconds": 30.0})
+        with self.assertRaises(gcp_burst.BurstError):
+            gcp_burst.ensure_awake(finite, deadline=float("nan"))
 
     def test_ensure_awake_starts_terminated_vm_and_waits_for_ssh(self):
         config = gcp_burst.BurstConfig(
