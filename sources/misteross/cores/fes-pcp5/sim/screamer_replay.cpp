@@ -298,6 +298,8 @@ int main(int argc, char **argv) try {
     const auto samples = load(argv[1]);
     Vpcp5_uv d;
     Reference ref;
+    d.x87_ax_we = 0;
+    d.x87_ax_data = 0;
     d.reset = 1;
     d.pair_enable = 1;
     cycle(d);

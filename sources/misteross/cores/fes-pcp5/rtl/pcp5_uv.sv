@@ -10,6 +10,8 @@ module pcp5_uv (
     input wire [2:0] scalar_read_a, scalar_read_b,
     output wire [31:0] scalar_a, scalar_b,
     input wire scalar_gpr_we, scalar_flags_we,
+    input wire x87_ax_we,
+    input wire [15:0] x87_ax_data,
     input wire [2:0] scalar_gpr_addr,
     input wire [31:0] scalar_gpr_data, scalar_flags_data,
     output logic [31:0] pc,
@@ -649,7 +651,10 @@ module pcp5_uv (
             retire_pc1 <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
         end else if (redirect_valid || advance_external || scalar_gpr_we || scalar_flags_we) begin
-            if (scalar_gpr_we) gpr[scalar_gpr_addr] <= scalar_gpr_data;
+            // x87 has already taken the issue slot. The status write changes
+            // only AX, with no dependency from its readiness to integer issue.
+            if (advance_external && x87_ax_we) gpr[0][15:0] <= x87_ax_data;
+            else if (scalar_gpr_we) gpr[scalar_gpr_addr] <= scalar_gpr_data;
             if (scalar_flags_we) eflags <= scalar_flags_data;
             else if (advance_external) eflags[16] <= 0;
             if (redirect_valid || advance_external) begin

@@ -33,6 +33,8 @@ struct Machine {
         cpu.reset = 1;
         cpu.redirect_valid = 0;
         cpu.advance_external = 0;
+        cpu.x87_ax_we = 0;
+        cpu.x87_ax_data = 0;
         cpu.scalar_gpr_we = 0;
         cpu.scalar_flags_we = 0;
         cpu.pair_enable = pairing;
