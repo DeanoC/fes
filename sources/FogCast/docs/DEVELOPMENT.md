@@ -4,8 +4,6 @@
 
 ```sh
 go test ./...
-node --test internal/hostapi/ui_metadata_test.js internal/hostapi/ui_app_test.js
-node --test internal/hostapi/ui_browser_test.js
 go vet ./...
 git diff --check
 ```
