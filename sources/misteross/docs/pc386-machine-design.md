@@ -1589,12 +1589,14 @@ on the default entry.
 | Image | Source | Size | Licence |
 | --- | --- | --- | --- |
 | System BIOS | [Bochs ROM BIOS](https://github.com/bochs-emu/Bochs/tree/master/bochs/bios) `rombios.c`, the `BIOS-bochs-legacy` build (`-DLEGACY`: no 32-bit PCI and ACPI part, `BX_CPU 3`) | 65,536 bytes | LGPL-2.1-or-later |
-| VGA BIOS | [LGPL VGABios](https://github.com/bochs-emu/VGABIOS) `vgabios.c`, built without the `-DVBE -DPCIBIOS` flags the published `VGABIOS-lgpl-latest.bin` uses | At most 32,768 bytes | LGPL-2.1 |
+| VGA BIOS | [LGPL VGABios](https://github.com/bochs-emu/VGABIOS) `vgabios.c` and `vbe.c`, built with `-DVBE` and without the `-DPCIBIOS` flag the published `VGABIOS-lgpl-latest.bin` also uses | At most 32,768 bytes | LGPL-2.1 |
 
 Both are written for an emulated AT-class PC with a standard VGA, which this
-machine is. The published VGABIOS image would also work: its VBE probe of
-ports 1CEh–1CFh reads FFh and leaves VBE off. Building without those flags
-just removes dead code. SeaBIOS (LGPL-3.0) stays the alternative if they prove
+machine is. One VGA BIOS serves both boards. Its VBE code probes ports
+1CEh–1CFh at POST: on DE25, which has [VBE](#vbe), it finds DISPI and installs
+the VBE functions; on DE10 the probe reads FFh and VBE stays off. There is no
+PCI, so the LFB address is VBE_DISPI_LFB_PHYSICAL_ADDRESS rather than a PCI
+BAR. SeaBIOS (LGPL-3.0) stays the alternative if they prove
 harder to fit; its emulator target assumes a PCI chipset for shadow RAM, which
 this machine lacks, so it would need porting.
 
