@@ -88,7 +88,7 @@ cat >"$temporary/print-members.mk" <<'EOF'
 __print_lib_members:
 	@printf '%s\n' $(notdir $(LIB_OBJECTS))
 EOF
-make -s -C "$root" -f Makefile -f "$temporary/print-members.mk" __print_lib_members |
+env -u MAKEFLAGS make -s --no-print-directory -C "$root" -f Makefile -f "$temporary/print-members.mk" __print_lib_members |
 	LC_ALL=C sort >"$temporary/expected-members"
 [[ -s "$temporary/expected-members" ]] || {
 	echo "failed to derive expected archive members from Makefile" >&2
