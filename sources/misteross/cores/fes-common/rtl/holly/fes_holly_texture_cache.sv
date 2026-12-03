@@ -2,6 +2,7 @@
 module fes_holly_texture_cache (
     input  logic clk, reset, invalidate_all, write_valid,
     input  logic [24:2] write_word,
+    input  logic [2:0] write_span,
     input  logic request_valid,
     output logic request_ready,
     input  logic [22:1] request_address,
@@ -49,20 +50,35 @@ module fes_holly_texture_cache (
     assign request_index = line_index(request_address[22:5]);
     assign index = line_index(active_address[22:5]);
     wire [GROUP_BITS-1:0] group_index = index[GROUP_BITS-1:0];
-    wire [GROUP_BITS-1:0] write_group = GROUP_BITS'(line_index(written_line));
     wire [INDEX_BITS-GROUP_BITS-1:0] member = index[INDEX_BITS-1:GROUP_BITS];
-    wire group_written = write_valid && write_group == group_index;
-    assign invalidated = invalidate_all ||
-                         (write_valid && written_line == active_address[22:5]);
+    // A clipped framebuffer row can touch up to five consecutive
+    // physical lines. A word write has span zero. Retain all other groups.
+    logic [4:0][GROUP_BITS-1:0] written_groups;
+    logic [4:0] group_matches, line_matches;
+    for (genvar n = 0; n < 5; ++n) begin : snoop
+        wire [17:0] line = written_line + 18'(n);
+        wire enabled;
+        if (n == 0) begin : first_line
+            assign enabled = 1'b1;
+        end else begin : following_line
+            assign enabled = write_span >= 3'(n);
+        end
+        assign written_groups[n] = GROUP_BITS'(line_index(line));
+        assign group_matches[n] = enabled && written_groups[n] == group_index;
+        assign line_matches[n] = enabled && line == active_address[22:5];
+    end
+    wire group_written = write_valid && (|group_matches);
+    assign invalidated = invalidate_all || (write_valid && (|line_matches));
     // Sample the write collision and tag together before advancing the lookup FSM.
     always_ff @(posedge clk) begin
         if (state == LOOKUP)
             hit <= group_live[group_index] && lookup_mask[member] && !invalidate_all && !group_written &&
                    cache_line[TAG_BITS+255:256] == active_address[22:INDEX_BITS+5];
     end
-    assign request_ready = !reset && (state == IDLE || (state == CHECK_HIT && hit));
+    wire returning_hit = state == CHECK_HIT && hit && !invalidated;
+    assign request_ready = !reset && (state == IDLE || returning_hit);
     assign request = request_valid && request_ready;
-    assign lookup_complete = (state == CHECK_HIT && hit) || state == REFILL;
+    assign lookup_complete = returning_hit || (state == REFILL && !invalidated);
     assign read_valid = !reset && state == MISS;
     assign read_address = {6'h08, active_address[22:5], 5'b0};
     // A write or flush can arrive while the VRAM request is outstanding.
@@ -122,7 +138,8 @@ module fes_holly_texture_cache (
             group_live <= '0;
         else begin
             if (write_valid)
-                group_live[write_group] <= 0;
+                for (int n = 0; n < 5; ++n)
+                    if (write_span >= 3'(n)) group_live[written_groups[n]] <= 0;
             if (fill)
                 group_live[group_index] <= 1;
         end
@@ -135,12 +152,12 @@ module fes_holly_texture_cache (
         end else begin
             case (state)
                 LOOKUP: state <= CHECK_HIT;
-                CHECK_HIT: state <= hit ? IDLE : MISS;
+                CHECK_HIT: state <= returning_hit ? IDLE : MISS;
                 MISS: if (fill) begin
                     fetched_texel <= read_data[{active_address[4:1], 4'b0}+:16];
                     state <= REFILL;
                 end
-                REFILL: state <= IDLE;
+                REFILL: state <= invalidated ? MISS : IDLE;
                 default: ;
             endcase
         end

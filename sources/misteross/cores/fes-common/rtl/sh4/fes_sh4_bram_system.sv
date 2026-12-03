@@ -547,8 +547,13 @@ module fes_sh4_bram_system #(
         assign texture_write = pvr_mem_valid && pvr_mem_ready && pvr_mem_write &&
                                (pvr_mem_address[28:23] inside {6'h08, 6'h0a});
         assign texture_write_word = pvr_mem_address[24:2];
-        // A whole row can replace several cached physical words in one transaction.
-        assign texture_invalidate = (pvr_accept && !ta_selected) || (writer_valid && writer_ready);
+        // Eight pixels in the linear aperture occupy one physical
+        // 256-bit line. An unaligned 32-pixel row can span five such lines.
+        wire [4:0] writer_first_lane = writer_address[5:1];
+        wire writer_split = framebuffer_last_lane < writer_first_lane;
+        wire [2:0] texture_write_span = select_writer ?
+            {writer_split, framebuffer_last_lane[4:3]} - {1'b0, writer_first_lane[4:3]} : 3'd0;
+        assign texture_invalidate = pvr_accept && !ta_selected;
 
         always_ff @(posedge clk) begin
             if (reset) texture_half_offset <= 1;
@@ -587,7 +592,7 @@ module fes_sh4_bram_system #(
             .scene_ready(select_scene && pvr_mem_ready), .scene_rdata(pvr_mem_rdata),
             .primitive_count(submitted_primitives), .fault(holly_scene_fault),
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
-            .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
+            .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
             .texture_valid, .texture_ready, .texture_address, .texture_data(texture_line),
             .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
             .frame_y(holly_frame_y), .frame_color(holly_frame_color)

@@ -2,6 +2,7 @@
 module fes_holly_texture_cache_tb;
     logic clk = 0, reset = 1, invalidate_all = 0, write_valid = 0;
     logic [24:2] write_word = 0;
+    logic [2:0] write_span = 0;
     logic request_valid = 0, request_ready, response_valid, read_valid, read_ready = 0;
     logic [22:1] request_address = 0;
     logic [15:0] response_data;
@@ -104,6 +105,43 @@ module fes_holly_texture_cache_tb;
         fetch(0, 'hdddd, 1);
         fetch('h1080, 'heeee, 1);
         fetch(8, 'hffff, 1);
+        // A row starting at halfword 15 and ending at halfword 46
+        // crosses five lines in the 32-bit aperture. Keep both neighbors.
+        fetch(8, 'hffff, 0);
+        for (int line = 2; line < 7; ++line)
+            fetch(21'(8*line), 16'hb000 + 16'(line), 1);
+        write_word = 23'(25'h100001e >> 2);
+        write_span = 4;
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        write_span = 0;
+        fetch(0, 'hdddd, 0);
+        fetch('h30, 'hb006, 0);
+        for (int line = 1; line < 6; ++line)
+            fetch(21'(8*line), 16'hc000 + 16'(line), 1);
+
+        // A row completion in CHECK_HIT must not return the old texel.
+        request_address = 22'd80;
+        request_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        @(negedge clk);
+        write_word = 23'(25'h100001e >> 2);
+        write_span = 4;
+        write_valid = 1;
+        @(negedge clk);
+        write_valid = 0;
+        write_span = 0;
+        assert (read_valid && !response_valid && read_address == 29'h040000a0);
+        read_data[15:0] = 16'h1fa1;
+        read_ready = 1;
+        @(negedge clk);
+        read_ready = 0;
+        wait (response_valid);
+        assert (response_data == 16'h1fa1);
+        @(negedge clk);
+
         // A sibling write after issue but before the returning beat forces
         // a retry. Check the high halfword in the final VRAM line as well.
         request_address = '1;

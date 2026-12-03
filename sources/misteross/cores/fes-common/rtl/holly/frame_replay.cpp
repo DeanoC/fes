@@ -144,6 +144,7 @@ int main(int argc, char** argv) {
         renderer.texture_invalidate = 0;
         renderer.texture_write = 0;
         renderer.texture_write_word = 0;
+        renderer.texture_write_span = 0;
         renderer.texture_ready = 0;
         for (unsigned w = 0; w < 8; ++w) renderer.texture_data[w] = 0;
         renderer.eval();

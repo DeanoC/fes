@@ -24,10 +24,13 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [2:0][23:0] tri_offset,
     input  logic texture_half_offset, texture_invalidate, texture_write,
     input  logic [24:2] texture_write_word,
+    input  logic [2:0] texture_write_span,
     output logic texture_valid,
     input  logic texture_ready,
     output logic [28:0] texture_address,
     input  logic [255:0] texture_data,
+    input  logic draw_bank, drain_bank, drain_read,
+    input  logic [9:0] drain_address,
     output logic pixel_valid,
     input  logic pixel_ready,
     output logic [15:0] pixel_color,
@@ -172,7 +175,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         assign textured = active_material[63];
         fes_holly_texture sampler (
             .perspective_dividing, .clk, .reset, .invalidate_all(texture_invalidate),
-            .write_valid(texture_write), .write_word(texture_write_word),
+            .write_valid(texture_write), .write_word(texture_write_word), .write_span(texture_write_span),
             .fragment_valid(shade_valid && textured && !pending[4]),
             .fragment_ready(sampler_ready), .weights(fragment_weights),
             .depth, .u, .v, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
@@ -186,7 +189,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         assign perspective_dividing = 0;
         logic unused;
         assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,
-                          texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word};
+                          texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word, texture_write_span};
         assign {untextured_argb, blend_fragment, gouraud, rgb_valid, textured, shaded_valid, shaded_color, texture_valid, texture_address,
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
     end
@@ -203,6 +206,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         .cmd_blend(draw && blend_fragment),
         .cmd_argb(draw ? (textured ? shaded_color : untextured_argb) : clear_argb),
         .cmd_depth(draw ? (textured && !visibility_pass ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(32'sd0), .cmd_dy(32'sd0),
+        .draw_bank, .drain_bank, .drain_read, .drain_address,
         .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth
     );
 endmodule

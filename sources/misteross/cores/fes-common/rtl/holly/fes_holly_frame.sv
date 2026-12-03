@@ -23,6 +23,7 @@ module fes_holly_frame #(
     output logic frame_begin, frame_valid, frame_done, fault,
     input  logic frame_ready, texture_half_offset, texture_invalidate, texture_write,
     input  logic [24:2] texture_write_word,
+    input  logic [2:0] texture_write_span,
     output logic texture_valid,
     input  logic texture_ready,
     output logic [28:0] texture_address,
@@ -31,7 +32,7 @@ module fes_holly_frame #(
     output logic [8:0] frame_y,
     output logic [15:0] frame_color
 );
-    typedef enum logic [3:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, READ_PIXEL, OUTPUT_PIXEL} state_t;
+    typedef enum logic [2:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, FINISH} state_t;
     state_t state;
     logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
     logic ta_idle, decoder_ready, decoder_valid;
@@ -44,9 +45,13 @@ module fes_holly_frame #(
     logic [3:0] pending_render_context;
     logic [19:0] counts [8];
     logic [5:0] tile_x, tile_y;
-    logic [4:0] pixel_x,pixel_y;
-    logic [9:0] read_address;
-    logic read_pixel;
+    logic draw_bank, drain_bank, draining, reads_done;
+    logic [4:0] drain_x;
+    logic [3:0] drain_y;
+    logic [9:0] read_address, output_address;
+    logic drain_read;
+    wire bank_conflict = draining && draw_bank == drain_bank;
+    wire seal_tile = state == REGIONS && write_tile && tile_cmd_ready && !draining;
     typedef struct packed {
         logic [22:0] ol_base, ol_limit, isp_base, isp_limit, opb_init;
         logic [5:0] clip_x, clip_y;
@@ -146,9 +151,8 @@ module fes_holly_frame #(
         .accepted,.sorted_translucent,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
-    assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready) ||
-                      (state == BOUNDS && outside_tile) ||
-                      (state == OUTPUT_PIXEL && frame_valid && frame_ready && (&pixel_x) && (&pixel_y));
+    assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready && !bank_conflict) ||
+                      (state == BOUNDS && outside_tile) || seal_tile;
 
     for (genvar i = 0; i < 3; ++i) begin : vertex
         always_ff @(posedge clk) if (state == POSITION) begin
@@ -166,25 +170,54 @@ module fes_holly_frame #(
     end
     assign outside_tile = (&x_below) || (&x_above) || (&y_below) || (&y_above);
 
-    // The tile RAM returns one pixel per clock. Retire the current pixel
-    // and issue its successor together, including across tile-row boundaries.
-    assign read_pixel = state == READ_PIXEL || (state == OUTPUT_PIXEL && !(&{pixel_y, pixel_x}));
-    assign tile_cmd_valid = !reset && ((state inside {CLEAR_TILE, ISSUE}) || read_pixel);
-    assign tile_cmd = state == ISSUE ? 2'd1 : read_pixel ? 2'd2 : 2'd0;
-    assign frame_x = {tile_x[4:0], pixel_x};
-    assign frame_y = {tile_y[3:0], pixel_y};
-    assign frame_valid = state == OUTPUT_PIXEL && tile_pixel_valid;
-    assign tile_pixel_ready = state == OUTPUT_PIXEL && frame_ready;
+    // Keep at most one completed tile queued. A clear can immediately
+    // switch to the free color bank. A no-clear region must reuse the
+    // current colors, so it waits if that bank is still being drained.
+    assign tile_cmd_valid = !reset && (state == CLEAR_TILE || (state == ISSUE && !bank_conflict));
+    assign tile_cmd = state == ISSUE ? 2'd1 : 2'd0;
+    assign frame_x = {drain_x, output_address[4:0]};
+    assign frame_y = {drain_y, output_address[9:5]};
+    assign frame_valid = draining && tile_pixel_valid;
+    assign tile_pixel_ready = draining && frame_ready;
+    assign drain_read = draining && !reads_done && (!tile_pixel_valid || frame_ready);
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            draw_bank <= 0;
+            draining <= 0;
+            reads_done <= 0;
+        end else begin
+            if (state == CLEAR_TILE && tile_cmd_ready && bank_conflict)
+                draw_bank <= !draw_bank;
+            if (seal_tile) begin
+                drain_bank <= draw_bank;
+                drain_x <= tile_x[4:0];
+                drain_y <= tile_y[3:0];
+                draining <= 1;
+                reads_done <= 0;
+                read_address <= 0;
+            end else if (draining) begin
+                if (drain_read) begin
+                    output_address <= read_address;
+                    read_address <= read_address + 1'b1;
+                    reads_done <= &read_address;
+                end
+                if (frame_valid && frame_ready && (&output_address))
+                    draining <= 0;
+            end
+        end
+    end
 
     fes_holly_opaque #(.TEXTURES(1)) raster (
         .perspective_dividing,
         .clk, .reset, .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
-        .cmd_x(read_address[4:0]), .cmd_y(read_address[9:5]), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
+        .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .sorted_translucent, .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]),
         .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
-        .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word,
+        .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
         .texture_valid, .texture_ready, .texture_address, .texture_data,
+        .draw_bank, .drain_bank, .drain_read, .drain_address(read_address),
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
         .pixel_color(frame_color), .pixel_depth(unused_pixel_depth)
     );
@@ -245,8 +278,6 @@ module fes_holly_frame #(
                 continue_pending <= continuation;
             end
             if (strip_ready) counts[submit_context] <= counts[submit_context] + 20'(strip_size) - 2;
-            if (read_pixel && tile_cmd_ready)
-                read_address <= read_address + 10'd1;
             case (state)
                 COLLECT: if (frame_begin) begin
                     start_pending <= start;
@@ -254,33 +285,22 @@ module fes_holly_frame #(
                     active_dither <= pending_dither;
                     state <= REGIONS;
                 end
-                REGIONS: if (region_done) begin
-                    frame_done <= 1;
-                    state <= COLLECT;
-                end else if (clear_tile || draw || write_tile) begin
+                REGIONS: if (region_done)
+                    state <= FINISH;
+                else if (clear_tile || draw || write_tile) begin
                     if (32'(tile_x) >= TILES_X || 32'(tile_y) >= TILES_Y) frame_fault <= 1;
                     if (clear_tile) state <= CLEAR_TILE;
                     else if (draw) state <= POSITION;
-                    else begin
-                        read_address <= 0;
-                        pixel_x <= 0;
-                        pixel_y <= 0;
-                        state <= READ_PIXEL;
-                    end
                 end
                 CLEAR_TILE: if (tile_cmd_ready) state <= REGIONS;
                 POSITION: state <= BOUNDS;
                 BOUNDS: if (outside_tile) state <= REGIONS;
                         else if (&in_range) state <= ISSUE;
                         else frame_fault <= 1;
-                ISSUE: if (tile_cmd_ready) state <= REGIONS;
-                READ_PIXEL: if (tile_cmd_ready)
-                    state <= OUTPUT_PIXEL;
-                OUTPUT_PIXEL: if (frame_valid && frame_ready) begin
-                    pixel_x <= pixel_x + 1'b1;
-                    if (&pixel_x)
-                        pixel_y <= pixel_y + 1'b1;
-                    if (&pixel_x && &pixel_y) state <= REGIONS;
+                ISSUE: if (tile_cmd_ready && !bank_conflict) state <= REGIONS;
+                FINISH: if (!draining) begin
+                    frame_done <= 1;
+                    state <= COLLECT;
                 end
                 default: state <= COLLECT;
             endcase
@@ -288,6 +308,8 @@ module fes_holly_frame #(
     end
     wire unused_fields = &{1'b0, reg_data[30:23]};
 `ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        frame_valid && !frame_ready |=> frame_valid && $stable({frame_x, frame_y, frame_color}));
     // Report at the falling edge, before the host stops on the sticky fault.
     always @(negedge clk) begin
         if (!reset && fault)

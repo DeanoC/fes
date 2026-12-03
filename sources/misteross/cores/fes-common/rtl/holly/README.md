@@ -51,6 +51,14 @@ Each cleared region draws the background at the programmed reciprocal depth
 before traversing its object lists. The BIOS menu uses Gouraud shading to
 interpolate between the light top edge and the blue bottom edge.
 
+Textured frames use two on-chip 32×32 color banks. The rasterizer seals a
+completed tile with its screen position, then a separate read port streams
+its pixels to the framebuffer packer. The next clear can immediately
+select the other color bank and reuse the single reciprocal-depth and
+visibility-tag stores. A no-clear region waits if it needs the bank
+that is still draining. Render completion waits for the last tile to drain,
+and the framebuffer interrupt still waits for the last accepted VRAM write.
+
 The tile store retains eight bits per channel through opaque shading and translucent blending.
 At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
 STARTRENDER latches this setting for the frame. The TA accepts
@@ -69,8 +77,10 @@ from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
 LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
 aligned twiddled sample fits within a 4×4 block. Point samples and bilinear
 samples that straddle a cache line use individual texel lookups. Its validity masks live in RAM. A write through
-either aperture invalidates the affected group of four interleaved lines. Raw
-TA uploads invalidate all groups in one clock. The cache
+either aperture invalidates the affected group of four interleaved lines.
+Framebuffer row writes invalidate the groups of all physical lines they
+touch, including rows that split at a 64-byte aperture boundary. Raw TA
+uploads still invalidate all groups in one clock. The cache
 registers the hit decision after checking concurrent writes. It can accept
 the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights

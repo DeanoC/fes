@@ -27,7 +27,7 @@ module fes_holly_texture_stream_tb;
 
     fes_holly_texture dut (
         .perspective_dividing(dividing), .clk, .reset,
-        .invalidate_all(1'b0), .write_valid(1'b0), .write_word(23'b0),
+        .invalidate_all(1'b0), .write_valid(1'b0), .write_word(23'b0), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
         .texture_format, .linear_texture, .packed_gouraud, .half_offset(1'b0),
         .vertex_colors(face), .vertex_offsets(offset),

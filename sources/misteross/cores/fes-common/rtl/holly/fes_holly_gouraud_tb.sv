@@ -14,25 +14,32 @@ module fes_holly_gouraud_tb;
     logic frame_ready, texture_half_offset = 1, texture_valid, texture_ready;
     logic texture_invalidate = 0, texture_write = 0;
     logic [24:2] texture_write_word = '0;
+    logic [2:0] texture_write_span = 0;
     logic [28:0] texture_address;
     logic [255:0] texture_data;
     logic [9:0] frame_x;
     logic [8:0] frame_y;
     logic [15:0] frame_color;
-    bit began, finished;
+    bit began, finished, overlapped;
     always_ff @(posedge clk) begin
         if (frame_begin) began <= 1;
         if (frame_done) finished <= 1;
     end
     int cycle = 0, written = 0, progress = 0, lists = 0;
-    logic seen[2][32][32];
+    logic seen[3][32][32];
     logic unused;
     assign unused = &{1'b0, texture_address, frame_begin};
     assign texture_ready = 0;
     assign texture_data = 0;
-    assign frame_ready = cycle % 5 != 0;
+    // Stop the first tile at the drain port until the raster writes a
+    // fragment in the other bank. Then vary downstream backpressure.
+    assign frame_ready = overlapped && cycle % 5 != 0;
+    always_ff @(posedge clk)
+        if (!reset && frame_valid && frame_x < 32 && dut.draw_bank != dut.drain_bank &&
+            dut.raster.draw && dut.raster.tile_buffer.write_enable)
+            overlapped <= 1;
     logic unused_dividing;
-    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.perspective_dividing(unused_dividing), .*);
+    fes_holly_frame #(.TILES_X(3), .TILES_Y(1)) dut (.perspective_dividing(unused_dividing), .*);
 
     // One continuous RGB888 plane over the two triangles of a strip.
     function automatic logic [23:0] rgb(input int x, y);
@@ -63,7 +70,7 @@ module fes_holly_gouraud_tb;
             if (frame_valid && frame_ready) begin
                 int x, y, red, green, blue;
                 logic [15:0] expected;
-                x = int'(frame_x) - 16;
+                x = int'(frame_x) - (frame_x < 64 ? 16 : 48);
                 y = int'(frame_y);
                 // The background spans 480 lines, sampled at pixel centers.
                 red = 239 - y/2;
@@ -106,8 +113,8 @@ module fes_holly_gouraud_tb;
                 end
                 assert (frame_color == expected)
                     else $fatal(1, "(%d,%d) got %h expected %h", frame_x, frame_y, frame_color, expected);
-                assert (frame_x < 64 && frame_y < 32 && !seen[frame_x[5]][frame_y[4:0]][frame_x[4:0]]);
-                seen[frame_x[5]][frame_y[4:0]][frame_x[4:0]] <= 1;
+                assert (frame_x < 96 && frame_y < 32 && !seen[frame_x[6:5]][frame_y[4:0]][frame_x[4:0]]);
+                seen[frame_x[6:5]][frame_y[4:0]][frame_x[4:0]] <= 1;
                 written <= written + 1;
             end
         end
@@ -129,7 +136,11 @@ module fes_holly_gouraud_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        configure_scene(2);
+        configure_scene(3);
+        // A no-clear, empty region must keep the preceding tile's colors.
+        // Its output is queued behind the drain of the same physical bank.
+        scene_ram['hc0c] = 32'hc0000008;
+        for (int i = 1; i < 6; ++i) scene_ram['hc0c+i] = 32'h80000000;
         // Skip the first vertex of an XYZ+ARGB strip at byte address 0x800.
         scene_ram['h200] = 32'hc8800000;
         scene_ram['h20a] = 32'hfff00000;
@@ -180,8 +191,9 @@ module fes_holly_gouraud_tb;
         assert (!finished && !frame_done);
         wait (frame_done);
         @(negedge clk);
-        assert (progress == 5 && lists == 3 && primitive_count == 6 && written == 2048);
-        $display("Gouraud and translucent flat strips across two tiles PASS");
+        assert (progress == 5 && lists == 3 && primitive_count == 6 && written == 3072);
+        assert (overlapped);
+        $display("Gouraud, dither and translucent strips with a stalled tile drain PASS");
         $finish;
     end
 endmodule

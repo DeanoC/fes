@@ -14,6 +14,7 @@ module fes_holly_texture_tb;
     logic frame_ready = 1, texture_half_offset = 1, texture_valid, texture_ready;
     logic texture_invalidate = 0, texture_write = 0;
     logic [24:2] texture_write_word = '0;
+    logic [2:0] texture_write_span = 0;
     logic [28:0] texture_address;
     logic [255:0] texture_data;
     logic [9:0] frame_x;

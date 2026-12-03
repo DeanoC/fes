@@ -5,6 +5,7 @@ module fes_holly_texture (
     output logic perspective_dividing,
     input  logic clk, reset, invalidate_all, write_valid,
     input  logic [24:2] write_word,
+    input  logic [2:0] write_span,
     input  logic fragment_valid,
     output logic fragment_ready,
     input  logic [2:0][34:0] weights,
@@ -409,7 +410,7 @@ module fes_holly_texture (
     assign advance_address = sample_state == FETCH && (!address_valid[2] || cache_ready);
 
     fes_holly_texture_cache cache (
-        .clk, .reset, .invalidate_all, .write_valid, .write_word,
+        .clk, .reset, .invalidate_all, .write_valid, .write_word, .write_span,
         .request_valid(point_mode ? point_request : address_valid[2] && sample_state == FETCH),
         .request_ready(cache_ready), .request_address(point_mode ? point_address : word_address),
         .request_quad(!point_mode && quad_mode), .request_adjacent(quad_offsets),
