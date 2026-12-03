@@ -955,6 +955,124 @@ void protected_ea_range_before_page_walk(bool stack) {
           "staged EA range fault lost its source IP or walked the operand page");
 }
 
+void protected_lods_irq_epilogue() {
+    constexpr unsigned base=0x216b0, stack_base=0x25c60, sp=0x22e8;
+    constexpr unsigned src=0x27f58, dst=0x26cca;
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0xea,0,1,0x28,0});
+    m.put(0x200,{0x6f,0,0,5,0,0});
+    m.put(0x210,{0xff,7,0,6,0,0});
+    m.put(0x528,{0xff,0xff,0xb0,0x16,2,0x9a,0,0,       // CS16 28h: 216B0h
+                 0xff,0xff,0x60,0x5c,2,0x92,0x40,0,   // SS/ES 30h: 25C60h
+                 0xff,0xff,0,0,0,0x92,0xcf,0,         // DS 38h: flat
+                 0xff,0xff,0,0,0,0x9a,0xcf,0,         // incoming code 40h
+                 0x67,0,0,0x20,0,0x89,0,0});          // outgoing TSS 48h
+    m.put(0x568,{0x67,0,0,0x30,0,0x89,0,0});            // incoming TSS 68h
+    m.put(base+0x100,{0xb8,0x30,0,0x8e,0xc0,0x8e,0xd0,0x66,0xbc,0xe8,0x22,0,0,
+                      0xb8,0x38,0,0x8e,0xd8,0x0f,0x01,0x1e,0x10,2,
+                      0xb8,0x48,0,0x0f,0x00,0xd8,
+                      0x66,0xbf,0xf8,0x22,0,0,0x66,0xbb,0x6a,0x10,0xcd,0xab,
+                      0x66,0xb8,0,0x90,0,0,0x0f,0x22,0xd8,
+                      0x66,0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,
+                      0xea,0xa7,0x0e,0x28,0});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned page : {0u,1u,2u,3u,0x21u,0x22u,0x23u,0x26u,0x27u})
+        m.put_dword(0xa000+4*page,(page<<12)|3);
+    // Exact bytes from the original CWSDPMI IRQ epilogue after the callback's IRETD.
+    m.put(0x22557,{0x66,0x58,0x66,0x5e,0x1f,0x0a,0xc0,0x74,0x16,
+                   0x66,0x67,0xad,0x66,0x26,0x67,0x89,0x47,0x2a,
+                   0x67,0xad,0x26,0x67,0x89,0x47,0x20,0x26,0x67,0x83,0x47,0x2e,0x06,
+                   0x06,0x1f,0x66,0x8b,0xf7,0x07,0x66,0x5f,0x66,0xb9,0x19,0,0,0,
+                   0xf3,0x67,0xa5,0x33,0xdb,0xea,0,0,0x68,0});
+    m.put_dword(stack_base+sp,0x00110001);
+    m.put_dword(stack_base+sp+4,0x1c3a);
+    m.put(stack_base+sp+8,{0x38,0,0x30,0});
+    m.put_dword(stack_base+sp+12,0x106a);
+    m.put(0x1c3a,{0xf8,4,0,0xf0,2,0x32});
+    for (unsigned i=0;i<50;++i) m.ram[src+i]=uint8_t(i^0x5a);
+    m.put(0x27f86,{0xff,0xff});
+    m.put_dword(0x301c,0x9000); m.put_dword(0x3020,0x23eee);
+    m.put_dword(0x3024,2); m.put_dword(0x3038,0x7000);
+    m.put_dword(0x3048,0x38); m.put_dword(0x304c,0x40);
+    m.put_dword(0x3050,0x38); m.put_dword(0x3054,0x38);
+    m.put(0x23eee,{0xf4});
+    m.until([&]{return m.cpu.pc==0x22560;});
+    const unsigned flags=m.cpu.eflags;
+    m.until([&]{return m.cpu.pc==0x22563;});
+    check(m.cpu.retire_count==1 && m.reg(0)==0xf00004f8 && m.reg(6)==0x1c3e && m.cpu.eflags==flags,
+          "IRQ LODSD lost the captured EAX/ESI/flags state");
+    m.until([&]{return m.cpu.pc==0x2256b;});
+    check(m.cpu.retire_count==1 && m.reg(0)==0xf0003202 && m.reg(6)==0x1c40 && m.cpu.eflags==flags,
+          "IRQ LODSW lost the upper EAX or advanced ESI by the wrong width");
+    m.until([&]{return m.cpu.pc==0x23eee && m.cpu.cs==0x40 && m.cpu.retire_count;});
+    check(m.dword(0x27f82)==0xf00004f8 && m.word(0x27f78)==0x3202 && m.word(0x27f86)==5 &&
+          std::equal(m.ram.begin()+src,m.ram.begin()+src+50,m.ram.begin()+dst) &&
+          m.dword(0x2020)==0xede && m.dword(0x202c)==0 && m.dword(0x2034)==0xabcd0000 &&
+          m.dword(0x2038)==0x22f8 && m.dword(0x2040)==0x232a && m.dword(0x2044)==0x109c,
+          "IRQ epilogue lost its exact stores, 25-word copy, or outgoing task state");
+}
+
+enum class LodsCase { Wrap, SplitPage, SegmentLimit, StackLimit };
+
+void protected_lods_restart_and_wrap(LodsCase kind) {
+    const bool wrap=kind==LodsCase::Wrap, stack=kind==LodsCase::StackLimit, page=kind==LodsCase::SplitPage;
+    const unsigned index=wrap ? 0x1234ffff : stack ? 0x7ffe : 0x3ffe;
+    constexpr unsigned operation=0x16d;
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0xea,0,1,8,0});
+    m.put(0x200,{0x27,0,0,5,0,0});
+    m.put(0x210,{0xff,7,0,6,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x518,{0xff,uint8_t(stack ? 0x7f : 0x3f),0,0,0,0x92,0x40,0});
+    m.put(0x520,{0xff,0xff,0,0,0,0x9a,0xcf,0});
+    for (unsigned v : {12u,13u,14u}) m.put(0x600+8*v,{0,4,0x20,0,0,0x8e,0,0});
+    m.put(0x100,{0xb8,0x10,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x66,0xbc,0,0x70,0,0,
+                 0x0f,0x01,0x1e,0x10,2,0xb8,uint8_t(wrap || page ? 0x10 : 0x18),0,
+                 0x8e,uint8_t(stack ? 0xd0 : 0xd8),
+                 0x66,0xb8,0,0x90,0,0,0x0f,0x22,0xd8,
+                 0x66,0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,0xea,0x60,1,8,0});
+    m.put(0x160,{0x66,0xb8,0x44,0x33,0x22,0x11,0x66,0xbe,
+                 uint8_t(index),uint8_t(index>>8),uint8_t(index>>16),uint8_t(index>>24),0xf9});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned s : {0u,3u,6u,7u,0xau,0xfu}) m.put_dword(0xa000+4*s,(s<<12)|3);
+    if (wrap) {
+        m.put(operation,{0xac,0xfd,0x66,0xbe,2,0,0,0,0x66,0x67,0xad,0xf4});
+        m.put(0xffff,{0xba});
+        m.put_dword(2,0xaabbccdd);
+        m.until([&]{return m.cpu.pc==operation;});
+        const unsigned flags=m.cpu.eflags;
+        m.until([&]{return m.cpu.pc==operation+1;});
+        if (m.cpu.retire_count!=1 || m.reg(0)!=0x112233ba || m.reg(6)!=0x12340000 || m.cpu.eflags!=flags)
+            std::cerr<<std::hex<<"LODSB EAX "<<m.reg(0)<<" ESI "<<m.reg(6)<<" EFLAGS "<<m.cpu.eflags
+                     <<" from "<<flags<<" retired "<<unsigned(m.cpu.retire_count)<<"\n";
+        check(m.cpu.retire_count==1 && m.reg(0)==0x112233ba && m.reg(6)==0x12340000 && m.cpu.eflags==flags,
+              "16-bit LODSB did not wrap SI or preserve EAX and EFLAGS");
+        m.until([&]{return m.cpu.pc==operation+11;});
+        check(m.cpu.retire_count==1 && m.reg(0)==0xaabbccdd && m.reg(6)==0xfffffffe && m.cpu.eflags==(flags|0x400),
+              "DF=1 LODSD did not wrap full ESI or preserve flags");
+        return;
+    }
+    if (stack) m.put(operation,{0x36,0x66,0x67,0xad,0xf4});
+    else m.put(operation,{0x66,0x67,0xad,0xf4});
+    m.put(0x3ffe,{0x78,0x56}); m.put(0x8000,{0x34,0x12});
+    m.put(0x400,{0xc7,0x05,0x10,0xa0,0,0,3,0x80,0,0,0x83,0xc4,4,0xcf});
+    m.until([&]{return m.cpu.pc==operation;});
+    const unsigned flags=m.cpu.eflags;
+    m.until([&]{return m.cpu.pc==0x400;});
+    check(m.cpu.last_vector==(page ? 14 : stack ? 12 : 13) && !m.cpu.retire_count &&
+          m.cpu.cr2==(page ? 0x4000u : 0u) && m.reg(0)==0x11223344 && m.reg(6)==index &&
+          m.reg(4)==0x6ff0 && m.dword(0x6ff0)==0 && m.dword(0x6ff4)==operation &&
+          m.dword(0x6ff8)==8 && m.dword(0x6ffc)==(flags|0x10000) &&
+          (page || !(m.dword(0xa000+4*(index>>12))&0x20)),
+          "LODS fault changed EAX/ESI, walked past a segment limit, or lost its restart frame");
+    if (page) {
+        m.until([&]{return m.cpu.pc==operation+3;});
+        check(m.cpu.retire_count==1 && m.reg(0)==0x12345678 && m.reg(6)==0x4002 &&
+              m.reg(4)==0x7000 && m.cpu.eflags==flags,
+              "split LODSD failed to retry exactly once or clear saved RF");
+    }
+}
+
 void protected_page_fault(PagedAccess access, bool bounded=false) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1223,6 +1341,9 @@ int main() {
         protected_segment_override();
         protected_memory_alu();
         protected_ea_range_before_page_walk(false); protected_ea_range_before_page_walk(true);
+        protected_lods_irq_epilogue();
+        for (auto form : {LodsCase::Wrap, LodsCase::SplitPage, LodsCase::SegmentLimit, LodsCase::StackLimit})
+            protected_lods_restart_and_wrap(form);
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
                             PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
                             PagedAccess::SplitScalarBts})
