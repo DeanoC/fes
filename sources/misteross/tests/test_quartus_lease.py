@@ -53,6 +53,80 @@ LEASED = re.compile(r"\bquartus_(" + "|".join(qt.LEASED_PROGRAMS) + r")\b(?!_)")
 LAUNCH = re.compile(r"subprocess\.|\bPopen\(|os\.exec|os\.system\(|os\.spawn|os\.posix_spawn")
 PROBE = re.compile(r"^\s*(--version|-v|--help|-h)\b")
 
+# The DE25 archive consumers that declared the vendor requirement at the
+# reviewed PR head. Keep this set as a floor when the AST scanner evolves.
+DE25_VENDOR_DECLARATION_FLOOR = frozenset("""
+boards/de25nano/atari-st/build.py
+boards/de25nano/c64/build.py
+boards/de25nano/combined/build.py
+boards/de25nano/display/build.py
+boards/de25nano/hps/build.py
+boards/de25nano/link-proof/build.py
+boards/de25nano/machine/board.py
+boards/de25nano/pc386/build.py
+boards/de25nano/pcxt/build.py
+boards/de25nano/producers/build_atari_st_package.py
+boards/de25nano/producers/build_c64_package.py
+boards/de25nano/producers/build_machine_package.py
+boards/de25nano/producers/build_menu_package.py
+boards/de25nano/producers/build_pc386_package.py
+boards/de25nano/producers/build_pcxt_package.py
+boards/de25nano/producers/build_ramtest_package.py
+boards/de25nano/producers/build_spectrum_package.py
+boards/de25nano/producers/build_zx81_package.py
+boards/de25nano/producers/build_zx81_static_package.py
+boards/de25nano/producers/review_audio_clocks.py
+boards/de25nano/ramtest/build.py
+boards/de25nano/ramtest_managed/build.py
+boards/de25nano/scanout/build.py
+boards/de25nano/spectrum/build.py
+boards/de25nano/spectrum/native_hps.py
+boards/de25nano/zx81-hps/build.py
+boards/de25nano/zx81/build.py
+prototypes/de25_board_control/build.py
+""".split())
+
+
+def _imports_build_machine_package(path: Path, tree: ast.AST) -> bool:
+    """Whether AST imports resolve to the shared DE25 machine producer."""
+    target = ("boards", "de25nano", "producers", "build_machine_package")
+    package = path.relative_to(MISTEROSS).with_suffix("").parts[:-1]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(tuple(alias.name.split(".")) == target for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                keep = len(package) - node.level + 1
+                base = package[:keep]
+            else:
+                base = ()
+            if node.module:
+                base += tuple(node.module.split("."))
+            if base == target or any(base + (alias.name,) == target for alias in node.names):
+                return True
+    return False
+
+
+def _de25_archive_consumers() -> set[str]:
+    """DE25 modules that parse a vendor archive or import its shared producer."""
+    roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
+    found = set()
+    for root in roots:
+        for path in sorted(root.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            takes_archive = any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_argument"
+                and any(isinstance(arg, ast.Constant) and arg.value == "--vendor-archive"
+                        for arg in node.args)
+                for node in ast.walk(tree)
+            )
+            if takes_archive or _imports_build_machine_package(path, tree):
+                found.add(path.relative_to(MISTEROSS).as_posix())
+    return found
+
 
 # ---------------------------------------------------------------------------
 # Static rule
@@ -1371,6 +1445,7 @@ class JobsTests(unittest.TestCase):
         plenty = shutil.disk_usage("/")._replace(free=500 * 1024 ** 3)
         for patch in (mock.patch.object(qt, "LEASE_POOLS", {}), mock.patch.object(qt, "DEFAULT_POOL", self.pools),
                       mock.patch.dict(qt._process_held, clear=True),
+                      mock.patch.object(quartus_jobs, "active_burst_hosts", return_value=()),
                       mock.patch.object(quartus_jobs.shutil, "disk_usage", return_value=plenty),
                       mock.patch.object(quartus_jobs, "_mem_available_kib", return_value=500 * 1024 ** 2),
                       mock.patch.object(quartus_jobs, "ADMISSION_LOCK", str(root / "admission.lock")),
@@ -2345,26 +2420,63 @@ class JobsTests(unittest.TestCase):
         command = ["python3", "prototypes/de25_board_control/build.py"]
         self.assertEqual(self.jobs.resolve_vendor_need(None, command), "de25")
 
+    def test_hash_sealed_vendor_entrypoints_are_registered_for_both_command_forms(self):
+        expected = {
+            "boards/de25nano/display/build.py": "de25",
+            "boards/de25nano/hps/build.py": "de25",
+            "boards/de25nano/link-proof/build.py": "de25",
+            "boards/de25nano/scanout/build.py": "de25",
+            "boards/de25nano/zx81-hps/build.py": "de25",
+            "boards/de25nano/zx81/build.py": "de25",
+        }
+        self.assertEqual(self.jobs._VENDOR_ENTRYPOINTS, expected)
+        with mock.patch.dict(os.environ, {"FES_QUARTUS_NEEDS_VENDOR": ""}):
+            for relative, vendor in expected.items():
+                path = MISTEROSS / relative
+                self.assertTrue(path.is_file(), relative)
+                self.assertIsNone(self.jobs._VENDOR_DECL.search(path.read_text(encoding="utf-8")), relative)
+                module = relative.removesuffix(".py").replace("/", ".")
+                path_command = ["python3", relative]
+                module_command = ["python3", "-m", module]
+                named_paths = [self.jobs._command_python_files(command)[0].resolve()
+                               for command in (path_command, module_command)]
+                self.assertEqual(named_paths, [path.resolve(), path.resolve()], relative)
+                self.assertEqual(self.jobs.resolve_vendor_need(None, path_command), vendor, relative)
+                self.assertEqual(self.jobs.resolve_vendor_need(None, module_command), vendor, relative)
+
+    def test_all_de25_vendor_archive_consumers_are_covered(self):
+        consumers = _de25_archive_consumers()
+        self.assertEqual(len(DE25_VENDOR_DECLARATION_FLOOR), 28)
+        roots = (MISTEROSS / "boards/de25nano", MISTEROSS / "prototypes/de25_board_control")
+        declared = {
+            path.relative_to(MISTEROSS).as_posix()
+            for root in roots for path in root.rglob("*.py")
+            if self.jobs._VENDOR_DECL.search(path.read_text(encoding="utf-8"))
+        }
+        covered = declared | set(self.jobs._VENDOR_ENTRYPOINTS)
+        self.assertTrue(consumers)
+        self.assertFalse(consumers - covered, sorted(consumers - covered))
+        self.assertFalse(DE25_VENDOR_DECLARATION_FLOOR - covered,
+                         sorted(DE25_VENDOR_DECLARATION_FLOOR - covered))
+
+        example = MISTEROSS / "boards/de25nano/producers/example.py"
+        for source in ("from .build_machine_package import Machine", "from . import build_machine_package"):
+            self.assertTrue(_imports_build_machine_package(example, ast.parse(source)), source)
+
     def test_machine_package_wrappers_declare_the_vendor_zip(self):
         """Every producer that hands off to build_machine_package declares the zip.
 
-        The scanner reads the file named on the command line. A new wrapper
-        that imports the shared machine producer and omits the declaration
-        would be sent to a burst VM that does not have the archive.
+        A new wrapper that imports the shared machine producer and omits the
+        declaration would be sent to a burst VM that does not have the archive.
         """
         producers = self.jobs.REPO / "sources/misteross/boards/de25nano/producers"
-        delegation = re.compile(
-            r"(?m)^from boards\.de25nano\.producers\.build_machine_package import\b"
-            r"|^from boards\.de25nano\.producers import [^\n]*\bbuild_machine_package\b"
-            r"|^import boards\.de25nano\.producers\.build_machine_package\b"
-            r"|^from \.build_machine_package import\b"
-            r"|^from \. import [^\n]*\bbuild_machine_package\b")
         found = []
         for path in sorted(producers.glob("*.py")):
             if path.name == "build_machine_package.py":
                 continue
             text = path.read_text(encoding="utf-8")
-            if delegation.search(text) is None:
+            tree = ast.parse(text, filename=str(path))
+            if not _imports_build_machine_package(path, tree):
                 continue
             found.append(path.name)
             self.assertIsNotNone(self.jobs._VENDOR_DECL.search(text), path.name)
@@ -2379,18 +2491,6 @@ class JobsTests(unittest.TestCase):
             "build_ramtest_package.py",
             "build_spectrum_package.py",
         }.issubset(found), found)
-
-    def test_receipt_pinned_producers_declare_the_vendor_zip_outside_the_file(self):
-        """Producers captured by the combined-proof receipt still need the zip.
-
-        The declaration cannot be a line in those files: the receipt pins
-        their bytes. The scanner keeps the paths beside the declaration check.
-        """
-        self.assertTrue(self.jobs._RECEIPT_VENDOR_PRODUCERS)
-        for relative in sorted(self.jobs._RECEIPT_VENDOR_PRODUCERS):
-            path = self.jobs.REPO / "sources/misteross" / relative
-            self.assertIsNone(self.jobs._VENDOR_DECL.search(path.read_text(encoding="utf-8")), relative)
-            self.assertEqual(self.jobs.resolve_vendor_need(None, ["python3", relative]), "de25", relative)
 
     def test_a_named_burst_host_falls_back_to_powerboat_for_a_de25_producer(self):
         gib = 1024 ** 2

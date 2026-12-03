@@ -23,7 +23,8 @@ a free slot.
         /tmp (Powerboat's /tmp is a shared tmpfs). A job that unpacks the DE25
         Terasic zip declares that with --needs-vendor de25, with
         FES_QUARTUS_NEEDS_VENDOR=de25, or with QUARTUS_NEEDS_VENDOR = "de25"
-        in the producer file the command names. The command path is not guessed.
+        in the producer file the command names. Hash-sealed entrypoints are
+        listed in the central registry below. The command path is not guessed.
 
 `run` holds the slot until every process of the job has exited, including any
 left in the background, prints a heartbeat every minute (also written to
@@ -267,17 +268,15 @@ def load_de25_vendor_archive(repo: Path | None = None) -> tuple[str, str]:
 _NEEDS_VENDOR_ENV = "FES_QUARTUS_NEEDS_VENDOR"
 _VENDOR_NAME = "de25"
 _VENDOR_DECL = re.compile(r"""(?m)^QUARTUS_NEEDS_VENDOR\s*=\s*["']de25["']\s*(?:#.*)?$""")
-# These producers unpack the Terasic zip. Their bytes are captured by the
-# DE25 combined-proof receipt, so the declaration stays here instead of in
-# the file: a line in the file would void that proof.
-_RECEIPT_VENDOR_PRODUCERS = frozenset({
-    "boards/de25nano/display/build.py",
-    "boards/de25nano/hps/build.py",
-    "boards/de25nano/link-proof/build.py",
-    "boards/de25nano/scanout/build.py",
-    "boards/de25nano/zx81/build.py",
-    "boards/de25nano/zx81-hps/build.py",
-})
+_VENDOR_ENTRYPOINTS = {
+    # These builders are hash-bound by audio and link-proof review records.
+    "boards/de25nano/display/build.py": "de25",
+    "boards/de25nano/hps/build.py": "de25",
+    "boards/de25nano/link-proof/build.py": "de25",
+    "boards/de25nano/scanout/build.py": "de25",
+    "boards/de25nano/zx81-hps/build.py": "de25",
+    "boards/de25nano/zx81/build.py": "de25",
+}
 
 
 def _command_python_files(command: list[str] | None) -> list[Path]:
@@ -306,12 +305,11 @@ def _command_python_files(command: list[str] | None) -> list[Path]:
 
 
 def _declared_vendor(command: list[str] | None) -> str:
-    """``de25`` when a producer file the command names declares it, else empty.
+    """Return a named or in-file vendor requirement for a command, else empty.
 
-    The declaration is ``QUARTUS_NEEDS_VENDOR = "de25"`` in that file, or a
-    path in ``_RECEIPT_VENDOR_PRODUCERS`` whose bytes a proof receipt pins.
-    A path that merely contains "de25" does not count, and a file that cannot
-    be read is not treated as a declaration.
+    A command-named file may declare ``QUARTUS_NEEDS_VENDOR = "de25"`` or be
+    listed in ``_VENDOR_ENTRYPOINTS``. A path that merely contains "de25" does
+    not count, and a file that cannot be read is not treated as a declaration.
     """
     root = (REPO / "sources" / "misteross").resolve()
     for candidate in _command_python_files(command):
@@ -321,8 +319,9 @@ def _declared_vendor(command: list[str] | None) -> str:
             continue
         if root not in path.parents:
             continue
-        if path.relative_to(root).as_posix() in _RECEIPT_VENDOR_PRODUCERS:
-            return _VENDOR_NAME
+        registered = _VENDOR_ENTRYPOINTS.get(path.relative_to(root).as_posix())
+        if registered:
+            return registered
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
@@ -1295,8 +1294,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_argument("--no-burst", action="store_true", help="probe local build hosts only")
     sub.add_argument("--needs-vendor", choices=("de25",), default=None,
                      help="require this vendor archive on a burst host "
-                          "(also FES_QUARTUS_NEEDS_VENDOR; producers that unpack the "
-                          "Terasic zip set QUARTUS_NEEDS_VENDOR = \"de25\")")
+                          "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
+                          "QUARTUS_NEEDS_VENDOR = \"de25\", sealed entrypoints are registered)")
     for name in ("run", "remote"):
         sub = commands.add_parser(name)
         sub.add_argument("--edition", choices=editions, required=True)
@@ -1313,8 +1312,8 @@ def main(argv: list[str] | None = None) -> int:
                              help="wait for local build hosts instead of spilling to a cloud burst host")
             sub.add_argument("--needs-vendor", choices=("de25",), default=None,
                              help="require this vendor archive on a burst host "
-                                  "(also FES_QUARTUS_NEEDS_VENDOR; producers that unpack the "
-                                  "Terasic zip set QUARTUS_NEEDS_VENDOR = \"de25\")")
+                                  "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
+                                  "QUARTUS_NEEDS_VENDOR = \"de25\", sealed entrypoints are registered)")
         sub.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     command = getattr(args, "command", [])

@@ -131,7 +131,9 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
    resource zip named by `vendor.lock.toml` at `/data/fes-vendor/de25/` and
    checks its sha256 on the VM. A job declares that it unpacks that zip with
    `quartus_jobs.py remote --needs-vendor de25` (or `FES_QUARTUS_NEEDS_VENDOR=de25`);
-   the producers that unpack it also set `QUARTUS_NEEDS_VENDOR = "de25"`.
+   unsealed producers that unpack it set `QUARTUS_NEEDS_VENDOR = "de25"`, and
+   hash-sealed entrypoints are listed in the central registry in
+   `scripts/quartus_jobs.py`.
    Until the file is on `fes-gcp-burst` and matches the lock, that job stays
    on a Powerboat slot and the reason is logged. A fit that does not declare
    the zip is not held back.
