@@ -14,6 +14,6 @@ This directory records lasting architectural and project-structure decisions for
 | --- | --- | --- |
 | [0000](0000-template.md) | ADR Template | Reference |
 | [0001](0001-architecture-decision-records.md) | Use Architecture Decision Records in `docs/adr/` | Accepted |
-| [0002](0002-validation-payload-archival-off-repo.md) | Archive Bulk Validation Payloads Off-Repo on Wizball | Proposed |
-| [0003](0003-tenfoot-sole-interactive-ui.md) | Standardize on Tenfoot as the Sole Interactive UI | Proposed |
+| [0002](0002-validation-payload-archival-off-repo.md) | Archive Bulk Validation Payloads Off-Repo on Wizball | Accepted |
+| [0003](0003-tenfoot-sole-interactive-ui.md) | Standardize on Tenfoot as the Sole Interactive UI | Accepted |
 | [0004](0004-de25-tamago-primary-linux-backup.md) | Treat Bare-Metal TamaGo as Primary DE25 OS Path with Linux Backup | Proposed |
