@@ -280,8 +280,28 @@ ask git for their tree and revision. The command runs there from
 `FES_TOOLCHAIN_CACHE_ROOT` set for that host. `{run}` becomes the run
 directory, which also holds `job.json`, `job.log` and `peak-rss.json`, and
 `{cache}` becomes that host's toolchain cache. Output never goes to `/tmp`:
-Powerboat's `/tmp` is a shared 32 GB tmpfs. Run directories are not deleted
-automatically; prune old ones by hand.
+Powerboat's `/tmp` is a shared 32 GB tmpfs. After each host-side `run`, the
+wrapper best-effort prunes `/data/projects/fes-quartus/runs`. The default
+policy keeps the newest 10 completed runs and every completed run younger than
+24 hours; a run outside both limits is deleted. Kept runs are slimmed
+automatically: the full `src/` checkout and intermediate build products are
+removed, while `result.json`, logs, reports (`*.rpt`, `*.summary`) and final
+bitstreams such as `core.rbf` remain. Preserved outputs found under `src/` move
+to the matching path under `artifacts/src/`.
+Pruning skips runs without `result.json`, recorded live or unverifiable job
+PIDs, and all cleanup while a configured Quartus slot is held or cannot be
+checked. A failure to prune never changes the build result.
+
+Run `python3 scripts/quartus_jobs.py prune --dry-run --json` to inspect the
+policy, or pass `--keep-last N`, `--max-age 24h` (also accepts `s`, `m`, and
+`d`; use `off` to disable the age limit), and `--slim` to tune a manual run.
+The host's existing `~/.config/fes/quartus-pool.toml` or
+`/etc/fes/quartus-pool.toml` can add `[runs]` with `keep_last = 10`,
+`max_age_hours = 24`, and `auto_prune = true`. Environment overrides are
+`FES_QUARTUS_PRUNE_KEEP_LAST`, `FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h`
+or `off`), and `FES_QUARTUS_AUTO_PRUNE=0` to opt out. Callers that need an
+untrimmed artifact must pull it promptly after `result.json` appears; automatic
+slimming may remove intermediates as soon as the wrapper exits.
 
 ## Identity
 

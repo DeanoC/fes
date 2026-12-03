@@ -48,9 +48,11 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
@@ -71,6 +73,12 @@ TOOLCHAIN_CACHES = {"powerboat": "~/fes/out/cache/misteross-toolchains",
                     "chip-30x0-ai-dev": "~/fes-toolchain-cache",
                     "fes-gcp-burst": "~/fes-toolchain-cache"}
 PROJECTS = "/data/projects/fes-quartus"
+RUNS_ROOT = Path(PROJECTS) / "runs"
+PRUNE_KEEP_LAST = 10
+PRUNE_MAX_AGE_SECONDS = 24 * 60 * 60
+PRUNE_ENV = "FES_QUARTUS_AUTO_PRUNE"
+PRUNE_KEEP_LAST_ENV = "FES_QUARTUS_PRUNE_KEEP_LAST"
+PRUNE_MAX_AGE_ENV = "FES_QUARTUS_PRUNE_MAX_AGE"
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30")
 
 # Run on the probed host, with the slot paths as arguments: which are held and
@@ -581,6 +589,300 @@ def notify(summary: dict) -> None:
             print(f"quartus_jobs: notify hook failed: {error}", file=sys.stderr, flush=True)
 
 
+_FINAL_BITSTREAM_SUFFIXES = {".rbf", ".sof", ".pof", ".jic", ".svf"}
+_PRESERVED_SUFFIXES = _FINAL_BITSTREAM_SUFFIXES | {".log", ".rpt", ".summary"}
+
+
+def _pid_is_live(pid: int, start: str) -> bool | None:
+    """True for the recorded process, False when it is gone/reused, None if unknown."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return None
+    current = _start_time(pid)
+    if not current:
+        return None
+    return current == start
+
+
+def _run_pid_state(run_dir: Path, pid_check=_pid_is_live) -> str:
+    """Return live, idle, or unknown. A missing/malformed record fails closed."""
+    try:
+        record = (run_dir / "run.pid").read_text(encoding="ascii").strip()
+    except OSError:
+        return "unknown"
+    if record == "finished":
+        return "idle"
+    parts = record.split()
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return "unknown"
+    live = pid_check(int(parts[0]), parts[1])
+    return "unknown" if live is None else "live" if live else "idle"
+
+
+def _leases_clear() -> bool:
+    """Probe every configured slot without waiting; errors fail closed."""
+    paths = sorted(set(quartus_tools.lease_pool("pro") + quartus_tools.lease_pool("lite")))
+    descriptors: list[int] = []
+    try:
+        for path in paths:
+            fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o666)
+            descriptors.append(fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return True
+    finally:
+        for fd in descriptors:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
+def _safe_run_dirs(runs_root: Path) -> tuple[Path, list[Path]]:
+    root = runs_root.expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError(f"runs root is not a directory: {root}")
+    dirs: list[Path] = []
+    for candidate in root.iterdir():
+        try:
+            candidate.lstat()
+        except OSError:
+            continue
+        # A run must be a real direct child. Never traverse a run-root symlink.
+        if candidate.is_symlink() or not candidate.is_dir():
+            continue
+        resolved = candidate.resolve(strict=True)
+        if resolved.parent != root:
+            raise ValueError(f"refusing run path outside runs root: {candidate}")
+        dirs.append(candidate)
+    return root, dirs
+
+
+def _make_writable(path: Path) -> None:
+    try:
+        mode = path.lstat().st_mode
+        if not path.is_symlink():
+            path.chmod(mode | 0o200)
+    except FileNotFoundError:
+        pass
+
+
+def _mkdir_beneath(root: Path, directory: Path) -> None:
+    """Create a directory path without traversing any existing symlink."""
+    relative = directory.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            current.unlink()
+        if current.exists():
+            if not current.is_dir():
+                current.unlink()
+                current.mkdir()
+        else:
+            current.mkdir()
+
+
+def _slim_run(run_dir: Path) -> int:
+    """Remove intermediates while retaining logs, reports and final bitstreams."""
+    removed = 0
+    source_tree = run_dir / "src"
+    if not source_tree.is_symlink() and source_tree.is_dir():
+        # A remote run's src/ is a full worktree. Preserve useful outputs under
+        # artifacts/src/ before dropping that checkout wholesale.
+        for current, dirs, files in os.walk(source_tree, followlinks=False):
+            here = Path(current)
+            for name in list(dirs):
+                link = here / name
+                if link.is_symlink():
+                    link.unlink(missing_ok=True)
+                    dirs.remove(name)
+                    removed += 1
+            for name in files:
+                original = here / name
+                if original.is_symlink() or original.suffix.lower() not in _PRESERVED_SUFFIXES:
+                    continue
+                relative = original.relative_to(source_tree)
+                destination = run_dir / "artifacts" / "src" / relative
+                _mkdir_beneath(run_dir, destination.parent)
+                if destination.is_symlink():
+                    destination.unlink()
+                shutil.move(str(original), str(destination))
+        shutil.rmtree(source_tree, onerror=lambda fn, path, _exc: (os.chmod(path, 0o700), fn(path)))
+        removed += 1
+    for current, dirs, files in os.walk(run_dir, topdown=False, followlinks=False):
+        here = Path(current)
+        for name in files:
+            path = here / name
+            if path == run_dir / "result.json" or path.suffix.lower() in _PRESERVED_SUFFIXES:
+                continue
+            # A symlink is unlinked as a link and is never followed.
+            try:
+                _make_writable(path)
+                path.unlink()
+                removed += 1
+            except FileNotFoundError:
+                pass
+        for name in dirs:
+            path = here / name
+            if path.is_symlink():
+                path.unlink(missing_ok=True)
+                removed += 1
+                continue
+            try:
+                path.rmdir()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def _remove_run(run_dir: Path, runs_root: Path) -> None:
+    resolved = run_dir.resolve(strict=True)
+    if resolved.parent != runs_root or run_dir.is_symlink():
+        raise ValueError(f"refusing path outside runs root: {run_dir}")
+    for current, dirs, files in os.walk(run_dir, topdown=True, followlinks=False):
+        here = Path(current)
+        for name in files:
+            _make_writable(here / name)
+        for name in dirs:
+            child = here / name
+            if child.is_symlink():
+                continue
+            _make_writable(child)
+    _make_writable(run_dir)
+    shutil.rmtree(run_dir)
+
+
+def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
+               max_age: float | None = PRUNE_MAX_AGE_SECONDS, dry_run: bool = False,
+               slim: bool = False, now: float | None = None, lease_check=_leases_clear,
+               pid_check=_pid_is_live) -> dict:
+    """Prune completed run directories. Retention keeps the newest N OR recent runs."""
+    if keep_last < 0 or (max_age is not None and max_age < 0):
+        raise ValueError("retention thresholds must be non-negative")
+    root, dirs = _safe_run_dirs(Path(runs_root))
+    completed: list[tuple[Path, float]] = []
+    skipped: list[dict] = []
+    for run_dir in dirs:
+        result = run_dir / "result.json"
+        try:
+            result_mode = result.lstat().st_mode
+        except OSError:
+            result_mode = 0
+        if not stat.S_ISREG(result_mode):
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "missing result.json"})
+            continue
+        try:
+            stamp = result.stat().st_mtime
+        except OSError as error:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": f"result stat failed: {error}"})
+            continue
+        completed.append((run_dir, stamp))
+    completed.sort(key=lambda item: (item[1], item[0].name), reverse=True)
+    now = time.time() if now is None else now
+    newest = {path for path, _ in completed[:keep_last]} if keep_last else set()
+    kept, deleted, slimmed = [], [], []
+    lease_state: bool | None = None
+    for run_dir, stamp in completed:
+        recent = max_age is not None and now - stamp <= max_age
+        should_keep = run_dir in newest or recent
+        pid_state = _run_pid_state(run_dir, pid_check)
+        if pid_state != "idle":
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": f"run pid {pid_state}"})
+            continue
+        if lease_state is None:
+            try:
+                lease_state = bool(lease_check())
+            except Exception as error:
+                lease_state = False
+                skipped.append({"path": str(run_dir), "action": "skip", "reason": f"lease state unknown: {error}"})
+                continue
+        if not lease_state:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "Quartus lease held or unknown"})
+            continue
+        if should_keep:
+            kept.append(str(run_dir))
+            if slim:
+                if dry_run:
+                    slimmed.append({"path": str(run_dir), "action": "would-slim"})
+                else:
+                    count = _slim_run(run_dir)
+                    slimmed.append({"path": str(run_dir), "action": "slim", "removed": count})
+        elif dry_run:
+            deleted.append({"path": str(run_dir), "action": "would-delete"})
+        else:
+            _remove_run(run_dir, root)
+            deleted.append({"path": str(run_dir), "action": "delete"})
+    return {"runs_root": str(root), "keep_last": keep_last, "max_age_seconds": max_age,
+            "dry_run": dry_run, "kept": kept, "deleted": deleted, "slimmed": slimmed, "skipped": skipped}
+
+
+def _prune_settings() -> tuple[bool, int, float | None]:
+    enabled = os.environ.get(PRUNE_ENV, "").strip().lower() not in {"0", "false", "no", "off"}
+    keep_last, max_age = PRUNE_KEEP_LAST, PRUNE_MAX_AGE_SECONDS
+    # Existing host pool TOML can add a [runs] section without changing pool semantics.
+    for candidate in quartus_tools.pool_file_candidates():
+        if candidate.is_file():
+            data = tomllib.loads(candidate.read_text(encoding="utf-8"))
+            options = data.get("runs", {})
+            if not isinstance(options, dict):
+                raise ValueError(f"{candidate} [runs] must be a table")
+            keep_last = options.get("keep_last", keep_last)
+            age_hours = options.get("max_age_hours", max_age / 3600 if max_age is not None else None)
+            if isinstance(keep_last, bool) or not isinstance(keep_last, int) or keep_last < 0:
+                raise ValueError(f"{candidate} runs.keep_last must be a non-negative integer")
+            if age_hours is not None and (isinstance(age_hours, bool) or not isinstance(age_hours, (int, float))
+                                          or age_hours < 0):
+                raise ValueError(f"{candidate} runs.max_age_hours must be non-negative")
+            max_age = None if age_hours is None else float(age_hours) * 3600
+            enabled = options.get("auto_prune", enabled)
+            break
+    if PRUNE_KEEP_LAST_ENV in os.environ:
+        keep_last = int(os.environ[PRUNE_KEEP_LAST_ENV])
+    if PRUNE_MAX_AGE_ENV in os.environ:
+        max_age = parse_age(os.environ[PRUNE_MAX_AGE_ENV])
+    if PRUNE_ENV in os.environ:
+        enabled = os.environ[PRUNE_ENV].strip().lower() in {"1", "true", "yes", "on"}
+    return bool(enabled), keep_last, max_age
+
+
+def parse_age(value: str) -> float | None:
+    text = value.strip().lower()
+    if text in {"none", "off", "disabled"}:
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", text)
+    if not match:
+        raise ValueError(f"invalid max age {value!r}; use a number with s, m, h, or d")
+    amount = float(match.group(1))
+    return amount * {"": 3600, "s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2)]
+
+
+def auto_prune_best_effort() -> None:
+    """Automatic cleanup is advisory: never change the job's exit status."""
+    try:
+        enabled, keep_last, max_age = _prune_settings()
+        if not enabled:
+            return
+        # This wrapper has finished the build and reaped every child. Mark the
+        # run complete before pruning so its own still-live CLI PID is harmless.
+        run_dir = os.environ.get("FES_QUARTUS_RUN_DIR")
+        if run_dir:
+            _best_effort_write(Path(run_dir, "run.pid"), "finished\n")
+        runs_root = Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT))
+        result = prune_runs(runs_root, keep_last=keep_last, max_age=max_age, slim=True)
+        print(f"quartus_jobs: automatic prune: {len(result['deleted'])} removed, "
+              f"{len(result['slimmed'])} kept run(s) slimmed", file=sys.stderr, flush=True)
+    except Exception as error:
+        print(f"quartus_jobs: automatic prune failed (job result unchanged): {error}",
+              file=sys.stderr, flush=True)
+
+
 def run(edition: str, label: str, command: list[str], sample_seconds: float = 5.0,
         cap_seconds: float = DEFAULT_CAP_MINUTES * 60, deadline_epoch: float | None = None) -> int:
     """_run, with a notification of how it ended: finished, failed, refused
@@ -831,6 +1133,8 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
         f"export QUARTUS_ROOTDIR={q(expand(QUARTUS_ROOTS[quartus_tools.edition_class(edition)]))}",
         f"export FES_TOOLCHAIN_CACHE_ROOT={q(cache)}",
         f"export FES_QUARTUS_RUN_DIR={q(run_dir)}",
+        *[f"export {name}={q(os.environ[name])}" for name in
+          (PRUNE_ENV, PRUNE_KEEP_LAST_ENV, PRUNE_MAX_AGE_ENV) if name in os.environ],
         f"printf '%s\\n' {q(json.dumps(job))} > {q(run_dir)}/job.json",
         f"exec python3 scripts/quartus_jobs.py run --edition {q(edition)} --label {q(tag)} "
         f"--cap-minutes {cap_minutes:g} "
@@ -1044,6 +1348,15 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_argument("--edition", choices=editions, required=True)
     sub.add_argument("--json", action="store_true")
     sub.add_argument("--no-burst", action="store_true", help="probe local build hosts only")
+    sub = commands.add_parser("prune", help="prune or slim completed Quartus run directories")
+    sub.add_argument("--runs-root", type=Path, default=Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT)))
+    sub.add_argument("--keep-last", type=int, default=PRUNE_KEEP_LAST,
+                     help="keep this many newest completed runs (default %(default)s)")
+    sub.add_argument("--max-age", type=parse_age, default=PRUNE_MAX_AGE_SECONDS,
+                     help="also keep runs newer than this age, e.g. 24h or 2d; use off to disable")
+    sub.add_argument("--dry-run", action="store_true", help="report actions without changing files")
+    sub.add_argument("--slim", action="store_true", help="remove intermediates from retained completed runs")
+    sub.add_argument("--json", action="store_true", help="print a JSON action report")
     for name in ("run", "remote"):
         sub = commands.add_parser(name)
         sub.add_argument("--edition", choices=editions, required=True)
@@ -1073,8 +1386,21 @@ def main(argv: list[str] | None = None) -> int:
               else host + ("" if ready else " (no host ready: a remote job would wait)"))
         return 0
     if args.action == "run":
-        return run(args.edition, args.label, command, cap_seconds=args.cap_minutes * 60,
+        code = run(args.edition, args.label, command, cap_seconds=args.cap_minutes * 60,
                    deadline_epoch=args.deadline_epoch)
+        auto_prune_best_effort()
+        return code
+    if args.action == "prune":
+        result = prune_runs(args.runs_root, keep_last=args.keep_last, max_age=args.max_age,
+                            dry_run=args.dry_run, slim=args.slim)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"quartus_jobs: {len(result['deleted'])} removed, {len(result['kept'])} retained, "
+                  f"{len(result['slimmed'])} slimmed, {len(result['skipped'])} skipped")
+            for entry in result["skipped"]:
+                print(f"quartus_jobs: skipped {entry['path']}: {entry['reason']}")
+        return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
                   allow_burst=not args.no_burst)
 
