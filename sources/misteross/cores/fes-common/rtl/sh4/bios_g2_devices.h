@@ -1,5 +1,7 @@
 #pragma once
 
+#include "aica_arm.h"
+
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -13,7 +15,7 @@ inline bool empty_g2_expansion_access(uint32_t address, bool pio, uint32_t& rdat
     return true;
 }
 
-// Storage and control registers used before AICA starts executing sound code.
+// Wave RAM, register state and ARM execution for headless AICA bring-up.
 class AicaStartup {
     static constexpr uint32_t wave_base = 0x00800000;
     static constexpr uint32_t wave_size = 2 * 1024 * 1024;
@@ -24,6 +26,10 @@ class AicaStartup {
     std::array<unsigned, 3> dividers_{};
     std::array<uint32_t, 2> irq_enable_{};
     std::array<uint32_t, 2> irq_pending_{};
+    std::array<uint32_t, 3> irq_level_{};
+    uint32_t arm_irq_latch_ = 0;
+    bool arm_irq_pending_ = false;
+    AicaArm arm_;
     static constexpr std::array<uint16_t, 18> voice_masks_{
         0x47ff, 0xffff, 0xffff, 0xffff, 0xffdf, 0x7fff, 0x7bff, 0xffff,
         0x00ff, 0x0f1f, 0xff7f, 0x1fff, 0x1fff, 0x1fff, 0x1fff, 0x1fff,
@@ -39,9 +45,10 @@ class AicaStartup {
 public:
     template<class Archive> void checkpoint(Archive& a) {
         a(wave_ram_, master_control_, arm_video_control_, timers_, dividers_, irq_enable_, irq_pending_,
-          voices_, effect_output_, coefficients_, addresses_, program_, dsp_work_);
+          irq_level_, arm_irq_latch_, arm_irq_pending_, arm_, voices_, effect_output_, coefficients_, addresses_, program_, dsp_work_);
     }
     void tick() {
+        arm_.tick(*this);
         uint32_t events = 1u << 10; // A sample period elapsed.
         for (unsigned i = 0; i < timers_.size(); ++i) {
             if (++dividers_[i] == (1u << (timers_[i] >> 8))) {
@@ -54,10 +61,65 @@ public:
         }
         for (auto& pending : irq_pending_)
             pending |= events;
+        arm_interrupt_latch();
     }
 
     bool interrupt() const {
         return (irq_pending_[1] & irq_enable_[1]) != 0;
+    }
+
+    bool arm_fiq() const { return arm_irq_pending_; }
+    const AicaArm& arm() const { return arm_; }
+
+    void arm_interrupt_latch() {
+        const uint32_t pending = irq_pending_[0] & irq_enable_[0];
+        if (arm_irq_pending_ || !pending) return;
+        unsigned source = 0;
+        while (!(pending & (1u << source))) ++source;
+        if (source > 7) source = 7; // Sources 8–10 share the last level selector.
+        arm_irq_latch_ = 0;
+        for (unsigned i = 0; i < 3; ++i)
+            arm_irq_latch_ |= ((irq_level_[i] >> source) & 1) << i;
+        arm_irq_pending_ = true;
+    }
+
+    uint32_t arm_read(uint32_t address, unsigned width) {
+        address &= 0x00ffffff;
+        if (address < wave_base) {
+            const auto idx = (address & (wave_size - 1)) & ~(width - 1);
+            uint32_t word = 0;
+            for (unsigned i = 0; i < width; ++i) word |= uint32_t(wave_ram_[idx + i]) << (8 * i);
+            const unsigned rot = (address & 3) * 8;
+            return width == 4 && rot ? (word >> rot) | (word << (32 - rot)) : word;
+        }
+        const unsigned offset = address & 0x7fff;
+        if (offset == 0x2d00) return arm_irq_latch_;
+        if (offset == 0x2d04) return 0;
+        uint32_t word = 0;
+        access(0x00700000 + (offset & ~3u), true, false, 0xf, 0, word);
+        return (word >> (8 * (offset & 3))) & (width == 1 ? 0xffu : 0xffffu);
+    }
+
+    void arm_write(uint32_t address, unsigned width, uint32_t value) {
+        address &= 0x00ffffff;
+        if (address < wave_base) {
+            const auto idx = (address & (wave_size - 1)) & ~(width - 1);
+            for (unsigned i = 0; i < width; ++i) wave_ram_[idx + i] = uint8_t(value >> (8 * i));
+            return;
+        }
+        const unsigned offset = address & 0x7fff;
+        if (offset == 0x2d00) return;
+        if (offset == 0x2d04) {
+            if (value & 1) {
+                arm_irq_pending_ = false;
+                arm_interrupt_latch();
+            }
+            return;
+        }
+        uint32_t reply = 0;
+        const unsigned lane = offset & 3;
+        access(0x00700000 + (offset & ~3u), true, true, (width == 1 ? 1u : 3u) << lane,
+               value << (8 * lane), reply);
     }
 
     bool access(uint32_t address, bool pio, bool write, uint8_t mask, uint32_t wdata, uint32_t& rdata) {
@@ -103,6 +165,7 @@ public:
         case 0x28b8:
             if (write)
                 irq_pending_[irq] |= wdata & lanes & (1u << 5);
+            arm_interrupt_latch();
             rdata = irq_pending_[irq];
             return true;
         case 0x28a4:
@@ -111,10 +174,27 @@ public:
                 irq_pending_[irq] &= ~(wdata & lanes & 0x7ff);
             rdata = 0;
             return true;
-        case 0x2c00: // ARM reset and video mode.
-            reg = &arm_video_control_;
-            writable = 0xff01;
+        case 0x28a8:
+        case 0x28ac:
+        case 0x28b0:
+            reg = &irq_level_[(offset - 0x28a8) / 4];
+            writable = 0xff;
             break;
+        case 0x2c00: { // ARM reset and video mode.
+            const uint32_t selected = lanes & 0xff01;
+            if (write) {
+                arm_video_control_ = (arm_video_control_ & ~selected) | (wdata & selected);
+                if (selected & 1) {
+                    if (!arm_.enabled() || (wdata & 1)) {
+                        arm_irq_pending_ = false;
+                        arm_irq_latch_ = 0;
+                    }
+                    arm_.reset_pin(wdata & 1);
+                }
+            }
+            rdata = arm_video_control_;
+            return true;
+        }
         default:
             if (offset < 0x2000 && (offset & 0x7f) < 0x48) {
                 const unsigned field = (offset & 0x7f) / 4;
@@ -150,6 +230,7 @@ public:
         if (write) {
             const uint32_t selected = lanes & writable;
             *reg = (*reg & ~selected) | (wdata & selected);
+            if (offset == 0x289c) arm_interrupt_latch();
         }
         rdata = *reg;
         return true;

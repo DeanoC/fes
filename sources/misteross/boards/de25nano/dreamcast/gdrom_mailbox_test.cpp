@@ -139,6 +139,29 @@ public:
         assert(access(0x8c, 1) == 0x81);
     }
 
+    void check_arm_boot() {
+        // Stock-style ARM vector, reset prologue and a result written to wave RAM.
+        const std::array<uint32_t, 9> driver{
+            0xea000000, 0x00000000, 0xe10f1000, 0xe3811040, 0xe121f001,
+            0xe3a000f8, 0xe3a020a7, 0xe5802000, 0xeafffffe,
+        };
+        g2(0x00702c00, true, 1);
+        for (unsigned i = 0; i < driver.size(); ++i)
+            g2(0x00800000 + 4 * i, true, driver[i]);
+        for (unsigned i = 0; i < 20000; ++i) tick();
+        assert(g2(0x008000f8, false) == 0);
+        g2(0x00702c00, true, 0);
+        for (unsigned i = 0; i < 20000; ++i) tick();
+        assert(g2(0x008000f8, false) == 0xa7);
+        g2(0x00702c00, true, 1);
+        g2(0x008000f8, true, 0);
+        for (unsigned i = 0; i < 20000; ++i) tick();
+        assert(g2(0x008000f8, false) == 0);
+        g2(0x00702c00, true, 0);
+        for (unsigned i = 0; i < 20000; ++i) tick();
+        assert(g2(0x008000f8, false) == 0xa7);
+    }
+
     void check_aica_trace() {
         assert(read(0x34) == 0 && read(0x38) == 0xa1ca0000);
         g2(0x00702c00, true, 0x301);
@@ -347,6 +370,10 @@ int main(int argc, char** argv) {
     assert(!empty_g2_expansion_access(0x00fffffc, true, expansion));
     assert(!empty_g2_expansion_access(0x02000000, true, expansion));
     assert(expansion == 0xffffffff);
+    {
+        Test arm;
+        arm.check_arm_boot();
+    }
     test.check_aica_trace();
     test.check_c2_trace();
     test.check_frame_profile();
