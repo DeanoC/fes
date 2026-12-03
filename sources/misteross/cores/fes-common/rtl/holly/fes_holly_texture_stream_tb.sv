@@ -155,7 +155,7 @@ module fes_holly_texture_stream_tb;
         for (int batch = 0; batch <= 384; ++batch) begin
             int start_cycle;
             test_batch = batch;
-            stall = batch != 0;
+            stall = batch != 0 && batch != 257;
             material = {batch > 256 && (batch % 5 != 0), 4'($urandom), 6'($urandom),
                         32'($urandom), 20'($urandom)};
             linear_texture = 1'($urandom);
@@ -171,6 +171,16 @@ module fes_holly_texture_stream_tb;
                 u[i] = batch == 0 ? 18'd7 : batch % 3 == 0 ? 18'(-1-batch) : 18'($urandom);
                 v[i] = batch == 0 ? 18'd7 : batch % 5 == 0 ? 18'(-16384+batch) : 18'($urandom);
             end
+            // Same-line quads at (1.25, 1.25), then quads crossing a
+            // Morton block at (3.8125, 2.75). Both use the same 8x8 texture.
+            if (batch == 257 || batch == 258) begin
+                material = {1'b1, 4'b0, 6'b0, 32'hffffffff, 20'h200};
+                linear_texture = 0;
+                half_offset = 0;
+                packed_gouraud = 0;
+                u = {3{batch == 257 ? 18'd2560 : 18'd7808}};
+                v = {3{batch == 257 ? 18'd2560 : 18'd5632}};
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
                     weight_set[n][i] = n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
@@ -183,6 +193,11 @@ module fes_holly_texture_stream_tb;
                 $display("48 same-line point lookups retired in %0d clocks", clock_count - start_cycle);
                 assert (clock_count - start_cycle <= 128)
                     else $fatal(1, "48 same-line point lookups took %d cycles", clock_count - start_cycle);
+            end
+            if (batch == 257) begin
+                $display("48 same-line bilinear lookups retired in %0d clocks", clock_count - start_cycle);
+                assert (clock_count - start_cycle <= 380)
+                    else $fatal(1, "bilinear first-tap lookahead stalled the same-line stream");
             end
             active = 0;
             @(negedge clk);

@@ -53,7 +53,7 @@ module fes_holly_texture (
     logic [3:0] width_log, height_log, minor_log;
     logic [9:0] width_mask, height_mask, minor_mask;
     logic [9:0] wrapped_u, wrapped_v;
-    logic [19:0] interleaved, texel_index;
+    logic [19:0] texel_index;
     logic [2:0] request_count, address_valid;
     logic [1:0] response_tap;
     logic advance_address, cache_ready, texel_valid;
@@ -77,9 +77,15 @@ module fes_holly_texture (
     logic [31:0] filtered_color;
     logic output_pending;
     logic stream_advance;
-    logic [1:0] bilinear_valid;
+    logic [4:0] bilinear_valid;
     logic [25:0] bilinear_divisor [2];
     logic signed [1:0][17:0] bilinear_uv;
+    logic [19:0] bilinear_u [3], bilinear_v [3];
+    logic [2:0] bilinear_zero;
+    logic [9:0] first_u, first_v, first_right, first_lower;
+    logic [19:0] first_index;
+    logic first_quad;
+    logic [3:1][3:0] first_offsets;
     logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
     logic [31:0] row_face, vertical_face, blend_face;
     logic [23:0] row_offset, vertical_offset, blend_offset, shade_offset;
@@ -98,14 +104,13 @@ module fes_holly_texture (
     wire filter_accept = sample_state == WAIT_UV || (sample_state == SHADE && output_ready) ||
                          launch_vertical;
     wire take_full = divider_state == COORDINATES && filter_accept;
-    wire take_bilinear = bilinear_stream && bilinear_valid[1] && filter_accept;
+    wire take_bilinear = bilinear_stream && bilinear_valid[4] && filter_accept;
     wire take_uv = take_full || take_bilinear;
     wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
     wire quad_response = sample_state == FETCH && texel_valid && quad_mode;
     wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid &&
                            (quad_mode || response_tap[0]);
     logic [5:0] fraction, inverse_fraction;
-    logic [9:0] major_coordinate;
     logic [7:0] filtered_lane [4];
     (* multstyle = "dsp" *) logic [13:0] filter_product_a [4], filter_product_b [4];
     (* multstyle = "dsp" *) logic [13:0] vertical_product_a [4], vertical_product_b [4];
@@ -124,6 +129,20 @@ module fes_holly_texture (
         if (clamp && ($unsigned(coordinate) >> size_log) != 0)
             return mask;
         return flip && coordinate[size_log] ? wrapped ^ mask : wrapped;
+    endfunction
+
+    function automatic logic [19:0] texture_index(input logic [9:0] x, y);
+        logic [19:0] interleaved;
+        logic [9:0] major;
+        for (int i = 0; i < 10; ++i)
+            interleaved[2*i+:2] = {x[i] & minor_mask[i], y[i] & minor_mask[i]};
+        major = width_log > height_log ? x : y;
+        return linear_texture ? ((20'(y) << width_log) | 20'(x)) :
+               interleaved | (20'(major) >> minor_log << {minor_log, 1'b0});
+    endfunction
+
+    function automatic logic [19:0] sample_coord(input logic signed [17:0] uv, input logic [3:0] size_log);
+        return 20'((28'(uv) <<< size_log) >>> 9) - (bilinear && half_offset ? 20'd16 : 20'd0);
     endfunction
 
     function automatic logic [2:0] leading_empty(input logic [7:0] bits);
@@ -335,14 +354,14 @@ module fes_holly_texture (
     assign point_request = point_address_valid && point_in_flight < 4;
     assign point_issue = point_mode && point_request && cache_ready;
     assign point_advance = !point_address_valid || point_issue;
-    assign stream_advance = point_mode ? point_advance : bilinear_stream && (!bilinear_valid[1] || filter_accept);
+    assign stream_advance = point_mode ? point_advance : bilinear_stream && (!bilinear_valid[4] || filter_accept);
     assign perspective_dividing = full_dividing || (stream_advance && ((|point_valid[6:0]) ||
                                   (bilinear_stream && (point_valid[7] || bilinear_valid[0]))));
     always_ff @(posedge clk) begin
         if (reset) point_valid <= 0;
         else if (stream_advance) point_valid <= {point_valid[6:0], setup_valid[6]};
         if (reset || !bilinear_stream) bilinear_valid <= 0;
-        else if (stream_advance) bilinear_valid <= {bilinear_valid[0], point_valid[7]};
+        else if (stream_advance) bilinear_valid <= {bilinear_valid[3:0], point_valid[7]};
 
         if (reset || !point_mode) begin
             point_coord_valid <= 0;
@@ -382,7 +401,7 @@ module fes_holly_texture (
     logic [27:0] bilinear_triple;
     logic [1:0] bilinear_negative [2];
     division_t bilinear_partial [2][2];
-    always_ff @(posedge clk) if (stream_advance) begin
+    always_ff @(posedge clk) if (stream_advance && bilinear_stream) begin
         bilinear_divisor[0] <= point_divisor[7];
         bilinear_divisor[1] <= bilinear_divisor[0];
         bilinear_triple <= point_triple[7];
@@ -390,7 +409,7 @@ module fes_holly_texture (
         bilinear_negative[1] <= bilinear_negative[0];
     end
     for (genvar axis = 0; axis < 2; ++axis) begin : bilinear_digit
-        always_ff @(posedge clk) if (stream_advance) begin
+        always_ff @(posedge clk) if (stream_advance && bilinear_stream) begin
             bilinear_partial[0][axis] <= divide_two_bits(point_partial[7][axis], point_divisor[7], point_triple[7]);
             bilinear_partial[1][axis] <= divide_two_bits(bilinear_partial[0][axis], bilinear_divisor[0], bilinear_triple);
         end
@@ -451,10 +470,30 @@ module fes_holly_texture (
         end
     end
 
-    wire [1:0][17:0] filter_uv = bilinear_stream ? bilinear_uv : fixed_uv;
-    wire filter_zero = bilinear_stream ? bilinear_divisor[1] == 0 : divisor == 0;
-    assign tex_u = 20'((28'($signed(filter_uv[0])) <<< width_log) >>> 9);
-    assign tex_v = 20'((28'($signed(filter_uv[1])) <<< height_log) >>> 9);
+    // Prepare the first tap in the perspective stream. The held payload
+    // includes Q5 coordinates and all metadata for a same-line quad.
+    always_ff @(posedge clk) if (stream_advance && bilinear_stream) begin
+        bilinear_u[0] <= sample_coord($signed(bilinear_uv[0]), width_log);
+        bilinear_v[0] <= sample_coord($signed(bilinear_uv[1]), height_log);
+        for (int i = 1; i < 3; ++i) begin
+            bilinear_u[i] <= bilinear_u[i-1];
+            bilinear_v[i] <= bilinear_v[i-1];
+        end
+        bilinear_zero <= {bilinear_zero[1:0], bilinear_divisor[1] == 0};
+        first_u <= wrap_coord($signed(bilinear_u[0][19:5]), width_mask, width_log, clamp_u, flip_u);
+        first_v <= wrap_coord($signed(bilinear_v[0][19:5]), height_mask, height_log, clamp_v, flip_v);
+        first_right <= wrap_coord($signed(bilinear_u[0][19:5]) + 15'sd1, width_mask, width_log, clamp_u, flip_u);
+        first_lower <= wrap_coord($signed(bilinear_v[0][19:5]) + 15'sd1, height_mask, height_log, clamp_v, flip_v);
+        first_index <= texture_index(first_u, first_v);
+        first_quad <= !linear_texture && material[1:0] == 0 &&
+                      first_u[9:2] == first_right[9:2] && first_v[9:2] == first_lower[9:2];
+        first_offsets[1] <= {first_right[1], first_v[1], first_right[0], first_v[0]};
+        first_offsets[2] <= {first_u[1], first_lower[1], first_u[0], first_lower[0]};
+        first_offsets[3] <= {first_right[1], first_lower[1], first_right[0], first_lower[0]};
+    end
+    wire filter_zero = bilinear_stream ? bilinear_zero[2] : divisor == 0;
+    assign tex_u = bilinear_stream ? bilinear_u[2] : sample_coord($signed(fixed_uv[0]), width_log);
+    assign tex_v = bilinear_stream ? bilinear_v[2] : sample_coord($signed(fixed_uv[1]), height_log);
     wire [9:0] next_u = wrap_coord(sample_u + 15'(request_count[0]), width_mask, width_log, clamp_u, flip_u);
     wire [9:0] next_v = wrap_coord(sample_v + 15'(request_count[1]), height_mask, height_log, clamp_v, flip_v);
     wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, width_mask, width_log, clamp_u, flip_u);
@@ -470,10 +509,6 @@ module fes_holly_texture (
         .response_valid(texel_valid), .response_data(texel), .response_adjacent(adjacent_texels),
         .read_valid, .read_ready, .read_address, .read_data
     );
-
-    for (genvar i = 0; i < 10; ++i) begin : morton
-        assign interleaved[2*i+:2] = {wrapped_u[i] & minor_mask[i], wrapped_v[i] & minor_mask[i]};
-    end
 
     // Expand to ARGB8888 before filtering so alpha follows the same taps as RGB.
     function automatic logic [31:0] expand_texel(input logic [15:0] pixel, input logic [1:0] format);
@@ -496,7 +531,6 @@ module fes_holly_texture (
     assign filter_b = sample_state == QUAD_ROW1 ? quad_row1[1] :
                       quad_mode ? expand_texel(adjacent_texels[1], texture_format) : expanded_texel;
     assign inverse_fraction = 6'd32 - fraction;
-    assign major_coordinate = width_log > height_log ? wrapped_u : wrapped_v;
     assign fraction = {1'b0, fraction_u};
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -572,10 +606,16 @@ module fes_holly_texture (
     // Run coordinate addressing, cache lookups and filtering while the
     // perspective stage works on the following fragment.
     always_ff @(posedge clk) begin
-        if (reset || take_uv) begin
+        if (reset || take_full) begin
             address_valid <= '0;
             request_count <= 0;
             quad_mode <= 0;
+        end else if (take_bilinear) begin
+            address_valid <= 3'b010;
+            request_count <= 1;
+            quad_mode <= first_quad;
+            quad_offsets <= first_offsets;
+            texel_index <= first_index;
         end else if (advance_address) begin
             address_valid <= {address_valid[1:0], request_count < tap_count};
             if (request_count < tap_count) begin
@@ -593,8 +633,7 @@ module fes_holly_texture (
                 end
                 request_count <= request_count + 1'b1;
             end
-            texel_index <= linear_texture ? ((20'(wrapped_v) << width_log) | 20'(wrapped_u)) :
-                           interleaved | (20'(major_coordinate) >> minor_log << {minor_log, 1'b0});
+            texel_index <= texture_index(wrapped_u, wrapped_v);
             word_address <= {material[19:0], 2'b0} + {2'b0, texel_index};
         end
     end
@@ -630,8 +669,8 @@ module fes_holly_texture (
                 face <= !packed_gouraud || filter_zero ? material[51:20] :
                         interpolate_shade ? interpolated_color[31:0] : vertex_colors[0];
                 sample_offset <= interpolate_shade && divisor != 0 ? interpolated_color[55:32] : vertex_offsets[0];
-                {sample_u, fraction_u} <= tex_u - (bilinear && half_offset ? 20'd16 : 20'd0);
-                {sample_v, fraction_v} <= tex_v - (bilinear && half_offset ? 20'd16 : 20'd0);
+                {sample_u, fraction_u} <= tex_u;
+                {sample_v, fraction_v} <= tex_v;
                 response_tap <= 0;
                 sample_state <= FETCH;
             end
