@@ -1616,6 +1616,57 @@
       "raw_ppm_sha256": "aa75c136548d0659a4a25f813ca245e704b73781d1c55a8549faab75906c70ca",
       "observed": "Unobscured Necropolis level, player weapon, torch and status bar."
     },
-    "full_timedemo_score": null
+    "full_timedemo_score": null,
+    "checkpoint_100": {
+      "prefix_through_message": 100,
+      "machine_log_prefix_bytes": 43616,
+      "machine_log_prefix_sha256": "b935f1af0790fdecf5c5e4739995ec2601f05ecf177f9ed30ca97bbf772c2da0",
+      "frame_gate_cycles": [
+        2267268670,
+        3230433945
+      ],
+      "post_initial_intervals": 99,
+      "opening_intervals_per_guest_second": 6.314962810510377,
+      "first_and_last_interior_cpu_poll": [
+        [
+          2273202596,
+          "00a4:0003e239",
+          234939523
+        ],
+        [
+          3225490170,
+          "00a4:0003abff",
+          471669197
+        ]
+      ],
+      "observed_interior_retirements": 236729674,
+      "observed_interior_clocks": 952287574,
+      "completed_demo_pcm_windows": 158,
+      "loud_mode13_dma_windows": 87,
+      "native_full_demo_original_callbacks": 2537163682,
+      "native_completed_before_this_gate_bounds": [
+        239623334,
+        255516390
+      ],
+      "reference_dynamic_trace_sha256": "d86788e47509b777ad3f107b49dd3e506aa3356a1039e6626483b48a2246e3b5",
+      "original_16_pixel_loop": {
+        "linear_range_half_open": [
+          "0x100110fb",
+          "0x100113c5"
+        ],
+        "full_native_callbacks": 353006512,
+        "actual_interior_pc_samples": 12,
+        "all_interior_pc_samples": 63
+      },
+      "original_8_pixel_span_fixture": {
+        "linear_range_half_open": [
+          "0x100107fb",
+          "0x10010a15"
+        ],
+        "full_native_callbacks": 0
+      },
+      "reference_frame_trace_sha256": "5f91f42a15789531b6dc328360feb35d30bca9dc0f8424592d09ab7d8bd78b2e",
+      "matching_gate_or_message_edx_pairs": 206
+    }
   }
 }
