@@ -52,3 +52,22 @@ A4. **Quartus Pro 26.3.** The managed tester's registered producer builds
 A5. **Kit D25.** The package's bounded RAM-test capture (RUNNING, then two
     PASS frames for the 128 MiB board SDRAM) passes on J8G, and the kit is
     restored as `docs/de25-kit-hil.md` requires.
+
+### Stage A results so far
+
+| Gate | Verdict |
+|---|---|
+| A1. Drop-in | **pass.** `ramtest/sim.py --case sdram` runs the same `sdram_tb.cpp` checks against `fes_de25_sdram` and `fes_sdram_de25_avalon`; both pass. `ramtest_managed/sim.py` passes all six cases (scan, high-address, hold, hold-scan, video, and the standard shell with pin-model scan, corruption and hold/drain). Negative control, not committed: the wrapper with the PHY's read depth one clock late fails the same bench ("address/chip readback failed"). |
+| A2. Chips around the real PHY | **pass.** `scripts/sim_fes_sdram.py` full tier: 72 cases pass, including `de25-phy-52.2mhz-{open,close}-bl{1,4}` with no violation or mismatch, and `checker-de25-phy-depth` (the PHY told it takes read data a clock late) failing with 14,075 mismatches as required. Smoke tier: 18 cases pass. |
+| A3. DE10 untouched | **pass.** None of the 16 changed files is in `build_fes_ramtest`'s source closure; `fes_sdram.v`, `fes_sdram_de10.v` and `parts.toml` are unchanged. |
+| A4. Quartus Pro 26.3 | not run yet |
+| A5. Kit D25 | not run yet |
+
+Address order: the wrapper gives the controller `address[26:1]`, so bit 26
+picks the chip and the controller's `{row, bank, column}` order follows (the
+old controller used `{bank, row, column}`). The pin-model bench's address
+walk covers both chips and the chip boundary.
+
+The HIL planner now maps `fes_sdram_de25.v` and `fes_sdram_de25_avalon.v` to
+`core:de25-ramtest`, and `fes_sdram.v` to both RAM testers. Before this, a
+change to the DE25 PHY alone would have planned no kit run.
