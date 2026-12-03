@@ -21,12 +21,16 @@ class ManagedRamtestBuildTests(unittest.TestCase):
         spec = load('de25_ramtest_spec', HERE / 'build.py')
         sources = spec.board.capture(spec)
         files, derived, _ = spec.board.component_files(spec, sources)
-        for name in ('fes_de25_ramtest_standard.v', 'fes_de25_ram_scan.v', 'fes_de25_sdram.v',
-                     'fes_de25_managed_ram_scan.v', 'fes_de25_ramtest_hold_guard.v',
+        for name in ('fes_de25_ramtest_standard.v', 'fes_de25_ram_scan.v', 'fes_sdram.v',
+                     'fes_sdram_de25.v', 'fes_sdram_de25_avalon.v', 'fes_de25_managed_ram_scan.v', 'fes_de25_ramtest_hold_guard.v',
                      'fes_de25_ramtest_video.v', 'fes_de25_computer_transport.v'):
             self.assertIn(name, files)
             self.assertIn(name.encode(), files['fes_de25_ramtest_standard_hw.tcl'])
         self.assertIn('fes_de25_computer_transport.v', derived)
+        # The board SDRAM is on fes_sdram (#2451 S3), not the old controller.
+        self.assertNotIn('fes_de25_sdram.v', files)
+        self.assertNotIn(b'fes_de25_sdram.v', files['fes_de25_ramtest_standard_hw.tcl'])
+        self.assertIn(b'fes_sdram_de25_avalon #(', files['fes_de25_ramtest_standard.v'])
         self.assertEqual(spec.record_parameters(None)['sdram_test_bytes'], 128 * 1024 * 1024)
         self.assertFalse(spec.board.has_window(spec))
 

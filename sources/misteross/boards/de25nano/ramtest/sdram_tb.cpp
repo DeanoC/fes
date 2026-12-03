@@ -1,4 +1,13 @@
-#include "Vfes_de25_sdram.h"
+// The same pin model checks the old controller and fes_sdram's drop-in
+// wrapper: sim.py builds it once per top (DUT, DUT_HEADER).
+#ifndef DUT
+#define DUT Vfes_de25_sdram
+#define DUT_HEADER "Vfes_de25_sdram.h"
+#endif
+#include DUT_HEADER
+#define DUT_STR2(x) #x
+#define DUT_STR(x) DUT_STR2(x)
+#define DUT_NAME DUT_STR(DUT)
 #include "verilated.h"
 #include <array>
 #include <map>
@@ -6,7 +15,7 @@
 #include <iostream>
 static void check(bool ok,const char *message){if(!ok)throw std::runtime_error(message);}
 struct Rig {
- Vfes_de25_sdram d;
+ DUT d;
  std::array<std::array<int,4>,2> rows;
  std::array<unsigned,2> refresh{},modes{},extended{};
  std::map<uint32_t,uint16_t> memory;
@@ -72,5 +81,5 @@ int main(int argc,char **argv){Verilated::commandArgs(argc,argv);try{
  unsigned seen=0;for(int n=0;n<500&&seen<4;n++){r.cycle();if(r.d.readdatavalid){check(r.d.readdata==0x1111*(seen+1),"read burst ordering");++seen;}}check(seen==4,"read burst incomplete");
  refresh=r.refresh;for(int n=0;n<800;n++)r.cycle();check(r.refresh[0]>refresh[0]&&r.refresh[1]>refresh[1],"idle refresh stopped");
  r.d.reset_n=0;r.cycle();check(!r.d.dq_oe&&!r.d.initialized&&r.d.dram_cs_n==3,"reset containment");
- std::cout<<"PASS DE25 SDRAM pin model: initialization/CAS2, both chips, bank/row/column, burst crossing, byte masks, refresh and reset\n";return 0;
+ std::cout<<"PASS DE25 SDRAM pin model ("<<DUT_NAME<<"): initialization/CAS2, both chips, bank/row/column, burst crossing, byte masks, refresh and reset\n";return 0;
  }catch(const std::exception &e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}}

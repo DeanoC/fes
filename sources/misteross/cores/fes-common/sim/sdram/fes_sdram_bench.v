@@ -5,6 +5,9 @@
 // the MiSTer addon: one chip-select pin selects chip 0 when low and the
 // inverted pin selects chip 1. The chip models get the datasheet timing
 // (M_*), the controller may be given different numbers to check the checker.
+// DE25_PHY=1 puts the real DE25 board PHY (fes_sdram_de25) in place of the
+// controller and the modelled stages: the chips are clocked by its forwarded
+// clock, the inverted controller clock, and it captures read data itself.
 module fes_sdram_bench #(
     parameter integer CLK_PS = 10000,
     parameter integer CAS = 2,
@@ -21,6 +24,7 @@ module fes_sdram_bench #(
     // controller; SHARED_DQM wires the models that way.
     parameter integer DQM_ON_ADDR = 0,
     parameter integer SHARED_DQM = 0,
+    parameter integer DE25_PHY = 0,
     parameter integer OUT_REGS = 0,
     parameter integer IN_REGS = 0,
     // Tells the controller a wrong PHY depth, for checking the bench.
@@ -88,26 +92,53 @@ module fes_sdram_bench #(
     wire [DATA_W-1:0] rdata;
     assign rd_data = {{(128 - DATA_W){1'b0}}, rdata};
 
-    fes_sdram #(
-        .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW), .DQM_ON_ADDR(DQM_ON_ADDR),
-        .ROW_W(ROW_W), .COL_W(COL_W), .BANK_W(BANK_W), .CS_COUNT(CS_COUNT),
-        .CS_BROADCAST(CS_BROADCAST), .PHY_READ_EXTRA(OUT_REGS + IN_REGS - PHY_ERR),
-        .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS), .T_RC_PS(T_RC_PS),
-        .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
-        .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS),
-        .T_INIT_PS(T_INIT_PS), .INIT_CKE_LOW(INIT_CKE_LOW),
-        .EMRS(EMRS), .EMRS_BA(EMRS_BA[1:0]), .EMRS_VALUE(EMRS_VALUE[12:0])
-    ) dut (
-        .clk(clk), .reset(reset), .ready(ready),
-        .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
-        .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
-        .req_be(req_be[2*BURST-1:0]),
-        .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack),
-        .stop(stop), .busy(busy),
-        .sd_cke(cke), .sd_cs_n(cs_n), .sd_ras_n(ras_n), .sd_cas_n(cas_n), .sd_we_n(we_n),
-        .sd_ba(ba), .sd_a(a), .sd_dqm(dqm), .sd_dq_out(dq_out), .sd_dq_oe(dq_oe),
-        .sd_dq_in(dq_in)
-    );
+    wire chip_clk;
+    wire [15:0] bus;
+    generate
+        if (DE25_PHY) begin : de25
+            wire [1:0] phy_cs_n;
+            fes_sdram_de25 #(
+                .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
+                .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS), .T_RC_PS(T_RC_PS),
+                .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
+                .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS),
+                .T_INIT_PS(T_INIT_PS)
+            ) phy (
+                .clk(clk), .reset(reset), .ready(ready),
+                .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
+                .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
+                .req_be(req_be[2*BURST-1:0]),
+                .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack),
+                .stop(stop), .busy(busy),
+                .dram_clk(chip_clk), .dram_cke(cke), .dram_addr(a), .dram_ba(ba),
+                .dram_cs_n(phy_cs_n), .dram_dqm(dqm), .dram_ras_n(ras_n), .dram_cas_n(cas_n),
+                .dram_we_n(we_n), .dq_i(bus), .dq_o(dq_out), .dq_oe(dq_oe)
+            );
+            assign cs_n = phy_cs_n[CS_COUNT-1:0];
+        end else begin : direct
+            assign chip_clk = clk;
+            fes_sdram #(
+                .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW), .DQM_ON_ADDR(DQM_ON_ADDR),
+                .ROW_W(ROW_W), .COL_W(COL_W), .BANK_W(BANK_W), .CS_COUNT(CS_COUNT),
+                .CS_BROADCAST(CS_BROADCAST), .PHY_READ_EXTRA(OUT_REGS + IN_REGS - PHY_ERR),
+                .T_RCD_PS(T_RCD_PS), .T_RP_PS(T_RP_PS), .T_RAS_PS(T_RAS_PS), .T_RC_PS(T_RC_PS),
+                .T_RRD_PS(T_RRD_PS), .T_WR_PS(T_WR_PS), .T_RFC_PS(T_RFC_PS),
+                .T_MRD_PS(T_MRD_PS), .T_MRD_CK(T_MRD_CK), .T_REFI_PS(T_REFI_PS),
+                .T_INIT_PS(T_INIT_PS), .INIT_CKE_LOW(INIT_CKE_LOW),
+                .EMRS(EMRS), .EMRS_BA(EMRS_BA[1:0]), .EMRS_VALUE(EMRS_VALUE[12:0])
+            ) dut (
+                .clk(clk), .reset(reset), .ready(ready),
+                .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
+                .req_addr(req_addr[ADDR_W-1:0]), .req_wdata(req_wdata[DATA_W-1:0]),
+                .req_be(req_be[2*BURST-1:0]),
+                .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack),
+                .stop(stop), .busy(busy),
+                .sd_cke(cke), .sd_cs_n(cs_n), .sd_ras_n(ras_n), .sd_cas_n(cas_n), .sd_we_n(we_n),
+                .sd_ba(ba), .sd_a(a), .sd_dqm(dqm), .sd_dq_out(dq_out), .sd_dq_oe(dq_oe),
+                .sd_dq_in(dq_in)
+            );
+        end
+    endgenerate
 
     // PHY output stages: every pin is delayed alike.
     localparam integer OW = 1 + CS_COUNT + 3 + BANK_W + ROW_W + 2 + 16 + 1;
@@ -119,7 +150,7 @@ module fes_sdram_bench #(
         out_q[1] = out_q[0];
         out_q[2] = out_q[0];
     end
-    wire [OW-1:0] out_p = OUT_REGS == 0 ? out_c : out_q[OUT_REGS - 1];
+    wire [OW-1:0] out_p = OUT_REGS == 0 || DE25_PHY ? out_c : out_q[OUT_REGS - 1];
     always @(posedge clk) begin
         out_q[0] <= out_c;
         out_q[1] <= out_q[0];
@@ -162,7 +193,7 @@ module fes_sdram_bench #(
                 .T_MRD_CK(M_T_MRD_CK), .T_INIT_PS(M_T_INIT_PS), .T_REFI_PS(M_T_REFI_PS),
                 .INIT_ORDER(M_INIT_ORDER), .EXPECT_EMRS(EMRS)
             ) model (
-                .clk(clk), .cke(p_cke), .cs_n(chip_cs_n[c]), .ras_n(p_ras_n),
+                .clk(chip_clk), .cke(p_cke), .cs_n(chip_cs_n[c]), .ras_n(p_ras_n),
                 .cas_n(p_cas_n), .we_n(p_we_n), .ba(p_ba), .a(p_a),
                 .dqm(SHARED_DQM ? p_a[12:11] : p_dqm),
                 .dq_in(p_dq), .dq_in_oe(p_dq_oe),
@@ -194,7 +225,7 @@ module fes_sdram_bench #(
             $display("SDRAM VIOLATION write data in flight after busy fell");
             bus_violations <= bus_violations + 1;
         end
-    wire [15:0] bus = chip_drive[0] ? chip_dq[0] : chip_drive[1] ? chip_dq[1] : chip_dq[0];
+    assign bus = chip_drive[0] ? chip_dq[0] : chip_drive[1] ? chip_dq[1] : chip_dq[0];
 
     // PHY input stages.
     reg [15:0] in_q [0:2];

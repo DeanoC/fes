@@ -65,6 +65,16 @@ class HilPlanTest(unittest.TestCase):
             with self.subTest(path=path):
                 row = planner.classify_path(path)
                 self.assertEqual((row['class'], row['component']), ('overlay', 'core:ramtest'))
+        # The managed DE25 RAM tester compiles the controller and its DE25 PHY
+        # since #2451 S3; the DE10 PHY is not in it.
+        self.assertEqual(planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'],
+                                      texts={})['components'], ['core:de25-ramtest', 'core:ramtest'])
+        for name in ('fes_sdram_de25.v', 'fes_sdram_de25_avalon.v'):
+            with self.subTest(name=name):
+                result = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/' + name], texts={})
+                self.assertEqual(result['components'], ['core:de25-ramtest'])
+        self.assertEqual(planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v'],
+                                      texts={})['components'], ['core:ramtest'])
         # Benches, part tables and the controller's own sim script deploy nothing.
         paths = ['sources/misteross/cores/fes-common/rtl/sdram/parts.toml',
                  'sources/misteross/cores/fes-common/sim/sdram/fes_sdram_bench.v',

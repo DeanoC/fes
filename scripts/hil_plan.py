@@ -33,6 +33,7 @@ _scripts = _rules.load_sibling('hil_plan_scripts', __package__)
 _go = _rules.load_sibling('hil_plan_go', __package__)
 
 RULES = _rules.RULES
+SHARED_CONSUMERS = _rules.SHARED_CONSUMERS
 RANK = _rules.RANK
 SHA40 = _rules.SHA40
 glob_matches = _rules.glob_matches
@@ -77,6 +78,9 @@ def plan(paths, texts=None, go_inventories=None, go_graph_changes=None, inventor
             if texts is None:
                 texts = script_texts()
             expand(row, core_consumers(row['path'], texts))
+        elif row['path'] in SHARED_CONSUMERS and row['class'] == 'overlay':
+            expand(row, [{'class': 'overlay', 'component': component, 'path': row['path']}
+                         for component in SHARED_CONSUMERS[row['path']]])
         elif row['path'] == 'sources/misteross/toolchain.lock' and row['class'] == 'overlay':
             if texts is None:
                 texts = script_texts()
