@@ -42,6 +42,7 @@ module fes_sh4_dcache (
     logic [31:0] saved_wdata, word_q;
     logic [21:0] tag_q;
     logic [2:0] line_word;
+    logic [7:0] allocation_payload_word;
     logic lookup, line_valid_q, line_dirty_q, use_cache, copyback, purge, hit, alias_hit, store_hit;
     logic write_access, fills_line, discard_line, write_back;
     logic [1:0] line_maintenance;
@@ -87,10 +88,19 @@ module fes_sh4_dcache (
     // Initialize undefined words on MOVCA allocation so a dirty line never
     // writes words left over from an unrelated physical address.
     assign ram_write_data = refill ? bus_rdata :
-                            allocate_word && line_word != saved_addr[4:2] ? 32'b0 : saved_wdata;
+                            allocate_word && !allocation_payload_word[0] ? 32'b0 : saved_wdata;
     assign ram_write_mask = refill || allocate_word ? 4'b1111 :
                             (state == UPDATE || (store_complete && store_hit) ||
                              (state == ARRAY_WRITE && saved_data_array)) ? saved_wstrb : 4'b0000;
+
+    // Both allocation entries start at word zero. Keep the requested word
+    // as a local shift token instead of comparing the counter at the RAM.
+    always_ff @(posedge clk) begin
+        if (state == CHECK || state == WB_SEND)
+            allocation_payload_word <= 8'b1 << saved_addr[4:2];
+        else if (allocate_word)
+            allocation_payload_word <= {1'b0, allocation_payload_word[7:1]};
+    end
 
     // This value is consumed only by a write-through store in REQUEST.
     // A cached hit on that path never needs a victim writeback. Other
