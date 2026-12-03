@@ -1,0 +1,67 @@
+# DE25 RAM tester: a machine clock per model
+
+Tracker [#2451](https://github.com/DeanoC/fes/issues/2451), slice S3, before
+the Stage B rate sweep (`deano/fes-sdram-s3b`). Stage B builds the managed
+DE25 RAM tester at other machine clocks, one model per rate, so the tester
+needs its own PLL per model. The DE25 audio-clock review
+(`boards/de25nano/scanout/audio_reference.py`) pins `fes.ramtest` to the
+board's shared machine PLL, and that file is a review input of every DE25
+machine producer. Deano chose (3 December 2026) to make that change in its
+own PR, carrying the D12 evidence for every DE25 core it moves, before
+Stage B.
+
+These gates were written and committed before any Quartus run for this PR.
+
+## The change
+
+- `audio_reference.py`: `fes.ramtest` moves from the fixed-PLL table to the
+  per-model one, as pc386 has it, and a per-model machine's model names the
+  PLL outputs its board top wires beside the audio (`pll_outputs`, empty when
+  it names none; pc386's models name none).
+- `ramtest_managed/model_clocks.py`: the tester's one model, `sdram`, at the
+  shared machine clock. Its PLL IP, `ramtest_managed/machine_pll_sdram.ip`, is
+  `machine/machine_pll.ip` byte for byte; its PLL comment, parameters and
+  reviewed parent digest are the shared PLL's.
+- `ramtest_managed/build.py` gives the board `model_clock(model)` in place of
+  its machine-wide parent digest.
+
+No RTL, constraint, PLL byte or board-shell file changes.
+
+## Gates
+
+- **M1. The tester does not move.** For `sdram`, the generated board top,
+  the clock spec, the compiled PLL IP's bytes, every component file and the
+  record parameters equal main's (`ramtest_ident.py` here, run on both
+  checkouts).
+- **M2. Tests.** `tests/test_de25_audio_reference.py` (with a test that
+  `fes.ramtest`'s pins come from its model and that a model naming outputs is
+  reviewed against them), every `boards/de25nano/*/test_build.py`, and the
+  rest of the DE25 producer tests pass.
+- **M3. D12 for every DE25 core whose source closure reads
+  `audio_reference.py`.** One package per core, as #2228 did, plus Spectrum
+  128 beside 48: ZX81, Spectrum 48, Spectrum 128, Atari ST `520st`, C64
+  `pal`, PC/XT `xt`, pc386 `486sx` and the RAM tester `sdram`. MENU's closure
+  does not read the file. For each package, from clean checkouts of pushed
+  commits under the Quartus Pro lease:
+  - **A:** main at this PR's merge base, `--compile-only`.
+  - **B:** this PR's head, the full producer and its gates.
+  - **C:** this PR's tooling with A's `BUILD_ID` forced (`d12_repro.py`
+    here, #2036's).
+
+  Each package must show all of:
+  - its Quartus project inputs, A against B, identical apart from root
+    paths and `BUILD_ID` (`d12_cmp.py` here, #2036's file set);
+  - C's `core.rbf` byte-identical to A's;
+  - B's producer admitting its package on its own timing and signoff gates.
+
+  PC/XT's RBF comparison is "not measurable" if main's own PC/XT build does
+  not reproduce (#2182), and is recorded so. If a package's project inputs
+  differ beyond paths and `BUILD_ID`, that core counts as touched: the work
+  stops and it is reported, with no rule changed.
+- **M4. Kit D25.** None owed if M3 passes for every package: the RAM tester's
+  own design is unchanged (M1), and D12 admits a closure-only move without a
+  reseal or HIL.
+
+## Results
+
+Not run yet.
