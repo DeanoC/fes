@@ -167,18 +167,28 @@ reads of the two ROM ranges itself ([`pc386_rom`](../cores/fes-pc386/rtl/pc386_r
 `machine_tb` serves them from the ROM images at those window offsets
 ([first memory slice](validation/2026-10-28-i386-memory-path.md)).
 
-On the DE25 486DX, a 128 KiB direct-mapped read cache sits between the ROM
+On the DE25 486DX, a 256 KiB direct-mapped read cache sits between the ROM
 and port 0. It serves aligned 32-byte reads from conventional and extended
 RAM, including instruction and data fills and page-table reads. The 640 KiB
-to 1 MiB region and single-beat DMA reads bypass it. The 8,192 × 128-bit
-data RAM holds 4,096 lines. A tag becomes valid when both beats of its line
-have returned.
+to 1 MiB region and single-beat DMA reads bypass it. The 16,384 × 128-bit
+data RAM holds 8,192 lines in two physical banks selected by the high index
+bit. The banks preserve direct mapping and the latency of a cache hit.
+A tag becomes valid when both beats of its line have returned.
 
 CPU and DMA writes go to DDR. For writes within one cacheable line, the cache
 checks the physical tag before forwarding the first beat and updates the
 enabled bytes as DDR accepts each beat. Write misses leave the cache alone.
 Writes that cross lines, port reset, CPU reset and completed flushes clear the
 tags. Reads during the tag sweep use DDR.
+
+The DE25 DDR guards and arbiter take separate registered branches of the
+shell machine reset. They assert even with the machine clock stopped and
+release on its first rising edge after the shell reset releases. The guards
+therefore see reset on that edge. The window-control state and the HPS
+bridge still take the original shell reset.
+The post-HPS restart hold has separate copies for the hold handshake, each
+port and the arbiter. They assert together and release under the same fresh
+grant, execution-hold and port-hold condition.
 
 **Upper RAM** is on by default, so a UMB driver can load DOS drivers high
 without V86, which the Ultima VII games forbid. UMBM from the Jemm package

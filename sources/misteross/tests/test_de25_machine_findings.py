@@ -692,8 +692,11 @@ class MachineFindingsTests(unittest.TestCase):
             mf.assignments(qsf.replace('machine_presenter_loaded_sync', 'other'), TABLE.TOGGLE_ASSIGNMENT)
         from boards.de25nano.producers import build_pc386_package as pc386
         spec = pc386.MACHINE.spec(ROOT)
-        self.assertEqual({node for _, _, node in spec.ASSIGNMENTS} - {'system|machine_pixel_reset_sync[*]'},
+        self.assertEqual({node for option, _, node in spec.ASSIGNMENTS if option == 'SYNCHRONIZER_IDENTIFICATION'}
+                         - {'system|machine_pixel_reset_sync[*]'},
                          {'system|' + name for name in TABLE.TOGGLE_ASSIGNMENT})
+        self.assertEqual({(value, node) for option, value, node in spec.ASSIGNMENTS
+                          if option == 'AUTO_CLOCK_ENABLE_RECOGNITION'}, {('OFF', 'system|cpu_q16')})
 
     def test_the_bases_are_bound_to_the_handshake_sources_the_record_captured(self):
         import hashlib

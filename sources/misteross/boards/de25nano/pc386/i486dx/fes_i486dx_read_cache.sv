@@ -5,7 +5,8 @@
 module fes_i486dx_read_cache #(
     parameter integer INDEX_BITS = 10, // 1024 lines = 32 KiB
     parameter [31:0] RAM_BASE = 32'h3400_0000,
-    parameter integer MAX_BURST = 255
+    parameter integer MAX_BURST = 255,
+    parameter bit BANK_HIGH_INDEX = 1'b0
 ) (
     input wire clk, reset, invalidate,
     input wire [27:0] address,
@@ -54,10 +55,8 @@ module fes_i486dx_read_cache #(
     wire crosses_line = burstcount > 2 || burstcount == 2 && address[0];
     wire store_cacheable = guest && !upper_memory && !crosses_line;
     wire lookup_start = state == IDLE && read && !write && !more_beats && !checking_store;
-    (* ramstyle = "M10K" *) reg [TAG_BITS:0] tags [0:LINES-1];
-    (* ramstyle = "M10K" *) reg [127:0] data [0:2*LINES-1];
-    reg [TAG_BITS:0] tag_q;
-    reg [127:0] data_q;
+    wire [TAG_BITS:0] tag_q;
+    wire [127:0] data_q;
     wire hit = allow_fill && !invalidate && tag_q == {1'b1,line_tag};
 
     assign m_address = address;
@@ -93,15 +92,46 @@ module fes_i486dx_read_cache #(
     wire [15:0] data_write_enable =
         {16{take_fill}} | ({16{update_store}} & byteenable);
 
-    // One synchronous read and one byte-enabled write port per RAM.
-    always @(posedge clk) begin
-        if (lookup_start || check_store) tag_q <= tags[address[INDEX_BITS:1]];
-        if (tag_write) tags[tag_write_index] <= publish ? {1'b1,line_tag} : 0;
-        if (lookup_start || state == HIT_LOW)
-            data_q <= data[state == HIT_LOW ? {line_index,1'b1} : {address[INDEX_BITS:1],1'b0}];
-        for (int lane = 0; lane < 16; lane++)
-            if (data_write_enable[lane])
-                data[data_write_index][8*lane +: 8] <= data_write[8*lane +: 8];
+    // Decoding the high index bit into physical RAM banks does not
+    // change the index, tag comparison or number of synchronous reads.
+    localparam integer BANK_BITS = BANK_HIGH_INDEX ? 1 : 0;
+    localparam integer ROW_BITS = INDEX_BITS - BANK_BITS;
+    localparam integer BANK_LINES = 1 << ROW_BITS;
+    wire [INDEX_BITS-1:0] tag_read_index = address[INDEX_BITS:1];
+    wire [INDEX_BITS:0] data_read_index =
+        state == HIT_LOW ? {line_index,1'b1} : {tag_read_index,1'b0};
+    wire [TAG_BITS:0] tag_bank_q [0:(1 << BANK_BITS)-1];
+    wire [127:0] data_bank_q [0:(1 << BANK_BITS)-1];
+    if (BANK_HIGH_INDEX) begin : banked_output
+        assign tag_q = tag_bank_q[line_index[INDEX_BITS-1]];
+        assign data_q = data_bank_q[line_index[INDEX_BITS-1]];
+    end else begin : single_bank_output
+        assign tag_q = tag_bank_q[0];
+        assign data_q = data_bank_q[0];
+    end
+
+    for (genvar bank = 0; bank < (1 << BANK_BITS); bank++) begin : storage
+        localparam [INDEX_BITS-1:0] SELECT = INDEX_BITS'(bank);
+        localparam [INDEX_BITS:0] DATA_SELECT = (INDEX_BITS+1)'(bank);
+        (* ramstyle = "M10K" *) reg [TAG_BITS:0] tags [0:BANK_LINES-1];
+        (* ramstyle = "M10K" *) reg [127:0] data [0:2*BANK_LINES-1];
+        reg [TAG_BITS:0] tag_out;
+        reg [127:0] data_out;
+        assign tag_bank_q[bank] = tag_out;
+        assign data_bank_q[bank] = data_out;
+
+        // A single synchronous read and byte-enabled write port per bank.
+        always @(posedge clk) begin
+            if ((lookup_start || check_store) && (tag_read_index >> ROW_BITS) == SELECT)
+                tag_out <= tags[tag_read_index[ROW_BITS-1:0]];
+            if (tag_write && (tag_write_index >> ROW_BITS) == SELECT)
+                tags[tag_write_index[ROW_BITS-1:0]] <= publish ? {1'b1,line_tag} : 0;
+            if ((lookup_start || state == HIT_LOW) && (data_read_index >> (ROW_BITS+1)) == DATA_SELECT)
+                data_out <= data[data_read_index[ROW_BITS:0]];
+            for (int lane = 0; lane < 16; lane++)
+                if (data_write_enable[lane] && (data_write_index >> (ROW_BITS+1)) == DATA_SELECT)
+                    data[data_write_index[ROW_BITS:0]][8*lane +: 8] <= data_write[8*lane +: 8];
+        end
     end
 
     // Reset and flush invalidate the RAM using one tag write per clock.
