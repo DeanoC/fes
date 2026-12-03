@@ -54,6 +54,8 @@ module fes_sh4_mmu (
 
     state_t state;
     utlb_key_t utlb_key [0:63];
+    (* ramstyle = "M20K" *) logic [29:0] utlb_key_address_ram [0:63];
+    (* ramstyle = "M20K" *) logic [2:0] utlb_key_flags_ram [0:63];
     (* ramstyle = "M20K" *) utlb_data_t utlb_data [0:63];
     (* ramstyle = "M20K" *) logic [3:0] utlb_attributes [0:63];
     logic [63:0] utlb_dirty;
@@ -65,7 +67,8 @@ module fes_sh4_mmu (
     assign active_asid = asid;
     logic [28:0] ptel;
     logic [3:0] ptea;
-    logic [31:0] ttb, tea;
+    logic [31:0] ttb, tea, tea_candidate, tea_retained;
+    logic tea_pending;
     logic [5:0] urc, urb, lrui;
     logic sv;
 
@@ -78,7 +81,9 @@ module fes_sh4_mmu (
     logic [7:0] group_hit, group_multi;
     logic [2:0] group_way [0:7];
     logic [5:0] uway, utlb_write_index;
-    logic load_utlb, write_utlb_array;
+    logic load_utlb, write_utlb_array, write_key_address, write_key_flags;
+    logic [29:0] key_address;
+    logic [2:0] key_flags;
     logic selected_utlb, selected_utlb_hit, selected_dirty;
     utlb_key_t selected_key;
     utlb_data_t selected_data;
@@ -161,7 +166,11 @@ module fes_sh4_mmu (
     // edge. RESULT still checks permissions on the original cycle.
     assign load_utlb = state == IDLE && !reg_write && ldtlb;
     assign write_utlb_array = state == ARRAY_RESULT && !associative && store && unified && data_array;
+    assign write_key_address = state == ARRAY_RESULT && !associative && store && unified && !data_array;
+    assign write_key_flags = write_utlb_array && !data_array_two;
     assign utlb_write_index = load_utlb ? urc : uindex;
+    assign key_address = load_utlb ? {pteh_vpn, asid} : {array_wdata[31:10], array_wdata[7:0]};
+    assign key_flags = load_utlb ? {ptel[7], ptel[4], ptel[1]} : {array_wdata[7], array_wdata[4], array_wdata[1]};
     assign selected_u = selected_utlb_hit ? {
         selected_key.vpn, selected_data.ppn, selected_key.asid, selected_key.size,
         selected_data.prot, selected_key.shared_page, selected_data.cached,
@@ -169,8 +178,26 @@ module fes_sh4_mmu (
     } : '0;
     assign selected = selected_utlb ? selected_u : selected_i;
 
+    // Publish the CPU fault address on the original edge without using the
+    // late exception decision to enable a 32-bit register. A newer MMU or
+    // register write still wins on the same edge.
+    assign tea = tea_pending ? tea_candidate : tea_retained;
+    always_ff @(posedge clk)
+        tea_candidate <= fault_address;
+
     always_ff @(posedge clk) begin
         if (!reset) begin
+            // Mirror key writes into the SELECT read ports. MATCH still uses
+            // the parallel keys. Address and flag planes also update independently
+            // on the corresponding indexed array writes.
+            if (load_utlb || write_key_address) begin
+                {utlb_key[utlb_write_index].vpn, utlb_key[utlb_write_index].asid} <= key_address;
+                utlb_key_address_ram[utlb_write_index] <= key_address;
+            end
+            if (load_utlb || write_key_flags) begin
+                {utlb_key[utlb_write_index].size, utlb_key[utlb_write_index].shared_page} <= key_flags;
+                utlb_key_flags_ram[utlb_write_index] <= key_flags;
+            end
             if (load_utlb || (write_utlb_array && !data_array_two)) begin
                 utlb_data[utlb_write_index] <= load_utlb ?
                     {ptel[28:10], ptel[6:5], ptel[3], ptel[0]} :
@@ -182,7 +209,7 @@ module fes_sh4_mmu (
         if (state == SELECT) begin
             selected_data <= utlb_data[uway];
             selected_attributes <= utlb_attributes[uway];
-            selected_key <= utlb_key[uway];
+            selected_key <= {utlb_key_address_ram[uway], utlb_key_flags_ram[uway]};
             selected_dirty <= utlb_dirty[uway];
         end
     end
@@ -204,6 +231,9 @@ module fes_sh4_mmu (
     end
 
     always_ff @(posedge clk) begin
+        tea_pending <= !reset && address_exception;
+        if (tea_pending)
+            tea_retained <= tea_candidate;
         if (reset) begin
             state <= IDLE;
             utlb_valid <= '0;
@@ -211,7 +241,7 @@ module fes_sh4_mmu (
             if (!preserve_fault) begin
                 pteh_vpn <= '0;
                 asid <= '0;
-                tea <= '0;
+                tea_retained <= '0;
             end
             ptel <= '0;
             ptea <= '0;
@@ -223,8 +253,6 @@ module fes_sh4_mmu (
             sqmd <= 1'b0;
             enabled <= 1'b0;
         end else begin
-            if (address_exception)
-                tea <= fault_address;
             case (state)
                 IDLE: begin
                     if (reg_write) begin
@@ -232,7 +260,10 @@ module fes_sh4_mmu (
                             0: {pteh_vpn, asid} <= {reg_wdata[31:10], reg_wdata[7:0]};
                             1: ptel <= {reg_wdata[28:10], 1'b0, reg_wdata[8:0]};
                             2: ttb <= reg_wdata;
-                            3: tea <= reg_wdata;
+                            3: begin
+                                tea_pending <= 1'b0;
+                                tea_retained <= reg_wdata;
+                            end
                             4: begin
                                 {lrui, urb, urc} <= {reg_wdata[31:26], reg_wdata[23:18], reg_wdata[15:10]};
                                 {sqmd, sv, enabled} <= {reg_wdata[9:8], reg_wdata[0]};
@@ -245,7 +276,6 @@ module fes_sh4_mmu (
                             default: ;
                         endcase
                     end else if (ldtlb) begin
-                        utlb_key[urc] <= {pteh_vpn, asid, ptel[7], ptel[4], ptel[1]};
                         utlb_dirty[urc] <= ptel[2];
                         utlb_valid[urc] <= ptel[8];
                     end else if (request) begin
@@ -255,8 +285,6 @@ module fes_sh4_mmu (
                         array_active <= array_access;
                         associative <= array_access && write && virtual_addr[26] &&
                                        !virtual_addr[24] && virtual_addr[7];
-                        array_valid <= virtual_addr[26] ? utlb_valid[virtual_addr[13:8]] :
-                                                        itlb_valid[virtual_addr[9:8]];
                         fetch <= instruction;
                         probing <= tag_probe;
                         store <= write;
@@ -266,6 +294,11 @@ module fes_sh4_mmu (
                     end
                 end
                 MATCH: begin
+                    // The array cannot change between acceptance and MATCH.
+                    // Use the registered address instead of fanning out the
+                    // incoming address into a second indexed lookup.
+                    if (array_active)
+                        array_valid <= unified ? utlb_valid[uindex] : itlb_valid[iindex];
                     for (int i = 0; i < 64; i++)
                         umatch[i] <= indexed ? unified && uindex == 6'(i) :
                                      utlb_valid[i] && page_matches(utlb_key[i].vpn, comparison_vpn, utlb_key[i].size,
@@ -299,7 +332,8 @@ module fes_sh4_mmu (
                     if (use_utlb)
                         urc <= urb != 0 && urc + 6'd1 == urb ? 6'd0 : urc + 6'd1;
                     if (result_fault != 0 && (!suppress_fault_state || (probing && multiple))) begin
-                        tea <= va;
+                        tea_pending <= 1'b0;
+                        tea_retained <= va;
                         pteh_vpn <= va[31:10];
                     end
                     if (fetch && found && !multiple && !probing) begin
@@ -316,7 +350,8 @@ module fes_sh4_mmu (
                     if (associative) begin
                         if (multiple) begin
                             fault <= MULTIPLE;
-                            tea <= va;
+                            tea_pending <= 1'b0;
+                            tea_retained <= va;
                             pteh_vpn <= comparison_vpn;
                         end else begin
                             for (int i = 0; i < 64; i++) begin
@@ -336,7 +371,6 @@ module fes_sh4_mmu (
                     end else if (store) begin
                         if (!data_array) begin
                             if (unified) begin
-                                {utlb_key[uindex].vpn, utlb_key[uindex].asid} <= {array_wdata[31:10], array_wdata[7:0]};
                                 {utlb_dirty[uindex], utlb_valid[uindex]} <= array_wdata[9:8];
                             end else begin
                                 {itlb[iindex].vpn, itlb[iindex].asid} <= {array_wdata[31:10], array_wdata[7:0]};
@@ -346,9 +380,7 @@ module fes_sh4_mmu (
                             if (!unified)
                                 itlb[iindex].attributes <= array_wdata[3:0];
                         end else if (unified) begin
-                            {utlb_valid[uindex], utlb_key[uindex].size, utlb_dirty[uindex],
-                             utlb_key[uindex].shared_page} <=
-                                {array_wdata[8:7], array_wdata[4], array_wdata[2:1]};
+                            {utlb_valid[uindex], utlb_dirty[uindex]} <= {array_wdata[8], array_wdata[2]};
                         end else begin
                             {itlb[iindex].ppn, itlb_valid[iindex], itlb[iindex].size,
                              itlb[iindex].prot[1], itlb[iindex].cached, itlb[iindex].shared_page} <=

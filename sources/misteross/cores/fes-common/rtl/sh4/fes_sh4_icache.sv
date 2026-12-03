@@ -48,7 +48,8 @@ module fes_sh4_icache (
     logic [3:0] valid_bank_select;
     logic line_valid_q, use_cache;
     logic valid_write, valid_value;
-    logic [7:0] valid_index;
+    logic [15:0] valid_write_bank, valid_write_line;
+    logic [15:0] invalidate_bank, invalidate_line;
     logic [2:0] fill_word;
     logic start_lookup, start_ram_read, fill, last_fill;
 
@@ -74,6 +75,8 @@ module fes_sh4_icache (
     assign read_addr = use_cache ? {pc[31:5], fill_word, 2'b00} : {pc[31:2], 2'b00};
     assign instruction_valid = state == PRESENT;
     assign instruction = pc[1] ? requested_word[31:16] : requested_word[15:0];
+    assign invalidate_bank = invalidate ? 16'b1 << invalidate_index[7:4] : 16'b0;
+    assign invalidate_line = 16'b1 << invalidate_index[3:0];
 
     always_ff @(posedge clk) begin
         if (start_ram_read) begin
@@ -110,23 +113,26 @@ module fes_sh4_icache (
         end
     end
 
-    // Apply the cache's local validity write during the following state
-    // (REQUEST, PRESENT or ARRAY_DONE), before the next possible lookup.
-    // This keeps immediate flush qualification out of the 256-bit write fanout.
-    // A newer external invalidation wins if it overlaps the pending write.
-    always_ff @(posedge clk) begin
-        if (reset || invalidate_all)
-            valid_lines <= '0;
-        else begin
-            if (valid_write)
-                valid_lines[valid_index] <= valid_value;
-            if (invalidate)
-                valid_lines[invalidate_index] <= 1'b0;
+    // Apply the local validity write on the following edge, before the next
+    // lookup. Both halves of its address are already decoded. An external
+    // invalidation still wins over an overlapping pending write.
+    for (genvar bank = 0; bank < 16; ++bank) begin : valid_writes
+        for (genvar line = 0; line < 16; ++line) begin : line_bits
+            always_ff @(posedge clk) begin
+                if (reset || invalidate_all || (invalidate_bank[bank] && invalidate_line[line]))
+                    valid_lines[16*bank+line] <= 1'b0;
+                else if (valid_write && valid_write_bank[bank] && valid_write_line[line])
+                    valid_lines[16*bank+line] <= valid_value;
+            end
         end
     end
 
     always_ff @(posedge clk) begin
+        // Only the pending bit carries the late flush/match qualification.
+        // A pending update always uses the candidate from that same edge.
         valid_write <= 1'b0;
+        valid_write_bank <= 16'b1 << (state == ARRAY_ACCESS ? array_address[12:9] : index[7:4]);
+        valid_write_line <= 16'b1 << (state == ARRAY_ACCESS ? array_address[8:5] : index[3:0]);
         if (reset) begin
             state <= LOOKUP;
         end else begin
@@ -150,7 +156,6 @@ module fes_sh4_icache (
                             state <= PRESENT;
                         end else begin
                             valid_write <= 1'b1;
-                            valid_index <= index;
                             valid_value <= 1'b0;
                             state <= REQUEST;
                         end
@@ -161,7 +166,6 @@ module fes_sh4_icache (
                         if (!use_cache || last_fill) begin
                             if (last_fill) begin
                                 valid_write <= 1'b1;
-                                valid_index <= index;
                                 valid_value <= 1'b1;
                             end
                             state <= PRESENT;
@@ -174,7 +178,6 @@ module fes_sh4_icache (
                         if (array_update && !array_data &&
                             (!array_assoc || (line_valid_q && tag_q == array_wdata[28:10]))) begin
                             valid_write <= 1'b1;
-                            valid_index <= array_address[12:5];
                             valid_value <= array_wdata[0];
                         end
                         state <= ARRAY_DONE;
