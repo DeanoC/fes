@@ -338,6 +338,15 @@ int main(int argc, char** argv) {
     test.g2(0x00702800, true, 0x010d);
     assert(test.g2(0x00702800, false) == 0x010d);
     assert(test.g2(0x00600004, false) == 0x10);
+    assert(test.g2(0x01000400, false) == 0);
+    test.g2(0x01000400, true, 0xfeedface);
+    assert(test.g2(0x01000400, false) == 0);
+    assert(test.g2(0x01000000, false) == 0 && test.g2(0x01fffffc, false) == 0);
+    uint32_t expansion = 0xffffffff;
+    assert(!empty_g2_expansion_access(0x01000400, false, expansion));
+    assert(!empty_g2_expansion_access(0x00fffffc, true, expansion));
+    assert(!empty_g2_expansion_access(0x02000000, true, expansion));
+    assert(expansion == 0xffffffff);
     test.check_aica_trace();
     test.check_c2_trace();
     test.check_frame_profile();

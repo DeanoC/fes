@@ -4,6 +4,15 @@
 #include <cstdint>
 #include <vector>
 
+// CPU accesses to the G2 expansion port with no adapter fitted. This
+// does not service expansion DMA or other unmodeled G2 registers.
+inline bool empty_g2_expansion_access(uint32_t address, bool pio, uint32_t& rdata) {
+    if (!pio || address < 0x01000000 || address >= 0x02000000)
+        return false;
+    rdata = 0;
+    return true;
+}
+
 // Storage and control registers used before AICA starts executing sound code.
 class AicaStartup {
     static constexpr uint32_t wave_base = 0x00800000;

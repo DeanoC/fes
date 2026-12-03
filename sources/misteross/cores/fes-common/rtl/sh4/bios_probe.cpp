@@ -1020,7 +1020,8 @@ int main(int argc, char** argv) {
         if (!FES_BIOS_BOARD_GDROM && cpu.g2_valid) {
             uint32_t data = 0;
             if (!aica.access(cpu.g2_address, cpu.g2_pio, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data) &&
-                (!cpu.g2_pio || !modem.access(cycle, cpu.g2_address, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data))) {
+                (!cpu.g2_pio || !modem.access(cycle, cpu.g2_address, cpu.g2_write, cpu.g2_mask, cpu.g2_wdata, data)) &&
+                !empty_g2_expansion_access(cpu.g2_address, cpu.g2_pio, data)) {
                 std::printf("First unmodeled G2 %s at %08" PRIx32 ", mask %x\n",
                             cpu.g2_write ? "write" : "read", cpu.g2_address, unsigned(cpu.g2_mask));
                 report(cycle);

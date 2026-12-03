@@ -78,7 +78,8 @@ public:
             const uint8_t mask = request & 0xf;
             const uint32_t data = write ? io.read(WriteData) : 0;
             const bool accepted = g2 ? (aica_.access(address, pio, write, mask, data, reply) ||
-                                        (pio && modem_.access(cycle, address, write, mask, data, reply))) :
+                                        (pio && modem_.access(cycle, address, write, mask, data, reply)) ||
+                                        empty_g2_expansion_access(address, pio, reply)) :
                                        drive_.access(address, cycle, mask, write, data, reply);
             if (!accepted) {
                 std::fprintf(stderr, "Unsupported %s %s at %08x (mask %x)\n",
