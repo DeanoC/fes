@@ -358,6 +358,7 @@ class Gate:
                     chunks.append(chunk)
 
         reader = threading.Thread(target=read_uart, daemon=True)
+        trial_uart_offset = None
         reader.start()
         try:
             started = time.monotonic()
@@ -385,7 +386,6 @@ class Gate:
             activated = time.monotonic()
             self.log('G3: activation accepted; client stopped, trial will not be confirmed')
             trial = None
-            trial_uart_offset = None
             fallback = None
             observations = []
             deadline = activated + FALLBACK_SECONDS
