@@ -1562,5 +1562,60 @@
       "sum_squared_signed_pcm": 34407955281
     },
     "basis": "Independently observed at the first original CL_GetDemoMessage successful-read retirement. Startup audio precedes scored frames."
+  },
+  "p5_original_gameplay_opening": {
+    "cpu_revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+    "fixture_boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "model_sha256": "e2bc8c8772c8e604507851a43ffe1ef20a0952df547c389d9c2c3749d6b6d79b",
+    "clock_hz": 61437908,
+    "wait_seed": 0,
+    "verified_signon_reads": 4,
+    "gate_and_read_ordinals_seen": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "machine_log_prefix_through_read_11": {
+      "bytes": 25891,
+      "sha256": "9d5750f01547639c1066cb8e3d10bc9b434d5503dfb68090009848a1835476f2"
+    },
+    "sampled_gate_ordinals": [
+      1,
+      11
+    ],
+    "sampled_gate_board_clocks": [
+      2267268670,
+      2346002905
+    ],
+    "board_clocks_per_interval": [
+      9813118,
+      8116890,
+      8050652,
+      7962461,
+      7870919,
+      7792518,
+      7743164,
+      7383082,
+      7135771,
+      6865660
+    ],
+    "mean_clocks_per_interval": 7873423.5,
+    "opening_intervals_per_guest_second": 7.803201237682693,
+    "captured_vga_raster": {
+      "board_clock": 2334640504,
+      "previous_gate": 9,
+      "raw_ppm_sha256": "aa75c136548d0659a4a25f813ca245e704b73781d1c55a8549faab75906c70ca",
+      "observed": "Unobscured Necropolis level, player weapon, torch and status bar."
+    },
+    "full_timedemo_score": null
   }
 }
