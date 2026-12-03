@@ -26,8 +26,7 @@ var errNoFolderServices = errors.New("library folder management is not available
 var errFolderRootsWriteDenied = errors.New("saving library roots is only available in the built-in setup room")
 
 const (
-	setupFoldersRoomID     = "example.setup-folders"
-	setupFoldersRoomSource = "embedded:setup-folders"
+	setupFoldersRoomID = "example.setup-folders"
 )
 
 type foldersStatePayload struct {
@@ -114,7 +113,7 @@ func (r *Instance) libraryFoldersState(L *lua.LState) int {
 // configured library roots and returns the saved roots list.
 func (r *Instance) librarySaveFolders(L *lua.LState) int {
 	cb := L.CheckFunction(2)
-	if r.pack.ID != setupFoldersRoomID || r.pack.Source != setupFoldersRoomSource || r.pack.Revision != "" {
+	if !r.pack.embeddedExample || r.pack.ID != setupFoldersRoomID || r.pack.Revision != "" {
 		r.deliver(asyncResult{api: "library.save_folders", cb: cb, err: errFolderRootsWriteDenied})
 		return 0
 	}

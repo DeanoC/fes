@@ -5286,8 +5286,13 @@ from the paired-launcher allowlist) and typed `hostclient` wrappers
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
 the built-in first-run step 3 room `example.setup-folders` (`setupSteps` step 3
-in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The allowlisted
-`"games_folders"` launcher action (`ui/rooms/destination.go`,
+in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The
+`library.save_folders` write is accepted only from that compiled-in example
+pack, identified by loader-set embedded provenance plus its room ID; a disk
+pack cannot gain that provenance from its ID, source string, or empty revision.
+Folder reads remain shared, and Tenfoot Settings › Games folders saves through
+its own host settings path. The allowlisted `"games_folders"` launcher action
+(`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
 `on_resume()` on close; Settings › Games folders lists per-family rows (`zx81`,
