@@ -134,7 +134,7 @@ module fes_sh4 #(
     logic [31:2] area7_virtual_addr;
     logic [7:0] bus_ic_index;
     logic cache_array, ic_array, cache_data_array, cache_assoc, ic_array_active, cache_array_barrier;
-    logic ic_array_ready, ic_array_complete;
+    logic ic_array_ready, ic_array_complete, data_wait_ic_array, data_wait_ubc;
     logic [31:0] ic_array_rdata;
     logic [31:0] data_wdata;
     logic [3:0] data_wstrb, operand_read_mask;
@@ -638,8 +638,8 @@ module fes_sh4 #(
                     endcase
                 end
             end
-            in_stage(stage, DATA_WAIT): if (op == LOAD && fp_mem && !ubc_selected &&
-                                               (ic_array ? ic_array_complete : data_complete)) begin
+            in_stage(stage, DATA_WAIT): if (op == LOAD && fp_mem && !data_wait_ubc &&
+                                               (data_wait_ic_array ? ic_array_complete : data_complete)) begin
                 // The lower address holds the even register of an FMOV pair.
                 if (fp_pair && !fp_second)
                     fp_result[63:32] <= load_value;
@@ -873,7 +873,7 @@ module fes_sh4 #(
     assign ubc_wait = ubc_probe_pc || ubc_probe_slot;
     assign ubc_management = cache_maintenance || op == PREF;
     assign ubc_access = (in_stage(stage, DATA_TRANSLATE) && ubc_management && exception_cause == 0) ||
-                        (in_stage(stage, DATA_WAIT) && data_complete && !ic_array && !ubc_selected && !ubc_management);
+                        (in_stage(stage, DATA_WAIT) && data_complete && !data_wait_ic_array && !data_wait_ubc && !ubc_management);
     // Let the final operand comparison reach the pending register before
     // retirement. No architectural writes occur during that debug-only wait.
     assign access_commit_stage = ubc_enabled && ubc_access ? stage_code(UBC_FINISH) : stage_code(COMMIT);
@@ -1169,6 +1169,13 @@ module fes_sh4 #(
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response &&
                      !cache_assoc && !mmu_array && !sq_region) begin
             data_addr <= translated_area7 ? {3'b111, mmu_pa[28:2]} : mmu_pa[31:2];
+        end
+
+        // A live request holds its address through DATA_WAIT. Capture its
+        // reply source at the request edge instead of decoding it at reply.
+        if (in_stage(stage, DATA_REQ) || in_stage(stage, UBC_REG)) begin
+            data_wait_ic_array <= ic_array;
+            data_wait_ubc <= ubc_selected;
         end
 
         if (in_stage(stage, ISSUE) && fetch_tlb_pending && mmu_response) begin
@@ -1620,17 +1627,17 @@ module fes_sh4 #(
                 end
                 in_stage(stage, DATA_REQ): if (ic_array ? ic_array_ready : data_ready)
                     stage <= stage_code(DATA_WAIT);
-                in_stage(stage, DATA_WAIT): if (ubc_selected) begin
+                in_stage(stage, DATA_WAIT): if (data_wait_ubc) begin
                     if (ubc_rvalid) begin
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= size == BYTE ? {{24{ubc_rdata[7]}}, ubc_rdata[7:0]} :
                                     size == WORD ? {{16{ubc_rdata[15]}}, ubc_rdata[15:0]} : ubc_rdata;
                         stage <= stage_code(COMMIT);
                     end
-                end else if (ic_array ? ic_array_complete : data_complete) begin
+                end else if (data_wait_ic_array ? ic_array_complete : data_complete) begin
                     if (op == LOAD || op == MAC || (byte_access && data_wstrb == 0)) begin
                         wb_gpr <= op == LOAD && load_gpr;
-                        wb_value <= ic_array ? ic_array_rdata : load_value;
+                        wb_value <= data_wait_ic_array ? ic_array_rdata : load_value;
                     end
                     stage <= fp_mem && fp_pair && !fp_second ? stage_code(FP_SECOND) :
                              op == MAC ? stage_code(MAC_READ) : byte_access && data_wstrb == 0 ? stage_code(BYTE_MODIFY) : access_commit_stage;
