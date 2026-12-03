@@ -24,7 +24,7 @@ tile. Depth setup uses a shared iterative divider with 12 fractional bits.
 The walker adds the edge and depth increments per sample and waits for
 the tile buffer before issuing another covered fragment.
 
-Visibility depth-tests covered fragments and stores the winning parameter-block
+Visibility walks the covered span of each tile row, depth-tests its fragments, and stores the winning parameter-block
 address, vertex stride and triangle index in a 1,024-entry M20K tag buffer.
 Opaque resolve reads the tags in tile-row order. Each contiguous run of
 matching valid tags becomes a shading span. The region reader reuses the last
@@ -75,7 +75,9 @@ the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
 RGB channels, adds them to the modulated RGB with saturation, and blends the
 result into the tile using the modulated alpha. Presorted translucent regions follow submission order. Autosorted regions
 draw triangles back to front by their minimum vertex reciprocal depth, with
-submission order breaking ties. The walker keeps 16 entries per batch and
+submission order breaking ties. The autosorted pass compares reciprocal depth
+with greater-or-equal and keeps the opaque depth through blending. The walker
+keeps 16 entries per batch and
 rescans the region’s VRAM list when another batch is needed. Intersecting
 translucent triangles can still require per-pixel ordering.
 The framebuffer writer snapshots the programmed window at STARTRENDER,

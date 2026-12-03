@@ -70,7 +70,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         end
 
     fes_holly_triangle triangle (
-        .clk, .reset, .tri_valid(submit_triangle), .clip_rows(!visibility_pass && !resolve_pass), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
+        .clk, .reset, .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
         .fragment_valid, .fragment_ready,
         .fragment_x, .fragment_y, .fragment_depth, .triangle_area, .fragment_weights
     );
