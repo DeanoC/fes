@@ -1557,7 +1557,7 @@ no_clamp:
  ;; in  - si: Pointer to mode list
  ;; out - CF set if supported
 mode_info_check_mode:
-  ;; pc386: no 4-bit planar VBE modes yet.
+  ;; FES 2026-12-03: pc386 has no 4-bit planar VBE modes yet.
   cmp  byte ptr [si+6], #0x04
   je   vbe_mode_unsup
   call dispi_get_max_xres

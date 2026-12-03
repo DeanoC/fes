@@ -39,6 +39,18 @@ inline uint32_t presenter_lerp3(uint32_t a, uint32_t b, unsigned w) {
     return out;
 }
 
+// A captured pixel as the presenter's line buffers keep it: the top 6 bits of
+// each component, widened by replication. A 6-bit DAC's pixels pass
+// unchanged; an 8-bit DAC's (VBE function 08h) lose their low 2 bits.
+inline uint32_t presenter_source(uint32_t pixel) {
+    uint32_t out = 0;
+    for (int shift = 0; shift < 24; shift += 8) {
+        uint32_t six = (pixel >> (shift + 2)) & 0x3f;
+        out |= (six << 2 | six >> 4) << shift;
+    }
+    return out;
+}
+
 // One axis: output o of n over a source of s pixels.
 struct Tap {
     unsigned first, weight;
@@ -64,8 +76,10 @@ inline Frame present_720p(const Frame &source) {
         for (unsigned ox = 0; ox < 960; ++ox) {
             Tap x = presenter_tap(ox, w, 960, rw);
             unsigned next = std::min(x.first + 1, w - 1);
-            uint32_t top = presenter_lerp3(source.at(x.first, row_a), source.at(next, row_a), x.weight);
-            uint32_t bottom = presenter_lerp3(source.at(x.first, row_b), source.at(next, row_b), x.weight);
+            uint32_t top = presenter_lerp3(presenter_source(source.at(x.first, row_a)),
+                                           presenter_source(source.at(next, row_a)), x.weight);
+            uint32_t bottom = presenter_lerp3(presenter_source(source.at(x.first, row_b)),
+                                              presenter_source(source.at(next, row_b)), x.weight);
             out.pixels[size_t(oy) * 1280 + 160 + ox] = presenter_lerp3(top, bottom, y.weight);
         }
     }

@@ -71,12 +71,12 @@ def system_testbench(args) -> Path:
     images = sim.firmware.images(args.download, args.jobs)
     rom = sim.firmware.write_rom_hex(images)
     # The model's parameters as the producer elaborates them (build.py machine_parameters: its guest rates at
-    # its own machine clock, the CPU identity, and for the 486DX the 387), except that the top declares I486
-    # as a bit; pc386_de25_sim passes them to pc386_system (tests/test_de25_i486dx.py elaborates them).
-    # The 486SX's X87_PRESENT is pc386_system's own 0, which the producer leaves unset; the bench's top
+    # its own machine clock, the CPU identity, VBE, and for the 486DX the 387), except that the top declares
+    # I486 and VBE as bits; pc386_de25_sim passes them to pc386_system (tests/test_de25_i486dx.py elaborates
+    # them). The 486SX's X87_PRESENT is pc386_system's own 0, which the producer leaves unset; the bench's top
     # defaults to 1, so the bench sets it for both models.
     parameters = {**build.machine_parameters(args.model), 'ROM_HEX': f'"{rom}"', 'I486': f"1'b{I486}",
-                  'X87_PRESENT': 1 if args.model == '486dx' else 0}
+                  'VBE': f"1'b{build.VBE}", 'X87_PRESENT': 1 if args.model == '486dx' else 0}
     # Under rtl/, so the bench's .vlt waivers for those files apply as they do on the DE10.
     swap = derived_sources(sim.OUTPUT / 'derived' / 'rtl', args.model)
     missing = set(swap) - set(sim.SYSTEM_RTL)

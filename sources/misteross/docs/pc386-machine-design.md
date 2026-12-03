@@ -306,7 +306,7 @@ it; for SB 2.0 it accepts only 1.
 | Window offset | Size | Contents | Port |
 | --- | --- | --- | --- |
 | `0x00000000` | 8 MiB | Display-plane slots, fixed by [session display](../../mister-packages/docs/session-display.md) | 2, through the splitter |
-| `0x00800000` | 256 KiB | VRAM | 1 |
+| `0x00800000` | 256 KiB, or 2 MiB with [VBE](#vbe) | VRAM | 1 |
 | `0x00A00000` | 3 × 2 MiB | Capture frame buffers | 2 |
 | `0x01000000` | 20 KiB | Status ring: the head, then 256 records of 64 bytes | 2 |
 | `0x01005000` | 68 KiB | Native capture PCM ring and head (DE10) | 2 |
@@ -379,8 +379,10 @@ package with `fes.pc386.machine` and `fes.memory.hps-ddr`, after the DDR ports
 leave reset and before the record restore, the runtime writes zeros through
 4 MiB fes-window grants over guest RAM (`0x04000000`, 16 MiB: everything below
 `ram_top`, which covers conventional, upper, HMA and extended memory) and VRAM
-(`0x00800000`, 256 KiB). Each revoke writes the zeros back from the HPS caches,
-so they are in DDR before release. It logs phase `guest_memory` with the time
+(`0x00800000`, 256 KiB). With [VBE](#vbe) the rest of its 2 MiB is not
+zeroed at launch; a VBE mode set clears it unless the guest asks it not to,
+as Bochs's does. Each revoke writes the zeros back from the HPS caches, so
+they are in DDR before release. It logs phase `guest_memory` with the time
 taken. A guest reset (Ctrl-Alt-Del, the 8042 reset line, a shutdown) never
 reaches the runtime, so it keeps memory as a real AT does.
 
@@ -755,7 +757,8 @@ Register-level IBM VGA, everything the VGA BIOS and the targets program:
 ### VRAM and the planar logic
 
 VRAM is 256 KiB at window offset `0x00800000`: 65,536 words of 32 bits, one
-byte per plane, so the four planes at one planar offset are one word. DDR
+byte per plane, so the four planes at one planar offset are one word. With
+[VBE](#vbe) it is 2 MiB, of which the planar logic uses the first 256 KiB. DDR
 port 1 is 64 bits wide and carries two VRAM words per beat.
 
 Address translation follows the sequencer memory mode and the graphics
@@ -980,7 +983,9 @@ two-line buffer of 1 KiB lines; the pixel goes through the PEL mask and the
 DAC as a 256-colour mode does. The display start latches at vertical
 retrace, as the CRTC start address does, so VBE page flips don't tear.
 Capture and the presenter are unchanged: 800 × 600 is their limit, and every
-mode fits it.
+mode fits it. Capture keeps an 8-bit DAC's full values, but the presenter's
+line buffers keep 6 bits a component, so with VBE function 08h's 8-bit DAC
+HDMI shows each colour to 6 bits; a 24-bit presenter is a later slice.
 
 **Reference.** The VGA replay check builds Bochs's `bx_vga_c` with VBE
 instead of `bx_vgacore_c`, set to the same capabilities and 2 MiB, so DISPI

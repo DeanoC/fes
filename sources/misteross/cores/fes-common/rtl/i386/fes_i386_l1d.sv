@@ -66,6 +66,7 @@ module fes_i386_l1d import fes_i386_pkg::*; (
     input  logic             a20m,
     input  logic [23:0][1:0] attr_upper,
     input  logic [6:0]       ram_top,
+    input  logic             lfb,
     input  logic             advance,   // D to WB move on this edge
     input  logic             flush,     // ... and WB flushes everything younger
     input  logic [6:0]       ag_index,  // AG's address, bits 11:5, entering M1 on this edge
@@ -201,8 +202,8 @@ module fes_i386_l1d import fes_i386_pkg::*; (
                 q_page <= q_pg[0][TW-1:0];
                 q_line0 <= {q_pg[0][TW-1:0], q_addr[11:5]};
                 q_line1 <= w_line1;
-                q_at0 <= attr({q_pg[0], 12'd0}, attr_upper, ram_top);
-                q_at1 <= attr({q_addr[11:5] == 7'h7f ? q_pg[1] : q_pg[0], 12'd0}, attr_upper, ram_top);
+                q_at0 <= attr({q_pg[0], 12'd0}, attr_upper, ram_top, lfb);
+                q_at1 <= attr({q_addr[11:5] == 7'h7f ? q_pg[1] : q_pg[0], 12'd0}, attr_upper, ram_top, lfb);
             end
         end
     end
@@ -424,7 +425,7 @@ module fes_i386_l1d import fes_i386_pkg::*; (
             default: w_klin = {q_tt[31:12] + 20'd1, 12'd0};
         endcase
     end
-    assign w_at = attr(w_pa, attr_upper, ram_top);
+    assign w_at = attr(w_pa, attr_upper, ram_top, lfb);
     logic [PA:0] w_ppa;
     assign w_ppa = phys({w_pte[31:12], 12'd0}, a20m);
     assign w_pp = w_ppa[PA:12];
@@ -435,7 +436,7 @@ module fes_i386_l1d import fes_i386_pkg::*; (
     always_comb begin
         tf_e.lp = w_lin[31:12];
         tf_e.pp = w_pp;
-        tf_e.at = attr({w_pp, 12'd0}, attr_upper, ram_top);
+        tf_e.at = attr({w_pp, 12'd0}, attr_upper, ram_top, lfb);
         tf_e.u = w_pde[2] && w_pte[2];
         tf_e.w = w_pde[1] && w_pte[1];
         tf_e.d = w_pte[6] || w_wr;
@@ -596,13 +597,13 @@ module fes_i386_l1d import fes_i386_pkg::*; (
             pw_valid <= 1'b1;
             pw_addr <= w_pde_pa[PA-1:0];
             pw_data <= w_pde | 32'h20;
-            pw_at <= attr(w_pde_pa, attr_upper, ram_top);
+            pw_at <= attr(w_pde_pa, attr_upper, ram_top, lfb);
         end
         if (!reset && state == W_APTE && !(w_pte[5] && (w_pte[6] || !w_wr)) && wb_empty && !pw_valid) begin
             pw_valid <= 1'b1;
             pw_addr <= w_pte_pa[PA-1:0];
             pw_data <= w_pte | (w_wr ? 32'h60 : 32'h20);
-            pw_at <= attr(w_pte_pa, attr_upper, ram_top);
+            pw_at <= attr(w_pte_pa, attr_upper, ram_top, lfb);
         end
     end
 

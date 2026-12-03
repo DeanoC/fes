@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Adapter from pc386::VgaReference to Bochs's standard VGA. scripts/
-// pc386_vga_reference.py compiles this file with Bochs's iodev/display/
-// vgacore.cc and gui/gui.cc from the pinned, configured checkout the i386
-// oracle uses; Bochs stays in the ignored build directory.
+// Adapter from pc386::VgaReference to Bochs's standard VGA, or its VGA with
+// DISPI. scripts/sim_fes_pc386.py compiles this file with Bochs's
+// iodev/display/vgacore.cc, vga.cc and ddc.cc and gui/gui.cc from the pinned,
+// configured checkout the i386 oracle uses; Bochs stays in the ignored build
+// directory.
 //
 // Bochs's VGA normally runs inside its device manager with a timer-driven
 // GUI. Here the bench owns time: Bochs's timers never fire, the bench applies
@@ -19,6 +20,12 @@
 #include "iodev/iodev.h"
 #include "iodev/virt_timer.h"
 #include "iodev/display/vgacore.h"
+// The reference sets bx_vga_c's VBE state to the machine's limits.
+#include "iodev/display/ddc.h"
+#define private public
+#include "iodev/display/vga.h"
+#undef private
+extern bx_vga_c *theVga;   // vga.cc's instance, which its static member functions use
 #include "memory/memory-bochs.h"
 #include "pc_system.h"
 
@@ -146,6 +153,11 @@ bool bx_devices_c::register_io_write_handler(void *, bx_write_handler_t, Bit32u,
 void bx_devices_c::paste_bytes(Bit8u *, Bit32s) {}
 void bx_devices_c::gen_scancode(Bit32u) {}
 
+// vga.cc's plugin entry, which the reference never calls.
+void pluginRegisterDeviceDevmodel(plugin_t *, Bit16u, bx_devmodel_c *, const char *) {
+    throw std::runtime_error("Bochs plugin registration in the VGA reference");
+}
+
 bx_keymap_c::bx_keymap_c() {}
 bx_keymap_c::~bx_keymap_c() {}
 bool bx_keymap_c::isKeymapLoaded() { return false; }
@@ -220,29 +232,38 @@ public:
     }
 };
 
-class Reference final : public bx_vgacore_c, public pc386::VgaReference {
+// The adapter over Bochs's standard VGA (Core = bx_vgacore_c) or its VGA
+// with DISPI (Core = bx_vga_c).
+template <class Core>
+class Reference : public Core, public pc386::VgaReference {
 public:
-    Reference() {
+    using Core::s;
+    // memory: 256 KiB, or 2 MiB with VBE.
+    explicit Reference(uint32_t memory = 0x40000) {
         gui_instance = new ReferenceGui;
         bx_gui = gui_instance;
         // What bx_vgacore_c::init does, without the ROM load and GUI start.
-        init_standard_vga();
-        s.memsize = 0x40000;
+        this->init_standard_vga();
+        s.max_xres = 800;
+        s.max_yres = 600;
+        s.memsize = memory;
         s.memory = new Bit8u[s.memsize];
         std::memset(s.memory, 0, s.memsize);
         s.vgamem_mask = 0x3ffff;
         s.num_x_tiles = Bit16u(s.max_xres / X_TILESIZE + ((s.max_xres % X_TILESIZE) > 0));
         s.num_y_tiles = Bit16u(s.max_yres / Y_TILESIZE + ((s.max_yres % Y_TILESIZE) > 0));
         s.vga_tile_updated = new bool[s.num_x_tiles * s.num_y_tiles]();
-        update_mode_vsync = true;
-        vsync_realtime = false;
+        this->update_mode_vsync = true;
+        this->vsync_realtime = false;
     }
     ~Reference() override { bx_gui = nullptr; delete gui_instance; }
 
-    void out(uint16_t port, uint8_t value) override { write(port, value, 1, true); }
-    uint8_t in(uint16_t port) override { return uint8_t(read(port, 1)); }
-    void mem_write(uint32_t address, uint8_t value) override { bx_vgacore_c::mem_write(address, value); }
-    uint8_t mem_read(uint32_t address) override { return bx_vgacore_c::mem_read(address); }
+    void out(uint16_t port, uint8_t value) override { this->write(port, value, 1, true); }
+    uint8_t in(uint16_t port) override { return uint8_t(this->read(port, 1)); }
+    void dispi_out(uint16_t, uint16_t) override { throw std::runtime_error("DISPI port without VBE"); }
+    uint16_t dispi_in(uint16_t) override { throw std::runtime_error("DISPI port without VBE"); }
+    void mem_write(uint32_t address, uint8_t value) override { Core::mem_write(address, value); }
+    uint8_t mem_read(uint32_t address) override { return Core::mem_read(address); }
     void latch_start() override { s.CRTC.start_addr = Bit16u((s.CRTC.reg[0x0c] << 8) | s.CRTC.reg[0x0d]); }
 
     bool render(pc386::Frame &frame, bool cursor_on) override {
@@ -255,15 +276,34 @@ public:
         frame.width = gui_instance->width();
         frame.height = gui_instance->height();
         frame.pixels.resize(size_t(frame.width) * frame.height);
-        for (size_t n = 0; n < frame.pixels.size(); ++n) {
-            const auto &entry = s.pel.data[gui_instance->indices[n]];
-            auto widen = [](Bit8u v) { v &= 0x3f; return uint32_t(v << 2 | v >> 4); };
-            frame.pixels[n] = widen(entry.red) << 16 | widen(entry.green) << 8 | widen(entry.blue);
-        }
+        for (size_t n = 0; n < frame.pixels.size(); ++n) frame.pixels[n] = colour(gui_instance->indices[n], false);
         return true;
     }
     bool text_mode() const override { return !s.graphics_ctrl.graphics_alpha; }
-    // One whole redraw through bx_vgacore_c::update(); true when Bochs skips it.
+    bool unprogrammed() const override { return s.CRTC.reg[1] == 0 || (s.CRTC.reg[9] & 0x1f) == 0; }
+    bool blink_enabled() const override { return s.attribute_ctrl.mode_ctrl.blink_intensity; }
+    const uint8_t *vram() const override { return s.memory; }
+    uint32_t vram_size() const override { return s.memsize; }
+
+protected:
+    static constexpr unsigned BLINK_FRAMES = 8;
+    // A DAC entry as the display shows it: 6-bit values widened by
+    // replication, or 8-bit ones as they are.
+    uint32_t colour(Bit8u index, bool dac_8bit) const {
+        const auto &entry = s.pel.data[index];
+        auto widen = [dac_8bit](Bit8u v) {
+            if (dac_8bit) return uint32_t(v);
+            v &= 0x3f;
+            return uint32_t(v << 2 | v >> 4);
+        };
+        return widen(entry.red) << 16 | widen(entry.green) << 8 | widen(entry.blue);
+    }
+    // Bochs skips a display update with the display or sequencer off.
+    bool display_off() const {
+        return !s.vga_enabled || !s.attribute_ctrl.video_enabled || !s.sequencer.reset2 || !s.sequencer.reset1 ||
+               (s.sequencer.reg1 & 0x20);
+    }
+    // One whole redraw through Core::update(); true when Bochs skips it.
     bool update_once() {
         s.vga_mem_updated |= 0x07;
         for (unsigned n = 0; n < unsigned(s.num_x_tiles) * s.num_y_tiles; ++n) s.vga_tile_updated[n] = true;
@@ -277,21 +317,79 @@ public:
             visible = (!s.graphics_ctrl.graphics_alpha || s.attribute_ctrl.mode_ctrl.blink_intensity) && !visible;
         }
         std::fill(gui_instance->indices.begin(), gui_instance->indices.end(), Bit8u(0));
-        bool skipped = skip_update();
-        update();
+        bool skipped = this->skip_update();
+        this->update();
         return skipped;
     }
-    bool unprogrammed() const override { return s.CRTC.reg[1] == 0 || (s.CRTC.reg[9] & 0x1f) == 0; }
-    bool blink_enabled() const override { return s.attribute_ctrl.mode_ctrl.blink_intensity; }
-    const uint8_t *vram() const override { return s.memory; }
-
-private:
-    static constexpr unsigned BLINK_FRAMES = 8;
     ReferenceGui *gui_instance;
     unsigned blink_counter = 1;
     bool visible = false;
 };
 
+// Bochs's VGA with DISPI, as the machine fits it: 2 MiB, at most 800 x 600
+// at 8 bits, the linear frame buffer moved from the machine's address to
+// Bochs's. Bochs's 8-bit VBE display update draws memory from virtual_start,
+// line_offset bytes a line, through the DAC; render() draws the same from
+// Bochs's state, since update() paces itself on a 72 Hz clock the bench does
+// not run.
+class VbeReference final : public Reference<bx_vga_c> {
+public:
+    VbeReference() : Reference<bx_vga_c>(2u << 20) {
+        theVga = this;
+        // What bx_vga_c::init_vga_extension does for "vbe", at the machine's limits.
+        vbe_present = true;
+        vbe.enabled = false;
+        vbe.dac_8bit = false;
+        vbe.ddc_enabled = false;
+        vbe.base_address = VBE_DISPI_LFB_PHYSICAL_ADDRESS;
+        vbe.cur_dispi = VBE_DISPI_ID0;
+        vbe.xres = 640;
+        vbe.yres = 480;
+        vbe.bpp = 8;
+        vbe.bank[0] = vbe.bank[1] = 0;
+        vbe.bank_granularity_kb = 64;
+        vbe.curindex = 0;
+        vbe.offset_x = vbe.offset_y = 0;
+        vbe.virtual_xres = 640;
+        vbe.virtual_yres = 480;
+        vbe.bpp_multiplier = 1;
+        vbe.virtual_start = 0;
+        vbe.get_capabilities = false;
+        vbe.max_xres = 800;
+        vbe.max_yres = 600;
+        vbe.max_bpp = 8;
+    }
+    ~VbeReference() override { theVga = nullptr; }
+
+    void dispi_out(uint16_t port, uint16_t value) override { vbe_write_handler(this, port, value, 2); }
+    uint16_t dispi_in(uint16_t port) override { return uint16_t(vbe_read_handler(this, port, 2)); }
+    void mem_write(uint32_t address, uint8_t value) override { bx_vga_c::mem_write(bochs_address(address), value); }
+    uint8_t mem_read(uint32_t address) override { return bx_vga_c::mem_read(bochs_address(address)); }
+
+    bool render(pc386::Frame &frame, bool cursor_on) override {
+        if (!vbe.enabled) return Reference<bx_vga_c>::render(frame, cursor_on);
+        if (vbe.bpp != VBE_DISPI_BPP_8) throw std::runtime_error("VBE reference draws 8-bit modes only");
+        if (display_off() || vbe.virtual_start + vbe.visible_screen_size > s.memsize) return false;
+        frame.width = vbe.xres;
+        frame.height = vbe.yres;
+        frame.pixels.resize(size_t(frame.width) * frame.height);
+        for (unsigned y = 0; y < frame.height; ++y)
+            for (unsigned x = 0; x < frame.width; ++x)
+                frame.pixels[size_t(y) * frame.width + x] =
+                    colour(s.memory[vbe.virtual_start + y * vbe.line_offset + x], vbe.dac_8bit);
+        return true;
+    }
+    bool text_mode() const override { return !vbe.enabled && Reference<bx_vga_c>::text_mode(); }
+
+private:
+    static bx_phy_address bochs_address(uint32_t address) {
+        return address >= LFB_BASE ? VBE_DISPI_LFB_PHYSICAL_ADDRESS + (address - LFB_BASE) : address;
+    }
+};
+
 }  // namespace
 
-std::unique_ptr<pc386::VgaReference> pc386::make_vga_reference() { return std::make_unique<Reference>(); }
+std::unique_ptr<pc386::VgaReference> pc386::make_vga_reference(bool vbe) {
+    if (vbe) return std::make_unique<VbeReference>();
+    return std::make_unique<Reference<bx_vgacore_c>>();
+}

@@ -291,7 +291,7 @@ typedef struct ModeInfoListItem
 #define VBE_DISPI_BANK_RD                0x8000
 #define VBE_DISPI_BANK_RW                0xc000
 
-// pc386: the top 2 MiB of the CPU's 64 MiB physical space (docs/pc386-machine-design.md, "VBE").
+// FES 2026-12-03: pc386 puts the LFB in the top 2 MiB of the CPU's 64 MiB physical space (docs/pc386-machine-design.md, "VBE").
 #define VBE_DISPI_LFB_PHYSICAL_ADDRESS   0x03E00000
 
 #endif

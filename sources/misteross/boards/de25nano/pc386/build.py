@@ -41,6 +41,11 @@ DERIVE = BOARD + "pc386/derive.py"
 MODELS = {"486sx": None, "486dx": None}
 # pc386_system's CPU identity parameter (fes_i386_cpu I486): the 486, both models.
 I486 = 1
+# pc386_system's VBE (docs/pc386-machine-design.md, VBE; #2217): Bochs DISPI and the
+# linear frame buffer, both models. The DE10 leaves it 0, so its netlist does not move.
+VBE = 1
+# VBE's 800 x 600 dot clock, a guest rate the DE10 does not have.
+VBE_RATES = {"DOT2": Fraction(40_000_000)}
 # The 486DX model: pc386_system's CPU is i486dx/'s, with the 387 on.
 DX_MODEL = "486dx"
 # The board: its own machine PLL on CLOCK1_50. Each model has its own machine
@@ -176,7 +181,7 @@ def guest_rates(model=None):
     """
     clock = model_clock(model)
     parameters = {}
-    for name, rate in sealer.GUEST_RATES.items():
+    for name, rate in {**sealer.GUEST_RATES, **VBE_RATES}.items():
         ratio = clock["audio"] if name == "AUDIO" else rate / clock["clock"]
         if ratio.numerator >= 2 ** 31 or ratio.denominator >= 2 ** 31:
             raise ValueError(f"{name} does not fit pc386_system's integer parameters")
@@ -195,9 +200,9 @@ def selected(model=None):
 
 
 def machine_parameters(model=None):
-    """pc386_system's top parameters: the guest rates, the 486 identity, and for the 486DX the 387."""
+    """pc386_system's top parameters: the guest rates, the 486 identity, VBE, and for the 486DX the 387."""
     model = selected(model)
-    return {**guest_rates(model), "I486": I486, **({"X87_PRESENT": 1} if model == DX_MODEL else {})}
+    return {**guest_rates(model), "I486": I486, "VBE": VBE, **({"X87_PRESENT": 1} if model == DX_MODEL else {})}
 
 
 # The pc386 lock's Yosys, once authenticated. A producer authenticates it
@@ -227,7 +232,7 @@ def record_parameters(root, model=None):
     linked firmware, the CPU and x87 identity and the presenter re-arm interval."""
     root, model = Path(root), selected(model)
     parameters = {"front_end": "yosys-seal-netlist", "guest_rates": json.dumps(guest_rates(model), sort_keys=True),
-                  "i486": I486,
+                  "i486": I486, "vbe": VBE,
                   "firmware": json.dumps({**sealer.firmware_digests(root), "rom_hex": sealer.pinned_rom_digest(root)},
                                          sort_keys=True),
                   "x87_present": False, "signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1"}
@@ -337,7 +342,8 @@ def component_files(sources, model=None):
         sources[MISTEROSS + "cores/fes-common/rtl/" + guard])
     files["pc386_system.v"], prepared = machine_netlist(sources, machine_files, model, cpu)
     derived["pc386_system.v"] = {"front_end": "yosys-seal-netlist", "guest_rates": guest_rates(model),
-                                 "netlist_sha256": board.sha(files["pc386_system.v"]), "I486": I486, **prepared,
+                                 "netlist_sha256": board.sha(files["pc386_system.v"]), "I486": I486, "VBE": VBE,
+                                 **prepared,
                                  "x87": {"x87_present": "tied 0 in pc386_system"}}
     if model == DX_MODEL:
         derived["pc386_system.v"].update(model=model, X87_PRESENT=1, cpu=dx.TOP, x87={"x87_present": "X87_PRESENT = 1"},

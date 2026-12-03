@@ -279,7 +279,7 @@ vgabios_init_func:
   call display_info
 
 #if defined(VGAEXT) && !defined(VBE)
-;; show vga extension info (pc386: not VBE's, so the boot screen is the same with and without DISPI)
+;; show vga extension info (FES 2026-12-03: not VBE's, so the boot screen is the same with and without DISPI)
   call VGAEXT_display_info
 #endif
 
@@ -4820,7 +4820,7 @@ ASM_START
   ;; NOTE - may be called in protected mode
 pci_get_lfb_addr:
 #ifdef VBE
-  ;; pc386: no PCI. Report no PCI LFB, so vbe.c uses VBE_DISPI_LFB_PHYSICAL_ADDRESS.
+  ;; FES 2026-12-03: pc386 has no PCI. Report no PCI LFB, so vbe.c uses VBE_DISPI_LFB_PHYSICAL_ADDRESS.
   xor ax, ax
   ret
 #endif

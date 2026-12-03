@@ -12,7 +12,7 @@
     {
       "path": "vgabios.c",
       "upstream_path": "vgabios/vgabios.c",
-      "sha256": "e3c2b69e267f4de1ba58c3ca25e0a42a5670c9a0590926a66ad8466d0acfe613",
+      "sha256": "37336d8689d30e6af3f1e66c6b0398848a1c72e4eb8e2959eac918b7709eba00",
       "upstream_sha256": "9da3ce70bdf29103224d6110b1eef8bba378824d3bc19aaa572164dd1f2bfe73"
     },
     {
@@ -23,13 +23,13 @@
     {
       "path": "vbe.c",
       "upstream_path": "vgabios/vbe.c",
-      "sha256": "fed5f6092dde7035b146be5266d729c468ac2f42670654e0a2a39dd7bdc7b253",
+      "sha256": "9ae3bc66f7d0b2cef6a327b4572a70c1b7d535000a126c0218a20cf2bb751097",
       "upstream_sha256": "10162f92ac0f887f1bc9c1f5c29e1053ec0da9b2c8f6553a351201e01b7dd232"
     },
     {
       "path": "vbe.h",
       "upstream_path": "vgabios/vbe.h",
-      "sha256": "4d871c8af03b741be9ff858e57a04b4c4f845171bf7a80ac8ad2d00cbf3c31c6",
+      "sha256": "8dfa8393278fc30c47fd883479e8baec2fcd4374eba4370065bff6a097d49734",
       "upstream_sha256": "a922dbb0e85f987843332338246d03a769061c13c3b25269d26652e4373b881a"
     },
     {

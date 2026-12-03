@@ -159,10 +159,12 @@ module fes_i386_cpu #(
     input  logic [31:0]      init_tr_limit,
     input  logic [15:0]      init_tr_ar,
     // A20M, and the attribute map: 640 KiB to 1 MiB in 16 KiB slots
-    // (fes_i386_pkg::attr_e), RAM elsewhere below ram_top MiB.
+    // (fes_i386_pkg::attr_e), RAM elsewhere below ram_top MiB, and with lfb
+    // the VBE linear frame buffer's MMIO at 03E00000h-03FFFFFFh.
     input  logic             a20m,
     input  logic [23:0][1:0] attr_upper,
     input  logic [6:0]       ram_top,
+    input  logic             lfb,
     // The self-modifying-code profile, sampled at reset: coherent (0) or
     // queue16 (1); see Self-modifying code.
     input  logic             queue16,
@@ -2473,6 +2475,7 @@ module fes_i386_cpu #(
     logic pg, pg_ifl, wb_tlbx, tlb_flush, a20m_q;
     logic [23:0][1:0] attr_q;
     logic [6:0] top_q;
+    logic       lfb_q;
     assign pg = cr0_pg;
     function automatic logic [PA-12:0] ppage(input logic [19:0] lp, input logic a20m_in);
         logic [PA:0] p;
@@ -2529,8 +2532,8 @@ module fes_i386_cpu #(
         end else begin
             m1_pg = {ppage(m1_s.target[31:12] + 20'd1, a20m), ppage(m1_s.target[31:12], a20m),
                      ppage(m1_s.maddr[31:12] + 20'd1, a20m), ppage(m1_s.maddr[31:12], a20m)};
-            m1_at0 = fes_i386_pkg::attr({m1_pg[0], 12'd0}, attr_upper, ram_top);
-            m1_at1 = fes_i386_pkg::attr({m1_s.maddr[11:5] == 7'h7f ? m1_pg[1] : m1_pg[0], 12'd0}, attr_upper, ram_top);
+            m1_at0 = fes_i386_pkg::attr({m1_pg[0], 12'd0}, attr_upper, ram_top, lfb);
+            m1_at1 = fes_i386_pkg::attr({m1_s.maddr[11:5] == 7'h7f ? m1_pg[1] : m1_pg[0], 12'd0}, attr_upper, ram_top, lfb);
         end
     end
     // The flushes, and the ITLB's view of the edge a CR3 write, or a CR0
@@ -2541,6 +2544,7 @@ module fes_i386_cpu #(
         a20m_q <= a20m;
         attr_q <= attr_upper;
         top_q <= ram_top;
+        lfb_q <= lfb;
     end
     logic wb_sys_cr3, wb_sys_cr0, tsw_cr3;
     // A task switch's commit with a 386 TSS's CR3 (T2) under paging, when
@@ -2555,7 +2559,7 @@ module fes_i386_cpu #(
     assign wb_sys_invlpg = I486 && wb_s.valid && wb_s.uop.cls == fes_i386_pkg::UOP_SYSTEM
                         && wb_s.uop.op == 5'(fes_i386_pkg::SYSOP_INVLPG);
     assign tlb_flush = reset || wb_commit && (wb_sys_cr3 || wb_sys_invlpg || wb_sys_cr0 && t1[31] != cr0_pg)
-                    || a20m != a20m_q || attr_upper != attr_q || ram_top != top_q;
+                    || a20m != a20m_q || attr_upper != attr_q || ram_top != top_q || lfb != lfb_q;
     assign pg_ifl = wb_sys_cr0 ? t1[31] : cr0_pg;
     assign wb_tlbx = wb_sys_cr3 || wb_sys_invlpg || wb_sys_cr0 && t1[31] != cr0_pg;
 
@@ -2589,10 +2593,10 @@ module fes_i386_cpu #(
     // A store's bytes that write RAM, from its pages (pg0 its own, pg1 the
     // next, which a store into the page's last line runs into).
     function automatic logic [3:0] ram_bytes(input logic [31:0] a, input logic [PA-12:0] pg0, input logic [PA-12:0] pg1,
-                                             input logic [23:0][1:0] upper, input logic [6:0] top);
+                                             input logic [23:0][1:0] upper, input logic [6:0] top, input logic frame);
         fes_i386_pkg::attr_e at0, at1;
-        at0 = fes_i386_pkg::attr({pg0, 12'd0}, upper, top);
-        at1 = fes_i386_pkg::attr({a[11:5] == 7'h7f ? pg1 : pg0, 12'd0}, upper, top);
+        at0 = fes_i386_pkg::attr({pg0, 12'd0}, upper, top, frame);
+        at1 = fes_i386_pkg::attr({a[11:5] == 7'h7f ? pg1 : pg0, 12'd0}, upper, top, frame);
         for (int k = 0; k < 4; k++)
             ram_bytes[k] = (6'(a[4:0]) + 6'(k) > 6'd31 ? at1 : at0) == fes_i386_pkg::ATTR_RAM;
     endfunction
@@ -2660,7 +2664,7 @@ module fes_i386_cpu #(
                     m1_alias = 1'b1;
     end
     assign ex_ram = ram_bytes(saddr(ex_s), ex_s.uop.st2 ? ex_s.pg_t0 : ex_s.pg_a0, ex_s.uop.st2 ? ex_s.pg_t1 : ex_s.pg_a1,
-                              attr_upper, ram_top);
+                              attr_upper, ram_top, lfb);
     always_ff @(posedge clk) if (!freeze) begin
         m2_hit_e <= hit_e;
         m2_hit_w <= hit_w;
@@ -2668,7 +2672,7 @@ module fes_i386_cpu #(
         m2_ve <= m2_s.valid && m2_s.uop.st2;
         m2_vw <= ex_s.valid && writes_mem(ex_s);
         m2_vr <= wb_s.valid && writes_mem(wb_s) && wb_s.uop.ctl.fault == fes_i386_pkg::FAULT_NONE;
-        m2_re <= ram_bytes(m2_s.target, l1d_pg[2], l1d_pg[3], attr_upper, ram_top);
+        m2_re <= ram_bytes(m2_s.target, l1d_pg[2], l1d_pg[3], attr_upper, ram_top, lfb);
         m2_rw <= ex_ram;
         m2_rr <= wb_ram;
         wb_ram <= ex_ram;
@@ -3037,8 +3041,8 @@ module fes_i386_cpu #(
     end
     assign trace_store_pg0 = wb_p0[PA:12];
     assign trace_store_pg1 = wb_pg1;
-    assign wb_at0 = fes_i386_pkg::attr(wb_p0, attr_upper, ram_top);
-    assign wb_at1 = fes_i386_pkg::attr(wb_p1, attr_upper, ram_top);
+    assign wb_at0 = fes_i386_pkg::attr(wb_p0, attr_upper, ram_top, lfb);
+    assign wb_at1 = fes_i386_pkg::attr(wb_p1, attr_upper, ram_top, lfb);
     assign wb_cross = wb_saddr[4:2] == 3'd7 && dmem_wmask[7:4] != 4'd0;
 
     // The store in WB waits while the write buffer will not have room for it
@@ -3338,7 +3342,7 @@ module fes_i386_cpu #(
     assign gov_accesses = !wb_commit || wb_s.nodata ? 2'd0
                         : 2'(wb_s.uop.mem.kind == fes_i386_pkg::MEM_RMW) + 2'(wb_s.uop.mem.kind != fes_i386_pkg::MEM_NONE)
                           + 2'(wb_s.uop.st2);
-    assign gov_mmio = !wb_commit || wb_s.nodata || fes_i386_pkg::attr(wb_mp, attr_upper, ram_top) != fes_i386_pkg::ATTR_MMIO
+    assign gov_mmio = !wb_commit || wb_s.nodata || fes_i386_pkg::attr(wb_mp, attr_upper, ram_top, lfb) != fes_i386_pkg::ATTR_MMIO
                     ? 2'd0
                     : 2'(wb_s.uop.mem.kind == fes_i386_pkg::MEM_RMW) + 2'(wb_s.uop.mem.kind != fes_i386_pkg::MEM_NONE);
     assign gov_mmio_st2 = wb_commit && !wb_s.nodata && wb_s.uop.st2 && wb_at0 == fes_i386_pkg::ATTR_MMIO;
@@ -3346,13 +3350,14 @@ module fes_i386_cpu #(
         halves = 3'((4'(a0) + bytes + 4'd1) >> 1);
     endfunction
     // The 32-bit dwords it touches, for local-bus video, which times only the
-    // VGA window (A0000h-BFFFFh); other MMIO, such as an EMS board's frame,
-    // keeps the ISA cycle.
+    // VGA window (A0000h-BFFFFh) and the VBE linear frame buffer, which is
+    // MMIO only with lfb; other MMIO, such as an EMS board's frame, keeps the
+    // ISA cycle.
     function automatic logic [1:0] dwords(input logic [1:0] a, input logic [3:0] bytes);
         dwords = 2'((4'(a) + bytes + 4'd3) >> 2);
     endfunction
     function automatic logic vga_window(input logic [PA:0] p);
-        vga_window = !p[PA] && p[PA-1:17] == (PA-17)'(5);
+        vga_window = !p[PA] && p[PA-1:17] == (PA-17)'(5) || fes_i386_pkg::lfb_window(p);
     endfunction
     // Restrict the reference ENTER experiment to two fully classified RAM
     // operands. The primary's translated next page is not carried to WB, so
@@ -3362,7 +3367,7 @@ module fes_i386_cpu #(
         wb_s.uop.mem.kind == fes_i386_pkg::MEM_LOAD && !wb_s.gov.two &&
         wb_s.gov.op == 8'hc8 && !wb_s.gov.o32 && !wb_s.gov.ref_test_excluded &&
         !wb_s.gov.ref_stack32 && wb_s.gov.ref_enter_valid &&
-        fes_i386_pkg::attr(wb_mp, attr_upper, ram_top) == fes_i386_pkg::ATTR_RAM &&
+        fes_i386_pkg::attr(wb_mp, attr_upper, ram_top, lfb) == fes_i386_pkg::ATTR_RAM &&
         13'(wb_s.maddr[11:0]) + 13'(wb_s.uop.mem.bytes) <= 13'd4096;
 
     // The reference experiment only models ordinary 286 IMUL operands. Keep
@@ -4310,7 +4315,7 @@ module fes_i386_cpu #(
     assign trace_pw_addr = pw_addr;
     assign trace_pw_data = pw_data;
     fes_i386_l1i l1i (
-        .clk, .reset, .a20m, .attr_upper, .ram_top, .mem_block, .mem_load, .mem_data, .mem_valid, .mem_tag,
+        .clk, .reset, .a20m, .attr_upper, .ram_top, .lfb, .mem_block, .mem_load, .mem_data, .mem_valid, .mem_tag,
         .pg(pg_ifl), .itlb_fill(tf_valid && tf_itlb), .itlb_e(tf_e), .itlb_flush(tlb_flush), .itlb_off(wb_tlbx),
         .st_advance(!freeze), .st_ex_addr(ex_saddr), .st_ex, .st_wb, .st_commit(wb_store),
         .st_line0(wb_p0[PA-1:5]), .st_line1(wb_p1[PA-1:5]), .st_cross(wb_cross),
@@ -4319,7 +4324,7 @@ module fes_i386_cpu #(
     );
 
     fes_i386_l1d l1d (
-        .clk, .reset, .a20m, .attr_upper, .ram_top, .advance(!freeze), .flush(wb_flush), .ag_index(linear[11:5]),
+        .clk, .reset, .a20m, .attr_upper, .ram_top, .lfb, .advance(!freeze), .flush(wb_flush), .ag_index(linear[11:5]),
         .rd(dmem_read), .addr(dmem_addr), .bytes(m1_s.uop.mem.bytes), .fault(dmem_fault),
         .oldest, .valid(dmem_valid), .rdata(dmem_rdata), .replay(l1d_replay), .unc_start,
         .st_ex_addr(ex_saddr), .st_wb_addr(wb_saddr), .st_commit(wb_store),
@@ -4335,7 +4340,7 @@ module fes_i386_cpu #(
     );
 
     fes_i386_biu #(.RAM_BASE(RAM_BASE)) biu (
-        .clk, .cold_reset, .reset, .attr_upper, .ram_top,
+        .clk, .cold_reset, .reset, .attr_upper, .ram_top, .lfb,
         .st_valid(wb_store || pw_valid), .st_line0(pw_valid ? pw_addr[PA-1:5] : wb_p0[PA-1:5]),
         .st_line1(pw_valid ? pw_addr[PA-1:5] : wb_p1[PA-1:5]), .st_attr0(pw_valid ? pw_at : wb_at0),
         .st_attr1(pw_valid ? pw_at : wb_at1), .st_dword(pw_valid ? pw_addr[4:2] : wb_saddr[4:2]),
