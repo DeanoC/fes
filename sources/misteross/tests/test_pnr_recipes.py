@@ -47,7 +47,7 @@ LOCK_SHA256 = {
     "fes.spectrum-plus3": "1f8c80da8c24be4dd30d61fa9769471b3e1e2d3cc7e7c237d440513e388a52df",
     "fes.pentagon": "1f8c80da8c24be4dd30d61fa9769471b3e1e2d3cc7e7c237d440513e388a52df",
     "fes.riscv": "392b03cc8c0cc6d8eeb457938be7f88302d272eb99044216c5ec5e677044b2df",
-    "fes.ramtest": "43869d56059dc6f5ecb7d00f944e293682c42575ce204a6cd9a5ff73f7d9d26e",
+    "fes.ramtest": "ebba12449dbf2caa784b82f6e55e8962d79204df70a74830d9a549354a2870e8",
     "fes.atari-st": "9f357c3fba257028c7ab703a8177778bd2609e63b14fad6b5c8b358f912a2189",
 }
 # Source-derived hashes of the complete CLI option-name sets from nextpnr's
