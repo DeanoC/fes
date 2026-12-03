@@ -132,15 +132,17 @@ module fes_sh4_fp_arithmetic (
     assign fine_shifted = distance == 0 ? small_sig : (small_sig >> distance[2:0]) |
                           {55'b0, |(small_sig[7:0] & (8'hff >> (4'd8 - {1'b0, distance[2:0]})))};
 
-    // Nine unsigned 18-bit products fit the FPGA's DSP lanes. Diagonal
-    // sums and the base-2^18 carry chain each have registered boundaries.
-    assign product_a = {1'b0, a_sig};
-    assign product_b = {1'b0, b_sig};
+    // Classification already gives both operands two edges to reach the
+    // product pipeline before any diagonal reads it. Use those edges for
+    // the DSP inputs and outputs, without a shared sequencer clock enable.
+    always_ff @(posedge clk) begin
+        product_a <= {1'b0, a_sig};
+        product_b <= {1'b0, b_sig};
+    end
     for (genvar i = 0; i < 3; i++) begin : product_rows
         for (genvar j = 0; j < 3; j++) begin : product_columns
             always_ff @(posedge clk)
-                if (state == PRODUCT)
-                    partial[i][j] <= product_a[18*i +: 18] * product_b[18*j +: 18];
+                partial[i][j] <= product_a[18*i +: 18] * product_b[18*j +: 18];
         end
     end
     assign column_1 = {1'b0, diagonal_1} + {20'b0, partial[0][0][35:18]};
