@@ -6,8 +6,11 @@
         include "sysvars.inc"
         include "hw.asm"
 
-; Everything else is placed by the assembler below the character set.
+; Everything else is placed by the assembler below the character set, in
+; the searched order that keeps the most jr short and packs the gaps the
+; fixed entry points leave.
         floatlimit 0x1e00
+        floatorder
         autofloat
         include "core.asm"
         include "print.asm"
