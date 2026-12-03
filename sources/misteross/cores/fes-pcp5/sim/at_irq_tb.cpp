@@ -882,6 +882,34 @@ void protected_memory_alu() {
 
 enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch, SplitScalarBts };
 
+void protected_ea_range_before_page_walk(bool stack) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{31,0,0,5,0,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x518,{0xff,uint8_t(stack ? 0x7f : 0x2f),0,0,uint8_t(stack ? 0 : 2),0x92,0x40,0});
+    m.put(0x660,{0,4,8,0,0,0x8e,0,0}); // #SS
+    m.put(0x668,{0,4,8,0,0,0x8e,0,0}); // #GP
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,
+                 0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,
+                 0xb8,24,0,0,0,0x8e,uint8_t(stack ? 0xd0 : 0xd8),
+                 0xbd,0xfe,0x7f,0,0});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned page : {0u,6u,7u}) m.put_dword(0xa000+page*4,(page<<12)|3);
+    m.put_dword(0xa000+0x22*4,0x8003);
+    if (stack) m.put(0x133,{0xff,0x75,0,0xf4}); // PUSH [SS:7FFEh], last byte exceeds SS.limit
+    else m.put(0x133,{0xf7,0x35,0xfe,0x2f,0,0,0xf4}); // DIV [DS:2FFEh], last byte exceeds DS.limit
+    const unsigned operand_pte=0xa000+4*(stack ? 7 : 0x22);
+    m.until([&]{return m.cpu.pc==0x400;});
+    check(m.cpu.last_vector==(stack ? 12 : 13) && m.cpu.cr2==0 && !m.cpu.retire_count &&
+          m.reg(4)==0x6ff0 && m.dword(0x6ff0)==0 && m.dword(0x6ff4)==0x133 &&
+          m.dword(0x6ff8)==8 && !(m.dword(operand_pte)&0x20),
+          "staged EA range fault lost its source IP or walked the operand page");
+}
+
 void protected_page_fault(PagedAccess access, bool bounded=false) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1146,6 +1174,7 @@ int main() {
         protected_segment_base(true);
         protected_segment_override();
         protected_memory_alu();
+        protected_ea_range_before_page_walk(false); protected_ea_range_before_page_walk(true);
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
                             PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
                             PagedAccess::SplitScalarBts})

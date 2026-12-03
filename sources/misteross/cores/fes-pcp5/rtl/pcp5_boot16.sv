@@ -643,6 +643,9 @@ module pcp5_boot16 (
     logic [31:0] desc_value;
     wire [31:0] operand_offset=mem_ea32 ? (mem_no_base ? 32'd0 : data_a) +
                     (mem_has_index ? (data_b << mem_scale) : 32'd0) + mem_disp32 : {16'd0,mem_alu_offset};
+    logic [31:0] first_ea_offset;
+    wire first_ea_access=phase inside {ALU_READ,DIV_READ,FAR_PTR_IP,NEAR_READ,EXT_READ,PUSH_MEM_READ} ||
+                         (phase==MOV_MEM && !exchange_memory);
     wire [2:0] selected_segment=has_seg ? seg_id : mov_moffs ? 3'd3 :
                               ea32 ? (!no_base32 && (ea_base_reg==4 || ea_base_reg==5) ? 3'd2 : 3'd3) :
                                      {1'b0,mem_alu_default_seg};
@@ -662,13 +665,15 @@ module pcp5_boot16 (
     end
     // The selector's address wraps at the address size after the offset field.
     wire [31:0] far_selector_offset=mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp};
-    wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset : checked_string ? string_offset : phase==PTR_EA ? {16'd0,ptr_selector_offset} : phase==PTR_OFFSET ? {16'd0,mem_alu_disp} : operand_offset;
-    wire [32:0] operand_last={1'b0,checked_offset} + ((phase==PTR_EA || phase==FAR_PTR_CS) ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
+    wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset :
+                               checked_string ? string_offset :
+                               phase==PTR_OFFSET ? {16'd0,mem_alu_disp} : first_ea_offset;
+    wire [32:0] operand_last={1'b0,checked_offset} + ((phase==PTR_SELECTOR || phase==FAR_PTR_CS) ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
     wire expand_down=!access_ar[3] && access_ar[2];
     // A flat 4 GiB segment on the Pentium permits operand bytes to wrap at 4 GiB.
     wire flat_wrap=access_limit==32'hffffffff &&
                    (checked_string ? (string_destination ? es_base : mem_alu_segment)==0 :
-                                     phase==ALU_EA && bit_memory_active && mem_alu_segment==0);
+                                     first_ea_access && bit_memory_active && mem_alu_segment==0);
     wire checked_write=checked_string ? phase==MOVS_WRITE : mem_store;
     wire segment_permits=seg_valid && (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
                         (expand_down ? checked_offset>access_limit && operand_last<=(access_ar[14] ? 33'hffffffff : 33'hffff)
@@ -1496,7 +1501,7 @@ module pcp5_boot16 (
         if (!stack_addr32 && phase==POP_MEM_READ &&
             {1'b0,data_a[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RET_NEAR && (cr0[0] ? !target_in_cs : target_ip[31:16]!=0)) range_error=1;
-        if (phase==PTR_EA && !mem_checked && ptr_selector_offset==16'hffff) range_error=1;
+        if (phase==PTR_SELECTOR && !mem_checked && first_ea_offset[15:0]==16'hffff) range_error=1;
         if (phase==PTR_OFFSET && !mem_checked && {1'b0,mem_alu_disp}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
         if (phase==RUN && stack_frame && !protected_leave && supported && {1'b0,frame_slot}+{1'b0,frame_bytes}>17'h10000) range_error=1;
         // ENTER checks the final allocated stack operand after the saved BP write.
@@ -1519,9 +1524,11 @@ module pcp5_boot16 (
              string_addr32 ? ({1'b0,string_offset}+33'(string_step)-33'd1) >
                               {1'b0,(string_destination ? es_limit : access_limit)} :
                               {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000)) range_error=1;
-        if (((phase==ALU_EA && !address_only) || phase==DIV_EA) && !mem_checked && {1'b0,mem_alu_offset}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
+        // Check the wrapped offset in the first request phase. A fault still
+        // inhibits mem_valid, before translation or any architectural commit.
+        if (first_ea_access && !mem_checked && {1'b0,first_ea_offset[15:0]}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
             range_error=1;
-        if ((phase==ALU_EA || phase==DIV_EA || phase==PTR_EA || phase==PTR_OFFSET || phase==FAR_PTR_CS) && mem_checked && !segment_permits) range_error=1;
+        if ((first_ea_access || phase==PTR_SELECTOR || phase==PTR_OFFSET || phase==FAR_PTR_CS) && mem_checked && !segment_permits) range_error=1;
         stack_limit_fault=0;
         if (cr0[0] && all_access) begin
             // Each slot can fault independently. Earlier PUSH stores stay visible,
@@ -1640,6 +1647,7 @@ module pcp5_boot16 (
             tr_base<=0; tr_limit<=0; tr_sel<=0; tr_valid<=0; tr_is_32<=0;
             idt_base<=0; idt_limit<=16'h03ff; idt_loaded<=0;
             pending_ip<=0; pending_addr<=0; saved<=0; target_ip<=0; selector<=0; segment<=0; pref32<=0;
+            first_ea_offset<=0;
         end else if (reclaim) begin
             // The fast path stopped on the system instruction itself. The
             // scalar sequencer still owns its descriptor caches and mode.
@@ -1667,8 +1675,8 @@ module pcp5_boot16 (
                      (all_access || stack_addr32 || code32 || protected_call_write || protected_return_read || (phase==RUN && (seg_stack || flags_stack))) && stack_limit_fault) begin
             enter_exception(ip,8'd12,32'd0,4'd0);
         end else if (valid && range_error && protected_irq_enable &&
-                     ((checked_far_transfer && (phase==ALU_EA || phase==FAR_PTR_CS)) || ((stack_addr32 || code32) && phase==RET_NEAR) || (code32 && phase==DIV_EA) ||
-                      (phase==ALU_EA && (code32 && (group_push_mem || read_near_pointer || read_multiply || shifted_memory || bit_memory_active) ||
+                     ((checked_far_transfer && (phase==FAR_PTR_IP || phase==FAR_PTR_CS)) || ((stack_addr32 || code32) && phase==RET_NEAR) || (code32 && phase==DIV_READ) ||
+                      (first_ea_access && (code32 && (group_push_mem || read_near_pointer || read_multiply || shifted_memory || bit_memory_active) ||
                                         memory_extend || stack_addr32 && group_pop_mem)))) begin
             enter_exception(ip,(phase!=RET_NEAR && mem_segment_id==2) ? 8'd12 : 8'd13,32'd0,4'd0);
         end else if (valid && range_error && string_addr32 && (phase==MOVS_READ || string_destination)) begin
@@ -1894,6 +1902,7 @@ module pcp5_boot16 (
                 end
                 ALU_EA,DIV_EA: begin
                     pending_addr<=mem_alu_segment+operand_offset;
+                    first_ea_offset<=mem_checked ? operand_offset : {16'd0,mem_alu_offset};
                     phase<=phase==DIV_EA ? DIV_READ : read_far_pointer ? FAR_PTR_IP : read_near_pointer ? NEAR_READ : memory_extend ? EXT_READ : group_push_mem ? PUSH_MEM_READ : transfer_mov ? MOV_MEM : ALU_READ;
                     if (phase==ALU_EA && address_only) begin
                         saved<=operand_offset; phase<=LEA_WRITE;
@@ -1962,6 +1971,7 @@ module pcp5_boot16 (
                     // LxS reads the selector before the offset. Address-size
                     // wrap applies separately to the start of each field.
                     pending_addr<=mem_alu_segment+{16'd0,ptr_selector_offset}; mem_alu_disp<=mem_alu_offset;
+                    first_ea_offset<={16'd0,ptr_selector_offset};
                     phase<=PTR_SELECTOR;
                 end
                 PTR_SELECTOR: begin
