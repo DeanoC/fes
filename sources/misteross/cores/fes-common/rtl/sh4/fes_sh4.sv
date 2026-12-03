@@ -161,7 +161,7 @@ module fes_sh4 #(
     logic [31:0] data_wdata;
     logic [3:0] data_wstrb, operand_read_mask;
     logic byte_access, byte_writes, ordinary_store, cache_maintenance;
-    logic longword_store, translated_area7;
+    logic data_store, longword_store, translated_area7;
     logic [1:0] cache_command;
     logic [7:0] byte_result;
     logic [31:0] load_word, load_value, local_read_value;
@@ -664,11 +664,13 @@ module fes_sh4 #(
         endcase
     end
 
-    // Register the transfer type before decoding the memory-mapped control
-    // registers in DATA_TRANSLATE. It holds across retries and split accesses.
+    // Keep opcode decode outside the address-array, MMU and control-register
+    // paths. The original memory operation holds across retries and splits.
     always_ff @(posedge clk)
-        if (in_stage(stage, EXECUTE))
+        if (in_stage(stage, EXECUTE)) begin
+            data_store <= is_store;
             longword_store <= size == LONGWORD && is_store;
+        end
 
     assign byte_access = op == TAS || op == MEMORY_BYTE;
     assign byte_writes = op == TAS || (op == MEMORY_BYTE && ir[9:8] != 0);
@@ -1181,7 +1183,7 @@ module fes_sh4 #(
     assign cache_array = data_addr[31:24] inside {8'hf0, 8'hf1, 8'hf4, 8'hf5};
     assign ic_array = cache_array && !data_addr[26];
     assign cache_data_array = data_addr[24];
-    assign cache_assoc = cache_array && !cache_data_array && data_addr[3] && is_store;
+    assign cache_assoc = cache_array && !cache_data_array && data_addr[3] && data_store;
     assign ic_array_active = ic_array && (in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_TLB_WAIT) || in_stage(stage, DATA_REQ) || in_stage(stage, DATA_WAIT));
     assign cache_array_barrier = in_stage(stage, DATA_TRANSLATE) && ic_array && !plain_prefetch;
     assign mmu_array = data_addr[31:24] inside {8'hf2, 8'hf3, 8'hf6, 8'hf7};
@@ -1212,7 +1214,7 @@ module fes_sh4 #(
         .clk, .reset(core_reset), .preserve_fault(peripheral_restart && !reset), .request(mmu_request), .ready(mmu_ready),
         .instruction(in_stage(stage, ISSUE) || (in_stage(stage, DATA_TRANSLATE) && cache_assoc && ic_array)),
         .array_access(in_stage(stage, DATA_TRANSLATE) && mmu_array), .tag_probe(in_stage(stage, DATA_TRANSLATE) && cache_assoc),
-        .write(in_stage(stage, DATA_TRANSLATE) && is_store),
+        .write(in_stage(stage, DATA_TRANSLATE) && data_store),
         .quiet(in_stage(stage, DATA_TRANSLATE) && (plain_prefetch || cache_assoc)), .sqmd,
         .supervisor(in_stage(stage, ISSUE) ? fetch_supervisor : supervisor),
         .address_exception, .fault_address, .virtual_addr(mmu_va), .response(mmu_response), .physical_addr(mmu_pa),
