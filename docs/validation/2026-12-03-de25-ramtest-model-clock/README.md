@@ -96,4 +96,8 @@ detached worktrees of the base and arm commits.
 M1: [ident-main-729f95da.json](ident-main-729f95da.json) and
 [ident-branch.json](ident-branch.json) are byte-identical.
 
-M2 and M3: not run yet.
+M2: passes ([m2-tests.txt](m2-tests.txt)). All 48 DE25 test modules exit 0
+(skips are environment ones, such as a missing Verilator feature), and every
+`boards/de25nano/*/test_build.py` passes.
+
+M3: running.
