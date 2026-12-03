@@ -664,14 +664,14 @@ module pcp5_u_length (
 
     // Length drives V alignment and fetch before the execution fields are ready.
     // Count the identifying bytes of unsupported scalar side exits here too.
-    function automatic logic [3:0] instruction_length(input logic [31:0] bytes, input logic operand_prefix);
+    function automatic logic [3:0] instruction_length(input logic [31:0] header, input logic operand_prefix);
         logic arithmetic, escaped, repeated, test_group;
         logic primary_modrm, extended_modrm;
         logic two_head_bytes, three_head_bytes, moffs, byte_immediate, wide_immediate;
         logic [7:0] op, second, third, fourth;
         logic [2:0] head_bytes, address_bytes, immediate_and_prefix, sum_bits, carry_bits;
         address_shape_t primary_address, extended_address;
-        {fourth,third,second,op} = bytes;
+        {fourth,third,second,op} = header;
         arithmetic = op[7:6] == 0 && op[2:0] < 6;
         escaped = op == 8'h0f;
         repeated = op inside {8'hf2,8'hf3};
