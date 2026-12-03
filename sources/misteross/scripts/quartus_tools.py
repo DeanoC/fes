@@ -745,6 +745,47 @@ def _outer_slot(edition: str) -> str | None:
     return None
 
 
+def _names_inode(path: str, stream) -> bool:
+    """Whether path still resolves to the inode stream has open."""
+    try:
+        named = os.stat(path)
+    except OSError:
+        return False
+    opened = os.fstat(stream.fileno())
+    return (named.st_dev, named.st_ino) == (opened.st_dev, opened.st_ino)
+
+
+def _lock_slot(opened: list, index: int, path: str) -> bool:
+    """Lock the inode that slot path names now, through opened[index].
+
+    open(2) can resolve the path just before the file there is replaced or
+    removed (a /tmp cleaner, an rm, a symlink pointed elsewhere). The flock
+    then lands on an inode no pathname leads to, and a job holding it would
+    run beside the slot's real holder. No /proc scan can see an open(2)
+    that is still in flight, so the lock taker checks after flock instead:
+    when the descriptor no longer names the path's inode, it drops that
+    lock, reopens the path, and tries once more. A second change in the
+    same round counts as busy; the next round tries again."""
+    for _ in range(2):
+        stream = opened[index]
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        if _names_inode(path, stream):
+            return True
+        fcntl.flock(stream, fcntl.LOCK_UN)
+        with _descriptor_lock:
+            # Open before closing, both under the lock, so another thread's
+            # inherited-slot scan never sees an unmarked descriptor of ours.
+            fresh = open(path, "a")
+            _own_descriptors.add(fresh.fileno())
+            _own_descriptors.discard(stream.fileno())
+            stream.close()
+            opened[index] = fresh
+    return False
+
+
 def _take(edition: str, label: str, claim=None, deadline: float | None = None) -> tuple[str, object | None]:
     """Wait for a free slot of edition's pool. claim, when given, is tried on
     every round as well: it takes the ancestor's slot once no other thread of
@@ -757,12 +798,10 @@ def _take(edition: str, label: str, claim=None, deadline: float | None = None) -
     try:
         notice = time.monotonic() - LEASE_NOTICE_SECONDS
         while chosen is None:
-            for path, stream in zip(pool, opened):
-                try:
-                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
+            for index, path in enumerate(pool):
+                if not _lock_slot(opened, index, path):
                     continue
-                chosen = (path, stream)
+                chosen = (path, opened[index])
                 break
             else:
                 if claim is not None:

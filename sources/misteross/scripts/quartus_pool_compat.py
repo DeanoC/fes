@@ -18,7 +18,9 @@ fes-gcp-burst boots with a clean ``/tmp``. Run ``install`` once now (it
 replaces an unheld regular file at slot 0) and install the tmpfiles
 snippet so boot recreates the symlink while ``/tmp`` is empty. The ``L``
 line does not replace an existing file; that is what ``install`` is for,
-and it refuses while a process holds the file.
+and it refuses while a process holds the file, waits for it, or (a lock
+taker such as an old checkout's lease) has it open. It also refuses when
+it cannot read such a lock taker's descriptors, and names that pid.
 
     cd sources/misteross
     python3 scripts/quartus_pool_compat.py install --dry-run
@@ -33,9 +35,12 @@ docs/design/quartus-hosts.md.
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
+import errno
 import fcntl
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -99,61 +104,242 @@ def _same_inode(left, right) -> bool:
     return left.st_dev == right.st_dev and left.st_ino == right.st_ino
 
 
-def _lock_file(path: Path, description: str):
+class ProcessTable:
+    """The /proc facts the installer reads, all under one root.
+
+    Production reads /proc. Tests pass a tree of their own, so no case
+    depends on what else runs on the host.
+    """
+
+    def __init__(self, root: str | os.PathLike = "/proc"):
+        self.root = Path(root)
+
+    def locks(self) -> str:
+        """The kernel's lock table."""
+        return (self.root / "locks").read_text(encoding="ascii", errors="replace")
+
+    def pids(self) -> list[int]:
+        return sorted(int(entry.name) for entry in self.root.iterdir() if entry.name.isdigit())
+
+    def read(self, pid: int, name: str) -> bytes:
+        """``<pid>/<name>``. FileNotFoundError or ProcessLookupError: pid has exited."""
+        return (self.root / str(pid) / name).read_bytes()
+
+    def descriptors(self, pid: int) -> list[Path]:
+        """``<pid>/fd`` entries. PermissionError: the table is hidden from this user."""
+        return list((self.root / str(pid) / "fd").iterdir())
+
+    def protected_regular(self) -> int:
+        """``fs.protected_regular``; 0, no protection assumed, when unreadable."""
+        try:
+            return int((self.root / "sys" / "fs" / "protected_regular").read_text())
+        except (OSError, ValueError):
+            return 0
+
+
+@dataclass(frozen=True)
+class _LockRecord:
+    pid: int
+    kind: str       # FLOCK, POSIX, OFDLCK, LEASE, ...
+    waiting: bool   # a "->" line: a request blocked behind the lock above it
+
+
+def _lock_records(processes: ProcessTable, identity) -> list[_LockRecord]:
+    """The /proc/locks lines for the inode ``identity`` describes.
+
+    A line is ``ID: [-> ]CLASS MODE ACCESS PID MAJ:MIN:INODE START END``.
+    Reading it needs no access to anyone's descriptors."""
+    key = f"{os.major(identity.st_dev):02x}:{os.minor(identity.st_dev):02x}:{identity.st_ino}"
     try:
-        stream = open(path, "a")
+        text = processes.locks()
     except OSError as error:
-        raise quartus_tools.QuartusLeaseError(f"cannot guard {description} at {path}: {error}") from error
+        raise quartus_tools.QuartusLeaseError(f"cannot read /proc/locks before replacing a lock: {error}") from error
+    records = []
+    for line in text.splitlines():
+        fields = line.split()[1:]
+        waiting = bool(fields) and fields[0] == "->"
+        if waiting:
+            fields = fields[1:]
+        if len(fields) < 5 or fields[4] != key:
+            continue
+        try:
+            pid = int(fields[3])
+        except ValueError:
+            pid = 0
+        records.append(_LockRecord(pid, fields[0], waiting))
+    return records
+
+
+def _flock_holders(processes: ProcessTable, identity) -> set[int]:
+    """PIDs holding, not waiting for, a flock on the inode."""
+    return {record.pid for record in _lock_records(processes, identity)
+            if record.kind == "FLOCK" and not record.waiting}
+
+
+CAP_DAC_OVERRIDE = 1
+
+
+@dataclass(frozen=True)
+class _SlotAccess:
+    """Who could open the guarded inode the way slot lock takers do.
+
+    The lease's ``open(path, "a")`` and flock(1) both pass O_CREAT."""
+
+    owner: int
+    group: int
+    mode: int
+    acl: bool              # an access ACL can grant write beyond the mode bits
+    sticky_refuses: bool   # fs.protected_regular refuses every non-owner
+
+    @classmethod
+    def of(cls, identity, directory, protected_regular: int, acl: bool) -> "_SlotAccess":
+        # protected_regular refuses an O_CREAT open of an existing file in a
+        # sticky world-writable directory (/tmp; group-writable too at 2)
+        # unless the opener or the directory's owner owns the file.
+        # Capabilities do not override it, so root cannot open a build
+        # user's /tmp slot that way either.
+        sticky_refuses = bool(
+            directory is not None and directory.st_mode & stat.S_ISVTX
+            and directory.st_uid != identity.st_uid
+            and ((protected_regular >= 1 and directory.st_mode & stat.S_IWOTH)
+                 or (protected_regular >= 2 and directory.st_mode & stat.S_IWGRP)))
+        return cls(identity.st_uid, identity.st_gid, identity.st_mode, acl, sticky_refuses)
+
+    def allows(self, fsuid: int, groups: set[int], capabilities: int) -> bool:
+        if fsuid == self.owner:
+            return True
+        if self.sticky_refuses:
+            return False
+        if capabilities & (1 << CAP_DAC_OVERRIDE) or self.mode & stat.S_IWOTH or self.acl:
+            return True
+        return bool(self.mode & stat.S_IWGRP) and self.group in groups
+
+
+def _slot_access(stream, guarded: Path, processes: ProcessTable) -> _SlotAccess:
     try:
-        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as error:
-        holders = quartus_tools.flock_holders(str(path))
-        stream.close()
-        pids = ", ".join(str(pid) for pid in sorted(holders)) or "another process"
-        raise quartus_tools.QuartusLeaseError(
-            f"{description} at {path} is held by pid {pids}; not replacing it") from error
+        directory = guarded.parent.stat()
+    except OSError:
+        directory = None
+    try:
+        os.getxattr(stream.fileno(), "system.posix_acl_access")
+        acl = True
     except OSError as error:
-        stream.close()
-        raise quartus_tools.QuartusLeaseError(f"cannot guard {description} at {path}: {error}") from error
-    return stream
+        # No ACL, or no ACL support. Any other answer could hide one.
+        acl = error.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
+    return _SlotAccess.of(os.fstat(stream.fileno()), directory, processes.protected_regular(), acl)
 
 
-def _open_inode_users(stream) -> set[int]:
-    """Processes with another open descriptor for the guarded inode.
+# Programs that take slot locks themselves, so they can sit between open(2)
+# and flock(2) on a slot: Python (the lease in every checkout, including an
+# old one still waiting on slot 0) and flock(1). comm is the script's name
+# for a script run through its #! line, so argv[0] is checked as well.
+#
+# Quartus programs are not lock takers, and their descriptors are not read.
+# quartus_sh never opens a slot file or calls flock(2) on one, so it cannot
+# be partway through taking the old inode's lock. It can have that inode
+# open only by inheriting a descriptor, and only a locked one is handed
+# down: flock(1) runs its command with the descriptor it has locked, this
+# tree's quartus_lease_fd passes the leased one, and the old checkout
+# (92bd7e20) opens slots with Python's close-on-exec open() and passes
+# nothing. While that lock is held, _lock_file's LOCK_NB fails and
+# /proc/locks names the holder, before anything is replaced. So a running
+# quartus_sh that hides its descriptors (it makes itself non-dumpable) and
+# has no lock record on this inode does not block the install; one with a
+# record does. The same goes for (sd-pam), ssh-agent and other hidden
+# session processes.
+_LOCK_TAKER = re.compile(r"(?:python|pypy)(?:\d+(?:\.\d+)*)?|flock")
 
-    A process can open slot 0 before this installer takes its flock, then
-    acquire the lock after a pathname replacement. Checking descriptors while
-    the installer holds the inode lock lets us roll the pathname back before
-    that waiter can acquire a detached inode.
+
+def _lock_taker(processes: ProcessTable, pid: int, access: _SlotAccess) -> str | None:
+    """pid's name when it could have opened the guarded inode to lock it.
+
+    None for another program, an exited process, or credentials that cannot
+    open the inode as a lock taker does. Unreadable facts count against the
+    process: it stays a candidate."""
+    try:
+        comm = processes.read(pid, "comm").decode("utf-8", "replace").strip()
+        program = processes.read(pid, "cmdline").split(b"\0", 1)[0].decode("utf-8", "replace")
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    except OSError:
+        comm, program = "unknown", None
+    if program is not None and not any(_LOCK_TAKER.fullmatch(Path(name).name) for name in (comm, program) if name):
+        return None
+    try:
+        status = processes.read(pid, "status").decode("utf-8", "replace")
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    except OSError:
+        return comm
+    fields = {}
+    for line in status.splitlines():
+        name, separator, value = line.partition(":")
+        if separator:
+            fields[name] = value.split()
+    try:
+        if fields["State"][0] in ("Z", "X"):
+            return None  # it has exited; its descriptors are closed
+        fsgid = int(fields["Gid"][3])
+        groups = {fsgid, *(int(group) for group in fields.get("Groups", ()))}
+        allowed = access.allows(int(fields["Uid"][3]), groups, int(fields["CapEff"][0], 16))
+    except (KeyError, IndexError, ValueError):
+        return comm
+    return comm if allowed else None
+
+
+def _inode_users(stream, guarded: Path, processes: ProcessTable) -> tuple[set[int], dict[int, str]]:
+    """Processes that have the guarded inode open, and lock takers whose
+    descriptors this user cannot read (pid to name).
+
+    Called while this process holds LOCK_EX on the inode and after the slot
+    path has moved on. Once the lock is released, anything still holding
+    the inode open could lock it: a lock no slot path leads to.
+
+    /proc/locks decides first. LOCK_EX excludes every other flock holder,
+    so the one held flock on the inode is this process's own, and every
+    other record is a process with the inode open: a flock(2) waiter blocked
+    behind us, as flock(1) waits, or a POSIX or OFD lock holder.
+
+    The descriptor scan is the guard for a lock taker that has opened the
+    inode but not locked it, which leaves no record. The old checkout's
+    lease is like that for as long as it waits: it opens every slot once,
+    then retries LOCK_NB every two seconds. Only lock takers are scanned.
+
+    An open(2) still in flight has no descriptor yet, so no scan sees it.
+    Checkouts with this change compare the locked descriptor with the path
+    after flock and drop a lock on an inode the path no longer names
+    (quartus_tools._lock_slot, _lock_file here). An old checkout cannot be
+    changed; its window is the path lookup to descriptor install of one
+    open(2).
     """
     identity = os.fstat(stream.fileno())
     users = set()
+    for record in _lock_records(processes, identity):
+        if record.kind == "FLOCK" and not record.waiting:
+            continue
+        if record.pid <= 0:
+            raise quartus_tools.QuartusLeaseError(
+                f"{guarded} has a {record.kind} lock record from a process this /proc cannot name; "
+                "not replacing it")
+        users.add(record.pid)
+    access = _slot_access(stream, guarded, processes)
+    hidden = {}
     try:
-        processes = list(Path("/proc").iterdir())
+        pids = processes.pids()
     except OSError as error:
         raise quartus_tools.QuartusLeaseError(f"cannot inspect /proc before replacing a lock: {error}") from error
-    for process in processes:
-        if not process.name.isdigit():
+    for pid in pids:
+        if pid in users:
             continue
-        pid = int(process.name)
+        name = _lock_taker(processes, pid, access)
+        if name is None:
+            continue
         try:
-            process_info = process.stat()
+            descriptors = processes.descriptors(pid)
         except (FileNotFoundError, ProcessLookupError):
             continue
-        except OSError as error:
-            raise quartus_tools.QuartusLeaseError(f"cannot inspect pid {pid} before replacing a lock: {error}") from error
-        # A mode-0644 slot file is writable only by its owner. Processes under
-        # another uid cannot use the legacy flock command to claim this slot.
-        if process_info.st_uid != identity.st_uid:
-            continue
-        fd_dir = process / "fd"
-        try:
-            descriptors = list(fd_dir.iterdir())
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            # A non-dumpable process (ssh-agent) keeps /proc/<pid>/fd owned
-            # by root even when the process itself is this user. Its
-            # descriptors are not a Quartus slot, and this user cannot see
-            # them. A normal checkout is dumpable, so its fds stay visible.
+        except PermissionError:
+            hidden[pid] = name
             continue
         except OSError as error:
             raise quartus_tools.QuartusLeaseError(
@@ -177,11 +363,60 @@ def _open_inode_users(stream) -> set[int]:
             if _same_inode(opened, identity):
                 users.add(pid)
                 break
-    return users
+    return users, hidden
 
 
-def _replace_regular_file(link: Path, target: str) -> str:
-    stream = _lock_file(link, "regular slot file")
+def _refuse_if_used(link: Path, stream, guarded: Path, processes: ProcessTable, what: str) -> None:
+    users, hidden = _inode_users(stream, guarded, processes)
+    if users:
+        raise quartus_tools.QuartusLeaseError(
+            f"{link} has its {what} open in pid {', '.join(str(pid) for pid in sorted(users))}; not replacing it")
+    if hidden:
+        named = ", ".join(f"{pid} ({name})" for pid, name in sorted(hidden.items()))
+        raise quartus_tools.QuartusLeaseError(
+            f"cannot inspect the file descriptors of pid {named}, a lock taker that could have {link}'s {what} "
+            "open; not replacing it. Retry once it exits, or as a user who can read its descriptors")
+
+
+def _lock_file(path: Path, description: str, processes: ProcessTable):
+    """Open path and take its flock without waiting, on the inode path names now.
+
+    open(2) can resolve the path just before a replacement lands, and the
+    flock then holds an inode the path no longer names. Revalidate after
+    flock, as the lease does, and open the path again on a mismatch."""
+    for _ in range(8):
+        try:
+            stream = open(path, "a")
+        except OSError as error:
+            raise quartus_tools.QuartusLeaseError(f"cannot guard {description} at {path}: {error}") from error
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            try:
+                holders = _flock_holders(processes, os.fstat(stream.fileno()))
+            finally:
+                stream.close()
+            pids = ", ".join(str(pid) for pid in sorted(holders)) or "another process"
+            raise quartus_tools.QuartusLeaseError(
+                f"{description} at {path} is held by pid {pids}; not replacing it") from error
+        except OSError as error:
+            stream.close()
+            raise quartus_tools.QuartusLeaseError(f"cannot guard {description} at {path}: {error}") from error
+        try:
+            named = path.stat()
+        except FileNotFoundError:
+            named = None
+        except OSError as error:
+            stream.close()
+            raise quartus_tools.QuartusLeaseError(f"cannot verify {description} at {path}: {error}") from error
+        if named is not None and _same_inode(os.fstat(stream.fileno()), named):
+            return stream
+        stream.close()  # releases the lock on the inode the path left behind
+    raise quartus_tools.QuartusLeaseError(f"{path} kept changing while guarding {description}")
+
+
+def _replace_regular_file(link: Path, target: str, processes: ProcessTable) -> str:
+    stream = _lock_file(link, "regular slot file", processes)
     backup = None
     replacement = None
     replaced = False
@@ -213,11 +448,7 @@ def _replace_regular_file(link: Path, target: str) -> str:
         replacement = None
         replaced = True
 
-        users = _open_inode_users(stream)
-        if users:
-            raise quartus_tools.QuartusLeaseError(
-                f"{link} has its original inode open in pid {', '.join(str(pid) for pid in sorted(users))}; "
-                "not replacing it")
+        _refuse_if_used(link, stream, link, processes, "original inode")
         backup.unlink()
         backup = None
         return f"replace file {link} -> {target}"
@@ -235,9 +466,9 @@ def _replace_regular_file(link: Path, target: str) -> str:
         stream.close()
 
 
-def _replace_symlink(link: Path, old_target: str, target: str) -> str:
+def _replace_symlink(link: Path, old_target: str, target: str, processes: ProcessTable) -> str:
     guarded_path = Path(os.path.realpath(link))
-    stream = _lock_file(guarded_path, "old compatibility target")
+    stream = _lock_file(guarded_path, "old compatibility target", processes)
     backup = None
     replacement = None
     replaced = False
@@ -249,11 +480,7 @@ def _replace_symlink(link: Path, old_target: str, target: str) -> str:
         os.replace(replacement, link)
         replacement = None
         replaced = True
-        users = _open_inode_users(stream)
-        if users:
-            raise quartus_tools.QuartusLeaseError(
-                f"{link} has its old target open in pid {', '.join(str(pid) for pid in sorted(users))}; "
-                "not replacing it")
+        _refuse_if_used(link, stream, guarded_path, processes, "old target")
         backup.unlink()
         backup = None
         return f"replace symlink {link} -> {target}"
@@ -268,8 +495,12 @@ def _replace_symlink(link: Path, old_target: str, target: str) -> str:
         stream.close()
 
 
-def apply_link(link: Path, target: str, *, dry_run: bool = False) -> str:
-    """Make ``link`` a symlink to ``target`` without detaching an active lock."""
+def apply_link(link: Path, target: str, *, dry_run: bool = False, processes: ProcessTable | None = None) -> str:
+    """Make ``link`` a symlink to ``target`` without detaching an active lock.
+
+    ``processes`` is the /proc to consult; tests pass their own."""
+    if processes is None:
+        processes = ProcessTable()
     if not link.parent.is_dir():
         raise quartus_tools.QuartusLeaseError(f"{link.parent} is not a directory")
     for _ in range(8):
@@ -279,18 +510,21 @@ def apply_link(link: Path, target: str, *, dry_run: bool = False) -> str:
                 return f"keep {link} -> {target}"
             if dry_run:
                 return f"replace symlink {link} -> {target} (was {current})"
-            return _replace_symlink(link, current, target)
+            return _replace_symlink(link, current, target, processes)
         if link.exists():
             if not link.is_file():
                 raise quartus_tools.QuartusLeaseError(f"{link} exists and is not a file or a symlink")
             if dry_run:
-                holders = quartus_tools.flock_holders(str(link))
+                try:
+                    holders = _flock_holders(processes, link.stat())
+                except FileNotFoundError:
+                    continue
                 if holders:
                     raise quartus_tools.QuartusLeaseError(
                         f"{link} is a regular file held by pid {', '.join(str(pid) for pid in sorted(holders))}; "
                         "not replacing a held lock")
                 return f"replace file {link} -> {target}"
-            return _replace_regular_file(link, target)
+            return _replace_regular_file(link, target, processes)
         if dry_run:
             return f"link {link} -> {target}"
         try:
@@ -304,11 +538,12 @@ def apply_link(link: Path, target: str, *, dry_run: bool = False) -> str:
     raise quartus_tools.QuartusLeaseError(f"{link} kept changing while installing the compatibility link")
 
 
-def install_links(links: list[tuple[Path, str]], *, dry_run: bool = False) -> list[str]:
-    return [apply_link(link, target, dry_run=dry_run) for link, target in links]
+def install_links(links: list[tuple[Path, str]], *, dry_run: bool = False,
+                  processes: ProcessTable | None = None) -> list[str]:
+    return [apply_link(link, target, dry_run=dry_run, processes=processes) for link, target in links]
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, processes: ProcessTable | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", choices=("install", "print-tmpfiles"))
     parser.add_argument("--dry-run", action="store_true", help="print the symlink changes and make none")
@@ -322,7 +557,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "print-tmpfiles":
             sys.stdout.write(snippet)
             return 0
-        for message in install_links(links, dry_run=args.dry_run):
+        for message in install_links(links, dry_run=args.dry_run, processes=processes):
             print(message)
         if args.write_tmpfiles:
             if args.dry_run:
