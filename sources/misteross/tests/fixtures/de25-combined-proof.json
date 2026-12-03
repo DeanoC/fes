@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "83c569f64f8d45b450725470d2b560d5150919da",
+  "source_revision": "da05e4f8aef355cd6402279cdc6b289a3fc97a2f",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -65,17 +65,17 @@
     "sources/misteross/cores/fes-common/rtl/z80/fes_z80_bus.sv": "1946158638c97ee46f993b4a53e168cd4f44f209af01b4be0f11faa69c331b2a",
     "sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv": "f40dad3d2b4909c4b93fa507479a417ad9b197d708580d8cc100f8f46954113b",
     "sources/misteross/cores/fes-common/rtl/z80/fes_z80_nmos.sv": "d09a07cb9fcadf0c7811132dfe830554f0185f964a36c52fdc3792ad7e1ef1c0",
-    "sources/misteross/cores/fes-zx81/openrom/core.asm": "39ce3c5a47f7237c1ccf52e3feaf701f84ab1f85524606078b5b0c6328e0c15b",
-    "sources/misteross/cores/fes-zx81/openrom/edit.asm": "ad80e4a181c56cd6dca6430e8fa0cd5aa5bed376d7669be6ecbba3f51071b6ea",
-    "sources/misteross/cores/fes-zx81/openrom/expr.asm": "68d5d85bcdcd3d8ff83ac7bdb24df7e9e0393b5ea6137d3783d9f4119b19864c",
+    "sources/misteross/cores/fes-zx81/openrom/core.asm": "6faad50ffe1cfaf36820dac41d5ff52923a3f434ab8ce2b040ded30124fd1346",
+    "sources/misteross/cores/fes-zx81/openrom/edit.asm": "0630bf9b18f17a15a5a9f1f20ce5f51c66f1d36b4b3cf78159a07fa4d7fb91df",
+    "sources/misteross/cores/fes-zx81/openrom/expr.asm": "4d1740e704bed0d944dfabe06498a900b2b5660e572c421528c494bfbb5a3bbf",
     "sources/misteross/cores/fes-zx81/openrom/font.txt": "46cbee620d56e93edb4517fb0759f8e992d8d8428e4cc5007f17386575090df5",
-    "sources/misteross/cores/fes-zx81/openrom/fp.asm": "edb6bb4b5ae74f37e63005f22c5604adbea5a1d7c941118b508185aaf9dd1b76",
-    "sources/misteross/cores/fes-zx81/openrom/hw.asm": "56a70219224244c9ac06436b33c0a8dd49f6d5381075c8b595f93b05f4a0ff28",
+    "sources/misteross/cores/fes-zx81/openrom/fp.asm": "1fcd274a98cd8fac7f0bac5b1b89895db799a3723a055760189524ed6b88bb81",
+    "sources/misteross/cores/fes-zx81/openrom/hw.asm": "76fa378fb8dc26a17d28ec1ab1edecb35998961994b34c7b95027d8635133bd4",
     "sources/misteross/cores/fes-zx81/openrom/init.asm": "d2c26c2b7dd94153810fd4643ffcb70d9beb3526d14b3c9cbc3ae3df553aaf7a",
     "sources/misteross/cores/fes-zx81/openrom/openrom.asm": "27f504172e37587a279759a6406cfcb0164aad45537b61ae37485fe5035b05e4",
     "sources/misteross/cores/fes-zx81/openrom/print.asm": "ab9d985f47d19037512a5499a4ffe129f526b070065d788ff5cfa3450015db2b",
-    "sources/misteross/cores/fes-zx81/openrom/stmt.asm": "244d61e4a3a1ac564329de4ceff6a764a85a7d1049a011dac217ae4eeb96a360",
-    "sources/misteross/cores/fes-zx81/openrom/sysvars.inc": "cdeb151d01da2e2eab3075bbec1aa079eea4049edbfbb532124a66b9c755ab8c",
+    "sources/misteross/cores/fes-zx81/openrom/stmt.asm": "bd0b1cc3bcf50eac39151fb314926d184f3487034a59241b38a13238b65d1c3e",
+    "sources/misteross/cores/fes-zx81/openrom/sysvars.inc": "dad494db7b688161ec8b236c4cf9fc45926a249cccbb4aae251464ab5fb93d5e",
     "sources/misteross/cores/fes-zx81/openrom/tables.asm": "f0bff0dc29b6ac10bfada14b0e2745dbd4326c3e98c0fbc17f777cb408f19674",
     "sources/misteross/cores/fes-zx81/openrom-zx80/core.asm": "4236786b2d9364ed41039df9c1c3e952e27f60514162503f969bbc4d078c3c35",
     "sources/misteross/cores/fes-zx81/openrom-zx80/edit.asm": "eb702190918138c9599e1bc40662d93cb3b9accf6966608faf13b8bd91f686cf",
@@ -174,7 +174,7 @@
       "result": "passed",
       "callbacks": 3,
       "loaded_bytes": 923,
-      "interrupted_bytes": 9,
+      "interrupted_bytes": 10,
       "ramtop_empty": 17408,
       "ramtop_16k": 32768,
       "writes": 1548,
@@ -187,7 +187,7 @@
         "saved_cdflag": 64,
         "reload_removed_edit": true
       },
-      "saved_image_sha256": "6eaec0372c752282f8b316a8920eed7e43efc8568c76ea1895c8bb183dc9f68b"
+      "saved_image_sha256": "60b23748a6f65ec15c7f297e629e4513fbd57fef11b886a72146641a30985f54"
     },
     {
       "architecture": "native",
@@ -261,7 +261,7 @@
       "result": "passed",
       "callbacks": 3,
       "loaded_bytes": 923,
-      "interrupted_bytes": 9,
+      "interrupted_bytes": 10,
       "ramtop_empty": 17408,
       "ramtop_16k": 32768,
       "writes": 1548,
@@ -274,7 +274,7 @@
         "saved_cdflag": 64,
         "reload_removed_edit": true
       },
-      "saved_image_sha256": "6eaec0372c752282f8b316a8920eed7e43efc8568c76ea1895c8bb183dc9f68b"
+      "saved_image_sha256": "60b23748a6f65ec15c7f297e629e4513fbd57fef11b886a72146641a30985f54"
     },
     {
       "architecture": "aarch64-cortex-a76",
@@ -347,8 +347,8 @@
     "verilator": "Verilator 5.032 2025-01-01 rev (Debian 5.032-1+b2)",
     "cxx": "c++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
     "builder_image": "fes-build-base:12.11-pinned",
-    "sdk_volume": "fes-de25-factory-392473d061cbb037",
-    "sdk_before": "1c60a3fd2e013e675553637e01ba648d7187141ddf5ad10e91e002aa4b759739  /build/factory-66d1ddb80e747a929b1774508db7a4edf1e9e7b279be490fb389fd39feff87a4/host/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/factory-66d1ddb80e747a929b1774508db7a4edf1e9e7b279be490fb389fd39feff87a4/host/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
+    "sdk_volume": "fes-pr2536-sdk-20261203",
+    "sdk_before": "845754929ee4c58a0c2d801c99ab1b11dcf6cc77197e28a3cb2eeab3ddc21af7  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
     "qemu_sha256": "73cc2584f119f9e74c85c0a8549dbb6fd104ae3897a06a7500797f9e5b4d0943",
     "qemu_version": "qemu-aarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)\nCopyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers\n",
     "native_tools_sha256": {
@@ -359,8 +359,8 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "f76a7dc3a56817aaf7c36c27be7b643572c37f6e79391227b017ba0136ba9656",
-    "Vfes_de25_combined_sim": "b421bdda6ac582b0c2405ab30e602cbbb8256fe30d3c5f2019b7ebdd6239f986",
-    "client-aarch64": "71f3ab12681c014f82cad4ed098a05dfaca630c23727098308b857ebb83d0887"
+    "Vfes_de25_combined_sim": "29a8dc159ff2baa97f87f51b21b7e582908bb5aedcda0039cb85b2b6909d4dda",
+    "client-aarch64": "c8ef7d821aba8080787b549ee897e36d7995d63e6d1c025621f111b4b8c4d82c"
   },
   "physical_PR": "selection-mux-model-only",
   "memory": "behavioral",
