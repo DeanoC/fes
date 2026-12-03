@@ -654,3 +654,84 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
 	})
 }
+
+func TestSettingsFoldersReusesCompletedPatchScanWhenPriorGenWasStaleRunning(t *testing.T) {
+	var fh *fakeFolderHostServer
+	fh = &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "c64", Label: "USB / C64", Path: "/media/fat/games/C64", GameCount: 8},
+		},
+		scan: hostclient.LibraryScanStatus{
+			Generation: 1,
+			Running:    true,
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "spectrum", State: "scanning", Checked: 4},
+			},
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch {
+			fh.mu.Lock()
+			// Host waited for gen 1 and synchronously finished gen 2 with C64.
+			fh.scan = hostclient.LibraryScanStatus{
+				Generation: 2,
+				Running:    false,
+				Roots: []hostclient.LibraryScanRoot{
+					{System: "c64", State: "done", Checked: 8, Games: 8},
+				},
+			}
+			fh.mu.Unlock()
+		}
+		fh.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "Suggested") {
+				return true
+			}
+		}
+		return false
+	})
+
+	focusSettingsRow(t, app, "family-folder:c64", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "8 games") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Polling later must NOT trigger an extra follow-up scan since gen 2 already covered C64.
+	now = now.Add(settingsScanPollInterval + 50*time.Millisecond)
+	app.Tick(now)
+	app.mu.Lock()
+	queued := app.settingsScanQueued
+	app.mu.Unlock()
+	fh.mu.Lock()
+	starts := fh.scanStarts
+	fh.mu.Unlock()
+	if queued || starts != 0 {
+		t.Fatalf("queued=%v starts=%d, want false and 0 after reusing gen 2", queued, starts)
+	}
+}

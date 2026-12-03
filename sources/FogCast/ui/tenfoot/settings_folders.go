@@ -349,21 +349,18 @@ func (a *App) fetchSettingsFoldersExtrasLocked() {
 	}()
 }
 
-// consumePatchScanOrStartLocked reuses the synchronous scan status produced
-// by PatchLibrarySettings when it advanced the scan generation, avoiding a
-// redundant second full scan of the library.
+// consumePatchScanOrStartLocked inspects the post-PATCH scan status (even
+// when local state still thinks a prior generation is running) so a completed
+// synchronous scan produced by PatchLibrarySettings is reused without queuing
+// or running a redundant full traversal.
 func (a *App) consumePatchScanOrStartLocked(prevGen int64) {
 	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
 		return
 	}
-	if a.settingsScan.Running || a.settingsScanInFlight {
-		a.settingsScanQueued = true
-		if a.settingsScan.Running && a.settingsScanPollAt.IsZero() {
-			a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-		}
-		return
+	claimedInFlight := !a.settingsScanInFlight
+	if claimedInFlight {
+		a.settingsScanInFlight = true
 	}
-	a.settingsScanInFlight = true
 	gen := a.settingsGen
 	ctx := a.ctx
 	if ctx == nil {
@@ -374,19 +371,26 @@ func (a *App) consumePatchScanOrStartLocked(prevGen int64) {
 		status, err := client.LibraryScanStatus(ctx)
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.settingsScanInFlight = false
-		if err == nil && status.Generation > prevGen {
-			a.settingsScan = status
+		if claimedInFlight {
+			a.settingsScanInFlight = false
+		}
+		if err == nil {
+			if status.Generation >= a.settingsScan.Generation {
+				a.settingsScan = status
+			}
 			if a.settingsOpen && gen == a.settingsGen {
 				a.settingsFoldersChanged = true
 			}
 			if status.Running {
 				a.settingsScanQueued = true
 				a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-			} else {
-				a.reloadLocked()
+				return
 			}
-			return
+			if status.Generation > prevGen {
+				a.settingsScanQueued = false
+				a.reloadLocked()
+				return
+			}
 		}
 		a.startSettingsScanLocked()
 	}()
