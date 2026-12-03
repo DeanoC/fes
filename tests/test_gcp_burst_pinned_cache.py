@@ -57,10 +57,12 @@ class PinnedCacheTests(unittest.TestCase):
             fake_home = root / "home"
             fake_home.mkdir()
             key = "a" * 64
+            ssh_log = root / "ssh.log"
             ssh = fake_bin / "ssh"
             ssh.write_text("""#!/usr/bin/env bash
 set -eu
 remote=${!#}
+printf '%s\\n' "$remote" >> "$FAKE_SSH_LOG"
 case "$remote" in
   true) exit 0 ;;
   *"python3 -"*)
@@ -77,12 +79,16 @@ case "$remote" in
     fi
     printf 'tools/yosys/%s/ready.json\\0' "$FAKE_CACHE_KEY"
     ;;
+  *"mkdir"*|*"chmod"*|*"rm -f /tmp/fes-keepawake"*|*"touch /tmp/fes-keepawake"*)
+    echo "remote write: $remote" >&2
+    exit 97
+    ;;
   *) exit 0 ;;
 esac
 """, encoding="utf-8")
             ssh.chmod(0o755)
             for name, body in {
-                "rsync": "#!/usr/bin/env bash\nexit 0\n",
+                "rsync": "#!/usr/bin/env bash\nprintf '%s\\n' \"rsync $*\" >> \"$FAKE_SSH_LOG\"\necho 'remote write: rsync' >&2\nexit 97\n",
                 "sha256sum": "#!/usr/bin/env bash\ncat >/dev/null\nexit 0\n",
             }.items():
                 command = fake_bin / name
@@ -95,10 +101,19 @@ esac
                 "FES_DE25_VENDOR_ARCHIVE": str(root / "unused-vendor.zip"),
                 "FAKE_CACHE_KEY": key,
                 "FAKE_SNAPSHOT_MODE": mode,
+                "FAKE_SSH_LOG": str(ssh_log),
             })
-            return subprocess.run(
+            result = subprocess.run(
                 ["bash", str(SYNC), "--prune", "--dry-run"],
                 cwd=REPO, env=env, capture_output=True, text=True, timeout=30)
+            log = ssh_log.read_text(encoding="utf-8") if ssh_log.exists() else ""
+            for forbidden in ("mkdir", "chmod", "rm -f /tmp/fes-keepawake",
+                              "touch /tmp/fes-keepawake", "rsync "):
+                self.assertNotIn(forbidden, log, result.stdout + result.stderr)
+            for phrase in ("dry-run: would rsync", "mkdir -p /data/fes-vendor/de25",
+                           "would touch /tmp/fes-keepawake", "would rm -f /tmp/fes-keepawake"):
+                self.assertIn(phrase, result.stdout, result.stderr)
+            return result
 
     def test_only_locked_pins_are_selected(self):
         lock_text = REAL_LOCK.read_text(encoding="utf-8")

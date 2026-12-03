@@ -9,6 +9,8 @@ and managed-kit acceptance remain separate gates.
 """
 from __future__ import annotations
 
+QUARTUS_NEEDS_VENDOR = "de25"
+
 import argparse
 
 from contextlib import contextmanager

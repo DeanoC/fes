@@ -2314,11 +2314,11 @@ class JobsTests(unittest.TestCase):
             probed.append(host)
             return dict(table[host])
 
-        command = ["python3", "boards/de25-nano/build.py"]
+        command = ["python3", "-m", "boards.de25nano.x87.build"]
         with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
                 mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(True, "")) as checked:
-            host, _, ready = self.jobs.pick("pro", command=command)
+            host, _, ready = self.jobs.pick("pro", command=command, needs_vendor="de25")
         self.assertEqual((host, ready), ("fes-gcp-burst", True))
         self.assertIn("fes-gcp-burst", probed)
         checked.assert_called()
@@ -2336,8 +2336,10 @@ class JobsTests(unittest.TestCase):
             host, _, ready = self.jobs.pick("pro", command=["true"])
         self.assertEqual((host, ready), ("fes-gcp-burst", True))
         checked.assert_not_called()
-        self.assertFalse(self.jobs.command_needs_de25_vendor(["python3", "scripts/fit_i386_device.py"]))
-        self.assertTrue(self.jobs.command_needs_de25_vendor(["boards/de25_nano/build.py"]))
+        self.assertEqual(self.jobs.resolve_vendor_need(None, ["python3", "-m", "boards.de25nano.x87.build"]), "")
+        self.assertEqual(self.jobs.resolve_vendor_need(None, ["bash", "-c", "de25-fit-remote"]), "")
+        self.assertEqual(self.jobs.resolve_vendor_need(
+            None, ["python3", "boards/de25nano/producers/build_menu_package.py"]), "de25")
 
     def test_a_named_burst_host_falls_back_to_powerboat_for_a_de25_producer(self):
         gib = 1024 ** 2
@@ -2405,6 +2407,80 @@ class JobsTests(unittest.TestCase):
             commit="a" * 40, host="powerboat", home="/home/u", edition="pro", label="",
             command=command, stamp="s", origin="https://github.com/DeanoC/fes")
         self.assertNotIn("FES_DE25_VENDOR_ARCHIVE", local)
+        wrapper, _run = self.jobs.remote_script(
+            commit="a" * 40, host="fes-gcp-burst", home="/home/u", edition="pro", label="",
+            command=["bash", "-c", "exec de25-fit-remote"], stamp="s",
+            origin="https://github.com/DeanoC/fes", needs_vendor="de25")
+        self.assertIn(f"export FES_DE25_VENDOR_ARCHIVE={self.jobs.DE25_VENDOR_DIR}/{filename}", wrapper)
+        unmarked, _run = self.jobs.remote_script(
+            commit="a" * 40, host="fes-gcp-burst", home="/home/u", edition="pro", label="",
+            command=["bash", "-c", "exec de25-fit-remote"], stamp="s", origin="https://github.com/DeanoC/fes")
+        self.assertNotIn("FES_DE25_VENDOR_ARCHIVE", unmarked)
+
+    def _full_locals(self, gib):
+        return {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 20 * gib},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib},
+        }
+
+    def test_an_x87_fit_does_not_require_the_vendor_zip(self):
+        gib = 1024 ** 2
+        command = ["python3", "-m", "boards.de25nano.x87.build"]
+        with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: dict(self._full_locals(gib)[host])), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor") as checked:
+            host, _, ready = self.jobs.pick("pro", command=command)
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        checked.assert_not_called()
+
+    def test_a_wrapper_needs_the_vendor_zip_only_when_it_is_declared(self):
+        gib = 1024 ** 2
+        command = ["bash", "-c", "exec de25-fit-remote"]
+        mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (missing: absent)"
+        table = self._full_locals(gib)
+
+        def pick_with(**kwargs):
+            with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: dict(table[host])), \
+                    mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                    mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)) as checked, \
+                    contextlib.redirect_stderr(io.StringIO()) as logged:
+                host, _, ready = self.jobs.pick("pro", command=command, **kwargs)
+            return host, ready, checked, logged.getvalue()
+
+        host, ready, checked, logged = pick_with()
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        checked.assert_not_called()
+        self.assertNotIn("falling back", logged)
+
+        host, ready, checked, logged = pick_with(needs_vendor="de25")
+        self.assertEqual(host, "powerboat")
+        self.assertFalse(ready)
+        checked.assert_called()
+        self.assertIn("falling back to Powerboat slots", logged)
+
+        self.jobs._VENDOR_BLOCK.clear()
+        with mock.patch.dict(os.environ, {"FES_QUARTUS_NEEDS_VENDOR": "de25"}, clear=False):
+            host, ready, checked, logged = pick_with()
+        self.assertEqual(host, "powerboat")
+        self.assertFalse(ready)
+        checked.assert_called()
+
+    def test_pick_honours_needs_vendor_de25(self):
+        with mock.patch.object(self.jobs, "pick", return_value=("powerboat", [], False)) as picked:
+            self.jobs.main(["pick", "--edition", "pro", "--needs-vendor", "de25"])
+        self.assertEqual(picked.call_args.kwargs["needs_vendor"], "de25")
+        gib = 1024 ** 2
+        mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (sha256 aa != lock bb)"
+        with mock.patch.object(self.jobs, "probe",
+                               lambda host, _edition, timeout=60: dict(self._full_locals(gib)[host])), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            host, _, ready = self.jobs.pick("pro", needs_vendor="de25")
+        self.assertEqual(host, "powerboat")
+        self.assertFalse(ready)
+        self.assertIn("falling back to Powerboat slots", logged.getvalue())
 
 
 class PoolTests(unittest.TestCase):

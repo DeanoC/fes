@@ -129,17 +129,22 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
    this checkout's `toolchain.lock` files, each with its `ready.json`. Legacy
    `slots/` is never copied. The script also installs the DE25 Terasic
    resource zip named by `vendor.lock.toml` at `/data/fes-vendor/de25/` and
-   checks its sha256 on the VM. A DE25 producer is not sent to
-   `fes-gcp-burst` until that file is present and matches the lock; the job
-   stays on a Powerboat slot and the reason is logged.
+   checks its sha256 on the VM. A job declares that it unpacks that zip with
+   `quartus_jobs.py remote --needs-vendor de25` (or `FES_QUARTUS_NEEDS_VENDOR=de25`);
+   the producers that unpack it also set `QUARTUS_NEEDS_VENDOR = "de25"`.
+   Until the file is on `fes-gcp-burst` and matches the lock, that job stays
+   on a Powerboat slot and the reason is logged. A fit that does not declare
+   the zip is not held back.
    ```sh
    bash scripts/gcp-burst/sync-from-powerboat.sh
    bash scripts/gcp-burst/sync-from-powerboat.sh --dry-run
    bash scripts/gcp-burst/sync-from-powerboat.sh --prune
    ```
    `--prune` removes unpinned `tools/<tool>/<key>` directories on the VM. It
-   never deletes a pinned key or `slots/`. `--dry-run` previews rsync and
-   prune without deleting. `FES_DE25_VENDOR_ARCHIVE` or `--vendor-archive`
+   never deletes a pinned key or `slots/`, and it deletes nothing if the
+   remote snapshot fails or is incomplete. `--dry-run` only prints remote
+   writes (`rm`, `mkdir`, `rsync`, `chmod`); it does not change the VM.
+   `FES_DE25_VENDOR_ARCHIVE` or `--vendor-archive`
    overrides the source zip; the default is
    `/home/deano/hil-assets/de25-kit-software-base/build-20261121/cache/` plus
    the filename from the lock. The digest is read from the lock, not typed
@@ -157,7 +162,7 @@ python3 sources/misteross/scripts/gcp_burst.py wake
 # Quartus compiles: uses local slots first, auto-wakes fes-gcp-burst on overflow
 cd sources/misteross
 python3 scripts/quartus_jobs.py pick --edition pro
-python3 scripts/quartus_jobs.py remote --edition pro -- ...
+python3 scripts/quartus_jobs.py remote --edition pro --needs-vendor de25 -- ...
 python3 scripts/quartus_jobs.py remote --edition pro --no-burst -- ...   # local only
 
 # Parallel Verilator simulations: prefers idle local hosts, spills to fes-gcp-burst

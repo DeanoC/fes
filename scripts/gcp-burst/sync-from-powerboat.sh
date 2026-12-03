@@ -8,8 +8,9 @@
 #   sync-from-powerboat.sh [--prune] [--dry-run] [--vendor-archive PATH] [HOST]
 #
 # --prune removes unpinned tools/<tool>/<key> directories on the VM. It is
-# off by default and never deletes a pinned key or slots/. --dry-run passes
-# --dry-run to rsync and only prints what --prune would remove.
+# off by default and never deletes a pinned key or slots/. A failed or
+# incomplete ready.json snapshot aborts the prune and deletes nothing.
+# --dry-run only prints remote writes (rm, mkdir, rsync, chmod).
 # FES_DE25_VENDOR_ARCHIVE overrides the source zip; --vendor-archive wins.
 set -euo pipefail
 
@@ -75,10 +76,16 @@ LITE_SHA="71035cc10a244002d1b07bef128c7cd429f34ccd69b417c0a80f47c639d8ab93"
 PRO_SHA="06c1bd805bc078d9636015c472e09a054160c405f3f06b7c555e7a4b6f7d3f14"
 RSYNC_QUARTUS=(rsync -aHAX --numeric-ids --delete)
 RSYNC_CACHE=(rsync -aHAX --info=progress2)
-if [ "$DRY_RUN" -eq 1 ]; then
-  RSYNC_QUARTUS+=(--dry-run)
-  RSYNC_CACHE+=(--dry-run)
-fi
+
+run_rsync() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf 'dry-run: would rsync'
+    printf ' %q' "$@"
+    printf '\n'
+    return 0
+  fi
+  rsync "$@"
+}
 
 echo "==> Reading pinned toolchain installs and the DE25 vendor lock..."
 PINNED="$(mktemp)"
@@ -126,24 +133,30 @@ echo "==> Checking SSH connectivity to $HOST..."
 ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true
 
 cleanup_remote() {
-  ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'rm -f /tmp/fes-keepawake' 2>/dev/null || true
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "dry-run: would rm -f /tmp/fes-keepawake on $HOST"
+  else
+    ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'rm -f /tmp/fes-keepawake' 2>/dev/null || true
+  fi
   cleanup_local
 }
 trap cleanup_remote EXIT
 
-if [ "$DRY_RUN" -eq 0 ]; then
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "dry-run: would touch /tmp/fes-keepawake on $HOST"
+else
   ssh -o BatchMode=yes "$HOST" 'touch /tmp/fes-keepawake'
 fi
 
 echo "==> Syncing Quartus Pro 26.3 (/data/altera_pro/26.3/)..."
-"${RSYNC_QUARTUS[@]}" /data/altera_pro/26.3/ "$HOST:/data/altera_pro/26.3/"
+run_rsync "${RSYNC_QUARTUS[@]}" /data/altera_pro/26.3/ "$HOST:/data/altera_pro/26.3/"
 
 echo "==> Syncing Quartus Lite 17.0.2 (~/intelFPGA_lite/17.0/)..."
-"${RSYNC_QUARTUS[@]}" "$HOME/intelFPGA_lite/17.0/" "$HOST:~/intelFPGA_lite/17.0/"
+run_rsync "${RSYNC_QUARTUS[@]}" "$HOME/intelFPGA_lite/17.0/" "$HOST:~/intelFPGA_lite/17.0/"
 
 if [ -s "$PINNED" ]; then
   echo "==> Syncing pinned misteross toolchain installs (slots/ excluded)..."
-  "${RSYNC_CACHE[@]}" -r \
+  run_rsync "${RSYNC_CACHE[@]}" -r \
     --files-from="$PINNED" \
     --exclude '/slots/' --exclude 'slots/' --exclude 'slots/**' \
     "$CACHE/" "$HOST:~/fes-toolchain-cache/"
@@ -152,8 +165,12 @@ else
 fi
 
 echo "==> Syncing DE25 vendor archive to $VENDOR_DEST..."
-ssh -o BatchMode=yes "$HOST" "mkdir -p /data/fes-vendor/de25"
-"${RSYNC_CACHE[@]}" "$VENDOR_SRC" "$HOST:/data/fes-vendor/de25/$VENDOR_NAME"
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "dry-run: would ssh $HOST mkdir -p /data/fes-vendor/de25"
+else
+  ssh -o BatchMode=yes "$HOST" "mkdir -p /data/fes-vendor/de25"
+fi
+run_rsync "${RSYNC_CACHE[@]}" "$VENDOR_SRC" "$HOST:/data/fes-vendor/de25/$VENDOR_NAME"
 if [ "$DRY_RUN" -eq 0 ]; then
   ssh -o BatchMode=yes "$HOST" "chmod 444 $(printf '%q' "$VENDOR_DEST")"
   ssh -o BatchMode=yes "$HOST" "printf '%s  %s\n' $(printf '%q' "$VENDOR_SHA") $(printf '%q' "$VENDOR_DEST") | sha256sum -c -"
