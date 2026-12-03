@@ -50,7 +50,7 @@ func TestRunRecoversStaleBondReconnectsWithoutRePairAndRestoresAfterBlueZRestart
 	}
 }
 
-func writeDeviceProperties(conn net.Conn, serial uint32, devicePath string, properties ...fixtureProp) error {
+func devicePropsBody(properties ...fixtureProp) []byte {
 	e := &encoder{}
 	e.str(deviceIface)
 	e.array(8, func() {
@@ -62,7 +62,11 @@ func writeDeviceProperties(conn net.Conn, serial uint32, devicePath string, prop
 		}
 	})
 	e.array(4, func() {})
-	return writeMessage(conn, &Message{Type: msgSignal, Serial: serial, Path: devicePath, Iface: propsIface, Member: "PropertiesChanged", Signature: "sa{sv}as"}, e.buf)
+	return e.buf
+}
+
+func writeDeviceProperties(conn net.Conn, serial uint32, devicePath string, properties ...fixtureProp) error {
+	return writeMessage(conn, &Message{Type: msgSignal, Serial: serial, Path: devicePath, Iface: propsIface, Member: "PropertiesChanged", Signature: "sa{sv}as"}, devicePropsBody(properties...))
 }
 
 func TestAdapterNeedsSetupOnlyForUndesiredProperties(t *testing.T) {
@@ -1131,5 +1135,171 @@ func TestQueuedOwnerLossPrecedesMissingKeyResult(t *testing.T) {
 	}
 	if !a.attempts.Start(pad, time.Now(), actionConnect) {
 		t.Fatal("old owner imposed a delay on the replacement")
+	}
+}
+
+func TestQueuedPairSignalsBeforePairResultStillReconnects(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bus := newBus(bufio.NewReader(client), client)
+	go bus.readLoop()
+
+	pad := devInfo{Path: gamepadPath, Class: 0x508, Paired: false}
+	a := &agent{
+		bus:                      bus,
+		attempts:                 newAttempts(),
+		logged:                   map[string]time.Time{},
+		bluezOwner:               ":1.1",
+		devices:                  map[string]devInfo{gamepadPath: pad},
+		deviceGeneration:         map[string]uint64{gamepadPath: 2},
+		staleBondRemoved:         map[string]struct{}{gamepadPath: {}},
+		staleBondRemovalAttempts: map[string]int{gamepadPath: 1},
+		pairDisconnected:         map[string]bool{},
+		pairs:                    1,
+		activePairAdapters:       map[string]struct{}{"/org/bluez/hci0": {}},
+		reconnectDone:            make(chan reconnectResult, maxReconnects),
+	}
+	a.resetReconnectContext(ctx)
+	defer a.reconnectCancel()
+
+	if !a.attempts.Start(pad, time.Now(), actionPair) {
+		t.Fatal("initial pair attempt did not start")
+	}
+
+	connectCalled := make(chan struct{})
+	peerErr := make(chan error, 1)
+	go func() {
+		r := bufio.NewReader(server)
+		set, err := readMessage(r)
+		if err == nil && (set.Member != "Set" || set.Dest != ":1.1") {
+			err = fmt.Errorf("unexpected trust call: %+v", set)
+		}
+		if err == nil {
+			err = reply(server, 1, set.Serial, "", nil)
+		}
+		var connect *Message
+		if err == nil {
+			connect, err = readMessage(r)
+		}
+		if err == nil && (connect.Member != "Connect" || connect.Dest != ":1.1" || connect.Path != gamepadPath) {
+			err = fmt.Errorf("unexpected connect call: %+v", connect)
+		}
+		if err == nil {
+			err = reply(server, 2, connect.Serial, "", nil)
+		}
+		if err != nil {
+			peerErr <- err
+			return
+		}
+		close(connectCalled)
+	}()
+
+	bus.queue = []*Message{
+		{Path: gamepadPath, Member: "PropertiesChanged", Body: devicePropsBody(propBool("Paired", true), propBool("Connected", true))},
+		{Path: gamepadPath, Member: "PropertiesChanged", Body: devicePropsBody(propBool("Connected", false))},
+	}
+
+	if err := a.handlePairResult(ctx, pairResult{dev: pad, owner: ":1.1", generation: 2}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := a.devices[gamepadPath]
+	if !got.Paired || got.Connected {
+		t.Fatalf("device after queued disconnect = %+v, want Paired=true Connected=false", got)
+	}
+	a.attempts.mu.Lock()
+	fails := a.attempts.fails[gamepadPath]
+	a.attempts.mu.Unlock()
+	if fails != 0 {
+		t.Fatalf("attempts.fails = %d, want 0", fails)
+	}
+	a.staleBondMu.Lock()
+	_, stillClaimed := a.staleBondRemoved[gamepadPath]
+	a.staleBondMu.Unlock()
+	if stillClaimed {
+		t.Fatal("staleBondRemoved claim was not cleared after pairing completed")
+	}
+	if a.reconnects != 1 {
+		t.Fatalf("a.reconnects = %d, want 1", a.reconnects)
+	}
+
+	select {
+	case <-connectCalled:
+	case err := <-peerErr:
+		t.Fatalf("fake BlueZ: %v", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued disconnect during pairing did not trigger reconnect")
+	}
+	res := <-a.reconnectDone
+	if err := a.handleReconnectResult(ctx, res); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStaleBondRemovalClearsDeviceImmediately(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bus := newBus(bufio.NewReader(client), client)
+	go bus.readLoop()
+
+	pad := devInfo{Path: gamepadPath, Class: 0x508, Paired: true}
+	a := &agent{
+		bus:              bus,
+		attempts:         newAttempts(),
+		logged:           map[string]time.Time{},
+		bluezOwner:       ":1.1",
+		devices:          map[string]devInfo{gamepadPath: pad},
+		deviceGeneration: map[string]uint64{gamepadPath: 4},
+		pairDisconnected: map[string]bool{gamepadPath: true},
+		reconnects:       1,
+	}
+	if !a.attempts.Start(pad, time.Now(), actionConnect) {
+		t.Fatal("initial reconnect attempt did not start")
+	}
+
+	peerErr := make(chan error, 1)
+	go func() {
+		r := bufio.NewReader(server)
+		rem, err := readMessage(r)
+		if err == nil && (rem.Member != "RemoveDevice" || rem.Dest != ":1.1" || rem.Path != "/org/bluez/hci0") {
+			err = fmt.Errorf("unexpected RemoveDevice call: %+v", rem)
+		}
+		if err == nil {
+			err = reply(server, 1, rem.Serial, "", nil)
+		}
+		if err != nil {
+			peerErr <- err
+		}
+	}()
+
+	a.finishReconnect(ctx, reconnectResult{
+		dev:        pad,
+		owner:      ":1.1",
+		generation: 4,
+		err:        &dbusError{Name: "org.bluez.Error.Failed", Message: "Key missing"},
+	})
+
+	select {
+	case err := <-peerErr:
+		t.Fatalf("fake BlueZ: %v", err)
+	default:
+	}
+
+	if _, exists := a.devices[gamepadPath]; exists {
+		t.Fatal("stale device remained in a.devices after RemoveDevice")
+	}
+	if got := a.deviceGeneration[gamepadPath]; got != 5 {
+		t.Fatalf("deviceGeneration = %d, want 5", got)
+	}
+	if a.pairDisconnected[gamepadPath] {
+		t.Fatal("pairDisconnected was not cleared after RemoveDevice")
 	}
 }
