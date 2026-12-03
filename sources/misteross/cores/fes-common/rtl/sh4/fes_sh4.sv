@@ -76,6 +76,7 @@ module fes_sh4 #(
     logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram;
     logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
+    logic [4:0] system_source;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
     logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
@@ -98,7 +99,7 @@ module fes_sh4 #(
     logic mac_second, mac_word, mac_addr_capture;
     logic [31:0] mac_second_addr;
     logic [32:0] mac_low_sum, mac_high_sum, mac_addend_hi, mac_product_hi;
-    logic [1:0] mac_word_signs;
+    logic mac_word_negative;
     logic mac_word_overflow, mac_long_overflow;
     logic dec_sys_load, sys_load, dest_r0;
     logic alu_recognized, alu_r0, alu_write;
@@ -114,7 +115,7 @@ module fes_sh4 #(
     logic take_exception, address_exception, privileged_op, is_store;
     logic execute_fpu_disabled, execute_illegal, execute_unaligned;
     logic mac_unaligned, translate_address_error, tlb_wait_active, tlb_address_error;
-    logic exception_from_trap, exception_from_debug;
+    logic exception_from_trap, exception_from_debug, exception_tlb_miss;
     logic restart_pending, restart, core_reset;
     logic [31:0] fault_address;
     logic t, in_slot, supervisor, fetch_supervisor, bank_one, rte_slot, slot_wrote_pr;
@@ -273,9 +274,16 @@ module fes_sh4 #(
     assign mac_second_addr = n == m ? writeback_base : b;
     assign mac_addend_hi = sr[1] && !mac_word ? {{17{mach[15]}}, mach[15:0]} : {mach[31], mach};
     assign mac_product_hi = mac_word ? {33{product[31]}} : {product[63], product[63:32]};
-    assign mac_word_overflow = mac_word_signs[0] == mac_word_signs[1] &&
-                               mac_low_sum[31] != mac_word_signs[0];
     assign mac_long_overflow = mac_high_sum[32:15] != {18{mac_high_sum[32]}};
+
+    // The low result is already available in MAC_HIGH. Resolve word
+    // saturation here, separately from the architectural COMMIT mux.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, MAC_HIGH)) begin
+            mac_word_negative <= product[31];
+            mac_word_overflow <= macl[31] == product[31] && mac_low_sum[31] != product[31];
+        end
+    end
 
     always_comb begin
         mac_result = {mac_high_sum[31:0], mac_low_sum[31:0]};
@@ -284,7 +292,7 @@ module fes_sh4 #(
                 mac_result[63:32] = mach;
                 if (mac_word_overflow) begin
                     mac_result[32] = 1'b1;
-                    mac_result[31:0] = mac_word_signs[0] ? 32'h8000_0000 : 32'h7fff_ffff;
+                    mac_result[31:0] = mac_word_negative ? 32'h8000_0000 : 32'h7fff_ffff;
                 end
             end else begin
                 mac_result[63:48] = mach[31:16];
@@ -300,15 +308,11 @@ module fes_sh4 #(
     assign b = b_is_direct ? direct_b : gpr_read_data[1];
     assign offset = offset_from_reg ? gpr_read_data[0] : direct_offset;
 
-    always_comb begin
-        case (ir[7:4])
-            0: sys_value = mach;
-            1: sys_value = macl;
-            5: sys_value = fpul;
-            6: sys_value = fpscr;
-            default: sys_value = pr;
-        endcase
-    end
+    assign sys_value = ({32{system_source[0]}} & mach) |
+                       ({32{system_source[1]}} & macl) |
+                       ({32{system_source[2]}} & fpul) |
+                       ({32{system_source[3]}} & fpscr) |
+                       ({32{system_source[4]}} & pr);
 
     always_comb begin
         case (ir[7:4])
@@ -942,6 +946,20 @@ module fes_sh4 #(
             ((!cache_assoc && mmu_fault != 0) || mmu_fault == TLB_MULTIPLE || tlb_address_error));
     assign exception_tlb_multiple = (in_stage(stage, ISSUE) && fetch_issue_cause == TLB_MULTIPLE) ||
                                    (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active && mmu_fault == TLB_MULTIPLE);
+    assign exception_tlb_miss = (in_stage(stage, ISSUE) && fetch_issue_cause == TLB_MISS) ||
+                               (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active &&
+                                !cache_assoc && mmu_fault == TLB_MISS);
+
+    // EXCEPTION consumes the candidate from its accepted entry edge. Keep
+    // the late fault and debug authority in the sequencer, not the wide
+    // address enable. Other stages never read this scratch register.
+    always_ff @(posedge clk) begin
+        if (ubc_trap)
+            vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
+        else
+            vector_pc <= {take_interrupt ? vector_interrupt :
+                          exception_tlb_miss ? vector_tlb_miss : vector_general, vbr[7:0]};
+    end
 
     always_comb begin
         exception_cause = 4'b0;
@@ -1366,6 +1384,15 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (instruction_capture) begin
             ir <= fetch_instruction;
+            // Predecode the selector with IR, but read the system register
+            // later so a preceding instruction can still commit its value.
+            case (fetch_instruction[7:4])
+                4'h0: system_source <= 5'b00001;
+                4'h1: system_source <= 5'b00010;
+                4'h5: system_source <= 5'b00100;
+                4'h6: system_source <= 5'b01000;
+                default: system_source <= 5'b10000;
+            endcase
             a_register <= fetched_a_register;
             a_from_gbr <= fetched_a_from_gbr;
             offset_from_reg <= (fetch_instruction & 16'hf0ff) inside {16'h0023, 16'h0003};
@@ -1742,7 +1769,6 @@ module fes_sh4 #(
                 expevt_pending <= 1'b1;
                 exception_from_trap <= 0;
                 exception_from_debug <= 1;
-                vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
                 stage <= stage_code(EXCEPTION);
             end else if (!ubc_wait && (exception_present || take_interrupt)) begin
                 if (take_interrupt)
@@ -1752,8 +1778,6 @@ module fes_sh4 #(
                 if (take_exception || take_interrupt) begin
                     exception_from_trap <= exception_cause == TRAP;
                     exception_from_debug <= 0;
-                    vector_pc <= {take_interrupt ? vector_interrupt :
-                                  exception_cause == TLB_MISS ? vector_tlb_miss : vector_general, vbr[7:0]};
                     stage <= stage_code(EXCEPTION);
                 end else begin
                     if (STOP_ON_RESET_EXCEPTION) begin
@@ -1856,7 +1880,6 @@ module fes_sh4 #(
                 end
                 in_stage(stage, MAC_LOW): begin
                     mac_low_sum <= {1'b0, macl} + {1'b0, product[31:0]};
-                    mac_word_signs <= {macl[31], product[31]};
                     stage <= stage_code(MAC_HIGH);
                 end
                 in_stage(stage, MAC_HIGH): begin
