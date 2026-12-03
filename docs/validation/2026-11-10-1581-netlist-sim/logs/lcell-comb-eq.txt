@@ -1,3 +1,0 @@
-lcell_comb_eq: 262144 transitions, 0 mismatches
-exit 0
-errors: 0 warnings: 2

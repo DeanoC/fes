@@ -434,3 +434,13 @@ Compiler source-read auditing retains bounded traces: 128 MiB per process and
 RAM-heavy Atari ST synthesis and its ABC partitions. Overflow cancels the
 private compiler process group; excluded-source and completion checks remain
 required before package qualification.
+
+The experimental DE10 Sega CD profile wraps the pinned upstream Mega-CD RBF
+in a format-2 package with `scripts/package_mister_megacd.py`. The recipe
+verifies the published bytes and records upstream provenance without
+building or repacking the RBF itself.
+
+The experimental DE10 Game Boy Advance profile wraps
+`GBA_20260530.rbf` with `scripts/package_mister_gba.py` without modifying
+the upstream payload. The original 32 KiB diagnostic source is
+`tests/fixtures/gba/diagnostic.S`. It targets the built-in homebrew BIOS.

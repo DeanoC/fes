@@ -5,6 +5,7 @@
 #include "native/atari_st_geometry.hpp"
 
 #include "libmister-runtime/runtime.h"
+#include "linux/native_capture.hpp"
 #include "native/diagnostic.hpp"
 #include "native/media_data.hpp"
 #include "native/generated/fes_simple_computer.hpp"
@@ -110,14 +111,39 @@ std::string NewRuntimeInstance()
 	return value == std::string(32, '0') ? std::string() : value;
 }
 
-std::vector<SupportedInterface> ActiveInterfaces(
-	const CoreDescriptor& descriptor, const Capabilities& capabilities)
+constexpr char PC386CaptureID[] = "fes.capture.pc386-native";
+
+void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test_reader, SupportedABI& abi)
 {
-	std::vector<SupportedInterface> result;
-	for (const SupportedABI& abi : capabilities.abis) {
+#if defined(__linux__) && defined(__arm__)
+	(void)test_reader;
+#else
+	if (test_reader.empty()) return;
+#endif
+	if (abi.id != native::generated::FesComputerABIID || descriptor.abi.major != 1 ||
+		descriptor.abi.minor != 1 || descriptor.core.id != "fes.pc386" ||
+		descriptor.target.platform != "de10_nano" || descriptor.target.programming_profile != "fes-gp-v1") return;
+	for (const auto& declared : descriptor.interfaces) {
+		if (declared.id != PC386CaptureID || declared.required || declared.major != 1 || declared.minor != 0) continue;
+		// The protocol projects the intersection of this ABI and the package
+		// declaration. Offer the reader only for the active, eligible machine.
+		const auto position = std::lower_bound(abi.interfaces.begin(), abi.interfaces.end(), declared.id,
+			[](const SupportedInterface& item, const std::string& id) { return item.id < id; });
+		abi.interfaces.insert(position, {PC386CaptureID, 1, 0});
+		return;
+	}
+}
+
+void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::string& test_reader,
+	Capabilities& capabilities)
+{
+	auto& result = capabilities.active_interfaces;
+	result.clear();
+	for (SupportedABI& abi : capabilities.abis) {
 		if (abi.id != descriptor.abi.id || abi.major != descriptor.abi.major ||
 			(abi.minor != descriptor.abi.minor &&
 				!(abi.id == native::generated::FesComputerABIID && descriptor.abi.minor < abi.minor))) continue;
+		OfferPC386Capture(descriptor, test_reader, abi);
 		for (const CoreInterface& declared : descriptor.interfaces) {
 			for (const SupportedInterface& supported : abi.interfaces) {
 				if (declared.id == supported.id &&
@@ -132,7 +158,6 @@ std::vector<SupportedInterface> ActiveInterfaces(
 		[](const SupportedInterface& left, const SupportedInterface& right) {
 			return left.id < right.id;
 		});
-	return result;
 }
 
 bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
@@ -150,11 +175,12 @@ bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
 class Runtime::Impl final : public HardwareFaultSink {
  enum class FailureScope { lifecycle, menu_frame };
 public:
-	Impl(Hardware& hardware, LogSink& log, const std::string* test_instance = nullptr)
+	Impl(Hardware& hardware, LogSink& log, const std::string* test_instance = nullptr,
+		const std::string& test_capture_reader = {})
 		: mutex_(), condition_(), hardware_(hardware),
 		  log_(log), status_(), faults_(), busy_(false), started_(false),
 		  stopping_(false), next_generation_(0), active_generation_(0),
-		  pending_fault_generation_(0), fault_thread_(&Impl::DrainFaults, this)
+		  pending_fault_generation_(0), test_capture_reader_(test_capture_reader), fault_thread_(&Impl::DrainFaults, this)
 	{
 		instance_ = test_instance ? *test_instance : NewRuntimeInstance();
 		hardware_.SetFaultSink(this);
@@ -167,6 +193,7 @@ public:
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			stopping_ = true;
+			capture_.Retire();
 			faults_.clear();
 		}
 		condition_.notify_all();
@@ -623,7 +650,7 @@ public:
 			{
 				std::lock_guard<std::mutex> lock(mutex_);
 				retired_generation = active_generation_;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 			}
 			const Error saved = hardware_.FlushSave();
 			if (!saved.ok()) {
@@ -703,6 +730,8 @@ public:
 				info.descriptor.target.programming_profile != "mister-snes-v1" &&
 				info.descriptor.target.programming_profile != "mister-nes-v1" &&
 				info.descriptor.target.programming_profile != "mister-pce-v1" &&
+				info.descriptor.target.programming_profile != "mister-megacd-v1" &&
+				info.descriptor.target.programming_profile != "mister-gba-v1" &&
 				(info.descriptor.abi.id == "fes.simple-game" ||
 				info.descriptor.abi.id == "fes.simple-computer" ||
 				info.descriptor.abi.id == "fes.application" ||
@@ -710,8 +739,7 @@ public:
 				activated.active_package.observed.abi = info.descriptor.abi;
 				activated.active_package.observed.build_id = info.descriptor.build.id;
 			}
-			activated.capabilities.active_interfaces = ActiveInterfaces(
-				info.descriptor, activated.capabilities);
+			NegotiateActiveInterfaces(info.descriptor, test_capture_reader_, activated.capabilities);
 			const Capabilities observed = hardware_.capabilities();
 			activated.capabilities.media_stream = observed.media_stream;
 			activated.capabilities.media_units = observed.media_units;
@@ -1042,7 +1070,7 @@ public:
 				status_.state = State::reboot_required;
 				// The terminal recovery error owns reconciliation now. A fault queued
 				// while busy must not leave Stop permanently blocked by its marker.
-				active_generation_ = 0;
+				RetireCoreGeneration();
 				pending_fault_generation_ = 0;
 			}
 			busy_ = false;
@@ -1256,6 +1284,26 @@ public:
 		return error;
 	}
 
+	Error NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
+	{
+		if (!result || !ValidPackageId(request.id) || !ValidPackageId(request.package_id) ||
+			(request.action == NativeCaptureAction::start && !ValidPackageId(request.ticket)))
+			return Invalid("invalid capture identity");
+		std::lock_guard<std::mutex> lock(mutex_);
+		if (!started_ || stopping_ || pending_fault_generation_ || status_.state != State::running_development)
+			return Busy("capture requires an active core");
+		if (instance_.empty() || request.instance != instance_ ||
+			!request.generation || request.generation != active_generation_ || request.generation != status_.generation ||
+			request.package_id != status_.active_package.package_id)
+			return Invalid("capture runtime, package or generation changed");
+		const auto& interfaces = status_.capabilities.active_interfaces;
+		if (std::none_of(interfaces.begin(), interfaces.end(), [](const SupportedInterface& item) {
+			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
+		})) return {ErrorCode::unsupported_target, "active package does not offer native capture", "capture"};
+		if (request.action == NativeCaptureAction::start && busy_) return Busy("core lifecycle mutation is busy");
+		return capture_.Command(request, result, test_capture_reader_);
+	}
+
 	Error Stop()
 	{
 		LogRecord immediate;
@@ -1286,7 +1334,7 @@ public:
 				busy_ = true;
 				// Input is being retired even if persistence needs a later retry.
 				retired_generation = active_generation_;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 			}
 		}
 		if (return_immediately) {
@@ -1388,6 +1436,12 @@ public:
 	}
 
 	private:
+	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
+	void RetireCoreGeneration()
+	{
+		capture_.Retire();
+		active_generation_ = 0;
+	}
  // Give one lifecycle operation a bounded chance to claim the runtime after
  // the current display transfer. New frames cannot enter while it waits.
  // Launch, core-data, ZX81 SAVE capture/ack, Stop, development load,
@@ -1492,7 +1546,7 @@ public:
 		const Error recovery = IdleFailure(restored);
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			active_generation_ = 0;
+			RetireCoreGeneration();
 			pending_fault_generation_ = 0;
 			if (status_.core_data.mode == "persistent")
 				status_.state = State::reboot_required;
@@ -1543,7 +1597,7 @@ public:
 
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			active_generation_ = 0;
+			RetireCoreGeneration();
 			pending_fault_generation_ = 0;
    if(scope==FailureScope::menu_frame)retained_lifecycle_error=status_.error;
 		}
@@ -1631,7 +1685,7 @@ public:
 					status_.state != State::running_development)
 					continue;
 				busy_ = true;
-				active_generation_ = 0;
+				RetireCoreGeneration();
 				pending_fault_generation_ = 0;
 				system = status_.system;
 				core = status_.core;
@@ -1713,17 +1767,24 @@ public:
  std::uint64_t prepared_generation_=0,preparations_=0;
 	std::uint64_t active_generation_;
 	std::uint64_t pending_fault_generation_;
+	const std::string test_capture_reader_;
+	NativeCaptureWorker capture_;
 	std::thread fault_thread_;
 };
 
 Runtime::Runtime(Hardware& hardware, LogSink& log)
 	: impl_(new Impl(hardware, log)) {}
 #ifdef MISTER_RUNTIME_TESTING
-Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_instance)
-	: impl_(new Impl(hardware, log, &test_instance)) {}
+Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_instance, const std::string& test_capture_reader)
+	: impl_(new Impl(hardware, log, &test_instance, test_capture_reader)) {}
 #endif
 
 Runtime::~Runtime() = default;
+
+Error Runtime::NativeCapture(const NativeCaptureRequest& request, NativeCaptureStatus* result)
+{
+	return impl_->NativeCapture(request, result);
+}
 
 Error Runtime::Start(const std::string& directory, const std::string& id) { return impl_->Start(directory, id); }
 Error Runtime::ConfigureMenuPackage(const std::string& directory,const std::string& id) {return impl_->ConfigureMenuPackage(directory,id);}

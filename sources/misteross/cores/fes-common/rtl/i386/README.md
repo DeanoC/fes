@@ -1755,6 +1755,13 @@ what it reads correctly:
   then maps to a DSP multiplier and a carry chain
   ([#59](https://github.com/DeanoC/yosys/issues/59)). A constant index, as
   in a generate loop, is fine.
+- A write to a packed array at a variable index (`gpr[index] <= value`)
+  reaches the netlist as a shift of the whole array, and Quartus builds that
+  shift: the 26 such writes in the CPU top cost about 1,100 ALUTs on the
+  DE25 486DX. Write each entry under its own compare,
+  `for (int k = 0; k < N; k++) if (index == 3'(k)) gpr[k] <= value;`, inside
+  `begin`/`end` where an `else` follows. A variable-index read is a select
+  and is fine.
 
 `dist` is a SystemVerilog keyword (the constraint operator); Verilator rejects
 it as a signal name, so the forwarding modules spell the distance `dist_a` or

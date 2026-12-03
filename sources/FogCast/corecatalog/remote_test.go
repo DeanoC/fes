@@ -680,3 +680,73 @@ func TestFetchAndAdmitVideoPartsValidAndReject(t *testing.T) {
 		t.Fatal("expected corrupted video part download to fail admission")
 	}
 }
+
+func TestRemoteClientAcceptsFCoreOmittingManifestSystem(t *testing.T) {
+	payload := []byte("sealed-zx81-rbf")
+	sum := sha256.Sum256(payload)
+	hexSum := hex.EncodeToString(sum[:])
+	recipeSum := sha256.Sum256([]byte("fes.zx81"))
+	desc := corepackage.Descriptor{
+		Format: 2,
+		Core: corepackage.Core{
+			ID:          "fes.zx81",
+			Name:        "ZX81",
+			Description: "Runtime contract requires omitting core.system",
+			Version:     "2.0.0",
+		},
+		Target: corepackage.Target{
+			Platform:           "de25_nano",
+			Device:             "A5EB013BB23BE4SCS",
+			ProgrammingProfile: "de25-linux-computer-v1",
+		},
+		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: hexSum},
+		ABI:     corepackage.Contract{ID: "fes.computer", Major: 1, Minor: 0},
+		Interfaces: []corepackage.Interface{
+			{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0, Required: true},
+		},
+		Build: corepackage.Build{
+			ID:           hexSum[:32],
+			Repository:   "https://github.com/DeanoC/fes",
+			Revision:     strings.Repeat("a", 40),
+			RecipeSHA256: hex.EncodeToString(recipeSum[:]),
+			Toolchain:    "test-toolchain",
+		},
+	}
+	fcoreBytes, fcoreIns, err := corepackage.BuildFormat2Archive(desc, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archSum := sha256.Sum256(fcoreBytes)
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(fcoreBytes)
+	}))
+	defer srv.Close()
+
+	client := &RemoteClient{HTTPClient: srv.Client()}
+	entry := CoreV2{
+		CoreID:  "fes.zx81",
+		System:  "zx81",
+		Version: "2.0.0",
+		Compatibility: CompatibilityV2{
+			Platform:           "de25_nano",
+			ProgrammingProfile: "de25-linux-computer-v1",
+			ABI:                ABIContract{ID: "fes.computer", Major: 1, Minor: 0},
+			RequiredInterfaces: []InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}},
+		},
+		Artifact: ArtifactV2{
+			Kind:      ArtifactFCore,
+			URL:       "blobs/zx81.fcore",
+			SHA256:    hex.EncodeToString(archSum[:]),
+			Size:      int64(len(fcoreBytes)),
+			PackageID: fcoreIns.PackageID,
+		},
+	}
+	_, ins, err := client.FetchAndWrapCore(context.Background(), Source{ID: "official", BaseURL: srv.URL}, entry, t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("expected core.system-less sealed fcore to match catalog system %q: %v", entry.System, err)
+	}
+	if ins.PackageID != fcoreIns.PackageID {
+		t.Fatalf("PackageID = %q, want %q", ins.PackageID, fcoreIns.PackageID)
+	}
+}

@@ -266,6 +266,7 @@ type Service struct {
 	bundledFirmwareMu sync.Mutex
 	bundledFirmware   []protocol.BundledFirmware
 	pceCDSystemCard   string
+	megaCDBIOS        string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
 	// kitHost is [core_packages] kit: this host drives only the kit's own
@@ -488,6 +489,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		folderWatchOff:           config.FolderWatch.Off,
 		kitHost:                  config.CorePackages.Kit,
 		pceCDSystemCard:          config.Firmware.PceCDSystemCard,
+		megaCDBIOS:               config.Firmware.MegaCDBIOS,
 		catalogAdmission:         make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {

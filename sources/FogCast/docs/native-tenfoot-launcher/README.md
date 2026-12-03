@@ -3,8 +3,9 @@
 Native 10-foot launcher with an SDL3 window backend and a Linux framebuffer
 backend for machines without a desktop. It talks to
 the existing FogCast public host API over HTTP. It does not own catalog,
-content transfer, or `/dev/MiSTer_cmd`. Tenfoot is the controller-facing UI; browser pages remain useful for host
-management. Fullscreen living-room use applies a local TV overscan inset and idle
+content transfer, or `/dev/MiSTer_cmd`. Tenfoot is the sole interactive UI, and host
+management goes through Tenfoot or the HTTP host API (`/` serves only a
+minimal read-only status page). Fullscreen living-room use applies a local TV overscan inset and idle
 stills-or-video attract from the host playlist. Browse layouts are cover grid
 (default), shelf/carousel, and list. Proposed composition readiness (a core
 package is not by itself Ready) is in

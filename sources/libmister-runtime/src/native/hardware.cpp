@@ -55,6 +55,21 @@ namespace mister {
 namespace native {
 namespace {
 
+// The System Card treats the word at 0x8010 as the length of the
+// first entry. The zero-length entry marks the end of an empty directory.
+constexpr std::uint8_t kPceEmptyDirectory[] = {
+	'H', 'U', 'B', 'M', 0x00, 0x88, 0x10, 0x80,
+	0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0x00, 0x00,
+};
+constexpr unsigned kPceFirstEntryOffset =
+	(kPceEmptyDirectory[6] | (kPceEmptyDirectory[7] << 8)) - 0x8000;
+static_assert(sizeof(kPceEmptyDirectory) <= kPceBackupBytes &&
+	kPceFirstEntryOffset == 0x10 && kPceFirstEntryOffset + 2 == sizeof(kPceEmptyDirectory) &&
+	kPceEmptyDirectory[kPceFirstEntryOffset] == 0 &&
+	kPceEmptyDirectory[kPceFirstEntryOffset + 1] == 0,
+	"fresh PC Engine backup RAM must have an empty System Card directory");
+
 std::uint64_t Deadline(Clock& clock, std::uint32_t duration)
 {
 	const std::uint64_t now = clock.NowMs();
@@ -166,7 +181,9 @@ bool RequiresHpsDdr(const CoreDescriptor& descriptor)
 		descriptor.target.programming_profile == "mister-gameboy-v1" ||
 		descriptor.target.programming_profile == "mister-snes-v1" ||
 		descriptor.target.programming_profile == "mister-nes-v1" ||
-		descriptor.target.programming_profile == "mister-pce-v1") return true;
+		descriptor.target.programming_profile == "mister-pce-v1" ||
+		descriptor.target.programming_profile == "mister-megacd-v1" ||
+		descriptor.target.programming_profile == "mister-gba-v1") return true;
 	if (descriptor.abi.id != generated::FesApplicationABIID &&
 		descriptor.abi.id != generated::FesSimpleComputerABIID &&
 		descriptor.abi.id != generated::FesComputerABIID) return false;
@@ -270,12 +287,16 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 		if (profile == ProgrammingProfile::gameboy_mister || profile == ProgrammingProfile::nes_mister ||
 			profile == ProgrammingProfile::pce_mister) {
 			recipe.a = 0x10; recipe.b = 0x20; recipe.select = 0x40; recipe.start = 0x80;
+		} else if (profile == ProgrammingProfile::gba_mister) {
+			recipe.a = 0x10; recipe.b = 0x20; recipe.l = 0x40; recipe.r = 0x80;
+			recipe.select = 0x100; recipe.start = 0x200;
 		} else if (profile == ProgrammingProfile::snes_mister) {
 			recipe.a = 0x10; recipe.b = 0x20; recipe.x = 0x40; recipe.y = 0x80;
 			recipe.l = 0x100; recipe.r = 0x200; recipe.select = 0x400; recipe.start = 0x800;
 		} else if (profile == ProgrammingProfile::sms_mister) {
 			recipe.a = 0x10; recipe.b = 0x20; recipe.start = 0x40;
 		} else {
+			if (profile == ProgrammingProfile::megacd_mister) recipe.start = 0x80;
 			recipe.c = 0x40;
 		}
 	}
@@ -328,15 +349,15 @@ NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
 	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
 	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
 	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
-	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver)
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver, CoreDriver* megacd_driver, CoreDriver* gba_driver)
 	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
 	  game_video_(game_video), input_(input), input_identity_(input_identity),
 	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
 	  idle_recipe_(std::move(idle_recipe)),
 	  timeouts_(timeouts),
 	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
-	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), snes_driver_(snes_driver), nes_driver_(nes_driver), pce_driver_(pce_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
-	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_),
+	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), snes_driver_(snes_driver), nes_driver_(nes_driver), pce_driver_(pce_driver), megacd_driver_(megacd_driver), gba_driver_(gba_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_, megacd_driver_, gba_driver_),
 	  package_roots_(std::move(package_roots)),
 	  active_driver_(nullptr), active_context_(), active_package_(),
 	  fault_sink_mutex_(), fault_sink_(nullptr),
@@ -1053,6 +1074,10 @@ Capabilities NativeHardware::capabilities() const
 	// The protocol requires capabilities in ascending order.
 	if (gameboy_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-gameboy-v1");
+	if (gba_driver_ && disk_window_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-gba-v1");
+	if (megacd_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-megacd-v1");
 	if (megadrive_driver_ && HpsDdrAvailable())
 		result.programming_profiles.push_back("mister-megadrive-v1");
 	if (nes_driver_ && HpsDdrAvailable())
@@ -1238,14 +1263,16 @@ Capabilities NativeHardware::capabilities() const
 		const bool snes = snes_driver_ && active_driver_ == snes_driver_;
 		const bool nes = nes_driver_ && active_driver_ == nes_driver_;
 		const bool pce = pce_driver_ && active_driver_ == pce_driver_;
-		if ((pce || nes || snes || gameboy || sms || (megadrive_driver_ && active_driver_ == megadrive_driver_)) && active_package_) {
+		const bool megacd = megacd_driver_ && active_driver_ == megacd_driver_;
+		const bool gba = gba_driver_ && active_driver_ == gba_driver_;
+		if ((pce || megacd || gba || nes || snes || gameboy || sms || (megadrive_driver_ && active_driver_ == megadrive_driver_)) && active_package_) {
 			for (const auto& item : active_package_->info().descriptor.interfaces) {
 				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
 					result.media_stream.interface = {item.id, 1, 0};
 					// The streaming ABI advertises its transport minimum.
 					// The cartridge size is enforced when loading the payload.
 					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-					result.media_stream.max_bytes = pce ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
+					result.media_stream.max_bytes = gba ? kGbaDiagnosticBytes : (pce || megacd) ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
 						(sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
@@ -1369,6 +1396,10 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 	const bool snes = snes_driver_ && active_driver_ == snes_driver_;
 	const bool nes = nes_driver_ && active_driver_ == nes_driver_;
 	const bool pce = pce_driver_ && active_driver_ == pce_driver_;
+	if (megacd_driver_ && active_driver_ == megacd_driver_)
+		return LoadMegaCd(path, size, cartridge);
+	if (gba_driver_ && active_driver_ == gba_driver_)
+		return LoadGba(path, size, cartridge);
 	const bool mister_cartridge = megadrive || sms || gameboy || snes || nes || pce;
 	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
 	if (!cartridge.game_id.empty() && !megadrive && !gameboy && !snes && !nes && !pce)
@@ -1434,9 +1465,10 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 		if (record.revision == "absent") {
 			record.bytes.assign(pce ? kPceBackupBytes : nes ? kNesBackupBytes : (snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes)), 0xff);
 			if (pce) {
-				// Normal HuCards see a freshly formatted internal BRAM directory.
-				const std::uint8_t header[] = {'H', 'U', 'B', 'M', 0x00, 0x88, 0x10, 0x80, 0, 0};
-				std::copy(std::begin(header), std::end(header), record.bytes.begin());
+				// Only the directory prefix is initialized. The rest of the
+				// internal RAM retains the erased value.
+				std::copy(std::begin(kPceEmptyDirectory), std::end(kPceEmptyDirectory),
+					record.bytes.begin());
 			}
 		}
 		error = disc ? pce_cartridge->LoadRawPceCd(bytes,
@@ -1455,6 +1487,75 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 			error.message += "; media stream cleanup failed: " + cleanup.message;
 			error.phase = "recovery";
 		}
+	}
+	return error;
+}
+
+Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
+	const MediaDataQuery& binding)
+{
+	if (!disk_window_ || !binding.game_id.empty() || size != kGbaDiagnosticBytes)
+		return {ErrorCode::invalid_request, "GBA requires an unbound 32 KiB diagnostic", "request"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	ComputerMediaSnapshot snapshot;
+	auto error = snapshot.Prepare(path, size, size, clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	std::vector<std::uint8_t> bytes(size);
+	error = snapshot.Read(0, bytes.data(), bytes.size(), clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	auto* driver = dynamic_cast<MisterCartridgeDriver*>(active_driver_);
+	if (!driver) return {ErrorCode::unsupported_interface, "GBA driver is unavailable", "request"};
+	// The stock core's FS slot reads the HPS DDR at 0x300c0000.
+	// The MENU grant has been revoked by core activation. The short GBA
+	// grant is written back and revoked before the FPGA sees file end.
+	constexpr std::uint32_t rom_offset = 0x000c0000;
+	constexpr auto grant_bytes = kGbaDiagnosticBytes + 4096;
+	static_assert(rom_offset + grant_bytes <= generated::FesApplicationHpsDdrWindowBytes,
+		"GBA ROM must fit the reserved DDR window");
+	return driver->LoadGba(bytes, [&] {
+		return disk_window_->Access(rom_offset, grant_bytes, [&](unsigned char* memory) -> Error {
+			std::copy(bytes.begin(), bytes.end(), memory);
+			std::fill_n(memory + bytes.size(), grant_bytes - bytes.size(), 0);
+			return {};
+		});
+	}, deadline);
+}
+
+Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, const MediaDataQuery& binding)
+{
+	if (binding.game_id.empty())
+		return {ErrorCode::invalid_request, "Sega CD requires a bound library disc", "request"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	std::vector<std::uint8_t> bios;
+	std::unique_ptr<RawCdFile> media;
+	auto error = RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, size,
+		binding.base_media_id, clock_, deadline, &bios, &media);
+	if (!error.ok()) return error;
+	if (!media || !media->tracks().front().data || media->tracks().front().start != 0)
+		return {ErrorCode::invalid_request, "Sega CD requires a Mode 1 boot track at LBA zero", "request"};
+
+	const MediaDataIdentity id{active_package_->info().descriptor.core.id, binding.game_id, binding.base_media_id, 0};
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	error = MediaDataFile::Open(binding.data_root, id, &file);
+	if (error.ok()) error = file->Read(&record);
+	if (error.ok()) error = file->CheckWritable();
+	if (!error.ok()) return error;
+	if (record.revision == "absent") {
+		record.bytes.assign(kMegaCdBackupBytes, 0);
+		const std::uint8_t footer[] = {
+			'_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', 0, 0, 0, 0, 0x40,
+			0, 0x7d, 0, 0x7d, 0, 0x7d, 0, 0x7d, 0, 0, 0, 0, 0, 0, 0, 0,
+			'S', 'E', 'G', 'A', '_', 'C', 'D', '_', 'R', 'O', 'M', 0, 1, 0, 0, 0,
+			'R', 'A', 'M', '_', 'C', 'A', 'R', 'T', 'R', 'I', 'D', 'G', 'E', '_', '_', '_',
+		};
+		std::copy(std::begin(footer), std::end(footer), record.bytes.end() - sizeof(footer));
+	}
+	auto* driver = static_cast<MisterCartridgeDriver*>(active_driver_);
+	error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	if (error.ok()) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
 	}
 	return error;
 }
@@ -2718,7 +2819,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 					audio = true;
 		// Identity already proved the exact declared/live capability set.
 		const auto video_deadline = Deadline(clock_, timeouts_.video_ms);
-		const VideoResult video = admitted->profile_ == ProgrammingProfile::pce_mister ?
+		const VideoResult video = (admitted->profile_ == ProgrammingProfile::pce_mister ||
+			admitted->profile_ == ProgrammingProfile::megacd_mister || admitted->profile_ == ProgrammingProfile::gba_mister) ?
 			game_video_.BringUpMister(video_deadline) :
 			game_video_.BringUpSelected(*admitted->driver_, video_deadline, audio);
 		log_.Write({"load_core", admitted->opened_.descriptor.core.system,

@@ -11,6 +11,7 @@ namespace mister {
 namespace daemon {
 
 enum class Operation {
+	native_capture,
  configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,session_display,
 	status,
 	inspect_core,
@@ -53,6 +54,7 @@ enum class Operation {
 struct Request {
 	std::int64_t protocol = 2;
 	Operation operation = Operation::status;
+	NativeCaptureRequest capture;
 	std::string rbf;
 	std::string package_path;
 	std::string package_id;
@@ -120,7 +122,7 @@ Error ParseRequest(const std::string& line, Request* request);
 std::string EncodeResponse(std::int64_t protocol, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package = nullptr,
 	const CoreData* core_data = nullptr,const MenuFrameReply* menu_frame = nullptr,
-	const MediaDataInspection* media_data = nullptr);
+	const MediaDataInspection* media_data = nullptr, const NativeCaptureStatus* capture = nullptr);
 
 } // namespace daemon
 } // namespace mister
