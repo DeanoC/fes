@@ -1206,6 +1206,44 @@ module fes_sh4 #(
         end
     end
 
+    // These are candidate results. The sequencer still qualifies retirement
+    // and decides whether a load, ALU instruction, or MAC may write back.
+    always_ff @(posedge clk) begin
+        unique case (1'b1)
+            in_stage(stage, EXECUTE): begin
+                wb_value <= op == LDC ? a : value;
+                writeback_base <= pre ? effective_addr : a + (32'd1 << size);
+            end
+            in_stage(stage, INTEGER_RESULT): wb_value <= alu_result;
+            in_stage(stage, MAC_HIGH): begin
+                if (n == m)
+                    writeback_base <= offset;
+                else
+                    wb_value <= offset;
+            end
+            in_stage(stage, DATA_TRANSLATE): begin
+                if (qacr_register)
+                    wb_value <= {27'b0, qacr[data_addr[2]], 2'b0};
+                else if (mmu_register || ccn_status_register || ccr_register)
+                    wb_value <= ccr_register ? {16'b0, ic_index_mode, 6'b0, ic_enable, oc_index_mode,
+                                               1'b0, oc_ram_mode, 2'b0, p1_copyback,
+                                               direct_write_through, oc_enable} : local_read_value;
+            end
+            in_stage(stage, DATA_TLB_WAIT): if (mmu_response && mmu_array)
+                wb_value <= mmu_array_rdata;
+            in_stage(stage, DATA_WAIT): begin
+                if (data_wait_ubc) begin
+                    if (ubc_rvalid)
+                        wb_value <= size == BYTE ? {{24{ubc_rdata[7]}}, ubc_rdata[7:0]} :
+                                    size == WORD ? {{16{ubc_rdata[15]}}, ubc_rdata[15:0]} : ubc_rdata;
+                end else if ((data_wait_ic_array ? ic_array_complete : data_complete) &&
+                             (op == LOAD || op == MAC || (byte_access && data_wstrb == 0)))
+                    wb_value <= data_wait_ic_array ? ic_array_rdata : load_value;
+            end
+            default: ;
+        endcase
+    end
+
     always_ff @(posedge clk) begin
         retired <= 1'b0;
         if (core_reset) begin
@@ -1417,13 +1455,11 @@ module fes_sh4 #(
                     if (control && delayed)
                         delay_target <= taken ? target : pc_plus_four;
                     wb_gpr <= write_gpr || (op == LDC && control_reg == CR_BANK);
-                    wb_value <= op == LDC ? a : value;
                     wb_t <= write_t;
                     wb_t_value <= next_t;
                     wb_pr <= write_pr;
                     link_value <= pc_plus_four;
                     wb_base <= (op == STORE && pre) || (op == LOAD && post) || op == MAC;
-                    writeback_base <= pre ? effective_addr : a + (32'd1 << size);
                     mac_second <= 1'b0;
                     fp_second <= 1'b0;
                     if (op == LOAD || op == MAC || byte_access || ordinary_store || cache_maintenance || op == PREF) begin
@@ -1504,7 +1540,6 @@ module fes_sh4 #(
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
                 end
                 in_stage(stage, INTEGER_RESULT): begin
-                    wb_value <= alu_result;
                     wb_gpr <= alu_write;
                     wb_t <= alu_flag_mask[0];
                     wb_t_value <= alu_flag_value[0];
@@ -1529,12 +1564,8 @@ module fes_sh4 #(
                 end
                 in_stage(stage, MAC_HIGH): begin
                     mac_high_sum <= mac_addend_hi + mac_product_hi + {32'b0, mac_low_sum[32]};
-                    if (n == m)
-                        writeback_base <= offset;
-                    else begin
-                        wb_value <= offset;
+                    if (n != m)
                         wb_gpr <= 1'b1;
-                    end
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, DATA_TRANSLATE): begin
@@ -1561,13 +1592,9 @@ module fes_sh4 #(
                         if (ordinary_store)
                             qacr[data_addr[2]] <= data_wdata[4:2];
                         wb_gpr <= op == LOAD && load_gpr;
-                        wb_value <= {27'b0, qacr[data_addr[2]], 2'b0};
                         stage <= access_commit_stage;
                     end else if (mmu_register || ccn_status_register || ccr_register) begin
                         wb_gpr <= op == LOAD && load_gpr;
-                        wb_value <= ccr_register ? {16'b0, ic_index_mode, 6'b0, ic_enable, oc_index_mode,
-                                                     1'b0, oc_ram_mode, 2'b0, p1_copyback,
-                                                     direct_write_through, oc_enable} : local_read_value;
                         if (ccn_status_register && is_store) begin
                             case (mmu_register_index)
                                 8: tra <= data_wdata[9:2];
@@ -1601,7 +1628,6 @@ module fes_sh4 #(
                             stage <= stage_code(COMMIT);
                     end else if (mmu_array) begin
                         wb_gpr <= op == LOAD && load_gpr;
-                        wb_value <= mmu_array_rdata;
                         stage <= stage_code(COMMIT);
                     end else if (sq_region) begin
                         sq_line_addr <= mmu_pa[28:5];
@@ -1643,14 +1669,11 @@ module fes_sh4 #(
                 in_stage(stage, DATA_WAIT): if (data_wait_ubc) begin
                     if (ubc_rvalid) begin
                         wb_gpr <= op == LOAD && load_gpr;
-                        wb_value <= size == BYTE ? {{24{ubc_rdata[7]}}, ubc_rdata[7:0]} :
-                                    size == WORD ? {{16{ubc_rdata[15]}}, ubc_rdata[15:0]} : ubc_rdata;
                         stage <= stage_code(COMMIT);
                     end
                 end else if (data_wait_ic_array ? ic_array_complete : data_complete) begin
                     if (op == LOAD || op == MAC || (byte_access && data_wstrb == 0)) begin
                         wb_gpr <= op == LOAD && load_gpr;
-                        wb_value <= data_wait_ic_array ? ic_array_rdata : load_value;
                     end
                     stage <= fp_mem && fp_pair && !fp_second ? stage_code(FP_SECOND) :
                              op == MAC ? stage_code(MAC_READ) : byte_access && data_wstrb == 0 ? stage_code(BYTE_MODIFY) : access_commit_stage;
