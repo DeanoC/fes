@@ -13,7 +13,7 @@ module pcp5_fp (
     input logic [31:0] instruction_offset, data_offset,
     input logic [15:0] code_selector, data_selector,
     input logic issue, register_issue,
-    output logic supported, ready, busy, status_ready, error_pending, waits_for_error,
+    output logic supported, ready, busy, error_pending, waits_for_error,
     output logic [3:0] mem_be,
     output logic [2:0] mem_extra_words,
     output logic mem_store, mem_env, mem_load_env,
@@ -279,7 +279,6 @@ module pcp5_fp (
     assign lhs = to_i ? argi : arg0;
     assign rhs = to_i ? arg0 : argi;
     assign busy = count != 0;
-    assign status_ready = !busy && !trig_active;
     assign retire = busy && done[head];
     wire pending_error = |(sticky[5:0] & unmasked);
     assign error_pending = pending_error;

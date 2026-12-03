@@ -83,7 +83,7 @@ module pcp5_exec (
     logic [31:0] base_value, index_value;
     wire [31:0] addr = displacement + (no_base ? 32'd0 : base_value)
                       + (has_sib && sib[5:3] != 4 ? index_value << sib[7:6] : 32'd0);
-    logic uv_stopped, uv_mem_valid, uv_mem_write, supported, ready, status_ready, fp_write;
+    logic uv_stopped, uv_mem_valid, uv_mem_write, supported, ready, fp_write;
     logic [31:0] uv_addr, uv_data, fp_data;
     logic [47:0] fp_upper_data;
     logic [3:0] uv_be, fp_be;
@@ -126,8 +126,7 @@ module pcp5_exec (
     logic fp_fault, fp_retired;
     logic [31:0] fp_retired_pc;
     wire complete_fp = fp_head && (wide_operand_active || insn_count >= {1'b0,length});
-    wire fp_exec_allowed = !scalar_active && !reset && !redirect_valid && !uv_stopped && !fp_fault;
-    wire fp_boundary = complete_fp && fp_exec_allowed;
+    wire fp_boundary = complete_fp && !reset && !redirect_valid && !uv_stopped && !fp_fault;
     // WAIT tests MP and TS. ESC instructions test EM or TS.
     assign fp_unavailable = fp_boundary && !wide_operand_active &&
                             (is_wait ? fp_cr0[3] && fp_cr0[1] : fp_cr0[3] || fp_cr0[2]);
@@ -139,10 +138,9 @@ module pcp5_exec (
     wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
     wire fp_mem_success = fp_mem_valid && mem_ready && !mem_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
-    // FNSTSW AX needs two bytes and drained x87 state. Decode it directly
-    // from the live or captured ESC bytes, without the general operand path.
-    wire store_ax = fp_exec_allowed && status_ready && format_opcode == 8'hdf && format_modrm == 8'he0 &&
-                    (wide_operand_active || (insn_count >= 2 && !(fp_cr0[3] || fp_cr0[2])));
+    // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
+    // x87 unit drains older status updates before accepting FNSTSW AX.
+    wire store_ax = fp_request && opcode == 8'hdf && modrm == 8'he0;
     assign stopped = uv_stopped || fp_fault || (fp_active && !supported && !fp_busy);
     assign stop_reason = uv_stopped ? uv_reason : fp_fault ? 2'd2 : stopped ? 2'd1 : 2'd0;
 
@@ -199,8 +197,9 @@ module pcp5_exec (
     end
 
     pcp5_uv integer_pipes (
-        .clk, .reset, .pair_enable, .scalar_gpr_we, .scalar_flags_we, .scalar_gpr_addr, .scalar_gpr_data,
-        .x87_ax_we(store_ax), .x87_ax_data(fp_status),
+        .clk, .reset, .pair_enable, .scalar_gpr_we(scalar_gpr_we || store_ax), .scalar_flags_we,
+        .scalar_gpr_addr(store_ax ? 3'd0 : scalar_gpr_addr),
+        .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
         .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
         .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
         .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
@@ -218,7 +217,7 @@ module pcp5_exec (
         .register_issue(fp_request && !has_operand),
         .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
         .code_selector(fp_cs),.data_selector(fp_operand_selector),
-        .supported, .ready, .busy(fp_busy), .status_ready, .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
+        .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
         .mem_env(fp_env), .mem_load_env(fp_load_env), .operand_span(fp_operand_span),
         .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
