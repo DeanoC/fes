@@ -41,13 +41,13 @@ At `e909c70714`, the VGA bridge sends a 32-bit aligned write as one request. Byt
 
 The machine simulator delivers the locked FreeDOS disk through the managed mailbox and executes the original system BIOS, VGA option ROM, MBR, FAT16 partition loader and kernel on the lean AT motherboard. Its independent Pentium oracle matched 4,512,754 instructions through kernel relocation, including all 68,386 bytes of `KERNEL.SYS` in guest RAM. The VGA differential probe separately compares all 256 KiB of physical planes with Bochs and checks the write-protected option ROM signature. [Inputs and boot checkpoints](../../../../docs/validation/2026-12-02-pcp5-boot-reference/summary.md)
 
-The whole-board simulator defaults to the 61.437908 MHz bring-up clock. The locked disk reached the FreeCOM 0.86 `C:\>` prompt at 161,987,136 machine clocks with zero video underflows. An in-place memory XCHG repair then let the board accept and echo keyboard input. Original Quake 1.06 reaches `timedemo demo1` in two paged DPMI configurations. The sound-on CWSDPR0 run renders the original game with active Sound Blaster DMA. The muted stock CWSDPMI run reaches gameplay from CPL 3. [FreeDOS prompt record](../../../../docs/validation/2026-12-02-pcp5-boot-reference/summary.md) · [Quake runs](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md)
+The whole-board simulator defaults to the 61.437908 MHz bring-up clock. The locked disk reached the FreeCOM 0.86 `C:\>` prompt at 161,987,136 machine clocks with zero video underflows. An in-place memory XCHG repair then let the board accept and echo keyboard input. Original Quake 1.06 completed all 969 frames of `timedemo demo1` through CWSDPR0 in 168.3 seconds, scoring 5.8 FPS with verified Sound Blaster audio. The strict runner stopped on protected-mode `PUSHAD` after Quake wrote the score. The muted stock CWSDPMI run reached gate 721 from CPL 3 before its ten-hour host timeout. [FreeDOS prompt record](../../../../docs/validation/2026-12-02-pcp5-boot-reference/summary.md) · [Quake runs](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md)
 
 ## Remaining game milestones
 
-1. Complete all 969 frames of the original sound-on demo1 at 61.437908 MHz. Check the DOS score against the board clocks, framebuffer activity and digital sound. [Benchmark checks](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md)
+1. Complete protected-mode DPMI teardown after the score and verify Quake's return to FreeDOS. [Post-score stop](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#full-p5-timedemo)
 2. Fit and seal the executable board at 61.437908 MHz under the normal DE25 timing gates. Run two fresh audible demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
-3. After the first complete timedemo, compare routed clock and whole-demo cycles when selecting the integer pairing and cache configuration. The explicit `--clock performance` profile targets 111.904762 MHz.
+3. Use the complete demo as the cycle baseline when selecting the integer pairing, cache configuration and faster clock. The `--clock performance` profile targets 111.904762 MHz.
 
 ## What the shell costs
 
