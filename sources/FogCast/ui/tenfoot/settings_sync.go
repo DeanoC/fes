@@ -173,7 +173,14 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	current := gen == a.settingsGen && seq == a.settingsPatchSeq
+	resumePending := a.settingsPendingResumeSeq > 0 && seq >= a.settingsPendingResumeSeq
 	if err != nil {
+		if resumePending {
+			a.settingsPendingResumeSeq = 0
+			if a.room != nil && !a.settingsOpen {
+				a.room.Resume()
+			}
+		}
 		if !current {
 			return
 		}
@@ -210,6 +217,15 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 			a.settingsLoading = false
 			a.refreshSettingsDraftsFromAppliedLocked(prev, seq)
 		}
+		if scanAfter {
+			a.consumePatchScanOrStartLocked(prevScanGen)
+		}
+	}
+	if resumePending {
+		a.settingsPendingResumeSeq = 0
+		if a.room != nil && !a.settingsOpen {
+			a.room.Resume()
+		}
 	}
 	if !current {
 		return
@@ -217,9 +233,6 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 	a.applyHostSettingsLocked(settings)
 	a.settingsBusy = false
 	a.settingsStatus = ""
-	if scanAfter {
-		a.consumePatchScanOrStartLocked(prevScanGen)
-	}
 }
 
 func (a *App) applyAttractIdleFromSettingsLocked(seconds int) {

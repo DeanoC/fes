@@ -272,8 +272,9 @@ type App struct {
 	settingsTargetsDirty   bool
 	settingsDraftLibraries  []hostclient.LibraryRoot
 	settingsLibrariesDirty  bool
-	settingsFoldersFromRoom bool
-	settingsFoldersChanged  bool
+	settingsFoldersFromRoom  bool
+	settingsFoldersChanged   bool
+	settingsPendingResumeSeq int
 	settingsSuggestions     []hostclient.LibraryFolderSuggestion
 	settingsScan            hostclient.LibraryScanStatus
 	settingsScanInFlight    bool

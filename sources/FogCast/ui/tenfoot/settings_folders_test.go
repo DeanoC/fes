@@ -542,3 +542,95 @@ func TestSettingsFoldersConsumesScanProducedByPatch(t *testing.T) {
 		t.Fatalf("scanStarts = %d, want 0 when PATCH already completed generation 2", starts)
 	}
 }
+
+func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 12},
+		},
+	}
+	patchStarted := make(chan struct{})
+	releasePatch := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch {
+			close(patchStarted)
+			<-releasePatch
+			fh.mu.Lock()
+			fh.scan = hostclient.LibraryScanStatus{
+				Generation: 2,
+				Running:    false,
+				Roots: []hostclient.LibraryScanRoot{
+					{System: "spectrum", State: "done", Games: 12},
+				},
+			}
+			fh.mu.Unlock()
+		}
+		fh.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	dir := t.TempDir()
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRooms(true)
+	app.SetHomeRoom(installedCoresHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.SetFirstRun(true)
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+
+	waitRoom(t, app, "example.welcome")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "Folders suggestion loaded", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 1 folder")
+	})
+
+	app.HandleCommand(CmdRight, time.Now())
+	waitFor(t, app, "Choose folders focused", func(s Snapshot) bool {
+		return s.Room.Destination.LauncherAction == "games_folders"
+	})
+	app.HandleCommand(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if !s.Settings.Open || s.Settings.Title != "Games folders" {
+			return false
+		}
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
+				return true
+			}
+		}
+		return false
+	})
+
+	for i := 0; i < 32; i++ {
+		snap := app.Snapshot()
+		if snap.Settings.Open && snap.Settings.Index >= 0 && snap.Settings.Rows[snap.Settings.Index].ID == "family-folder:spectrum" {
+			break
+		}
+		app.HandleCommand(CmdDown, time.Now())
+	}
+	app.HandleCommand(CmdSelect, time.Now())
+	<-patchStarted
+
+	// Close Settings while PATCH is still in flight; room must stay un-resumed
+	// until the PATCH commits, then resume and load the newly saved root.
+	app.HandleCommand(CmdBack, time.Now())
+	if s := app.Snapshot(); s.Settings.Open {
+		t.Fatal("Settings did not close on Back")
+	}
+	if roomTextHas(app.Snapshot(), "/media/fat/games/Spectrum") {
+		t.Fatal("setup-folders showed saved root before PATCH finished")
+	}
+
+	close(releasePatch)
+	waitFor(t, app, "setup-folders resumed after PATCH commit", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
+	})
+}
