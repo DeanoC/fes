@@ -834,3 +834,115 @@ func TestSettingsFoldersDefersRoomResumeUntilInFlightRescanStarts(t *testing.T) 
 		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" && roomTextHas(s, "15 games")
 	})
 }
+
+func TestSettingsFoldersIgnoresStaleInitialScanStatus(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+			},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
+		nextScan: &hostclient.LibraryScanStatus{
+			Generation: 2,
+			Running:    true,
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "spectrum", State: "scanning", Checked: 7},
+			},
+		},
+	}
+
+	initialGetEntered := make(chan struct{})
+	releaseInitialGet := make(chan struct{})
+	initialGetDone := make(chan struct{})
+	var getMu sync.Mutex
+	getCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/scan" && r.Method == http.MethodGet {
+			getMu.Lock()
+			getCalls++
+			first := getCalls == 1
+			getMu.Unlock()
+			if first {
+				close(initialGetEntered)
+				<-releaseInitialGet
+				defer close(initialGetDone)
+				_ = json.NewEncoder(w).Encode(hostclient.LibraryScanStatus{
+					Generation: 1,
+					Running:    false,
+				})
+				return
+			}
+		}
+		fh.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && !s.Settings.Loading && s.Settings.LibraryCount == 1
+	})
+
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+	<-initialGetEntered
+
+	focusSettingsRow(t, app, "rescan-folders", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "rescan-folders" && r.Value == "Scanning…" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Release the delayed generation-1 GET while generation 2 is running.
+	close(releaseInitialGet)
+	<-initialGetDone
+	time.Sleep(30 * time.Millisecond)
+
+	if row := settingsRowByID(t, app, "rescan-folders"); row.Value != "Scanning…" {
+		t.Fatalf("stale initial scan response overwrote rescan row: %#v, want Scanning…", row)
+	}
+	app.mu.Lock()
+	gen := app.settingsScan.Generation
+	running := app.settingsScan.Running
+	app.mu.Unlock()
+	if gen != 2 || !running {
+		t.Fatalf("app.settingsScan = {Gen:%d Running:%v}, want Gen:2 Running:true", gen, running)
+	}
+
+	fh.mu.Lock()
+	fh.scan = hostclient.LibraryScanStatus{
+		Generation: 2,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Checked: 19, Games: 19},
+		},
+	}
+	fh.mu.Unlock()
+
+	now = time.Now().Add(settingsScanPollInterval + 50*time.Millisecond)
+	app.Tick(now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		var spectrumOK, rescanOK bool
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "19 games") {
+				spectrumOK = true
+			}
+			if r.ID == "rescan-folders" && r.Value == "Scan now" {
+				rescanOK = true
+			}
+		}
+		return spectrumOK && rescanOK
+	})
+}

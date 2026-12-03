@@ -44,6 +44,7 @@ local suggestions_by_sys = {}
 local skipped = {}
 local scan = { running = false, roots = {}, by_system = {} }
 local resume_scan_gen = nil
+local refresh_seq = 0
 
 local function plural(n, singular, plural_word)
   if n == 1 then return "1 " .. singular end
@@ -173,7 +174,10 @@ local function apply_state(state)
 end
 
 local function refresh_state()
+  refresh_seq = refresh_seq + 1
+  local seq = refresh_seq
   library.folders_state(function(state, err)
+    if seq ~= refresh_seq then return end
     if err then
       -- Older or paired hosts may not serve folders_state; keep Continue focused.
       err_note = err
@@ -199,6 +203,7 @@ end
 start_scan_flow = function(save_first)
   if busy then return end
   busy = true
+  refresh_seq = refresh_seq + 1
   err_note = ""
   local function finish_scan_status(sc)
     scan = sc or { running = true, roots = {}, by_system = {} }

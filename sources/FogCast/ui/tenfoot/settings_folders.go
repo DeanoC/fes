@@ -315,6 +315,16 @@ func isFolderOptionalHTTPMissing(err error) bool {
 	}
 }
 
+func shouldApplySettingsScan(cur, next hostclient.LibraryScanStatus) bool {
+	if next.Generation < cur.Generation {
+		return false
+	}
+	if next.Generation == cur.Generation && cur.Generation > 0 && !cur.Running && next.Running {
+		return false
+	}
+	return true
+}
+
 func (a *App) fetchSettingsFoldersExtrasLocked() {
 	if !a.settingsOpen || !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
 		return
@@ -339,11 +349,22 @@ func (a *App) fetchSettingsFoldersExtrasLocked() {
 			a.settingsSuggestions = nil
 		}
 		if scanErr == nil {
-			a.settingsScan = scan
-			if scan.Running {
-				a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+			if !a.settingsScanInFlight && shouldApplySettingsScan(a.settingsScan, scan) {
+				wasRunning := a.settingsScan.Running
+				a.settingsScan = scan
+				if scan.Running {
+					a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+				} else if wasRunning {
+					if a.settingsScanQueued {
+						a.settingsScanQueued = false
+						a.startSettingsScanLocked()
+					} else {
+						a.settingsFoldersChanged = true
+						a.reloadLocked()
+					}
+				}
 			}
-		} else if isFolderOptionalHTTPMissing(scanErr) {
+		} else if isFolderOptionalHTTPMissing(scanErr) && !a.settingsScanInFlight && !a.settingsScan.Running && a.settingsScan.Generation == 0 {
 			a.settingsScan = hostclient.LibraryScanStatus{}
 		}
 	}()
@@ -386,7 +407,7 @@ func (a *App) consumePatchScanOrStartLocked(prevGen int64) {
 			a.settingsScanInFlight = false
 		}
 		if err == nil {
-			if status.Generation >= a.settingsScan.Generation {
+			if shouldApplySettingsScan(a.settingsScan, status) {
 				a.settingsScan = status
 			}
 			if a.settingsOpen && gen == a.settingsGen {
@@ -452,12 +473,14 @@ func (a *App) startSettingsScanLocked() {
 			a.flushPendingScanResumeLocked()
 			return
 		}
-		a.settingsScan = status
+		if shouldApplySettingsScan(a.settingsScan, status) {
+			a.settingsScan = status
+		}
 		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
 		if a.settingsOpen && gen == a.settingsGen {
 			a.settingsFoldersChanged = true
 		}
-		if !status.Running {
+		if !a.settingsScan.Running {
 			if a.settingsScanQueued {
 				a.settingsScanQueued = false
 				a.startSettingsScanLocked()
@@ -470,7 +493,7 @@ func (a *App) startSettingsScanLocked() {
 			a.flushPendingScanResumeLocked()
 			return
 		}
-		if prevGen > 0 && status.Generation == prevGen {
+		if prevGen > 0 && a.settingsScan.Generation == prevGen {
 			a.settingsScanQueued = true
 		}
 		a.flushPendingScanResumeLocked()
@@ -509,11 +532,11 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 			return
 		}
 		wasRunning := a.settingsScan.Running
-		if status.Generation >= a.settingsScan.Generation {
+		if shouldApplySettingsScan(a.settingsScan, status) {
 			a.settingsScan = status
 		}
 		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-		if !status.Running {
+		if !a.settingsScan.Running {
 			if a.settingsScanQueued {
 				a.settingsScanQueued = false
 				a.startSettingsScanLocked()
