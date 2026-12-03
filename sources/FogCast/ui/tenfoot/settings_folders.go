@@ -251,7 +251,7 @@ func (a *App) handleSettingsFamilyFolderRowLocked(cmd Command, sys string) {
 		a.settingsLibrariesDirty = true
 		a.settingsFoldersChanged = true
 		libs := cloneLibraryRoots(a.settingsDraftLibraries)
-		a.patchSettingsLocked(hostclient.LibrarySettingsPatch{Libraries: &libs})
+		a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libs})
 	}
 }
 
@@ -432,7 +432,7 @@ func (a *App) consumePatchScanOrStartLocked(prevStamp string) {
 				a.flushPendingScanResumeLocked()
 				return
 			}
-			if curStamp := settingsScanStamp(status); curStamp != "" && curStamp != prevStamp {
+			if curStamp := settingsScanStamp(status); (curStamp != "" && curStamp != prevStamp) || len(a.hostSettings.Libraries) == 0 {
 				a.settingsScanQueued = false
 				a.reloadLocked()
 				a.flushPendingScanResumeLocked()

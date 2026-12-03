@@ -181,10 +181,26 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 	})
 
 	// Clear ZX81 root with X (CmdSortCycle).
+	fh.mu.Lock()
+	fh.nextScan = &hostclient.LibraryScanStatus{
+		Generation: 2,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Checked: 60, Games: 18, Unrecognised: 3},
+		},
+	}
+	fh.mu.Unlock()
 	focusSettingsRow(t, app, "family-folder:zx81", now)
 	app.HandleCommand(CmdSortCycle, now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
+			return false
+		}
+		app.mu.Lock()
+		scanGen := app.settingsScan.Generation
+		inFlight := app.settingsScanInFlight
+		app.mu.Unlock()
+		if scanGen != 2 || inFlight {
 			return false
 		}
 		for _, r := range s.Settings.Rows {
@@ -199,7 +215,7 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 	fh.mu.Lock()
 	startsBefore := fh.scanStarts
 	fh.nextScan = &hostclient.LibraryScanStatus{
-		Generation: 2,
+		Generation: 3,
 		Running:    false,
 		Roots: []hostclient.LibraryScanRoot{
 			{System: "spectrum", State: "done", Checked: 60, Games: 18, Unrecognised: 3},
@@ -226,7 +242,7 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 	// Configure PC / XT manually via OSK, including an offline root scan result.
 	fh.mu.Lock()
 	fh.nextScan = &hostclient.LibraryScanStatus{
-		Generation: 3,
+		Generation: 4,
 		Running:    false,
 		Roots: []hostclient.LibraryScanRoot{
 			{System: "pcxt", State: "offline", Offline: true, Reason: "drive disconnected"},
@@ -1297,4 +1313,94 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" &&
 			roomTextHas(s, "Scan results") && roomTextHas(s, "23 games")
 	})
+}
+
+func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "zx81-1", System: "zx81", Root: "/media/fat/games/ZX81"},
+				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+			},
+		},
+		scan: hostclient.LibraryScanStatus{
+			Generation: 1,
+			Running:    false,
+			Error:      "zx81 drive offline",
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "zx81", State: "offline", Offline: true, Reason: "zx81 drive offline"},
+				{System: "spectrum", State: "done", Checked: 5, Games: 5},
+			},
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch {
+			fh.mu.Lock()
+			fh.scan = hostclient.LibraryScanStatus{
+				Generation: 2,
+				Running:    false,
+				Roots: []hostclient.LibraryScanRoot{
+					{System: "spectrum", State: "done", Checked: 12, Games: 12},
+				},
+			}
+			fh.mu.Unlock()
+		}
+		fh.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && !s.Settings.Loading && s.Settings.LibraryCount == 2
+	})
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		var specOK, rescanErr bool
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "5 games") {
+				specOK = true
+			}
+			if r.ID == "rescan-folders" && r.Value == "Last scan: zx81 drive offline" {
+				rescanErr = true
+			}
+		}
+		return specOK && rescanErr
+	})
+
+	focusSettingsRow(t, app, "family-folder:zx81", now)
+	app.HandleCommand(CmdSortCycle, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
+		var zx81Cleared, specUpdated, rescanCleared bool
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:zx81" && r.Value == "Not set · A choose" {
+				zx81Cleared = true
+			}
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "12 games") {
+				specUpdated = true
+			}
+			if r.ID == "rescan-folders" && r.Value == "Scan now" {
+				rescanCleared = true
+			}
+		}
+		return zx81Cleared && specUpdated && rescanCleared
+	})
+
+	fh.mu.Lock()
+	starts := fh.scanStarts
+	fh.mu.Unlock()
+	if starts != 0 {
+		t.Fatalf("scanStarts = %d, want 0 when reusing synchronous PATCH scan after clear", starts)
+	}
 }
