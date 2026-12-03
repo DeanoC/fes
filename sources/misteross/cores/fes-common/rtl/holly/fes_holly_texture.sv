@@ -66,10 +66,13 @@ module fes_holly_texture (
     logic [31:0] expanded_texel;
     logic [31:0] left_texel, row0, filter_a, filter_b, face;
     logic first_row_pending;
-    logic point_advance, point_issue, point_request, point_response, point_product, point_dequeue;
+    logic point_advance, point_enqueue, point_issue, point_request, point_response, point_product, point_dequeue;
     logic [2:0] point_in_flight;
     logic [22:1] point_address;
     logic point_address_valid, point_address_zero;
+    logic [22:1] point_requests [2];
+    logic [1:0] point_request_zero, point_request_count;
+    logic point_request_write, point_request_read;
     logic [1:0] point_issue_slot, point_response_slot, point_write_slot, point_read_slot;
     logic [3:0] point_zero;
     logic [31:0] point_colors [4];
@@ -353,9 +356,12 @@ module fes_holly_texture (
     logic [19:0] point_index, point_morton;
     wire [9:0] point_major = width_log > height_log ? point_u : point_v;
 
-    assign point_request = point_address_valid && point_in_flight < 4;
+    // Cache-ready depends on same-cycle VRAM snoops. Stop that path at an
+    // address queue, so the perspective pipeline sees only registered space.
+    assign point_request = point_request_count != 0 && point_in_flight < 4;
     assign point_issue = point_mode && point_request && cache_ready;
-    assign point_advance = !point_address_valid || point_issue;
+    assign point_advance = !point_address_valid || !point_request_count[1];
+    assign point_enqueue = point_mode && point_address_valid && !point_request_count[1];
     assign stream_advance = point_mode ? point_advance : bilinear_stream && (!bilinear_valid[4] || filter_accept);
     assign perspective_dividing = full_dividing || (stream_advance && ((|point_valid[6:0]) ||
                                   (bilinear_stream && (point_valid[7] || bilinear_valid[0]))));
@@ -387,6 +393,26 @@ module fes_holly_texture (
         point_index <= linear_texture ? ((20'(point_v) << width_log) | 20'(point_u)) :
                        point_morton | (20'(point_major) >> minor_log << {minor_log, 1'b0});
         point_address <= {material[19:0], 2'b0} + {2'b0, point_index};
+    end
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            point_request_count <= 0;
+            point_request_write <= 0;
+            point_request_read <= 0;
+        end else begin
+            if (point_enqueue) begin
+                point_requests[point_request_write] <= point_address;
+                point_request_zero[point_request_write] <= point_address_zero;
+                point_request_write <= !point_request_write;
+            end
+            if (point_issue)
+                point_request_read <= !point_request_read;
+            case ({point_enqueue, point_issue})
+                2'b10: point_request_count <= point_request_count + 1'b1;
+                2'b01: point_request_count <= point_request_count - 1'b1;
+                default: ;
+            endcase
+        end
     end
     for (genvar step = 0; step < 7; ++step) begin : point_digit
         always_ff @(posedge clk) if (stream_advance) begin
@@ -453,7 +479,7 @@ module fes_holly_texture (
         end else begin
             point_product <= point_response;
             if (point_issue) begin
-                point_zero[point_issue_slot] <= point_address_zero;
+                point_zero[point_issue_slot] <= point_request_zero[point_request_read];
                 point_issue_slot <= point_issue_slot + 1'b1;
             end
             if (point_response) point_response_slot <= point_response_slot + 1'b1;
@@ -506,7 +532,7 @@ module fes_holly_texture (
     fes_holly_texture_cache cache (
         .clk, .reset, .invalidate_all, .write_valid, .write_word, .write_span,
         .request_valid(point_mode ? point_request : address_valid[2] && sample_state == FETCH),
-        .request_ready(cache_ready), .request_address(point_mode ? point_address : word_address),
+        .request_ready(cache_ready), .request_address(point_mode ? point_requests[point_request_read] : word_address),
         .request_quad(!point_mode && quad_mode), .request_adjacent(quad_offsets),
         .response_valid(texel_valid), .response_data(texel), .response_adjacent(adjacent_texels),
         .read_valid, .read_ready, .read_address, .read_data

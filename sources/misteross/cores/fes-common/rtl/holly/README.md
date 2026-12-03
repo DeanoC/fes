@@ -68,8 +68,9 @@ shading and source-alpha blending. The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. Registered normalization and
 DSP stages prepare successive fragments in parallel. For point samples with
 constant shade, a seven-stage radix-four U/V pipeline preserves the exact
-texel coordinate, including negative values. It streams addresses into the
-cache and reserves output slots before issuing reads. A 16-entry raster
+texel coordinate, including negative values. A two-entry address queue
+keeps cache and VRAM snoop backpressure out of the divider's enable path.
+The sampler reserves output slots before issuing reads. A 16-entry raster
 queue keeps tile positions in order while samples are in flight. For
 constant-shade bilinear samples, two more radix-four stages deliver the full
 signed Q14 coordinates. Before handing the sample to the cache sequencer,
