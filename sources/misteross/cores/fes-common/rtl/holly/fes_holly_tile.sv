@@ -12,7 +12,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
     input  logic [31:0]        cmd_depth,
-    input  logic               cmd_depth_equal, cmd_blend,
+    input  logic               cmd_depth_equal, cmd_blend, cmd_keep_depth,
     input  logic [31:0]        cmd_argb,
     input  logic signed [31:0] cmd_dx, cmd_dy,
     output logic               pixel_valid,
@@ -31,7 +31,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
     logic [9:0] address;
 
     logic [31:0] base_depth;
-    logic depth_equal;
+    logic depth_equal, keep_depth;
     logic signed [31:0] dx, dy;
     (* multstyle = "dsp" *) logic signed [37:0] x_offset, y_offset;
     logic signed [38:0] depth_sum;
@@ -60,7 +60,10 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
                         (depth_equal && fragment_depth == pixel_depth);
     assign write_enable = !reset && (fast_write || state == CLEAR || state == BLEND_WRITE ||
                                      (state == DEPTH_TEST && depth_pass && !blend));
-    assign write_data = {(fast_pending ? (fast_visibility ? base_depth : pixel_depth) : state == CLEAR ? base_depth : fragment_depth), write_color};
+    wire [31:0] write_depth = fast_pending ? (fast_visibility ? base_depth : pixel_depth) :
+                              state == CLEAR ? base_depth :
+                              keep_depth ? pixel_depth : fragment_depth;
+    assign write_data = {write_depth, write_color};
 
     always_ff @(posedge clk) begin
         fast_pending <= !reset && accepted && fast_cmd;
@@ -150,6 +153,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
                     address <= cmd_op == CLEAR_TILE ? 10'b0 : {cmd_y, cmd_x};
                     base_depth <= cmd_depth;
                     depth_equal <= cmd_depth_equal;
+                    keep_depth <= cmd_keep_depth;
                     dx <= cmd_dx;
                     dy <= cmd_dy;
                     case (cmd_op)

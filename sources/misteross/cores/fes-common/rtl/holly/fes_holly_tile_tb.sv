@@ -15,7 +15,7 @@ module fes_holly_tile_tb;
     logic cmd_blend = 0;
     logic [31:0] cmd_argb = '0;
     logic [27:0] unused_tag_data;
-    fes_holly_tile dut (.visibility(1'b0), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .*);
+    fes_holly_tile dut (.visibility(1'b0), .cmd_keep_depth(1'b0), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .*);
 
     task automatic command(
         input logic [1:0] op,

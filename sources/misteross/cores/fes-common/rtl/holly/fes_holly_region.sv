@@ -12,7 +12,7 @@ module fes_holly_region (
     input logic [31:0] rdata,
     output logic clear_tile, draw, write_tile, done, fault,
     output logic [31:0] clear_argb, clear_depth,
-    output logic visibility, resolve,
+    output logic visibility, resolve, sorted_translucent,
     output logic [26:0] primitive_tag,
     input logic raster_idle,
     output logic tag_read,
@@ -118,6 +118,7 @@ module fes_holly_region (
     assign resolve = state == DRAW && list_word == 1 && resolving;
     assign clear_tile = state == CLEAR;
     assign draw = state == DRAW || bg;
+    assign sorted_translucent = state == DRAW && drawing_sorted;
     assign write_tile = state == WRITEOUT;
     assign done = state == FINISH;
     assign fault = state == FAILED;
