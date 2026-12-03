@@ -178,5 +178,25 @@
     "routed_revision": "799a6232eb",
     "difference": "A later x87-only operand range check changes the compiled RTL. Its routed timing and area belong to its own revision.",
     "measurement": "../../../sources/misteross/boards/de25nano/pcp5/measurements/boot-799a6232-bringup-seed2.json"
+  },
+  "observed_game_startup": {
+    "game_output": [
+      "BOOT-TRACE 281018368 retired=31927133 00a7:00044d6d Locked 13 Mb data",
+      "BOOT-TRACE 1807745024 retired=148788277 04b3:000097cf malloc'd: 14528512",
+      "BOOT-TRACE 1841299456 retired=154068507 04b3:00003bf3 Added packfile c:/marks/quakes/id1/pak0.pak (339 files)",
+      "BOOT-TRACE 1845493760 retired=154668094 04b3:000057db Playing shareware version."
+    ],
+    "context": "QUAKE-CONTEXT cs=00a7 cr0=e0000011 cr3=0007e000 cr4=00000000",
+    "events": [
+      "QUAKE-ANCHOR message 1921318892 0",
+      "QUAKE-ANCHOR message 2165386057 3434",
+      "QUAKE-ANCHOR message 2166481951 3838",
+      "QUAKE-ANCHOR message 2166713537 597",
+      "QUAKE-ANCHOR gate 2166727056 0",
+      "QUAKE-ANCHOR message 2166729465 0"
+    ],
+    "prefix_sha256": "ab0603011aad39558135cc9ce65334d1d53e27176caeb3c5a609359361d41831",
+    "completed_gate_message_pairs": 1,
+    "full_score": null
   }
 }
