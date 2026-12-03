@@ -22,6 +22,8 @@ module fes_sh4_icache (
     input  logic        cacheable,
     output logic        instruction_valid,
     output logic [15:0] instruction,
+    output logic [3:0]  a_register,
+    output logic        a_from_gbr,
     input  logic        consume,
     output logic        read_valid,
     output logic [31:0] read_addr,
@@ -52,6 +54,23 @@ module fes_sh4_icache (
     logic [15:0] invalidate_bank, invalidate_line;
     logic [2:0] fill_word;
     logic start_lookup, start_ram_read, fill, last_fill;
+
+    // Static operand selection can run on both halfwords before choosing
+    // the instruction lane. The CPU still resolves the live register bank.
+    function automatic logic [4:0] operand_a(input logic [15:0] opcode);
+        casez (opcode)
+            16'hf??6, 16'hf??8, 16'hf??9, 16'h6??0, 16'h6??1, 16'h6??2,
+            16'h6??4, 16'h6??5, 16'h6??6, 16'h0??c, 16'h0??d, 16'h0??e,
+            16'h5???, 16'h80??, 16'h81??, 16'h84??, 16'h85??:
+                return {1'b0, opcode[7:4]};
+            16'h88??, 16'hc8??, 16'hc9??, 16'hca??, 16'hcb??:
+                return 5'b0;
+            16'hcc??, 16'hcd??, 16'hce??, 16'hcf??, 16'hc0??, 16'hc1??,
+            16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??:
+                return {1'b1, opcode[11:8]};
+            default: return {1'b0, opcode[11:8]};
+        endcase
+    endfunction
 
     assign start_lookup = state == LOOKUP && !array_request && lookup && !lookup_pc[0];
     assign array_ready = state == LOOKUP && !flush;
@@ -97,10 +116,13 @@ module fes_sh4_icache (
         // The request PC is fixed during CHECK and REPLY. Select the opcode
         // lane on the existing capture edge so the next CPU decode does
         // not see a word-to-opcode mux. Only PRESENT publishes this value.
-        if (state == CHECK)
+        if (state == CHECK) begin
             instruction <= pc[1] ? word_q[31:16] : word_q[15:0];
-        else if (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2]))
+            {a_from_gbr, a_register} <= pc[1] ? operand_a(word_q[31:16]) : operand_a(word_q[15:0]);
+        end else if (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2])) begin
             instruction <= pc[1] ? response_data[31:16] : response_data[15:0];
+            {a_from_gbr, a_register} <= pc[1] ? operand_a(response_data[31:16]) : operand_a(response_data[15:0]);
+        end
     end
 
     // Read one bit from each bank alongside the M20K lookup. Select the
