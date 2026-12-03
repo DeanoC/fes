@@ -41,6 +41,7 @@ struct Bench {
     uint32_t last_seq = 0;
     uint64_t cycles = 0;
     bool hold_rpc = false;
+    uint8_t inject_status = 0;  // non-zero status returned on next RPC
     uint64_t rpc_reads = 0, rpc_writes = 0;
 
     Bench() {
@@ -74,6 +75,19 @@ struct Bench {
         const bool is_write = ((req >> 32) & 1u) != 0;
         const uint32_t lba = uint32_t(req >> 36);
         assert(lba < 4194304u);
+        if (inject_status != 0) {
+            const uint8_t st = inject_status;
+            inject_status = 0;
+            if (!is_write) {
+                for (uint32_t w = 0; w < 64; ++w) window[kDataWord + w] = 0;
+                ++rpc_reads;
+            } else {
+                ++rpc_writes;
+            }
+            window[kRspWord] = (uint64_t(st) << 32) | uint64_t(seq);
+            last_seq = seq;
+            return;
+        }
         if (is_write) {
             std::array<uint8_t, 512> sec{};
             for (uint32_t w = 0; w < 64; ++w) {
@@ -352,7 +366,22 @@ int main(int argc, char** argv) {
     b.hold_rpc = true;
     std::array<uint8_t, 512> freeze_pattern{};
     freeze_pattern.fill(0x3cu);
-    b.write_sector_lba(1000000u, freeze_pattern);
+    {
+        const uint32_t lba = 1000000u;
+        b.ata_wr(2, 1);
+        b.ata_wr(3, lba & 0xff);
+        b.ata_wr(4, (lba >> 8) & 0xff);
+        b.ata_wr(5, (lba >> 16) & 0xff);
+        b.ata_wr(6, 0xe0 | ((lba >> 24) & 0x0f));
+        b.ata_wr(7, 0x30);  // WRITE SECTORS
+        b.wait_drq();
+        for (size_t i = 0; i < 256; ++i) {
+            const uint16_t w = uint16_t(freeze_pattern[2 * i]) | (uint16_t(freeze_pattern[2 * i + 1]) << 8);
+            b.ata_wr(0, w);
+        }
+        // WRITE stays BSY while the store RPC is in flight.
+        assert((b.ata_rd(7) & 0x80) != 0);
+    }
     assert(b.top.disk_writer_busy);
     // Start Freeze while RPC is paused.
     b.top.st_request = 1;
@@ -363,7 +392,7 @@ int main(int argc, char** argv) {
         b.tick();
         assert(!b.top.st_response_valid && "Freeze must not ACK while write RPC is in flight");
     }
-    // Release RPC -> write lands -> Freeze ACKs!
+    // Release RPC -> write lands -> Freeze ACKs and WRITE completes cleanly!
     b.hold_rpc = false;
     bool froze = false;
     for (int i = 0; i < 2000; ++i) {
@@ -377,13 +406,95 @@ int main(int argc, char** argv) {
     assert(froze);
     b.top.st_request = 0;
     b.tick();
+    b.wait_not_busy();
     assert(b.disk.count(1000000u) == 1 && b.disk[1000000u] == freeze_pattern);
     assert((b.storage(kOpDiskInfo, 6, 0) & 3u) == 3u);  // dirty | frozen
     b.storage(kOpDiskControl, 0, kCtrlSaved);
     assert((b.storage(kOpDiskInfo, 6, 0) & 3u) == 2u);  // !dirty | frozen
     b.storage(kOpDiskControl, 0, kCtrlResume);
 
-    // 7. Recommit with LARGE (2) translation and check CMOS 39h = 02h.
+    // 7. Error propagation: failed READ RPC must report ATA ERR + UNC (0x40) with DRQ=0,
+    //    and failed WRITE RPC must report ATA ERR + ABRT (0x04) directly on the WRITE
+    //    command without leaving writer_busy wedged or marking the disk dirty.
+    b.inject_status = 2;  // STATUS_IO_ERROR
+    b.ata_wr(2, 1);
+    b.ata_wr(3, 42);
+    b.ata_wr(4, 0);
+    b.ata_wr(5, 0);
+    b.ata_wr(6, 0xe0);
+    b.ata_wr(7, 0x20);  // READ SECTORS
+    {
+        uint8_t st = 0x80;
+        for (int i = 0; i < 5000; ++i) {
+            st = uint8_t(b.ata_rd(7));
+            if (!(st & 0x80)) break;
+            b.tick();
+        }
+        assert(!(st & 0x80) && !(st & 0x08) && (st & 0x01) && "failed READ RPC must set ERR and clear DRQ");
+        assert(uint8_t(b.ata_rd(1)) == 0x40 && "failed READ RPC must report UNC");
+    }
+    // Subsequent healthy READ succeeds cleanly after an RPC error.
+    assert(b.read_sector_lba(last_lba) == pattern);
+
+    // Failed single-sector WRITE RPC: WRITE itself completes with ERR + ABRT, writer_busy=0, clean disk.
+    b.inject_status = 2;  // STATUS_IO_ERROR
+    {
+        const uint32_t lba = 777u;
+        b.ata_wr(2, 1);
+        b.ata_wr(3, lba & 0xff);
+        b.ata_wr(4, (lba >> 8) & 0xff);
+        b.ata_wr(5, (lba >> 16) & 0xff);
+        b.ata_wr(6, 0xe0 | ((lba >> 24) & 0x0f));
+        b.ata_wr(7, 0x30);  // WRITE SECTORS
+        b.wait_drq();
+        for (size_t i = 0; i < 256; ++i) b.ata_wr(0, 0xeeee);
+        uint8_t st = 0x80;
+        for (int i = 0; i < 5000; ++i) {
+            st = uint8_t(b.ata_rd(7));
+            if (!(st & 0x80)) break;
+            b.tick();
+        }
+        assert(!(st & 0x80) && !(st & 0x08) && (st & 0x01) && "failed WRITE RPC must set ERR and clear DRQ");
+        assert(uint8_t(b.ata_rd(1)) == 0x04 && "failed WRITE RPC must report ABRT");
+    }
+    assert(!b.top.disk_writer_busy && "failed WRITE RPC must not wedge writer_busy");
+    assert(b.disk.count(777u) == 0 && "failed WRITE RPC must not commit sector");
+    assert((b.storage(kOpDiskInfo, 6, 0) & 1u) == 0u && "failed WRITE RPC must not set dirty");
+
+    // Failed multi-sector WRITE (count=2, sector 0 fails): aborts before sector 1, writer_busy=0, clean disk.
+    b.inject_status = 2;  // STATUS_IO_ERROR
+    {
+        const uint32_t lba = 778u;
+        b.ata_wr(2, 2);
+        b.ata_wr(3, lba & 0xff);
+        b.ata_wr(4, (lba >> 8) & 0xff);
+        b.ata_wr(5, (lba >> 16) & 0xff);
+        b.ata_wr(6, 0xe0 | ((lba >> 24) & 0x0f));
+        b.ata_wr(7, 0x30);  // WRITE SECTORS
+        b.wait_drq();
+        for (size_t i = 0; i < 256; ++i) b.ata_wr(0, 0xdddd);
+        uint8_t st = 0x80;
+        for (int i = 0; i < 5000; ++i) {
+            st = uint8_t(b.ata_rd(7));
+            if (!(st & 0x80)) break;
+            b.tick();
+        }
+        assert(!(st & 0x80) && !(st & 0x08) && (st & 0x01) && "failed multi-sector WRITE must abort with ERR");
+        assert(uint8_t(b.ata_rd(1)) == 0x04 && "failed multi-sector WRITE must report ABRT");
+    }
+    assert(!b.top.disk_writer_busy && "failed multi-sector WRITE must not wedge writer_busy");
+    assert(b.disk.count(778u) == 0 && b.disk.count(779u) == 0);
+    assert((b.storage(kOpDiskInfo, 6, 0) & 1u) == 0u);
+
+    // Subsequent healthy WRITE + FLUSH CACHE + READ recover cleanly after WRITE errors.
+    std::array<uint8_t, 512> ok_write{};
+    ok_write.fill(0x77);
+    b.write_sector_lba(777u, ok_write);
+    b.ata_wr(7, 0xe7);  // FLUSH CACHE
+    b.wait_not_busy();
+    assert(b.read_sector_lba(777u) == ok_write);
+
+    // 8. Recommit with LARGE (2) translation and check CMOS 39h = 02h.
     b.top.reset = 1;
     b.top.exec_reset = 1;
     for (int i = 0; i < 4; ++i) b.tick();

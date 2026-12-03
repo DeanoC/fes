@@ -84,7 +84,7 @@ module ata_paged_tb (
     wire verifying = disk_state == 3'(`FES_COMPUTER_DISK_STATE_VERIFYING);
     wire disk_present = disk_state == 3'(`FES_COMPUTER_MEDIA_STATE_READY);
 
-    wire disk_valid, disk_write, disk_ready, disk_rvalid;
+    wire disk_valid, disk_write, disk_ready, disk_rvalid, disk_error;
     wire [33:0] disk_address;
     wire [63:0] disk_wdata, disk_rdata;
 
@@ -96,7 +96,7 @@ module ata_paged_tb (
         .present(disk_present), .sectors(disk_sectors), .cylinders(disk_cylinders),
         .heads(disk_heads), .spt(disk_spt),
         .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address),
-        .disk_wdata(disk_wdata), .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),
+        .disk_wdata(disk_wdata), .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_error(disk_error), .disk_rdata(disk_rdata),
         .dirty_index(dirty_index), .dirty_word(dirty_word),
         .frozen(disk_frozen), .dirty_clear(disk_dirty_clear), .dirty_clearing(disk_dirty_clearing),
         .writer_busy(disk_writer_busy), .fenced(disk_fenced), .written(disk_written)
@@ -106,7 +106,7 @@ module ata_paged_tb (
         .clk(clk), .reset(1'b0), .verify(verifying), .sectors(disk_sectors), .crc(disk_crc),
         .verify_done(disk_verify_done), .verify_match(disk_verify_match),
         .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address),
-        .disk_wdata(disk_wdata), .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),
+        .disk_wdata(disk_wdata), .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_error(disk_error), .disk_rdata(disk_rdata),
         .aux_address(aux_address), .aux_burstcount(aux_burstcount), .aux_read(aux_read), .aux_write(aux_write),
         .aux_writedata(aux_writedata), .aux_byteenable(aux_byteenable),
         .aux_waitrequest(aux_waitrequest), .aux_readdatavalid(aux_readdatavalid), .readdata(readdata)

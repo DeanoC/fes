@@ -36,7 +36,7 @@ module pc386_de25_ata_paged #(
     input wire disk_valid, disk_write,
     input wire [33:0] disk_address,
     input wire [63:0] disk_wdata,
-    output wire disk_ready, disk_rvalid,
+    output wire disk_ready, disk_rvalid, disk_error,
     output wire [63:0] disk_rdata,
     // Port 2's aux master (read data on readdata)
     output reg [28:0] aux_address,
@@ -71,7 +71,8 @@ module pc386_de25_ata_paged #(
         S_RPC_WAIT          = 4'd10,
         S_RPC_POLL_ISSUE    = 4'd11,
         S_RPC_POLL_WAIT     = 4'd12,
-        S_WRITE_DONE        = 4'd13;
+        S_WRITE_DONE        = 4'd13,
+        S_RPC_ERROR         = 4'd14;
 
     reg [3:0] state;
     reg verify_finished;
@@ -88,8 +89,10 @@ module pc386_de25_ata_paged #(
     assign aux_byteenable = 8'hff;
     assign disk_ready = (state == S_DATA_READ && !aux_waitrequest) ||
                         (state == S_DATA_WRITE && rpc_word != 6'd63 && !aux_waitrequest) ||
-                        (state == S_WRITE_DONE);
+                        (state == S_WRITE_DONE) ||
+                        (state == S_RPC_ERROR);
     assign disk_rvalid = (state == S_DATA_READ_WAIT) && aux_readdatavalid;
+    assign disk_error = (state == S_RPC_ERROR);
     assign disk_rdata = readdata;
 
     always @* begin
@@ -202,7 +205,8 @@ module pc386_de25_ata_paged #(
                 S_RPC_POLL_ISSUE: if (!aux_waitrequest) state <= S_RPC_POLL_WAIT;
                 S_RPC_POLL_WAIT: if (aux_readdatavalid) begin
                     if (readdata[31:0] == seq) begin
-                        if (rpc_op) state <= S_WRITE_DONE;
+                        if ({24'd0, readdata[39:32]} != `FES_DE25_ATA_PAGED_STATUS_OK) state <= S_RPC_ERROR;
+                        else if (rpc_op) state <= S_WRITE_DONE;
                         else state <= S_DATA_READ;
                     end else begin
                         poll_timer <= POLL_RELOAD;
@@ -210,6 +214,7 @@ module pc386_de25_ata_paged #(
                     end
                 end
                 S_WRITE_DONE: state <= S_IDLE;
+                S_RPC_ERROR: state <= S_IDLE;
                 default: state <= S_IDLE;
             endcase
         end

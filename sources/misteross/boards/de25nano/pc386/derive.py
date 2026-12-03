@@ -50,8 +50,12 @@ MACHINE_PAGED = (
      b"    input wire [5:0] disk_spt,\n    input wire [1:0] disk_translation,\n", 1),
     (b"    output wire [23:0] disk_address,\n",
      b"    output wire [33:0] disk_address,\n", 1),
+    (b"    input wire disk_ready, disk_rvalid,\n",
+     b"    input wire disk_ready, disk_rvalid, disk_error,\n", 1),
     (b"        .disk_heads(disk_heads), .disk_spt(disk_spt),\n",
      b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation),\n", 1),
+    (b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),\n",
+     b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_error(disk_error), .disk_rdata(disk_rdata),\n", 1),
 )
 
 SYSTEM_WIRES_BEFORE = (b"    wire display_request, display_response_valid, display_response_error, display_quiesced;\n"
@@ -133,8 +137,12 @@ SYSTEM = ((SYSTEM_WIRES_BEFORE, b"", 1), (SYSTEM_PORTS_BEFORE, SYSTEM_PORTS_AFTE
            b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation), .disk_crc(disk_crc),\n", 1),
           (b"    wire [23:0] disk_address;\n",
            b"    wire [33:0] disk_address;\n", 1),
+          (b"    wire disk_valid, disk_write, disk_ready, disk_rvalid;\n",
+           b"    wire disk_valid, disk_write, disk_ready, disk_rvalid, disk_error;\n", 1),
           (b"        .disk_heads(disk_heads), .disk_spt(disk_spt),\n",
            b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation),\n", 1),
+          (b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),\n",
+           b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_error(disk_error), .disk_rdata(disk_rdata),\n", 2),
           (b"    pc386_disk disk (\n",
            b"    pc386_de25_ata_paged disk (\n", 1),
           (b"        ddr_hold <= drained && !verifying && !(|floppy_verify);\n",
@@ -168,8 +176,12 @@ AT_CORE = (
      b"    input wire [5:0] disk_spt,\n    input wire [1:0] disk_translation,\n", 1),
     (b"    output wire [23:0] disk_address,\n",
      b"    output wire [33:0] disk_address,\n", 1),
+    (b"    input wire disk_ready, disk_rvalid,\n",
+     b"    input wire disk_ready, disk_rvalid, disk_error,\n", 1),
     (b"        .disk_heads({3'b000, disk_heads}), .disk_spt({2'b00, disk_spt}),\n",
      b"        .disk_heads({3'b000, disk_heads}), .disk_spt({2'b00, disk_spt}), .disk_translation(disk_translation),\n", 1),
+    (b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),\n",
+     b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_error(disk_error), .disk_rdata(disk_rdata),\n", 1),
 )
 
 STORAGE_PAGED = (
@@ -249,8 +261,19 @@ ATA_DIRTY_TICK_AFTER = b"        dirty_word <= 16'h0000;\n"
 ATA_PAGED = (
     (b"    output reg [23:0] disk_address,\n",
      b"    output reg [33:0] disk_address,\n", 1),
+    (b"    input wire disk_rvalid,\n",
+     b"    input wire disk_rvalid,\n    input wire disk_error,\n", 1),
+    (b"    localparam [7:0] ABRT = 8'h04, IDNF = 8'h10;\n",
+     b"    localparam [7:0] ABRT = 8'h04, IDNF = 8'h10, UNC = 8'h40;\n", 1),
+    (b"    reg [1:0] loaded, queued;            // per half: fetched for reading / waiting to be stored\n",
+     b"    reg [1:0] loaded, queued;            // per half: fetched for reading / waiting to be stored\n"
+     b"    reg [1:0] fetch_err;\n"
+     b"    reg write_err;\n", 1),
     (ATA_DIRTY_BEFORE, ATA_DIRTY_AFTER, 1),
     (ATA_DIRTY_TICK_BEFORE, ATA_DIRTY_TICK_AFTER, 1),
+    (b"            loaded <= 0; queued <= 0; fetch_left <= 0; fetch_lba <= 0; store_lba <= 0;\n",
+     b"            loaded <= 0; queued <= 0; fetch_err <= 2'b00; write_err <= 1'b0;\n"
+     b"            fetch_left <= 0; fetch_lba <= 0; store_lba <= 0;\n", 1),
     (b"            mark_read <= 0; mark_write <= 0; mark_index <= 0; mark_bit <= 0;\n",
      b"            sector_written <= 0;\n", 1),
     (b"            mark_write <= mark_read;\n"
@@ -258,10 +281,113 @@ ATA_PAGED = (
      b"            sector_written <= 0;\n", 1),
     (b"                    disk_address <= {fetch_lba[17:0], fetch_word};\n",
      b"                    disk_address <= {fetch_lba, fetch_word};\n", 1),
+    (b"                    if (disk_rvalid) begin\n"
+     b"                        fetch_word <= fetch_word + 1'b1;\n",
+     b"                    if (disk_error) begin\n"
+     b"                        fetch_err[fetch_half] <= 1'b1;\n"
+     b"                        fetch_left <= 0;\n"
+     b"                        fetch_word <= 0;\n"
+     b"                        fetch_state <= ENGINE_IDLE;\n"
+     b"                    end else if (disk_rvalid) begin\n"
+     b"                        fetch_word <= fetch_word + 1'b1;\n", 1),
+    (b"                    if (disk_rvalid) begin\n"
+     b"                        fetch_state <= ENGINE_IDLE;\n"
+     b"                        fetch_word <= 0;\n"
+     b"                    end\n",
+     b"                    if (disk_rvalid || disk_error) begin\n"
+     b"                        fetch_state <= ENGINE_IDLE;\n"
+     b"                        fetch_word <= 0;\n"
+     b"                    end\n", 1),
+    (b"                ENGINE_IDLE: if (store_start) begin\n",
+     b"                ENGINE_IDLE: if (store_start && !write_err) begin\n", 1),
     (b"                    disk_address <= {store_lba[17:0], store_word};\n",
      b"                    disk_address <= {store_lba, store_word};\n", 1),
-    (b"                        mark_read <= 1; mark_index <= store_lba[17:11]; mark_bit <= store_lba[10:7];\n",
-     b"                        sector_written <= 1;\n", 1),
+    (b"                default: if (disk_valid && disk_ready) begin\n"
+     b"                    disk_valid <= 0;\n"
+     b"                    store_word <= store_word + 1'b1;\n"
+     b"                    if (store_word == 6'd63) begin\n"
+     b"                        queued[store_half] <= 0;\n"
+     b"                        mark_read <= 1; mark_index <= store_lba[17:11]; mark_bit <= store_lba[10:7];\n"
+     b"                        store_half <= !store_half;\n"
+     b"                        store_lba <= store_lba + 1'b1;\n"
+     b"                        store_state <= ENGINE_IDLE;\n"
+     b"                    end else store_state <= ENGINE_ISSUE;\n"
+     b"                end\n",
+     b"                default: if (disk_valid && disk_ready) begin\n"
+     b"                    disk_valid <= 0;\n"
+     b"                    if (disk_error) begin\n"
+     b"                        queued <= 2'b00;\n"
+     b"                        store_word <= 0;\n"
+     b"                        store_state <= ENGINE_IDLE;\n"
+     b"                        write_err <= 1'b1;\n"
+     b"                    end else begin\n"
+     b"                        store_word <= store_word + 1'b1;\n"
+     b"                        if (store_word == 6'd63) begin\n"
+     b"                            queued[store_half] <= 0;\n"
+     b"                            sector_written <= 1;\n"
+     b"                            store_half <= !store_half;\n"
+     b"                            store_lba <= store_lba + 1'b1;\n"
+     b"                            store_state <= ENGINE_IDLE;\n"
+     b"                        end else store_state <= ENGINE_ISSUE;\n"
+     b"                    end\n"
+     b"                end\n", 1),
+    (b"                    if (left == 1) begin\n"
+     b"                        drq <= 0; phase <= IDLE; pending_interrupt <= 1;\n"
+     b"                    end else if (block_left == 1 || queued[!half]) begin\n",
+     b"                    if (left == 1) begin\n"
+     b"                        drq <= 0; busy <= 1;\n"
+     b"                    end else if (block_left == 1 || queued[!half] || write_err) begin\n", 1),
+    (b"                DRAIN: if (queued == 0 && store_state == ENGINE_IDLE) phase <= ADDRESS;\n",
+     b"                DRAIN: if (queued == 0 && store_state == ENGINE_IDLE) begin\n"
+     b"                    if (opcode == 8'he7) begin\n"
+     b"                        busy <= 0; pending_interrupt <= 1; phase <= IDLE;\n"
+     b"                    end else phase <= ADDRESS;\n"
+     b"                end\n", 1),
+    (b"                        loaded <= 0; fetch_half <= 0; store_half <= 0;\n",
+     b"                        loaded <= 0; fetch_err <= 2'b00; write_err <= 1'b0; fetch_half <= 0; store_half <= 0;\n", 1),
+    (b"                READ: if (busy && loaded[half]) begin\n"
+     b"                    busy <= 0; drq <= 1;\n"
+     b"                    if (announce) pending_interrupt <= 1;\n"
+     b"                end\n",
+     b"                READ: if (busy && fetch_err[half]) begin\n"
+     b"                    busy <= 0; drq <= 0; err <= 1; error <= UNC; pending_interrupt <= 1;\n"
+     b"                    phase <= IDLE; fetch_err <= 2'b00;\n"
+     b"                end else if (busy && loaded[half]) begin\n"
+     b"                    busy <= 0; drq <= 1;\n"
+     b"                    if (announce) pending_interrupt <= 1;\n"
+     b"                end\n", 1),
+    (b"                WRITE: if (busy && !queued[half] && !frozen) begin\n"
+     b"                    busy <= 0; drq <= 1;\n"
+     b"                    if (announce) pending_interrupt <= 1;\n"
+     b"                end\n",
+     b"                WRITE: if (busy && write_err) begin\n"
+     b"                    queued <= 2'b00; busy <= 0; drq <= 0; err <= 1; error <= ABRT;\n"
+     b"                    pending_interrupt <= 1; phase <= IDLE; write_err <= 0;\n"
+     b"                end else if (busy && queued == 0 && store_state == ENGINE_IDLE) begin\n"
+     b"                    if (left == 0) begin\n"
+     b"                        busy <= 0; pending_interrupt <= 1; phase <= IDLE;\n"
+     b"                    end else if (!frozen) begin\n"
+     b"                        busy <= 0; drq <= 1;\n"
+     b"                        if (announce) pending_interrupt <= 1;\n"
+     b"                    end\n"
+     b"                end\n", 1),
+    (b"                    else begin busy <= 0; err <= 0; phase <= IDLE; end\n",
+     b"                    else if (store_state == ENGINE_IDLE) begin\n"
+     b"                        busy <= 0; err <= 0; write_err <= 0; phase <= IDLE;\n"
+     b"                    end\n", 1),
+    (b"                        fetch_left <= 0; loaded <= 0;\n",
+     b"                        fetch_left <= 0; loaded <= 0; fetch_err <= 2'b00; write_err <= 1'b0;\n", 1),
+    (b"                            8'b0001????, 8'b0111????, 8'hef, 8'he7,\n",
+     b"                            8'he7: begin busy <= 1; phase <= DRAIN; end\n"
+     b"                            8'b0001????, 8'b0111????, 8'hef,\n", 1),
+    (b"                loaded <= 0;\n                fetch_left <= 0;\n",
+     b"                loaded <= 0;\n                fetch_err <= 2'b00;\n                fetch_left <= 0;\n", 1),
+    (b"                        if (disk_rvalid) begin\n"
+     b"                            // The response already arrived this cycle.\n",
+     b"                        if (disk_rvalid || disk_error) begin\n"
+     b"                            // The response already arrived this cycle.\n", 1),
+    (b"                    ENGINE_ABORT: if (disk_rvalid) begin\n",
+     b"                    ENGINE_ABORT: if (disk_rvalid || disk_error) begin\n", 1),
     (b"    wire unused = ^{features, word, wdata[15:8], sectors[31:28], left[8], guest_lba};\n",
      b"    wire unused = ^{features, word, wdata[15:8], sectors[31:28], left[8], guest_lba, dirty_index, dirty_clear};\n", 1),
 )
