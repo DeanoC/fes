@@ -272,8 +272,8 @@ def main():
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
-    parser.add_argument("--diagnostic-cpu-150mhz", dest="cpu_mhz", action="store_const", const=150, default=200,
-                        help="Measure Holly with SH-4 at 150 MHz and Holly at 100 MHz")
+    parser.add_argument("--diagnostic-cpu-100mhz", dest="cpu_mhz", action="store_const", const=100, default=200,
+                        help="Measure Holly with SH-4 at 100 MHz and Holly at 100 MHz")
     args = parser.parse_args()
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
