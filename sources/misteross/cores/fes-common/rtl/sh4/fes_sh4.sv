@@ -44,6 +44,7 @@ module fes_sh4 #(
         RTE, TRAPA, INTEGER, MULTIPLY, CLRMAC, LDS, STS, BRAF, BSRF, MAC, SLEEP, MEMORY_BYTE, TAS, OCBI, OCBWB, OCBP, MOVCA, PREF, FLOAT_OP, FLOAT_ARITH, FLOAT_VECTOR, FLOAT_TRIG
     } op_t;
     typedef enum logic [1:0] {BYTE, WORD, LONGWORD, QUADWORD} size_t;
+    typedef enum logic [1:0] {OPERAND_REG, OPERAND_DIRECT, OPERAND_OTHER_BANK} operand_b_t;
     typedef enum logic [2:0] {CR_SR, CR_GBR, CR_VBR, CR_SSR, CR_SPC, CR_SGR, CR_DBR, CR_BANK} control_reg_t;
     localparam logic [3:0] ILLEGAL = 4'd1, SLOT_ILLEGAL = 4'd2,
                            FETCH_ALIGN = 4'd3, DATA_ALIGN = 4'd4, TLB_MISS = 4'd5, TLB_MULTIPLE = 4'd6,
@@ -122,7 +123,11 @@ module fes_sh4 #(
     op_t decoded, fetched_fp_op, fp_decoded, op;
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
-    logic [31:0] dec_a, dec_b, dec_offset, a, b, offset, store_value;
+    logic [31:0] dec_b, dec_offset, a, b, offset, store_value;
+    logic [31:0] gbr_operand, direct_b, direct_offset;
+    logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
+    logic decode_gbr, offset_from_reg, use_mac_a, use_mac_b;
+    operand_b_t dec_b_source, b_source;
 
     logic [31:0] value, target, effective_addr;
     logic [32:0] arithmetic;
@@ -207,15 +212,23 @@ module fes_sh4 #(
         end
     end
     for (genvar port = 0; port < 3; ++port) begin : register_read
-        // DECODE reads each port one edge or more after the COMMIT write.
-        (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] from_base [0:23];
-        (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] from_dst [0:23];
+        // The existing DECODE edge reads RAM in parallel with literal and
+        // control capture. It is never also a GPR architectural write edge.
+        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] from_base [0:23];
+        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] from_dst [0:23];
+        logic [31:0] base_q, dst_q;
+        logic latest_base_q;
         wire [4:0] read_index = gpr_read_index[port];
         always_ff @(posedge clk) begin
             if (gpr_write_base) from_base[base_index] <= writeback_base;
             if (gpr_write_dst) from_dst[dst_index] <= wb_value;
+            if (in_stage(stage, DECODE)) begin
+                base_q <= from_base[read_index];
+                dst_q <= from_dst[read_index];
+                latest_base_q <= gpr_latest_base[read_index];
+            end
         end
-        assign gpr_read_data[port] = gpr_latest_base[read_index] ? from_base[read_index] : from_dst[read_index];
+        assign gpr_read_data[port] = latest_base_q ? base_q : dst_q;
     end
 
     // These fixed-address reads avoid extra array ports for R0 and SGR.
@@ -292,7 +305,11 @@ module fes_sh4 #(
 
     assign n = ir[11:8];
     assign m = ir[7:4];
-    assign dec_a = a_from_gbr ? gbr : gpr_read_data[0];
+    assign a = use_mac_a ? mac_a_operand : decode_gbr ? gbr_operand : gpr_read_data[0];
+    assign b = use_mac_b ? mac_b_operand : store_value;
+    assign offset = use_mac_a ? mac_offset : offset_from_reg ? gpr_read_data[0] : direct_offset;
+    assign store_value = b_source == OPERAND_REG ? gpr_read_data[1] :
+                         b_source == OPERAND_OTHER_BANK ? gpr_read_data[2] : direct_b;
 
     always_comb begin
         case (ir[7:4])
@@ -324,7 +341,7 @@ module fes_sh4 #(
             CR_SPC:  control_read_value = spc;
             CR_SGR:  control_read_value = sgr;
             CR_DBR:  control_read_value = dbr;
-            CR_BANK: control_read_value = gpr_read_data[2];
+            CR_BANK: control_read_value = '0;
         endcase
     end
 
@@ -338,13 +355,18 @@ module fes_sh4 #(
         dec_pre = 1'b0;
         dec_post = 1'b0;
         dec_pc_relative = 1'b0;
-        dec_b = gpr_read_data[1];
+        dec_b = '0;
+        dec_b_source = OPERAND_REG;
         dec_offset = 32'b0;
 
         casez (ir)
             16'h0009: decoded = NOP;
             16'h001b: decoded = SLEEP;
-            16'h0008, 16'h0018: begin decoded = SET_T; dec_b = {31'b0, ir[4]}; end
+            16'h0008, 16'h0018: begin
+                decoded = SET_T;
+                dec_b = {31'b0, ir[4]};
+                dec_b_source = OPERAND_DIRECT;
+            end
             16'h000b: decoded = RETURN_OP;
             16'h0038: decoded = LDTLB;
             16'h4?0e, 16'h4?1e, 16'h4?2e, 16'h4?3e, 16'h4?4e, 16'h4?fa,
@@ -357,6 +379,7 @@ module fes_sh4 #(
                 decoded = MOV;
                 dec_control_transfer = 1'b1;
                 dec_b = control_read_value;
+                dec_b_source = dec_control_reg == CR_BANK ? OPERAND_OTHER_BANK : OPERAND_DIRECT;
             end
             16'h4?07, 16'h4?17, 16'h4?27, 16'h4?37, 16'h4?47, 16'h4?f6,
             16'b0100_????_1???_0111: begin
@@ -372,6 +395,7 @@ module fes_sh4 #(
                 dec_size = LONGWORD;
                 dec_pre = 1'b1;
                 dec_b = control_read_value;
+                dec_b_source = dec_control_reg == CR_BANK ? OPERAND_OTHER_BANK : OPERAND_DIRECT;
             end
             16'h002b: decoded = RTE;
             16'hc3??: decoded = TRAPA;
@@ -395,6 +419,7 @@ module fes_sh4 #(
                 dec_size = LONGWORD;
                 dec_pre = 1'b1;
                 dec_b = sys_value;
+                dec_b_source = OPERAND_DIRECT;
             end
 
             16'hf??6, 16'hf??8, 16'hf??9: begin
@@ -411,8 +436,11 @@ module fes_sh4 #(
                 if (ir[3:0] == 4'h7)
                     dec_offset = r0_active;
             end
-            16'he???: begin decoded = MOV; dec_b = {{24{ir[7]}}, ir[7:0]}; end
-            16'h7???: begin decoded = ADD; dec_b = {{24{ir[7]}}, ir[7:0]}; end
+            16'he???, 16'h7???: begin
+                decoded = ir[15] ? MOV : ADD;
+                dec_b = {{24{ir[7]}}, ir[7:0]};
+                dec_b_source = OPERAND_DIRECT;
+            end
             16'h6??3: decoded = MOV;
             16'h3??c: decoded = ADD;
             16'h3??8: decoded = SUB;
@@ -428,15 +456,19 @@ module fes_sh4 #(
             16'h3??6: decoded = HI;
             16'h3??7: decoded = GT;
             16'h2??8: decoded = TST;
-            16'h88??: begin decoded = EQ; dec_b = {{24{ir[7]}}, ir[7:0]}; end
+            16'h88??: begin
+                decoded = EQ;
+                dec_b = {{24{ir[7]}}, ir[7:0]};
+                dec_b_source = OPERAND_DIRECT;
+            end
             16'h4?00, 16'h4?20: decoded = SHLL;
             16'h4?01: decoded = SHLR;
             16'h4?21: decoded = SHAR;
 
             16'h4?2b: decoded = JMP;
             16'h4?0b: decoded = CALL;
-            16'h0?23: begin decoded = BRAF; dec_offset = gpr_read_data[0]; end
-            16'h0?03: begin decoded = BSRF; dec_offset = gpr_read_data[0]; end
+            16'h0?23: decoded = BRAF;
+            16'h0?03: decoded = BSRF;
             16'ha???, 16'hb???: begin
                 decoded = ir[12] ? BSR : BR;
                 dec_offset = {{19{ir[11]}}, ir[11:0], 1'b0};
@@ -474,6 +506,7 @@ module fes_sh4 #(
                 decoded = MOVCA;
                 dec_size = LONGWORD;
                 dec_b = r0_active;
+                dec_b_source = OPERAND_DIRECT;
             end
             16'h4?1b: decoded = TAS;
             16'hcc??, 16'hcd??, 16'hce??, 16'hcf??: begin
@@ -485,6 +518,7 @@ module fes_sh4 #(
                 dec_size = size_t'(ir[9:8]);
                 dest_r0 = ir[10];
                 dec_b = r0_active;
+                dec_b_source = OPERAND_DIRECT;
                 dec_offset = {24'b0, ir[7:0]} << dec_size;
             end
             16'h1???, 16'h5???: begin
@@ -497,6 +531,7 @@ module fes_sh4 #(
 
         if (alu_r0) begin
             dec_b = {24'b0, ir[7:0]};
+            dec_b_source = OPERAND_DIRECT;
         end
 
         // Byte and word displacement forms place the register in a different field.
@@ -506,6 +541,7 @@ module fes_sh4 #(
                 dest_r0 = ir[10];
                 dec_size = ir[8] ? WORD : BYTE;
                 dec_b = r0_active;
+                dec_b_source = OPERAND_DIRECT;
                 dec_offset = ir[8] ? {27'b0, ir[3:0], 1'b0} : {28'b0, ir[3:0]};
             end
             16'h9???, 16'hd???, 16'hc7??: begin
@@ -1231,20 +1267,26 @@ module fes_sh4 #(
     // these values before reuse, including after a fault or debug retry.
     always_ff @(posedge clk) begin
         if (in_stage(stage, DECODE)) begin
-            a <= dec_a;
-            b <= dec_b;
-            offset <= dec_offset;
-            store_value <= dec_b;
+            decode_gbr <= a_from_gbr;
+            gbr_operand <= gbr;
+            b_source <= dec_b_source;
+            direct_b <= dec_b;
+            direct_offset <= dec_offset;
+            offset_from_reg <= decoded inside {BRAF, BSRF};
+            use_mac_a <= 1'b0;
+            use_mac_b <= 1'b0;
             pc_plus_two <= pc + 32'd2;
             pc_plus_four <= pc + 32'd4;
             arith_subtract <= decoded inside {SUB, SUBC};
             arith_carry <= (decoded inside {SUB, SUBC}) ^ ((decoded inside {ADDC, SUBC}) && t);
         end else if (in_stage(stage, MAC_READ)) begin
-            if (mac_second)
-                b <= wb_value;
-            else begin
-                a <= wb_value;
-                offset <= mac_second_addr + (32'd1 << size);
+            if (mac_second) begin
+                use_mac_b <= 1'b1;
+                mac_b_operand <= wb_value;
+            end else begin
+                use_mac_a <= 1'b1;
+                mac_a_operand <= wb_value;
+                mac_offset <= mac_second_addr + (32'd1 << size);
             end
         end
 
