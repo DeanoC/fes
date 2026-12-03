@@ -43,6 +43,12 @@ module byte_bench (
     wire [15:0] dq, chip_dq;
     wire chip_drive;
     reg sent = 1'b0;
+    reg controller_reset_meta = 1'b1;
+    reg controller_reset = 1'b1;
+    always @(posedge clk) begin
+        controller_reset_meta <= reset;
+        controller_reset <= controller_reset_meta;
+    end
     always @(posedge clk)
         if (reset || !start) sent <= 1'b0;
         else if (start && req_ready) sent <= 1'b1;
@@ -56,7 +62,7 @@ module byte_bench (
     );
     fes_sdram_de10 #(.CLK_PS(CLK_PS), .CAS(CAS), .READ_SAMPLE_PS(PHY_READ_SAMPLE_PS),
                      .CAPTURE_PS(CAPTURE_PS)) controller (
-        .clk(clk), .cap_clk(cap_clk), .reset(reset), .ready(ready),
+        .clk(clk), .cap_clk(cap_clk), .reset(controller_reset), .ready(ready),
         .req_valid(start && !sent), .req_ready(req_ready), .req_write(write),
         .req_addr(addr), .req_wdata(wdata), .req_be(be),
         .rd_valid(rd_valid), .rd_data(rdata), .wr_ack(wr_ack), .stop(1'b0), .busy(),

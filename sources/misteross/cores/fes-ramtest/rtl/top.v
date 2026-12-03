@@ -157,6 +157,9 @@ module top #(
     assign sdram_errors = byte_fail ? 32'd1 : scan_errors;
     reg [1:0] stop_sync = 2'b00;
     reg [1:0] mem_reset_sync = 2'b00;
+    // Keep the controller's asynchronous reset input separate from the
+    // synchronous reset fanout used by the RAM Tester state machines.
+    reg sdram_controller_reset = 1'b0;
 
     // One SDRAM rate per build. The controller's timing is fixed at
     // elaboration, so a rate is a build input, not a run-time switch. The
@@ -215,6 +218,7 @@ module top #(
     always @(posedge mem_clk) begin
         stop_sync <= {stop_sync[0], stop_level};
         mem_reset_sync <= {mem_reset_sync[0], mailbox_reset | rate_reset};
+        sdram_controller_reset <= mem_reset_sync[0];
     end
     // Follow the pattern scan. The combined status also rises when the
     // byte-lane preflight fails, before any pattern count exists.
@@ -282,7 +286,7 @@ module top #(
         .T_MRD_PS(RAM_ETRON_6 ? 12000 : 14000),
         .READ_SAMPLE_PS(RAM_READ_SAMPLE_PS), .CAPTURE_PS(RAM_CAPTURE_PS)
     ) sdram (
-        .clk(mem_clk), .cap_clk(cap_clk), .reset(mem_reset_sync[1]), .ready(sdram_ready),
+        .clk(mem_clk), .cap_clk(cap_clk), .reset(sdram_controller_reset), .ready(sdram_ready),
         .req_valid(sdram_req_valid), .req_ready(sdram_req_ready), .req_write(sdram_write),
         .req_addr(sdram_addr), .req_wdata(sdram_wdata),
         .req_be(byte_pass ? 2'b11 : byte_enable),

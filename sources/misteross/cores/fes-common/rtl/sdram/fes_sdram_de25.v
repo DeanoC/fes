@@ -84,12 +84,18 @@ module fes_sdram_de25 #(
     localparam integer PHY_READ_EXTRA = 0;
     reg [15:0] dq_sample;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] reset_release = 2'b11;
+    reg reset_release_meta;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg controller_reset;
     always @(posedge clk or posedge reset) begin
-        if (reset) reset_release <= 2'b11;
-        else reset_release <= {reset_release[0], 1'b0};
+        if (reset) begin
+            reset_release_meta <= 1'b1;
+            controller_reset <= 1'b1;
+        end else begin
+            reset_release_meta <= 1'b0;
+            controller_reset <= reset_release_meta;
+        end
     end
-    wire controller_reset = reset_release[1];
 
     fes_sdram #(
         .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
