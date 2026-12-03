@@ -118,7 +118,7 @@ end
 	}
 }
 
-func TestLibraryFoldersStateSaveAndScanRoundTrip(t *testing.T) {
+func TestLibraryFoldersReadsAvailableToEveryRoom(t *testing.T) {
 	svc := &fakeFolderServices{
 		settings: hostclient.LibrarySettings{
 			Libraries: []hostclient.LibraryRoot{
@@ -137,23 +137,17 @@ func TestLibraryFoldersStateSaveAndScanRoundTrip(t *testing.T) {
 		},
 	}
 	script := `
-status = "init"
+    status = "init"
 function load()
   library.folders_state(function(state, err)
     if err then status = "err:" .. err return end
     local sug = state.suggestions[1]
     local sc = state.scan.by_system.zx81
-    status = string.format("lib=%s sug=%s:%d scan=%s:%d:%d",
-      state.libraries[1].system, sug.path, sug.game_count, sc.state, sc.checked, sc.unrecognised)
-    library.save_folders({
-      { id = state.libraries[1].id, system = state.libraries[1].system, root = state.libraries[1].root },
-      { system = sug.system, root = sug.path },
-    }, function(saved, save_err)
-      if save_err then status = "save_err:" .. save_err return end
-      library.start_scan(function(scan, scan_err)
-        if scan_err then status = "scan_err:" .. scan_err return end
-        status = status .. " saved=" .. #saved.libraries .. " running=" .. tostring(scan.running)
-      end)
+    library.scan_status(function(direct, scan_err)
+      if scan_err then status = "scan_err:" .. scan_err return end
+      status = string.format("lib=%s sug=%s:%d scan=%s:%d:%d direct=%d:%s",
+        state.libraries[1].system, sug.path, sug.game_count, sc.state, sc.checked, sc.unrecognised,
+        direct.generation, tostring(direct.running))
     end)
   end)
 end
@@ -166,25 +160,79 @@ end
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "running=true") })
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "direct=2:true") })
 	text := frameText(f)
 	for _, want := range []string{
 		"lib=zx81",
 		"sug=/media/fat/games/Spectrum:14",
 		"scan=scanning:7:1",
-		"saved=2",
-		"running=true",
+		"direct=2:true",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in %q", want, text)
 		}
 	}
-	if len(svc.savedRoots) != 1 || len(svc.savedRoots[0]) != 2 || svc.startCalls != 1 {
+	if len(svc.savedRoots) != 0 || svc.startCalls != 0 {
 		t.Fatalf("savedRoots=%+v startCalls=%d", svc.savedRoots, svc.startCalls)
 	}
 }
 
-func TestLibraryFoldersStateToleratesOptional404AndValidatesSave(t *testing.T) {
+func TestLibrarySaveFoldersDeniedOutsideBuiltInSetupRoom(t *testing.T) {
+	script := `
+msg = "waiting"
+function load()
+  library.save_folders({ { system = "spectrum", root = "/games/spectrum" } }, function(_, err)
+    msg = err or "saved"
+  end)
+end
+function draw()
+  gfx.text(msg, 10, 10, { size = 18 })
+end
+`
+	for _, tc := range []struct {
+		name     string
+		id       string
+		source   string
+		revision string
+	}{
+		{name: "untrusted_room", id: "untrusted.save-folders"},
+		{name: "installed_setup_room_override", id: setupFoldersRoomID, source: "/installed/setup-folders", revision: "snapshot-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			initialRoot := hostclient.LibraryRoot{ID: "c64", System: "c64", Root: "/games/c64"}
+			svc := &fakeFolderServices{
+				settings: hostclient.LibrarySettings{Libraries: []hostclient.LibraryRoot{initialRoot}},
+				scan:     hostclient.LibraryScanStatus{Generation: 7, Running: true},
+			}
+			pack := memPack(t, tc.id, script, nil)
+			if tc.source != "" {
+				pack.Source = tc.source
+			}
+			pack.Revision = tc.revision
+			r := newRoom(t, pack, Options{Services: svc})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool {
+				return strings.Contains(frameText(f), "only available in the built-in setup room")
+			})
+			if !strings.Contains(frameText(f), "only available in the built-in setup room") {
+				t.Fatalf("unexpected denial: %s", frameText(f))
+			}
+			svc.mu.Lock()
+			defer svc.mu.Unlock()
+			if len(svc.savedRoots) != 0 || svc.startCalls != 0 {
+				t.Fatalf("denied call changed roots or started scans: savedRoots=%+v startCalls=%d", svc.savedRoots, svc.startCalls)
+			}
+			if len(svc.settings.Libraries) != 1 || svc.settings.Libraries[0] != initialRoot || svc.scan.Generation != 7 || !svc.scan.Running {
+				t.Fatalf("denied call changed library state: settings=%+v scan=%+v", svc.settings, svc.scan)
+			}
+		})
+	}
+}
+
+func TestLibraryFoldersStateAndScanStatusTolerateOptional404ForAnyRoom(t *testing.T) {
 	svc := &fakeFolderServices{
 		settings: hostclient.LibrarySettings{
 			Libraries: []hostclient.LibraryRoot{{ID: "c64", System: "c64", Root: "/games/c64"}},
@@ -197,8 +245,10 @@ msg = "waiting"
 function load()
   library.folders_state(function(state, err)
     if err then msg = "err:" .. err return end
-    library.save_folders({ { system = "spectrum", root = "" } }, function(_, save_err)
-      msg = "libs=" .. #state.libraries .. " sugs=" .. #state.suggestions .. " save=" .. tostring(save_err)
+    library.scan_status(function(scan, scan_err)
+      if scan_err then msg = "scan_err:" .. scan_err return end
+      msg = "libs=" .. #state.libraries .. " sugs=" .. #state.suggestions ..
+        " state_scan=" .. tostring(state.scan.running) .. " direct_scan=" .. tostring(scan.running)
     end)
   end)
 end
@@ -213,7 +263,51 @@ end
 	t.Cleanup(r.Close)
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "libs=1") })
 	text := frameText(f)
-	if !strings.Contains(text, "libs=1 sugs=0 save=") || !strings.Contains(text, "requires system and root") {
+	if !strings.Contains(text, "libs=1 sugs=0 state_scan=false direct_scan=false") {
 		t.Fatalf("unexpected validation output: %s", text)
+	}
+}
+
+func TestLibraryDirectScanCallsTolerateOptionalRoutesOnly(t *testing.T) {
+	for _, method := range []string{"start_scan", "scan_status"} {
+		for _, tc := range []struct {
+			status   int
+			wantText string
+		}{
+			{status: http.StatusNotFound, wantText: "ok=0:false"},
+			{status: http.StatusMethodNotAllowed, wantText: "ok=0:false"},
+			{status: http.StatusNotImplemented, wantText: "ok=0:false"},
+			{status: http.StatusInternalServerError, wantText: "error"},
+		} {
+			t.Run(method+"_"+http.StatusText(tc.status), func(t *testing.T) {
+				svc := &fakeFolderServices{}
+				statusErr := hostclient.APIStatusError(tc.status, nil)
+				if method == "start_scan" {
+					svc.startScanErr = statusErr
+				} else {
+					svc.scanStatusErr = statusErr
+				}
+				script := `
+msg = "waiting"
+function load()
+  library.` + method + `(function(scan, err)
+    if err then msg = "error" else msg = string.format("ok=%d:%s", scan.generation, tostring(scan.running)) end
+  end)
+end
+function draw()
+  gfx.text(msg, 10, 10, { size = 18 })
+end
+`
+				r := newRoom(t, memPack(t, "folders.optional-scan", script, nil), Options{Services: svc})
+				if err := r.Load(); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(r.Close)
+				f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), tc.wantText) })
+				if !strings.Contains(frameText(f), tc.wantText) {
+					t.Fatalf("got %q, want %q", frameText(f), tc.wantText)
+				}
+			})
+		}
 	}
 }

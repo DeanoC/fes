@@ -23,6 +23,12 @@ type FolderScanServices interface {
 }
 
 var errNoFolderServices = errors.New("library folder management is not available in this launcher")
+var errFolderRootsWriteDenied = errors.New("saving library roots is only available in the built-in setup room")
+
+const (
+	setupFoldersRoomID     = "example.setup-folders"
+	setupFoldersRoomSource = "embedded:setup-folders"
+)
 
 type foldersStatePayload struct {
 	Settings    hostclient.LibrarySettings
@@ -57,6 +63,13 @@ func isFolderOptionalEndpointMissing(err error) bool {
 	}
 }
 
+func folderScanResult(scan hostclient.LibraryScanStatus, err error) (hostclient.LibraryScanStatus, error) {
+	if isFolderOptionalEndpointMissing(err) {
+		return hostclient.LibraryScanStatus{}, nil
+	}
+	return scan, err
+}
+
 // library.folders_state(function(state, err) end) loads the host's configured
 // library roots, folder suggestions, and active/recent scan status.
 func (r *Instance) libraryFoldersState(L *lua.LState) int {
@@ -82,12 +95,10 @@ func (r *Instance) libraryFoldersState(L *lua.LState) int {
 			suggestions = nil
 		}
 		scan, err := svc.LibraryScanStatus(ctx)
+		scan, err = folderScanResult(scan, err)
 		if err != nil {
-			if !isFolderOptionalEndpointMissing(err) {
-				r.deliver(asyncResult{api: "library.folders_state", cb: cb, err: err})
-				return
-			}
-			scan = hostclient.LibraryScanStatus{}
+			r.deliver(asyncResult{api: "library.folders_state", cb: cb, err: err})
+			return
 		}
 		state := foldersStatePayload{
 			Settings:    settings,
@@ -102,8 +113,12 @@ func (r *Instance) libraryFoldersState(L *lua.LState) int {
 // library.save_folders(roots, function(result, err) end) replaces the host's
 // configured library roots and returns the saved roots list.
 func (r *Instance) librarySaveFolders(L *lua.LState) int {
-	rootsTable := L.CheckTable(1)
 	cb := L.CheckFunction(2)
+	if r.pack.ID != setupFoldersRoomID || r.pack.Source != setupFoldersRoomSource || r.pack.Revision != "" {
+		r.deliver(asyncResult{api: "library.save_folders", cb: cb, err: errFolderRootsWriteDenied})
+		return 0
+	}
+	rootsTable := L.CheckTable(1)
 	svc, ok := r.folderServices()
 	if !ok {
 		r.deliver(asyncResult{api: "library.save_folders", cb: cb, err: errNoFolderServices})
@@ -137,6 +152,7 @@ func (r *Instance) libraryStartScan(L *lua.LState) int {
 	ctx := r.ctx
 	go func() {
 		scan, err := svc.StartLibraryScan(ctx)
+		scan, err = folderScanResult(scan, err)
 		var ptr *hostclient.LibraryScanStatus
 		if err == nil {
 			ptr = &scan
@@ -157,6 +173,7 @@ func (r *Instance) libraryScanStatus(L *lua.LState) int {
 	ctx := r.ctx
 	go func() {
 		scan, err := svc.LibraryScanStatus(ctx)
+		scan, err = folderScanResult(scan, err)
 		var ptr *hostclient.LibraryScanStatus
 		if err == nil {
 			ptr = &scan

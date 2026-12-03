@@ -17,15 +17,15 @@ import (
 )
 
 type fakeFolderHostServer struct {
-	mu           sync.Mutex
-	settings     hostclient.LibrarySettings
-	suggestions  []hostclient.LibraryFolderSuggestion
-	scan         hostclient.LibraryScanStatus
-	nextScan     *hostclient.LibraryScanStatus
-	scanStarts   int
-	scanPolls    int
-	patchBodies  []string
-	sugRequests  int
+	mu          sync.Mutex
+	settings    hostclient.LibrarySettings
+	suggestions []hostclient.LibraryFolderSuggestion
+	scan        hostclient.LibraryScanStatus
+	nextScan    *hostclient.LibraryScanStatus
+	scanStarts  int
+	scanPolls   int
+	patchBodies []string
+	sugRequests int
 }
 
 func (f *fakeFolderHostServer) handler() http.Handler {
@@ -345,6 +345,13 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 		}
 		return false
 	})
+	fh.mu.Lock()
+	savedLibraries := append([]hostclient.LibraryRoot(nil), fh.settings.Libraries...)
+	patchCount := len(fh.patchBodies)
+	fh.mu.Unlock()
+	if patchCount == 0 || len(savedLibraries) != 1 || savedLibraries[0].System != "spectrum" || savedLibraries[0].Root != "/media/fat/games/Spectrum" {
+		t.Fatalf("Settings > Games folders did not save its root: patches=%d libraries=%+v", patchCount, savedLibraries)
+	}
 
 	// Back closes Settings straight back to example.setup-folders and triggers on_resume() showing Set root.
 	app.HandleCommand(CmdBack, time.Now())
