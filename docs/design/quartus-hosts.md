@@ -74,6 +74,7 @@ slots to run an 8-thread DE25 fit concurrently.
 |---|---|---|---|---|
 | chip-30x0-ai-dev (fes-build-3090) | 23 GB | 8 GB | `/tmp/lander-quartus-3090.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/lander-quartus-3090.lock` |
 | powerboat | 62 GB | 24 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/lander-quartus-powerboat-pro.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/lander-quartus-lite.lock` |
+| fes-gcp-burst (optional GCE `c3d-standard-16`) | 62 GB | 8 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/fes-quartus-pro-2.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/fes-quartus-lite-3.lock` |
 | any other host | | | `/tmp/fes-quartus-pro-0.lock` | `/tmp/fes-quartus-lite-0.lock` |
 
 - Slots are tried in order. Each pool's last slot is the lock Lander's
@@ -132,14 +133,18 @@ python3 scripts/quartus_jobs.py remote --edition lite -- \
     python3 scripts/build_fes_zx81_quartus.py --cache-root {cache} --package-output {run}/package
 ```
 
-`pick` probes both hosts over SSH. It reads `/proc/locks` and `MemAvailable`,
-so the probe contends for nothing. It chooses a host with a free slot and the
+`pick` probes the local hosts (`powerboat`, `chip-30x0-ai-dev`) first over SSH. It reads `/proc/locks` and `MemAvailable`,
+so the probe contends for nothing. It chooses a local host with a free slot and the
 memory for one job, then the most free slots and memory. It chooses freely
 for both editions: Deano allowed Quartus Pro on Powerboat as well as chip on
 21 Nov 2026, replacing the 31 Oct rule "never run Quartus Pro locally on
 Powerboat" (Lander's fixjob note and seal-remote.sh still carry the old rule;
 they are Lander's to update). A free slot on a host without
-the memory for one job does not count. When no host is ready (or the host
+the memory for one job does not count. When neither local host is ready and
+`~/.config/fes/gcp-burst.toml` (or `/etc/fes/gcp-burst.toml`) is present,
+`pick` probes `fes-gcp-burst` and `remote` automatically wakes it via
+`scripts/gcp_burst.py` (pass `--no-burst` to stay local-only; see
+[GCP burst host setup](../gcp-burst-host.md)). When no host is ready (or the host
 named by `--host` is not), `remote` waits and probes again every minute; it
 never dispatches onto a host below the memory threshold. A host that does not
 answer, or answers garbage, counts as one failed probe. `remote` takes only a commit on an `origin`

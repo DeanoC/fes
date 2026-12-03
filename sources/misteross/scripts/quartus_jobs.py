@@ -57,15 +57,19 @@ REPO = ROOT.parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts import quartus_tools  # noqa: E402
+from scripts import gcp_burst, quartus_tools  # noqa: E402
 
 # Build hosts: the SSH name that reaches each (its hostname is the same), and
-# each edition's QUARTUS_ROOTDIR there. Both carry the same two installations.
-HOSTS = ("powerboat", "chip-30x0-ai-dev")
+# each edition's QUARTUS_ROOTDIR there. Local hosts are always tried before an
+# on-demand cloud burst host so free local slots never spend cloud credits.
+LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev")
+BURST_HOSTS = ("fes-gcp-burst",)
+HOSTS = LOCAL_HOSTS + BURST_HOSTS
 QUARTUS_ROOTS = {"lite": "~/intelFPGA_lite/17.0/quartus", "pro": "/data/altera_pro/26.3/quartus"}
 # Each host's shared toolchain cache (FES_TOOLCHAIN_CACHE_ROOT there).
 TOOLCHAIN_CACHES = {"powerboat": "~/fes/out/cache/misteross-toolchains",
-                    "chip-30x0-ai-dev": "~/fes-toolchain-cache"}
+                    "chip-30x0-ai-dev": "~/fes-toolchain-cache",
+                    "fes-gcp-burst": "~/fes-toolchain-cache"}
 PROJECTS = "/data/projects/fes-quartus"
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30")
 
@@ -213,23 +217,60 @@ def _admissible_kib(p: dict) -> int:
     return p["available_kib"] - p.get("reserved_kib", 0)
 
 
-def pick(edition: str, timeout: float = 60) -> tuple[str | None, list[dict], bool]:
+def active_burst_hosts() -> tuple[str, ...]:
+    """Burst hosts configured on this caller (via gcp-burst.toml or FES_QUARTUS_BURST=1)."""
+    env_enabled = os.environ.get("FES_QUARTUS_BURST", "").strip().lower() in ("1", "true", "yes")
+    return tuple(host for host in BURST_HOSTS if env_enabled or gcp_burst.configured_for_host(host) is not None)
+
+
+def _wake_burst_host(host: str, deadline: float) -> bool:
+    """Wake a configured GCE burst host if stopped; return True when SSH is ready."""
+    config = gcp_burst.configured_for_host(host)
+    if config is None:
+        return False
+    try:
+        outcome = gcp_burst.ensure_awake(config, deadline=deadline)
+    except gcp_burst.BurstError as error:
+        print(f"quartus_jobs: could not wake burst host {host}: {error}", file=sys.stderr, flush=True)
+        return False
+    verb = "woke" if outcome.get("started") else "reached"
+    print(f"quartus_jobs: {verb} burst host {host} in {outcome['elapsed_seconds']}s",
+          file=sys.stderr, flush=True)
+    return True
+
+
+def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True) -> tuple[str | None, list[dict], bool]:
     """The host to run an edition job on, every probe, and whether that host
-    is ready: a free slot and the unreserved memory for one job. When none is
-    ready, the host has the most unreserved memory for a caller that waits there."""
-    probes = [probe(host, edition, timeout=timeout / len(HOSTS)) for host in HOSTS]
-    usable = [p for p in probes if "error" not in p]
-    if not usable:
-        return None, probes, False
+    is ready: a free slot and the unreserved memory for one job. Local hosts
+    are always preferred when ready; configured burst hosts are probed only
+    when no local host can admit the job."""
+    probes = [probe(host, edition, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS]
 
     def ready(p):
         return is_ready(p, edition)
 
     def rank(p):
         # A free slot below the memory threshold counts for nothing.
+        # Local hosts always outrank burst hosts when both are ready.
+        is_local = p["host"] in LOCAL_HOSTS
         if ready(p):
-            return True, p["free"], _admissible_kib(p)
-        return False, 0, _admissible_kib(p)
+            return True, is_local, p["free"], _admissible_kib(p)
+        return False, is_local, 0, _admissible_kib(p)
+
+    ready_local = [p for p in probes if ready(p)]
+    if ready_local:
+        best = max(ready_local, key=rank)
+        return best["host"], probes, True
+
+    if allow_burst:
+        burst = active_burst_hosts()
+        if burst:
+            burst_timeout = min(10.0, max(timeout / len(burst), 1.0))
+            probes.extend(probe(host, edition, timeout=burst_timeout) for host in burst)
+
+    usable = [p for p in probes if "error" not in p]
+    if not usable:
+        return None, probes, False
 
     best = max(usable, key=rank)
     return best["host"], probes, ready(best)
@@ -806,16 +847,35 @@ def url_has_credentials(url: str) -> bool:
 
 
 def _select_host(edition: str, asked: str, deadline: float, label: str, command: list[str],
-                 commit: str):
+                 commit: str, *, allow_burst: bool = True):
     """(host, probes) once a host is ready, or the exit code when the cap ran
     out or no host answered (both notified)."""
     host = asked
+    woke: set[str] = set()
     while True:
         left = max(deadline - time.monotonic(), 1)
         if asked == "auto":
-            host, probes, ready = pick(edition, timeout=min(60, left))
+            host, probes, ready = pick(edition, timeout=min(60, left), allow_burst=allow_burst)
+            if not ready and allow_burst:
+                for bhost in active_burst_hosts():
+                    if bhost in woke:
+                        continue
+                    bprobe = next((p for p in probes if p["host"] == bhost), None)
+                    if bprobe is not None and "error" not in bprobe:
+                        continue
+                    woke.add(bhost)
+                    if _wake_burst_host(bhost, deadline):
+                        refreshed = probe(bhost, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))
+                        probes = [p for p in probes if p["host"] != bhost] + [refreshed]
+                        if is_ready(refreshed, edition):
+                            host, ready = bhost, True
+                            break
         else:
             probes = [probe(asked, edition, timeout=min(60, left))]
+            if "error" in probes[0] and asked in BURST_HOSTS and asked not in woke:
+                woke.add(asked)
+                if _wake_burst_host(asked, deadline):
+                    probes = [probe(asked, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))]
             ready = is_ready(probes[0], edition)
         if all("error" in p for p in probes):
             print("quartus_jobs: no build host answered: " + "; ".join(p["error"] for p in probes),
@@ -861,7 +921,7 @@ def _dispatch(target: list[str], script: str = "") -> subprocess.Popen:
 
 
 def remote(edition: str, host: str, revision: str, label: str, command: list[str],
-           cap_minutes: float = DEFAULT_CAP_MINUTES) -> int:
+           cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = True) -> int:
     if not command:
         raise SystemExit("remote needs a command after --")
     commit = resolve_pushed(revision)
@@ -883,7 +943,7 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     # A signal while choosing a host ends the call as a notified cancellation.
     choosing = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
-        selected = _select_host(edition, asked, deadline, label, command, commit)
+        selected = _select_host(edition, asked, deadline, label, command, commit, allow_burst=allow_burst)
     except Cancelled as cancelled:
         notify({"host": None, "edition": edition, "label": label, "command": command, "commit": commit,
                 "finished_utc": datetime.now(timezone.utc).isoformat(), "status": "cancelled",
@@ -982,6 +1042,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = commands.add_parser("pick")
     sub.add_argument("--edition", choices=editions, required=True)
     sub.add_argument("--json", action="store_true")
+    sub.add_argument("--no-burst", action="store_true", help="probe local build hosts only")
     for name in ("run", "remote"):
         sub = commands.add_parser(name)
         sub.add_argument("--edition", choices=editions, required=True)
@@ -994,6 +1055,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "remote":
             sub.add_argument("--host", default="auto")
             sub.add_argument("--commit", default="HEAD")
+            sub.add_argument("--no-burst", action="store_true",
+                             help="wait for local build hosts instead of spilling to a cloud burst host")
         sub.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     command = getattr(args, "command", [])
@@ -1002,7 +1065,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "status":
         return status(args.edition)
     if args.action == "pick":
-        host, probes, ready = pick(args.edition)
+        host, probes, ready = pick(args.edition, allow_burst=not args.no_burst)
         if host is None and not args.json:
             raise SystemExit("no build host answered: " + "; ".join(p["error"] for p in probes))
         print(json.dumps({"host": host, "ready": ready, "probes": probes}, indent=2) if args.json
@@ -1011,7 +1074,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "run":
         return run(args.edition, args.label, command, cap_seconds=args.cap_minutes * 60,
                    deadline_epoch=args.deadline_epoch)
-    return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes)
+    return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
+                  allow_burst=not args.no_burst)
 
 
 if __name__ == "__main__":
