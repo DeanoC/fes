@@ -388,7 +388,7 @@ The S8 census `rg` finds any others, and they move in the same PR.
 **Docs that describe `QUARTUS=1` or the `FES_*_OSS` scheme as current** move in the same PR:
 
 - `M/docs/cores.md:264-266`;
-- `M/docs/architecture.md:2080`, `:2082`, `:2094-2095`, `:2170`, `:2184`, `:2395`, `:2456` (the earlier list -- `:1731`, `:1733`, `:1745-1746`, `:1821`, `:1835`, `:2046`, `:2107` -- was published against a pre-move tree and none of those seven lines names either scheme today, DeanoC/fes#1829 review; `:1328` is deliberately not in the list, being the `QUARTUS_17_0_2_RAMTEST` profile name rather than the `QUARTUS=1` macro);
+- `M/docs/architecture/cores-z80.md:187`, `:189`, `:201-202`, `:277`, `:291`, `:495`, `:558` (moved from `M/docs/architecture.md`; an earlier list cited `:1731`, `:1733`, `:1745-1746`, `:1821`, `:1835`, `:2046`, `:2107` against a pre-move tree, DeanoC/fes#1829 review; `M/docs/architecture/identity-and-lanes.md:472` is deliberately not in the list, being the `QUARTUS_17_0_2_RAMTEST` profile name rather than the `QUARTUS=1` macro);
 - `M/cores/fes-sms/README.md:183-184`, `:210`;
 - `M/cores/fes-sg1000/README.md:181-183`, `:207-208`;
 - `M/cores/fes-coleco/README.md:346`, `:433`, `:678`, `:689`;

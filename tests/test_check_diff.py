@@ -127,9 +127,9 @@ class ImportWhitespaceTests(unittest.TestCase):
         # Reset branch tip to clean state and test oversize JSON fails.
         self.git('reset', '--hard', bad_base)
         big_json = summary.with_name('large.json')
-        big_json.write_text('{' + '"x": 1, ' * 15000 + '"end": 0}\n')
+        big_json.write_bytes(b'x' * (256 * 1024 + 1))
         self.commit('add oversized json')
-        with self.assertRaisesRegex(ValueError, r'exceeds 102400 byte limit.*archive_validation\.py'):
+        with self.assertRaisesRegex(ValueError, r'exceeds 262144 byte limit.*archive_validation\.py'):
             check_diff.check(self.root, bad_base)
 
         # Reset branch tip and verify renaming an existing binary into docs/validation fails.
@@ -144,3 +144,60 @@ class ImportWhitespaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'bulk validation payload \(\.png\).*archive_validation\.py'):
             check_diff.check(self.root, rename_base)
         _ = baseline
+
+    def test_validation_markdown_and_json_allow_up_to_256_kib(self):
+        base = self.git('rev-parse', 'HEAD')
+        files = {
+            'docs/validation/size-check/within-range.md': 128 * 1024,
+            'docs/validation/size-check/at-limit.json': 256 * 1024,
+            'sources/misteross/docs/validation/size-check/at-limit.md': 256 * 1024,
+            'sources/misteross/docs/validation/size-check/within-range.json': 128 * 1024,
+        }
+        for name, size in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x' * size)
+        self.commit('add validation documents within size limits')
+
+        check_diff.check(self.root, base)
+
+    def test_validation_markdown_and_json_over_256_kib_fail(self):
+        base = self.git('rev-parse', 'HEAD')
+        files = {
+            'docs/validation/size-check/oversized.md': 256 * 1024 + 1,
+            'sources/misteross/docs/validation/size-check/oversized.json': 256 * 1024 + 1,
+        }
+        for name, size in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x' * size)
+        self.commit('add oversized validation documents')
+
+        with self.assertRaisesRegex(ValueError, '262145 bytes exceeds 262144 byte limit'):
+            check_diff.check(self.root, base)
+
+    def test_other_non_forbidden_validation_types_keep_100_kib_limit(self):
+        base = self.git('rev-parse', 'HEAD')
+        path = self.root / 'docs/validation/size-check/oversized.txt'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'x' * (100 * 1024 + 1))
+        self.commit('add oversized validation text')
+
+        with self.assertRaisesRegex(ValueError, '102401 bytes exceeds 102400 byte limit'):
+            check_diff.check(self.root, base)
+
+    def test_forbidden_validation_suffixes_fail_regardless_of_size(self):
+        base = self.git('rev-parse', 'HEAD')
+        files = {
+            'docs/validation/size-check/small.png': 1,
+            'sources/misteross/docs/validation/size-check/large.rbf': 300 * 1024,
+        }
+        for name, size in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x' * size)
+        self.commit('add forbidden validation payloads')
+
+        with self.assertRaisesRegex(ValueError, r'bulk validation payload \(\.png\)') as caught:
+            check_diff.check(self.root, base)
+        self.assertIn('bulk validation payload (.rbf)', str(caught.exception))
