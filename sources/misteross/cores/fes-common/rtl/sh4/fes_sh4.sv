@@ -130,7 +130,8 @@ module fes_sh4 #(
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
     logic [31:0] dec_b, dec_offset, a, b, offset;
-    logic [31:0] direct_b, direct_offset, system_store_value;
+    logic [31:0] direct_b, direct_offset, decode_direct_offset, system_store_value;
+    logic [7:0] offset_upper_with_carry;
     logic [4:0] decode_stride, base_update_delta;
     logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
     logic offset_from_reg;
@@ -574,13 +575,24 @@ module fes_sh4 #(
     // register read so that address generation uses a single GPR adder.
     // The base update uses the same signed width on its own result edge.
     assign decode_stride = 5'b00001 << dec_size;
+    assign decode_direct_offset = dec_pre && !dec_pc_relative ? 32'd0 - {27'b0, decode_stride} : dec_offset;
+
+    function automatic logic [31:0] operand_address(input logic [31:0] base, displacement,
+                                                      input logic [7:0] upper_with_carry);
+        logic [24:0] low;
+        logic [7:0] high, high_carry;
+        low = {1'b0, base[23:0]} + {1'b0, displacement[23:0]};
+        high = base[31:24] + displacement[31:24];
+        high_carry = base[31:24] + upper_with_carry;
+        return {low[24] ? high_carry : high, low[23:0]};
+    endfunction
 
     always_comb begin
         value = 32'b0;
         target = pc_plus_four + offset;
         // Only BRAF/BSRF use the register-selected offset. Their branch
         // target is live, but they never issue a memory operand address.
-        effective_addr = a + direct_offset;
+        effective_addr = operand_address(a, direct_offset, offset_upper_with_carry);
         if (pc_relative)
             effective_addr = {pc_plus_four[31:2], pc_relative_lane} + direct_offset;
         write_gpr = 1'b0;
@@ -1446,7 +1458,9 @@ module fes_sh4 #(
             // STS.L uses a store-only bus operand, never the ALU B input.
             system_store <= dec_system_store;
             system_store_value <= sys_value;
-            direct_offset <= dec_pre && !dec_pc_relative ? 32'd0 - {27'b0, decode_stride} : dec_offset;
+            direct_offset <= decode_direct_offset;
+            // The high-byte candidates run in parallel with the low carry.
+            offset_upper_with_carry <= decode_direct_offset[31:24] + 8'd1;
             base_update_delta <= dec_pre ? -decode_stride : decode_stride;
             align_mask <= decode_align_mask;
             align_base <= decode_align_base;
