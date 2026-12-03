@@ -587,7 +587,7 @@ test('hard-disk entry shows the inferred geometry and overrides it through disk-
   });
   const nodes=mountPanel(f.controller);
   await f.controller.open(); await f.controller.selectEntry('entry');
-  assert.match(nodes['core-media-file-label'].textContent,/up to 128 MiB/);
+  assert.match(nodes['core-media-file-label'].textContent,/up to 2048 MiB/);
   // The entry still holds a blob: no geometry to set yet.
   assert.equal(nodes['core-disk-geometry-save'].disabled,true);
   assert.match(nodes['core-disk-geometry-status'].textContent,/Select an imported hard-disk image/);
@@ -634,5 +634,5 @@ test('media label states the host limit of the selected route',async()=>{
   const nodes=mountPanel(f.controller);
   await f.controller.open(); await f.controller.selectPackage(A);
   assert.equal(nodes['core-media-file-label'].textContent,'Media file (host storage up to '+(MAX_MEDIA_BYTES>>20)+' MiB; core limits may be smaller)');
-  assert.equal(MAX_HARD_DISK_BYTES,128<<20);
+  assert.equal(MAX_HARD_DISK_BYTES,2048*1024*1024);
 });

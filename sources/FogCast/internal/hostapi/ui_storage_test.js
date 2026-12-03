@@ -34,15 +34,15 @@ test('hard-disk reads opt in to the dedicated route and its size bounds',async (
   calls.push({path,options});
   return bytesReply(String(size),body);
  });
- for(const n of [1024*1024,32*1024*1024+512,128*1024*1024]) {
+ for(const n of [1024*1024,32*1024*1024+512,128*1024*1024,2048*1024*1024]) {
   size=n;body=new Uint8Array(n===1024*1024?n:1);
   if(n===1024*1024) assert.equal((await api.file(id,'Disks/game.img',{purpose:'hard-disk'})).size,n);
   else await assert.rejects(api.file(id,'Disks/game.img',{purpose:'hard-disk'}),/changed or transfer was interrupted/);
   assert.equal(calls.at(-1).path,`/api/v1/storage/drives/${id}/file?path=Disks%2Fgame.img&purpose=hard-disk`);
  }
- for(const n of [0,1024*1024-512,1024*1024+1,128*1024*1024+512]) {
+ for(const n of [0,1024*1024-512,1024*1024+1,2048*1024*1024+512]) {
   size=n;body=new Uint8Array(1);
-  await assert.rejects(api.file(id,'disk.img',{purpose:'hard-disk'}),/1–128 MiB/);
+  await assert.rejects(api.file(id,'disk.img',{purpose:'hard-disk'}),/1 MiB–2 GiB/);
   assert.equal(calls.at(-1).options.signal.aborted,true);
  }
  size=32*1024*1024+512;body=new Uint8Array(1);
@@ -63,7 +63,7 @@ test('disk body uses a size-based transfer budget and external cancellation',asy
  const size=128*1024*1024;
  const api=createClient(async () => bytesReply(String(size),new Uint8Array(1)));
  await assert.rejects(api.file('a'.repeat(24),'disk.img',{purpose:'hard-disk'}),/changed or transfer was interrupted/);
- assert.deepEqual(budgets,[1114000,1114000]);
+ assert.deepEqual(budgets,[16474000,1114000]);
  const abort=new AbortController();
  let signal;
  const pending=createClient(async (_path,options) => {
@@ -106,7 +106,7 @@ test('picker advertises the selected limit and reads saved USB and SMB hard disk
    calls.push(path);
    if(path==='/api/v1/storage/drives?discover=true')return {ok:true,status:200,json:async()=>({drives:[drive]})};
    if(path.includes('/entries?'))return {ok:true,status:200,json:async()=>({entries:[
-    {name:'oversize.img',size:129*1024*1024,directory:false},
+    {name:'oversize.img',size:2049*1024*1024,directory:false},
     {name:'disk.img',size:1024*1024,directory:false},
    ]})};
    if(path.includes('/file?')) {
@@ -122,12 +122,12 @@ test('picker advertises the selected limit and reads saved USB and SMB hard disk
   const dialog=body.children[0],content=dialog.children[1],status=dialog.children[2];
   let selected=null;
   pick({purpose:'media',filePurpose:'hard-disk',onSelect:file => {selected=file;}});
-  await waitFor(() => content.children.some(n=>n.textContent.includes('1–128 MiB')) && content.children.some(n=>n.textContent.includes(kind.toUpperCase())));
+  await waitFor(() => content.children.some(n=>n.textContent.includes('1 MiB–2 GiB')) && content.children.some(n=>n.textContent.includes(kind.toUpperCase())));
   content.children.find(n=>n.tag==='button'&&n.textContent.includes(kind.toUpperCase())).click();
   await waitFor(() => content.children.some(n=>n.textContent.includes('disk.img')));
   assert.ok(content.children.some(n=>n.textContent.includes('whole 512-byte sectors')));
   content.children.find(n=>n.tag==='button'&&n.textContent.includes('oversize.img')).click();
-  await waitFor(() => status.textContent.includes('1–128 MiB'));
+  await waitFor(() => status.textContent.includes('1 MiB–2 GiB'));
   assert.equal(calls.filter(path=>path.includes('/file?')).length,0);
   content.children.find(n=>n.tag==='button'&&n.textContent.includes('disk.img')).click();
   await waitFor(() => selected !== null);

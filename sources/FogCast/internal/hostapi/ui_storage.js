@@ -4,13 +4,13 @@
   const base = '/api/v1/storage/drives';
   const MAX_FILE_BYTES = 32 * 1024 * 1024;
   const MIN_HARD_DISK_BYTES = 1024 * 1024;
-  const MAX_HARD_DISK_BYTES = 128 * 1024 * 1024;
+  const MAX_HARD_DISK_BYTES = 2048 * 1024 * 1024;
   // Match the hard-disk import's 128 KiB/s budget, plus 30 seconds.
   const hardDiskReadMs = size => (90 + Math.floor(size / (128 * 1024))) * 1000;
   function validateSize(size, hardDisk) {
     if (hardDisk) {
       if (!Number.isSafeInteger(size) || size < MIN_HARD_DISK_BYTES || size > MAX_HARD_DISK_BYTES || size % 512 !== 0)
-        throw new Error('Choose a raw hard-disk image of 1–128 MiB in whole 512-byte sectors.');
+        throw new Error('Choose a raw hard-disk image of 1 MiB–2 GiB in whole 512-byte sectors.');
     } else if (!Number.isSafeInteger(size) || size < 1 || size > MAX_FILE_BYTES) {
       throw new Error('Choose a non-empty file of up to 32 MiB.');
     }
@@ -97,7 +97,7 @@
     dialog.append(title,content,status,close); document.body.append(dialog);
     let busy=false, epoch=0, choose=null, activeRead=null;
     const limitText = () => choose && choose.filePurpose === 'hard-disk'
-      ? 'Hard disk: 1–128 MiB in whole 512-byte sectors.' : 'Files: up to 32 MiB.';
+      ? 'Hard disk: 1 MiB–2 GiB in whole 512-byte sectors.' : 'Files: up to 32 MiB.';
     function button(text, fn) {
       const el=document.createElement('button'); el.type='button'; el.className='button secondary'; el.textContent=text;
       el.disabled=busy; el.addEventListener('click',() => { if (!busy) void fn(); }); return el;

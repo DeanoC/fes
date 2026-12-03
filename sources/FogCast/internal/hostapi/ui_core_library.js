@@ -3,7 +3,7 @@
   'use strict';
   const MAX_PACKAGE_BYTES = 65 * 1024 * 1024;
   const MAX_MEDIA_BYTES = 32 * 1024 * 1024;
-  const MAX_HARD_DISK_BYTES = 128 * 1024 * 1024;
+  const MAX_HARD_DISK_BYTES = 2048 * 1024 * 1024;
   // The host gives a hard-disk import a minute plus a second per 128 KiB
   // (about 1 Mbit/s); the browser waits that long and half a minute more.
   const HARD_DISK_IMPORT_RATE = 128 * 1024;
@@ -421,7 +421,7 @@
           requirePackage();
           const disk = hardDisk();
           boundedFile(file, importLimit());
-          if (disk && (file.size < 1024 * 1024 || file.size % 512 !== 0)) throw new Error('Choose a raw hard-disk image of 1 to 128 MiB in whole 512-byte sectors.');
+          if (disk && (file.size < 1024 * 1024 || file.size % 512 !== 0)) throw new Error('Choose a raw hard-disk image of 1 MiB to 2 GiB in whole 512-byte sectors.');
           const value = await request(disk ? '/api/v1/core-media/hard-disk' : '/api/v1/core-media', {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:file},
             disk ? Math.max(requestTimeoutMs, hardDiskImportMs(file.size)) : requestTimeoutMs);
           if (!value || !digest(value.media_id) || value.size !== file.size) throw new Error('Invalid media import identity or size.');
