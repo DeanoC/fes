@@ -239,6 +239,13 @@ module fes_sh4_mmu (
     end
 
     always_ff @(posedge clk) begin
+        // These operands are used only after an accepted request enters
+        // MATCH. Capture them on the idle edge without waiting for the
+        // CPU's request qualification, and retain them through the walk.
+        if (state == IDLE) begin
+            comparison_vpn <= array_access ? reg_wdata[31:10] : virtual_addr[31:10];
+            array_wdata <= reg_wdata;
+        end
         tea_pending <= !reset && address_exception;
         if (tea_pending)
             tea_retained <= tea_candidate;
@@ -288,8 +295,6 @@ module fes_sh4_mmu (
                         utlb_valid[urc] <= ptel[8];
                     end else if (request) begin
                         va <= virtual_addr;
-                        comparison_vpn <= array_access ? reg_wdata[31:10] : virtual_addr[31:10];
-                        array_wdata <= reg_wdata;
                         array_active <= array_access;
                         associative <= array_access && write && virtual_addr[26] &&
                                        !virtual_addr[24] && virtual_addr[7];
