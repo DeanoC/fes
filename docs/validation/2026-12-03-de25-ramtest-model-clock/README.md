@@ -74,11 +74,13 @@ file that differs; the RAM tester also lists its three own files.
 | Package | M3 |
 | --- | --- |
 | ZX81, Spectrum 48, Spectrum 128, ST `520st`, C64 `pal`, PC/XT `xt`, pc386 `486sx`, RAM tester `sdram` | run |
-| C64 `nativepal`, pc386 `486dx`, Spectrum `plus3`, `pentagon`, `native48` | not covered by M3 as written; Deano's call |
+| C64 `nativepal`, pc386 `486dx`, Spectrum `plus3`, `pentagon`, `native48` | run: added by Deano (3 December 2026) |
 
-The M3 list above was written before this scan and stands. The five others
-hold the same one-file change as their siblings in the run.
-[d12-ramtest.sh](d12-ramtest.sh) has rows for them.
+The M3 list above was written before this scan. The scan found five more
+packages, each holding the same one-file change as its siblings, and Deano
+chose to add all five to M3, under the same three conditions. No condition
+changed. They run in a second scratch directory at the same base and arm
+commits.
 
 ## Method
 
