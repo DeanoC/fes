@@ -122,13 +122,24 @@ def plan(paths, texts=None, go_inventories=None, go_graph_changes=None, inventor
         decision = 'NO_DEPLOY_CHANGE'
     result = {'rows': rows, 'class': worst, 'components': components,
               'decision': decision}
-    if worst == 'none':
-        result['kit_targets'] = []
-    elif any(component.startswith('core:de25-') for component in components) or any(
-            'de25' in row['path'].lower() for row in rows if row['class'] != 'none'):
-        result['kit_targets'] = ['D25']
-    else:
-        result['kit_targets'] = ['A', 'B']
+    # Each deploying row picks its own kit family, and a mixed plan keeps
+    # both: a DE25 path, or a component on a DE25 core, runs on Kit D25; any
+    # other component runs on Kits A/B.
+    targets = set()
+    for row in rows:
+        if row['class'] == 'none':
+            continue
+        if 'de25' in row['path'].lower():
+            targets.add('D25')
+            continue
+        row_components = [component for component in (row['component'], *row.get('consumers', ()))
+                          if component] if row['class'] == 'overlay' else []
+        if any(component.startswith('core:de25-') for component in row_components):
+            targets.add('D25')
+        if not row_components or any(not component.startswith('core:de25-') for component in row_components):
+            targets.add('A')
+            targets.add('B')
+    result['kit_targets'] = sorted(targets)
     relevant = [row for row in rows if go_input(row) and
                 row['path'] not in EMBEDDED_ONLY_GO_INPUTS]
     if relevant or commands or inventory_errors:

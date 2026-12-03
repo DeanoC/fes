@@ -67,14 +67,23 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual((row['class'], row['component']), ('overlay', 'core:ramtest'))
         # The managed DE25 RAM tester compiles the controller and its DE25 PHY
         # since #2451 S3; the DE10 PHY is not in it.
-        self.assertEqual(planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'],
-                                      texts={})['components'], ['core:de25-ramtest', 'core:ramtest'])
+        # The shared controller keeps both kit families: Kits A/B for the DE10
+        # tester and Kit D25 for the DE25 one.
+        shared = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'], texts={})
+        self.assertEqual(shared['components'], ['core:de25-ramtest', 'core:ramtest'])
+        self.assertEqual(shared['kit_targets'], ['A', 'B', 'D25'])
         for name in ('fes_sdram_de25.v', 'fes_sdram_de25_avalon.v'):
             with self.subTest(name=name):
                 result = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/' + name], texts={})
                 self.assertEqual(result['components'], ['core:de25-ramtest'])
-        self.assertEqual(planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v'],
-                                      texts={})['components'], ['core:ramtest'])
+                self.assertEqual(result['kit_targets'], ['D25'])
+        de10 = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v'], texts={})
+        self.assertEqual(de10['components'], ['core:ramtest'])
+        self.assertEqual(de10['kit_targets'], ['A', 'B'])
+        # Separate DE10 and DE25 rows in one plan keep both families too.
+        self.assertEqual(planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v',
+                                       'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v'],
+                                      texts={})['kit_targets'], ['A', 'B', 'D25'])
         # Benches, part tables and the controller's own sim script deploy nothing.
         paths = ['sources/misteross/cores/fes-common/rtl/sdram/parts.toml',
                  'sources/misteross/cores/fes-common/sim/sdram/fes_sdram_bench.v',
