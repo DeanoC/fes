@@ -184,6 +184,9 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 	focusSettingsRow(t, app, "family-folder:zx81", now)
 	app.HandleCommand(CmdSortCycle, now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
 		for _, r := range s.Settings.Rows {
 			if r.ID == "family-folder:zx81" && r.Value == "Not set · A choose" {
 				return true
@@ -277,10 +280,23 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 		return false
 	})
 
-	// Accept Spectrum suggestion inside Settings › Games folders.
-	focusSettingsRow(t, app, "family-folder:spectrum", time.Now())
+	// Accept Spectrum suggestion inside Settings › Games folders (without leaving the section).
+	for i := 0; i < 32; i++ {
+		snap = app.Snapshot()
+		if snap.Settings.Open && snap.Settings.Index >= 0 && snap.Settings.Index < len(snap.Settings.Rows) &&
+			snap.Settings.Rows[snap.Settings.Index].ID == "family-folder:spectrum" {
+			break
+		}
+		app.HandleCommand(CmdDown, time.Now())
+	}
+	if s := app.Snapshot(); !s.Settings.Open || s.Settings.Rows[s.Settings.Index].ID != "family-folder:spectrum" {
+		t.Fatalf("could not focus family-folder:spectrum directly: %+v", s.Settings)
+	}
 	app.HandleCommand(CmdSelect, time.Now())
 	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
 		for _, r := range s.Settings.Rows {
 			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "/media/fat/games/Spectrum") {
 				return true

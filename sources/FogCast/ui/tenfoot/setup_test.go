@@ -565,6 +565,9 @@ func assertSetupTextClearOfButtons(t *testing.T, snap Snapshot) {
 			x += float32(op.MaxW - width)
 		}
 		for _, hit := range snap.Room.Frame.Hits {
+			if !strings.HasPrefix(hit.ID, "button:") {
+				continue
+			}
 			if x < hit.X+hit.W && x+float32(width) > hit.X && op.Y < hit.Y+hit.H && op.Y+float32(gfx.TextHeight(op.Size)) > hit.Y {
 				t.Errorf("text %q overlaps button %q", op.Text, hit.ID)
 			}
