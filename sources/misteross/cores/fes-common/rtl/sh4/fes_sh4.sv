@@ -127,6 +127,7 @@ module fes_sh4 #(
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
     logic [31:0] dec_b, dec_offset, a, b, offset;
     logic [31:0] gbr_operand, direct_b, direct_offset;
+    logic [4:0] decode_stride, base_update_delta;
     logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
     logic decode_gbr, offset_from_reg;
     logic b_from_other_bank, dec_b_is_direct, b_is_direct;
@@ -579,12 +580,15 @@ module fes_sh4 #(
     assign decode_pc_base = dec_size == WORD ? {~pc[2], pc[1:0]} : {~pc[2], 2'b00};
     assign aligned = align_register ? (gpr_read_data[0][2:0] & align_mask) == align_base : align_nonregister;
 
+    // Predecrement is a negative displacement. Resolve it before the
+    // register read so that address generation uses a single GPR adder.
+    // The base update uses the same signed width on its own result edge.
+    assign decode_stride = 5'b00001 << dec_size;
+
     always_comb begin
         value = 32'b0;
         target = pc_plus_four + offset;
         effective_addr = a + offset;
-        if (pre)
-            effective_addr = a - (32'd1 << size);
         if (pc_relative)
             effective_addr = (size == WORD ? pc_plus_four : {pc_plus_four[31:2], 2'b0}) + offset;
         write_gpr = 1'b0;
@@ -1325,7 +1329,8 @@ module fes_sh4 #(
             gbr_operand <= gbr;
             b_is_direct <= dec_b_is_direct;
             direct_b <= dec_b;
-            direct_offset <= dec_offset;
+            direct_offset <= dec_pre && !dec_pc_relative ? 32'd0 - {27'b0, decode_stride} : dec_offset;
+            base_update_delta <= dec_pre ? -decode_stride : decode_stride;
             align_mask <= decode_align_mask;
             align_base <= decode_align_base;
             align_register <= !dec_pc_relative && !a_from_gbr;
@@ -1451,7 +1456,7 @@ module fes_sh4 #(
             in_stage(stage, EXECUTE): begin
                 wb_common_value <= op == LDC ? a : value;
                 wb_arith_value <= arithmetic[31:0];
-                writeback_base <= pre ? effective_addr : a + (32'd1 << size);
+                writeback_base <= a + {{27{base_update_delta[4]}}, base_update_delta};
             end
             in_stage(stage, INTEGER_RESULT): wb_common_value <= alu_result;
             in_stage(stage, MAC_HIGH): begin
