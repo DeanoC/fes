@@ -20,6 +20,14 @@ the kit was released FREE.
 | G3 | `fes-update` A′→B′ with the client stopped at "activation accepted", so the B′ trial is never confirmed | PASS: trial boot on B′ at 41 s; hardware watchdog cold reset; fallback boot on A′ at 277 s; UART shows `Reset state: Cold` |
 | Restore | Baseline image and bundle, ready, idle, lease free, native state, gate receipt binding, HDMI MENU | PASS (22/22 checks) |
 
+The UART capture holds two cold resets
+([`receipts/g3-uart-excerpt.txt`](receipts/g3-uart-excerpt.txt)). The first
+is the activation reboot from A′ into the B′ trial. Between the two, the B′
+trial kernel boots to its login prompt. The second follows the trial kernel's
+`watchdog did not stop!` at 194.8 s and the guard's failed confirmation read,
+and its U-Boot then boots A′. The gate now counts a cold reset only in the
+UART text captured after the trial boot is observed up.
+
 In G1 and G2 the post-confirm kit-software refresh went `free` → `maintenance` →
 `free`. It never passed through `recovery-required`, so the
 [#1469](https://github.com/DeanoC/fes/issues/1469) and

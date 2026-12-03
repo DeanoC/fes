@@ -76,6 +76,16 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
+def watchdog_reset_after_trial(uart):
+    """True when a cold reset follows the moment the unconfirmed trial was seen up.
+
+    The activation reboot into B is also a cold reset, so the marker only
+    counts in the UART text captured after the trial boot was observed;
+    nothing but the guard's watchdog reboots the kit after that.
+    """
+    return 'Reset state: Cold' in (uart.get('after_trial_text') or '')
+
+
 class Gate:
     def __init__(self, args):
         self.args = args
@@ -375,6 +385,7 @@ class Gate:
             activated = time.monotonic()
             self.log('G3: activation accepted; client stopped, trial will not be confirmed')
             trial = None
+            trial_uart_offset = None
             fallback = None
             observations = []
             deadline = activated + FALLBACK_SECONDS
@@ -392,7 +403,12 @@ class Gate:
                     observations.append(observation)
                 if status.get('trial') and status.get('image_sha256') == self.image_b and \
                         status.get('boot_id') != before['boot_id']:
-                    trial = trial or observation
+                    if trial is None:
+                        trial = observation
+                        # Everything before this point includes the activation
+                        # reboot into B, which is itself a cold reset. Only a
+                        # reset after the trial is up can be the watchdog's.
+                        trial_uart_offset = sum(len(chunk) for chunk in list(chunks))
                 if (trial and status.get('boot_id') not in (before['boot_id'], trial['boot_id'])
                         and status.get('image_sha256') == self.image_a and not status.get('trial')):
                     fallback = observation
@@ -409,18 +425,21 @@ class Gate:
             os.close(uart_fd)
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
             os.close(lock_fd)
+            raw = b''.join(chunks)
             self.save('g3-uart.json', {'schema': 1, 'serial': SERIAL, 'receive_only': True, **identity,
-                                       'text': b''.join(chunks).decode('utf-8', 'replace')})
+                                       'trial_uart_offset': trial_uart_offset,
+                                       'text': raw.decode('utf-8', 'replace'),
+                                       'after_trial_text': (raw[trial_uart_offset:].decode('utf-8', 'replace')
+                                                            if trial_uart_offset is not None else '')})
         status, elapsed = self.settle('g3', self.image_a, started)
-        uart_text = json.loads(uart_json.read_text())['text']
-        cold = 'Reset state: Cold' in uart_text
+        cold = watchdog_reset_after_trial(json.loads(uart_json.read_text()))
         self.receipt['steps']['g3_watchdog'] = {
             'passed': cold, 'seconds': round(elapsed, 1),
             'trial_boot_id': trial['boot_id'], 'fallback_boot_id': status['boot_id'],
             'trial_seen_after_seconds': trial['at'], 'fallback_seen_after_seconds': fallback['at'],
             'uart_cold_reset': cold, 'good': status['good'], 'previous': status.get('previous')}
         if not cold:
-            raise GateError('G3: UART did not show the watchdog cold reset')
+            raise GateError('G3: UART did not show a cold reset after the unconfirmed trial was up')
 
     # ---- restore ----------------------------------------------------------
     def capture_menu(self):

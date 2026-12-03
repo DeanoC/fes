@@ -172,5 +172,15 @@ class SourceCheckoutTests(unittest.TestCase):
                 (self.source / 'untracked').unlink(missing_ok=True)
 
 
+class WatchdogEvidenceTests(unittest.TestCase):
+    def test_cold_reset_only_counts_after_the_trial_was_up(self):
+        activation = 'Reset state: Cold\nU-Boot\nLinux trial boot\n'
+        self.assertFalse(gate_module.watchdog_reset_after_trial(
+            {'text': activation, 'after_trial_text': 'fes-boot guard running\n'}))
+        self.assertTrue(gate_module.watchdog_reset_after_trial(
+            {'text': activation + 'Reset state: Cold\n', 'after_trial_text': 'guard\nReset state: Cold\n'}))
+        self.assertFalse(gate_module.watchdog_reset_after_trial({'text': activation}))
+
+
 if __name__ == '__main__':
     unittest.main()
