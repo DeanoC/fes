@@ -499,12 +499,19 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.settingsScanInFlight = false
+		defer func() {
+			if !a.settingsScanInFlight {
+				a.flushPendingScanResumeLocked()
+			}
+		}()
 		if err != nil {
 			a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
 			return
 		}
 		wasRunning := a.settingsScan.Running
-		a.settingsScan = status
+		if status.Generation >= a.settingsScan.Generation {
+			a.settingsScan = status
+		}
 		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
 		if !status.Running {
 			if a.settingsScanQueued {

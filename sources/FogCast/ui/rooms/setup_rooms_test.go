@@ -381,7 +381,7 @@ func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
 		t.Fatal("expected sort (X) to skip C64 row")
 	}
 	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
-	if !strings.Contains(frameText(f), "Skipped: Home will remind you\n") {
+	if !strings.Contains(frameText(f), "Skipped: add a folder any time in Settings\n") {
 		t.Fatalf("expected C64 skipped copy:\n%s", frameText(f))
 	}
 	// Unskip C64 back so we test both folders.
@@ -572,7 +572,7 @@ func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
 	if !r.Input("sort") {
 		t.Fatal("expected sort (X) to skip Spectrum")
 	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Skipped: Home will remind you\n") })
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Skipped: add a folder any time in Settings\n") })
 
 	// Simulated Games folders pick + resume: configured root arrives and clears the skip.
 	svc.mu.Lock()
@@ -582,7 +582,7 @@ func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
 	svc.mu.Unlock()
 	r.Resume()
 	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/CustomSpectrum\n") })
-	if strings.Contains(frameText(f), "Skipped: Home will remind you") {
+	if strings.Contains(frameText(f), "Skipped: add a folder any time in Settings") {
 		t.Fatalf("skip flag remained after configuring family:\n%s", frameText(f))
 	}
 	_ = f

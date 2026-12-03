@@ -503,7 +503,7 @@ local function row_info(spec)
 
   -- configure phase
   if is_skipped then
-    return "Skipped: Home will remind you", "Skipped", C.raised, C.secondary
+    return "Skipped: add a folder any time in Settings", "Skipped", C.raised, C.secondary
   end
   if conf then
     return conf, "Set", C.accent, C.on_accent
