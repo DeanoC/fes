@@ -24,7 +24,7 @@ from scripts.input_identity import with_identities  # noqa: E402
 ROOT = dreamcast.MISTEROSS
 BOARD = "boards/de25nano/"
 RECIPE = BOARD + "dreamcast/managed.py"
-OPTIMIZATION_MODE = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
+OPTIMIZATION_MODE = "SUPERIOR PERFORMANCE WITH MAXIMUM PLACEMENT EFFORT"
 RESET_SDCS = (
     "dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
     "dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
