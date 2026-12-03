@@ -97,7 +97,7 @@ module fes_sh4 #(
     logic dec_control_transfer, control_transfer, control_write, control_from_register, writes_sr, load_gpr;
     logic [31:0] control_read_value, control_write_value;
     logic [63:0] product, mac_result;
-    logic mac_second, mac_word, mac_addr_capture;
+    logic mac_second, mac_word, mac_addr_capture, mac_same_register;
     logic [31:0] mac_second_addr;
     logic [32:0] mac_low_sum, mac_high_sum, mac_addend_hi, mac_product_hi;
     logic mac_word_negative;
@@ -286,7 +286,7 @@ module fes_sh4 #(
     );
 
     assign mac_word = size == WORD;
-    assign mac_second_addr = n == m ? writeback_base : b;
+    assign mac_second_addr = mac_same_register ? writeback_base : b;
     assign mac_addend_hi = sr[1] && !mac_word ? {{17{mach[15]}}, mach[15:0]} : {mach[31], mach};
     assign mac_product_hi = mac_word ? {33{product[31]}} : {product[63], product[63:32]};
     assign mac_long_overflow = mac_high_sum[32:15] != {18{mac_high_sum[32]}};
@@ -1305,7 +1305,8 @@ module fes_sh4 #(
         .array_assoc(cache_assoc), .array_write(is_store), .array_address(data_index[12:2]),
         .array_wdata(data_wdata), .array_ready(ic_array_ready), .array_complete(ic_array_complete),
         .array_rdata(ic_array_rdata), .cacheable(fetch_cacheable),
-        .instruction_valid(fetch_valid), .instruction(fetch_instruction), .consume(fetch_consume),
+        .instruction_valid(fetch_valid), .instruction(fetch_instruction),
+        .a_register(fetched_a_register), .a_from_gbr(fetched_a_from_gbr), .consume(fetch_consume),
         .read_valid(fetch_read), .read_addr(fetch_read_addr), .read_ready(fetch_read_ready),
         .response_valid(fetch_response), .response_data(mem_rdata)
     );
@@ -1413,25 +1414,6 @@ module fes_sh4 #(
         end
     end
 
-    // Select the register before the wide data read in DECODE. The active
-    // bank is still selected there, after any preceding SR write retires.
-    always_comb begin
-        fetched_a_register = fetch_instruction[11:8];
-        fetched_a_from_gbr = 1'b0;
-        casez (fetch_instruction)
-            16'hf??6, 16'hf??8, 16'hf??9, 16'h6??0, 16'h6??1, 16'h6??2,
-            16'h6??4, 16'h6??5, 16'h6??6, 16'h0??c, 16'h0??d, 16'h0??e,
-            16'h5???, 16'h80??, 16'h81??, 16'h84??, 16'h85??:
-                fetched_a_register = fetch_instruction[7:4];
-            16'h88??, 16'hc8??, 16'hc9??, 16'hca??, 16'hcb??:
-                fetched_a_register = 4'b0;
-            16'hcc??, 16'hcd??, 16'hce??, 16'hcf??, 16'hc0??, 16'hc1??,
-            16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??:
-                fetched_a_from_gbr = 1'b1;
-            default: ;
-        endcase
-    end
-
     // Capture the candidate instruction independently of the late acceptance
     // logic. Only an accepted fetch can advance to DECODE, and that edge
     // replaces the candidate and its static controls together.
@@ -1473,6 +1455,9 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (in_stage(stage, DECODE)) begin
             b_is_direct <= dec_b_is_direct;
+            // Keep the register comparison out of the later MAC address
+            // and base-write paths. MAC consumes it after this decode edge.
+            mac_same_register <= n == m;
             direct_b <= dec_b;
             // STS.L uses a store-only bus operand, never the ALU B input.
             system_store <= dec_system_store;
@@ -1627,7 +1612,7 @@ module fes_sh4 #(
             end
             in_stage(stage, INTEGER_RESULT): wb_common_value <= alu_result;
             in_stage(stage, MAC_HIGH): begin
-                if (n == m)
+                if (mac_same_register)
                     writeback_base <= mac_offset;
                 else
                     wb_common_value <= mac_offset;
@@ -1956,7 +1941,7 @@ module fes_sh4 #(
                 end
                 in_stage(stage, MAC_HIGH): begin
                     mac_high_sum <= mac_addend_hi + mac_product_hi + {32'b0, mac_low_sum[32]};
-                    if (n != m)
+                    if (!mac_same_register)
                         wb_gpr <= 1'b1;
                     stage <= stage_code(COMMIT);
                 end

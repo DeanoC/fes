@@ -7,6 +7,8 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
     logic cacheable = 1;
     logic [31:0] lookup_pc, read_addr, response_data;
     logic [15:0] instruction;
+    logic [3:0] a_register;
+    logic a_from_gbr;
 
     logic unused_array_ready, unused_array_complete;
     logic [31:0] unused_array_rdata;
@@ -16,7 +18,7 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         .array_ready(unused_array_ready), .array_complete(unused_array_complete), .array_rdata(unused_array_rdata),
         .invalidate_all(1'b0),
         .clk, .reset, .flush, .invalidate, .invalidate_index(8'hf0),
-        .lookup, .lookup_pc, .cacheable, .instruction_valid, .instruction, .consume,
+        .lookup, .lookup_pc, .cacheable, .instruction_valid, .instruction, .a_register, .a_from_gbr, .consume,
         .read_valid, .read_addr, .read_ready, .response_valid, .response_data
     );
 
@@ -70,6 +72,8 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         fill_line(0, 32'h1234_0100);
         assert (instruction_valid && instruction == 16'h0100)
             else $fatal(1, "Initial fill returned the wrong opcode");
+        assert (!a_from_gbr && a_register == 4'd1)
+            else $fatal(1, "Refill did not capture the default Rn operand");
 
         // Overwrite word zero at a conflicting index, then redirect while
         // the second read is outstanding. Its response must be drained.
@@ -147,16 +151,24 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         // The upper lane of an early refill beat must be held through the
         // rest of the line. Later beats deliberately have a different lane.
         next_lookup(32'h82);
-        fill_line(32'h80, 32'h5678_ffff);
-        assert (instruction_valid && instruction == 16'h5678)
-            else $fatal(1, "Upper opcode lane was overwritten during refill");
+        fill_line(32'h80, 32'h5678_c49a);
+        assert (instruction_valid && instruction == 16'h5678 && !a_from_gbr && a_register == 4'd7)
+            else $fatal(1, "Upper opcode lane or its Rm operand was overwritten during refill");
+        next_lookup(32'h80);
+        check_hit(16'hc49a);
+        assert (a_from_gbr && a_register == 4'd4)
+            else $fatal(1, "Lower cache-hit lane did not select GBR");
+        next_lookup(32'h82);
+        check_hit(16'h5678);
+        assert (!a_from_gbr && a_register == 4'd7)
+            else $fatal(1, "Upper cache-hit lane did not select Rm");
 
         cacheable = 0;
         next_lookup(32'ha2);
         accept_beat(32'ha0);
         return_beat(32'hcafe_0123);
-        assert (instruction_valid && instruction == 16'hcafe)
-            else $fatal(1, "Uncached upper opcode lane was not issued");
+        assert (instruction_valid && instruction == 16'hcafe && !a_from_gbr && a_register == 4'd0)
+            else $fatal(1, "Uncached upper opcode lane did not select R0");
         done = 1;
     end
 endmodule
