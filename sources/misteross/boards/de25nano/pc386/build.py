@@ -76,7 +76,7 @@ ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "s
 LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "pc386-clocks.sdc", "fes_de25_pc386_standard.v",
                "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v", "fes_de25_hps_window_control.v",
                "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v", "generated/fes_de25_hps_window.vh",
-               "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv", "pc386_dma2_registers.sv")
+               "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv")
 REVIEW_FILES = ("retimed_tension.py", "retimed_tension.tcl", "retimed_structure.tcl")
 SHARED_FILES = ("fes_computer_mailbox.v",)
 
@@ -318,7 +318,6 @@ def elaboration(sources, model=None):
         sources[MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v"])
     files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
              "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "fes_computer_storage.v": storage,
-             "pc386_dma2_registers.sv": sources[BOARD + "pc386/pc386_dma2_registers.sv"],
              "pc386_de25_ata_paged.sv": sources[BOARD + "pc386/pc386_de25_ata_paged.sv"]}
     cpu = None
     if model == DX_MODEL:

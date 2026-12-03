@@ -710,10 +710,18 @@ The four operations are `native_capture_start`, `native_capture_status`,
 `port` and `ticket`. The capture ID, package ID and ticket are 64 lowercase hexadecimal digits.
 The 32-digit runtime instance comes from the existing local status.
 Successful operations add `capture_id` and `capture_state` to the standard
-reply. A failed worker includes a `capture_error` string. A graceful stop may
-initially report `running` while queued records drain. Poll the same capture
-until it reports `complete` or `failed`. Only a clean worker exit reports
-`complete`. The host verifies the stream before publishing the encoded file.
+reply. A failed worker includes a `capture_error` string. Managed reader
+exits distinguish video publication, integrity and geometry failures, PCM
+continuity, video or audio queue overflow, and transport connection, send or
+timeout failures. The reader writes a single terminal `pc386-capture-v1`
+profile to the runtime supervisor log with the capture ID, acquisition and
+transmission counters, and stage timing. TCP profiles distinguish writes from
+waiting for a writable socket and report sender CPU time, retransmissions, and
+the socket's window and send-buffer pressure. The record carries no connection
+ticket. A graceful stop may initially report `running` while queued records
+drain. Poll the same capture until it reports `complete` or `failed`. Only a
+clean worker exit reports `complete`. The host verifies the stream before
+publishing the encoded file.
 
 The lifecycle mutex binds worker creation to the current generation. Explicit
 abort, generation retirement, hardware fault recovery and runtime shutdown
