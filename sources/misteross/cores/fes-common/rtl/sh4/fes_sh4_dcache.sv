@@ -92,6 +92,13 @@ module fes_sh4_dcache (
                             (state == UPDATE || (store_complete && store_hit) ||
                              (state == ARRAY_WRITE && saved_data_array)) ? saved_wstrb : 4'b0000;
 
+    // This value is consumed only by a write-through store in REQUEST.
+    // A cached hit on that path never needs a victim writeback. Other
+    // CHECK paths can capture a candidate without enabling a RAM write.
+    always_ff @(posedge clk)
+        if (state == CHECK)
+            store_hit <= use_cache && hit;
+
     always_ff @(posedge clk) begin
         if (lookup || state == WB_READ)
             word_q <= words[ram_read_addr];
@@ -144,7 +151,6 @@ module fes_sh4_dcache (
                     line_maintenance <= maintenance;
                     allocate <= allocate_without_read && address_cacheable && address_copyback;
                     line_word <= 3'd0;
-                    store_hit <= 1'b0;
                     state <= CHECK;
                 end
                 CHECK: begin
@@ -179,7 +185,6 @@ module fes_sh4_dcache (
                     end else if (write_back)
                         state <= WB_READ;
                     else begin
-                        store_hit <= use_cache && hit;
                         if (discard_line) begin
                             {write_valid, valid_value} <= {1'b1, 1'b0};
                             {write_dirty, dirty_value} <= {1'b1, 1'b0};
