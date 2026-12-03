@@ -293,7 +293,7 @@ module fes_holly_triangle (
                 end
                 DEPTH_PRODUCTS: state <= skip_depth ? WALK : DEPTH_SUM;
                 DEPTH_SUM: state <= DIVIDE_LOAD;
-                DIVIDE_LOAD: state <= DIVIDE;
+                DIVIDE_LOAD: state <= depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE;
                 DIVIDE: if (divide_step == 0)
                     state <= DIVIDE_SAVE;
                 DIVIDE_SAVE: begin

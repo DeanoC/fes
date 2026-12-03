@@ -80,6 +80,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic signed [2:0][17:0] u, v;
         logic [2:0][23:0] depth;
         logic half_offset, sampler_ready, enqueue, dequeue;
+        logic interpolate_color;
         logic [1:0] pending;
         logic [1:0] read_slot, write_slot;
         logic [41:0] positions [4];
@@ -116,6 +117,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             v <= tri_v;
             depth <= texture_depth;
             half_offset <= texture_half_offset;
+            // A constant Gouraud color is exact at every sample, even when
+            // raster edge weights have been truncated independently.
+            interpolate_color <= material[62] &&
+                                 (material[51:20] != tri_argb[1] || material[51:20] != tri_argb[2]);
         end
         // The walker holds the covered pixel and its edge weights until accepted.
         // Process RGB MSB first. After each bit, quotient and remainder give
@@ -128,7 +133,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic [3:0][7:0] channel;
         assign untextured_argb = gouraud ? channel : active_material[51:20];
         assign blend_fragment = textured ? !active_material[68] : active_material[64];
-        assign gouraud = !textured && active_material[62];
+        assign gouraud = !textured && interpolate_color;
         assign rgb_valid = step == 8;
         always_ff @(posedge clk) begin
             if (submit_triangle) begin
