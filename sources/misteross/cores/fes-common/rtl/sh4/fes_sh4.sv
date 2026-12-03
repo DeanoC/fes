@@ -128,11 +128,11 @@ module fes_sh4 #(
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
     logic [31:0] dec_b, dec_offset, a, b, offset;
-    logic [31:0] gbr_operand, direct_b, direct_offset;
+    logic [31:0] gbr_operand, direct_b, direct_offset, system_store_value;
     logic [4:0] decode_stride, base_update_delta;
     logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
     logic decode_gbr, offset_from_reg;
-    logic b_from_other_bank, dec_b_is_direct, b_is_direct;
+    logic b_from_other_bank, dec_b_is_direct, b_is_direct, dec_system_store, system_store;
     logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
     logic [2:0] align_mask, align_base;
     logic align_register, align_nonregister;
@@ -345,6 +345,7 @@ module fes_sh4 #(
         dec_pc_relative = 1'b0;
         dec_b = '0;
         dec_b_is_direct = 1'b0;
+        dec_system_store = 1'b0;
         dec_offset = 32'b0;
 
         casez (ir)
@@ -406,8 +407,7 @@ module fes_sh4 #(
                 decoded = STORE;
                 dec_size = LONGWORD;
                 dec_pre = 1'b1;
-                dec_b = sys_value;
-                dec_b_is_direct = 1'b1;
+                dec_system_store = 1'b1;
             end
 
             16'hf??6, 16'hf??8, 16'hf??9: begin
@@ -1391,6 +1391,9 @@ module fes_sh4 #(
             gbr_operand <= gbr;
             b_is_direct <= dec_b_is_direct;
             direct_b <= dec_b;
+            // STS.L uses a store-only bus operand, never the ALU B input.
+            system_store <= dec_system_store;
+            system_store_value <= sys_value;
             direct_offset <= dec_pre && !dec_pc_relative ? 32'd0 - {27'b0, decode_stride} : dec_offset;
             base_update_delta <= dec_pre ? -decode_stride : decode_stride;
             align_mask <= decode_align_mask;
@@ -1491,7 +1494,7 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (in_stage(stage, EXECUTE)) begin
             data_wdata <= fp_mem ? (fp_pair ? fp_source[63:32] : fp_source[31:0]) :
-                          b << {effective_addr[1:0], 3'b000};
+                          (system_store ? system_store_value : b) << {effective_addr[1:0], 3'b000};
             case (size)
                 BYTE: data_wstrb <= ordinary_store ? 4'b0001 << effective_addr[1:0] : 4'b0;
                 WORD: data_wstrb <= ordinary_store ? 4'b0011 << effective_addr[1:0] : 4'b0;
