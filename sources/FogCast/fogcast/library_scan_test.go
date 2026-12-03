@@ -294,3 +294,54 @@ func TestSyncScanUpdatesLibraryScanStatusAfterAsyncScan(t *testing.T) {
 		t.Fatalf("status after sync Scan = %+v", second)
 	}
 }
+
+func TestAsyncScanCleanupDoesNotClearNewerGeneration(t *testing.T) {
+	scanner := &blockingProgressScanner{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		report:  catalog.ScanReport{Roots: []catalog.RootReport{{RootID: "lib-zx81", System: "zx81", Added: 1}}},
+	}
+	service := newService(
+		Config{
+			Libraries:      []catalog.Root{{ID: "lib-zx81", System: "zx81", Path: t.TempDir()}},
+			RequestTimeout: time.Second,
+			UploadTimeout:  2 * time.Second,
+		},
+		Paths{Staging: t.TempDir()},
+		&fakeServiceCatalog{},
+		scanner,
+		&fakeServicePreparer{},
+		&fakeServiceClient{},
+	)
+	defer service.Close()
+
+	st, err := service.StartLibraryScan(context.Background())
+	if err != nil {
+		t.Fatalf("StartLibraryScan: %v", err)
+	}
+	<-scanner.started
+
+	// Simulate an older generation's deferred cleanup running while generation 1 owns the scan.
+	service.scanMu.Lock()
+	if st.Generation != service.scanGeneration || !service.scanActive || service.scanCancel == nil {
+		service.scanMu.Unlock()
+		t.Fatalf("unexpected active scan state: gen=%d active=%v cancelNil=%v", service.scanGeneration, service.scanActive, service.scanCancel == nil)
+	}
+	if service.scanGeneration == st.Generation-1 {
+		service.scanActive = false
+		service.scanCancel = nil
+	}
+	stillActive := service.scanActive && service.scanCancel != nil
+	service.scanMu.Unlock()
+	if !stillActive {
+		t.Fatal("stale generation mismatch cleared active scan")
+	}
+	service.finishAsyncLibraryScanSuccess(st.Generation-1, catalog.ScanReport{})
+	service.scanMu.Lock()
+	afterStaleFinish := service.scanActive && service.scanCancel != nil && service.scanStatus.Running
+	service.scanMu.Unlock()
+	if !afterStaleFinish {
+		t.Fatal("stale finishAsyncLibraryScanSuccess mutated active generation")
+	}
+	close(scanner.release)
+}

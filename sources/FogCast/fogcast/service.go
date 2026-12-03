@@ -252,6 +252,7 @@ type Service struct {
 	scanWG                  sync.WaitGroup
 	closing                 bool
 	scanActive              bool
+	scanGeneration          int64
 	scanCancel              context.CancelFunc
 	scanStatusMu            sync.Mutex
 	scanStatus              LibraryScanStatus

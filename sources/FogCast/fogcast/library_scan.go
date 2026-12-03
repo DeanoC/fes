@@ -145,12 +145,13 @@ func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, erro
 		return snapshot, nil
 	}
 	bgCtx, cancel := context.WithCancel(context.Background())
-	s.scanActive = true
-	s.scanCancel = cancel
-	s.scanWG.Add(1)
 
 	s.scanStatusMu.Lock()
 	generation := s.scanStatus.Generation + 1
+	s.scanGeneration = generation
+	s.scanActive = true
+	s.scanCancel = cancel
+	s.scanWG.Add(1)
 	s.scanStatus = LibraryScanStatus{
 		Generation: generation,
 		Running:    true,
@@ -169,7 +170,7 @@ func (s *Service) runAsyncLibraryScan(bgCtx context.Context, cancel context.Canc
 	defer func() {
 		cancel()
 		s.scanMu.Lock()
-		if s.scanActive {
+		if s.scanGeneration == generation {
 			s.scanActive = false
 			s.scanCancel = nil
 		}
@@ -273,8 +274,10 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 			s.scanStatus.Roots[i] = updated
 		}
 	}
-	s.scanActive = false
-	s.scanCancel = nil
+	if s.scanGeneration == generation {
+		s.scanActive = false
+		s.scanCancel = nil
+	}
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = ""
@@ -298,8 +301,10 @@ func (s *Service) finishAsyncLibraryScanError(generation int64, err error) {
 			s.scanStatus.Roots[i].State = "error"
 		}
 	}
-	s.scanActive = false
-	s.scanCancel = nil
+	if s.scanGeneration == generation {
+		s.scanActive = false
+		s.scanCancel = nil
+	}
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = msg

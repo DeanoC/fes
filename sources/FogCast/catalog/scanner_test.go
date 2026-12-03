@@ -1217,6 +1217,9 @@ func TestScannerCountsUnrecognisedFilesAndScansComputerFamilies(t *testing.T) {
 	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "Jet Set Willy.tap"), []byte("tap"))
 	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "readme.txt"), []byte("doc"))
 	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "boxart.png"), []byte("png"))
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, ".gitignore"), []byte("ignored"))
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, ".directory"), []byte("ignored"))
+	mustWriteScannerFile(t, filepath.Join(spectrumRoot, ".Trashes", "deleted.txt"), []byte("ignored"))
 	mustWriteScannerFile(t, filepath.Join(spectrumRoot, ".DS_Store"), []byte("ignored"))
 	mustWriteScannerFile(t, filepath.Join(spectrumRoot, "._Manic Miner.tzx"), []byte("ignored"))
 

@@ -467,7 +467,7 @@ func (s Scanner) collectRootCandidates(
 		}
 		sourcePath := filepath.Join(root.Path, filepath.FromSlash(relativePath))
 		if !recognised {
-			if skipped.contains(relativePath, nil) {
+			if isHiddenRelativePath(relativePath) || skipped.contains(relativePath, nil) {
 				return nil
 			}
 			info, err := lstat(sourcePath)
@@ -532,6 +532,10 @@ func (s Scanner) collectRootCandidates(
 		return nil
 	})
 	return candidates, checked, unrecognised, err
+}
+
+func isHiddenRelativePath(relativePath string) bool {
+	return strings.HasPrefix(relativePath, ".") || strings.Contains(relativePath, "/.")
 }
 
 type skippedCompanions struct {
