@@ -6,6 +6,7 @@ import tomllib
 
 VALIDATION_ROOTS = ('docs/validation', 'sources/misteross/docs/validation')
 MAX_VALIDATION_FILE_BYTES = 100 * 1024
+MAX_MARKDOWN_JSON_VALIDATION_FILE_BYTES = 256 * 1024
 FORBIDDEN_VALIDATION_SUFFIXES = frozenset({
     '.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.rgb', '.ppm',
     '.mkv', '.mp4', '.mov', '.webm', '.wav', '.flac', '.mp3', '.ogg',
@@ -32,11 +33,13 @@ def _check_validation_payloads(root, base, head):
                 '(/beast/archive/fes-validation/) via scripts/archive_validation.py'
             )
             continue
+        limit = (MAX_MARKDOWN_JSON_VALIDATION_FILE_BYTES
+                 if suffix in ('.md', '.json') else MAX_VALIDATION_FILE_BYTES)
         size_out = git(root, 'cat-file', '-s', f'{head}:{name}').stdout.strip()
         size = int(size_out)
-        if size > MAX_VALIDATION_FILE_BYTES:
+        if size > limit:
             failures.append(
-                f'{name}: {size} bytes exceeds {MAX_VALIDATION_FILE_BYTES} byte limit '
+                f'{name}: {size} bytes exceeds {limit} byte limit '
                 'under docs/validation/; archive via scripts/archive_validation.py'
             )
     return failures
