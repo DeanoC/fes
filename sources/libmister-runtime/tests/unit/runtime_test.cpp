@@ -10,8 +10,17 @@
 #include <stdio.h>
 
 #include <chrono>
+#include <algorithm>
 #include <atomic>
 #include <fcntl.h>
+#include <cstdlib>
+#include <fstream>
+#include <signal.h>
+#include <cerrno>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#endif
 #include <unistd.h>
 #include <condition_variable>
 #include <mutex>
@@ -2258,8 +2267,241 @@ void TestMenuPreparationFencesLifecycle()
  assert(!f.runtime.PresentMenuFrame(fresh,*frame,&info).ok());
 }
 
-int main()
+#if defined(__linux__)
+static int CaptureTestReader(int argc, char** argv)
 {
+	const std::vector<std::string> args(argv + 1, argv + argc);
+	const std::vector<std::string> fixed = {"--persistent-video", "cached", "--seconds", "1800",
+		"--source-rate", "--audio", "--profile", "--split-cpus", "1", "0", "--video-size", "320", "400",
+		"--queue-frames", "64", "--capture-rt", "--strict", "--tcp-output", "192.168.1.2"};
+	if (args.size() != fixed.size() + 3 || !std::equal(fixed.begin(), fixed.end(), args.begin()) ||
+		args[args.size() - 2] != "--tcp-ticket" || args.back() != std::string(64, 'e')) return 90;
+	sigset_t mask;
+	if (sigprocmask(SIG_BLOCK, nullptr, &mask) != 0 || sigismember(&mask, SIGUSR1) != 1) return 91;
+	{ std::ofstream marker(std::getenv("FES_TEST_CAPTURE_PID")); marker << getpid(); }
+	const auto& port = args[fixed.size()];
+	if (port == "12346") return 19;
+	if (port == "12347") return 0;
+	if (port != "12345") return 92;
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGUSR1);
+	int received = 0;
+	return sigwait(&mask, &received) == 0 && received == SIGUSR1 ? 0 : 93;
+}
+
+static constexpr char capture_interface[] = "fes.capture.pc386-native";
+
+static void PrepareCaptureComputer(mister_test::FakeHardware& hardware)
+{
+	hardware.core_info.descriptor.core.id = "fes.pc386";
+	hardware.core_info.descriptor.abi = {"fes.computer", 1, 1};
+	hardware.core_info.descriptor.interfaces = {{capture_interface, 1, 0, false}};
+	hardware.supported.abis = {{"fes.computer", 1, 1, {}}};
+}
+
+static int CaptureTestDaemon()
+{
+	mister_test::FakeHardware hardware;
+	mister_test::CaptureLog log;
+	mister::Runtime runtime(hardware, log, std::string(32,'d'), "/proc/self/exe");
+	PrepareCaptureComputer(hardware);
+	const std::string package(64, 'b');
+	if (!runtime.Start().ok() || !runtime.LoadCore("/fixture", package).ok()) return 94;
+	mister::NativeCaptureRequest request{mister::NativeCaptureAction::start, std::string(64,'a'),
+		package, std::string(32,'d'), runtime.status().generation, "192.168.1.2", std::string(64,'e'), 12345};
+	bool started = false;
+	std::thread connection([&] {
+		mister::NativeCaptureStatus result;
+		started = runtime.NativeCapture(request, &result).ok() && result.state == "running";
+	});
+	connection.join();  // This short-lived command thread cannot own the child.
+	if (!started) return 95;
+	for (;;) pause();
+}
+
+static void TestNativeCaptureLifecycle()
+{
+	using Action = mister::NativeCaptureAction;
+	char marker[] = "/tmp/fes-test-native-capture-XXXXXX";
+	const int fd = mkstemp(marker);
+	assert(fd >= 0);
+	close(fd);
+	assert(setenv("FES_TEST_CAPTURE_PID", marker, 1) == 0);
+	mister_test::FakeHardware hardware;
+	mister_test::CaptureLog log;
+	mister::Runtime runtime(hardware, log, std::string(32,'d'), "/proc/self/exe");
+	const std::string package(64, 'b');
+	PrepareCaptureComputer(hardware);
+	mister::NativeCaptureRequest request{Action::start, std::string(64,'a'), package, std::string(32,'d'), 1, "192.168.1.2", std::string(64,'e'), 12345};
+	mister::NativeCaptureStatus result;
+	auto command = [&](Action action) {
+		request.action = action;
+		return runtime.NativeCapture(request, &result);
+	};
+	auto terminal = [&]() {
+		for (int i=0; i<400; ++i) {
+			assert(command(Action::status).ok());
+			if (result.state != "running") return;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(false && "capture did not terminate");
+	};
+	auto child = [&]() {
+		int pid = -1;
+		for (int i=0; i<400 && pid<=0; ++i) {
+			std::ifstream(marker) >> pid;
+			if (pid<=0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(pid>0);
+		return pid;
+	};
+	assert(runtime.Start().ok());
+	assert(!command(Action::start).ok());
+#if !defined(__arm__)
+	{
+		mister_test::FakeHardware other_hardware;
+		mister_test::CaptureLog other_log;
+		PrepareCaptureComputer(other_hardware);
+		mister::Runtime host_runtime(other_hardware, other_log, std::string(32,'d'));
+		assert(host_runtime.Start().ok() && host_runtime.LoadCore("/fixture", package).ok());
+		request.generation = host_runtime.status().generation;
+		assert(host_runtime.status().capabilities.active_interfaces.empty());
+		assert(host_runtime.NativeCapture(request, &result).code == ErrorCode::unsupported_target);
+		assert(host_runtime.Stop().ok());
+	}
+#endif
+	auto reject_capture = [&] {
+		assert(runtime.LoadCore("/fixture", package).ok());
+		request.generation = runtime.status().generation;
+		assert(runtime.status().capabilities.active_interfaces.empty());
+		assert(runtime.status().capabilities.abis.front().interfaces.empty());
+		assert(command(Action::start).code == ErrorCode::unsupported_target);
+		assert(runtime.Stop().ok());
+	};
+	hardware.core_info.descriptor.abi.minor = 0;
+	reject_capture();
+	hardware.core_info.descriptor.abi.minor = 1;
+	hardware.core_info.descriptor.interfaces.clear();
+	reject_capture();
+	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.interfaces[0].minor = 1;
+	reject_capture();
+	hardware.core_info.descriptor.interfaces[0] = {capture_interface, 1, 0, true};
+	reject_capture();
+	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.core.id = "fes.pcxt-dos";
+	reject_capture();
+	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.target.platform = "de25_nano";
+	reject_capture();
+	hardware.core_info.descriptor.target.platform = "de10_nano";
+	hardware.core_info.descriptor.target.programming_profile = "development-contained-v1";
+	reject_capture();
+	hardware.core_info.descriptor.target.programming_profile = "fes-gp-v1";
+	assert(runtime.LoadCore("/fixture", package).ok());
+	const auto caps = runtime.status().capabilities;
+	assert(caps.active_interfaces.size() == 1 && caps.active_interfaces.front().id == capture_interface);
+	assert(caps.abis.front().interfaces.size() == 1 && caps.abis.front().interfaces.front().id == capture_interface);
+	assert(!command(Action::start).ok()); // previous generation
+	request.generation = runtime.status().generation;
+	request.package_id.assign(64, 'f');
+	assert(!command(Action::start).ok());
+	request.package_id = package;
+	request.instance = std::string(32,'f');
+	assert(!command(Action::start).ok());
+	request.instance = runtime.status().runtime_instance;
+	request.address = "8.8.8.8";
+	assert(!command(Action::start).ok());
+	request.address = "192.168.1.2";
+	assert(command(Action::start).ok() && result.id == request.id);
+	assert(command(Action::start).ok() && result.state == "running");
+	request.id.assign(64,'b');
+	assert(command(Action::start).code == ErrorCode::busy && !command(Action::stop).ok());
+	request.id.assign(64,'a');
+	assert(command(Action::stop).ok());
+	terminal();
+	assert(result.state == "complete" && result.error.empty());
+	request.port = 12346;
+	assert(!command(Action::start).ok()); // consumed capture ID cannot change endpoint
+	request.id.assign(64,'b');
+	assert(command(Action::start).ok());
+	terminal();
+	assert(result.state == "failed" && result.error.find("19") != std::string::npos);
+	request.id.assign(64,'c');
+	request.port = 12347;
+	assert(command(Action::start).ok());
+	terminal();
+	assert(result.state == "complete");
+
+	request.port = 12345;
+	auto start_alive = [&](char id) {
+		request.id.assign(64,id);
+		std::ofstream(marker, std::ios::trunc).close();
+		assert(command(Action::start).ok());
+		return child();
+	};
+	auto gone = [](int pid) { assert(kill(pid,0)==-1 && errno==ESRCH); };
+	auto pid = start_alive('d');
+	assert(command(Action::abort).ok() && result.state == "failed");
+	gone(pid);
+	pid = start_alive('e');
+	assert(runtime.Stop().ok());
+	assert(runtime.status().capabilities.active_interfaces.empty());
+	assert(runtime.status().capabilities.abis.front().interfaces.empty());
+	gone(pid);
+	assert(!command(Action::status).ok());
+	assert(runtime.LoadCore("/fixture", package).ok());
+	request.generation = runtime.status().generation;
+	pid = start_alive('f');
+	assert(runtime.LoadCore("/fixture", package).ok());
+	gone(pid);
+	request.generation = runtime.status().generation;
+	pid = start_alive('1');
+	hardware.ReportFault(request.generation, {ErrorCode::io_failed, "input test fault"});
+	assert(WaitForState(runtime, State::idle));
+	gone(pid);
+
+	// Adopt the test orphan so the assertion observes an actual signal exit
+	// and never leaves a zombie hanging off the environment's init process.
+	int original_subreaper = 0;
+	assert(prctl(PR_GET_CHILD_SUBREAPER, &original_subreaper) == 0);
+	assert(prctl(PR_SET_CHILD_SUBREAPER, 1) == 0);
+	std::ofstream(marker, std::ios::trunc).close();
+	const auto daemon = fork();
+	assert(daemon >= 0);
+	if (daemon == 0) {
+		execl("/proc/self/exe", "runtime_test", "--capture-daemon", static_cast<char*>(nullptr));
+		_exit(99);
+	}
+	const int orphan = child();
+	assert(kill(daemon, SIGKILL) == 0);
+	int status = 0;
+	assert(waitpid(daemon, &status, 0) == daemon);
+	pid_t reaped = 0;
+	for (int i=0; i<300 && reaped==0; ++i) {
+		reaped = waitpid(orphan, &status, WNOHANG);
+		if (reaped == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	if (reaped == 0) {
+		kill(orphan, SIGKILL);
+		waitpid(orphan, &status, 0);
+	}
+	assert(reaped == orphan && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+	assert(prctl(PR_SET_CHILD_SUBREAPER, original_subreaper) == 0);
+	unlink(marker);
+	unsetenv("FES_TEST_CAPTURE_PID");
+}
+#endif
+
+int main(int argc, char** argv)
+{
+#if defined(__linux__)
+	if (argc > 1 && std::string(argv[1]) == "--persistent-video") return CaptureTestReader(argc,argv);
+	if (argc == 2 && std::string(argv[1]) == "--capture-daemon") return CaptureTestDaemon();
+	TestNativeCaptureLifecycle();
+#else
+	(void)argc; (void)argv;
+#endif
  TestStartWithSelectedMenuAvoidsSplash();
  TestComputerSessionDisplayPresentsFramesAndRestoresVideo();
  TestSessionDisplayBindingsFocusAndFrameRevocation();

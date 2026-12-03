@@ -43,7 +43,7 @@ func (s *sessionCoordinator) launchLocked(ctx context.Context, id, target string
 		}
 	}
 	packageLaunch := execution == fogcast.ExecutionFPGADevelopment
-	if game, err := s.service.Game(ctx, id); err == nil && (game.Kind == catalog.SourceKindCorePackage || game.System == protocol.PceCDPlatform) {
+	if game, err := s.service.Game(ctx, id); err == nil && (game.Kind == catalog.SourceKindCorePackage || protocol.IsDirectCDPlatform(game.System)) {
 		packageLaunch = true
 	}
 	if packageLaunch {

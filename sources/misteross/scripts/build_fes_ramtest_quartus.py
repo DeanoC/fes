@@ -2,7 +2,10 @@
 """Quartus SDRAM and HPS DDR diagnostic at one memory rate.
 
 RAMTEST_MHZ selects the rate: 50, 100 (the default), 120, 133, 143 or 167.
-Each build writes a comparison package, RBF and TimeQuest report in its own
+RAMTEST_READ_SAMPLE_PS, at 100 MHz only, builds a diagnostic sweep point
+whose read sample time differs from top.v's (#2451 slice 3): the build
+compiles patched copies of top.v and ram_pll.v from its project directory,
+so the sealed tester's sources never change. Each build writes a comparison package, RBF and TimeQuest report in its own
 directory. It compiles the same RTL as the OSS seal, including the three
 fes.memory.hps-ddr ports on the memory clock. Quartus is authenticated
 against cores/fes-ramtest/quartus.lock, and every version string comes
@@ -37,8 +40,18 @@ RATES = {"50": "50.0", "100": "100.0", "120": "120.0", "133": "133.33",
 MHZ = os.environ.get("RAMTEST_MHZ", "100")
 if MHZ not in RATES:
     raise ValueError(f"RAMTEST_MHZ must be one of {', '.join(RATES)}")
-OUTPUT_RELATIVE = Path(f"build/fes-ramtest-quartus-{MHZ}")
+# 100 MHz sweep geometry: CL2, and the capture phase is the sample time
+# after the word's launch (2.5 clocks after the READ edge) modulo a clock.
+SWEEP_CLK_PS, SWEEP_CAS = 10000, 2
+READ_SAMPLE_PS = os.environ.get("RAMTEST_READ_SAMPLE_PS")
+if READ_SAMPLE_PS is not None:
+    if MHZ != "100" or not READ_SAMPLE_PS.isdigit() or not 2500 <= int(READ_SAMPLE_PS) <= 30000:
+        raise ValueError("RAMTEST_READ_SAMPLE_PS must be 2500 to 30000 ps at RAMTEST_MHZ=100")
+    READ_SAMPLE_PS = int(READ_SAMPLE_PS)
+OUTPUT_RELATIVE = Path(f"build/fes-ramtest-quartus-{MHZ}" +
+                       ("" if READ_SAMPLE_PS is None else f"-s{READ_SAMPLE_PS}"))
 QSF_PINS = "cores/fes-ramtest/constraints.qsf"
+QSF_PADS = "cores/fes-ramtest/sdram-pads.qsf"
 QUARTUS_LOCK = "cores/fes-ramtest/quartus.lock"
 I2C_SITE = "HPSINTERFACEPERIPHERALI2C_X52_Y60_N111"
 VERILOG_SOURCES = (
@@ -81,9 +94,10 @@ PROJECT_SDC = (
 # rejects a load when these differ. It covers every compiled input.
 BUILD_ID = hashlib.sha256(json.dumps({
     "sources": {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-                for name in (*VERILOG_SOURCES, QSF_PINS, QUARTUS_LOCK,
+                for name in (*VERILOG_SOURCES, QSF_PINS, QSF_PADS, QUARTUS_LOCK,
                              "scripts/build_fes_ramtest_quartus.py")},
     "mhz": MHZ, "sdc": PROJECT_SDC,
+    **({} if READ_SAMPLE_PS is None else {"read_sample_ps": READ_SAMPLE_PS}),
 }, sort_keys=True).encode()).hexdigest()[:32]
 # Registers on a clock TimeQuest cannot analyse are in no slack row.
 UNANALYSED_CLOCKS = ("Illegal Clocks", "Unconstrained Clocks")
@@ -96,7 +110,63 @@ class BuildError(ValueError):
     """Raised when the Quartus RAM-tester comparison cannot be compiled."""
 
 
-def project_qsf(root: Path, project: Path, lock: QuartusLock) -> str:
+TOP_V = "cores/fes-ramtest/rtl/top.v"
+PLL_V = "cores/fes-ramtest/rtl/ram_pll.v"
+TOP_ANCHOR = "RAM_RATE_MHZ == 100 ? {} :"
+
+
+def capture_phase_ps(sample_ps: int) -> int:
+    return ((2 * SWEEP_CAS + 1) * SWEEP_CLK_PS // 2 + sample_ps) % SWEEP_CLK_PS
+
+
+def _replace_once(text: str, old: str, new: str, name: str) -> str:
+    if text.count(old) != 1:
+        raise BuildError(f"{name}: expected one {old!r}, found {text.count(old)}")
+    return text.replace(old, new)
+
+
+def sweep_sources(top: str, pll: str, sample_ps: int) -> tuple[str, str]:
+    """top.v and ram_pll.v with the 100 MHz read sample and capture phase
+    set to sample_ps. Each anchor must appear exactly once."""
+    tables = re.findall(r"localparam integer RAM_READ_SAMPLE_PS =([^;]*);", top)
+    if len(tables) != 1:
+        raise BuildError(f"top.v: expected one RAM_READ_SAMPLE_PS table, found {len(tables)}")
+    found = re.findall(r"RAM_RATE_MHZ == 100 \? (\d+) :", tables[0])
+    if len(found) != 1:
+        raise BuildError(f"top.v: expected one 100 MHz read sample, found {len(found)}")
+    rule = int(found[0])
+    old_phase, new_phase = capture_phase_ps(rule), capture_phase_ps(sample_ps)
+    table = _replace_once(tables[0], TOP_ANCHOR.format(rule), TOP_ANCHOR.format(sample_ps), "top.v")
+    top = _replace_once(top, tables[0], table, "top.v")
+    block = pll.split("`elsif RAM_MHZ_100\n", 1)
+    if len(block) != 2 or pll.count("`elsif RAM_MHZ_100\n") != 1:
+        raise BuildError("ram_pll.v: expected one RAM_MHZ_100 block")
+    body, rest = block[1].split("`endif", 1)
+    body = _replace_once(body, f'`define RAM_PLL_CAPTURE "{old_phase} ps"\n',
+                         f'`define RAM_PLL_CAPTURE "{new_phase} ps"\n', "ram_pll.v")
+    body = _replace_once(body, f"`define RAM_PLL_CAPTURE_PS {old_phase}\n",
+                         f"`define RAM_PLL_CAPTURE_PS {new_phase}\n", "ram_pll.v")
+    return top, block[0] + "`elsif RAM_MHZ_100\n" + body + "`endif" + rest
+
+
+def sweep_capture_ps() -> int | None:
+    """A sweep point's capture phase: its patched ram_pll.v, not the source's."""
+    return None if READ_SAMPLE_PS is None else capture_phase_ps(READ_SAMPLE_PS)
+
+
+def write_sweep_sources(root: Path, project: Path) -> dict[str, Path]:
+    if READ_SAMPLE_PS is None:
+        return {}
+    top, pll = sweep_sources((root / TOP_V).read_text(encoding="utf-8"),
+                             (root / PLL_V).read_text(encoding="utf-8"), READ_SAMPLE_PS)
+    patched = project / "sweep"
+    patched.mkdir()
+    (patched / "top.v").write_text(top, encoding="utf-8")
+    (patched / "ram_pll.v").write_text(pll, encoding="utf-8")
+    return {TOP_V: patched / "top.v", PLL_V: patched / "ram_pll.v"}
+
+
+def project_qsf(root: Path, project: Path, lock: QuartusLock, patched: dict[str, Path] | None = None) -> str:
     rel = Path(os.path.relpath(root, project)).as_posix()
 
     def assignment(kind: str, relative: str) -> str:
@@ -124,18 +194,21 @@ def project_qsf(root: Path, project: Path, lock: QuartusLock) -> str:
             f"{I2C_SITE} -entity {TOP} -to hdmi_i2c"
         ),
     ]
-    # fes_sdram_de10 samples each DQ pad on the capture clock in one plain
-    # register; Quartus places it in the input cell.
-    lines.extend(f'set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[{i}]'
-                 for i in range(16))
     lines.extend(
         f"set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to {pin}"
         for pin in ("SDRAM_CKE", "SDRAM_nCS", "SDRAM_nRAS", "SDRAM_nCAS",
                     "SDRAM_nWE", "SDRAM_BA*", "SDRAM_A*")
     )
-    lines.extend(assignment("VERILOG_FILE", source) for source in VERILOG_SOURCES)
+    patched = patched or {}
+    lines.extend(
+        f'set_global_assignment -name VERILOG_FILE "{Path(os.path.relpath(patched[source], project)).as_posix()}"'
+        if source in patched else assignment("VERILOG_FILE", source)
+        for source in VERILOG_SOURCES)
+    # The shared pin file, then the tester's pad registers (every DQ and DQM
+    # register in its IO cell, as in the nextpnr build), which override it.
     pins = (root / QSF_PINS).read_text(encoding="utf-8")
-    return "\n".join(lines) + "\n\n" + pins + "\n"
+    pads = (root / QSF_PADS).read_text(encoding="utf-8")
+    return "\n".join(lines) + "\n\n" + pins + "\n" + pads + "\n"
 
 
 def write_project(root: Path, output: Path, lock: QuartusLock) -> Path:
@@ -148,7 +221,8 @@ def write_project(root: Path, output: Path, lock: QuartusLock) -> Path:
         encoding="utf-8",
     )
     (project / "clocks.sdc").write_text(PROJECT_SDC, encoding="utf-8")
-    (project / "top.qsf").write_text(project_qsf(root, project, lock), encoding="utf-8")
+    patched = write_sweep_sources(root, project)
+    (project / "top.qsf").write_text(project_qsf(root, project, lock, patched), encoding="utf-8")
     return project
 
 
@@ -165,12 +239,43 @@ def check_slack(domain: str, kind: str, line: str) -> None:
         raise BuildError(f"{domain} {kind} slack is {text} ns: {line.strip()}")
 
 
-def validate_timing(sta_text: str) -> None:
+def requested_capture_ps(root: Path | None = None) -> int:
+    """The capture clock phase ram_pll.v asks for at this build's rate."""
+    pll = ((root or ROOT) / "cores/fes-ramtest/rtl/ram_pll.v").read_text(encoding="utf-8")
+    found = re.findall(rf"RAM_MHZ_{MHZ}\n(?:`define RAM_PLL_\w+ [^\n]*\n)*?"
+                       rf"`define RAM_PLL_CAPTURE_PS (\d+)\n", pll)
+    if len(found) != 1:
+        raise BuildError(f"ram_pll.v has no single {MHZ} MHz capture phase")
+    return int(found[0])
+
+
+def check_capture_phase(sta_text: str, requested_ps: int) -> None:
+    # Quartus fits a PLL phase it can make or refuses it, but check the
+    # clock table anyway: the PHY's read latency assumes this phase.
+    rises = re.findall(
+        r"^; ram_clock\|pll\|general\[1\]\.gpll~PLL_OUTPUT_COUNTER\|divclk\s*; Generated\s*;"
+        r"[^;]*;[^;]*; *([\d.]+) *;", sta_text, re.M)
+    if not rises and requested_ps == 0:
+        # At zero phase Quartus drives the capture registers from the
+        # memory clock's own counter and reports no separate capture clock.
+        print("capture phase 0 ps: on the memory clock (requested 0 ps)")
+        return
+    if len(rises) != 1:
+        raise BuildError("timing report lacks a unique capture clock row")
+    realised_ps = float(rises[0]) * 1000
+    print(f"capture phase {realised_ps:.0f} ps (requested {requested_ps} ps)")
+    # The table prints nanoseconds to three places.
+    if abs(realised_ps - requested_ps) > 1:
+        raise BuildError(f"capture clock phase is {rises[0]} ns, ram_pll.v asks for {requested_ps} ps")
+
+
+def validate_timing(sta_text: str, capture_ps: int | None = None) -> None:
     for needle in ("74.27 MHz",):
         if needle not in sta_text:
             raise BuildError(f"timing report does not mention {needle}")
     if re.search(rf"\b{re.escape(RATES[MHZ])}\d* MHz", sta_text) is None:
         raise BuildError(f"timing report does not mention {RATES[MHZ]} MHz")
+    check_capture_phase(sta_text, requested_capture_ps() if capture_ps is None else capture_ps)
     # A constrained crossing can fail hold while every setup path passes.
     # Require setup and hold inventories at every reported device corner;
     # the forwarding-only clock need not have an endpoint slack row.
@@ -234,7 +339,7 @@ def compile(root: Path | None = None) -> Path:
     if not sta_built.is_file() or not rbf_built.is_file():
         raise BuildError("Quartus compile did not write the timing report and RBF")
     sta_text = sta_built.read_text(encoding="utf-8", errors="replace")
-    validate_timing(sta_text)
+    validate_timing(sta_text, sweep_capture_ps())
     shutil.copyfile(sta_built, output / "top.sta.rpt")
     shutil.copyfile(rbf_built, output / "core.rbf")
     (output / "quartus-version.log").write_text(version + "\n", encoding="utf-8")
@@ -259,7 +364,8 @@ def write_package(root: Path, rbf_path: Path, archive_path: Path, lock: QuartusL
         "core": {
             "id": "fes.ramtest",
             "name": "FES RAM Tester",
-            "description": f"Quartus comparison that pattern-tests the SDRAM addon and the HPS DDR window at {MHZ} MHz",
+            "description": f"Quartus comparison that pattern-tests the SDRAM addon and the HPS DDR window at {MHZ} MHz"
+                           + ("" if READ_SAMPLE_PS is None else f", read sample {READ_SAMPLE_PS} ps (sweep point)"),
             "version": "1.1.0",
         },
         "target": {"platform": "de10_nano", "device": TARGET, "programming_profile": "fes-gp-v1"},

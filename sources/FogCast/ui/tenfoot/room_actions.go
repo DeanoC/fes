@@ -259,9 +259,5 @@ func (a *App) fetchRoomCover(ctx context.Context, gameID string) (*image.RGBA, e
 	if handle == "" {
 		return nil, nil
 	}
-	data, _, err := a.client.Artwork(ctx, handle)
-	if err != nil {
-		return nil, err
-	}
-	return shared.DecodeCover(data)
+	return a.fetchDecodedArtwork(ctx, handle, shared.CoverMaxWidth, shared.CoverMaxHeight, shared.DecodeCover)
 }

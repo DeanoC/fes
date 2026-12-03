@@ -416,6 +416,7 @@ class SoftwareWorkflowTests(unittest.TestCase):
         self.assertIn('sha256sum -c -', script)
         self.assertIn('dump /etc/fes-board', script)
         self.assertNotIn('fes-window', script)
+        self.assertNotIn('pc386-native-capture-reader', script)
         self.assertNotIn('toolchain_cache.py', script)
         abi_only = kit.runtime_script('b' * 40, None, 'de25-nano', 'c' * 64, base_factory=False)
         subprocess.run(['sh', '-n'], input=abi_only, text=True, check=True)
@@ -433,6 +434,8 @@ class SoftwareWorkflowTests(unittest.TestCase):
         self.assertIn('/work/build/software/sdk/host/relocate-sdk.sh', script)
         self.assertIn('make -C /work/build/software/runtime', script)
         self.assertIn('CXX="$prefix-g++" AR="$prefix-ar" NM="$prefix-nm"', script)
+        self.assertIn('"$prefix-gcc" -std=c11 -O2 -Wall -Wextra -Werror -pthread -static -s', script)
+        self.assertIn('/work/build/software/pc386-native-capture-reader', script)
         self.assertIn('MISTER_RUNTIME_VERSION=git-' + 'b' * 40, script)
         self.assertNotIn('build-target-image', script)
         self.assertNotIn('zImage', script)
@@ -543,6 +546,10 @@ class SoftwareWorkflowTests(unittest.TestCase):
         runtime = self.root / 'sources/libmister-runtime'
         runtime.mkdir(parents=True)
         (runtime / 'Makefile').write_text('all:')
+        for path in ('scripts/pc386_native_capture_reader.c', 'image/kernel/fes-window/fes_window.h'):
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ROOT / path).read_bytes())
         image = self.root / 'image'
         for name in ('containers/target-image/Dockerfile',
                      'containers/target-image/create-builder-user.sh',
@@ -766,12 +773,16 @@ class SoftwareWorkflowTests(unittest.TestCase):
             self.assertIs(kwargs['de25_static_expansion'], False)
             binary = snapshot / 'image/build/software/runtime/build/mister-runtime'
             binary.parent.mkdir(parents=True); binary.write_bytes(b'runtime')
+            (snapshot / 'image/build/software/pc386-native-capture-reader').write_bytes(b'capture reader')
             module = snapshot / 'image/build/software/fes-window/fes_window.ko'
             module.parent.mkdir(parents=True); module.write_bytes(b'module')
             (module.parent / 'version').write_text('0123456789abcdef\n')
             return {}
         def fail(base, payload, output, *args):
             self.assertEqual((payload / 'bin/mister-runtime').read_bytes(), b'runtime')
+            reader = payload / 'bin/pc386-native-capture-reader'
+            self.assertEqual(reader.read_bytes(), b'capture reader')
+            self.assertEqual(reader.stat().st_mode & 0o777, 0o555)
             self.assertEqual((payload / 'share/fogcast/config.toml').read_text(), 'defaults')
             self.assertEqual((payload / 'share/fes-window/fes_window.ko').read_bytes(), b'module')
             self.assertEqual((payload / 'share/fes-window/version').read_text(), '0123456789abcdef\n')

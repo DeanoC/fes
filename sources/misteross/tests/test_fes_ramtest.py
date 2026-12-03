@@ -23,17 +23,18 @@ MEMORY_ROW = "; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; 0.41
 PIXEL_ROW = "; video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; 5.205 ; 0.000         ;"
 ILLEGAL_ROW = "; Illegal Clocks                  ; 0     ; 0    ;"
 UNCONSTRAINED_ROW = "; Unconstrained Clocks            ; 0     ; 0    ;"
+CAPTURE_ROW = "; ram_clock|pll|general[1].gpll~PLL_OUTPUT_COUNTER|divclk   ; Generated ; 10.000 ; 100.0 MHz ; 9.167 ; 14.167 ;"
 PASSING_REPORT = f"""\
 +--------------------------------------------------------------------------------------------+
 ; Clocks                                                                                     ;
-+-----------------------------------------------------------+-----------+--------+-----------+
-; Clock Name                                                ; Type      ; Period ; Frequency ;
-+-----------------------------------------------------------+-----------+--------+-----------+
-; FPGA_CLK1_50                                              ; Base      ; 20.000 ; 50.0 MHz  ;
-; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; Generated ; 10.000 ; 100.0 MHz ;
-; ram_clock|pll|general[1].gpll~PLL_OUTPUT_COUNTER|divclk   ; Generated ; 10.000 ; 100.0 MHz ;
-; video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 13.464 ; 74.27 MHz ;
-+-----------------------------------------------------------+-----------+--------+-----------+
++-----------------------------------------------------------+-----------+--------+-----------+-------+--------+
+; Clock Name                                                ; Type      ; Period ; Frequency ; Rise  ; Fall   ;
++-----------------------------------------------------------+-----------+--------+-----------+-------+--------+
+; FPGA_CLK1_50                                              ; Base      ; 20.000 ; 50.0 MHz  ; 0.000 ; 10.000 ;
+; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; Generated ; 10.000 ; 100.0 MHz ; 0.000 ; 5.000  ;
+{CAPTURE_ROW}
+; video_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk ; Generated ; 13.464 ; 74.27 MHz ; 0.000 ; 6.732  ;
++-----------------------------------------------------------+-----------+--------+-----------+-------+--------+
 
 
 +-----------------------------------------------------------------------------------+
@@ -166,7 +167,7 @@ class RamTestAbiTest(unittest.TestCase):
             self.assertNotIn(removed, top)
         pll = (CORE / "rtl" / "ram_pll.v").read_text()
         self.assertIn('`define RAM_PLL_FREQ "100.0 MHz"', pll)
-        self.assertIn('`define RAM_PLL_CAPTURE "5000 ps"', pll)
+        self.assertIn('`define RAM_PLL_CAPTURE "9167 ps"', pll)
         # One PLL instance at a fixed path, which the producer's evidence
         # check names (ram_clock.pll), for every rate.
         self.assertEqual(pll.count("altera_pll #("), 1)
@@ -247,6 +248,17 @@ class RamTestAbiTest(unittest.TestCase):
                                        if "ram_clock|pll|general[0]" not in line)
             with self.assertRaisesRegex(quartus.BuildError, "required memory endpoint clocks"):
                 quartus.validate_timing(without_memory)
+            # The capture clock must sit at the phase ram_pll.v asks for.
+            for wrong in (CAPTURE_ROW.replace("9.167", "9.583"), ""):
+                with self.subTest(capture=wrong), \
+                        self.assertRaisesRegex(quartus.BuildError, "capture clock"):
+                    quartus.validate_timing(report.replace(CAPTURE_ROW, wrong))
+            # At zero phase the capture clock is the memory clock's counter.
+            quartus.validate_timing(report.replace(CAPTURE_ROW, ""), capture_ps=0)
+            quartus.validate_timing(report.replace(CAPTURE_ROW, CAPTURE_ROW.replace("9.167", "0.000")),
+                                    capture_ps=0)
+            with self.assertRaisesRegex(quartus.BuildError, "capture clock"):
+                quartus.validate_timing(report, capture_ps=0)
             # Another rate's frequency is not this build's.
             with patch.object(quartus, "MHZ", "143"), \
                     self.assertRaisesRegex(quartus.BuildError, "does not mention 142.86 MHz"):
@@ -257,7 +269,7 @@ class RamTestAbiTest(unittest.TestCase):
         version = lock.version
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for relative in (quartus.QSF_PINS, quartus.QUARTUS_LOCK):
+            for relative in (quartus.QSF_PINS, quartus.QSF_PADS, quartus.QUARTUS_LOCK):
                 (root / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / relative, root / relative)
             sh = root / "quartus" / "bin" / "quartus_sh"

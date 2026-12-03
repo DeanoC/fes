@@ -99,3 +99,28 @@ func TestCanonicalRemoteRuntimePhasesRemainSafe(t *testing.T) {
 		})
 	}
 }
+
+func TestSafeTargetDiagnosticROMAdmission(t *testing.T) {
+	wantMsg := "Select a matching firmware or ROM file for this core package before launch."
+	var romErr *protocol.APIError
+	if !errors.As(romAdmissionError(), &romErr) {
+		t.Fatal("expected *protocol.APIError from romAdmissionError")
+	}
+	for _, tc := range []struct {
+		name      string
+		err       *protocol.APIError
+		wantMsg   string
+		wantPhase string
+	}{
+		{"admission", romErr, wantMsg, "admission"},
+		{"request phase", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "request", Message: romAdmissionMessage}, wantMsg, "admission"},
+		{"unknown bad request", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: "secret /private/rom"}, "", "admission"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotMsg, gotPhase := SafeTargetDiagnostic(tc.err)
+			if gotMsg != tc.wantMsg || gotPhase != tc.wantPhase {
+				t.Fatalf("SafeTargetDiagnostic(%+v) = (%q, %q), want (%q, %q)", tc.err, gotMsg, gotPhase, tc.wantMsg, tc.wantPhase)
+			}
+		})
+	}
+}

@@ -89,7 +89,7 @@ help:
 		"  sim-fes-zx81-expansion  Test vacant 1 KiB and validation-cart RAMTOP on the Z80-like edge" \
 		"  sim-fes-zx81-variants  Probe family variants and verify the ZX80 tape load address" \
 		"  zx81-openrom  Assemble the open ZX81 ROM: build/zx81-openrom/zx81-openrom.bin (8192 bytes)" \
-		"  sim-fes-zx81-openrom  Run the open ZX81 ROM on 1 KiB, 16 KiB and NTSC TS1000 machines: display, keys, BASIC, SAVE, LOAD" \
+		"  sim-fes-zx81-openrom  Run the open ZX81 ROM on 1 KiB, 16 KiB and NTSC TS1000 machines: display, keys, BASIC, SAVE, LOAD, autostarted system-variable code" \
 		"  zx80-openrom  Assemble the open ZX80 ROM: build/zx80-openrom/zx80-openrom.bin (4096 bytes)" \
 		"  sim-fes-zx80-openrom  Replay Sinclair probes and the prog3.o LOAD fixture on ZX80 RTL with the open ROM" \
 		"  sim-fes-coleco  Test the FES application ColecoVision slice and native controller ports" \
@@ -584,6 +584,9 @@ sim-fes-zx81-openrom: zx81-openrom
 	done
 	@for spec in 1 0 ts1000; do \
 		$(ZX81_OPENROM_SIM_DIR)-$$spec/Vzx81_machine new-boundary "$(CURDIR)/build/zx81-openrom/zx81-openrom.sym" || exit 1; \
+	done
+	@for spec in 1 ts1000; do \
+		$(ZX81_OPENROM_SIM_DIR)-$$spec/Vzx81_machine sysvar-code || exit 1; \
 	done
 	@$(ZX81_OPENROM_SIM_DIR)-1/Vzx81_machine check & one=$$!; \
 		$(ZX81_OPENROM_SIM_DIR)-ts1000/Vzx81_machine check & ntsc=$$!; \

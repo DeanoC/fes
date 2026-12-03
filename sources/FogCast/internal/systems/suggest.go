@@ -3,10 +3,21 @@ package systems
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/DeanoC/FogCast/protocol"
 )
+
+const defaultMaxSuggestedGameCount = 500
+
+// FolderMatch describes an existing directory under a searched root matching a
+// system's suggested folders, along with a bounded count of matching games.
+type FolderMatch struct {
+	Path      string
+	RelPath   string
+	GameCount int
+}
 
 var extraFolderAliases = map[protocol.System][]string{
 	protocol.SystemMegaDrive:       {"Genesis", "MegaDrive", "MD"},
@@ -28,6 +39,19 @@ var extraFolderAliases = map[protocol.System][]string{
 	"saturn":                       {"Saturn"},
 	"psx":                          {"PSX", "PlayStation"},
 	"arcade":                       {"Arcade", "_Arcade"},
+	"zx81":                         {"ZX81", "ZX80", "TS1000", "TS1500", "Sinclair ZX81"},
+	"spectrum":                     {"Spectrum", "ZXSpectrum", "ZX Spectrum", "ZX-Spectrum"},
+	"atari-st":                     {"AtariST", "Atari ST", "ST"},
+	"c64":                          {"C64", "Commodore 64", "Commodore64"},
+	"pcxt":                         {"PCXT", "PC-XT", "PC XT", "DOS", "AO486"},
+}
+
+var defaultComputerFamilies = []protocol.System{"zx81", "spectrum", "atari-st", "c64", "pcxt"}
+
+// ComputerFamilies returns the ordered default computer-family system IDs for
+// games-folder suggestions.
+func ComputerFamilies() []protocol.System {
+	return append([]protocol.System(nil), defaultComputerFamilies...)
 }
 
 // SuggestedFolders returns deduplicated folder names (case-insensitively)
@@ -89,4 +113,216 @@ func MatchExistingFolders(rootDir string, system protocol.System, extra []string
 		}
 	}
 	return matched
+}
+
+// MatchSuggestedFolders inspects rootDir for existing immediate and nested
+// directories (including MiSTer-style games/<folder> layouts and caller-supplied
+// relative paths in extra) matching system case-insensitively, counting
+// matching game files up to maxCount.
+func MatchSuggestedFolders(rootDir string, system protocol.System, extra []string, extensions []string, maxCount int) []FolderMatch {
+	rootDir = strings.TrimSpace(rootDir)
+	if rootDir == "" {
+		return nil
+	}
+	rootInfo, err := os.Stat(rootDir)
+	if err != nil || !rootInfo.IsDir() {
+		return nil
+	}
+	if maxCount <= 0 {
+		maxCount = defaultMaxSuggestedGameCount
+	}
+	candidates := buildSuggestedRelCandidates(SuggestedFolders(system, extra))
+	if len(candidates) == 0 {
+		return nil
+	}
+	extSet := normalizeExtensions(extensions)
+
+	var matches []FolderMatch
+	var seenInfos []os.FileInfo
+	seenPaths := make(map[string]struct{})
+	for _, segments := range candidates {
+		absPath, relPath, info, ok := resolveRelDirCaseInsensitive(rootDir, segments)
+		if !ok {
+			continue
+		}
+		cleanAbs := filepath.Clean(absPath)
+		if _, dup := seenPaths[cleanAbs]; dup {
+			continue
+		}
+		same := false
+		for _, prev := range seenInfos {
+			if os.SameFile(prev, info) {
+				same = true
+				break
+			}
+		}
+		if same {
+			continue
+		}
+		seenPaths[cleanAbs] = struct{}{}
+		seenInfos = append(seenInfos, info)
+		count := countMatchingGames(cleanAbs, extSet, maxCount, 0)
+		matches = append(matches, FolderMatch{
+			Path:      cleanAbs,
+			RelPath:   relPath,
+			GameCount: count,
+		})
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].GameCount != matches[j].GameCount {
+			return matches[i].GameCount > matches[j].GameCount
+		}
+		if len(matches[i].RelPath) != len(matches[j].RelPath) {
+			return len(matches[i].RelPath) < len(matches[j].RelPath)
+		}
+		return matches[i].Path < matches[j].Path
+	})
+	return matches
+}
+
+func buildSuggestedRelCandidates(suggestions []string) [][]string {
+	var out [][]string
+	seen := make(map[string]struct{})
+	add := func(segments []string) {
+		key := strings.ToLower(strings.Join(segments, "/"))
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, segments)
+	}
+	for _, raw := range suggestions {
+		segs, ok := parseSafeRelSegments(raw)
+		if !ok {
+			continue
+		}
+		add(segs)
+		if len(segs) == 1 && !strings.EqualFold(segs[0], "games") {
+			add([]string{"games", segs[0]})
+		}
+	}
+	return out
+}
+
+func parseSafeRelSegments(raw string) ([]string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsRune(s, '\x00') {
+		return nil, false
+	}
+	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\`) {
+		return nil, false
+	}
+	if len(s) >= 2 && s[1] == ':' {
+		return nil, false
+	}
+	s = strings.ReplaceAll(s, `\`, "/")
+	s = strings.TrimRight(s, "/")
+	if s == "" {
+		return nil, false
+	}
+	parts := strings.Split(s, "/")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." {
+			return nil, false
+		}
+		out = append(out, p)
+	}
+	return out, len(out) > 0
+}
+
+func resolveRelDirCaseInsensitive(rootDir string, segments []string) (string, string, os.FileInfo, bool) {
+	cur := rootDir
+	actualSegs := make([]string, 0, len(segments))
+	var lastInfo os.FileInfo
+	for _, seg := range segments {
+		entries, err := os.ReadDir(cur)
+		if err != nil {
+			return "", "", nil, false
+		}
+		var found string
+		for _, e := range entries {
+			if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
+				continue
+			}
+			if strings.EqualFold(e.Name(), seg) {
+				found = e.Name()
+				break
+			}
+		}
+		if found == "" {
+			return "", "", nil, false
+		}
+		cur = filepath.Join(cur, found)
+		info, err := os.Stat(cur)
+		if err != nil || !info.IsDir() {
+			return "", "", nil, false
+		}
+		lastInfo = info
+		actualSegs = append(actualSegs, found)
+	}
+	if lastInfo == nil {
+		return "", "", nil, false
+	}
+	return cur, strings.Join(actualSegs, "/"), lastInfo, true
+}
+
+func normalizeExtensions(extensions []string) map[string]struct{} {
+	if len(extensions) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(extensions))
+	for _, raw := range extensions {
+		ext := strings.ToLower(strings.TrimSpace(raw))
+		if ext == "" {
+			continue
+		}
+		if !strings.HasPrefix(ext, ".") {
+			ext = "." + ext
+		}
+		out[ext] = struct{}{}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func countMatchingGames(dir string, extSet map[string]struct{}, maxCount, depth int) int {
+	if maxCount <= 0 {
+		return 0
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, e := range entries {
+		name := e.Name()
+		if name == "" || strings.HasPrefix(name, ".") || e.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		if e.IsDir() {
+			if depth < 2 {
+				count += countMatchingGames(filepath.Join(dir, name), extSet, maxCount-count, depth+1)
+				if count >= maxCount {
+					return maxCount
+				}
+			}
+			continue
+		}
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if len(extSet) > 0 {
+			if _, ok := extSet[strings.ToLower(filepath.Ext(name))]; !ok {
+				continue
+			}
+		}
+		count++
+		if count >= maxCount {
+			return maxCount
+		}
+	}
+	return count
 }

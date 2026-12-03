@@ -68,7 +68,7 @@ the content-derived package ID and RBF/map hashes; expansion and video parts
 still require that exact shell. Recording provenance is retained in separate
 immutable attestations; it does not change the artifact key, and original
 records are never rewritten on cache reuse.
-See [functional input identity](../sources/misteross/docs/architecture.md#functional-input-identity).
+See [functional input identity](../sources/misteross/docs/architecture/identity-and-lanes.md#functional-input-identity).
 
 ## On-wire identity
 

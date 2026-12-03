@@ -328,8 +328,11 @@ class OpenRomImageTest(unittest.TestCase):
 
     def test_decode_carry_matches_the_published_entry_point(self):
         decode = self.symbols["decode"]
-        decode_code = self.rom[decode:decode + 64]
-        decode_code = decode_code[:decode_code.index(bytes([0x37, 0xc9])) + 2]  # success sets carry
+        decode_code = self.rom[decode:decode + 80]
+        # Success returns A = HL - $007D, the ZX81 DECODE index programs
+        # compare against, and sets carry.
+        success = bytes([0x7d, 0xd6, 0x7d, 0x37, 0xc9])  # LD A,L; SUB $7D; SCF; RET
+        decode_code = decode_code[:decode_code.index(success) + len(success)]
         self.assertEqual(decode_code.count(bytes([0xa7, 0xc9])), 2)  # failure clears carry
         # Two rows or two columns down (rollover): AND leaves carry clear.
         self.assertEqual(decode_code[:6], bytes([0x79, 0x2f, 0x5f, 0x3d, 0xa3, 0xc0]))

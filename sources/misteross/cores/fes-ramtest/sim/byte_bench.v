@@ -19,14 +19,18 @@ module byte_bench (
         MHZ == 50 ? 20000 : MHZ == 100 ? 10000 : MHZ == 120 ? 8333 :
         MHZ == 133 ? 7500 : MHZ == 143 ? 7000 : MHZ == 167 ? 6000 : 0;
     localparam integer CAS = CLK_PS >= 10000 ? 2 : 3;
-    // The round trip the controller is built for, and the one the board
-    // model applies. They match unless a negative control sets them apart.
-    parameter integer PHY_BOARD_RETURN_PS = 10750;
-    parameter integer BOARD_RETURN_PS = 10750;
-    localparam integer PHY_READ_RETURN_PS = PHY_BOARD_RETURN_PS + (6000 + 2500) / 2;
-    localparam integer BOARD_READ_RETURN_PS = BOARD_RETURN_PS + (6000 + 2500) / 2;
-    localparam integer CAPTURE_PS = PHY_READ_RETURN_PS % CLK_PS > CLK_PS - 3000 ?
-        CLK_PS - 3000 : PHY_READ_RETURN_PS % CLK_PS;
+    // When the pad samples a read word after its launch edge (top.v's table),
+    // the one the controller is built for, which differs only in a negative
+    // control, and the capture phase that follows from it.
+    localparam integer READ_SAMPLE_PS =
+        MHZ == 50 ? 19167 : MHZ == 100 ? 14167 : MHZ == 120 ? 13194 :
+        MHZ == 133 ? 12812 : MHZ == 143 ? 12542 : MHZ == 167 ? 12000 : 0;
+    parameter integer PHY_READ_SAMPLE_PS = READ_SAMPLE_PS;
+    localparam integer CAPTURE_PS = (((2 * CAS + 1) * CLK_PS) / 2 + PHY_READ_SAMPLE_PS) % CLK_PS;
+    // The board model holds the chip's word one clock, centred on the table's
+    // sample time, to the half clock at or before it. It checks the capture
+    // edge and read depth; the window itself is checked by timing analysis.
+    localparam integer BOARD_HALF_CLOCKS = (2 * READ_SAMPLE_PS - CLK_PS) / CLK_PS;
     // The capture clock to the nearest half clock at or before its phase.
     wire cap_clk = 2 * CAPTURE_PS >= CLK_PS ? ~clk : clk;
     wire start, write, done, rd_valid, wr_ack, req_ready, ready;
@@ -50,7 +54,7 @@ module byte_bench (
         .completed(completed), .checks(checks), .fault_addr(fault_addr), .fault_step(fault_step),
         .fault_be(fault_be), .fault_payload(fault_payload), .fault_expect(fault_expect), .fault_got(fault_got)
     );
-    fes_sdram_de10 #(.CLK_PS(CLK_PS), .CAS(CAS), .BOARD_RETURN_PS(PHY_BOARD_RETURN_PS),
+    fes_sdram_de10 #(.CLK_PS(CLK_PS), .CAS(CAS), .READ_SAMPLE_PS(PHY_READ_SAMPLE_PS),
                      .CAPTURE_PS(CAPTURE_PS)) controller (
         .clk(clk), .cap_clk(cap_clk), .reset(reset), .ready(ready),
         .req_valid(start && !sent), .req_ready(req_ready), .req_write(write),
@@ -73,7 +77,7 @@ module byte_bench (
     );
     wire [15:0] board_dq;
     wire board_drive;
-    sdram_board_return #(.HALF_CLOCKS(2 * BOARD_READ_RETURN_PS / CLK_PS)) board (
+    sdram_board_return #(.HALF_CLOCKS(BOARD_HALF_CLOCKS)) board (
         .clk(clk), .chip_dq(chip_dq), .chip_drive(chip_drive), .fpga_drive(controller.dq_oe_p),
         .bus(dq), .dq(board_dq), .drive(board_drive)
     );

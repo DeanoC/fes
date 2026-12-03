@@ -51,6 +51,7 @@ RULES = [
         'scripts/consistency.py', 'scripts/generate.py',
         'scripts/host_affected.py', 'scripts/runtime_tests.py', 'scripts/input_diagnostic.py',
         'scripts/bundle.py', 'scripts/core_catalog.py', 'scripts/nightly_qualification.py',
+        'scripts/archive_validation.py',
     )],
     # This offline capture classifier reads saved frames and does not access a kit.
     ('scripts/de25_boot_screen.py', 'none', None),
@@ -170,6 +171,8 @@ RULES = [
     ('sources/FogCast/cmd/target-image-lock/**', 'overlay', 'host:target-image-lock'),
     # Built on request but not installed by the kit image or software bundle.
     ('sources/FogCast/cmd/fes-parts/**', 'none', None),
+    ('sources/FogCast/cmd/fes-catalog-publish/**', 'none', None),
+    ('sources/FogCast/internal/catalogpublish/**', 'none', None),
     # The Spectrum simulations' restore-stream and disk-image writers; no
     # image, bundle or package ships them, and the host converts snapshots and
     # disks in fogcast-api.

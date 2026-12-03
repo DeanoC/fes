@@ -21,6 +21,21 @@ VERBATIM_COPIES = frozenset({
     # mister-packages docs/media-stream.md; sha256 asserted by test_build_fes_sms.
     'sources/misteross/docs/contracts/media-stream-1.0.md',
 })
+VALIDATION_ROOTS = (
+    'docs/validation/',
+    'sources/misteross/docs/validation/',
+)
+
+
+def _is_archived_validation_payload(root_resolved, source_name, target_path):
+    """Return True when a validation markdown file links to an archived non-md payload."""
+    if not source_name.startswith(VALIDATION_ROOTS):
+        return False
+    try:
+        rel_target = target_path.resolve().relative_to(root_resolved).as_posix()
+    except ValueError:
+        return False
+    return rel_target.startswith(VALIDATION_ROOTS) and not rel_target.endswith('.md')
 
 
 def without_fences(text):
@@ -47,6 +62,7 @@ def without_fences(text):
 
 
 def broken_links(root):
+    root_resolved = root.resolve()
     files = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z', '*.md'])
     broken = []
     for name in sorted(p.decode() for p in files.split(b'\0') if p):
@@ -63,7 +79,10 @@ def broken_links(root):
             if not relative:
                 continue
             base = root if relative.startswith('/') else path.parent
-            if not (base / relative.lstrip('/')).exists():
+            target_path = base / relative.lstrip('/')
+            if not target_path.exists():
+                if _is_archived_validation_payload(root_resolved, name, target_path):
+                    continue
                 line = text.count('\n', 0, match.start()) + 1
                 broken.append(f'{name}:{line}: {target}')
     return broken

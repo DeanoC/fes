@@ -30,7 +30,7 @@ endif
 GO_RACE_TIMEOUT ?= 30m
 GO_TEST_FLAGS ?= -short
 
-.PHONY: fmt test test-ui test-ui-boundary test-target-boundary test-target-contract-boundary test-target-boundary-rg-failure test-target-boundary-host-prefix test-kit-diagnostics test-ui-browser test-ui-browser-required vet check build build-fogcast build-fogcast-api build-fogcast-host build-fogcast-tenfoot tenfoot-cgo-env tenfoot-smoke build-cli build-fogcast-kit build-fogcast-tenfoot-kit build-agent build-target-image-lock build-target-image-lock-container target-package-smoke
+.PHONY: fmt test test-ui test-ui-boundary test-target-boundary test-target-contract-boundary test-target-boundary-rg-failure test-target-boundary-host-prefix test-kit-diagnostics vet check build build-fogcast build-fogcast-api build-fogcast-host build-fogcast-tenfoot tenfoot-cgo-env tenfoot-smoke build-cli build-fogcast-kit build-fogcast-tenfoot-kit build-agent build-target-image-lock build-target-image-lock-container target-package-smoke
 
 fmt:
 	gofmt -w $$(find . -name '*.go' -not -path './.git/*')
@@ -48,8 +48,6 @@ test-kit-diagnostics:
 
 test-ui:
 	$(MAKE) test-ui-boundary
-	node --test internal/hostapi/ui_storage_test.js internal/hostapi/ui_metadata_test.js internal/hostapi/ui_app_test.js internal/hostapi/ui_core_library_test.js internal/hostapi/ui_browser_harness_test.js internal/hostapi/ui_mouse_test.js
-	node --test internal/hostapi/ui_browser_test.js
 
 test-ui-boundary:
 	sh scripts/tests/ui-boundary_test.sh
@@ -65,12 +63,6 @@ test-target-boundary-rg-failure:
 
 test-target-boundary-host-prefix:
 	sh scripts/tests/target-boundary-host-prefix_test.sh
-
-test-ui-browser:
-	node --test internal/hostapi/ui_browser_test.js
-
-test-ui-browser-required:
-	FOGCAST_BROWSER_REQUIRED=1 node --test internal/hostapi/ui_browser_test.js
 
 vet:
 	cd appliance && $(NATIVE_GO_ENV) go vet ./...

@@ -1186,3 +1186,101 @@ func TestBootHoldsBackDE25ScanoutCohortInBothDirections(t *testing.T) {
 		})
 	}
 }
+
+type blockingAdmission struct {
+	*fakeAdmission
+	blockedReq    Request
+	blockedReason string
+	blocks        int
+	failBlocks    int
+}
+
+func (b *blockingAdmission) Block(_ context.Context, r Request, reason string) error {
+	b.blocks++
+	b.blockedReq = r
+	b.blockedReason = reason
+	if b.failBlocks > 0 {
+		b.failBlocks--
+		return ErrBusy
+	}
+	return nil
+}
+
+func TestExhaustedRecoveryBlocksMaintenanceReservation(t *testing.T) {
+	r, e, c, a := setup(t)
+	ba := &blockingAdmission{fakeAdmission: a, failBlocks: 1}
+	e.Admission = ba
+	c.fail[testCandidateID] = true
+	c.fail[testFactoryID] = true
+	request := req()
+	if err := Queue(r, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected recovery failure")
+	}
+	if ba.blocks != 1 || ba.blockedReq != request || !strings.Contains(ba.blockedReason, "recovery failed") {
+		t.Fatalf("first Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+	// A transient /block failure is retried on the next Run tick for the blocked op.
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected blocked operation error")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("retry Block calls=%d, want 2", ba.blocks)
+	}
+	// Once /block succeeds, subsequent ticks do not repeat it.
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected blocked operation error")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("post-success Block calls=%d, want 2", ba.blocks)
+	}
+}
+
+func TestBootInterruptedRecoveryBlocksMaintenanceAcrossRestart(t *testing.T) {
+	r, e, c, a := setup(t)
+	request := req()
+	if err := Queue(r, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Update(func(s *State) error { s.Pending.Phase = "recovering"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	ba := &blockingAdmission{fakeAdmission: a, failBlocks: 1}
+	e.Admission = ba
+	boot := Request{ID: strings.Repeat("b", 64), Candidate: testFactoryID, Requester: "kit-software-supervisor"}
+	if err := e.Boot(context.Background(), boot); err == nil || err.Error() != "software recovery exhausted; operator intervention required" {
+		t.Fatalf("interrupted recovery boot error = %v", err)
+	}
+	state, err := r.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending == nil || state.Pending.Phase != "blocked" || state.Pending.Reason != "recovery interrupted by reboot" {
+		t.Fatalf("interrupted recovery state = %+v", state.Pending)
+	}
+	if ba.blocks != 1 || ba.blockedReq != request || ba.blockedReason != state.Pending.Reason {
+		t.Fatalf("initial Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+
+	// A supervisor restart clears the in-memory success cache. Boot must retry
+	// /block for the already-blocked operation before returning to startup.
+	restarted := &Engine{Repository: r, Controller: c, Admission: ba}
+	if err := restarted.Boot(context.Background(), boot); err == nil || err.Error() != "software recovery exhausted; operator intervention required" {
+		t.Fatalf("blocked recovery restart error = %v", err)
+	}
+	if ba.blocks != 2 || ba.blockedReq != request || ba.blockedReason != state.Pending.Reason {
+		t.Fatalf("restart Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+	if err := restarted.Boot(context.Background(), boot); err == nil {
+		t.Fatal("blocked recovery boot unexpectedly succeeded")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("successful Block repeated on same supervisor: calls=%d", ba.blocks)
+	}
+	if c.starts != 0 {
+		t.Fatalf("blocked recovery started software %d times", c.starts)
+	}
+}

@@ -49,6 +49,7 @@ def capture(revision=None):
     if not isinstance(names, tuple) or any(not isinstance(name, str) or Path(name).is_absolute() or ".." in Path(name).parts for name in names):
         raise ValueError("unsafe HPS source closure")
     paths = {HPS + name for name in names} | {BOARD + "build.py", BOARD + "quartus.lock", COMBINED + "build.py"}
+    paths.add("sources/misteross/scripts/quartus_tools.py")
     paths |= {DISPLAY + name for name in ("build.py", "vendor.lock.toml", "top.v", "clocks.sdc")}
     paths |= {"sources/misteross/cores/fes-splash/rtl/fes_splash_core.v"}
     paths |= {BOARD + "shared-rtl/" + name + ".v"
@@ -128,7 +129,7 @@ def verify_i2c_clock(source):
         raise ValueError("vendor I2C clock divider contract changed")
 
 
-def prepare(archive, mode, output=None, revision=None):
+def prepare(archive, mode, output=None, revision=None, *, hps_first=False):
     sources = capture(revision)
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else identity()
     if revision is None:
@@ -205,7 +206,13 @@ def prepare(archive, mode, output=None, revision=None):
     top = project / "golden_top.v"
     original_top = top.read_bytes()
     top.write_text(attach_video(original_top.decode(), mode))
-    with (project / "golden_top.qsf").open("a") as qsf:
+    constraints = project / "golden_top.qsf"
+    if hps_first and re.search(r"(?m)^\s*set_global_assignment\s+-name\s+HPS_INITIALIZATION\b",
+                               constraints.read_text()):
+        raise ValueError("ambiguous HPS initialization assignment")
+    with constraints.open("a") as qsf:
+        if hps_first:
+            qsf.write('\nset_global_assignment -name HPS_INITIALIZATION "HPS FIRST"\n')
         qsf.write("\n# FES local video; vendor HPS/EMIF/debug configuration retained.\n"
                   "set_global_assignment -name IP_FILE fes_combined/sys_pll.ip\n"
                   "set_global_assignment -name SDC_FILE fes_combined/clocks.sdc\n")
@@ -214,7 +221,7 @@ def prepare(archive, mode, output=None, revision=None):
     inputs = json.loads((hps_output / "inputs.json").read_text())
     inputs.pop("base_revision", None)
     inputs.update(selected)
-    inputs["combined_display"] = {"mode": mode, "display_source_sha256": {name: sha(data) for name, data in files.items()},
+    inputs["combined_display"] = {"mode": mode, "hps_first": hps_first, "display_source_sha256": {name: sha(data) for name, data in files.items()},
         "vendor_source_sha256": {name: sha(data) for name, data in vendor.items()},
         "reviewed_video_derivation": video_repair, "reviewed_pll_device_repair": pll_repair,
         "reviewed_menu_ram_hint_repair": menu_repair,
@@ -251,6 +258,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("project", "generate", "build"))
     parser.add_argument("--mode", choices=("idle", "menu-pattern"), required=True)
+    parser.add_argument("--hps-first", action="store_true",
+                        help="produce a separate phase-2 fabric image for processor-first boot")
     parser.add_argument("--vendor-archive", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
@@ -260,7 +269,7 @@ def main(argv=None):
         revision = selected.get("fes_revision") if args.action != "project" else None
         if args.action != "project" and not revision:
             raise ValueError("combined generation/build requires clean committed source")
-        output, hps, display = prepare(args.vendor_archive, args.mode, args.output, revision)
+        output, hps, display = prepare(args.vendor_archive, args.mode, args.output, revision, hps_first=args.hps_first)
         print("Combined diagnostic: " + str(output), flush=True)
         if args.action != "project":
             if identity() != selected:
@@ -272,6 +281,10 @@ def main(argv=None):
                 if display.pll_parameters((output / "hps/project/fes_combined/sys_pll.ip").read_bytes()) != json.loads(
                         (output / "hps/inputs.json").read_text())["combined_display"]["pixel_pll_parameters"]:
                     raise ValueError("compile changed selected pixel PLL parameters")
+                if args.hps_first:
+                    directory = output / "hps"
+                    phases = hps.linux_configuration_artifacts(directory, tool, artifact, hps_initialization="HPS FIRST")
+                    (directory / "phase-artifacts.json").write_text(json.dumps(phases, indent=2, sort_keys=True) + "\n")
                 print("Diagnostic SOF: " + str(artifact), flush=True)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, "de25-combined: " + str(error) + "\n")
