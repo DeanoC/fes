@@ -17,6 +17,7 @@ type fakeFolderServices struct {
 	suggestions    []hostclient.LibraryFolderSuggestion
 	scan           hostclient.LibraryScanStatus
 	startScan      *hostclient.LibraryScanStatus
+	saveScan       *hostclient.LibraryScanStatus
 	settingsErr    error
 	suggestionsErr error
 	scanStatusErr  error
@@ -44,6 +45,9 @@ func (f *fakeFolderServices) SaveLibraryRoots(_ context.Context, roots []hostcli
 	cp := append([]hostclient.LibraryRoot(nil), roots...)
 	f.savedRoots = append(f.savedRoots, cp)
 	f.settings.Libraries = cp
+	if f.saveScan != nil {
+		f.scan = *f.saveScan
+	}
 	return f.settings, nil
 }
 

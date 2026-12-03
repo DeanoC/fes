@@ -137,8 +137,11 @@ local function apply_state(state)
   libraries = state.libraries or {}
   configured_by_sys = {}
   for _, lib in ipairs(libraries) do
-    if lib.system and lib.system ~= "" and not configured_by_sys[lib.system] then
-      configured_by_sys[lib.system] = lib.root
+    if lib.system and lib.system ~= "" then
+      if not configured_by_sys[lib.system] then
+        configured_by_sys[lib.system] = lib.root
+      end
+      skipped[lib.system] = nil
     end
   end
   suggestions_by_sys = {}
@@ -175,10 +178,34 @@ local function refresh_state()
   end)
 end
 
+local function roots_differ(current, next_roots)
+  if #current ~= #next_roots then return true end
+  for i = 1, #current do
+    if current[i].system ~= next_roots[i].system or current[i].root ~= next_roots[i].root then
+      return true
+    end
+  end
+  return false
+end
+
 start_scan_flow = function(save_first)
   if busy then return end
   busy = true
   err_note = ""
+  local function finish_scan_status(sc)
+    scan = sc or { running = true, roots = {}, by_system = {} }
+    if scan.running then
+      phase = "scanning"
+      poll_elapsed = 0
+    else
+      phase = "results"
+      if scan.error and scan.error ~= "" then err_note = scan.error end
+    end
+    section = "buttons"
+    btn_focus = 1
+    generation = generation + 1
+    publish()
+  end
   local function kick_scan()
     library.start_scan(function(sc, scan_err)
       busy = false
@@ -188,18 +215,7 @@ start_scan_flow = function(save_first)
         publish()
         return
       end
-      scan = sc or { running = true, roots = {}, by_system = {} }
-      if scan.running then
-        phase = "scanning"
-        poll_elapsed = 0
-      else
-        phase = "results"
-        if scan.error and scan.error ~= "" then err_note = scan.error end
-      end
-      section = "buttons"
-      btn_focus = 1
-      generation = generation + 1
-      publish()
+      finish_scan_status(sc)
     end)
   end
   if not save_first then
@@ -216,6 +232,11 @@ start_scan_flow = function(save_first)
     publish()
     return
   end
+  if not roots_differ(libraries, to_save) then
+    kick_scan()
+    return
+  end
+  local prev_gen = scan.generation or 0
   library.save_folders(to_save, function(saved, save_err)
     if save_err then
       busy = false
@@ -228,12 +249,24 @@ start_scan_flow = function(save_first)
       libraries = saved.libraries
       configured_by_sys = {}
       for _, lib in ipairs(libraries) do
-        if lib.system and lib.system ~= "" and not configured_by_sys[lib.system] then
-          configured_by_sys[lib.system] = lib.root
+        if lib.system and lib.system ~= "" then
+          if not configured_by_sys[lib.system] then
+            configured_by_sys[lib.system] = lib.root
+          end
+          skipped[lib.system] = nil
         end
       end
     end
-    kick_scan()
+    -- PatchLibrarySettings already scans synchronously when roots change;
+    -- reuse its completed scan generation instead of traversing a second time.
+    library.scan_status(function(sc, status_err)
+      if not status_err and sc and (sc.generation or 0) > prev_gen then
+        busy = false
+        finish_scan_status(sc)
+        return
+      end
+      kick_scan()
+    end)
   end)
 end
 

@@ -160,14 +160,15 @@ func (a *App) patchSettingsWithScanLocked(patch hostclient.LibrarySettingsPatch,
 	a.settingsPatchSeq++
 	gen := a.settingsGen
 	seq := a.settingsPatchSeq
+	prevScanGen := a.settingsScan.Generation
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go a.commitLibrarySettings(ctx, gen, seq, patch, scanAfter)
+	go a.commitLibrarySettings(ctx, gen, seq, patch, scanAfter, prevScanGen)
 }
 
-func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch, scanAfter bool) {
+func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch, scanAfter bool, prevScanGen int64) {
 	settings, err := a.client.PatchLibrarySettings(ctx, patch)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -217,7 +218,7 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 	a.settingsBusy = false
 	a.settingsStatus = ""
 	if scanAfter {
-		a.startSettingsScanLocked()
+		a.consumePatchScanOrStartLocked(prevScanGen)
 	}
 }
 

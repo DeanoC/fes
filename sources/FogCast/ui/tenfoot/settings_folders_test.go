@@ -476,3 +476,69 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 		t.Fatalf("scanStarts after active gen finished = %d, want 1", startsAfter)
 	}
 }
+
+func TestSettingsFoldersConsumesScanProducedByPatch(t *testing.T) {
+	var fh *fakeFolderHostServer
+	fh = &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB / Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 14},
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch {
+			fh.mu.Lock()
+			fh.scan = hostclient.LibraryScanStatus{
+				Generation: 2,
+				Running:    false,
+				Roots: []hostclient.LibraryScanRoot{
+					{System: "spectrum", State: "done", Checked: 14, Games: 14},
+				},
+			}
+			fh.mu.Unlock()
+		}
+		fh.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
+				return true
+			}
+		}
+		return false
+	})
+
+	focusSettingsRow(t, app, "family-folder:spectrum", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "14 games") {
+				return true
+			}
+		}
+		return false
+	})
+	fh.mu.Lock()
+	starts := fh.scanStarts
+	fh.mu.Unlock()
+	if starts != 0 {
+		t.Fatalf("scanStarts = %d, want 0 when PATCH already completed generation 2", starts)
+	}
+}

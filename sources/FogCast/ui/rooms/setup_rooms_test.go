@@ -503,6 +503,7 @@ func TestSetupFoldersPreservesConfiguredRootsWhenSkipping(t *testing.T) {
 		},
 		suggestions: []hostclient.LibraryFolderSuggestion{
 			{System: "spectrum", Label: "USB / games/Spectrum", Path: "/usb/Spectrum", GameCount: 9},
+			{System: "c64", Label: "USB / games/C64", Path: "/usb/C64", GameCount: 4},
 		},
 		startScan: &hostclient.LibraryScanStatus{
 			Generation: 2,
@@ -521,7 +522,7 @@ func TestSetupFoldersPreservesConfiguredRootsWhenSkipping(t *testing.T) {
 	}
 	t.Cleanup(r.Close)
 
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 3 folders\n") })
 	// Focus row 1 (configured zx81) via up*5 from buttons and press X (sort).
 	// Pressing X on an already-configured row must leave it untouched.
 	for i := 0; i < 5; i++ {
@@ -530,20 +531,92 @@ func TestSetupFoldersPreservesConfiguredRootsWhenSkipping(t *testing.T) {
 	if r.Input("sort") {
 		t.Fatal("sort (X) on already-configured family should not skip/delete it")
 	}
-	// Move down to Spectrum (row 2) and skip the unconfigured suggestion.
+	// Move down to Spectrum (row 2) and skip the unconfigured suggestion (leaving zx81 + c64).
 	r.Input("down")
 	if !r.Input("sort") {
 		t.Fatal("expected sort (X) to skip Spectrum suggestion")
 	}
-	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
 	for i := 0; i < 4; i++ {
 		r.Input("down")
 	}
 	if !r.Input("select") {
-		t.Fatal("expected select on Scan 1 folder")
+		t.Fatal("expected select on Scan 2 folders")
 	}
 	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results\n") })
-	if len(svc.savedRoots) != 1 || len(svc.savedRoots[0]) != 1 || svc.savedRoots[0][0].Root != "/usb/ZX81" {
-		t.Fatalf("savedRoots = %+v, want configured /usb/ZX81 preserved", svc.savedRoots)
+	if len(svc.savedRoots) != 1 || len(svc.savedRoots[0]) != 2 || svc.savedRoots[0][0].Root != "/usb/ZX81" || svc.savedRoots[0][1].Root != "/usb/C64" {
+		t.Fatalf("savedRoots = %+v, want configured /usb/ZX81 preserved alongside /usb/C64", svc.savedRoots)
+	}
+}
+
+func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
+	svc := &fakeFolderServices{
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB / Spectrum", Path: "/usb/Spectrum", GameCount: 7},
+		},
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: svc,
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
+	// Focus Spectrum row (up 4 times from buttons) and skip it with X.
+	for i := 0; i < 4; i++ {
+		r.Input("up")
+	}
+	if !r.Input("sort") {
+		t.Fatal("expected sort (X) to skip Spectrum")
+	}
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Skipped: Home will remind you\n") })
+
+	// Simulated Games folders pick + resume: configured root arrives and clears the skip.
+	svc.mu.Lock()
+	svc.settings.Libraries = []hostclient.LibraryRoot{
+		{ID: "spec-1", System: "spectrum", Root: "/usb/CustomSpectrum"},
+	}
+	svc.mu.Unlock()
+	r.Resume()
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/CustomSpectrum\n") })
+	if strings.Contains(frameText(f), "Skipped: Home will remind you") {
+		t.Fatalf("skip flag remained after configuring family:\n%s", frameText(f))
+	}
+	_ = f
+
+	// Now add another suggestion and scan when SaveLibraryRoots itself bumped scan generation.
+	svc.mu.Lock()
+	svc.suggestions = []hostclient.LibraryFolderSuggestion{
+		{System: "c64", Label: "USB / C64", Path: "/usb/C64", GameCount: 4},
+	}
+	svc.saveScan = &hostclient.LibraryScanStatus{
+		Generation: 5,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Games: 7},
+			{System: "c64", State: "done", Games: 4},
+		},
+	}
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
+	for i := 0; i < 4; i++ {
+		r.Input("down")
+	}
+	if !r.Input("select") {
+		t.Fatal("expected select on Scan 2 folders")
+	}
+	res := stepUntil(t, r, func(f Frame) bool {
+		text := frameText(f)
+		return strings.Contains(text, "Scan results\n") && strings.Contains(text, "4 games\n")
+	})
+	if !strings.Contains(frameText(res), "7 games\n") {
+		t.Fatalf("missing spectrum count:\n%s", frameText(res))
+	}
+	if svc.startCalls != 0 {
+		t.Fatalf("startCalls = %d, want 0 when save_folders already produced newer scan generation", svc.startCalls)
 	}
 }
