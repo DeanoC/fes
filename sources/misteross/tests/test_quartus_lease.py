@@ -1535,8 +1535,8 @@ class JobsTests(unittest.TestCase):
         while not qt.flock_holders(other) and time.monotonic() < deadline:
             time.sleep(0.05)
         gib = 1024 ** 2
-        # 12 GiB available, a Pro holder that has not grown yet (reserves ~9),
-        # and a Lite job needing 6: not admitted until memory frees up.
+        # 12 GiB available, a Pro holder that has not grown yet (reserves its
+        # peak), and a Lite job needing 6: not admitted until memory frees up.
         memory = iter([12 * gib, 12 * gib, 40 * gib])
         with mock.patch.object(self.jobs, "_mem_available_kib", lambda: next(memory)), \
                 mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0):
@@ -1794,10 +1794,10 @@ class JobsTests(unittest.TestCase):
 
     def test_pick_subtracts_other_jobs_memory_reservations(self):
         gib = 1024 ** 2
-        probes = self.probes(1, 16 * gib, 1, 14 * gib)
+        probes = self.probes(1, 40 * gib, 1, 30 * gib)
         # Chip has more raw free memory, but its existing Pro job reserves
         # enough that it cannot admit another Pro job. Powerboat can.
-        probes["chip-30x0-ai-dev"]["reserved_kib"] = 8 * gib
+        probes["chip-30x0-ai-dev"]["reserved_kib"] = 32 * gib
         self.assertEqual(self.pick("pro", probes), "powerboat")
 
     def test_probe_reports_reservations_from_the_other_edition_pool(self):
@@ -1870,12 +1870,13 @@ class JobsTests(unittest.TestCase):
         probes = self.probes(1, 30 * gib, 1, 36 * gib)
         probes["chip-30x0-ai-dev"]["reserved_kib"] = 25 * gib
         probes["powerboat"]["reserved_kib"] = 30 * gib
-        need = qt.PEAK_RSS_GIB["pro"]
+        need_chip = qt.peak_rss_gib("pro", "chip-30x0-ai-dev")
+        need_boat = qt.peak_rss_gib("pro", "powerboat")
         line = self.wait_message("pro", probes)
         self.assertIn("chip-30x0-ai-dev: not enough unreserved memory: 5 GiB unreserved "
-                      f"(30 GiB available, 25 GiB reserved), {need} GiB needed", line)
+                      f"(30 GiB available, 25 GiB reserved), {need_chip} GiB needed", line)
         self.assertIn("powerboat: not enough unreserved memory: 6 GiB unreserved "
-                      f"(36 GiB available, 30 GiB reserved), {need} GiB needed", line)
+                      f"(36 GiB available, 30 GiB reserved), {need_boat} GiB needed", line)
         self.assertNotIn("slot", line)
 
     def test_the_wait_message_names_a_probe_error(self):
@@ -2230,12 +2231,31 @@ class PoolTests(unittest.TestCase):
     def test_each_host_pool_fits_its_ram_budget(self):
         for host, pools in qt.LEASE_POOLS.items():
             ram, reserve = qt.HOST_RAM_GIB[host]
+            budget = ram - reserve
             # A slot shared by both editions (chip's legacy lock) is one job.
             peak = {}
             for edition in ("lite", "pro"):
                 for path in pools[edition]:
-                    peak[path] = max(peak.get(path, 0), qt.PEAK_RSS_GIB[edition])
-            self.assertLessEqual(sum(peak.values()), ram - reserve, host)
+                    peak[path] = max(peak.get(path, 0), qt.HOST_PEAK_RSS_GIB[host][edition])
+            for path, gib in peak.items():
+                self.assertLessEqual(gib, budget, f"{host} {path} does not fit beside the reserve")
+            pro_sum = sum(peak[path] for path in pools["pro"])
+            # Every Pro slot at the measured peak fits in physical RAM.
+            self.assertLessEqual(pro_sum, ram, host)
+            full = sum(peak.values())
+            if host == "chip-30x0-ai-dev":
+                self.assertLessEqual(full, budget, host)
+            elif host == "fes-gcp-burst":
+                # Two DE25 Pro jobs (26 GiB each) fit beside the 8 GiB reserve.
+                # The full mix with every Lite slot does not; admit() refuses it.
+                self.assertLessEqual(pro_sum, budget, host)
+                self.assertGreater(full, budget, host)
+            elif host == "powerboat":
+                # Two DE25 Pro jobs fit in RAM (checked above) and not beside
+                # the 24 GiB harness reserve. admit() uses live MemAvailable,
+                # so the second waits while that reserve is actually in use.
+                self.assertGreater(pro_sum, budget, host)
+                self.assertGreater(full, budget, host)
 
     def test_every_pool_ends_with_its_legacy_lander_lock(self):
         self.assertEqual(qt.LEASE_POOLS["chip-30x0-ai-dev"]["pro"][-1], "/tmp/lander-quartus-3090.lock")

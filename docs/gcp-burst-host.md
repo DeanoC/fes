@@ -153,3 +153,34 @@ python3 scripts/sim_jobs.py remote -- sim-fes-pcxt-dos sim-fes-de25-x87
 
 When all jobs finish, `fes-gcp-burst` powers itself off automatically after
 ~15 minutes of inactivity.
+
+## Quartus slot pool
+
+The VM's pool is two Pro slots and three Lite slots. A checkout that does not
+list `fes-gcp-burst` locks `/tmp/fes-quartus-pro-0.lock` instead, which is
+outside those slots. Install the host file (it lives on the disk and survives
+stop/start) and map slot 0 onto slot 1. `/tmp` is empty after boot, so the
+tmpfiles snippet has to recreate that symlink before the next job. The pool
+file format and the Powerboat example are in
+[Quartus hosts](design/quartus-hosts.md).
+
+```bash
+mkdir -p ~/.config/fes
+cat > ~/.config/fes/quartus-pool.toml <<'EOF'
+hostname = "fes-gcp-burst"
+ram_gib = 62
+reserve_gib = 8
+
+[peak_rss_gib]
+pro = 26
+lite = 6
+
+[slots]
+pro = 2
+lite = 3
+EOF
+cd sources/misteross
+python3 scripts/quartus_pool_compat.py install
+sudo python3 scripts/quartus_pool_compat.py install \
+    --write-tmpfiles /etc/tmpfiles.d/fes-quartus-pool.conf
+```

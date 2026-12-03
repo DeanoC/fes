@@ -161,7 +161,7 @@ def probe(host: str, edition: str, timeout: float = 60) -> dict:
     slots = list(quartus_tools.lease_pool(edition, host))
     peaks = {}
     for name in ("lite", "pro"):
-        peak_kib = quartus_tools.PEAK_RSS_GIB[name] * 1024 * 1024
+        peak_kib = quartus_tools.peak_rss_gib(name, host) * 1024 * 1024
         for path in quartus_tools.lease_pool(name, host):
             peaks[path] = max(peaks.get(path, 0), peak_kib)
     config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS}, separators=(",", ":"))
@@ -200,7 +200,7 @@ def not_ready_reason(p: dict, edition: str) -> str | None:
             " (held by " + ", ".join(f"pid {pid}" + (f" `{name}`" if name else "") for pid, name in holders) + ")"
             if holders else ""))
     gib = 1024 ** 2
-    need = quartus_tools.PEAK_RSS_GIB[quartus_tools.edition_class(edition)] * gib
+    need = quartus_tools.peak_rss_gib(edition, p["host"]) * gib
     if _admissible_kib(p) < need:
         reasons.append(f"not enough unreserved memory: {_admissible_kib(p) // gib} GiB unreserved "
                        f"({p['available_kib'] // gib} GiB available, {p.get('reserved_kib', 0) // gib} GiB "
@@ -496,7 +496,7 @@ def outstanding_kib(own_slot: str) -> int:
     peaks: dict[str, int] = {}
     for name in ("lite", "pro"):
         for path in quartus_tools.lease_pool(name):
-            peaks[path] = max(peaks.get(path, 0), quartus_tools.PEAK_RSS_GIB[name] * 1024 * 1024)
+            peaks[path] = max(peaks.get(path, 0), quartus_tools.peak_rss_gib(name) * 1024 * 1024)
     waiting = set()
     try:
         names = os.listdir(ADMISSION_WAITERS)
@@ -540,7 +540,7 @@ def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
     same free memory: the second sees the first as a holder still to grow.
     False when deadline (time.monotonic) passes first: the wait for memory
     counts against the job's time cap, since it holds a slot."""
-    need = quartus_tools.PEAK_RSS_GIB[quartus_tools.edition_class(edition)] * 1024 * 1024
+    need = quartus_tools.peak_rss_gib(edition) * 1024 * 1024
     marker = Path(ADMISSION_WAITERS, str(os.getpid()))
     try:
         while True:
