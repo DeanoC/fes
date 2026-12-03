@@ -131,6 +131,7 @@ module fes_sh4_icache (
         // Only the pending bit carries the late flush/match qualification.
         // A pending update always uses the candidate from that same edge.
         valid_write <= 1'b0;
+        valid_value <= state == REPLY || (state == ARRAY_ACCESS && array_wdata[0]);
         valid_write_bank <= 16'b1 << (state == ARRAY_ACCESS ? array_address[12:9] : index[7:4]);
         valid_write_line <= 16'b1 << (state == ARRAY_ACCESS ? array_address[8:5] : index[3:0]);
         if (reset) begin
@@ -156,7 +157,6 @@ module fes_sh4_icache (
                             state <= PRESENT;
                         end else begin
                             valid_write <= 1'b1;
-                            valid_value <= 1'b0;
                             state <= REQUEST;
                         end
                     end
@@ -164,10 +164,8 @@ module fes_sh4_icache (
                         state <= REPLY;
                     REPLY: if (response_valid) begin
                         if (!use_cache || last_fill) begin
-                            if (last_fill) begin
+                            if (last_fill)
                                 valid_write <= 1'b1;
-                                valid_value <= 1'b1;
-                            end
                             state <= PRESENT;
                         end else begin
                             fill_word <= fill_word + 3'd1;
@@ -176,10 +174,8 @@ module fes_sh4_icache (
                     end
                     ARRAY_ACCESS: begin
                         if (array_update && !array_data &&
-                            (!array_assoc || (line_valid_q && tag_q == array_wdata[28:10]))) begin
+                            (!array_assoc || (line_valid_q && tag_q == array_wdata[28:10])))
                             valid_write <= 1'b1;
-                            valid_value <= array_wdata[0];
-                        end
                         state <= ARRAY_DONE;
                     end
                     ARRAY_DONE: state <= LOOKUP;

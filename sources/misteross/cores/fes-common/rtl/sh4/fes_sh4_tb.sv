@@ -2170,6 +2170,26 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         assert (dut.gpr[3] == 'h7d && dut.vbr == 'hffff_fffe && dut.spc == 'ha && dut.tra == 'h17)
             else $fatal(1, "Trap did not select the updated, wrapped VBR vector");
 
+        // Write and read back distinct values at the consecutive P4 status
+        // registers without letting one side effect update another index.
+        image = '{default:32'hfffd_fffd};
+        literal('h00, 1, 'h80);
+        literal('h02, 2, 'h84);
+        emit('h04, 'h1120); // MOV.L R2,@(0,R1)  TRA
+        emit('h06, 'h7204);
+        emit('h08, 'h1121); // MOV.L R2,@(4,R1)  EXPEVT
+        emit('h0a, 'h7204);
+        emit('h0c, 'h1122); // MOV.L R2,@(8,R1)  INTEVT
+        emit('h0e, 'h5410);
+        emit('h10, 'h5511);
+        emit('h12, 'h5612);
+        image['h80 >> 2] = 'hff00_0020;
+        image['h84 >> 2] = 'h02a8;
+        start_bus();
+        expect_stop(1, 'h14);
+        assert (dut.gpr[4] == 'h02a8 && dut.gpr[5] == 'h02ac && dut.gpr[6] == 'h02b0)
+            else $fatal(1, "P4 status register stores wrote the wrong values or indices");
+
         // Equal-priority interrupts remain masked. Raising the priority as
         // the branch retires must defer acknowledgement until after its slot.
         image = '{default:32'hfffd_fffd};

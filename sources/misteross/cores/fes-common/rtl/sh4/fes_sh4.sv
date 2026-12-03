@@ -66,7 +66,7 @@ module fes_sh4 #(
         return ONE_HOT_STAGE ? current[int'(value)] : current == stage_bits_t'(value);
     endfunction
     (* ramstyle = "logic" *) logic [31:0] gpr_storage [0:23];
-    logic gpr_write_base, gpr_write_dst;
+    logic gpr_commit, gpr_write_base, gpr_write_dst;
     logic [4:0] gpr_read_index [0:1];
     logic [31:0] gpr_read_data [0:1];
     logic [31:0] r0_low, r0_high, r0_active, r15;
@@ -128,11 +128,11 @@ module fes_sh4 #(
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
     logic [31:0] dec_b, dec_offset, a, b, offset;
-    logic [31:0] gbr_operand, direct_b, direct_offset;
+    logic [31:0] gbr_operand, direct_b, direct_offset, system_store_value;
     logic [4:0] decode_stride, base_update_delta;
     logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
     logic decode_gbr, offset_from_reg;
-    logic b_from_other_bank, dec_b_is_direct, b_is_direct;
+    logic b_from_other_bank, dec_b_is_direct, b_is_direct, dec_system_store, system_store;
     logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
     logic [2:0] align_mask, align_base;
     logic align_register, align_nonregister;
@@ -161,7 +161,7 @@ module fes_sh4 #(
     logic [31:0] data_wdata;
     logic [3:0] data_wstrb, operand_read_mask;
     logic byte_access, byte_writes, ordinary_store, cache_maintenance;
-    logic longword_store, translated_area7;
+    logic data_store, longword_store, translated_area7;
     logic [1:0] cache_command;
     logic [7:0] byte_result;
     logic [31:0] load_word, load_value, local_read_value;
@@ -187,6 +187,7 @@ module fes_sh4 #(
     logic [31:0] mmu_va, mmu_pa, mmu_reg_rdata, mmu_array_rdata;
     logic [3:0] mmu_fault, mmu_register_index;
     logic mmu_array, mmu_array_write, mmu_register, ccn_status_register, mmu_reg_write, mmu_ldtlb, privilege_write;
+    logic ccn_status_write;
     logic ccr_register, ccr_write, mmu_write_through, data_copyback, data_bus_writeback;
     logic ic_enable, oc_enable, p1_copyback, direct_write_through;
     logic ic_index_mode, oc_index_mode, oc_ram_mode;
@@ -206,8 +207,12 @@ module fes_sh4 #(
     // RTE restores SR for executing its slot, but the fetch uses the old MD.
     assign fetch_supervisor = supervisor || rte_slot;
 
-    assign gpr_write_base = !core_reset && in_stage(stage, COMMIT) && !ubc_trap && wb_base;
-    assign gpr_write_dst = !core_reset && in_stage(stage, COMMIT) && !ubc_trap && wb_gpr;
+    // At COMMIT only a before-instruction breakpoint can block writeback.
+    // The global UBC trap also handles after-instruction breaks at ISSUE.
+    // An internally initiated restart drains in STOP, never during COMMIT.
+    assign gpr_commit = !reset && in_stage(stage, COMMIT) && (sr[28] || !ubc_before);
+    assign gpr_write_base = gpr_commit && wb_base;
+    assign gpr_write_dst = gpr_commit && wb_gpr;
     assign gpr_read_index[0] = gpr_index(a_register, bank_one);
     // STC of a banked register uses the B port in place of its ordinary
     // operand. Only the instruction class is known ahead of DECODE. Use the
@@ -341,6 +346,7 @@ module fes_sh4 #(
         dec_pc_relative = 1'b0;
         dec_b = '0;
         dec_b_is_direct = 1'b0;
+        dec_system_store = 1'b0;
         dec_offset = 32'b0;
 
         casez (ir)
@@ -402,8 +408,7 @@ module fes_sh4 #(
                 decoded = STORE;
                 dec_size = LONGWORD;
                 dec_pre = 1'b1;
-                dec_b = sys_value;
-                dec_b_is_direct = 1'b1;
+                dec_system_store = 1'b1;
             end
 
             16'hf??6, 16'hf??8, 16'hf??9: begin
@@ -660,11 +665,13 @@ module fes_sh4 #(
         endcase
     end
 
-    // Register the transfer type before decoding the memory-mapped control
-    // registers in DATA_TRANSLATE. It holds across retries and split accesses.
+    // Keep opcode decode outside the address-array, MMU and control-register
+    // paths. The original memory operation holds across retries and splits.
     always_ff @(posedge clk)
-        if (in_stage(stage, EXECUTE))
+        if (in_stage(stage, EXECUTE)) begin
+            data_store <= is_store;
             longword_store <= size == LONGWORD && is_store;
+        end
 
     assign byte_access = op == TAS || op == MEMORY_BYTE;
     assign byte_writes = op == TAS || (op == MEMORY_BYTE && ir[9:8] != 0);
@@ -1177,7 +1184,7 @@ module fes_sh4 #(
     assign cache_array = data_addr[31:24] inside {8'hf0, 8'hf1, 8'hf4, 8'hf5};
     assign ic_array = cache_array && !data_addr[26];
     assign cache_data_array = data_addr[24];
-    assign cache_assoc = cache_array && !cache_data_array && data_addr[3] && is_store;
+    assign cache_assoc = cache_array && !cache_data_array && data_addr[3] && data_store;
     assign ic_array_active = ic_array && (in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_TLB_WAIT) || in_stage(stage, DATA_REQ) || in_stage(stage, DATA_WAIT));
     assign cache_array_barrier = in_stage(stage, DATA_TRANSLATE) && ic_array && !plain_prefetch;
     assign mmu_array = data_addr[31:24] inside {8'hf2, 8'hf3, 8'hf6, 8'hf7};
@@ -1189,6 +1196,10 @@ module fes_sh4 #(
                        longword_store;
     assign ccn_status_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
                             (mmu_register_index inside {4'd8, 4'd9, 4'd10, 4'd12});
+    // These disjoint P4 addresses cannot enter the cache, SQ or MMU paths.
+    // Their only DATA_TRANSLATE blocks are an address/size fault or debug.
+    assign ccn_status_write = in_stage(stage, DATA_TRANSLATE) && ccn_status_register &&
+                              longword_store && !bad_data_region && !ubc_trap;
     assign mmu_reg_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && mmu_register &&
                            longword_store;
     assign mmu_request = (in_stage(stage, DATA_TRANSLATE) && !bad_data_region &&
@@ -1204,7 +1215,7 @@ module fes_sh4 #(
         .clk, .reset(core_reset), .preserve_fault(peripheral_restart && !reset), .request(mmu_request), .ready(mmu_ready),
         .instruction(in_stage(stage, ISSUE) || (in_stage(stage, DATA_TRANSLATE) && cache_assoc && ic_array)),
         .array_access(in_stage(stage, DATA_TRANSLATE) && mmu_array), .tag_probe(in_stage(stage, DATA_TRANSLATE) && cache_assoc),
-        .write(in_stage(stage, DATA_TRANSLATE) && is_store),
+        .write(in_stage(stage, DATA_TRANSLATE) && data_store),
         .quiet(in_stage(stage, DATA_TRANSLATE) && (plain_prefetch || cache_assoc)), .sqmd,
         .supervisor(in_stage(stage, ISSUE) ? fetch_supervisor : supervisor),
         .address_exception, .fault_address, .virtual_addr(mmu_va), .response(mmu_response), .physical_addr(mmu_pa),
@@ -1383,6 +1394,9 @@ module fes_sh4 #(
             gbr_operand <= gbr;
             b_is_direct <= dec_b_is_direct;
             direct_b <= dec_b;
+            // STS.L uses a store-only bus operand, never the ALU B input.
+            system_store <= dec_system_store;
+            system_store_value <= sys_value;
             direct_offset <= dec_pre && !dec_pc_relative ? 32'd0 - {27'b0, decode_stride} : dec_offset;
             base_update_delta <= dec_pre ? -decode_stride : decode_stride;
             align_mask <= decode_align_mask;
@@ -1483,7 +1497,7 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (in_stage(stage, EXECUTE)) begin
             data_wdata <= fp_mem ? (fp_pair ? fp_source[63:32] : fp_source[31:0]) :
-                          b << {effective_addr[1:0], 3'b000};
+                          (system_store ? system_store_value : b) << {effective_addr[1:0], 3'b000};
             case (size)
                 BYTE: data_wstrb <= ordinary_store ? 4'b0001 << effective_addr[1:0] : 4'b0;
                 WORD: data_wstrb <= ordinary_store ? 4'b0011 << effective_addr[1:0] : 4'b0;
@@ -1597,6 +1611,15 @@ module fes_sh4 #(
             nmi_pending <= (nmi_pending || nmi_edge) && !(take_interrupt && nmi_ready);
             irq_ack <= take_interrupt && !nmi_ready;
             nmi_ack <= take_interrupt && nmi_ready;
+
+            if (ccn_status_write) begin
+                case (mmu_register_index)
+                    8: tra <= data_wdata[9:2];
+                    9: retained_expevt <= data_wdata[11:0];
+                    10: intevt <= data_wdata[11:0];
+                    default: ;
+                endcase
+            end
 
             if (ccr_write) begin
                 {ic_enable, p1_copyback, direct_write_through, oc_enable} <= {data_wdata[8], data_wdata[2:0]};
@@ -1861,14 +1884,6 @@ module fes_sh4 #(
                         stage <= access_commit_stage;
                     end else if (mmu_register || ccn_status_register || ccr_register) begin
                         wb_gpr <= op == LOAD && load_gpr;
-                        if (ccn_status_register && is_store) begin
-                            case (mmu_register_index)
-                                8: tra <= data_wdata[9:2];
-                                9: retained_expevt <= data_wdata[11:0];
-                                10: intevt <= data_wdata[11:0];
-                                default: ;
-                            endcase
-                        end
                         stage <= op == MAC ? stage_code(MAC_READ) : access_commit_stage;
                     end else if (data_mapped || mmu_array) begin
                         if (mmu_ready)
