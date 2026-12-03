@@ -59,6 +59,19 @@ held.
   (finished, failed, capped, refused, wrapper error) goes to
   `result.json` in the run directory and, when `FES_QUARTUS_NOTIFY` is set,
   to that shell command as JSON on stdin.
+- Admission is provided by `quartus_jobs.py run` (and `remote`, which starts
+  `run` on the selected host). A producer that calls `locate_quartus` directly
+  takes a slot but does not wait for memory or reserve its peak. Starting two
+  Powerboat Pro producers directly can therefore consume 52 GiB and breach
+  the documented 24 GiB host reserve. Run producer commands through `run` to
+  honor the host reserve; a direct producer invocation is limited by slot
+  count only. The producer inherits the wrapper's lease and does not take a
+  second slot. For example, from `sources/misteross`:
+
+  ```bash
+  python3 scripts/quartus_jobs.py run --edition lite -- \
+      make build-fes-zx81-quartus QUARTUS_ROOTDIR=/path/to/quartus
+  ```
 - `tests/test_quartus_lease.py` fails on any tracked script that could run a
   leased Quartus program unleased. Out of scope are tests (stand-in programs)
   and `docs/validation/` (frozen evidence of past runs).
