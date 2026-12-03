@@ -875,5 +875,51 @@
       },
       "scope": "This many board clocks already elapsed between two interior game gates. At 61,437,908 Hz they exceed the complete 969-frame demo budget for 20 FPS on this muted P5 simulation. The complete guest score and hardware performance are measured separately."
     }
+  },
+  "terminal_observation": {
+    "scope": "Original DOSBench muted host simulation. The original stock disk, patched observation driver, complete source SHA, and modeled clock are bound in original-dosbench-route-matched-startup.json.",
+    "reason": "host SIGTERM at the ten-hour wall limit",
+    "outer_command_exit_status": 143,
+    "wrapper_exit_record": null,
+    "wall_limit_seconds": 36000,
+    "start_utc": "2026-12-02T21:48:08.315985+00:00",
+    "last_stdout_utc": "2026-12-03T07:48:01.667861+00:00",
+    "confirmed_absent_utc": "2026-12-03T07:48:49Z",
+    "termination_evidence": "Host SIGTERM at the configured ten-hour wall limit. The simulator produced no guest exit or CPU-stop event. The outer command ended before the process wrapper could add its own exit record.",
+    "last_regular_progress": {
+      "board_cycles": 9617539072,
+      "retired": 2078104766
+    },
+    "locked_guest_score_observed": [],
+    "complete_gate_sequence": false,
+    "native_reference_sha256": "49cc49714921293548178973da8992eafcc843e358d3acea32094b0563a5c5f7",
+    "native_reference_event_count": 1946,
+    "observed_events": 1448,
+    "matched_events": 1448,
+    "first_divergence": null,
+    "complete_gate_message_pairs": 722,
+    "last_gate": {
+      "ordinal": 721,
+      "board_cycle": 9616312080
+    },
+    "last_cpu_stop": null,
+    "stdout_sha256": "5ab5c048538df82490a6731ebad6cd3a292de0d9f0ea1b27b18ece799712a220",
+    "stdout_bytes": 910986,
+    "run_record_sha256": "040e96475346dc96060cd492632e349d7a2a3373ea14aa0ace5e226d314850da",
+    "executable_sha256": "365a5d89aa117a636397b06cdfc075d8d8379a4dd2c040dd95c293214765491c",
+    "last_context_transition": {
+      "cycle": 9619446560,
+      "retired": 2078754104,
+      "cs_eip": "0eba:00002b04"
+    },
+    "compressed_stdout": "original-dosbench-muted-d5cf.log.gz",
+    "compressed_stdout_sha256": "3386ff30c0afd395d657a43dbd67450f131287ab9793adbde1f87a3bb5bc7370",
+    "interior_interval": {
+      "first_gate": 2,
+      "last_gate": 721,
+      "elapsed_clocks": 7427304386,
+      "elapsed_seconds": 120.89123194103549,
+      "partial_fps": 5.94749502057098
+    }
   }
 }
