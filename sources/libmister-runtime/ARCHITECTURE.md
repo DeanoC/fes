@@ -1633,4 +1633,4 @@ through the stock virtual SD commands while reset is held. The core asks
 for its entire 257-sector restore range, so the runtime pads the transfer
 with erased bytes beyond SRAM. Stop publishes the 64 SRAM sectors under
 the same game and ROM identity before replacing the core with MENU.
-External BIOS, Flash and EEPROM remain outside this profile.
+External BIOS, Flash, EEPROM and RTC cartridges remain outside this profile.

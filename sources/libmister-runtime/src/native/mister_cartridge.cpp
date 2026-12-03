@@ -60,9 +60,9 @@ bool HasGbaSramSignature(const std::vector<std::uint8_t>& rom)
 		return std::search(rom.begin(), rom.end(), start, end) != rom.end();
 	};
 	const std::string sram = "SRAM_V";
-	const std::string other_saves[] = {"EEPROM_V", "FLASH_V", "FLASH512_V", "FLASH1M_V"};
+	const std::string unsupported[] = {"EEPROM_V", "FLASH_V", "FLASH512_V", "FLASH1M_V", "SIIRTC_V"};
 	return contains(sram.data(), sram.data() + sram.size()) &&
-		std::none_of(std::begin(other_saves), std::end(other_saves), [&](const std::string& marker) {
+		std::none_of(std::begin(unsupported), std::end(unsupported), [&](const std::string& marker) {
 			return contains(marker.data(), marker.data() + marker.size());
 		});
 }

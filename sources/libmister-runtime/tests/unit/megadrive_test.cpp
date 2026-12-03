@@ -209,6 +209,11 @@ void TestGbaSram()
 	assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
 	assert(!staged && wire.requests.empty());
 	std::fill_n(rom.begin() + 0x300, flash.size(), 0);
+	const std::string rtc = "SIIRTC_V";
+	std::copy(rtc.begin(), rtc.end(), rom.begin() + 0x300);
+	assert(!driver.LoadGba(rom, stage, &backup, 100).ok());
+	assert(!staged && wire.requests.empty());
+	std::fill_n(rom.begin() + 0x300, rtc.size(), 0);
 	assert(driver.LoadGba(rom, stage, &backup, 100).ok());
 	assert(staged && wire.sector == 257);
 	assert(wire.requests[4] == Words({0x53, 0}));
@@ -223,6 +228,16 @@ void TestGbaSram()
 	assert(driver.ReadBackup(&read, 100).ok());
 	assert(wire.requests[start][0] == 0x1e && wire.requests[start][1] == 0xa000);
 	assert(wire.sector == kGbaBackupBytes / 512 && read == backup);
+
+	Wire interrupted;
+	interrupted.core_name = "GBA;";
+	interrupted.ram.resize(257 * 256);
+	interrupted.wrong_lba_sector = 1;
+	MisterCartridgeDriver retry(interrupted, MisterCartridge::gba);
+	assert(retry.Identify({}, 100).error.ok());
+	assert(!retry.LoadGba(rom, [] { return Error{}; }, &backup, 100).ok());
+	assert(interrupted.requests.back() == Words({0x16, 0, 0, 0}));
+	assert(!retry.ReadBackup(&read, 100).ok());
 }
 
 void TestMegaCdLeadIn()
