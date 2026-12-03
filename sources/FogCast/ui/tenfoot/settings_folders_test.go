@@ -1531,7 +1531,7 @@ func TestSettingsFoldersClearsStaleScanWhenPatchScanFailsWithoutNewGeneration(t 
 			// fh.scan deliberately remains on Generation 1.
 			fh.mu.Unlock()
 			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte(`{"error":"scan boom"}`))
+			_, _ = w.Write([]byte(`{"error":{"code":"INTERNAL","message":"scan boom"}}`))
 			return
 		}
 		fh.handler().ServeHTTP(w, r)
@@ -1561,7 +1561,9 @@ func TestSettingsFoldersClearsStaleScanWhenPatchScanFailsWithoutNewGeneration(t 
 
 	focusSettingsRow(t, app, "family-folder:spectrum", now)
 	app.HandleCommand(CmdSelect, now)
-	app.HandleCommand(CmdBack, now)
+	app.mu.Lock()
+	app.settingsOSKField.Buffer = ""
+	app.mu.Unlock()
 	app.TypeText("/media/fat/games/SpectrumNew", now)
 	app.ConfirmSearch(now)
 
