@@ -25,9 +25,10 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(vars_ + 1, e_line)
         self.assertEqual(data[-1], 0x80)
         display = data[d_file - 0x4009:vars_ - 0x4009]
-        self.assertEqual(len(display), 1 + 24 * 33)
-        self.assertEqual(display[1:12], conf.zx81_text("FES TAPE OK"))
-        self.assertEqual(display.count(0x76), 25)
+        # Collapsed, as a 1 KiB ZX81 saves it: a full 793-byte display fills
+        # the 1 KiB ZX81 and 2 KiB TS1000, which then refuse keys.
+        self.assertEqual(display, b"\x76" + conf.zx81_text("FES TAPE OK") + b"\x76" * 24)
+        self.assertLess(len(data), 256)
         nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
         self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
 

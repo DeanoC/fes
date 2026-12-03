@@ -108,13 +108,12 @@ def zx81_p(message: str) -> bytes:
     """A program-less ZX81 .p whose saved display holds `message` on line 0.
 
     LOAD restores the display file, so the message is on screen once the
-    tape has loaded.  The file is memory 0x4009..E_LINE-1.
+    tape has loaded.  The file is memory 0x4009..E_LINE-1.  The display is
+    collapsed (the message, then 23 empty lines), as a 1 KiB ZX81 saves it:
+    a full 793-byte display fills a 1 KiB machine, which then refuses keys.
     """
     d_file = 0x407D
-    display = bytearray([0x76])
-    for row in range(24):
-        line = zx81_text(message) if row == 0 else b""
-        display += line.ljust(32, b"\x00") + b"\x76"
+    display = bytearray([0x76]) + zx81_text(message) + b"\x76" + b"\x76" * 23
     vars_ = d_file + len(display)
     e_line = vars_ + 1
     sv = bytearray()
