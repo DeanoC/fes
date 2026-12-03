@@ -2,7 +2,7 @@
 // Flat 32-bit execution engine. Supply a coherent, contiguous instruction
 // window starting at pc. mem_* is a single ordered byte-addressed data port;
 // writes take effect only at a successful handshake. This unit has no MMU.
-module pcp5_exec (
+module pcp5_exec #(parameter bit REGISTERED_U_LENGTH = 0) (
     input logic clk, reset, pair_enable,
     input logic [3:1] fp_cr0,
     input logic bounded_x87,
@@ -16,6 +16,8 @@ module pcp5_exec (
     input logic [31:0] scalar_gpr_data, scalar_flags_data,
     input logic [127:0] insn_bytes,
     input logic [4:0] insn_count,
+    input logic [3:0] registered_u_length,
+    output logic packet_start, packet_finish,
     output logic [4:0] fetch_required,
     output logic [31:0] pc,
     output logic mem_valid, mem_write,
@@ -83,7 +85,7 @@ module pcp5_exec (
     logic [31:0] base_value, index_value;
     wire [31:0] addr = displacement + (no_base ? 32'd0 : base_value)
                       + (has_sib && sib[5:3] != 4 ? index_value << sib[7:6] : 32'd0);
-    logic uv_stopped, uv_mem_valid, uv_mem_write, supported, ready, fp_write;
+    logic uv_stopped, uv_mem_valid, uv_mem_write, uv_finish, supported, ready, fp_write;
     logic [31:0] uv_addr, uv_data, fp_data;
     logic [47:0] fp_upper_data;
     logic [3:0] uv_be, fp_be;
@@ -156,6 +158,8 @@ module pcp5_exec (
     assign mem_span = fp_head && fp_write && !fp_env && fp_extra_words != 0 && fp_word == 0 ?
                       7'd8 : 7'd0;
     assign mem_be = fp_head ? fp_beat_be : uv_be;
+    assign packet_start = prepare_operand || (mem_valid && !mem_ready);
+    assign packet_finish = fp_head ? fp_handshake || (fp_mem_valid && mem_ready && mem_fault) : uv_finish;
     assign retire_count = fp_retired ? 2'd1 : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
 
@@ -196,13 +200,14 @@ module pcp5_exec (
         end
     end
 
-    pcp5_uv integer_pipes (
+    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH)) integer_pipes (
         .clk, .reset, .pair_enable, .scalar_gpr_we(scalar_gpr_we || store_ax), .scalar_flags_we,
         .scalar_gpr_addr(store_ax ? 3'd0 : scalar_gpr_addr),
         .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
         .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
         .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
-        .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .registered_u_length,
+        .packet_finish(uv_finish), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .mem_ready(mem_ready && !fp_head), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,

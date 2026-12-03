@@ -10,7 +10,7 @@ module pcp5_at_memory #(
     input logic paging, tlb_flush, fetch_user, data_user, write_protect, page_size_extensions,
     input logic [19:0] directory,
     input logic [4:0] fetch_required,
-    output logic fetch_page_fault, cpu_fault,
+    output logic fetch_page_fault, cpu_fault, fetch_invalidate,
     output logic [31:0] fault_linear,
     output logic [3:0] fault_code,
     output logic idle, cpu_inflight,
@@ -63,6 +63,10 @@ module pcp5_at_memory #(
     logic prior_a20;
     always_ff @(posedge clk) prior_a20 <= a20m;
     wire translation_flush = tlb_flush || prior_a20 != a20m;
+    // All accepted RAM writes share this pulse, including DMA and the page
+    // walker. Drop unissued snapshots conservatively without new ITLB/tag
+    // logic in the issue path. An issued group owns its snapshot until reply.
+    assign fetch_invalidate = translation_flush || store_pulse;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write, request_write_access;
     logic [31:0] request_addr, request_data;

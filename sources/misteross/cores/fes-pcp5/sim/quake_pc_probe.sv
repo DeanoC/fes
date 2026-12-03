@@ -1,13 +1,13 @@
 // Simulation observer for the two locked CL_GetDemoMessage instructions.
 // Both U/V slots qualify. A data-store wait may outlast its fetch window.
 module quake_pc_probe (
-    input logic clk, reset, paged_game, stopped,
+    input logic clk, reset, paged_game, stopped, issue_terminal,
     input logic [15:0] cs,
     input logic [31:0] linear_pc, cr0, cr3, cr4,
     input logic [31:0] eip, retired_u, retired_v, host_frame,
     input logic [1:0] retired,
-    input logic [127:0] bytes,
-    input logic [4:0] count
+    input logic [127:0] bytes, issue_bytes,
+    input logic [4:0] count, issue_count
 );
     localparam logic [31:0] Gate = 32'h3aad, Message = 32'h3ba2;
     logic [63:0] cycle = 0;
@@ -17,9 +17,9 @@ module quake_pc_probe (
                                        input logic [47:0] opcode, input int length);
         logic [31:0] distance;
         distance = address - eip;
-        return address >= eip && distance < 16 &&
-               distance + length <= 32'(count) &&
-               ((48'(bytes >> (8 * distance)) ^ opcode) &
+        return issue_terminal && address >= eip && distance < 16 &&
+               distance + length <= 32'(issue_count) &&
+               ((48'(issue_bytes >> (8 * distance)) ^ opcode) &
                 (length == 6 ? 48'hffffffffffff : 48'h00ffffffffff)) == 0;
     endfunction
 
@@ -64,7 +64,8 @@ bind pcp5_at_cpu quake_pc_probe original_quake (
     .clk, .reset(reset || cpu_reset), .stopped, .cs, .linear_pc(pc), .cr0, .cr3, .cr4,
     .paged_game(flat_active && cr0[31] && pc == 32'h10000000 + eip),
     .eip, .retired_u(engine.fast.retire_pc0), .retired_v(engine.fast.retire_pc1),
-    .retired(retire_count), .host_frame(engine.fast.integer_pipes.gpr[2]), .bytes, .count
+    .retired(retire_count), .host_frame(engine.fast.integer_pipes.gpr[2]), .bytes, .count,
+    .issue_terminal(engine.flat_finish), .issue_bytes(engine.fast.insn_bytes), .issue_count(engine.fast.insn_count)
 );
 
 

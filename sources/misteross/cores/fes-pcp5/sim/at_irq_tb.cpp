@@ -18,7 +18,7 @@ struct Guest {
     std::array<unsigned,4> response{};
     unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
     bool previous_strobe=false, reading_operand=false;
-    bool dma_accepted=false;
+    bool dma_accepted=false, block_writes=false;
     uint8_t dma_data=0;
     Guest(std::initializer_list<uint8_t> program) {
         put(0xffff0, {0xea,0,0,0,0xf0});
@@ -43,7 +43,7 @@ struct Guest {
     void tick() {
         check(++clocks<20000,"guest timeout");
         cpu.clk=0;
-        cpu.av_wait=(clocks%7)==0;
+        cpu.av_wait=(clocks%7)==0 || (block_writes && cpu.av_write);
         cpu.av_rvalid=response_at==clocks;
         for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=response[i];
         cpu.eval();
@@ -253,6 +253,39 @@ void flat_system_reentry(unsigned padding) {
     check(m.cpu.pc==0x118+padding && m.reg(2)==0x60000011 && m.reg(3)==0x73 &&
           retired==7+padding && saw_if && !(m.cpu.eflags&0x200),
           "flat system instruction replay did not retire exactly once");
+}
+
+void flat_packet_dma_write() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    constexpr unsigned loop=0x10b;
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xeb,0xfe,0x43,0xf4}); // JMP to self; INC EBX; HLT
+    m.until([&]{return m.cpu.pc==loop && m.cpu.flat_packet_visible;});
+    unsigned loop_retires=0;
+    for (unsigned i=0;i<8;i++) {
+        m.tick();
+        loop_retires+=m.cpu.retire_count;
+        check(m.cpu.pc==loop,"same-EIP packet changed the loop target");
+    }
+    check(loop_retires>=2,"same-EIP loop did not reacquire its consumed packet");
+
+    // Complete a DMA write exactly on the edge that would issue the old
+    // packet. The replacement jump leaves EIP unchanged until refetch.
+    m.block_writes=true;
+    m.cpu.dma_addr=loop+1; m.cpu.dma_wdata=0;
+    m.cpu.dma_write=1; m.cpu.dma_valid=1;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait && m.cpu.flat_packet_visible && (m.clocks+1)%7!=0;});
+    m.block_writes=false;
+    m.tick();
+    check(m.dma_accepted && !m.cpu.retire_count && m.cpu.pc==loop && !m.reg(3),
+          "old flat packet issued on the DMA write edge");
+    m.cpu.dma_valid=0;
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==loop+3 && m.cpu.stop_reason==1 && m.reg(3)==1,
+          "same-EIP refill failed to execute the DMA replacement exactly once");
 }
 
 void protected_gate(bool external_irq, bool wide = true) {
@@ -951,6 +984,7 @@ int main() {
         shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
         held_access(false); held_access(true);
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
+        flat_packet_dma_write();
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
         protected_debug_registers(); protected_bit_register_side_exit(); protected_bit_memory_side_exit();

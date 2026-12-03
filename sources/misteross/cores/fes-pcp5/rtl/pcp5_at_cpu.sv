@@ -76,10 +76,11 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
     // the edge immediately after the fault. Keep live decode out of IRQ admission.
     assign stop_reason = fetch_mmio ? 2'd1 : unhandled_fetch_fault ? 2'd2 : exec_stopped ? exec_reason :
                          protected_irq || interrupt_stop ? 2'd3 : exec_reason;
-    logic mem_lock;
+    logic mem_lock, fetch_invalidate;
+    wire front_block = interrupt_stop || irq_boundary || inta_pending;
     pcp5_system_exec engine (
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.insn_bytes(bytes),
-        .insn_count(interrupt_stop || irq_boundary || inta_pending ? 5'd0 : count),.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
+        .insn_count(count),.front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
         .mem_write_intent(cpu_write_intent),
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
@@ -93,7 +94,7 @@ module pcp5_at_cpu #(parameter bit EMS = 0) (
         .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,.insn_bytes(bytes),.insn_count(count),
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
-        .fetch_page_fault,.cpu_fault,.fault_linear,.fault_code,
+        .fetch_page_fault,.cpu_fault,.fetch_invalidate,.fault_linear,.fault_code,
         .fetch_mmio,.cpu_valid,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,

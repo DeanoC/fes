@@ -2,7 +2,7 @@
 // Instruction bytes start at pc. The producer keeps that window stable until
 // retirement or redirect. Memory transfers use byte addresses and low-justified
 // values; mem_fault cancels the transfer, including any store side effect.
-module pcp5_uv (
+module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     input wire clk, reset, redirect_valid, advance_external, pair_enable,
     input wire [31:0] redirect_pc,
     // Scalar operands and x87 effective addresses read the same register file
@@ -15,6 +15,8 @@ module pcp5_uv (
     output logic [31:0] pc,
     input wire [127:0] insn_bytes,
     input wire [4:0] insn_count,
+    input wire [3:0] registered_u_length,
+    output wire packet_finish,
     output wire [4:0] fetch_required,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
@@ -528,12 +530,14 @@ module pcp5_uv (
     assign fetch_required = {1'b0,u.len};
     result_t ru, rv;
     logic issue, paired, memory_in_v;
+    assign packet_finish = issue && !advance_external && (!mem_valid || mem_ready);
     logic [4:0] v_available;
     logic [2:0] ud, vd;
     logic [31:0] vpc, nextpc, u_store_addr;
     logic patches_v, stack_limit;
     always_comb begin
         u = decode(insn_bytes, 1'b1);
+        if (REGISTERED_U_LENGTH) u.len = registered_u_length;
         v = decode(insn_bytes >> {u.len,3'b000}, 1'b0);
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);
@@ -631,4 +635,81 @@ module pcp5_uv (
             stop_reason <= 1;
         end
     end
+endmodule
+
+// Used only for the registered AT packet. Do not feed execution or
+// availability into this early length calculation.
+module pcp5_u_length (
+    input wire [39:0] bytes,
+    output wire [3:0] u_length
+);
+    typedef struct packed {
+        logic has_sib, disp8, disp32;
+        logic [2:0] bytes;
+    } address_shape_t;
+
+    function automatic address_shape_t address_shape(input logic [7:0] modrm, sib);
+        address_shape_t shape;
+        logic [1:0] mode;
+        logic [2:0] rm;
+        mode = modrm[7:6];
+        rm = modrm[2:0];
+        shape.has_sib = mode != 3 && rm == 4;
+        shape.disp8 = mode == 1;
+        shape.disp32 = mode == 2 || (mode == 0 && (rm == 5 || (shape.has_sib && sib[2:0] == 5)));
+        // SIB and disp8 each add one byte. Disp32 adds four and is exclusive with disp8.
+        shape.bytes = {shape.disp32,shape.has_sib && shape.disp8,shape.has_sib ^ shape.disp8};
+        return shape;
+    endfunction
+
+    // Length drives V alignment and fetch before the execution fields are ready.
+    // Count the identifying bytes of unsupported scalar side exits here too.
+    function automatic logic [3:0] instruction_length(input logic [31:0] bytes, input logic operand_prefix);
+        logic arithmetic, escaped, repeated, test_group;
+        logic primary_modrm, extended_modrm;
+        logic two_head_bytes, three_head_bytes, moffs, byte_immediate, wide_immediate;
+        logic [7:0] op, second, third, fourth;
+        logic [2:0] head_bytes, address_bytes, immediate_and_prefix, sum_bits, carry_bits;
+        address_shape_t primary_address, extended_address;
+        {fourth,third,second,op} = bytes;
+        arithmetic = op[7:6] == 0 && op[2:0] < 6;
+        escaped = op == 8'h0f;
+        repeated = op inside {8'hf2,8'hf3};
+        test_group = op[7:1] == 7'h7b && second[5:3] == 0;
+
+        primary_modrm = (arithmetic && !op[2]) || op[7:2] == 6'h22 ||
+                        (op inside {8'h8d,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
+                        (op == 8'hff && second[5:3] == 4) || test_group;
+        extended_modrm = escaped && (second inside {8'hb6,8'hb7,8'hbe,8'hbf});
+        primary_address = address_shape(second,third);
+        extended_address = address_shape(third,fourth);
+        address_bytes = primary_modrm ? primary_address.bytes : extended_modrm ? extended_address.bytes : 3'd0;
+
+        moffs = op[7:2] == 6'h28;
+        two_head_bytes = primary_modrm || escaped || repeated ||
+                         (op inside {8'hc2,8'hc0,8'hd0,8'hd2,8'hd3,8'hf6,8'hf7,8'hfe,8'hff});
+        three_head_bytes = op == 8'hc2 || (repeated && second == 8'h66 && !operand_prefix) ||
+                           (escaped && (extended_modrm || second[7:4] == 4'h9 ||
+                            (second inside {8'ha4,8'ha5,8'hac,8'had,8'hba}) || (second & 8'he7) == 8'ha3));
+        // The three-byte forms also set two_head_bytes. MOV moffs has a fixed 32-bit offset.
+        head_bytes = {moffs,two_head_bytes,three_head_bytes || !two_head_bytes};
+
+        byte_immediate = (arithmetic && op[2] && !op[0]) || op[7:4] == 4'h7 || op[7:3] == 5'h16 ||
+                         (op inside {8'h6a,8'hc6,8'hc1,8'h80,8'h83,8'ha8,8'heb}) ||
+                         (test_group && !op[0]);
+        wide_immediate = (arithmetic && op[2] && op[0]) || op[7:3] == 5'h17 ||
+                         (op inside {8'h68,8'he8,8'hc7,8'h81,8'ha9,8'he9}) ||
+                         (test_group && op[0]) || (escaped && second[7:4] == 4'h8);
+        immediate_and_prefix = {wide_immediate && !operand_prefix,
+                                operand_prefix && (byte_immediate || wide_immediate),
+                                byte_immediate ^ operand_prefix};
+        // Reduce three parallel byte counts to one carry-propagating addition.
+        sum_bits = head_bytes ^ address_bytes ^ immediate_and_prefix;
+        carry_bits = (head_bytes & address_bytes) | (head_bytes & immediate_and_prefix) |
+                     (address_bytes & immediate_and_prefix);
+        return {1'b0,sum_bits} + {carry_bits,1'b0};
+    endfunction
+
+    assign u_length = bytes[7:0] == 8'h66 ? instruction_length(bytes[39:8],1'b1) :
+                      instruction_length(bytes[31:0],1'b0);
 endmodule
