@@ -163,13 +163,21 @@ class AicaArm {
             if (user && !(load && (list & 0x8000))) return unsupported();
             const uint32_t base = reg(rn);
             uint32_t addr = up ? base + (pre ? 4 : 0) : base - 4 * count + (pre ? 0 : 4);
+            uint32_t next_pc = 0;
             for (unsigned i = 0; i < 16; ++i) {
                 if (!((list >> i) & 1)) continue;
-                if (load) result(i, bus.arm_read(addr, 4), user);
-                else bus.arm_write(addr, 4, i == 15 ? pc + 12 : reg(i));
+                if (load) {
+                    const uint32_t word = bus.arm_read(addr, 4);
+                    if (i == 15) next_pc = word;
+                    else result(i, word);
+                } else {
+                    bus.arm_write(addr, 4, i == 15 ? pc + 12 : reg(i));
+                }
                 addr += 4;
             }
             if (wb && !(load && (list & (1u << rn)))) r_[rn] = up ? base + 4 * count : base - 4 * count;
+            // An exception return switches register banks only after writeback.
+            if (load && (list & 0x8000)) result(15, next_pc, user);
             return count + 2;
         }
         const bool half = (op & 0x0e000090) == 0x00000090 && (op & 0x60);

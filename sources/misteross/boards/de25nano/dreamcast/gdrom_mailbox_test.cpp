@@ -6,6 +6,48 @@
 #include <filesystem>
 #include <fstream>
 
+static void check_arm_fiq_return() {
+    struct Bus {
+        std::array<uint32_t, 0x404 / 4> ram{};
+        bool pending = false;
+        bool arm_fiq() const { return pending; }
+        uint32_t arm_read(uint32_t addr, unsigned size) const {
+            assert(size == 4 && (addr & 3) == 0 && addr / 4 < ram.size());
+            return ram[addr / 4];
+        }
+        void arm_write(uint32_t addr, unsigned size, uint32_t data) {
+            assert(size == 4 && (addr & 3) == 0 && addr / 4 < ram.size());
+            ram[addr / 4] = data;
+            if (addr == 0x104) pending = false;
+        }
+    } bus;
+    bus.ram[0] = 0xea000006; // Reset vector to 0x20.
+    bus.ram[0x1c / 4] = 0xea00000f; // FIQ vector to 0x60.
+    const std::array<uint32_t, 8> main{
+        0xe321f0d1, 0xe3a0dc02, // FIQ mode, sp = 0x200.
+        0xe321f0d3, 0xe3a0db01, // Supervisor mode, sp = 0x400.
+        0xe321f093, 0xe3a00c01, // Enable FIQ, r0 = 0x100.
+        0xe580d000, 0xeafffffd, // Repeatedly publish supervisor sp.
+    };
+    const std::array<uint32_t, 5> handler{
+        0xe24ee004, 0xe52de004, // Push the return address on the FIQ stack.
+        0xe3a08f41, 0xe588d000, // Publish the FIQ sp and acknowledge.
+        0xe8fd8000, // LDMIA sp!, {pc}^ writes back to the FIQ bank.
+    };
+    for (unsigned i = 0; i < main.size(); ++i) bus.ram[0x20 / 4 + i] = main[i];
+    for (unsigned i = 0; i < handler.size(); ++i) bus.ram[0x60 / 4 + i] = handler[i];
+    AicaArm arm;
+    arm.reset_pin(false);
+    arm.tick(bus);
+    assert(!arm.fault() && bus.ram[0x100 / 4] == 0x400);
+    for (unsigned i = 0; i < 2; ++i) {
+        bus.pending = true;
+        arm.tick(bus);
+        assert(!arm.fault() && !bus.pending);
+        assert(bus.ram[0x104 / 4] == 0x1fc && bus.ram[0x100 / 4] == 0x400);
+    }
+}
+
 class Test {
 public:
     Test() {
@@ -340,6 +382,7 @@ private:
 
 int main(int argc, char** argv) {
     assert(argc == 2);
+    check_arm_fiq_return();
     const auto media = std::filesystem::path(argv[1]);
     {
         std::ofstream gdi(media);
