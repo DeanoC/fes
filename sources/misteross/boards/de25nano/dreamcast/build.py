@@ -447,7 +447,7 @@ def field_for_lite(name, prefix):
     return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
 
 
-def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False):
+def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, cpu_mhz=200):
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
@@ -461,13 +461,13 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     # Reuse the board's two-output, zero-phase I/O PLL wrapper and update
     # its requested frequencies and exported interface metadata together.
     pll = (HERE.parent / "machine/machine_pll.ip").read_bytes()
-    for old, new in ((b"52.222222", b"200.0"), (b"12.287582", b"100.0"),
-                     (b"52222222", b"200000000"), (b"12287582", b"100000000")):
+    for old, new in ((b"52.222222", f"{cpu_mhz}.0".encode()), (b"12.287582", b"100.0"),
+                     (b"52222222", str(cpu_mhz * 1_000_000).encode()), (b"12287582", b"100000000")):
         if old not in pll:
             raise ValueError("Two-output PLL template changed")
         pll = pll.replace(old, new)
     params = display.pll_parameters(pll)
-    expected = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "200.0",
+    expected = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": f"{cpu_mhz}.0",
                 "gui_output_clock_frequency1": "100.0", "gui_phase_shift0": "0.0",
                 "gui_phase_shift1": "0.0", "gui_reference_clock_frequency": "50.0"}
     if any(params.get(k) != v for k, v in expected.items()):
