@@ -208,6 +208,32 @@ module fes_sh4_mmu_tb(input logic clk, output logic done);
         array_transfer('hf600_1f00, 'h31b1_022a, 0, 0);
         array_transfer('hf700_1f00, 'h0c80_007c, 0, 0);
         array_transfer('hf780_1f00, 'hd, 0, 0);
+
+        // A payload present in IDLE cannot start a walk when the register
+        // write owns the edge. A later accepted walk can still be aborted
+        // by reset before it changes the indexed TLB array.
+        wait (ready);
+        @(negedge clk);
+        virtual_addr = 'hf600_1f00;
+        write = 1;
+        array_access = 1;
+        request = 1;
+        reg_select = 2;
+        reg_wdata = 'h7654_3000;
+        reg_write = 1;
+        @(negedge clk);
+        assert (ready && !response && reg_rdata == 'h7654_3000)
+            else $fatal(1, "MMU request displaced a register write");
+        reg_write = 0;
+        @(negedge clk);
+        assert (!ready && !response) else $fatal(1, "MMU request not in flight");
+        reset = 1;
+        request = 0;
+        array_access = 0;
+        @(negedge clk);
+        assert (ready && !response) else $fatal(1, "Reset did not abort MMU request");
+        reset = 0;
+        array_transfer('hf600_1f00, 'h31b1_022a, 0, 0);
         done = 1;
     end
 endmodule

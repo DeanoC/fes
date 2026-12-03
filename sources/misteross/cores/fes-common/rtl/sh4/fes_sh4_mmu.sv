@@ -239,12 +239,22 @@ module fes_sh4_mmu (
     end
 
     always_ff @(posedge clk) begin
-        // These operands are used only after an accepted request enters
-        // MATCH. Capture them on the idle edge without waiting for the
-        // CPU's request qualification, and retain them through the walk.
+        // IDLE is the only edge that can enter MATCH. Capture the request
+        // payload there without distributing reset or the CPU's request
+        // qualification to these registers. The state transition below
+        // remains the authority, and all later states retain the payload.
         if (state == IDLE) begin
+            va <= virtual_addr;
             comparison_vpn <= array_access ? reg_wdata[31:10] : virtual_addr[31:10];
             array_wdata <= reg_wdata;
+            array_active <= array_access;
+            associative <= array_access && write && virtual_addr[26] &&
+                           !virtual_addr[24] && virtual_addr[7];
+            fetch <= instruction;
+            probing <= tag_probe;
+            store <= write;
+            suppress_fault_state <= quiet;
+            privileged <= supervisor;
         end
         tea_pending <= !reset && address_exception;
         if (tea_pending)
@@ -294,15 +304,6 @@ module fes_sh4_mmu (
                         utlb_dirty[urc] <= ptel[2];
                         utlb_valid[urc] <= ptel[8];
                     end else if (request) begin
-                        va <= virtual_addr;
-                        array_active <= array_access;
-                        associative <= array_access && write && virtual_addr[26] &&
-                                       !virtual_addr[24] && virtual_addr[7];
-                        fetch <= instruction;
-                        probing <= tag_probe;
-                        store <= write;
-                        suppress_fault_state <= quiet;
-                        privileged <= supervisor;
                         state <= MATCH;
                     end
                 end
