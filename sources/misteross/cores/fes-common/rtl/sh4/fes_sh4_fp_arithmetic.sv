@@ -90,6 +90,8 @@ module fes_sh4_fp_arithmetic (
     logic guard_bit, rest, discarded, round_up;
     logic [53:0] rounded;
     logic carry, tiny, overflow_result;
+    logic exponent_one, exponent_limit, exponent_carry_limit;
+    logic [10:0] exponent_increment;
     logic [10:0] packed_exponent;
     logic [51:0] packed_fraction;
 
@@ -193,12 +195,23 @@ module fes_sh4_fp_arithmetic (
     assign discarded = guard_bit || rest;
     assign round_up = !toward_zero && guard_bit && (rest || (result_wide ? norm_sig[3] : norm_sig[32]));
     assign carry = result_wide ? rounded[53] : rounded[24];
-    assign tiny = exp_result == 1 && !(result_wide ? (carry || rounded[52]) : (carry || rounded[23]));
-    assign overflow_result = exp_result >= max_exponent || packed_exponent >= max_exponent;
-    assign packed_exponent = tiny ? 11'b0 : exp_result + {10'b0, carry};
+    assign tiny = exponent_one && !carry && !(result_wide ? rounded[52] : rounded[23]);
+    assign overflow_result = exponent_limit || (carry && exponent_carry_limit);
+    assign packed_exponent = tiny ? 11'b0 : carry ? exponent_increment : exp_result;
     assign packed_fraction = result_wide ? (carry ? rounded[52:1] : rounded[51:0]) :
                                     {(carry ? rounded[23:1] : rounded[22:0]), 29'b0};
     assign done = state == DONE;
+
+    // Prepare both exponent cases in parallel with the significand round.
+    // Only its carry remains to select the exponent on the PACK edge.
+    always_ff @(posedge clk) begin
+        if (state == ROUND) begin
+            exponent_increment <= exp_result + 11'd1;
+            exponent_one <= exp_result == 11'd1;
+            exponent_limit <= exp_result >= max_exponent;
+            exponent_carry_limit <= exp_result == (result_wide ? 11'd2046 : 11'd254);
+        end
+    end
 
     always_ff @(posedge clk) begin
         if (reset)
