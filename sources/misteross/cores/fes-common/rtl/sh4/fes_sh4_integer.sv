@@ -9,6 +9,8 @@ module fes_sh4_integer (
     input  logic [31:0] lhs, rhs,
     input  logic [2:0]  flags,       // M, Q, T
     output logic [31:0] result,
+    output logic [31:0] arithmetic_result,
+    output logic        use_arithmetic_result,
     output logic        write_gpr,
     output logic [3:0]  flag_mask,
     output logic [3:0]  flag_value
@@ -79,6 +81,7 @@ module fes_sh4_integer (
             kind <= decoded;
             recognized <= decoded != ILLEGAL;
             use_r0 <= instruction[15:10] == 6'b110010; // C8xx through CBxx
+            use_arithmetic_result <= decoded inside {ADDV, SUBV, NEG_OP, NEGC, DT, DIV1};
             divide_step <= decoded == DIV1;
             negate <= decoded inside {NEG_OP, NEGC};
             negate_with_carry <= decoded == NEGC;
@@ -97,6 +100,8 @@ module fes_sh4_integer (
     // the SH-4 consumes a borrow rather than the two's-complement carry-out.
     assign {adder, unused_adder_low_bit} = {1'b0, left_add, carry_in} + {1'b0, right_add, 1'b1};
     assign sum = {adder[32] ^ subtract, adder[31:0]};
+    // Let the core capture the carry-chain output without the result mux.
+    assign arithmetic_result = sum[31:0];
     // DIV1 chooses addition/subtraction using the old Q and M, then derives
     // the new Q using the dividend sign and the carry or borrow of that step.
     assign divide_q = lhs[31] ^ sum[32] ^ is_m;
@@ -110,16 +115,15 @@ module fes_sh4_integer (
         flag_value = 4'b0000;
         case (kind)
             ADDV, SUBV, NEGC, DT: begin
-                result = sum[31:0];
                 flag_mask[0] = 1'b1;
                 case (kind)
-                    ADDV: flag_value[0] = lhs[31] == rhs[31] && result[31] != lhs[31];
-                    SUBV: flag_value[0] = lhs[31] != rhs[31] && result[31] != lhs[31];
+                    ADDV: flag_value[0] = lhs[31] == rhs[31] && arithmetic_result[31] != lhs[31];
+                    SUBV: flag_value[0] = lhs[31] != rhs[31] && arithmetic_result[31] != lhs[31];
                     NEGC: flag_value[0] = sum[32];
                     default: flag_value[0] = lhs == 32'd1;
                 endcase
             end
-            NEG_OP: result = sum[31:0];
+            NEG_OP: ;
             CMP_PZ, CMP_PL, CMP_STR, TSTI: begin
                 write_gpr = 1'b0;
                 flag_mask[0] = 1'b1;
@@ -139,7 +143,6 @@ module fes_sh4_integer (
                     flag_value = {rhs[31], lhs[31], 1'b0, lhs[31] ^ rhs[31]};
             end
             DIV1: begin
-                result = sum[31:0];
                 flag_mask = 4'b0101;
                 flag_value = {1'b0, divide_q, 1'b0, divide_q == is_m};
             end
