@@ -151,11 +151,13 @@ class HostPoolTests(unittest.TestCase):
         self.assertEqual(qt.parse_host_pool(burst_file).slots, qt.LEASE_POOLS["fes-gcp-burst"])
 
     def test_admission_reserves_the_measured_de25_pro_peak(self):
-        self.assertEqual(qt.PEAK_RSS_GIB["pro"], 26)
+        self.assertEqual(qt.PEAK_RSS_GIB["pro"], 9)
         self.assertEqual(qt.peak_rss_gib("pro", "fes-gcp-burst"), 26)
         self.assertEqual(qt.peak_rss_gib("pro", "powerboat"), 26)
         self.assertEqual(qt.peak_rss_gib("pro", "chip-30x0-ai-dev"), 9)
         self.assertEqual(qt.peak_rss_gib("lite", "fes-gcp-burst"), 6)
+        with mock.patch.dict(os.environ, {qt.ALLOW_UNLISTED_ENV: "1"}):
+            self.assertEqual(qt.resolve_pool("one-off-host").peaks["pro"], 9)
         gib = 1024 ** 2
         burst = {"host": "fes-gcp-burst", "free": 1, "available_kib": 20 * gib, "reserved_kib": 0}
         self.assertIn("26 GiB needed", quartus_jobs.not_ready_reason(burst, "pro"))
@@ -201,6 +203,70 @@ class CompatLinkTests(unittest.TestCase):
         snippet = compat.tmpfiles_snippet([(link, target)])
         self.assertIn(f"L {link} - - - - {target}", snippet)
         self.assertNotIn("L+", snippet)
+
+    def test_install_retries_when_an_old_checkout_creates_slot_zero_first(self):
+        link = self.root / "fes-quartus-pro-0.lock"
+        target = qt.canonical_slot("pro", 1)
+        original_symlink = Path.symlink_to
+        created = False
+
+        def create_then_link(path, destination, *args, **kwargs):
+            nonlocal created
+            if path == link and not created:
+                path.write_text("old checkout won the create race\n")
+                created = True
+            return original_symlink(path, destination, *args, **kwargs)
+
+        with mock.patch.object(Path, "symlink_to", create_then_link):
+            message = compat.apply_link(link, target)
+        self.assertTrue(created)
+        self.assertIn("replace file", message)
+        self.assertEqual(os.readlink(link), target)
+
+    def test_install_refuses_to_detach_a_file_open_before_the_old_flock(self):
+        link = self.root / "fes-quartus-pro-0.lock"
+        link.write_text("old checkout lock\n")
+        original = link.stat()
+        opened = self.root / "opened"
+        release = self.root / "release"
+        locked = self.root / "locked"
+        child_script = self.root / "old-checkout.py"
+        child_script.write_text(
+            "import fcntl, os, sys, time\n"
+            "from pathlib import Path\n"
+            "fd = os.open(sys.argv[1], os.O_RDWR | os.O_APPEND)\n"
+            "Path(sys.argv[2]).touch()\n"
+            "while not Path(sys.argv[3]).exists(): time.sleep(0.01)\n"
+            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+            "Path(sys.argv[4]).touch()\n"
+            "time.sleep(0.2)\n"
+        )
+        child = subprocess.Popen([sys.executable, str(child_script), str(link), str(opened),
+                                  str(release), str(locked)])
+        try:
+            deadline = time.monotonic() + 10
+            while not opened.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(opened.exists(), "old checkout did not open slot 0")
+            with self.assertRaises(qt.QuartusLeaseError) as caught:
+                compat.apply_link(link, qt.canonical_slot("pro", 1))
+            self.assertIn(str(child.pid), str(caught.exception))
+            self.assertFalse(link.is_symlink())
+            self.assertEqual((link.stat().st_dev, link.stat().st_ino), (original.st_dev, original.st_ino))
+
+            release.touch()
+            deadline = time.monotonic() + 10
+            while not locked.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(locked.exists(), "old checkout could not lock the restored slot inode")
+            self.assertIn(child.pid, qt.flock_holders(str(link)))
+        finally:
+            release.touch()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=5)
 
     def test_install_refuses_a_held_regular_file(self):
         link = self.root / "fes-quartus-pro-0.lock"

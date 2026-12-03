@@ -33,8 +33,10 @@ docs/design/quartus-hosts.md.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 from pathlib import Path
+import stat
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,36 +80,219 @@ def tmpfiles_snippet(links: list[tuple[Path, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _scratch_path(link: Path, suffix: str) -> Path:
+    return link.with_name(f".{link.name}.{os.getpid()}.{os.urandom(6).hex()}.{suffix}")
+
+
+def _temp_symlink(link: Path, target: str) -> Path:
+    for _ in range(8):
+        candidate = _scratch_path(link, "link")
+        try:
+            candidate.symlink_to(target)
+            return candidate
+        except FileExistsError:
+            continue
+    raise quartus_tools.QuartusLeaseError(f"cannot allocate a temporary symlink beside {link}")
+
+
+def _same_inode(left, right) -> bool:
+    return left.st_dev == right.st_dev and left.st_ino == right.st_ino
+
+
+def _lock_file(path: Path, description: str):
+    try:
+        stream = open(path, "a")
+    except OSError as error:
+        raise quartus_tools.QuartusLeaseError(f"cannot guard {description} at {path}: {error}") from error
+    try:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        holders = quartus_tools.flock_holders(str(path))
+        stream.close()
+        pids = ", ".join(str(pid) for pid in sorted(holders)) or "another process"
+        raise quartus_tools.QuartusLeaseError(
+            f"{description} at {path} is held by pid {pids}; not replacing it") from error
+    except OSError as error:
+        stream.close()
+        raise quartus_tools.QuartusLeaseError(f"cannot guard {description} at {path}: {error}") from error
+    return stream
+
+
+def _open_inode_users(stream) -> set[int]:
+    """Processes with another open descriptor for the guarded inode.
+
+    A process can open slot 0 before this installer takes its flock, then
+    acquire the lock after a pathname replacement. Checking descriptors while
+    the installer holds the inode lock lets us roll the pathname back before
+    that waiter can acquire a detached inode.
+    """
+    identity = os.fstat(stream.fileno())
+    users = set()
+    try:
+        processes = list(Path("/proc").iterdir())
+    except OSError as error:
+        raise quartus_tools.QuartusLeaseError(f"cannot inspect /proc before replacing a lock: {error}") from error
+    for process in processes:
+        if not process.name.isdigit():
+            continue
+        pid = int(process.name)
+        try:
+            process_info = process.stat()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError as error:
+            raise quartus_tools.QuartusLeaseError(f"cannot inspect pid {pid} before replacing a lock: {error}") from error
+        # A mode-0644 slot file is writable only by its owner. Processes under
+        # another uid cannot use the legacy flock command to claim this slot.
+        if process_info.st_uid != identity.st_uid:
+            continue
+        fd_dir = process / "fd"
+        try:
+            descriptors = list(fd_dir.iterdir())
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError as error:
+            raise quartus_tools.QuartusLeaseError(
+                f"cannot inspect pid {pid} file descriptors before replacing a lock: {error}") from error
+        for descriptor_path in descriptors:
+            try:
+                descriptor = int(descriptor_path.name)
+                if pid == os.getpid() and descriptor == stream.fileno():
+                    continue
+                opened = descriptor_path.stat()
+            except (FileNotFoundError, ProcessLookupError, ValueError):
+                continue
+            except OSError as error:
+                raise quartus_tools.QuartusLeaseError(
+                    f"cannot inspect pid {pid} file descriptors before replacing a lock: {error}") from error
+            if _same_inode(opened, identity):
+                users.add(pid)
+                break
+    return users
+
+
+def _replace_regular_file(link: Path, target: str) -> str:
+    stream = _lock_file(link, "regular slot file")
+    backup = None
+    replacement = None
+    replaced = False
+    try:
+        identity = os.fstat(stream.fileno())
+        try:
+            current = link.lstat()
+        except FileNotFoundError as error:
+            raise quartus_tools.QuartusLeaseError(f"{link} changed while installing the compatibility link") from error
+        if not stat.S_ISREG(current.st_mode) or not _same_inode(current, identity):
+            raise quartus_tools.QuartusLeaseError(f"{link} changed while installing the compatibility link")
+
+        for _ in range(8):
+            candidate = _scratch_path(link, "backup")
+            try:
+                os.link(link, candidate)
+                backup = candidate
+                break
+            except FileExistsError:
+                continue
+        if backup is None:
+            raise quartus_tools.QuartusLeaseError(f"cannot preserve the original slot inode for {link}")
+        if not _same_inode(backup.stat(), identity):
+            raise quartus_tools.QuartusLeaseError(f"{link} changed while preserving its original inode")
+        replacement = _temp_symlink(link, target)
+        if not _same_inode(link.lstat(), identity):
+            raise quartus_tools.QuartusLeaseError(f"{link} changed while installing the compatibility link")
+        os.replace(replacement, link)
+        replacement = None
+        replaced = True
+
+        users = _open_inode_users(stream)
+        if users:
+            raise quartus_tools.QuartusLeaseError(
+                f"{link} has its original inode open in pid {', '.join(str(pid) for pid in sorted(users))}; "
+                "not replacing it")
+        backup.unlink()
+        backup = None
+        return f"replace file {link} -> {target}"
+    finally:
+        if replaced and backup is not None:
+            # Restore the same inode before releasing our lock. Any old
+            # checkout waiting on it then acquires the inode still named by
+            # slot 0, rather than a detached lock.
+            os.replace(backup, link)
+            backup = None
+        if replacement is not None:
+            replacement.unlink(missing_ok=True)
+        if backup is not None:
+            backup.unlink(missing_ok=True)
+        stream.close()
+
+
+def _replace_symlink(link: Path, old_target: str, target: str) -> str:
+    guarded_path = Path(os.path.realpath(link))
+    stream = _lock_file(guarded_path, "old compatibility target")
+    backup = None
+    replacement = None
+    replaced = False
+    try:
+        backup = _temp_symlink(link, old_target)
+        replacement = _temp_symlink(link, target)
+        if not link.is_symlink() or os.readlink(link) != old_target:
+            raise quartus_tools.QuartusLeaseError(f"{link} changed while installing the compatibility link")
+        os.replace(replacement, link)
+        replacement = None
+        replaced = True
+        users = _open_inode_users(stream)
+        if users:
+            raise quartus_tools.QuartusLeaseError(
+                f"{link} has its old target open in pid {', '.join(str(pid) for pid in sorted(users))}; "
+                "not replacing it")
+        backup.unlink()
+        backup = None
+        return f"replace symlink {link} -> {target}"
+    finally:
+        if replaced and backup is not None:
+            os.replace(backup, link)
+            backup = None
+        if replacement is not None:
+            replacement.unlink(missing_ok=True)
+        if backup is not None:
+            backup.unlink(missing_ok=True)
+        stream.close()
+
+
 def apply_link(link: Path, target: str, *, dry_run: bool = False) -> str:
-    """Make ``link`` a symlink to ``target``. Refuse to unlink a held regular file."""
+    """Make ``link`` a symlink to ``target`` without detaching an active lock."""
     if not link.parent.is_dir():
         raise quartus_tools.QuartusLeaseError(f"{link.parent} is not a directory")
-    if link.is_symlink():
-        current = os.readlink(link)
-        if current == target:
-            return f"keep {link} -> {target}"
+    for _ in range(8):
+        if link.is_symlink():
+            current = os.readlink(link)
+            if current == target:
+                return f"keep {link} -> {target}"
+            if dry_run:
+                return f"replace symlink {link} -> {target} (was {current})"
+            return _replace_symlink(link, current, target)
+        if link.exists():
+            if not link.is_file():
+                raise quartus_tools.QuartusLeaseError(f"{link} exists and is not a file or a symlink")
+            if dry_run:
+                holders = quartus_tools.flock_holders(str(link))
+                if holders:
+                    raise quartus_tools.QuartusLeaseError(
+                        f"{link} is a regular file held by pid {', '.join(str(pid) for pid in sorted(holders))}; "
+                        "not replacing a held lock")
+                return f"replace file {link} -> {target}"
+            return _replace_regular_file(link, target)
         if dry_run:
-            return f"replace symlink {link} -> {target} (was {current})"
-        link.unlink()
-        link.symlink_to(target)
-        return f"replace symlink {link} -> {target}"
-    if link.exists():
-        if not link.is_file():
-            raise quartus_tools.QuartusLeaseError(f"{link} exists and is not a file or a symlink")
-        holders = quartus_tools.flock_holders(str(link))
-        if holders:
-            raise quartus_tools.QuartusLeaseError(
-                f"{link} is a regular file held by pid {', '.join(str(pid) for pid in sorted(holders))}; "
-                f"not replacing a held lock")
-        if dry_run:
-            return f"replace file {link} -> {target}"
-        link.unlink()
-        link.symlink_to(target)
-        return f"replace file {link} -> {target}"
-    if dry_run:
-        return f"link {link} -> {target}"
-    link.symlink_to(target)
-    return f"link {link} -> {target}"
+            return f"link {link} -> {target}"
+        try:
+            # symlink(2) is atomic and never replaces an old checkout's file.
+            # If it wins the create race, the old checkout follows the link;
+            # if it loses, the next pass guards that regular inode.
+            link.symlink_to(target)
+            return f"link {link} -> {target}"
+        except FileExistsError:
+            continue
+    raise quartus_tools.QuartusLeaseError(f"{link} kept changing while installing the compatibility link")
 
 
 def install_links(links: list[tuple[Path, str]], *, dry_run: bool = False) -> list[str]:

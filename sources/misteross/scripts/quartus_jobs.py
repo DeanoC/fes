@@ -691,7 +691,8 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         peak, code, capped, killed_at = 0, None, False, None
         beat = time.monotonic()
         try:
-            process = subprocess.Popen(command, start_new_session=True,
+            lease_fd = quartus_tools.quartus_lease_fd(edition)
+            process = subprocess.Popen(command, start_new_session=True, pass_fds=(lease_fd,),
                                        env=dict(os.environ, **{JOB_TOKEN: token}))
             if pending_signal:
                 _signal_all([process.pid], pending_signal[0])

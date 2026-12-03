@@ -340,12 +340,10 @@ _BUILTIN_LEASE_POOLS = LEASE_POOLS
 # Opt-in pool for a machine that is not a build host. Slot 1, not slot 0, so
 # it is the same file as the first slot of every canonical build-host pool.
 DEFAULT_POOL = {"pro": (canonical_slot("pro", 1),), "lite": (canonical_slot("lite", 1),)}
-# Measured resident peaks in GiB. pro is the DE25 Quartus Pro peak from
-# peak-rss.json on Powerboat and fes-gcp-burst (about 26 GiB, 3 Dec 2026).
-# chip's Pro fits were under 9 GiB and chip has 23 GB, so it overrides this.
-# admit() reserves the host figure; the old 9 GiB Pro figure admitted a job
-# that still had about 17 GiB left to grow.
-PEAK_RSS_GIB = {"pro": 26, "lite": 6}
+# Fallback peaks in GiB. Build hosts with larger measured jobs set them in
+# HOST_PEAK_RSS_GIB or their host pool file; an unlisted opt-in keeps this
+# conservative generic reservation.
+PEAK_RSS_GIB = {"pro": 9, "lite": 6}
 HOST_PEAK_RSS_GIB = {
     "chip-30x0-ai-dev": {"pro": 9, "lite": 6},
     "powerboat": {"pro": 26, "lite": 6},
@@ -692,6 +690,45 @@ def held_quartus_lease(edition: str) -> str | None:
     if held is not None:
         return held[0]
     return _outer_slot(edition)
+
+
+def quartus_lease_fd(edition: str) -> int:
+    """File descriptor for the held slot, suitable for inheritance by a job.
+
+    A run wrapper must pass this descriptor to its child so a killed wrapper
+    cannot release the slot while the child is still using Quartus.
+    """
+    cls = edition_class(edition)
+    held = _thread_held().get(cls) or _process_held.get(cls)
+    if held is None:
+        raise QuartusLeaseError(f"cannot pass {cls} Quartus lease: this process holds no slot")
+    path, stream = held
+    if stream is not None:
+        return stream.fileno()
+
+    key = _file_key(path)
+    if key is None:
+        raise QuartusLeaseError(f"cannot pass {cls} Quartus lease: slot {path} is missing")
+    with _descriptor_lock:
+        try:
+            descriptors = os.listdir("/proc/self/fd")
+        except OSError as error:
+            raise QuartusLeaseError(f"cannot inspect inherited {cls} Quartus lease: {error}") from error
+        for name in descriptors:
+            try:
+                descriptor = int(name)
+                if descriptor in _own_descriptors or not os.get_inheritable(descriptor):
+                    continue
+                if _file_key(f"/proc/self/fd/{name}") != key:
+                    continue
+                # This succeeds without changing the lock when the descriptor
+                # is the inherited open-file description that owns the lease.
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return descriptor
+            except (OSError, ValueError):
+                continue
+    raise QuartusLeaseError(
+        f"cannot pass {cls} Quartus lease for {path}: the ancestor holds the slot but did not pass its descriptor")
 
 
 def _outer_slot(edition: str) -> str | None:

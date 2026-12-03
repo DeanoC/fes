@@ -1394,6 +1394,71 @@ class JobsTests(unittest.TestCase):
         self.assertGreater(record["peak_rss_kib"], 64 * 1024)
         self.assertIsNone(qt.held_quartus_lease("lite"))
 
+    def test_the_job_keeps_the_lease_if_the_wrapper_is_killed(self):
+        root = Path(self.directory.name)
+        started = root / "abrupt-wrapper-child-started"
+        finished = root / "abrupt-wrapper-child-finished"
+        child_script = root / "abrupt-wrapper-child.py"
+        child_script.write_text(
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            "Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+            "time.sleep(2)\n"
+            "Path(sys.argv[2]).touch()\n"
+        )
+        wrapper_script = root / "abrupt-wrapper.py"
+        wrapper_script.write_text(
+            "import shutil, sys\n"
+            f"sys.path.insert(0, {str(MISTEROSS)!r})\n"
+            "from scripts import quartus_jobs, quartus_tools\n"
+            f"pools = {{'pro': ({self.pools['pro'][0]!r},), 'lite': ({self.pools['lite'][0]!r},)}}\n"
+            "quartus_tools.LEASE_POOLS = {}\n"
+            "quartus_tools.DEFAULT_POOL = pools\n"
+            "quartus_jobs.ADMISSION_LOCK = " + repr(str(root / "abrupt-admission.lock")) + "\n"
+            "quartus_jobs.ADMISSION_WAITERS = " + repr(str(root / "abrupt-waiters")) + "\n"
+            "plenty = shutil.disk_usage('/')._replace(free=500 * 1024 ** 3)\n"
+            "quartus_jobs.shutil.disk_usage = lambda _path: plenty\n"
+            "quartus_jobs._mem_available_kib = lambda: 500 * 1024 ** 2\n"
+            f"command = [sys.executable, {str(child_script)!r}, {str(started)!r}, {str(finished)!r}]\n"
+            "raise SystemExit(quartus_jobs.run('lite', 'abrupt-wrapper-test', command, sample_seconds=0.05))\n"
+        )
+        wrapper = subprocess.Popen([sys.executable, str(wrapper_script)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        child_pid = None
+        try:
+            deadline = time.monotonic() + 10
+            while not started.exists() and time.monotonic() < deadline:
+                if wrapper.poll() is not None:
+                    self.fail("run wrapper exited before starting its child")
+                time.sleep(0.02)
+            self.assertTrue(started.exists(), "run wrapper did not start its child")
+            child_pid = int(started.read_text())
+            wrapper.kill()
+            wrapper.wait(timeout=5)
+
+            busy = subprocess.run(["flock", "-n", self.pools["lite"][0], "true"], check=False)
+            self.assertNotEqual(busy.returncode, 0, "the child lost the slot when its wrapper died")
+            deadline = time.monotonic() + 10
+            while not finished.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(finished.exists(), "the child did not finish after its wrapper died")
+            deadline = time.monotonic() + 5
+            while True:
+                free = subprocess.run(["flock", "-n", self.pools["lite"][0], "true"], check=False)
+                if free.returncode == 0 or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(free.returncode, 0, "the child left its inherited lease locked after exit")
+        finally:
+            if wrapper.poll() is None:
+                wrapper.kill()
+                wrapper.wait(timeout=5)
+            if child_pid is not None and not finished.exists():
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_the_peak_counts_descendants_in_their_own_sessions(self):
         # The counterexample for a process-group sum: the memory is held by a
         # grandchild in a new session, as a producer's Quartus stage is.
