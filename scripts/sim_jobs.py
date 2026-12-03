@@ -47,11 +47,6 @@ import gcp_burst  # noqa: E402
 LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev")
 BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
-TOOLCHAIN_CACHES = {
-    "powerboat": "~/fes/out/cache/misteross-toolchains",
-    "chip-30x0-ai-dev": "~/fes-toolchain-cache",
-    "fes-gcp-burst": "~/fes-toolchain-cache",
-}
 SIM_PROJECTS = "/data/projects/fes-sim"
 VERILATOR_INSTALL = "/data/fes-verilator"
 VERILATOR_BUILD = "/data/fes-verilator-build"
@@ -249,11 +244,10 @@ def remote_script(*, commit: str, host: str, home: str, targets: list[str],
                   origin: str, stamp: str, jobs: int, cap_minutes: float,
                   deadline_epoch: float | None = None,
                   heartbeat_seconds: int = HEARTBEAT_SECONDS) -> tuple[str, str]:
+    del home
     run_id = f"{commit[:12]}-{stamp}-{os.urandom(3).hex()}"
     run_dir = f"{SIM_PROJECTS}/runs/{run_id}"
     mirror = f"{SIM_PROJECTS}/mirror.git"
-    expand = lambda p: home + p[1:] if p.startswith("~") else p  # noqa: E731
-    cache = expand(TOOLCHAIN_CACHES.get(host, "~/fes-toolchain-cache"))
     deadline_int = int(deadline_epoch) if deadline_epoch is not None else int(time.time() + max(cap_minutes * 60, 60))
     hb_sec = max(int(heartbeat_seconds), 1)
     q = shlex.quote
@@ -343,7 +337,8 @@ def remote_script(*, commit: str, host: str, home: str, targets: list[str],
         "flock -u 7",
         f"export PATH={q(VERILATOR_INSTALL)}/bin:$PATH",
         f"export VERILATOR_ROOT={q(VERILATOR_INSTALL)}/share/verilator",
-        f"export FES_TOOLCHAIN_CACHE_ROOT={q(cache)}",
+        # Make simulation targets enforce require_local_sim and reject shared cache vars.
+        "unset FES_TOOLCHAIN_CACHE_ROOT CACHE_ROOT",
         f"export SIM_VERILATOR={q(VERILATOR_INSTALL)}/bin/verilator",
         f'bounded xargs -P {int(jobs)} -I{{}} bash -c \'',
         '  set -o pipefail',

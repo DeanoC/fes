@@ -178,6 +178,8 @@ class SimJobsTests(unittest.TestCase):
         self.assertIn('rem=$(( SIM_DEADLINE_EPOCH - $(date +%s) ))', script)
         self.assertIn('$SIM_RUN_DIR/heartbeat', script)
         self.assertIn('$SIM_RUN_DIR/result.json', script)
+        self.assertIn("unset FES_TOOLCHAIN_CACHE_ROOT CACHE_ROOT", script)
+        self.assertNotIn("export FES_TOOLCHAIN_CACHE_ROOT", script)
         with tempfile.TemporaryDirectory() as tmp:
             script_path = Path(tmp) / "remote.sh"
             script_path.write_text(script, encoding="utf-8")
