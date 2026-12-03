@@ -58,6 +58,14 @@ The teardown-fixed control `baa64d4e3f` missed setup by 3.152 ns. Registering th
 
 The first retimed whole-board replay (`ff696d662`) retired two original keyboard callback triplets before stopping at `0028:0E9F` on the previously unsupported protected-mode immediate far CALL. The native reference reaches the same callback with and without this call. The directed paged AT regression reproduces the stop on the parent and passes on `67b8484ca` and later. It executes the original PUSHFD, `66 9A 00 00 EE 00 A4 00` and IRETD sequence and checks all frame dwords, EFLAGS and the return to `0028:0EA7`.
 
+## Combined fixed-clock result
+
+Revision `a62a995bbc` includes the shorter paged L1 read path and the last two protected CWSDPR0 dispatcher fixes. The exact whole-board RTL replay of original Quake v1.06 returned to the literal `C:\MARKS\QUAKES>` FreeCOM prompt at clock 2,553,606,144, or 41.564 guest seconds after reset. It traversed 19 authenticated demo1 gates with active Sound Blaster audio, retired ten complete protected keyboard callback triplets, and emitted the DOS, DPMI and EXIT markers. The runner verified the original boot disk hash again. CPU stops, CPU resets and display underflows were zero. This early menu-exit control has no timedemo score.
+
+The `67b8484ca` precursor had passed its previous far-call stop but reached a new unsupported address-size LODS at `0028:0EB0`. The combined revision's directed paged AT regression also checks the dispatcher epilogue independently through LODSD and LODSW, the ES-relative stores and 25-word copy, and the task jump to `00023EEE`. The final whole-board replay crossed both previous stop boundaries.
+
+Quartus Pro 26.3 seed 2 routed the same source at 61,437,908 Hz. All 166 TimeQuest rows were nonnegative, with +0.191 ns setup and +0.002 ns hold margin on the machine clock. The same source still completes 256 warm, same-line paged reads in 768 clocks. Nine Design Assistant rules remain unreviewed, and there is no sealed package or hardware acceptance in this record. [Combined receipt](combined-61mhz.json)
+
 ## Reproduce
 
 Run from a pinned FES checkout. The benchmark requires the locally provisioned licensed DOSBench media, mtools, Verilator, the locked PC firmware and Tesseract. The reference additionally uses the recorded QEMU 10 executable and matching plugin header, glib development files, and the pinned BIOS binaries.
