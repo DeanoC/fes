@@ -267,6 +267,17 @@ def load_de25_vendor_archive(repo: Path | None = None) -> tuple[str, str]:
 _NEEDS_VENDOR_ENV = "FES_QUARTUS_NEEDS_VENDOR"
 _VENDOR_NAME = "de25"
 _VENDOR_DECL = re.compile(r"""(?m)^QUARTUS_NEEDS_VENDOR\s*=\s*["']de25["']\s*(?:#.*)?$""")
+# These producers unpack the Terasic zip. Their bytes are captured by the
+# DE25 combined-proof receipt, so the declaration stays here instead of in
+# the file: a line in the file would void that proof.
+_RECEIPT_VENDOR_PRODUCERS = frozenset({
+    "boards/de25nano/display/build.py",
+    "boards/de25nano/hps/build.py",
+    "boards/de25nano/link-proof/build.py",
+    "boards/de25nano/scanout/build.py",
+    "boards/de25nano/zx81/build.py",
+    "boards/de25nano/zx81-hps/build.py",
+})
 
 
 def _command_python_files(command: list[str] | None) -> list[Path]:
@@ -297,9 +308,10 @@ def _command_python_files(command: list[str] | None) -> list[Path]:
 def _declared_vendor(command: list[str] | None) -> str:
     """``de25`` when a producer file the command names declares it, else empty.
 
-    The declaration is ``QUARTUS_NEEDS_VENDOR = "de25"`` in that file. A path
-    that merely contains "de25" does not count, and a file that cannot be
-    read is not treated as a declaration.
+    The declaration is ``QUARTUS_NEEDS_VENDOR = "de25"`` in that file, or a
+    path in ``_RECEIPT_VENDOR_PRODUCERS`` whose bytes a proof receipt pins.
+    A path that merely contains "de25" does not count, and a file that cannot
+    be read is not treated as a declaration.
     """
     root = (REPO / "sources" / "misteross").resolve()
     for candidate in _command_python_files(command):
@@ -309,6 +321,8 @@ def _declared_vendor(command: list[str] | None) -> str:
             continue
         if root not in path.parents:
             continue
+        if path.relative_to(root).as_posix() in _RECEIPT_VENDOR_PRODUCERS:
+            return _VENDOR_NAME
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):

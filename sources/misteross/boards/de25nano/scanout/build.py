@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Build the disabled-by-default DE25 allocated-buffer scanout diagnostic."""
 from __future__ import annotations
-
-QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
 import hashlib
 import importlib.util

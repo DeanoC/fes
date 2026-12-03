@@ -2380,6 +2380,18 @@ class JobsTests(unittest.TestCase):
             "build_spectrum_package.py",
         }.issubset(found), found)
 
+    def test_receipt_pinned_producers_declare_the_vendor_zip_outside_the_file(self):
+        """Producers captured by the combined-proof receipt still need the zip.
+
+        The declaration cannot be a line in those files: the receipt pins
+        their bytes. The scanner keeps the paths beside the declaration check.
+        """
+        self.assertTrue(self.jobs._RECEIPT_VENDOR_PRODUCERS)
+        for relative in sorted(self.jobs._RECEIPT_VENDOR_PRODUCERS):
+            path = self.jobs.REPO / "sources/misteross" / relative
+            self.assertIsNone(self.jobs._VENDOR_DECL.search(path.read_text(encoding="utf-8")), relative)
+            self.assertEqual(self.jobs.resolve_vendor_need(None, ["python3", relative]), "de25", relative)
+
     def test_a_named_burst_host_falls_back_to_powerboat_for_a_de25_producer(self):
         gib = 1024 ** 2
 

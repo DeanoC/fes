@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Build standalone DE25 idle/menu-pattern SOFs; never program hardware."""
 from __future__ import annotations
-
-QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
 import hashlib
 import importlib.util

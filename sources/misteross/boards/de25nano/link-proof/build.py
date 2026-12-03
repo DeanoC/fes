@@ -2,8 +2,6 @@
 """Build an HPS-controlled exact-device PR diagnostic; never configure an FPGA."""
 from __future__ import annotations
 
-QUARTUS_NEEDS_VENDOR = "de25"
-
 import argparse
 from decimal import Decimal
 import hashlib

@@ -2,8 +2,6 @@
 """Build an FPGA-only DE25 ZX81 BASIC/HDMI diagnostic; never program hardware."""
 from __future__ import annotations
 
-QUARTUS_NEEDS_VENDOR = "de25"
-
 import argparse
 from decimal import Decimal
 from fractions import Fraction

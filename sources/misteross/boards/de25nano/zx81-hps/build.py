@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Compose the preserved DE25 GHRD with HPS-controlled ZX81; never program it."""
 from __future__ import annotations
-
-QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
 import ast
 from decimal import Decimal

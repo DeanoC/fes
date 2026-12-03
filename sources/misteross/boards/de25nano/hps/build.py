@@ -2,8 +2,6 @@
 """Prepare/regenerate the locked Terasic HPS mailbox diagnostic; never program it."""
 from __future__ import annotations
 
-QUARTUS_NEEDS_VENDOR = "de25"
-
 import argparse
 import hashlib
 import importlib.util
