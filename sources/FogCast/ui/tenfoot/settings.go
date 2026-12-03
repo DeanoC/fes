@@ -173,7 +173,6 @@ func (a *App) openSettingsLocked() {
 	a.settingsScopeChanged = false
 	a.settingsFoldersFromRoom = false
 	a.settingsFoldersChanged = false
-	a.settingsScanInFlight = false
 	a.settingsSection = settingsSectionList
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
@@ -212,7 +211,6 @@ func (a *App) closeSettingsLocked() {
 	a.settingsScopeChanged = false
 	a.settingsFoldersFromRoom = false
 	a.settingsFoldersChanged = false
-	a.settingsScanInFlight = false
 	a.settingsOpen = false
 	a.closeControllersLocked()
 	// A firmware card still loading for Settings › Firmware is dropped.

@@ -493,3 +493,57 @@ func TestSetupFoldersOfflineAndFailedScanSurfaceError(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupFoldersPreservesConfiguredRootsWhenSkipping(t *testing.T) {
+	svc := &fakeFolderServices{
+		settings: hostclient.LibrarySettings{
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"},
+			},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB / games/Spectrum", Path: "/usb/Spectrum", GameCount: 9},
+		},
+		startScan: &hostclient.LibraryScanStatus{
+			Generation: 2,
+			Running:    false,
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "zx81", State: "done", Checked: 3, Games: 2},
+			},
+		},
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: svc,
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
+	// Focus row 1 (configured zx81) via up*5 from buttons and press X (sort).
+	// Pressing X on an already-configured row must leave it untouched.
+	for i := 0; i < 5; i++ {
+		r.Input("up")
+	}
+	if r.Input("sort") {
+		t.Fatal("sort (X) on already-configured family should not skip/delete it")
+	}
+	// Move down to Spectrum (row 2) and skip the unconfigured suggestion.
+	r.Input("down")
+	if !r.Input("sort") {
+		t.Fatal("expected sort (X) to skip Spectrum suggestion")
+	}
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
+	for i := 0; i < 4; i++ {
+		r.Input("down")
+	}
+	if !r.Input("select") {
+		t.Fatal("expected select on Scan 1 folder")
+	}
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results\n") })
+	if len(svc.savedRoots) != 1 || len(svc.savedRoots[0]) != 1 || svc.savedRoots[0][0].Root != "/usb/ZX81" {
+		t.Fatalf("savedRoots = %+v, want configured /usb/ZX81 preserved", svc.savedRoots)
+	}
+}

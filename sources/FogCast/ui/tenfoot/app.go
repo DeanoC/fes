@@ -277,6 +277,7 @@ type App struct {
 	settingsSuggestions     []hostclient.LibraryFolderSuggestion
 	settingsScan            hostclient.LibraryScanStatus
 	settingsScanInFlight    bool
+	settingsScanQueued      bool
 	settingsScanPollAt      time.Time
 	settingsFamilyOSKSystem string
 	settingsRegionIndex     int

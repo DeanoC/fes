@@ -365,3 +365,98 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 		t.Fatalf("paired SaveLibraryRoots err = %v, want errNoHostClient", err)
 	}
 }
+
+func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB / Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 10},
+			{System: "c64", Label: "USB / C64", Path: "/media/fat/games/C64", GameCount: 6},
+		},
+		scan: hostclient.LibraryScanStatus{
+			Generation: 1,
+			Running:    true,
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "spectrum", State: "scanning", Checked: 5},
+			},
+		},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "Suggested") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// While generation 1 is active, accept C64 suggestion. A new scan must NOT be
+	// posted yet (it would only attach to generation 1 instead of scanning C64).
+	focusSettingsRow(t, app, "family-folder:c64", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "/media/fat/games/C64") {
+				return true
+			}
+		}
+		return false
+	})
+	fh.mu.Lock()
+	startsDuringActive := fh.scanStarts
+	fh.scan = hostclient.LibraryScanStatus{
+		Generation: 1,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Games: 10},
+		},
+	}
+	fh.nextScan = &hostclient.LibraryScanStatus{
+		Generation: 2,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Games: 10},
+			{System: "c64", State: "done", Games: 6},
+		},
+	}
+	fh.mu.Unlock()
+	if startsDuringActive != 0 {
+		t.Fatalf("scanStarts while gen 1 running = %d, want 0", startsDuringActive)
+	}
+
+	// Next poll sees generation 1 finished and immediately starts generation 2 for C64.
+	now = now.Add(settingsScanPollInterval + 50*time.Millisecond)
+	app.Tick(now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "6 games") {
+				return true
+			}
+		}
+		return false
+	})
+	fh.mu.Lock()
+	startsAfter := fh.scanStarts
+	fh.mu.Unlock()
+	if startsAfter != 1 {
+		t.Fatalf("scanStarts after active gen finished = %d, want 1", startsAfter)
+	}
+}

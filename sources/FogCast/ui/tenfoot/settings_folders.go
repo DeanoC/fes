@@ -350,13 +350,21 @@ func (a *App) fetchSettingsFoldersExtrasLocked() {
 }
 
 func (a *App) startSettingsScanLocked() {
-	if !a.settingsOpen || !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
+	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
 		return
 	}
-	if a.settingsScanInFlight {
+	if a.settingsScan.Running || a.settingsScanInFlight {
+		// Wait for the active generation to finish before starting a scan
+		// for newly saved roots (fogcast StartLibraryScan attaches to an
+		// active generation without restarting it).
+		a.settingsScanQueued = true
+		if a.settingsScan.Running && a.settingsScanPollAt.IsZero() {
+			a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+		}
 		return
 	}
 	a.settingsScanInFlight = true
+	prevGen := a.settingsScan.Generation
 	gen := a.settingsGen
 	ctx := a.ctx
 	if ctx == nil {
@@ -368,11 +376,9 @@ func (a *App) startSettingsScanLocked() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.settingsScanInFlight = false
-		if !a.settingsOpen || gen != a.settingsGen {
-			return
-		}
 		if err != nil {
-			if !isFolderOptionalHTTPMissing(err) {
+			a.settingsScanQueued = false
+			if a.settingsOpen && gen == a.settingsGen && !isFolderOptionalHTTPMissing(err) {
 				a.settingsStatus = settingsStatusError(err)
 				a.status = a.settingsStatus
 			}
@@ -380,18 +386,29 @@ func (a *App) startSettingsScanLocked() {
 		}
 		a.settingsScan = status
 		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-		a.settingsFoldersChanged = true
+		if a.settingsOpen && gen == a.settingsGen {
+			a.settingsFoldersChanged = true
+		}
 		if !status.Running {
+			if a.settingsScanQueued {
+				a.settingsScanQueued = false
+				a.startSettingsScanLocked()
+				return
+			}
 			a.reloadLocked()
+			return
+		}
+		if prevGen > 0 && status.Generation == prevGen {
+			a.settingsScanQueued = true
 		}
 	}()
 }
 
 func (a *App) pollSettingsScanLocked(now time.Time) {
-	if !a.settingsOpen || a.settingsSection != settingsSectionFolders || !a.settingsHostRowsLocked() {
+	if !a.settingsHostRowsLocked() || !a.settingsScan.Running || a.settingsScanInFlight || now.Before(a.settingsScanPollAt) {
 		return
 	}
-	if !a.settingsScan.Running || a.settingsScanInFlight || now.Before(a.settingsScanPollAt) {
+	if !a.settingsScanQueued && (!a.settingsOpen || a.settingsSection != settingsSectionFolders) {
 		return
 	}
 	if a.client == nil || a.client.Client == nil {
@@ -409,9 +426,6 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.settingsScanInFlight = false
-		if !a.settingsOpen || gen != a.settingsGen {
-			return
-		}
 		if err != nil {
 			a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
 			return
@@ -419,9 +433,18 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 		wasRunning := a.settingsScan.Running
 		a.settingsScan = status
 		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-		if wasRunning && !status.Running {
-			a.settingsFoldersChanged = true
-			a.reloadLocked()
+		if !status.Running {
+			if a.settingsScanQueued {
+				a.settingsScanQueued = false
+				a.startSettingsScanLocked()
+				return
+			}
+			if wasRunning {
+				if a.settingsOpen && gen == a.settingsGen {
+					a.settingsFoldersChanged = true
+				}
+				a.reloadLocked()
+			}
 		}
 	}()
 }

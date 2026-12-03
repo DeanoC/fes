@@ -57,7 +57,7 @@ end
 local function active_folders_count()
   local count = 0
   for _, spec in ipairs(FAMILY_SPECS) do
-    if not skipped[spec.id] and (configured_by_sys[spec.id] or suggestions_by_sys[spec.id]) then
+    if configured_by_sys[spec.id] or (not skipped[spec.id] and suggestions_by_sys[spec.id]) then
       count = count + 1
     end
   end
@@ -68,10 +68,8 @@ local function build_roots_to_save()
   local out = {}
   local has_sys = {}
   for _, lib in ipairs(libraries) do
-    if not KNOWN_FAMILY[lib.system] then
-      out[#out + 1] = { id = lib.id, system = lib.system, root = lib.root }
-    elseif not skipped[lib.system] then
-      out[#out + 1] = { id = lib.id, system = lib.system, root = lib.root }
+    out[#out + 1] = { id = lib.id, system = lib.system, root = lib.root }
+    if KNOWN_FAMILY[lib.system] then
       has_sys[lib.system] = true
     end
   end
@@ -310,6 +308,9 @@ function on_input(cmd)
         return true
       elseif cmd == "sort" then
         local sys = FAMILY_SPECS[row_focus].id
+        if configured_by_sys[sys] then
+          return false
+        end
         skipped[sys] = not skipped[sys]
         generation = generation + 1
         publish()
@@ -558,7 +559,12 @@ function draw()
 
   local hint = "D-pad move  ·  A choose  ·  B back"
   if phase == "configure" and section == "rows" then
-    hint = "D-pad move  ·  A choose folder  ·  X skip family  ·  B back"
+    local spec = FAMILY_SPECS[row_focus]
+    if spec and configured_by_sys[spec.id] then
+      hint = "D-pad move  ·  A change folder  ·  B back"
+    else
+      hint = "D-pad move  ·  A choose folder  ·  X skip family  ·  B back"
+    end
   elseif phase == "scanning" then
     hint = "Scanning configured folders…"
   elseif phase == "results" then
