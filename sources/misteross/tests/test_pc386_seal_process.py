@@ -39,9 +39,10 @@ SEAL_EXCLUDED = (
     *(name for name in quartus.SUITE_SOURCES if name.endswith(".py") and name != "scripts/yosys_netlist.py"),
 )
 # The ROM hex digest firmware.lock pins. #1951's seal recorded 815620361ef2...;
-# #2353's POST change (a power-on ignores CMOS 0Fh) moved it, and the next
-# pc386 seal records this one.
-SEALED_ROM_HEX = "abe6f29c14ad3cc354f13408004a5c1868e706fd04a375a1c32c3beaea5ac28a"
+# #2353's POST change (a power-on ignores CMOS 0Fh) moved it to abe6f29c14ad...;
+# the VGA BIOS's VBE build (#2217) moved it again, and the next pc386 seal
+# records this one.
+SEALED_ROM_HEX = "d1838265e21cf1e2682881c41d2386294d71a8d93e62960e059df673cdd7d281"
 
 
 def _module_name(relative: str) -> str:

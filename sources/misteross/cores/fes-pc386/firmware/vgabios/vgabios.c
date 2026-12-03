@@ -278,8 +278,8 @@ vgabios_init_func:
 ;; show info
   call display_info
 
-#ifdef VGAEXT
-;; show vga extension info
+#if defined(VGAEXT) && !defined(VBE)
+;; show vga extension info (pc386: not VBE's, so the boot screen is the same with and without DISPI)
   call VGAEXT_display_info
 #endif
 
@@ -4819,6 +4819,11 @@ ASM_START
   ; out - ax: LFB address (high 16 bit)
   ;; NOTE - may be called in protected mode
 pci_get_lfb_addr:
+#ifdef VBE
+  ;; pc386: no PCI. Report no PCI LFB, so vbe.c uses VBE_DISPI_LFB_PHYSICAL_ADDRESS.
+  xor ax, ax
+  ret
+#endif
   push bx
   push cx
   push dx
