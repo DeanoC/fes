@@ -5,6 +5,7 @@
 module pcp5_fp (
     input logic clk, reset,
     input logic [7:0] opcode, modrm,
+    input logic [7:0] format_opcode, format_modrm,
     input logic [31:0] mem_rdata,
     input logic [47:0] mem_upper,
     input logic [223:0] env_read,
@@ -48,6 +49,27 @@ module pcp5_fp (
     assign push_reg = names[top - 3'd1];
     assign destination = to_i ? srci : src0;
 
+    function automatic format_t decode_format(input logic [7:0] op, rm_byte);
+        if (rm_byte[7:6] == 3) return REAL32;
+        case (op)
+            8'hda: return INT32;
+            8'hdc: return REAL64;
+            8'hde: return INT16;
+            8'hdb: begin
+                if (rm_byte[5:3] == 0) return INT32;
+                if (rm_byte[5:3] inside {3'd5,3'd7}) return REAL80;
+            end
+            8'hdd: if (rm_byte[5:3] inside {3'd0,3'd2,3'd3}) return REAL64;
+            8'hdf: begin
+                if (rm_byte[5:3] == 0) return INT16;
+                if (rm_byte[5:3] inside {3'd5,3'd7}) return INT64;
+            end
+            default: ;
+        endcase
+        return REAL32;
+    endfunction
+    assign format = decode_format(format_opcode,format_modrm);
+
     always_comb begin
         action = INVALID;
         operation = OP_ADD;
@@ -59,18 +81,9 @@ module pcp5_fp (
         load_copy = 0;
         load_one = 0;
         load_zero = 0;
-        format = REAL32;
         case (opcode)
             8'h9b: action = WAIT_FP;
             8'hd8, 8'hda, 8'hdc, 8'hde: begin
-                if (memory) begin
-                    case (opcode)
-                        8'hda: format = INT32;
-                        8'hdc: format = REAL64;
-                        8'hde: format = INT16;
-                        default: ;
-                    endcase
-                end
                 if (memory || opcode != 8'hda) begin
                     action = ARITH;
                     to_i = !memory && opcode != 8'hd8;
@@ -134,19 +147,17 @@ module pcp5_fp (
             8'hdb: begin
                 if (!memory && modrm == 8'he3) action = INIT;
                 if (!memory && modrm == 8'he2) action = CLEAR_FLAGS;
-                if (memory && modrm[5:3] == 0) begin action = LOAD; format = INT32; end
-                if (memory && modrm[5:3] == 5) begin action = LOAD; format = REAL80; end
-                if (memory && modrm[5:3] == 7) begin action = STORE_REAL80; format = REAL80; pop = 1; end
+                if (memory && (modrm[5:3] inside {3'd0,3'd5})) action = LOAD;
+                if (memory && modrm[5:3] == 7) begin action = STORE_REAL80; pop = 1; end
                 if (memory && (modrm[5:3] == 2 || modrm[5:3] == 3)) begin
                     action = STORE_INT;
                     pop = modrm[3];
                 end
             end
             8'hdd: begin
-                if (memory && modrm[5:3] == 0) begin action = LOAD; format = REAL64; end
+                if (memory && modrm[5:3] == 0) action = LOAD;
                 if (memory && (modrm[5:3] inside {3'd2,3'd3})) begin
                     action = STORE_REAL;
-                    format = REAL64;
                     pop = modrm[3];
                 end
                 if (memory && modrm[5:3] == 7) action = STORE_STATUS;
@@ -163,9 +174,8 @@ module pcp5_fp (
             end
             8'hdf: begin
                 if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
-                if (memory && modrm[5:3] == 0) begin action = LOAD; format = INT16; end
-                if (memory && modrm[5:3] == 5) begin action = LOAD; format = INT64; end
-                if (memory && modrm[5:3] == 7) begin action = STORE_INT; format = INT64; pop = 1; end
+                if (memory && (modrm[5:3] inside {3'd0,3'd5})) action = LOAD;
+                if (memory && modrm[5:3] == 7) begin action = STORE_INT; pop = 1; end
             end
             default: ;
         endcase
@@ -183,9 +193,18 @@ module pcp5_fp (
     wire [63:0] integer_value = format == INT64 ? raw64 :
                                 format == INT16 ? {{48{mem_rdata[15]}},mem_rdata[15:0]} :
                                                   {{32{mem_rdata[31]}},mem_rdata};
-    wire [63:0] load_magnitude = integer_format ?
-                                   (integer_value[63] ? -integer_value : integer_value) :
-                                   {1'b0,fraction_real};
+    // Narrow integers use the low bits of the same modular negation.
+    // The raw operand can enter the carry chain before the format arrives.
+    wire [63:0] negated_raw64 = -raw64;
+    logic [63:0] load_magnitude;
+    always_comb begin
+        case (format)
+            INT16: load_magnitude = {48'd0,mem_rdata[15] ? negated_raw64[15:0] : mem_rdata[15:0]};
+            INT32: load_magnitude = {32'd0,mem_rdata[31] ? negated_raw64[31:0] : mem_rdata};
+            INT64: load_magnitude = raw64[63] ? negated_raw64 : raw64;
+            default: load_magnitude = {1'b0,fraction_real};
+        endcase
+    end
     wire [5:0] load_shift = normalization_shift(load_magnitude);
     wire [63:0] normalized_magnitude = load_magnitude << load_shift;
     wire [14:0] real_bias = format == REAL64 ? 15'd15360 : 15'd16256;

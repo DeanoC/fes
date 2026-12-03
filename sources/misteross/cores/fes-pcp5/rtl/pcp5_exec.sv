@@ -60,6 +60,10 @@ module pcp5_exec (
     wire [55:0] fp_bytes = cw_prefix ? insn_bytes[63:8] : insn_bytes[55:0];
     wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : fp_bytes[7:0];
     wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : fp_bytes[15:8];
+    // 66 D9 control-word forms use the default format with or without the
+    // prefix. Decode the live format without waiting for the byte-count check.
+    wire [7:0] format_opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
+    wire [7:0] format_modrm = wide_operand_active ? fp_latched_modrm : insn_bytes[15:8];
     wire [7:0] sib = fp_bytes[23:16];
     wire is_wait = opcode == 8'h9b;
     wire fp_head = !scalar_active && (wide_operand_active ||
@@ -208,7 +212,8 @@ module pcp5_exec (
     );
 
     pcp5_fp floats (
-        .clk, .reset, .opcode, .modrm, .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
+        .clk, .reset, .opcode, .modrm, .format_opcode, .format_modrm,
+        .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
         .register_issue(fp_request && !has_operand),
         .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
         .code_selector(fp_cs),.data_selector(fp_operand_selector),

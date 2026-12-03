@@ -27,6 +27,11 @@ struct Bench {
     Vpcp5_fp d;
     unsigned cases=0, waits=0, empty=0, sticky=0, reordered=0;
     void tick() { d.clk=1; d.eval(); d.clk=0; d.eval(); }
+    void select(uint8_t op,uint8_t modrm) {
+        d.format_opcode=d.opcode=op;
+        d.format_modrm=d.modrm=modrm;
+        d.eval();
+    }
     void step(uint8_t op,uint8_t modrm) {
         auto addr=ref->get_state().eip;
         bus.mem[addr]=op; bus.mem[addr+1]=modrm; ref->invalidate(addr,2);
@@ -34,7 +39,7 @@ struct Bench {
         check(r.retired && r.events.empty() && r.writes.empty(),"Pentium register instruction unexpectedly faulted or stored");
     }
     void send(uint8_t op,uint8_t modrm) {
-        d.opcode=op; d.modrm=modrm; d.eval();
+        select(op,modrm);
         check(d.supported && !d.mem_be && !d.mem_store,"register x87 instruction requested memory or stopped");
         unsigned stall=0;
         while (!d.ready && ++stall<120) tick();
@@ -56,7 +61,7 @@ struct Bench {
         d.rootp->pcp5_fp__DOT__valid|=uint8_t(1u<<physical);
     }
     void status() {
-        d.opcode=0xdf; d.modrm=0xe0; d.eval();
+        select(0xdf,0xe0);
         check(d.supported && !d.mem_be && !d.mem_store,"FNSTSW AX requested a memory transfer");
         unsigned stall=0;
         while (d.busy && ++stall<120) { check(!d.ready,"FNSTSW AX bypassed an older x87 operation"); tick(); }
@@ -87,7 +92,7 @@ struct Bench {
         seed(1,{0x8000000000000000ull,0x3fff});
         seed(3,{0x8000000000000000ull,0x3fff});
         tick(); send(0xdc,0xfb); // FDIV ST(3), ST(0): 1/3 is inexact
-        d.opcode=0xda; d.modrm=0xe9; d.eval();
+        select(0xda,0xe9);
         check(d.busy && d.ready,"independent compare should issue during the divide");
         send(0xda,0xe9); status();
         check(d.status&0x20,"FNSTSW AX missed the older divide's precision flag");
@@ -109,7 +114,7 @@ struct Bench {
         seed(3,{0x8000000000000000ull,0x3fff});
         tick();
         send(0xdc,0xfb); // FDIV ST(3), ST(0)
-        d.opcode=0xdd; d.modrm=0xdb; d.eval();
+        select(0xdd,0xdb);
         check(d.busy && !d.ready,"FSTP clobbered an older destination");
         send(0xdd,0xdb); // FSTP ST(3)
         status();
