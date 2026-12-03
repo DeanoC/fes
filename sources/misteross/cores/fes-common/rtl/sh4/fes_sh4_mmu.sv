@@ -285,8 +285,6 @@ module fes_sh4_mmu (
                         array_active <= array_access;
                         associative <= array_access && write && virtual_addr[26] &&
                                        !virtual_addr[24] && virtual_addr[7];
-                        array_valid <= virtual_addr[26] ? utlb_valid[virtual_addr[13:8]] :
-                                                        itlb_valid[virtual_addr[9:8]];
                         fetch <= instruction;
                         probing <= tag_probe;
                         store <= write;
@@ -296,6 +294,11 @@ module fes_sh4_mmu (
                     end
                 end
                 MATCH: begin
+                    // The array cannot change between acceptance and MATCH.
+                    // Use the registered address instead of fanning out the
+                    // incoming address into a second indexed lookup.
+                    if (array_active)
+                        array_valid <= unified ? utlb_valid[uindex] : itlb_valid[iindex];
                     for (int i = 0; i < 64; i++)
                         umatch[i] <= indexed ? unified && uindex == 6'(i) :
                                      utlb_valid[i] && page_matches(utlb_key[i].vpn, comparison_vpn, utlb_key[i].size,

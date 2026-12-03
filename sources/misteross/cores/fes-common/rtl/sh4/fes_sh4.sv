@@ -1171,6 +1171,20 @@ module fes_sh4 #(
         endcase
     end
 
+    // Sample the selected address before BUS_SEND, independently of fetch
+    // cancellation. Only the sequencer may publish the candidate, and both
+    // a pending request and an unused locked address remain stable.
+    always_ff @(posedge clk) begin
+        if (bus_state == BUS_IDLE && !core_reset && (!mem_lock || sq_request || data_bus_request)) begin
+            if (sq_request)
+                mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
+            else if (data_bus_request)
+                mem_addr <= data_bus_addr;
+            else
+                mem_addr <= fetch_read_addr;
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (core_reset) begin
             bus_state <= BUS_IDLE;
@@ -1181,7 +1195,6 @@ module fes_sh4 #(
                     if (sq_request) begin
                         bus_fetch <= 1'b0;
                         bus_sq <= 1'b1;
-                        mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
                         bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
                         mem_wstrb <= 4'b1111;
                         mem_wdata <= sq_wdata;
@@ -1189,7 +1202,6 @@ module fes_sh4 #(
                     end else if (data_bus_request) begin
                         bus_fetch <= 1'b0;
                         bus_sq <= 1'b0;
-                        mem_addr <= data_bus_addr;
                         if (ic_index_mode && !data_bus_writeback)
                             bus_ic_index <= {data_va25, data_index[11:5]};
                         else
@@ -1203,7 +1215,6 @@ module fes_sh4 #(
                     end else if (fetch_read && fetch_read_ready) begin
                         bus_fetch <= 1'b1;
                         bus_sq <= 1'b0;
-                        mem_addr <= fetch_read_addr;
                         mem_wstrb <= 4'b0;
                         mem_rmask <= 4'b1111;
                         mem_wdata <= 32'b0;
@@ -1250,6 +1261,7 @@ module fes_sh4 #(
             ir <= fetch_instruction;
             a_register <= fetched_a_register;
             a_from_gbr <= fetched_a_from_gbr;
+            offset_from_reg <= (fetch_instruction & 16'hf0ff) inside {16'h0023, 16'h0003};
             casez (fetch_instruction)
                 16'b0000_????_1???_0010, 16'b0100_????_1???_0011: b_from_other_bank <= 1'b1;
                 default: b_from_other_bank <= 1'b0;
@@ -1276,7 +1288,6 @@ module fes_sh4 #(
             b_is_direct <= dec_b_is_direct;
             direct_b <= dec_b;
             direct_offset <= dec_offset;
-            offset_from_reg <= decoded inside {BRAF, BSRF};
             use_mac_a <= 1'b0;
             use_mac_b <= 1'b0;
             size <= dec_size;
