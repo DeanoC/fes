@@ -97,3 +97,24 @@ func TestSessionMissingDirectVideoPartIsActionable(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionROMRequirementIsActionable(t *testing.T) {
+	for _, tc := range []struct {
+		name, message, phase, want string
+	}{
+		{"admission phase", "required ROM must select an exact-size binary for this package and named ROM requirement", "admission", "Select a matching firmware or ROM file for this core package before launch."},
+		{"request phase", "required ROM must select an exact-size binary for this package and named ROM requirement", "request", "Select a matching firmware or ROM file for this core package before launch."},
+		{"unknown target message", "required ROM must select an exact-size binary /private/secret", "admission", "FogCast request is invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			writeSessionError(w, &protocol.APIError{Code: protocol.CodeBadRequest, Message: tc.message, Phase: tc.phase})
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.want) || strings.Contains(w.Body.String(), "/private") {
+				t.Fatalf("status %d body %s", w.Code, w.Body.String())
+			}
+			if tc.name != "unknown target message" && !strings.Contains(w.Body.String(), `"phase":"admission"`) {
+				t.Fatalf("lost admission phase: %s", w.Body.String())
+			}
+		})
+	}
+}

@@ -3736,7 +3736,11 @@ launch. If preparation fails with selected slot cards, launch reports the slot
 expansion as unavailable. If selected video assets are present, it checks
 `ComposePartsArchive` only to classify the failure: a failed check reports the
 video part as unavailable, while a successful check leaves the preparation
-failure classified as a ROM admission error. A ROM-less shell sends
+failure classified as a ROM admission error. `SafeTargetDiagnostic` allowlists
+`romAdmissionMessage` (`CodeBadRequest` with phase `"request"` or
+`"admission"`) and exposes the fixed host-owned wording `"Select a matching
+firmware or ROM file for this core package before launch."` with phase
+`"admission"` through `writeSessionError`. A ROM-less shell sends
 `corepackage.SlotCompositionBundle` (`slot-composition.json`, `package.tar`,
 `slot-N.tar`, `linked.rbf`) through the existing compose route. The target agent
 streams each bounded launch body once into a private file in the core-package
