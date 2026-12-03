@@ -122,10 +122,10 @@ module fes_sh4 #(
     op_t decoded, fetched_fp_op, fp_decoded, op;
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
-    logic [31:0] dec_b, dec_offset, a, b, offset, store_value;
+    logic [31:0] dec_b, dec_offset, a, b, offset;
     logic [31:0] gbr_operand, direct_b, direct_offset;
     logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
-    logic decode_gbr, offset_from_reg, use_mac_a, use_mac_b;
+    logic decode_gbr, offset_from_reg;
     logic b_from_other_bank, dec_b_is_direct, b_is_direct;
     logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
     logic [2:0] align_mask, align_base;
@@ -281,7 +281,7 @@ module fes_sh4 #(
         .clk, .launch(in_stage(stage, MUL_PRODUCTS)), .sum_products(in_stage(stage, MUL_SUM)), .finish(in_stage(stage, MUL_RESULT)),
         .word_operands(ir[15:12] == 4'h2 || (op == MAC && mac_word)),
         .signed_operands(ir[3:0] == 4'hd || ir[3:0] == 4'hf),
-        .lhs(a), .rhs(b), .product
+        .lhs(op == MAC ? mac_a_operand : a), .rhs(op == MAC ? mac_b_operand : b), .product
     );
 
     assign mac_word = size == WORD;
@@ -311,10 +311,9 @@ module fes_sh4 #(
 
     assign n = ir[11:8];
     assign m = ir[7:4];
-    assign a = use_mac_a ? mac_a_operand : decode_gbr ? gbr_operand : gpr_read_data[0];
-    assign b = use_mac_b ? mac_b_operand : store_value;
-    assign offset = use_mac_a ? mac_offset : offset_from_reg ? gpr_read_data[0] : direct_offset;
-    assign store_value = b_is_direct ? direct_b : gpr_read_data[1];
+    assign a = decode_gbr ? gbr_operand : gpr_read_data[0];
+    assign b = b_is_direct ? direct_b : gpr_read_data[1];
+    assign offset = offset_from_reg ? gpr_read_data[0] : direct_offset;
 
     always_comb begin
         case (ir[7:4])
@@ -1306,8 +1305,6 @@ module fes_sh4 #(
             align_base <= decode_align_base;
             align_register <= !dec_pc_relative && !a_from_gbr;
             align_nonregister <= ((dec_pc_relative ? decode_pc_base : gbr[2:0]) & decode_align_mask) == decode_align_base;
-            use_mac_a <= 1'b0;
-            use_mac_b <= 1'b0;
             size <= dec_size;
             pre <= dec_pre;
             post <= dec_post && (dec_sys_load || dec_control_transfer || dec_fp_mem || n != m);
@@ -1325,12 +1322,17 @@ module fes_sh4 #(
             arith_carry <= (decoded inside {SUB, SUBC}) ^ ((decoded inside {ADDC, SUBC}) && t);
             wb_is_arith <= decoded inside {ADD, SUB, ADDC, SUBC};
             wb_is_mova <= decoded == MOVA;
-        end else if (in_stage(stage, MAC_READ)) begin
+        end
+    end
+
+    // Both MAC reads overwrite their own operand before MUL_PRODUCTS.
+    // Ordinary instructions don't consume these candidates. Keep the MAC
+    // selection local to the multiplier and the second base writeback.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, MAC_READ)) begin
             if (mac_second) begin
-                use_mac_b <= 1'b1;
                 mac_b_operand <= wb_value;
             end else begin
-                use_mac_a <= 1'b1;
                 mac_a_operand <= wb_value;
                 mac_offset <= mac_second_addr + (32'd1 << size);
             end
@@ -1397,7 +1399,7 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (in_stage(stage, EXECUTE)) begin
             data_wdata <= fp_mem ? (fp_pair ? fp_source[63:32] : fp_source[31:0]) :
-                          store_value << {effective_addr[1:0], 3'b000};
+                          b << {effective_addr[1:0], 3'b000};
             case (size)
                 BYTE: data_wstrb <= ordinary_store ? 4'b0001 << effective_addr[1:0] : 4'b0;
                 WORD: data_wstrb <= ordinary_store ? 4'b0011 << effective_addr[1:0] : 4'b0;
@@ -1429,9 +1431,9 @@ module fes_sh4 #(
             in_stage(stage, INTEGER_RESULT): wb_common_value <= alu_result;
             in_stage(stage, MAC_HIGH): begin
                 if (n == m)
-                    writeback_base <= offset;
+                    writeback_base <= mac_offset;
                 else
-                    wb_common_value <= offset;
+                    wb_common_value <= mac_offset;
             end
             in_stage(stage, DATA_TRANSLATE): begin
                 if (qacr_register)
