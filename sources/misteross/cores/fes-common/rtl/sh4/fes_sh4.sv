@@ -1505,7 +1505,10 @@ module fes_sh4 #(
             data_index <= mac_second_addr[13:2];
             data_va25 <= mac_second_addr[25];
         end else if (in_stage(stage, FP_SECOND)) begin
-            data_addr <= data_addr + 30'd1;
+            // The first half passed quadword alignment, and address
+            // translation preserves bit 2. Selecting the second word need
+            // not feed a carry or another enable into the upper address.
+            data_addr[2] <= 1'b1;
             data_index[2] <= 1'b1;
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response &&
                      !cache_assoc && !mmu_array && !sq_region) begin
