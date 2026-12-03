@@ -125,6 +125,8 @@ Revision `b5aa2b9d8b` gives `FNSTSW AX` a dedicated low-half EAX write. The seed
 
 Revision `28d8d5a1c3` captures unpaged CPU memory requests at arbitration. The seed-2 fit at 61.438 MHz used 41,912.4 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−3.835 ns** setup and **−2.751 ns** hold, with three failed timing rows and twelve unreviewed Design Assistant rules. The 32-level setup path passes through scalar effective-address generation before memory multiply dispatch. Two attached-clock display and mailbox return paths failed their existing minimum-delay requirements. The restricted Fmax estimate was **49.72 MHz**. The same revision reproduced the FreeCOM, keyboard and mouse diagnostic boundary. [Routed receipt and raw report hashes](measurements/boot-28d8d5a1-bringup-seed2.json)
 
+Revision `4208935c26` restored the RTL bytes from `d6afbe6687`, the best measured seed-2 setup result among these executable-board fits. It retains the original 16-pixel Quake span check and the DMA handshake sampling correction in the AT IRQ test. The restored source passed the P5 simulation suite, all three Quake span targets and Pentium lockstep. The full 61.438 MHz sound-on timedemo uses its own frozen `0ff834ef83` whole-board build. [Quake run and workload checks](../../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
