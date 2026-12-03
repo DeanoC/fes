@@ -65,13 +65,81 @@ module pcp5_uv (
         return {{24{v[7]}}, v};
     endfunction
 
-    function automatic decoded_t decode(input logic [127:0] bytes, input logic accept_operand_prefix);
+    typedef struct packed {
+        logic has_sib, disp8, disp32;
+        logic [2:0] bytes;
+    } address_shape_t;
+
+    function automatic address_shape_t address_shape(input logic [7:0] modrm, sib);
+        address_shape_t shape;
+        logic [1:0] mode;
+        logic [2:0] rm;
+        mode = modrm[7:6];
+        rm = modrm[2:0];
+        shape.has_sib = mode != 3 && rm == 4;
+        shape.disp8 = mode == 1;
+        shape.disp32 = mode == 2 || (mode == 0 && (rm == 5 || (shape.has_sib && sib[2:0] == 5)));
+        // SIB and disp8 each add one byte. Disp32 adds four and is exclusive with disp8.
+        shape.bytes = {shape.disp32,shape.has_sib && shape.disp8,shape.has_sib ^ shape.disp8};
+        return shape;
+    endfunction
+
+    // Length drives V alignment and fetch before the execution fields are ready.
+    // Count the identifying bytes of unsupported scalar side exits here too.
+    function automatic logic [3:0] instruction_length(input logic [31:0] bytes, input logic operand_prefix);
+        logic arithmetic, escaped, repeated, test_group;
+        logic primary_modrm, extended_modrm;
+        logic two_head_bytes, three_head_bytes, moffs, byte_immediate, wide_immediate;
+        logic [7:0] op, second, third, fourth;
+        logic [2:0] head_bytes, address_bytes, immediate_and_prefix, sum_bits, carry_bits;
+        address_shape_t primary_address, extended_address;
+        {fourth,third,second,op} = bytes;
+        arithmetic = op[7:6] == 0 && op[2:0] < 6;
+        escaped = op == 8'h0f;
+        repeated = op inside {8'hf2,8'hf3};
+        test_group = op[7:1] == 7'h7b && second[5:3] == 0;
+
+        primary_modrm = (arithmetic && !op[2]) || op[7:2] == 6'h22 ||
+                        (op inside {8'h8d,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
+                        (op == 8'hff && second[5:3] == 4) || test_group;
+        extended_modrm = escaped && (second inside {8'hb6,8'hb7,8'hbe,8'hbf});
+        primary_address = address_shape(second,third);
+        extended_address = address_shape(third,fourth);
+        address_bytes = primary_modrm ? primary_address.bytes : extended_modrm ? extended_address.bytes : 3'd0;
+
+        moffs = op[7:2] == 6'h28;
+        two_head_bytes = primary_modrm || escaped || repeated ||
+                         (op inside {8'hc2,8'hc0,8'hd0,8'hd2,8'hd3,8'hf6,8'hf7,8'hfe,8'hff});
+        three_head_bytes = op == 8'hc2 || (repeated && second == 8'h66 && !operand_prefix) ||
+                           (escaped && (extended_modrm || second[7:4] == 4'h9 ||
+                            (second inside {8'ha4,8'ha5,8'hac,8'had,8'hba}) || (second & 8'he7) == 8'ha3));
+        // The three-byte forms also set two_head_bytes. MOV moffs has a fixed 32-bit offset.
+        head_bytes = {moffs,two_head_bytes,three_head_bytes || !two_head_bytes};
+
+        byte_immediate = (arithmetic && op[2] && !op[0]) || op[7:4] == 4'h7 || op[7:3] == 5'h16 ||
+                         (op inside {8'h6a,8'hc6,8'hc1,8'h80,8'h83,8'ha8,8'heb}) ||
+                         (test_group && !op[0]);
+        wide_immediate = (arithmetic && op[2] && op[0]) || op[7:3] == 5'h17 ||
+                         (op inside {8'h68,8'he8,8'hc7,8'h81,8'ha9,8'he9}) ||
+                         (test_group && op[0]) || (escaped && second[7:4] == 4'h8);
+        immediate_and_prefix = {wide_immediate && !operand_prefix,
+                                operand_prefix && (byte_immediate || wide_immediate),
+                                byte_immediate ^ operand_prefix};
+        // Reduce three parallel byte counts to one carry-propagating addition.
+        sum_bits = head_bytes ^ address_bytes ^ immediate_and_prefix;
+        carry_bits = (head_bytes & address_bytes) | (head_bytes & immediate_and_prefix) |
+                     (address_bytes & immediate_and_prefix);
+        return {1'b0,sum_bits} + {carry_bits,1'b0};
+    endfunction
+
+    function automatic decoded_t decode(input logic [127:0] bytes, input logic accept_operand_prefix,
+                                         input logic [3:0] length);
         decoded_t d;
         logic [7:0] op, modrm, sib;
         logic [1:0] mode;
         logic [2:0] rm, extension;
         logic has_modrm, dest_rm, read_dst, read_src, operand_prefix;
-        logic [3:0] immediate_bytes, pos, modrm_end;
+        logic [3:0] immediate_bytes, immediate_offset, modrm_end;
         logic [127:0] tail;
         d = '0;
         operand_prefix = accept_operand_prefix && bytes[7:0] == 8'h66;
@@ -82,8 +150,9 @@ module pcp5_uv (
         mode = modrm[7:6];
         extension = modrm[5:3];
         rm = modrm[2:0];
-        d.len = 1;
+        d.len = length;
         modrm_end = 2;
+        immediate_offset = 1;
         d.op = MOV;
         has_modrm = 0;
         dest_rm = 0;
@@ -126,10 +195,7 @@ module pcp5_uv (
                 d.writes_reg = !d.store;
             end else if (op == 8'hc2 || op == 8'hc3) begin
                 d.op = RET_NEAR;
-                if (op == 8'hc2) begin
-                    d.len = 3;
-                    d.imm = {16'd0,bytes[23:8]};
-                end
+                if (op == 8'hc2) d.imm = {16'd0,bytes[23:8]};
             end else begin
                 if (op == 8'he8) d.op = CALL_NEAR;
                 immediate_bytes = op == 8'h6a ? 1 : 4;
@@ -172,7 +238,6 @@ module pcp5_uv (
                     d.writes_reg = 1;
                 end
                 8'hfe,8'hff: begin
-                    d.len = 2;
                     if (extension[2:1] == 0 && mode == 3) begin
                         d.supported = 1;
                         d.op = extension[0] ? DEC : INC;
@@ -230,7 +295,6 @@ module pcp5_uv (
                     d.store = op[1];
                     d.writes_reg = !op[1];
                     d.displacement = bytes[39:8];
-                    d.len = 5;
                     read_src = op[1];  // EAX/AL for the store
                 end
                 8'hc6,8'hc7: begin
@@ -258,7 +322,6 @@ module pcp5_uv (
                         d.imm = 1;
                     end
                 end
-                8'hc0,8'hd0,8'hd2,8'hd3: d.len = 2; // The scalar shift side exit needs ModR/M.
                 8'h80,8'h81,8'h83: begin
                     has_modrm = 1;
                     dest_rm = 1;
@@ -270,7 +333,6 @@ module pcp5_uv (
                     immediate_bytes = op == 8'h81 ? 4 : 1;
                 end
                 8'hf6,8'hf7: begin
-                    d.len = 2;
                     d.byte_size = !op[0];
                     if (extension == 0) begin
                         d.op = TEST_OP;
@@ -287,7 +349,6 @@ module pcp5_uv (
                         read_dst = 1;
                     end
                 end
-                8'hf2,8'hf3: d.len = modrm==8'h66 && !operand_prefix ? 3 : 2;
                 8'h84,8'h85,8'ha8,8'ha9: begin
                     d.op = TEST_OP;
                     d.supported = 1;
@@ -299,15 +360,12 @@ module pcp5_uv (
                     if (!has_modrm) immediate_bytes = d.byte_size ? 1 : 4;
                 end
                 8'h0f: begin
-                    d.len = 2;
-                    if ((modrm inside {8'ha4,8'ha5,8'hac,8'had,8'hba}) || (modrm & 8'he7)==8'ha3)
-                        d.len = 3; // Scalar side exits use the ModR/M to select a supported form.
+                    immediate_offset = 2;
                     d.supported = modrm[7:4] == 4'h8;
                     d.op = JCC;
                     d.cc = modrm[3:0];
                     immediate_bytes = d.supported ? 4 : 0;
                     if (modrm[7:4] == 4'h9) begin
-                        d.len = 3;
                         d.supported = sib[7:6] == 3;
                         d.op = SETCC;
                         d.byte_size = 1;
@@ -340,15 +398,9 @@ module pcp5_uv (
         end
 
         if (has_modrm) begin
-            logic has_sib, displacement_byte, displacement_dword;
-            logic [2:0] address_bytes;
-            has_sib = mode != 3 && rm == 4;
-            displacement_byte = mode == 1;
-            displacement_dword = mode == 2 || (mode == 0 && (rm == 5 || (has_sib && sib[2:0] == 5)));
-            // SIB and disp8 each add one byte. Disp32 adds four and is
-            // mutually exclusive with disp8, so it is an independent bit.
-            address_bytes = {displacement_dword, has_sib && displacement_byte, has_sib ^ displacement_byte};
-            d.len = modrm_end + {1'b0,address_bytes};
+            address_shape_t shape;
+            shape = address_shape(modrm,sib);
+            immediate_offset = modrm_end + {1'b0,shape.bytes};
             d.dst = dest_rm ? rm : extension;
             d.src = dest_rm ? extension : rm;
             if (mode != 3) begin
@@ -356,18 +408,17 @@ module pcp5_uv (
                 d.memory_left = dest_rm;
                 d.base_used = !(mode == 0 && rm == 5);
                 d.base = rm;
-                if (has_sib) begin
+                if (shape.has_sib) begin
                     d.scale = sib[7:6];
                     d.index = sib[5:3];
                     d.index_used = d.index != 4;
                     d.base = sib[2:0];
                     d.base_used = !(mode == 0 && d.base == 5);
                 end
-                pos = modrm_end + 4'(has_sib);
-                tail = bytes >> {pos,3'b000};
-                if (displacement_byte) begin
+                tail = bytes >> {(modrm_end + 4'(shape.has_sib)),3'b000};
+                if (shape.disp8) begin
                     d.displacement = sx8(tail[7:0]);
-                end else if (displacement_dword) begin
+                end else if (shape.disp32) begin
                     d.displacement = tail[31:0];
                 end
                 // The r/m read uses memory rather than a GPR.
@@ -387,12 +438,10 @@ module pcp5_uv (
         end
         if (immediate_bytes != 0) begin
             d.immediate = 1;
-            tail = bytes >> {d.len,3'b000};
+            tail = bytes >> {immediate_offset,3'b000};
             d.imm = immediate_bytes == 1 ? sx8(tail[7:0]) :
                     immediate_bytes == 2 ? {16'd0,tail[15:0]} : tail[31:0];
-            d.len = d.len + immediate_bytes;
         end
-        if (operand_prefix) d.len = d.len + 1'b1;
         if (read_dst) d.reads |= mask(reg_id(d.dst, d.byte_size));
         if (read_src) d.reads |= mask(reg_id(d.src, d.byte_size || d.byte_src));
         if (d.base_used) d.reads |= mask(d.base);
@@ -532,9 +581,14 @@ module pcp5_uv (
     logic [2:0] ud, vd;
     logic [31:0] vpc, nextpc, u_store_addr;
     logic patches_v, stack_limit;
+    // Select four length bits after predecode. The prefix need not select the
+    // entire byte window before U can tell V where its instruction starts.
+    wire [3:0] u_length = insn_bytes[7:0] == 8'h66 ? instruction_length(insn_bytes[39:8],1'b1) :
+                          instruction_length(insn_bytes[31:0],1'b0);
+    wire [127:0] v_bytes = insn_bytes >> {u_length,3'b000};
     always_comb begin
-        u = decode(insn_bytes, 1'b1);
-        v = decode(insn_bytes >> {u.len,3'b000}, 1'b0);
+        u = decode(insn_bytes,1'b1,u_length);
+        v = decode(v_bytes,1'b0,instruction_length(v_bytes[31:0],1'b0));
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);
         vpc = pc + {28'b0,u.len};
