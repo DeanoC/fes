@@ -87,8 +87,10 @@ module fes_holly_texture (
     logic first_quad;
     logic [3:1][3:0] first_offsets;
     logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
-    logic [31:0] row_face, vertical_face, blend_face;
-    logic [23:0] row_offset, vertical_offset, blend_offset, shade_offset;
+    logic [31:0] blend_face;
+    logic [23:0] blend_offset, shade_offset;
+    logic [55:0] filter_metadata [4];
+    logic [1:0] metadata_write, metadata_read;
     logic [31:0] vertical_row0, vertical_row1;
     logic [5:0] vertical_fraction, vertical_inverse;
     wire output_ready = !output_pending || color_ready;
@@ -538,30 +540,37 @@ module fes_holly_texture (
             vertical_valid <= 0;
             blend_valid <= 0;
             bilinear_shade_valid <= 0;
+            metadata_write <= 0;
+            metadata_read <= 0;
         end else begin
             if (row_ready) row_valid <= launch_vertical;
             if (vertical_ready) vertical_valid <= row_valid;
             if (blend_ready) blend_valid <= vertical_valid;
             if (shade_ready) bilinear_shade_valid <= blend_valid;
+            if (launch_vertical) metadata_write <= metadata_write + 1'b1;
+            if (advance_blend) metadata_read <= metadata_read + 1'b1;
         end
         if (launch_vertical) begin
-            row_face <= face;
-            row_offset <= sample_offset;
             vertical_fraction <= {1'b0, fraction_v};
             vertical_inverse <= 6'd32 - {1'b0, fraction_v};
             vertical_row0 <= row0;
             for (int i = 0; i < 4; ++i) vertical_row1[8*i+:8] <= filtered_lane[i];
         end
-        if (advance_vertical) begin
-            vertical_face <= row_face;
-            vertical_offset <= row_offset;
-        end
-        if (advance_blend) begin
-            blend_face <= vertical_face;
-            blend_offset <= vertical_offset;
-        end
         if (advance_shade) shade_offset <= blend_offset;
     end
+
+    // At most the row and multiply stages have unread shade metadata.
+    // Buffer the values rather than copying them through those stages.
+    always_ff @(posedge clk) begin
+        if (launch_vertical) filter_metadata[metadata_write] <= {face, sample_offset};
+        if (advance_blend) {blend_face, blend_offset} <= filter_metadata[metadata_read];
+    end
+`ifdef VERILATOR
+    // Verify that the metadata reads and writes have the same ordering
+    // and occupancy as the two filter stages they bypass.
+    assert property (@(posedge clk) disable iff (reset)
+        metadata_write - metadata_read == 2'(row_valid) + 2'(vertical_valid));
+`endif
 
     for (genvar i = 0; i < 4; ++i) begin : channels
         logic [13:0] filter_sum_with_fraction, vertical_sum;
