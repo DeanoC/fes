@@ -2341,6 +2341,10 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(self.jobs.resolve_vendor_need(
             None, ["python3", "boards/de25nano/producers/build_menu_package.py"]), "de25")
 
+    def test_de25_board_control_prototype_declares_vendor_archive(self):
+        command = ["python3", "prototypes/de25_board_control/build.py"]
+        self.assertEqual(self.jobs.resolve_vendor_need(None, command), "de25")
+
     def test_machine_package_wrappers_declare_the_vendor_zip(self):
         """Every producer that hands off to build_machine_package declares the zip.
 
@@ -2352,7 +2356,9 @@ class JobsTests(unittest.TestCase):
         delegation = re.compile(
             r"(?m)^from boards\.de25nano\.producers\.build_machine_package import\b"
             r"|^from boards\.de25nano\.producers import [^\n]*\bbuild_machine_package\b"
-            r"|^import boards\.de25nano\.producers\.build_machine_package\b")
+            r"|^import boards\.de25nano\.producers\.build_machine_package\b"
+            r"|^from \.build_machine_package import\b"
+            r"|^from \. import [^\n]*\bbuild_machine_package\b")
         found = []
         for path in sorted(producers.glob("*.py")):
             if path.name == "build_machine_package.py":
