@@ -1139,6 +1139,15 @@ func TestQueuedOwnerLossPrecedesMissingKeyResult(t *testing.T) {
 }
 
 func TestQueuedPairSignalsBeforePairResultStillReconnects(t *testing.T) {
+	testQueuedPairDisconnectReconnects(t, nil)
+}
+
+func TestConnectErrorWithQueuedDisconnectStartsReconnect(t *testing.T) {
+	testQueuedPairDisconnectReconnects(t, &dbusError{Name: "org.bluez.Error.Failed", Message: "connection failed"})
+}
+
+func testQueuedPairDisconnectReconnects(t *testing.T, connectErr error) {
+	t.Helper()
 	client, server := net.Pipe()
 	defer client.Close()
 	defer server.Close()
@@ -1203,7 +1212,7 @@ func TestQueuedPairSignalsBeforePairResultStillReconnects(t *testing.T) {
 		{Path: gamepadPath, Member: "PropertiesChanged", Body: devicePropsBody(propBool("Connected", false))},
 	}
 
-	if err := a.handlePairResult(ctx, pairResult{dev: pad, owner: ":1.1", generation: 2}); err != nil {
+	if err := a.handlePairResult(ctx, pairResult{dev: pad, owner: ":1.1", generation: 2, connectErr: connectErr}); err != nil {
 		t.Fatal(err)
 	}
 

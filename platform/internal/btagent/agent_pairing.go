@@ -155,6 +155,9 @@ func (a *agent) finishPair(ctx context.Context, result pairResult) {
 		a.devices[dev.Path] = dev
 		a.publishSnapshot()
 		a.logf("connect:"+dev.Path, "bluetooth: connect %s: %v", dev.Path, result.connectErr)
+		if disconnected && !dev.Connected {
+			a.act(ctx, dev)
+		}
 		return
 	}
 	if !disconnected {
