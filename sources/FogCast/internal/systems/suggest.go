@@ -39,6 +39,19 @@ var extraFolderAliases = map[protocol.System][]string{
 	"saturn":                       {"Saturn"},
 	"psx":                          {"PSX", "PlayStation"},
 	"arcade":                       {"Arcade", "_Arcade"},
+	"zx81":                         {"ZX81", "ZX80", "TS1000", "TS1500", "Sinclair ZX81"},
+	"spectrum":                     {"Spectrum", "ZXSpectrum", "ZX Spectrum", "ZX-Spectrum"},
+	"atari-st":                     {"AtariST", "Atari ST", "ST"},
+	"c64":                          {"C64", "Commodore 64", "Commodore64"},
+	"pcxt":                         {"PCXT", "PC-XT", "PC XT", "DOS", "AO486"},
+}
+
+var defaultComputerFamilies = []protocol.System{"zx81", "spectrum", "atari-st", "c64", "pcxt"}
+
+// ComputerFamilies returns the ordered default computer-family system IDs for
+// games-folder suggestions.
+func ComputerFamilies() []protocol.System {
+	return append([]protocol.System(nil), defaultComputerFamilies...)
 }
 
 // SuggestedFolders returns deduplicated folder names (case-insensitively)
