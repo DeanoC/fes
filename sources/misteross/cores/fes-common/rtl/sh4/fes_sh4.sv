@@ -65,7 +65,7 @@ module fes_sh4 #(
     function automatic logic in_stage(input stage_bits_t current, input stage_t value);
         return ONE_HOT_STAGE ? current[int'(value)] : current == stage_bits_t'(value);
     endfunction
-    logic [23:0] gpr_latest_base;
+    (* ramstyle = "logic" *) logic [31:0] gpr_storage [0:23];
     logic gpr_write_base, gpr_write_dst;
     logic [4:0] gpr_read_index [0:1];
     logic [31:0] gpr_read_data [0:1];
@@ -213,57 +213,31 @@ module fes_sh4 #(
     // operand. Only the instruction class is known ahead of DECODE. Use the
     // current SR bank after any preceding instruction has retired.
     assign gpr_read_index[1] = gpr_index({m[3] && !b_from_other_bank, m[2:0]}, bank_one ^ b_from_other_bank);
+    assign r0_low = gpr_storage[0];
+    assign r0_high = gpr_storage[16];
+    assign r15 = gpr_storage[15];
     assign r0_active = bank_one ? r0_high : r0_low;
 
-    // Load/MAC can write the base and destination on the same COMMIT edge.
-    // Keep each writer in single-write memories, and select the most recent
-    // writer per physical register. Destination retains its overlap priority.
-    for (genvar r = 0; r < 24; ++r) begin : register_owner
+    // Both COMMIT writers can update different physical registers together.
+    // Destination wins when they overlap. Keep the two operand read edges
+    // unchanged and use the local fabric for the banked data path.
+    for (genvar r = 0; r < 24; ++r) begin : register_write
         always_ff @(posedge clk) begin
             if (gpr_write_dst && dst_index == 5'(r))
-                gpr_latest_base[r] <= 1'b0;
+                gpr_storage[r] <= wb_value;
             else if (gpr_write_base && base_index == 5'(r))
-                gpr_latest_base[r] <= 1'b1;
+                gpr_storage[r] <= writeback_base;
         end
     end
     for (genvar port = 0; port < 2; ++port) begin : register_read
-        // The DECODE edge reads RAM in parallel with literal capture. The
-        // read index and owner stay fixed during execute. A COMMIT write
-        // can affect the unused read output, but the next DECODE refreshes
-        // it before any operand is consumed.
-        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] from_base [0:23];
-        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] from_dst [0:23];
-        logic [31:0] base_q, dst_q;
-        logic latest_base_q;
+        // Read in three small banks. DECODE refreshes both operand outputs
+        // before any consumer, including after a retiring write or RB change.
         wire [4:0] read_index = gpr_read_index[port];
-        always_ff @(posedge clk) begin
-            if (gpr_write_base) from_base[base_index] <= writeback_base;
-            if (gpr_write_dst) from_dst[dst_index] <= wb_value;
-            base_q <= from_base[read_index];
-            dst_q <= from_dst[read_index];
-            latest_base_q <= gpr_latest_base[read_index];
-        end
-        assign gpr_read_data[port] = latest_base_q ? base_q : dst_q;
-    end
-
-    // These fixed-address reads avoid extra array ports for R0 and SGR.
-    always_ff @(posedge clk) begin
-        if (gpr_write_base) begin
-            case (base_index)
-                0: r0_low <= writeback_base;
-                16: r0_high <= writeback_base;
-                15: r15 <= writeback_base;
-                default: ;
-            endcase
-        end
-        if (gpr_write_dst) begin
-            case (dst_index)
-                0: r0_low <= wb_value;
-                16: r0_high <= wb_value;
-                15: r15 <= wb_value;
-                default: ;
-            endcase
-        end
+        wire [31:0] low = gpr_storage[{2'b00, read_index[2:0]}];
+        wire [31:0] shared = gpr_storage[{2'b01, read_index[2:0]}];
+        wire [31:0] opposite = gpr_storage[{2'b10, read_index[2:0]}];
+        always_ff @(posedge clk)
+            gpr_read_data[port] <= read_index[4] ? opposite : read_index[3] ? shared : low;
     end
 
     // Simulation view for the architectural comparison and debug probes.
@@ -271,10 +245,6 @@ module fes_sh4 #(
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0] gpr [0:15];
     /* verilator lint_on UNUSEDSIGNAL */
-    logic [31:0] gpr_storage [0:23];
-    for (genvar r = 0; r < 24; ++r) begin : physical_view
-        assign gpr_storage[r] = gpr_latest_base[r] ? register_read[0].from_base[r] : register_read[0].from_dst[r];
-    end
     for (genvar r = 0; r < 16; ++r) begin : active_view
         assign gpr[r] = gpr_storage[gpr_index(4'(r), bank_one)];
     end
