@@ -47,7 +47,7 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 # own reported crossings against the constraints and bases below.
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '87c3eebf2a8c3f69abe29f936cd75c340afe71ab1c139c4028b90efd579a13ef',
-    'cores/fes-pc386/rtl/pc386_at_core.sv': '89936acfa200bbf2422aa929f28cb862be198f099c3a34e034417420f87277e1',
+    'cores/fes-pc386/rtl/pc386_at_core.sv': '8a435a9ae29614a5ffa1a4b58b714006f28b1b7e1b333ce5c8b673131d76c35a',
     'cores/fes-pc386/rtl/pc386_presenter.sv': 'aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3',
     'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'e7600d87e8fb8fa024dbec60ad64f59f910b3ccd096228aa00fc9839a819bf1a',
     'cores/fes-pc386/rtl/pc386_snapshot.sv': '795254ffa671badf5c158abdc4b660461ad239683030546f4c5a9fd7bc5237c4',

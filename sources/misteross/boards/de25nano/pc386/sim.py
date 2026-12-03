@@ -34,7 +34,7 @@ i486dx = importlib.import_module('i486dx.derive')
 MODELS = ('486sx', '486dx')
 
 COMMON_GUARD = ROOT / 'cores/fes-common/rtl/fes_hps_ddr_guard.v'
-DE25_RTL = (HERE / 'pc386_dma2_registers.sv', HERE / 'fes_de25_hps_window.v', HERE / 'fes_de25_window_arbiter.v', HERE / 'fes_de25_window_unpack.v',
+DE25_RTL = (HERE / 'fes_de25_hps_window.v', HERE / 'fes_de25_window_arbiter.v', HERE / 'fes_de25_window_unpack.v',
             HERE / 'fes_de25_pc386_standard.v', HERE / 'sim/pc386_de25_sim.sv')
 
 
@@ -44,8 +44,7 @@ def derived_sources(output: Path, model: str = MODELS[0]) -> dict[Path, Path]:
     output.mkdir(parents=True, exist_ok=True)
     rtl = ROOT / 'cores/fes-pc386/rtl'
     result = {}
-    for name, step in (('pc386_machine.sv', derive.retarget_machine), ('pc386_system.sv', derive.retarget_system),
-                       ('pc386_at_core.sv', derive.retarget_at_core)):
+    for name, step in (('pc386_machine.sv', derive.retarget_machine), ('pc386_system.sv', derive.retarget_system)):
         data, _ = step((rtl / name).read_bytes())
         if model == '486dx' and name == 'pc386_system.sv':
             data, _ = derive.retarget_system_cpu(data)

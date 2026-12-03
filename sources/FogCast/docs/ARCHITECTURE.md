@@ -3736,7 +3736,11 @@ launch. If preparation fails with selected slot cards, launch reports the slot
 expansion as unavailable. If selected video assets are present, it checks
 `ComposePartsArchive` only to classify the failure: a failed check reports the
 video part as unavailable, while a successful check leaves the preparation
-failure classified as a ROM admission error. A ROM-less shell sends
+failure classified as a ROM admission error. `SafeTargetDiagnostic` allowlists
+`romAdmissionMessage` (`CodeBadRequest` with phase `"request"` or
+`"admission"`) and exposes the fixed host-owned wording `"Select a matching
+firmware or ROM file for this core package before launch."` with phase
+`"admission"` through `writeSessionError`. A ROM-less shell sends
 `corepackage.SlotCompositionBundle` (`slot-composition.json`, `package.tar`,
 `slot-N.tar`, `linked.rbf`) through the existing compose route. The target agent
 streams each bounded launch body once into a private file in the core-package
@@ -4224,10 +4228,10 @@ uses the explicit stream transport. The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
-8192..1048576 bytes for PC Engine HuCards, and exactly 32768 bytes for the
-volatile Game Boy Advance diagnostic. Game Boy,
-SNES, NES, and PC Engine library launches bind the ROM digest and game ID
-for persistent cartridge or console backup memory.
+8192..1048576 bytes for PC Engine HuCards. Game Boy Advance streams accept
+an unbound 32 KiB diagnostic or an 8 MiB library cartridge with SRAM.
+Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
+the ROM digest and game ID for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
 CLI and its host development endpoint retain their original 16 KiB limit.
@@ -5264,6 +5268,22 @@ and prompting in `example.catalog` (`Get More`) when a newly installed core tran
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
+### Computer-family games folders, unrecognised scan counts, and async scan
+`internal/systems` registers the five computer families (`zx81`, `spectrum`,
+`atari-st`, `c64`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
+`FolderAlias: ""`) with canonical MiSTer/FES aliases in `extraFolderAliases` and
+`systems.ComputerFamilies`. `catalog.Scanner.ScanWithProgress` streams
+`ScanProgress` events during root traversal without holding SQLite write locks,
+and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
+files whose extensions match neither `.zip`, the configured system's extensions,
+nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
+exposes `StartLibraryScan`, `LibraryScanStatus` (canceling any active async scan
+on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
+endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
+`GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
+from the paired-launcher allowlist) and typed `hostclient` wrappers
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`).
+
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
 with installed `.toml`/`.json` theme packs in `themes_dir`, exposed in Tenfoot
@@ -5300,3 +5320,13 @@ The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute outp
 `POST /api/v1/session/recording` accepts `{"action":"start"}`, `{"action":"status"}`, and `{"action":"stop","capture_id":"…"}`. Use the same session, target, optional target ID, package and generation headers as the session display endpoint. Status can also bind a capture ID. The paired listener requires its existing launcher bearer and matching target ID. Stop may return while the host is still receiving or encoding. Poll status until it reports `complete` with a filename or `failed` with an error.
 
 The host creates a private IPv4 LAN listener, verifies the kit's address and a single-use random ticket, and buffers up to 256 MiB between the socket and a temporary capture file. The reader limits capture to 30 minutes. A successful target receipt and a complete FVC2 stream with PCM, a matching count footer, per-frame CRCs, and exact source cadence are required before the host atomically publishes the lossless MKV. Temporary data lives under the configured directory and is removed after each attempt. An abrupt host process exit can leave a hidden temporary directory.
+
+Use the capture ID to correlate the host's structured `native recording spool`
+log with the reader's `pc386-capture-v1` supervisor profile on the kit. The
+host measures authenticated socket reads, file writes and buffer waits and
+logs the totals, longest intervals and queue peaks at the end of the transfer.
+The reader profile covers source acquisition and transmission, including queue
+pressure and a fixed terminal failure reason. The host can report recognized
+target failures through recording status. The capture ticket stays out of the
+logs. These diagnostics do not change the stream, the recording checks or the
+FPGA HDMI path.

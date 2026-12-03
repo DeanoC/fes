@@ -1272,7 +1272,7 @@ Capabilities NativeHardware::capabilities() const
 					// The streaming ABI advertises its transport minimum.
 					// The cartridge size is enforced when loading the payload.
 					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-					result.media_stream.max_bytes = gba ? kGbaDiagnosticBytes : (pce || megacd) ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
+					result.media_stream.max_bytes = gba ? kGbaRetailRomBytes : (pce || megacd) ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
 						(sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
@@ -1494,8 +1494,9 @@ Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint
 Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 	const MediaDataQuery& binding)
 {
-	if (!disk_window_ || !binding.game_id.empty() || size != kGbaDiagnosticBytes)
-		return {ErrorCode::invalid_request, "GBA requires an unbound 32 KiB diagnostic", "request"};
+	const bool battery = !binding.game_id.empty();
+	if (!disk_window_ || size != (battery ? kGbaRetailRomBytes : kGbaDiagnosticBytes))
+		return {ErrorCode::invalid_request, "GBA requires an unbound diagnostic or a bound 8 MiB cartridge", "request"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	ComputerMediaSnapshot snapshot;
 	auto error = snapshot.Prepare(path, size, size, clock_, deadline);
@@ -1505,20 +1506,40 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 	if (!error.ok()) return WithPhase(error, "request");
 	auto* driver = dynamic_cast<MisterCartridgeDriver*>(active_driver_);
 	if (!driver) return {ErrorCode::unsupported_interface, "GBA driver is unavailable", "request"};
+
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	if (battery) {
+		Sha256 digest;
+		digest.Update(bytes.data(), bytes.size());
+		if (Sha256Hex(digest.Final()) != binding.base_media_id)
+			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		const MediaDataIdentity id{active_package_->info().descriptor.core.id, binding.game_id, binding.base_media_id, 0};
+		error = MediaDataFile::Open(binding.data_root, id, &file);
+		if (error.ok()) error = file->Read(&record);
+		if (error.ok()) error = file->CheckWritable();
+		if (!error.ok()) return error;
+		if (record.revision == "absent") record.bytes.assign(kGbaBackupBytes, 0xff);
+	}
+
 	// The stock core's FS slot reads the HPS DDR at 0x300c0000.
-	// The MENU grant has been revoked by core activation. The short GBA
-	// grant is written back and revoked before the FPGA sees file end.
+	// Revoke the grant to write back the CPU caches before file end.
 	constexpr std::uint32_t rom_offset = 0x000c0000;
-	constexpr auto grant_bytes = kGbaDiagnosticBytes + 4096;
-	static_assert(rom_offset + grant_bytes <= generated::FesApplicationHpsDdrWindowBytes,
+	constexpr std::size_t padding = 4096;
+	static_assert(rom_offset + kGbaRetailRomBytes + padding <= generated::FesApplicationHpsDdrWindowBytes,
 		"GBA ROM must fit the reserved DDR window");
-	return driver->LoadGba(bytes, [&] {
-		return disk_window_->Access(rom_offset, grant_bytes, [&](unsigned char* memory) -> Error {
+	error = driver->LoadGba(bytes, [&] {
+		return disk_window_->Access(rom_offset, bytes.size() + padding, [&](unsigned char* memory) -> Error {
 			std::copy(bytes.begin(), bytes.end(), memory);
-			std::fill_n(memory + bytes.size(), grant_bytes - bytes.size(), 0);
+			std::fill_n(memory + bytes.size(), padding, 0);
 			return {};
 		});
-	}, deadline);
+	}, battery ? &record.bytes : nullptr, deadline);
+	if (error.ok() && file) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
+	}
+	return error;
 }
 
 Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, const MediaDataQuery& binding)

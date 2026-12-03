@@ -710,10 +710,18 @@ The four operations are `native_capture_start`, `native_capture_status`,
 `port` and `ticket`. The capture ID, package ID and ticket are 64 lowercase hexadecimal digits.
 The 32-digit runtime instance comes from the existing local status.
 Successful operations add `capture_id` and `capture_state` to the standard
-reply. A failed worker includes a `capture_error` string. A graceful stop may
-initially report `running` while queued records drain. Poll the same capture
-until it reports `complete` or `failed`. Only a clean worker exit reports
-`complete`. The host verifies the stream before publishing the encoded file.
+reply. A failed worker includes a `capture_error` string. Managed reader
+exits distinguish video publication, integrity and geometry failures, PCM
+continuity, video or audio queue overflow, and transport connection, send or
+timeout failures. The reader writes a single terminal `pc386-capture-v1`
+profile to the runtime supervisor log with the capture ID, acquisition and
+transmission counters, and stage timing. TCP profiles distinguish writes from
+waiting for a writable socket and report sender CPU time, retransmissions, and
+the socket's window and send-buffer pressure. The record carries no connection
+ticket. A graceful stop may initially report `running` while queued records
+drain. Poll the same capture until it reports `complete` or `failed`. Only a
+clean worker exit reports `complete`. The host verifies the stream before
+publishing the encoded file.
 
 The lifecycle mutex binds worker creation to the current generation. Explicit
 abort, generation retirement, hardware fault recovery and runtime shutdown
@@ -1626,10 +1634,15 @@ core.
 ### DE10-Nano MiSTer Game Boy Advance
 
 The experimental `mister-gba-v1` profile admits the pinned upstream
-`GBA_20260530.rbf` and an unbound 32 KiB diagnostic with a valid GBA header
-checksum. The stock core's cartridge slot reads from the reserved HPS DDR
+`GBA_20260530.rbf`, unbound 32 KiB diagnostics, and 8 MiB library cartridges
+with an SRAM signature and a valid GBA header checksum. The stock core's cartridge slot reads from the reserved HPS DDR
 window at physical address `0x300c0000`. After MENU is retired, the runtime
 stages the exact ROM with a short window grant and revokes it to write back
 the CPU caches. Only then does the driver end the file transfer and release
 reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
-Cartridge saves, external BIOS and retail ROM sizes are outside this trial.
+A bound SRAM cartridge checks the ROM digest and restores its 32 KiB save
+through the stock virtual SD commands while reset is held. The core asks
+for its entire 257-sector restore range, so the runtime pads the transfer
+with erased bytes beyond SRAM. Stop publishes the 64 SRAM sectors under
+the same game and ROM identity before replacing the core with MENU.
+External BIOS, Flash, EEPROM and RTC cartridges remain outside this profile.

@@ -476,7 +476,8 @@ array_offset:
 .p:     add hl,de
         djnz .p
         call unpack_fa
-        call fa_to_long
+        ld hl,FA
+        call ptr_to_long
         jr c,subscript_error
         and a
         jr nz,subscript_error

@@ -635,28 +635,44 @@ fp_int: call stk_dup
 
 ; Pop the top item as a rounded 32-bit magnitude in DE:HL (D high).
 ; A = sign (0x80 negative). Carry if the magnitude is 2^32 or more.
+; The item is unpacked in the free memory above STKEND, not in FA: USR
+; converts its address this way, and MEMBOT may hold a program's code.
 fp_to_long:
-        call stk_pop_fa
-fa_to_long:
-        ld a,(FA+1)
+        ld hl,(STKEND)          ; the free bytes after the item
+        push hl
+        call stk_drop           ; HL -> the item, now free too
+        pop de
+        push de
+        call fp_unpack
+        pop hl
+; HL -> an unpacked number (sign, exponent, mantissa, guard); it is used up.
+ptr_to_long:
+        ld c,(hl)               ; the sign
+        inc hl
+        ld a,(hl)
         cp 128
         jr c,.zero
         cp 161
         ccf
         ret c
+        inc hl
+        push bc
         ld b,a
         ld a,160
         sub b
-        ld hl,FA+2
-        call shr5
-        ld hl,(FA+2)
-        ld e,h
-        ld d,l
-        ld hl,(FA+4)
-        ld a,h
-        ld h,l
-        ld l,a
-        ld a,(FA+6)
+        call shr5               ; HL kept
+        ld d,(hl)
+        inc hl
+        ld e,(hl)
+        inc hl
+        ld b,(hl)
+        inc hl
+        ld c,(hl)
+        inc hl
+        ld a,(hl)               ; the guard byte rounds
+        ld h,b
+        ld l,c
+        pop bc
         rla
         jr nc,.sign
         inc hl
@@ -668,13 +684,14 @@ fa_to_long:
         or e
         scf
         ret z
-.sign:  ld a,(FA)
+.sign:  ld a,c
         and a
         ret
-.zero:  ld de,0
-        ld h,d
-        ld l,e
-        xor a
+.zero:  xor a
+        ld d,a
+        ld e,a
+        ld h,a
+        ld l,a
         ret
 
 ; Pop the top item as BC. A = sign; carry if the magnitude exceeds 65535.

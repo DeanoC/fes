@@ -2153,6 +2153,70 @@ class JobsTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.jobs.resolve_pushed("HEAD")
 
+    def test_pick_keeps_local_first_and_spills_to_configured_burst_host(self):
+        gib = 1024 ** 2
+        probed = []
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 1, "available_kib": 15 * gib},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib},
+        }
+
+        def fake_probe(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(table[host])
+
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro")
+        self.assertEqual(host, "chip-30x0-ai-dev")
+        self.assertTrue(ready)
+        self.assertNotIn("fes-gcp-burst", probed, "burst host must not be probed while a local slot is free")
+
+        probed.clear()
+        table["chip-30x0-ai-dev"]["free"] = 0
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro")
+        self.assertEqual(host, "fes-gcp-burst")
+        self.assertTrue(ready)
+
+        probed.clear()
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro", allow_burst=False)
+        self.assertEqual(host, "powerboat")
+        self.assertFalse(ready)
+        self.assertNotIn("fes-gcp-burst", probed)
+
+    def test_remote_wakes_burst_host_when_local_hosts_are_full(self):
+        gib = 1024 ** 2
+        awake = {"flag": False}
+
+        def fake_probe(host, _edition, timeout=60):
+            if host in ("powerboat", "chip-30x0-ai-dev"):
+                return {"host": host, "free": 0, "available_kib": 30 * gib, "home": "/home/u"}
+            if awake["flag"]:
+                return {"host": host, "free": 2, "available_kib": 54 * gib, "home": "/home/u"}
+            return {"host": host, "error": "probe failed: offline"}
+
+        def fake_wake(host, deadline):
+            awake["flag"] = True
+            return True
+
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "_wake_burst_host", side_effect=fake_wake) as woke, \
+                mock.patch.object(self.jobs, "REPROBE_SECONDS", 0), \
+                mock.patch.object(self.jobs, "resolve_pushed", return_value="e" * 40), \
+                mock.patch.object(self.jobs, "local_host", return_value="powerboat"), \
+                mock.patch.object(self.jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                mock.patch.object(self.jobs, "_dispatch", side_effect=lambda target, script="": fake_dispatch(0)) as launched:
+            code = self.jobs.remote("pro", "auto", "HEAD", "", ["true"])
+        self.assertEqual(code, 0)
+        woke.assert_called_once()
+        self.assertIn("fes-gcp-burst", launched.call_args.args[0])
+
 
 class PoolTests(unittest.TestCase):
     def test_every_committed_quartus_lock_names_a_licensed_digest(self):
@@ -2178,6 +2242,10 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(qt.LEASE_POOLS["chip-30x0-ai-dev"]["lite"][-1], "/tmp/lander-quartus-3090.lock")
         self.assertEqual(qt.LEASE_POOLS["powerboat"]["pro"][-1], "/tmp/lander-quartus-powerboat-pro.lock")
         self.assertEqual(qt.LEASE_POOLS["powerboat"]["lite"][-1], "/tmp/lander-quartus-lite.lock")
+
+    def test_burst_host_is_protected_by_ssh_audit_hook(self):
+        with self.assertRaises(qt.QuartusLeaseError):
+            qt._check_remote_quartus(["ssh", "fes-gcp-burst", "/data/altera_pro/26.3/quartus/bin/quartus_fit", "top"])
 
 
 if __name__ == "__main__":
