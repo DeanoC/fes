@@ -618,6 +618,42 @@ module fes_sh4 #(
         if (in_stage(stage, FP_ADDEND))
             fp_addend <= fp_read_value[31:0];
     end
+    // The sequencer still checks exceptions and authorizes retirement.
+    // The result latch only needs to know which producer has supplied a value.
+    always_ff @(posedge clk) begin
+        unique case (1'b1)
+            in_stage(stage, FP_WAIT): begin
+                if (op == FLOAT_TRIG && fp_trig_done)
+                    fp_result <= fp_trig_value;
+                else if (op == FLOAT_ARITH && fp_arith_done)
+                    fp_result <= fp_arith_value;
+            end
+            in_stage(stage, FP_RESULT): begin
+                fp_result <= fp_source;
+                if (ir[3:0] == 4'hd) begin
+                    case (ir[7:4])
+                        0: fp_result[31:0] <= fpul;
+                        4: if (fp_pair) fp_result[63] <= !fp_source[63];
+                           else fp_result[31] <= !fp_source[31];
+                        5: if (fp_pair) fp_result[63] <= 1'b0;
+                           else fp_result[31] <= 1'b0;
+                        8: fp_result[31:0] <= 32'b0;
+                        9: fp_result[31:0] <= 32'h3f80_0000;
+                        default: ;
+                    endcase
+                end
+            end
+            in_stage(stage, DATA_WAIT): if (op == LOAD && fp_mem && !ubc_selected &&
+                                               (ic_array ? ic_array_complete : data_complete)) begin
+                // The lower address holds the even register of an FMOV pair.
+                if (fp_pair && !fp_second)
+                    fp_result[63:32] <= load_value;
+                else
+                    fp_result[31:0] <= load_value;
+            end
+            default: ;
+        endcase
+    end
     assign fp_vector_matrix = ir[4];
     assign fp_causes = op == FLOAT_TRIG ? 6'b1 :
                        op == FLOAT_VECTOR ? fp_vector_causes : fp_scalar_causes;
@@ -1374,11 +1410,9 @@ module fes_sh4 #(
                         end
                     end else if (op == FLOAT_TRIG) begin
                         if (fp_trig_done) begin
-                            fp_result <= fp_trig_value;
                             stage <= stage_code(FP_CHECK);
                         end
                     end else if (fp_arith_done) begin
-                        fp_result <= fp_arith_value;
                         stage <= stage_code(FP_CHECK);
                     end
                 end
@@ -1398,22 +1432,7 @@ module fes_sh4 #(
                     if (!fp_vector_matrix || fp_vector_row == 3)
                         stage <= stage_code(COMMIT);
                 end
-                in_stage(stage, FP_RESULT): begin
-                    fp_result <= fp_source;
-                    if (ir[3:0] == 4'hd) begin
-                        case (ir[7:4])
-                            0: fp_result[31:0] <= fpul;
-                            4: if (fp_pair) fp_result[63] <= !fp_source[63];
-                               else fp_result[31] <= !fp_source[31];
-                            5: if (fp_pair) fp_result[63] <= 1'b0;
-                               else fp_result[31] <= 1'b0;
-                            8: fp_result[31:0] <= 32'b0;
-                            9: fp_result[31:0] <= 32'h3f80_0000;
-                            default: ;
-                        endcase
-                    end
-                    stage <= stage_code(COMMIT);
-                end
+                in_stage(stage, FP_RESULT): stage <= stage_code(COMMIT);
                 in_stage(stage, FP_SECOND): begin
                     dc_index[2] <= 1'b1;
                     data_wdata <= fp_source[31:0];
@@ -1565,14 +1584,6 @@ module fes_sh4 #(
                         stage <= stage_code(COMMIT);
                     end
                 end else if (ic_array ? ic_array_complete : data_complete) begin
-                    if (op == LOAD && fp_mem) begin
-                        // FMOV transfers a pair of singles. The lower address
-                        // holds the even FR, including on a little-endian SH-4.
-                        if (fp_pair && !fp_second)
-                            fp_result[63:32] <= load_value;
-                        else
-                            fp_result[31:0] <= load_value;
-                    end
                     if (op == LOAD || op == MAC || (byte_access && data_wstrb == 0)) begin
                         wb_gpr <= op == LOAD && load_gpr;
                         wb_value <= ic_array ? ic_array_rdata : load_value;
