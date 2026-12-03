@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "4587936dca4f5bd39c50704a679e6409172950aa",
+  "source_revision": "5314baa2b1f56925790b9560a2b510b9c5a5e17a",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -113,12 +113,12 @@
     "sources/libmister-runtime/src/native/core_package.hpp": "723dee801de2a3574927d24ef8e0a68b471f344f83cb94d3b09997ad3ac87949",
     "sources/libmister-runtime/src/native/platform.hpp": "2b49e4ee2cce88c0505a3e092f7100ad4d453f2167efbd17d1adabb6b574c359",
     "sources/libmister-runtime/src/native/features.hpp": "69919cde790bf10ec44cf78bc9b2e2e853949567be806e697766c8fe613a9605",
-    "sources/libmister-runtime/src/native/media_data.hpp": "bc8ba467805139e9b97fc8ec81038e760eb8871736255c84b86bbbe3766b2537",
+    "sources/libmister-runtime/src/native/media_data.hpp": "3025bd43dfe51ec4f041fb4436ed14aba753490dc5afe4a564e1725b9ff33a35",
     "sources/libmister-runtime/src/native/artifacts.hpp": "1d1abad2c4bdbf02fe39e115b0b88cbc1c9ba7a66370d09a581d24955fcefeab",
     "sources/libmister-runtime/src/native/atari_st_geometry.hpp": "a00dedc42dd1bef6f9aeeeaf8557ddb6fd264e9a2670839c370d89a8c119c6cb",
     "sources/libmister-runtime/src/native/raw_cd_file.hpp": "6ed5e3fac1790a81d2f09feff0a19a11f8f602db95b78a9414a01338eb83a3ff",
     "sources/libmister-runtime/src/native/menu_underflow.hpp": "cc841db02aa3d5798e0a6470b6d23edcc4b2c0bc1ad9a9e4133ed7587b47cb1c",
-    "sources/libmister-runtime/src/native/mister_cartridge.hpp": "c7c3ee20c103b1c11972039ce6df88d774dc5cd9ae8497c6fa3a8b9b89f848ce",
+    "sources/libmister-runtime/src/native/mister_cartridge.hpp": "f853d08ddf7c9f86d384e46a7fa091444100cc7da1c7139504e1291fdb290b7a",
     "sources/libmister-runtime/src/native/de25_core_contract.hpp": "b87cf4c71f154d4c20e84a560c5b787fc32f6ec0e604cf50bb6f1ab51d9ce17c",
     "sources/libmister-runtime/src/native/core_composition.hpp": "3f2df836517ed9cfdf2eaa484df3fba6fdabaf80212427b36e44ae4c0a6d8984",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "43838f9565b7bf220033e771626fc7c58c27d9a2c32c0dd89ef941c6033656e3",
@@ -345,10 +345,10 @@
   ],
   "tools": {
     "verilator": "Verilator 5.032 2025-01-01 rev (Debian 5.032-1+b2)",
-    "cxx": "x86_64-linux-gnu-g++-14 (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "cxx": "c++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
     "builder_image": "fes-build-base:12.11-pinned",
-    "sdk_volume": "fes-2588-de25-combined-D4T9Uf",
-    "sdk_before": "e82814dae98497c53ce9488ee7ca92491020acfc8b1f2fa53853e4548b2261e0  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
+    "sdk_volume": "fes-pr2536-sdk-20261203",
+    "sdk_before": "845754929ee4c58a0c2d801c99ab1b11dcf6cc77197e28a3cb2eeab3ddc21af7  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
     "qemu_sha256": "73cc2584f119f9e74c85c0a8549dbb6fd104ae3897a06a7500797f9e5b4d0943",
     "qemu_version": "qemu-aarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)\nCopyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers\n",
     "native_tools_sha256": {
@@ -359,8 +359,8 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "f76a7dc3a56817aaf7c36c27be7b643572c37f6e79391227b017ba0136ba9656",
-    "Vfes_de25_combined_sim": "17cc18489725d2963a3cbc9fa44a2011523fdd958c9e6cdeb887ad5b2aa8ea25",
-    "client-aarch64": "160163909fb297e2a1ab2aafcb475e03388d4292964dbea510b5146a5a0c43f6"
+    "Vfes_de25_combined_sim": "1f24007ff0f2d4e63187989db22cf387b896b38e8481287308da2fce740e2183",
+    "client-aarch64": "c8ef7d821aba8080787b549ee897e36d7995d63e6d1c025621f111b4b8c4d82c"
   },
   "physical_PR": "selection-mux-model-only",
   "memory": "behavioral",
