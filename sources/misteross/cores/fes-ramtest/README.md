@@ -82,7 +82,7 @@ mismatch on the last word.
 
 The reusable SDRAM timing model, GPIO characterization and external
 board-budget generator are maintained in the nextpnr fork. See the
-[SDRAM external timing model](../../docs/architecture.md#sdram-external-timing-model)
+[SDRAM external timing model](../../docs/architecture/identity-and-lanes.md#sdram-external-timing-model)
 for their locations, supported pad configurations and remaining board
 qualification boundaries. The digital controller simulation and a passing
 internal-clock timing report do not cover those external requirements.

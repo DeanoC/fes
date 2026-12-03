@@ -46,8 +46,10 @@ func linkedCartridge(d corepackage.Descriptor) bool {
 	return d.Format == 3 && d.ROM != nil && d.ROM.Role == "cartridge"
 }
 
+const romAdmissionMessage = "required ROM must select an exact-size binary for this package and named ROM requirement"
+
 func romAdmissionError() error {
-	return &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: "required ROM must select an exact-size binary for this package and named ROM requirement"}
+	return &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: romAdmissionMessage}
 }
 func romSelectionError(err error) error {
 	if errors.Is(err, catalog.ErrInvalidCoreROM) || errors.Is(err, catalog.ErrInvalidCoreMedia) || errors.Is(err, catalog.ErrCoreMediaNotFound) {

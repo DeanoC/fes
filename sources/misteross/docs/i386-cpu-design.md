@@ -94,7 +94,7 @@ published period-hardware results:
 ### Not in scope
 
 - Cycle-exact 386 bus or instruction timing. The
-  [PC/XT core](architecture.md#proposed-fes-ibm-pcxt-core) is the place for
+  [PC/XT core](architecture/cores-x86-riscv.md#proposed-fes-ibm-pcxt-core) is the place for
   cycle-exact early-PC behaviour; this CPU has the governor instead.
 - Pentium and later ISA: CPUID in the default profile, RDTSC, CMOV, MMX, CR4,
   VME, PSE.

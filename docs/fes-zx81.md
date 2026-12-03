@@ -68,7 +68,7 @@ package, runtime support and hardware acceptance.
 
 Quartus Prime Lite 17.0.2 (`make build-fes-zx81-quartus MODEL=...`) builds the
 same family as a format-3 package with blank ROM lanes and the same ROM map,
-without the expansion socket ([architecture](../sources/misteross/docs/architecture.md#fes-zx81-quartus-package); design and decisions in DeanoC/fes#1873).
+without the expansion socket ([architecture](../sources/misteross/docs/architecture/cores-z80.md#fes-zx81-quartus-package); design and decisions in DeanoC/fes#1873).
 It is the registered producer for all four models. Until DeanoC/fes#1875 builds
 the 16K RAM and Zon X carts into the shell, the registered packages have no
 expansion socket and those carts are unavailable.
