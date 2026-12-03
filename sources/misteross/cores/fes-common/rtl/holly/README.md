@@ -61,7 +61,9 @@ from raster edge weights and reciprocal depth. The normalization, division and s
 Parallel radix-four U/V dividers emit two quotient bits per clock and finish
 in nine clocks. A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
 from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
-LPDDR4 beat. The sampler selects its halfword from the returned line. Its validity masks live in RAM. A write through
+LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
+aligned twiddled sample fits within a 4×4 block. Point samples and bilinear
+samples that straddle a cache line use individual texel lookups. Its validity masks live in RAM. A write through
 either aperture invalidates the affected group of four interleaved lines. Raw
 TA uploads invalidate all groups in one clock. The cache
 registers the hit decision after checking concurrent writes. It can accept

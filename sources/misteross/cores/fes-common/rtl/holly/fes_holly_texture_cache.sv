@@ -5,8 +5,11 @@ module fes_holly_texture_cache (
     input  logic request_valid,
     output logic request_ready,
     input  logic [22:1] request_address,
+    input  logic request_quad,
+    input  logic [3:1][3:0] request_adjacent,
     output logic response_valid,
     output logic [15:0] response_data,
+    output logic [3:1][15:0] response_adjacent,
     output logic read_valid,
     input  logic read_ready,
     output logic [28:0] read_address,
@@ -30,6 +33,9 @@ module fes_holly_texture_cache (
     logic [22:1] active_address;
     logic [INDEX_BITS-1:0] index, request_index;
     logic [15:0] fetched_texel;
+    logic active_quad;
+    logic [3:1][3:0] active_adjacent;
+    logic [3:1][15:0] fetched_adjacent;
     logic hit, miss_invalidated, invalidated, fill, request, lookup_complete;
 
     // The linear aperture alternates banks every word in physical VRAM.
@@ -94,6 +100,21 @@ module fes_holly_texture_cache (
         response_valid <= !reset && lookup_complete;
         if (lookup_complete)
             response_data <= state == REFILL ? fetched_texel : cache_line[{1'b0, active_address[4:1], 4'b0}+:16];
+    end
+
+    // The other taps use the same tag, validity check and refill as tap zero.
+    always_ff @(posedge clk) if (request) begin
+        active_quad <= request_quad;
+        active_adjacent <= request_adjacent;
+    end
+    for (genvar tap = 1; tap <= 3; ++tap) begin : adjacent
+        wire [7:0] offset = {active_adjacent[tap], 4'b0};
+        always_ff @(posedge clk) begin
+            if (fill && active_quad)
+                fetched_adjacent[tap] <= read_data[offset+:16];
+            if (lookup_complete && active_quad)
+                response_adjacent[tap] <= state == REFILL ? fetched_adjacent[tap] : cache_line[{1'b0, offset}+:16];
+        end
     end
 
     always_ff @(posedge clk) begin
