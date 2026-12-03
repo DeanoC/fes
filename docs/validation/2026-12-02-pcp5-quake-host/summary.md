@@ -44,6 +44,12 @@ A separate QEMU trace counted 411,321,579 x87 instruction callbacks inside the o
 
 At 61.438 MHz, 20 FPS allows about 3.072 million board clocks per scored frame. A separate full run counted 2.541 billion original text instruction callbacks and 66.164 million callbacks elsewhere across the same game gates. Executing that stream in the target time would require about **0.876 callbacks per board clock**, including software-running time outside Quake. Quake text alone accounts for 0.854. A second full run with the checked-in profiler yielded 0.871 callbacks per clock and 411.30 million x87 callbacks. IRQ timing, retries and REP-string handling can change the instruction stream between the reference and the P5.
 
+## Protected keyboard callback and DOS return
+
+The `baa64d4e3f` simulation at 61,437,908 Hz matched the first 690 machine log lines of the frozen timedemo, through the poll that issued Escape. It then exercised Quake's own quit menu and retired `PUSHAD`, `POPAD` and `IRETD` ten times in the original paged CWSDPR0 keyboard callback. The first callback retired those instructions at linear addresses `10EE0006`, `10EE004B` and `10EE0053`.
+
+The 20 observed demo1 frame gates were in order. Sound Blaster DMA was active before the first menu key. The guest emitted the DOS, DPMI and EXIT markers and the simulator read the literal FreeCOM prompt `C:\MARKS\QUAKES>` from VGA text memory at clock 2,507,530,240. The runner exited successfully with the input disk unchanged and no CPU resets, stops or display underflows. This is a short original-game teardown check, not a second 969-frame score, a Quartus fit or a hardware test. [Return receipt](dos-return.json)
+
 ## Reproduce
 
 Run from a pinned FES checkout. The benchmark requires the locally provisioned licensed DOSBench media, mtools, Verilator, the locked PC firmware and Tesseract. The reference additionally uses the recorded QEMU 10 executable and matching plugin header, glib development files, and the pinned BIOS binaries.
