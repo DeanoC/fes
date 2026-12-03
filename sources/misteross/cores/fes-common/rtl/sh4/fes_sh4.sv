@@ -66,7 +66,7 @@ module fes_sh4 #(
         return ONE_HOT_STAGE ? current[int'(value)] : current == stage_bits_t'(value);
     endfunction
     (* ramstyle = "logic" *) logic [31:0] gpr_storage [0:23];
-    logic gpr_write_base, gpr_write_dst;
+    logic gpr_commit, gpr_write_base, gpr_write_dst;
     logic [4:0] gpr_read_index [0:1];
     logic [31:0] gpr_read_data [0:1];
     logic [31:0] r0_low, r0_high, r0_active, r15;
@@ -207,8 +207,11 @@ module fes_sh4 #(
     // RTE restores SR for executing its slot, but the fetch uses the old MD.
     assign fetch_supervisor = supervisor || rte_slot;
 
-    assign gpr_write_base = !core_reset && in_stage(stage, COMMIT) && !ubc_trap && wb_base;
-    assign gpr_write_dst = !core_reset && in_stage(stage, COMMIT) && !ubc_trap && wb_gpr;
+    // At COMMIT only a before-instruction breakpoint can block writeback.
+    // The global UBC trap also handles after-instruction breaks at ISSUE.
+    assign gpr_commit = !core_reset && in_stage(stage, COMMIT) && (sr[28] || !ubc_before);
+    assign gpr_write_base = gpr_commit && wb_base;
+    assign gpr_write_dst = gpr_commit && wb_gpr;
     assign gpr_read_index[0] = gpr_index(a_register, bank_one);
     // STC of a banked register uses the B port in place of its ordinary
     // operand. Only the instruction class is known ahead of DECODE. Use the
