@@ -41,6 +41,9 @@ class ReadHoldGateTest(unittest.TestCase):
         self.assertNotIn("NEXTPNR_GPIO_TIMING_PROFILE", cells["other"]["attributes"])
         self.assertEqual(source["modules"]["top"]["cells"]["dq0"]["attributes"], {})
 
+    def test_the_addon_is_declared_at_zero_load(self):
+        self.assertEqual(window.LOAD, "0P")
+
     def test_a_design_that_is_not_the_tester_is_refused(self):
         for bad in (design(dq=15), design(forwarder_high="1"), design(forwarder_loc="PIN_W15"), {}):
             with self.subTest(bad=bad), self.assertRaises(window.WindowError):

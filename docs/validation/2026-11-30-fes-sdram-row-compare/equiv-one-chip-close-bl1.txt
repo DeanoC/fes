@@ -1,5 +1,0 @@
-
-18. Executing EQUIV_STATUS pass.
-Found 382 $equiv cells in equiv:
-  Of those cells 382 are proven and 0 are unproven.
-  Equivalence successfully proven!
