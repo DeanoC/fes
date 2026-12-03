@@ -98,7 +98,7 @@ module fes_sh4 #(
     logic mac_second, mac_word, mac_addr_capture;
     logic [31:0] mac_second_addr;
     logic [32:0] mac_low_sum, mac_high_sum, mac_addend_hi, mac_product_hi;
-    logic [1:0] mac_word_signs;
+    logic mac_word_negative;
     logic mac_word_overflow, mac_long_overflow;
     logic dec_sys_load, sys_load, dest_r0;
     logic alu_recognized, alu_r0, alu_write;
@@ -273,9 +273,16 @@ module fes_sh4 #(
     assign mac_second_addr = n == m ? writeback_base : b;
     assign mac_addend_hi = sr[1] && !mac_word ? {{17{mach[15]}}, mach[15:0]} : {mach[31], mach};
     assign mac_product_hi = mac_word ? {33{product[31]}} : {product[63], product[63:32]};
-    assign mac_word_overflow = mac_word_signs[0] == mac_word_signs[1] &&
-                               mac_low_sum[31] != mac_word_signs[0];
     assign mac_long_overflow = mac_high_sum[32:15] != {18{mac_high_sum[32]}};
+
+    // The low result is already available in MAC_HIGH. Resolve word
+    // saturation here, separately from the architectural COMMIT mux.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, MAC_HIGH)) begin
+            mac_word_negative <= product[31];
+            mac_word_overflow <= macl[31] == product[31] && mac_low_sum[31] != product[31];
+        end
+    end
 
     always_comb begin
         mac_result = {mac_high_sum[31:0], mac_low_sum[31:0]};
@@ -284,7 +291,7 @@ module fes_sh4 #(
                 mac_result[63:32] = mach;
                 if (mac_word_overflow) begin
                     mac_result[32] = 1'b1;
-                    mac_result[31:0] = mac_word_signs[0] ? 32'h8000_0000 : 32'h7fff_ffff;
+                    mac_result[31:0] = mac_word_negative ? 32'h8000_0000 : 32'h7fff_ffff;
                 end
             end else begin
                 mac_result[63:48] = mach[31:16];
@@ -1856,7 +1863,6 @@ module fes_sh4 #(
                 end
                 in_stage(stage, MAC_LOW): begin
                     mac_low_sum <= {1'b0, macl} + {1'b0, product[31:0]};
-                    mac_word_signs <= {macl[31], product[31]};
                     stage <= stage_code(MAC_HIGH);
                 end
                 in_stage(stage, MAC_HIGH): begin
