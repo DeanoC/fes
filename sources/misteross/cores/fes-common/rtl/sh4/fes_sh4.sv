@@ -240,7 +240,9 @@ module fes_sh4 #(
 
     // Simulation view for the architectural comparison and debug probes.
     // synthesis translate_off
+    /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0] gpr [0:15];
+    /* verilator lint_on UNUSEDSIGNAL */
     logic [31:0] gpr_storage [0:23];
     for (genvar r = 0; r < 24; ++r) begin : physical_view
         assign gpr_storage[r] = gpr_latest_base[r] ? register_read[0].from_base[r] : register_read[0].from_dst[r];
