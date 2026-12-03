@@ -49,7 +49,9 @@ The protected-mode stack fix passed a short original-game quit test on `baa64d4e
 
 The `3a7a771e3` executable-board fit meets TimeQuest at 61.437908 MHz. Its worst setup and hold slack are +0.157 ns and +0.001 ns. Design Assistant review and hardware qualification are still open. [Fixed-clock route](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#timing-at-the-fixed-bring-up-clock)
 
-1. Measure faster paged L1 hits and rerun timing at the same clock before trying a faster profile. Use the complete demo as the cycle baseline for pairing and cache work. The `--clock performance` profile targets 111.904762 MHz.
+The `e548a8a23` cache revision reduces warm, same-line, aligned paged L1 reads from four clocks to three. Writes and the separate unpaged Quake span are unchanged. The refit at 61.437908 MHz meets TimeQuest with +0.030 ns setup and +0.001 ns hold. [Cache measurements and refit](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#warm-paged-l1-reads)
+
+1. Keep the bring-up clock while rechecking the original game and measuring the latest demo cycle count. The `--clock performance` profile targets 111.904762 MHz.
 2. Seal the executable board and run two fresh audible 969-frame demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
 
 ## What the shell costs

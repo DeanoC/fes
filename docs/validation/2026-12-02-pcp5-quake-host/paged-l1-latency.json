@@ -45,5 +45,44 @@
     "native_model": "690475712dd48f85760d8372e755bd463e25586472d21bb82be076aca84bf024"
   },
   "game_score_measured": false,
-  "hardware_acceptance": false
+  "hardware_acceptance": false,
+  "candidate_fixed_clock_route": {
+    "classification": "de25-lean-at-executable-pcp5-boot-area-diagnostic",
+    "seed": 2,
+    "clock_hz": 61437908,
+    "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+    "timing": {
+      "routed_period_ns": {
+        "fes_machine_pll|machine_pll_outclk0": 16.276,
+        "fes_machine_pll|machine_pll_outclk1": 81.382,
+        "fes_video_inst|video_clock|iopll_0_outclk0": 13.468
+      },
+      "machine_slack_ns": {
+        "setup": 0.03,
+        "hold": 0.001
+      },
+      "restricted_fmax_reported_mhz": 61.55,
+      "all_summary_rows_nonnegative": true,
+      "sta_summary_sha256": "b87a08a344204a621f7503cd51e10972f24904326e54a215eac4ef771c66c9e6",
+      "summary_rows": 166,
+      "negative_summary_rows": 0
+    },
+    "route_evidence": {
+      "host": "powerboat",
+      "raw_fit_receipt_sha256": "5f8d83f5cbe0fe88b742f4afa0b2015424999a103572b8122fd888994eff8822",
+      "sof_sha256": "25aa422656cd6f2e345b2e1da54dc65be8401793a64fa652ab5863a054bfd645",
+      "fit_report_sha256": "1475df6f1abd6724acd8589e3fc0408e89236a8f8e855b6556d694afa67d4bfe",
+      "sta_report_sha256": "7e8240eda675bc888dac80d9258c1986470dbe615d2b3d6e8a1ccb3ee8eeb337",
+      "machine_setup_path": {
+        "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|fast|integer_pipes|i139~0_BLOCK_INPUT_MUX_PASSTHROUGH_X39_Y39_N0_I61_dff",
+        "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|add_6~31_BLOCK_INPUT_MUX_PASSTHROUGH_X51_Y36_N0_I34_dff",
+        "corner": "Slow fix4a 0C Model",
+        "data_delay_ns": 16.29,
+        "logic_levels": 30
+      }
+    },
+    "unreviewed_design_assistant_rules": 9,
+    "package_timing_admission": false,
+    "raw_receipt_sha256": "8bb6e0f4ceac8ca0cb226c6a17597277a7b9653f0f13e388c3e2c1fcc81eedf1"
+  }
 }

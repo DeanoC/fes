@@ -119,7 +119,9 @@ On `e548a8a23`, AT can capture a warm aligned paged dword read on the arbitratio
 | Aligned dword writes | 1,024 | 1,024 |
 | Alternating reads and writes | 1,024 | 896 |
 
-Different resident lines and other operand widths keep the normal four-clock path. The original unpaged renderer comparison is unchanged at 889 clocks U-only and 810 paired, with 173 retirements and 47 pairs. These are unit and span measurements, not an FPS result. [Latency receipt](paged-l1-latency.json)
+Different resident lines and other operand widths keep the normal four-clock path. The original unpaged renderer comparison is unchanged at 889 clocks U-only and 810 paired, with 173 retirements and 47 pairs. These are unit and span measurements, not an FPS result.
+
+The exact cache candidate also meets the 61,437,908 Hz constraints in Quartus Pro 26.3 seed 2. All 166 TimeQuest rows are nonnegative, with +0.030 ns machine setup and +0.001 ns machine hold slack. Nine Design Assistant rules remain unreviewed. This does not admit a package or qualify a board. [Latency and route receipt](paged-l1-latency.json)
 
 In a separate native 969-frame read trace, a 128 KiB write-through L2 with 16-byte fills catches 38.41% of the 16 KiB L1's misses, which is 1.71% of all read-line requests. Modeled DDR reads fall from 41.89 million to 25.80 million beats. The same capacity with 32-byte fills generates 32.30 million beats despite more L2 hits, because this P5 interface transfers one 16-byte beat at a time. L2 remains an option for miss latency and bandwidth. This change only shortens selected L1 hits.
 
