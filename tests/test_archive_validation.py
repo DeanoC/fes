@@ -249,10 +249,14 @@ class ArchiveValidationTests(unittest.TestCase):
                 (control / 'second-go').touch()
                 second_status, _, second_stderr = finish(second)
                 self.assertNotEqual(second_status, 0, second_stderr.decode('utf-8', errors='replace'))
-                self.assertIn(b'already exists', second_stderr)
+                self.assertIn(b'archive publish failed: target already exists:', second_stderr)
                 self.assertEqual((target / 'data.txt').read_bytes(), content)
-                self.assertEqual(list(target.glob('.staging-*')), [])
-                self.assertEqual(list(dest.glob('.staging-*')), [])
+                self.assertEqual((target / archive_validation.MANIFEST_NAME).read_bytes(), sums)
+                self.assertEqual(
+                    sorted(path.relative_to(target).as_posix() for path in target.rglob('*') if path.is_file()),
+                    [archive_validation.MANIFEST_NAME, 'data.txt'],
+                )
+                self.assertEqual(list(dest.rglob('.staging-*')), [])
             finally:
                 for proc in processes:
                     if proc.poll() is None:
