@@ -111,6 +111,8 @@ Revision `799a6232eb` includes the remaining Quake timedemo instruction forms, t
 
 Revision `b873b67a3a` separates x87 operand size from store exceptions and removes memory handshakes from the register-only condition-code writes. Its seed-2 route at 61.438 MHz used 42,447.9 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−6.701 ns** setup and **0.000 ns** hold, with one failed timing row and ten unreviewed Design Assistant rules. The 34-level limiting path includes the ITLB, x87 address formation and operand check before an x87 register update. The restricted Fmax estimate was **43.52 MHz**. The same revision reached the FreeCOM prompt in simulation. [Routed receipt and raw report hashes](measurements/boot-b873b67a-bringup-seed2.json)
 
+Revision `db470da143` registers the bounded x87 memory operand before its segment-limit check. At 61.438 MHz the seed-2 fit used 42,556.6 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−4.075 ns** setup and **+0.001 ns** hold, with one failed timing row and nine unreviewed Design Assistant rules. The 35-level setup path passes from the U/V PC through the ITLB and x87 store dispatch into the integer stop and next-PC logic. The restricted Fmax estimate was **49.14 MHz**. The same revision booted FreeCOM and echoed typed input. [Routed receipt and raw report hashes](measurements/boot-db470da1-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
