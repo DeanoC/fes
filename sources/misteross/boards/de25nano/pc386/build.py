@@ -60,7 +60,12 @@ WINDOW = True
 # stage 1; pc386-clocks.sdc names the launch into each stage 0.
 ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "system|" + name) for name in (
     "machine_presenter_sequence_sync[*]", "machine_presenter_request_sync[*]",
-    "machine_presenter_loaded_sync[*]", "machine_pixel_reset_sync[*]"))
+    "machine_presenter_loaded_sync[*]", "machine_pixel_reset_sync[*]")) + (
+    # q16 samples the queue mode on a BIU reset, which also clears other
+    # state. Implement q16's hold in its data path, not a physical enable
+    # on the same reset net. This changes mapping, not the RTL or checks.
+    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),
+)
 # Qsys writes this peripheral subsystem for the component. Reviewed against the
 # Spectrum's (a08edf0b...): no SDRAM conduit; the window's master, control
 # slave and bridge (fes_win_cdc) added; one more reset controller, which

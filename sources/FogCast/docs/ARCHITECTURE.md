@@ -3736,7 +3736,11 @@ launch. If preparation fails with selected slot cards, launch reports the slot
 expansion as unavailable. If selected video assets are present, it checks
 `ComposePartsArchive` only to classify the failure: a failed check reports the
 video part as unavailable, while a successful check leaves the preparation
-failure classified as a ROM admission error. A ROM-less shell sends
+failure classified as a ROM admission error. `SafeTargetDiagnostic` allowlists
+`romAdmissionMessage` (`CodeBadRequest` with phase `"request"` or
+`"admission"`) and exposes the fixed host-owned wording `"Select a matching
+firmware or ROM file for this core package before launch."` with phase
+`"admission"` through `writeSessionError`. A ROM-less shell sends
 `corepackage.SlotCompositionBundle` (`slot-composition.json`, `package.tar`,
 `slot-N.tar`, `linked.rbf`) through the existing compose route. The target agent
 streams each bounded launch body once into a private file in the core-package
@@ -5263,6 +5267,22 @@ and prompting in `example.catalog` (`Get More`) when a newly installed core tran
 `ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
 `wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
+
+### Computer-family games folders, unrecognised scan counts, and async scan
+`internal/systems` registers the five computer families (`zx81`, `spectrum`,
+`atari-st`, `c64`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
+`FolderAlias: ""`) with canonical MiSTer/FES aliases in `extraFolderAliases` and
+`systems.ComputerFamilies`. `catalog.Scanner.ScanWithProgress` streams
+`ScanProgress` events during root traversal without holding SQLite write locks,
+and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
+files whose extensions match neither `.zip`, the configured system's extensions,
+nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
+exposes `StartLibraryScan`, `LibraryScanStatus` (canceling any active async scan
+on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
+endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
+`GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
+from the paired-launcher allowlist) and typed `hostclient` wrappers
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)

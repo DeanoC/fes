@@ -148,6 +148,31 @@ var table = []Row{
 		Extensions: []string{".rom", ".int", ".bin"}, Capability: CapabilityCatalog,
 		CoverSlugs: map[string]CoverSpec{CoverProviderIGDB: {Slug: "intellivision", Name: "Intellivision"}},
 	},
+	{
+		PlatformID: "zx81", Label: "Sinclair ZX81",
+		Tags:       []string{"cpu:z80", "class:computer"},
+		Extensions: []string{".p", ".o"}, Capability: CapabilityCatalog,
+	},
+	{
+		PlatformID: "spectrum", Label: "ZX Spectrum",
+		Tags:       []string{"cpu:z80", "class:computer"},
+		Extensions: []string{".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"}, Capability: CapabilityCatalog,
+	},
+	{
+		PlatformID: "atari-st", Label: "Atari ST",
+		Tags:       []string{"cpu:m68k", "class:computer"},
+		Extensions: []string{".st"}, Capability: CapabilityCatalog,
+	},
+	{
+		PlatformID: "c64", Label: "Commodore 64",
+		Tags:       []string{"cpu:6510", "audio:sid", "class:computer"},
+		Extensions: []string{".d64"}, Capability: CapabilityCatalog,
+	},
+	{
+		PlatformID: "pcxt", Label: "PC/XT",
+		Tags:       []string{"cpu:8088", "class:computer"},
+		Extensions: []string{".img", ".ima"}, Capability: CapabilityCatalog,
+	},
 }
 
 func Rows() []Row {

@@ -35,11 +35,11 @@ const (
 )
 
 type RootReport struct {
-	RootID                                      string
-	System                                      protocol.System
-	Added, Updated, Unchanged, Invalid, Missing int
-	Offline                                     bool
-	Reason                                      string
+	RootID                                                    string
+	System                                                    protocol.System
+	Added, Updated, Unchanged, Invalid, Missing, Unrecognised int
+	Offline                                                   bool
+	Reason                                                    string
 }
 
 type Store struct {
