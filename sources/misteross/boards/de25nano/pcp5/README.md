@@ -117,6 +117,8 @@ Revision `1bf985b228` tests the signed integer conversion range before selecting
 
 Revision `25f311eebb` starts integer widening before x87 format selection and derives the format from the raw instruction bytes. The seed-2 fit at 61.438 MHz used 41,940.2 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−3.174 ns** setup and **0.000 ns** hold, with one failed timing row and ten unreviewed Design Assistant rules. The 35-level setup path passes through both U/V instruction lengths and the paired next-PC logic. The restricted Fmax estimate was **51.41 MHz**. Whole-board simulation reached FreeCOM, echoed typed input and recorded all ten mouse packets. The input diagnostic then stopped at its `ROL AX,4`. [Routed receipt and raw report hashes](measurements/boot-25f311ee-bringup-seed2.json)
 
+Revision `d6afbe6687` calculates the bytes available to V during its decode and derives operand length directly from ModR/M and SIB. The seed-2 fit at 61.438 MHz used 42,488.5 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−3.012 ns** setup and **+0.005 ns** hold, with one failed timing row and eleven unreviewed Design Assistant rules. The limiting path still traverses both decoders and the paired PC selection, now across 33 logic levels. The restricted Fmax estimate was **51.85 MHz**. The same revision reproduced the FreeCOM, keyboard and mouse diagnostic boundary. [Routed receipt and raw report hashes](measurements/boot-d6afbe66-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
