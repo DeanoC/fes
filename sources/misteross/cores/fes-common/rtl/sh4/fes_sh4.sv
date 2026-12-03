@@ -127,6 +127,9 @@ module fes_sh4 #(
     logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
     logic decode_gbr, offset_from_reg, use_mac_a, use_mac_b;
     logic b_from_other_bank, dec_b_is_direct, b_is_direct;
+    logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
+    logic [2:0] align_mask, align_base;
+    logic align_register, align_nonregister;
 
     logic [31:0] value, target, effective_addr;
     logic [32:0] arithmetic;
@@ -565,6 +568,15 @@ module fes_sh4 #(
     assign {arithmetic, unused_arith_low_bit} =
         {1'b0, a, arith_carry} + {1'b0, arith_rhs, 1'b1};
 
+    // Test the address modulo its access width without waiting on the
+    // effective-address adder. These candidates serve the memory checks in
+    // EXECUTE only. The dynamic offset of BRAF/BSRF is not a memory offset.
+    // Subtracting the access width for predecrement cannot change alignment.
+    assign decode_align_mask = (3'b001 << dec_size) - 3'd1;
+    assign decode_align_base = -(dec_pre && !dec_pc_relative ? 3'b000 : dec_offset[2:0]) & decode_align_mask;
+    assign decode_pc_base = dec_size == WORD ? {~pc[2], pc[1:0]} : {~pc[2], 2'b00};
+    assign aligned = align_register ? (gpr_read_data[0][2:0] & align_mask) == align_base : align_nonregister;
+
     always_comb begin
         value = 32'b0;
         target = pc_plus_four + offset;
@@ -573,10 +585,6 @@ module fes_sh4 #(
             effective_addr = a - (32'd1 << size);
         if (pc_relative)
             effective_addr = (size == WORD ? pc_plus_four : {pc_plus_four[31:2], 2'b0}) + offset;
-        aligned = (size != QUADWORD || effective_addr[2:0] == 3'b000) &&
-                  (size != LONGWORD || effective_addr[1:0] == 2'b00) &&
-                  (size != WORD || !effective_addr[0]);
-
         write_gpr = 1'b0;
         write_t = 1'b0;
         next_t = 1'b0;
@@ -1294,6 +1302,10 @@ module fes_sh4 #(
             b_is_direct <= dec_b_is_direct;
             direct_b <= dec_b;
             direct_offset <= dec_offset;
+            align_mask <= decode_align_mask;
+            align_base <= decode_align_base;
+            align_register <= !dec_pc_relative && !a_from_gbr;
+            align_nonregister <= ((dec_pc_relative ? decode_pc_base : gbr[2:0]) & decode_align_mask) == decode_align_base;
             use_mac_a <= 1'b0;
             use_mac_b <= 1'b0;
             size <= dec_size;
