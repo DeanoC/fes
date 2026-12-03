@@ -114,7 +114,7 @@ module fes_sh4 #(
     logic take_exception, address_exception, privileged_op, is_store;
     logic execute_fpu_disabled, execute_illegal, execute_unaligned;
     logic mac_unaligned, translate_address_error, tlb_wait_active, tlb_address_error;
-    logic exception_from_trap, exception_from_debug;
+    logic exception_from_trap, exception_from_debug, exception_tlb_miss;
     logic restart_pending, restart, core_reset;
     logic [31:0] fault_address;
     logic t, in_slot, supervisor, fetch_supervisor, bank_one, rte_slot, slot_wrote_pr;
@@ -949,6 +949,20 @@ module fes_sh4 #(
             ((!cache_assoc && mmu_fault != 0) || mmu_fault == TLB_MULTIPLE || tlb_address_error));
     assign exception_tlb_multiple = (in_stage(stage, ISSUE) && fetch_issue_cause == TLB_MULTIPLE) ||
                                    (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active && mmu_fault == TLB_MULTIPLE);
+    assign exception_tlb_miss = (in_stage(stage, ISSUE) && fetch_issue_cause == TLB_MISS) ||
+                               (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active &&
+                                !cache_assoc && mmu_fault == TLB_MISS);
+
+    // EXCEPTION consumes the candidate from its accepted entry edge. Keep
+    // the late fault and debug authority in the sequencer, not the wide
+    // address enable. Other stages never read this scratch register.
+    always_ff @(posedge clk) begin
+        if (ubc_trap)
+            vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
+        else
+            vector_pc <= {take_interrupt ? vector_interrupt :
+                          exception_tlb_miss ? vector_tlb_miss : vector_general, vbr[7:0]};
+    end
 
     always_comb begin
         exception_cause = 4'b0;
@@ -1749,7 +1763,6 @@ module fes_sh4 #(
                 expevt_pending <= 1'b1;
                 exception_from_trap <= 0;
                 exception_from_debug <= 1;
-                vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
                 stage <= stage_code(EXCEPTION);
             end else if (!ubc_wait && (exception_present || take_interrupt)) begin
                 if (take_interrupt)
@@ -1759,8 +1772,6 @@ module fes_sh4 #(
                 if (take_exception || take_interrupt) begin
                     exception_from_trap <= exception_cause == TRAP;
                     exception_from_debug <= 0;
-                    vector_pc <= {take_interrupt ? vector_interrupt :
-                                  exception_cause == TLB_MISS ? vector_tlb_miss : vector_general, vbr[7:0]};
                     stage <= stage_code(EXCEPTION);
                 end else begin
                     if (STOP_ON_RESET_EXCEPTION) begin
