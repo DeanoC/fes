@@ -209,7 +209,8 @@ module fes_sh4 #(
 
     // At COMMIT only a before-instruction breakpoint can block writeback.
     // The global UBC trap also handles after-instruction breaks at ISSUE.
-    assign gpr_commit = !core_reset && in_stage(stage, COMMIT) && (sr[28] || !ubc_before);
+    // An internally initiated restart drains in STOP, never during COMMIT.
+    assign gpr_commit = !reset && in_stage(stage, COMMIT) && (sr[28] || !ubc_before);
     assign gpr_write_base = gpr_commit && wb_base;
     assign gpr_write_dst = gpr_commit && wb_gpr;
     assign gpr_read_index[0] = gpr_index(a_register, bank_one);
