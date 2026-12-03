@@ -273,6 +273,11 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertEqual(profile['audio_blocks'], counts[b'FAC1'])
         self.assertEqual(profile['sent_audio_blocks'], counts[b'FAC1'])
         self.assertEqual(profile['sent_frames'], counts[b'FVC2'])
+        self.assertGreaterEqual(profile['tcp']['samples'], 2)
+        self.assertGreater(profile['tcp']['info_bytes'], 0)
+        self.assertGreater(profile['tcp']['sender_cpu_ns'], 0)
+        self.assertGreaterEqual(profile['socket_write']['calls'], sum(counts.values()))
+        self.assertIn('calls', profile['socket_writable'])
 
     def test_refuses_a_published_frame_with_incomplete_pixels(self):
         with self.capture('--profile') as child:

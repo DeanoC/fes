@@ -715,7 +715,9 @@ exits distinguish video publication, integrity and geometry failures, PCM
 continuity, video or audio queue overflow, and transport connection, send or
 timeout failures. The reader writes a single terminal `pc386-capture-v1`
 profile to the runtime supervisor log with the capture ID, acquisition and
-transmission counters, and stage timing. That record carries no connection
+transmission counters, and stage timing. TCP profiles distinguish writes from
+waiting for a writable socket and report sender CPU time, retransmissions, and
+the socket's window and send-buffer pressure. The record carries no connection
 ticket. A graceful stop may initially report `running` while queued records
 drain. Poll the same capture until it reports `complete` or `failed`. Only a
 clean worker exit reports `complete`. The host verifies the stream before

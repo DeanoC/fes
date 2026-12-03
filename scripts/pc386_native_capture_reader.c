@@ -5,12 +5,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
-#include <netinet/tcp.h>
+#include <linux/tcp.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -104,7 +105,7 @@ struct stage {
 
 struct profile {
     struct stage select, cache_map, cache_invalidate, copy, cache_revoke, crc, video_send, audio, audio_send;
-    struct stage idle_wait;
+    struct stage idle_wait, socket_write, socket_writable;
     uint64_t start, first_valid, last_valid, first_pts, last_pts;
     uint64_t copied_bytes, sent_bytes, sequence_gaps;
     unsigned valid, sent, token_failures, crc_failures;
@@ -114,6 +115,9 @@ struct profile {
     uint64_t max_poll_interval_ns, max_valid_interval_ns;
     uint64_t audio_blocks, sent_audio_blocks, audio_pending_polls;
     uint32_t observed_sequence, last_valid_sequence, gap_expected, gap_observed;
+    uint32_t tcp_samples, tcp_retrans, tcp_max_rtt_us, tcp_max_unsent_bytes, tcp_min_window_bytes;
+    uint64_t tcp_busy_us, tcp_rwnd_limited_us, tcp_sndbuf_limited_us, tcp_sender_cpu_ns;
+    socklen_t tcp_info_bytes;
     bool video_crc_on_receiver;
 };
 
@@ -197,6 +201,27 @@ static void print_stage(const char *name, const struct stage *stage)
             ",\"max_ns\":%" PRIu64 "}", name, stage->calls, stage->total_ns, stage->max_ns);
 }
 
+static void sample_tcp(int fd, struct profile *p)
+{
+    struct tcp_info info = {0};
+    socklen_t bytes = sizeof(info);
+    if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &info, &bytes) < 0)
+        return;
+    ++p->tcp_samples;
+    p->tcp_info_bytes = bytes;
+    p->tcp_retrans = info.tcpi_total_retrans;
+    if (info.tcpi_rtt > p->tcp_max_rtt_us)
+        p->tcp_max_rtt_us = info.tcpi_rtt;
+    if (info.tcpi_notsent_bytes > p->tcp_max_unsent_bytes)
+        p->tcp_max_unsent_bytes = info.tcpi_notsent_bytes;
+    p->tcp_busy_us = info.tcpi_busy_time;
+    p->tcp_rwnd_limited_us = info.tcpi_rwnd_limited;
+    p->tcp_sndbuf_limited_us = info.tcpi_sndbuf_limited;
+    if (bytes >= offsetof(struct tcp_info, tcpi_snd_wnd) + sizeof(info.tcpi_snd_wnd) &&
+        info.tcpi_snd_wnd < p->tcp_min_window_bytes)
+        p->tcp_min_window_bytes = info.tcpi_snd_wnd;
+}
+
 static void report_profile(const struct profile *p, bool discard_video, enum reader_result reason,
                            int status, const char *capture_id)
 {
@@ -222,6 +247,21 @@ static void report_profile(const struct profile *p, bool discard_video, enum rea
     print_stage("audio_service", &p->audio);
     print_stage("audio_send", &p->audio_send);
     print_stage("idle_wait", &p->idle_wait);
+    if (p->tcp_samples) {
+        print_stage("socket_write", &p->socket_write);
+        print_stage("socket_writable", &p->socket_writable);
+        fprintf(stderr, ",\"tcp\":{\"samples\":%" PRIu32 ",\"info_bytes\":%u,"
+                "\"retransmissions\":%" PRIu32 ",\"max_rtt_us\":%" PRIu32
+                ",\"max_unsent_bytes\":%" PRIu32 ",\"busy_us\":%" PRIu64
+                ",\"receive_window_limited_us\":%" PRIu64 ",\"send_buffer_limited_us\":%" PRIu64
+                ",\"sender_cpu_ns\":%" PRIu64,
+                p->tcp_samples, (unsigned)p->tcp_info_bytes, p->tcp_retrans, p->tcp_max_rtt_us,
+                p->tcp_max_unsent_bytes, p->tcp_busy_us, p->tcp_rwnd_limited_us, p->tcp_sndbuf_limited_us,
+                p->tcp_sender_cpu_ns);
+        if (p->tcp_min_window_bytes != UINT32_MAX)
+            fprintf(stderr, ",\"min_advertised_window_bytes\":%" PRIu32, p->tcp_min_window_bytes);
+        fputc('}', stderr);
+    }
     fprintf(stderr, ",\"video_crc_on_receiver\":%s,\"queue_video_drops\":%u,\"queue_audio_overflows\":%u,"
             "\"video_queue_peak\":%u,\"audio_queue_peak\":%u,\"sender_errno\":%d,"
             "\"producer_ns\":%" PRIu64 ",\"flush_ns\":%" PRIu64,
@@ -404,7 +444,8 @@ static enum reader_result copy_frame(const struct video_view *view, struct frame
     return matches ? READER_OK : VIDEO_CRC_MISMATCH;
 }
 
-static int send_bytes(int output, struct iovec *vector, int count, uint64_t deadline)
+static int send_bytes(int output, struct iovec *vector, int count, uint64_t deadline,
+                      struct profile *tcp_profile)
 {
     while (count != 0) {
         const uint64_t now = now_ns();
@@ -413,6 +454,9 @@ static int send_bytes(int output, struct iovec *vector, int count, uint64_t dead
             return -1;
         }
         ssize_t written = writev(output, vector, count);
+        int error = errno;
+        if (tcp_profile)
+            record_stage(&tcp_profile->socket_write, now_ns() - now);
         if (written > 0) {
             while (count && (size_t)written >= vector->iov_len) {
                 written -= vector->iov_len;
@@ -423,12 +467,20 @@ static int send_bytes(int output, struct iovec *vector, int count, uint64_t dead
                 vector->iov_base = (unsigned char *)vector->iov_base + written;
                 vector->iov_len -= written;
             }
-        } else if (written < 0 && errno == EAGAIN) {
+        } else if (written < 0 && error == EAGAIN) {
             struct pollfd ready = {.fd = output, .events = POLLOUT};
             int milliseconds = (int)((deadline - now + 999999) / 1000000);
-            if (poll(&ready, 1, milliseconds) < 0 && errno != EINTR)
+            uint64_t wait = tcp_profile ? now_ns() : 0;
+            int result = poll(&ready, 1, milliseconds);
+            error = errno;
+            if (tcp_profile)
+                record_stage(&tcp_profile->socket_writable, now_ns() - wait);
+            if (result < 0 && error != EINTR) {
+                errno = error;
                 return -1;
-        } else if (written >= 0 || errno != EINTR) {
+            }
+        } else if (written >= 0 || error != EINTR) {
+            errno = written == 0 ? EIO : error;
             return -1;
         }
     }
@@ -437,7 +489,7 @@ static int send_bytes(int output, struct iovec *vector, int count, uint64_t dead
 
 static int send_record(int output, const char *kind, const uint32_t *crc, unsigned width, unsigned height,
                        uint64_t sequence, uint64_t ticks, const void *payload, size_t bytes,
-                       uint64_t limit)
+                       uint64_t limit, struct profile *tcp_profile)
 {
     uint64_t pts = ticks_to_ns(ticks);
     unsigned char header[28] = {0, 0, 0, 0, width & 255, width >> 8, height & 255, height >> 8};
@@ -450,7 +502,7 @@ static int send_record(int output, const char *kind, const uint32_t *crc, unsign
     if (deadline > limit)
         deadline = limit;
     struct iovec vector[] = {{header, crc ? sizeof(header) : 24}, {(void *)payload, bytes}};
-    return send_bytes(output, vector, 2, deadline);
+    return send_bytes(output, vector, 2, deadline, tcp_profile);
 }
 
 static int send_completion(int output, uint64_t video_count, uint64_t audio_count)
@@ -461,7 +513,7 @@ static int send_completion(int output, uint64_t video_count, uint64_t audio_coun
     memcpy(header + 8, &video_count, sizeof(video_count));
     memcpy(header + 16, &audio_count, sizeof(audio_count));
     struct iovec vec = {header, sizeof(header)};
-    return send_bytes(output, &vec, 1, now_ns() + 2 * second);
+    return send_bytes(output, &vec, 1, now_ns() + 2 * second, NULL);
 }
 
 // One producer and one sender. An in-flight write retains its buffer until the
@@ -506,6 +558,8 @@ static void *send_loop(void *context)
     sigemptyset(&signals);
     sigaddset(&signals, SIGPIPE);
     pthread_sigmask(SIG_BLOCK, &signals, NULL);
+    struct profile *tcp_profile = s->video_crc_on_receiver ? s->profile : NULL;
+    uint64_t next_tcp_sample = 0;
     pthread_mutex_lock(&s->lock);
     for (;;) {
         while (!s->count && !s->closing)
@@ -518,10 +572,15 @@ static void *send_loop(void *context)
         uint64_t start = s->profile ? now_ns() : 0;
         const uint32_t *crc = p.height && s->video_crc_on_receiver ? &p.crc : NULL;
         int result = send_record(s->output, p.height ? (crc ? "FVC2" : "FVC1") : "FAC1", crc, p.width, p.height,
-                                 p.sequence, p.ticks, p.payload, p.bytes, limit);
+                                 p.sequence, p.ticks, p.payload, p.bytes, limit, tcp_profile);
         int failure = result ? errno : 0;
         if (s->profile) {
-            record_stage(p.height ? &s->profile->video_send : &s->profile->audio_send, now_ns() - start);
+            uint64_t end = now_ns();
+            record_stage(p.height ? &s->profile->video_send : &s->profile->audio_send, end - start);
+            if (tcp_profile && end >= next_tcp_sample) {
+                sample_tcp(s->output, tcp_profile);
+                next_tcp_sample = end + second;
+            }
             if (p.height && !result) {
                 ++s->profile->sent;
                 s->profile->sent_bytes += p.bytes;
@@ -543,6 +602,11 @@ static void *send_loop(void *context)
         s->head = (s->head + 1) % RECORD_QUEUE;
     }
     pthread_mutex_unlock(&s->lock);
+    if (tcp_profile) {
+        struct timespec cpu;
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu) == 0)
+            tcp_profile->tcp_sender_cpu_ns = (uint64_t)cpu.tv_sec * second + (uint64_t)cpu.tv_nsec;
+    }
     return NULL;
 }
 
@@ -943,7 +1007,7 @@ static int send_ticket(int output, const char *ticket)
     memcpy(header, ticket, 64);
     header[64] = '\n';
     struct iovec vec = {header, sizeof(header)};
-    return send_bytes(output, &vec, 1, now_ns() + 2 * second);
+    return send_bytes(output, &vec, 1, now_ns() + 2 * second, NULL);
 }
 
 static int cpu_number(const char *text)
@@ -1169,7 +1233,7 @@ int main(int argc, char **argv)
               "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n", stderr);
         return 2;
     }
-    struct profile stats = {.video_crc_on_receiver = destination.sin_port != 0};
+    struct profile stats = {.video_crc_on_receiver = destination.sin_port != 0, .tcp_min_window_bytes = UINT32_MAX};
     if (profiling)
         stats.start = now_ns();
     enum reader_result result = READER_ERROR;
@@ -1243,8 +1307,11 @@ int main(int argc, char **argv)
             result = 1;
         }
     }
-    if (destination.sin_port && output >= 0)
+    if (destination.sin_port && output >= 0) {
+        if (profiling && stats.tcp_samples)
+            sample_tcp(output, &stats);
         close(output);
+    }
     free(pixels);
     if (audio)
         munmap(audio, AUDIO_VIEW_BYTES);
