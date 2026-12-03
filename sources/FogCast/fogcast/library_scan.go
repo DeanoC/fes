@@ -169,8 +169,10 @@ func (s *Service) runAsyncLibraryScan(bgCtx context.Context, cancel context.Canc
 	defer func() {
 		cancel()
 		s.scanMu.Lock()
-		s.scanActive = false
-		s.scanCancel = nil
+		if s.scanActive {
+			s.scanActive = false
+			s.scanCancel = nil
+		}
 		s.scanMu.Unlock()
 		s.endCatalogScan()
 	}()
@@ -253,6 +255,8 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 		byID[r.RootID] = r
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
 	s.scanStatusMu.Lock()
 	defer s.scanStatusMu.Unlock()
 	if s.scanStatus.Generation != generation {
@@ -269,6 +273,8 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 			s.scanStatus.Roots[i] = updated
 		}
 	}
+	s.scanActive = false
+	s.scanCancel = nil
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = ""
@@ -280,6 +286,8 @@ func (s *Service) finishAsyncLibraryScanError(generation int64, err error) {
 		msg = "library scan canceled"
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
 	s.scanStatusMu.Lock()
 	defer s.scanStatusMu.Unlock()
 	if s.scanStatus.Generation != generation {
@@ -290,9 +298,31 @@ func (s *Service) finishAsyncLibraryScanError(generation int64, err error) {
 			s.scanStatus.Roots[i].State = "error"
 		}
 	}
+	s.scanActive = false
+	s.scanCancel = nil
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = msg
+}
+
+func (s *Service) recordSyncScanStatus(report catalog.ScanReport) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	roots := make([]LibraryScanRoot, 0, len(report.Roots))
+	for _, r := range report.Roots {
+		roots = append(roots, rootStatusFromReport(r))
+	}
+	s.scanStatusMu.Lock()
+	defer s.scanStatusMu.Unlock()
+	if s.scanStatus.Running {
+		return
+	}
+	s.scanStatus = LibraryScanStatus{
+		Generation:  s.scanStatus.Generation + 1,
+		Running:     false,
+		StartedAt:   now,
+		CompletedAt: now,
+		Roots:       roots,
+	}
 }
 
 // LibraryScanStatus returns the current async scan status, or projects the

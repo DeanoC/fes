@@ -161,6 +161,7 @@ func (s *Service) rememberScan(report catalog.ScanReport) {
 	s.lastScan = copied
 	s.lastScanOK = true
 	s.libraryMu.Unlock()
+	s.recordSyncScanStatus(copied)
 }
 
 type catalogLibraryRetirer interface {

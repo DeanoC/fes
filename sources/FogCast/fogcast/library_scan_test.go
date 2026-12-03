@@ -248,3 +248,49 @@ func TestSuggestLibraryFoldersComputerFamilies(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncScanUpdatesLibraryScanStatusAfterAsyncScan(t *testing.T) {
+	scanner := &blockingProgressScanner{
+		report: catalog.ScanReport{Roots: []catalog.RootReport{{RootID: "lib-zx81", System: "zx81", Added: 2, Unrecognised: 1}}},
+	}
+	service := newService(
+		Config{
+			Libraries:      []catalog.Root{{ID: "lib-zx81", System: "zx81", Path: t.TempDir()}},
+			RequestTimeout: time.Second,
+			UploadTimeout:  2 * time.Second,
+		},
+		Paths{Staging: t.TempDir()},
+		&fakeServiceCatalog{},
+		scanner,
+		&fakeServicePreparer{},
+		&fakeServiceClient{},
+	)
+	defer service.Close()
+
+	if _, err := service.StartLibraryScan(context.Background()); err != nil {
+		t.Fatalf("StartLibraryScan: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := service.LibraryScanStatus(); !st.Running && st.Generation == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	first := service.LibraryScanStatus()
+	if first.Generation != 1 || len(first.Roots) != 1 || first.Roots[0].Games != 2 || first.Roots[0].Unrecognised != 1 {
+		t.Fatalf("first async status = %+v", first)
+	}
+
+	scanner.mu.Lock()
+	scanner.report = catalog.ScanReport{Roots: []catalog.RootReport{{RootID: "lib-zx81", System: "zx81", Added: 1, Unchanged: 4, Unrecognised: 3}}}
+	scanner.mu.Unlock()
+
+	if _, err := service.Scan(context.Background()); err != nil {
+		t.Fatalf("sync Scan: %v", err)
+	}
+	second := service.LibraryScanStatus()
+	if second.Running || second.Generation <= first.Generation || len(second.Roots) != 1 || second.Roots[0].Games != 5 || second.Roots[0].Unrecognised != 3 {
+		t.Fatalf("status after sync Scan = %+v", second)
+	}
+}
