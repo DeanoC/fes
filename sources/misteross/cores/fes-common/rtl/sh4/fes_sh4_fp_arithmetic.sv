@@ -45,7 +45,7 @@ module fes_sh4_fp_arithmetic (
     logic [62:0] compare_a, compare_b;
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
-    logic mac_product_sign, mac_product_first;
+    logic mac_product_sign, mac_product_first, mac_tiny_exponent;
     logic mac_sig_upper_greater, mac_sig_upper_equal, mac_sig_lower_ge;
     logic signed [12:0] mac_exponent, mac_delta;
     logic [55:0] mac_significand, addend_significand;
@@ -356,6 +356,10 @@ module fes_sh4_fp_arithmetic (
             MAC_PRODUCT: begin
                 // Preserve the full 48-bit product before aligning the addend.
                 mac_exponent <= normalized_product_exponent;
+                // Classify both exponent inputs before selecting normalization.
+                // MAC_ORDER can then choose the significand without a range comparison.
+                mac_tiny_exponent <= product_result[105] ? (incremented_product_exponent <= 13'sd0) :
+                                                          (product_exponent <= 13'sd0);
                 mac_significand <= product_significand;
                 mac_delta <= normalized_product_exponent - $signed({5'b0, addend[30:23]});
                 // The addend has no bits below its 24-bit significand, so
@@ -370,7 +374,7 @@ module fes_sh4_fp_arithmetic (
             MAC_ORDER: begin
                 if (addend_class == ZERO) begin
                     subtract_magnitude <= 0;
-                    if (mac_exponent <= 0) begin
+                    if (mac_tiny_exponent) begin
                         exp_result <= 11'd1;
                         large_sig <= 0;
                         small_sig <= mac_significand;
