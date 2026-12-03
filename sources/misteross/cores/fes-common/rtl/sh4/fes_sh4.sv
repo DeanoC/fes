@@ -187,6 +187,7 @@ module fes_sh4 #(
     logic [31:0] mmu_va, mmu_pa, mmu_reg_rdata, mmu_array_rdata;
     logic [3:0] mmu_fault, mmu_register_index;
     logic mmu_array, mmu_array_write, mmu_register, ccn_status_register, mmu_reg_write, mmu_ldtlb, privilege_write;
+    logic ccn_status_write;
     logic ccr_register, ccr_write, mmu_write_through, data_copyback, data_bus_writeback;
     logic ic_enable, oc_enable, p1_copyback, direct_write_through;
     logic ic_index_mode, oc_index_mode, oc_ram_mode;
@@ -1189,6 +1190,10 @@ module fes_sh4 #(
                        longword_store;
     assign ccn_status_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
                             (mmu_register_index inside {4'd8, 4'd9, 4'd10, 4'd12});
+    // These disjoint P4 addresses cannot enter the cache, SQ or MMU paths.
+    // Their only DATA_TRANSLATE blocks are an address/size fault or debug.
+    assign ccn_status_write = in_stage(stage, DATA_TRANSLATE) && ccn_status_register &&
+                              longword_store && !bad_data_region && !ubc_trap;
     assign mmu_reg_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && mmu_register &&
                            longword_store;
     assign mmu_request = (in_stage(stage, DATA_TRANSLATE) && !bad_data_region &&
@@ -1598,6 +1603,15 @@ module fes_sh4 #(
             irq_ack <= take_interrupt && !nmi_ready;
             nmi_ack <= take_interrupt && nmi_ready;
 
+            if (ccn_status_write) begin
+                case (mmu_register_index)
+                    8: tra <= data_wdata[9:2];
+                    9: retained_expevt <= data_wdata[11:0];
+                    10: intevt <= data_wdata[11:0];
+                    default: ;
+                endcase
+            end
+
             if (ccr_write) begin
                 {ic_enable, p1_copyback, direct_write_through, oc_enable} <= {data_wdata[8], data_wdata[2:0]};
                 {ic_index_mode, oc_index_mode, oc_ram_mode} <= {data_wdata[15], data_wdata[7], data_wdata[5]};
@@ -1861,14 +1875,6 @@ module fes_sh4 #(
                         stage <= access_commit_stage;
                     end else if (mmu_register || ccn_status_register || ccr_register) begin
                         wb_gpr <= op == LOAD && load_gpr;
-                        if (ccn_status_register && is_store) begin
-                            case (mmu_register_index)
-                                8: tra <= data_wdata[9:2];
-                                9: retained_expevt <= data_wdata[11:0];
-                                10: intevt <= data_wdata[11:0];
-                                default: ;
-                            endcase
-                        end
                         stage <= op == MAC ? stage_code(MAC_READ) : access_commit_stage;
                     end else if (data_mapped || mmu_array) begin
                         if (mmu_ready)
