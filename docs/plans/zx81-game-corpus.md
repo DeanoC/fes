@@ -246,6 +246,16 @@ merges. Then they run unchanged, with the objectives above. Until then:
   pass rule already allows.
 - DE10 runs all six cases. Its packages run the user's Sinclair or Timex ROM.
 
+**Lifted, 3 December 2026.** The open-ROM fix,
+[#2536](https://github.com/DeanoC/fes/pull/2536), merged. The first claim
+on its packages found a second cause: every DE25 ZX81-family package ran
+16 KiB of RAM, and both titles fail at 16 KiB on either ROM. Deano approved
+giving each DE25 model its stock RAM (1 KiB ZX81 and ZX80, 2 KiB TS1000,
+16 KiB TS1500), which the EightyOne settings above already assume. The
+packages are resealed with both fixes, and Z1–Z4 run on DE25 unchanged, with
+the objectives above. The DE25 ZX81 and TS1000 cells are judged on them like
+the other cells.
+
 ## Comparison and pass rule
 
 The ZX81 picture is 32×24 character cells of 8×8 pixels, black on white. Each
@@ -283,9 +293,6 @@ against the reference emulator" condition of tier 1. Each cell needs:
 - TS1000: Z3 and Z4;
 - TS1500: Z5;
 - ZX80: Z6.
-
-On DE25, the ZX81 and TS1000 cases wait for #2527 (see the
-[Z1–Z4 amendment](#amendment-1-december-2026-z1z4-deferred-on-de25)).
 
 The TS1500 and ZX80 have one title each, because the library holds only one
 that fits. Deano approved the matrix with one title each, so Z5 and Z6 alone
