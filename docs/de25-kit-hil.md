@@ -275,12 +275,21 @@ bundle active, the agent ready and the lease free. The restore is verified by
 boot ID to the same target and to the baseline image, and by the HDMI MENU
 check. The baseline record's `boot_id` and state hash are then moved to the new
 boot; the previous record is kept beside it as `before-b1-image-gate-*`.
+After the G3 cold reset the private host can lag the kernel's boot ID, so the
+restore snapshot waits up to 180 s for the two to agree.
 `gate-receipt.json` in the evidence directory records each step and its
 timings. A failed restore leaves the ledger `RESTORE_INCOMPLETE` and the claim
 held.
 
+Both baseline image A and bundle must already carry the post-confirm refresh
+fix ([#2541](https://github.com/DeanoC/fes/pull/2541)): it lives partly in the
+image (`fes-kit-software`) and partly in the bundle (`mister-agent`). The
+first pass is recorded in
+[validation/2026-12-03-de25-b1-image-gate](validation/2026-12-03-de25-b1-image-gate/summary.md).
+
 Nothing on DE25 watches a runtime that hangs after its image is confirmed;
-the trial guard covers boot only.
+the trial guard covers boot only
+([#2535](https://github.com/DeanoC/fes/issues/2535)).
 
 ## Add the second DE25 board later
 
