@@ -160,18 +160,16 @@ func (r *diskUploadDeadlineRecorder) SetWriteDeadline(t time.Time) error {
 }
 
 func TestDiskImageUploadExtendsAndClearsConnectionDeadlines(t *testing.T) {
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
 	c := &machineController{}
-	lease := kitlease.New(time.Minute, nil)
-	grant, err := lease.Claim(kitlease.ClaimRequest{Owner: "host", Purpose: "play", RequestID: "req-deadline"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler := httpapi.NewHandler("secret", c, httpapi.WithKitLease(lease))
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithDevelopment(c), httpapi.WithKitLease(manager))
 	sha := strings.Repeat("b", 64)
 	body := strings.Repeat("y", 1<<20)
 	req := httptest.NewRequest(http.MethodPost, "/v1/library/disk-images", strings.NewReader(body))
 	req.ContentLength = 1 << 20
-	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Authorization", "Bearer bearer")
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set(httpapi.KitLeaseHeader, grant.Token)
 	req.Header.Set(protocol.DiskImageHeader, sha)
