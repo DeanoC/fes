@@ -280,11 +280,15 @@ func (r *Instance) scanStatusTable(scan hostclient.LibraryScanStatus) *lua.LTabl
 		a.checked += sr.Checked
 		a.games += sr.Games
 		a.unrecognised += sr.Unrecognised
-		a.offline = a.offline && sr.Offline
+		a.offline = a.offline || sr.Offline
 		if sr.Reason != "" && a.reason == "" {
 			a.reason = sr.Reason
 		}
-		a.state = mergeScanRootState(a.state, sr.State)
+		state := sr.State
+		if sr.Offline && (state == "" || state == "done") {
+			state = "offline"
+		}
+		a.state = mergeScanRootState(a.state, state)
 	}
 	t.RawSetString("roots", rootsTbl)
 
@@ -313,7 +317,7 @@ func mergeScanRootState(cur, next string) string {
 			return 4
 		case "waiting":
 			return 3
-		case "error":
+		case "error", "offline":
 			return 2
 		case "done":
 			return 1

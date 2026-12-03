@@ -196,6 +196,7 @@ start_scan_flow = function(save_first)
         poll_elapsed = 0
       else
         phase = "results"
+        if scan.error and scan.error ~= "" then err_note = scan.error end
       end
       section = "buttons"
       btn_focus = 1
@@ -280,6 +281,7 @@ function update(dt)
     scan = sc or { running = false, roots = {}, by_system = {} }
     if not scan.running then
       phase = "results"
+      if scan.error and scan.error ~= "" then err_note = scan.error end
       section = "buttons"
       btn_focus = 1
     end
@@ -408,7 +410,10 @@ local function row_info(spec)
     elseif state == "scanning" then
       local checked = sc and sc.checked or 0
       return plural(checked, "file") .. " checked", "Scanning", SUGGESTED_BG, C.text
-    elseif state == "error" then
+    elseif (sc and sc.offline) or state == "offline" then
+      local msg = (sc and sc.reason ~= "" and sc.reason) or "Folder unavailable"
+      return msg, "Offline", C.raised, C.text
+    elseif state == "error" or (sc and sc.reason ~= "") then
       return (sc and sc.reason ~= "" and sc.reason) or "Scan error", "Error", C.raised, C.text
     end
     return "Waiting", "Waiting", C.raised, C.secondary
@@ -418,7 +423,21 @@ local function row_info(spec)
     if is_skipped or (not conf and not sc) then
       return "No folder chosen", "Skipped", C.raised, C.secondary
     end
+    if sc and (sc.offline or sc.state == "offline") then
+      local msg = (sc.reason ~= "" and sc.reason) or "Folder unavailable"
+      local detail = conf and (conf .. "  ·  " .. msg) or msg
+      return detail, "Offline", C.raised, C.text
+    end
+    if sc and (sc.state == "error" or sc.reason ~= "") then
+      local msg = (sc.reason ~= "" and sc.reason) or "Scan error"
+      local detail = conf and (conf .. "  ·  " .. msg) or msg
+      return detail, "Error", C.raised, C.text
+    end
     if not sc then
+      if scan.error and scan.error ~= "" then
+        local detail = conf and (conf .. "  ·  " .. scan.error) or scan.error
+        return detail, "Error", C.raised, C.text
+      end
       if conf then
         return "No games found in " .. conf, "No games yet", C.raised, C.secondary
       end
@@ -433,7 +452,9 @@ local function row_info(spec)
       local u = unrecognised_phrase(sc.unrecognised)
       detail = detail ~= "" and (detail .. "  ·  " .. u) or u
     end
-    if detail == "" then detail = "Ready" end
+    if detail == "" then
+      detail = (scan.error and scan.error ~= "") and scan.error or "No games found"
+    end
     return detail, chip, C.raised, C.text
   end
 

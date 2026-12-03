@@ -455,3 +455,41 @@ func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
 		t.Fatalf("on_resume did not reload configured root:\n%s", frameText(f))
 	}
 }
+
+func TestSetupFoldersOfflineAndFailedScanSurfaceError(t *testing.T) {
+	svc := &fakeFolderServices{
+		settings: hostclient.LibrarySettings{
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "zx81-usb", System: "zx81", Root: "/usb/ZX81"},
+			},
+		},
+		startScan: &hostclient.LibraryScanStatus{
+			Generation: 3,
+			Running:    false,
+			Error:      "USB share disconnected",
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "zx81", State: "offline", Offline: true, Reason: "root unavailable"},
+			},
+		},
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: svc,
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
+	if !r.Input("select") {
+		t.Fatal("expected select on Scan 1 folder")
+	}
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Offline\n") })
+	text := frameText(f)
+	for _, want := range []string{"Scan results\n", "USB share disconnected\n", "Offline\n", "root unavailable\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("failed scan view missing %q:\n%s", want, text)
+		}
+	}
+}

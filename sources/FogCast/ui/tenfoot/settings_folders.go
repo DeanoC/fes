@@ -104,6 +104,11 @@ func (a *App) settingsFamilyFolderValueLocked(sys string) string {
 			return fmt.Sprintf("%s · Scanning (%d checked)", rootText, checked)
 		case "waiting":
 			return rootText + " · Waiting"
+		case "offline":
+			if reason != "" {
+				return rootText + " · Offline: " + reason
+			}
+			return rootText + " · Offline"
 		case "error":
 			if reason != "" {
 				return rootText + " · " + reason
@@ -159,7 +164,7 @@ func (a *App) familyScanSummaryLocked(sys string) (state string, checked, games,
 			return 4
 		case "waiting":
 			return 3
-		case "error":
+		case "error", "offline":
 			return 2
 		case "done":
 			return 1
@@ -177,8 +182,12 @@ func (a *App) familyScanSummaryLocked(sys string) (state string, checked, games,
 		if sr.Reason != "" && reason == "" {
 			reason = sr.Reason
 		}
-		if rank(sr.State) >= rank(state) {
-			state = sr.State
+		srState := sr.State
+		if sr.Offline && (srState == "" || srState == "done") {
+			srState = "offline"
+		}
+		if rank(srState) >= rank(state) {
+			state = srState
 		}
 	}
 	return state, checked, games, unrecognised, reason

@@ -207,9 +207,15 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 		return fh.scanStarts > startsBefore
 	})
 
-	// Configure PC / XT manually via OSK.
+	// Configure PC / XT manually via OSK, including an offline root scan result.
 	fh.mu.Lock()
-	fh.nextScan = &hostclient.LibraryScanStatus{Generation: 2, Running: false, Roots: []hostclient.LibraryScanRoot{{System: "pcxt", State: "done", Games: 5}}}
+	fh.nextScan = &hostclient.LibraryScanStatus{
+		Generation: 2,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "pcxt", State: "offline", Offline: true, Reason: "drive disconnected"},
+		},
+	}
 	fh.mu.Unlock()
 	focusSettingsRow(t, app, "family-folder:pcxt", now)
 	app.HandleCommand(CmdSelect, now)
@@ -219,8 +225,11 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 	app.TypeText("/media/fat/games/PCXT", now)
 	app.ConfirmSearch(now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
 		for _, r := range s.Settings.Rows {
-			if r.ID == "family-folder:pcxt" && strings.Contains(r.Value, "/media/fat/games/PCXT") && strings.Contains(r.Value, "5 games") {
+			if r.ID == "family-folder:pcxt" && strings.Contains(r.Value, "/media/fat/games/PCXT") && strings.Contains(r.Value, "Offline: drive disconnected") {
 				return true
 			}
 		}
