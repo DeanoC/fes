@@ -70,6 +70,21 @@ void quake_poll() {
         // Discard a partial command or confirmation before each attempt.
         for (int i=0;i<5;i++) if (!tap(0x2a,false)) return; // HID Backspace
         if (type("quit\n") && run_until(0.25)) type("y");
+    } else if (action=="MENU_QUIT\n") {
+        // Original Quake intercepts console keys during playback. Its main
+        // menu opens on Escape, and Up wraps from its first item to Quit.
+        for (const uint8_t usage : {0x29, 0x52, 0x28, 0x1c}) {
+            if (!tap(usage,false) || !run_until(0.75)) return;
+        }
+    } else if (action=="FINISH_DOS\n") {
+        if (!debug_seen(" EXIT")) throw std::runtime_error("missing guest return to DOS");
+        const std::string dos_prompt = R"(C:\MARKS\QUAKES>)";
+        if (!run_until(2, [&] { return last_row() == dos_prompt; })) {
+            if (reason.empty()) reason="missing-dos-prompt";
+            return;
+        }
+        std::printf("QUAKE-DOS-PROMPT %llu %s\n",(unsigned long long)cycles,dos_prompt.c_str());
+        reason="quake-finished";
     } else if (action=="FINISH\n") {
         if (!debug_seen(" EXIT")) throw std::runtime_error("missing guest return to DOS");
         reason="quake-finished";

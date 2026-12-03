@@ -125,3 +125,48 @@ bind pcp5_at_cpu quake_dpmi_probe original_dpmi (
     .handler_base(engine.scalar.gate_cs_base),.handler_esp(engine.scalar.gate_esp),
     .count(engine.scalar.insn_count),.opcode(engine.scalar.insn_bytes[15:0])
 );
+
+
+// The original ring-zero CWSDPR0 keyboard callback is generated in guest RAM.
+// Match the measured vector, linear addresses and opcodes, then wait for
+// architectural retirement rather than treating a stopped decode as proof.
+module quake_keyboard_probe (
+    input logic clk, reset, paged_callback, issue, retired,
+    input logic [31:0] linear_pc,
+    input logic [7:0] opcode
+);
+    localparam logic [31:0] Push = 32'h10ee0006, Pop = 32'h10ee004b, Return = 32'h10ee0053;
+    logic [31:0] pending;
+    logic [63:0] cycle = 0;
+
+    always_ff @(posedge clk) begin
+        cycle <= cycle + 1'b1;
+        if (reset) pending <= 0;
+        else begin
+            if (retired) begin
+                if ((pending == Push && linear_pc == Push+1) ||
+                    (pending == Pop && linear_pc == Pop+1) ||
+                    (pending == Return && linear_pc != Return))
+                    $display("QUAKE-KEYBOARD %0d %08x",cycle,pending);
+                pending <= 0;
+            end
+            if (paged_callback && issue) begin
+                if ((linear_pc == Push && opcode == 8'h60) ||
+                    (linear_pc == Pop && opcode == 8'h61) ||
+                    (linear_pc == Return && opcode == 8'hcf))
+                    pending <= linear_pc;
+                else pending <= 0;
+            end
+        end
+    end
+endmodule
+
+bind pcp5_at_cpu quake_keyboard_probe original_keyboard (
+    .clk,.reset(reset || cpu_reset),
+    .paged_callback(!flat_active && cr0[31] && cr0[0] && cs == 16'h00a4 &&
+                    engine.scalar.last_vector == 8'h89),
+    .issue(engine.scalar.boundary && engine.scalar.complete && !engine.scalar.irq_enter),
+    .retired(engine.boot_retire),
+    .linear_pc(engine.scalar.cs_base + engine.scalar.ip),
+    .opcode(engine.scalar.insn_bytes[7:0])
+);

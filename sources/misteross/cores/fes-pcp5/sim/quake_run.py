@@ -13,6 +13,9 @@ import de25_pc386_smoke as hw
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_BUILD = HERE.parents[2]/'build/sim/fes-pcp5/quake-machine'
+DOS_PROMPT = r'C:\MARKS\QUAKES>'
+KEYBOARD_THUNK = ('10ee0006','10ee004b','10ee0053')
+QUIT_CONTROL_GATES = 8
 
 
 def qconsole(image, *, live=False):
@@ -42,21 +45,29 @@ def score_visible(frame):
     return any(re.search(r'frame[s5]?.{1,22}sec[o0]nd', line, re.I) for line in frame.splitlines())
 
 
-def checked_score(log):
-    scores = list(hw.SCORE.finditer(log))
+def checked_start(log):
     starts = list(re.finditer(r'(?im)^Playing demo from demo1\.dem\.[ \t]*$', log))
-    if (len(scores) != 1 or len(starts) != 1 or len(re.findall(r'(?i)\b\d+\s+frames\s+\d+\.\d seconds\s+\d+\.\d fps\b',log)) != 1 or scores[0].start() < starts[0].end()
-            or "ERROR: couldn't open" in log):
-        raise ValueError('expected one completed original demo1')
-    seconds, fps = map(float, scores[0].groups())
-    if seconds <= 0.05 or not 969/(seconds+0.05)-0.05 <= fps <= 969/(seconds-0.05)+0.05:
-        raise ValueError('guest seconds and FPS disagree with the full frame count')
-    before = log[:starts[0].start()]
+    if len(starts) != 1 or "ERROR: couldn't open" in log:
+        raise ValueError('expected one launch of original demo1')
+    start = starts[0]
+    before = log[:start.start()]
     if (not re.search(r'(?m)^[ \t]*320[ \t]*x[ \t]*200[ \t]*$', before) or
             not re.search(r'(?m)^execing mode0\.cfg[ \t]*$', before) or
             not all(line in before.splitlines() for line in
                     ('Using DMA channel 1', 'Version 2 SB startup', 'Sound sampling rate: 11025'))):
         raise ValueError('missing guest mode 0 and SB2 / DMA1 / 11025 Hz startup')
+    return start.end()
+
+
+def checked_score(log):
+    start = checked_start(log)
+    scores = list(hw.SCORE.finditer(log))
+    if (len(scores) != 1 or scores[0].start() < start or
+            len(re.findall(r'(?i)\b\d+\s+frames\s+\d+\.\d seconds\s+\d+\.\d fps\b',log)) != 1):
+        raise ValueError('expected one completed original demo1')
+    seconds, fps = map(float, scores[0].groups())
+    if seconds <= 0.05 or not 969/(seconds+0.05)-0.05 <= fps <= 969/(seconds-0.05)+0.05:
+        raise ValueError('guest seconds and FPS disagree with the full frame count')
     return {'frames':969,'seconds':seconds,'fps':fps,'mode':'320x200','sound':'SB2 DMA1 11025 Hz'}
 
 
@@ -83,6 +94,42 @@ def complete_frame_sequence(anchors):
     kinds=[kind for kind,_,_ in anchors]
     ordinals=[ordinal for kind,_,ordinal in anchors if kind=='gate']
     return kinds==['message']*4+['gate','message']*971 and ordinals==list(range(971))
+
+
+def original_demo_prefix(anchors):
+    needed = 4+2*QUIT_CONTROL_GATES
+    if len(anchors)<needed:
+        return False
+    observed = anchors[:needed]
+    return ([kind for kind,_,_ in observed] == ['message']*4 + ['gate','message']*QUIT_CONTROL_GATES and
+            [n for kind,_,n in observed if kind=='gate'] == list(range(QUIT_CONTROL_GATES)) and
+            all(a[1]<b[1] for a,b in zip(observed,observed[1:])))
+
+
+def active_demo_dma(anchors, pcm, before):
+    first_gate = anchors[4][1]
+    return any(first_gate<=w[0]<w[1]<=before and w[2] and w[4:]==(0x13,0x13) for w in pcm)
+
+
+def measured_quit(anchors, pcm, raw, menu_cycle, keyboard, prompt):
+    checked_start(text(raw))
+    gates = [cycle for kind,cycle,_ in anchors if kind=='gate']
+    if (not original_demo_prefix(anchors) or len(gates)>=971 or menu_cycle is None or
+            anchors[3+2*QUIT_CONTROL_GATES][1]>=menu_cycle or hw.SCORE.search(text(raw))):
+        raise ValueError('expected an intentionally interrupted original demo1')
+    if not active_demo_dma(anchors,pcm,menu_cycle):
+        raise ValueError('no live Sound Blaster DMA window before menu input')
+    if not prompt or prompt['text']!=DOS_PROMPT or prompt['cycle']<=menu_cycle:
+        raise ValueError('FreeCOM prompt did not return after menu input')
+    after_input = [(cycle,pc) for cycle,pc in keyboard if menu_cycle<cycle<prompt['cycle']]
+    for pos in range(len(after_input)-len(KEYBOARD_THUNK)+1):
+        sequence=after_input[pos:pos+len(KEYBOARD_THUNK)]
+        if (tuple(pc for _,pc in sequence)==KEYBOARD_THUNK and
+                sequence[0][0]<sequence[1][0]<sequence[2][0]):
+            return {'frame_gates':len(gates), 'keyboard_callback': [
+                    {'cycle':cycle,'linear_pc':pc} for cycle,pc in sequence],
+                    'menu_input_cycle':menu_cycle, 'dos_prompt':prompt}
+    raise ValueError('the original paged keyboard callback did not retire PUSHAD, POPAD and IRETD')
 
 
 def postscore_quit(now, first_score, last_attempt, ticks_per_second):
@@ -120,12 +167,14 @@ def measured_demo(anchors, pcm, score, score_cycle):
             'meets_20_fps_this_run': (upper<=969/20 and score['fps']>=20 and score['seconds']+0.05<=969/20)}
 
 
-def run(fixture_dir, out, build, seed, seconds):
+def run(fixture_dir, out, build, seed, seconds, *, quit_control=False):
     media = json.loads((fixture_dir/'fixture.json').read_text())
     disk = fixture_dir/'boot.img'
     binary = build/'obj/Vpc386_system'
     receipt = json.loads((build/'quake-build.json').read_text())
     fixture.verify(disk,media)
+    if quit_control and media['dpmi_host']!='CWSDPR0':
+        raise ValueError('early quit control expects the measured CWSDPR0 keyboard callback')
     if ((receipt['model'], receipt['clock_profile'], receipt['clock_hz']) != ('pcp5','bringup',fixture.HZ)
             or fixture.sha(binary) != receipt['binary_sha256']):
         raise ValueError('P5 simulation inputs differ from their receipts')
@@ -143,11 +192,14 @@ def run(fixture_dir, out, build, seed, seconds):
     state = 'boot'
     anchors, pcm = [], []
     score_cycle = None
-    last_quit = None
+    last_quit = menu_cycle = None
+    keyboard, dos_prompt = [], None
     evidence = {'classification':'P5 whole-board RTL simulation','hardware_acceptance':False,
                 'result':'incomplete','command':argv,'seed':seed,'clock_hz':fixture.HZ,
                 'binary_sha256':receipt['binary_sha256'],'boot_sha256':media['boot_sha256'],
                 'guest_markers':[],'score':None}
+    if quit_control:
+        evidence['scope']='early original demo1 keyboard and DOS-return control, no timedemo score'
     with (out/'machine.log').open('w',buffering=1) as capture, subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, bufsize=1, env=env) as proc:
@@ -182,11 +234,28 @@ def run(fixture_dir, out, build, seed, seconds):
                     _, kind, cycle, ordinal = line.split()
                     anchors.append((kind, int(cycle), int(ordinal)))
                     state = 'executing original demo reader'
+                if line.startswith('QUAKE-KEYBOARD '):
+                    _, when, pc = line.split()
+                    keyboard.append((int(when),pc))
+                if line.startswith('QUAKE-DOS-PROMPT '):
+                    _, when, prompt = line.strip().split(maxsplit=2)
+                    dos_prompt = {'cycle':int(when),'text':prompt}
                 if line.startswith('QUAKE-PCM '):
                     pcm.append(tuple(map(int,line.split()[1:])))
                 if not line.startswith('QUAKE-POLL '): continue
                 action = 'WAIT'
                 cycle = int(line.split()[1])
+                if quit_control:
+                    if state=='returned to DOS':
+                        action = 'FINISH_DOS'
+                    elif (menu_cycle is None and original_demo_prefix(anchors) and
+                          active_demo_dma(anchors,pcm,cycle)):
+                        action = 'MENU_QUIT'
+                        menu_cycle = cycle
+                        evidence['menu_input_cycle'] = cycle
+                    proc.stdin.write(action+'\n')
+                    proc.stdin.flush()
+                    continue
                 if (state in ('resident DPMI host returned success','executing original demo reader') and
                         complete_frame_sequence(anchors)):
                     log = text(qconsole(saved, live=True))
@@ -213,14 +282,18 @@ def run(fixture_dir, out, build, seed, seconds):
                     input_rechecked=fixture.sha(disk)==media['boot_sha256'],saved_disk_sha256=fixture.sha(saved) if saved.exists() else None)
     if code==0 and state=='returned to DOS' and evidence['guest_markers']==['DOS','DPMI','EXIT']:
         try:
-            score = checked_score(text(raw))
             evidence['game_context']=checked_context(evidence.get('game_context'),media['dpmi_host'])
-            if score_cycle is None:
-                raise ValueError('score was not observed on the board clock')
-            measurement = measured_demo(anchors, pcm, score, score_cycle)
             if not evidence['input_rechecked']:
                 raise ValueError('input disk identity changed during replay')
-            evidence.update(result='completed', score=score, **measurement)
+            if quit_control:
+                evidence.update(result='returned-to-dos',
+                                **measured_quit(anchors,pcm,raw,menu_cycle,keyboard,dos_prompt))
+            else:
+                score = checked_score(text(raw))
+                if score_cycle is None:
+                    raise ValueError('score was not observed on the board clock')
+                measurement = measured_demo(anchors, pcm, score, score_cycle)
+                evidence.update(result='completed', score=score, **measurement)
         except (ValueError, KeyError) as error:
             evidence['failure'] = str(error)
     (out/'result.json').write_text(json.dumps(evidence,indent=2)+'\n')
@@ -234,8 +307,10 @@ if __name__=='__main__':
     parser.add_argument('--build',type=Path,default=DEFAULT_BUILD)
     parser.add_argument('--seed',type=int,default=0,help='deterministic DDR wait-state seed')
     parser.add_argument('--limit-seconds',type=float,default=300,help='simulated guest time')
+    parser.add_argument('--quit-control',action='store_true',
+                        help='verify the original CWSDPR0 keyboard callback and DOS prompt without running the full demo')
     a=parser.parse_args()
     if not math.isfinite(a.limit_seconds) or a.limit_seconds<=0: parser.error('--limit-seconds must be positive')
-    result=run(a.fixture,a.out,a.build,a.seed,a.limit_seconds)
+    result=run(a.fixture,a.out,a.build,a.seed,a.limit_seconds,quit_control=a.quit_control)
     print(json.dumps(result,indent=2))
-    raise SystemExit(0 if result['result']=='completed' else 1)
+    raise SystemExit(0 if result['result']==('returned-to-dos' if a.quit_control else 'completed') else 1)

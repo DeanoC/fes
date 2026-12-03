@@ -16,6 +16,11 @@ module frame_probe_tb;
                           .eax(a),.ecx(c),.esp(32'h770),.cr0,.cr3(32'h36000),.cr4(32'h10),
                           .handler_ip(32'h3b0d),.handler_base(32'h216b0),.handler_esp(32'h764),
                           .count(5'd2),.opcode(op));
+    logic callback, keyboard_issue, keyboard_retired;
+    logic [31:0] keyboard_pc;
+    logic [7:0] keyboard_op;
+    quake_keyboard_probe keyboard(.clk,.reset,.paged_callback(callback),.issue(keyboard_issue),
+                                 .retired(keyboard_retired),.linear_pc(keyboard_pc),.opcode(keyboard_op));
     task automatic tick;
         #1 clk=1; #1 clk=0;
     endtask
@@ -24,6 +29,13 @@ module frame_probe_tb;
     endtask
     task automatic retire(input logic [31:0] pc, input logic [31:0] first, second, input logic [1:0] number);
         eip=pc; u=first; v=second; n=number; bytes=0; count=0; tick();
+    endtask
+    task automatic key_op(input logic valid, input logic [7:0] op,
+                          input logic [31:0] address, target);
+        callback=valid;keyboard_issue=1;keyboard_retired=0;keyboard_pc=address;keyboard_op=op;tick();
+        keyboard_issue=0;tick();
+        keyboard_retired=1;keyboard_pc=target;tick();
+        keyboard_retired=0;
     endtask
     initial begin
         reset=1;tick();reset=0;game=1;
@@ -46,6 +58,12 @@ module frame_probe_tb;
         stub_base=32'h2baf0;tick();
         issue=0;gate_done=1;stub_ip=32'h300;tick();
         stub_ip=32'h24c;tick();tick();
+        key_op(0,8'h60,32'h10ee0006,32'h10ee0007); // Not the original paged vector.
+        key_op(1,8'h61,32'h10ee0006,32'h10ee0007); // Not the right opcode.
+        key_op(1,8'h60,32'h10ee0006,32'h00001a07); // Fault/redirect, not a retire.
+        key_op(1,8'h60,32'h10ee0006,32'h10ee0007);
+        key_op(1,8'h61,32'h10ee004b,32'h10ee004c);
+        key_op(1,8'hcf,32'h10ee0053,32'h10003123);
         $finish;
     end
 endmodule

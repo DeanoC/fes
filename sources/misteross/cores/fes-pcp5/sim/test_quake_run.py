@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from quake_disk import HZ
 from quake_qemu import workload_counts
-from quake_run import checked_context, checked_score, complete_frame_sequence, measured_demo, postscore_quit, stopped_fetch
+from quake_run import (DOS_PROMPT, KEYBOARD_THUNK, QUIT_CONTROL_GATES, checked_context, checked_score,
+                       complete_frame_sequence, measured_demo, measured_quit, postscore_quit, stopped_fetch)
 
 
 class QuakeResult(unittest.TestCase):
@@ -35,6 +36,8 @@ class QuakeResult(unittest.TestCase):
         self.assertEqual(log.count('QUAKE-CPU-STOP cs=00a4'),1)
         self.assertEqual(log.count('QUAKE-DPMI-REQUEST cs=0084'),1)
         self.assertEqual(log.count('QUAKE-DPMI-HANDLER cs=0028'),1)
+        self.assertEqual(tuple(line.split()[2] for line in log.splitlines() if line.startswith('QUAKE-KEYBOARD ')),
+                         KEYBOARD_THUNK)
 
     def test_complete(self):
         result = measured_demo(self.anchors,self.pcm,self.score,self.end)
@@ -90,6 +93,26 @@ class QuakeResult(unittest.TestCase):
             self.assertIsNone(postscore_quit(sent+2*unit,score,sent,unit))
             self.assertEqual(postscore_quit(sent+3*unit,score,sent,unit),'RETRY_QUIT')
             self.assertIsNone(postscore_quit(sent+4*unit,score,sent+3*unit,unit))
+
+    def test_early_quit_control_requires_keyboard_dma_and_prompt(self):
+        anchors = self.anchors[:4+2*QUIT_CONTROL_GATES]
+        prompt = {'text':DOS_PROMPT,'cycle':HZ+50}
+        raw = self.log.replace('969 frames  40.0 seconds  24.2 fps','8 frames  0.3 seconds  26.6 fps').encode('ascii')
+        keyboard = [(HZ+i+1,pc) for i,pc in enumerate(KEYBOARD_THUNK)]
+        pcm = [(HZ//2,3*HZ//5,1000,4800*501**2,0x13,0x13)]
+        result = measured_quit(anchors,pcm,raw,HZ,keyboard,prompt)
+        self.assertEqual(result['frame_gates'],QUIT_CONTROL_GATES)
+        self.assertNotIn('score',result)
+        for args in ((anchors,[],raw,HZ,keyboard,prompt),
+                     (anchors,pcm,raw,HZ,keyboard,None),
+                     (anchors,pcm,raw,HZ,keyboard[1:],prompt),
+                     (anchors,pcm,raw,HZ,list(reversed(keyboard)),prompt),
+                     (anchors,pcm,raw,HZ,[(i+1,pc) for i,pc in enumerate(KEYBOARD_THUNK)],prompt),
+                     (anchors[:-1],pcm,raw,HZ,keyboard,prompt),
+                     (self.anchors,pcm,raw,HZ,keyboard,prompt),
+                     (anchors,pcm,self.log.encode('ascii'),HZ,keyboard,prompt)):
+            with self.subTest(args[1:]), self.assertRaises(ValueError):
+                measured_quit(*args)
 
     def test_extra_score(self):
         with self.assertRaises(ValueError):
