@@ -18,7 +18,10 @@ constexpr uint32_t guest = 0x34000000 >> 4;  // Avalon addresses are 16-byte wor
 #ifndef READ_CACHE_MAX_BURST
 #define READ_CACHE_MAX_BURST 255
 #endif
-constexpr unsigned index_bits = 4;            // passed to the RTL for this test
+#ifndef READ_CACHE_INDEX_BITS
+#define READ_CACHE_INDEX_BITS 4
+#endif
+constexpr unsigned index_bits = READ_CACHE_INDEX_BITS;
 
 class Memory {
     std::map<uint32_t, Beat> words;
@@ -220,6 +223,11 @@ public:
         finish_sweep();
         check_read(a,2,1); check_read(a,2,0);
         check_read(alias,2,1); check_read(alias,2,0); check_read(a,2,1);
+        // The highest index bit distinguishes lines half a cache apart.
+        const uint32_t upper_index = a + (1u << index_bits);
+        check_read(upper_index,2,1); check_read(a,2,0);
+        write(upper_index+1,1,0x2081);
+        check_read(upper_index,2,0); check_read(a,2,0);
         // Different physical tags sharing one index must survive partial CPU
         // and DMA writes to the alias, including a write outside guest RAM.
         write(alias,2,0x4182); check_read(a,2,0);
