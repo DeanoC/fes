@@ -99,7 +99,8 @@ module fes_sh4 #(
     logic alu_recognized, alu_r0, alu_write;
     logic [31:0] alu_result;
     logic [3:0] alu_flag_mask, alu_flag_value;
-    logic [11:0] expevt, intevt, exception_event;
+    logic [11:0] expevt, retained_expevt, captured_expevt, intevt, exception_event;
+    logic expevt_pending;
     logic nmi_previous, nmi_pending, nmi_edge, nmi_ready, irq_ready, take_interrupt, interrupt_pending;
     logic irq_unmasked, sleep_interrupt_pending;
     logic [7:0] tra, trap_imm;
@@ -1193,6 +1194,15 @@ module fes_sh4 #(
             data_addr <= translated_area7 ? {3'b111, mmu_pa[28:2]} : mmu_pa[31:2];
         end
 
+        // In RAM mode, entry bit 7 separates the cache and RAM halves.
+        // Prepare the index in translation, before the cache can use it.
+        if (in_stage(stage, DATA_TRANSLATE))
+            dc_index <= cache_array ? data_index :
+                        {oc_index_mode ? data_va25 : data_index[13],
+                         oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
+        else if (in_stage(stage, FP_SECOND))
+            dc_index[2] <= 1'b1;
+
         // A live request holds its address through DATA_WAIT. Capture its
         // reply source at the request edge instead of decoding it at reply.
         if (in_stage(stage, DATA_REQ) || in_stage(stage, UBC_REG)) begin
@@ -1244,8 +1254,17 @@ module fes_sh4 #(
         endcase
     end
 
+    // Exception acceptance publishes the candidate event immediately. Keep
+    // the authorization on one bit and retain the payload on the next edge.
+    assign expevt = expevt_pending ? captured_expevt : retained_expevt;
+    always_ff @(posedge clk)
+        captured_expevt <= ubc_trap ? 12'h1e0 : exception_event;
+
     always_ff @(posedge clk) begin
         retired <= 1'b0;
+        expevt_pending <= 1'b0;
+        if (expevt_pending)
+            retained_expevt <= captured_expevt;
         if (core_reset) begin
             restart_pending <= 1'b0;
             peripheral_restart_pending <= 1'b0;
@@ -1271,7 +1290,7 @@ module fes_sh4 #(
             vector_tlb_miss <= 24'h4;
             vector_interrupt <= 24'h6;
             if (reset || !peripheral_restart)
-                expevt <= manual_reset || restart ? 12'h020 : 12'b0;
+                retained_expevt <= manual_reset || restart ? 12'h020 : 12'b0;
             intevt <= '0;
             nmi_previous <= 1'b0;
             nmi_pending <= 1'b0;
@@ -1405,7 +1424,7 @@ module fes_sh4 #(
                 fetch_pc <= vector_pc;
                 stage <= stage_code(ISSUE);
             end else if (ubc_trap) begin
-                expevt <= 12'h1e0;
+                expevt_pending <= 1'b1;
                 exception_from_trap <= 0;
                 exception_from_debug <= 1;
                 vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
@@ -1414,7 +1433,7 @@ module fes_sh4 #(
                 if (take_interrupt)
                     intevt <= nmi_ready ? 12'h1c0 : irq_event;
                 else
-                    expevt <= exception_event;
+                    expevt_pending <= 1'b1;
                 if (take_exception || take_interrupt) begin
                     exception_from_trap <= exception_cause == TRAP;
                     exception_from_debug <= 0;
@@ -1534,7 +1553,6 @@ module fes_sh4 #(
                 end
                 in_stage(stage, FP_RESULT): stage <= stage_code(COMMIT);
                 in_stage(stage, FP_SECOND): begin
-                    dc_index[2] <= 1'b1;
                     data_wdata <= fp_source[31:0];
                     fp_second <= 1'b1;
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
@@ -1569,11 +1587,6 @@ module fes_sh4 #(
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, DATA_TRANSLATE): begin
-                    // In RAM mode, entry bit 7 separates the cache and RAM
-                    // halves. The index MSB still selects either half's bank.
-                    dc_index <= cache_array ? data_index :
-                                {oc_index_mode ? data_va25 : data_index[13],
-                                 oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
                     if (operand_ram && (plain_prefetch || cache_command != 0))
                         stage <= access_commit_stage;
                     else if (plain_prefetch && (!oc_enable || bad_data_region ||
@@ -1598,7 +1611,7 @@ module fes_sh4 #(
                         if (ccn_status_register && is_store) begin
                             case (mmu_register_index)
                                 8: tra <= data_wdata[9:2];
-                                9: expevt <= data_wdata[11:0];
+                                9: retained_expevt <= data_wdata[11:0];
                                 10: intevt <= data_wdata[11:0];
                                 default: ;
                             endcase
