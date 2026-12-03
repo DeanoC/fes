@@ -80,10 +80,14 @@ module fes_sh4_mmu (
     logic fetch, store, privileged, suppress_fault_state, probing;
     logic [7:0] group_hit, group_multi;
     logic [2:0] group_way [0:7];
-    logic [5:0] uway, utlb_write_index;
-    logic load_utlb, write_utlb_array, write_key_address, write_key_flags;
-    logic [29:0] key_address;
-    logic [2:0] key_flags;
+    logic [5:0] uway;
+    logic load_utlb, write_utlb_array, write_key_address;
+    logic [5:0] queued_utlb_index;
+    logic queued_address_write, queued_data_write, queued_attribute_write;
+    logic [29:0] queued_key_address;
+    logic [2:0] queued_key_flags;
+    utlb_data_t queued_data;
+    logic [3:0] queued_attributes;
     logic selected_utlb, selected_utlb_hit, selected_dirty;
     utlb_key_t selected_key;
     utlb_data_t selected_data;
@@ -167,10 +171,6 @@ module fes_sh4_mmu (
     assign load_utlb = state == IDLE && !reg_write && ldtlb;
     assign write_utlb_array = state == ARRAY_RESULT && !associative && store && unified && data_array;
     assign write_key_address = state == ARRAY_RESULT && !associative && store && unified && !data_array;
-    assign write_key_flags = write_utlb_array && !data_array_two;
-    assign utlb_write_index = load_utlb ? urc : uindex;
-    assign key_address = load_utlb ? {pteh_vpn, asid} : {array_wdata[31:10], array_wdata[7:0]};
-    assign key_flags = load_utlb ? {ptel[7], ptel[4], ptel[1]} : {array_wdata[7], array_wdata[4], array_wdata[1]};
     assign selected_u = selected_utlb_hit ? {
         selected_key.vpn, selected_data.ppn, selected_key.asid, selected_key.size,
         selected_data.prot, selected_key.shared_page, selected_data.cached,
@@ -186,26 +186,34 @@ module fes_sh4_mmu (
         tea_candidate <= fault_address;
 
     always_ff @(posedge clk) begin
-        if (!reset) begin
-            // Mirror key writes into the SELECT read ports. MATCH still uses
-            // the parallel keys. Address and flag planes also update independently
-            // on the corresponding indexed array writes.
-            if (load_utlb || write_key_address) begin
-                {utlb_key[utlb_write_index].vpn, utlb_key[utlb_write_index].asid} <= key_address;
-                utlb_key_address_ram[utlb_write_index] <= key_address;
-            end
-            if (load_utlb || write_key_flags) begin
-                {utlb_key[utlb_write_index].size, utlb_key[utlb_write_index].shared_page} <= key_flags;
-                utlb_key_flags_ram[utlb_write_index] <= key_flags;
-            end
-            if (load_utlb || (write_utlb_array && !data_array_two)) begin
-                utlb_data[utlb_write_index] <= load_utlb ?
-                    {ptel[28:10], ptel[6:5], ptel[3], ptel[0]} :
-                    {array_wdata[28:10], array_wdata[6:5], array_wdata[3], array_wdata[0]};
-            end
-            if (load_utlb || (write_utlb_array && data_array_two))
-                utlb_attributes[utlb_write_index] <= load_utlb ? ptea : array_wdata[3:0];
+        // After LDTLB, a new request must pass through IDLE before MATCH.
+        // An indexed write has a RESPOND edge before another request. In
+        // both cases the queued write reaches the arrays before any reader.
+        // Finish a previously accepted write even if reset now invalidates
+        // the entries, since indexed reads may still return invalid payloads.
+        queued_address_write <= !reset && (load_utlb || write_key_address);
+        queued_data_write <= !reset && (load_utlb || (write_utlb_array && !data_array_two));
+        queued_attribute_write <= !reset && (load_utlb || (write_utlb_array && data_array_two));
+        // The write masks alone carry the late CPU qualification. IDLE is
+        // sufficient to choose the LDTLB data source for a live write.
+        queued_utlb_index <= ready ? urc : uindex;
+        queued_key_address <= ready ? {pteh_vpn, asid} : {array_wdata[31:10], array_wdata[7:0]};
+        queued_key_flags <= ready ? {ptel[7], ptel[4], ptel[1]} : {array_wdata[7], array_wdata[4], array_wdata[1]};
+        queued_data <= ready ? {ptel[28:10], ptel[6:5], ptel[3], ptel[0]} :
+                               {array_wdata[28:10], array_wdata[6:5], array_wdata[3], array_wdata[0]};
+        queued_attributes <= ready ? ptea : array_wdata[3:0];
+
+        if (queued_address_write) begin
+            {utlb_key[queued_utlb_index].vpn, utlb_key[queued_utlb_index].asid} <= queued_key_address;
+            utlb_key_address_ram[queued_utlb_index] <= queued_key_address;
         end
+        if (queued_data_write) begin
+            {utlb_key[queued_utlb_index].size, utlb_key[queued_utlb_index].shared_page} <= queued_key_flags;
+            utlb_key_flags_ram[queued_utlb_index] <= queued_key_flags;
+            utlb_data[queued_utlb_index] <= queued_data;
+        end
+        if (queued_attribute_write)
+            utlb_attributes[queued_utlb_index] <= queued_attributes;
         if (state == SELECT) begin
             selected_data <= utlb_data[uway];
             selected_attributes <= utlb_attributes[uway];
