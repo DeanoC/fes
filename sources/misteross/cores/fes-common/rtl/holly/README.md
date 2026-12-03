@@ -57,9 +57,14 @@ STARTRENDER latches this setting for the frame. The TA accepts
 flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
 twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
 shading and source-alpha blending. The sampler computes perspective UVs
-from raster edge weights and reciprocal depth. The normalization, division and sampling stages can each hold a fragment.
-Parallel radix-four U/V dividers emit two quotient bits per clock and finish
-in nine clocks. A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
+from raster edge weights and reciprocal depth. Registered normalization and
+DSP stages prepare successive fragments in parallel. For point samples with
+constant shade, a seven-stage radix-four U/V pipeline preserves the exact
+texel coordinate, including negative values. It streams addresses into the
+cache and reserves output slots before issuing reads. A 16-entry raster
+queue keeps tile positions in order while samples are in flight. Bilinear
+and varying Gouraud samples retain the full nine-digit iterative divide.
+A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
 from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
 LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
 aligned twiddled sample fits within a 4×4 block. Point samples and bilinear

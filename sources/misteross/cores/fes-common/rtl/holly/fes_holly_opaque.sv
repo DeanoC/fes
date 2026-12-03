@@ -81,13 +81,13 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic [2:0][23:0] depth;
         logic half_offset, sampler_ready, enqueue, dequeue;
         logic interpolate_color;
-        logic [1:0] pending;
-        logic [1:0] read_slot, write_slot;
-        logic [41:0] positions [4];
+        logic [4:0] pending;
+        logic [3:0] read_slot, write_slot;
+        logic [41:0] positions [16];
 
         // Keep coordinates in raster order across normalization, division and texture sampling.
         assign texture_busy = pending != 0;
-        assign texture_input_ready = sampler_ready && pending != 2'd3;
+        assign texture_input_ready = sampler_ready && !pending[4];
         assign enqueue = shade_valid && textured && texture_input_ready;
         assign dequeue = shaded_valid && tile_ready;
         assign {shaded_x, shaded_y, shaded_depth} = positions[read_slot];
@@ -173,7 +173,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         fes_holly_texture sampler (
             .perspective_dividing, .clk, .reset, .invalidate_all(texture_invalidate),
             .write_valid(texture_write), .write_word(texture_write_word),
-            .fragment_valid(shade_valid && textured && pending != 2'd3),
+            .fragment_valid(shade_valid && textured && !pending[4]),
             .fragment_ready(sampler_ready), .weights(fragment_weights),
             .depth, .u, .v, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
             .material(active_material[62:0]), .packed_gouraud(active_material[64]),

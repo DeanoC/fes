@@ -1,0 +1,173 @@
+module fes_holly_texture_stream_tb;
+    localparam int SAMPLES = 48;
+    logic clk = 0, reset = 1;
+    logic fragment_valid, fragment_ready, color_valid, color_ready, dividing;
+    logic read_valid, read_ready;
+    logic [28:0] read_address;
+    logic [255:0] read_data;
+    logic [31:0] color;
+    logic [2:0][34:0] weight_set [SAMPLES];
+    logic [2:0][34:0] weights;
+    logic [2:0][23:0] depth;
+    logic signed [2:0][17:0] u, v;
+    logic [62:0] material;
+    logic [1:0] texture_format;
+    logic linear_texture, packed_gouraud, stall;
+    logic [2:0][31:0] face;
+    logic [2:0][23:0] offset;
+    int sent, received, clock_count, test_batch;
+    logic active;
+    logic [31:0] expected [SAMPLES];
+
+    always #5ns clk <= !clk;
+    assign fragment_valid = active && sent < SAMPLES;
+    assign weights = weight_set[sent < SAMPLES ? sent : 0];
+    assign read_ready = read_valid && (!stall || (clock_count % 11 > 6));
+    assign color_ready = !stall || (clock_count % 23 > 12);
+
+    fes_holly_texture dut (
+        .perspective_dividing(dividing), .clk, .reset,
+        .invalidate_all(1'b0), .write_valid(1'b0), .write_word(23'b0),
+        .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
+        .texture_format, .linear_texture, .packed_gouraud, .half_offset(1'b0),
+        .vertex_colors(face), .vertex_offsets(offset),
+        .read_valid, .read_ready, .read_address, .read_data, .color_valid, .color_ready, .color
+    );
+
+    function automatic logic [15:0] memory_texel(input int address);
+        return 16'(((address << 1)*17573) ^ (address >> 4));
+    endfunction
+    for (genvar i = 0; i < 16; ++i) begin : memory_beat
+        wire [21:0] address = read_address[22:1] + 22'(i);
+        assign read_data[16*i+:16] = 16'(((int'(address) << 1)*17573) ^ (int'(address) >> 4));
+    end
+
+    // Model the fixed-point weight precision, then use mathematical signed
+    // division and addressing rather than the RTL's radix-four stages.
+    function automatic int coord(input longint n, d, input int size, input bit clamp, flip);
+        int q, c, mask;
+        q = d == 0 ? 0 : int'(n / d);
+        c = q >>> (14 - $clog2(size));
+        mask = size - 1;
+        if (clamp) return c < 0 ? 0 : c > mask ? mask : c;
+        return flip && (c & size) != 0 ? (~c & mask) : (c & mask);
+    endfunction
+
+    function automatic logic [31:0] predict(input logic [2:0][34:0] w);
+        longint scaled [3];
+        longint hi, d, nu, nv;
+        int x, y, dw, dh, minor, texel, ch, su, sv, upper, shift;
+        logic [15:0] word_at;
+        logic [31:0] rgba, shade;
+        hi = 0;
+        for (int i = 0; i < 3; ++i) begin
+            scaled[i] = longint'(w[i]) * longint'(depth[i]);
+            hi |= scaled[i];
+        end
+        shift = 0;
+        for (int i = 0; i < 59; ++i)
+            if (hi[i]) shift = 58 - i;
+        d = 0;
+        nu = 0;
+        nv = 0;
+        for (int i = 0; i < 3; ++i) begin
+            longint wn;
+            wn = (scaled[i] << shift) >> 35;
+            d += wn;
+            nu += wn * longint'($signed(u[i]));
+            nv += wn * longint'($signed(v[i]));
+        end
+        dw = int'(material[57:55]) + 3;
+        dh = int'(material[54:52]) + 3;
+        x = coord(nu, d, 1 << dw, material[59], material[61]);
+        y = coord(nv, d, 1 << dh, material[58], material[60]);
+        if (linear_texture) texel = (y << dw) + x;
+        else begin
+            minor = dw < dh ? dw : dh;
+            upper = dw > dh ? x : y;
+            texel = (upper >> minor) << (2 * minor);
+            for (int i = 0; i < minor; ++i)
+                texel |= (((x >> i) & 1) << (2*i+1)) | (((y >> i) & 1) << (2*i));
+        end
+        word_at = memory_texel((texel + 4*int'(material[19:0])) & 32'h003fffff);
+        case (texture_format)
+            0: rgba = {{8{word_at[15]}}, word_at[14:10], word_at[14:12],
+                       word_at[9:5], word_at[9:7], word_at[4:0], word_at[4:2]};
+            1: rgba = {8'hff, word_at[15:11], word_at[15:13],
+                       word_at[10:5], word_at[10:9], word_at[4:0], word_at[4:2]};
+            default: rgba = {word_at[15:12], word_at[15:12], word_at[11:8], word_at[11:8],
+                             word_at[7:4], word_at[7:4], word_at[3:0], word_at[3:0]};
+        endcase
+        shade = packed_gouraud && d != 0 ? face[0] : material[51:20];
+        for (int i = 0; i < 4; ++i) begin
+            su = int'(rgba[8*i+:8]);
+            sv = int'(shade[8*i+:8]);
+            ch = ((su + int'(i == 3 && su == 255)) * (sv + int'(sv == 255))) >> 8;
+            if (i < 3) ch += int'(offset[0][8*i+:8]);
+            predict[8*i+:8] = ch > 255 ? 8'hff : 8'(ch);
+        end
+    endfunction
+
+    always @(posedge clk) begin
+        clock_count <= clock_count + 1;
+        if (read_valid)
+            assert (read_address[28:23] == 6'h08 && read_address[4:0] == 0)
+                else $fatal(1, "unaligned or non-VRAM cache request");
+        if (!active) begin
+            sent <= 0;
+            received <= 0;
+        end else begin
+            if (fragment_valid && fragment_ready) sent <= sent + 1;
+            if (color_valid && color_ready) begin
+                assert (received < sent && color == expected[received])
+                    else $fatal(1, "batch %d point result %d wanted %h got %h", test_batch, received, expected[received], color);
+                received <= received + 1;
+            end
+        end
+    end
+
+    initial begin
+        #20000000ns;
+        $fatal(1, "texture stream timed out");
+    end
+
+    initial begin
+        repeat (3) @(negedge clk);
+        reset = 0;
+        for (int batch = 0; batch <= 256; ++batch) begin
+            int start_cycle;
+            test_batch = batch;
+            stall = batch != 0;
+            material = {1'b0, 4'($urandom), 6'($urandom), 32'($urandom), 20'($urandom)};
+            linear_texture = 1'($urandom);
+            texture_format = 2'($urandom_range(0,2));
+            packed_gouraud = 1'($urandom);
+            face[0] = $urandom;
+            face[2:1] = {2{face[0]}};
+            offset[0] = 24'($urandom);
+            offset[2:1] = {2{offset[0]}};
+            for (int i = 0; i < 3; ++i) begin
+                depth[i] = 24'($urandom);
+                u[i] = batch == 0 ? 18'd7 : batch % 3 == 0 ? 18'(-1-batch) : 18'($urandom);
+                v[i] = batch == 0 ? 18'd7 : batch % 5 == 0 ? 18'(-16384+batch) : 18'($urandom);
+            end
+            for (int n = 0; n < SAMPLES; ++n) begin
+                for (int i = 0; i < 3; ++i)
+                    weight_set[n][i] = n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
+                expected[n] = predict(weight_set[n]);
+            end
+            start_cycle = clock_count;
+            active = 1;
+            while (received < SAMPLES) @(negedge clk);
+            if (batch == 0) begin
+                $display("48 same-line point lookups retired in %0d clocks", clock_count - start_cycle);
+                assert (clock_count - start_cycle <= 128)
+                    else $fatal(1, "48 same-line point lookups took %d cycles", clock_count - start_cycle);
+            end
+            active = 0;
+            @(negedge clk);
+        end
+        $display("PASS 12,336 ordered point samples with signed UVs and downstream stalls (last divide=%b)", dividing);
+        $finish;
+    end
+endmodule
