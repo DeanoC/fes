@@ -13,7 +13,8 @@
 ;   vbe-info      (a check) 4F00h: VESA 2.0, 32 x 64 KiB, modes 101h and 103h
 ;                 listed and 105h (1024 x 768) not; 4F01h on 103h: LFB at
 ;                 03E00000h, a 64 KiB window at A000h
-;   vbe-caps      (a check) DISPI's capabilities: 800 x 600 x 8
+;   vbe-caps      (a check) DISPI's capabilities: 800 x 600 x 8; 4F02h refuses
+;                 105h and leaves DISPI off
 ;   vbe-banked    mode 101h (640 x 480) through 4F05h windows: five banks of
 ;                 dword writes, then reads back
 ;   vbe-lfb       mode 4103h (800 x 600, linear): dword and byte writes through
@@ -154,6 +155,15 @@ program:
     mov ax, 4
     xor bx, bx
     call dispi_write
+    mov ax, 0x4f02                      ; 105h (1024 x 768) is in the BIOS's table
+    mov bx, 0x0105                      ; but past DISPI's limits: refused,
+    int 0x10
+    cmp ax, 0x014f
+    jne .caps_fail
+    mov ax, 4                           ; and DISPI is left off
+    call dispi_read
+    test bl, 1
+    jnz .caps_fail
     call check_ok
     jmp banked
 .caps_fail:

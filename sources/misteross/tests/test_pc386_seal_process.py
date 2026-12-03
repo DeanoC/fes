@@ -40,9 +40,10 @@ SEAL_EXCLUDED = (
 )
 # The ROM hex digest firmware.lock pins. #1951's seal recorded 815620361ef2...;
 # #2353's POST change (a power-on ignores CMOS 0Fh) moved it to abe6f29c14ad...;
-# the VGA BIOS's VBE build (#2217) moved it again, and the next pc386 seal
+# the VGA BIOS's VBE build (#2217) moved it again, and 4F02h's refusal of modes past
+# DISPI's limits (#2217) once more; the next pc386 seal
 # records this one.
-SEALED_ROM_HEX = "d1838265e21cf1e2682881c41d2386294d71a8d93e62960e059df673cdd7d281"
+SEALED_ROM_HEX = "33d7ac89020635ddd01619ae5ef3bc628a03296930dbb28582b8e4d91cf4272b"
 
 
 def _module_name(relative: str) -> str:

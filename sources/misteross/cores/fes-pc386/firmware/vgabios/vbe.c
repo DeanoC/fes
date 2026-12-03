@@ -2086,6 +2086,10 @@ set_vesa_mode:
   mov  ax, #0x014f
   ret
 mode_found_ok:
+  ;; FES 2026-12-03: refuse a listed mode the DISPI cannot show (above 800x600, say),
+  ;; as 4F00h/4F01h already do, instead of leaving the old resolution set.
+  call mode_info_check_mode
+  jnc  set_vbe_mode_fail
 #ifdef DEBUG
   push bx
   push #msg_vbe_mode_found1
