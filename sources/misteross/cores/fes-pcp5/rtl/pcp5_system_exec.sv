@@ -244,9 +244,14 @@ module pcp5_system_exec (
     logic [127:0] boot_bytes;
     logic [4:0] boot_count;
     logic [31:0] packet_pc;
-    logic packet_valid, io_held;
+    logic packet_valid, io_held, boot_code32;
+    logic [1:0] packet_mode;
+    logic [2:0] packet_read_a, packet_read_b;
+    wire [1:0] boot_mode = {cr0[0], boot_code32};
+    wire pcp5_scalar_decode::header_t capture_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], boot_code32);
     wire [4:0] boot_live_count = front_block ? 5'd0 : insn_count;
-    wire matching_packet = packet_valid && packet_pc == boot_fetch;
+    // A gate may select a different code width at the same linear address.
+    wire matching_packet = packet_valid && packet_pc == boot_fetch && packet_mode == boot_mode;
     always_ff @(posedge clk) begin
         if (reset || flat_active) begin
             packet_valid <= 0;
@@ -258,12 +263,16 @@ module pcp5_system_exec (
                 packet_pc <= boot_fetch;
                 boot_count <= boot_live_count;
                 boot_bytes <= insn_bytes;
+                packet_mode <= boot_mode;
+                packet_read_a <= capture_header.read_a;
+                packet_read_b <= capture_header.read_b;
             end
         end
     end
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || boot_live_count >= boot_count) ? boot_count : 5'd0;
     pcp5_boot16 scalar (
         .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.insn_count(scalar_count),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
+        .packet_read_a,.packet_read_b,.code32(boot_code32),
         .reclaim_exception,.reclaim_vector,.reclaim_fp_unavailable,.reclaim_fp_error,.fetch_exception,
         .fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
         .fault_code(flat_fault_pending ? flat_fault_code : bounded_code_fault ? 4'd0 : fault_code),

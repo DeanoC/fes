@@ -288,6 +288,24 @@ void flat_packet_dma_write() {
           "same-EIP refill failed to execute the DMA replacement exactly once");
 }
 
+void scalar_same_linear_mode_switch() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,0x10,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0,0,0xff,0xff,0,0,0,0x9a,0xcf,0});
+    m.put(0x100,{0xeb,0x1e});
+    // CS.D=1 reads a 16-bit pointer (0008:0120), changing mode at the
+    // same linear head. CS.D=0 reads the same bytes as 0010:00080120.
+    m.put(0x120,{0x66,0xea,0x20,1,8,0,0x10,0});
+    m.put(0x80120,{0xbb,0x78,0x56,0x34,0x12,0xf4});
+    m.until([&]{return m.cpu.pc==0x120 && m.cpu.cs==0x10;});
+    m.until([&]{return m.cpu.pc==0x120 && m.cpu.cs==8;});
+    check(m.cpu.retire_count==1,"same-linear code-mode change did not retire once");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x80125 && m.cpu.cs==0x10 && m.reg(3)==0x12345678 && m.cpu.stop_reason==1,
+          "same-linear scalar packet lost code width after descriptor change");
+}
+
 void protected_gate(bool external_irq, bool wide = true) {
     // Load protected descriptor table, enter protected mode and transfer to
     // 32-bit code. LIDT runs through the U/V side exit.
@@ -756,7 +774,7 @@ void protected_memory_alu() {
           "fast-path side exit lost protected register-sourced memory arithmetic");
 }
 
-enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch };
+enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch, SplitScalarBts };
 
 void protected_page_fault(PagedAccess access, bool bounded=false) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
@@ -778,6 +796,7 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
                  0x83,0xc4,0x04,0xcf}); // discard #PF error and IRETD
     const unsigned fault_ip=access==PagedAccess::Fetch ? 0x4000 :
                             access==PagedAccess::SplitFetch ? 0x3ffe :
+                            access==PagedAccess::SplitScalarBts ? 0x3ffc :
                             access==PagedAccess::SplitInteger ? 0x137 : 0x12c;
     switch (access) {
     case PagedAccess::Data:
@@ -812,6 +831,14 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
         m.put(0x3ffe,{0xb8,0x78});
         m.put(0x8000,{0x56,0x34,0x12,0xf4});
         break;
+    case PagedAccess::SplitScalarBts:
+        // The slow scalar LOCK BTS must wait for its displacement on the
+        // absent code page, even though its register and ModR/M are present.
+        m.put(0x12c,{0xbf,3,0,0,0,0xe9,0xc6,0x3e,0,0}); // EDI=3; JMP 3FFCh
+        m.put(0x3ffc,{0xf0,0x0f,0xab,0x3d});
+        m.put(0x8000,{0,0x35,0,0,0xf4}); // [3500h], EDI; HLT
+        m.put_dword(0x3500,0x11223340);
+        break;
     }
     m.until([&]{return m.cpu.pc==0x400;});
     const unsigned error=access==PagedAccess::SplitStore || access==PagedAccess::SplitEnvironment ||
@@ -827,6 +854,8 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
     if (access==PagedAccess::SplitStore)
         check(m.word(0x3ffe)==0xadde && m.word(0x8000)==0xefbe,
               "split store changed either page before its full translation");
+    if (access==PagedAccess::SplitScalarBts)
+        check(m.dword(0x3500)==0x11223340,"scalar locked BTS executed before displacement-page translation");
     if (access==PagedAccess::SplitEnvironment)
         check(m.word(0x3ff0)==0x037f && m.word(0x3ff4)==0 && m.word(0x3ff8)==0xffff &&
               m.dword(0x3ffc)!=0xdeadbeef && m.dword(0x8000)==0xfeedcafe,
@@ -855,6 +884,10 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
     case PagedAccess::Fetch:
     case PagedAccess::SplitFetch:
         check(m.reg(0)==0x12345678 && m.cpu.pc==fault_ip+5,"faulting fetch did not restart");
+        break;
+    case PagedAccess::SplitScalarBts:
+        check(m.dword(0x3500)==0x11223348 && m.cpu.pc==fault_ip+8 && !(m.cpu.eflags&1),
+              "retried scalar locked BTS did not preserve the bit index or retire once");
         break;
     }
 }
@@ -985,6 +1018,7 @@ int main() {
         held_access(false); held_access(true);
         reset_request(); stopped_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
         flat_packet_dma_write();
+        scalar_same_linear_mode_switch();
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
         protected_debug_registers(); protected_bit_register_side_exit(); protected_bit_memory_side_exit();
@@ -1003,7 +1037,8 @@ int main() {
         protected_segment_override();
         protected_memory_alu();
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
-                            PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch})
+                            PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
+                            PagedAccess::SplitScalarBts})
             protected_page_fault(access);
         protected_page_fault(PagedAccess::SplitEnvironment,true);
         protected_page_fault(PagedAccess::SplitInteger,true);

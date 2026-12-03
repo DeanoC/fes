@@ -1,3 +1,188 @@
+// Pure scalar instruction shape shared by execution and the fetch packet's
+// operand selectors. No architectural state other than PE and CS.D is read.
+package pcp5_scalar_decode;
+    typedef struct packed {
+        logic lock_prefix, has_seg, prefix, address_prefix, rep_prefix, post_seg, post_size, post_address,
+            addr_movs, scas, cmps, stos, string_io, string_transfer, far_mem, near_branch, ext_seg_stack,
+            seg_stack, xchg_acc, xchg, group_push, group_pop, register_stack, stack_frame, alu_binary,
+            alu_group, group_incdec, divide, imm_test, unary_group, binary_test, cpuid, memory_bts,
+            bit_imm, bit_register, memory_alu, double_shift, imul_two, setcc, ext_ptr, ext_move,
+            multiply_one, multiply_imm, multiply, machine_status, simple_ea, store_selector,
+            load_selector_mem, selector_memory, mov_imm, mov_moffs, pm_mov, staged_mov;
+        logic [2:0] seg_id, prefix_count, rm, field, addr_rm;
+        logic [127:0] bytes;
+        logic [7:0] op, mr, after_mr, string_op, post_segment, addr_mr;
+        logic [1:0] post_count;
+        logic [2:0] read_a, read_b;
+    } header_t;
+
+    function automatic logic seg_prefix(input logic [7:0] b);
+        return b==8'h26 || b==8'h2e || b==8'h36 || b==8'h3e || b==8'h64 || b==8'h65;
+    endfunction
+    function automatic logic scalar_prefix(input logic [7:0] b);
+        return seg_prefix(b) || b==8'h66 || b==8'h67;
+    endfunction
+    function automatic logic leading_prefix(input logic [7:0] b);
+        return scalar_prefix(b) || b==8'hf0;
+    endfunction
+
+    function automatic header_t decode_run(input logic [127:0] window_bytes,
+                                           input logic pe, code32);
+        header_t h;
+        logic [7:0] first, second, third, fourth, segment_prefix;
+        logic p0, p1, p2, lock_before_fourth, p3, q0, q1, q2, group3;
+        logic [2:0] ea_reg;
+
+        // Preserve the extender prefix ordering, including a fourth prefix with LOCK.
+        first = window_bytes[7:0];
+        second = window_bytes[15:8];
+        third = window_bytes[23:16];
+        fourth = window_bytes[31:24];
+        p0 = leading_prefix(first);
+        p1 = p0 && leading_prefix(second);
+        p2 = p1 && leading_prefix(third);
+        lock_before_fourth = first==8'hf0 || (p1 && second==8'hf0) || (p2 && third==8'hf0);
+        p3 = p2 && (fourth==8'hf0 || (lock_before_fourth && scalar_prefix(fourth)));
+        h.lock_prefix = lock_before_fourth || (p3 && fourth==8'hf0);
+        h.has_seg = (p0 && seg_prefix(first)) || (p1 && seg_prefix(second)) ||
+                 (p2 && seg_prefix(third)) || (p3 && seg_prefix(fourth));
+        segment_prefix = p3 && seg_prefix(fourth) ? fourth : p2 && seg_prefix(third) ? third :
+                              p1 && seg_prefix(second) ? second : first;
+        h.seg_id = segment_prefix[6] ? {2'b10,segment_prefix[0]} : {1'b0,segment_prefix[4:3]};
+        h.prefix = first==8'h66 || (p1 && second==8'h66) || (p2 && third==8'h66) || (p3 && fourth==8'h66);
+        h.address_prefix = first==8'h67 || (p1 && second==8'h67) || (p2 && third==8'h67) || (p3 && fourth==8'h67);
+        h.prefix_count = p3 ? 4 : p2 ? 3 : p1 ? 2 : {2'b0,p0};
+        h.bytes = p3 ? window_bytes>>32 : p2 ? window_bytes>>24 : p1 ? window_bytes>>16 : p0 ? window_bytes>>8 : window_bytes;
+        h.op = h.bytes[7:0];
+        h.mr = h.bytes[15:8];
+        // Size and segment overrides can appear on either side of REP.
+        h.rep_prefix = h.op==8'hf2 || h.op==8'hf3;
+        h.after_mr = h.bytes[23:16];
+        q0 = h.rep_prefix && scalar_prefix(h.mr);
+        q1 = q0 && scalar_prefix(h.after_mr);
+        q2 = q1 && scalar_prefix(h.bytes[31:24]);
+        h.post_seg = (q0 && seg_prefix(h.mr)) || (q1 && seg_prefix(h.after_mr)) || (q2 && seg_prefix(h.bytes[31:24]));
+        h.post_size = (q0 && h.mr==8'h66) || (q1 && h.after_mr==8'h66) || (q2 && h.bytes[31:24]==8'h66);
+        h.post_address = (q0 && h.mr==8'h67) || (q1 && h.after_mr==8'h67) || (q2 && h.bytes[31:24]==8'h67);
+        h.post_count = q2 ? 3 : q1 ? 2 : {1'b0,q0};
+        h.string_op = !h.rep_prefix ? h.op : q2 ? h.bytes[39:32] : q1 ? h.bytes[31:24] : q0 ? h.after_mr : h.mr;
+        h.addr_movs = (h.address_prefix || h.post_address) && h.string_op[7:1]==7'h52 && !code32;
+        h.scas = h.string_op[7:1]==7'h57;
+        h.cmps = h.string_op[7:1]==7'h53;
+        h.stos = h.string_op[7:1]==7'h55;
+        h.string_io = h.string_op[7:2]==6'h1b;
+        h.string_transfer = (h.string_op[7:1]==7'h52 || h.scas || h.cmps || h.stos || h.string_io) &&
+                         (!(h.address_prefix || h.post_address) || h.addr_movs) &&
+                         !(h.rep_prefix && ((h.has_seg && h.post_seg) || (h.prefix && h.post_size) || (h.address_prefix && h.post_address)));
+        h.post_segment = q2 && seg_prefix(h.bytes[31:24]) ? h.bytes[31:24] : q1 && seg_prefix(h.after_mr) ? h.after_mr : h.mr;
+        h.rm = h.mr[2:0];
+        h.field = h.mr[5:3];
+        h.far_mem = h.op==8'hff && (h.field==3 || h.field==5) && h.mr[7:6]!=3;
+        h.near_branch = h.op==8'hff && (h.field==2 || h.field==4);
+        h.ext_seg_stack = h.op==8'h0f && (h.mr & 8'hf6)==8'ha0;
+        h.seg_stack = h.ext_seg_stack || (h.op[7:5]==0 && h.op[2:1]==3 && h.op!=8'h0f);
+        h.xchg_acc = h.op[7:3]==5'b10010;
+        h.xchg = h.xchg_acc || h.op==8'h86 || h.op==8'h87;
+        h.group_push = h.op==8'hff && h.field==6;
+        h.group_pop = h.op==8'h8f && h.field==0;
+        h.register_stack = h.op[7:4]==4'h5 || ((h.group_push || h.group_pop) && h.mr[7:6]==3);
+        h.stack_frame = h.op==8'hc8 || h.op==8'hc9;
+        // 00..3D encode the operation, direction and width in the opcode.
+        h.alu_binary = h.op[7:6]==0 && !h.op[2];
+        h.alu_group = h.op==8'h80 || h.op==8'h81 || h.op==8'h83;
+        h.group_incdec = h.op[7:1]==7'h7f && h.field[2:1]==0;
+        group3 = h.op==8'hf6 || h.op==8'hf7;
+        h.divide = group3 && h.field[2:1]==2'b11;
+        h.imm_test = group3 && h.field==0;
+        h.unary_group = group3 && (h.field==2 || h.field==3);
+        h.binary_test = h.op==8'h84 || h.op==8'h85;
+        h.cpuid = !pe && !code32 && h.op==8'h0f && h.mr==8'ha2;
+        h.memory_bts = pe && code32 && h.op==8'h0f && h.mr==8'hab && h.after_mr[7:6]!=3;
+        h.bit_imm = h.mr==8'hba;
+        h.bit_register = h.op==8'h0f && h.after_mr[7:6]==3 &&
+                      ((h.mr & 8'he7)==8'ha3 || (h.bit_imm && h.after_mr[5]));
+        h.memory_alu = h.mr[7:6]!=3 && (h.group_incdec || h.alu_binary || h.alu_group || h.imm_test || h.binary_test || h.unary_group);
+        h.double_shift = !h.address_prefix && h.op==8'h0f && (h.mr & 8'hf6)==8'ha4 && h.bytes[23:22]==3;
+        h.imul_two = h.op==8'h0f && h.mr==8'haf;
+        h.setcc = h.op==8'h0f && h.mr[7:4]==9;
+        h.ext_ptr = h.op==8'h0f && (h.mr==8'hb2 || h.mr==8'hb4 || h.mr==8'hb5);
+        h.ext_move = h.op==8'h0f && (h.mr & 8'hf6)==8'hb6;
+        h.multiply_one = (h.op==8'hf6 || h.op==8'hf7) && (h.field==4 || h.field==5);
+        h.multiply_imm = h.op==8'h69 || h.op==8'h6b;
+        h.multiply = h.multiply_one || h.multiply_imm || h.imul_two;
+        h.machine_status = h.op==8'h0f && h.mr==8'h01 &&
+                        (h.bytes[21:19]==4 || h.bytes[21:19]==6) && !code32 && !pe;
+        // Two-byte opcodes move ModR/M by a byte.
+        h.addr_mr = (h.memory_bts || h.imul_two || h.ext_move || h.ext_ptr || h.setcc || h.machine_status) ? h.bytes[23:16] : h.mr;
+        h.addr_rm = h.addr_mr[2:0];
+        h.simple_ea = !code32 && h.addr_mr[7:6]!=3 && h.addr_rm[2];
+        h.store_selector = h.op==8'h8c && h.mr[7:6]!=3;
+        h.load_selector_mem = h.op==8'h8e && h.mr[7:6]!=3 && (!code32 || pe);
+        h.selector_memory = h.store_selector || h.load_selector_mem;
+        h.mov_imm = h.op==8'hc6 || h.op==8'hc7;
+        h.mov_moffs = h.op[7:2]==6'b101000;
+        h.pm_mov = pe && (h.mov_moffs || (h.mr[7:6]!=3 && (h.op[7:2]==6'b100010 || h.mov_imm || h.selector_memory)));
+        // A second address register or a segment override uses the registered EA.
+        h.staged_mov = h.pm_mov || (!code32 && !pe && (h.selector_memory || (h.mov_moffs && h.has_seg) ||
+                    ((h.op[7:2]==6'b100010 || h.mov_imm) && h.mr[7:6]!=3 && (!h.simple_ea || h.has_seg))));
+        ea_reg = (h.addr_rm==4) ? 6 : (h.addr_rm==5) ? 7 : (h.addr_rm==6) ? 5 : 3;
+
+        h.read_a = 0; h.read_b = 0;
+        if (h.cpuid) h.read_a=0;
+        else if (h.memory_bts) h.read_b=h.after_mr[5:3];
+        else if (h.bit_register) begin h.read_a=h.after_mr[2:0]; h.read_b=h.after_mr[5:3]; end
+        else if (h.machine_status) h.read_a=h.addr_rm;
+        else if (h.setcc) h.read_a={1'b0,h.addr_rm[1:0]};
+        else if (h.register_stack) begin h.read_a=h.op[7:4]==4'h5 ? h.op[2:0] : h.rm; h.read_b=4; end
+        else if (h.xchg) begin
+            h.read_a=h.xchg_acc ? 0 : h.op[0] ? h.rm : {1'b0,h.rm[1:0]};
+            h.read_b=h.xchg_acc ? h.op[2:0] : h.op[0] ? h.field : {1'b0,h.field[1:0]};
+        end else if (h.stack_frame) begin h.read_a=5; h.read_b=4; end
+        else if (h.ext_move) begin
+            h.read_a=h.addr_mr[5:3]; h.read_b=h.mr[0] ? h.addr_rm : {1'b0,h.addr_rm[1:0]};
+        end else if (h.seg_stack) h.read_a=4;
+        else if (h.string_transfer) h.read_a=1;
+        else if (h.far_mem) h.read_a=4;
+        else if (h.near_branch) h.read_a=h.rm;
+        else if (h.staged_mov && h.mov_moffs) h.read_a=0;
+        else if (h.memory_alu || h.staged_mov) h.read_a=h.op[0] ? h.field : {1'b0,h.field[1:0]};
+        else if (h.imm_test || h.unary_group || h.divide || h.group_incdec) h.read_a=h.op[0] ? h.rm : {1'b0,h.rm[1:0]};
+        else if (h.multiply) begin
+            h.read_a=h.multiply_one ? 3'd0 : h.addr_mr[5:3];
+            h.read_b=h.addr_mr[7:6]!=3 ? ea_reg : h.op==8'hf6 ? {1'b0,h.addr_rm[1:0]} : h.addr_rm;
+        end else if (h.alu_binary) begin
+            h.read_a=h.op[1] ? h.field : h.rm;
+            h.read_b=h.op[1] ? h.rm : h.field;
+            if (!h.op[0]) begin h.read_a[2]=0; h.read_b[2]=0; end
+        end else if (h.alu_group) h.read_a=h.op[0] ? h.rm : {1'b0,h.rm[1:0]};
+        else if (h.op>=8'hb0 && h.op<=8'hbf) h.read_a=h.op[3] ? h.op[2:0] : {1'b0,h.op[1:0]};
+        else if (h.op>=8'h40 && h.op<=8'h4f) h.read_a=h.op[2:0];
+        else case (h.op)
+            8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
+                h.read_a=h.mr[7:6]!=3 || h.op[1] ? h.field : h.rm;
+                h.read_b=h.op[1] ? h.rm : h.field;
+                if (!h.op[0]) begin h.read_a[2]=0; h.read_b[2]=0; end
+                if (h.mr[7:6]!=3) h.read_b=ea_reg;
+            end
+            8'h8c,8'hc1,8'hd1: h.read_a=h.rm;
+            8'hc0,8'hd0: h.read_a={1'b0,h.rm[1:0]};
+            8'hd2,8'hd3: begin h.read_a=h.op[0] ? h.rm : {1'b0,h.rm[1:0]}; h.read_b=3'd1; end
+            8'hc6,8'hc7: begin h.read_a=h.op[0] ? h.rm : {1'b0,h.rm[1:0]}; h.read_b=ea_reg; end
+            8'he0,8'he1,8'he2,8'he3: h.read_a=1;
+            8'h99: h.read_b=2;
+            8'h8e: begin h.read_a=h.rm; h.read_b=ea_reg; end
+            8'hff: h.read_b=ea_reg;
+            8'hec,8'hed,8'hee,8'hef: h.read_b=2;
+            8'h0f: begin h.read_a=h.bytes[18:16]; if (h.double_shift) h.read_b=h.bytes[21:19]; end
+            8'hf3: begin h.read_a=1; h.read_b=7; end
+            8'h9c,8'h9d,8'he8,8'hc2,8'hc3,8'hcd,8'hcf,8'h60,8'h61,8'h9a,8'hca,8'hcb: h.read_a=4;
+            default: ;
+        endcase
+
+        return h;
+    endfunction
+endpackage
+
 // Scalar reset and mode-entry sequencer. The integer state ports access the
 // U/V core's architectural GPRs/EFLAGS. Unimplemented forms remain at their
 // instruction boundary with stopped asserted. The fast engine may take over
@@ -18,6 +203,8 @@ module pcp5_boot16 (
     input wire [4:0] insn_count,
     output wire [4:0] fetch_required,
     output logic [2:0] reg_a, reg_b,
+    input wire [2:0] packet_read_a, packet_read_b,
+    output logic code32,
     input wire [31:0] data_a, data_b, eflags,
     output logic scalar_gpr_we, scalar_flags_we,
     output logic [2:0] scalar_gpr_addr,
@@ -170,7 +357,7 @@ module pcp5_boot16 (
         .mem_addr(gate_mem_addr),.mem_wdata(gate_mem_wdata),.mem_be(gate_mem_be),
         .mem_ready(mem_ready && event_gate),.mem_fault,.mem_rdata,.mem_fault_error({28'd0,fault_code})
     );
-    logic code32, reclaimed;
+    logic reclaimed;
     function automatic logic full_writable(input logic present, input logic [31:0] limit_value, input logic [15:0] ar);
         return present && limit_value==32'hffffffff && ar[14] && ar[4:1]==4'b1001;
     endfunction
@@ -242,61 +429,47 @@ module pcp5_boot16 (
         return d32 ? result : {16'd0,result[15:0]};
     endfunction
 
-    function automatic logic seg_prefix(input logic [7:0] b);
-        return b==8'h26 || b==8'h2e || b==8'h36 || b==8'h3e || b==8'h64 || b==8'h65;
-    endfunction
-    // The extender combines a segment, operand size and address size in
-    // different orders. Consume up to three prefix bytes before its opcode.
-    function automatic logic scalar_prefix(input logic [7:0] b);
-        return seg_prefix(b) || b==8'h66 || b==8'h67;
-    endfunction
-    wire [7:0] first=insn_bytes[7:0], second=insn_bytes[15:8], third=insn_bytes[23:16];
-    function automatic logic leading_prefix(input logic [7:0] b);
-        return scalar_prefix(b) || b==8'hf0;
-    endfunction
-    wire [7:0] fourth=insn_bytes[31:24];
-    wire p0=leading_prefix(first);
-    wire p1=p0 && leading_prefix(second);
-    wire p2=p1 && leading_prefix(third);
-    wire lock_before_fourth=first==8'hf0 || (p1 && second==8'hf0) || (p2 && third==8'hf0);
-    wire p3=p2 && (fourth==8'hf0 || (lock_before_fourth && scalar_prefix(fourth)));
-    wire lock_prefix=lock_before_fourth || (p3 && fourth==8'hf0);
-    wire has_seg=(p0 && seg_prefix(first)) || (p1 && seg_prefix(second)) ||
-                 (p2 && seg_prefix(third)) || (p3 && seg_prefix(fourth));
-    wire [7:0] segment_prefix=p3 && seg_prefix(fourth) ? fourth : p2 && seg_prefix(third) ? third :
-                              p1 && seg_prefix(second) ? second : first;
-    wire [2:0] seg_id=segment_prefix[6] ? {2'b10,segment_prefix[0]} : {1'b0,segment_prefix[4:3]};
-    wire prefix=first==8'h66 || (p1 && second==8'h66) || (p2 && third==8'h66) || (p3 && fourth==8'h66);
-    wire address_prefix=first==8'h67 || (p1 && second==8'h67) || (p2 && third==8'h67) || (p3 && fourth==8'h67);
-    wire [2:0] prefix_count=p3 ? 4 : p2 ? 3 : p1 ? 2 : {2'b0,p0};
-    wire [127:0] bytes=p3 ? insn_bytes>>32 : p2 ? insn_bytes>>24 : p1 ? insn_bytes>>16 : p0 ? insn_bytes>>8 : insn_bytes;
-    wire [7:0] op = bytes[7:0];
+    wire pcp5_scalar_decode::header_t run_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], code32);
+    wire lock_prefix = run_header.lock_prefix, has_seg = run_header.has_seg, prefix = run_header.prefix,
+        address_prefix = run_header.address_prefix, rep_prefix = run_header.rep_prefix,
+        post_seg = run_header.post_seg, post_size = run_header.post_size,
+        post_address = run_header.post_address, addr_movs = run_header.addr_movs, scas = run_header.scas,
+        cmps = run_header.cmps, stos = run_header.stos, string_io = run_header.string_io,
+        string_transfer = run_header.string_transfer, far_mem = run_header.far_mem,
+        near_branch = run_header.near_branch, ext_seg_stack = run_header.ext_seg_stack,
+        seg_stack = run_header.seg_stack, xchg_acc = run_header.xchg_acc, xchg = run_header.xchg,
+        group_push = run_header.group_push, group_pop = run_header.group_pop,
+        register_stack = run_header.register_stack, stack_frame = run_header.stack_frame,
+        alu_binary = run_header.alu_binary, alu_group = run_header.alu_group,
+        group_incdec = run_header.group_incdec, divide = run_header.divide, imm_test = run_header.imm_test,
+        unary_group = run_header.unary_group, binary_test = run_header.binary_test,
+        cpuid = run_header.cpuid, memory_bts = run_header.memory_bts, bit_imm = run_header.bit_imm,
+        bit_register = run_header.bit_register, memory_alu = run_header.memory_alu,
+        double_shift = run_header.double_shift, imul_two = run_header.imul_two, setcc = run_header.setcc,
+        ext_ptr = run_header.ext_ptr, ext_move = run_header.ext_move,
+        multiply_one = run_header.multiply_one, multiply_imm = run_header.multiply_imm,
+        multiply = run_header.multiply, machine_status = run_header.machine_status,
+        simple_ea = run_header.simple_ea, store_selector = run_header.store_selector,
+        load_selector_mem = run_header.load_selector_mem, selector_memory = run_header.selector_memory,
+        mov_imm = run_header.mov_imm, mov_moffs = run_header.mov_moffs, pm_mov = run_header.pm_mov,
+        staged_mov = run_header.staged_mov;
+    wire [2:0] seg_id = run_header.seg_id, prefix_count = run_header.prefix_count, rm = run_header.rm,
+        field = run_header.field, addr_rm = run_header.addr_rm;
+    wire [127:0] bytes = run_header.bytes;
+    wire [7:0] op = run_header.op, mr = run_header.mr, after_mr = run_header.after_mr,
+        string_op = run_header.string_op, post_segment = run_header.post_segment,
+        addr_mr = run_header.addr_mr;
+    wire [1:0] post_count = run_header.post_count;
+
     wire lods=op==8'hac || op==8'had;
-    wire [7:0] mr = bytes[15:8];
     wire prefixed_d9 = prefix_count == 1 && prefix && op == 8'hd9;
     wire prefixed_cw = prefixed_d9 && mr[7:6] != 3 && (mr[5:3] inside {3'd5,3'd7});
-    // Segment and operand-size overrides can appear on either side of REP.
-    wire rep_prefix=op==8'hf2 || op==8'hf3;
-    wire [7:0] after_mr=bytes[23:16];
-    wire q0=rep_prefix && scalar_prefix(mr);
-    wire q1=q0 && scalar_prefix(after_mr);
-    wire q2=q1 && scalar_prefix(bytes[31:24]);
-    wire post_seg=(q0 && seg_prefix(mr)) || (q1 && seg_prefix(after_mr)) || (q2 && seg_prefix(bytes[31:24]));
-    wire post_size=(q0 && mr==8'h66) || (q1 && after_mr==8'h66) || (q2 && bytes[31:24]==8'h66);
-    wire post_address=(q0 && mr==8'h67) || (q1 && after_mr==8'h67) || (q2 && bytes[31:24]==8'h67);
-    wire [1:0] post_count=q2 ? 3 : q1 ? 2 : {1'b0,q0};
-    wire [7:0] string_op=!rep_prefix ? op : q2 ? bytes[39:32] : q1 ? bytes[31:24] : q0 ? after_mr : mr;
-    wire addr_movs=(address_prefix || post_address) && string_op[7:1]==7'h52 && !code32;
     typedef enum logic [2:0] {STR_MOVS, STR_SCAS, STR_INS, STR_OUTS, STR_STOS, STR_CMPS} string_kind_t;
-    wire scas=string_op[7:1]==7'h57;
-    wire cmps=string_op[7:1]==7'h53;
-    wire stos=string_op[7:1]==7'h55;
     wire protected_stos=op==8'hf3 && !has_seg &&
                         (mr==8'hab || (!prefix && mr==8'h66 && after_mr==8'hab));
     wire protected_string32=cr0[0] && code32 && !has_seg && !post_seg && !address_prefix && !post_address &&
                            (stos || scas || cmps || string_op[7:1]==7'h52);
     wire full_index_string=addr_movs || protected_string32;
-    wire string_io=string_op[7:2]==6'h1b;
     wire string_kind_t decoded_string=cmps ? STR_CMPS : stos ? STR_STOS : scas ? STR_SCAS : !string_io ? STR_MOVS :
                                          string_op[1] ? STR_OUTS : STR_INS;
     string_kind_t active_string;
@@ -310,24 +483,13 @@ module pcp5_boot16 (
             default: return MOVS_READ;
         endcase
     endfunction
-    wire string_transfer=(string_op[7:1]==7'h52 || scas || cmps || stos || string_io) &&
-                         (!(address_prefix || post_address) || addr_movs) &&
-                         !(rep_prefix && ((has_seg && post_seg) || (prefix && post_size) || (address_prefix && post_address)));
-    wire [7:0] post_segment=q2 && seg_prefix(bytes[31:24]) ? bytes[31:24] : q1 && seg_prefix(after_mr) ? after_mr : mr;
     wire [2:0] string_segment=rep_prefix && post_seg ?
                             (post_segment[6] ? {2'b10,post_segment[0]} : {1'b0,post_segment[4:3]}) :
                             has_seg ? seg_id : 3'd3;
     wire [4:0] rep_length=5'd2+5'(prefix_count)+5'(post_count);
     logic string_repeated, repeat_equal, string_addr32;
-    wire [2:0] rm = mr[2:0], field = mr[5:3];
-    wire far_mem=op==8'hff && (field==3 || field==5) && mr[7:6]!=3;
     wire loop_branch=op[7:2]==6'b111000;
-    wire near_branch=op==8'hff && (field==2 || field==4);
-    wire ext_seg_stack=op==8'h0f && (mr & 8'hf6)==8'ha0;
-    wire seg_stack=ext_seg_stack || (op[7:5]==0 && op[2:1]==3 && op!=8'h0f);
     wire [2:0] stack_segment=ext_seg_stack ? {2'b10,mr[3]} : {1'b0,op[4:3]};
-    wire xchg_acc=op[7:3]==5'b10010;
-    wire xchg=xchg_acc || op==8'h86 || op==8'h87;
     wire memory_xchg=(op==8'h86 || op==8'h87) && mr[7:6]!=3;
     logic exchange_high, exchange_memory;
     // DMA can finish an earlier request, then waits for the exchange store.
@@ -337,14 +499,10 @@ module pcp5_boot16 (
                     (!stopped && ((exchange_memory && (phase==ALU_READ || phase==MOV_MEM)) ||
                                   (bit_lock && (phase==ALU_EA || phase==ALU_READ || phase==ALU_EXEC))));
     assign mem_write_intent=phase==ALU_READ && (mem_rmw || shifted_memory || exchange_memory);
-    wire group_push=op==8'hff && field==6;
-    wire group_pop=op==8'h8f && field==0;
     wire memory_stack=(group_push || group_pop) && mr[7:6]!=3;
-    wire register_stack=op[7:4]==4'h5 || ((group_push || group_pop) && mr[7:6]==3);
     logic group_push_mem, group_pop_mem;
     wire near_ret=op==8'hc2 || op==8'hc3;
     wire protected_relative=cr0[0] && code32 && (op==8'he8 || op==8'he9 || op==8'heb);
-    wire stack_frame=op==8'hc8 || op==8'hc9;
     wire protected_leave=cr0[0] && code32 && op==8'hc9;
     logic allocating_frame;
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
@@ -363,22 +521,9 @@ module pcp5_boot16 (
                              phase==POP_MEM_READ || (phase==RET_IP && return_near);
     wire target_in_cs=target_ip <= (cr0[0] ? cs_limit : 32'hffff);
     // 00..3D encode the operation in [5:3] and the direction/width in [2:0].
-    wire alu_binary=op[7:6]==0 && !op[2];
     wire alu_acc=op[7:6]==0 && op[2:1]==2'b10;
-    wire alu_group=op==8'h80 || op==8'h81 || op==8'h83;
-    wire group_incdec=op[7:1]==7'h7f && field[2:1]==0; // FE/FF /0 and /1
     wire [2:0] alu_op=group_incdec ? (field[0] ? 3'd5 : 3'd0) : alu_group ? field : op[5:3];
-    wire group3=op==8'hf6 || op==8'hf7;
-    wire divide=group3 && field[2:1]==2'b11;
-    wire imm_test=group3 && field==0;
-    wire unary_group=group3 && (field==2 || field==3);
-    wire binary_test=op==8'h84 || op==8'h85;
     // Register bit strings use the operand-width low bits, even for a signed index.
-    wire cpuid=!cr0[0] && !code32 && op==8'h0f && mr==8'ha2;
-    wire memory_bts=cr0[0] && code32 && op==8'h0f && mr==8'hab && after_mr[7:6]!=3;
-    wire bit_imm=mr==8'hba;
-    wire bit_register=op==8'h0f && after_mr[7:6]==3 &&
-                      ((mr & 8'he7)==8'ha3 || (bit_imm && after_mr[5]));
     wire [1:0] bit_action=bit_imm ? after_mr[4:3] : mr[4:3]; // BT, BTS, BTR, BTC
     wire [4:0] bit_index=(bit_imm ? bytes[28:24] : data_b[4:0]) & {wide,4'hf};
     // With a register ModR/M, the segment prefix selects no memory operand.
@@ -386,7 +531,6 @@ module pcp5_boot16 (
                         group_incdec || imm_test || unary_group) && mr[7:6]==3 && !code32 && !cr0[0]);
     wire register_from_memory=alu_binary && op[1];
     wire alu_store=(alu_group || (alu_binary && !op[1])) && alu_op!=7;
-    wire memory_alu=mr[7:6]!=3 && (group_incdec || alu_binary || alu_group || imm_test || binary_test || unary_group);
     logic [4:0] length;
     logic valid, supported, range_error, stack_limit_fault, reg_we, flag_we,
           load_gdt, load_idt, load_segment, write_cr0, write_debug, far_jump;
@@ -399,7 +543,6 @@ module pcp5_boot16 (
     wire group_shift=op[7:1]==7'h60 || op[7:1]==7'h68 || op[7:1]==7'h69;
     wire protected_shift=cr0[0] && code32 && group_shift && mr[7:6]!=3 && (field inside {3'd4,3'd5,3'd7});
     wire memory_shift=protected_shift || (group_shift && mr[7:6]!=3 && !code32 && !address_prefix);
-    wire double_shift=!address_prefix && op==8'h0f && (mr & 8'hf6)==8'ha4 && bytes[23:22]==3;
     logic funnel_right;
     logic [4:0] funnel_count;
     wire [31:0] funnel_words={mem_alu_operand[15:0],saved[15:0]};
@@ -415,49 +558,28 @@ module pcp5_boot16 (
     logic shift_sign, rotate_fill, loop_taken;
     logic [31:0] shift_input;
     logic [32:0] sum;
-    // Two-byte instructions place the ModR/M byte after the extended opcode.
-    wire imul_two=op==8'h0f && mr==8'haf;
     wire lea=op==8'h8d;
     logic address_only;
-    wire setcc=op==8'h0f && mr[7:4]==9;
     wire register_setcc=setcc && after_mr[7:6]==3;
-    wire ext_ptr=op==8'h0f && (mr==8'hb2 || mr==8'hb4 || mr==8'hb5);
     wire pointer_load=op==8'hc4 || op==8'hc5 || ext_ptr;
-    wire ext_move=op==8'h0f && (mr & 8'hf6)==8'hb6;
     logic signed_extend, memory_extend;
     function automatic logic [31:0] extended_operand(input logic [31:0] val, input logic byte_source, sign_extend);
         return byte_source ? {{24{sign_extend && val[7]}},val[7:0]} :
                              {{16{sign_extend && val[15]}},val[15:0]};
     endfunction
-    wire multiply_one=(op==8'hf6 || op==8'hf7) && (field==4 || field==5);
-    wire multiply_imm=op==8'h69 || op==8'h6b;
-    wire multiply=multiply_one || multiply_imm || imul_two;
-    wire machine_status=op==8'h0f && mr==8'h01 &&
-                        (bytes[21:19]==4 || bytes[21:19]==6) && !code32 && !cr0[0];
     wire msw_memory=machine_status && bytes[23:22]!=3;
     logic active_msw, load_msw;
-    wire [7:0] addr_mr=(memory_bts || imul_two || ext_move || ext_ptr || setcc || machine_status) ? bytes[23:16] : mr;
-    wire [2:0] addr_rm=addr_mr[2:0];
     wire protected_multiply=cr0[0] && code32 && wide && !address_prefix && multiply && op!=8'hf6 && addr_mr[7:6]!=3;
     wire multiply_memory=protected_multiply || (multiply && addr_mr[7:6]!=3 && !code32 && !cr0[0]);
     logic read_multiply;
     wire [15:0] displacement=(memory_bts || imul_two || ext_move || ext_ptr || setcc || machine_status) ? bytes[39:24] : bytes[31:16];
     wire direct16=addr_mr[7:6]==0 && addr_rm==6;
-    wire simple_ea=!code32 && addr_mr[7:6]!=3 && addr_rm[2];
-    wire store_selector=op==8'h8c && mr[7:6]!=3;
-    wire load_selector_mem=op==8'h8e && mr[7:6]!=3 && (!code32 || cr0[0]);
-    wire selector_memory=store_selector || load_selector_mem;
     function automatic logic [15:0] selector_value(input logic [2:0] index);
         case (index)
             0: return es_sel; 1: return cs; 2: return ss_sel;
             3: return ds_sel; 4: return fs_sel; default: return gs_sel;
         endcase
     endfunction
-    wire mov_imm=op==8'hc6 || op==8'hc7;
-    wire mov_moffs=op[7:2]==6'b101000;
-    // The direct scalar path already handles an unprefixed single base.
-    // A second address register or a segment override uses the registered EA.
-    wire pm_mov=cr0[0] && (mov_moffs || (mr[7:6]!=3 && (op[7:2]==6'b100010 || mov_imm || selector_memory)));
     wire pm_alu=cr0[0] && memory_alu && (alu_binary || alu_group || binary_test || imm_test || group_incdec);
     wire protected_push_mem32=cr0[0] && code32 && wide && !address_prefix && ss_valid && ss_ar[14] &&
                     op==8'hff && mr[7:6]!=3 && field==6;
@@ -469,9 +591,6 @@ module pcp5_boot16 (
     wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu || protected_shift ||
                     memory_bts || protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
-    wire staged_mov=pm_mov || (!code32 && !cr0[0] && (selector_memory || (mov_moffs && has_seg) ||
-                    ((op[7:2]==6'b100010 || mov_imm) && mr[7:6]!=3 && (!simple_ea || has_seg))));
-    wire [2:0] ea_reg=(addr_rm==4) ? 6 : (addr_rm==5) ? 7 : (addr_rm==6) ? 5 : 3;
     wire [2:0] disp_len=direct16 || addr_mr[7:6]==2 ? 2 : addr_mr[7:6]==1 ? 1 : 0;
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
     wire [63:0] operand_encoding=memory_bts || imul_two || ext_move ? bytes[71:8] : bytes[63:0];
@@ -628,58 +747,7 @@ module pcp5_boot16 (
             FRAME_BP: reg_a=5;
             XCHG_WRITE: reg_a=mem_alu_dest;
             POP_WRITE,LEA_WRITE: reg_a=segment;
-            RUN: begin
-                if (cpuid) reg_a=0;
-                else if (memory_bts) reg_b=after_mr[5:3];
-                else if (bit_register) begin reg_a=after_mr[2:0]; reg_b=after_mr[5:3]; end
-                else if (machine_status) reg_a=addr_rm;
-                else if (setcc) reg_a={1'b0,addr_rm[1:0]};
-                else if (register_stack) begin reg_a=op[7:4]==4'h5 ? op[2:0] : rm; reg_b=4; end
-                else if (xchg) begin
-                    reg_a=xchg_acc ? 0 : op[0] ? rm : {1'b0,rm[1:0]};
-                    reg_b=xchg_acc ? op[2:0] : op[0] ? field : {1'b0,field[1:0]};
-                end else if (stack_frame) begin reg_a=5; reg_b=4; end
-                else if (ext_move) begin
-                    reg_a=addr_mr[5:3]; reg_b=mr[0] ? addr_rm : {1'b0,addr_rm[1:0]};
-                end else if (seg_stack) reg_a=4;
-                else if (string_transfer) reg_a=1;
-                else if (far_mem) reg_a=4;
-                else if (near_branch) reg_a=rm;
-                else if (staged_mov && mov_moffs) reg_a=0;
-                else if (memory_alu || staged_mov) reg_a=op[0] ? field : {1'b0,field[1:0]};
-                else if (imm_test || unary_group || divide || group_incdec) reg_a=op[0] ? rm : {1'b0,rm[1:0]};
-                else if (multiply) begin
-                    reg_a=multiply_one ? 3'd0 : addr_mr[5:3];
-                    reg_b=addr_mr[7:6]!=3 ? ea_reg : op==8'hf6 ? {1'b0,addr_rm[1:0]} : addr_rm;
-                end else if (alu_binary) begin
-                    reg_a=op[1] ? field : rm;
-                    reg_b=op[1] ? rm : field;
-                    if (!op[0]) begin reg_a[2]=0; reg_b[2]=0; end
-                end else if (alu_group) reg_a=op[0] ? rm : {1'b0,rm[1:0]};
-                else if (op>=8'hb0 && op<=8'hbf) reg_a=op[3] ? op[2:0] : {1'b0,op[1:0]};
-                else if (op>=8'h40 && op<=8'h4f) reg_a=op[2:0];
-                else case (op)
-                    8'h84,8'h85,8'h8d,8'h88,8'h89,8'h8a,8'h8b: begin
-                        reg_a=mr[7:6]!=3 || op[1] ? field : rm;
-                        reg_b=op[1] ? rm : field;
-                        if (!op[0]) begin reg_a[2]=0; reg_b[2]=0; end
-                        if (mr[7:6]!=3) reg_b=ea_reg;
-                    end
-                    8'h8c,8'hc1,8'hd1: reg_a=rm;
-                    8'hc0,8'hd0: reg_a={1'b0,rm[1:0]};
-                    8'hd2,8'hd3: begin reg_a=op[0] ? rm : {1'b0,rm[1:0]}; reg_b=3'd1; end
-                    8'hc6,8'hc7: begin reg_a=op[0] ? rm : {1'b0,rm[1:0]}; reg_b=ea_reg; end
-                    8'he0,8'he1,8'he2,8'he3: reg_a=1;
-                    8'h99: reg_b=2;
-                    8'h8e: begin reg_a=rm; reg_b=ea_reg; end
-                    8'hff: reg_b=ea_reg;
-                    8'hec,8'hed,8'hee,8'hef: reg_b=2;
-                    8'h0f: begin reg_a=bytes[18:16]; if (double_shift) reg_b=bytes[21:19]; end
-                    8'hf3: begin reg_a=1; reg_b=7; end
-                    8'h9c,8'h9d,8'he8,8'hc2,8'hc3,8'hcd,8'hcf,8'h60,8'h61,8'h9a,8'hca,8'hcb: reg_a=4;
-                    default: ;
-                endcase
-            end
+            RUN: begin reg_a=packet_read_a; reg_b=packet_read_b; end
             default: ;
         endcase
     end
