@@ -201,6 +201,7 @@ def parameters(spec, parts, boards):
         geometry['col_w'] - burst_w
     refi_cycles = part['refi_ps'] // clk
     defines = {'BURST': spec['burst'], 'ADDR_W': addr_w, 'CS_COUNT': board['cs_count'],
+               'DE25_PHY': spec['de25_phy'],
                'REFI_CYCLES': refi_cycles, 'CLK_KHZ': 10**9 // clk}
     return params, defines
 
@@ -243,9 +244,18 @@ def run(spec, verilator, parts, boards, output_root):
             f'+fault_chip={spec["fault_chip"]}']
     if spec['ops']:
         plus.append(f'+ops={spec["ops"]}')
-    result = subprocess.run([str(output / 'Vfes_sdram_bench'), *plus], cwd=output,
-                            capture_output=True, text=True)
-    text = result.stdout + result.stderr
+    executable = str(output / 'Vfes_sdram_bench')
+    reset_text = ''
+    if spec['de25_phy'] and spec['expect'] == 'pass':
+        for phase in ('high', 'low'):
+            reset_result = subprocess.run([executable, *plus, f'+reset_test={phase}'], cwd=output,
+                                          capture_output=True, text=True)
+            phase_text = reset_result.stdout + reset_result.stderr
+            reset_text += f'RESET TEST phase={phase}\n{phase_text}'
+            if reset_result.returncode:
+                return spec, False, reset_text, {}
+    result = subprocess.run([executable, *plus], cwd=output, capture_output=True, text=True)
+    text = reset_text + result.stdout + result.stderr
     match = re.search(r'^RESULT (.*)$', text, re.M)
     fields = dict(item.split('=', 1) for item in match.group(1).split()) if match else {}
     fields.update(cas=params['CAS'], clk_ps=params['CLK_PS'])

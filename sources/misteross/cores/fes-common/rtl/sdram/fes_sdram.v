@@ -333,7 +333,11 @@ module fes_sdram #(
     reg issue_write;
     integer b;
 
-    always @(posedge clk) begin
+    // Reset assertion is asynchronous so the pin registers can immediately
+    // issue NOP/deselect and release DQ. Callers must synchronize deassertion
+    // to clk.
+    always @(posedge clk or posedge reset) begin
+        if (!reset) begin
         // Counters run down every clock.
         for (b = 0; b < NB; b = b + 1) begin
             act_n[b*CW +: CW] = act_wait[b*CW +: CW] == 0 ? 0 : act_wait[b*CW +: CW] - 1'b1;
@@ -632,6 +636,7 @@ module fes_sdram #(
         open_row <= row_n;
         for (b = 0; b < NB; b = b + 1)
             q0_eq[b] <= q0_row_n == row_n[b*ROW_W +: ROW_W];
+        end
 
         if (reset) begin
             ready <= 1'b0;

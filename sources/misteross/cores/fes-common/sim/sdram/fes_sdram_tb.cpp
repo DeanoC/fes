@@ -147,9 +147,69 @@ static void write_pattern(uint32_t addr, uint32_t salt) {
     request(true, addr, d, FULL_BE);
 }
 
+static bool write_command_pending() {
+    return top->pin_cs_n != ((1u << CS_COUNT) - 1) && top->pin_ras_n &&
+           !top->pin_cas_n && !top->pin_we_n && top->pin_dq_oe;
+}
+
+static bool reset_pins_safe() {
+    return top->pin_cs_n == ((1u << CS_COUNT) - 1) && top->pin_ras_n &&
+           top->pin_cas_n && top->pin_we_n && !top->pin_dq_oe;
+}
+
+static bool reset_mid_write(const std::string &phase) {
+#if DE25_PHY
+    uint16_t data[8] = {0x5a3c, 0x96e1, 0x17b4, 0xc802, 0, 0, 0, 0};
+    request(true, 0, data, FULL_BE);
+    uint64_t limit = cycles + 100000;
+    while (!write_command_pending() && cycles < limit) tick();
+    if (!write_command_pending()) {
+        std::printf("FAIL reset test never reached a pending WRITE\n");
+        return false;
+    }
+
+    uint32_t columns_before = top->columns;
+    if (phase == "low") {
+        // The WRITE has just reached the chip on this falling clk edge. Reset
+        // in the other half-cycle must still disable DQ before it can remain
+        // driven through the next chip edge.
+        top->clk = 0;
+        top->eval();
+        if (top->columns != columns_before + 1) {
+            std::printf("FAIL reset test WRITE was not sampled before low-phase reset\n");
+            return false;
+        }
+    }
+
+    top->reset = 1;
+    top->eval();
+    if (!reset_pins_safe()) {
+        std::printf("FAIL reset test pins were not safe immediately after assertion\n");
+        return false;
+    }
+    if (phase == "high") {
+        // The next inverted-clock rising edge must not sample the pending
+        // WRITE after reset has asserted.
+        top->clk = 0;
+        top->eval();
+        if (top->columns != columns_before) {
+            std::printf("FAIL reset test sampled a WRITE after high-phase reset\n");
+            return false;
+        }
+    }
+    std::printf("RESET PASS phase=%s pins_safe=1 columns=%u\n", phase.c_str(), top->columns);
+    return true;
+#else
+    (void)phase;
+    std::printf("FAIL reset test requested without DE25 PHY\n");
+    return false;
+#endif
+}
+
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     std::string expect = "pass";
+    std::string reset_test;
     int fault = 0, fault_chip = 0;
     uint64_t ops = 20000;
     for (int i = 1; i < argc; ++i) {
@@ -157,6 +217,7 @@ int main(int argc, char **argv) {
         else if (!std::strncmp(argv[i], "+fault=", 7)) fault = std::atoi(argv[i] + 7);
         else if (!std::strncmp(argv[i], "+fault_chip=", 12)) fault_chip = std::atoi(argv[i] + 12);
         else if (!std::strncmp(argv[i], "+ops=", 5)) ops = std::strtoull(argv[i] + 5, nullptr, 10);
+        else if (!std::strncmp(argv[i], "+reset_test=", 12)) reset_test = argv[i] + 12;
     }
     top = new Vfes_sdram_bench;
     top->fault = fault;
@@ -171,6 +232,12 @@ int main(int argc, char **argv) {
     if (!top->ready) {
         std::printf("FAIL controller never became ready\n");
         return 1;
+    }
+    if (!reset_test.empty()) {
+        bool ok = (reset_test == "high" || reset_test == "low") && reset_mid_write(reset_test);
+        top->final();
+        delete top;
+        return ok ? 0 : 1;
     }
     uint64_t init_cycles = cycles - start;
     std::mt19937 rng(12345 + fault * 7);
