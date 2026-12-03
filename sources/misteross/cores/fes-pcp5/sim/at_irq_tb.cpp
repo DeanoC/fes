@@ -477,6 +477,112 @@ void protected_far_transfer_side_exit() {
           "protected far transfers lost a target, operand size or stack adjustment");
 }
 
+enum class ImmediateFarCall { Callback, Word, FastWide, FastWord, NotPresent, TargetLimit, SplitFetch,
+                              StackLimit, StackPage, SystemGate };
+
+void protected_immediate_far_call(ImmediateFarCall form) {
+    const bool callback=form==ImmediateFarCall::Callback;
+    const bool word=form==ImmediateFarCall::Word || form==ImmediateFarCall::FastWord;
+    const bool split=form==ImmediateFarCall::SplitFetch;
+    const bool cs16=callback || form==ImmediateFarCall::Word;
+    const bool not_present=form==ImmediateFarCall::NotPresent, limit=form==ImmediateFarCall::TargetLimit;
+    const bool stack_limit=form==ImmediateFarCall::StackLimit, stack_page=form==ImmediateFarCall::StackPage;
+    const bool gate=form==ImmediateFarCall::SystemGate;
+    const unsigned source_base=cs16 ? 0x216b0 : 0;
+    const unsigned ip=cs16 ? 0xe9f : split ? 0x1ffc : 0x140, selector=cs16 ? 0x28 : 8;
+    const unsigned source=source_base+ip, target_base=callback ? 0x10000000 : 0;
+    const unsigned width=word ? 2 : 4;
+    const unsigned target=target_base+(word ? 0x600 : 0xee0000);
+    const unsigned next=source+3+width+(cs16!=word ? 1 : 0);
+    const unsigned sp=stack_page ? 0x7004 : 0x7000;
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{0x2f,0,0,3,0,0});
+    m.put(0x210,{0xff,0x07,0,4,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    if (stack_limit) m.put(0x310,{0xf8,0x6f,0,0,0,0x97,0x40,0}); // expand-down SS
+    m.put(0x320,{0xff,0,0,8,0,0x82,0,0}); // GDT 20h: LDTR at 800h
+    m.put(0x328,{0xff,0xff,0xb0,0x16,2,0x9a,0,0}); // GDT 28h: CS16 at 216B0h
+    m.put(0x8a0,{0xff,0xff,0,0,0,uint8_t(not_present ? 0x1a : 0x9a),
+                 uint8_t(limit ? 0x40 : 0xcf),uint8_t(target_base>>24)}); // LDT A4h: CS32
+    if (gate) m.put(0x8a0,{0,8,8,0,0,0x8c,0,0}); // intentionally unsupported call gate
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // load full flat data and stack
+                 0xbc,uint8_t(sp),uint8_t(sp>>8),0,0,            // MOV ESP
+                 0xb8,0x20,0,0,0,0x0f,0x00,0xd0,               // LLDT AX
+                 0x0f,0x01,0x1d,0x10,0x02,0,0,                 // LIDT [210h]
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,               // MOV CR3,9000h
+                 0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0});          // MOV CR0, PG|WP|PE
+    m.put(0x12f,{0xea,uint8_t(callback ? ip-4 : ip),uint8_t((callback ? ip-4 : ip)>>8),0,0,
+                  uint8_t(selector),0});
+    m.put_dword(0x9000,0xa003);
+    if (!word) {
+        m.put_dword(0x9000+4*(target>>22),0xb003);
+        m.put_dword(0xb000+4*((target>>12)&0x3ff),0x12003);
+    }
+    for (unsigned page : {0u,1u,7u,0xau,0x22u}) m.put_dword(0xa000+page*4,(page<<12)|3);
+    if (!stack_page) m.put_dword(0xa000+6*4,0x6003);
+    m.put(0x458,{0,7,8,0,0,0x8e,0,0}); // #NP
+    m.put(0x468,{0,7,8,0,0,0x8e,0,0}); // #GP
+    if (split) m.put(0x470,{0,7,8,0,0,0x8e,0,0}); // #PF
+    if (callback) {
+        // Captured CWSDPMI CALL encoding. The callback consumes the caller's
+        // prior PUSHFD along with the two CALL dwords via IRETD.
+        m.put(source-4,{0xfb,0xf9,0x66,0x9c,0x66,0x9a,0,0,0xee,0,0xa4,0,0xf4});
+        m.put(0x12000,{0xf8,0xbb,1,0,0,0,0xcf}); // CLC; MOV EBX,1; IRETD
+    } else if (split) {
+        m.put(source,{0x9a,0,0,0xee});
+        m.put(0x8000,{0,0xa4,0,0xf4}); // selector is not yet mapped
+        m.put(0x700,{0x0f,0x20,0xd6,
+                     0xc7,0x05,8,0xa0,0,0,3,0x80,0,0, // map 2000h -> 8000h
+                     0x83,0xc4,4,0xcf}); // discard #PF error and IRETD
+        m.put(0x12000,{0xcb});
+    } else {
+        if (cs16) m.put(source,{0x9a,0,6,0xa4,0,0xf4});
+        else if (word) m.put(source,{0x66,0x9a,0,6,0xa4,0,0xf4});
+        else m.put(source,{0x9a,0,0,0xee,0,0xa4,0,0xf4});
+        if (word) m.put(0x600,{0x66,0xcb});
+        else m.put(0x12000,{0xcb});
+    }
+
+    if (stack_limit || stack_page || gate) {
+        m.put_dword(sp-4,0xdeadbeef);
+        m.put_dword(sp-8,0xcafef00d);
+        // #SS and stack #PF are intentionally undeliverable here, so the
+        // unchanged ESP and first slot aren't masked by an exception frame.
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==source && m.cpu.cs==selector && m.reg(4)==sp && !m.cpu.retire_count &&
+              m.cpu.stop_reason==(gate ? 1 : 3) && m.cpu.pending_exception==(gate ? 0 : stack_limit ? 12 : 14) &&
+              (!stack_page || m.cpu.cr2==sp-8) && m.dword(sp-4)==(gate ? 0xdeadbeefu : selector) &&
+              m.dword(sp-8)==0xcafef00d && !(m.ram[0x8a5]&1),
+              "immediate far CALL partially committed after a stack fault or unsupported gate");
+        return;
+    }
+
+    uint32_t flags=0;
+    if (callback) {
+        m.until([&]{return m.cpu.pc==source-2;});
+        flags=m.cpu.eflags;
+        check((flags&0x201)==0x201,"callback test did not set IF/CF before PUSHFD");
+    }
+    if (not_present || limit || split) {
+        m.until([&]{return m.cpu.pc==0x700;});
+        check(m.cpu.last_vector==(split ? 14 : not_present ? 11 : 13) && !m.cpu.retire_count &&
+              m.reg(4)==sp-16 && m.dword(sp-16)==(not_present ? 0xa4u : 0u) &&
+              m.dword(sp-12)==ip && m.dword(sp-8)==selector && !(m.ram[0x8a5]&1),
+              "immediate far CALL fault retired, changed CS/SP, or accessed the target descriptor");
+        if (!split) return;
+    }
+    m.until([&]{return m.cpu.pc==target;});
+    const unsigned before=sp-(callback ? 4 : 0), frame=before-2*width;
+    auto slot=[&](unsigned addr){return word ? m.word(addr) : m.dword(addr);};
+    check(m.cpu.cs==0xa4 && m.reg(4)==frame && slot(frame)==ip+next-source && slot(frame+width)==selector &&
+          (m.ram[0x8a5]&1), "immediate far CALL selected a wrong target or return frame");
+    if (callback) check(m.dword(before)==flags,"callback CALL did not preserve the PUSHFD image");
+    m.until([&]{return m.cpu.pc==next;});
+    check(m.cpu.cs==selector && m.reg(4)==sp && (!callback || (m.cpu.eflags==flags && m.reg(3)==1)) &&
+          (!split || m.reg(6)==0x2000), "immediate far CALL did not return to the next instruction");
+}
+
 void protected_segment_stack_side_exit() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1025,6 +1131,10 @@ int main() {
         protected_shift_side_exit(); protected_word_call_side_exit();
         protected_multiply_side_exit(); protected_double_shift_side_exit();
         protected_memory_divide_side_exit(); protected_far_transfer_side_exit();
+        for (auto form : {ImmediateFarCall::Callback, ImmediateFarCall::Word, ImmediateFarCall::FastWide,
+                          ImmediateFarCall::FastWord, ImmediateFarCall::NotPresent, ImmediateFarCall::TargetLimit,
+                          ImmediateFarCall::SplitFetch, ImmediateFarCall::StackLimit,
+                          ImmediateFarCall::StackPage, ImmediateFarCall::SystemGate}) protected_immediate_far_call(form);
         protected_segment_stack_side_exit();
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);

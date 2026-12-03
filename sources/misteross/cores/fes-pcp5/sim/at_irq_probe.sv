@@ -4,6 +4,8 @@ module at_irq_probe (
     input wire clk, reset, cpu_reset, hold, irq0, manual, manual_intr, manual_ack,
     output wire inta_req, inta_ack, inta_strobe, pic_intr, x87_irq13,
     output wire [7:0] last_vector,
+    output wire [7:0] pending_exception,
+    output wire [31:0] cr2,
     output wire io_valid, io_done, io_write,
     output wire [1:0] io_size,
     output wire [31:0] io_rdata,
@@ -70,4 +72,6 @@ module at_irq_probe (
     assign operand_lock=cpu.mem_lock;
     assign operand_rmw_read=cpu.cpu_valid && !cpu.cpu_write && cpu.cpu_write_intent;
     assign operand_store=cpu.cpu_valid && cpu.cpu_write && cpu.cpu_ready;
+    assign pending_exception=cpu.engine.scalar.processor_exception ? cpu.engine.scalar.int_vector : 8'd0;
+    assign cr2=cpu.engine.scalar.cr2;
 endmodule

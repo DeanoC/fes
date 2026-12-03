@@ -586,6 +586,7 @@ module pcp5_boot16 (
                     op==8'hff && mr[7:6]!=3 && field==6;
     wire protected_near=cr0[0] && code32 && near_branch;
     wire protected_divisor=cr0[0] && code32 && wide && !address_prefix && op==8'hf7 && divide && mr[7:6]!=3;
+    wire protected_far_immediate_call=cr0[0] && op==8'h9a;
     wire protected_far_return=cr0[0] && (op==8'hcb || op==8'hca);
     wire protected_far_operand=cr0[0] && far_mem;
     wire protected_extend=cr0[0] && ext_move && addr_mr[7:6]!=3;
@@ -961,20 +962,22 @@ module pcp5_boot16 (
                     reg_we=1; write_reg=2;
                     write_data=wide ? {32{data_a[31]}} : {data_b[31:16],{16{data_a[15]}}};
                 end
-                8'hea: begin
-                    far_jump=1; length=length+(wide ? 6 : 4);
+                8'h9a,8'hea: begin
+                    far_jump=op==8'hea;
+                    length=length+(wide && (far_jump || cr0[0]) ? 6 : 4);
                     wanted_target=wide ? bytes[39:8] : {16'd0,bytes[23:8]};
                     wanted_selector=wide ? bytes[55:40] : bytes[39:24];
-                    wanted_segment=1; load_segment=cr0[0];
-                    if (!cr0[0] && wanted_target>32'hffff) supported=0;
+                    wanted_segment=1; load_segment=far_jump && cr0[0];
+                    if (!cr0[0])
+                        supported=far_jump ? wanted_target<=32'hffff : !code32 && !wide;
                 end
                 8'h68,8'h6a: begin
                     supported=cr0[0] || !code32;
                     length=length+(op==8'h6a ? 1 : wide ? 4 : 2);
                 end
-                8'h9a,8'hca,8'hcb: begin
+                8'hca,8'hcb: begin
                     supported=protected_far_return || (!code32 && !cr0[0] && !wide);
-                    length=length+(op==8'h9a ? 4 : op==8'hca ? 2 : 0);
+                    length=length+(op==8'hca ? 2 : 0);
                 end
                 8'h60,8'h61: supported=cr0[0] || !code32;
                 8'hcd,8'hcf: begin
@@ -1701,7 +1704,7 @@ module pcp5_boot16 (
                         mul_lo<=mul_left; mul_dest<=reg_a; mul_signed<=!multiply_one || field==5;
                         mul_implicit<=multiply_one; mul_size<=byte_mode ? 0 : wide ? 2 : 1;
                     end
-                    checked_far_transfer<=protected_far_operand || protected_far_return;
+                    checked_far_transfer<=protected_far_immediate_call || protected_far_operand || protected_far_return;
                     protected_segment_pop<=cr0[0] && seg_stack && pop_segment;
                     if (near_branch || far_mem) begin branch_call<=field==2 || field==3; pref32<=wide; end
                     if (cpuid) begin
@@ -1741,6 +1744,11 @@ module pcp5_boot16 (
                             protected_iret_wide<=wide;
                             phase<=PM_EVENT;
                         end else phase<=op==8'hcd ? INT_FLAGS : IRET_IP;
+                    end else if (protected_far_immediate_call) begin
+                        // The inline pointer joins FF /3 after its operand read.
+                        // Keep the original IP/SP until the checked transfer commits.
+                        selector<=wanted_selector; segment<=1; target_ip<=wanted_target; desc_operation<=6;
+                        pending_ip<=n_ip; stack_cursor<=data_a; pref32<=wide; phase<=FAR_TARGET;
                     end else if (protected_far_return) begin
                         stack_cursor<=data_a; pref32<=wide; pending_ip<=n_ip; phase<=PM_RET_CS;
                         saved<=op==8'hca ? {16'd0,bytes[23:8]} : 0;
