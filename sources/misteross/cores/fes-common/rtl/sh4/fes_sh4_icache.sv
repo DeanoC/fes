@@ -42,7 +42,7 @@ module fes_sh4_icache (
     logic [10:0] ram_read_addr, ram_write_addr;
     logic [7:0] tag_read_addr, tag_write_addr;
     logic start_array, array_update, array_word_write, array_tag_write;
-    logic [31:0] word_q, requested_word;
+    logic [31:0] word_q;
     logic [18:0] tag_q;
     logic [15:0] valid_bank_bits;
     logic [3:0] valid_bank_select;
@@ -74,7 +74,6 @@ module fes_sh4_icache (
     assign read_valid = state == REQUEST && !flush;
     assign read_addr = use_cache ? {pc[31:5], fill_word, 2'b00} : {pc[31:2], 2'b00};
     assign instruction_valid = state == PRESENT;
-    assign instruction = pc[1] ? requested_word[31:16] : requested_word[15:0];
     assign invalidate_bank = invalidate ? 16'b1 << invalidate_index[7:4] : 16'b0;
     assign invalidate_line = 16'b1 << invalidate_index[3:0];
 
@@ -95,12 +94,13 @@ module fes_sh4_icache (
             index <= lookup_index;
             use_cache <= cacheable;
         end
-        // A miss or flush cannot publish the candidate word. Every later
-        // transition to PRESENT has captured its own word.
+        // The request PC is fixed during CHECK and REPLY. Select the opcode
+        // lane on the existing capture edge so the next CPU decode does
+        // not see a word-to-opcode mux. Only PRESENT publishes this value.
         if (state == CHECK)
-            requested_word <= word_q;
+            instruction <= pc[1] ? word_q[31:16] : word_q[15:0];
         else if (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2]))
-            requested_word <= response_data;
+            instruction <= pc[1] ? response_data[31:16] : response_data[15:0];
     end
 
     // Read one bit from each bank alongside the M20K lookup. Select the

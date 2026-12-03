@@ -4,6 +4,7 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
     logic invalidate = 0;
     logic read_ready = 0, response_valid = 0;
     logic instruction_valid, read_valid;
+    logic cacheable = 1;
     logic [31:0] lookup_pc, read_addr, response_data;
     logic [15:0] instruction;
 
@@ -15,7 +16,7 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         .array_ready(unused_array_ready), .array_complete(unused_array_complete), .array_rdata(unused_array_rdata),
         .invalidate_all(1'b0),
         .clk, .reset, .flush, .invalidate, .invalidate_index(8'hf0),
-        .lookup, .lookup_pc, .cacheable(1'b1), .instruction_valid, .instruction, .consume,
+        .lookup, .lookup_pc, .cacheable, .instruction_valid, .instruction, .consume,
         .read_valid, .read_addr, .read_ready, .response_valid, .response_data
     );
 
@@ -142,6 +143,20 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         fill_line(32'h20, 32'h1234_1100);
         assert (instruction_valid && instruction == 16'h1107)
             else $fatal(1, "Abandoned final beat survived the replacement refill");
+
+        // The upper lane of an early refill beat must be held through the
+        // rest of the line. Later beats deliberately have a different lane.
+        next_lookup(32'h82);
+        fill_line(32'h80, 32'h5678_ffff);
+        assert (instruction_valid && instruction == 16'h5678)
+            else $fatal(1, "Upper opcode lane was overwritten during refill");
+
+        cacheable = 0;
+        next_lookup(32'ha2);
+        accept_beat(32'ha0);
+        return_beat(32'hcafe_0123);
+        assert (instruction_valid && instruction == 16'hcafe)
+            else $fatal(1, "Uncached upper opcode lane was not issued");
         done = 1;
     end
 endmodule
