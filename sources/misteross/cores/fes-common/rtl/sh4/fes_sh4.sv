@@ -649,6 +649,28 @@ module fes_sh4 #(
             default: ;
         endcase
     end
+    // Vector operands, rows, and causes are only published after FP_CHECK.
+    // Keep their scratch updates independent of the shared exception guard.
+    always_ff @(posedge clk) begin
+        unique case (1'b1)
+            in_stage(stage, EXECUTE): if (op == FLOAT_VECTOR) begin
+                fp_vector_lane <= 0;
+                fp_vector_row <= 0;
+                fp_vector_causes <= 0;
+            end
+            in_stage(stage, FP_WAIT): if (op == FLOAT_VECTOR && fp_dot_done) begin
+                fp_vector_lane <= fp_vector_lane + 2'd1;
+                if (fp_vector_lane == 3) begin
+                    fp_vector_value[fp_vector_row] <= fp_dot_value;
+                    fp_vector_causes <= fp_vector_causes | fp_dot_causes;
+                    fp_vector_row <= fp_vector_row + 2'd1;
+                end
+            end
+            in_stage(stage, FP_RETIRE): fp_vector_row <= 0;
+            in_stage(stage, FP_VECTOR_WRITE): fp_vector_row <= fp_vector_row + 2'd1;
+            default: ;
+        endcase
+    end
     assign fp_vector_matrix = ir[4];
     assign fp_causes = op == FLOAT_TRIG ? 6'b1 :
                        op == FLOAT_VECTOR ? fp_vector_causes : fp_scalar_causes;
@@ -1417,9 +1439,6 @@ module fes_sh4 #(
                     end else if (op == FLOAT_OP) begin
                         stage <= stage_code(FP_RESULT);
                     end else if (op == FLOAT_VECTOR) begin
-                        fp_vector_lane <= 0;
-                        fp_vector_row <= 0;
-                        fp_vector_causes <= 0;
                         stage <= stage_code(FP_VECTOR_LHS);
                     end else if (op == FLOAT_TRIG) begin
                         stage <= stage_code(FP_START);
@@ -1449,12 +1468,8 @@ module fes_sh4 #(
                 in_stage(stage, FP_WAIT): begin
                     if (op == FLOAT_VECTOR) begin
                         if (fp_dot_done) begin
-                            fp_vector_lane <= fp_vector_lane + 2'd1;
                             stage <= stage_code(FP_VECTOR_LHS);
                             if (fp_vector_lane == 3) begin
-                                fp_vector_value[fp_vector_row] <= fp_dot_value;
-                                fp_vector_causes <= fp_vector_causes | fp_dot_causes;
-                                fp_vector_row <= fp_vector_row + 2'd1;
                                 if (!fp_vector_matrix || fp_vector_row == 3)
                                     stage <= stage_code(FP_CHECK);
                             end
@@ -1474,12 +1489,10 @@ module fes_sh4 #(
                     stage <= stage_code(FP_RETIRE);
                 end
                 in_stage(stage, FP_RETIRE): begin
-                    fp_vector_row <= 0;
                     stage <= op == FLOAT_VECTOR ? stage_code(FP_VECTOR_WRITE) : stage_code(COMMIT);
                 end
                 in_stage(stage, FP_VECTOR_WRITE): begin
                     // Read all sources and resolve exceptions before publishing any row.
-                    fp_vector_row <= fp_vector_row + 2'd1;
                     if (!fp_vector_matrix || fp_vector_row == 3)
                         stage <= stage_code(COMMIT);
                 end
