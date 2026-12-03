@@ -109,11 +109,6 @@ func AdmitAtaDiskSizeFor(size, maxBytes int64) bool {
 		size >= AtaDiskMinBytes && size <= maxBytes && size%AtaDiskSectorBytes == 0
 }
 
-// AdmitAtaDiskSize reports a raw image length the DE10 DDR-window disk admits.
-func AdmitAtaDiskSize(size int64) bool {
-	return AdmitAtaDiskSizeFor(size, AtaDiskMaxBytes)
-}
-
 // AdmitHardDiskImportSize reports a raw image length any FogCast hard-disk
 // target admits (1 MiB to 2 GiB in whole 512-byte sectors). Launch admission
 // still enforces each package's exact limit via AtaDiskMaxBytesFor.
