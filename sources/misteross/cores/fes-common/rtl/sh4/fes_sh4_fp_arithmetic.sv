@@ -36,7 +36,7 @@ module fes_sh4_fp_arithmetic (
 
     localparam logic [3:0] ZERO = 0, NORMAL = 1, SUBNORMAL = 2,
                            INFINITY = 3, QUIET_NAN = 4, SIGNALING_NAN = 5;
-    logic [63:0] a_bits, b_bits;
+    logic [31:0] integer_source;
     logic input_wide, result_wide;
     logic [10:0] input_max_exponent;
     logic [31:0] integer_magnitude, integer_truncated;
@@ -46,12 +46,14 @@ module fes_sh4_fp_arithmetic (
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
     logic mac_product_sign, mac_product_first;
+    logic mac_sig_upper_greater, mac_sig_upper_equal, mac_sig_lower_ge;
     logic signed [12:0] mac_exponent, mac_delta;
     logic [55:0] mac_significand, addend_significand;
     logic [12:0] mac_distance;
     logic [10:0] a_exponent, b_exponent, max_exponent;
+    logic [51:0] a_fraction, b_fraction;
     logic [52:0] a_sig, b_sig;
-    logic a_sign, b_sign;
+    logic a_sign, b_sign, b_input_sign;
     logic b_exponent_greater, exponents_equal, b_fraction_greater;
     logic b_larger, negative, subtract_magnitude;
     logic [5:0] distance;
@@ -68,7 +70,7 @@ module fes_sh4_fp_arithmetic (
     logic [37:0] column_1, column_2, column_3;
     logic [33:0] column_4;
     logic [105:0] product_result;
-    logic signed [12:0] product_exponent, normalized_product_exponent;
+    logic signed [12:0] product_exponent, incremented_product_exponent, normalized_product_exponent;
 
     logic [55:0] product_significand;
     logic signed [12:0] quotient_exponent, unrounded_exponent;
@@ -113,17 +115,14 @@ module fes_sh4_fp_arithmetic (
 
     assign input_max_exponent = input_wide ? 11'd2047 : 11'd255;
     assign max_exponent = result_wide ? 11'd2047 : 11'd255;
-    assign a_exponent = input_wide ? a_bits[62:52] : {3'b0, a_bits[30:23]};
-    assign b_exponent = input_wide ? b_bits[62:52] : {3'b0, b_bits[30:23]};
-    assign a_sig = {1'b1, input_wide ? a_bits[51:0] : {a_bits[22:0], 29'b0}};
-    assign b_sig = {1'b1, input_wide ? b_bits[51:0] : {b_bits[22:0], 29'b0}};
-    assign a_sign = input_wide ? a_bits[63] : a_bits[31];
-    assign b_sign = (input_wide ? b_bits[63] : b_bits[31]) ^ subtract;
+    assign a_sig = {1'b1, a_fraction};
+    assign b_sig = {1'b1, b_fraction};
+    assign b_sign = b_input_sign ^ subtract;
     assign addend_significand = {1'b1, addend[22:0], 32'b0};
     assign mac_product_sign = a_sign ^ b_sign;
-    assign mac_product_first = mac_delta > 0 || (mac_delta == 0 && mac_significand >= addend_significand);
-    assign integer_magnitude = a_bits[31] ? -a_bits[31:0] : a_bits[31:0];
-    assign single_exponent = $signed({2'b0, a_exponent}) - 13'sd896;
+    assign mac_product_first = mac_delta > 0 || (mac_delta == 0 &&
+                               (mac_sig_upper_greater || (mac_sig_upper_equal && mac_sig_lower_ge)));
+    assign integer_magnitude = integer_source[31] ? -integer_source : integer_source;
     assign compare_equal = compare_a_sign == compare_b_sign && compare_a == compare_b;
     assign compare_greater = compare_a_sign != compare_b_sign ? !compare_a_sign :
                              compare_a_sign ? compare_a < compare_b : compare_a > compare_b;
@@ -148,7 +147,7 @@ module fes_sh4_fp_arithmetic (
     assign column_2 = diagonal_2 + {18'b0, column_carry};
     assign column_3 = {1'b0, diagonal_3} + {18'b0, column_carry};
     assign column_4 = partial[2][2][33:0] + {14'b0, column_carry};
-    assign normalized_product_exponent = product_exponent + $signed({12'b0, product_result[105]});
+    assign normalized_product_exponent = product_result[105] ? incremented_product_exponent : product_exponent;
     assign bias = wide ? 11'd1023 : 11'd127;
     assign root_biased_exponent = {1'b0, a_exponent[10:1]} + {1'b0, bias[10:1]} + {10'b0, a_exponent[0]};
     assign quotient_exponent = $signed({2'b0, a_exponent}) - $signed({2'b0, b_exponent}) +
@@ -204,15 +203,24 @@ module fes_sh4_fp_arithmetic (
             state <= IDLE;
         else case (state)
             IDLE: if (start) begin
-                a_bits <= lhs;
-                b_bits <= rhs;
+                // Format both operands on their capture edge so precision
+                // selection is outside the DSP and alignment paths.
+                integer_source <= lhs[31:0];
                 input_wide <= wide && transfer != TO_DOUBLE;
+                if (wide && transfer != TO_DOUBLE) begin
+                    {a_sign, a_exponent, a_fraction} <= lhs;
+                    {b_input_sign, b_exponent, b_fraction} <= rhs;
+                end else begin
+                    {a_sign, a_exponent, a_fraction} <= {lhs[31], 3'b0, lhs[30:0], 29'b0};
+                    {b_input_sign, b_exponent, b_fraction} <= {rhs[31], 3'b0, rhs[30:0], 29'b0};
+                end
                 result_wide <= wide && transfer != TO_SINGLE;
                 causes <= 0;
                 digit_root <= square_root || reciprocal_root;
                 state <= CLASSIFY;
             end
             CLASSIFY: begin
+                single_exponent <= $signed({2'b0, a_exponent}) - 13'sd896;
                 a_class <= classify(a_exponent, input_max_exponent, a_sig[51:0]);
                 b_class <= classify(b_exponent, input_max_exponent, b_sig[51:0]);
                 addend_class <= classify({3'b0, addend[30:23]}, 11'd255, {addend[22:0], 29'b0});
@@ -322,6 +330,13 @@ module fes_sh4_fp_arithmetic (
                 mac_exponent <= normalized_product_exponent;
                 mac_significand <= product_significand;
                 mac_delta <= normalized_product_exponent - $signed({5'b0, addend[30:23]});
+                // The addend has no bits below its 24-bit significand, so
+                // an equal prefix favors the product regardless of its tail.
+                // Compare both slices here to keep carry propagation out of
+                // the following exponent and significand selection.
+                mac_sig_upper_greater <= product_significand[55:44] > addend_significand[55:44];
+                mac_sig_upper_equal <= product_significand[55:44] == addend_significand[55:44];
+                mac_sig_lower_ge <= product_significand[43:32] >= addend_significand[43:32];
                 state <= MAC_ORDER;
             end
             MAC_ORDER: begin
@@ -373,7 +388,7 @@ module fes_sh4_fp_arithmetic (
                         if (integer_magnitude == 0)
                             value <= 0;
                         else begin
-                            negative <= a_bits[31];
+                            negative <= integer_source[31];
                             norm_sig <= {integer_magnitude, 24'b0};
                             exp_result <= bias + 11'd31;
                             state <= NORMALIZE;
@@ -471,6 +486,7 @@ module fes_sh4_fp_arithmetic (
                 state <= DIAGONALS;
             end
             DIAGONALS: begin
+                incremented_product_exponent <= product_exponent + 13'sd1;
                 diagonal_1 <= {1'b0, partial[0][1]} + {1'b0, partial[1][0]};
                 diagonal_2_first <= {1'b0, partial[0][2]} + {1'b0, partial[1][1]};
                 diagonal_3 <= {1'b0, partial[1][2]} + {1'b0, partial[2][1]};

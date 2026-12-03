@@ -155,7 +155,9 @@ needed, rounding. FTRC shifts the 32 potentially integral bits in separate
 coarse and fine stages before applying sign and saturation.
 
 FMAC uses the single-precision multiply datapath, aligns the full product
-with the old FRn value, and rounds once after addition. FIPR and FTRV
+with the old FRn value, and rounds once after addition. Product capture also
+registers the significand comparison in two slices, before the alignment
+stage selects the larger operand. FIPR and FTRV
 share a four-term dot-product datapath. It retains 28 significand bits
 per product and aligns the products to 30 bits before summing them.
 FIPR writes the last lane of its destination vector. FTRV reads the
@@ -627,7 +629,8 @@ NaNs, divide by zero, and precise arithmetic traps with delay-slot replay.
 Comparisons and conversions cover signed zero, NaNs, integer saturation,
 narrowing and integer rounding, both precisions, and preservation of SR.T
 on an invalid-operation trap. FMAC tests distinguish fused rounding from
-separate multiply and add. Vector tests check the matrix bank, lane
+separate multiply and add, and check cancellation on both sides of the
+significand comparison boundary. Vector tests check the matrix bank, lane
 destination and preservation of the full destination on an FTRV trap.
 FSCA and FSRRA regressions exercise guest decode, the inexact trap,
 signed zero, infinity, and denormal inputs.
