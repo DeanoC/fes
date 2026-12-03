@@ -130,7 +130,7 @@ local function publish()
   if phase == "configure" and section == "rows" then
     row_focus = math.max(1, math.min(row_focus, #FAMILY_SPECS))
     local spec = FAMILY_SPECS[row_focus]
-    destination.set{ kind = "action", action = "games_folders", label = "Choose folder", status = spec.label }
+    destination.set{ kind = "action", action = "games_folders", system = spec.id, label = "Choose folder", status = spec.label }
     return
   end
   local list = buttons()

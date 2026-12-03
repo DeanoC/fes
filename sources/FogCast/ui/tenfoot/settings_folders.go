@@ -51,7 +51,7 @@ func familyFolderLabel(system string) string {
 
 // openRoomGamesFoldersLocked is a room's games_folders action: Settings ›
 // Games folders, which closes straight back to the room and calls on_resume.
-func (a *App) openRoomGamesFoldersLocked() {
+func (a *App) openRoomGamesFoldersLocked(focusSystem string) {
 	if a.settingsBlockedLocked() {
 		a.status = "Settings are unavailable during play."
 		return
@@ -63,6 +63,9 @@ func (a *App) openRoomGamesFoldersLocked() {
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
 	a.settingsFoldersFromRoom = true
+	if sys := strings.TrimSpace(focusSystem); sys != "" {
+		a.focusSettingsRowLocked(settingsFamilyFolderRowID(sys))
+	}
 }
 
 func (a *App) settingsFamilyFolderRowsLocked() []SettingsRow {

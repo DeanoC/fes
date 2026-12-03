@@ -191,7 +191,8 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 	current := gen == a.settingsGen && seq == a.settingsPatchSeq
 	resumePending := a.settingsPendingResumeSeq > 0 && seq >= a.settingsPendingResumeSeq
 	if err != nil {
-		if refreshed != nil && seq > a.settingsAppliedSeq && !sameLibraryRoots(a.hostSettings.Libraries, refreshed.Libraries) {
+		rootsPersisted := refreshed != nil && seq > a.settingsAppliedSeq && !sameLibraryRoots(a.hostSettings.Libraries, refreshed.Libraries)
+		if rootsPersisted {
 			prev := a.hostSettings
 			a.settingsAppliedSeq = seq
 			a.hostSettings = *refreshed
@@ -202,15 +203,28 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 				a.refreshSettingsDraftsFromAppliedLocked(prev, seq)
 			}
 		}
-		if refreshedScan != nil && !a.settingsScanInFlight {
-			wasRunning := a.settingsScan.Running
-			if a.applySettingsScanLocked(scanSeq, *refreshedScan) {
-				if refreshedScan.Running {
-					a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-				} else if wasRunning && a.settingsScanQueued {
-					a.settingsScanQueued = false
-					a.startSettingsScanLocked()
+		if !a.settingsScanInFlight && scanAfter {
+			if refreshedScan != nil {
+				curStamp := settingsScanStamp(*refreshedScan)
+				if curStamp != "" && curStamp != prevScanStamp {
+					wasRunning := a.settingsScan.Running
+					if a.applySettingsScanLocked(scanSeq, *refreshedScan) {
+						if refreshedScan.Running {
+							a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+						} else if wasRunning && a.settingsScanQueued {
+							a.settingsScanQueued = false
+							a.startSettingsScanLocked()
+						}
+					}
+				} else if rootsPersisted {
+					a.applySettingsScanLocked(scanSeq, hostclient.LibraryScanStatus{
+						Error: settingsStatusError(err),
+					})
 				}
+			} else if rootsPersisted {
+				a.applySettingsScanLocked(scanSeq, hostclient.LibraryScanStatus{
+					Error: settingsStatusError(err),
+				})
 			}
 		}
 		if resumePending {
