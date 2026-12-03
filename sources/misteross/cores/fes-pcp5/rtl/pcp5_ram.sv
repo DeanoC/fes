@@ -5,7 +5,7 @@
 module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STORES = 0) (
     input logic clk, reset,
     input logic [27:0] prefetch, lookup,
-    output logic lookup_done, hit,
+    output logic lookup_done, hit, prefetch_hit,
     output logic [127:0] data,
     input logic fill,
     input logic [27:0] fill_line,
@@ -52,8 +52,12 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
             if (cpu_store && !store_lookup) valid[store_line[INDEX_BITS-1:0]] <= 0;
         end
     end
+    // Both ports may use the registered data only for its exact physical line.
+    wire resident = tag_q == request_q[27:INDEX_BITS] && valid[request_q[INDEX_BITS-1:0]] &&
+                    !(invalidate && invalid_line == request_q);
     assign lookup_done = !reset && request_q == lookup && !collision;
-    assign hit = lookup_done && tag_q == lookup[27:INDEX_BITS] && valid[request_q[INDEX_BITS-1:0]] && !(invalidate && invalid_line == lookup);
+    assign hit = lookup_done && resident;
+    assign prefetch_hit = !reset && !collision && request_q == prefetch && resident;
 endmodule
 
 // Physical RAM transport. Both pages of a split data write must already be
@@ -71,6 +75,8 @@ module pcp5_ram #(
     input logic d_valid, d_write,
     input logic [31:0] d_addr, d_wdata,
     input logic [27:0] d_prefetch_line,
+    input logic d_early_read,               // an admitted aligned dword at d_prefetch_line
+    input logic [1:0] d_early_word,
     input logic [3:0] d_be,
     output logic d_ready,
     output logic [31:0] d_rdata,
@@ -92,7 +98,7 @@ module pcp5_ram #(
     logic [27:0] bus_line;
     logic [15:0] bus_be;
     logic [127:0] bus_wdata;
-    logic d_hit, d_lookup_done, i_lookup_done;
+    logic d_hit, d_lookup_done, d_prefetch_hit, i_lookup_done;
     logic [127:0] d_line_data;
     wire [19:0] mask = {16'b0,d_be} << d_addr[3:0];
     wire split = |mask[19:16];
@@ -113,18 +119,20 @@ module pcp5_ram #(
     wire read_response = av_rvalid && (state == WAIT_DATA || (av_read && !av_wait));
     wire fill = read_response && !discard && !(snoop && snoop_line == bus_line);
     wire read_hit = state == IDLE && d_valid && !d_write && d_hit;
+    wire early_hit = idle && d_early_read && !d_valid && d_prefetch_hit;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
     assign d_ready = !reset && (state == READ_DONE || (store_pulse && (!split || second)));
 
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
-        .clk,.reset,.prefetch(if_line),.lookup(if_line),.lookup_done(i_lookup_done),.hit(if_ready),.data(if_data),
+        .clk,.reset,.prefetch(if_line),.lookup(if_line),.lookup_done(i_lookup_done),.hit(if_ready),.prefetch_hit(),.data(if_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(16'd0),.store_data(128'd0)
     );
     pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
-        .clk,.reset,.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),.lookup_done(d_lookup_done),.hit(d_hit),.data(d_line_data),
+        .clk,.reset,.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),.lookup_done(d_lookup_done),
+        .hit(d_hit),.prefetch_hit(d_prefetch_hit),.data(d_line_data),
         .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(bus_be),.store_data(bus_wdata)
     );
@@ -145,6 +153,9 @@ module pcp5_ram #(
                     else low_part <= low_read;
                 end
             end
+            // Return through the existing registered READ_DONE state. If
+            // prefetch missed, no transaction starts until ordinary d_valid.
+            if (early_hit) d_rdata <= d_line_data[{d_early_word,5'd0} +: 32];
             case (state)
                 IDLE: begin
                     discard <= 0;
@@ -153,7 +164,7 @@ module pcp5_ram #(
                         bus_line <= d_line;
                         bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0];
                         bus_wdata <= second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
-                    end else if (read_hit && (!split || second)) begin
+                    end else if (early_hit || (read_hit && (!split || second))) begin
                         state <= READ_DONE;
                     end else if (need_d_fill || need_i_fill) begin
                         state <= SEND_READ;

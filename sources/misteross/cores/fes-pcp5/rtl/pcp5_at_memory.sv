@@ -68,7 +68,7 @@ module pcp5_at_memory #(
     // logic in the issue path. An issued group owns its snapshot until reply.
     assign fetch_invalidate = translation_flush || store_pulse;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
-    logic pending_cpu, request_write, request_write_access;
+    logic pending_cpu, request_write, request_write_access, request_early_dword;
     logic [31:0] request_addr, request_data;
     logic [3:0] request_be;
     logic [6:0] request_span;
@@ -88,6 +88,8 @@ module pcp5_at_memory #(
             // A read-modify-write checks write access before reading its
             // operand. Only the subsequent explicit write changes its data.
             request_write_access <= cpu_write || cpu_write_intent;
+            request_early_dword <= !cpu_write && !cpu_write_intent && cpu_be==4'hf &&
+                                   cpu_addr[1:0]==0 && cpu_span==0;
             request_addr <= cpu_addr;
             request_data <= cpu_wdata;
             request_be <= cpu_be;
@@ -273,15 +275,23 @@ module pcp5_at_memory #(
     // can start the cache lookup at arbitration. Unpaged CPU requests use
     // the registered TRANSFER address so decode and effective-address
     // generation end before the synchronous cache lookup.
+    wire [31:0] paged_lookup_addr = physical(data_phys[0],a20m);
+    // An aligned dword cannot cross a line or page. On the CPU grant edge,
+    // reuse an already warm synchronous lookup only after translation,
+    // permissions and RAM arbitration have selected this exact address.
+    wire early_cpu_read = phase==AVAILABLE && pending_cpu && paging && request_early_dword &&
+                          !take_dma && !walker_valid && !cpu_fault && data_hit[0] &&
+                          !data_denied[0] && kind(paged_lookup_addr)==RAM;
     wire [31:0] lookup_addr = phase != AVAILABLE ? pa :
         take_dma ? {8'd0,dma_addr} :
         walker_valid ? physical(walker_addr,a20m) :
-        paging ? physical(data_phys[0],a20m) : pa;
+        paging ? paged_lookup_addr : pa;
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
         .d_valid(phase == TRANSFER && cacheable),.d_write(store),.d_addr(pa),.d_prefetch_line(lookup_addr[31:4]),
+        .d_early_read(early_cpu_read),.d_early_word(request_addr[3:2]),
         .d_wdata(split ? {24'd0,byte_wdata} : wdata),.d_be(split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_rdata(ram_rdata),
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,

@@ -16,13 +16,16 @@ struct Machine {
     std::array<uint8_t, 1u << 17> vga{};
     std::array<uint32_t,4> response{};
     unsigned clock = 0, ram_return = 0, io_return = 0, io_cycles = 0;
+    std::vector<uint32_t> ram_reads;
+    unsigned ram_writes = 0;
     uint32_t io_response = 0, data = 0;
     bool cpu_done = false, dma_done = false, cpu_faulted = false;
+    bool no_ram_wait = false;
     uint32_t page_fault_at = 0, page_error = 0;
 
     void step() {
         rtl.clk = 0;
-        rtl.av_wait = clock % 5 == 0;
+        rtl.av_wait = !no_ram_wait && clock % 5 == 0;
         rtl.av_rvalid = ram_return && ram_return == clock;
         rtl.mmio_ready = clock % 3 != 0;
         rtl.mmio_rvalid = io_return && io_return == clock;
@@ -45,10 +48,11 @@ struct Machine {
                 check((address < 0xc0000 || address >= 0xc8000) && (address < 0xf0000 || address >= 0x100000),
                       "write to ROM reached DDR");
             if (rtl.av_read) {
+                ram_reads.push_back(address);
                 check(ram_return <= clock, "multiple outstanding RAM reads");
                 response.fill(0);
                 ram_return = clock + 3;
-            }
+            } else ++ram_writes;
             for (unsigned i = 0; i != 16; ++i) {
                 if (rtl.av_read) response[i/4] |= uint32_t(mem[address+i]) << (8*(i%4));
                 if (rtl.av_write && (rtl.av_be & (1u<<i))) mem[address+i] = rtl.av_wdata[i/4] >> (8*(i%4));
@@ -117,6 +121,132 @@ struct Machine {
     }
 };
 
+static void paged_l1_latency() {
+    Machine m;
+    constexpr uint32_t page = 0x10000000, line = page+0x200;
+    constexpr unsigned hit_clocks = 3, slow_clocks = 4;
+    auto put = [&](uint32_t a, uint32_t v) {
+        for (unsigned i=0;i<4;i++) m.mem[a+i]=v>>(8*i);
+    };
+    m.no_ram_wait = true;
+    m.rtl.reset = 1; m.step(); m.rtl.reset = 0;
+    // Prime the page tables with A/D already set. No simulated DDR wait
+    // or competing request is allowed to hide a cache hit in the timing test.
+    put(0x4100,0x5067);
+    put(0x5000,0x7067);
+    put(0x5004,0x7067);     // a second virtual mapping of the same RAM
+    put(0x5008,0xb067);     // same cache set, different physical tag
+    put(0x500c,0xa0067);    // VGA
+    put(0x5010,0x107067);   // masked A20 aliases RAM at 7000h
+    put(0x5014,0x7063);     // supervisor-only
+    put(0x5018,0x7065);     // read-only user
+    std::array<uint32_t,4> pattern{0xf3192042,0xe29aa71b,0x276ff890,0x1254a547};
+    for (unsigned i=0;i<4;i++) put(0x7200+4*i,pattern[i]);
+    put(0x7210,0x235a8d91);
+    put(0xb200,0x2fb76103);
+    put(0x107200,0xabe16041);
+    m.rtl.paging = 1; m.rtl.directory = 4; m.rtl.fetch_user = 1; m.rtl.data_user = 1;
+    m.rtl.fetch_required = 4;
+    m.fetch(page,0);
+    check(m.transfer(line,15)==pattern[0] && !m.cpu_faulted,"paged hit test warmup");
+    for (unsigned i=0;i<20;i++) m.step();
+    const auto warm_reads=m.ram_reads.size();
+    for (unsigned mode=0;mode<3;mode++) {
+        const char *label=mode==0 ? "read" : mode==1 ? "write" : "mixed";
+        const auto start=m.clock, writes=m.ram_writes;
+        for (unsigned i=0;i<256;i++) {
+            const unsigned lane=(mode==2 ? i/2 : i)&3;
+            const bool write=mode==1 || (mode==2 && !(i&1));
+            const auto before=m.clock;
+            const uint32_t value=0xb728d100+mode*256+i;
+            const auto observed=m.transfer(line+4*lane,15,write,value);
+            check(!m.cpu_faulted && m.clock-before==(write ? slow_clocks : hit_clocks),
+                  "warm aligned paged response took the wrong number of clocks");
+            if (write) pattern[lane]=value;
+            else check(observed==pattern[lane],"early hit returned the wrong dword or stale store data");
+        }
+        check(m.ram_reads.size()==warm_reads && !m.io_cycles &&
+              m.ram_writes-writes==(mode==0 ? 0u : mode==1 ? 256u : 128u),
+              "warm paged hit test unexpectedly reached DDR or MMIO");
+        std::cout<<"PCP5 paged aligned same-line "<<label<<": 256 requests, "<<m.clock-start<<" clocks\n";
+    }
+
+    auto before=m.clock;
+    check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && m.clock-before==slow_clocks,
+          "halfword did not retain the ordinary response path");
+    before=m.clock;
+    check(m.transfer(line+1,15)==((pattern[0]>>8)|(pattern[1]<<24)) && m.clock-before==slow_clocks,
+          "unaligned dword did not retain the ordinary response path");
+    before=m.clock;
+    check(m.transfer(line,15,false,0,false,4)==pattern[0] && m.clock-before==slow_clocks,
+          "explicit-span read did not retain the ordinary response path");
+    before=m.clock;
+    check(m.transfer(line,15,false,0,false,0,true)==pattern[0] && m.clock-before==slow_clocks,
+          "read with write intent bypassed the ordinary response path");
+    check(m.transfer(line+16,15)==0x235a8d91,"cold next-line read did not return its refill");
+    before=m.clock;
+    auto reads=m.ram_reads.size();
+    for (auto addr:{line,line+16,line,line+16}) {
+        check(m.transfer(addr,15)==(addr==line ? pattern[0] : 0x235a8d91) && m.clock-before==slow_clocks,
+              "different resident line did not retain the ordinary four-clock path");
+        before=m.clock;
+    }
+    check(m.ram_reads.size()==reads,"already resident line refetched on a prefetch mismatch");
+    m.transfer(line+0x2080,15); // warm the conflicting mapping without evicting the tested line
+    reads=m.ram_reads.size();
+    check(m.transfer(line+0x2000,15)==0x2fb76103 && m.ram_reads.size()==reads+1 &&
+          m.ram_reads.back()==0xb200,"wrong physical tag was accepted or not refilled");
+    check(m.transfer(line+0x1000,15)==pattern[0],"physical alias did not return the original RAM");
+    check(m.transfer(line,15)==pattern[0],"second mapping did not warm the shared physical line");
+    before=m.clock;
+    check(m.transfer(line+0x1000,15)==pattern[0] && m.clock-before==hit_clocks,
+          "physical alias lost a correctly qualified hit");
+
+    // DMA wins arbitration even when there is a translated, warm CPU
+    // request. The delayed CPU must observe the accepted DMA byte write.
+    m.rtl.cpu_valid=1; m.rtl.cpu_addr=line; m.rtl.cpu_write=0; m.rtl.cpu_be=15;
+    m.step();
+    check(!m.cpu_done,"CPU acknowledged before arbitration");
+    m.rtl.dma_valid=1; m.rtl.dma_write=1; m.rtl.dma_addr=0x7201; m.rtl.dma_wdata=0x65;
+    for (unsigned i=0;i<100 && !m.dma_done;i++) {
+        m.step();
+        check(!m.cpu_done,"early CPU hit completed ahead of the DMA grant");
+    }
+    check(m.dma_done,"competing DMA store did not complete");
+    m.rtl.dma_valid=0;
+    for (unsigned i=0;i<100 && !m.cpu_done;i++) m.step();
+    pattern[0]=(pattern[0]&~0xff00u)|0x6500;
+    check(m.cpu_done && m.data==pattern[0],"CPU accepted stale data after competing DMA store");
+    m.rtl.cpu_valid=0;
+
+    check(m.transfer(line+0x4000,15)==0xabe16041,"unexpected A20 mapping before mask");
+    m.rtl.a20m=1;
+    check(m.transfer(line+0x4000,15)==pattern[0],"A20 remap reused the wrong physical cache line");
+    m.rtl.a20m=0;
+    check(m.transfer(line+0x4000,15)==0xabe16041,"clearing A20 mask left a stale fast hit");
+    for (unsigned i=0;i<4;i++) m.vga[0x200+i]=0xc451ab29u>>(8*i);
+    check(m.transfer(line+0x3000,15)==0xc451ab29,"paged VGA read used DDR cache data");
+    const auto mmio=m.io_cycles;
+    reads=m.ram_reads.size();
+    check(m.transfer(line+0x3000,15)==0xc451ab29 && m.io_cycles==mmio+1 && m.ram_reads.size()==reads,
+          "warm VGA translation bypassed the ordinary MMIO response");
+
+    m.rtl.data_user=0;
+    check(m.transfer(line+0x5000,15)==pattern[0],"supervisor warmup did not read protected RAM");
+    m.rtl.data_user=1;
+    reads=m.ram_reads.size();
+    m.transfer(line+0x5000,15);
+    check(m.cpu_faulted && m.page_fault_at==line+0x5000 && m.page_error==5 && m.ram_reads.size()==reads,
+          "cached supervisor operand bypassed user permission fault");
+    check(m.transfer(line+0x6000,15)==pattern[0],"read-only RAM warmup faulted");
+    reads=m.ram_reads.size();
+    const auto writes=m.ram_writes;
+    m.transfer(line+0x6000,15,false,0,false,0,true);
+    check(m.cpu_faulted && m.page_fault_at==line+0x6000 && m.page_error==7 &&
+          m.ram_reads.size()==reads && m.ram_writes==writes,
+          "cached RMW preflight ignored write permission");
+}
+
 static void paging() {
     Machine m;
     auto put = [&](uint32_t a, uint32_t v) {
@@ -181,6 +311,7 @@ static void paging() {
 
 int main() {
     try {
+        paged_l1_latency();
         paging();
         Machine m;
         m.rtl.pc = 0xfffffff0;
