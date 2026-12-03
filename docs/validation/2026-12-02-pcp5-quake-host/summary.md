@@ -56,7 +56,7 @@ Quartus Pro 26.3 seed 2 routed revision `3a7a771e3` at 61,437,908 Hz with the ex
 
 The teardown-fixed control `baa64d4e3f` missed setup by 3.152 ns. Registering the fast fetch packet removed the former fetch-to-issue path. The smaller scalar critical path still serially added relative branch alternatives before checking the CS limit. Selecting the displacement before the target add removed that chain without adding a scalar cycle. The pinned original 16-pixel renderer case still retires 173 instructions in 810 clocks with 47 paired groups, compared with 742 clocks before the fetch register. That is a span result, not a new game score.
 
-The first retimed whole-board replay (`ff696d662`) retired two original keyboard callback triplets before stopping at `0028:0E9F` on the previously unsupported protected-mode immediate far CALL. Both old and new native reference paths can reach the same callback, with or without this call. The directed paged AT regression reproduces the stop on the parent and passes on `67b8484ca` and later. It executes the original PUSHFD, `66 9A 00 00 EE 00 A4 00` and IRETD sequence and checks all frame dwords, EFLAGS and the return to `0028:0EA7`.
+The first retimed whole-board replay (`ff696d662`) retired two original keyboard callback triplets before stopping at `0028:0E9F` on the previously unsupported protected-mode immediate far CALL. The native reference reaches the same callback with and without this call. The directed paged AT regression reproduces the stop on the parent and passes on `67b8484ca` and later. It executes the original PUSHFD, `66 9A 00 00 EE 00 A4 00` and IRETD sequence and checks all frame dwords, EFLAGS and the return to `0028:0EA7`.
 
 ## Reproduce
 
@@ -108,6 +108,20 @@ On a separate 969-frame native run with CR4 zero, QEMU observed **1,269,762,985 
 At 61,437,908 Hz, 20 FPS permits 2.344 board clocks per RAM-touching instruction on that stream. On revision `0ff834ef83`, the AT memory controller admits one CPU request, the cache enters READ_DONE or SEND_WRITE, and the request completes before the controller accepts another. Even three serial clocks per request yield a memory-only upper bound of 15.63 FPS for this reference stream. A standalone run of that revision measured four clocks per request across 256 back-to-back aligned paged dword reads, writes and alternating requests, with warm caches/TLB, no Avalon wait and no competing master. Four clocks maps to 11.72 FPS before accounting for other work. The guest’s measured end-to-end rate on this revision was 5.8 FPS.
 
 A repeat with access widths observed 1,269,784,476 RAM-touching instructions and 62,080,000 VGA bytes written. For the recorded game RAM accesses, a cold direct-mapped tag model with 1,024 lines of 16 bytes found 903,501,840 hits in 945,486,755 read-line references (95.56%). Writes update resident lines without allocating on a miss. The estimate excludes memory activity outside the original executable and FPGA bus timing.
+
+### Warm paged L1 reads
+
+On `e548a8a23`, AT can capture a warm aligned paged dword read on the arbitration edge when the synchronous lookup already matches the translated physical tag. The reply remains registered. A probe miss does not start a DDR request. The normal route still handles requests that need another lookup, stores, DMA, MMIO, splits and permission faults.
+
+| 256 no-wait requests within one warm 16-byte line | `3a7a771e3` clocks | `e548a8a23` clocks |
+| --- | ---: | ---: |
+| Aligned dword reads | 1,024 | 768 |
+| Aligned dword writes | 1,024 | 1,024 |
+| Alternating reads and writes | 1,024 | 896 |
+
+Different resident lines and other operand widths keep the normal four-clock path. The original unpaged renderer comparison is unchanged at 889 clocks U-only and 810 paired, with 173 retirements and 47 pairs. These are unit and span measurements, not an FPS result. [Latency receipt](paged-l1-latency.json)
+
+In a separate native 969-frame read trace, a 128 KiB write-through L2 with 16-byte fills catches 38.41% of the 16 KiB L1's misses, which is 1.71% of all read-line requests. Modeled DDR reads fall from 41.89 million to 25.80 million beats. The same capacity with 32-byte fills generates 32.30 million beats despite more L2 hits, because this P5 interface transfers one 16-byte beat at a time. L2 remains an option for miss latency and bandwidth. This change only shortens selected L1 hits.
 
 ## What counts
 
