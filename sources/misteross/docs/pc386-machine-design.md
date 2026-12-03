@@ -1666,7 +1666,7 @@ It declares, all required:
 | Interface | Capability bit | Status |
 | --- | --- | --- |
 | `fes.video.fixed-720p60` 1.0 | 0 | Exists |
-| `fes.keyboard.events` 1.0 | 24 | Exists (#2569); `fes.keyboard.hid` until then |
+| `fes.keyboard.events` 1.0 | 24 | Exists (#2569) |
 | `fes.audio.pcm-s16-stereo-48k` 1.0 | 3 | Exists |
 | `fes.mouse.relative` 1.0 | 8 | Exists; the dy sign gets stated |
 | `fes.memory.hps-ddr` 1.0 | 12 | Exists |
