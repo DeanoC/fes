@@ -212,5 +212,32 @@ class QuiesceTests(unittest.TestCase):
                     gate.quiesce()
 
 
+class RestoreVerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+
+    def command(self, before_boot, after_boot):
+        gate = FakeGate(self.directory.name, [])
+        gate.args.source = Path('/source')
+        gate.before = {'boot_id': before_boot}
+        gate.quiesce = lambda: None
+        gate.capture_menu = lambda: True
+        gate.synced_snapshot = lambda name: {'boot_id': after_boot,
+                                             'host_health': {'target': {'artifacts': {'image_sha256': A}}}}
+        with mock.patch.object(gate_module.subprocess, 'run',
+                               return_value=SimpleNamespace(returncode=0, stdout='{}')) as run:
+            gate.restore()
+        return run.call_args.args[0]
+
+    def test_rebooted_kit_binds_an_image_gate_receipt(self):
+        command = self.command('before', 'after')
+        self.assertIn('--serial-recovery', command)
+
+    def test_failure_before_any_reboot_uses_same_boot_verification(self):
+        command = self.command('same', 'same')
+        self.assertNotIn('--serial-recovery', command)
+
+
 if __name__ == '__main__':
     unittest.main()

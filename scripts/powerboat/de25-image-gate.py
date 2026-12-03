@@ -498,16 +498,18 @@ class Gate:
     def restore(self):
         self.quiesce()
         after = self.synced_snapshot('baseline-after.json')
-        gate_receipt = {'schema': 1, 'serial': SERIAL, 'command': 'de25-image-gate', 'target_id': TARGET_ID,
-                        'before_boot_id': self.before['boot_id'], 'after_boot_id': after['boot_id'],
-                        'final_image_sha256': ((after['host_health'].get('target') or {}).get('artifacts') or {})
-                        .get('image_sha256'), 'gate_receipt': str(self.out / 'gate-receipt.json')}
-        self.save('image-gate-restore-receipt.json', gate_receipt)
-        verify = subprocess.run([sys.executable, str(self.args.source / 'scripts/de25_restore.py'),
-                                 '--baseline', str(BASELINE), '--before', str(self.out / 'baseline-before.json'),
-                                 '--after', str(self.out / 'baseline-after.json'),
-                                 '--serial-recovery', str(self.out / 'image-gate-restore-receipt.json')],
-                                capture_output=True, text=True)
+        command = [sys.executable, str(self.args.source / 'scripts/de25_restore.py'), '--baseline', str(BASELINE),
+                   '--before', str(self.out / 'baseline-before.json'), '--after', str(self.out / 'baseline-after.json')]
+        if after['boot_id'] != self.before['boot_id']:
+            # The gate rebooted the kit; bind the new boot with an image-gate receipt.
+            gate_receipt = {'schema': 1, 'serial': SERIAL, 'command': 'de25-image-gate', 'target_id': TARGET_ID,
+                            'before_boot_id': self.before['boot_id'], 'after_boot_id': after['boot_id'],
+                            'final_image_sha256': ((after['host_health'].get('target') or {}).get('artifacts') or {})
+                            .get('image_sha256'), 'gate_receipt': str(self.out / 'gate-receipt.json')}
+            self.save('image-gate-restore-receipt.json', gate_receipt)
+            command += ['--serial-recovery', str(self.out / 'image-gate-restore-receipt.json')]
+        # Otherwise a step failed before any reboot: ordinary same-boot verification.
+        verify = subprocess.run(command, capture_output=True, text=True)
         (self.out / 'restore-verification.json').write_text(verify.stdout)
         if verify.returncode != 0:
             raise GateError('de25_restore verification failed')
