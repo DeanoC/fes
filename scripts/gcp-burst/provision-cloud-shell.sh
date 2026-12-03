@@ -77,33 +77,53 @@ fi
 STARTUP_SCRIPT=$(mktemp)
 trap 'rm -f "$STARTUP_SCRIPT"' EXIT
 
-cat > "$STARTUP_SCRIPT" <<'STARTUP_EOF'
-#!/usr/bin/env bash
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'BURST_INSTANCE=%q\n' "$INSTANCE"
+} > "$STARTUP_SCRIPT"
+
+cat >> "$STARTUP_SCRIPT" <<'STARTUP_EOF'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
-hostnamectl set-hostname fes-gcp-burst || true
+hostnamectl set-hostname "$BURST_INSTANCE" || true
+printf '%s\n' "$BURST_INSTANCE" > /etc/fes-burst-instance
 
-if [ ! -f /var/lib/fes-burst-bootstrap.done ]; then
-  apt-get update
-  apt-get install -y \
-    autoconf bison flex g++ gcc make cmake help2man libfl-dev zlib1g-dev \
-    strace binutils mtools yosys ripgrep jq git curl rsync tmux python3 python3-venv \
-    libtcmalloc-minimal4 libncurses6 libxtst6 libxi6 libfreetype6 libsm6 libxrender1 \
-    libglib2.0-0 libxext6 libx11-6 locales ca-certificates
-  locale-gen en_US.UTF-8
+# Install fes-burst-finish and idle-poweroff units BEFORE the slow apt bootstrap
+# so SSHing in right after VM creation can immediately run `fes-burst-finish`
+# and wait cleanly on /var/lib/fes-burst-bootstrap.done.
+cat > /usr/local/bin/fes-burst-finish <<'FINISH_EOF'
+#!/usr/bin/env bash
+# Run once interactively on the burst VM after first boot.
+set -euo pipefail
 
-  if ! command -v tailscale >/dev/null 2>&1; then
-    curl -fsSL https://tailscale.com/install.sh | sh
-  fi
+INSTANCE_NAME=$(cat /etc/fes-burst-instance 2>/dev/null || hostname -s)
 
-  mkdir -p /data/altera_pro /data/projects/fes-quartus /data/projects/fes-sim \
-           /data/fes-verilator /data/fes-verilator-build
-  chmod 1777 /data /data/altera_pro /data/projects /data/projects/fes-quartus \
-             /data/projects/fes-sim /data/fes-verilator /data/fes-verilator-build
+echo "==> Waiting for startup package install to finish (if still running)..."
+while [ ! -f /var/lib/fes-burst-bootstrap.done ]; do
+  sleep 3
+done
 
-  touch /var/lib/fes-burst-bootstrap.done
-fi
+echo "==> Preparing /data and home directories for $USER..."
+sudo chown -R "$USER:$USER" /data
+mkdir -p "$HOME/intelFPGA_lite" "$HOME/fes-toolchain-cache" "$HOME/.altera.quartus"
+chmod 700 "$HOME/.altera.quartus"
+
+echo "==> Connecting Tailscale as $INSTANCE_NAME (open the URL below in your desktop browser)..."
+sudo tailscale up --ssh --hostname="$INSTANCE_NAME"
+
+IFACE=$(ip route show default | awk '{print $5; exit}')
+MAC=$(tr -d ':' < "/sys/class/net/$IFACE/address")
+echo ""
+echo "=================================================================="
+echo "$INSTANCE_NAME is ready on Tailscale!"
+echo "NIC Host ID (MAC) for Altera Self-Service Agilex 5 E-Series license:"
+echo "  $MAC"
+echo "Save the generated license file on this VM at:"
+echo "  $HOME/.altera.quartus/quartus2_lic.dat   (chmod 600)"
+echo "=================================================================="
+FINISH_EOF
+chmod 0755 /usr/local/bin/fes-burst-finish
 
 cat > /usr/local/sbin/fes-idle-poweroff.sh <<'IDLE_EOF'
 #!/usr/bin/env bash
@@ -189,39 +209,29 @@ AccuracySec=15s
 WantedBy=timers.target
 TMR_EOF
 
-cat > /usr/local/bin/fes-burst-finish <<'FINISH_EOF'
-#!/usr/bin/env bash
-# Run once interactively on fes-gcp-burst after first boot.
-set -euo pipefail
-
-echo "==> Waiting for startup package install to finish (if still running)..."
-while [ ! -f /var/lib/fes-burst-bootstrap.done ]; do
-  sleep 3
-done
-
-echo "==> Preparing /data and home directories for $USER..."
-sudo chown -R "$USER:$USER" /data
-mkdir -p "$HOME/intelFPGA_lite" "$HOME/fes-toolchain-cache" "$HOME/.altera.quartus"
-chmod 700 "$HOME/.altera.quartus"
-
-echo "==> Connecting Tailscale (open the URL below in your desktop browser)..."
-sudo tailscale up --ssh --hostname=fes-gcp-burst
-
-IFACE=$(ip route show default | awk '{print $5; exit}')
-MAC=$(tr -d ':' < "/sys/class/net/$IFACE/address")
-echo ""
-echo "=================================================================="
-echo "fes-gcp-burst is ready on Tailscale!"
-echo "NIC Host ID (MAC) for Altera Self-Service Agilex 5 E-Series license:"
-echo "  $MAC"
-echo "Save the generated license file on this VM at:"
-echo "  $HOME/.altera.quartus/quartus2_lic.dat   (chmod 600)"
-echo "=================================================================="
-FINISH_EOF
-chmod 0755 /usr/local/bin/fes-burst-finish
-
 systemctl daemon-reload
 systemctl enable --now fes-idle-poweroff.timer
+
+if [ ! -f /var/lib/fes-burst-bootstrap.done ]; then
+  apt-get update
+  apt-get install -y \
+    autoconf bison flex g++ gcc make cmake help2man libfl-dev zlib1g-dev \
+    strace binutils mtools yosys ripgrep jq git curl rsync tmux python3 python3-venv \
+    libtcmalloc-minimal4 libncurses6 libxtst6 libxi6 libfreetype6 libsm6 libxrender1 \
+    libglib2.0-0 libxext6 libx11-6 locales ca-certificates
+  locale-gen en_US.UTF-8
+
+  if ! command -v tailscale >/dev/null 2>&1; then
+    curl -fsSL https://tailscale.com/install.sh | sh
+  fi
+
+  mkdir -p /data/altera_pro /data/projects/fes-quartus /data/projects/fes-sim \
+           /data/fes-verilator /data/fes-verilator-build
+  chmod 1777 /data /data/altera_pro /data/projects /data/projects/fes-quartus \
+             /data/projects/fes-sim /data/fes-verilator /data/fes-verilator-build
+
+  touch /var/lib/fes-burst-bootstrap.done
+fi
 STARTUP_EOF
 
 if gcloud compute instances describe "$INSTANCE" --zone="$ZONE" --project="$PROJECT_ID" >/dev/null 2>&1; then
@@ -255,7 +265,7 @@ if gcloud iam roles describe "$ROLE_ID" --project="$PROJECT_ID" >/dev/null 2>&1;
 else
   gcloud iam roles create "$ROLE_ID" --project="$PROJECT_ID" \
     --title="FES Burst VM Waker" \
-    --description="Read status and start fes-gcp-burst only" \
+    --description="Read status and start $INSTANCE only" \
     --permissions=compute.instances.get,compute.instances.start \
     --stage=GA --quiet
 fi
@@ -281,10 +291,35 @@ mkdir -p "$BUNDLE_DIR"
 chmod 700 "$BUNDLE_DIR"
 
 KEY_PATH="$BUNDLE_DIR/gcp-burst-waker.json"
-rm -f "$KEY_PATH"
-echo "==> Generating service-account key..."
-gcloud iam service-accounts keys create "$KEY_PATH" \
-  --iam-account="$SA_EMAIL" --project="$PROJECT_ID"
+ROTATE_KEY="${ROTATE_KEY:-0}"
+EXISTING_KEYS=$(gcloud iam service-accounts keys list \
+  --iam-account="$SA_EMAIL" --project="$PROJECT_ID" \
+  --managed-by=user --format='value(name)' 2>/dev/null || true)
+
+REUSE_KEY=0
+if [ "$ROTATE_KEY" != "1" ] && [ -s "$KEY_PATH" ]; then
+  LOCAL_KEY_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("private_key_id",""))' "$KEY_PATH" 2>/dev/null || true)
+  if [ -n "$LOCAL_KEY_ID" ] && printf '%s\n' "$EXISTING_KEYS" | grep -q "/keys/${LOCAL_KEY_ID}$"; then
+    REUSE_KEY=1
+    echo "==> Reusing existing active service-account key ($LOCAL_KEY_ID); set ROTATE_KEY=1 to rotate."
+  fi
+fi
+
+if [ "$REUSE_KEY" -eq 0 ]; then
+  if [ -n "$EXISTING_KEYS" ]; then
+    echo "==> Rotating prior user-managed key(s) on $SA_EMAIL..."
+    while IFS= read -r key_name; do
+      [ -n "$key_name" ] || continue
+      key_id="${key_name##*/}"
+      gcloud iam service-accounts keys delete "$key_id" \
+        --iam-account="$SA_EMAIL" --project="$PROJECT_ID" --quiet
+    done <<< "$EXISTING_KEYS"
+  fi
+  rm -f "$KEY_PATH"
+  echo "==> Generating service-account key..."
+  gcloud iam service-accounts keys create "$KEY_PATH" \
+    --iam-account="$SA_EMAIL" --project="$PROJECT_ID"
+fi
 chmod 600 "$KEY_PATH"
 
 cat > "$BUNDLE_DIR/gcp-burst.toml" <<TOML_EOF
