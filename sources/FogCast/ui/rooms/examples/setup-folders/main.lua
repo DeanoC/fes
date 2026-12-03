@@ -43,6 +43,7 @@ local configured_by_sys = {}
 local suggestions_by_sys = {}
 local skipped = {}
 local scan = { running = false, roots = {}, by_system = {} }
+local resume_scan_gen = nil
 
 local function plural(n, singular, plural_word)
   if n == 1 then return "1 " .. singular end
@@ -151,8 +152,15 @@ local function apply_state(state)
     end
   end
   scan = state.scan or { running = false, roots = {}, by_system = {} }
+  local prev_resume_gen = resume_scan_gen
+  resume_scan_gen = nil
   if scan.running then
     phase = "scanning"
+    section = "buttons"
+    btn_focus = 1
+  elseif prev_resume_gen ~= nil and (scan.generation or 0) > prev_resume_gen then
+    phase = "results"
+    if scan.error and scan.error ~= "" then err_note = scan.error end
     section = "buttons"
     btn_focus = 1
   end
@@ -289,6 +297,7 @@ function load()
 end
 
 function on_resume()
+  resume_scan_gen = scan.generation or 0
   refresh_state()
 end
 

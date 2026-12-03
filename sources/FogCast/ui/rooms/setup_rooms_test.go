@@ -620,3 +620,51 @@ func TestSetupFoldersClearsSkipOnConfigureAndConsumesPatchScan(t *testing.T) {
 		t.Fatalf("startCalls = %d, want 0 when save_folders already produced newer scan generation", svc.startCalls)
 	}
 }
+
+func TestSetupFoldersOnResumeShowsNewlyCompletedScanResults(t *testing.T) {
+	svc := &fakeFolderServices{
+		settings: hostclient.LibrarySettings{
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"},
+			},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: svc,
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/ZX81\n") })
+
+	// Returning from Settings › Games folders where PATCH already scanned a new root
+	// bumps generation and completes synchronously; on_resume must show results directly.
+	svc.mu.Lock()
+	svc.settings.Libraries = append(svc.settings.Libraries,
+		hostclient.LibraryRoot{ID: "spec-1", System: "spectrum", Root: "/usb/Spectrum"},
+	)
+	svc.scan = hostclient.LibraryScanStatus{
+		Generation: 2,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "zx81", State: "done", Checked: 2, Games: 2},
+			{System: "spectrum", State: "done", Checked: 12, Games: 11, Unrecognised: 1},
+		},
+	}
+	svc.mu.Unlock()
+	r.Resume()
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan results\n") })
+	text := frameText(f)
+	for _, want := range []string{"11 games\n", "1 file not recognised\n"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("on_resume results missing %q:\n%s", want, text)
+		}
+	}
+	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
+		t.Fatalf("on_resume results focus = %+v, want setup_continue", d)
+	}
+}
