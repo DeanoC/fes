@@ -89,8 +89,9 @@ module fes_sh4_fp_arithmetic (
     logic [55:0] digit_significand;
     logic [56:0] sum;
     logic [3:0] leading, left_count;
-    logic guard_bit, rest, discarded, round_up;
-    logic [53:0] rounded;
+    logic guard_bit, rest, discarded, wide_increment, narrow_increment;
+    logic [53:0] wide_mantissa, wide_rounded, rounded;
+    logic [24:0] narrow_mantissa, narrow_rounded;
     logic carry, tiny, overflow_result;
     logic exponent_one, exponent_limit, exponent_carry_limit;
     logic [10:0] exponent_increment;
@@ -196,7 +197,31 @@ module fes_sh4_fp_arithmetic (
     assign guard_bit = result_wide ? round_sig[2] : round_sig[31];
     assign rest = result_wide ? |round_sig[1:0] : |round_sig[30:0];
     assign discarded = guard_bit || rest;
-    assign round_up = !toward_zero && guard_bit && (rest || (result_wide ? round_sig[3] : round_sig[32]));
+    assign wide_increment = !toward_zero && round_sig[2] && (|round_sig[1:0] || round_sig[3]);
+    assign narrow_increment = !toward_zero && round_sig[31] && (|round_sig[30:0] || round_sig[32]);
+    assign wide_mantissa = {1'b0, round_sig[55:3]};
+    assign narrow_mantissa = {1'b0, round_sig[55:32]};
+
+    // Rounding only adds one. Check the lower prefix for each group in
+    // parallel so rounding authority never drives a full-width carry chain.
+    for (genvar group = 0; group < 6; ++group) begin : round_wide_group
+        logic increment;
+        if (group == 0) begin : first
+            assign increment = wide_increment;
+        end else begin : later
+            assign increment = wide_increment && (&wide_mantissa[group*9-1:0]);
+        end
+        assign wide_rounded[group*9+:9] = wide_mantissa[group*9+:9] + {8'b0, increment};
+    end
+    for (genvar group = 0; group < 5; ++group) begin : round_narrow_group
+        logic increment;
+        if (group == 0) begin : first
+            assign increment = narrow_increment;
+        end else begin : later
+            assign increment = narrow_increment && (&narrow_mantissa[group*5-1:0]);
+        end
+        assign narrow_rounded[group*5+:5] = narrow_mantissa[group*5+:5] + {4'b0, increment};
+    end
     assign carry = result_wide ? rounded[53] : rounded[24];
     assign tiny = exponent_one && !carry && !(result_wide ? rounded[52] : rounded[23]);
     assign overflow_result = exponent_limit || (carry && exponent_carry_limit);
@@ -640,8 +665,7 @@ module fes_sh4_fp_arithmetic (
                 state <= normalize_more ? NORMALIZE : ROUND;
             end
             ROUND: begin
-                rounded <= (result_wide ? {1'b0, round_sig[55:3]} : {30'b0, round_sig[55:32]}) +
-                           {53'b0, round_up};
+                rounded <= result_wide ? wide_rounded : {29'b0, narrow_rounded};
                 state <= PACK;
             end
             PACK: begin
