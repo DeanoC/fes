@@ -129,10 +129,10 @@ module fes_sh4 #(
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
     logic [31:0] dec_b, dec_offset, a, b, offset;
-    logic [31:0] gbr_operand, direct_b, direct_offset, system_store_value;
+    logic [31:0] direct_b, direct_offset, system_store_value;
     logic [4:0] decode_stride, base_update_delta;
     logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
-    logic decode_gbr, offset_from_reg;
+    logic offset_from_reg;
     logic b_from_other_bank, dec_b_is_direct, b_is_direct, dec_system_store, system_store;
     logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
     logic [2:0] align_mask, align_base;
@@ -242,8 +242,11 @@ module fes_sh4 #(
         wire [31:0] low = gpr_storage[{2'b00, read_index[2:0]}];
         wire [31:0] shared = gpr_storage[{2'b01, read_index[2:0]}];
         wire [31:0] opposite = gpr_storage[{2'b10, read_index[2:0]}];
+        // Select a GBR-relative address base on the same read edge as
+        // its GPR alternative, before the effective-address carry path.
         always_ff @(posedge clk)
-            gpr_read_data[port] <= read_index[4] ? opposite : read_index[3] ? shared : low;
+            gpr_read_data[port] <= port == 0 && a_from_gbr ? gbr :
+                                   read_index[4] ? opposite : read_index[3] ? shared : low;
     end
 
     // Simulation view for the architectural comparison and debug probes.
@@ -304,7 +307,7 @@ module fes_sh4 #(
 
     assign n = ir[11:8];
     assign m = ir[7:4];
-    assign a = decode_gbr ? gbr_operand : gpr_read_data[0];
+    assign a = gpr_read_data[0];
     assign b = b_is_direct ? direct_b : gpr_read_data[1];
     assign offset = offset_from_reg ? gpr_read_data[0] : direct_offset;
 
@@ -1417,8 +1420,6 @@ module fes_sh4 #(
     // these values before reuse, including after a fault or debug retry.
     always_ff @(posedge clk) begin
         if (in_stage(stage, DECODE)) begin
-            decode_gbr <= a_from_gbr;
-            gbr_operand <= gbr;
             b_is_direct <= dec_b_is_direct;
             direct_b <= dec_b;
             // STS.L uses a store-only bus operand, never the ALU B input.
