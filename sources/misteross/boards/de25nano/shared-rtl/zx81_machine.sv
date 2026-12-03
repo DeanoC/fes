@@ -235,13 +235,16 @@ module zx81_machine #(
         assign ram_out = bus_ram_present ? bus_rdata : internal_data;
         assign peek_data = bus_ram_present ? bus_peek_data : internal_peek;
     end else begin : builtin_ram
-    zx81_dpram #(.ADDRWIDTH(14), .NUMWORDS(16384)) ram_block (
+    // The model's stock RAM, mirrored through $4000-$7FFF as on the real
+    // machine: 1 KiB ZX81/ZX80, 2 KiB TS1000, 16 KiB TS1500. 1K titles keep
+    // their display and code inside that mirror and fail on a larger RAM.
+    zx81_dpram #(.ADDRWIDTH(INTERNAL_RAM_WIDTH), .NUMWORDS(INTERNAL_RAM_WORDS)) ram_block (
         .clock(clk_sys),
-        .address_a(ram_address),
+        .address_a(ram_address[INTERNAL_RAM_WIDTH-1:0]),
         .data_a(ram_write_data),
         .wren_a(ram_write_enable),
         .q_a(ram_out),
-        .address_b(peek_addr[13:0]),
+        .address_b(peek_addr[INTERNAL_RAM_WIDTH-1:0]),
         .data_b(8'h00),
         .wren_b(1'b0),
         .q_b(peek_data)

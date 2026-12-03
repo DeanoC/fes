@@ -1,6 +1,6 @@
 """The two audio-clock exceptions approved on 2026-11-04.
 
-Only the reviewed standard internal16K/constant-PCM base is eligible. This is
+Only the reviewed standard stock-RAM/constant-PCM base is eligible. This is
 a stock-reference decision, not independent PCB timing or hardware acceptance.
 """
 import importlib.util
@@ -58,6 +58,12 @@ REPORTS = {'clocks.tsv', 'paths.tsv'} | {
 # can resolve the header beside the RTL. This does not change audio,
 # clocks or compiled audio wiring; the dated record binds these exact RTL
 # hashes and the test cross-checks it against SOURCES and the source bytes.
+# The per-model RAM review (2026-12-03, approved by Deano) lets each model use
+# its stock internal RAM, as fitted.STANDARD_RAM_KIB lists: 1 KiB ZX81 and ZX80,
+# 2 KiB TS1000, 16 KiB TS1500. Before, every model used the 16 KiB base. Only
+# the machine's builtin RAM block changes; the audio RTL/SDC payloads, clocks,
+# PCM and compiled audio wiring are unchanged, and each fit still needs its own
+# fitted clock/path review.
 # The standard packages the exception covers, and the model each one selects.
 STANDARD_MODELS = {'fes.zx81': 'zx81', 'fes.zx80': 'zx80', 'fes.ts1000': 'ts1000', 'fes.ts1500': 'ts1500'}
 SOURCES = {
@@ -133,13 +139,13 @@ def eligible(directory):
     if fitted.machine(record):
         return eligible_machine(directory, record)
     expected = {'programming_profile': 'de25-linux-computer-v1',
-                'standard_core': True, 'expansion_socket': False, 'internal_ram_kib': 16,
+                'standard_core': True, 'expansion_socket': False,
                 'audio_clock_reference_policy': POLICY}
-    # A record from before the family has no model and is the Sinclair ZX81.
     require(type(params.get('core_id')) is str and params['core_id'] in STANDARD_MODELS and
-            params.get('model', 'zx81') == STANDARD_MODELS[params['core_id']] and
-            all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()),
-            'requires the selected standard internal16K reference profile')
+            params.get('model') == STANDARD_MODELS[params['core_id']] and
+            all(type(params.get(k)) is type(v) and params[k] == v for k, v in expected.items()) and
+            fitted.standard_ram(params),
+            'requires the selected standard stock-RAM reference profile')
     require(all(record['source_inputs'].get(name) == sha for name, sha in SOURCES.items()),
             'reviewed audio implementation/source changed')
     project = directory / 'combined/hps/project'
