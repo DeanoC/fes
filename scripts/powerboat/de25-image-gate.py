@@ -56,6 +56,9 @@ SHA = re.compile(r'^[0-9a-f]{64}$')
 SETTLE_SECONDS = 600
 # Guard 180 s + watchdog 30 s + two boots; prior J8G fallback took 268 s.
 FALLBACK_SECONDS = 900
+# After the G3 cold reset the private host can still report the trial boot
+# for a while; the restore snapshot waits for it to follow the kernel.
+HOST_SYNC_SECONDS = 180
 
 
 def load_module(path, name):
@@ -446,8 +449,19 @@ class Gate:
                 return True
         return False
 
+    def synced_snapshot(self, name):
+        deadline = time.monotonic() + HOST_SYNC_SECONDS
+        while True:
+            try:
+                return self.snapshot(name)
+            except GateError as error:
+                if 'disagree on boot ID' not in str(error) or time.monotonic() >= deadline:
+                    raise
+                self.log(f'{name}: host has not followed the kernel boot yet; retrying')
+                time.sleep(5)
+
     def restore(self):
-        after = self.snapshot('baseline-after.json')
+        after = self.synced_snapshot('baseline-after.json')
         gate_receipt = {'schema': 1, 'serial': SERIAL, 'command': 'de25-image-gate', 'target_id': TARGET_ID,
                         'before_boot_id': self.before['boot_id'], 'after_boot_id': after['boot_id'],
                         'final_image_sha256': ((after['host_health'].get('target') or {}).get('artifacts') or {})

@@ -89,5 +89,46 @@ class SettleTests(unittest.TestCase):
                         gate.settle('g1', A, gate_module.time.monotonic())
 
 
+class SnapshotSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        patcher = mock.patch.object(gate_module.time, 'sleep', lambda _: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def gate(self, outcomes):
+        gate = FakeGate(self.directory.name, [])
+        calls = []
+
+        def snapshot(name):
+            calls.append(name)
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        gate.snapshot = snapshot
+        return gate, calls
+
+    def test_waits_for_host_to_follow_cold_reset_boot(self):
+        stale = gate_module.GateError('host and kernel disagree on boot ID')
+        gate, calls = self.gate([stale, stale, {'boot_id': 'fallback'}])
+        self.assertEqual(gate.synced_snapshot('after.json'), {'boot_id': 'fallback'})
+        self.assertEqual(len(calls), 3)
+
+    def test_other_snapshot_errors_fail_at_once(self):
+        gate, calls = self.gate([gate_module.GateError('J8G identity mismatch in snapshot'), {'boot_id': 'x'}])
+        with self.assertRaisesRegex(gate_module.GateError, 'identity mismatch'):
+            gate.synced_snapshot('after.json')
+        self.assertEqual(len(calls), 1)
+
+    def test_boot_disagreement_that_never_clears_fails(self):
+        stale = gate_module.GateError('host and kernel disagree on boot ID')
+        gate, _ = self.gate([stale] * 1000)
+        with mock.patch.object(gate_module, 'HOST_SYNC_SECONDS', 0):
+            with self.assertRaisesRegex(gate_module.GateError, 'disagree on boot ID'):
+                gate.synced_snapshot('after.json')
+
+
 if __name__ == '__main__':
     unittest.main()
