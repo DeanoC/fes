@@ -548,7 +548,7 @@ module fes_sh4_bram_system #(
         // With the port held for the write, an invalidated line cannot refill
         // until that write retires. Unrelated hits and all reads keep their
         // original timing, and no cache decoder is driven by the live bus.
-        wire snooped_write = pvr_mem_write && (pvr_mem_address[28:23] inside {6'h08, 6'h0a});
+        wire snooped_write = pvr_mem_write && (pvr_mem_address[28:24] inside {5'h04, 5'h05});
         logic snoop_armed;
         assign port_open = !snooped_write || snoop_armed;
         assign pvr_mem_valid = port_valid && port_open;
@@ -577,8 +577,15 @@ module fes_sh4_bram_system #(
             texture_write && port_valid |-> (pvr_mem_valid && snooped_write &&
                 texture_write_word == pvr_mem_address[24:2] && texture_write_span == writer_span));
 `endif
-        // Raw TA direct writes retain their global invalidation on acceptance.
-        assign texture_invalidate = pvr_accept && !ta_selected;
+        // An internal C2 upload has already snooped its addressed line
+        // before issue, including VRAM mirrors. Retain the conservative
+        // global flush, but don't feed shared-port READY into the sampler's
+        // combinational hit handshake. External raw writes have their own
+        // completion signal and no connection to that shared port.
+        logic direct_flush;
+        always_ff @(posedge clk)
+            direct_flush <= !reset && pvr_valid && !ta_selected && direct_selected && direct_ready;
+        assign texture_invalidate = direct_flush || (pvr_valid && !ta_selected && !direct_selected && pvr_ready);
 
         always_ff @(posedge clk) begin
             if (reset) texture_half_offset <= 1;
