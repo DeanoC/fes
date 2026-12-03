@@ -70,12 +70,18 @@ DSP stages prepare successive fragments in parallel. For point samples with
 constant shade, a seven-stage radix-four U/V pipeline preserves the exact
 texel coordinate, including negative values. It streams addresses into the
 cache and reserves output slots before issuing reads. A 16-entry raster
-queue keeps tile positions in order while samples are in flight. Bilinear
-and varying Gouraud samples retain the full nine-digit iterative divide.
+queue keeps tile positions in order while samples are in flight. For
+constant-shade bilinear samples, two more radix-four stages deliver the full
+signed Q14 coordinates. Varying Gouraud samples still use the iterative
+divide to compute UV, color and offset together.
 A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
 from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
 LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
-aligned twiddled sample fits within a 4×4 block. Point samples and bilinear
+aligned twiddled sample fits within a 4×4 block. The next sample can start a
+lookup as soon as the current sample's two horizontal rows enter the
+vertical filter. Separate backpressured stages blend the rows and apply
+shade and offset without changing the horizontal or vertical rounding.
+Point samples and bilinear
 samples that straddle a cache line use individual texel lookups. Its validity masks live in RAM. A write through
 either aperture invalidates the affected group of four interleaved lines.
 Framebuffer row writes invalidate the groups of all physical lines they

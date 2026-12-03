@@ -24,8 +24,8 @@ module fes_holly_texture (
     input  logic color_ready,
     output logic [31:0] color
 );
-    typedef enum logic [3:0] {
-        WAIT_UV, FETCH, FILTER_PRODUCTS, FILTER_SUM, MODULATE, SHADE, ROW_SUM, QUAD_ROW1
+    typedef enum logic [2:0] {
+        WAIT_UV, FETCH, SHADE, ROW_SUM, QUAD_ROW1
     } sample_state_t;
     typedef enum logic [1:0] {DIVIDER_IDLE, DIVIDING, COORDINATES} divider_state_t;
     sample_state_t sample_state;
@@ -36,6 +36,7 @@ module fes_holly_texture (
                           vertex_offsets[0] == vertex_offsets[1] && vertex_offsets[0] == vertex_offsets[2];
     wire interpolate_shade = packed_gouraud && !constant_shade;
     wire point_mode = !bilinear && !interpolate_shade;
+    wire bilinear_stream = bilinear && !interpolate_shade;
     logic [3:0] divide_digit;
     logic [25:0] divisor, load_divisor;
     logic [27:0] triple_divisor;
@@ -63,8 +64,7 @@ module fes_holly_texture (
     logic [3:1][3:0] quad_offsets;
     logic [1:0][31:0] quad_row1;
     logic [31:0] expanded_texel;
-    logic [31:0] left_texel, filtered;
-    logic [31:0] row0, row1, filter_a, filter_b, face;
+    logic [31:0] left_texel, row0, filter_a, filter_b, face;
     logic first_row_pending;
     logic point_advance, point_issue, point_request, point_response, point_product, point_dequeue;
     logic [2:0] point_in_flight;
@@ -76,9 +76,30 @@ module fes_holly_texture (
     logic [2:0] point_buffered;
     logic [31:0] filtered_color;
     logic output_pending;
+    logic stream_advance;
+    logic [1:0] bilinear_valid;
+    logic [25:0] bilinear_divisor [2];
+    logic signed [1:0][17:0] bilinear_uv;
+    logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
+    logic [31:0] row_face, vertical_face, blend_face;
+    logic [23:0] row_offset, vertical_offset, blend_offset, shade_offset;
+    logic [31:0] vertical_row0, vertical_row1;
+    logic [5:0] vertical_fraction, vertical_inverse;
     wire output_ready = !output_pending || color_ready;
-    wire output_push = sample_state == SHADE && output_ready;
-    wire take_uv = divider_state == COORDINATES && (sample_state == WAIT_UV || output_push);
+    wire shade_ready = !bilinear_shade_valid || output_ready;
+    wire blend_ready = !blend_valid || shade_ready;
+    wire vertical_ready = !vertical_valid || blend_ready;
+    wire row_ready = !row_valid || vertical_ready;
+    wire launch_vertical = sample_state == ROW_SUM && row_ready;
+    wire advance_vertical = row_valid && vertical_ready;
+    wire advance_blend = vertical_valid && blend_ready;
+    wire advance_shade = blend_valid && shade_ready;
+    wire output_push = (sample_state == SHADE || bilinear_shade_valid) && output_ready;
+    wire filter_accept = sample_state == WAIT_UV || (sample_state == SHADE && output_ready) ||
+                         launch_vertical;
+    wire take_full = divider_state == COORDINATES && filter_accept;
+    wire take_bilinear = bilinear_stream && bilinear_valid[1] && filter_accept;
+    wire take_uv = take_full || take_bilinear;
     wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
     wire quad_response = sample_state == FETCH && texel_valid && quad_mode;
     wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid &&
@@ -87,6 +108,7 @@ module fes_holly_texture (
     logic [9:0] major_coordinate;
     logic [7:0] filtered_lane [4];
     (* multstyle = "dsp" *) logic [13:0] filter_product_a [4], filter_product_b [4];
+    (* multstyle = "dsp" *) logic [13:0] vertical_product_a [4], vertical_product_b [4];
     (* multstyle = "dsp" *) logic [17:0] shade_product [4];
 
     function automatic logic [9:0] wrap_coord(
@@ -203,9 +225,9 @@ module fes_holly_texture (
     (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
     uv_sum_t u_pair, v_pair, u_tail, v_tail, u_sum, v_sum;
     logic [25:0] weight_pair, denominator;
-    wire full_ready = divider_state == DIVIDER_IDLE || take_uv;
-    wire start_full = setup_valid[6] && !point_mode && full_ready;
-    assign setup_advance = !setup_valid[6] || (point_mode ? point_advance : full_ready);
+    wire full_ready = divider_state == DIVIDER_IDLE || take_full;
+    wire start_full = setup_valid[6] && interpolate_shade && full_ready;
+    assign setup_advance = !setup_valid[6] || (interpolate_shade ? full_ready : stream_advance);
     assign fragment_ready = setup_advance && !reset;
     assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
     assign color = point_mode ? point_colors[point_read_slot] : filtered_color;
@@ -252,8 +274,8 @@ module fes_holly_texture (
         end
     end
 
-    // Bilinear fractions and varying Gouraud channels use the complete
-    // iterative divide. Point samples with constant shade use the pipeline.
+    // Varying Gouraud colors share the iterative divider's weights. The
+    // constant-shade paths instead stream the same radix-four arithmetic.
     always_ff @(posedge clk) begin
         if (reset) begin
             full_load <= 0;
@@ -275,7 +297,7 @@ module fes_holly_texture (
             end else if (full_dividing) begin
                 divide_digit <= divide_digit - 1'b1;
                 if (divide_digit == 0) divider_state <= COORDINATES;
-            end else if (take_uv) begin
+            end else if (take_full) begin
                 divider_state <= DIVIDER_IDLE;
             end
         end
@@ -294,13 +316,13 @@ module fes_holly_texture (
         assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -partial[17:0] : partial[17:0]);
     end
 
-    // Seven radix-four stages leave four low Q14 bits. A point texture
+    // Seven shared radix-four stages leave four low Q14 bits. A point texture
     // is at most 1024 texels wide. Those bits matter only as a sticky bit
     // before signed rounding. Check whether the omitted quotient is nonzero
     // using the unread dividend and final remainder, not remainder alone.
     logic [7:0] point_valid;
     logic [25:0] point_divisor [8];
-    logic [27:0] point_triple [7];
+    logic [27:0] point_triple [8];
     logic [1:0] point_negative [8];
     logic [1:0][43:0] point_partial [8];
     logic [1:0][13:0] point_integer;
@@ -313,23 +335,30 @@ module fes_holly_texture (
     assign point_request = point_address_valid && point_in_flight < 4;
     assign point_issue = point_mode && point_request && cache_ready;
     assign point_advance = !point_address_valid || point_issue;
-    assign perspective_dividing = full_dividing || (point_advance && |point_valid[6:0]);
+    assign stream_advance = point_mode ? point_advance : bilinear_stream && (!bilinear_valid[1] || filter_accept);
+    assign perspective_dividing = full_dividing || (stream_advance && ((|point_valid[6:0]) ||
+                                  (bilinear_stream && (point_valid[7] || bilinear_valid[0]))));
     always_ff @(posedge clk) begin
-        if (reset) begin
-            point_valid <= 0;
+        if (reset) point_valid <= 0;
+        else if (stream_advance) point_valid <= {point_valid[6:0], setup_valid[6]};
+        if (reset || !bilinear_stream) bilinear_valid <= 0;
+        else if (stream_advance) bilinear_valid <= {bilinear_valid[0], point_valid[7]};
+
+        if (reset || !point_mode) begin
             point_coord_valid <= 0;
             point_address_valid <= 0;
         end else if (point_advance) begin
-            point_valid <= {point_valid[6:0], setup_valid[6] && point_mode};
             point_coord_valid <= {point_coord_valid[1:0], point_valid[7]};
             point_address_valid <= point_coord_valid[2];
         end
     end
-    always_ff @(posedge clk) if (point_advance) begin
+    always_ff @(posedge clk) if (stream_advance) begin
         point_divisor[0] <= denominator;
         point_triple[0] <= {2'b0, denominator} + {1'b0, denominator, 1'b0};
         point_partial[0] <= {initial_dividend(v_sum), initial_dividend(u_sum)};
         point_negative[0] <= {v_sum[44], u_sum[44]};
+    end
+    always_ff @(posedge clk) if (point_advance) begin
         point_integer_zero <= point_divisor[7] == 0;
         point_wrapped_zero <= point_integer_zero;
         point_index_zero <= point_wrapped_zero;
@@ -339,13 +368,35 @@ module fes_holly_texture (
         point_address <= {material[19:0], 2'b0} + {2'b0, point_index};
     end
     for (genvar step = 0; step < 7; ++step) begin : point_digit
-        always_ff @(posedge clk) if (point_advance) begin
+        always_ff @(posedge clk) if (stream_advance) begin
             point_divisor[step+1] <= point_divisor[step];
             point_negative[step+1] <= point_negative[step];
-            if (step < 6) point_triple[step+1] <= point_triple[step];
+            point_triple[step+1] <= point_triple[step];
             for (int axis = 0; axis < 2; ++axis)
                 point_partial[step+1][axis] <= divide_two_bits(point_partial[step][axis], point_divisor[step], point_triple[step]);
         end
+    end
+
+    // Bilinear needs the original signed Q14 result, including both digits
+    // the point path omits. Keep the two extra digits in pipeline registers.
+    logic [27:0] bilinear_triple;
+    logic [1:0] bilinear_negative [2];
+    division_t bilinear_partial [2][2];
+    always_ff @(posedge clk) if (stream_advance) begin
+        bilinear_divisor[0] <= point_divisor[7];
+        bilinear_divisor[1] <= bilinear_divisor[0];
+        bilinear_triple <= point_triple[7];
+        bilinear_negative[0] <= point_negative[7];
+        bilinear_negative[1] <= bilinear_negative[0];
+    end
+    for (genvar axis = 0; axis < 2; ++axis) begin : bilinear_digit
+        always_ff @(posedge clk) if (stream_advance) begin
+            bilinear_partial[0][axis] <= divide_two_bits(point_partial[7][axis], point_divisor[7], point_triple[7]);
+            bilinear_partial[1][axis] <= divide_two_bits(bilinear_partial[0][axis], bilinear_divisor[0], bilinear_triple);
+        end
+        wire [17:0] magnitude = 18'(bilinear_partial[1][axis]);
+        assign bilinear_uv[axis] = bilinear_divisor[1] == 0 ? '0 :
+                                   bilinear_negative[1][axis] ? -magnitude : magnitude;
     end
     for (genvar axis = 0; axis < 2; ++axis) begin : point_round
         wire [43:0] partial = point_partial[7][axis];
@@ -400,8 +451,10 @@ module fes_holly_texture (
         end
     end
 
-    assign tex_u = 20'((28'($signed(fixed_uv[0])) <<< width_log) >>> 9);
-    assign tex_v = 20'((28'($signed(fixed_uv[1])) <<< height_log) >>> 9);
+    wire [1:0][17:0] filter_uv = bilinear_stream ? bilinear_uv : fixed_uv;
+    wire filter_zero = bilinear_stream ? bilinear_divisor[1] == 0 : divisor == 0;
+    assign tex_u = 20'((28'($signed(filter_uv[0])) <<< width_log) >>> 9);
+    assign tex_v = 20'((28'($signed(filter_uv[1])) <<< height_log) >>> 9);
     wire [9:0] next_u = wrap_coord(sample_u + 15'(request_count[0]), width_mask, width_log, clamp_u, flip_u);
     wire [9:0] next_v = wrap_coord(sample_v + 15'(request_count[1]), height_mask, height_log, clamp_v, flip_v);
     wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, width_mask, width_log, clamp_u, flip_u);
@@ -435,49 +488,79 @@ module fes_holly_texture (
     endfunction
     assign expanded_texel = expand_texel(texel, texture_format);
 
-    // Share the horizontal and vertical filter DSPs. A gathered quad feeds
-    // its first row on arrival, then its already captured second row.
-    always_comb begin
-        case (sample_state)
-            FETCH: begin
-                filter_a = quad_mode ? expanded_texel : left_texel;
-                filter_b = quad_mode ? expand_texel(adjacent_texels[1], texture_format) : expanded_texel;
-            end
-            QUAD_ROW1: begin
-                filter_a = quad_row1[0];
-                filter_b = quad_row1[1];
-            end
-            default: begin
-                filter_a = row0;
-                filter_b = row1;
-            end
-        endcase
-    end
+    // A gathered quad feeds its first row on arrival, then its captured
+    // second row. Release the fetch slot when both rows enter the vertical
+    // stage, so filtering and shading can finish during the next lookup.
+    assign filter_a = sample_state == QUAD_ROW1 ? quad_row1[0] :
+                      quad_mode ? expanded_texel : left_texel;
+    assign filter_b = sample_state == QUAD_ROW1 ? quad_row1[1] :
+                      quad_mode ? expand_texel(adjacent_texels[1], texture_format) : expanded_texel;
     assign inverse_fraction = 6'd32 - fraction;
     assign major_coordinate = width_log > height_log ? wrapped_u : wrapped_v;
-    assign fraction = {1'b0, (sample_state inside {FETCH, QUAD_ROW1}) ? fraction_u : fraction_v};
+    assign fraction = {1'b0, fraction_u};
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            row_valid <= 0;
+            vertical_valid <= 0;
+            blend_valid <= 0;
+            bilinear_shade_valid <= 0;
+        end else begin
+            if (row_ready) row_valid <= launch_vertical;
+            if (vertical_ready) vertical_valid <= row_valid;
+            if (blend_ready) blend_valid <= vertical_valid;
+            if (shade_ready) bilinear_shade_valid <= blend_valid;
+        end
+        if (launch_vertical) begin
+            row_face <= face;
+            row_offset <= sample_offset;
+            vertical_fraction <= {1'b0, fraction_v};
+            vertical_inverse <= 6'd32 - {1'b0, fraction_v};
+            vertical_row0 <= row0;
+            for (int i = 0; i < 4; ++i) vertical_row1[8*i+:8] <= filtered_lane[i];
+        end
+        if (advance_vertical) begin
+            vertical_face <= row_face;
+            vertical_offset <= row_offset;
+        end
+        if (advance_blend) begin
+            blend_face <= vertical_face;
+            blend_offset <= vertical_offset;
+        end
+        if (advance_shade) shade_offset <= blend_offset;
+    end
+
     for (genvar i = 0; i < 4; ++i) begin : channels
-        logic [13:0] filter_sum_with_fraction;
+        logic [13:0] filter_sum_with_fraction, vertical_sum;
         logic [8:0] channel_a, channel_b;
+        logic [7:0] blend_lane;
         assign filter_sum_with_fraction = filter_product_a[i] + filter_product_b[i];
         assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
-        wire [7:0] texture_lane = direct_texel ? expanded_texel[8*i+:8] : filtered[8*i+:8];
+        assign vertical_sum = vertical_product_a[i] + vertical_product_b[i];
+        wire [7:0] texture_lane = direct_texel ? expanded_texel[8*i+:8] : blend_lane;
         assign channel_a = {1'b0, texture_lane} + 9'(i == 3 && (&texture_lane));
-        wire [7:0] shade_lane = !point_mode ? face[8*i+:8] :
+        wire [7:0] shade_lane = !point_mode ? (bilinear ? blend_face[8*i+:8] : face[8*i+:8]) :
             packed_gouraud && !point_zero[point_response_slot] ? vertex_colors[0][8*i+:8] : material[20+8*i+:8];
         assign channel_b = {1'b0, shade_lane} + 9'(&shade_lane);
         logic [8:0] shaded;
         if (i < 3) begin : rgb
-            assign shaded = {1'b0, shade_product[i][15:8]} + {1'b0, point_mode ? vertex_offsets[0][8*i+:8] : sample_offset[8*i+:8]};
+            wire [7:0] offset_lane = point_mode ? vertex_offsets[0][8*i+:8] :
+                                     bilinear ? shade_offset[8*i+:8] : sample_offset[8*i+:8];
+            assign shaded = {1'b0, shade_product[i][15:8]} + {1'b0, offset_lane};
         end else begin : alpha
             assign shaded = shade_product[i][16:8];
         end
         always_ff @(posedge clk) begin
-            if (horizontal_pair || sample_state inside {QUAD_ROW1, FILTER_PRODUCTS}) begin
+            if (horizontal_pair || sample_state == QUAD_ROW1) begin
                 filter_product_a[i] <= filter_a[8*i+:8] * inverse_fraction;
                 filter_product_b[i] <= filter_b[8*i+:8] * fraction;
             end
-            if (sample_state == MODULATE || direct_texel)
+            if (advance_vertical) begin
+                vertical_product_a[i] <= vertical_row0[8*i+:8] * vertical_inverse;
+                vertical_product_b[i] <= vertical_row1[8*i+:8] * vertical_fraction;
+            end
+            if (advance_blend)
+                blend_lane <= 8'(vertical_sum >> 5);
+            if (advance_shade || direct_texel)
                 shade_product[i] <= channel_a * channel_b;
             if (output_push)
                 filtered_color[8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
@@ -539,21 +622,12 @@ module fes_holly_texture (
                     end
                 end
                 QUAD_ROW1: sample_state <= ROW_SUM;
-                ROW_SUM: begin
-                    for (int i = 0; i < 4; ++i) row1[8*i+:8] <= filtered_lane[i];
-                    sample_state <= FILTER_PRODUCTS;
-                end
-                FILTER_PRODUCTS: sample_state <= FILTER_SUM;
-                FILTER_SUM: begin
-                    for (int i = 0; i < 4; ++i) filtered[8*i+:8] <= filtered_lane[i];
-                    sample_state <= MODULATE;
-                end
-                MODULATE: sample_state <= SHADE;
+                ROW_SUM: if (launch_vertical) sample_state <= WAIT_UV;
                 SHADE: if (output_ready) sample_state <= WAIT_UV;
                 default: sample_state <= WAIT_UV;
             endcase
             if (take_uv) begin
-                face <= !packed_gouraud || divisor == 0 ? material[51:20] :
+                face <= !packed_gouraud || filter_zero ? material[51:20] :
                         interpolate_shade ? interpolated_color[31:0] : vertex_colors[0];
                 sample_offset <= interpolate_shade && divisor != 0 ? interpolated_color[55:32] : vertex_offsets[0];
                 {sample_u, fraction_u} <= tex_u - (bilinear && half_offset ? 20'd16 : 20'd0);

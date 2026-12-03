@@ -12,7 +12,7 @@ module fes_holly_texture_stream_tb;
     logic signed [2:0][17:0] u, v;
     logic [62:0] material;
     logic [1:0] texture_format;
-    logic linear_texture, packed_gouraud, stall;
+    logic linear_texture, packed_gouraud, half_offset, stall;
     logic [2:0][31:0] face;
     logic [2:0][23:0] offset;
     int sent, received, clock_count, test_batch;
@@ -23,13 +23,13 @@ module fes_holly_texture_stream_tb;
     assign fragment_valid = active && sent < SAMPLES;
     assign weights = weight_set[sent < SAMPLES ? sent : 0];
     assign read_ready = read_valid && (!stall || (clock_count % 11 > 6));
-    assign color_ready = !stall || (clock_count % 23 > 12);
+    assign color_ready = !stall || (material[62] ? clock_count % 71 > 54 : clock_count % 23 > 12);
 
     fes_holly_texture dut (
         .perspective_dividing(dividing), .clk, .reset,
         .invalidate_all(1'b0), .write_valid(1'b0), .write_word(23'b0), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
-        .texture_format, .linear_texture, .packed_gouraud, .half_offset(1'b0),
+        .texture_format, .linear_texture, .packed_gouraud, .half_offset,
         .vertex_colors(face), .vertex_offsets(offset),
         .read_valid, .read_ready, .read_address, .read_data, .color_valid, .color_ready, .color
     );
@@ -44,21 +44,42 @@ module fes_holly_texture_stream_tb;
 
     // Model the fixed-point weight precision, then use mathematical signed
     // division and addressing rather than the RTL's radix-four stages.
-    function automatic int coord(input longint n, d, input int size, input bit clamp, flip);
-        int q, c, mask;
-        q = d == 0 ? 0 : int'(n / d);
-        c = q >>> (14 - $clog2(size));
+    function automatic int wrap(input int c, size, input bit clamp, flip);
+        int mask;
         mask = size - 1;
         if (clamp) return c < 0 ? 0 : c > mask ? mask : c;
         return flip && (c & size) != 0 ? (~c & mask) : (c & mask);
     endfunction
 
+    function automatic logic [31:0] lookup(input int column, row, dw, dh);
+        int x, y, minor, upper, texel;
+        logic [15:0] word_at;
+        x = wrap(column, 1 << dw, material[59], material[61]);
+        y = wrap(row, 1 << dh, material[58], material[60]);
+        if (linear_texture) texel = (y << dw) + x;
+        else begin
+            minor = dw < dh ? dw : dh;
+            upper = dw > dh ? x : y;
+            texel = (upper >> minor) << (2 * minor);
+            for (int i = 0; i < minor; ++i)
+                texel |= (((x >> i) & 1) << (2*i+1)) | (((y >> i) & 1) << (2*i));
+        end
+        word_at = memory_texel((texel + 4*int'(material[19:0])) & 32'h003fffff);
+        case (texture_format)
+            0: return {{8{word_at[15]}}, word_at[14:10], word_at[14:12],
+                       word_at[9:5], word_at[9:7], word_at[4:0], word_at[4:2]};
+            1: return {8'hff, word_at[15:11], word_at[15:13],
+                       word_at[10:5], word_at[10:9], word_at[4:0], word_at[4:2]};
+            default: return {word_at[15:12], word_at[15:12], word_at[11:8], word_at[11:8],
+                             word_at[7:4], word_at[7:4], word_at[3:0], word_at[3:0]};
+        endcase
+    endfunction
+
     function automatic logic [31:0] predict(input logic [2:0][34:0] w);
         longint scaled [3];
         longint hi, d, nu, nv;
-        int x, y, dw, dh, minor, texel, ch, su, sv, upper, shift;
-        logic [15:0] word_at;
-        logic [31:0] rgba, shade;
+        int x, y, dw, dh, fx, fy, ch, su, sv, shift;
+        logic [31:0] rgba [4], shade;
         hi = 0;
         for (int i = 0; i < 3; ++i) begin
             scaled[i] = longint'(w[i]) * longint'(depth[i]);
@@ -79,28 +100,24 @@ module fes_holly_texture_stream_tb;
         end
         dw = int'(material[57:55]) + 3;
         dh = int'(material[54:52]) + 3;
-        x = coord(nu, d, 1 << dw, material[59], material[61]);
-        y = coord(nv, d, 1 << dh, material[58], material[60]);
-        if (linear_texture) texel = (y << dw) + x;
-        else begin
-            minor = dw < dh ? dw : dh;
-            upper = dw > dh ? x : y;
-            texel = (upper >> minor) << (2 * minor);
-            for (int i = 0; i < minor; ++i)
-                texel |= (((x >> i) & 1) << (2*i+1)) | (((y >> i) & 1) << (2*i));
+        x = ((d == 0 ? 0 : int'(nu / d)) << dw) >>> 9;
+        y = ((d == 0 ? 0 : int'(nv / d)) << dh) >>> 9;
+        if (material[62] && half_offset) begin
+            x -= 16;
+            y -= 16;
         end
-        word_at = memory_texel((texel + 4*int'(material[19:0])) & 32'h003fffff);
-        case (texture_format)
-            0: rgba = {{8{word_at[15]}}, word_at[14:10], word_at[14:12],
-                       word_at[9:5], word_at[9:7], word_at[4:0], word_at[4:2]};
-            1: rgba = {8'hff, word_at[15:11], word_at[15:13],
-                       word_at[10:5], word_at[10:9], word_at[4:0], word_at[4:2]};
-            default: rgba = {word_at[15:12], word_at[15:12], word_at[11:8], word_at[11:8],
-                             word_at[7:4], word_at[7:4], word_at[3:0], word_at[3:0]};
-        endcase
+        fx = x & 31;
+        fy = y & 31;
+        x >>>= 5;
+        y >>>= 5;
+        for (int i = 0; i < 4; ++i)
+            rgba[i] = lookup(x + (i & 1), y + (i >> 1), dw, dh);
         shade = packed_gouraud && d != 0 ? face[0] : material[51:20];
         for (int i = 0; i < 4; ++i) begin
-            su = int'(rgba[8*i+:8]);
+            int row0, row1;
+            row0 = ((32-fx)*int'(rgba[0][8*i+:8]) + fx*int'(rgba[1][8*i+:8])) >> 5;
+            row1 = ((32-fx)*int'(rgba[2][8*i+:8]) + fx*int'(rgba[3][8*i+:8])) >> 5;
+            su = material[62] ? ((32-fy)*row0 + fy*row1) >> 5 : int'(rgba[0][8*i+:8]);
             sv = int'(shade[8*i+:8]);
             ch = ((su + int'(i == 3 && su == 255)) * (sv + int'(sv == 255))) >> 8;
             if (i < 3) ch += int'(offset[0][8*i+:8]);
@@ -120,7 +137,8 @@ module fes_holly_texture_stream_tb;
             if (fragment_valid && fragment_ready) sent <= sent + 1;
             if (color_valid && color_ready) begin
                 assert (received < sent && color == expected[received])
-                    else $fatal(1, "batch %d point result %d wanted %h got %h", test_batch, received, expected[received], color);
+                    else $fatal(1, "batch %d bilinear=%b result %d wanted %h got %h",
+                                test_batch, material[62], received, expected[received], color);
                 received <= received + 1;
             end
         end
@@ -134,12 +152,14 @@ module fes_holly_texture_stream_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 256; ++batch) begin
+        for (int batch = 0; batch <= 384; ++batch) begin
             int start_cycle;
             test_batch = batch;
             stall = batch != 0;
-            material = {1'b0, 4'($urandom), 6'($urandom), 32'($urandom), 20'($urandom)};
+            material = {batch > 256 && (batch % 5 != 0), 4'($urandom), 6'($urandom),
+                        32'($urandom), 20'($urandom)};
             linear_texture = 1'($urandom);
+            half_offset = 1'($urandom);
             texture_format = 2'($urandom_range(0,2));
             packed_gouraud = 1'($urandom);
             face[0] = $urandom;
@@ -167,7 +187,7 @@ module fes_holly_texture_stream_tb;
             active = 0;
             @(negedge clk);
         end
-        $display("PASS 12,336 ordered point samples with signed UVs and downstream stalls (last divide=%b)", dividing);
+        $display("PASS ordered point and bilinear samples with signed UVs and downstream stalls (last divide=%b)", dividing);
         $finish;
     end
 endmodule
