@@ -86,6 +86,8 @@ def system_testbench(args) -> Path:
     derived_guard = sim.OUTPUT / 'derived' / 'rtl' / guard.name
     derived_guard.write_bytes(derive.retarget_window_guard(guard.read_bytes())[0])
     rtl = tuple(swap.get(path, path) for path in sim.SYSTEM_RTL) + DE25_RTL + (derived_guard,)
+    if args.model == '486dx':
+        rtl += (HERE / 'i486dx' / build.DX_READ_CACHE,)
     sim.verilate(args.verilator, 'system', 'pc386_de25_sim', rtl, sim.CORE / 'sim/system_tb.cpp', [], args.jobs,
                  parameters, include=(HERE / 'generated',),
                  flags=('-Wno-TIMESCALEMOD', '--prefix', 'Vpc386_system', '-CFLAGS', '-DFES_PC386_DE25'),

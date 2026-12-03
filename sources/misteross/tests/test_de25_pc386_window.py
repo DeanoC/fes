@@ -34,6 +34,21 @@ class De25Pc386WindowBenchTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn('PASS', result.stdout)
 
+    def test_486dx_cached_cpu_port(self):
+        for max_burst in (2, 255):
+            with self.subTest(max_burst=max_burst):
+                self.run_bench('fes_i486dx_read_cache', 'i486dx/fes_i486dx_read_cache.sv',
+                               'i486dx/sim/read_cache_tb.cpp', ('-GINDEX_BITS=4', f'-GMAX_BURST={max_burst}',
+                                                              '-CFLAGS', f'-DREAD_CACHE_MAX_BURST={max_burst}'),
+                               seeds=('1', '2', '3'))
+
+    def test_486dx_production_cache_capacity(self):
+        self.run_bench('fes_i486dx_read_cache', 'i486dx/fes_i486dx_read_cache.sv',
+                       'i486dx/sim/read_cache_tb.cpp',
+                       ('-GINDEX_BITS=12', '-GMAX_BURST=2', '-CFLAGS',
+                        '-DREAD_CACHE_INDEX_BITS=12 -DREAD_CACHE_MAX_BURST=2'),
+                       seeds=('1', '2', '3'))
+
     def test_control_grant_rules(self):
         self.run_bench('fes_de25_hps_window_control', 'fes_de25_hps_window_control.v', 'window_control_tb.cpp')
 

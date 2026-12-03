@@ -59,6 +59,7 @@ type CatalogPackItem struct {
 type CatalogJobItem struct {
 	ID         string
 	Kind       string
+	SourceID   string
 	TargetID   string
 	Label      string
 	Phase      string
@@ -68,13 +69,22 @@ type CatalogJobItem struct {
 	PackageID  string
 }
 
+type CatalogFolderMatch struct {
+	Path         string
+	Label        string
+	System       string
+	GameCount    int
+	AlreadyAdded bool
+}
+
 type CatalogSnapshot struct {
-	CanRemoveCore bool
-	Sources       []CatalogSourceItem
-	Cores         []CatalogCoreItem
-	Rooms         []CatalogPackItem
-	Themes        []CatalogPackItem
-	Jobs          []CatalogJobItem
+	CanRemoveCore     bool
+	CanOnboardFolders bool
+	Sources           []CatalogSourceItem
+	Cores             []CatalogCoreItem
+	Rooms             []CatalogPackItem
+	Themes            []CatalogPackItem
+	Jobs              []CatalogJobItem
 }
 
 type CatalogService interface {
@@ -87,17 +97,26 @@ type CatalogService interface {
 	CancelJob(ctx context.Context, jobID string) bool
 }
 
+// CatalogFolderOnboarding is an optional extension of CatalogService for
+// discovering and registering local game folders after core installation.
+type CatalogFolderOnboarding interface {
+	DetectCoreFolders(ctx context.Context, sourceID, coreID string) ([]CatalogFolderMatch, error)
+	AddCoreFolder(ctx context.Context, system, path string) error
+}
+
 func (r *Instance) installCatalog() *lua.LTable {
 	L := r.L
 	t := L.NewTable()
 	L.SetFuncs(t, map[string]lua.LGFunction{
-		"snapshot":      r.catalogSnapshot,
-		"install_core":  r.catalogInstallCore,
-		"remove_core":   r.catalogRemoveCore,
-		"install_room":  r.catalogInstallRoom,
-		"install_theme": r.catalogInstallTheme,
-		"apply_theme":   r.catalogApplyTheme,
-		"cancel":        r.catalogCancel,
+		"snapshot":       r.catalogSnapshot,
+		"install_core":   r.catalogInstallCore,
+		"remove_core":    r.catalogRemoveCore,
+		"install_room":   r.catalogInstallRoom,
+		"install_theme":  r.catalogInstallTheme,
+		"apply_theme":    r.catalogApplyTheme,
+		"cancel":         r.catalogCancel,
+		"detect_folders": r.catalogDetectFolders,
+		"add_folder":     r.catalogAddFolder,
 	})
 	return t
 }
@@ -194,6 +213,63 @@ func (r *Instance) catalogCancel(L *lua.LState) int {
 	return 1
 }
 
+func (r *Instance) catalogDetectFolders(L *lua.LState) int {
+	var sourceID, coreID string
+	var cb *lua.LFunction
+	if L.GetTop() >= 3 {
+		sourceID = L.CheckString(1)
+		coreID = L.CheckString(2)
+		cb = L.CheckFunction(3)
+	} else {
+		coreID = L.CheckString(1)
+		cb = L.CheckFunction(2)
+	}
+	svc := r.opts.Catalog
+	if svc == nil {
+		r.deliver(asyncResult{api: "catalog.detect_folders", cb: cb, err: errNoCatalog})
+		return 0
+	}
+	onboarding, ok := svc.(CatalogFolderOnboarding)
+	if !ok {
+		empty := []CatalogFolderMatch{}
+		r.deliver(asyncResult{api: "catalog.detect_folders", cb: cb, catalogFolders: &empty})
+		return 0
+	}
+	go func() {
+		folders, err := onboarding.DetectCoreFolders(r.ctx, sourceID, coreID)
+		var ptr *[]CatalogFolderMatch
+		if err == nil {
+			if folders == nil {
+				folders = []CatalogFolderMatch{}
+			}
+			ptr = &folders
+		}
+		r.deliver(asyncResult{api: "catalog.detect_folders", cb: cb, catalogFolders: ptr, err: err})
+	}()
+	return 0
+}
+
+func (r *Instance) catalogAddFolder(L *lua.LState) int {
+	system := L.CheckString(1)
+	path := L.CheckString(2)
+	cb := L.CheckFunction(3)
+	svc := r.opts.Catalog
+	if svc == nil {
+		r.deliver(asyncResult{api: "catalog.add_folder", cb: cb, err: errNoCatalog})
+		return 0
+	}
+	onboarding, ok := svc.(CatalogFolderOnboarding)
+	if !ok {
+		r.deliver(asyncResult{api: "catalog.add_folder", cb: cb, err: errors.New("folder onboarding is not available")})
+		return 0
+	}
+	go func() {
+		err := onboarding.AddCoreFolder(r.ctx, system, path)
+		r.deliver(asyncResult{api: "catalog.add_folder", cb: cb, catalogAck: err == nil, err: err})
+	}()
+	return 0
+}
+
 func (r *Instance) runCatalogJobAsync(api string, cb *lua.LFunction, fn func(CatalogService) (CatalogJobItem, error)) int {
 	svc := r.opts.Catalog
 	if svc == nil {
@@ -215,6 +291,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 	L := r.L
 	t := L.NewTable()
 	t.RawSetString("can_remove_core", lua.LBool(snap.CanRemoveCore))
+	t.RawSetString("can_onboard_folders", lua.LBool(snap.CanOnboardFolders))
 
 	sources := L.NewTable()
 	for _, s := range snap.Sources {
@@ -294,6 +371,7 @@ func (r *Instance) catalogJobTable(j CatalogJobItem) *lua.LTable {
 	row := L.NewTable()
 	row.RawSetString("id", lua.LString(j.ID))
 	row.RawSetString("kind", lua.LString(j.Kind))
+	row.RawSetString("source_id", lua.LString(j.SourceID))
 	row.RawSetString("target_id", lua.LString(j.TargetID))
 	row.RawSetString("label", lua.LString(j.Label))
 	row.RawSetString("phase", lua.LString(j.Phase))
@@ -302,4 +380,19 @@ func (r *Instance) catalogJobTable(j CatalogJobItem) *lua.LTable {
 	row.RawSetString("error", lua.LString(j.Error))
 	row.RawSetString("package_id", lua.LString(j.PackageID))
 	return row
+}
+
+func (r *Instance) catalogFoldersTable(items []CatalogFolderMatch) *lua.LTable {
+	L := r.L
+	t := L.NewTable()
+	for _, f := range items {
+		row := L.NewTable()
+		row.RawSetString("path", lua.LString(f.Path))
+		row.RawSetString("label", lua.LString(f.Label))
+		row.RawSetString("system", lua.LString(f.System))
+		row.RawSetString("game_count", lua.LNumber(f.GameCount))
+		row.RawSetString("already_added", lua.LBool(f.AlreadyAdded))
+		t.Append(row)
+	}
+	return t
 }

@@ -43,10 +43,10 @@ flowchart LR
 
 | Area | Primary packages | Responsibility |
 | --- | --- | --- |
-| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, appliance/software update tools, and bundle packer. |
-| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
-| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `protocol`, `targethttp` | HTTP/launcher/source listeners, catalog/library indexing, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, and live media conversion/delivery. |
+| Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
+| Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
+| Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, live media conversion/delivery (including PC Engine CD BIN/CUE & CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -288,21 +288,28 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
-For a `pcecd` library, the scanner lists the CUE as a raw catalog game and
-omits its referenced BIN files from the game list. Tenfoot sends the CUE's
+For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
+games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
 game ID through the ordinary session launch API. The host resolves a
 transient library entry against the single installed format-2 `mister.pce`
 package. The entry carries the raw game's ID and uses the installed package's
 normal compatibility and launch checks.
 
-`catalog.OpenPceCD` opens the CUE and its BIN files within the configured
-library root, combines their track table with the configured Japanese
+`catalog.OpenPceCD` opens the disc within the configured library root.
+On the Linux host, `chdman` decodes a standalone CD CHD to private temporary
+files under a file-size limit. Both formats use the same CUE track parser.
+The host combines the track table with the configured Japanese
 System Card, and hashes the streamed disc envelope. The host sends this
 stream with the game ID and media digest after the package is active.
 The DE10 target checks the active profile and uses mounted FESDATA3 storage
 for images above the ordinary stream limit. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
-See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue).
+See the [library and System Card setup](core-package-library.md#pc-engine-cd-bincue-and-chd).
+
+The `segacd` library shares disc preparation and streaming. It resolves
+the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios` before sending it to the target.
+The runtime selects the Mega-CD drive and backup protocol for this package.
 
 Writable PC/XT library floppy launches send the exact immutable 360 KiB start
 disk with the package: a format-2 package on its own, or a format-3 package
@@ -592,6 +599,13 @@ installs no resources.
 The host owns the catalog, UI, user intent, content selection, and host-side
 media. The target agent owns its HTTP API, transfers and session requests.
 libmister-runtime owns FPGA programming, media/input delivery and recovery.
+
+On embedded targets, FogCast's portable `targethttp` handler can expose a
+read-only service. A paired host reads the stable target ID and the current
+boot ID from `GET /v1/health`, then calls `GET /v1/kit/lease` with the same
+bearer to read the target's ownership state. The target supplies that state.
+A missing ownership provider returns HTTP 503. The read-only service omits
+the stop, launch, package upload and package selection routes.
 
 The target agent also exposes an authenticated, read-mostly diagnostic surface
 on the existing kit listener: `GET /v1/kit/debug/events` returns the bounded
@@ -2606,9 +2620,19 @@ ownership and drops a stale local grant, so the kit stays busy or
 recovery-required instead of looking disconnected.
 Maintenance status returns unavailable until its persisted marker loads; it
 never reports absent ownership during startup. A surviving active marker is
-blocked before replacement-agent startup cleanup,
-so startup never temporarily reopens execution. Failed/corrupt state remains
-blocked rather than granting an automatic takeover.
+fenced before replacement-agent startup cleanup,
+so startup never temporarily reopens execution. When `mister-agent` is started
+by the base software supervisor for a planned bundle replacement
+(`FES_SOFTWARE_REQUEST` matching the active same-boot `ready` marker's
+operation, owner, purpose, and start credential), startup moves the on-disk
+marker to `preparing` while keeping the lease in `maintenance`, and returns it
+to `ready` once idle cleanup succeeds; any mismatch, non-`ready` marker,
+unexpected restart, or cleanup failure still fences the marker to `blocked`
+(`recovery-required`). When the supervisor exhausts activation recovery and
+transitions an operation to `blocked`, it explicitly calls `POST /block`
+(`BlockMaintenance`) on the local admission socket (retrying on subsequent
+ticks if transient) to fence the reservation to `blocked` / `recovery-required`.
+Failed/corrupt state remains blocked rather than granting an automatic takeover.
 
 `POST /v1/kit/maintenance/resume` and `/v1/kit/maintenance/end` carry the reservation
 credential plus `operation_id`/`expected_generation`. Resume explicitly rechecks
@@ -4215,7 +4239,8 @@ uses the explicit stream transport. The default library range is 1..32768
 bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
-8192..1048576 bytes for PC Engine HuCards. Game Boy,
+8192..1048576 bytes for PC Engine HuCards, and exactly 32768 bytes for the
+volatile Game Boy Advance diagnostic. Game Boy,
 SNES, NES, and PC Engine library launches bind the ROM digest and game ID
 for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown
@@ -5190,10 +5215,13 @@ and `POST /v1/core-packages/prune`, with typed wrappers on
 `corecatalog` defines the signed Catalog v2 manifest (`IndexV2`, `CoreV2`,
 `RoomV2`, `ThemeV2`, `SoftwareV2`) verified by Ed25519 signature
 (`VerifyIndexV2`). `RemoteClient` enforces `idx.Channel == src.Channel`,
-isolates cached manifests per `sources/<source_id>/<channel>`, and checks full
-`CoreV2` metadata (`PackageID`, core ID, version, system, platform,
-programming profile, ABI, and required interfaces) on downloaded `.fcore`
-archives alongside SHA-256 and byte-size checks on every blob. `WrapMiSTerRBF`
+isolates cached manifests per `sources/<source_id>/<channel>`, and checks
+`CoreV2` metadata (`PackageID`, core ID, version, platform, programming
+profile, ABI, required interfaces, and `system` when present in the archive;
+when a sealed `.fcore` omits `core.system` per runtime admission, Catalog v2
+supplies `system` and `RemoteClient` enforces `d.Core.System == entry.System`
+only if non-empty) on downloaded `.fcore` archives alongside SHA-256 and
+byte-size checks on every blob. `WrapMiSTerRBF`
 and `MatchLocalRBF` wrap verified MiSTer `.rbf` files into Format-2 `.fcore`
 archives for install into the durable package store. Tenfoot presents catalog
 origin and standing claims only when their configured source is marked
@@ -5205,9 +5233,29 @@ installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
 source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
+
+`internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
+`verify`) provide standalone host tooling (with exclusive no-replace `keygen`
+file creation unless `--force` is set) to inspect and validate `.fcore`
+archives (accepting `.fcore` manifests that omit `core.system` when the
+publisher spec declares `system`) plus companion `video_parts`
+(`AdmitFactoryVideoPart`), verify
+`mister-rbf-recipe` `.rbf` hashes via `WrapMiSTerRBF`, export/validate room
+packs (`rooms.Export`/`rooms.InstallExpected`), decode themes (`theme.Decode`,
+preserving `.toml`/`.json` extensions), snapshot and validate/inspect room
+archives (`rooms.InstallExpected`), streamed `fes-kit-bundle` archives
+(`software.InspectBundle`), and OS images in a single pass before signing, maintain a shared append-only `blobs/sha256/<ab>/<hash>`
+pool across generations, and serialize atomic generation-directory symlink
+swaps so readers always see matching canonical `index.json`, Ed25519
+`index.json.sig` (`corecatalog.SignIndexV2`/`VerifyIndexV2`), and
+prior-generation blobs.
 In native builds (`!wasip1 && !tamago`),
 `ui/tenfoot`'s `configuredApp` wires `App.SetCatalogService` from optional
 `catalog-sources.json` (or `Options.CatalogSourcesPath`, seeding `org.fes.official`),
+wires `corecatalog.ThumbnailCache` (bounded by a 24h TTL alongside LRU size pruning)
+via `App.SetThumbCache` into the cover, screenshot, and room-cover loaders
+(`ui/tenfoot/app_work.go` and `ui/tenfoot/room_actions.go` via `fetchDecodedArtwork`)
+under `<CatalogCacheDir>/thumbnails`,
 uploading core archives and optional video parts to the host via
 `POST /api/v1/core-packages` / `POST /api/v1/core-packages/with-video-parts`,
 reading live target capabilities, installed packages, and selections
@@ -5217,10 +5265,21 @@ target core packages (`PUT/DELETE /api/v1/target/core-selections/{core_id}`,
 `DELETE /api/v1/target/core-packages/{package_id}`,
 `POST /api/v1/target/core-packages/prune`) with paired launcher requests scoped
 to the paired target, managing installed themes through
-`ui/theme` with `tenfoot.json` persistence, and updating source channels live when
-**Settings › Updates › Update channel** cycles. Embedded `wasip1 || tamago`
-builds keep a no-op catalog wiring stub so SQLite, `kitpackages`, and
-`catalogmanager` stay excluded from bare-metal images.
+`ui/theme` with `tenfoot.json` persistence (armed with a 10-second live revert
+timer in `App.Tick` until confirmed with `Select`), and updating source
+channels live when **Settings › Updates › Update channel** cycles. **Settings ›
+Updates** fetches live catalog update counts asynchronously, supports queueing all
+ready compatible core, room, and theme updates via **Update all compatible**,
+and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
+over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
+64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
+`catalog-sources.json` (protecting `org.fes.official`). For host-backed sessions (`!client.paired`),
+`RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
+and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
+and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
+`ready` to append the detected folder via `PATCH /api/v1/library/settings`. Embedded
+`wasip1 || tamago` builds keep a no-op catalog wiring stub so `corecatalog`, SQLite,
+`kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
@@ -5250,3 +5309,11 @@ Each response returns the bounded game slice, total matching row count, and
 A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
 `ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
 changing the `tamago` build boundary.
+
+### Managed native pc386 recordings
+
+The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation.
+
+`POST /api/v1/session/recording` accepts `{"action":"start"}`, `{"action":"status"}`, and `{"action":"stop","capture_id":"…"}`. Use the same session, target, optional target ID, package and generation headers as the session display endpoint. Status can also bind a capture ID. The paired listener requires its existing launcher bearer and matching target ID. Stop may return while the host is still receiving or encoding. Poll status until it reports `complete` with a filename or `failed` with an error.
+
+The host creates a private IPv4 LAN listener, verifies the kit's address and a single-use random ticket, and buffers up to 256 MiB between the socket and a temporary capture file. The reader limits capture to 30 minutes. A successful target receipt and a complete FVC2 stream with PCM, a matching count footer, per-frame CRCs, and exact source cadence are required before the host atomically publishes the lossless MKV. Temporary data lives under the configured directory and is removed after each attempt. An abrupt host process exit can leave a hidden temporary directory.

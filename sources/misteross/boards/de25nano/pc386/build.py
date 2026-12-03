@@ -155,7 +155,8 @@ def model_clock(model=None):
             # machine clock, (VCO / 255 / 256) / (VCO / C0).
             "audio": Fraction(c0, CLOCKS.AUDIO_C * 256)}
 
-DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv")
+DX_READ_CACHE = "fes_i486dx_read_cache.sv"
+DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", DX_READ_CACHE)
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "spectrum/derive.py", BOARD + "zx81-hps/fes_de25_computer.v",
@@ -313,6 +314,7 @@ def elaboration(sources, model=None):
             if MISTEROSS + fork not in sources:
                 raise ValueError("an i486DX fork is not a captured source: " + fork)
         files["pc386_system.sv"], derived["pc386_system_486dx_cpu"] = derive.retarget_system_cpu(system)
+        files[DX_READ_CACHE] = sources[BOARD + "pc386/i486dx/" + DX_READ_CACHE]
         cpu, derived[i486dx.CPU_FILE] = i486dx.derive_cpu(sources[MISTEROSS + i486dx.CPU_UPSTREAM])
     presenter = Path(derive.PRESENTER_UPSTREAM).name
     files[presenter], derived[presenter] = derive.retarget_presenter_loaded(

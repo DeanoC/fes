@@ -422,16 +422,15 @@ func (m *menuFrameMemory) Size() uint64 { return scanout.MenuArenaBytes }
 func (m *menuFrameMemory) Write(offset uint64, data []byte) error {
 	s := m.session
 	base := uint64(m.slot) * (4 << 20)
-	if !m.ready || len(data) == 0 || len(data) > 4*5120 || offset != base+m.written || m.written+uint64(len(data)) > 3686400 {
+	if !m.ready || len(data) == 0 || len(data) > scanout.MenuWriteRows*5120 || offset != base+m.written || m.written+uint64(len(data)) > 3686400 {
 		return errors.New("native menu: write outside sequential spare slot")
 	}
-	if err := s.check(s.operationContext); err != nil {
-		return err
-	}
+	// The presenter's menuMemory.Write brackets this bounded copy with
+	// the session's live ownership check on both sides.
 	copy(s.verifier.menuExpected[offset:offset+uint64(len(data))], data)
 	copy(s.bytes[offset:offset+uint64(len(data))], data)
 	m.written += uint64(len(data))
-	return s.check(s.operationContext)
+	return nil
 }
 func (m *menuFrameMemory) Publish() error {
 	s := m.session
@@ -474,10 +473,49 @@ func (p *menuIO) Write32(offset, value uint32) error {
 	_, err := p.access(offset, true, value)
 	return err
 }
+func menuReadable(offset uint32) bool {
+	return offset&3 == 0 && ((offset <= 0x4c && offset != g.FesEmbeddedRegCommand) || offset >= 0x94 && offset <= 0xc8)
+}
+
+// Read32Batch holds the same lock across one identity or result observation.
+// Bridge generation is monotonic. Any transition across the sample invalidates
+// the entire result, including words read before that transition.
+func (p *menuIO) Read32Batch(offsets, values []uint32) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.retired || len(offsets) == 0 || len(offsets) > 13 || len(values) != len(offsets) {
+		return ErrProgramSession
+	}
+	for _, off := range offsets {
+		if !menuReadable(off) {
+			return ErrProgramSession
+		}
+	}
+	before, err := p.bridges.ObserveBridges()
+	if err != nil || before != p.want {
+		p.retired = true
+		return errors.New("native menu: CSR group lost secure owner")
+	}
+	var sample [13]uint32
+	for i, off := range offsets {
+		sample[i], err = p.cpu.ReadPhysical32(p.base + uint64(off))
+		if err != nil {
+			break
+		}
+	}
+	after, checkErr := p.bridges.ObserveBridges()
+	if err != nil || checkErr != nil || after != p.want {
+		p.retired = true
+		return errors.New("native menu: uncertain CSR group or changed owner")
+	}
+	copy(values, sample[:len(offsets)])
+	return nil
+}
+
 func (p *menuIO) access(offset uint32, write bool, value uint32) (uint32, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	readable := offset&3 == 0 && ((offset <= 0x4c && offset != g.FesEmbeddedRegCommand) || offset >= 0x94 && offset <= 0xc8)
+	readable := menuReadable(offset)
 	writable := offset == g.FesEmbeddedRegRequestGenerationLo && value == 1 || offset == g.FesEmbeddedRegRequestGenerationHi && value == 0 ||
 		offset == g.FesEmbeddedRegRequestCookieLo && value == 1 || offset == g.FesEmbeddedRegRequestCookieHi && value == 0 ||
 		offset == g.FesEmbeddedRegCommand && (value == g.FesEmbeddedCommandDisable || p.command == g.FesEmbeddedCommandEnable && value == g.FesEmbeddedCommandEnable) ||

@@ -267,7 +267,7 @@
         "path": "sources/misteross/cores/fes-ramtest/toolchain.lock",
         "yosys": "d273c1cb",
         "mistral": "8fcc4cb4",
-        "nextpnr": "bec82e36"
+        "nextpnr": "4087c767"
       },
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA`, defaulting to HIP (`scripts/build_fes_ramtest.py`); `make` forwards `GPU_ROUTER=`.",
@@ -2385,9 +2385,9 @@
         "label": "ZX81 family",
         "cells": {
           "fes.zx81": "sealed",
-          "fes.zx80": "sealed",
+          "fes.zx80": "kit-accepted",
           "fes.ts1000": "sealed",
-          "fes.ts1500": "sealed"
+          "fes.ts1500": "kit-accepted"
         },
         "packages": {
           "fes.zx81": {
@@ -2395,25 +2395,28 @@
             "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-zx81.json"
           },
           "fes.zx80": {
-            "sha256": "7d006b67595ea7fcfd990b7074c6aef55f026619c7bcd6b652b2f56258673f17",
-            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-zx80.json"
+            "sha256": "62149db3c8e3f697372e04dbb7edb3f4e9af0bf72f3169b6d4d1f4717bc7ee9c",
+            "evidence": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-zx80.json",
+            "acceptance": "docs/validation/2026-12-01-de25-zx81-game-acceptance/acceptance-receipt-zx80.json"
           },
           "fes.ts1000": {
             "sha256": "93806b63b7f2fb9f8f1ed59f7ebc5ed81633e366df226b2ee4823b4308448ef7",
             "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-ts1000.json"
           },
           "fes.ts1500": {
-            "sha256": "3174846011c557a13034d2f438e768a696a54e83ff6a5f3e011c4cb2007cfee4",
-            "evidence": "docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-ts1500.json"
+            "sha256": "1518b65de76d4453ade8c8e82ced39134bfb865c31788221300a5f6bf6cdec6e",
+            "evidence": "docs/validation/2026-12-01-de25-zx81-game-acceptance/smoke-receipt-ts1500.json",
+            "acceptance": "docs/validation/2026-12-01-de25-zx81-game-acceptance/acceptance-receipt-ts1500.json"
           }
         },
         "issues": [
           2262,
           1568,
-          1875
+          1875,
+          2527
         ],
-        "proven": "exact-main (`ca42c480`) Quartus Pro 26.3 packages for all four models, built after the HDMI timing fix (#2481), passed the lifecycle smoke and conformance on Kit D25 at main `13eff0c0`: ZX81, TS1000 and TS1500 load a `.p` tape, SAVE a BASIC program to the shelf, and load and list it after Stop and relaunch; the ZX80 loads a `.o` tape selected as the entry's cassette, again after relaunch. Boot screens checked, restore verified, and no black frame in 121 stills (#2453) (`docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/`). Earlier: MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
-        "missing": "the ZX81 game corpus with EightyOne as the reference (`docs/plans/zx81-game-corpus.md`), which kit acceptance needs. Zon X and 16K carts wait on expansions."
+        "proven": "ZX80 and TS1500: the exact-main packages (sealed at `732fdf20`; no ZX81-family identity moved by main `80d394c2`; same RBF and BUILD_ID as the #2510 seal) passed smoke, conformance and the corpus on Kit D25 in claim K4 at main `80d394c2`: Z5 Quack! on the TS1500, two 800 s runs (about 738 s each outside the game's front end) with 59 games each, a new hiscore, GAME OVER and returns to the front end; Z6 on the ZX80, two runs of over 5 minutes with 19 and 18 sums, every response correct for the input received and the first two matching EightyOne, Stop, relaunch and LIST after reload; silent audio throughout, 60 fps cadence encodes during play, restore verified, no black frame in 210 stills and 7202 video frames (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`). ZX81 and TS1000: exact-main (`ca42c480`) packages passed smoke and conformance on Kit D25 at main `13eff0c0`; the `732fdf20` packages with the same RBFs passed them again in K2, K3 and K4 (`docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/`, `docs/validation/2026-12-01-de25-zx81-game-acceptance/`). Earlier: MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
+        "missing": "ZX81 and TS1000: corpus cases Z1–Z4 (1K Tetris, Slicer) are deferred on DE25 until the open-ROM fix for #2527 merges, then a reseal and a Z1–Z4 run (`docs/plans/zx81-game-corpus.md`). Zon X and 16K carts wait on expansions."
       },
       {
         "label": "Spectrum family",

@@ -373,6 +373,31 @@ The normal FPGA launch path is:
 4. libmister-runtime validates and programs the package through local protocol 2.
 5. Stop captures declared persistent data and restores the locked idle artifact.
 
+## Opt-in pc386 LAN recording
+
+On the host process, set `FOGCAST_RECORDING_DIR` to an absolute output
+directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's
+`scripts/pc386_native_capture.py`. The host needs Python 3 and FFmpeg. Use
+the DE10 kit software bundle that includes the native capture reader and
+a DE10 pc386 package that declares the optional `fes.capture.pc386-native` 1.0
+interface. The runtime must report it active. Start the game through FogCast normally,
+then run these commands against that host while the game stays active.
+
+```sh
+fogcast recording start
+fogcast recording status
+fogcast recording stop CAPTURE_ID
+fogcast recording status CAPTURE_ID
+```
+
+Start reports the capture ID to pass to Stop. Stop stops the **recording**,
+not the game or HDMI output. Status reports when encoding has finished and
+gives the MKV filename, or reports why no file was published. The pilot is
+limited to 320×400 native VGA at 70.0863 Hz with 48 kHz mono PCM over the
+private kit LAN. It writes the raw stream at about 36 MB/s while capturing,
+with a 30-minute cap. The host checks a complete strict capture before
+publishing any file.
+
 ## Source boundaries
 
 FogCast keeps its host applications and target agent in one Go module, with

@@ -558,7 +558,7 @@ func verifyFCoreDescriptor(ins corepackage.Inspection, entry CoreV2) error {
 	if entry.Version != "" && d.Core.Version != entry.Version {
 		return fmt.Errorf("catalog v2: downloaded fcore version %q does not match catalog %q", d.Core.Version, entry.Version)
 	}
-	if entry.System != "" && d.Core.System != entry.System {
+	if entry.System != "" && d.Core.System != "" && d.Core.System != entry.System {
 		return fmt.Errorf("catalog v2: downloaded fcore system %q does not match catalog %q", d.Core.System, entry.System)
 	}
 	if entry.Compatibility.Platform != "" && d.Target.Platform != entry.Compatibility.Platform {
@@ -635,6 +635,7 @@ func PruneCache(cacheDir string, maxBytes int64) (int64, error) {
 		}
 	}
 	if total <= maxBytes {
+		pruneOrphanedThumbTTLs(cacheDir)
 		return 0, nil
 	}
 	sort.Slice(files, func(i, j int) bool {
@@ -643,6 +644,8 @@ func PruneCache(cacheDir string, maxBytes int64) (int64, error) {
 		}
 		return files[i].path < files[j].path
 	})
+	thumbDirPrefix := filepath.Clean(filepath.Join(cacheDir, "thumbnails")) + string(filepath.Separator)
+	ttlDir := filepath.Join(cacheDir, "thumb-ttl")
 	var reclaimed int64
 	for _, f := range files {
 		if total <= maxBytes {
@@ -651,10 +654,36 @@ func PruneCache(cacheDir string, maxBytes int64) (int64, error) {
 		if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return reclaimed, err
 		}
+		if strings.HasPrefix(filepath.Clean(f.path), thumbDirPrefix) {
+			_ = os.Remove(filepath.Join(ttlDir, filepath.Base(f.path)+".ttl"))
+		}
 		total -= f.size
 		reclaimed += f.size
 	}
+	pruneOrphanedThumbTTLs(cacheDir)
 	return reclaimed, nil
+}
+
+func pruneOrphanedThumbTTLs(cacheDir string) {
+	thumbDir := filepath.Join(cacheDir, "thumbnails")
+	ttlDir := filepath.Join(cacheDir, "thumb-ttl")
+	entries, err := os.ReadDir(ttlDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() || e.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		name := e.Name()
+		if !strings.HasSuffix(name, ".ttl") {
+			continue
+		}
+		thumbName := strings.TrimSuffix(name, ".ttl")
+		if _, err := os.Stat(filepath.Join(thumbDir, thumbName)); errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(filepath.Join(ttlDir, name))
+		}
+	}
 }
 
 func fileMatches(path, expectedSHA256 string, expectedSize int64) bool {

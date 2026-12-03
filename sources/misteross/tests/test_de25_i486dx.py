@@ -109,10 +109,16 @@ class I486dxDeriveTest(unittest.TestCase):
     def test_only_the_dx_system_instantiates_the_dx(self):
         sx, _ = board.retarget_system((ROOT / 'cores/fes-pc386/rtl/pc386_system.sv').read_bytes())
         self.assertIn(b'    fes_i386_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I486)) cpu (\n', sx)
-        data, _ = board.retarget_system_cpu(sx)
+        data, record = board.retarget_system_cpu(sx)
         self.assertIn(b'    fes_i486dx_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I486)) cpu (\n', data)
         self.assertNotIn(b'fes_i386_cpu #(', data)
-        self.assertEqual(data.replace(b'fes_i486dx_cpu #(', b'fes_i386_cpu #('), sx)
+        cache = b'fes_i486dx_read_cache #(.INDEX_BITS(12), .MAX_BURST(2)) read_cache ('
+        self.assertEqual(data.count(cache), 1)
+        self.assertEqual(data.count(b'.idle(read_cache_idle)'), 1)
+        self.assertEqual(data.count(b'.idle(rom_port_idle)'), 1)
+        for change in reversed(record["changes"]):
+            data = data.replace(change["after"].encode(), change["before"].encode(), 1)
+        self.assertEqual(data, sx)
 
     def test_loaded_rearm_matches_the_qualified_presenter(self):
         source = (ROOT / board.PRESENTER_UPSTREAM).read_bytes()
@@ -160,7 +166,9 @@ class DE25ModelsTest(unittest.TestCase):
     def test_the_models_differ_in_the_cpu_and_clock(self):
         sx, _, psx = self.model('486sx')
         dxf, _, pdx = self.model('486dx')
-        self.assertEqual(set(dxf), set(sx))
+        self.assertEqual(set(dxf) - set(sx), {self.build.DX_READ_CACHE})
+        self.assertTrue(set(sx) <= set(dxf))
+        self.assertNotIn(b"fes_i486dx_read_cache", sx["pc386_system.sv"])
         self.assertIn('pc386_presenter.sv', sx)
         for name in sx:
             if name != 'pc386_system.sv':

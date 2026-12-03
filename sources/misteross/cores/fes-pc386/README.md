@@ -346,6 +346,90 @@ as wires would; the machine top level will instantiate both.
   blink (attribute bit 3 in graphics modes), cursor skew, display enable skew,
   9-dot 256-colour modes.
 
+### Native capture on DE10
+
+The DE10 pc386 producer publishes capture metadata for its existing VGA buffers
+and a separate 48 kHz mono PCM ring. These are diagnostic interfaces for a
+running, leased pc386 session. The native capture excludes the VGA overscan
+border, the 720p scaler and the launcher overlay. The FPGA keeps driving HDMI
+through the local presenter and mixer while the HPS reads the native streams.
+
+Use the FES DE10 SDK to build the standalone reader from the repository root.
+Run the reader as a temporary diagnostic binary under the kit's existing lease,
+after loading the matching package through the agent. Its read-only noncached
+mapping covers the reserved capture ranges. Remove the diagnostic binary and
+stop the session before releasing the kit.
+
+```sh
+"$DE10_SDK/bin/arm-linux-gcc" -std=c11 -O2 -static -pthread \
+  scripts/pc386_native_capture_reader.c -o pc386_native_capture_reader
+
+python3 scripts/pc386_native_capture.py screenshot vga.png \
+  --source ssh KIT /tmp/pc386_native_capture_reader --single
+
+python3 scripts/pc386_native_capture.py record game.mkv --fps 70 --audio \
+  --source ssh KIT /tmp/pc386_native_capture_reader --seconds 10 --audio
+```
+
+The host needs FFmpeg. `--fps` resamples to the given integer rate. Use
+`--native-rate 125875/1796` for fixed-mode DOS VGA at 70.0863 Hz on DE10 when
+every guest frame must be preserved. In that mode the host requires consecutive
+sequences, checks the exact video and optional PCM clocks, and writes each video
+frame once. Screenshots preserve the active pixel grid.
+FFV1 recordings keep those pixels and tag a 4:3 display aspect. The host uses
+FPGA timestamps to pace frames and reports sequence gaps and repeated output
+frames. The PCM samples in the Matroska clip share the video clock;
+the host reports any silence it adds at the clip boundaries. Start a new clip
+after a VGA mode change. The reader can cap its sampling rate with `--fps` when
+the HPS or link cannot sustain the guest rate. Higher resolutions can saturate
+the raw transport even on gigabit Ethernet. Use an HDMI grabber for testing the
+physical output, effects and overlay. See the [DDR capture layout and ordering
+rules](../../docs/pc386-machine-design.md#native-capture-diagnostics).
+
+For throughput testing, `--source-rate` uses the next available guest frame
+sequence without a polling rate limit. `--strict` adds a failure on any sequence
+gap or output queue overflow. A separate sender drains a bounded queue of
+private frame buffers and PCM blocks, so a slow network never blocks the FPGA.
+Use the reader's `--tcp-output HOST_IPV4 PORT` to send FVC2/FAC1 directly to a
+receiver on the kit LAN. FVC2 adds the FPGA's four-byte little-endian video CRC
+between the header and the pixels, so the host validates the copy without
+another full traversal on the HPS. Standard output still carries FVC1/FAC1
+with the CRC checked by the reader. Feed either stream to the host recorder's
+stdin or `--source` command. This is diagnostic plain TCP. The host can encode
+while the FPGA continues to drive HDMI from its own presenter.
+If the encoder stalls network receipt, record the raw stream to a host file
+first and encode with `--input`. Check the sender exit status and intended
+duration before accepting the recording. TCP EOF alone only proves that the
+connection ended. `--split-cpus CAPTURE_CPU SENDER_CPU` can keep acquisition and
+the Ethernet interrupt work on separate HPS CPUs.
+For sustained captures, `scripts/pc386_native_capture_receiver.py` takes the SSH
+executable, kit hostname and remote reader command. It appends `--tcp-output`
+with a host-side listener scoped to that kit LAN and propagates the reader's
+exit status. Redirect stdout to a raw file. Its bounded host-memory spool keeps
+storage stalls from immediately blocking the socket and reports receipt and
+write statistics on stderr.
+With split affinity, `--capture-rt` runs only acquisition at the lowest
+round-robin real-time priority. After each validated frame it sleeps early,
+then polls during a bounded window around the next expected 70 Hz publication.
+The profile reports idle polling delays. The sender keeps its existing
+scheduling policy.
+For network bursts use `--queue-frames` to set the bounded video queue depth.
+`--video-size WIDTH HEIGHT` sizes each queue slot for the fixed expected VGA
+mode and fails if the mode changes. At 320×400, 64 frame slots use 32.8 MB for
+pixels and can absorb up to about 0.9 seconds of sender backlog.
+
+`--profile` writes JSON timing and queue statistics to stderr.
+`--discard-video` still copies each frame and checks its token and CRC, then
+omits video transport. Compare it with a normal stream to isolate transfer time.
+`--persistent-video nc` holds read-only Normal Non-cacheable mappings of the
+three pixel ranges. `--persistent-video cached` holds read-only cached mappings
+and invalidates the active rows before each acquisition. Both require the
+updated DE10 `fes-window` driver and leave the token pages mapped separately
+and noncached. The reader still checks the token and CRC after copying.
+`--cached-video` uses a read-only `fes-window` mapping for each pixel copy and
+revokes it before the next acquisition. It is a profiling control. The profile
+reports map, invalidate and revoke costs separately from the copy.
+
 ## M5 system
 
 `fes.pc386` is a format-2 `fes.computer` 1.1 development package: fixed 720p60

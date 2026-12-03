@@ -321,6 +321,11 @@ def pack_update(base_root, payload, output, version, fogcast, runtime_revision):
     expected = json.loads(base_path.read_text())
     requires = expected.pop('requires', {})
     executables = [payload / 'bin' / name for name in BINARIES]
+    capture = payload / 'bin/pc386-native-capture-reader'
+    if capture.exists() or capture.is_symlink():
+        if expected.get('board') != 'de10-nano':
+            raise ValueError('pc386 native capture reader requires a DE10 software base')
+        executables.append(capture)
     for p in executables:
         if p.is_symlink() or not p.is_file():
             raise ValueError(f'regular payload executable required: {p}')

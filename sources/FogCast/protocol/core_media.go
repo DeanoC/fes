@@ -57,6 +57,9 @@ func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMedi
 		if descriptor.Target.ProgrammingProfile == "mister-gameboy-v1" || descriptor.Target.ProgrammingProfile == "mister-snes-v1" {
 			minimum = 32 << 10
 		}
+		if descriptor.Target.ProgrammingProfile == "mister-gba-v1" {
+			minimum = 32 << 10
+		}
 		if descriptor.Target.ProgrammingProfile == "mister-pce-v1" {
 			minimum = 8 << 10
 		}

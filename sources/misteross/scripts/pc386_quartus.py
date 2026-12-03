@@ -162,7 +162,7 @@ MACHINE_SOURCES = (
     *(f"cores/fes-pc386/rtl/{name}.sv" for name in (
         "pc386_opl2", "pc386_sb", "pc386_mixer", "pc386_audio", "pc386_rom", "pc386_disk", "pc386_floppy_media",
         "pc386_snapshot",
-        "pc386_status", "pc386_system")),
+        "pc386_status", "pc386_native_pcm", "pc386_system")),
 )
 MACHINE_TOP = "pc386_system"
 MACHINE_NETLIST = "pc386_system.v"
@@ -304,7 +304,7 @@ def machine_program(netlist: Path, sources: str | None = None, x87: dict[str, in
     reads ROM_HEX while it is read in. sources stands in for MACHINE_SOURCES. x87 sets
     pc386_system's X87_PRESENT for a diagnostic fit; the DE10 seal passes none, so
     its machine keeps the RTL's 0."""
-    parameters = guest_rates()
+    parameters = {**guest_rates(), "NATIVE_CAPTURE": 1}
     if x87:
         if set(x87) - {"X87_PRESENT"} or set(x87.values()) - {0, 1}:
             raise board.BuildError(f"the x87 setting is X87_PRESENT, 0 or 1: {x87!r}")

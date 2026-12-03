@@ -15,15 +15,25 @@ frame through a strongly ordered `/dev/mem` mapping. This is step 1 of the
 - `/dev/fes-window` (root, `CAP_SYS_RAWIO`) takes `FES_WINDOW_GRANT`, a
   page-aligned offset and length inside the window, and returns a new grant
   file descriptor. A grant file can be passed to another process.
-- A grant file maps shared, readable and writable, never executable. Pages are
+- A writable grant maps shared, readable and writable, never executable. Pages are
   inserted on first touch with the normal cached memory type.
 - `FES_WINDOW_CLEAN` writes back a 2D region (rows of `width` bytes, `stride`
   apart) through L1 by address and then the PL310, so fpga2sdram reads see it.
-- `FES_WINDOW_REVOKE` removes every process's mapping of the grant, then writes
-  back and invalidates its lines, so no late eviction reaches memory a game core
-  owns. Later accesses through an old mapping raise SIGBUS; later maps and
-  cleans fail with `EACCES`. Closing the last reference also writes the grant
-  back.
+- For FPGA-produced data, `FES_WINDOW_GRANT_READ` returns a read-only file.
+  Use `MAP_SHARED` and `PROT_READ`. A read grant reserves its range exclusively
+  until revoke or final close. Keep any separately mapped metadata on disjoint
+  pages so the same physical bytes have a single memory type.
+- `FES_WINDOW_READ_NC` uses ARM Normal non-cacheable memory and requires no
+  cache maintenance. `FES_WINDOW_READ_CACHED` uses the normal cached mapping.
+  Before each cached read, pass the rows to `FES_WINDOW_INVALIDATE` using the
+  same region layout as `FES_WINDOW_CLEAN`. The driver synchronizes whole cache
+  lines covering the requested bytes through the PL310 and L1. The producer's
+  completion token and payload validation still control when a frame is ready.
+- `FES_WINDOW_REVOKE` removes every process's mapping of the grant. The driver
+  writes back a writable grant and invalidates cached lines before releasing
+  the range. Later accesses through an old mapping raise SIGBUS. Later maps
+  and cache operations fail with `EACCES`. Closing the last reference also
+  releases the range.
 
 The module refuses a window that overlaps System RAM and claims it as
 `fes-window` in `/proc/iomem`.

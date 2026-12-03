@@ -28,6 +28,7 @@ module pc386_status #(
     parameter integer PERIOD_LOG2 = 16
 ) (
     input wire clk, reset,
+    output reg [63:0] clocks = 64'd0,
     input wire [6*64-1:0] status,
     // pc386_disk's master
     input wire [28:0] s_address,
@@ -49,7 +50,6 @@ module pc386_status #(
     localparam [28:0] HEAD_WORD = HEAD[31:3];
     localparam [28:0] RING_WORD = HEAD_WORD + 29'd512;
 
-    reg [63:0] clocks = 64'd0;
     always @(posedge clk) clocks <= clocks + 64'd1;
 
     reg busy, own;

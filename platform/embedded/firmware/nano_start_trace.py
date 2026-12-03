@@ -5,7 +5,7 @@ from pathlib import Path
 
 SOURCE = Path('plat/intel/soc/common/socfpga_sip_svc.c')
 MODE = 'contained-configuration-start-results-v4'
-INPUT_SHA256 = 'b3fc2b18759975c833416102e6c04768f8f53a1fedf3f7688f035279560038ca'
+INPUT_SHA256 = '73ebfef4cf62bcd1f04fb85b5d9c1961435434c37af771e1e65c93492dd205b7'
 MAILBOX = Path('plat/intel/soc/common/soc/socfpga_mailbox.c')
 MAILBOX_INPUT_SHA256 = 'f6286fd8db7d2a2673824998d5811d784df2dcd9b64455921a35b0a75adbf4ec'
 ISOLATION_LINE = '\tNOTICE("FES_NANO_ISOLATION status=%d\\n", ret);\n'

@@ -123,5 +123,11 @@ void fes_nano_mac_sip(struct fes_nano_mac *s,uint64_t op,uint64_t owner,
     if (scope(s,active,confirmed)) return;
     s->active=s->reservation=active;s->confirmed=confirmed;
     if (increment) s->generation++;
+#ifdef FES_NANO_TRNG_AFTER_MENU
+    if (op == FES_EMBEDDED_MAC_QUERY && !active) {
+        extern void fes_nano_menu_entropy_setup(void);
+        fes_nano_menu_entropy_setup();
+    }
+#endif
     reply(s,r);
 }

@@ -1269,7 +1269,7 @@ class MachineCpuIdentityTest(unittest.TestCase):
     """machine_testbench's CPU: the 386 at level 3, the 486SX (I486 = 1) beside the level-4 oracle."""
 
     def cpu_parameters(self, level):
-        args = mock.Mock(verilator='verilator', jobs=1, cpu_level=level)
+        args = mock.Mock(verilator='verilator', jobs=1, cpu_level=level, cpu_core='i386', threads=1)
         with mock.patch.object(sim, 'verilate', return_value=Path('obj/Vfes_i386_cpu__ALL.a')) as verilate, \
                 mock.patch.object(sim, 'write_cpu_profile_layout'), \
                 mock.patch.object(sim, 'verilate_with_audio', return_value=Path('machine_tb')):

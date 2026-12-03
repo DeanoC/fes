@@ -372,6 +372,50 @@ class CoreBuildTest(unittest.TestCase):
             (Path('/out'), 'build', 'fes.coleco'),
         ])
 
+    def test_verify_refuses_receipt_without_bound_inputs_and_detects_tampering(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            inputs = {'fixture': 'original'}
+            (output / 'inputs.json').write_text(json.dumps(inputs))
+            (output / 'linux.img').write_bytes(b'image')
+            fingerprint = build.recorded_image_fingerprint(inputs)
+            receipt = {'inputs': fingerprint, 'fes_revision': 'a' * 40,
+                       'files': {'linux.img': build.digest(output / 'linux.img')}}
+            (output / 'image.json').write_text(json.dumps(receipt))
+            self.assertTrue(build.reuse_status(output, 'image', fingerprint)[0])
+            with self.assertRaisesRegex(ValueError, 'missing or invalid'):
+                build.recorded_verification_inputs(output)
+            receipt['files']['inputs.json'] = build.digest(output / 'inputs.json')
+            (output / 'image.json').write_text(json.dumps(receipt))
+            self.assertEqual(build.recorded_verification_inputs(output), inputs)
+            (output / 'inputs.json').write_text(json.dumps({'fixture': 'tampered'}))
+            with self.assertRaisesRegex(ValueError, 'image receipt is invalid'):
+                build.recorded_verification_inputs(output)
+
+    def test_verify_resolves_recorded_package_inputs_in_profile_order(self):
+        expected = [
+            {'selection': {'core_id': 'fes.pong', 'package_id': 'a' * 64}},
+            {'selection': {'core_id': 'fes.zx81', 'package_id': 'b' * 64}},
+        ]
+        observed = []
+        def resolve(revisions, output, env, action, recipe, expected_inputs=None):
+            observed.append((recipe.core_id, expected_inputs))
+            return {'inputs': expected_inputs}
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            (output / 'inputs.json').write_text('{}\n')
+            with patch.object(build, 'resolve_package_for_action', side_effect=resolve), \
+                 patch.object(build, 'prepare_video_selection'):
+                packages, unavailable = build.resolve_packages_for_action(
+                    {}, output, {}, 'verify', ('fes.pong', 'fes.zx81'),
+                    recorded_inputs={'fpga_packages': expected})
+                self.assertEqual(observed, [('fes.pong', expected[0]), ('fes.zx81', expected[1])])
+                self.assertEqual([item['inputs'] for item in packages], expected)
+                self.assertEqual(unavailable, ())
+                with self.assertRaisesRegex(ValueError, 'differs from the profile'):
+                    build.resolve_packages_for_action({}, output, {}, 'verify', ('fes.pong',),
+                        recorded_inputs={'fpga_packages': expected})
+
     def test_package_arguments_and_image_fingerprint_bind_exact_selection_bytes(self):
         package = {
             'directory': Path('/packages/identity'),

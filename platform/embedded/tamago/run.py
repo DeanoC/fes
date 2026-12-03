@@ -98,7 +98,7 @@ def main():
     if args is None:
         return 0
     from run_suites import PROGRAM_RUNNERS, RunContext
-    output.mkdir(parents=True)
+    output.mkdir(parents=True, mode=0o700)
     compiler, qemu = args.compiler.resolve(), args.qemu.resolve()
     env = dict(os.environ, GOOS="tamago", GOARCH="arm64", CGO_ENABLED="0",
                GOOSPKG="github.com/usbarmory/tamago", GOTOOLCHAIN="local",

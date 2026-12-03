@@ -246,13 +246,44 @@ SYSTEM_CPU_BEFORE = b"    fes_i386_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I48
 SYSTEM_CPU_AFTER = b"    fes_i486dx_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I486)) cpu (\n"
 
 
+# The physical read cache sits after the firmware ROM and before the guarded
+# DDR window. Both the ROM and cache must have delivered their final response
+# before the machine may be held.
+ROM_PORT = b"""        .m_address(p0_address), .m_burstcount(p0_burstcount), .m_read(p0_read), .m_write(p0_write),
+        .m_writedata(p0_writedata), .m_byteenable(p0_byteenable), .m_waitrequest(p0_waitrequest),
+        .m_readdata(p0_readdata), .m_readdatavalid(p0_readdatavalid), .idle(rom_idle)
+    );"""
+READ_CACHE_WIRES = b"""    wire [27:0] ram_address;
+    wire [7:0] ram_burstcount;
+    wire ram_read, ram_write, ram_waitrequest, ram_readdatavalid;
+    wire [127:0] ram_writedata, ram_readdata;
+    wire [15:0] ram_byteenable;
+    wire rom_port_idle, read_cache_idle;
+    assign rom_idle = rom_port_idle && read_cache_idle;
+
+"""
+READ_CACHE_PORT = b"""
+    fes_i486dx_read_cache #(.INDEX_BITS(12), .MAX_BURST(2)) read_cache (
+        .clk(clk), .reset(p0_reset), .invalidate(cpu_reset || flush_done),
+        .address(ram_address), .burstcount(ram_burstcount), .read(ram_read), .write(ram_write),
+        .writedata(ram_writedata), .byteenable(ram_byteenable), .waitrequest(ram_waitrequest),
+        .readdata(ram_readdata), .readdatavalid(ram_readdatavalid),
+""" + ROM_PORT.replace(b".idle(rom_idle)", b".idle(read_cache_idle)")
+
+
 def retarget_system_cpu(source):
-    """The 486DX model's pc386_system: retarget_system's, with its CPU the DE25's i486DX."""
-    if source.count(SYSTEM_CPU_BEFORE) != 1:
-        raise ValueError("pc386 system CPU instance changed")
-    result = source.replace(SYSTEM_CPU_BEFORE, SYSTEM_CPU_AFTER)
-    return result, _record(source, result, [{"before": SYSTEM_CPU_BEFORE.decode(), "after": SYSTEM_CPU_AFTER.decode(),
-                                             "count": 1}])
+    """Use the private 486DX CPU and its guest RAM read cache."""
+    rom = b"    pc386_rom #(.ROM_HEX(ROM_HEX)) rom ("
+    changes = [(SYSTEM_CPU_BEFORE, SYSTEM_CPU_AFTER), (rom, READ_CACHE_WIRES + rom),
+               (ROM_PORT, ROM_PORT.replace(b"(p0_", b"(ram_").replace(b".idle(rom_idle)", b".idle(rom_port_idle)")
+                + READ_CACHE_PORT)]
+    result = source
+    for before, after in changes:
+        if result.count(before) != 1:
+            raise ValueError("DE25 DX system anchor changed: " + before.decode())
+        result = result.replace(before, after)
+    return result, _record(source, result, [{"before": b.decode(), "after": a.decode(), "count": 1}
+                                          for b, a in changes])
 
 
 PRESENTER_UPSTREAM = "cores/fes-pc386/rtl/pc386_presenter.sv"

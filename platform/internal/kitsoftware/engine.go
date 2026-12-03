@@ -62,6 +62,10 @@ type Engine struct {
 	// HeldBackReason says why. The selection stays recorded for an image that
 	// can run it.
 	HeldBack, HeldBackReason string
+	// blockedMaintenanceID tracks the failed operation whose agent maintenance
+	// reservation has already been fenced to blocked, so Run retries /block on
+	// transient failures without repeating it after success.
+	blockedMaintenanceID string
 	// Candidate startup and the first healthy observation share a 180-second
 	// deadline. Readiness must then hold for 10 seconds uninterrupted, polled
 	// every 250ms. A launcher that never presents cannot be accepted.
@@ -266,6 +270,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 	op := *s.Pending
 	if op.Phase == "blocked" {
+		e.blockMaintenance(ctx, op.Request, op.Reason)
 		return fmt.Errorf("software activation blocked: %s", op.Reason)
 	}
 	if e.Gate != nil {
@@ -287,6 +292,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		if err := transition(e.Repository, op, "recovering", "blocked", reason); err != nil {
 			return err
 		}
+		e.blockMaintenance(ctx, op.Request, reason)
 		return errors.New(reason)
 	}
 	reason := "interrupted software activation"
@@ -305,6 +311,7 @@ func (e *Engine) Run(ctx context.Context) error {
 			if save := transition(e.Repository, op, "queued", "blocked", err.Error()); save != nil {
 				return save
 			}
+			e.blockMaintenance(ctx, op.Request, err.Error())
 			return err
 		default:
 			if err := transition(e.Repository, op, "queued", "applying", ""); err != nil {
@@ -351,6 +358,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		if save := transition(e.Repository, op, "recovering", "blocked", failure); save != nil {
 			return save
 		}
+		e.blockMaintenance(ctx, op.Request, failure)
 		return errors.New(failure)
 	}
 	if err := complete(e.Repository, op, "recovering", "recovered", reason); err != nil {
@@ -380,12 +388,26 @@ func (e *Engine) holdBack(ctx context.Context, op Operation, reason string) erro
 		if save := transition(e.Repository, op, "queued", "blocked", failure); save != nil {
 			return save
 		}
+		e.blockMaintenance(ctx, op.Request, failure)
 		return errors.New(failure)
 	}
 	if err := complete(e.Repository, op, "queued", "recovered", reason); err != nil {
 		return err
 	}
 	return e.release(ctx, op.Request)
+}
+
+func (e *Engine) blockMaintenance(ctx context.Context, req Request, reason string) {
+	if req.ID == "" || e.blockedMaintenanceID == req.ID {
+		return
+	}
+	if blocker, ok := e.Admission.(interface {
+		Block(context.Context, Request, string) error
+	}); ok {
+		if err := blocker.Block(ctx, req, reason); err == nil {
+			e.blockedMaintenanceID = req.ID
+		}
+	}
 }
 
 func (e *Engine) release(ctx context.Context, req Request) error {
@@ -416,11 +438,15 @@ func (e *Engine) Boot(ctx context.Context, boot Request) error {
 		return err
 	}
 	if s.Pending != nil && (s.Pending.Phase == "recovering" || s.Pending.Phase == "blocked") {
+		op := *s.Pending
 		if s.Pending.Phase == "recovering" {
-			if err := transition(e.Repository, *s.Pending, "recovering", "blocked", "recovery interrupted by reboot"); err != nil {
+			reason := "recovery interrupted by reboot"
+			if err := transition(e.Repository, op, "recovering", "blocked", reason); err != nil {
 				return err
 			}
+			op.Reason = reason
 		}
+		e.blockMaintenance(ctx, op.Request, op.Reason)
 		return errors.New("software recovery exhausted; operator intervention required")
 	}
 	req := boot
@@ -449,6 +475,7 @@ func (e *Engine) Boot(ctx context.Context, boot Request) error {
 	if err != nil {
 		if recovering {
 			_ = transition(e.Repository, *s.Pending, "recovering", "blocked", err.Error())
+			e.blockMaintenance(ctx, req, err.Error())
 		}
 		return err
 	}

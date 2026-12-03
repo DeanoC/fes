@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/DeanoC/FogCast/internal/systems"
+	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/theme"
 )
@@ -20,9 +23,14 @@ type RoomsAdapter struct {
 	ActiveThemeName  func() string
 	ApplyThemeByName func(string) error
 	ActiveRoomID     func() string
+	DetectFolders    func(ctx context.Context, system string, suggested []string, extensions []string) ([]rooms.CatalogFolderMatch, error)
+	AddFolder        func(ctx context.Context, system, path string) error
 }
 
-var _ rooms.CatalogService = (*RoomsAdapter)(nil)
+var (
+	_ rooms.CatalogService          = (*RoomsAdapter)(nil)
+	_ rooms.CatalogFolderOnboarding = (*RoomsAdapter)(nil)
+)
 
 const SupportedUIAPI = 1
 
@@ -57,16 +65,17 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			installedCores = m
 		}
 	}
-	installedRooms := map[string]bool{}
+	installedRooms := map[string]rooms.Pack{}
 	if a.Manager.roomsDir != "" {
 		if packs, err := rooms.LoadDir(a.Manager.roomsDir); err == nil {
 			for _, p := range packs {
 				if p.Valid() {
-					installedRooms[p.ID] = true
+					installedRooms[p.ID] = p
 				}
 			}
 		}
 	}
+	roomDigests := loadInstalledRoomDigests(a.Manager.roomsDir)
 	installedThemes := map[string]string{}
 	if a.Manager.themesDir != "" {
 		if ths, err := theme.ListInstalled(a.Manager.themesDir); err == nil {
@@ -86,8 +95,9 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 
 	states := a.Manager.Sources()
 	snap := rooms.CatalogSnapshot{
-		CanRemoveCore: a.RemoveCoreByID != nil,
-		Sources:       make([]rooms.CatalogSourceItem, 0, len(states)),
+		CanRemoveCore:     a.RemoveCoreByID != nil,
+		CanOnboardFolders: a.DetectFolders != nil && a.AddFolder != nil,
+		Sources:           make([]rooms.CatalogSourceItem, 0, len(states)),
 		Cores:         make([]rooms.CatalogCoreItem, 0),
 		Rooms:         make([]rooms.CatalogPackItem, 0),
 		Themes:        make([]rooms.CatalogPackItem, 0),
@@ -154,16 +164,27 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			if rm.MinUIAPI > SupportedUIAPI {
 				continue
 			}
+			pack, installed := installedRooms[rm.ID]
+			updateAvail := false
+			// RoomV2.Version is published independently of room.toml's integer Manifest.Version
+			// and IndexV2 does not carry unpacked revision hashes, so only compare when we have
+			// a recorded archive SHA-256 for the installed revision.
+			if installed && rm.SHA256 != "" && pack.Revision != "" {
+				if installedSHA := roomDigests[rm.ID][pack.Revision]; installedSHA != "" {
+					updateAvail = !strings.EqualFold(installedSHA, rm.SHA256)
+				}
+			}
 			snap.Rooms = append(snap.Rooms, rooms.CatalogPackItem{
-				SourceID:    st.Source.ID,
-				ID:          rm.ID,
-				Title:       rm.Title,
-				Author:      rm.Author,
-				Version:     rm.Version,
-				Description: rm.Description,
-				Size:        rm.Size,
-				Installed:   installedRooms[rm.ID],
-				Active:      activeRoom != "" && activeRoom == rm.ID,
+				SourceID:        st.Source.ID,
+				ID:              rm.ID,
+				Title:           rm.Title,
+				Author:          rm.Author,
+				Version:         rm.Version,
+				Description:     rm.Description,
+				Size:            rm.Size,
+				Installed:       installed,
+				Active:          activeRoom != "" && activeRoom == rm.ID,
+				UpdateAvailable: updateAvail,
 			})
 		}
 		for _, th := range st.Index.Themes {
@@ -308,10 +329,201 @@ func (a *RoomsAdapter) CancelJob(_ context.Context, jobID string) bool {
 	return a.Manager.Cancel(jobID)
 }
 
+func (a *RoomsAdapter) DetectCoreFolders(ctx context.Context, sourceID, coreID string) ([]rooms.CatalogFolderMatch, error) {
+	if a == nil || a.Manager == nil || a.DetectFolders == nil {
+		return nil, nil
+	}
+	sourceID = strings.TrimSpace(sourceID)
+	coreID = strings.TrimSpace(coreID)
+	if coreID == "" {
+		return nil, nil
+	}
+	var caps corecatalog.RuntimeCapabilities
+	haveCaps := false
+	if a.Capabilities != nil {
+		if c, err := a.Capabilities(ctx); err == nil {
+			caps = c
+			haveCaps = true
+		}
+	}
+	system, suggested, extensions := a.lookupCoreMediaHints(sourceID, coreID, caps, haveCaps)
+	if system == "" {
+		return nil, nil
+	}
+	return a.DetectFolders(ctx, system, suggested, extensions)
+}
+
+func (a *RoomsAdapter) AddCoreFolder(ctx context.Context, system, path string) error {
+	if a == nil || a.Manager == nil || a.DetectFolders == nil || a.AddFolder == nil {
+		return errors.New("folder onboarding is not available")
+	}
+	system = strings.TrimSpace(system)
+	path = strings.TrimSpace(path)
+	if system == "" || path == "" {
+		return errors.New("system and path are required")
+	}
+	row, ok := systems.Lookup(protocol.System(system))
+	if !ok || row.Capability != systems.CapabilityCatalog {
+		return fmt.Errorf("unsupported catalog system %q", system)
+	}
+	if strings.ContainsRune(path, '\x00') || hasFolderPathTraversal(path) {
+		return errors.New("folder path must not contain traversal")
+	}
+	requestedPath, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve folder path: %w", err)
+	}
+	requestedPath = filepath.Clean(requestedPath)
+
+	suggested, extensions := a.folderHintsForSystem(string(row.PlatformID))
+	matches, err := a.DetectFolders(ctx, string(row.PlatformID), suggested, extensions)
+	if err != nil {
+		return fmt.Errorf("verify detected folder: %w", err)
+	}
+	detected := false
+	for _, match := range matches {
+		if match.GameCount <= 0 || strings.TrimSpace(match.System) != string(row.PlatformID) || strings.TrimSpace(match.Path) == "" {
+			continue
+		}
+		matchPath, err := filepath.Abs(match.Path)
+		if err != nil {
+			continue
+		}
+		if filepath.Clean(matchPath) == requestedPath {
+			detected = true
+			break
+		}
+	}
+	if !detected {
+		return fmt.Errorf("folder %q was not detected for system %q", path, string(row.PlatformID))
+	}
+	return a.AddFolder(ctx, string(row.PlatformID), requestedPath)
+}
+
+func (a *RoomsAdapter) folderHintsForSystem(system string) ([]string, []string) {
+	var suggested, extensions []string
+	seenSuggested := make(map[string]struct{})
+	seenExtensions := make(map[string]struct{})
+	for _, source := range a.Manager.Sources() {
+		if source.Index == nil {
+			continue
+		}
+		for _, core := range source.Index.Cores {
+			if strings.TrimSpace(core.System) != system {
+				continue
+			}
+			for _, folder := range core.MediaProfile.SuggestedFolders {
+				folder = strings.TrimSpace(folder)
+				key := strings.ToLower(folder)
+				if folder == "" {
+					continue
+				}
+				if _, ok := seenSuggested[key]; ok {
+					continue
+				}
+				seenSuggested[key] = struct{}{}
+				suggested = append(suggested, folder)
+			}
+			for _, extension := range core.MediaProfile.Extensions {
+				extension = strings.TrimSpace(extension)
+				key := strings.ToLower(extension)
+				if extension == "" {
+					continue
+				}
+				if _, ok := seenExtensions[key]; ok {
+					continue
+				}
+				seenExtensions[key] = struct{}{}
+				extensions = append(extensions, extension)
+			}
+		}
+	}
+	return suggested, extensions
+}
+
+func hasFolderPathTraversal(path string) bool {
+	for _, segment := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if segment == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *RoomsAdapter) lookupCoreMediaHints(sourceID, coreID string, caps corecatalog.RuntimeCapabilities, haveCaps bool) (string, []string, []string) {
+	var system string
+	var suggested, extensions []string
+	seenSuggested := make(map[string]struct{})
+	seenExt := make(map[string]struct{})
+	collect := func(c corecatalog.CoreV2) {
+		if system == "" {
+			system = strings.TrimSpace(c.System)
+		}
+		for _, f := range c.MediaProfile.SuggestedFolders {
+			f = strings.TrimSpace(f)
+			if f == "" {
+				continue
+			}
+			key := strings.ToLower(f)
+			if _, ok := seenSuggested[key]; !ok {
+				seenSuggested[key] = struct{}{}
+				suggested = append(suggested, f)
+			}
+		}
+		for _, ext := range c.MediaProfile.Extensions {
+			ext = strings.TrimSpace(ext)
+			if ext == "" {
+				continue
+			}
+			key := strings.ToLower(ext)
+			if _, ok := seenExt[key]; !ok {
+				seenExt[key] = struct{}{}
+				extensions = append(extensions, ext)
+			}
+		}
+	}
+
+	states := a.Manager.Sources()
+	if haveCaps {
+		for _, st := range states {
+			if st.Index == nil || (sourceID != "" && st.Source.ID != sourceID) {
+				continue
+			}
+			matched := false
+			for _, cc := range corecatalog.FilterCoresForRuntime(*st.Index, caps, false) {
+				if cc.Core.CoreID == coreID {
+					collect(cc.Core)
+					matched = true
+				}
+			}
+			if matched && system != "" {
+				return system, suggested, extensions
+			}
+		}
+	}
+	for _, st := range states {
+		if st.Index == nil || (sourceID != "" && st.Source.ID != sourceID) {
+			continue
+		}
+		matched := false
+		for _, c := range st.Index.Cores {
+			if c.CoreID == coreID {
+				collect(c)
+				matched = true
+			}
+		}
+		if matched && system != "" {
+			return system, suggested, extensions
+		}
+	}
+	return system, suggested, extensions
+}
+
 func jobToRoomItem(j JobSnapshot) rooms.CatalogJobItem {
 	return rooms.CatalogJobItem{
 		ID:         j.ID,
 		Kind:       string(j.Kind),
+		SourceID:   j.SourceID,
 		TargetID:   j.TargetID,
 		Label:      j.Label,
 		Phase:      string(j.Phase),

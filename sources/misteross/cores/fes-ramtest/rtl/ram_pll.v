@@ -5,46 +5,43 @@
 // instance, ram_clock.pll, whatever the rate: the producer's evidence check
 // finds it by that name.
 //
-// The capture clock's phase is fes_sdram_de10's read return (15 ns; 14.7 ns
-// for the Etron -6 at 167 MHz) modulo
-// the memory clock period, so the pad samples at the centre of the chip's
-// read window. At 120 MHz that phase (6667 ps) is moved back to 5333 ps to
-// keep a 3 ns hop to the controller. The PHY fails elaboration if CAPTURE_PS
-// disagrees.
+// The capture clock's phase is top.v's read sample time after its launch
+// edge, as a phase after the memory clock. The PHY fails elaboration if
+// CAPTURE_PS disagrees.
 `ifdef RAM_MHZ_50
 `define RAM_PLL_MHZ 50
 `define RAM_PLL_FREQ "50.0 MHz"
-`define RAM_PLL_CAPTURE "15000 ps"
-`define RAM_PLL_CAPTURE_PS 15000
+`define RAM_PLL_CAPTURE "9167 ps"
+`define RAM_PLL_CAPTURE_PS 9167
 `elsif RAM_MHZ_120
 `define RAM_PLL_MHZ 120
 `define RAM_PLL_FREQ "120.0 MHz"
-`define RAM_PLL_CAPTURE "5333 ps"
-`define RAM_PLL_CAPTURE_PS 5333
+`define RAM_PLL_CAPTURE "694 ps"
+`define RAM_PLL_CAPTURE_PS 694
 `elsif RAM_MHZ_133
 `define RAM_PLL_MHZ 133
 `define RAM_PLL_FREQ "133.333333 MHz"
-`define RAM_PLL_CAPTURE "0 ps"
-`define RAM_PLL_CAPTURE_PS 0
+`define RAM_PLL_CAPTURE "1562 ps"
+`define RAM_PLL_CAPTURE_PS 1562
 `elsif RAM_MHZ_143
 `define RAM_PLL_MHZ 143
 `define RAM_PLL_FREQ "142.857142 MHz"
-`define RAM_PLL_CAPTURE "1000 ps"
-`define RAM_PLL_CAPTURE_PS 1000
+`define RAM_PLL_CAPTURE "2042 ps"
+`define RAM_PLL_CAPTURE_PS 2042
 `elsif RAM_MHZ_167
 `define RAM_PLL_MHZ 167
 `define RAM_PLL_FREQ "166.666666 MHz"
-`define RAM_PLL_CAPTURE "2700 ps"
-`define RAM_PLL_CAPTURE_PS 2700
+`define RAM_PLL_CAPTURE "3000 ps"
+`define RAM_PLL_CAPTURE_PS 3000
 `elsif RAM_MHZ_100
 `define RAM_PLL_MHZ 100
 `define RAM_PLL_FREQ "100.0 MHz"
-`define RAM_PLL_CAPTURE "5000 ps"
-`define RAM_PLL_CAPTURE_PS 5000
+`define RAM_PLL_CAPTURE "9167 ps"
+`define RAM_PLL_CAPTURE_PS 9167
 `endif
 module ram_pll #(
     parameter integer MHZ = 100,
-    parameter integer CAPTURE_PS = 5000
+    parameter integer CAPTURE_PS = 9167
 ) (
     input wire refclk,
     input wire rst,

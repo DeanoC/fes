@@ -327,6 +327,19 @@ func (a *UnixAdmission) Release(ctx context.Context, r Request) error {
 		}
 	}
 }
+func (a *UnixAdmission) Block(ctx context.Context, r Request, reason string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	g, err := a.loadGrant(r.ID)
+	if err != nil || g.Status.BootID != a.bootID {
+		return err
+	}
+	payload := completion(g)
+	if reason != "" {
+		payload["reason"] = reason
+	}
+	return a.call(ctx, "/block", payload, nil)
+}
 func (a *UnixAdmission) Status(ctx context.Context) (AdmissionStatus, error) {
 	var s AdmissionStatus
 	err := a.call(ctx, "/status", nil, &s)

@@ -1441,18 +1441,22 @@ Simulations use that physical wiring, including high rows. After execution
 release it tests the SDRAM addon and all three HPS DDR ports at the 100 MHz
 memory clock. The DDR ports scan the whole core window `0x30000000-0x3fffffff`
 together with seven patterns and report errors, failing bits and MB/s per port.
-The SDRAM clock pin is the inverted DDR output used by MiSTer controllers. The
-OSS rate selects `RAM_OSS_HIGH_SPEED` and samples the bidirectional DQ pads
-with phase-shifted fabric registers. The compiler's later bidirectional DDR
-input support does not change that selected RTL path.
+The SDRAM clock pin is the inverted DDR output used by MiSTer controllers.
+Every SDRAM register is in its IO cell on both flows: the command, address
+and mask output registers, and each DQ pin's input, output and output-enable
+registers. The tester's own `sdram-pads.qsf` asks for the DQ and DQM ones,
+after the `constraints.qsf` pin file that PC/XT shares. The read sample time
+comes from timing analysis of those pins
+(`docs/validation/2026-11-30-fes-sdram-pad-capture`).
 `make build-fes-ramtest-100` seals the one package into
 `build/fes-ramtest-100/` with the
 `cores/fes-ramtest/toolchain.lock` HIP compiler slot, whose Yosys declares every fpga2sdram port. Its
 timing gate covers the memory, capture and video domains, and the recipe checks
 the synthesized fpga2sdram layout constants. Before sealing, it also requires
-each of the 20 routed SDRAM address, bank and command outputs to have one direct
-`MISTRAL_SDROUT` pad driver. This checks output-register packing; it does not
-replace routed timing or board validation. `make build-fes-ramtest-quartus`
+each of the 22 routed SDRAM address, bank, command and mask outputs to have one
+direct `MISTRAL_SDROUT` pad driver, and each of the 16 DQ pins to be one
+`MISTRAL_SDRIO` with its input, output and output-enable registers packed. This
+checks register packing; it does not replace routed timing or board validation. `make build-fes-ramtest-quartus`
 compiles the same RTL with Quartus 17.0.2 at 100 MHz; `RAMTEST_MHZ` selects one
 of the other sweep rates (50, 120, 133, 143, 167). The SDRAM goes through the
 shared `fes_sdram` controller and its DE10 PHY. A gamepad button, or a keyboard key the host

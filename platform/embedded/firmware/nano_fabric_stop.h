@@ -7,6 +7,10 @@
  * held in reset from configuration. A qualified adapter binds their complete
  * sealed inventory and apertures; this helper accepts no address, reset,
  * bridge, memory release or configuration callback. */
+/* Fixed read-only identity of the shared computer shell scanout endpoint. */
+#define FES_NANO_SCANOUT_ID 0x44325343U
+#define FES_NANO_SCANOUT_VERSION 0x00010003U
+#define FES_NANO_SCANOUT_BUILD0 0x64U
 #define FES_NANO_FABRIC_STOP_POLLS 128U
 struct fes_nano_fabric_stop_io {
     void *context;
