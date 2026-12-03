@@ -90,6 +90,7 @@ core_composition.o
 core_data.o
 core_driver.o
 core_package.o
+de25_ata_paged.o
 de25_computer.o
 de25_core_driver.o
 de25_fpga_manager.o

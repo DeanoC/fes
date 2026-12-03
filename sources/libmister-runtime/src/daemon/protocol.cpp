@@ -1439,9 +1439,12 @@ Error ParseRequest(const std::string& line, Request* request)
 			if (const auto* disk = Find(root, "ata_disk")) {
 				// The staged base image of a fes.media.ata-disk package and its
 				// game's chunk-delta root; it binds to the request's game_id.
+				// DE25 paged ATA packages accept up to 2 GiB and optional BIOS
+				// CMOS 39h translation (0=none, 1=lba, 2=large, 3=rechs);
+				// PrepareAtaDisk enforces the active package's exact limit.
 				const char* keys[] = {"path", "size", "base_media_id", "data_root", "cylinders", "heads",
-					"sectors_per_track"};
-				if (disk->type != json::Type::object || !HasOnly(*disk, keys, 7, &error))
+					"sectors_per_track", "translation"};
+				if (disk->type != json::Type::object || !HasOnly(*disk, keys, 8, &error))
 					return Invalid("invalid ATA disk");
 				const std::string *path = nullptr, *base = nullptr, *media_root = nullptr;
 				if (!StringMember(*disk, "path", &path, &error) || !StringMember(*disk, "base_media_id", &base, &error) ||
@@ -1450,20 +1453,27 @@ Error ParseRequest(const std::string& line, Request* request)
 				const auto* cylinders = Find(*disk, "cylinders");
 				const auto* heads = Find(*disk, "heads");
 				const auto* sectors = Find(*disk, "sectors_per_track");
+				std::uint8_t translation = 0;
+				if (const auto* trans = Find(*disk, "translation")) {
+					if (!BoundedInteger(trans, 0, native::generated::FesDe25AtaPagedTranslationRechs))
+						return Invalid("invalid ATA disk paths, identity or geometry");
+					translation = static_cast<std::uint8_t>(trans->integer_value);
+				}
 				if (!Path(*path) || !Path(*media_root) || !PackageID(*base) || !Find(root, "game_id") ||
-					!BoundedInteger(size, 0, native::generated::FesComputerAtaDiskMaxBytes) ||
+					!BoundedInteger(size, 0, native::generated::FesDe25AtaPagedMaxBytes) ||
 					!BoundedInteger(cylinders, 0, 0xffff) || !BoundedInteger(heads, 0, 0xffff) ||
 					!BoundedInteger(sectors, 0, 0xffff) ||
 					!native::ValidAtaDiskGeometry(static_cast<std::uint64_t>(size->integer_value),
 						static_cast<std::uint32_t>(cylinders->integer_value),
 						static_cast<std::uint32_t>(heads->integer_value),
-						static_cast<std::uint32_t>(sectors->integer_value)))
+						static_cast<std::uint32_t>(sectors->integer_value),
+						native::generated::FesDe25AtaPagedMaxBytes, translation))
 					return Invalid("invalid ATA disk paths, identity or geometry");
 				parsed.has_ata_disk = true;
 				parsed.ata_disk = {*path, static_cast<std::uint32_t>(size->integer_value), *base, *media_root,
 					static_cast<std::uint16_t>(cylinders->integer_value),
 					static_cast<std::uint16_t>(heads->integer_value),
-					static_cast<std::uint16_t>(sectors->integer_value)};
+					static_cast<std::uint16_t>(sectors->integer_value), translation};
 			}
 			if (const auto* game = Find(root, "game_id")) {
 				if (game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))

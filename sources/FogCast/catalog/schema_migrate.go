@@ -248,6 +248,12 @@ func migrate(ctx context.Context, connection *sql.Conn) (err error) {
 		if err := foreignKeyCheck(ctx, connection); err != nil {
 			return fmt.Errorf("apply catalog schema version 27: %w", err)
 		}
+		version = 27
+	}
+	if version == 27 {
+		if _, err := connection.ExecContext(ctx, schemaV28); err != nil {
+			return fmt.Errorf("apply catalog schema version 28: %w", err)
+		}
 	}
 	if _, err := connection.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("commit catalog migration: %w", err)

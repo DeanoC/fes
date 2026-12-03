@@ -317,7 +317,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if machine != nil && len(machine.Floppies) != 0 && !protocol.DeclaresPcFloppy(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "package declares no floppy drives", Phase: "admission"}
 	}
-	disk, diskErr := r.resolveStagedDisk(machine)
+	disk, diskErr := r.resolveStagedDisk(machine, protocol.AtaDiskMaxBytesFor(staged.Descriptor))
 	if diskErr != nil {
 		return CoreActivation{}, false, diskErr
 	}

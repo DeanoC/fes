@@ -71,7 +71,7 @@ ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "s
 LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "pc386-clocks.sdc", "fes_de25_pc386_standard.v",
                "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v", "fes_de25_hps_window_control.v",
                "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v", "generated/fes_de25_hps_window.vh",
-               "pc386_dma2_registers.sv")
+               "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv", "pc386_dma2_registers.sv")
 REVIEW_FILES = ("retimed_tension.py", "retimed_tension.tcl", "retimed_structure.tcl")
 SHARED_FILES = ("fes_computer_mailbox.v",)
 
@@ -262,22 +262,26 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir()
         swap = {}
+        by_name = {Path(path).name: path for path in sealer.MACHINE_SOURCES}
+        added = []
         for name, data in derived_files.items():
             (work / name).write_bytes(data)
-            swap["cores/fes-pc386/rtl/" + name] = str(work / name)
-        # A derived file that is not a DE10 source (pc386_dma2_registers.sv) is added to them.
-        added = tuple(str(work / name) for name in derived_files
-                      if "cores/fes-pc386/rtl/" + name not in sealer.MACHINE_SOURCES)
+            if name in by_name:
+                swap[by_name[name]] = str(work / name)
+            else:
+                added.append(str(work / name))
         if cpu is not None:
             # The 486DX: its derived CPU (written under fes_i386_cpu.sv's name) and the forks in place of
             # the integer core's files.
             (work / Path(dx.CPU_UPSTREAM).name).write_bytes(cpu)
             replaced = dx.cpu_sources(yosys_netlist.CPU_SOURCES, str(work / Path(dx.CPU_UPSTREAM).name))
             swap.update({old: new for old, new in zip(yosys_netlist.CPU_SOURCES, replaced) if old != new})
-        machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES) + added
+        drop = {"cores/fes-pc386/rtl/pc386_disk.sv"} if "pc386_de25_ata_paged.sv" in derived_files else set()
+        machine = tuple(swap.get(path, path) for path in sealer.MACHINE_SOURCES if path not in drop) + tuple(added)
         netlist = work / "pc386_system.v"
+        includes = (*sealer.INCLUDE_DIRS, "boards/de25nano/pc386/generated")
         program = yosys_netlist.program(yosys_netlist.SEAL, top=sealer.MACHINE_TOP, sources=machine,
-                                        includes=sealer.INCLUDE_DIRS, parameters=machine_parameters(model),
+                                        includes=includes, parameters=machine_parameters(model),
                                         netlist=netlist.as_posix())
         yosys_netlist.run(yosys.path, program, cwd=root, program_file=work / "machine.ys", log=work / "yosys.log")
         log = (work / "yosys.log").read_text(errors="replace")
@@ -301,8 +305,14 @@ def elaboration(sources, model=None):
     machine, derived["pc386_machine.sv"] = derive.retarget_machine(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"])
     system, derived["pc386_system.sv"] = derive.retarget_system(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
     at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
+    ata, derived["pc386_ata.sv"] = derive.retarget_ata(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ata.sv"])
+    rtc, derived["pc386_rtc.sv"] = derive.retarget_rtc(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_rtc.sv"])
+    storage, derived["fes_computer_storage.v"] = derive.retarget_storage(
+        sources[MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v"])
     files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
-             "pc386_dma2_registers.sv": sources[BOARD + "pc386/pc386_dma2_registers.sv"]}
+             "pc386_ata.sv": ata, "pc386_rtc.sv": rtc, "fes_computer_storage.v": storage,
+             "pc386_dma2_registers.sv": sources[BOARD + "pc386/pc386_dma2_registers.sv"],
+             "pc386_de25_ata_paged.sv": sources[BOARD + "pc386/pc386_de25_ata_paged.sv"]}
     cpu = None
     if model == DX_MODEL:
         i486dx = board.module(sources, BOARD + "pc386/i486dx/derive.py", "pc386_selected_i486dx")

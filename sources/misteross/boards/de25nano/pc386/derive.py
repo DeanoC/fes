@@ -42,7 +42,17 @@ PLANE_AFTER = (b"    // DE25: the board's fes_de25_session_display blends the la
                b"    wire bridge_read = 1'b0;\n"
                b"    wire bridge_waitrequest, bridge_readdatavalid;\n"
                b"\n")
-MACHINE = ((PLANE_START, PLANE_END, PLANE_SHA256, PLANE_AFTER),)
+MACHINE = (
+    (PLANE_START, PLANE_END, PLANE_SHA256, PLANE_AFTER),
+)
+MACHINE_PAGED = (
+    (b"    input wire [5:0] disk_spt,\n",
+     b"    input wire [5:0] disk_spt,\n    input wire [1:0] disk_translation,\n", 1),
+    (b"    output wire [23:0] disk_address,\n",
+     b"    output wire [33:0] disk_address,\n", 1),
+    (b"        .disk_heads(disk_heads), .disk_spt(disk_spt),\n",
+     b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation),\n", 1),
+)
 
 SYSTEM_WIRES_BEFORE = (b"    wire display_request, display_response_valid, display_response_error, display_quiesced;\n"
                        b"    wire [6:0] display_opcode;\n"
@@ -109,7 +119,8 @@ SYSTEM_STORAGE_START = b"    // The floppy drives A: and B: (fes.media.pc-floppy
 SYSTEM_STORAGE_END = (b"        .exec_reset(exec_reset), .execution_accepted(execution_accepted),\n"
                       b"        .disk_state")
 SYSTEM_STORAGE_SHA256 = "c83af7ac25b76ee8f26c56d328f87fa665256b555814dab0b33734bd6e718051"
-SYSTEM_STORAGE_AFTER = (b"    fes_computer_storage #(.ENABLE_ATA_DISK(1), .ENABLE_DATA(1), .ENABLE_WALL_CLOCK(1)) storage (\n"
+SYSTEM_STORAGE_AFTER = (b"    wire [1:0] disk_translation;\n"
+                        b"    fes_computer_storage #(.ENABLE_ATA_DISK(1), .ENABLE_DATA(1), .ENABLE_WALL_CLOCK(1)) storage (\n"
                         b"        .clk(clk), .request(storage_request), .opcode(storage_opcode), .index(storage_index),\n"
                         b"        .argument(storage_argument), .response_valid(storage_response_valid),\n"
                         b"        .response_error(storage_response_error), .response_data(storage_response_data),\n")
@@ -118,6 +129,14 @@ SYSTEM = ((SYSTEM_WIRES_BEFORE, b"", 1), (SYSTEM_PORTS_BEFORE, SYSTEM_PORTS_AFTE
           (SYSTEM_FLOPPY_CAPABILITY, b".ENABLE_WALL_CLOCK(1)\n", 1),
           (SYSTEM_FLOPPY_TYPES, b"    wire fdc_busy, fdc_fenced;\n", 1),
           (SYSTEM_FLOPPY_PORTS, SYSTEM_ATA_ONLY_PORTS, 1),
+          (b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_crc(disk_crc),\n",
+           b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation), .disk_crc(disk_crc),\n", 1),
+          (b"    wire [23:0] disk_address;\n",
+           b"    wire [33:0] disk_address;\n", 1),
+          (b"        .disk_heads(disk_heads), .disk_spt(disk_spt),\n",
+           b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation),\n", 1),
+          (b"    pc386_disk disk (\n",
+           b"    pc386_de25_ata_paged disk (\n", 1),
           (b"        ddr_hold <= drained && !verifying && !(|floppy_verify);\n",
            b"        ddr_hold <= drained && !verifying;\n", 1))
 
@@ -143,7 +162,116 @@ AT_DMA2_AFTER = (
     b"    );\n"
     b"    assign dma2_hold = 1'b0;\n"
     b"    assign dma2_valid = 1'b0;\n")
-AT_CORE = ((AT_DMA2_BEFORE, AT_DMA2_AFTER, 1),)
+AT_CORE = (
+    (AT_DMA2_BEFORE, AT_DMA2_AFTER, 1),
+    (b"    input wire [5:0] disk_spt,\n",
+     b"    input wire [5:0] disk_spt,\n    input wire [1:0] disk_translation,\n", 1),
+    (b"    output wire [23:0] disk_address,\n",
+     b"    output wire [33:0] disk_address,\n", 1),
+    (b"        .disk_heads({3'b000, disk_heads}), .disk_spt({2'b00, disk_spt}),\n",
+     b"        .disk_heads({3'b000, disk_heads}), .disk_spt({2'b00, disk_spt}), .disk_translation(disk_translation),\n", 1),
+)
+
+STORAGE_PAGED = (
+    (b'`include "fes_computer.vh"\n',
+     b'`include "fes_computer.vh"\n`include "fes_de25_ata_paged.vh"\n', 1),
+    (b"    output reg  [5:0]   disk_spt,\n",
+     b"    output reg  [5:0]   disk_spt,\n    output reg  [1:0]   disk_translation,\n", 1),
+    (b"    localparam [31:0] MAX_BYTES = `FES_COMPUTER_ATA_DISK_MAX_BYTES;\n",
+     b"    localparam [31:0] MAX_BYTES = `FES_DE25_ATA_PAGED_MAX_BYTES;\n", 1),
+    (b"    localparam [31:0] MAX_SECTORS = `FES_COMPUTER_ATA_DISK_MAX_SECTORS;\n",
+     b"    localparam [31:0] MAX_SECTORS = `FES_DE25_ATA_PAGED_MAX_SECTORS;\n", 1),
+    (b"    reg [15:0] staged_size_lo, staged_size_hi, staged_cylinders, staged_heads, staged_spt, staged_crc_lo;\n",
+     b"    reg [15:0] staged_size_lo, staged_size_hi, staged_cylinders, staged_heads, staged_spt, staged_crc_lo;\n"
+     b"    reg [1:0] staged_translation;\n", 1),
+    (b"        disk_state = EMPTY; disk_sectors = 32'd0; disk_cylinders = 16'd0; disk_heads = 5'd0; disk_spt = 6'd0;\n",
+     b"        disk_state = EMPTY; disk_sectors = 32'd0; disk_cylinders = 16'd0; disk_heads = 5'd0; disk_spt = 6'd0;\n"
+     b"        disk_translation = 2'd0; staged_translation = 2'd0;\n", 1),
+    (b"                disk_sectors <= 32'd0; disk_cylinders <= 16'd0; disk_heads <= 5'd0; disk_spt <= 6'd0;\n",
+     b"                disk_sectors <= 32'd0; disk_cylinders <= 16'd0; disk_heads <= 5'd0; disk_spt <= 6'd0;\n"
+     b"                disk_translation <= 2'd0;\n", 1),
+    (b"                                    disk_sectors <= 32'd0; disk_cylinders <= 16'd0; disk_heads <= 5'd0;\n"
+     b"                                    disk_spt <= 6'd0;\n",
+     b"                                    disk_sectors <= 32'd0; disk_cylinders <= 16'd0; disk_heads <= 5'd0;\n"
+     b"                                    disk_spt <= 6'd0; disk_translation <= 2'd0;\n", 1),
+    (b"                                    disk_heads <= staged_heads[4:0];\n"
+     b"                                    disk_spt <= staged_spt[5:0];\n",
+     b"                                    disk_heads <= staged_heads[4:0];\n"
+     b"                                    disk_spt <= staged_spt[5:0];\n"
+     b"                                    disk_translation <= staged_translation;\n", 1),
+    (b"                                // Word 7, reserved; Commit takes all eight.\n"
+     b"                                if (argument != 16'd0) reply(1'b1, E_ARGUMENT);\n"
+     b"                                else begin staged_count <= 4'd8; reply(1'b0, 16'd0); end\n",
+     b"                                // Word 7 bits 1:0 carry CMOS 39h BIOS translation (fes.fabric.de25-ata-paged).\n"
+     b"                                if (argument[15:2] != 14'd0) reply(1'b1, E_ARGUMENT);\n"
+     b"                                else begin staged_translation <= argument[1:0]; staged_count <= 4'd8; reply(1'b0, 16'd0); end\n", 1),
+)
+
+ATA_DIRTY_BEFORE = (
+    b"    // Dirty map: a sector store marks its chunk in two clocks, ahead of dirty_index.\n"
+    b"    reg mark_read, mark_write;\n"
+    b"    reg clearing = 1'b1;                 // from configuration, and after dirty_clear\n"
+    b"    reg host_read;                       // last clock's map read was dirty_index's, with no write\n"
+    b"    reg [6:0] mark_index;\n"
+    b"    reg [6:0] clear_index = 7'd0;\n"
+    b"    reg [3:0] mark_bit;\n"
+    b"    wire [15:0] dirty_read;\n"
+    b"    wire dirty_write = clearing || mark_write;\n"
+    b"    assign dirty_clearing = clearing;\n"
+    b"    assign writer_busy = queued != 2'b00 || store_state != ENGINE_IDLE || mark_read || mark_write;\n"
+    b"    assign fenced = frozen && !writer_busy && !(phase == WRITE && drq);\n"
+    b"    assign written = mark_write;\n"
+    b"    pc386_ram #(.WIDTH(16), .DEPTH(128)) dirty (\n"
+    b"        .clk(clk), .write(dirty_write), .waddress(clearing ? clear_index : mark_index),\n"
+    b"        .wdata(clearing ? 16'h0000 : dirty_read | (16'h0001 << mark_bit)), .wbyteenable(1'b1),\n"
+    b"        .read(1'b1), .raddress(mark_read ? mark_index : dirty_index), .rdata(dirty_read)\n"
+    b"    );\n"
+)
+ATA_DIRTY_AFTER = (
+    b"    // DE25 demand-paged ATA: the runtime tracks dirty 64 KiB chunks in software.\n"
+    b"    reg sector_written;\n"
+    b"    assign dirty_clearing = 1'b0;\n"
+    b"    assign writer_busy = queued != 2'b00 || store_state != ENGINE_IDLE || sector_written;\n"
+    b"    assign fenced = frozen && !writer_busy && !(phase == WRITE && drq);\n"
+    b"    assign written = sector_written;\n"
+)
+ATA_DIRTY_TICK_BEFORE = (
+    b"        host_read <= !mark_read && !dirty_write;\n"
+    b"        if (clearing) dirty_word <= 16'h0000;\n"
+    b"        else if (host_read) dirty_word <= dirty_read;\n"
+    b"        if (clearing) begin\n"
+    b"            clear_index <= clear_index + 1'b1;\n"
+    b"            if (clear_index == 7'd127) clearing <= 0;\n"
+    b"        end\n"
+    b"        if (dirty_clear) begin clearing <= 1; clear_index <= 0; end\n"
+)
+ATA_DIRTY_TICK_AFTER = b"        dirty_word <= 16'h0000;\n"
+ATA_PAGED = (
+    (b"    output reg [23:0] disk_address,\n",
+     b"    output reg [33:0] disk_address,\n", 1),
+    (ATA_DIRTY_BEFORE, ATA_DIRTY_AFTER, 1),
+    (ATA_DIRTY_TICK_BEFORE, ATA_DIRTY_TICK_AFTER, 1),
+    (b"            mark_read <= 0; mark_write <= 0; mark_index <= 0; mark_bit <= 0;\n",
+     b"            sector_written <= 0;\n", 1),
+    (b"            mark_write <= mark_read;\n"
+     b"            mark_read <= 0;\n",
+     b"            sector_written <= 0;\n", 1),
+    (b"                    disk_address <= {fetch_lba[17:0], fetch_word};\n",
+     b"                    disk_address <= {fetch_lba, fetch_word};\n", 1),
+    (b"                    disk_address <= {store_lba[17:0], store_word};\n",
+     b"                    disk_address <= {store_lba, store_word};\n", 1),
+    (b"                        mark_read <= 1; mark_index <= store_lba[17:11]; mark_bit <= store_lba[10:7];\n",
+     b"                        sector_written <= 1;\n", 1),
+    (b"    wire unused = ^{features, word, wdata[15:8], sectors[31:28], left[8], guest_lba};\n",
+     b"    wire unused = ^{features, word, wdata[15:8], sectors[31:28], left[8], guest_lba, dirty_index, dirty_clear};\n", 1),
+)
+
+RTC_PAGED = (
+    (b"    input wire [7:0] disk_heads, disk_spt,\n",
+     b"    input wire [7:0] disk_heads, disk_spt,\n    input wire [1:0] disk_translation,\n", 1),
+    (b"            7'd24: begin config_address = 8'h39; config_value = 8'h00; end          // ATA translation: none\n",
+     b"            7'd24: begin config_address = 8'h39; config_value = disk_present ? {6'd0, disk_translation} : 8'h00; end\n", 1),
+)
 
 
 def sha(data):
@@ -155,7 +283,7 @@ def _record(source, result, changes):
 
 
 def retarget_machine(source):
-    """pc386_machine without its display plane."""
+    """pc386_machine without its display plane, with 28-bit paged ATA disk ports."""
     result, changes = source, []
     for start, end, pinned, after in MACHINE:
         if result.count(start) != 1 or result.count(end) != 1:
@@ -166,6 +294,11 @@ def retarget_machine(source):
             raise ValueError("pc386 machine plane block changed")
         result = result[:first] + after + result[last:]
         changes.append({"removed_sha256": pinned, "removed_bytes": len(removed), "after": after.decode()})
+    for before, after, count in MACHINE_PAGED:
+        if result.count(before) != count:
+            raise ValueError("pc386 machine paged ATA anchor changed")
+        result = result.replace(before, after)
+        changes.append({"before": before.decode(), "after": after.decode(), "count": count})
     return result, _record(source, result, changes)
 
 
@@ -191,14 +324,40 @@ def retarget_system(source):
 
 
 def retarget_at_core(source):
-    """pc386_at_core with DMA controller 2 as its register file only."""
+    """pc386_at_core with DMA controller 2 as its register file only and paged ATA wiring."""
     result = source
-    for before, after, count in AT_CORE:
+    for idx, (before, after, count) in enumerate(AT_CORE):
         if result.count(before) != count:
-            raise ValueError("pc386 AT core DMA controller 2 instance changed")
+            msg = "pc386 AT core DMA controller 2 instance changed" if idx == 0 else "pc386 AT core paged ATA anchor changed"
+            raise ValueError(msg)
         result = result.replace(before, after)
     return result, _record(source, result, [{"before": b.decode(), "after": a.decode(), "count": n}
                                             for b, a, n in AT_CORE])
+
+
+def _apply_replacements(source, replacements, label):
+    result = source
+    for before, after, count in replacements:
+        if result.count(before) != count:
+            raise ValueError(f"{label} anchor changed: {before!r}")
+        result = result.replace(before, after)
+    return result, _record(source, result, [{"before": b.decode(), "after": a.decode(), "count": n}
+                                            for b, a, n in replacements])
+
+
+def retarget_storage(source):
+    """fes_computer_storage for DE25 demand-paged ATA (up to 2 GiB and CMOS 39h translation)."""
+    return _apply_replacements(source, STORAGE_PAGED, "DE25 pc386 storage")
+
+
+def retarget_ata(source):
+    """pc386_ata with full 28-bit LBA disk_address and no 128 MiB dirty-map M10K."""
+    return _apply_replacements(source, ATA_PAGED, "DE25 pc386 ATA")
+
+
+def retarget_rtc(source):
+    """pc386_rtc writing CMOS 39h from committed ATA translation mode."""
+    return _apply_replacements(source, RTC_PAGED, "DE25 pc386 RTC")
 
 
 def retarget_window_guard(source):

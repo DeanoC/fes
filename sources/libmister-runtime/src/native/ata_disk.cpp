@@ -14,8 +14,11 @@
 namespace mister { namespace native { namespace {
 const std::string kLayout = "fes.ata-disk.delta";
 constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
-// 174 + 36 entries for every chunk of the largest image.
-constexpr std::size_t kMaximumManifestBytes = 174 + 36 * std::size_t(generated::FesComputerAtaDiskMaxChunks);
+// 174 + 36 entries for every chunk of a base image bounded by max_bytes.
+std::size_t MaximumManifestBytes(std::uint32_t max_bytes)
+{
+    return 174 + 36 * std::size_t(AtaDiskChunkCount(max_bytes));
+}
 Error Bad(const char* text) { return {ErrorCode::corrupt_data, text, "media_data"}; }
 Error Incompatible(const char* text) { return {ErrorCode::incompatible_data, text, "media_data"}; }
 Error Io(const char* text) { return {ErrorCode::save_failed, text, "media_data"}; }
@@ -120,14 +123,15 @@ bool ChunkName(const std::string& name) {
 } // namespace
 
 AtaBaseImage::~AtaBaseImage() { close(fd_); }
-Error AtaBaseImage::Open(const std::string& path, std::uint32_t size, std::unique_ptr<AtaBaseImage>* output)
+Error AtaBaseImage::Open(const std::string& path, std::uint32_t size, std::unique_ptr<AtaBaseImage>* output,
+    std::uint32_t max_bytes)
 {
-    if (!output || path.empty() || path[0] != '/' || !ValidAtaDiskSize(size))
+    if (!output || path.empty() || path[0] != '/' || !ValidAtaDiskSize(size, max_bytes))
         return {ErrorCode::invalid_request, "invalid ATA disk image path or size", "admission"};
     FD file(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
     if (file.value < 0) return {ErrorCode::invalid_request, "cannot open the ATA disk image", "admission"};
     struct stat st {};
-    if (fstat(file.value, &st) != 0 || !S_ISREG(st.st_mode) || std::uint64_t(st.st_size) != size)
+    if (fstat(file.value, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || std::uint64_t(st.st_size) != size)
         return {ErrorCode::invalid_request, "ATA disk image size differs from the request", "admission"};
     output->reset(new AtaBaseImage(file.value));
     file.value = -1;
@@ -144,9 +148,9 @@ Error AtaBaseImage::Read(std::uint64_t offset, unsigned char* bytes, std::size_t
     }
     return {};
 }
-Error EncodeAtaDelta(const AtaDiskDelta& delta, std::vector<unsigned char>* output)
+Error EncodeAtaDelta(const AtaDiskDelta& delta, std::vector<unsigned char>* output, std::uint32_t max_bytes)
 {
-    if (!output || !ValidMediaDataIdentity(delta.identity) || !ValidAtaDiskSize(delta.base_size))
+    if (!output || !ValidMediaDataIdentity(delta.identity) || !ValidAtaDiskSize(delta.base_size, max_bytes))
         return Bad("invalid ATA disk delta identity or size");
     std::int64_t previous = -1;
     for (const auto& chunk : delta.chunks)
@@ -178,17 +182,19 @@ Error EncodeAtaDelta(const AtaDiskDelta& delta, std::vector<unsigned char>* outp
     return {};
 }
 Error DecodeAtaDelta(const std::vector<unsigned char>& bytes, const MediaDataIdentity& identity,
-    std::uint32_t base_size, AtaDiskDelta* output)
+    std::uint32_t base_size, AtaDiskDelta* output, std::uint32_t max_bytes)
 {
-    if (!output || !ValidMediaDataIdentity(identity) || !ValidAtaDiskSize(base_size))
+    if (!output || !ValidMediaDataIdentity(identity) || !ValidAtaDiskSize(base_size, max_bytes))
         return Bad("invalid ATA disk delta identity or size");
-    if (bytes.size() < 174 || bytes.size() > kMaximumManifestBytes || std::memcmp(bytes.data(), "FESDELT1", 8) != 0)
+    const std::size_t max_manifest = MaximumManifestBytes(max_bytes);
+    const std::uint32_t max_chunks = AtaDiskChunkCount(max_bytes);
+    if (bytes.size() < 174 || bytes.size() > max_manifest || std::memcmp(bytes.data(), "FESDELT1", 8) != 0)
         return Bad("invalid ATA disk delta envelope");
     auto checksum = Hash(bytes.data(), bytes.size() - 32);
     if (!std::equal(checksum.begin(), checksum.end(), bytes.end() - 32))
         return Bad("ATA disk delta checksum mismatch");
     const std::uint32_t count = Get32(bytes, 120);
-    if (count > generated::FesComputerAtaDiskMaxChunks)
+    if (count > max_chunks)
         return Bad("invalid ATA disk delta chunk count");
     const std::size_t chunk_count = static_cast<std::size_t>(count);
     if (bytes.size() != 174 + 36 * chunk_count || Get16(bytes, 110) != kLayout.size() ||
@@ -233,23 +239,23 @@ AtaDiskDelta MergeAtaDelta(const AtaDiskDelta& existing, const std::vector<AtaDe
     return merged;
 }
 
-AtaDeltaFile::AtaDeltaFile(int directory, MediaDataIdentity identity, std::uint32_t base_size)
-    : directory_(directory), identity_(std::move(identity)), base_size_(base_size) {}
+AtaDeltaFile::AtaDeltaFile(int directory, MediaDataIdentity identity, std::uint32_t base_size, std::uint32_t max_bytes)
+    : directory_(directory), identity_(std::move(identity)), base_size_(base_size), max_bytes_(max_bytes) {}
 AtaDeltaFile::~AtaDeltaFile() { close(directory_); }
 Error AtaDeltaFile::Open(const std::string& root, const MediaDataIdentity& identity, std::uint32_t base_size,
-    std::unique_ptr<AtaDeltaFile>* output)
+    std::unique_ptr<AtaDeltaFile>* output, std::uint32_t max_bytes)
 {
-    if (!output || !ValidAtaDiskSize(base_size)) return Bad("invalid ATA disk delta identity or size");
+    if (!output || !ValidAtaDiskSize(base_size, max_bytes)) return Bad("invalid ATA disk delta identity or size");
     int directory = -1;
     const Error error = OpenMediaDataNamespace(root, identity, &directory);
-    if (error.ok()) output->reset(new AtaDeltaFile(directory, identity, base_size));
+    if (error.ok()) output->reset(new AtaDeltaFile(directory, identity, base_size, max_bytes));
     return error;
 }
 Error AtaDeltaFile::ReadLocked(AtaDiskDelta* output) const
 {
     std::vector<unsigned char> bytes;
     bool missing = false;
-    Error error = ReadFile(directory_, "record.bin", kMaximumManifestBytes, &bytes, &missing);
+    Error error = ReadFile(directory_, "record.bin", MaximumManifestBytes(max_bytes_), &bytes, &missing);
     if (!error.ok()) return error;
     if (missing) {
         AtaDiskDelta empty;
@@ -258,7 +264,7 @@ Error AtaDeltaFile::ReadLocked(AtaDiskDelta* output) const
         *output = std::move(empty);
         return {};
     }
-    return DecodeAtaDelta(bytes, identity_, base_size_, output);
+    return DecodeAtaDelta(bytes, identity_, base_size_, output, max_bytes_);
 }
 Error AtaDeltaFile::Read(AtaDiskDelta* output) const
 {
@@ -340,7 +346,7 @@ Error AtaDeltaFile::Publish(const AtaDiskDelta& delta, const std::string& revisi
         delta.base_size != base_size_)
         return Incompatible("ATA disk delta identity mismatch");
     std::vector<unsigned char> bytes;
-    Error error = EncodeAtaDelta(delta, &bytes);
+    Error error = EncodeAtaDelta(delta, &bytes, max_bytes_);
     if (!error.ok()) return error;
     Lock lock(directory_, LOCK_EX);
     if (!lock.ok()) return Io("cannot lock media-data namespace");
@@ -369,7 +375,7 @@ Error AtaDeltaFile::Publish(const AtaDiskDelta& delta, const std::string& revisi
     if (!error.ok()) return error;
     if (fsync(directory_) != 0) return Io("media-data published; durability is uncertain; retry required");
     AtaDiskDelta published;
-    error = DecodeAtaDelta(bytes, identity_, base_size_, &published);
+    error = DecodeAtaDelta(bytes, identity_, base_size_, &published, max_bytes_);
     if (error.ok()) error = CollectLocked(published);
     if (error.ok() && output) *output = std::move(published);
     return error;

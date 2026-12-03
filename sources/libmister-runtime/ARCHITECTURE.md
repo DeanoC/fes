@@ -38,7 +38,7 @@ flowchart TD
 | Area | Primary files (`src/native/`) | Responsibility |
 | --- | --- | --- |
 | Lifecycle & admission | `hardware.cpp`, `core_package.cpp`, `core_composition.cpp`, `menu_admission.hpp` | Format-2/3/4/5 package verification, static/ROM/part composition, `.fes_menu_interfaces` export, and serialized load/stop/recovery. |
-| Shared GP & media drivers | `fes_gp.cpp`, `core_driver.cpp`, `input.cpp`, `media_data.cpp`, `ata_disk.cpp`, `core_data.cpp` | `fes.computer` / `fes.application` / `fes.simple-*` mailbox transport, HID/controller matrix, tape/disk/ATA media, and persistence. |
+| Shared GP & media drivers | `fes_gp.cpp`, `core_driver.cpp`, `input.cpp`, `media_data.cpp`, `ata_disk.cpp`, `de25_ata_paged.cpp`, `core_data.cpp` | `fes.computer` / `fes.application` / `fes.simple-*` mailbox transport, HID/controller matrix, tape/disk/ATA media (including DE25 demand-paged ATA), and persistence. |
 | Display & video | `menu_display.cpp`, `video.cpp`, `video_recipe.cpp`, `adv7513.hpp`, `menu_underflow.hpp` | Idle MENU scanout, in-session display planes, video recipes, and DE10 ADV7513 control. |
 | DE25-Nano adapters | `de25_computer.cpp`, `de25_core_driver.cpp`, `de25_core_contract.hpp`, `de25_hps_window.cpp`, `de25_pr_control.cpp` | Resource-relative Avalon MMIO (`0x20010300`), per-core DE25 contracts, kernel-owned HPS DDR window (`WINDOW_REVOKE`), and PR diagnostics. |
 | Generated contracts | `generated/` | C++14 headers generated from `sources/mister-packages/` via `make generate`. |
@@ -980,11 +980,18 @@ takes the kit's local time from the hardware clock while held, after the
 record restore and before Start; an unsynced kit clock (before 2026) sends the
 record's last valid clock or noon on 2026-01-01. A `fes.pc386.machine` launch with
 `fes.memory.hps-ddr` zeroes guest RAM and VRAM in the window before the record
-restore. `fes.media.ata-disk` 1.0 is written into
+restore. `fes.media.ata-disk` 1.0 on DE10 is written into
 the DDR window through short fes-window grants (`DiskWindow`) from the staged
 base image and the game's `fes.ata-disk.delta` chunks, committed with the CRC
 the core recomputes, and saved at Stop as content-addressed dirty chunks under
-a merged manifest. Host coverage only.
+a merged manifest. On DE25 cores that also declare `fes.fabric.de25-ata-paged`
+1.0, `De25PagedAtaServer` maps the 8 KiB shared control and sector region at
+window offset `0x08000000` and serves single-sector READ/WRITE RPCs on demand
+against the staged base image (up to 2 GiB) and an in-memory 64 KiB
+copy-on-write chunk overlay, passing optional BIOS CMOS `39h` translation mode
+in `DiskCommit` word 7; at Stop, Freeze drains any in-flight write RPC before
+dirty chunks are flushed and published, and execution hold stops the server and
+revokes its 8 KiB range before releasing the HPS DDR window. Host coverage only.
 
 Compatibility admission requires `fes.persistence.words` to pair with exactly
 one registered layout before programming, including volatile developer loads

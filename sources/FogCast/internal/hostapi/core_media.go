@@ -53,8 +53,8 @@ func registerHardDiskMedia(mux *http.ServeMux, service Service) {
 	}
 	mux.HandleFunc("POST /api/v1/core-media/hard-disk", withService(func(w http.ResponseWriter, r *http.Request, s hardDiskMediaService) {
 		types := r.Header.Values("Content-Type")
-		if len(types) != 1 || types[0] != "application/octet-stream" || len(r.TransferEncoding) != 0 || !protocol.AdmitAtaDiskSize(r.ContentLength) {
-			writeError(w, 400, "BAD_REQUEST", "hard-disk import requires a raw image of 1 to 128 MiB in whole 512-byte sectors")
+		if len(types) != 1 || types[0] != "application/octet-stream" || len(r.TransferEncoding) != 0 || !protocol.AdmitHardDiskImportSize(r.ContentLength) {
+			writeError(w, 400, "BAD_REQUEST", "hard-disk import requires a raw image of 1 to 2048 MiB in whole 512-byte sectors")
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, catalog.MaxHardDiskMediaBytes)

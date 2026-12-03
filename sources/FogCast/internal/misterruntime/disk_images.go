@@ -233,8 +233,10 @@ func (r *Runtime) resolveStagedFloppies(machine *protocol.LibraryMachineBinding)
 	return requests, nil
 }
 
-// resolveStagedDisk fills a launch binding's disk size from its staged file.
-func (r *Runtime) resolveStagedDisk(machine *protocol.LibraryMachineBinding) (*ataDiskRequest, *protocol.APIError) {
+// resolveStagedDisk fills a launch binding's disk size from its staged file
+// and validates it against the package's exact ATA disk ceiling (128 MiB on
+// DE10, 2 GiB on DE25 paged ATA).
+func (r *Runtime) resolveStagedDisk(machine *protocol.LibraryMachineBinding, maxBytes int64) (*ataDiskRequest, *protocol.APIError) {
 	if machine == nil || machine.Disk == nil {
 		return nil, nil
 	}
@@ -243,10 +245,11 @@ func (r *Runtime) resolveStagedDisk(machine *protocol.LibraryMachineBinding) (*a
 		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "hard-disk image is not staged on the kit", Phase: "admission"}
 	}
 	machine.Disk.Size = size
-	if !machine.Disk.Valid() {
-		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: protocol.HardDiskRequestError().Message, Phase: "admission"}
+	if !machine.Disk.ValidFor(maxBytes) {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: protocol.HardDiskRequestErrorFor(maxBytes).Message, Phase: "admission"}
 	}
 	g := machine.Disk.Geometry
 	return &ataDiskRequest{Path: r.diskImagePath(machine.Disk.SHA256), Size: size, BaseMediaID: machine.Disk.SHA256,
-		DataRoot: MediaDataRoot, Cylinders: g.Cylinders, Heads: g.Heads, SectorsPerTrack: g.SectorsPerTrack}, nil
+		DataRoot: MediaDataRoot, Cylinders: g.Cylinders, Heads: g.Heads, SectorsPerTrack: g.SectorsPerTrack,
+		Translation: g.Translation}, nil
 }

@@ -34,7 +34,7 @@ func diskReadFixture(t *testing.T, root string) {
 		"min.img":       protocol.AtaDiskMinBytes,
 		"extended.img":  storage.MaxFileBytes + protocol.AtaDiskSectorBytes,
 		"max.img":       protocol.AtaDiskMaxBytes,
-		"over.img":      protocol.AtaDiskMaxBytes + protocol.AtaDiskSectorBytes,
+		"over.img":      protocol.AtaDiskPagedMaxBytes + protocol.AtaDiskSectorBytes,
 		"too-small.img": protocol.AtaDiskMinBytes - protocol.AtaDiskSectorBytes,
 		"unaligned.img": protocol.AtaDiskMinBytes + 1,
 	} {

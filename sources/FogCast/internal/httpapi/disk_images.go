@@ -34,7 +34,7 @@ func registerDiskImageRoutes(mux *http.ServeMux, token string, controller Develo
 			var apiErr *protocol.APIError
 			if upload {
 				if !exactContentType(r, "application/octet-stream") || !protocol.AdmitStagedDiskImageSize(r.ContentLength) {
-					writeBadRequest(w, r, "disk image upload requires a raw image of 1 to 128 MiB in whole sectors")
+					writeBadRequest(w, r, "disk image upload requires a raw image of 1 to 2048 MiB in whole sectors")
 					return
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, r.ContentLength)
