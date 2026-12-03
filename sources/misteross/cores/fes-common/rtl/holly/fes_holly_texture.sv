@@ -28,7 +28,7 @@ module fes_holly_texture (
         PRODUCTS, PARTIAL_SUM, SUM, DIVIDE_LOAD
     } perspective_state_t;
     typedef enum logic [2:0] {
-        WAIT_UV, FETCH, FILTER_PRODUCTS, FILTER_SUM, MODULATE, SHADE, OUTPUT_COLOR
+        WAIT_UV, FETCH, FILTER_PRODUCTS, FILTER_SUM, MODULATE, SHADE, OUTPUT_COLOR, ROW_SUM
     } sample_state_t;
     perspective_state_t perspective_state;
     sample_state_t sample_state;
@@ -63,9 +63,10 @@ module fes_holly_texture (
     logic [22:1] word_address;
     logic [15:0] texel;
     logic [31:0] expanded_texel;
-    logic [31:0] taps [4], filtered;
+    logic [31:0] left_texel, filtered;
     logic [31:0] row0, row1, filter_a, filter_b, face;
-    logic [1:0] filter_pass;
+    logic first_row_pending;
+    wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid && response_tap[0];
     logic [5:0] fraction, inverse_fraction;
     logic [9:0] major_coordinate;
     logic [7:0] filtered_lane [4];
@@ -239,11 +240,13 @@ module fes_holly_texture (
         endcase
     end
 
-    assign filter_a = filter_pass == 2 ? row0 : taps[{filter_pass[0], 1'b0}];
-    assign filter_b = filter_pass == 2 ? row1 : taps[{filter_pass[0], 1'b1}];
+    // Form each horizontal pair as its right texel arrives. The same DSPs
+    // interpolate vertically once both rounded row colors are available.
+    assign filter_a = sample_state == FETCH ? left_texel : row0;
+    assign filter_b = sample_state == FETCH ? expanded_texel : row1;
     assign inverse_fraction = 6'd32 - fraction;
     assign major_coordinate = width_log > height_log ? wrapped_u : wrapped_v;
-    assign fraction = {1'b0, filter_pass == 2 ? fraction_v : fraction_u};
+    assign fraction = {1'b0, sample_state == FETCH ? fraction_u : fraction_v};
     for (genvar i = 0; i < 4; ++i) begin : channels
         logic [13:0] filter_sum_with_fraction;
         logic [8:0] channel_a, channel_b;
@@ -258,7 +261,7 @@ module fes_holly_texture (
             assign shaded = shade_product[i][16:8];
         end
         always_ff @(posedge clk) begin
-            if (sample_state == FILTER_PRODUCTS) begin
+            if (horizontal_pair || sample_state == FILTER_PRODUCTS) begin
                 filter_product_a[i] <= filter_a[8*i+:8] * inverse_fraction;
                 filter_product_b[i] <= filter_b[8*i+:8] * fraction;
             end
@@ -368,6 +371,9 @@ module fes_holly_texture (
     end
 
     always_ff @(posedge clk) begin
+        first_row_pending <= !reset && horizontal_pair && !response_tap[1];
+        if (first_row_pending)
+            for (int i = 0; i < 4; ++i) row0[8*i+:8] <= filtered_lane[i];
         if (reset) begin
             sample_state <= WAIT_UV;
         end else begin
@@ -381,27 +387,23 @@ module fes_holly_texture (
                     sample_state <= FETCH;
                 end
                 FETCH: if (texel_valid) begin
-                    taps[response_tap] <= expanded_texel;
+                    if (!response_tap[0]) left_texel <= expanded_texel;
                     response_tap <= response_tap + 1'b1;
-                    filter_pass <= 0;
                     if (!bilinear) begin
                         filtered <= expanded_texel;
                         sample_state <= MODULATE;
                     end else if (&response_tap) begin
-                        sample_state <= FILTER_PRODUCTS;
+                        sample_state <= ROW_SUM;
                     end
+                end
+                ROW_SUM: begin
+                    for (int i = 0; i < 4; ++i) row1[8*i+:8] <= filtered_lane[i];
+                    sample_state <= FILTER_PRODUCTS;
                 end
                 FILTER_PRODUCTS: sample_state <= FILTER_SUM;
                 FILTER_SUM: begin
-                    for (int i = 0; i < 4; ++i) begin
-                        case (filter_pass)
-                            0: row0[8*i+:8] <= filtered_lane[i];
-                            1: row1[8*i+:8] <= filtered_lane[i];
-                            default: filtered[8*i+:8] <= filtered_lane[i];
-                        endcase
-                    end
-                    filter_pass <= filter_pass + 1'b1;
-                    sample_state <= filter_pass == 2 ? MODULATE : FILTER_PRODUCTS;
+                    for (int i = 0; i < 4; ++i) filtered[8*i+:8] <= filtered_lane[i];
+                    sample_state <= MODULATE;
                 end
                 MODULATE: sample_state <= SHADE;
                 SHADE: sample_state <= OUTPUT_COLOR;
