@@ -275,7 +275,9 @@ bundle active, the agent ready and the lease free. The restore is verified by
 boot ID to the same target and to the baseline image, and by the HDMI MENU
 check. The baseline record's `boot_id` and state hash are then moved to the new
 boot; the previous record is kept beside it as `before-b1-image-gate-*`.
-After the G3 cold reset the private host can lag the kernel's boot ID, so the
+Before the restore check, the kit must settle on the baseline image and
+bundle and stay on the same boot with nothing staged for 90 s, so a failed step
+cannot leave an accepted activation that reboots after release. After the G3 cold reset the private host can lag the kernel's boot ID, so the
 restore snapshot waits up to 180 s for the two to agree.
 `gate-receipt.json` in the evidence directory records each step and its
 timings. A failed restore leaves the ledger `RESTORE_INCOMPLETE` and the claim

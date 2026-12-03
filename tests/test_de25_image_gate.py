@@ -182,5 +182,35 @@ class WatchdogEvidenceTests(unittest.TestCase):
         self.assertFalse(gate_module.watchdog_reset_after_trial({'text': activation}))
 
 
+class QuiesceTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        patcher = mock.patch.object(gate_module.time, 'sleep', lambda _: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def gate(self, replies, quiet):
+        gate = FakeGate(self.directory.name, replies)
+        gate.image_a = A
+        settled = iter(replies)
+        gate.settle = lambda label, image, started: (next(settled)['update'], 0)
+        gate.appliance = lambda: quiet
+        return gate
+
+    def test_quiet_baseline_passes(self):
+        update = reply()['update']
+        gate = self.gate([reply()], dict(update))
+        self.assertEqual(gate.quiesce()['image_sha256'], A)
+
+    def test_staged_or_rebooted_transition_fails(self):
+        update = reply()['update']
+        for change in ({'pending': B}, {'boot_id': 'later'}, {'trial': True, 'image_sha256': B}):
+            with self.subTest(change=change):
+                gate = self.gate([reply()], dict(update, **change))
+                with self.assertRaisesRegex(gate_module.GateError, 'quiescent'):
+                    gate.quiesce()
+
+
 if __name__ == '__main__':
     unittest.main()

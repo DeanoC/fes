@@ -59,6 +59,10 @@ FALLBACK_SECONDS = 900
 # After the G3 cold reset the private host can still report the trial boot
 # for a while; the restore snapshot waits for it to follow the kernel.
 HOST_SYNC_SECONDS = 180
+# A failed step can leave an accepted activation that has not rebooted yet.
+# Before the restore is verified the kit must stay on the baseline, with
+# nothing staged, for this long.
+QUIET_SECONDS = 90
 
 
 def load_module(path, name):
@@ -479,7 +483,20 @@ class Gate:
                 self.log(f'{name}: host has not followed the kernel boot yet; retrying')
                 time.sleep(5)
 
+    def quiesce(self):
+        """Wait for the baseline image and bundle, then prove no transition is still staged."""
+        status, _ = self.settle('restore', self.image_a, time.monotonic())
+        time.sleep(QUIET_SECONDS)
+        again = self.appliance()
+        if (again.get('boot_id') != status.get('boot_id') or again.get('image_sha256') != self.image_a
+                or again.get('good') != self.image_a or again.get('trial') or again.get('pending')
+                or again.get('corrupt')):
+            self.save('restore-quiesce.json', {'settled': status, 'after_quiet': again})
+            raise GateError('kit did not stay quiescent on the baseline image before the restore check')
+        return again
+
     def restore(self):
+        self.quiesce()
         after = self.synced_snapshot('baseline-after.json')
         gate_receipt = {'schema': 1, 'serial': SERIAL, 'command': 'de25-image-gate', 'target_id': TARGET_ID,
                         'before_boot_id': self.before['boot_id'], 'after_boot_id': after['boot_id'],
