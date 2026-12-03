@@ -70,7 +70,9 @@ module fes_holly_texture_cache (
         // bus. The same-cycle comparisons still reject stale hits. Also
         // treat the pending group as empty until its clear is committed.
         always_ff @(posedge clk) begin
-            pending_valid[n] <= !reset && write_valid && enabled;
+            // A same-edge fill of a sibling installs a fresh mask that
+            // already excludes the write. Keep that newly fetched line.
+            pending_valid[n] <= !reset && write_valid && enabled && !(fill && group_matches[n]);
             if (write_valid)
                 pending_groups[n] <= written_groups[n];
         end
