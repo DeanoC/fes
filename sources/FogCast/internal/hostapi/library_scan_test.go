@@ -14,7 +14,7 @@ import (
 )
 
 type libraryScanFakeService struct {
-	fakeService
+	launcherService
 	startStatus fogcast.LibraryScanStatus
 	startErr    error
 	curStatus   fogcast.LibraryScanStatus
