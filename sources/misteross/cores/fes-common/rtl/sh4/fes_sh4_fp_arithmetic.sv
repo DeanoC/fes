@@ -46,6 +46,7 @@ module fes_sh4_fp_arithmetic (
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
     logic mac_product_sign, mac_product_first, mac_tiny_exponent;
+    logic mac_large_product, mac_large_addend, mac_small_product, mac_small_addend, mac_min_exponent;
     logic mac_sig_upper_greater, mac_sig_upper_equal, mac_sig_lower_ge;
     logic signed [12:0] mac_exponent, mac_delta;
     logic [55:0] mac_significand, addend_significand;
@@ -62,8 +63,8 @@ module fes_sh4_fp_arithmetic (
     logic normalize_more;
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
-    logic [55:0] aligned_sig, round_sig;
-    logic aligned_round, pack_discarded;
+    logic [55:0] aligned_sig, direct_round_sig, round_sig;
+    logic aligned_round, direct_round, pack_discarded;
     logic [53:0] product_a, product_b;
     (* multstyle = "dsp" *) logic [35:0] partial [0:2][0:2];
     logic [36:0] diagonal_1, diagonal_2_first, diagonal_3;
@@ -192,7 +193,7 @@ module fes_sh4_fp_arithmetic (
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
 
-    assign round_sig = aligned_round ? aligned_sig : norm_sig;
+    assign round_sig = aligned_round ? aligned_sig : direct_round ? direct_round_sig : norm_sig;
     assign guard_bit = result_wide ? round_sig[2] : round_sig[31];
     assign rest = result_wide ? |round_sig[1:0] : |round_sig[30:0];
     assign discarded = guard_bit || rest;
@@ -211,6 +212,14 @@ module fes_sh4_fp_arithmetic (
     always_ff @(posedge clk) begin
         aligned_sig <= fine_shifted;
         aligned_round <= state == ALIGN_FINE;
+        // Product, divide and carry-out results go directly to ROUND.
+        // They do not update the feedback used by iterative normalization.
+        direct_round <= state == DIGIT_RESULT || state == PRODUCT_NORMALIZE || (state == SHIFT_CARRY && sum[56]);
+        if (state == SHIFT_CARRY)
+            direct_round_sig <= {sum[56:2], sum[1] || sum[0]};
+        else if (state == DIGIT_RESULT || state == PRODUCT_NORMALIZE)
+            direct_round_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} :
+                                multiply ? product_significand : digit_significand;
         if (state == ROUND)
             pack_discarded <= discarded;
     end
@@ -372,30 +381,34 @@ module fes_sh4_fp_arithmetic (
                 state <= MAC_ORDER;
             end
             MAC_ORDER: begin
+                // Decide the source beside distance, before the next edge
+                // loads the wide operands. The operands are held through
+                // MAC_ALIGN and ALIGN_COARSE still consumes them as before.
                 if (addend_class == ZERO) begin
                     subtract_magnitude <= 0;
-                    if (mac_tiny_exponent) begin
-                        exp_result <= 11'd1;
-                        large_sig <= 0;
-                        small_sig <= mac_significand;
-                        mac_distance <= $unsigned(13'sd1 - mac_exponent);
-                    end else begin
-                        exp_result <= mac_exponent[10:0];
-                        large_sig <= mac_significand;
-                        small_sig <= 0;
-                        mac_distance <= 0;
-                    end
+                    mac_large_product <= !mac_tiny_exponent;
+                    mac_large_addend <= 1'b0;
+                    mac_small_product <= mac_tiny_exponent;
+                    mac_small_addend <= 1'b0;
+                    mac_min_exponent <= mac_tiny_exponent;
+                    mac_distance <= mac_tiny_exponent ? $unsigned(13'sd1 - mac_exponent) : 13'd0;
                 end else begin
                     subtract_magnitude <= mac_product_sign != addend[31];
                     negative <= mac_product_first ? mac_product_sign : addend[31];
-                    exp_result <= mac_product_first ? mac_exponent[10:0] : {3'b0, addend[30:23]};
-                    large_sig <= mac_product_first ? mac_significand : addend_significand;
-                    small_sig <= mac_product_first ? addend_significand : mac_significand;
+                    mac_large_product <= mac_product_first;
+                    mac_large_addend <= !mac_product_first;
+                    mac_small_product <= !mac_product_first;
+                    mac_small_addend <= mac_product_first;
+                    mac_min_exponent <= 1'b0;
                     mac_distance <= $unsigned(mac_product_first ? mac_delta : -mac_delta);
                 end
                 state <= MAC_ALIGN;
             end
             MAC_ALIGN: begin
+                exp_result <= ({11{mac_large_product}} & mac_exponent[10:0]) |
+                              ({11{mac_large_addend}} & {3'b0, addend[30:23]}) | {10'b0, mac_min_exponent};
+                large_sig <= ({56{mac_large_product}} & mac_significand) | ({56{mac_large_addend}} & addend_significand);
+                small_sig <= ({56{mac_small_product}} & mac_significand) | ({56{mac_small_addend}} & addend_significand);
                 distance <= mac_distance >= 13'd56 ? 6'd56 : mac_distance[5:0];
                 state <= ALIGN_COARSE;
             end
@@ -600,20 +613,18 @@ module fes_sh4_fp_arithmetic (
                 end else begin
                     exp_result <= unrounded_exponent >= $signed({2'b0, max_exponent}) ?
                                   max_exponent : unrounded_exponent[10:0];
-                    norm_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} : multiply ? product_significand : digit_significand;
                     state <= ROUND;
                 end
             end
             SHIFT_CARRY: begin
+                norm_sig <= sum[55:0];
                 if (sum == 0) begin
                     value <= 0;
                     state <= DONE;
                 end else if (sum[56]) begin
-                    norm_sig <= {sum[56:2], sum[1] || sum[0]};
                     exp_result <= exp_result + 11'd1;
                     state <= ROUND;
                 end else begin
-                    norm_sig <= sum[55:0];
                     state <= NORMALIZE;
                 end
             end
