@@ -123,6 +123,8 @@ Revision `5002cfa792` separates instruction length from operand decode. The seed
 
 Revision `b5aa2b9d8b` gives `FNSTSW AX` a dedicated low-half EAX write. The seed-2 fit at 61.438 MHz used 42,737.1 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−3.547 ns** setup and **+0.001 ns** hold, with one failed timing row and nine unreviewed Design Assistant rules. The worst 34-level path crosses the ITLB, general x87 request dispatch and unpaged AT memory arbitration. The restricted Fmax estimate was **50.45 MHz**. The same revision reproduced the FreeCOM, keyboard and mouse diagnostic boundary. [Routed receipt and raw report hashes](measurements/boot-b5aa2b9d-bringup-seed2.json)
 
+Revision `28d8d5a1c3` captures unpaged CPU memory requests at arbitration. The seed-2 fit at 61.438 MHz used 41,912.4 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−3.835 ns** setup and **−2.751 ns** hold, with three failed timing rows and twelve unreviewed Design Assistant rules. The 32-level setup path passes through scalar effective-address generation before memory multiply dispatch. Two attached-clock display and mailbox return paths failed their existing minimum-delay requirements. The restricted Fmax estimate was **49.72 MHz**. The same revision reproduced the FreeCOM, keyboard and mouse diagnostic boundary. [Routed receipt and raw report hashes](measurements/boot-28d8d5a1-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
