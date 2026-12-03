@@ -1156,6 +1156,26 @@ module fes_sh4 #(
             data_addr <= translated_area7 ? {3'b111, mmu_pa[28:2]} : mmu_pa[31:2];
         end
 
+        // The following request stages consume these attributes only if
+        // translation and access checks succeed. Capture them alongside the
+        // candidate address and hold them throughout any bus stall.
+        if (in_stage(stage, DATA_TRANSLATE)) begin
+            // The index MSB selects the bank in both cache and RAM mode.
+            dc_index <= cache_array ? data_index :
+                        {oc_index_mode ? data_va25 : data_index[13],
+                         oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
+            sq_line_addr <= {qacr[data_addr[5]], data_addr[25:5]};
+            data_cacheable <= oc_enable && op != TAS && data_addr[31:29] != 3'b101 &&
+                              data_addr[31:29] != 3'b111;
+            data_copyback <= data_addr[31:29] == 3'b100 ? p1_copyback : !direct_write_through;
+        end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response) begin
+            sq_line_addr <= mmu_pa[28:5];
+            data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
+            data_copyback <= !mmu_write_through;
+        end else if (in_stage(stage, FP_SECOND)) begin
+            dc_index[2] <= 1'b1;
+        end
+
         if (in_stage(stage, ISSUE) && fetch_tlb_pending && mmu_response) begin
             physical_fetch_pc <= mmu_pa;
             fetch_page_cacheable <= mmu_cacheable;
@@ -1455,7 +1475,6 @@ module fes_sh4 #(
                 end
                 in_stage(stage, FP_RESULT): stage <= stage_code(COMMIT);
                 in_stage(stage, FP_SECOND): begin
-                    dc_index[2] <= 1'b1;
                     data_wdata <= fp_source[31:0];
                     fp_second <= 1'b1;
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
@@ -1495,11 +1514,6 @@ module fes_sh4 #(
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, DATA_TRANSLATE): begin
-                    // In RAM mode, entry bit 7 separates the cache and RAM
-                    // halves. The index MSB still selects either half's bank.
-                    dc_index <= cache_array ? data_index :
-                                {oc_index_mode ? data_va25 : data_index[13],
-                                 oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
                     if (operand_ram && (plain_prefetch || cache_command != 0))
                         stage <= access_commit_stage;
                     else if (plain_prefetch && (!oc_enable || bad_data_region ||
@@ -1538,12 +1552,8 @@ module fes_sh4 #(
                         if (mmu_ready)
                             stage <= stage_code(DATA_TLB_WAIT);
                     end else if (sq_region) begin
-                        sq_line_addr <= {qacr[data_addr[5]], data_addr[25:5]};
                         stage <= stage_code(SQ_ACCESS);
                     end else begin
-                        data_cacheable <= oc_enable && op != TAS && data_addr[31:29] != 3'b101 &&
-                                          data_addr[31:29] != 3'b111;
-                        data_copyback <= data_addr[31:29] == 3'b100 ? p1_copyback : !direct_write_through;
                         stage <= stage_code(DATA_REQ);
                     end
                 end
@@ -1561,7 +1571,6 @@ module fes_sh4 #(
                         wb_value <= mmu_array_rdata;
                         stage <= stage_code(COMMIT);
                     end else if (sq_region) begin
-                        sq_line_addr <= mmu_pa[28:5];
                         stage <= stage_code(SQ_ACCESS);
                     end else if (plain_prefetch && (mmu_fault != 0 || !mmu_cacheable)) begin
                         stage <= stage_code(COMMIT);
@@ -1572,8 +1581,6 @@ module fes_sh4 #(
                         area7_virtual_addr <= data_addr;
                         stage <= stage_code(DATA_TRANSLATE);
                     end else begin
-                        data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
-                        data_copyback <= !mmu_write_through;
                         stage <= stage_code(DATA_REQ);
                     end
                 end
