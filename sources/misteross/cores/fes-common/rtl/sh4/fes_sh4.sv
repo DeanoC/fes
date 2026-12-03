@@ -280,6 +280,7 @@ module fes_sh4 #(
 
     fes_sh4_integer integer_extra (
         .clk, .capture(instruction_capture), .instruction(fetch_instruction), .recognized(alu_recognized), .use_r0(alu_r0),
+        .execute(in_stage(stage, EXECUTE)),
         .lhs(a), .rhs(b), .flags({sr[9:8], sr[0]}),
         .result(alu_result), .write_gpr(alu_write), .flag_mask(alu_flag_mask), .flag_value(alu_flag_value)
     );
