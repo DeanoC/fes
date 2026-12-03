@@ -8,6 +8,7 @@ module fes_dreamcast_g2_tb (input logic clk, output logic finished = 0);
     logic [31:0] device_data = 0, unused_device_rdata, g2_wdata;
     logic [63:0] ddt_command;
     logic [3:0] complete, illegal_address, overrun;
+    logic [3:0] hardware_trigger = 0;
     logic [4:0] timeout_event;
     logic [1:0] g2_channel;
     logic [28:0] g2_address;
@@ -17,7 +18,7 @@ module fes_dreamcast_g2_tb (input logic clk, output logic finished = 0);
     fes_dreamcast_g2 dut (
         .clk, .reset, .reg_valid, .reg_address, .reg_wstrb, .reg_wdata,
         .reg_selected(unused_selected), .reg_rvalid, .reg_rdata,
-        .hardware_trigger(4'b0), .interrupt_trigger(1'b0),
+        .hardware_trigger, .interrupt_trigger(1'b0),
         .complete, .illegal_address, .overrun, .timeout_event,
         .ddt_valid, .ddt_ready, .ddt_command, .device_valid, .device_write(1'b1), .device_done,
         .device_ready, .device_data, .device_rdata(unused_device_rdata),
@@ -99,6 +100,52 @@ module fes_dreamcast_g2_tb (input logic clk, output logic finished = 0);
             verify_register(27'h017de32, 32'(accepted*32));
             reset = 1;
         end
+        // The retail sound loader selects AICA request + suspend (TSEL=5).
+        // Prove the request alone starts the captured 0x8fa0-byte transfer,
+        // that the CPU start write cannot substitute for it and that ready
+        // stalls preserve every accepted wave-memory word.
+        repeat (2) @(negedge clk);
+        reset = 0;
+        wr(27'h017de2f, 32'h4659_007f);
+        wr(27'h017de00, 32'h0080_0000);
+        wr(27'h017de01, 32'h0c30_0020);
+        wr(27'h017de02, 32'h8000_8fa0);
+        wr(27'h017de04, 5);
+        wr(27'h017de05, 1);
+        wr(27'h017de06, 1);
+        repeat (8) @(negedge clk);
+        assert (!ddt_valid && !g2_valid && illegal_address == 0) else $fatal(1, "AICA DMA started without request");
+        hardware_trigger[0] = 1;
+        for (int unit = 0; unit < 'h8fa0/32; ++unit) begin
+            while (!ddt_valid) @(negedge clk);
+            assert (ddt_command[28:0] == 29'h0c30_0020 + 29'(unit*32)) else $fatal(1, "AICA DMA source");
+            ddt_ready = 1;
+            @(negedge clk);
+            ddt_ready = 0;
+            for (int word = 0; word < 8; ++word) begin
+                device_valid = 1;
+                device_data = 32'h52a1_0000 + 32'(unit*8+word);
+                @(negedge clk);
+            end
+            device_valid = 0;
+            device_done = 1;
+            @(negedge clk);
+            device_done = 0;
+            for (int word = 0; word < 8; ++word) begin
+                if (word == 0) @(negedge clk);
+                assert (g2_valid && g2_write && g2_channel == 0 && unused_g2_last == (word == 7) &&
+                        g2_address == 29'h0080_0000 + 29'(unit*32+word*4) &&
+                        g2_wdata == 32'h52a1_0000 + 32'(unit*8+word))
+                    else $fatal(1, "AICA DMA word %0d:%0d", unit, word);
+                g2_ready = 1;
+                @(negedge clk);
+                g2_ready = 0;
+            end
+        end
+        assert (complete == 1 && illegal_address == 0) else $fatal(1, "AICA DMA completion");
+        verify_register(27'h017de05, 0);
+        verify_register(27'h017de06, 0);
+        verify_register(27'h017de32, 32'h8fa0);
         finished = 1;
     end
 endmodule

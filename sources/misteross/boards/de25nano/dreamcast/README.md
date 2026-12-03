@@ -151,8 +151,9 @@ The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
 The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
 disconnected modem registers. The HPS diagnostic interprets ARM-state sound
-code from shared wave RAM. It does not synthesize sound. The board supplies
-the headless PVR and RTC ticks.
+code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
+request while the mailbox acknowledges each G2 word separately. This path
+does not synthesize sound. The board supplies the headless PVR and RTC ticks.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector

@@ -209,7 +209,11 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         machine_ports.update(gd_dmarq="gd_input_valid", gd_rx_valid="gd_input_valid",
                              gd_rx_data="gd_input_data", gd_rx_ready="gd_input_ready",
                              g2_ready="gd_g2_ready", g2_rdata="gd_g2_rdata",
+                             g2_hardware_trigger="{g2_hardware_trigger[3:1], 1'b1}",
                              holly_external_level="holly_external_level | {2'b0, gd_irq}")
+        # The HPS AICA storage has no full FIFO. The G2 bridge still waits
+        # for each real mailbox acknowledgment before retiring a word.
+        text += "    wire unused_external_aica_trigger = g2_hardware_trigger[0];\n"
         text += "    assign gd_rx_ready = gd_input_ready;\n"
         text += "    wire unused_external_devices = &{1'b0, gd_dmarq, gd_rx_valid, gd_rx_data, g2_ready, g2_rdata};\n"
         controller = {}
