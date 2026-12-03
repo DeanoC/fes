@@ -144,6 +144,9 @@ module fes_sh4 #(
     logic [31:0] wb_common_value, wb_arith_value;
     logic wb_is_arith, wb_is_mova;
     logic wb_gpr, wb_t, wb_t_value, wb_pr, wb_base, start_slot;
+    logic wb_other_t, wb_arith_t;
+    logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
+    logic wb_cmp_lhs_negative, wb_cmp_rhs_negative, wb_cmp_unsigned_greater, wb_cmp_signed_greater;
     logic ubc_slot_eligible;
     logic [31:2] data_addr;
     logic [13:2] data_index, dc_index;
@@ -277,6 +280,7 @@ module fes_sh4 #(
 
     fes_sh4_integer integer_extra (
         .clk, .capture(instruction_capture), .instruction(fetch_instruction), .recognized(alu_recognized), .use_r0(alu_r0),
+        .execute(in_stage(stage, EXECUTE)),
         .lhs(a), .rhs(b), .flags({sr[9:8], sr[0]}),
         .result(alu_result), .write_gpr(alu_write), .flag_mask(alu_flag_mask), .flag_value(alu_flag_value)
     );
@@ -608,10 +612,7 @@ module fes_sh4 #(
                     MOV_T: value = {31'b0, t};
                     STS: value = sys_value;
                     MOVA: ;
-                    ADD, SUB, ADDC, SUBC: begin
-                        write_t = op == ADDC || op == SUBC;
-                        next_t = arithmetic[32] ^ arith_subtract;
-                    end
+                    ADD, SUB, ADDC, SUBC: write_t = op == ADDC || op == SUBC;
                     AND_OP: value = a & b;
                     OR_OP: value = a | b;
                     XOR_OP: value = a ^ b;
@@ -625,15 +626,7 @@ module fes_sh4 #(
             end
             EQ, HS, GE, HI, GT, TST, SET_T: begin
                 write_t = 1'b1;
-                case (op)
-                    EQ: next_t = a == b;
-                    HS: next_t = a >= b;
-                    GE: next_t = $signed(a) >= $signed(b);
-                    HI: next_t = a > b;
-                    GT: next_t = $signed(a) > $signed(b);
-                    TST: next_t = (a & b) == 32'b0;
-                    default: next_t = b[0];
-                endcase
+                next_t = b[0]; // SET_T uses the direct operand; compares use the local flags.
             end
             JMP, CALL, RETURN_OP, BR, BSR, BRAF, BSRF, BT, BF, BTS, BFS, RTE: begin
                 control = 1'b1;
@@ -648,6 +641,42 @@ module fes_sh4 #(
                     target = spc;
             end
             default: ;
+        endcase
+    end
+
+    // Capture each byte comparison and the independent carry at EXECUTE.
+    // COMMIT selects the T result using the held opcode and write permission.
+    // The register-file outputs no longer feed a full-width compare followed
+    // by the status writeback mux on the same edge.
+    for (genvar lane = 0; lane < 4; ++lane) begin : compare_flags
+        wire [7:0] lhs = a[lane*8+:8];
+        wire [7:0] rhs = b[lane*8+:8];
+        always_ff @(posedge clk) if (in_stage(stage, EXECUTE)) begin
+            wb_cmp_equal[lane] <= lhs == rhs;
+            wb_cmp_greater[lane] <= lhs > rhs;
+            wb_test_zero[lane] <= (lhs & rhs) == 0;
+        end
+    end
+    always_ff @(posedge clk) if (in_stage(stage, EXECUTE)) begin
+        wb_arith_t <= arithmetic[32] ^ arith_subtract;
+        wb_cmp_lhs_negative <= a[31];
+        wb_cmp_rhs_negative <= b[31];
+    end
+    assign wb_cmp_unsigned_greater = wb_cmp_greater[3] ||
+        (wb_cmp_equal[3] && wb_cmp_greater[2]) || (&wb_cmp_equal[3:2] && wb_cmp_greater[1]) ||
+        (&wb_cmp_equal[3:1] && wb_cmp_greater[0]);
+    assign wb_cmp_signed_greater = wb_cmp_lhs_negative != wb_cmp_rhs_negative ?
+                                   !wb_cmp_lhs_negative : wb_cmp_unsigned_greater;
+    always_comb begin
+        case (op)
+            ADDC, SUBC: wb_t_value = wb_arith_t;
+            EQ: wb_t_value = &wb_cmp_equal;
+            HS: wb_t_value = wb_cmp_unsigned_greater || (&wb_cmp_equal);
+            GE: wb_t_value = wb_cmp_signed_greater || (&wb_cmp_equal);
+            HI: wb_t_value = wb_cmp_unsigned_greater;
+            GT: wb_t_value = wb_cmp_signed_greater;
+            TST: wb_t_value = &wb_test_zero;
+            default: wb_t_value = wb_other_t;
         endcase
     end
 
@@ -1700,7 +1729,7 @@ module fes_sh4 #(
                 in_stage(stage, EXECUTE): if (!ubc_wait) begin
                     wb_gpr <= write_gpr || (op == LDC && control_reg == CR_BANK);
                     wb_t <= write_t;
-                    wb_t_value <= next_t;
+                    wb_other_t <= next_t;
                     wb_base <= (op == STORE && pre) || (op == LOAD && post) || op == MAC;
                     mac_second <= 1'b0;
                     fp_second <= 1'b0;
@@ -1770,7 +1799,7 @@ module fes_sh4 #(
                 in_stage(stage, INTEGER_RESULT): begin
                     wb_gpr <= alu_write;
                     wb_t <= alu_flag_mask[0];
-                    wb_t_value <= alu_flag_value[0];
+                    wb_other_t <= alu_flag_value[0];
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, MUL_PRODUCTS): stage <= stage_code(MUL_SUM);
@@ -1898,7 +1927,7 @@ module fes_sh4 #(
                 in_stage(stage, BYTE_MODIFY): begin
                     if (op == TAS || !byte_writes) begin
                         wb_t <= 1'b1;
-                        wb_t_value <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
+                        wb_other_t <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
                     end
                     if (byte_writes) begin
                         stage <= stage_code(DATA_REQ);
