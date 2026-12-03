@@ -22,6 +22,7 @@ SLOT_BYTES = 2 * 1024 * 1024
 TRAILER = SLOT_BYTES - 64
 AUDIO_BASE = 0x605000
 AUDIO_HEAD = AUDIO_BASE + 64 * 1024
+CAPTURE_ID = 'abcd1234' * 8
 
 
 @unittest.skipUnless(shutil.which('cc'), 'C compiler unavailable')
@@ -126,11 +127,34 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
 
     def test_refuses_a_stale_capture_window(self):
         self.publish(0, 4)
-        with self.capture() as child:
+        with self.capture('--capture-id', CAPTURE_ID, '--profile') as child:
             output, error = child.communicate(timeout=5)
-        self.assertNotEqual(child.returncode, 0)
+        self.assertEqual(child.returncode, 10)
         self.assertEqual(output, b'')
         self.assertIn(b'no fresh complete frame', error)
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['failure_reason'], 'video_no_publication')
+        self.assertEqual(profile['capture_id'], CAPTURE_ID)
+        self.assertEqual(profile['status'], 10)
+        self.assertEqual(profile['observed_sequence'], 0)
+
+    def test_capture_id_syntax_and_connection_failure(self):
+        for capture_id in ('0' * 63, '0' * 65, 'A' * 64, '"' * 64):
+            with self.subTest(capture_id=capture_id), self.capture('--capture-id', capture_id) as child:
+                output, _ = child.communicate(timeout=1)
+                self.assertEqual((child.returncode, output), (2, b''))
+        # A bound socket without listen reserves a port that will refuse a connect.
+        with socket.socket() as reserved:
+            reserved.bind(('127.0.0.1', 0))
+            with self.capture('--capture-id', CAPTURE_ID, '--profile', '--tcp-output',
+                              '127.0.0.1', str(reserved.getsockname()[1])) as child:
+                output, error = child.communicate(timeout=3)
+        self.assertEqual((child.returncode, output), (32, b''))
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['capture_id'], CAPTURE_ID)
+        self.assertEqual(profile['failure_reason'], 'transport_connect')
+        self.assertEqual(profile['sender_errno'], errno.ECONNREFUSED)
+        self.assertEqual(profile['valid_frames'], 0)
 
     def test_limit_has_room_for_a_continuous_thirty_minute_soak(self):
         command = [self.reader, '--memory-file', self.fixture, '--single', '--seconds']
@@ -152,7 +176,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertEqual(output[:4], b'FVC1')
 
     def test_explicit_queue_geometry_refuses_a_larger_frame(self):
-        with self.capture('--video-size', '1', '1', '--queue-frames', '64') as child:
+        with self.capture('--video-size', '1', '1', '--queue-frames', '64', '--capture-id', CAPTURE_ID) as child:
             try:
                 for seq in range(1, 21):
                     self.publish(0, seq)
@@ -164,7 +188,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
                 if child.poll() is None:
                     child.kill()
                     child.communicate()
-        self.assertNotEqual(child.returncode, 0)
+        self.assertEqual(child.returncode, 14)
         self.assertEqual(output, b'')
         self.assertIn(b'VGA geometry differs', error)
 
@@ -207,7 +231,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
             address, port = listener.getsockname()
             with subprocess.Popen([self.reader, '--memory-file', self.fixture, '--audio', '--strict',
                                    '--seconds', '25', '--tcp-output', address, str(port),
-                                   '--tcp-ticket', ticket], stdout=subprocess.PIPE,
+                                   '--tcp-ticket', ticket, '--capture-id', CAPTURE_ID, '--profile'], stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE) as child:
                 try:
                     with listener.accept()[0] as connection, connection.makefile('rb') as wire:
@@ -242,6 +266,13 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
                         child.communicate()
         self.assertEqual(child.returncode, 0, error)
         self.assertEqual(stdout, b'')
+        self.assertNotIn(ticket.encode(), error)
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['capture_id'], CAPTURE_ID)
+        self.assertEqual(profile['failure_reason'], 'none')
+        self.assertEqual(profile['audio_blocks'], counts[b'FAC1'])
+        self.assertEqual(profile['sent_audio_blocks'], counts[b'FAC1'])
+        self.assertEqual(profile['sent_frames'], counts[b'FVC2'])
 
     def test_refuses_a_published_frame_with_incomplete_pixels(self):
         with self.capture('--profile') as child:
@@ -259,6 +290,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
         self.assertIn(b'no fresh complete frame', error)
         profile = json.loads(error.splitlines()[-1])
         self.assertEqual(profile['status'], 1)
+        self.assertEqual(profile['failure_reason'], 'video_crc_mismatch')
         self.assertEqual(profile['valid_frames'], 0)
         self.assertGreater(profile['crc_failures'], 0)
         self.assertEqual(profile['video_crc']['calls'], profile['crc_failures'])
@@ -350,7 +382,8 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
 
     def test_refuses_unreadable_audio_advertised_before_end(self):
         self.enable_audio()
-        command = [self.reader, '--audio', '--seconds', '1', '--memory-file', self.fixture]
+        command = [self.reader, '--audio', '--seconds', '1', '--memory-file', self.fixture,
+                   '--capture-id', CAPTURE_ID, '--profile']
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             try:
                 seq, _ = self.publish_until_video(child)
@@ -360,8 +393,11 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
                 if child.poll() is None:
                     child.kill()
                     child.communicate()
-        self.assertNotEqual(child.returncode, 0)
+        self.assertEqual(child.returncode, 16)
         self.assertIn(b'incomplete audio ring', error)
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['failure_reason'], 'audio_ring')
+        self.assertGreater(profile['audio_pending_polls'], 0)
 
     def start_blocked_sender(self, *options):
         child = subprocess.Popen([self.reader, '--profile', '--seconds', '1', '--source-rate',
@@ -413,7 +449,7 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
     def test_strict_rejects_queue_loss_and_source_gaps_separately(self):
         for failure in ('queue', 'sequence'):
             with self.subTest(failure=failure):
-                child, first = self.start_blocked_sender('--strict')
+                child, first = self.start_blocked_sender('--strict', '--capture-id', CAPTURE_ID)
                 seq = struct.unpack('<4sHHQQ', first)[3]
                 if failure == 'sequence':
                     self.publish_large(seq + 2)
@@ -421,19 +457,59 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
                     for i in range(seq + 1, seq + 23):
                         self.publish_large(i)
                         time.sleep(0.03)
+                    # The in-flight pipe write times out after acquisition has
+                    # independently detected a full video queue.
+                    child.wait(timeout=5)
                 _, error = child.communicate(timeout=4)
-                self.assertNotEqual(child.returncode, 0)
+                self.assertEqual(child.returncode, 20 if failure == 'queue' else 11, error)
                 self.assertIn(b'strict video', error)
                 profile = json.loads(error.splitlines()[-1])
                 self.assertEqual(profile['queue_video_drops'] > 0, failure == 'queue')
                 self.assertEqual(profile['sequence_gaps'] > 0, failure == 'sequence')
+                self.assertGreater(profile['max_poll_interval_ns'], 0)
+                self.assertGreater(profile['max_valid_interval_ns'], 0)
+                if failure == 'queue':
+                    self.assertEqual(profile['failure_reason'], 'video_queue_overflow')
+                    self.assertEqual(profile['sender_errno'], errno.ETIMEDOUT)
+                else:
+                    self.assertEqual(profile['failure_reason'], 'video_sequence_gap')
+                    self.assertEqual((profile['gap_expected'], profile['gap_observed']), (seq + 1, seq + 2))
 
     def test_sender_timeout_is_bounded_and_profiled(self):
-        child, _ = self.start_blocked_sender('--single')
+        child, _ = self.start_blocked_sender('--single', '--capture-id', CAPTURE_ID)
         # Do not drain stdout during the flush.
-        self.assertNotEqual(child.wait(timeout=5), 0)
+        self.assertEqual(child.wait(timeout=5), 31)
         _, error = child.communicate()
         profile = json.loads(error.splitlines()[-1])
         self.assertEqual(profile['sender_errno'], errno.ETIMEDOUT)
+        self.assertEqual(profile['failure_reason'], 'transport_timeout')
         self.assertEqual(profile['valid_frames'], 1)
         self.assertEqual(profile['sent_frames'], 0)
+
+    def test_audio_queue_overflow_while_video_send_is_blocked(self):
+        self.enable_audio()
+        child, _ = self.start_blocked_sender('--audio', '--strict', '--seconds', '10', '--capture-id', CAPTURE_ID)
+        # Keep the 64-slot FPGA ring serviced while filling the independent
+        # 256-block sender queue behind its first in-flight video record.
+        for i in range(320):
+            if child.poll() is not None:
+                break
+            self.publish_audio(i + 1)
+            time.sleep(0.002)
+        _, error = child.communicate(timeout=4)
+        self.assertEqual(child.returncode, 21, error)
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['failure_reason'], 'audio_queue_overflow')
+        self.assertEqual(profile['audio_blocks'], 256)
+        self.assertEqual(profile['queue_audio_overflows'], 1)
+        self.assertEqual(profile['queue_video_drops'], 0)
+
+    def test_closed_receiver_reports_send_failure(self):
+        child, _ = self.start_blocked_sender('--capture-id', CAPTURE_ID)
+        child.stdout.close()
+        child.stdout = None
+        _, error = child.communicate(timeout=3)
+        self.assertEqual(child.returncode, 30, error)
+        profile = json.loads(error.splitlines()[-1])
+        self.assertEqual(profile['failure_reason'], 'transport_send')
+        self.assertEqual(profile['sender_errno'], errno.EPIPE)
