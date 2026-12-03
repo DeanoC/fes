@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "7c52ad0535bc26cfcd3ae7642019fc0f3a92d85f",
+  "source_revision": "fb637c68ac467caf1f4a15e2cdacb01bc56ef0ef",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -172,7 +172,7 @@
       "result": "passed",
       "callbacks": 3,
       "loaded_bytes": 923,
-      "interrupted_bytes": 9,
+      "interrupted_bytes": 10,
       "ramtop_empty": 17408,
       "ramtop_16k": 32768,
       "writes": 1548,
@@ -185,7 +185,7 @@
         "saved_cdflag": 64,
         "reload_removed_edit": true
       },
-      "saved_image_sha256": "6eaec0372c752282f8b316a8920eed7e43efc8568c76ea1895c8bb183dc9f68b"
+      "saved_image_sha256": "60b23748a6f65ec15c7f297e629e4513fbd57fef11b886a72146641a30985f54"
     },
     {
       "architecture": "native",
@@ -259,7 +259,7 @@
       "result": "passed",
       "callbacks": 3,
       "loaded_bytes": 923,
-      "interrupted_bytes": 9,
+      "interrupted_bytes": 10,
       "ramtop_empty": 17408,
       "ramtop_16k": 32768,
       "writes": 1548,
@@ -272,7 +272,7 @@
         "saved_cdflag": 64,
         "reload_removed_edit": true
       },
-      "saved_image_sha256": "6eaec0372c752282f8b316a8920eed7e43efc8568c76ea1895c8bb183dc9f68b"
+      "saved_image_sha256": "60b23748a6f65ec15c7f297e629e4513fbd57fef11b886a72146641a30985f54"
     },
     {
       "architecture": "aarch64-cortex-a76",
@@ -345,8 +345,8 @@
     "verilator": "Verilator 5.032 2025-01-01 rev (Debian 5.032-1+b2)",
     "cxx": "c++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
     "builder_image": "fes-build-base:12.11-pinned",
-    "sdk_volume": "fes-pr2257-combined-21a776d3-sdk-LMT06q",
-    "sdk_before": "e82814dae98497c53ce9488ee7ca92491020acfc8b1f2fa53853e4548b2261e0  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
+    "sdk_volume": "fes-pr2536-sdk-20261203",
+    "sdk_before": "845754929ee4c58a0c2d801c99ab1b11dcf6cc77197e28a3cb2eeab3ddc21af7  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
     "qemu_sha256": "73cc2584f119f9e74c85c0a8549dbb6fd104ae3897a06a7500797f9e5b4d0943",
     "qemu_version": "qemu-aarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)\nCopyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers\n",
     "native_tools_sha256": {
@@ -357,8 +357,8 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "f76a7dc3a56817aaf7c36c27be7b643572c37f6e79391227b017ba0136ba9656",
-    "Vfes_de25_combined_sim": "e5f6cca430c74fbaded5249f45e0764283c0af78663fcba79c76123d34c4c248",
-    "client-aarch64": "160163909fb297e2a1ab2aafcb475e03388d4292964dbea510b5146a5a0c43f6"
+    "Vfes_de25_combined_sim": "5f05294ec3616cc066ad901c299d96c37b49ce36f3c7387f5c7c6f6c8a1c469a",
+    "client-aarch64": "c8ef7d821aba8080787b549ee897e36d7995d63e6d1c025621f111b4b8c4d82c"
   },
   "physical_PR": "selection-mux-model-only",
   "memory": "behavioral",
