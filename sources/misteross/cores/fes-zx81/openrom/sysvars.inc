@@ -19,9 +19,9 @@ CH_ADD   equ 0x4016
 X_PTR    equ 0x4018
 STKBOT   equ 0x401A
 STKEND   equ 0x401C
-BERG     equ 0x401E
+BERG     equ 0x401E     ; this ROM: private output flags (OFLAGS)
 MEM      equ 0x401F
-SPARE1   equ 0x4021     ; this ROM: private output flags (OFLAGS)
+SPARE1   equ 0x4021     ; unused: programs keep code here
 DF_SZ    equ 0x4022
 S_TOP    equ 0x4023
 LAST_K   equ 0x4025
@@ -38,13 +38,16 @@ COORDS   equ 0x4036
 PR_CC    equ 0x4038
 S_POSN   equ 0x4039     ; 33 - column, then 24 - line
 CDFLAG   equ 0x403B     ; bit 7 SLOW mode
-PRBUFF   equ 0x403C     ; 33 bytes; this ROM uses it as text scratch
-MEMBOT   equ 0x405D     ; 30 bytes; this ROM uses it as floating-point scratch
-SPARE2   equ 0x407B     ; this ROM: workspace start (WORKSP)
+PRBUFF   equ 0x403C     ; 33 bytes; text scratch, never from LOAD to USR
+MEMBOT   equ 0x405D     ; 30 bytes; arithmetic scratch, never from LOAD to USR
+SPARE2   equ 0x407B     ; unused: programs keep code here
 PROG     equ 0x407D
 
-OFLAGS   equ SPARE1
-WORKSP   equ SPARE2
+; From LOAD to the autorun line and its USR, this ROM writes only system
+; variables the Sinclair ROM also rewrites there: 1K programs run code they
+; saved in the others (SPARE1, DF_SZ, PRBUFF, MEMBOT, SPARE2). So its flags
+; live in BERG, and no system variable holds the workspace start.
+OFLAGS   equ BERG
 
 ; OFLAGS bits
 OF_LOWER equ 0          ; printing to the lower screen
@@ -60,7 +63,7 @@ Y_ERR_NR equ 0x00
 Y_FLAGS  equ 0x01
 Y_MODE   equ 0x06
 Y_FLAGX  equ 0x2D
-Y_OFLAGS equ 0x21
+Y_OFLAGS equ 0x1E
 Y_DF_SZ  equ 0x22
 Y_DEBOUNCE equ 0x27
 Y_CDFLAG equ 0x3B

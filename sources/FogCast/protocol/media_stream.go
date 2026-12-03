@@ -13,6 +13,10 @@ const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMa
 const PceCDPlatform System = "pcecd"
 const MegaCDPlatform System = "segacd"
 const MegaCDProfile = "mister-megacd-v1"
+const (
+	GbaDiagnosticROMBytes = 32 << 10
+	GbaRetailROMBytes     = 8 << 20
+)
 
 func IsDirectCDPlatform(system System) bool {
 	return system == PceCDPlatform || system == MegaCDPlatform
@@ -72,6 +76,15 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 	if s.CorePackage.ProgrammingProfile == MegaCDProfile && b.GameID == "" {
 		return false
 	}
+	if s.CorePackage.ProgrammingProfile == "mister-gba-v1" {
+		required := int64(GbaDiagnosticROMBytes)
+		if b.GameID != "" {
+			required = GbaRetailROMBytes
+		}
+		if size != required {
+			return false
+		}
+	}
 	maxBytes = min(maxBytes, declaredMax)
 	return size >= int64(c.MinBytes) && size <= maxBytes && size <= b.StreamTransportLimit()
 }
@@ -105,7 +118,7 @@ func mediaStreamProfileMaximum(profile string) int64 {
 		return 16 + 40*1024
 	}
 	if profile == "mister-gba-v1" {
-		return 32 << 10
+		return GbaRetailROMBytes
 	}
 	if profile == "mister-sms-v1" {
 		return 512 << 10

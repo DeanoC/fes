@@ -287,6 +287,12 @@ LEASE_POOLS = {
         "lite": ("/tmp/fes-quartus-lite-1.lock", "/tmp/fes-quartus-lite-2.lock",
                  "/tmp/lander-quartus-lite.lock"),
     },
+    # On-demand GCE c3d-standard-16 burst host (64 GB / ~62 GiB usable RAM).
+    "fes-gcp-burst": {
+        "pro": ("/tmp/fes-quartus-pro-1.lock", "/tmp/fes-quartus-pro-2.lock"),
+        "lite": ("/tmp/fes-quartus-lite-1.lock", "/tmp/fes-quartus-lite-2.lock",
+                 "/tmp/fes-quartus-lite-3.lock"),
+    },
 }
 # Any other host (a workstation, CI) gets one slot per edition class.
 DEFAULT_POOL = {"pro": ("/tmp/fes-quartus-pro-0.lock",), "lite": ("/tmp/fes-quartus-lite-0.lock",)}
@@ -295,7 +301,7 @@ DEFAULT_POOL = {"pro": ("/tmp/fes-quartus-pro-0.lock",), "lite": ("/tmp/fes-quar
 # docs/design/quartus-hosts.md. tests/test_quartus_lease.py checks that every
 # pool fits.
 PEAK_RSS_GIB = {"pro": 9, "lite": 6}
-HOST_RAM_GIB = {"chip-30x0-ai-dev": (23, 8), "powerboat": (62, 24)}
+HOST_RAM_GIB = {"chip-30x0-ai-dev": (23, 8), "powerboat": (62, 24), "fes-gcp-burst": (62, 8)}
 # Leased programs. quartus_pfg, quartus_cpf and quartus_pgm convert or program
 # an existing bitstream in seconds and a few hundred MB; they take no slot.
 UNKNOWN_EDITION = "unknown"
@@ -888,7 +894,7 @@ def _command_start(command: list[str]) -> int | None:
 
 
 # The hosts with a licensed Quartus, under the names ssh reaches them by.
-QUARTUS_HOSTS = {"powerboat", "chip-30x0-ai-dev", "fes-build-3090"}
+QUARTUS_HOSTS = {"powerboat", "chip-30x0-ai-dev", "fes-build-3090", "fes-gcp-burst"}
 
 
 def _ssh_to_quartus_host(texts: list[str]) -> bool:
