@@ -205,6 +205,48 @@ module fes_holly_texture_tb;
         overlap_test = 0;
     endtask
 
+    task automatic check_punch_through();
+        // OP at slot 0, TR at slot 2, PT at slot 4. Set the PT pointer
+        // after configuration, then initialize the three bins together.
+        configure_scene(1);
+        scene_ram['hc05] = 'h1040;
+        reg_write('h50, 'h10101);
+        list_init = 1;
+        texture_invalidate = 1;
+        format_test = 1;
+        linear_layout = 0;
+        format_texel = 16'h80f0;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h80800000, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{default:0});
+        packet('{32'h82800000, 32'hc8800000, 32'h94900000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'hffff0000, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, 32'hffff0000, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'hffff0000, 0});
+        packet('{default:0});
+        packet('{32'h848c000a, 32'h88800000, 32'h949000c8, 32'h10000020, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{default:0});
+        // The ARGB4444 alpha nibble 8 expands to 136. Assert both sides
+        // of the comparison and prove that only an accepted texel sets Z.
+        reg_write('h47, 137);
+        render_frame();
+        assert (primitive_count == 3 && pixels[1][1] == 16'hf800 && pixels[31][31] == 0)
+            else $fatal(1, "Punch-through reject writes color or depth: %h", pixels[1][1]);
+        reg_write('h47, 136);
+        render_frame();
+        assert (pixels[1][1] == 16'h07e0 && pixels[31][31] == 0)
+            else $fatal(1, "Equal-alpha punch-through fails to occlude later transparency: %h", pixels[1][1]);
+        $display("Punch-through alpha equality, rejected depth, and three-pass ordering PASS");
+    endtask
+
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
@@ -348,6 +390,7 @@ module fes_holly_texture_tb;
         check_visibility(0);
         check_visibility(1);
         $display("Opaque resolve shaded only visible pixels in both draw orders");
+        check_punch_through();
         $display("Holly textured translucent frame and cache invalidation PASS");
         $finish;
     end

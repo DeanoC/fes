@@ -118,8 +118,8 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
 
 int main(int argc, char** argv) {
     const bool snapshot = argc == 4 && std::string(argv[1]) == "--snapshot";
-    if (!snapshot && argc != 2 && argc != 3 && argc != 10 && argc != 11) {
-        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc [fb_w_ctrl]]] < packets.hex\n";
+    if (!snapshot && argc != 2 && argc != 3 && argc != 10 && argc != 11 && argc != 12) {
+        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc [fb_w_ctrl [pt_alpha_ref]]]] < packets.hex\n";
         return 1;
     }
 
@@ -193,8 +193,10 @@ int main(int argc, char** argv) {
                     write_word(p+12, ol+(300+tile)*128);
                 }
             }
-            if (argc == 11)
+            if (argc >= 11)
                 reg(0x12, std::stoul(argv[10], nullptr, 0));
+            if (argc == 12)
+                reg(0x47, std::stoul(argv[11], nullptr, 0));
             reg(0x49,ol); reg(0x4a,isp); reg(0x4b,ol_limit); reg(0x4c,isp_limit);
             reg(0x59,overflow); reg(0x50,alloc); reg(0x4f,0xe0013);
             reg(0x0b,region); reg(0x1f,1<<21);

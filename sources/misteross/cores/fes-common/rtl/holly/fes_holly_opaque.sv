@@ -8,7 +8,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [4:0] cmd_x, cmd_y,
     input  logic [15:0] cmd_color,
     input  logic [31:0] clear_argb, clear_depth,
-    input  logic cmd_depth_equal, visibility, resolve, sorted_translucent,
+    input  logic cmd_depth_equal, visibility, resolve, sorted_translucent, punch_through,
+    input  logic [7:0] alpha_ref,
     input logic tag_read,
     input logic [9:0] tag_address,
     output logic [27:0] tag_data,
@@ -51,7 +52,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic [4:0] shaded_x, shaded_y;
     logic [31:0] shaded_depth;
 
-    logic visibility_pass, resolve_pass, sorted_pass;
+    logic visibility_pass, resolve_pass, sorted_pass, punch_pass;
     logic [26:0] active_tag;
     wire shade = !visibility_pass;
     wire shade_valid = fragment_valid && shade;
@@ -59,7 +60,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     assign draw = (!tri_ready || texture_busy) && !reset;
     assign cmd_ready = !draw && tile_ready;
     assign submit_triangle = cmd_valid && cmd_ready && cmd_op == TRIANGLE;
-    assign tile_valid = draw ? (visibility_pass ? fragment_valid : textured ? shaded_valid : shade_valid && (!gouraud || rgb_valid)) : cmd_valid && cmd_op != TRIANGLE;
+    wire alpha_pass = !punch_pass || shaded_color[31:24] >= alpha_ref;
+    assign tile_valid = draw ? (visibility_pass ? fragment_valid : textured ? shaded_valid && alpha_pass :
+                        shade_valid && (!gouraud || rgb_valid)) : cmd_valid && cmd_op != TRIANGLE;
     assign fragment_ready = visibility_pass ? tile_ready : !shade ? 1'b1 : textured ? texture_input_ready : tile_ready && (!gouraud || rgb_valid);
 
     always_ff @(posedge clk)
@@ -67,6 +70,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             visibility_pass <= TEXTURES && visibility;
             resolve_pass <= TEXTURES && resolve;
             sorted_pass <= TEXTURES && sorted_translucent;
+            punch_pass <= TEXTURES && punch_through;
             active_tag <= primitive_tag;
             triangle_color <= cmd_color;
             triangle_depth_equal <= cmd_depth_equal;
@@ -201,10 +205,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         .cmd_x(draw ? (textured && !visibility_pass ? shaded_x : fragment_x) : cmd_x),
         .cmd_y(draw ? (textured && !visibility_pass ? shaded_y : fragment_y) : cmd_y),
         .cmd_color(draw ? triangle_color : cmd_color),
-        .cmd_depth_equal(draw && (triangle_depth_equal || sorted_pass)),
+        .cmd_depth_equal(draw && (triangle_depth_equal || sorted_pass || punch_pass)),
         .cmd_keep_depth(draw && sorted_pass),
-        .cmd_blend(draw && blend_fragment),
-        .cmd_argb(draw ? (textured ? shaded_color : untextured_argb) : clear_argb),
+        .cmd_blend(draw && blend_fragment && !punch_pass),
+        .cmd_argb(draw ? (textured ? {punch_pass ? 8'hff : shaded_color[31:24], shaded_color[23:0]} :
+                         untextured_argb) : clear_argb),
         .cmd_depth(draw ? (textured && !visibility_pass ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(32'sd0), .cmd_dy(32'sd0),
         .draw_bank, .drain_bank, .drain_read, .drain_address,
         .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth

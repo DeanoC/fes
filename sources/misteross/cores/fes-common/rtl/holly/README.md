@@ -97,6 +97,12 @@ with greater-or-equal and keeps the opaque depth through blending. The walker
 keeps 16 entries per batch and
 rescans the region’s VRAM list when another batch is needed. Intersecting
 translucent triangles can still require per-pixel ordering.
+Six-word regions visit the punch-through list after opaque resolve and before
+translucency. Packed, directly textured punch-through polygons use the same
+sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
+change neither color nor depth. Accepted fragments are opaque and write depth
+using a greater-or-equal test. Modifier geometry and other blend modes remain
+outside this diagnostic's subset.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port
 with texture reads and CPU and DMA traffic. The host diagnostic backs
@@ -127,7 +133,8 @@ optional integer arguments select the captured register layout in this order:
 TA_ISP_BASE, REGION_BASE, TA_OL_BASE, TA_OL_LIMIT, TA_ISP_LIMIT,
 TA_NEXT_OPB_INIT and TA_ALLOC_CTRL. An eighth argument supplies FB_W_CTRL to reproduce guest framebuffer packing and dithering. Without those arguments the replay sets
 up a 20×15 region array in VRAM for a standalone packet fixture. It uses the reset setting
-for the bilinear half-texel offset.
+for the bilinear half-texel offset, and an optional ninth argument sets the
+punch-through alpha reference for packet captures.
 
 The fit uses the shared Quartus Pro lease and targets 200 MHz on
 `A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See
@@ -145,6 +152,23 @@ reproduced renderer failure. Compare the fault flags, state and packet words
 with the original BIOS run.
 
 Use `frame_replay --snapshot capture-prefix output.rgb565` to render the region lists already stored in a captured VRAM image with its saved PVR registers.
+
+### Mixed-scene diagnostic
+
+`mixed_scene.c` is a KallistiOS payload with three 120-frame phases: a bilinear
+floor, overlapping point-filtered translucent panes, and both together. The
+panes put more than 16 translucent triangles in one tile to force another
+sort batch. `-DHOLLY_FOLIAGE=1` enables a fourth phase with alpha-tested foliage
+in front of the same panes. Colored pass markers and a moving white stripe
+let `mixed_scene_video.py` verify the switch sequence in HDMI captures.
+
+With a configured KallistiOS SDK, use `kos-cc -o mixed.elf mixed_scene.c` and
+`sh-elf-objcopy -O binary mixed.elf mixed.bin`. `mixed_scene_gdi.py` wraps the
+binary with the existing SH-4 diagnostic bootstrap and a caller-supplied
+compatible retail BIOS. It does not include BIOS bytes in the source tree.
+Use the kit's frame-profile CSV with `mixed_scene_profile.py` for phase-level
+render time and actual scanout flips. Sort and bin busy times come separately
+from `frame-walk-profile` replay and are not kit counters.
 
 ### Cube tile-walk profile
 
