@@ -67,13 +67,13 @@ module fes_sh4 #(
     endfunction
     logic [31:0] gpr [0:15];
     logic [31:0] gpr_storage [0:23];
-    logic [31:0] pc, pr, delay_target, delay_branch_pc, pre_slot_pr;
+    logic [31:0] pc, pc_plus_two, pc_plus_four, pr, delay_target, delay_branch_pc, pre_slot_pr;
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
-    logic [3:0] fp_read_number, fp_write_number;
+    logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
     logic [63:0] fp_read_value, fp_source, fp_result;
     logic [31:0] fp_system_value, fp_addend;
     logic [63:0] fp_lhs, fp_arith_value, fp_trig_value;
@@ -120,6 +120,8 @@ module fes_sh4 #(
 
     logic [31:0] value, target, effective_addr;
     logic [32:0] arithmetic;
+    logic arith_subtract, arith_carry, unused_arith_low_bit;
+    logic [31:0] arith_rhs;
     logic write_gpr, write_t, next_t, write_pr, control, delayed, taken, aligned;
     logic [31:0] wb_value, next_pc, link_value, writeback_base;
     logic wb_gpr, wb_t, wb_t_value, wb_pr, wb_base, start_slot;
@@ -151,7 +153,7 @@ module fes_sh4 #(
     logic [2:0] sq_word_index;
     logic [31:0] fetch_pc, fetch_read_addr;
     logic [15:0] fetch_instruction;
-    logic fetch_valid, fetch_consume, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
+    logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
     logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response;
     logic [31:0] data_read_word, data_bus_addr, data_bus_wdata;
@@ -185,7 +187,7 @@ module fes_sh4 #(
     end
 
     fes_sh4_integer integer_extra (
-        .clk, .capture(fetch_consume), .instruction(fetch_instruction), .recognized(alu_recognized), .use_r0(alu_r0),
+        .clk, .capture(instruction_capture), .instruction(fetch_instruction), .recognized(alu_recognized), .use_r0(alu_r0),
         .lhs(a), .rhs(b), .flags({sr[9:8], sr[0]}),
         .result(alu_result), .write_gpr(alu_write), .flag_mask(alu_flag_mask), .flag_value(alu_flag_value)
     );
@@ -461,21 +463,20 @@ module fes_sh4 #(
             decoded = fp_decoded;
     end
 
-    // These are the only arithmetic operations on the shared register operands.
+    // Use one carry chain for all four operations. Complementing the
+    // subtraction carry-out gives the borrow expected in T.
+    assign arith_rhs = b ^ {32{arith_subtract}};
+    assign {arithmetic, unused_arith_low_bit} =
+        {1'b0, a, arith_carry} + {1'b0, arith_rhs, 1'b1};
+
     always_comb begin
-        case (op)
-            ADDC: arithmetic = {1'b0, a} + {1'b0, b} + {32'b0, t};
-            SUBC: arithmetic = {1'b0, a} - {1'b0, b} - {32'b0, t};
-            SUB:  arithmetic = {1'b0, a} - {1'b0, b};
-            default: arithmetic = {1'b0, a} + {1'b0, b};
-        endcase
         value = 32'b0;
-        target = pc + 32'd4 + offset;
+        target = pc_plus_four + offset;
         effective_addr = a + offset;
         if (pre)
             effective_addr = a - (32'd1 << size);
         if (pc_relative)
-            effective_addr = (size == WORD ? pc + 32'd4 : (pc + 32'd4) & 32'hffff_fffc) + offset;
+            effective_addr = (size == WORD ? pc_plus_four : {pc_plus_four[31:2], 2'b0}) + offset;
         aligned = (size != QUADWORD || effective_addr[2:0] == 3'b000) &&
                   (size != LONGWORD || effective_addr[1:0] == 2'b00) &&
                   (size != WORD || !effective_addr[0]);
@@ -500,7 +501,7 @@ module fes_sh4 #(
                     ADD, SUB, ADDC, SUBC: begin
                         value = arithmetic[31:0];
                         write_t = op == ADDC || op == SUBC;
-                        next_t = arithmetic[32];
+                        next_t = arithmetic[32] ^ arith_subtract;
                     end
                     AND_OP: value = a & b;
                     OR_OP: value = a | b;
@@ -590,9 +591,10 @@ module fes_sh4 #(
             in_stage(stage, FP_VECTOR_LHS): fp_read_number = {ir[11:10], fp_vector_lane};
             in_stage(stage, FP_VECTOR_RHS): fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_vector_row} :
                                            {ir[9:8], fp_vector_lane};
-            in_stage(stage, FP_LHS): fp_read_number = fp_transfer == 7 ? 4'b0 : n;
+            in_stage(stage, FP_LHS): fp_read_number = fp_lhs_register;
             in_stage(stage, FP_ADDEND): fp_read_number = n;
-            default: fp_read_number = ir[3:0] == 4'hd ? n : m;
+            in_stage(stage, DECODE): fp_read_number = fp_decode_register;
+            default: fp_read_number = 4'b0;
         endcase
     end
     // These modes are consumed after decode, so their capture does not
@@ -603,7 +605,6 @@ module fes_sh4 #(
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
             fp_transfer <= dec_fp_transfer;
-            ubc_slot_eligible <= decoded inside {JMP, CALL, RETURN_OP, BR, BSR, BRAF, BSRF, BTS, BFS};
         end
     end
     // Capture transient FPU operands from their own stage. The FPU start
@@ -703,7 +704,7 @@ module fes_sh4 #(
     assign fp_system_value = fp_to_fpul ? fp_result[31:0] : op == FLOAT_OP ? fp_source[31:0] : op == LDS ? a : wb_value;
 
     fes_sh4_fpu_regs fpu_regs (
-        .clk, .reset(core_reset), .read_number(fp_read_number), .read_pair(dec_fp_pair), .read_value(fp_read_value),
+        .clk, .reset(core_reset), .read_number(fp_read_number), .read_pair(in_stage(stage, DECODE) ? dec_fp_pair : fp_pair), .read_value(fp_read_value),
         .read_other_bank(in_stage(stage, FP_VECTOR_RHS) && fp_vector_matrix),
         .write_register(fp_write_register), .write_number(fp_write_number), .write_pair(fp_pair), .write_value(fp_write_value),
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
@@ -1095,6 +1096,25 @@ module fes_sh4 #(
         end
     end
 
+    // Capture the candidate instruction independently of the late acceptance
+    // logic. Only an accepted fetch can advance to DECODE, and that edge
+    // replaces the candidate and its static controls together.
+    assign instruction_capture = in_stage(stage, ISSUE) || in_stage(stage, COMMIT);
+    always_ff @(posedge clk) begin
+        if (instruction_capture) begin
+            ir <= fetch_instruction;
+            fp_decoded <= fetched_fp_op;
+            fp_decode_register <= fetch_instruction[3:0] == 4'hd ?
+                                  fetch_instruction[11:8] : fetch_instruction[7:4];
+            fp_lhs_register <= fetch_instruction[3:0] == 4'he ? 4'b0 : fetch_instruction[11:8];
+            casez (fetch_instruction)
+                16'h000b, 16'h4?2b, 16'h4?0b, 16'h0?23, 16'h0?03,
+                16'ha???, 16'hb???, 16'h8d??, 16'h8f??: ubc_slot_eligible <= 1'b1;
+                default: ubc_slot_eligible <= 1'b0;
+            endcase
+        end
+    end
+
     // Scratch capture follows the local stage. The sequencer still decides
     // whether to issue or discard the operation. Decode and execute overwrite
     // these values before reuse, including after a fault or debug retry.
@@ -1104,6 +1124,10 @@ module fes_sh4 #(
             b <= dec_b;
             offset <= dec_offset;
             store_value <= dec_b;
+            pc_plus_two <= pc + 32'd2;
+            pc_plus_four <= pc + 32'd4;
+            arith_subtract <= decoded inside {SUB, SUBC};
+            arith_carry <= (decoded inside {SUB, SUBC}) ^ ((decoded inside {ADDC, SUBC}) && t);
         end else if (in_stage(stage, MAC_READ)) begin
             if (mac_second)
                 b <= wb_value;
@@ -1192,11 +1216,8 @@ module fes_sh4 #(
 
             if (redirect)
                 fetch_pc <= next_pc;
-            else if (fetch_consume) begin
+            else if (fetch_consume)
                 fetch_pc <= fetch_pc + 32'd2;
-                ir <= fetch_instruction;
-                fp_decoded <= fetched_fp_op;
-            end
 
             if (fetch_flush || fetch_consume)
                 fetch_tlb_valid <= 1'b0;
@@ -1339,16 +1360,16 @@ module fes_sh4 #(
                     stage <= stage_code(EXECUTE);
                 end
                 in_stage(stage, EXECUTE): if (!ubc_wait) begin
-                    next_pc <= in_slot ? delay_target : control && taken && !delayed ? target : pc + 32'd2;
+                    next_pc <= in_slot ? delay_target : control && taken && !delayed ? target : pc_plus_two;
                     start_slot <= control && delayed;
                     if (control && delayed)
-                        delay_target <= taken ? target : pc + 32'd4;
+                        delay_target <= taken ? target : pc_plus_four;
                     wb_gpr <= write_gpr || (op == LDC && control_reg == CR_BANK);
                     wb_value <= op == LDC ? a : value;
                     wb_t <= write_t;
                     wb_t_value <= next_t;
                     wb_pr <= write_pr;
-                    link_value <= pc + 32'd4;
+                    link_value <= pc_plus_four;
                     wb_base <= (op == STORE && pre) || (op == LOAD && post) || op == MAC;
                     writeback_base <= pre ? effective_addr : a + (32'd1 << size);
                     mac_second <= 1'b0;
