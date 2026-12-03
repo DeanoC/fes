@@ -550,7 +550,9 @@ void protected_x87_unavailable(bool wait_traps) {
           "CLTS and IRETD failed to restart the x87 instruction");
 }
 
-void bounded_x87(bool use_stack, bool fault) {
+enum class BoundedX87 { Normal, DataLimit, StackLimit, DmaIrq, UnavailableBeforeLimit };
+
+void bounded_x87(BoundedX87 scenario) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x01,0x1e,0x10,2,
              0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
     m.put(0x200,{23,0,0,3,0,0});
@@ -563,7 +565,41 @@ void bounded_x87(bool use_stack, bool fault) {
     m.put(0x10490,{0x0f,0x20,0xd2,0xf4}); // MOV EDX,CR2; HLT
     m.put(0x104a0,{0x0f,0x20,0xd2,0xf4});
     m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,0,0});
-    if (fault) {
+    if (scenario==BoundedX87::DmaIrq) {
+        m.put(0x640,{0xb0,4,8,0,0,0x8e,0,0});
+        m.put(0x104b0,{0xcf}); // IRETD
+        m.put(0x10110,{0xfb,0x90,0xd9,0x35,0,0x20,1,0,0xf4}); // STI; NOP; FNSTENV; HLT
+        m.put_dword(0x22018,0x12345678);
+        m.until([&]{return bool(m.cpu.bounded_fp_prepared);});
+        check(m.cpu.pc==0x10112 && (m.cpu.eflags&0x200),"bounded operand prepared at wrong IP");
+        m.cpu.manual_intr=1;
+        m.cpu.dma_addr=0x10113; m.cpu.dma_wdata=0x25; // change FNSTENV to FLDENV
+        m.cpu.dma_write=1; m.cpu.dma_valid=1;
+        m.until([&]{return bool(m.cpu.dma_done);});
+        m.tick(); m.cpu.dma_valid=0;
+        m.irq(0x118,0x10000);
+        m.until([&]{return m.cpu.pc==0x104b0;});
+        check(m.ram[0x10113]==0x25 && m.word(0x22000)==0x037f && m.dword(0x22018)==0xffff0000 &&
+              m.dword(0x16ff4)==0x118 && m.dword(0x16ff8)==8,
+              "IRQ or executable DMA tore the prepared FNSTENV");
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==0x10118 && m.reg(4)==0x7000,"IRETD lost the next instruction");
+        return;
+    }
+    if (scenario==BoundedX87::UnavailableBeforeLimit) {
+        m.put(0x10110,{0x0f,0x20,0xc0,0x0c,8,0x0f,0x22,0xc0,  // raise TS
+                       0xd9,0x3d,0xff,0xff,2,0,0xf4}); // FNSTCW crosses DS limit
+        m.ram[0x3ffff]=0x4f;
+        m.until([&]{return m.cpu.pc==0x10400;});
+        check(m.cpu.last_vector==7 && m.dword(0x16ff4)==0x118 && m.ram[0x3ffff]==0x4f,
+              "bounded prepare outranked #NM");
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.last_vector==13 && m.cpu.pc==0x104a3 && m.dword(0x16ff4)==0x118 &&
+              m.ram[0x3ffff]==0x4f,"retried FNSTCW lost its segment fault");
+        return;
+    }
+    if (scenario==BoundedX87::DataLimit || scenario==BoundedX87::StackLimit) {
+        const bool use_stack=scenario==BoundedX87::StackLimit;
         m.put(0x10110,{0xb8,0x23,1,0,0,0x0f,0x22,0xd0,0xbd,0xff,0xff,2,0});
         if (use_stack) m.put(0x1011d,{0x66,0xd9,0x7d,0,0xf4}); // FNSTCW [EBP]
         else m.put(0x1011d,{0xd9,0x35,0xf0,0xff,2,0,0xf4}); // FNSTENV writes fields through the DS limit
@@ -684,11 +720,12 @@ void protected_memory_alu() {
 
 enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch };
 
-void protected_page_fault(PagedAccess access) {
+void protected_page_fault(PagedAccess access, bool bounded=false) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     m.put(0x200,{23,0,0,5,0,0});
     m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    if (bounded) m.ram[0x516]=0x42; // same base and stack, 2FFFFh byte-granularity limit
     m.put(0x210,{0xff,0x07,0,6,0,0});
     m.put(0x670,{0,4,8,0,0,0x8e,0,0});
     m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
@@ -918,7 +955,8 @@ int main() {
         protected_segment_stack_side_exit();
         level_through_iret(); stack_flags();
         protected_x87_unavailable(false); protected_x87_unavailable(true);
-        bounded_x87(false,false); bounded_x87(false,true); bounded_x87(true,true);
+        for (auto scenario : {BoundedX87::Normal, BoundedX87::DataLimit, BoundedX87::StackLimit,
+                              BoundedX87::DmaIrq, BoundedX87::UnavailableBeforeLimit}) bounded_x87(scenario);
         protected_x87_numeric_error(false); protected_x87_numeric_error(true);
         protected_task_jump(false); protected_task_jump(true); protected_task_jump(false,true);
         protected_segment_base(false);
@@ -928,6 +966,8 @@ int main() {
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
                             PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch})
             protected_page_fault(access);
+        protected_page_fault(PagedAccess::SplitEnvironment,true);
+        protected_page_fault(PagedAccess::SplitInteger,true);
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
     } catch (const std::exception& error) {
         std::cerr<<"FAIL "<<error.what()<<"\n"; return 1;

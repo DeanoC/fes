@@ -5,6 +5,7 @@
 module pcp5_exec (
     input logic clk, reset, pair_enable,
     input logic [3:1] fp_cr0,
+    input logic bounded_x87,
     input logic [15:0] fp_cs, fp_ds, fp_ss,
     input logic redirect_valid,
     input logic [31:0] redirect_pc,
@@ -32,8 +33,8 @@ module pcp5_exec (
     output logic fp_error_pending, fp_error_wait,
     output logic [79:0] fp_st0,
     output logic [15:0] fp_status, fp_control,
-    output logic [31:0] fp_mem_offset,
-    output logic [6:0] fp_mem_size,
+    output logic [31:0] bounded_offset,
+    output logic [6:0] bounded_size,
     output logic fp_mem_ss, fp_mem_valid
 );
     logic [2:0] fp_word;
@@ -42,7 +43,13 @@ module pcp5_exec (
     logic [31:0] fp_latched_address;
     logic [15:0] fp_latched_selector;
     logic fp_latched_ss;
-    assign wide_operand_active = fp_word != 0;
+    // A bounded memory instruction owns its fetched bytes and effective
+    // address from preparation through its last transfer or fault.
+    logic fp_prepared;
+    typedef enum logic [1:0] {SPAN_WORD, SPAN_DWORD, SPAN_QWORD, SPAN_ENV} span_t;
+    span_t fp_latched_span;
+    logic [6:0] fp_operand_span;
+    assign wide_operand_active = fp_prepared || fp_word != 0;
     // FLDCW and FNSTCW always access a word, including in a 32-bit
     // segment with 66h. Wait for the ModR/M before classifying D9 /4 or
     // /6: those environment forms have a different layout when prefixed.
@@ -96,7 +103,13 @@ module pcp5_exec (
     // The Pentium uses a qword and a separate upper word for m80real.
     // FNSTENV stores independent fields. Preflight FLDENV before its
     // reversed reads can wrap the effective offset on the first beat.
-    assign fp_mem_offset = fp_load_env ? fp_operand_address : fp_beat_addr;
+    // The wrapper consumes this registered range only for a bounded request.
+    // FLDENV checks the complete image; FNSTENV checks individual fields.
+    assign bounded_offset = fp_latched_span == SPAN_ENV ? fp_latched_address :
+                           fp_latched_address + {27'd0, fp_word, 2'd0};
+    assign bounded_size = fp_latched_span == SPAN_ENV ? 7'd28 :
+                         fp_latched_span == SPAN_QWORD && fp_word == 0 ? 7'd8 :
+                         fp_latched_span == SPAN_WORD || (fp_latched_span == SPAN_QWORD && fp_word == 2) ? 7'd2 : 7'd4;
     assign fp_mem_ss = wide_operand_active ? fp_latched_ss : fp_uses_ss;
     logic [1:0] uv_count, uv_reason;
     logic [4:0] uv_fetch_required;
@@ -117,7 +130,9 @@ module pcp5_exec (
     logic fp_waits_for_error;
     assign fp_error_wait = fp_active && !fp_busy && fp_waits_for_error;
     wire fp_request = fp_active && supported && ready;
-    wire fp_mem_success = fp_request && fp_be != 0 && mem_ready && !mem_fault;
+    wire fp_wants_memory = fp_request && fp_be != 0;
+    wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
+    wire fp_mem_success = fp_mem_valid && mem_ready && !mem_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
     // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
     // x87 unit drains older status updates before accepting FNSTSW AX.
@@ -125,7 +140,7 @@ module pcp5_exec (
     assign stopped = uv_stopped || fp_fault || (fp_active && !supported && !fp_busy);
     assign stop_reason = uv_stopped ? uv_reason : fp_fault ? 2'd2 : stopped ? 2'd1 : 2'd0;
 
-    assign fp_mem_valid = fp_request && fp_be != 0;
+    assign fp_mem_valid = fp_wants_memory && (!bounded_x87 || wide_operand_active);
     assign mem_valid = fp_head ? fp_mem_valid : uv_mem_valid;
     assign mem_write = fp_head ? fp_write : uv_mem_write;
     assign mem_addr = fp_head ? fp_beat_addr : uv_addr;
@@ -146,23 +161,34 @@ module pcp5_exec (
         if (reset || redirect_valid) begin
             fp_fault <= 0;
             fp_word <= 0;
-        end else if (fp_request && fp_be != 0 && mem_ready && mem_fault) begin
+            fp_prepared <= 0;
+        end else if (prepare_operand) begin
+            fp_prepared <= 1;
+            case (fp_operand_span)
+                7'd2: fp_latched_span <= SPAN_WORD;
+                7'd8: fp_latched_span <= SPAN_QWORD;
+                7'd28: fp_latched_span <= SPAN_ENV;
+                default: fp_latched_span <= SPAN_DWORD;
+            endcase
+        end else if (fp_mem_valid && mem_ready && mem_fault) begin
             fp_fault <= 1;
             fp_word <= 0;
+            fp_prepared <= 0;
         end else if (fp_mem_success) begin
+            fp_prepared <= 0;
             fp_word <= fp_final_word ? 3'd0 : fp_word + 3'd1;
-            if (fp_word == 0 && !fp_final_word) begin
-                fp_low <= mem_rdata;
-                fp_latched_opcode <= opcode;
-                fp_latched_modrm <= modrm;
-                fp_latched_length <= length;
-                fp_latched_address <= addr;
-                fp_latched_selector <= fp_operand_selector;
-                fp_latched_ss <= fp_uses_ss;
-            end
+            if (fp_word == 0 && !fp_final_word) fp_low <= mem_rdata;
             if (fp_word == 1) fp_middle <= mem_rdata;
             if (fp_load_env && !fp_final_word)
                 fp_env_read[{fp_beat-3'd1,5'd0}+:32] <= mem_rdata;
+        end
+        if (prepare_operand || (!wide_operand_active && fp_mem_success && !fp_final_word)) begin
+            fp_latched_opcode <= opcode;
+            fp_latched_modrm <= modrm;
+            fp_latched_length <= length;
+            fp_latched_address <= addr;
+            fp_latched_selector <= fp_operand_selector;
+            fp_latched_ss <= fp_uses_ss;
         end
     end
 
@@ -188,7 +214,7 @@ module pcp5_exec (
         .code_selector(fp_cs),.data_selector(fp_operand_selector),
         .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
-        .mem_env(fp_env), .mem_load_env(fp_load_env), .operand_span(fp_mem_size),
+        .mem_env(fp_env), .mem_load_env(fp_load_env), .operand_span(fp_operand_span),
         .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)
     );

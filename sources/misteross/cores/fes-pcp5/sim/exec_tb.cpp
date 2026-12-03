@@ -12,7 +12,8 @@ struct Machine : GuestMemory {
         rtl.eval();
         return rtl.debug_data;
     }
-    explicit Machine(bool paired = true) {
+    explicit Machine(bool paired = true, bool bounded = false) {
+        rtl.bounded_x87 = bounded;
         rtl.pair_enable = paired;
         rtl.fp_cr0 = 0;
         rtl.reset = 1;
@@ -144,8 +145,40 @@ static void check_store_fault() {
     check(m.word(0x880)==1 && m.rtl.pc==m.cursor-2,"failed to restart FISTP");
 }
 
+// Bounded x87 stages a decoded memory operand once, including across stalls
+// and invalidated instruction bytes. Full-range integer and FP issue bypass it.
+static void check_bounded_prepare() {
+    for (bool operands : {false,true}) {
+        unsigned previous = 0;
+        for (bool bounded : {false,true}) {
+            Machine m(true,bounded);
+            m.mov(0,4); m.mov(1,8);
+            m.bytes({0xdb,0xe3,0xd9,0xe8}); // FNINIT; FLD1
+            if (operands) {
+                m.bytes({0xd9,0x3d}); m.imm(0x800); // FNSTCW
+                m.bytes({0xdb,0x3d}); m.imm(0x810); // FSTP m80
+                m.bytes({0xd9,0x35}); m.imm(0x820); // FNSTENV
+                m.bytes({0xd9,0x25}); m.imm(0x820); // FLDENV
+            }
+            m.bytes({0x9b,0x0f,0x0b});
+            m.run();
+            check(m.pairs==1 && m.reg(0)==4 && m.reg(1)==8 && m.rtl.pc==m.cursor-2,
+                  "bounded prepare stalled integer issue or changed final EIP");
+            if (operands)
+                check(m.word(0x800)==0x037f && m.word(0x814)==0x80000000 && m.word(0x818)==0x3fff &&
+                      m.rtl.fp_control==0x037f && !m.rtl.fp_st0_valid,"bounded operand result");
+            if (bounded) {
+                check(m.cycles==previous+(operands ? 4u : 0u),"bounded preparation cadence");
+                std::cout<<"x87 prepare "<<(operands ? "four operands" : "registers")
+                         <<": "<<previous<<" -> "<<m.cycles<<" clocks\n";
+            } else previous=m.cycles;
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     try {
+        check_bounded_prepare();
         for (unsigned pc : {0,2,3}) check_fp(pc);
         check_store_fault();
         check_rounding();

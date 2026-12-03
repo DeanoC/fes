@@ -37,8 +37,8 @@ module pcp5_system_exec (
     output logic tlb_flush
 );
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
-    logic [31:0] ds_limit, fp_mem_offset;
-    logic [6:0] fp_mem_size;
+    logic [31:0] ds_limit, bounded_offset;
+    logic [6:0] bounded_size;
     logic bounded_x87, fp_mem_ss, fp_mem_valid;
     logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
@@ -66,8 +66,8 @@ module pcp5_system_exec (
     wire code_limit_fault = flat_active &&
                             (code_room == 0 || (allow_fast_head && insn_count != 0 && flat_need > code_room));
     wire bounded_code_fault = bounded_x87 && code_limit_fault && protected_irq_enable;
-    wire [6:0] fp_last_byte = fp_mem_size - 7'd1;
-    wire [32:0] fp_mem_last = {1'b0,fp_mem_offset} + {26'd0,fp_last_byte};
+    wire [6:0] fp_last_byte = bounded_size - 7'd1;
+    wire [32:0] fp_mem_last = {1'b0,bounded_offset} + {26'd0,fp_last_byte};
     wire bounded_operand_fault = flat_active && bounded_x87 && fp_mem_valid &&
                                  fp_mem_last>{1'b0,ds_limit};
     assign mem_span = flat_active ? flat_span : boot_span;
@@ -236,7 +236,7 @@ module pcp5_system_exec (
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec fast (
-        .fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
+        .bounded_x87(bounded_x87),.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
@@ -247,6 +247,6 @@ module pcp5_system_exec (
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
-        .fp_status(),.fp_control(),.fp_mem_offset,.fp_mem_size,.fp_mem_ss,.fp_mem_valid
+        .fp_status(),.fp_control(),.bounded_offset,.bounded_size,.fp_mem_ss,.fp_mem_valid
     );
 endmodule
