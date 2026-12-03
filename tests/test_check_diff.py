@@ -124,13 +124,26 @@ class ImportWhitespaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'bulk validation payload \(\.png\).*archive_validation\.py'):
             check_diff.check(self.root, bad_base)
 
-        # Reset branch tip to clean state and test oversize JSON fails.
+        # Reset branch tip to clean state and test oversize JSON fails while ~150 KiB Markdown passes.
         self.git('reset', '--hard', bad_base)
+        medium_md = summary.with_name('census-table.md')
+        medium_md.write_text('# Census\n' + ('| col | val |\n' * 11000))
+        self.commit('add 150 KiB markdown summary table')
+        check_diff.check(self.root, bad_base)
+
+        big_md_base = self.git('rev-parse', 'HEAD')
+        oversized_md = summary.with_name('huge.md')
+        oversized_md.write_text('# Huge\n' + ('x' * (260 * 1024)) + '\n')
+        self.commit('add oversized 260 KiB markdown')
+        with self.assertRaisesRegex(ValueError, r'exceeds 262144 byte limit.*archive_validation\.py'):
+            check_diff.check(self.root, big_md_base)
+
+        self.git('reset', '--hard', big_md_base)
         big_json = summary.with_name('large.json')
         big_json.write_text('{' + '"x": 1, ' * 15000 + '"end": 0}\n')
         self.commit('add oversized json')
         with self.assertRaisesRegex(ValueError, r'exceeds 102400 byte limit.*archive_validation\.py'):
-            check_diff.check(self.root, bad_base)
+            check_diff.check(self.root, big_md_base)
 
         # Reset branch tip and verify renaming an existing binary into docs/validation fails.
         self.git('reset', '--hard', bad_base)
