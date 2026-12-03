@@ -1,6 +1,8 @@
 """Unit tests for scripts/sim_jobs.py."""
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,6 +10,18 @@ import unittest
 from unittest import mock
 
 from scripts import sim_jobs
+
+
+class FakeDispatch:
+    def __init__(self, returncode: int):
+        self.returncode = returncode
+        self.pid = 12345
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
 
 
 class SimJobsTests(unittest.TestCase):
@@ -58,7 +72,7 @@ class SimJobsTests(unittest.TestCase):
         self.assertTrue(clean)
         self.assertIn("fes-gcp-burst", probed)
 
-    def test_remote_wakes_burst_host_when_local_hosts_busy_and_burst_offline(self):
+    def test_remote_wakes_burst_host_and_notifies_on_finish(self):
         gib = 1024 ** 2
         busy_boat = {"host": "powerboat", "available_kib": 20 * gib, "load_1m": 18.0,
                      "cpus": 24, "held_quartus_slots": 2, "home": "/home/u"}
@@ -79,20 +93,69 @@ class SimJobsTests(unittest.TestCase):
             awake["flag"] = True
             return True
 
-        with mock.patch.object(sim_jobs, "probe", side_effect=fake_probe), \
-                mock.patch.object(sim_jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
-                mock.patch.object(sim_jobs, "_wake_burst_host", side_effect=fake_wake) as wake_mock, \
-                mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
-                mock.patch.object(sim_jobs, "local_host", return_value="powerboat"), \
-                mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
-                mock.patch.object(sim_jobs.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as ran:
-            rc = sim_jobs.remote("auto", "HEAD", ["pcxt"], [], tier="smoke")
+        with tempfile.TemporaryDirectory() as tmp:
+            sink = Path(tmp) / "notify.json"
+            with mock.patch.object(sim_jobs, "probe", side_effect=fake_probe), \
+                    mock.patch.object(sim_jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                    mock.patch.object(sim_jobs, "_wake_burst_host", side_effect=fake_wake) as wake_mock, \
+                    mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
+                    mock.patch.object(sim_jobs, "local_host", return_value="powerboat"), \
+                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                    mock.patch.object(sim_jobs, "_dispatch", side_effect=lambda target, script="": FakeDispatch(0)) as launched, \
+                    mock.patch.dict(os.environ, {sim_jobs.NOTIFY_ENV: f"cat > {sink}"}):
+                rc = sim_jobs.remote("auto", "HEAD", ["pcxt"], [], tier="smoke")
 
-        self.assertEqual(rc, 0)
-        wake_mock.assert_called_once()
-        self.assertIn("fes-gcp-burst", ran.call_args.args[0])
+            self.assertEqual(rc, 0)
+            wake_mock.assert_called_once()
+            self.assertIn("fes-gcp-burst", launched.call_args.args[0])
+            payload = json.loads(sink.read_text(encoding="utf-8"))
+            self.assertEqual(payload["status"], "finished")
+            self.assertEqual(payload["host"], "fes-gcp-burst")
+            self.assertEqual(payload["exit"], 0)
 
-    def test_remote_script_is_valid_bash_with_disk_guard_and_isolated_worktrees(self):
+    def test_remote_notifies_on_failure_cap_and_unreachable_hosts(self):
+        gib = 1024 ** 2
+        clean_boat = {"host": "powerboat", "available_kib": 30 * gib, "load_1m": 1.0,
+                      "cpus": 24, "held_quartus_slots": 0, "home": "/home/u"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sink = Path(tmp) / "notify.json"
+            # Failure status + fallback to FES_QUARTUS_NOTIFY when FES_SIM_NOTIFY is unset.
+            with mock.patch.object(sim_jobs, "probe", return_value=clean_boat), \
+                    mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
+                    mock.patch.object(sim_jobs, "local_host", return_value="elsewhere"), \
+                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                    mock.patch.object(sim_jobs, "_dispatch", side_effect=lambda target, script="": FakeDispatch(2)), \
+                    mock.patch.dict(os.environ, {sim_jobs.FALLBACK_NOTIFY_ENV: f"cat > {sink}"}):
+                os.environ.pop(sim_jobs.NOTIFY_ENV, None)
+                rc = sim_jobs.remote("powerboat", "HEAD", [], ["sim-fes-pong"])
+            self.assertEqual(rc, 2)
+            self.assertEqual(json.loads(sink.read_text(encoding="utf-8"))["status"], "failed")
+
+            # Unreachable hosts return 255 and notify remote-failed.
+            with mock.patch.object(sim_jobs, "probe", side_effect=lambda h, timeout=30: {"host": h, "error": "down"}), \
+                    mock.patch.object(sim_jobs, "active_burst_hosts", return_value=()), \
+                    mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
+                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                    mock.patch.dict(os.environ, {sim_jobs.NOTIFY_ENV: f"cat > {sink}"}):
+                rc = sim_jobs.remote("auto", "HEAD", [], ["sim-fes-pong"])
+            self.assertEqual(rc, 255)
+            self.assertEqual(json.loads(sink.read_text(encoding="utf-8"))["status"], "remote-failed")
+
+            # Waiting past deadline returns 124 and notifies capped.
+            busy_boat = {"host": "powerboat", "available_kib": 1 * gib, "load_1m": 20.0,
+                         "cpus": 24, "held_quartus_slots": 2, "home": "/home/u"}
+            with mock.patch.object(sim_jobs, "probe", return_value=busy_boat), \
+                    mock.patch.object(sim_jobs, "active_burst_hosts", return_value=()), \
+                    mock.patch.object(sim_jobs, "REPROBE_SECONDS", 0), \
+                    mock.patch.object(sim_jobs, "resolve_pushed", return_value="a" * 40), \
+                    mock.patch.object(sim_jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                    mock.patch.dict(os.environ, {sim_jobs.NOTIFY_ENV: f"cat > {sink}"}):
+                rc = sim_jobs.remote("powerboat", "HEAD", [], ["sim-fes-pong"], cap_minutes=0.0001)
+            self.assertEqual(rc, 124)
+            self.assertEqual(json.loads(sink.read_text(encoding="utf-8"))["status"], "capped")
+
+    def test_remote_script_enforces_shared_deadline_and_persists_heartbeat_and_result(self):
         script, run_dir = sim_jobs.remote_script(
             commit="b" * 40,
             host="fes-gcp-burst",
@@ -102,12 +165,19 @@ class SimJobsTests(unittest.TestCase):
             stamp="20261202T120000Z",
             jobs=4,
             cap_minutes=60,
+            deadline_epoch=1900000000,
         )
         self.assertRegex(run_dir, r"^/data/projects/fes-sim/runs/bbbbbbbbbbbb-20261202T120000Z-[0-9a-f]{6}$")
         self.assertIn("df --output=avail", script)
-        self.assertIn("ci_verilator.sh", script)
-        self.assertIn("xargs -P 4", script)
-        self.assertIn("worktree add -q --detach", script)
+        self.assertIn("SIM_DEADLINE_EPOCH=1900000000", script)
+        self.assertIn("bounded flock 9", script)
+        self.assertIn("bounded git clone", script)
+        self.assertIn("bounded git -C", script)
+        self.assertIn('bounded bash "$FIRST_WT/scripts/ci_verilator.sh"', script)
+        self.assertIn("bounded xargs -P 4", script)
+        self.assertIn('rem=$(( SIM_DEADLINE_EPOCH - $(date +%s) ))', script)
+        self.assertIn('$SIM_RUN_DIR/heartbeat', script)
+        self.assertIn('$SIM_RUN_DIR/result.json', script)
         with tempfile.TemporaryDirectory() as tmp:
             script_path = Path(tmp) / "remote.sh"
             script_path.write_text(script, encoding="utf-8")

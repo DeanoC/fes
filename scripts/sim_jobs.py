@@ -14,9 +14,10 @@
         Check a pushed commit out cleanly into detached worktrees under
         /data/projects/fes-sim on the chosen host, ensure pinned Verilator
         5.054 is built under /data/fes-verilator, and run the targets in
-        parallel. Wakes `fes-gcp-burst` automatically when local hosts are
-        busy and ~/.config/fes/gcp-burst.toml (or /etc/fes/gcp-burst.toml)
-        is present.
+        parallel under one shared time cap with periodic heartbeats and
+        completion notifications ($FES_SIM_NOTIFY or $FES_QUARTUS_NOTIFY).
+        Wakes `fes-gcp-burst` automatically when local hosts are busy and
+        ~/.config/fes/gcp-burst.toml (or /etc/fes/gcp-burst.toml) is present.
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -58,8 +60,21 @@ MIN_FREE_GIB = 30
 MIN_SIM_RAM_GIB = 8
 MIN_SHARED_RAM_GIB = 16
 DEFAULT_CAP_MINUTES = 120.0
+KILL_GRACE_SECONDS = 30
+HEARTBEAT_SECONDS = 60
 REPROBE_SECONDS = 30
+NOTIFY_ENV = "FES_SIM_NOTIFY"
+FALLBACK_NOTIFY_ENV = "FES_QUARTUS_NOTIFY"
 TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+class Cancelled(Exception):
+    """A termination signal while selecting a host or running."""
+
+    def __init__(self, number: int):
+        super().__init__(f"signal {number}")
+        self.number = number
+
 
 # Non-contending host probe (stdlib only): available RAM, 1m load, CPU count,
 # and active Quartus flock count from /proc/locks.
@@ -92,6 +107,19 @@ print(json.dumps({
 
 def local_host() -> str:
     return socket.gethostname()
+
+
+def notify(summary: dict) -> None:
+    """Pass outcome JSON on stdin to $FES_SIM_NOTIFY (falling back to
+    $FES_QUARTUS_NOTIFY), if configured. Never fails the job."""
+    hook = os.environ.get(NOTIFY_ENV) or os.environ.get(FALLBACK_NOTIFY_ENV)
+    if not hook:
+        return
+    text = json.dumps(summary, indent=2) + "\n"
+    try:
+        subprocess.run(["sh", "-c", hook], input=text, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"sim_jobs: notify hook failed: {error}", file=sys.stderr, flush=True)
 
 
 def active_burst_hosts() -> tuple[str, ...]:
@@ -218,15 +246,20 @@ def _wake_burst_host(host: str, deadline: float) -> bool:
 
 
 def remote_script(*, commit: str, host: str, home: str, targets: list[str],
-                  origin: str, stamp: str, jobs: int, cap_minutes: float) -> tuple[str, str]:
+                  origin: str, stamp: str, jobs: int, cap_minutes: float,
+                  deadline_epoch: float | None = None,
+                  heartbeat_seconds: int = HEARTBEAT_SECONDS) -> tuple[str, str]:
     run_id = f"{commit[:12]}-{stamp}-{os.urandom(3).hex()}"
     run_dir = f"{SIM_PROJECTS}/runs/{run_id}"
     mirror = f"{SIM_PROJECTS}/mirror.git"
     expand = lambda p: home + p[1:] if p.startswith("~") else p  # noqa: E731
     cache = expand(TOOLCHAIN_CACHES.get(host, "~/fes-toolchain-cache"))
-    cap_seconds = max(int(cap_minutes * 60), 60)
+    deadline_int = int(deadline_epoch) if deadline_epoch is not None else int(time.time() + max(cap_minutes * 60, 60))
+    hb_sec = max(int(heartbeat_seconds), 1)
     q = shlex.quote
     target_array = " ".join(q(t) for t in targets)
+    job_meta = {"commit": commit, "host": host, "targets": targets, "jobs": int(jobs),
+                "deadline_epoch": deadline_int}
     script = "\n".join([
         "set -euo pipefail",
         f"mkdir -p {q(SIM_PROJECTS)}/runs",
@@ -234,57 +267,127 @@ def remote_script(*, commit: str, host: str, home: str, targets: list[str],
         f'[ "$free" -ge {MIN_FREE_GIB} ] || {{ echo "sim_jobs: refusing: {SIM_PROJECTS} has ${{free}}G free, '
         f'under {MIN_FREE_GIB}G" >&2; exit 75; }}',
         f"mkdir {q(run_dir)}",
+        f"mkdir -p {q(run_dir)}/.done",
+        f"echo \"$$ $(cut -d' ' -f22 /proc/$$/stat)\" > {q(run_dir)}/run.pid",
+        f"printf '%s\\n' {q(json.dumps(job_meta))} > {q(run_dir)}/job.json",
         f"TARGETS=({target_array})",
-        f"exec 9>>{q(SIM_PROJECTS)}/.mirror.lock",
-        "flock 9",
-        f"[ -d {q(mirror)} ] || git clone -q --bare --filter=blob:none {q(origin)} {q(mirror)}",
-        f"git -C {q(mirror)} remote set-url origin {q(origin)}",
-        f"git -C {q(mirror)} fetch -q origin {q(commit)}",
-        'for t in "${TARGETS[@]}"; do',
-        f'  git -C {q(mirror)} worktree add -q --detach {q(run_dir)}/"$t" {q(commit)}',
-        "done",
-        "flock -u 9",
+        f"SIM_DEADLINE_EPOCH={deadline_int}",
+        "SIM_STARTED_EPOCH=$(date +%s)",
+        f"SIM_RUN_DIR={q(run_dir)}",
+        "export SIM_DEADLINE_EPOCH SIM_RUN_DIR",
+        # Single shared deadline across setup, Verilator build, and every make batch.
+        'left() { echo $(( SIM_DEADLINE_EPOCH - $(date +%s) )); }',
+        'bounded() {',
+        '  local s',
+        '  s=$(left)',
+        '  if [ "$s" -le 0 ]; then',
+        '    echo "sim_jobs: time cap reached" >&2',
+        '    return 124',
+        '  fi',
+        f'  timeout --signal=TERM --kill-after={KILL_GRACE_SECONDS} "$s" "$@"',
+        '}',
+        # Periodic heartbeat persisted to $SIM_RUN_DIR/heartbeat and echoed to stderr.
+        "(",
+        "  total=${#TARGETS[@]}",
+        "  while true; do",
+        f"    sleep {hb_sec}",
+        '    now=$(date +%s)',
+        '    elapsed_min=$(( (now - SIM_STARTED_EPOCH) / 60 ))',
+        '    rem=$(( SIM_DEADLINE_EPOCH - now ))',
+        '    [ "$rem" -ge 0 ] || rem=0',
+        '    done_count=$(find "$SIM_RUN_DIR/.done" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -dc 0-9)',
+        '    line=$(printf "sim_jobs heartbeat: %s %d min elapsed, %s/%d targets done, %ds left" '
+        '"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$elapsed_min" "${done_count:-0}" "$total" "$rem")',
+        '    printf "%s\\n" "$line" > "$SIM_RUN_DIR/heartbeat" 2>/dev/null || true',
+        '    printf "%s\\n" "$line" >&2',
+        "  done",
+        ") &",
+        "HB_PID=$!",
         "cleanup() {",
+        "  rc=$?",
+        '  kill "$HB_PID" 2>/dev/null || true',
+        '  wait "$HB_PID" 2>/dev/null || true',
+        '  [ -e "$SIM_RUN_DIR/.capped" ] && rc=124',
+        '  if [ ! -e "$SIM_RUN_DIR/result.json" ]; then',
+        '    st="failed"',
+        '    [ "$rc" -eq 0 ] && st="finished"',
+        '    [ "$rc" -eq 75 ] && st="refused"',
+        '    [ "$rc" -eq 124 ] && st="capped"',
+        '    printf \'{"status": "%s", "exit": %d, "finished_utc": "%s"}\\n\' '
+        '"$st" "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SIM_RUN_DIR/result.json" 2>/dev/null || true',
+        "  fi",
         f"  exec 8>>{q(SIM_PROJECTS)}/.mirror.lock",
-        "  flock 8",
+        "  flock -w 60 8 || true",
         '  for t in "${TARGETS[@]}"; do',
         f'    git -C {q(mirror)} worktree remove --force {q(run_dir)}/"$t" 2>/dev/null || true',
         "  done",
         f"  git -C {q(mirror)} worktree prune 2>/dev/null || true",
-        "  flock -u 8",
+        "  flock -u 8 2>/dev/null || true",
+        "  exit $rc",
         "}",
         "trap cleanup EXIT",
+        f"exec 9>>{q(SIM_PROJECTS)}/.mirror.lock",
+        "bounded flock 9",
+        f"[ -d {q(mirror)} ] || bounded git clone -q --bare --filter=blob:none {q(origin)} {q(mirror)}",
+        f"git -C {q(mirror)} remote set-url origin {q(origin)}",
+        f"bounded git -C {q(mirror)} fetch -q origin {q(commit)}",
+        'for t in "${TARGETS[@]}"; do',
+        f'  bounded git -C {q(mirror)} worktree add -q --detach {q(run_dir)}/"$t" {q(commit)}',
+        "done",
+        "flock -u 9",
         # Ensure pinned Verilator 5.054 is installed once under /data/fes-verilator.
         f"exec 7>>{q(SIM_PROJECTS)}/.verilator.lock",
-        "flock 7",
+        "bounded flock 7",
         f'FIRST_WT={q(run_dir)}/"${{TARGETS[0]}}"',
-        f'bash "$FIRST_WT/scripts/ci_verilator.sh" {q(VERILATOR_INSTALL)} {q(VERILATOR_BUILD)}',
+        f'bounded bash "$FIRST_WT/scripts/ci_verilator.sh" {q(VERILATOR_INSTALL)} {q(VERILATOR_BUILD)}',
         "flock -u 7",
         f"export PATH={q(VERILATOR_INSTALL)}/bin:$PATH",
         f"export VERILATOR_ROOT={q(VERILATOR_INSTALL)}/share/verilator",
         f"export FES_TOOLCHAIN_CACHE_ROOT={q(cache)}",
-        f"export SIM_RUN_DIR={q(run_dir)}",
-        f"export SIM_CAP_SECONDS={cap_seconds}",
         f"export SIM_VERILATOR={q(VERILATOR_INSTALL)}/bin/verilator",
-        f'printf "%s\\n" "${{TARGETS[@]}}" | xargs -P {int(jobs)} -I{{}} bash -c \'',
+        f'bounded xargs -P {int(jobs)} -I{{}} bash -c \'',
         '  set -o pipefail',
         '  t="$1"',
-        '  echo ">>> starting $t" >&2',
-        '  if timeout --signal=TERM --kill-after=30 "$SIM_CAP_SECONDS" '
+        '  rem=$(( SIM_DEADLINE_EPOCH - $(date +%s) ))',
+        '  if [ "$rem" -le 0 ]; then',
+        '    echo "<<< CAPPED $t (time cap reached before start)" >&2',
+        '    touch "$SIM_RUN_DIR/.capped"',
+        '    exit 255',
+        '  fi',
+        '  echo ">>> starting $t (${rem}s remaining)" >&2',
+        f'  if timeout --signal=TERM --kill-after={KILL_GRACE_SECONDS} "$rem" '
         'make -C "$SIM_RUN_DIR/$t/sources/misteross" VERILATOR="$SIM_VERILATOR" "$t" > "$SIM_RUN_DIR/$t.log" 2>&1; then',
+        '    touch "$SIM_RUN_DIR/.done/$t"',
         '    echo "<<< PASS $t" >&2',
         '  else',
         '    rc=$?',
+        '    touch "$SIM_RUN_DIR/.done/$t"',
+        '    if [ "$rc" -eq 124 ]; then',
+        '      touch "$SIM_RUN_DIR/.capped"',
+        '      echo "<<< CAPPED $t (time cap reached)" >&2',
+        '      exit 255',
+        '    fi',
         '    echo "<<< FAIL $t (exit $rc, last 40 lines):" >&2',
         '    tail -n 40 "$SIM_RUN_DIR/$t.log" >&2',
         '    exit "$rc"',
         '  fi',
-        "' _ {}",
+        '\' _ {} < <(printf "%s\\n" "${TARGETS[@]}")',
     ])
     return script, run_dir
 
 
-def _select_host(asked: str, deadline: float, *, allow_burst: bool = True) -> tuple[str, list[dict]]:
+def _dispatch(target: list[str], script: str = "") -> subprocess.Popen:
+    process = subprocess.Popen(target, stdin=subprocess.PIPE, start_new_session=True, text=True)
+    try:
+        process.stdin.write(script + "\n")
+        process.stdin.close()
+    except BrokenPipeError:
+        pass
+    return process
+
+
+def _select_host(asked: str, deadline: float, targets: list[str], commit: str, *,
+                 allow_burst: bool = True) -> tuple[str, list[dict]] | int:
     woke: set[str] = set()
     while True:
         left = max(deadline - time.monotonic(), 1.0)
@@ -321,9 +424,19 @@ def _select_host(asked: str, deadline: float, *, allow_burst: bool = True) -> tu
                 return asked, probes
 
         if all("error" in p for p in probes):
-            raise SystemExit("sim_jobs: no build host answered: " + "; ".join(p["error"] for p in probes))
+            err = "; ".join(p["error"] for p in probes)
+            print("sim_jobs: no build host answered: " + err, file=sys.stderr, flush=True)
+            notify({"host": None, "targets": targets, "commit": commit,
+                    "finished_utc": datetime.now(timezone.utc).isoformat(),
+                    "status": "remote-failed", "exit": 255, "error": err})
+            return 255
         if time.monotonic() >= deadline:
-            raise SystemExit("sim_jobs: time cap reached waiting for a simulation host")
+            print("sim_jobs: time cap reached waiting for a simulation host; nothing was started",
+                  file=sys.stderr, flush=True)
+            notify({"host": None, "targets": targets, "commit": commit,
+                    "finished_utc": datetime.now(timezone.utc).isoformat(),
+                    "status": "capped", "exit": 124})
+            return 124
         print(f"sim_jobs: no simulation host has enough headroom; probing again in {REPROBE_SECONDS} s",
               file=sys.stderr, flush=True)
         time.sleep(max(0.0, min(REPROBE_SECONDS, deadline - time.monotonic())))
@@ -339,23 +452,90 @@ def remote(host: str, revision: str, cores: list[str], explicit_targets: list[st
     origin = subprocess.check_output(["git", "-C", str(REPO), "remote", "get-url", "origin"], text=True).strip()
     if url_has_credentials(origin):
         raise SystemExit("origin's URL carries credentials; give remote hosts a plain URL")
-    deadline = time.monotonic() + cap_minutes * 60
-    selected_host, probes = _select_host(host, deadline, allow_burst=allow_burst)
+    started = time.monotonic()
+    deadline = started + cap_minutes * 60.0
+
+    def interrupt(number, _frame):
+        raise Cancelled(number)
+
+    choosing = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        selected = _select_host(host, deadline, targets, commit, allow_burst=allow_burst)
+    except Cancelled as cancelled:
+        notify({"host": None, "targets": targets, "commit": commit,
+                "finished_utc": datetime.now(timezone.utc).isoformat(),
+                "status": "cancelled", "exit": 128 + cancelled.number})
+        return 128 + cancelled.number
+    finally:
+        for sig, handler in choosing.items():
+            signal.signal(sig, handler)
+
+    if isinstance(selected, int):
+        return selected
+    selected_host, probes = selected
     chosen = next(p for p in probes if p["host"] == selected_host)
     cpus = max(int(chosen.get("cpus", 2)), 1)
     parallel = jobs if jobs is not None else min(len(targets), max(1, cpus // 2))
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    remaining = max((deadline - time.monotonic()) / 60.0, 1.0)
+    remaining = max(cap_minutes - (time.monotonic() - started) / 60.0, 1.0 / 60.0)
+    deadline_epoch = time.time() + remaining * 60.0
     script, run_dir = remote_script(
         commit=commit, host=selected_host, home=chosen["home"], targets=targets,
         origin=origin, stamp=stamp, jobs=parallel, cap_minutes=remaining,
+        deadline_epoch=deadline_epoch,
     )
-    print(f"sim_jobs: running {len(targets)} target(s) on {selected_host} (-P {parallel}, {run_dir})",
-          file=sys.stderr, flush=True)
+    print(f"sim_jobs: running {len(targets)} target(s) on {selected_host} (-P {parallel}, "
+          f"cap {remaining:.1f} min, {run_dir})", file=sys.stderr, flush=True)
     target_cmd = ["bash", "-s"] if selected_host == local_host() else [*SSH, selected_host, "bash -s"]
-    result = subprocess.run(target_cmd, input=script + "\n", text=True, check=False)
-    print(f"sim_jobs: {selected_host}:{run_dir} (exit {result.returncode})", file=sys.stderr)
-    return result.returncode
+    cancelled: list[int] = []
+
+    def cancel(number, _frame):
+        cancelled.append(number)
+
+    previous = {sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        dispatched = _dispatch(target_cmd, script)
+        capped = False
+        while dispatched.poll() is None and not cancelled:
+            if time.time() >= deadline_epoch + KILL_GRACE_SECONDS + 30:
+                capped = True
+                break
+            time.sleep(0.5)
+        if cancelled or capped:
+            stop = (f"for i in $(seq 30); do [ -e {shlex.quote(run_dir)}/run.pid ] && break; sleep 0.5; done; "
+                    f"read pid start < {shlex.quote(run_dir)}/run.pid 2>/dev/null && "
+                    f"[ \"$(cut -d' ' -f22 /proc/$pid/stat 2>/dev/null)\" = \"$start\" ] && "
+                    "{ kill -TERM $(ps -o pid= --ppid $pid) 2>/dev/null; kill -TERM $pid; }")
+            stopper = ["bash", "-s"] if selected_host == local_host() else [*SSH, selected_host, "bash -s"]
+            try:
+                subprocess.run(stopper, input=stop + "\n", text=True, timeout=30, check=False)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+            try:
+                dispatched.wait(timeout=KILL_GRACE_SECONDS + 30)
+            except subprocess.TimeoutExpired:
+                os.killpg(dispatched.pid, signal.SIGTERM)
+                dispatched.wait()
+        code = 124 if capped else 128 + cancelled[0] if cancelled else dispatched.returncode
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+    print(f"sim_jobs: {selected_host}:{run_dir} (exit {code})", file=sys.stderr)
+    outcome_status = (
+        "cancelled" if cancelled
+        else {0: "finished", 75: "refused", 124: "capped", 255: "remote-failed"}.get(code, "failed")
+    )
+    notify({
+        "host": selected_host,
+        "targets": targets,
+        "commit": commit,
+        "run_dir": run_dir,
+        "finished_utc": datetime.now(timezone.utc).isoformat(),
+        "status": outcome_status,
+        "exit": code,
+    })
+    return code
 
 
 def status() -> int:
