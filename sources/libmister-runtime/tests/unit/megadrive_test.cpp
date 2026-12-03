@@ -15,6 +15,7 @@ namespace {
 class Wire final : public Spi {
 public:
 	bool match = true, fail_data = false;
+	std::uint16_t fail_opcode = 0;
 	bool narrow_backup = false;
 	std::string core_name = "MegaDrive;";
 	std::vector<std::vector<std::uint16_t>> requests;
@@ -60,6 +61,8 @@ public:
 			}
 		}
 		if (fail_data && words.front() == 0x54) return {ErrorCode::io_failed, "timeout"};
+		if (fail_opcode != 0 && words.front() == fail_opcode)
+			return {ErrorCode::io_failed, "setup failed"};
 		return {};
 	}
 };
@@ -372,6 +375,50 @@ void TestPceCdLifecycle()
 }
 }
 
+void TestPostIdentifySetupFailureRemainsQuiesceable()
+{
+	const CoreDriverContext context;
+	{
+		Wire wire;
+		MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
+		wire.match = false;
+		const CoreDriverResult mismatched = driver.Identify(context, 100);
+		assert(!mismatched.error.ok() && !mismatched.safe_to_quiesce);
+		wire.requests.clear();
+		const CoreDriverResult quiesced = driver.Quiesce(context, 100);
+		assert(quiesced.error.code == ErrorCode::core_mismatch && !quiesced.mutation_attempted && wire.requests.empty());
+	}
+	for (const auto& step : {
+		std::pair<MisterCartridge, std::uint16_t>{MisterCartridge::megadrive, 0x1e},
+		std::pair<MisterCartridge, std::uint16_t>{MisterCartridge::megadrive, 0x20},
+		std::pair<MisterCartridge, std::uint16_t>{MisterCartridge::megadrive, 0x01},
+		std::pair<MisterCartridge, std::uint16_t>{MisterCartridge::megadrive, 0x26},
+		std::pair<MisterCartridge, std::uint16_t>{MisterCartridge::pce, 0x31},
+	}) {
+		Wire wire;
+		if (step.first == MisterCartridge::pce) wire.core_name = "TGFX16;";
+		wire.fail_opcode = step.second;
+		MisterCartridgeDriver driver(wire, step.first);
+		const CoreDriverResult ident = driver.Identify(context, 100);
+		assert(!ident.error.ok() && ident.safe_to_quiesce);
+		wire.fail_opcode = 0;
+		wire.requests.clear();
+		const CoreDriverResult start = driver.Start(context, 100);
+		assert(start.error.code == ErrorCode::core_mismatch && !start.mutation_attempted);
+		const CoreDriverResult buttons = driver.SetButtons(context, 1, 100);
+		assert(buttons.error.code == ErrorCode::core_mismatch && !buttons.mutation_attempted);
+		assert(driver.LoadMedia({0x12, 0x34}, 100).code == ErrorCode::core_mismatch);
+		assert(wire.requests.empty());
+		const CoreDriverResult quiesced = driver.Quiesce(context, 100);
+		assert(quiesced.error.ok() && quiesced.mutation_attempted);
+		assert(wire.requests.size() == 1 && wire.requests[0][0] == 0x1e && (wire.requests[0][1] & 1) == 1);
+		driver.BeginSession();
+		wire.requests.clear();
+		const CoreDriverResult after_reset = driver.Quiesce(context, 100);
+		assert(after_reset.error.code == ErrorCode::core_mismatch && !after_reset.mutation_attempted && wire.requests.empty());
+	}
+}
+
 int main()
 {
 	TestPceCd();
@@ -379,6 +426,7 @@ int main()
 	TestPceRawDisc();
 	TestMegaCdLeadIn();
 	TestGbaDdrDownload();
+	TestPostIdentifySetupFailureRemainsQuiesceable();
 	Wire wire;
 	MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
 	CoreDriverContext context;

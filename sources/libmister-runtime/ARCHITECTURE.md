@@ -1502,7 +1502,10 @@ RBF and presents an application driver to protocol 2. After programming, the
 driver checks the single-SDRAM MiSTer signature and configuration name, holds
 the guest in reset and sends the scaler timing. Port release still requires
 the boot-latched layout and matching live SDR controller mirrors. Package
-status reports the descriptor and observed core name. The upstream core has
+status reports the descriptor and observed core name. If setup steps after the
+configuration match fail, the driver blocks launch, input, and media loading
+while keeping the verified core identity quiesceable so `Stop` or replacement
+can still assert safe reset. The upstream core has
 no FES ABI or build-ID registers. The driver serializes controller and
 cartridge transactions and releases reset after the slot-1 file transfer ends.
 

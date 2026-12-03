@@ -76,6 +76,7 @@ private:
 	std::atomic<bool> poll_disc_{false};
 	Error disc_error_;
 	bool identified_ = false;
+	bool quiesceable_ = false;
 	bool transfer_failed_ = false;
 	bool cartridge_loaded_ = false;
 	bool backup_mounted_ = false;
