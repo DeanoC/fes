@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -345,5 +346,36 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	}
 	if _, staged := r.stagedDiskImage(a); staged {
 		t.Fatal("corrupt floppy kept")
+	}
+}
+
+func TestStageWriterFlushesPeriodicallyAndRecordsSyncErrors(t *testing.T) {
+	var buf bytes.Buffer
+	syncs := 0
+	w := &stageWriter{
+		Writer:    &buf,
+		syncEvery: 1024,
+		sync: func() error {
+			syncs++
+			return nil
+		},
+	}
+	chunk := bytes.Repeat([]byte("a"), 600)
+	for i := 0; i < 4; i++ {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	if syncs != 2 || buf.Len() != 2400 || w.err != nil {
+		t.Fatalf("syncs=%d len=%d err=%v, want syncs=2 len=2400 err=nil", syncs, buf.Len(), w.err)
+	}
+	wantErr := errors.New("sd sync failed")
+	failing := &stageWriter{
+		Writer:    &buf,
+		syncEvery: 512,
+		sync:      func() error { return wantErr },
+	}
+	if _, err := failing.Write(chunk); !errors.Is(err, wantErr) || !errors.Is(failing.err, wantErr) {
+		t.Fatalf("failing sync returned %v / recorded %v, want %v", err, failing.err, wantErr)
 	}
 }

@@ -25,6 +25,11 @@ const DiskImageRoot = "/media/fat/fogcast/disk-images"
 // launched image goes first; a relaunch of it stages it again.
 const diskImagesKept = 4
 
+// diskImageSyncInterval flushes staged disk-image writes in bounded slices so
+// a multi-gigabyte upload does not accumulate hundreds of MiB of dirty SD page
+// cache and stall concurrent /v1/kit/renew calls during the final fsync.
+const diskImageSyncInterval = 16 << 20
+
 func WithDiskImageRoot(path string) RuntimeOption {
 	return func(runtime *Runtime) {
 		runtime.diskImageRoot = path
@@ -91,7 +96,7 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 		}
 	}()
 	hash := sha256.New()
-	file := &stageWriter{Writer: temporary}
+	file := &stageWriter{Writer: temporary, sync: temporary.Sync, syncEvery: diskImageSyncInterval}
 	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(&contextReader{ctx: ctx, reader: body}, size+1))
 	if err != nil {
 		if file.err != nil {
@@ -119,19 +124,31 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 	return protocol.DiskImageStatus{SHA256: sha, Size: size, Staged: true}, nil
 }
 
-// stageWriter remembers a failed write, so a failure of the card is not
-// reported as a failed upload.
+// stageWriter remembers a failed write (or periodic flush), so a failure of
+// the card is not reported as a failed upload.
 type stageWriter struct {
 	io.Writer
-	err error
+	sync      func() error
+	syncEvery int64
+	pending   int64
+	err       error
 }
 
 func (w *stageWriter) Write(p []byte) (int, error) {
 	n, err := w.Writer.Write(p)
 	if err != nil {
 		w.err = err
+		return n, err
 	}
-	return n, err
+	w.pending += int64(n)
+	if w.sync != nil && w.syncEvery > 0 && w.pending >= w.syncEvery {
+		w.pending = 0
+		if syncErr := w.sync(); syncErr != nil {
+			w.err = syncErr
+			return n, syncErr
+		}
+	}
+	return n, nil
 }
 
 func diskImageWriteError(err error) *protocol.APIError {
