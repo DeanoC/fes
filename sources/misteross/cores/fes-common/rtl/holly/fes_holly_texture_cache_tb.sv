@@ -142,6 +142,30 @@ module fes_holly_texture_cache_tb;
         assert (response_data == 16'h1fa1);
         @(negedge clk);
 
+        // A request issued with a committed write reads the old mask, but
+        // the next lookup must see the pending clear. Post another write
+        // in that cycle to make sure neither snoop loses its group.
+        request_address = 22'd80;
+        request_valid = 1;
+        write_word = 40;
+        write_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        write_word = 48;
+        @(negedge clk);
+        write_valid = 0;
+        wait (read_valid);
+        @(negedge clk);
+        assert (!response_valid && read_address == 29'h040000a0);
+        read_data[15:0] = 16'h2fa2;
+        read_ready = 1;
+        @(negedge clk);
+        read_ready = 0;
+        wait (response_valid);
+        assert (response_data == 16'h2fa2);
+        @(negedge clk);
+        fetch('h30, 'hbeef, 1);
+
         // A sibling write after issue but before the returning beat forces
         // a retry. Check the high halfword in the final VRAM line as well.
         request_address = '1;

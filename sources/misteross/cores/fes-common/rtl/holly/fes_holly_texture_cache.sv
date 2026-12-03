@@ -53,8 +53,8 @@ module fes_holly_texture_cache (
     wire [INDEX_BITS-GROUP_BITS-1:0] member = index[INDEX_BITS-1:GROUP_BITS];
     // A clipped framebuffer row can touch up to five consecutive
     // physical lines. A word write has span zero. Retain all other groups.
-    logic [4:0][GROUP_BITS-1:0] written_groups;
-    logic [4:0] group_matches, line_matches;
+    logic [4:0][GROUP_BITS-1:0] written_groups, pending_groups;
+    logic [4:0] group_matches, line_matches, pending_valid, pending_matches;
     for (genvar n = 0; n < 5; ++n) begin : snoop
         wire [17:0] line = written_line + 18'(n);
         wire enabled;
@@ -66,8 +66,17 @@ module fes_holly_texture_cache (
         assign written_groups[n] = GROUP_BITS'(line_index(line));
         assign group_matches[n] = enabled && written_groups[n] == group_index;
         assign line_matches[n] = enabled && line == active_address[22:5];
+        // Keep the 256 validity-bit write decoders off the shared VRAM
+        // bus. The same-cycle comparisons still reject stale hits. Also
+        // treat the pending group as empty until its clear is committed.
+        always_ff @(posedge clk) begin
+            pending_valid[n] <= !reset && write_valid && enabled;
+            if (write_valid)
+                pending_groups[n] <= written_groups[n];
+        end
+        assign pending_matches[n] = pending_valid[n] && pending_groups[n] == group_index;
     end
-    wire group_written = write_valid && (|group_matches);
+    wire group_written = (write_valid && (|group_matches)) || (|pending_matches);
     assign invalidated = invalidate_all || (write_valid && (|line_matches));
     // Sample the write collision and tag together before advancing the lookup FSM.
     always_ff @(posedge clk) begin
@@ -137,9 +146,8 @@ module fes_holly_texture_cache (
         if (reset || invalidate_all)
             group_live <= '0;
         else begin
-            if (write_valid)
-                for (int n = 0; n < 5; ++n)
-                    if (write_span >= 3'(n)) group_live[written_groups[n]] <= 0;
+            for (int n = 0; n < 5; ++n)
+                if (pending_valid[n]) group_live[pending_groups[n]] <= 0;
             if (fill)
                 group_live[group_index] <= 1;
         end
