@@ -2341,6 +2341,39 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(self.jobs.resolve_vendor_need(
             None, ["python3", "boards/de25nano/producers/build_menu_package.py"]), "de25")
 
+    def test_machine_package_wrappers_declare_the_vendor_zip(self):
+        """Every producer that hands off to build_machine_package declares the zip.
+
+        The scanner reads the file named on the command line. A new wrapper
+        that imports the shared machine producer and omits the declaration
+        would be sent to a burst VM that does not have the archive.
+        """
+        producers = self.jobs.REPO / "sources/misteross/boards/de25nano/producers"
+        delegation = re.compile(
+            r"(?m)^from boards\.de25nano\.producers\.build_machine_package import\b"
+            r"|^from boards\.de25nano\.producers import [^\n]*\bbuild_machine_package\b"
+            r"|^import boards\.de25nano\.producers\.build_machine_package\b")
+        found = []
+        for path in sorted(producers.glob("*.py")):
+            if path.name == "build_machine_package.py":
+                continue
+            text = path.read_text(encoding="utf-8")
+            if delegation.search(text) is None:
+                continue
+            found.append(path.name)
+            self.assertIsNotNone(self.jobs._VENDOR_DECL.search(text), path.name)
+            relative = "boards/de25nano/producers/" + path.name
+            self.assertEqual(
+                self.jobs.resolve_vendor_need(None, ["python3", relative]), "de25", path.name)
+        self.assertTrue({
+            "build_atari_st_package.py",
+            "build_c64_package.py",
+            "build_pc386_package.py",
+            "build_pcxt_package.py",
+            "build_ramtest_package.py",
+            "build_spectrum_package.py",
+        }.issubset(found), found)
+
     def test_a_named_burst_host_falls_back_to_powerboat_for_a_de25_producer(self):
         gib = 1024 ** 2
 
