@@ -153,6 +153,125 @@ HelperCase client_stack_fixture(unsigned ss_base,unsigned ss_limit,bool big_stac
     return h;
 }
 
+enum class AllStack { RoundTrip, Wrap16, ExpandDown, Flat, PushPage, PushLimit, DiscardPage, DiscardLimit };
+
+void real_all_stack(Oracle &ref,Memory &bus,bool wide,AllStack kind) {
+    const unsigned size=wide ? 4 : 2;
+    const bool push_fault=kind==AllStack::PushLimit, pop_fault=kind==AllStack::DiscardLimit;
+    const unsigned sp=push_fault ? 4*size-1 : pop_fault ? 0x10000-4*size+1 : 0x1002;
+    HelperCase h;
+    if (push_fault || pop_fault) {
+        // Make the exception undeliverable on the oracle as well. Otherwise
+        // its IVT delivery overwrites the partial PUSH frame we are checking.
+        h.code={0x0f,0x01,0x1e,0,3};
+        h.initial_memory.push_back({0x300,Bytes(6,0)});
+    }
+    h.code.insert(h.code.end(),{0xb8,0,0x20,0x8e,0xd0});
+    for (unsigned r=0;r<8;++r)
+        mov32(h.code,r,r==REG_ESP ? 0x98760000|sp : 0x59126800+0x129*r);
+    if (push_fault || pop_fault) {
+        h.stop=h.code.size();
+        h.fault=12;
+        h.undelivered_write_bytes=push_fault ? 3*size : 0;
+    }
+    if (!pop_fault) {
+        if (wide) h.code.push_back(0x66);
+        h.code.push_back(0x60);
+    }
+    if (!push_fault) {
+        if (wide) h.code.push_back(0x66);
+        h.code.push_back(0x61);
+    }
+    if (!h.fault) h.stop=h.code.size();
+    run_helper(ref,bus,h);
+}
+
+void protected_all_stack(Oracle &ref,Memory &bus,bool code32,bool wide,bool big_stack,AllStack kind) {
+    constexpr unsigned ip=0x10a8;
+    const unsigned size=wide ? 4 : 2;
+    const bool flat=kind==AllStack::Flat, down=kind==AllStack::ExpandDown || kind==AllStack::PushLimit;
+    const bool push_fault=kind==AllStack::PushPage || kind==AllStack::PushLimit;
+    const bool pop_fault=kind==AllStack::DiscardPage || kind==AllStack::DiscardLimit;
+    const unsigned base=flat ? 0x10000000 : 0x20000;
+    const unsigned sp=flat ? 0x202c : kind==AllStack::Wrap16 ? 1 :
+                      kind==AllStack::PushPage ? 0x1000+3*size : kind==AllStack::DiscardPage ? 0x1000-3*size :
+                      big_stack ? 0x10776 : 0x776;
+    const unsigned old_esp=sp | (big_stack ? 0 : 0x65430000);
+    const unsigned limit=kind==AllStack::PushLimit ? sp-4*size :
+                         kind==AllStack::DiscardLimit ? sp+4*size-2 : down ? 0x10000 : 0x1ffff;
+    auto h=client_stack_fixture(base,limit,big_stack,old_esp);
+    auto put=[&](unsigned a,Bytes bytes){h.initial_memory.push_back({a,bytes});};
+    auto dword=[&](unsigned a,uint32_t n) {
+        put(a,{uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)});
+    };
+    if (!code32) put(0x50a6,{0x0d});
+    if (down) put(0x508d,{0x97});
+    if (flat) {
+        put(0x5088,{0xff,0xff,0,0,0,0x93,0xcf,0x10});
+        put(0x50a8,{0xff,0xff,0,0,0,0x93,0xcf,0x10});
+        dword(0xb008,0x38067);
+    }
+    if (kind==AllStack::PushPage) dword(0xa000+4*0x20,0);
+    if (kind==AllStack::DiscardPage) dword(0xa000+4*0x21,0);
+    Bytes setup;
+    for (unsigned r=0;r<8;++r) if (r!=REG_ESP) mov32(setup,r,0x81237400+0x129*r);
+    h.transfer.insert(h.transfer.end()-8,setup.begin(),setup.end());
+    Bytes code;
+    auto op=[&](bool pop) {
+        if (kind==AllStack::RoundTrip) code.insert(code.end(),{0x64,0x67}); // ignored by implicit SS stack
+        if (wide!=code32) code.push_back(0x66);
+        code.push_back(pop ? 0x61 : 0x60);
+    };
+    if (!pop_fault) op(false);
+    if (flat) {
+        // Replace the saved stack pointer with poison. POPA must advance the
+        // actual SP/ESP across that slot, not load the value it read.
+        if (!wide) code.push_back(0x66);
+        code.insert(code.end(),{0xc7,0x44,0x24,uint8_t(3*size),0x6a,0xd3});
+        if (wide) code.insert(code.end(),{0xac,0x99});
+    }
+    if (!push_fault) op(true);
+    if (!push_fault && !pop_fault) {
+        code.insert(code.end(),{0xea,0,8});
+        if (code32) code.insert(code.end(),{0,0});
+        code.insert(code.end(),{8,0});
+    }
+    put(0x340a8,code); h.stop=0x800;
+    if (pop_fault) {
+        for (unsigned slot=0;slot<3;++slot)
+            dword(base+sp+slot*size,0x5badbad0+slot);
+        dword(base+sp+3*size,0xdeadbeef);
+        h.delivered_vector=kind==AllStack::DiscardPage ? 14 : 12;
+        h.handler_linear=bios+0x800;
+        if (kind==AllStack::DiscardPage) {
+            h.page_fault_ip=ip;
+            h.fault_address=base+sp+3*size;
+            // Read the DUT's own CR2. A skipped memory access would fault
+            // on a later slot instead, changing this register comparison.
+            put(h.handler_linear,{0x0f,0x20,0xd3,0xf4}); h.stop=0x803;
+        }
+    }
+    if (push_fault) {
+        // The same bad stack cannot deliver an exception here. Compare the
+        // exact first fault, preceding stores and unchanged architectural state.
+        h.code.erase(h.code.begin()+5,h.code.begin()+10);
+        put(0x40,Bytes(8,0)); put(0x68,Bytes(16,0));
+        h.fault=kind==AllStack::PushPage ? 14 : 12;
+        h.page_error=kind==AllStack::PushPage ? 2 : 0;
+        h.stop=0x10000000+ip-bios;
+        h.undelivered_write_bytes=3*size;
+    }
+    run_helper(ref,bus,h);
+    if (!push_fault && !pop_fault) {
+        check(ref.get_state().gpr[REG_ESP]==old_esp,"all-register round trip changed ESP");
+        const unsigned slot=(sp-5*size)&(big_stack ? UINT32_MAX : 0xffff);
+        const unsigned saved_sp=(flat ? 0x36000 : base)+slot;
+        const unsigned expected=flat ? 0x99acd36a : old_esp;
+        for (unsigned b=0;b<size;++b)
+            check(bus.ram[saved_sp+b]==uint8_t(expected>>(8*b)),"wrong PUSHA/POPA saved stack-pointer slot");
+    }
+}
+
 void protected_segment_stack(Oracle &ref,Memory &bus,bool wide,bool big_stack,SegmentStack kind) {
     const unsigned size=wide ? 4 : 2;
     const bool capture=kind==SegmentStack::Client;
@@ -1278,6 +1397,24 @@ void bit_last_linear_byte(Oracle &ref,Memory &bus,bool wide,bool flat,bool reado
 }
 
 void mode_controls(Oracle &ref,Memory &bus) {
+    unsigned real_stacks=0;
+    for (bool wide:{false,true}) for (auto kind:{AllStack::RoundTrip,AllStack::PushLimit,AllStack::DiscardLimit}) {
+        try {real_all_stack(ref,bus,wide,kind);}
+        catch (...) {std::fprintf(stderr,"real all-register stack wide=%u kind=%u\n",wide,unsigned(kind));throw;}
+        ++real_stacks;
+    }
+    unsigned all_stacks=0;
+    for (bool code32:{false,true}) for (bool wide:{false,true}) for (bool big_stack:{false,true}) {
+        protected_all_stack(ref,bus,code32,wide,big_stack,AllStack::RoundTrip);
+        ++all_stacks;
+    }
+    for (bool wide:{false,true}) for (auto kind:{AllStack::Wrap16,AllStack::ExpandDown,AllStack::Flat,
+                                              AllStack::PushPage,AllStack::PushLimit,
+                                              AllStack::DiscardPage,AllStack::DiscardLimit}) {
+        try {protected_all_stack(ref,bus,true,wide,kind!=AllStack::Wrap16,kind);}
+        catch (...) {std::fprintf(stderr,"all-register stack wide=%u kind=%u\n",wide,unsigned(kind));throw;}
+        ++all_stacks;
+    }
     unsigned bit_sets=0;
     for (bool wide:{false,true}) for (bool flat:{false,true}) for (bool readonly:{false,true}) {
         bit_last_linear_byte(ref,bus,wide,flat,readonly); ++bit_sets;
@@ -1538,5 +1675,5 @@ void mode_controls(Oracle &ref,Memory &bus) {
     for (unsigned alias:{1u,2u,3u}) for (bool right:{false,true}) for (bool wide:{false,true}) {
         double_shift_program(ref,bus,right,7,alias,true,wide,true); double_shifts+=4;
     }
-    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_indirect_near\":52,\"protected_memory_bts\":%u,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"protected_memory_shifts\":%u,\"protected_register_shifts\":6,\"double_shift_retirements\":%u}\n",bit_sets,frames,shifts,double_shifts);
+    std::printf("{\"status\":\"pass\",\"protected_16bit_mode_roundtrip\":true,\"protected_32bit_operand_roundtrip\":true,\"segment_and_branch_faults\":7,\"inner_user_nm_retry\":true,\"bounded_user_nm_retry\":true,\"inner_rep_movsd_demand_page\":true,\"outer_iret_ss_fault_retry\":true,\"user_task_switches\":8,\"user_interrupt_gates\":4,\"user_page_faults\":4,\"user_privilege_faults\":8,\"protected_extension_programs\":2,\"mixed_stack_programs\":4,\"monitor_stack_sequence\":true,\"monitor_stack_faults\":5,\"real_idt_segment_transfers\":6,\"protected_stack_operands\":9,\"real_all_register_stack_programs\":%u,\"protected_all_register_stack_programs\":%u,\"protected_multiply_programs\":14,\"protected_memory_alu_programs\":18,\"protected_far_jumps\":22,\"protected_far_returns\":20,\"client_segment_stack_programs\":44,\"client_near_controls\":39,\"protected_indirect_near\":52,\"protected_memory_bts\":%u,\"protected_far_calls\":26,\"bounded_client_frames\":%u,\"protected_memory_shifts\":%u,\"protected_register_shifts\":6,\"double_shift_retirements\":%u}\n",real_stacks,all_stacks,bit_sets,frames,shifts,double_shifts);
 }

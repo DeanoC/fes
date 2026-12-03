@@ -115,7 +115,7 @@ module pcp5_system_exec (
     wire system_head = (insn_count >= opcode_count &&
                         (string_head || segment_stack_head || immediate_multiply_head || scalar_prefix_head ||
                          (opcode[7:2] inside {6'h39,6'h3b}) ||
-                         (opcode inside {8'h8c,8'h8e,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
+                         (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
                                          8'hea,8'hfa,8'hfb}))) ||
                        (insn_count > opcode_count && (memory_alu_head || memory_stack_head ||
                         near_transfer_head || far_transfer_head ||
