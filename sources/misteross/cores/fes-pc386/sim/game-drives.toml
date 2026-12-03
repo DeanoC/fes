@@ -886,7 +886,10 @@ sha256 = "2e3ae2eb5f782fdce58148110faaba2a1687e79df342aada77aae09ac66282e3"
 launch = "cd \\fractint|fractint video=SF6|"
 keys = []
 limit = 20.0
-notes = "video=SF6 is the built-in SuperVGA/VESA autodetect 800x600x256 mode, which draws through VBE bank switching (4F05h)"
+notes = "video=SF6 is the SuperVGA/VESA autodetect 800x600x256 mode, which draws through VBE bank switching (4F05h). The zip has no FRACTINT.CFG, without which Fractint stops at a notice; the sidecar is the stock fractint.cfg from Fractint's SVN (its SF6 line: dotmode 27, 800x600x256)"
+config = [
+  { path = "FRACTINT\\FRACTINT.CFG", sha256 = "92878ad3802174d838ef1dcc30a563a1c91dfb8b0f4f9fa2255582981cf45c63", add = true },
+]
 copy = [
   { from = "fractint-20.04p17", to = "FRACTINT", skip = ["extra"] },
 ]
