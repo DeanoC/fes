@@ -180,6 +180,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                   "foreach dc_reset_chain {dreamcast_guest|fabric_reset dreamcast_guest|calibration_reset}")
     (local / "clocks.sdc").write_text(clocks)
     assignments.append(f'set_global_assignment -name OPTIMIZATION_MODE "{OPTIMIZATION_MODE}"')
+    # Diagnostic only: isolate the fitted port-A read boundary from its consumer mux.
+    assignments.append("set_instance_assignment -name ALLOW_REGISTER_RETIMING OFF -entity golden_top "
+                       "-to {dreamcast_guest|console|machine|system_cpu|cpu|gpr_read_data[0][*]}")
     assignments.append("set_global_assignment -name SDC_FILE dreamcast/clocks.sdc")
     if gdrom:
         shutil.copyfile(dreamcast.HERE / "gdrom-resets.sdc", local / "gdrom-resets.sdc")
