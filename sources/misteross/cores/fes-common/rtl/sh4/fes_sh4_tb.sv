@@ -59,7 +59,12 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [31:0] load_data;
     logic valid, ready, rvalid, retired, bram_retired, bram_irq_ack;
     logic [3:0] irq_level = 0;
+    logic [15:0] irq_above_mask;
     logic [11:0] irq_event = 0;
+    for (genvar level = 0; level < 15; ++level) begin : irq_thresholds
+        assign irq_above_mask[level] = irq_level > 4'(level);
+    end
+    assign irq_above_mask[15] = 1'b0;
     logic bram_sci_txd, unused_sci_txd_enable, unused_sci_sck_out, unused_sci_sck_enable;
     logic [19:0] bram_gpio_in = '1, bram_gpio_out, bram_gpio_oe, bram_gpio_pullup;
     logic unused_sleeping, unused_standby_wake;
@@ -126,7 +131,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
               .ONE_HOT_STAGE(ONE_HOT_STAGE)) dut (
         .clk, .reset, .peripheral_restart_ready(1'b1),
         .peripheral_restart_pending(unused_restart_pending), .peripheral_restart(unused_restart), .standby(1'b0), .standby_ready(1'b0),
-        .sleeping(unused_sleeping), .standby_wake(unused_standby_wake), .manual_reset(1'b0), .irq_level, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
+        .sleeping(unused_sleeping), .standby_wake(unused_standby_wake), .manual_reset(1'b0),
+        .irq_above_mask, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
         .mem_valid(valid), .mem_lock(locked), .mem_sq(queue_write), .mem_rmask(rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
         .mem_rvalid(rvalid), .mem_rdata(rdata),

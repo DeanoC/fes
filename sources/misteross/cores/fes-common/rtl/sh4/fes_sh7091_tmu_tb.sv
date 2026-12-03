@@ -3,6 +3,7 @@ module fes_sh7091_tmu_tb(input logic clk, output logic finished);
     logic [31:2] address;
     logic [31:0] wdata, tmu_rdata, intc_rdata, capture_value;
     logic [3:0] rmask, wstrb, timer_irq, cpu_level, ext_level;
+    logic [15:0] cpu_above_mask;
     logic [11:0] ext_event, cpu_event;
     logic [1:0] refresh_irq;
     logic tmu_selected, intc_selected, tmu_rvalid, intc_rvalid;
@@ -25,8 +26,15 @@ module fes_sh7091_tmu_tb(input logic clk, output logic finished);
         .request, .address, .rmask, .wstrb, .wdata(wdata[15:0]),
         .selected(intc_selected), .rvalid(intc_rvalid), .rdata(intc_rdata),
         .ext_level, .ext_event, .timer_irq, .refresh_irq, .dma_irq, .rtc_irq(3'b0), .sci_irq, .scif_irq, .gpio_irq(1'b0), .watchdog_irq, .cpu_ack,
-        .cpu_level, .cpu_event, .ext_ack
+        .cpu_above_mask, .cpu_event, .ext_ack
     );
+    assign cpu_level = 4'($countones(cpu_above_mask));
+    logic [3:0] expected_cpu_level = 0;
+    always_ff @(posedge clk) begin
+        assert (cpu_above_mask == ((16'd1 << expected_cpu_level) - 16'd1))
+            else $fatal(1, "Interrupt thresholds disagree with the previous winner");
+        expected_cpu_level <= reset || intc.mask_interrupts ? 4'b0 : intc.unused_winner_level;
+    end
 
     logic unused_standby_ready;
     fes_sh7091_wdt wdt (

@@ -69,7 +69,8 @@ module fes_sh7091 #(
     logic rtc_select, rtc_rvalid, rtc_tmu_tick;
     logic [2:0] rtc_irq;
     logic [31:0] cpu_rdata, bsc_rdata, tmu_rdata, intc_rdata;
-    logic [3:0] timer_irq, cpu_irq_level;
+    logic [3:0] timer_irq;
+    logic [15:0] cpu_irq_above_mask;
     logic [11:0] cpu_irq_event;
     logic cpu_irq_ack, tmu_select, tmu_rvalid, intc_select, intc_rvalid, local_select;
     logic bsc_select, bsc_rvalid, dmac_select, dmac_rvalid, cpu_ext_ready, cpu_ext_rvalid;
@@ -119,7 +120,8 @@ module fes_sh7091 #(
 
     fes_sh4 #(.RESET_PC(RESET_PC), .RESET_CCR(RESET_CCR),
               .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION), .ONE_HOT_STAGE(ONE_HOT_STAGE)) cpu (
-        .clk(core_clk), .reset(system_reset), .manual_reset(watchdog_reset[1] && !reset), .irq_level(cpu_irq_level), .irq_event(cpu_irq_event),
+        .clk(core_clk), .reset(system_reset), .manual_reset(watchdog_reset[1] && !reset),
+        .irq_above_mask(cpu_irq_above_mask), .irq_event(cpu_irq_event),
         .peripheral_restart_ready(dma_idle), .peripheral_restart_pending, .peripheral_restart(core_events[1]),
         .sleeping, .standby, .standby_wake(core_events[0]), .standby_ready,
         .nmi(nmi_request), .nmi_while_blocked(nmi_while_blocked || nmi_block_override), .irq_ack(core_events[3]), .nmi_ack(core_events[2]),
@@ -207,7 +209,7 @@ module fes_sh7091 #(
         .dma_irq(standby || module_stop[4] ? 5'b0 : dma_irq), .rtc_irq,
         .sci_irq(sci_stop ? 4'b0 : sci_irq), .scif_irq(scif_stop ? 4'b0 : scif_irq),
         .gpio_irq(gpio_irq && !standby), .watchdog_irq(watchdog_irq && !standby),
-        .cpu_ack(cpu_irq_ack), .cpu_level(cpu_irq_level),
+        .cpu_ack(cpu_irq_ack), .cpu_above_mask(cpu_irq_above_mask),
         .cpu_event(cpu_irq_event), .ext_ack(irq_ack)
     );
 
