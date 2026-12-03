@@ -62,6 +62,44 @@ NOTIFY_ENV = "FES_SIM_NOTIFY"
 FALLBACK_NOTIFY_ENV = "FES_QUARTUS_NOTIFY"
 TARGET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
+# Target prefixes with high internal build parallelism and/or RAM footprint:
+# (prefix, cpu_weight_per_target, ram_gib_per_target).
+TARGET_WEIGHTS: tuple[tuple[str, int, int], ...] = (
+    ("sim-fes-pc386", 8, 16),
+    ("sim-fes-sdram", 8, 16),
+    ("sim-fes-spectrum", 8, 12),
+    ("sim-fes-pcxt", 4, 6),
+    ("sim-fes-c64", 4, 6),
+    ("sim-fes-z80", 4, 4),
+    ("sim-fes-riscv", 4, 4),
+)
+DEFAULT_TARGET_WEIGHT = (2, 3)
+
+
+def _target_weight(target: str) -> tuple[int, int]:
+    for prefix, cpu_weight, ram_gib in TARGET_WEIGHTS:
+        if target == prefix or target.startswith(prefix + "-"):
+            return cpu_weight, ram_gib
+    return DEFAULT_TARGET_WEIGHT
+
+
+def plan_parallelism(targets: list[str], cpus: int, available_kib: int,
+                     jobs: int | None = None) -> tuple[int, int]:
+    """Return (concurrent_targets, inner_jobs_per_target) within host CPU/RAM budget."""
+    cpus = max(int(cpus), 1)
+    count = max(len(targets), 1)
+    if jobs is not None:
+        parallel = max(1, min(int(jobs), count))
+    else:
+        cpu_weight = max((_target_weight(t)[0] for t in targets), default=DEFAULT_TARGET_WEIGHT[0])
+        ram_gib = max((_target_weight(t)[1] for t in targets), default=DEFAULT_TARGET_WEIGHT[1])
+        avail_gib = max(int(available_kib // (1024 ** 2)), 1)
+        by_cpu = max(1, cpus // cpu_weight)
+        by_ram = max(1, avail_gib // ram_gib)
+        parallel = max(1, min(count, by_cpu, by_ram))
+    inner_jobs = max(1, cpus // parallel)
+    return parallel, inner_jobs
+
 
 class Cancelled(Exception):
     """A termination signal while selecting a host or running."""
@@ -242,6 +280,7 @@ def _wake_burst_host(host: str, deadline: float) -> bool:
 
 def remote_script(*, commit: str, host: str, home: str, targets: list[str],
                   origin: str, stamp: str, jobs: int, cap_minutes: float,
+                  inner_jobs: int = 1,
                   deadline_epoch: float | None = None,
                   heartbeat_seconds: int = HEARTBEAT_SECONDS) -> tuple[str, str]:
     del home
@@ -250,10 +289,11 @@ def remote_script(*, commit: str, host: str, home: str, targets: list[str],
     mirror = f"{SIM_PROJECTS}/mirror.git"
     deadline_int = int(deadline_epoch) if deadline_epoch is not None else int(time.time() + max(cap_minutes * 60, 60))
     hb_sec = max(int(heartbeat_seconds), 1)
+    inner_cap = max(int(inner_jobs), 1)
     q = shlex.quote
     target_array = " ".join(q(t) for t in targets)
     job_meta = {"commit": commit, "host": host, "targets": targets, "jobs": int(jobs),
-                "deadline_epoch": deadline_int}
+                "inner_jobs": inner_cap, "deadline_epoch": deadline_int}
     script = "\n".join([
         "set -euo pipefail",
         f"mkdir -p {q(SIM_PROJECTS)}/runs",
@@ -261,7 +301,7 @@ def remote_script(*, commit: str, host: str, home: str, targets: list[str],
         f'[ "$free" -ge {MIN_FREE_GIB} ] || {{ echo "sim_jobs: refusing: {SIM_PROJECTS} has ${{free}}G free, '
         f'under {MIN_FREE_GIB}G" >&2; exit 75; }}',
         f"mkdir {q(run_dir)}",
-        f"mkdir -p {q(run_dir)}/.done",
+        f"mkdir -p {q(run_dir)}/.done {q(run_dir)}/.bin {q(run_dir)}/.py",
         f"echo \"$$ $(cut -d' ' -f22 /proc/$$/stat)\" > {q(run_dir)}/run.pid",
         f"printf '%s\\n' {q(json.dumps(job_meta))} > {q(run_dir)}/job.json",
         f"TARGETS=({target_array})",
@@ -335,11 +375,79 @@ def remote_script(*, commit: str, host: str, home: str, targets: list[str],
         f'FIRST_WT={q(run_dir)}/"${{TARGETS[0]}}"',
         f'bounded bash "$FIRST_WT/scripts/ci_verilator.sh" {q(VERILATOR_INSTALL)} {q(VERILATOR_BUILD)}',
         "flock -u 7",
-        f"export PATH={q(VERILATOR_INSTALL)}/bin:$PATH",
+        # Bound per-target internal build parallelism (Verilator -j and Python os.cpu_count)
+        # so concurrent xargs workers cannot oversubscribe host CPUs or RAM.
+        'cat > "$SIM_RUN_DIR/.bin/verilator" <<\'VERILATOR_WRAP_EOF\'',
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        'cap="${SIM_INNER_JOBS:-0}"',
+        'if ! [[ "$cap" =~ ^[1-9][0-9]*$ ]]; then',
+        '  exec "$SIM_REAL_VERILATOR" "$@"',
+        "fi",
+        "clamp() {",
+        '  local n="$1"',
+        '  if [[ "$n" =~ ^[0-9]+$ ]] && { [ "$n" -eq 0 ] || [ "$n" -gt "$cap" ]; }; then',
+        '    printf "%s" "$cap"',
+        "  else",
+        '    printf "%s" "$n"',
+        "  fi",
+        "}",
+        "args=()",
+        'while [ "$#" -gt 0 ]; do',
+        '  case "$1" in',
+        "    -j|--build-jobs|--verilate-jobs)",
+        '      args+=("$1")',
+        '      if [ "$#" -ge 2 ]; then',
+        '        args+=("$(clamp "$2")")',
+        "        shift 2",
+        "        continue",
+        "      fi",
+        "      ;;",
+        "    -j[0-9]*)",
+        '      args+=("-j$(clamp "${1#-j}")")',
+        "      shift",
+        "      continue",
+        "      ;;",
+        "    --build-jobs=*)",
+        '      args+=("--build-jobs=$(clamp "${1#--build-jobs=}")")',
+        "      shift",
+        "      continue",
+        "      ;;",
+        "    --verilate-jobs=*)",
+        '      args+=("--verilate-jobs=$(clamp "${1#--verilate-jobs=}")")',
+        "      shift",
+        "      continue",
+        "      ;;",
+        "    *)",
+        '      args+=("$1")',
+        "      ;;",
+        "  esac",
+        "  shift",
+        "done",
+        'if [ "${#args[@]}" -gt 0 ]; then',
+        '  exec "$SIM_REAL_VERILATOR" "${args[@]}"',
+        "else",
+        '  exec "$SIM_REAL_VERILATOR"',
+        "fi",
+        "VERILATOR_WRAP_EOF",
+        'chmod 0755 "$SIM_RUN_DIR/.bin/verilator"',
+        'cat > "$SIM_RUN_DIR/.py/sitecustomize.py" <<\'SITECUSTOMIZE_EOF\'',
+        "import os",
+        "try:",
+        '    _n = int(os.environ.get("SIM_INNER_JOBS", "0") or "0")',
+        "except ValueError:",
+        "    _n = 0",
+        "if _n > 0:",
+        "    os.cpu_count = lambda: _n",
+        "SITECUSTOMIZE_EOF",
+        f"export SIM_INNER_JOBS={inner_cap}",
+        f"export SIM_REAL_VERILATOR={q(VERILATOR_INSTALL)}/bin/verilator",
+        'export SIM_VERILATOR="$SIM_RUN_DIR/.bin/verilator"',
+        f'export PATH="$SIM_RUN_DIR/.bin:{q(VERILATOR_INSTALL)}/bin:$PATH"',
         f"export VERILATOR_ROOT={q(VERILATOR_INSTALL)}/share/verilator",
+        'export PYTHONPATH="$SIM_RUN_DIR/.py${PYTHONPATH:+:$PYTHONPATH}"',
         # Make simulation targets enforce require_local_sim and reject shared cache vars.
         "unset FES_TOOLCHAIN_CACHE_ROOT CACHE_ROOT",
-        f"export SIM_VERILATOR={q(VERILATOR_INSTALL)}/bin/verilator",
         f'bounded xargs -P {int(jobs)} -I{{}} bash -c \'',
         '  set -o pipefail',
         '  t="$1"',
@@ -470,17 +578,18 @@ def remote(host: str, revision: str, cores: list[str], explicit_targets: list[st
     selected_host, probes = selected
     chosen = next(p for p in probes if p["host"] == selected_host)
     cpus = max(int(chosen.get("cpus", 2)), 1)
-    parallel = jobs if jobs is not None else min(len(targets), max(1, cpus // 2))
+    available_kib = int(chosen.get("available_kib", 0))
+    parallel, inner_jobs = plan_parallelism(targets, cpus, available_kib, jobs=jobs)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     remaining = max(cap_minutes - (time.monotonic() - started) / 60.0, 1.0 / 60.0)
     deadline_epoch = time.time() + remaining * 60.0
     script, run_dir = remote_script(
         commit=commit, host=selected_host, home=chosen["home"], targets=targets,
-        origin=origin, stamp=stamp, jobs=parallel, cap_minutes=remaining,
-        deadline_epoch=deadline_epoch,
+        origin=origin, stamp=stamp, jobs=parallel, inner_jobs=inner_jobs,
+        cap_minutes=remaining, deadline_epoch=deadline_epoch,
     )
     print(f"sim_jobs: running {len(targets)} target(s) on {selected_host} (-P {parallel}, "
-          f"cap {remaining:.1f} min, {run_dir})", file=sys.stderr, flush=True)
+          f"inner -j {inner_jobs}, cap {remaining:.1f} min, {run_dir})", file=sys.stderr, flush=True)
     target_cmd = ["bash", "-s"] if selected_host == local_host() else [*SSH, selected_host, "bash -s"]
     cancelled: list[int] = []
 

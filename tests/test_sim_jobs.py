@@ -155,6 +155,21 @@ class SimJobsTests(unittest.TestCase):
             self.assertEqual(rc, 124)
             self.assertEqual(json.loads(sink.read_text(encoding="utf-8"))["status"], "capped")
 
+    def test_plan_parallelism_budgets_cpus_and_ram(self):
+        gib = 1024 ** 2
+        pc386_full = sim_jobs.expand_targets(["pc386"], [], tier="full")
+        self.assertEqual(sim_jobs.plan_parallelism(pc386_full, 16, 56 * gib), (2, 8))
+        self.assertEqual(sim_jobs.plan_parallelism(pc386_full, 16, 20 * gib), (1, 16))
+        self.assertEqual(sim_jobs.plan_parallelism(pc386_full, 16, 56 * gib, jobs=8), (8, 2))
+
+        pcxt_full = sim_jobs.expand_targets(["pcxt"], [], tier="full")
+        self.assertEqual(sim_jobs.plan_parallelism(pcxt_full, 16, 56 * gib), (4, 4))
+
+        coleco_full = sim_jobs.expand_targets(["coleco"], [], tier="full")
+        self.assertEqual(sim_jobs.plan_parallelism(coleco_full, 16, 56 * gib), (8, 2))
+
+        self.assertEqual(sim_jobs.plan_parallelism(["sim-fes-pong"], 16, 56 * gib), (1, 16))
+
     def test_remote_script_enforces_shared_deadline_and_persists_heartbeat_and_result(self):
         script, run_dir = sim_jobs.remote_script(
             commit="b" * 40,
@@ -163,7 +178,8 @@ class SimJobsTests(unittest.TestCase):
             targets=["sim-fes-pcxt-dos", "sim-fes-pc386"],
             origin="https://github.com/DeanoC/fes",
             stamp="20261202T120000Z",
-            jobs=4,
+            jobs=2,
+            inner_jobs=4,
             cap_minutes=60,
             deadline_epoch=1900000000,
         )
@@ -174,7 +190,8 @@ class SimJobsTests(unittest.TestCase):
         self.assertIn("bounded git clone", script)
         self.assertIn("bounded git -C", script)
         self.assertIn('bounded bash "$FIRST_WT/scripts/ci_verilator.sh"', script)
-        self.assertIn("bounded xargs -P 4", script)
+        self.assertIn("bounded xargs -P 2", script)
+        self.assertIn("export SIM_INNER_JOBS=4", script)
         self.assertIn('rem=$(( SIM_DEADLINE_EPOCH - $(date +%s) ))', script)
         self.assertIn('$SIM_RUN_DIR/heartbeat', script)
         self.assertIn('$SIM_RUN_DIR/result.json', script)
@@ -184,7 +201,42 @@ class SimJobsTests(unittest.TestCase):
             script_path = Path(tmp) / "remote.sh"
             script_path.write_text(script, encoding="utf-8")
             check = subprocess.run(["bash", "-n", str(script_path)], text=True, capture_output=True)
-        self.assertEqual(check.returncode, 0, check.stderr)
+            self.assertEqual(check.returncode, 0, check.stderr)
+
+            # Extract and exercise the generated verilator wrapper and sitecustomize.py.
+            wrap_start = script.index("<<'VERILATOR_WRAP_EOF'\n") + len("<<'VERILATOR_WRAP_EOF'\n")
+            wrap_end = script.index("\nVERILATOR_WRAP_EOF\n")
+            wrap_path = Path(tmp) / "verilator"
+            wrap_path.write_text(script[wrap_start:wrap_end] + "\n", encoding="utf-8")
+            wrap_path.chmod(0o755)
+
+            real_verilator = Path(tmp) / "real-verilator"
+            real_verilator.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+            real_verilator.chmod(0o755)
+
+            env = dict(os.environ, SIM_INNER_JOBS="4", SIM_REAL_VERILATOR=str(real_verilator))
+            clamped = subprocess.check_output(
+                [str(wrap_path), "--cc", "--build", "-j", "16", "-j0", "--build-jobs", "12",
+                 "--build-jobs=0", "--verilate-jobs=8", "-j", "2", "--version"],
+                env=env, text=True,
+            ).splitlines()
+            self.assertEqual(
+                clamped,
+                ["--cc", "--build", "-j", "4", "-j4", "--build-jobs", "4",
+                 "--build-jobs=4", "--verilate-jobs=4", "-j", "2", "--version"],
+            )
+
+            py_start = script.index("<<'SITECUSTOMIZE_EOF'\n") + len("<<'SITECUSTOMIZE_EOF'\n")
+            py_end = script.index("\nSITECUSTOMIZE_EOF\n")
+            py_dir = Path(tmp) / "py"
+            py_dir.mkdir()
+            (py_dir / "sitecustomize.py").write_text(script[py_start:py_end] + "\n", encoding="utf-8")
+            py_env = dict(os.environ, SIM_INNER_JOBS="4", PYTHONPATH=str(py_dir))
+            cpu_out = subprocess.check_output(
+                ["python3", "-c", "import os; print(os.cpu_count())"],
+                env=py_env, text=True,
+            ).strip()
+            self.assertEqual(cpu_out, "4")
 
 
 if __name__ == "__main__":
