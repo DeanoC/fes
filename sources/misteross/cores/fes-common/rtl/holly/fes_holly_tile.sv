@@ -1,5 +1,5 @@
 // One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
-module fes_holly_tile #(parameter bit BLENDING = 0) (
+module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1) (
     input  logic               clk, reset, dither,
     input  logic               cmd_valid,
     output logic               cmd_ready,
@@ -141,7 +141,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
         if (state == INTERPOLATE)
             depth_sum <= $signed({7'b0, base_depth}) + 39'(x_offset) + 39'(y_offset);
     end
-    assign fragment_depth = depth_sum[38] ? 32'b0 :
+    assign fragment_depth = !DEPTH_PLANE ? base_depth : depth_sum[38] ? 32'b0 :
                             (|depth_sum[37:32] ? 32'hffff_ffff : depth_sum[31:0]);
 
     always_ff @(posedge clk) begin
@@ -158,7 +158,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0) (
                     dy <= cmd_dy;
                     case (cmd_op)
                         CLEAR_TILE: state <= CLEAR;
-                        WRITE_FRAGMENT: state <= MULTIPLY;
+                        WRITE_FRAGMENT: state <= DEPTH_PLANE ? MULTIPLY : DEPTH_TEST;
                         READ_PIXEL: state <= READOUT;
                         default: state <= IDLE;
                     endcase

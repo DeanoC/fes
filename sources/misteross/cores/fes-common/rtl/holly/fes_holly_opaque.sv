@@ -186,7 +186,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
     end
 
-    fes_holly_tile #(.BLENDING(TEXTURES)) tile_buffer (
+    fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0)) tile_buffer (
         .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? ((visibility_pass || resolve_pass) ? 2'd3 : TRIANGLE) : cmd_op),
         .visibility(visibility_pass), .primitive_tag(active_tag), .tag_read, .tag_address, .tag_data,
