@@ -256,6 +256,17 @@ start_scan_flow = function(save_first)
       err_note = save_err
       generation = generation + 1
       publish()
+      refresh_seq = refresh_seq + 1
+      local seq = refresh_seq
+      library.folders_state(function(state, state_err)
+        if seq ~= refresh_seq then return end
+        if not state_err and state then
+          apply_state(state)
+          err_note = save_err
+          generation = generation + 1
+          publish()
+        end
+      end)
       return
     end
     if saved and saved.libraries then

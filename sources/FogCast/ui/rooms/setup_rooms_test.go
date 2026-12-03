@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -667,4 +668,63 @@ func TestSetupFoldersOnResumeShowsNewlyCompletedScanResults(t *testing.T) {
 	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
 		t.Fatalf("on_resume results focus = %+v, want setup_continue", d)
 	}
+}
+
+type saveThenFailFolderServices struct {
+	*fakeFolderServices
+}
+
+func (s *saveThenFailFolderServices) SaveLibraryRoots(_ context.Context, roots []hostclient.LibraryRoot) (hostclient.LibrarySettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cp := append([]hostclient.LibraryRoot(nil), roots...)
+	s.savedRoots = append(s.savedRoots, cp)
+	s.settings.Libraries = cp
+	if s.saveScan != nil {
+		s.scan = *s.saveScan
+	}
+	return hostclient.LibrarySettings{}, s.saveErr
+}
+
+func TestSetupFoldersSaveErrorRefetchesPersistedRoots(t *testing.T) {
+	base := &fakeFolderServices{
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 12},
+		},
+		saveErr: errors.New("usb drive offline"),
+		saveScan: &hostclient.LibraryScanStatus{
+			Generation: 1,
+			Running:    false,
+			Error:      "usb drive offline",
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "spectrum", State: "offline", Offline: true, Reason: "usb drive offline"},
+			},
+		},
+	}
+	svc := &saveThenFailFolderServices{fakeFolderServices: base}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: svc,
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	stepUntil(t, r, func(f Frame) bool {
+		text := frameText(f)
+		return strings.Contains(text, "Suggested") && strings.Contains(text, "Scan 1 folder\n")
+	})
+
+	if !r.Input("select") {
+		t.Fatal("expected select on Scan 1 folder")
+	}
+
+	f := stepUntil(t, r, func(f Frame) bool {
+		text := frameText(f)
+		return strings.Contains(text, "usb drive offline") &&
+			strings.Contains(text, "/media/fat/games/Spectrum") &&
+			!strings.Contains(text, "Suggested")
+	})
+	_ = f
 }

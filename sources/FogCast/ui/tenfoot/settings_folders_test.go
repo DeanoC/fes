@@ -946,3 +946,133 @@ func TestSettingsFoldersIgnoresStaleInitialScanStatus(t *testing.T) {
 		return spectrumOK && rescanOK
 	})
 }
+
+func TestSettingsFoldersRefetchesPersistedRootsAfterPatchScanError(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "zx81-1", System: "zx81", Root: "/media/fat/games/ZX81"},
+			},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 18},
+			{System: "c64", Label: "USB drive / games/C64", Path: "/media/fat/games/C64", GameCount: 9},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 0, Running: false},
+	}
+
+	var patchMu sync.Mutex
+	patchCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch {
+			patchMu.Lock()
+			patchCalls++
+			first := patchCalls == 1
+			patchMu.Unlock()
+			if first {
+				raw, _ := io.ReadAll(r.Body)
+				fh.mu.Lock()
+				fh.patchBodies = append(fh.patchBodies, string(raw))
+				var body struct {
+					Libraries *[]hostclient.LibraryRoot `json:"libraries"`
+				}
+				_ = json.Unmarshal(raw, &body)
+				if body.Libraries != nil {
+					out := make([]hostclient.LibraryRoot, len(*body.Libraries))
+					for i, lr := range *body.Libraries {
+						if lr.ID == "" {
+							lr.ID = "root-" + lr.System
+						}
+						out[i] = lr
+					}
+					fh.settings.Libraries = out
+				}
+				fh.scan = hostclient.LibraryScanStatus{
+					Generation: 1,
+					Running:    false,
+					Error:      "usb drive offline",
+					Roots: []hostclient.LibraryScanRoot{
+						{System: "spectrum", State: "offline", Offline: true, Reason: "usb drive offline"},
+					},
+				}
+				fh.mu.Unlock()
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"usb drive offline"}`))
+				return
+			}
+		}
+		fh.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && !s.Settings.Loading && s.Settings.LibraryCount == 1
+	})
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// First PATCH persists spectrum root on host, then fails during sync scan.
+	focusSettingsRow(t, app, "family-folder:spectrum", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" &&
+				!strings.Contains(r.Value, "Suggested") &&
+				strings.Contains(r.Value, "/media/fat/games/Spectrum") &&
+				strings.Contains(r.Value, "usb drive offline") {
+				return true
+			}
+		}
+		return false
+	})
+
+	app.mu.Lock()
+	hostLibs := cloneLibraryRoots(app.hostSettings.Libraries)
+	draftLibs := cloneLibraryRoots(app.settingsDraftLibraries)
+	app.mu.Unlock()
+	if len(hostLibs) != 2 || len(draftLibs) != 2 {
+		t.Fatalf("after PATCH scan failure: hostLibs=%v draftLibs=%v, want 2 roots in both", hostLibs, draftLibs)
+	}
+
+	// Second edit (accept C64 suggestion) must preserve spectrum root alongside zx81 and c64.
+	focusSettingsRow(t, app, "family-folder:c64", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if s.Settings.Busy {
+			return false
+		}
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:c64" && strings.Contains(r.Value, "/media/fat/games/C64") {
+				return true
+			}
+		}
+		return false
+	})
+
+	fh.mu.Lock()
+	finalLibs := cloneLibraryRoots(fh.settings.Libraries)
+	fh.mu.Unlock()
+	if len(finalLibs) != 3 {
+		t.Fatalf("final persisted libraries = %v, want 3 roots (zx81, spectrum, c64)", finalLibs)
+	}
+}

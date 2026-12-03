@@ -170,11 +170,44 @@ func (a *App) patchSettingsWithScanLocked(patch hostclient.LibrarySettingsPatch,
 
 func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch, scanAfter bool, prevScanGen int64) {
 	settings, err := a.client.PatchLibrarySettings(ctx, patch)
+	var refreshed *hostclient.LibrarySettings
+	var refreshedScan *hostclient.LibraryScanStatus
+	if err != nil && patch.Libraries != nil {
+		if currentSettings, getErr := a.client.LibrarySettings(ctx); getErr == nil {
+			refreshed = &currentSettings
+		}
+		if scanAfter {
+			if currentScan, scanErr := a.client.LibraryScanStatus(ctx); scanErr == nil {
+				refreshedScan = &currentScan
+			}
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	current := gen == a.settingsGen && seq == a.settingsPatchSeq
 	resumePending := a.settingsPendingResumeSeq > 0 && seq >= a.settingsPendingResumeSeq
 	if err != nil {
+		if refreshed != nil && seq > a.settingsAppliedSeq && !sameLibraryRoots(a.hostSettings.Libraries, refreshed.Libraries) {
+			prev := a.hostSettings
+			a.settingsAppliedSeq = seq
+			a.hostSettings = *refreshed
+			a.settingsWriteGen++
+			a.reloadLocked()
+			if !current {
+				a.settingsLoading = false
+				a.refreshSettingsDraftsFromAppliedLocked(prev, seq)
+			}
+		}
+		if refreshedScan != nil && !a.settingsScanInFlight && shouldApplySettingsScan(a.settingsScan, *refreshedScan) {
+			wasRunning := a.settingsScan.Running
+			a.settingsScan = *refreshedScan
+			if refreshedScan.Running {
+				a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+			} else if wasRunning && a.settingsScanQueued {
+				a.settingsScanQueued = false
+				a.startSettingsScanLocked()
+			}
+		}
 		if resumePending {
 			a.settingsPendingResumeSeq = 0
 			if a.room != nil && !a.settingsOpen {
@@ -273,6 +306,18 @@ func cloneLibraryRoots(in []hostclient.LibraryRoot) []hostclient.LibraryRoot {
 		return []hostclient.LibraryRoot{}
 	}
 	return append([]hostclient.LibraryRoot(nil), in...)
+}
+
+func sameLibraryRoots(a, b []hostclient.LibraryRoot) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].System != b[i].System || a[i].Root != b[i].Root {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneSettingsTargetsFromHost(in []hostclient.LibraryTarget) []settingsTargetDraft {
