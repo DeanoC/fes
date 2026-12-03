@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Vat_span_probe.h"
 #include "span_fixture.h"
+#include "span16_fixture.h"
 #include <array>
 
 namespace {
@@ -17,11 +18,14 @@ struct Machine : GuestMemory {
     static inline std::array<Capture,2> runs;
     Capture &record;
     bool paired, measuring=false;
+    uint32_t entry_pc;
     unsigned cycles=0, issued=0, pairs=0, integer_during_fp=0;
     unsigned tick=0, return_at=0;
     std::array<uint32_t,4> reply{};
 
-    explicit Machine(bool enable) : record(runs[enable]), paired(enable) {
+    explicit Machine(bool enable, uint32_t entry=0xfffb, size_t bytes_of_ram=1u<<20)
+        : record(runs[enable]), paired(enable), entry_pc(entry) {
+        mem.resize(bytes_of_ram);
         // Enter flat mode through architectural reset, the GDT and segment
         // loads, then run the common span's x87/register setup at address zero.
         cursor=0xffff0; bytes({0xea,0,0,0,0xf0});
@@ -52,7 +56,7 @@ struct Machine : GuestMemory {
 
     void step() {
         rtl.clk=0;
-        if (!measuring && rtl.flat_active && rtl.pc==0xfffb) {
+        if (!measuring && rtl.flat_active && rtl.pc==entry_pc) {
             record.entry=state();
             record.entry_clock=tick;
             measuring=true;
@@ -68,7 +72,7 @@ struct Machine : GuestMemory {
         check(!rtl.mmio_valid && !rtl.io_valid,"span reached a peripheral");
         if (!rtl.av_wait && (rtl.av_read || rtl.av_write)) {
             check(rtl.av_read!=rtl.av_write,"simultaneous Avalon read/write");
-            check(rtl.av_address>=0x3400000 && rtl.av_address<0x3410000,"access outside guest DDR window");
+            check(rtl.av_address>=0x3400000 && rtl.av_address-0x3400000<mem.size()/16,"access outside guest DDR window");
             const unsigned at=(rtl.av_address-0x3400000)<<4;
             if (rtl.av_read) {
                 check(return_at<=tick,"second outstanding DDR read");
@@ -128,10 +132,22 @@ void measure(const std::vector<uint8_t>& exe, const char *label) {
 
 int main(int argc,char **argv) {
     try {
-        check(argc==2,"supply pinned Quake DOS executable");
+        check(argc==2 || (argc==3 && std::string(argv[2])=="--span16"),"supply pinned Quake DOS executable");
         std::ifstream file(argv[1],std::ios::binary);
         check(file.is_open(),"unable to read Quake DOS executable");
         const std::vector<uint8_t> exe{std::istreambuf_iterator<char>(file),{}};
+        if (argc==3) {
+            using M=Machine<Delay::CachedSpan>;
+            const auto scalar=span16::run<M>(exe,false), paired=span16::run<M>(exe,true);
+            check(M::runs[0].entry==M::runs[1].entry && M::runs[0].entry_clock==M::runs[1].entry_clock,
+                  "16-pixel entry state or Avalon phase differs between runs");
+            check(scalar.pairs==0 && paired.pairs>0,"16-pixel issue mode incorrect");
+            for (auto result:{scalar,paired})
+                std::cout << "PASS native DOS Quake 16-pixel block on AT: " << result.clocks
+                          << " clocks, " << result.issued << " instructions, " << result.pairs << " pairs, "
+                          << result.overlap << " integer instructions during pending x87 work\n";
+            return 0;
+        }
         measure<Delay::CachedSpan>(exe,"cache_span");
         measure<Delay::BootProbe>(exe,"boot_probe");
     } catch (const std::exception &e) {

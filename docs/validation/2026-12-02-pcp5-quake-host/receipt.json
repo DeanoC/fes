@@ -1668,5 +1668,48 @@
       "reference_frame_trace_sha256": "5f91f42a15789531b6dc328360feb35d30bca9dc0f8424592d09ab7d8bd78b2e",
       "matching_gate_or_message_edx_pairs": 206
     }
+  },
+  "p5_original_16_pixel_golden": {
+    "rtl_revision": "d6afbe668733ab538dee7227244511f4a0476a31",
+    "qemu_cpu": "pentium,apic=off",
+    "source_fixture_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "first_original_frame": 0,
+    "reference_start_linear_hex": "100110fb",
+    "reference_after_branch_linear_hex": "100113c5",
+    "exe_offset_half_open_hex": [
+      "000108fb",
+      "00010bc5"
+    ],
+    "instructions": 173,
+    "pixels": 16,
+    "guest_cr0": "e0000011",
+    "guest_cr3": "00036000",
+    "guest_cr4": "00000010",
+    "guest_cs_and_ds_base": "10000000",
+    "retired_eip_fnv1a64_le32": "e3485aabfc0cce6a",
+    "reference_artifact_sha256": {
+      "unmodified_block_bytes": "d81478e73168917b5a46e1ae36ef28659ce94d4d703448c273f4b542ffb01024",
+      "entry_registers": "622a17088adc12f3e8d0b9d86b4ee4d6e19bcb240bca28653c4e7b36281c5613",
+      "final_registers": "e52c32fac2a0de78696c1778acf28be0e726f3a3f256ddfb9be1fc80db2c23dd",
+      "ordered_pc_and_data_accesses": "975c064cb2880dd741eb02513d7ba3a5eb305b74a4cbc30d53f8200cb6ba1e36",
+      "initial_pixels_with_guards": "b455219c20bf181e94ae53e7957ca75541bd47f92619ee3be2faed4fa1faae71",
+      "final_pixels_with_guards": "fdc08c977991d97017f7cc1ebc6112b6f9fcfda584f51b897737937742cd63a0"
+    },
+    "at_translation": "Flat CS and DS, unpaged, identical original offsets and executed bytes. The RTL boots its AT memory path before running the group.",
+    "avalon_behavior": "One cache-span wait pattern from the existing AT harness in both runs.",
+    "scalar": {
+      "board_clocks": 778,
+      "retired": 173,
+      "pairs": 0,
+      "integer_during_pending_x87": 4
+    },
+    "paired": {
+      "board_clocks": 742,
+      "retired": 173,
+      "pairs": 47,
+      "integer_during_pending_x87": 3
+    },
+    "scope": "One observed original 16-pixel execution, independent of the complete timedemo."
   }
 }
