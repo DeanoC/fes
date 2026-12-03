@@ -32,6 +32,17 @@ class Fixtures(unittest.TestCase):
         nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
         self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
 
+    def test_zx81_p_full_display(self):
+        # The 16 KiB TS1500 loads the full display; the collapsed one left it blank.
+        data = conf.zx81_p("FES TAPE OK", collapsed=False)
+        d_file, _, vars_, _, e_line = struct.unpack_from("<HHHHH", data, 3)
+        self.assertEqual(0x4009 + len(data), e_line)
+        display = data[d_file - 0x4009:vars_ - 0x4009]
+        self.assertEqual(len(display), 1 + 24 * 33)
+        self.assertEqual(display[1:12], conf.zx81_text("FES TAPE OK"))
+        self.assertEqual(display.count(0x76), 25)
+        self.assertEqual(conf.FIXTURES["zx81-fes-tape-ok-full.p"](), data)
+
     def test_zx80_o_layout(self):
         data = conf.zx80_o("FES TAPE OK")
         vars_, e_line = struct.unpack_from("<HH", data, 0x08)
@@ -398,7 +409,11 @@ class Spec(unittest.TestCase):
         self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
         # The Timex models run the ZX81's steps, SAVE round trip included.
         self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
-        self.assertIs(spec["fes.ts1500"], spec["fes.zx81"])
+        # The TS1500 swaps in the full-display tape and runs the same steps otherwise.
+        swapped = lambda step: {k: ([v[0], "zx81-fes-tape-ok.p"] if k == "media" else v) for k, v in step.items()}
+        self.assertEqual([swapped(s) for s in spec["fes.ts1500"]["steps"]], spec["fes.zx81"]["steps"])
+        self.assertEqual({k: v for k, v in spec["fes.ts1500"].items() if k != "steps"},
+                         {k: v for k, v in spec["fes.zx81"].items() if k != "steps"})
         # The ZX80 has no tape write or SAVE listing; its only API read gets
         # the entry's current cassette so selecting it remains retryable.
         zx80_api = [step["api"] for step in spec["fes.zx80"]["steps"] if "api" in step]
@@ -420,6 +435,40 @@ class Spec(unittest.TestCase):
                       {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}, "fes.z": {"same_as": "fes.y"}}):
             with self.subTest(cores=cores), self.assertRaisesRegex(ValueError, "same_as"):
                 conf.load_spec(self.write(cores))
+
+    def test_same_as_swaps_named_fixtures_only(self):
+        steps = [{"name": "a", "media": ["change-tape", "zx81-fes-tape-ok.p"]},
+                 {"name": "b", "cli": ["core-media-install", "fixture:zx81-fes-tape-ok.p"]},
+                 {"name": "c", "keys": ["p"]}]
+        swap = {"zx81-fes-tape-ok.p": "zx81-fes-tape-ok-full.p"}
+        spec = conf.load_spec(self.write({"fes.x": {"steps": steps},
+                                          "fes.y": {"same_as": "fes.x", "fixtures": swap}}))
+        self.assertEqual(spec["cores"]["fes.x"]["steps"], steps)
+        y = spec["cores"]["fes.y"]["steps"]
+        self.assertEqual(y[0]["media"], ["change-tape", "zx81-fes-tape-ok-full.p"])
+        self.assertEqual(y[1]["cli"], ["core-media-install", "fixture:zx81-fes-tape-ok-full.p"])
+        self.assertEqual(y[2], steps[2])
+        for bad, why in (({"zx81-fes-tape-ok.p": "missing.p"}, "unknown fixture"),
+                         ({"zx80-fes-tape-ok.o": "zx81-fes-tape-ok-full.p"}, "uses no fixture")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, why):
+                conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "fixtures": bad}}))
+
+    def test_key_gap_is_bounded_seconds(self):
+        steps = [{"name": "a", "keys": ["p"]}]
+        spec = conf.load_spec(self.write({"fes.x": {"key_gap": 0.6, "steps": steps}, "fes.y": {"same_as": "fes.x"}}))
+        self.assertEqual(spec["cores"]["fes.y"]["key_gap"], 0.6)
+        for gap in (0.1, 3, True, "0.6"):
+            with self.subTest(gap=gap), self.assertRaisesRegex(ValueError, "key_gap"):
+                conf.load_spec(self.write({"fes.x": {"key_gap": gap, "steps": steps}}))
+
+    def test_zx81_family_paces_keys_and_ts1500_loads_the_full_display(self):
+        cores = conf.load_spec()["cores"]
+        for core in ("fes.zx81", "fes.ts1000", "fes.ts1500"):
+            self.assertGreaterEqual(cores[core]["key_gap"], 0.5, core)
+        media = lambda core: [s["media"][1] for s in cores[core]["steps"] if "media" in s]
+        self.assertEqual(media("fes.zx81"), ["zx81-fes-tape-ok.p"])
+        self.assertEqual(media("fes.ts1000"), ["zx81-fes-tape-ok.p"])
+        self.assertEqual(media("fes.ts1500"), ["zx81-fes-tape-ok-full.p"])
 
     def test_api_step_shape(self):
         for step in ({"name": "a", "api": "http://x/api/v1/session"},
