@@ -44,6 +44,7 @@ module fes_sh4 #(
         RTE, TRAPA, INTEGER, MULTIPLY, CLRMAC, LDS, STS, BRAF, BSRF, MAC, SLEEP, MEMORY_BYTE, TAS, OCBI, OCBWB, OCBP, MOVCA, PREF, FLOAT_OP, FLOAT_ARITH, FLOAT_VECTOR, FLOAT_TRIG
     } op_t;
     typedef enum logic [1:0] {BYTE, WORD, LONGWORD, QUADWORD} size_t;
+    typedef enum logic [1:0] {VECTOR_GENERAL, VECTOR_TLB_MISS, VECTOR_INTERRUPT, VECTOR_DBR} vector_t;
     typedef enum logic [2:0] {CR_SR, CR_GBR, CR_VBR, CR_SSR, CR_SPC, CR_SGR, CR_DBR, CR_BANK} control_reg_t;
     localparam logic [3:0] ILLEGAL = 4'd1, SLOT_ILLEGAL = 4'd2,
                            FETCH_ALIGN = 4'd3, DATA_ALIGN = 4'd4, TLB_MISS = 4'd5, TLB_MULTIPLE = 4'd6,
@@ -68,8 +69,9 @@ module fes_sh4 #(
     logic [31:0] gpr [0:15];
     logic [31:0] gpr_storage [0:23];
     logic [31:0] pc, pr, delay_target, delay_branch_pc, pre_slot_pr;
-    logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
+    logic [31:0] sr, ssr, spc, sgr, vbr, exception_target;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
+    vector_t exception_vector;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
@@ -96,8 +98,8 @@ module fes_sh4 #(
     logic [1:0] mac_word_signs;
     logic mac_word_overflow, mac_long_overflow;
     logic dec_sys_load, sys_load, dest_r0;
-    logic alu_recognized, alu_r0, alu_write;
-    logic [31:0] alu_result;
+    logic alu_recognized, alu_r0, alu_write, alu_use_arithmetic;
+    logic [31:0] alu_result, alu_arithmetic_result, wb_integer_arithmetic;
     logic [3:0] alu_flag_mask, alu_flag_value;
     logic [11:0] expevt, intevt, exception_event;
     logic nmi_previous, nmi_pending, nmi_edge, nmi_ready, irq_ready, take_interrupt, interrupt_pending;
@@ -106,6 +108,7 @@ module fes_sh4 #(
     logic [3:0] exception_cause, fetch_issue_cause;
     logic take_exception, address_exception, privileged_op, is_store;
     logic exception_from_trap, exception_from_debug;
+    logic issue_stage, exception_entry;
     logic restart_pending, restart, core_reset;
     logic [31:0] fault_address;
     logic t, in_slot, supervisor, fetch_supervisor, bank_one, rte_slot, slot_wrote_pr;
@@ -187,8 +190,15 @@ module fes_sh4 #(
     fes_sh4_integer integer_extra (
         .clk, .capture(fetch_consume), .instruction(fetch_instruction), .recognized(alu_recognized), .use_r0(alu_r0),
         .lhs(a), .rhs(b), .flags({sr[9:8], sr[0]}),
-        .result(alu_result), .write_gpr(alu_write), .flag_mask(alu_flag_mask), .flag_value(alu_flag_value)
+        .result(alu_result), .arithmetic_result(alu_arithmetic_result), .use_arithmetic_result(alu_use_arithmetic),
+        .write_gpr(alu_write), .flag_mask(alu_flag_mask), .flag_value(alu_flag_value)
     );
+
+    // Capture the carry-chain result before selecting its writeback source.
+    // Only the existing COMMIT guard can publish this scratch value.
+    always_ff @(posedge clk)
+        if (in_stage(stage, INTEGER_RESULT))
+            wb_integer_arithmetic <= alu_arithmetic_result;
 
     fes_sh4_multiplier multiplier (
         .clk, .launch(in_stage(stage, MUL_PRODUCTS)), .sum_products(in_stage(stage, MUL_SUM)), .finish(in_stage(stage, MUL_RESULT)),
@@ -770,6 +780,19 @@ module fes_sh4 #(
     end
 
     assign take_exception = exception_cause != 0 && exception_cause != TLB_MULTIPLE && !sr[28] && !rte_slot;
+    assign issue_stage = in_stage(stage, ISSUE);
+    assign exception_entry = in_stage(stage, EXCEPTION);
+
+    // The vector bases hold between acceptance and EXCEPTION. Resolve the
+    // address from the registered selector on the existing redirect beat.
+    always_comb begin
+        case (exception_vector)
+            VECTOR_TLB_MISS: exception_target = {vector_tlb_miss, vbr[7:0]};
+            VECTOR_INTERRUPT: exception_target = {vector_interrupt, vbr[7:0]};
+            VECTOR_DBR: exception_target = dbr;
+            default: exception_target = {vector_general, vbr[7:0]};
+        endcase
+    end
 
     // STOP suppresses new fetches while the accepted bus request drains.
     // A multiple hit also needs the SoC to finish its current DMA unit.
@@ -793,7 +816,7 @@ module fes_sh4 #(
     assign sleep_interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_unmasked);
     assign take_interrupt = !ubc_wait && !ubc_trap &&
                             ((sleeping && sleep_interrupt_pending && (!standby || standby_ready)) ||
-                             (in_stage(stage, ISSUE) && interrupt_pending && fetch_issue_cause == 0));
+                             (issue_stage && interrupt_pending && fetch_issue_cause == 0));
 
     // These instructions serialize fetch at retirement. Decode them before
     // entering the execution and memory stages.
@@ -907,7 +930,7 @@ module fes_sh4 #(
                           (fetch_mapped ? fetch_tlb_valid : fetch_cacheable || in_stage(stage, ISSUE));
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
                          privilege_write || exception_cause != 0 || take_interrupt || ubc_trap ||
-                         (in_stage(stage, COMMIT) && op == SLEEP) || in_stage(stage, EXCEPTION) || in_stage(stage, STOP);
+                         (in_stage(stage, COMMIT) && op == SLEEP) || exception_entry || in_stage(stage, STOP);
     assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((in_stage(stage, ISSUE) && fetch_issue_cause == 0 && !interrupt_pending) ||
                                            (in_stage(stage, COMMIT) && !ubc_enabled && !redirect && !serialize_fetch &&
                                             !irq_ready && !nmi_ready));
@@ -1139,7 +1162,7 @@ module fes_sh4 #(
                 if (wb_base)
                     gpr_storage[base_index] <= writeback_base;
                 if (wb_gpr)
-                    gpr_storage[dst_index] <= wb_value;
+                    gpr_storage[dst_index] <= op == INTEGER && alu_use_arithmetic ? wb_integer_arithmetic : wb_value;
                 if (fp_compare)
                     sr[0] <= fp_result[0];
                 else if (wb_t)
@@ -1198,9 +1221,9 @@ module fes_sh4 #(
                 retired <= 1'b1;
                 retired_pc <= pc;
                 stage <= op == SLEEP && !ubc_commit_hit ? stage_code(ASLEEP) : fetch_consume ? stage_code(DECODE) : stage_code(ISSUE);
-            end else if (in_stage(stage, EXCEPTION)) begin
+            end else if (exception_entry) begin
                 // Acceptance stopped retirement. The faulting context is
-                // still live, with the entry type and vector now registered.
+                // still live, with the entry type and vector selector registered.
                 ssr <= sr;
                 spc <= exception_from_trap ? pc + 32'd2 :
                        in_slot && !exception_from_debug ? delay_branch_pc : pc;
@@ -1211,14 +1234,14 @@ module fes_sh4 #(
                 if (!exception_from_debug && in_slot && slot_wrote_pr)
                     pr <= pre_slot_pr;
                 in_slot <= 0;
-                pc <= vector_pc;
-                fetch_pc <= vector_pc;
+                pc <= exception_target;
+                fetch_pc <= exception_target;
                 stage <= stage_code(ISSUE);
             end else if (ubc_trap) begin
                 expevt <= 12'h1e0;
                 exception_from_trap <= 0;
                 exception_from_debug <= 1;
-                vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
+                exception_vector <= ubc_dbr ? VECTOR_DBR : VECTOR_GENERAL;
                 stage <= stage_code(EXCEPTION);
             end else if (!ubc_wait && (exception_cause != 0 || take_interrupt)) begin
                 if (take_interrupt)
@@ -1228,8 +1251,8 @@ module fes_sh4 #(
                 if (take_exception || take_interrupt) begin
                     exception_from_trap <= exception_cause == TRAP;
                     exception_from_debug <= 0;
-                    vector_pc <= {take_interrupt ? vector_interrupt :
-                                  exception_cause == TLB_MISS ? vector_tlb_miss : vector_general, vbr[7:0]};
+                    exception_vector <= take_interrupt ? VECTOR_INTERRUPT :
+                                        exception_cause == TLB_MISS ? VECTOR_TLB_MISS : VECTOR_GENERAL;
                     stage <= stage_code(EXCEPTION);
                 end else begin
                     if (STOP_ON_RESET_EXCEPTION) begin

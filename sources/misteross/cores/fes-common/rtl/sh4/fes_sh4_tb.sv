@@ -119,7 +119,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
 
     fes_sh4_mmu_tb mmu_test (.clk, .done(mmu_done));
     fes_sh4_icache_tb cache_cancel (.clk, .done(cache_cancel_done));
-    logic check_warm_loop = 0, check_alias_load = 1;
+    logic check_warm_loop = 0, check_warm_extended = 0, check_alias_load = 1;
 
     logic unused_restart_pending, unused_restart;
     fes_sh4 #(.RESET_PC(0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(1),
@@ -132,6 +132,37 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .mem_rvalid(rvalid), .mem_rdata(rdata),
         .retired, .retired_pc, .fault, .fault_pc
     );
+
+    // Sample the architectural vector at acceptance, then check the next
+    // two beats. The vector address must not depend on later input changes.
+    logic vector_entry_due, vector_redirect_due;
+    logic [31:0] expected_vector_pc;
+    always @(posedge clk) begin
+        if (dut.core_reset) begin
+            vector_entry_due <= 0;
+            vector_redirect_due <= 0;
+        end else begin
+            if (vector_entry_due)
+                assert (dut.exception_entry && !retired)
+                    else $fatal(1, "Exception acceptance did not advance to entry in one clock");
+            if (vector_redirect_due)
+                assert (dut.issue_stage && dut.pc == expected_vector_pc &&
+                        dut.fetch_pc == expected_vector_pc && !retired)
+                    else $fatal(1, "Exception did not redirect both PCs on the existing entry beat");
+            vector_redirect_due <= vector_entry_due;
+            vector_entry_due <= 0;
+            if (!dut.exception_entry) begin
+                if (dut.ubc_trap) begin
+                    expected_vector_pc <= dut.ubc_dbr ? dut.dbr : dut.vbr + 32'h100;
+                    vector_entry_due <= 1;
+                end else if (!dut.ubc_wait && (dut.take_exception || dut.take_interrupt)) begin
+                    expected_vector_pc <= dut.vbr + (dut.take_interrupt ? 32'h600 :
+                                          dut.exception_cause == dut.TLB_MISS ? 32'h400 : 32'h100);
+                    vector_entry_due <= 1;
+                end
+            end
+        end
+    end
 
     logic [49:0] unused_holly_outputs;
     logic unused_fb_write;
@@ -231,6 +262,9 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 if (check_warm_loop && (retired_pc == 32'h6 || retired_pc == 32'h8))
                     assert (cycle - previous_retire_cycle == 3)
                         else $fatal(1, "Warm sequential instruction did not retire in three clocks");
+                if (check_warm_extended && retired_pc inside {32'h6, 32'h8, 32'ha, 32'hc})
+                    assert (cycle - previous_retire_cycle == (retired_pc inside {32'h6, 32'ha} ? 4 : 3))
+                        else $fatal(1, "Warm mixed integer writeback changed retirement cadence at %h", retired_pc);
                 previous_retire_cycle <= cycle;
                 retire_count <= retire_count + 1;
             end
@@ -456,6 +490,23 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         assert (read_count == 8 && retire_count == 11 && dut.gpr[0] == 3)
             else $fatal(1, "Warm loop failed or reread its line (%0d reads)", read_count);
         check_warm_loop = 0;
+
+        // Alternate the two writeback sources with a dependency on each
+        // arithmetic result. Both paths must retain their warm-hit cadence.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he101); // MOV #1,R1
+        emit('h02, 'he200); // MOV #0,R2
+        emit('h04, 'h7202); // ADD #2,R2
+        emit('h06, 'h321f); // ADDV R1,R2
+        emit('h08, 'h6323); // MOV R2,R3
+        emit('h0a, 'h643b); // NEG R3,R4
+        emit('h0c, 'h6543); // MOV R4,R5
+        check_warm_extended = 1;
+        start_bus();
+        expect_stop(1, 'he);
+        assert (read_count == 8 && retire_count == 7 && dut.gpr[3] == 3 && dut.gpr[5] == -32'd3)
+            else $fatal(1, "Mixed writeback sources lost a dependent result");
+        check_warm_extended = 0;
 
         // These taken branches and a register jump all target the existing
         // fetch address. The prefetched instruction remains valid.
