@@ -154,7 +154,16 @@ module fes_sh4 #(
     logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
     logic wb_cmp_lhs_negative, wb_cmp_rhs_negative, wb_cmp_unsigned_greater, wb_cmp_signed_greater;
     logic ubc_slot_eligible;
+    typedef struct packed {
+        logic high_address, store_queue, ram_area, mmu_allowed;
+        logic cache_bypass, p1, register_page;
+    } operand_region_t;
+
     logic [31:2] data_addr, translated_data_addr;
+    operand_region_t effective_region, data_region;
+    logic [24:0] operand_low;
+    logic [7:0] operand_high, operand_high_carry;
+    logic [31:0] pc_operand_address;
     logic [13:2] data_index, dc_index;
     logic data_va25, operand_ram, area7_access;
     logic [31:2] area7_virtual_addr;
@@ -577,24 +586,34 @@ module fes_sh4 #(
     assign decode_stride = 5'b00001 << dec_size;
     assign decode_direct_offset = dec_pre && !dec_pc_relative ? 32'd0 - {27'b0, decode_stride} : dec_offset;
 
-    function automatic logic [31:0] operand_address(input logic [31:0] base, displacement,
-                                                      input logic [7:0] upper_with_carry);
-        logic [24:0] low;
-        logic [7:0] high, high_carry;
-        low = {1'b0, base[23:0]} + {1'b0, displacement[23:0]};
-        high = base[31:24] + displacement[31:24];
-        high_carry = base[31:24] + upper_with_carry;
-        return {low[24] ? high_carry : high, low[23:0]};
+    function automatic operand_region_t classify_operand_region(input logic [7:0] page);
+        operand_region_t region_bits;
+        region_bits.high_address = page[7];
+        region_bits.store_queue = page[7:2] == 6'b111000;
+        region_bits.ram_area = page[7:2] == 6'b011111;
+        region_bits.mmu_allowed = !page[7] || page[7:5] == 3'b110 || region_bits.store_queue;
+        region_bits.cache_bypass = page[7:5] inside {3'b101, 3'b111};
+        region_bits.p1 = page[7:5] == 3'b100;
+        region_bits.register_page = page == 8'hff;
+        return region_bits;
     endfunction
+
+    // The dynamic BRAF/BSRF offset feeds only the branch target. Decode
+    // both possible GPR regions in parallel with the low carry so the
+    // carry selects flags, rather than selecting a page and then decoding it.
+    assign operand_low = {1'b0, a[23:0]} + {1'b0, direct_offset[23:0]};
+    assign operand_high = a[31:24] + direct_offset[31:24];
+    assign operand_high_carry = a[31:24] + offset_upper_with_carry;
+    assign pc_operand_address = {pc_plus_four[31:2], pc_relative_lane} + direct_offset;
+    assign effective_addr = pc_relative ? pc_operand_address :
+                            {operand_low[24] ? operand_high_carry : operand_high, operand_low[23:0]};
+    assign effective_region = pc_relative ? classify_operand_region(pc_operand_address[31:24]) :
+                              operand_low[24] ? classify_operand_region(operand_high_carry) :
+                                                classify_operand_region(operand_high);
 
     always_comb begin
         value = 32'b0;
         target = pc_plus_four + offset;
-        // Only BRAF/BSRF use the register-selected offset. Their branch
-        // target is live, but they never issue a memory operand address.
-        effective_addr = operand_address(a, direct_offset, offset_upper_with_carry);
-        if (pc_relative)
-            effective_addr = {pc_plus_four[31:2], pc_relative_lane} + direct_offset;
         write_gpr = 1'b0;
         write_t = 1'b0;
         write_pr = 1'b0;
@@ -1129,12 +1148,12 @@ module fes_sh4 #(
     assign stepped_fetch_region = fetch_pc[31:26] + {5'b0, &fetch_pc[25:1]};
     assign bad_fetch_region = (!fetch_supervisor && fetch_region_high) || fetch_region_p4 ||
                               (oc_enable && oc_ram_mode && fetch_region_operand_ram);
-    assign sq_region = data_addr[31:26] == 6'b111000;
+    assign sq_region = data_region.store_queue;
     assign plain_prefetch = op == PREF && !sq_region;
     assign sq_store = ordinary_store && (size inside {LONGWORD, QUADWORD});
     assign sq_request = in_stage(stage, SQ_SEND);
     assign mem_sq = bus_sq;
-    assign bad_data_region = !supervisor && data_addr[31] && !sq_region && !area7_access;
+    assign bad_data_region = !supervisor && data_region.high_address && !sq_region && !area7_access;
     logic ubc_enabled, ubc_selected, ubc_rvalid, ubc_dbr;
     logic ubc_checked, ubc_probe_pc, ubc_probe_slot, ubc_wait, ubc_before, ubc_after;
     logic ubc_pre_hit, ubc_commit_hit, ubc_trap, ubc_operand_valid, ubc_operand_write;
@@ -1215,7 +1234,7 @@ module fes_sh4 #(
     end
 
     assign fetch_mapped = mmu_enabled && (!fetch_pc[31] || fetch_pc[31:29] == 3'b110);
-    assign data_mapped = mmu_enabled && !operand_ram && (!data_addr[31] || data_addr[31:29] == 3'b110 || sq_region);
+    assign data_mapped = mmu_enabled && !operand_ram && data_region.mmu_allowed;
     assign fetch_cacheable = ic_enable && (fetch_mapped ? fetch_page_cacheable : fetch_pc[31:29] != 3'b101);
     assign fetch_lookup = !in_stage(stage, STOP) && !in_stage(stage, EXCEPTION) && !sleeping && !fetch_pc[0] && !bad_fetch_region && !ic_array_active &&
                           (fetch_mapped ? fetch_tlb_valid : fetch_cacheable || in_stage(stage, ISSUE));
@@ -1228,7 +1247,7 @@ module fes_sh4 #(
     assign store_accepted = mem_valid && mem_ready && mem_wstrb != 0;
 
     assign mmu_register_index = data_addr[5:2];
-    assign mmu_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
+    assign mmu_register = data_region.register_page && data_addr[23:6] == 18'd0 &&
                           (mmu_register_index inside {4'd0, 4'd1, 4'd2, 4'd3, 4'd4, 4'd13});
     function automatic logic [3:0] classify_operand_array(input logic [7:0] page, input logic associative_selector);
         logic is_cache, is_mmu;
@@ -1242,12 +1261,12 @@ module fes_sh4 #(
     assign ic_array_active = ic_array && (in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_TLB_WAIT) || in_stage(stage, DATA_REQ) || in_stage(stage, DATA_WAIT));
     assign cache_array_barrier = in_stage(stage, DATA_TRANSLATE) && ic_array && !plain_prefetch;
     assign mmu_array_write = in_stage(stage, DATA_TLB_WAIT) && mmu_response && mmu_array && is_store;
-    assign qacr_register = data_addr[31:3] == 29'h1fe0_0007;
-    assign operand_ram = oc_enable && oc_ram_mode && data_addr[31:26] == 6'b011111;
-    assign ccr_register = data_addr == 30'h3fc0_0007;
+    assign qacr_register = data_region.register_page && data_addr[23:3] == 21'd7;
+    assign operand_ram = oc_enable && oc_ram_mode && data_region.ram_area;
+    assign ccr_register = data_region.register_page && data_addr[23:2] == 22'd7;
     assign ccr_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && ccr_register &&
                        longword_store;
-    assign ccn_status_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
+    assign ccn_status_register = data_region.register_page && data_addr[23:6] == 18'd0 &&
                             (mmu_register_index inside {4'd8, 4'd9, 4'd10, 4'd12});
     // These disjoint P4 addresses cannot enter the cache, SQ or MMU paths.
     // Their only DATA_TRANSLATE blocks are an address/size fault or debug.
@@ -1517,6 +1536,7 @@ module fes_sh4 #(
             link_value <= pc_plus_four;
 
             {data_addr, data_addr_lane} <= effective_addr;
+            data_region <= effective_region;
             // Sample the array selects alongside the address. Ranges do
             // not wait on the wide data-address update and decode path.
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
@@ -1525,6 +1545,7 @@ module fes_sh4 #(
             data_va25 <= effective_addr[25];
         end else if (mac_addr_capture) begin
             {data_addr, data_addr_lane} <= mac_second_addr;
+            data_region <= classify_operand_region(mac_second_addr[31:24]);
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
                 classify_operand_array(mac_second_addr[31:24], mac_second_addr[3]);
             data_index <= mac_second_addr[13:2];
@@ -1538,6 +1559,7 @@ module fes_sh4 #(
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response &&
                      !cache_assoc && !mmu_array && !sq_region) begin
             data_addr <= translated_data_addr;
+            data_region <= classify_operand_region(translated_data_addr[31:24]);
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
                 classify_operand_array(translated_data_addr[31:24], translated_data_addr[3]);
         end
@@ -1548,9 +1570,8 @@ module fes_sh4 #(
             dc_index <= cache_array ? data_index :
                         {oc_index_mode ? data_va25 : data_index[13],
                          oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
-            data_cacheable <= oc_enable && op != TAS && data_addr[31:29] != 3'b101 &&
-                              data_addr[31:29] != 3'b111;
-            data_copyback <= data_addr[31:29] == 3'b100 ? p1_copyback : !direct_write_through;
+            data_cacheable <= oc_enable && op != TAS && !data_region.cache_bypass;
+            data_copyback <= data_region.p1 ? p1_copyback : !direct_write_through;
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response) begin
             data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
             data_copyback <= !mmu_write_through;
@@ -1942,8 +1963,7 @@ module fes_sh4 #(
                 in_stage(stage, DATA_TRANSLATE): begin
                     if (operand_ram && (plain_prefetch || cache_command != 0))
                         stage <= access_commit_stage;
-                    else if (plain_prefetch && (!oc_enable || bad_data_region ||
-                                          (data_addr[31:29] inside {3'b101, 3'b111}))) begin
+                    else if (plain_prefetch && (!oc_enable || bad_data_region || data_region.cache_bypass)) begin
                         stage <= access_commit_stage;
                     end else if (cache_array) begin
                         if (!cache_assoc || !mmu_enabled)
