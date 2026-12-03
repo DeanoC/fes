@@ -344,15 +344,23 @@ module pcp5_fp (
             2: round_increment = !arg0[79] && (guard_bit || lower_bits);
             default: round_increment = 0;
         endcase
+    end
+
+    wire [63:0] rounded_magnitude = integer_magnitude + 64'(round_increment);
+    // Check each destination range before selecting the decoded store width.
+    wire invalid_integer_operand = !valid[src0] || is_unsupported(arg0);
+    wire invalid_int32 = invalid_integer_operand || arg0[78:64] > 15'd16414 ||
+                         |rounded_magnitude[63:32] ||
+                         (rounded_magnitude[31] && (!arg0[79] || |rounded_magnitude[30:0]));
+    wire invalid_int64 = invalid_integer_operand || arg0[78:64] > 15'd16446 ||
+                         (rounded_magnitude[63] && (!arg0[79] || |rounded_magnitude[62:0]));
+    wire invalid_integer = qword_integer_store ? invalid_int64 : invalid_int32;
+
+    always_comb begin
         int_increment = round_increment;
-        integer_magnitude = integer_magnitude + 64'(int_increment);
         int_flags = {guard_bit || lower_bits,5'b0};
-        int_result = arg0[79] ? -integer_magnitude : integer_magnitude;
-        if (!valid[src0] || is_unsupported(arg0) ||
-            arg0[78:64] > (qword_integer_store ? 15'd16446 : 15'd16414) ||
-            integer_magnitude > (qword_integer_store ?
-                                 (arg0[79] ? 64'h8000000000000000 : 64'h7fffffffffffffff) :
-                                 (arg0[79] ? 64'h80000000 : 64'h7fffffff))) begin
+        int_result = arg0[79] ? -rounded_magnitude : rounded_magnitude;
+        if (invalid_integer) begin
             int_result = qword_integer_store ? 64'h8000000000000000 : 64'h80000000;
             int_flags = 6'd1;
             int_increment = 0;
@@ -416,10 +424,10 @@ module pcp5_fp (
                                 action == ROUND_INTEGER ? integral_flags :
                                 {1'b0,action == STORE_INT ? int_flags :
                                  action == LOAD && memory ? operand_flags : 6'd0};
-    // On FISTP the Pentium still stores and pops for unmasked precision,
-    // then reports that exception at the next waiting x87 instruction.
-    wire dispatch_unmasked = |(dispatch_flags[5:0] & unmasked &
-                               (qword_integer_store ? 6'b011111 : 6'b111111));
+    // FISTP m64 still stores and pops for unmasked precision. It reports
+    // that exception at the next waiting x87 instruction.
+    wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
+                             |(dispatch_flags[5:0] & unmasked);
     wire await_arithmetic = serial && action == ARITH && !empty_compare;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
