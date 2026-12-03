@@ -153,12 +153,12 @@ module fes_sh4 #(
     logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
     logic wb_cmp_lhs_negative, wb_cmp_rhs_negative, wb_cmp_unsigned_greater, wb_cmp_signed_greater;
     logic ubc_slot_eligible;
-    logic [31:2] data_addr;
+    logic [31:2] data_addr, translated_data_addr;
     logic [13:2] data_index, dc_index;
     logic data_va25, operand_ram, area7_access;
     logic [31:2] area7_virtual_addr;
     logic [7:0] bus_ic_index;
-    logic cache_array, ic_array, cache_data_array, cache_assoc, ic_array_active, cache_array_barrier;
+    logic cache_array, ic_array, cache_data_array, cache_assoc_addr, cache_assoc, ic_array_active, cache_array_barrier;
     logic ic_array_ready, ic_array_complete, data_wait_ic_array, data_wait_ubc;
     logic [31:0] ic_array_rdata;
     logic [31:0] data_wdata;
@@ -1218,13 +1218,17 @@ module fes_sh4 #(
     assign mmu_register_index = data_addr[5:2];
     assign mmu_register = {data_addr[31:6], 6'b0} == 32'hff00_0000 &&
                           (mmu_register_index inside {4'd0, 4'd1, 4'd2, 4'd3, 4'd4, 4'd13});
-    assign cache_array = data_addr[31:24] inside {8'hf0, 8'hf1, 8'hf4, 8'hf5};
-    assign ic_array = cache_array && !data_addr[26];
+    function automatic logic [3:0] classify_operand_array(input logic [7:0] page, input logic associative_selector);
+        logic is_cache, is_mmu;
+        is_cache = page inside {8'hf0, 8'hf1, 8'hf4, 8'hf5};
+        is_mmu = page inside {8'hf2, 8'hf3, 8'hf6, 8'hf7};
+        return {is_cache, is_cache && !page[2], is_cache && !page[0] && associative_selector, is_mmu};
+    endfunction
+
     assign cache_data_array = data_addr[24];
-    assign cache_assoc = cache_array && !cache_data_array && data_addr[3] && data_store;
+    assign cache_assoc = cache_assoc_addr && data_store;
     assign ic_array_active = ic_array && (in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_TLB_WAIT) || in_stage(stage, DATA_REQ) || in_stage(stage, DATA_WAIT));
     assign cache_array_barrier = in_stage(stage, DATA_TRANSLATE) && ic_array && !plain_prefetch;
-    assign mmu_array = data_addr[31:24] inside {8'hf2, 8'hf3, 8'hf6, 8'hf7};
     assign mmu_array_write = in_stage(stage, DATA_TLB_WAIT) && mmu_response && mmu_array && is_store;
     assign qacr_register = data_addr[31:3] == 29'h1fe0_0007;
     assign operand_ram = oc_enable && oc_ram_mode && data_addr[31:26] == 6'b011111;
@@ -1245,6 +1249,7 @@ module fes_sh4 #(
                          (in_stage(stage, ISSUE) && fetch_mapped && !fetch_tlb_pending && !fetch_tlb_valid && !take_interrupt && !ubc_wait && !ubc_trap &&
                           !bad_fetch_region && !fetch_pc[0]);
     assign translated_area7 = mmu_pa[28:24] == 5'h1f && !mmu_cacheable;
+    assign translated_data_addr = translated_area7 ? {3'b111, mmu_pa[28:2]} : mmu_pa[31:2];
     assign mmu_va = !in_stage(stage, DATA_TRANSLATE) ? fetch_pc :
                     cache_assoc ? {data_wdata[31:10], 10'b0} : {data_addr, data_addr_lane};
 
@@ -1498,10 +1503,16 @@ module fes_sh4 #(
             link_value <= pc_plus_four;
 
             {data_addr, data_addr_lane} <= effective_addr;
+            // Sample the array selects alongside the address. Ranges do
+            // not wait on the wide data-address update and decode path.
+            {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
+                classify_operand_array(effective_addr[31:24], effective_addr[3]);
             data_index <= effective_addr[13:2];
             data_va25 <= effective_addr[25];
         end else if (mac_addr_capture) begin
             {data_addr, data_addr_lane} <= mac_second_addr;
+            {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
+                classify_operand_array(mac_second_addr[31:24], mac_second_addr[3]);
             data_index <= mac_second_addr[13:2];
             data_va25 <= mac_second_addr[25];
         end else if (in_stage(stage, FP_SECOND)) begin
@@ -1512,7 +1523,9 @@ module fes_sh4 #(
             data_index[2] <= 1'b1;
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response &&
                      !cache_assoc && !mmu_array && !sq_region) begin
-            data_addr <= translated_area7 ? {3'b111, mmu_pa[28:2]} : mmu_pa[31:2];
+            data_addr <= translated_data_addr;
+            {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
+                classify_operand_array(translated_data_addr[31:24], translated_data_addr[3]);
         end
 
         // In RAM mode, entry bit 7 separates the cache and RAM halves.
