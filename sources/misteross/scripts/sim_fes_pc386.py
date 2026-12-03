@@ -389,7 +389,7 @@ VGA_SNAPS = ('text', 'text-font', 'text-bright', 'mode13', 'mode13-cycle', 'mode
              'modey-split', 'modey-fade', 'mode12', 'final')
 # sim/vbe_test.asm's pictures and the checks it makes itself.
 VBE_SNAPS = ('vbe-banked', 'vbe-lfb', 'vbe-dac8', 'vbe-flip', 'vbe-320', 'vbe-400', 'vbe-virtual', 'final')
-VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8')
+VBE_CHECKS = ('vbe-info', 'vbe-caps', 'vbe-dac8', 'vbe-state')
 
 
 # The suites that build and run machine_tb (machine_testbench).

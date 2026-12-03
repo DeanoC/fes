@@ -25,6 +25,8 @@
 ;   vbe-400       640 x 400 (Powerslave's) programmed on DISPI directly: 32 KiB
 ;                 granularity, separate write and read banks
 ;   vbe-virtual   VIRT WIDTH 1024, X and Y OFFSET: a 1024-byte pitch
+;   vbe-state     (a check) 4F04h saves the DISPI state and restores VIRT
+;                 WIDTH and both offsets
 ;   final         mode 03h with "DONE": the BIOS turns DISPI off
 
 bits 16
@@ -422,7 +424,49 @@ banked:
     mov si, name_virtual
     call snap
 
+; ---- 4F04h: save and restore the DISPI state ---------------------------------------
+    mov si, name_state
+    push ds
+    pop es
+    mov ax, 0x4f04
+    mov dl, 1                           ; save
+    mov cx, 8                           ; the VBE (DISPI) state only
+    mov bx, state
+    int 0x10
+    cmp ax, 0x004f
+    jne .state_fail
+    mov ax, 8
+    xor bx, bx
+    call dispi_write                    ; move the offsets away
+    mov ax, 9
+    xor bx, bx
+    call dispi_write
+    mov ax, 0x4f04
+    mov dl, 2                           ; restore
+    mov cx, 8
+    mov bx, state
+    int 0x10
+    cmp ax, 0x004f
+    jne .state_fail
+    mov ax, 6
+    call dispi_read
+    cmp bx, 1024
+    jne .state_fail
+    mov ax, 8
+    call dispi_read
+    cmp bx, 16
+    jne .state_fail
+    mov ax, 9
+    call dispi_read
+    cmp bx, 8
+    jne .state_fail
+    call check_ok
+    jmp .to_text
+.state_fail:
+    call check_fail
+
 ; ---- Back to text ------------------------------------------------------------------
+.to_text:
     mov ax, 0x0003
     int 0x10
     mov ax, 0xb800
@@ -590,7 +634,9 @@ name_flip:      db "vbe-flip", 0
 name_320:       db "vbe-320", 0
 name_400:       db "vbe-400", 0
 name_virtual:   db "vbe-virtual", 0
+name_state:     db "vbe-state", 0
 name_final:     db "final", 0
 align 4
 info:           times 512 db 0
 mode_info:      times 256 db 0
+state:          times 256 db 0

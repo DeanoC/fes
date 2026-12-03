@@ -2275,7 +2275,9 @@ vbe_restore_full_state:
   mov  cx, #VBE_DISPI_INDEX_BANK
 vbe_restore_loop:
   cmp  cx, #VBE_DISPI_INDEX_VIRT_HEIGHT
-  je   vbe_save_next_reg
+  ;; FES 2026-12-03: skip to the restore loop's own next register; upstream jumped
+  ;; into the save loop, which read the offsets into the caller's buffer instead.
+  je   vbe_restore_next_reg
   mov  dx, #VBE_DISPI_IOPORT_INDEX
   mov  ax, cx
   out  dx, ax
