@@ -208,6 +208,7 @@ func (a *App) closeSettingsLocked() {
 		return
 	}
 	refreshHome := a.settingsScopeChanged
+	wasBusy := a.settingsBusy
 	resumeRoom := (a.settingsFoldersFromRoom || a.settingsFoldersChanged) && a.room != nil && !refreshHome
 	a.settingsScopeChanged = false
 	a.settingsFoldersFromRoom = false
@@ -232,7 +233,7 @@ func (a *App) closeSettingsLocked() {
 		return
 	}
 	if resumeRoom && a.room != nil {
-		if a.settingsBusy {
+		if wasBusy {
 			a.settingsPendingResumeSeq = a.settingsPatchSeq
 		} else {
 			a.settingsPendingResumeSeq = 0

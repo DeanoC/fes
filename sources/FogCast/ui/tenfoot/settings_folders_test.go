@@ -555,7 +555,14 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 	}
 	patchStarted := make(chan struct{})
 	releasePatch := make(chan struct{})
+	var getsMu sync.Mutex
+	settingsGets := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodGet {
+			getsMu.Lock()
+			settingsGets++
+			getsMu.Unlock()
+		}
 		if r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch {
 			close(patchStarted)
 			<-releasePatch
@@ -621,9 +628,22 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 
 	// Close Settings while PATCH is still in flight; room must stay un-resumed
 	// until the PATCH commits, then resume and load the newly saved root.
+	getsMu.Lock()
+	getsBeforeBack := settingsGets
+	getsMu.Unlock()
 	app.HandleCommand(CmdBack, time.Now())
 	if s := app.Snapshot(); s.Settings.Open {
 		t.Fatal("Settings did not close on Back")
+	}
+	for i := 0; i < 5; i++ {
+		app.Tick(time.Now())
+		time.Sleep(5 * time.Millisecond)
+	}
+	getsMu.Lock()
+	getsWhileBlocked := settingsGets
+	getsMu.Unlock()
+	if getsWhileBlocked != getsBeforeBack {
+		t.Fatalf("room resumed prematurely while PATCH in flight: gets=%d -> %d", getsBeforeBack, getsWhileBlocked)
 	}
 	if roomTextHas(app.Snapshot(), "/media/fat/games/Spectrum") {
 		t.Fatal("setup-folders showed saved root before PATCH finished")
