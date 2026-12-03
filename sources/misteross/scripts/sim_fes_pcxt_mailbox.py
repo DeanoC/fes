@@ -61,7 +61,9 @@ def main():
     subprocess.run([str(abi / 'Vcomputer_mailbox_pcxt_abi_top')], cwd=ROOT, check=True)
     settings = output / 'machine-settings'
     settings.mkdir(parents=True, exist_ok=True)
-    subprocess.run([VERILATOR, '--cc', '--exe', '--build',
+    # The top names its mailbox instance `mailbox`, which Verilator 5.032
+    # reads as the standard package's class unless that package is left out.
+    subprocess.run([VERILATOR, '--cc', '--exe', '--build', '--no-std-package',
         '--top-module', 'machine_settings_top', '-Wall',
         '-I' + str(ROOT / 'cores/fes-common/generated'), lint.config(VERILATOR, CHIPSET, settings), '--Mdir', str(settings),
         '-CFLAGS', '-std=c++17 -O2',

@@ -15,7 +15,7 @@ module machine_settings_top (
     /* verilator lint_off PINCONNECTEMPTY */
     fes_computer_mailbox_pcxt_machine #(
         .ENABLE_KEYBOARD(1), .ENABLE_AUDIO(1), .ENABLE_WRITE(1), .ENABLE_MACHINE(1)
-    ) gp_mailbox (
+    ) mailbox (
         .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi),
         .exec_reset(exec_reset), .keyboard_rows(), .media_reset(1'b0),
         .media_write_addr(), .media_write_data(), .media_write_enable(),
