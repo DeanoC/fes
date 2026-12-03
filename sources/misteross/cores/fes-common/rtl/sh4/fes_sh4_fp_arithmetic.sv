@@ -46,6 +46,7 @@ module fes_sh4_fp_arithmetic (
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
     logic mac_product_sign, mac_product_first, mac_tiny_exponent;
+    logic mac_large_product, mac_large_addend, mac_small_product, mac_small_addend, mac_min_exponent;
     logic mac_sig_upper_greater, mac_sig_upper_equal, mac_sig_lower_ge;
     logic signed [12:0] mac_exponent, mac_delta;
     logic [55:0] mac_significand, addend_significand;
@@ -380,30 +381,34 @@ module fes_sh4_fp_arithmetic (
                 state <= MAC_ORDER;
             end
             MAC_ORDER: begin
+                // Decide the source beside distance, before the next edge
+                // loads the wide operands. The operands are held through
+                // MAC_ALIGN and ALIGN_COARSE still consumes them as before.
                 if (addend_class == ZERO) begin
                     subtract_magnitude <= 0;
-                    if (mac_tiny_exponent) begin
-                        exp_result <= 11'd1;
-                        large_sig <= 0;
-                        small_sig <= mac_significand;
-                        mac_distance <= $unsigned(13'sd1 - mac_exponent);
-                    end else begin
-                        exp_result <= mac_exponent[10:0];
-                        large_sig <= mac_significand;
-                        small_sig <= 0;
-                        mac_distance <= 0;
-                    end
+                    mac_large_product <= !mac_tiny_exponent;
+                    mac_large_addend <= 1'b0;
+                    mac_small_product <= mac_tiny_exponent;
+                    mac_small_addend <= 1'b0;
+                    mac_min_exponent <= mac_tiny_exponent;
+                    mac_distance <= mac_tiny_exponent ? $unsigned(13'sd1 - mac_exponent) : 13'd0;
                 end else begin
                     subtract_magnitude <= mac_product_sign != addend[31];
                     negative <= mac_product_first ? mac_product_sign : addend[31];
-                    exp_result <= mac_product_first ? mac_exponent[10:0] : {3'b0, addend[30:23]};
-                    large_sig <= mac_product_first ? mac_significand : addend_significand;
-                    small_sig <= mac_product_first ? addend_significand : mac_significand;
+                    mac_large_product <= mac_product_first;
+                    mac_large_addend <= !mac_product_first;
+                    mac_small_product <= !mac_product_first;
+                    mac_small_addend <= mac_product_first;
+                    mac_min_exponent <= 1'b0;
                     mac_distance <= $unsigned(mac_product_first ? mac_delta : -mac_delta);
                 end
                 state <= MAC_ALIGN;
             end
             MAC_ALIGN: begin
+                exp_result <= ({11{mac_large_product}} & mac_exponent[10:0]) |
+                              ({11{mac_large_addend}} & {3'b0, addend[30:23]}) | {10'b0, mac_min_exponent};
+                large_sig <= ({56{mac_large_product}} & mac_significand) | ({56{mac_large_addend}} & addend_significand);
+                small_sig <= ({56{mac_small_product}} & mac_significand) | ({56{mac_small_addend}} & addend_significand);
                 distance <= mac_distance >= 13'd56 ? 6'd56 : mac_distance[5:0];
                 state <= ALIGN_COARSE;
             end
