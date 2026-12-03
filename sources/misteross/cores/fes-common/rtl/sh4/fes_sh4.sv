@@ -135,7 +135,7 @@ module fes_sh4 #(
     logic [31:0] data_wdata;
     logic [3:0] data_wstrb, operand_read_mask;
     logic byte_access, byte_writes, ordinary_store, cache_maintenance;
-    logic longword_store;
+    logic longword_store, translated_area7;
     logic [1:0] cache_command;
     logic [7:0] byte_result;
     logic [31:0] load_word, load_value, local_read_value;
@@ -938,6 +938,7 @@ module fes_sh4 #(
                           (!plain_prefetch || oc_enable) && (!sq_region || sq_store || op == PREF)) ||
                          (in_stage(stage, ISSUE) && fetch_mapped && !fetch_tlb_pending && !fetch_tlb_valid && !take_interrupt && !ubc_wait && !ubc_trap &&
                           !bad_fetch_region && !fetch_pc[0]);
+    assign translated_area7 = mmu_pa[28:24] == 5'h1f && !mmu_cacheable;
     assign mmu_va = !in_stage(stage, DATA_TRANSLATE) ? fetch_pc :
                     cache_assoc ? {data_wdata[31:10], 10'b0} : {data_addr, data_addr_lane};
 
@@ -1058,6 +1059,49 @@ module fes_sh4 #(
         end
     end
 
+    // Scratch capture follows the local stage. The sequencer still decides
+    // whether to issue or discard the operation. Decode and execute overwrite
+    // these values before reuse, including after a fault or debug retry.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, DECODE)) begin
+            a <= dec_a;
+            b <= dec_b;
+            offset <= dec_offset;
+            store_value <= dec_b;
+        end else if (in_stage(stage, MAC_READ)) begin
+            if (mac_second)
+                b <= wb_value;
+            else begin
+                a <= wb_value;
+                offset <= mac_second_addr + (32'd1 << size);
+            end
+        end
+
+        // Once the request stage is reached, keep the address stable through
+        // stalls. Only translated ordinary operands replace the virtual
+        // address. Cache-array and store-queue operations still consume it.
+        if (in_stage(stage, EXECUTE)) begin
+            {data_addr, data_addr_lane} <= effective_addr;
+            data_index <= effective_addr[13:2];
+            data_va25 <= effective_addr[25];
+        end else if (in_stage(stage, MAC_READ) && !mac_second) begin
+            {data_addr, data_addr_lane} <= mac_second_addr;
+            data_index <= mac_second_addr[13:2];
+            data_va25 <= mac_second_addr[25];
+        end else if (in_stage(stage, FP_SECOND)) begin
+            data_addr <= data_addr + 30'd1;
+            data_index[2] <= 1'b1;
+        end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response &&
+                     !cache_assoc && !mmu_array && !sq_region) begin
+            data_addr <= translated_area7 ? {3'b111, mmu_pa[28:2]} : mmu_pa[31:2];
+        end
+
+        if (in_stage(stage, ISSUE) && fetch_tlb_pending && mmu_response) begin
+            physical_fetch_pc <= mmu_pa;
+            fetch_page_cacheable <= mmu_cacheable;
+        end
+    end
+
     always_ff @(posedge clk) begin
         retired <= 1'b0;
         if (core_reset) begin
@@ -1121,8 +1165,6 @@ module fes_sh4 #(
             if (fetch_flush || fetch_consume)
                 fetch_tlb_valid <= 1'b0;
             else if (in_stage(stage, ISSUE) && fetch_tlb_pending && mmu_response && mmu_fault == 0) begin
-                physical_fetch_pc <= mmu_pa;
-                fetch_page_cacheable <= mmu_cacheable;
                 fetch_tlb_valid <= 1'b1;
             end
             if (in_stage(stage, ISSUE)) begin
@@ -1254,10 +1296,6 @@ module fes_sh4 #(
                     control_reg <= dec_control_reg;
                     control_transfer <= dec_control_transfer;
                     pc_relative <= dec_pc_relative;
-                    a <= dec_a;
-                    b <= dec_b;
-                    offset <= dec_offset;
-                    store_value <= dec_b;
                     dst <= decoded == MAC ? m :
                            dec_control_transfer && dec_control_reg == CR_BANK && (decoded inside {LDC, LOAD}) ?
                                {1'b0, ir[6:4]} : dest_r0 ? 4'd0 : n;
@@ -1280,11 +1318,7 @@ module fes_sh4 #(
                     mac_second <= 1'b0;
                     fp_second <= 1'b0;
                     if (op == LOAD || op == MAC || byte_access || ordinary_store || cache_maintenance || op == PREF) begin
-                        data_addr <= effective_addr[31:2];
                         area7_access <= 0;
-                        data_index <= effective_addr[13:2];
-                        data_va25 <= effective_addr[25];
-                        data_addr_lane <= effective_addr[1:0];
                         data_wdata <= fp_mem ? (fp_pair ? fp_source[63:32] : fp_source[31:0]) :
                                       store_value << {effective_addr[1:0], 3'b000};
                         case (size)
@@ -1381,8 +1415,6 @@ module fes_sh4 #(
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, FP_SECOND): begin
-                    data_addr <= data_addr + 30'd1;
-                    data_index[2] <= 1'b1;
                     dc_index[2] <= 1'b1;
                     data_wdata <= fp_source[31:0];
                     fp_second <= 1'b1;
@@ -1400,16 +1432,10 @@ module fes_sh4 #(
                 in_stage(stage, MUL_RESULT): stage <= op == MAC ? stage_code(MAC_LOW) : stage_code(COMMIT);
                 in_stage(stage, MAC_READ): begin
                     if (!mac_second) begin
-                        a <= wb_value;
-                        {data_addr, data_addr_lane} <= mac_second_addr;
                         area7_access <= 0;
-                        data_index <= mac_second_addr[13:2];
-                        data_va25 <= mac_second_addr[25];
-                        offset <= mac_second_addr + (32'd1 << size);
                         mac_second <= 1'b1;
                         stage <= stage_code(DATA_TRANSLATE);
                     end else begin
-                        b <= wb_value;
                         stage <= stage_code(MUL_PRODUCTS);
                     end
                 end
@@ -1499,15 +1525,13 @@ module fes_sh4 #(
                         stage <= stage_code(SQ_ACCESS);
                     end else if (plain_prefetch && (mmu_fault != 0 || !mmu_cacheable)) begin
                         stage <= stage_code(COMMIT);
-                    end else if (mmu_pa[28:24] == 5'h1f && !mmu_cacheable) begin
+                    end else if (translated_area7) begin
                         // An uncached mapping into area 7 can reach the P4
                         // control registers with the privileges of that page.
                         area7_access <= 1;
                         area7_virtual_addr <= data_addr;
-                        data_addr <= {3'b111, mmu_pa[28:2]};
                         stage <= stage_code(DATA_TRANSLATE);
                     end else begin
-                        data_addr <= mmu_pa[31:2];
                         data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
                         data_copyback <= !mmu_write_through;
                         stage <= stage_code(DATA_REQ);
