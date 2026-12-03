@@ -937,7 +937,7 @@
       "timedemo_gate_read_pairs_observed": 1
     }
   ],
-  "p5_frame_rate": null,
+  "p5_frame_rate": 5.8,
   "hardware_acceptance": false,
   "host_compiler_comparison": {
     "cpu_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
@@ -1729,5 +1729,119 @@
       "integer_during_pending_x87": 3
     },
     "scope": "One observed original 16-pixel execution, independent of the complete timedemo."
+  },
+  "p5_original_timedemo": {
+    "cpu_revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+    "clock_hz": 61437908,
+    "seed": 0,
+    "classification": "P5 whole-board RTL simulation",
+    "timedemo_result": "guest scored all 969 frames",
+    "score": {
+      "frames": 969,
+      "seconds": 168.3,
+      "fps": 5.8,
+      "mode": "320x200",
+      "sound": "SB2 DMA1 11025 Hz"
+    },
+    "hardware_acceptance": false,
+    "runner_result": "incomplete",
+    "runner_boundary": "score observed",
+    "runner_exit_code": 1,
+    "post_score": {
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "00ee0006",
+        "linear": "10ee0006",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "6066b8b4008ed8ff050810ee00833d04"
+      },
+      "last_vector": "89",
+      "retired": 2826685665,
+      "clocks_after_score_observation": 61975,
+      "guest_exit_marker": false,
+      "additional_input_attempts": 0
+    },
+    "host_process_affinity": {
+      "changed_after_gate": 867,
+      "from": "0-23",
+      "to": "0-7",
+      "record_sha256": "5cb7b5b04d80346399bcd88dc79a190ca5523a4cb71fbfaf918606fcc1c08a40"
+    },
+    "binary_sha256": "e2bc8c8772c8e604507851a43ffe1ef20a0952df547c389d9c2c3749d6b6d79b",
+    "fixture_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "build_receipt_sha256": "9911d8ed33b9387b9f4272e4a46fc88b4813b2c0faa9882befb84bfc21983580",
+    "machine_log_sha256": "13baabdd031087b8e679b0239845e3988eb659511c3e679d42c5ac82cd93c34a",
+    "guest_written_disk_sha256": "ed6c0167ab5f0c5def71ab5b33e56ccda64bc9ea7d99d32e4981b9e0ffea007b",
+    "guest_qconsole_sha256": "f8a819e244d9931df8c2ebbd56605d837a0ae0f1bb8c99a0b40ad328258476fe",
+    "result_sha256": "d0d4cb8a7b154128846b3d41a7a9726380c11d8a3706b55acd675a2bf7a3b130",
+    "score_raster_sha256": "8c7ed78917cd3d4be90dc8d6e2545139b72398d3a4c8df3bea6d3f55b1b89d38",
+    "final_raster_sha256": "8c7ed78917cd3d4be90dc8d6e2545139b72398d3a4c8df3bea6d3f55b1b89d38",
+    "guest_markers": [
+      "DOS",
+      "DPMI"
+    ],
+    "game_context": {
+      "cs": "00a4",
+      "cr0": "e0000011",
+      "cr3": "00036000",
+      "cr4": "00000000",
+      "cpl": 0
+    },
+    "result_end": "END stopped cycles=12610192592 seconds=205.251",
+    "fixture_files_rechecked_on_output_disk": {
+      "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+      "mode0_cfg_sha256": "21749242ed4ce16260ae563eef471c1cc735cc5a71832b0956bbaf6a16fead49",
+      "pak0_sha256": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af",
+      "demo1_sha256": "893e5279e3a84fed0416a1101dfc2b6bca1ebd28787323daa8e22cefe54883c1"
+    },
+    "original_dpmi_rechecked_on_output_disk": "f94bf7a4ecb9748a12b9e12ff43deb182116000ef116590638841332214ae1a4",
+    "gameplay_raster_sha256": "6ca9fd4e767aae1a6ee8b66debb823593cb79d2f41c880149526a2b1f53e8516",
+    "reference_anchor_file_sha256": "5f91f42a15789531b6dc328360feb35d30bca9dc0f8424592d09ab7d8bd78b2e",
+    "all_reference_anchor_tuples_matched": 1946,
+    "ordered_kind_edx_sha256": "b347195b9af3905354e0db70f7d1d5fea0254d32ace201f645992104d7b552c2",
+    "frame_gates": 971,
+    "successful_messages": 975,
+    "frame_gate_cycles": [
+      2253413560,
+      12609686488
+    ],
+    "score_observed_cycle": 12610130617,
+    "timedemo_upper_seconds": 168.57209814175314,
+    "complete_pcm_windows": 1684,
+    "audible_dma_windows": 1463,
+    "dma_cycles_in_complete_windows": 1850228,
+    "meets_20_fps_this_run": false,
+    "post_initial_969_intervals": {
+      "start_gate": 1,
+      "end_gate": 970,
+      "start_cycle": 2267268670,
+      "end_cycle": 12609686488,
+      "clocks": 10342417818,
+      "seconds": 168.3393552072118,
+      "frames_per_second": 5.756229723033222
+    },
+    "interior_retirement_polls": {
+      "count": 673,
+      "first": [
+        2273202596,
+        "00a4:0003e239",
+        234939523
+      ],
+      "last": [
+        12594771140,
+        "00a4:000306ff",
+        2822560093
+      ],
+      "board_clocks": 10321568544,
+      "retired": 2587620570,
+      "instructions_per_clock": 0.25070032320854974
+    },
+    "guest_qconsole_file": "guest-qconsole.txt",
+    "guest_qconsole_bytes": 904,
+    "guest_score_line": "969 frames 168.3 seconds   5.8 fps",
+    "score_raster_note": "FAT read triggered capture. The raster still shows the last rendered game scene."
   }
 }
