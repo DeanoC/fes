@@ -18,6 +18,8 @@ struct Guest {
     std::array<unsigned,4> response{};
     unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
     bool previous_strobe=false, reading_operand=false;
+    bool dma_accepted=false;
+    uint8_t dma_data=0;
     Guest(std::initializer_list<uint8_t> program) {
         put(0xffff0, {0xea,0,0,0,0xf0});
         put(bios, program);
@@ -45,6 +47,9 @@ struct Guest {
         cpu.av_rvalid=response_at==clocks;
         for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=response[i];
         cpu.eval();
+        // Sample acceptance after driving this cycle's backpressure.
+        dma_accepted=cpu.dma_valid && cpu.dma_done;
+        if (dma_accepted) dma_data=cpu.dma_rdata;
         if (cpu.inta_ack && cpu.inta_req) ++acks;
         if (cpu.inta_strobe && !previous_strobe) ++pulses;
         previous_strobe=cpu.inta_strobe;
@@ -163,11 +168,11 @@ void exchange_dma(bool dma_write) {
     m.until([&]{return m.reading_operand;}); // delayed response for the first half
     m.cpu.dma_addr=0x4010; m.cpu.dma_wdata=0xc7;
     m.cpu.dma_write=dma_write; m.cpu.dma_valid=1;
-    m.until([&]{return bool(m.cpu.dma_done);});
+    m.until([&]{return m.dma_accepted;});
     check(m.cpu.pc==bios+11 && m.reg(0)==0xbeefdeadu && m.cpu.eflags==2,
           "DMA acquired the bus before XCHG committed");
-    if (!dma_write) check(m.cpu.dma_rdata==0x56,"DMA saw the old XCHG operand");
-    m.tick(); m.cpu.dma_valid=0;
+    if (!dma_write) check(m.dma_data==0x56,"DMA saw the old XCHG operand");
+    m.cpu.dma_valid=0;
     check(m.ram[0x400f]==0x78 && m.ram[0x4010]==(dma_write ? 0xc7 : 0x56) &&
           m.ram[0x4011]==0x34 && m.ram[0x4012]==0x12,"interleaved DMA corrupted XCHG");
 }

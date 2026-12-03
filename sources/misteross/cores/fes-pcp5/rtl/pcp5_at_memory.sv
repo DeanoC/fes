@@ -64,22 +64,21 @@ module pcp5_at_memory #(
     always_ff @(posedge clk) prior_a20 <= a20m;
     wire translation_flush = tlb_flush || prior_a20 != a20m;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
-    logic pending_cpu, request_write, request_write_access;
+    logic pending_cpu, pending_unpaged, request_write, request_write_access, request_mask_a20;
     logic [31:0] request_addr, request_data;
     logic [3:0] request_be;
     logic [6:0] request_span;
     wire [1:0][31:0] data_linear = {{request_addr[31:12]+20'd1,12'd0},request_addr};
-    wire [31:0] operand_address = paging ? request_addr : cpu_addr;
-    wire [31:0] operand_data = paging ? request_data : cpu_wdata;
-    wire [3:0] operand_be = paging ? request_be : cpu_be;
-    wire operand_write = paging ? request_write : cpu_write;
-    wire [31:0] physical_operand = paging ? data_phys[0] : cpu_addr;
-    wire request_available = paging ? pending_cpu : cpu_valid;
+    wire [31:0] physical_operand = pending_unpaged ? request_addr : data_phys[0];
+    wire operand_mask_a20 = pending_unpaged ? request_mask_a20 : a20m;
     always_ff @(posedge clk) begin
-        if (reset) pending_cpu <= 0;
-        else if (pending_cpu && cpu_ready) pending_cpu <= 0;
-        else if (!pending_cpu && paging && !hold && cpu_valid) begin
-            pending_cpu <= 1;
+        if (reset || ((pending_cpu || pending_unpaged) && cpu_ready)) begin
+            pending_cpu <= 0;
+            pending_unpaged <= 0;
+        end else if (!pending_cpu && !pending_unpaged && !hold && cpu_valid &&
+                     (paging || (phase == AVAILABLE && !take_dma && !take_walk))) begin
+            pending_cpu <= paging;
+            pending_unpaged <= !paging;
             request_write <= cpu_write;
             // A read-modify-write checks write access before reading its
             // operand. Only the subsequent explicit write changes its data.
@@ -88,6 +87,7 @@ module pcp5_at_memory #(
             request_data <= cpu_wdata;
             request_be <= cpu_be;
             request_span <= cpu_span;
+            request_mask_a20 <= a20m;
         end
     end
     logic [1:0][31:0] fetch_phys, data_phys;
@@ -114,9 +114,12 @@ module pcp5_at_memory #(
     phase_t phase;
     logic master_dma, master_walk, store, mask_a20, split, paged_split;
     wire owns_cpu = !master_dma && !master_walk;
-    wire take_dma = dma_valid && !hold;
-    wire [1:0] last_byte = operand_be[2] ? 2'd3 : operand_be[1] ? 2'd1 : 2'd0;
-    wire [12:0] operand_end = {1'b0,operand_address[11:0]} + {11'd0,last_byte};
+    // The unpaged capture already won arbitration before this transfer.
+    // Let it drain through a later HOLD or DMA arrival.
+    wire take_dma = dma_valid && !hold && !pending_unpaged;
+    wire take_walk = walker_valid && !pending_unpaged;
+    wire [1:0] last_byte = request_be[2] ? 2'd3 : request_be[1] ? 2'd1 : 2'd0;
+    wire [12:0] operand_end = {1'b0,request_addr[11:0]} + {11'd0,last_byte};
     wire crosses_page = operand_end[12];
     wire first_denied = data_denied[0];
     wire [6:0] request_last = request_span!=0 ? request_span-1'b1 :
@@ -153,7 +156,7 @@ module pcp5_at_memory #(
     wire want_ahead = need_ahead && !fetch_hit[1] && !fault_at_ahead;
     wire target_data = pending_cpu && !lookup_denied && !checked_operand;
     assign walk_fetch = !target_data;
-    assign walk_request = paging && (phase==AVAILABLE) &&
+    assign walk_request = paging && !pending_unpaged && (phase==AVAILABLE) &&
                           (target_data || (!hold && !dma_valid && !cpu_valid && !pending_cpu &&
                            (want_head || want_ahead)));
     assign walk_linear = walk_fetch ? (want_head ? pc : fetch_linear[1]) :
@@ -170,14 +173,14 @@ module pcp5_at_memory #(
     wire data_walk_fault = walk_response && walk_fault && !walk_is_if;
     wire head_fault = paging && (fetch_denied[0] || fault_at_head);
     wire ahead_fault = paging && need_ahead && (fetch_denied[1] || fault_at_ahead);
-    assign cpu_fault = phase==AVAILABLE && pending_cpu && (lookup_denied || data_walk_fault);
+    assign cpu_fault = paging && phase==AVAILABLE && pending_cpu && (lookup_denied || data_walk_fault);
     assign fetch_page_fault = head_fault || ahead_fault;
     assign fault_linear = cpu_fault ?
         (data_walk_fault ? walk_fault_linear : second_denied ? data_linear[1] : request_addr) :
         (head_fault ? pc : fetch_linear[1]);
     assign fault_code = cpu_fault ? (data_walk_fault ? walker_fault_code : {1'b0,data_user,request_write_access,1'b1}) :
         ((head_fault ? fetch_denied[0] : fetch_denied[1]) ? {1'b0,fetch_user,1'b0,1'b1} : failed_if_code);
-    assign cpu_inflight = (phase != AVAILABLE && !master_dma) || walk_pending || pending_cpu;
+    assign cpu_inflight = (phase != AVAILABLE && !master_dma) || walk_pending || pending_cpu || pending_unpaged;
     logic [1:0] index;
     logic [3:0] enables;
     logic [31:0] raw, wdata, assembled;
@@ -185,8 +188,8 @@ module pcp5_at_memory #(
     // Each CPU operand is at most four bytes. Split on a 4 KiB boundary
     // before translating either side. VGA takes one dword address and four
     // ordered byte enables. Requests crossing that word use the byte walker.
-    wire crosses_word = (operand_be[2] && |operand_address[1:0]) ||
-                        (operand_be[1] && &operand_address[1:0]);
+    wire crosses_word = (request_be[2] && |request_addr[1:0]) ||
+                        (request_be[1] && &request_addr[1:0]);
     wire [31:0] sequential_byte = raw + {30'd0,index};
     wire [31:0] byte_address = paged_split && sequential_byte[12]!=raw[12] ?
                               {second_page,sequential_byte[11:0]} : sequential_byte;
@@ -227,21 +230,21 @@ module pcp5_at_memory #(
     always_ff @(posedge clk) begin
         if (reset) phase <= AVAILABLE;
         else case (phase)
-            AVAILABLE: if (walker_valid || take_dma ||
-                           ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault)) begin
+            AVAILABLE: if (take_walk || take_dma || pending_unpaged ||
+                           (paging && pending_cpu && checked_operand && !cpu_fault)) begin
                 phase <= TRANSFER;
                 master_dma <= take_dma;
-                master_walk <= !take_dma && walker_valid;
-                store <= take_dma ? dma_write : walker_valid ? walker_write : operand_write;
-                mask_a20 <= !take_dma && a20m;
-                raw <= take_dma ? {8'd0,dma_addr} : walker_valid ? walker_addr : physical_operand;
-                enables <= take_dma ? 4'd1 : walker_valid ? 4'hf : operand_be;
-                wdata <= take_dma ? {24'd0,dma_wdata} : walker_valid ? walker_write_data : operand_data;
-                paged_split <= paging && crosses_page && !take_dma && !walker_valid;
+                master_walk <= !take_dma && take_walk;
+                store <= take_dma ? dma_write : take_walk ? walker_write : request_write;
+                mask_a20 <= !take_dma && operand_mask_a20;
+                raw <= take_dma ? {8'd0,dma_addr} : take_walk ? walker_addr : physical_operand;
+                enables <= take_dma ? 4'd1 : take_walk ? 4'hf : request_be;
+                wdata <= take_dma ? {24'd0,dma_wdata} : take_walk ? walker_write_data : request_data;
+                paged_split <= paging && !pending_unpaged && crosses_page && !take_dma && !take_walk;
                 second_page <= data_phys[1][31:12];
                 // A valid CPU operand has a contiguous mask 1, 3 or F.
-                split <= !take_dma && !walker_valid && crosses_word && (crosses_page ||
-                                       kind(physical(physical_operand,a20m)) == DEVICE);
+                split <= !take_dma && !take_walk && crosses_word && (crosses_page ||
+                                       kind(physical(physical_operand,operand_mask_a20)) == DEVICE);
                 index <= 0;
                 assembled <= 0;
             end
@@ -263,15 +266,14 @@ module pcp5_at_memory #(
             default: phase <= AVAILABLE;
         endcase
     end
-    assign idle = phase == AVAILABLE && cache_idle && !walk_pending && !pending_cpu;
+    assign idle = phase == AVAILABLE && cache_idle && !walk_pending && !pending_cpu && !pending_unpaged;
     assign av_address = RAM_BASE[31:4] + ram_line;
-    // Paged operands, page walks and DMA already have held addresses and
-    // can start the cache lookup at arbitration. Unpaged CPU requests use
-    // the registered TRANSFER address so decode and effective-address
-    // generation end before the synchronous cache lookup.
+    // Each address is stable at arbitration, so read the cache in parallel
+    // with the transfer setup. Data or side effects still use TRANSFER.
     wire [31:0] lookup_addr = phase != AVAILABLE ? pa :
         take_dma ? {8'd0,dma_addr} :
-        walker_valid ? physical(walker_addr,a20m) :
+        take_walk ? physical(walker_addr,a20m) :
+        pending_unpaged ? physical(request_addr,request_mask_a20) :
         paging ? physical(data_phys[0],a20m) : pa;
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
