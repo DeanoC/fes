@@ -349,12 +349,23 @@ func (a *App) fetchSettingsFoldersExtrasLocked() {
 	}()
 }
 
+func (a *App) flushPendingScanResumeLocked() {
+	if !a.settingsPendingScanResume {
+		return
+	}
+	a.settingsPendingScanResume = false
+	if a.room != nil && !a.settingsOpen {
+		a.room.Resume()
+	}
+}
+
 // consumePatchScanOrStartLocked inspects the post-PATCH scan status (even
 // when local state still thinks a prior generation is running) so a completed
 // synchronous scan produced by PatchLibrarySettings is reused without queuing
 // or running a redundant full traversal.
 func (a *App) consumePatchScanOrStartLocked(prevGen int64) {
 	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
+		a.flushPendingScanResumeLocked()
 		return
 	}
 	claimedInFlight := !a.settingsScanInFlight
@@ -384,20 +395,26 @@ func (a *App) consumePatchScanOrStartLocked(prevGen int64) {
 			if status.Running {
 				a.settingsScanQueued = true
 				a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+				a.flushPendingScanResumeLocked()
 				return
 			}
 			if status.Generation > prevGen {
 				a.settingsScanQueued = false
 				a.reloadLocked()
+				a.flushPendingScanResumeLocked()
 				return
 			}
 		}
 		a.startSettingsScanLocked()
+		if !a.settingsScanInFlight {
+			a.flushPendingScanResumeLocked()
+		}
 	}()
 }
 
 func (a *App) startSettingsScanLocked() {
 	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
+		a.flushPendingScanResumeLocked()
 		return
 	}
 	if a.settingsScan.Running || a.settingsScanInFlight {
@@ -407,6 +424,9 @@ func (a *App) startSettingsScanLocked() {
 		a.settingsScanQueued = true
 		if a.settingsScan.Running && a.settingsScanPollAt.IsZero() {
 			a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+		}
+		if !a.settingsScanInFlight {
+			a.flushPendingScanResumeLocked()
 		}
 		return
 	}
@@ -429,6 +449,7 @@ func (a *App) startSettingsScanLocked() {
 				a.settingsStatus = settingsStatusError(err)
 				a.status = a.settingsStatus
 			}
+			a.flushPendingScanResumeLocked()
 			return
 		}
 		a.settingsScan = status
@@ -440,14 +461,19 @@ func (a *App) startSettingsScanLocked() {
 			if a.settingsScanQueued {
 				a.settingsScanQueued = false
 				a.startSettingsScanLocked()
+				if !a.settingsScanInFlight {
+					a.flushPendingScanResumeLocked()
+				}
 				return
 			}
 			a.reloadLocked()
+			a.flushPendingScanResumeLocked()
 			return
 		}
 		if prevGen > 0 && status.Generation == prevGen {
 			a.settingsScanQueued = true
 		}
+		a.flushPendingScanResumeLocked()
 	}()
 }
 

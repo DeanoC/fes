@@ -174,6 +174,7 @@ func (a *App) openSettingsLocked() {
 	a.settingsFoldersFromRoom = false
 	a.settingsFoldersChanged = false
 	a.settingsPendingResumeSeq = 0
+	a.settingsPendingScanResume = false
 	a.settingsSection = settingsSectionList
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
@@ -233,10 +234,14 @@ func (a *App) closeSettingsLocked() {
 		return
 	}
 	if resumeRoom && a.room != nil {
-		if wasBusy {
+		switch {
+		case wasBusy:
 			a.settingsPendingResumeSeq = a.settingsPatchSeq
-		} else {
+		case a.settingsScanInFlight:
+			a.settingsPendingScanResume = true
+		default:
 			a.settingsPendingResumeSeq = 0
+			a.settingsPendingScanResume = false
 			a.room.Resume()
 		}
 	}
