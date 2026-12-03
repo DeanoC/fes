@@ -62,6 +62,36 @@ No RTL, constraint, PLL byte or board-shell file changes.
   own design is unchanged (M1), and D12 admits a closure-only move without a
   reseal or HIL.
 
+## Scope found
+
+[closure_ids.py](closure_ids.py) (#2177's, now flagging
+`audio_reference.py` and taking pc386 in) at `f045bbdc1` against `729f95da9`
+([closure-ids-f045bbdc1.json](closure-ids-f045bbdc1.json)) finds the file in
+13 package closures, and every one's `BUILD_ID` moves. MENU's does not hold
+it and does not move. For 12 of them `audio_reference.py` is the only closure
+file that differs; the RAM tester also lists its three own files.
+
+| Package | M3 |
+| --- | --- |
+| ZX81, Spectrum 48, Spectrum 128, ST `520st`, C64 `pal`, PC/XT `xt`, pc386 `486sx`, RAM tester `sdram` | run |
+| C64 `nativepal`, pc386 `486dx`, Spectrum `plus3`, `pentagon`, `native48` | not covered by M3 as written; Deano's call |
+
+The M3 list above was written before this scan and stands. The five others
+hold the same one-file change as their siblings in the run.
+[d12-ramtest.sh](d12-ramtest.sh) has rows for them.
+
+## Method
+
+[d12-ramtest.sh](d12-ramtest.sh) runs A, B and C per package on Powerboat
+under Pro slots of the Quartus lease, two packages at a time, from clean
+detached worktrees of the base and arm commits.
+[d12_cmp_id.py](d12_cmp_id.py) (#2177's) compares A's and B's project inputs.
+[d12_repro.py](d12_repro.py) is #2036's C step, archived from the tree by
+#2554.
+
 ## Results
 
-Not run yet.
+M1: [ident-main-729f95da.json](ident-main-729f95da.json) and
+[ident-branch.json](ident-branch.json) are byte-identical.
+
+M2 and M3: not run yet.
