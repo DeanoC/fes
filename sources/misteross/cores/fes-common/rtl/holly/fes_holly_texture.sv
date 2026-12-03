@@ -24,36 +24,26 @@ module fes_holly_texture (
     output logic [31:0] color
 );
     typedef enum logic [3:0] {
-        IDLE, WEIGHT_GROUPS, GROUP_SHIFT, BIT_SHIFT,
-        PRODUCTS, PARTIAL_SUM, SUM, DIVIDE_LOAD
-    } perspective_state_t;
-    typedef enum logic [3:0] {
-        WAIT_UV, FETCH, FILTER_PRODUCTS, FILTER_SUM, MODULATE, SHADE, OUTPUT_COLOR, ROW_SUM, QUAD_ROW1
+        WAIT_UV, FETCH, FILTER_PRODUCTS, FILTER_SUM, MODULATE, SHADE, ROW_SUM, QUAD_ROW1
     } sample_state_t;
-    perspective_state_t perspective_state;
+    typedef enum logic [1:0] {DIVIDER_IDLE, DIVIDING, COORDINATES} divider_state_t;
     sample_state_t sample_state;
-    typedef enum logic [1:0] {DIVIDER_IDLE, DIVIDING, POINT_ROUND, COORDINATES} divider_state_t;
     divider_state_t divider_state;
-    assign perspective_dividing = divider_state == DIVIDING;
     typedef logic signed [44:0] uv_sum_t;
-    logic [2:0][58:0] weighted;
-    logic [58:0] combined_weights;
-    logic [63:0] grouped_weights;
-    logic [7:0] occupied_groups;
-    logic [2:0] group_shift, bit_shift;
-    (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
-    uv_sum_t u_pair, v_pair, u_sum, v_sum;
-    logic [25:0] denominator, weight_pair;
-    logic [3:0] divide_digit, tail_digits;
-    wire [3:0] max_texture_log = width_log > height_log ? width_log : height_log;
-    wire [3:0] point_tail_digits = (4'd14 - max_texture_log) >> 1;
+    typedef logic [43:0] division_t;
     wire constant_shade = vertex_colors[0] == vertex_colors[1] && vertex_colors[0] == vertex_colors[2] &&
                           vertex_offsets[0] == vertex_offsets[1] && vertex_offsets[0] == vertex_offsets[2];
     wire interpolate_shade = packed_gouraud && !constant_shade;
-    logic [25:0] divisor;
+    wire point_mode = !bilinear && !interpolate_shade;
+    logic [3:0] divide_digit;
+    logic [25:0] divisor, load_divisor;
     logic [27:0] triple_divisor;
-    logic [2:0][23:0] color_weights;
+    logic [2:0][23:0] color_weights, load_weights;
+    logic [1:0][44:0] load_uv;
     logic signed [1:0][17:0] fixed_uv;
+    // The full divider still has a registered load boundary.
+    (* preserve *) logic full_load;
+    wire full_dividing = divider_state == DIVIDING;
     logic signed [19:0] tex_u, tex_v;
     logic signed [14:0] sample_u, sample_v;
     logic [4:0] fraction_u, fraction_v;
@@ -75,7 +65,20 @@ module fes_holly_texture (
     logic [31:0] left_texel, filtered;
     logic [31:0] row0, row1, filter_a, filter_b, face;
     logic first_row_pending;
-    wire point_response = sample_state == FETCH && texel_valid && !bilinear;
+    logic point_advance, point_issue, point_request, point_response, point_product, point_dequeue;
+    logic [2:0] point_in_flight;
+    logic [22:1] point_address;
+    logic point_address_valid, point_address_zero;
+    logic [1:0] point_issue_slot, point_response_slot, point_write_slot, point_read_slot;
+    logic [3:0] point_zero;
+    logic [31:0] point_colors [4];
+    logic [2:0] point_buffered;
+    logic [31:0] filtered_color;
+    logic output_pending;
+    wire output_ready = !output_pending || color_ready;
+    wire output_push = sample_state == SHADE && output_ready;
+    wire take_uv = divider_state == COORDINATES && (sample_state == WAIT_UV || output_push);
+    wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
     wire quad_response = sample_state == FETCH && texel_valid && quad_mode;
     wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid &&
                            (quad_mode || response_tap[0]);
@@ -113,6 +116,29 @@ module fes_holly_texture (
         endcase
     endfunction
 
+    function automatic division_t divide_two_bits(
+        input division_t partial,
+        input logic [25:0] den,
+        input logic [27:0] triple
+    );
+        logic [28:0] trial1, trial2, trial3;
+        logic [27:0] shift;
+        logic unused_high;
+        unused_high = &{1'b0, trial1[27:26], trial2[27:26], trial3[27:26]};
+        shift = partial[43:16];
+        trial1 = {1'b0, shift} - {3'b0, den};
+        trial2 = {1'b0, shift} - {2'b0, den, 1'b0};
+        trial3 = {1'b0, shift} - {1'b0, triple};
+        if (!trial3[28]) return {trial3[25:0], partial[15:0], 2'd3};
+        if (!trial2[28]) return {trial2[25:0], partial[15:0], 2'd2};
+        if (!trial1[28]) return {trial1[25:0], partial[15:0], 2'd1};
+        return {shift[25:0], partial[15:0], 2'd0};
+    endfunction
+
+    function automatic division_t initial_dividend(input uv_sum_t n);
+        return n[44] ? -division_t'(n) : division_t'(n);
+    endfunction
+
     assign {bilinear, flip_u, flip_v, clamp_u, clamp_v} = material[62:58];
     assign width_log = 4'd3 + {1'b0, material[57:55]};
     assign height_log = 4'd3 + {1'b0, material[54:52]};
@@ -144,10 +170,10 @@ module fes_holly_texture (
                     sum += {4'b0, color_weights[i]};
         end
         always_ff @(posedge clk) begin
-            if (perspective_state == DIVIDE_LOAD) begin
+            if (full_load) begin
                 remainder <= 0;
                 quotient <= 0;
-            end else if (perspective_dividing && interpolate_shade && divide_digit < 8) begin
+            end else if (full_dividing && interpolate_shade && divide_digit < 8) begin
                 if (sum >= (color_divisor << 1)) begin
                     remainder <= 26'(sum - (color_divisor << 1));
                     quotient <= (quotient << 1) + 8'd2;
@@ -162,74 +188,213 @@ module fes_holly_texture (
         end
         assign interpolated_color[8*c+:8] = quotient;
     end
-    assign fragment_ready = perspective_state == IDLE && !reset;
-    assign color_valid = sample_state == OUTPUT_COLOR && !reset;
+    // Per-fragment setup advances as a unit under downstream pressure, with
+    // separate registers for the coarse/fine normalization and DSP products.
+    logic [6:0] setup_valid;
+    logic setup_advance;
+    logic [2:0][58:0] weighted, coarse_input;
+    logic [58:0] combined_weights, combined_coarse;
+    logic [63:0] grouped_weights, grouped_coarse;
+    logic [7:0] occupied_groups;
+    logic [2:0] group_shift, bit_shift;
+    logic [2:0][30:0] coarse_weight;
+    logic [2:0][23:0] normalized_weights, product_weights, pair_weights, sum_weights;
+    (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
+    uv_sum_t u_pair, v_pair, u_tail, v_tail, u_sum, v_sum;
+    logic [25:0] weight_pair, denominator;
+    wire full_ready = !full_load && (divider_state == DIVIDER_IDLE || take_uv);
+    assign setup_advance = !setup_valid[6] || (point_mode ? point_advance : full_ready);
+    assign fragment_ready = setup_advance && !reset;
+    assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
+    assign color = point_mode ? point_colors[point_read_slot] : filtered_color;
+    always_ff @(posedge clk) begin
+        if (reset) output_pending <= 0;
+        else if (output_push || color_ready) output_pending <= output_push;
+    end
 
     assign combined_weights = weighted[0] | weighted[1] | weighted[2];
-    // Find the coarse and fine shifts with separate registered stages.
+    assign combined_coarse = coarse_input[0] | coarse_input[1] | coarse_input[2];
     assign grouped_weights = {combined_weights, 5'b0};
+    assign grouped_coarse = {combined_coarse, 5'b0};
     for (genvar group = 0; group < 8; ++group) begin : weight_groups
         assign occupied_groups[group] = |grouped_weights[8*group+:8];
     end
-    // The weighted average fits in signed Q14. The high dividend bits
-    // are the initial remainder, so only the 18 result bits need iteration.
+    for (genvar i = 0; i < 3; ++i) begin : perspective
+        always_ff @(posedge clk) if (setup_advance) begin
+            weighted[i] <= weights[i] * depth[i];
+            coarse_weight[i] <= 31'((coarse_input[i] << {group_shift, 3'b0}) >> 28);
+            normalized_weights[i] <= 24'((coarse_weight[i] << bit_shift) >> 7);
+            u_product[i] <= $signed({1'b0, normalized_weights[i]}) * $signed(u[i]);
+            v_product[i] <= $signed({1'b0, normalized_weights[i]}) * $signed(v[i]);
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (reset) setup_valid <= 0;
+        else if (setup_advance) setup_valid <= {setup_valid[5:0], fragment_valid};
+
+        if (setup_advance) begin
+            coarse_input <= weighted;
+            group_shift <= leading_empty(occupied_groups);
+            bit_shift <= leading_empty(grouped_coarse[{~group_shift, 3'b0}+:8]);
+            product_weights <= normalized_weights;
+            pair_weights <= product_weights;
+            sum_weights <= pair_weights;
+            u_pair <= uv_sum_t'(u_product[0]) + uv_sum_t'(u_product[1]);
+            v_pair <= uv_sum_t'(v_product[0]) + uv_sum_t'(v_product[1]);
+            u_tail <= uv_sum_t'(u_product[2]);
+            v_tail <= uv_sum_t'(v_product[2]);
+            weight_pair <= {2'b0, product_weights[0]} + {2'b0, product_weights[1]};
+            u_sum <= u_pair + u_tail;
+            v_sum <= v_pair + v_tail;
+            denominator <= weight_pair + {2'b0, pair_weights[2]};
+        end
+    end
+
+    // Bilinear fractions and varying Gouraud channels use the complete
+    // iterative divide. Point samples with constant shade use the pipeline.
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            full_load <= 0;
+            divider_state <= DIVIDER_IDLE;
+        end else begin
+            full_load <= setup_valid[6] && !point_mode && full_ready;
+            if (setup_valid[6] && !point_mode && full_ready) begin
+                load_uv <= {v_sum, u_sum};
+                load_divisor <= denominator;
+                load_weights <= sum_weights;
+            end
+            if (full_load) begin
+                divisor <= load_divisor;
+                triple_divisor <= {2'b0, load_divisor} + {1'b0, load_divisor, 1'b0};
+                color_weights <= load_weights;
+                divide_digit <= 8;
+                divider_state <= DIVIDING;
+            end else if (full_dividing) begin
+                divide_digit <= divide_digit - 1'b1;
+                if (divide_digit == 0) divider_state <= COORDINATES;
+            end else if (take_uv) begin
+                divider_state <= DIVIDER_IDLE;
+            end
+        end
+    end
     for (genvar axis = 0; axis < 2; ++axis) begin : divide_uv
-        uv_sum_t numerator, magnitude;
+        division_t partial;
         logic negative;
-        logic [17:0] quotient;
-        logic [25:0] remainder;
-        // Radix four emits two exact quotient bits per clock. The three
-        // trial subtractions run in parallel against registered multiples.
-        logic [27:0] shifted_remainder;
-        logic [28:0] minus_one, minus_two, minus_three;
-        wire unused_high = &{1'b0, minus_one[27:26], minus_two[27:26], minus_three[27:26]};
-        logic [1:0] digit;
-        logic [25:0] next_remainder;
-        logic [17:0] point_magnitude;
-        wire [3:0] tail_bits = {tail_digits[2:0], 1'b0};
-        wire [17:0] unread_dividend = quotient >> (5'd18 - {1'b0, tail_bits});
-        wire [35:0] unread_remainder = (36'(remainder) << tail_bits) | 36'(unread_dividend);
-        wire [17:0] result_magnitude = tail_digits == 0 ? quotient : point_magnitude;
-
-        assign numerator = axis == 0 ? u_sum : v_sum;
-        assign magnitude = numerator[44] ? -numerator : numerator;
-        assign shifted_remainder = {remainder, quotient[17:16]};
-        assign minus_one = {1'b0, shifted_remainder} - {3'b0, divisor};
-        assign minus_two = {1'b0, shifted_remainder} - {2'b0, divisor, 1'b0};
-        assign minus_three = {1'b0, shifted_remainder} - {1'b0, triple_divisor};
-        always_comb begin
-            if (!minus_three[28]) begin
-                digit = 3;
-                next_remainder = minus_three[25:0];
-            end else if (!minus_two[28]) begin
-                digit = 2;
-                next_remainder = minus_two[25:0];
-            end else if (!minus_one[28]) begin
-                digit = 1;
-                next_remainder = minus_one[25:0];
-            end else begin
-                digit = 0;
-                next_remainder = shifted_remainder[25:0];
-            end
-        end
-
         always_ff @(posedge clk) begin
-            if (perspective_state == DIVIDE_LOAD) begin
-                negative <= numerator[44];
-                quotient <= magnitude[17:0];
-                remainder <= 26'(magnitude >> 18);
+            if (full_load) begin
+                negative <= load_uv[axis][44];
+                partial <= initial_dividend(uv_sum_t'(load_uv[axis]));
+            end else if (full_dividing) begin
+                partial <= divide_two_bits(partial, divisor, triple_divisor);
             end
-            if (perspective_dividing) begin
-                quotient <= {quotient[15:0], digit};
-                remainder <= next_remainder;
-            end
-            // Point filtering cannot observe the low UV bits except when
-            // negating a coordinate. Preserve whether any skipped quotient
-            // bit was nonzero so signed right shifts still round correctly.
-            if (divider_state == POINT_ROUND)
-                point_magnitude <= (quotient << tail_bits) | 18'(unread_remainder >= 36'(divisor));
         end
-        assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -result_magnitude : result_magnitude);
+        assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -partial[17:0] : partial[17:0]);
+    end
+
+    // Seven radix-four stages leave four low Q14 bits. A point texture
+    // is at most 1024 texels wide. Those bits matter only as a sticky bit
+    // before signed rounding. Check whether the omitted quotient is nonzero
+    // using the unread dividend and final remainder, not remainder alone.
+    logic [7:0] point_valid;
+    logic [25:0] point_divisor [8];
+    logic [27:0] point_triple [7];
+    logic [1:0] point_negative [8];
+    logic [1:0][43:0] point_partial [8];
+    logic [1:0][13:0] point_integer;
+    logic [2:0] point_coord_valid;
+    logic point_integer_zero, point_wrapped_zero, point_index_zero;
+    logic [9:0] point_u, point_v;
+    logic [19:0] point_index, point_morton;
+    wire [9:0] point_major = width_log > height_log ? point_u : point_v;
+
+    assign point_request = point_address_valid && point_in_flight < 4;
+    assign point_issue = point_mode && point_request && cache_ready;
+    assign point_advance = !point_address_valid || point_issue;
+    assign perspective_dividing = full_dividing || (point_advance && |point_valid[6:0]);
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            point_valid <= 0;
+            point_coord_valid <= 0;
+            point_address_valid <= 0;
+        end else if (point_advance) begin
+            point_valid <= {point_valid[6:0], setup_valid[6] && point_mode};
+            point_coord_valid <= {point_coord_valid[1:0], point_valid[7]};
+            point_address_valid <= point_coord_valid[2];
+        end
+    end
+    always_ff @(posedge clk) if (point_advance) begin
+        point_divisor[0] <= denominator;
+        point_triple[0] <= {2'b0, denominator} + {1'b0, denominator, 1'b0};
+        point_partial[0] <= {initial_dividend(v_sum), initial_dividend(u_sum)};
+        point_negative[0] <= {v_sum[44], u_sum[44]};
+        point_integer_zero <= point_divisor[7] == 0;
+        point_wrapped_zero <= point_integer_zero;
+        point_index_zero <= point_wrapped_zero;
+        point_address_zero <= point_index_zero;
+        point_index <= linear_texture ? ((20'(point_v) << width_log) | 20'(point_u)) :
+                       point_morton | (20'(point_major) >> minor_log << {minor_log, 1'b0});
+        point_address <= {material[19:0], 2'b0} + {2'b0, point_index};
+    end
+    for (genvar step = 0; step < 7; ++step) begin : point_digit
+        always_ff @(posedge clk) if (point_advance) begin
+            point_divisor[step+1] <= point_divisor[step];
+            point_negative[step+1] <= point_negative[step];
+            if (step < 6) point_triple[step+1] <= point_triple[step];
+            for (int axis = 0; axis < 2; ++axis)
+                point_partial[step+1][axis] <= divide_two_bits(point_partial[step][axis], point_divisor[step], point_triple[step]);
+        end
+    end
+    for (genvar axis = 0; axis < 2; ++axis) begin : point_round
+        wire [43:0] partial = point_partial[7][axis];
+        wire tail_nonzero = {partial[43:18], partial[17:14]} >= {4'b0, point_divisor[7]};
+        always_ff @(posedge clk) if (point_advance)
+            point_integer[axis] <= point_divisor[7] == 0 ? '0 :
+                point_negative[7][axis] ? -(partial[13:0] + 14'(tail_nonzero)) : partial[13:0];
+    end
+    always_ff @(posedge clk) if (point_advance) begin
+        point_u <= wrap_coord(15'($signed(point_integer[0])) >>> (4'd10 - width_log),
+                              width_mask, width_log, clamp_u, flip_u);
+        point_v <= wrap_coord(15'($signed(point_integer[1])) >>> (4'd10 - height_log),
+                              height_mask, height_log, clamp_v, flip_v);
+    end
+    for (genvar i = 0; i < 10; ++i) begin : point_interleave
+        assign point_morton[2*i+:2] = {point_u[i] & minor_mask[i], point_v[i] & minor_mask[i]};
+    end
+
+    // The cache returns in order with no response backpressure. Reserve a
+    // slot before issuing each lookup and carry its zero-divisor flag to the
+    // modulator. Credits cover both the two-cycle shade pipe and output RAM.
+    assign point_response = point_mode && texel_valid;
+    assign point_dequeue = point_mode && color_valid && color_ready;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            point_in_flight <= 0;
+            point_buffered <= 0;
+            point_issue_slot <= 0;
+            point_response_slot <= 0;
+            point_write_slot <= 0;
+            point_read_slot <= 0;
+            point_product <= 0;
+        end else begin
+            point_product <= point_response;
+            if (point_issue) begin
+                point_zero[point_issue_slot] <= point_address_zero;
+                point_issue_slot <= point_issue_slot + 1'b1;
+            end
+            if (point_response) point_response_slot <= point_response_slot + 1'b1;
+            if (point_dequeue) point_read_slot <= point_read_slot + 1'b1;
+            if (point_product) point_write_slot <= point_write_slot + 1'b1;
+            case ({point_issue, point_dequeue})
+                2'b10: point_in_flight <= point_in_flight + 1'b1;
+                2'b01: point_in_flight <= point_in_flight - 1'b1;
+                default: ;
+            endcase
+            case ({point_product, point_dequeue})
+                2'b10: point_buffered <= point_buffered + 1'b1;
+                2'b01: point_buffered <= point_buffered - 1'b1;
+                default: ;
+            endcase
+        end
     end
 
     assign tex_u = 20'((28'($signed(fixed_uv[0])) <<< width_log) >>> 9);
@@ -243,9 +408,9 @@ module fes_holly_texture (
 
     fes_holly_texture_cache cache (
         .clk, .reset, .invalidate_all, .write_valid, .write_word,
-        .request_valid(address_valid[2] && sample_state == FETCH),
-        .request_ready(cache_ready), .request_address(word_address),
-        .request_quad(quad_mode), .request_adjacent(quad_offsets),
+        .request_valid(point_mode ? point_request : address_valid[2] && sample_state == FETCH),
+        .request_ready(cache_ready), .request_address(point_mode ? point_address : word_address),
+        .request_quad(!point_mode && quad_mode), .request_adjacent(quad_offsets),
         .response_valid(texel_valid), .response_data(texel), .response_adjacent(adjacent_texels),
         .read_valid, .read_ready, .read_address, .read_data
     );
@@ -293,12 +458,14 @@ module fes_holly_texture (
         logic [8:0] channel_a, channel_b;
         assign filter_sum_with_fraction = filter_product_a[i] + filter_product_b[i];
         assign filtered_lane[i] = 8'(filter_sum_with_fraction >> 5);
-        wire [7:0] texture_lane = point_response ? expanded_texel[8*i+:8] : filtered[8*i+:8];
+        wire [7:0] texture_lane = direct_texel ? expanded_texel[8*i+:8] : filtered[8*i+:8];
         assign channel_a = {1'b0, texture_lane} + 9'(i == 3 && (&texture_lane));
-        assign channel_b = {1'b0, face[8*i+:8]} + 9'(&face[8*i+:8]);
+        wire [7:0] shade_lane = !point_mode ? face[8*i+:8] :
+            packed_gouraud && !point_zero[point_response_slot] ? vertex_colors[0][8*i+:8] : material[20+8*i+:8];
+        assign channel_b = {1'b0, shade_lane} + 9'(&shade_lane);
         logic [8:0] shaded;
         if (i < 3) begin : rgb
-            assign shaded = {1'b0, shade_product[i][15:8]} + {1'b0, sample_offset[8*i+:8]};
+            assign shaded = {1'b0, shade_product[i][15:8]} + {1'b0, point_mode ? vertex_offsets[0][8*i+:8] : sample_offset[8*i+:8]};
         end else begin : alpha
             assign shaded = shade_product[i][16:8];
         end
@@ -307,96 +474,22 @@ module fes_holly_texture (
                 filter_product_a[i] <= filter_a[8*i+:8] * inverse_fraction;
                 filter_product_b[i] <= filter_b[8*i+:8] * fraction;
             end
-            if (sample_state == MODULATE || point_response)
+            if (sample_state == MODULATE || direct_texel)
                 shade_product[i] <= channel_a * channel_b;
-            if (sample_state == SHADE)
-                color[8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
-        end
-    end
-
-    for (genvar i = 0; i < 3; ++i) begin : perspective
-        (* multstyle = "dsp" *) logic [58:0] initial_weight;
-        assign initial_weight = weights[i] * depth[i];
-        always_ff @(posedge clk) begin
-            if (fragment_valid && fragment_ready)
-                weighted[i] <= initial_weight;
-            else if (perspective_state == GROUP_SHIFT)
-                weighted[i] <= weighted[i] << {group_shift, 3'b0};
-            else if (perspective_state == BIT_SHIFT)
-                weighted[i] <= weighted[i] << bit_shift;
-            if (perspective_state == PRODUCTS) begin
-                u_product[i] <= $signed({1'b0, weighted[i][58:35]}) * $signed(u[i]);
-                v_product[i] <= $signed({1'b0, weighted[i][58:35]}) * $signed(v[i]);
-            end
-        end
-    end
-
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            perspective_state <= IDLE;
-        end else begin
-            case (perspective_state)
-                IDLE: if (fragment_valid)
-                    perspective_state <= WEIGHT_GROUPS;
-                WEIGHT_GROUPS: begin
-                    group_shift <= leading_empty(occupied_groups);
-                    perspective_state <= GROUP_SHIFT;
-                end
-                GROUP_SHIFT: begin
-                    bit_shift <= leading_empty(grouped_weights[{~group_shift, 3'b0}+:8]);
-                    perspective_state <= BIT_SHIFT;
-                end
-                BIT_SHIFT: perspective_state <= PRODUCTS;
-                PRODUCTS: perspective_state <= PARTIAL_SUM;
-                PARTIAL_SUM: begin
-                    u_pair <= uv_sum_t'(u_product[0]) + uv_sum_t'(u_product[1]);
-                    v_pair <= uv_sum_t'(v_product[0]) + uv_sum_t'(v_product[1]);
-                    weight_pair <= {2'b0, weighted[0][58:35]} + {2'b0, weighted[1][58:35]};
-                    perspective_state <= SUM;
-                end
-                SUM: begin
-                    u_sum <= u_pair + uv_sum_t'(u_product[2]);
-                    v_sum <= v_pair + uv_sum_t'(v_product[2]);
-                    denominator <= weight_pair + {2'b0, weighted[2][58:35]};
-                    if (divider_state == DIVIDER_IDLE ||
-                        (divider_state == COORDINATES && sample_state == WAIT_UV))
-                        perspective_state <= DIVIDE_LOAD;
-                end
-                DIVIDE_LOAD: perspective_state <= IDLE;
-                default: perspective_state <= IDLE;
-            endcase
-        end
-    end
-
-    // Capture a whole fragment at the boundary so normalization and DSP
-    // products can run on its successor while this quotient is in flight.
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            divider_state <= DIVIDER_IDLE;
-        end else if (perspective_state == DIVIDE_LOAD) begin
-            divisor <= denominator;
-            triple_divisor <= {2'b0, denominator} + {1'b0, denominator, 1'b0};
-            for (int i = 0; i < 3; i++)
-                color_weights[i] <= weighted[i][58:35];
-            divide_digit <= 8;
-            tail_digits <= bilinear || interpolate_shade ? 4'd0 : point_tail_digits;
-            divider_state <= DIVIDING;
-        end else if (perspective_dividing) begin
-            divide_digit <= divide_digit - 1'b1;
-            if (divide_digit == tail_digits)
-                divider_state <= tail_digits == 0 ? COORDINATES : POINT_ROUND;
-        end else if (divider_state == POINT_ROUND) begin
-            divider_state <= COORDINATES;
-        end else if (divider_state == COORDINATES && sample_state == WAIT_UV) begin
-            divider_state <= DIVIDER_IDLE;
+            if (output_push)
+                filtered_color[8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
+            if (point_product)
+                point_colors[point_write_slot][8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
         end
     end
 
     // Run coordinate addressing, cache lookups and filtering while the
     // perspective stage works on the following fragment.
     always_ff @(posedge clk) begin
-        if (reset) begin
+        if (reset || take_uv) begin
             address_valid <= '0;
+            request_count <= 0;
+            quad_mode <= 0;
         end else if (advance_address) begin
             address_valid <= {address_valid[1:0], request_count < tap_count};
             if (request_count < tap_count) begin
@@ -417,10 +510,6 @@ module fes_holly_texture (
             texel_index <= linear_texture ? ((20'(wrapped_v) << width_log) | 20'(wrapped_u)) :
                            interleaved | (20'(major_coordinate) >> minor_log << {minor_log, 1'b0});
             word_address <= {material[19:0], 2'b0} + {2'b0, texel_index};
-        end else if (sample_state == WAIT_UV) begin
-            address_valid <= '0;
-            request_count <= 0;
-            quad_mode <= 0;
         end
     end
 
@@ -432,15 +521,7 @@ module fes_holly_texture (
             sample_state <= WAIT_UV;
         end else begin
             case (sample_state)
-                WAIT_UV: if (divider_state == COORDINATES) begin
-                    face <= !packed_gouraud || divisor == 0 ? material[51:20] :
-                            interpolate_shade ? interpolated_color[31:0] : vertex_colors[0];
-                    sample_offset <= interpolate_shade && divisor != 0 ? interpolated_color[55:32] : vertex_offsets[0];
-                    {sample_u, fraction_u} <= tex_u - (bilinear && half_offset ? 20'd16 : 20'd0);
-                    {sample_v, fraction_v} <= tex_v - (bilinear && half_offset ? 20'd16 : 20'd0);
-                    response_tap <= 0;
-                    sample_state <= FETCH;
-                end
+                WAIT_UV: ;
                 FETCH: if (texel_valid) begin
                     if (!response_tap[0]) left_texel <= expanded_texel;
                     response_tap <= response_tap + 1'b1;
@@ -465,11 +546,18 @@ module fes_holly_texture (
                     sample_state <= MODULATE;
                 end
                 MODULATE: sample_state <= SHADE;
-                SHADE: sample_state <= OUTPUT_COLOR;
-                OUTPUT_COLOR: if (color_ready)
-                    sample_state <= WAIT_UV;
+                SHADE: if (output_ready) sample_state <= WAIT_UV;
                 default: sample_state <= WAIT_UV;
             endcase
+            if (take_uv) begin
+                face <= !packed_gouraud || divisor == 0 ? material[51:20] :
+                        interpolate_shade ? interpolated_color[31:0] : vertex_colors[0];
+                sample_offset <= interpolate_shade && divisor != 0 ? interpolated_color[55:32] : vertex_offsets[0];
+                {sample_u, fraction_u} <= tex_u - (bilinear && half_offset ? 20'd16 : 20'd0);
+                {sample_v, fraction_v} <= tex_v - (bilinear && half_offset ? 20'd16 : 20'd0);
+                response_tap <= 0;
+                sample_state <= FETCH;
+            end
         end
     end
 endmodule

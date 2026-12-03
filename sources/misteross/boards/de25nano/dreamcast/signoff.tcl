@@ -52,7 +52,7 @@ if {[dict exists $releases $replica]} {
 }
 close $topology
 
-set divider {dreamcast_guest|console|machine|renderer.frame|raster|texture_raster.sampler|perspective_state.DIVIDE_LOAD}
+set divider {dreamcast_guest|console|machine|renderer.frame|raster|texture_raster.sampler|full_load}
 set driver [get_registers $divider]
 if {[get_collection_size $driver] != 1} {error "unexpected divider stage register"}
 set fanout [open [file join $output divider.tsv] w]
