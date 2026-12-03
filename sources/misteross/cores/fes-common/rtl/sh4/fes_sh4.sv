@@ -44,7 +44,6 @@ module fes_sh4 #(
         RTE, TRAPA, INTEGER, MULTIPLY, CLRMAC, LDS, STS, BRAF, BSRF, MAC, SLEEP, MEMORY_BYTE, TAS, OCBI, OCBWB, OCBP, MOVCA, PREF, FLOAT_OP, FLOAT_ARITH, FLOAT_VECTOR, FLOAT_TRIG
     } op_t;
     typedef enum logic [1:0] {BYTE, WORD, LONGWORD, QUADWORD} size_t;
-    typedef enum logic [1:0] {OPERAND_REG, OPERAND_DIRECT, OPERAND_OTHER_BANK} operand_b_t;
     typedef enum logic [2:0] {CR_SR, CR_GBR, CR_VBR, CR_SSR, CR_SPC, CR_SGR, CR_DBR, CR_BANK} control_reg_t;
     localparam logic [3:0] ILLEGAL = 4'd1, SLOT_ILLEGAL = 4'd2,
                            FETCH_ALIGN = 4'd3, DATA_ALIGN = 4'd4, TLB_MISS = 4'd5, TLB_MULTIPLE = 4'd6,
@@ -68,8 +67,8 @@ module fes_sh4 #(
     endfunction
     logic [23:0] gpr_latest_base;
     logic gpr_write_base, gpr_write_dst;
-    logic [4:0] gpr_read_index [0:2];
-    logic [31:0] gpr_read_data [0:2];
+    logic [4:0] gpr_read_index [0:1];
+    logic [31:0] gpr_read_data [0:1];
     logic [31:0] r0_low, r0_high, r0_active, r15;
     logic [31:0] pc, pc_plus_two, pc_plus_four, pr, delay_target, delay_branch_pc, pre_slot_pr;
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
@@ -127,7 +126,7 @@ module fes_sh4 #(
     logic [31:0] gbr_operand, direct_b, direct_offset;
     logic [31:0] mac_a_operand, mac_b_operand, mac_offset;
     logic decode_gbr, offset_from_reg, use_mac_a, use_mac_b;
-    operand_b_t dec_b_source, b_source;
+    logic b_from_other_bank, dec_b_is_direct, b_is_direct;
 
     logic [31:0] value, target, effective_addr;
     logic [32:0] arithmetic;
@@ -196,8 +195,10 @@ module fes_sh4 #(
     assign gpr_write_base = !core_reset && in_stage(stage, COMMIT) && !ubc_trap && wb_base;
     assign gpr_write_dst = !core_reset && in_stage(stage, COMMIT) && !ubc_trap && wb_gpr;
     assign gpr_read_index[0] = gpr_index(a_register, bank_one);
-    assign gpr_read_index[1] = gpr_index(m, bank_one);
-    assign gpr_read_index[2] = gpr_index({1'b0, ir[6:4]}, !bank_one);
+    // STC of a banked register uses the B port in place of its ordinary
+    // operand. Only the instruction class is known ahead of DECODE. Use the
+    // current SR bank after any preceding instruction has retired.
+    assign gpr_read_index[1] = gpr_index({m[3] && !b_from_other_bank, m[2:0]}, bank_one ^ b_from_other_bank);
     assign r0_active = bank_one ? r0_high : r0_low;
 
     // Load/MAC can write the base and destination on the same COMMIT edge.
@@ -211,7 +212,7 @@ module fes_sh4 #(
                 gpr_latest_base[r] <= 1'b1;
         end
     end
-    for (genvar port = 0; port < 3; ++port) begin : register_read
+    for (genvar port = 0; port < 2; ++port) begin : register_read
         // The existing DECODE edge reads RAM in parallel with literal and
         // control capture. It is never also a GPR architectural write edge.
         (* ramstyle = "M20K, no_rw_check" *) logic [31:0] from_base [0:23];
@@ -308,8 +309,7 @@ module fes_sh4 #(
     assign a = use_mac_a ? mac_a_operand : decode_gbr ? gbr_operand : gpr_read_data[0];
     assign b = use_mac_b ? mac_b_operand : store_value;
     assign offset = use_mac_a ? mac_offset : offset_from_reg ? gpr_read_data[0] : direct_offset;
-    assign store_value = b_source == OPERAND_REG ? gpr_read_data[1] :
-                         b_source == OPERAND_OTHER_BANK ? gpr_read_data[2] : direct_b;
+    assign store_value = b_is_direct ? direct_b : gpr_read_data[1];
 
     always_comb begin
         case (ir[7:4])
@@ -356,7 +356,7 @@ module fes_sh4 #(
         dec_post = 1'b0;
         dec_pc_relative = 1'b0;
         dec_b = '0;
-        dec_b_source = OPERAND_REG;
+        dec_b_is_direct = 1'b0;
         dec_offset = 32'b0;
 
         casez (ir)
@@ -365,7 +365,7 @@ module fes_sh4 #(
             16'h0008, 16'h0018: begin
                 decoded = SET_T;
                 dec_b = {31'b0, ir[4]};
-                dec_b_source = OPERAND_DIRECT;
+                dec_b_is_direct = 1'b1;
             end
             16'h000b: decoded = RETURN_OP;
             16'h0038: decoded = LDTLB;
@@ -379,7 +379,7 @@ module fes_sh4 #(
                 decoded = MOV;
                 dec_control_transfer = 1'b1;
                 dec_b = control_read_value;
-                dec_b_source = dec_control_reg == CR_BANK ? OPERAND_OTHER_BANK : OPERAND_DIRECT;
+                dec_b_is_direct = dec_control_reg != CR_BANK;
             end
             16'h4?07, 16'h4?17, 16'h4?27, 16'h4?37, 16'h4?47, 16'h4?f6,
             16'b0100_????_1???_0111: begin
@@ -395,7 +395,7 @@ module fes_sh4 #(
                 dec_size = LONGWORD;
                 dec_pre = 1'b1;
                 dec_b = control_read_value;
-                dec_b_source = dec_control_reg == CR_BANK ? OPERAND_OTHER_BANK : OPERAND_DIRECT;
+                dec_b_is_direct = dec_control_reg != CR_BANK;
             end
             16'h002b: decoded = RTE;
             16'hc3??: decoded = TRAPA;
@@ -419,7 +419,7 @@ module fes_sh4 #(
                 dec_size = LONGWORD;
                 dec_pre = 1'b1;
                 dec_b = sys_value;
-                dec_b_source = OPERAND_DIRECT;
+                dec_b_is_direct = 1'b1;
             end
 
             16'hf??6, 16'hf??8, 16'hf??9: begin
@@ -439,7 +439,7 @@ module fes_sh4 #(
             16'he???, 16'h7???: begin
                 decoded = ir[15] ? MOV : ADD;
                 dec_b = {{24{ir[7]}}, ir[7:0]};
-                dec_b_source = OPERAND_DIRECT;
+                dec_b_is_direct = 1'b1;
             end
             16'h6??3: decoded = MOV;
             16'h3??c: decoded = ADD;
@@ -459,7 +459,7 @@ module fes_sh4 #(
             16'h88??: begin
                 decoded = EQ;
                 dec_b = {{24{ir[7]}}, ir[7:0]};
-                dec_b_source = OPERAND_DIRECT;
+                dec_b_is_direct = 1'b1;
             end
             16'h4?00, 16'h4?20: decoded = SHLL;
             16'h4?01: decoded = SHLR;
@@ -506,7 +506,7 @@ module fes_sh4 #(
                 decoded = MOVCA;
                 dec_size = LONGWORD;
                 dec_b = r0_active;
-                dec_b_source = OPERAND_DIRECT;
+                dec_b_is_direct = 1'b1;
             end
             16'h4?1b: decoded = TAS;
             16'hcc??, 16'hcd??, 16'hce??, 16'hcf??: begin
@@ -518,7 +518,7 @@ module fes_sh4 #(
                 dec_size = size_t'(ir[9:8]);
                 dest_r0 = ir[10];
                 dec_b = r0_active;
-                dec_b_source = OPERAND_DIRECT;
+                dec_b_is_direct = 1'b1;
                 dec_offset = {24'b0, ir[7:0]} << dec_size;
             end
             16'h1???, 16'h5???: begin
@@ -531,7 +531,7 @@ module fes_sh4 #(
 
         if (alu_r0) begin
             dec_b = {24'b0, ir[7:0]};
-            dec_b_source = OPERAND_DIRECT;
+            dec_b_is_direct = 1'b1;
         end
 
         // Byte and word displacement forms place the register in a different field.
@@ -541,7 +541,7 @@ module fes_sh4 #(
                 dest_r0 = ir[10];
                 dec_size = ir[8] ? WORD : BYTE;
                 dec_b = r0_active;
-                dec_b_source = OPERAND_DIRECT;
+                dec_b_is_direct = 1'b1;
                 dec_offset = ir[8] ? {27'b0, ir[3:0], 1'b0} : {28'b0, ir[3:0]};
             end
             16'h9???, 16'hd???, 16'hc7??: begin
@@ -1250,6 +1250,10 @@ module fes_sh4 #(
             ir <= fetch_instruction;
             a_register <= fetched_a_register;
             a_from_gbr <= fetched_a_from_gbr;
+            casez (fetch_instruction)
+                16'b0000_????_1???_0010, 16'b0100_????_1???_0011: b_from_other_bank <= 1'b1;
+                default: b_from_other_bank <= 1'b0;
+            endcase
             fp_decoded <= fetched_fp_op;
             fp_decode_register <= fetch_instruction[3:0] == 4'hd ?
                                   fetch_instruction[11:8] : fetch_instruction[7:4];
@@ -1269,7 +1273,7 @@ module fes_sh4 #(
         if (in_stage(stage, DECODE)) begin
             decode_gbr <= a_from_gbr;
             gbr_operand <= gbr;
-            b_source <= dec_b_source;
+            b_is_direct <= dec_b_is_direct;
             direct_b <= dec_b;
             direct_offset <= dec_offset;
             offset_from_reg <= decoded inside {BRAF, BSRF};
