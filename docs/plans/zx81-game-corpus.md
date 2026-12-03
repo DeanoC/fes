@@ -107,9 +107,9 @@ as passing cases on the baseline package.
 | Case | Model | Title | Controls | Declared objective |
 | --- | --- | --- | --- | --- |
 | Z1 | ZX81 | 1K Tetris | O/P, Q/W | The game auto-starts. Move and rotate pieces both ways, clear at least one line, lose, and see the game restart. |
-| Z2 | ZX81 | Slicer | Z/M/N | Reach the bottom of the screen past the moving bars once, and die on a bar once. |
+| Z2 | ZX81 | Slicer | Z/M/N | Reach the bottom of the screen past the moving bars once, and die on a bar once. DE25: amended 3 December 2026, below. |
 | Z3 | TS1000 | 1K Tetris | O/P, Q/W | The game auto-starts. Move and rotate pieces both ways, clear at least one line, lose, and see the game restart. |
-| Z4 | TS1000 | Slicer | Z/M/N | Reach the bottom of the screen past the moving bars once, and die on a bar once. |
+| Z4 | TS1000 | Slicer | Z/M/N | Reach the bottom of the screen past the moving bars once, and die on a bar once. DE25: amended 3 December 2026, below. |
 | Z5 | TS1500 | Quack! | keys from its front end | Start a game, score, lose a life, game over, back to the front end. |
 | Z6 | ZX80 | Complex Maths… WITH DRAGONS! (Addition) | keyboard, `RUN` | Load the `.o`, `RUN`, answer one sum correctly (real and imaginary parts) and one wrongly, and see the program's two different responses. Stop, relaunch and `LIST` the program after a reload. |
 
@@ -254,7 +254,35 @@ giving each DE25 model its stock RAM (1 KiB ZX81 and ZX80, 2 KiB TS1000,
 16 KiB TS1500), which the EightyOne settings above already assume. The
 packages are resealed with both fixes, and Z1–Z4 run on DE25 unchanged, with
 the objectives above. The DE25 ZX81 and TS1000 cells are judged on them like
-the other cells.
+the other cells. The Slicer objective on DE25 is amended below.
+
+## Amendment, 3 December 2026: Slicer objective on DE25
+
+Approved by Deano on 3 December 2026, before the runs it covers.
+
+**Finding.** Slicer moves the player one row for each game tick that N is
+held (a tick is about 79 ms at 50 Hz). Crossing a bar takes N held for
+exactly two ticks: one tick or three loses the player. On Kit D25 the
+controller sends keys through the host's session input API. In claim K7 the
+key reached the core with about a tick of jitter
+([#2613](https://github.com/DeanoC/fes/issues/2613)), although the holds
+sent were steady. About half the crossings succeeded, against about 90% in
+EightyOne with the same controller logic. Two runs made 52 crossings each, with 54 and 55
+losses, and never reached the bottom. A
+physical keyboard has not been measured.
+
+**Change.** On DE25, Z2 and Z4 have this objective: **cross at least three
+bars with one player (it stands in row 7 or lower), and die on a bar once.**
+At the kit's measured rate, three crossings in a row happen many times in a
+5-minute run: the K7 runs reached rows 9, 9 and 13.
+
+EightyOne meets the amended objective in all four reference runs, without a
+rerun. In each run of Z2 and Z4 a player reached row 19 and landed twice. It
+also met the original objective.
+
+DE10 keeps the original objective. Controls, play time, two launches, Stop
+and relaunch, and the cadence check are unchanged. When #2613 is fixed, the
+original objective comes back on DE25.
 
 ## Comparison and pass rule
 
