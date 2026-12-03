@@ -11,6 +11,7 @@ BIOS_RTC_POWER_ON_SECONDS ?= 0
 BIOS_BOARD_GDROM ?= 0
 BIOS_BOARD_LOADER ?= $(BIOS_BOARD_GDROM)
 BIOS_MENU_CONTROLLER ?= 0
+BIOS_COMMON_CPU_CLOCK ?= 0
 TEST_ONE_HOT_STAGE ?= 0
 LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
 LPDDR4_TOP := fes_de25_dreamcast_system
@@ -31,9 +32,9 @@ bios-lpddr4-model:
 	mkdir -p "$(BUILD)/bios-lpddr4"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
 	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" \
-		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader) $(if $(filter 1,$(BIOS_BOARD_GDROM)),--board-gdrom) $(if $(filter 1,$(BIOS_MENU_CONTROLLER)),--menu-controller)
+		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader) $(if $(filter 1,$(BIOS_BOARD_GDROM)),--board-gdrom) $(if $(filter 1,$(BIOS_MENU_CONTROLLER)),--menu-controller) $(if $(filter 1,$(BIOS_COMMON_CPU_CLOCK)),--common-cpu-clock)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --savable -Wall --top-module $(LPDDR4_TOP) \
-		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_COMMON_CPU_CLOCK=$(BIOS_COMMON_CPU_CLOCK) -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
 		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" \
 		$(if $(filter 1,$(BIOS_BOARD_LOADER)),"$(LPDDR4_BOARD)/fes_dreamcast_loader.sv" "$(LPDDR4_BOARD)/fes_dreamcast_pvr_tables.sv") $(if $(filter 1,$(BIOS_BOARD_GDROM)),"$(LPDDR4_BOARD)/fes_dreamcast_gdrom.sv" "$(LPDDR4_BOARD)/fes_dreamcast_aica_trace.sv" "$(LPDDR4_BOARD)/fes_dreamcast_menu_controller.sv") \

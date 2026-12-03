@@ -84,7 +84,7 @@ def instance(module, name, connections, parameters=""):
 
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False):
+                   menu_controller=False, double_cpu_clock=True):
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
@@ -171,7 +171,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     for name in ("pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_write",
                  "pvr_mem_pio", "pvr_mem_last"):
         text += f"    assign {name} = core_{name};\n"
-    parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1)"
+    parameters = f".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK({int(double_cpu_clock)})"
     if board_loader:
         parameters += ", .ONE_HOT_STAGE(1)"
     if rtc_power_on_seconds:
@@ -454,7 +454,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
         raise ValueError("Vendor archive differs from the locked DE25 reference")
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
-                                  board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom)
+                                  board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
+                                  double_cpu_clock=cpu_mhz == 200)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -568,6 +569,7 @@ def main():
     parser.add_argument("--board-loader", action="store_true", help="Include the board loader in simulation")
     parser.add_argument("--board-gdrom", action="store_true", help="Simulate the board GD-ROM mailbox and boot loader")
     parser.add_argument("--menu-controller", action="store_true", help="Use the physical shell's Maple endpoint in simulation")
+    parser.add_argument("--common-cpu-clock", action="store_true", help="Simulate the 100 MHz common-clock CPU mode")
     args = parser.parse_args()
     if args.menu_controller and (args.action != "sim" or not args.board_gdrom):
         parser.error("--menu-controller requires sim --board-gdrom")
@@ -577,8 +579,11 @@ def main():
     if args.action == "sim":
         output.mkdir(parents=True, exist_ok=True)
         prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
-                       board_gdrom=args.board_gdrom, menu_controller=args.menu_controller)
+                       board_gdrom=args.board_gdrom, menu_controller=args.menu_controller,
+                       double_cpu_clock=not args.common_cpu_clock)
         return
+    if args.common_cpu_clock:
+        parser.error("--common-cpu-clock is only supported in simulation")
     if args.board_gdrom:
         parser.error("--board-gdrom is only supported in simulation")
     if args.rtc_power_on_seconds:

@@ -30,6 +30,10 @@ using BiosSystem = Vfes_sh4_bram_system;
 #define FES_BIOS_BOARD_GDROM 0
 #endif
 
+#ifndef FES_BIOS_COMMON_CPU_CLOCK
+#define FES_BIOS_COMMON_CPU_CLOCK 0
+#endif
+
 #ifndef FES_BIOS_BOARD_LOADER
 #define FES_BIOS_BOARD_LOADER 0
 #endif
@@ -42,8 +46,8 @@ constexpr uint32_t ram_base = 0x0c000000;
 constexpr uint32_t ram_end = 0x10000000;
 constexpr uint32_t ram_capacity = 16 * 1024 * 1024;
 constexpr uint32_t physical_mask = 0x1fffffff;
-constexpr uint32_t cpu_hz = 200000000;
-#if FES_BIOS_AXI_VRAM
+constexpr uint32_t cpu_hz = FES_BIOS_COMMON_CPU_CLOCK ? 100000000 : 200000000;
+#if FES_BIOS_AXI_VRAM && !FES_BIOS_COMMON_CPU_CLOCK
 constexpr unsigned cpu_clocks_per_bus = 2;
 #else
 constexpr unsigned cpu_clocks_per_bus = 1;
@@ -833,7 +837,7 @@ int main(int argc, char** argv) {
 
         cpu.cpu_clk = 0;
         cpu.clk = 0;
-#if FES_BIOS_AXI_VRAM
+#if FES_BIOS_AXI_VRAM && !FES_BIOS_COMMON_CPU_CLOCK
         // CPU-only edge halfway between successive system-bus rising edges.
         cpu.eval();
         cpu.cpu_clk = 1;
@@ -849,8 +853,8 @@ int main(int argc, char** argv) {
         // The BIOS tests this connection with the pins configured as GPIO.
         const bool gpio_pair_low = (cpu.gpio_oe & ~cpu.gpio_out & 3u) != 0;
         cpu.gpio_in = gpio_pair_low ? 0xffffc : 0xfffff;
-        cpu.bus_tick = cycle % 2 == 0;
-        cpu.peripheral_tick = cycle % 4 == 0;
+        cpu.bus_tick = FES_BIOS_COMMON_CPU_CLOCK || cycle % 2 == 0;
+        cpu.peripheral_tick = cycle % (FES_BIOS_COMMON_CPU_CLOCK ? 2 : 4) == 0;
         cpu.watchdog_tick = cpu.peripheral_tick;
         pvr_phase += pvr_reference_mhz * cpu_clocks_per_bus;
         cpu.pvr_reference_tick = pvr_phase >= cpu_hz / 1000000;

@@ -250,6 +250,11 @@ def bindings(directory):
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2'
     sources = SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {})
+    if record['parameters'].get('cpu_clock_hz') == 100_000_000:
+        # The 1:1 benchmark selects the SH7091's common-clock bus mode.
+        sources['dreamcast/fes_de25_dreamcast_system.sv'] = (
+            'efb91e4b2a17e86b5b0383599d6e19a98b9a286857dffd816483e1c4c0495d5d' if gdrom else
+            'b5c6e797ea36b1764f220d465b117eb0b157563fc22fe093d572b95c9c45079c')
     for name, expected in sources.items():
         path = project / name
         require(path.is_file() and not path.is_symlink() and a.sha(path) == expected,
