@@ -504,6 +504,8 @@ func (a *App) runLauncherActionLocked(id string) {
 		a.setupSwapABLocked()
 	case "controllers":
 		a.openRoomControllersLocked()
+	case "games_folders":
+		a.openRoomGamesFoldersLocked()
 	case "settings":
 		if a.settingsBlockedLocked() {
 			a.status = "Settings are unavailable during play."

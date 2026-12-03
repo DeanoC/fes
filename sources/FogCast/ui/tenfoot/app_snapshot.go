@@ -196,6 +196,12 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 			}
 		case settingsOSKLibraryPath:
 			snap.Prompt = "Library path"
+		case settingsOSKFamilyFolder:
+			if label := familyFolderLabel(a.settingsFamilyOSKSystem); label != "" {
+				snap.Prompt = label + " games folder"
+			} else {
+				snap.Prompt = "Games folder path"
+			}
 		case settingsOSKTargetName:
 			snap.Prompt = "Target name"
 		case settingsOSKTargetAddress:

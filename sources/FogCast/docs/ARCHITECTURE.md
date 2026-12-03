@@ -5282,7 +5282,18 @@ on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`).
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
+optional `rooms.FolderScanServices` powers `library.folders_state`,
+`library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
+the built-in first-run step 3 room `example.setup-folders` (`setupSteps` step 3
+in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The allowlisted
+`"games_folders"` launcher action (`ui/rooms/destination.go`,
+`ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
+(`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
+`on_resume()` on close; Settings › Games folders lists per-family rows (`zx81`,
+`spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing, `X`
+removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
+out on paired kit launchers where `client.paired` is true).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)

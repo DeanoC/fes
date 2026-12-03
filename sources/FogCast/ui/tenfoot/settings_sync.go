@@ -143,6 +143,14 @@ func (a *App) applyHostSettingsLocked(settings hostclient.LibrarySettings) {
 }
 
 func (a *App) patchSettingsLocked(patch hostclient.LibrarySettingsPatch) {
+	a.patchSettingsWithScanLocked(patch, false)
+}
+
+func (a *App) patchSettingsAndScanLocked(patch hostclient.LibrarySettingsPatch) {
+	a.patchSettingsWithScanLocked(patch, true)
+}
+
+func (a *App) patchSettingsWithScanLocked(patch hostclient.LibrarySettingsPatch, scanAfter bool) {
 	if a.settingsBusy {
 		return
 	}
@@ -156,10 +164,10 @@ func (a *App) patchSettingsLocked(patch hostclient.LibrarySettingsPatch) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go a.commitLibrarySettings(ctx, gen, seq, patch)
+	go a.commitLibrarySettings(ctx, gen, seq, patch, scanAfter)
 }
 
-func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch) {
+func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch, scanAfter bool) {
 	settings, err := a.client.PatchLibrarySettings(ctx, patch)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -208,6 +216,9 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 	a.applyHostSettingsLocked(settings)
 	a.settingsBusy = false
 	a.settingsStatus = ""
+	if scanAfter {
+		a.startSettingsScanLocked()
+	}
 }
 
 func (a *App) applyAttractIdleFromSettingsLocked(seconds int) {

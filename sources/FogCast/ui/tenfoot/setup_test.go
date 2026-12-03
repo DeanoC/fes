@@ -58,7 +58,7 @@ func TestFirstRunGoesWelcomeControllersReadyThenHome(t *testing.T) {
 	if _, ok := roomDestGeom(snap); ok {
 		t.Fatal("a setup room drew the FES destination strip")
 	}
-	if !roomTextHas(snap, "Welcome to FES") || !roomTextHas(snap, "Step 1 of 3") {
+	if !roomTextHas(snap, "Welcome to FES") || !roomTextHas(snap, "Step 1 of 4") {
 		t.Fatal("Welcome copy or step tracker missing")
 	}
 	// Welcome is the first step: Back stays.
@@ -70,23 +70,34 @@ func TestFirstRunGoesWelcomeControllersReadyThenHome(t *testing.T) {
 	snap = waitFor(t, app, "Controllers", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-controllers" && roomTextHas(s, "Pick up a controller")
 	})
-	if !roomTextHas(snap, "Step 2 of 3") {
+	if !roomTextHas(snap, "Step 2 of 4") {
 		t.Fatal("Controllers has no step tracker")
 	}
 	app.HandleCommand(CmdSelect, time.Now())
+	snap = waitFor(t, app, "Folders", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Where are your games?")
+	})
+	if !roomTextHas(snap, "Step 3 of 4") {
+		t.Fatal("Folders has no step tracker")
+	}
+	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitRoom(t, app, "example.setup-ready")
-	if !roomTextHas(snap, "Step 3 of 3") {
+	if !roomTextHas(snap, "Step 4 of 4") {
 		t.Fatal("Ready has no step tracker")
 	}
 	waitFor(t, app, "Ready rows", func(s Snapshot) bool {
 		return roomTextHas(s, "You're ready to play") && roomTextHas(s, "Sinclair ZX81")
 	})
 	app.HandleCommand(CmdBack, time.Now())
+	waitRoom(t, app, "example.setup-folders")
+	app.HandleCommand(CmdBack, time.Now())
 	waitRoom(t, app, "example.setup-controllers")
 	app.HandleCommand(CmdBack, time.Now())
 	waitRoom(t, app, "example.welcome")
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-folders")
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-ready")
 	app.HandleCommand(CmdSelect, time.Now())
@@ -112,7 +123,7 @@ func TestFirstRunSkipShowsTheBannerAndFinishSetupResumes(t *testing.T) {
 	snap = waitFor(t, app, "Home with the banner", func(s Snapshot) bool {
 		return homeFamilySettled(s) && roomTextHas(s, "Setup isn't finished") && roomHit(s, "family:6").ID != ""
 	})
-	if p := setupPrefs(t, dir); !p.SetupDone || !slices.Equal(p.SetupSkipped, []string{"controllers", "ready"}) {
+	if p := setupPrefs(t, dir); !p.SetupDone || !slices.Equal(p.SetupSkipped, []string{"controllers", "folders", "ready"}) {
 		t.Fatalf("Skip wrote %+v", p)
 	}
 	// Up from the tiles reaches the banner; its Finish setup resumes at the
@@ -124,6 +135,8 @@ func TestFirstRunSkipShowsTheBannerAndFinishSetupResumes(t *testing.T) {
 	}
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-folders")
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-ready")
 	app.HandleCommand(CmdSelect, time.Now())
@@ -360,6 +373,8 @@ func TestSkippingLaterStepRecordsCurrentStep(t *testing.T) {
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-controllers")
 	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-folders")
+	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-ready")
 	app.mu.Lock()
 	app.runSetupActionLocked("setup_skip")
@@ -454,6 +469,11 @@ func TestFirstRunMaximumSafeAreaRender(t *testing.T) {
 	})
 	assertSetupTextClearOfButtons(t, snap)
 	app.HandleCommand(CmdSelect, time.Now())
+	snap = waitFor(t, app, "768x432 Folders", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && s.Room.Width == 768 && roomTextHas(s, "Where are your games?")
+	})
+	assertSetupTextClearOfButtons(t, snap)
+	app.HandleCommand(CmdSelect, time.Now())
 	snap = waitFor(t, app, "768x432 Ready", func(s Snapshot) bool {
 		return s.Room.ID == "example.setup-ready" && s.Room.Width == 768 && s.Room.Height == 432 && roomTextHas(s, "Atari ST") && !roomTextHas(s, "Checking…")
 	})
@@ -510,6 +530,11 @@ func TestFirstRunIntermediateSafeAreaRender(t *testing.T) {
 			})
 			assertSetupTextClearOfButtons(t, snap)
 			app.HandleCommand(CmdSelect, time.Now())
+			snap = waitFor(t, app, "Folders", func(s Snapshot) bool {
+				return s.Room.ID == "example.setup-folders" && s.Room.Height == tc.h && roomTextHas(s, "Where are your games?")
+			})
+			assertSetupTextClearOfButtons(t, snap)
+			app.HandleCommand(CmdSelect, time.Now())
 			snap = waitFor(t, app, "Ready", func(s Snapshot) bool {
 				return s.Room.ID == "example.setup-ready" && s.Room.Height == tc.h && roomTextHas(s, "Atari ST") && !roomTextHas(s, "Checking…")
 			})
@@ -528,7 +553,7 @@ func assertSetupTextClearOfButtons(t *testing.T, snap Snapshot) {
 			continue
 		}
 		switch op.Text {
-		case "A  Continue", "Skip setup", "A  Finish", "B  Back", "Enter  Continue with keyboard":
+		case "A  Continue", "Skip setup", "Skip for now", "Choose folders", "A  Finish", "B  Back", "Enter  Continue with keyboard":
 			continue
 		}
 		width := gfx.MeasureText(op.Text, op.Size)
@@ -570,9 +595,13 @@ func TestFirstRunNativeRender(t *testing.T) {
 			app.mu.Unlock()
 			waitFor(t, app, "Controllers waiting again", func(s Snapshot) bool { return roomTextHas(s, "Pick up a controller") })
 			app.HandleCommand(CmdSelect, time.Now())
+			waitRoom(t, app, "example.setup-folders")
+			app.HandleCommand(CmdSelect, time.Now())
 			waitRoom(t, app, "example.setup-ready")
 			snap := waitFor(t, app, "Ready rows", func(s Snapshot) bool { return roomTextHas(s, "Atari ST") && !roomTextHas(s, "Checking…") })
 			writeHomeScreenshot(t, snap, "ready")
+			app.HandleCommand(CmdBack, time.Now())
+			waitRoom(t, app, "example.setup-folders")
 			app.HandleCommand(CmdBack, time.Now())
 			waitRoom(t, app, "example.setup-controllers")
 			app.HandleCommand(CmdBack, time.Now())
@@ -593,6 +622,8 @@ func TestFirstRunHomeCommandStaysInSetup(t *testing.T) {
 	waitRoom(t, app, "example.welcome")
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-folders")
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-ready")
 	// The Home command (GUIDE, h, long-press B) keeps setup open on its

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/localcores"
@@ -301,5 +302,156 @@ func TestSetupControllersShowsTestedBadge(t *testing.T) {
 	}
 	if badgeX < 0 || badgeX >= leftColRight {
 		t.Fatalf("Tested badge X = %v, want inside left column (< %v)", badgeX, leftColRight)
+	}
+}
+
+func TestSetupFoldersFallbackContinueWithoutFolderService(t *testing.T) {
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: &fakeServices{},
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Where are your games?") })
+	text := frameText(f)
+	if !strings.Contains(text, "Step 3 of 4\n") || !strings.Contains(text, "Continue\n") {
+		t.Fatalf("unexpected setup-folders frame:\n%s", text)
+	}
+	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
+		t.Fatalf("fallback destination = %+v, want setup_continue", d)
+	}
+}
+
+func TestSetupFoldersSuggestionsScanAndResults(t *testing.T) {
+	svc := &fakeFolderServices{
+		settings: hostclient.LibrarySettings{
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "snes-main", System: "snes", Root: "/games/snes"},
+			},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", RelPath: "games/Spectrum", GameCount: 18},
+			{System: "c64", Label: "SD card / games/C64", Path: "/media/fat/games/C64", RelPath: "games/C64", GameCount: 1},
+		},
+		startScan: &hostclient.LibraryScanStatus{
+			Generation: 1,
+			Running:    true,
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "spectrum", State: "scanning", Checked: 42, Games: 18, Unrecognised: 0},
+				{System: "c64", State: "waiting", Checked: 0, Games: 0},
+			},
+		},
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{
+		Services: svc,
+		Setup:    Setup{Step: 3, Steps: 4},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders") })
+	text := frameText(f)
+	for _, want := range []string{
+		"Step 3 of 4\n",
+		"Where are your games?\n",
+		"Suggested\n",
+		"USB drive / games/Spectrum  ·  18 games\n",
+		"SD card / games/C64  ·  1 game\n",
+		"No likely folder found\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q:\n%s", want, text)
+		}
+	}
+
+	// Up moves to rows; X skips a suggested family and decrements scan count.
+	if !r.Input("up") {
+		t.Fatal("expected up to focus family row")
+	}
+	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "games_folders" {
+		t.Fatalf("focused row destination = %+v, want games_folders", d)
+	}
+	// Move up from C64 -> Atari ST -> Spectrum, wait: bottom row is pcxt (5), so up twice reaches C64 (4).
+	r.Input("up")
+	if !r.Input("sort") {
+		t.Fatal("expected sort (X) to skip C64 row")
+	}
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 1 folder\n") })
+	if !strings.Contains(frameText(f), "Skipped: Home will remind you\n") {
+		t.Fatalf("expected C64 skipped copy:\n%s", frameText(f))
+	}
+	// Unskip C64 back so we test both folders.
+	r.Input("sort")
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Scan 2 folders\n") })
+
+	// Down twice returns to buttons ("Scan 2 folders"); Select starts save + scan.
+	r.Input("down")
+	r.Input("down")
+	if d := r.Destination(); d.Set() {
+		t.Fatalf("Scan 2 folders button should clear destination for local handling, got %+v", d)
+	}
+	if !r.Input("select") {
+		t.Fatal("expected select on Scan 2 folders to start scan")
+	}
+
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "42 files checked") })
+	scanText := frameText(f)
+	if strings.Contains(scanText, "%") {
+		t.Fatalf("scanning view must not show percentages:\n%s", scanText)
+	}
+	for _, want := range []string{"Scanning\n", "42 files checked\n", "Waiting\n", "Skipped\n"} {
+		if !strings.Contains(scanText, want) {
+			t.Fatalf("scanning view missing %q:\n%s", want, scanText)
+		}
+	}
+	// Saved roots preserved the pre-existing snes root and added spectrum + c64.
+	if len(svc.savedRoots) != 1 || len(svc.savedRoots[0]) != 3 {
+		t.Fatalf("savedRoots = %+v, want 3 roots preserving snes", svc.savedRoots)
+	}
+
+	// Mark scan completed with unrecognised files and advance simulated time so update(dt) polls.
+	svc.mu.Lock()
+	svc.scan = hostclient.LibraryScanStatus{
+		Generation: 1,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Checked: 54, Games: 18, Unrecognised: 12},
+			{System: "c64", State: "done", Checked: 1, Games: 1, Unrecognised: 0},
+		},
+	}
+	svc.mu.Unlock()
+
+	now := time.Now().Add(time.Minute)
+	var resultsFrame Frame
+	for i := 0; i < 20; i++ {
+		now = now.Add(300 * time.Millisecond)
+		resultsFrame = r.Step(now)
+		if strings.Contains(frameText(resultsFrame), "Scan results") {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	resText := frameText(resultsFrame)
+	for _, want := range []string{"Scan results\n", "18 games\n", "1 game\n", "12 files not recognised\n", "Change a folder\n", "Scan again\n"} {
+		if !strings.Contains(resText, want) {
+			t.Fatalf("results view missing %q:\n%s", want, resText)
+		}
+	}
+	if d := r.Destination(); d.Kind != KindAction || d.LauncherAction != "setup_continue" {
+		t.Fatalf("results default focus = %+v, want setup_continue", d)
+	}
+
+	// Resuming after returning from Settings › Games folders reloads state.
+	svc.mu.Lock()
+	svc.settings.Libraries = append(svc.settings.Libraries, hostclient.LibraryRoot{ID: "zx81-1", System: "zx81", Root: "/usb/ZX81"})
+	svc.mu.Unlock()
+	r.Resume()
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "/usb/ZX81\n") })
+	if !strings.Contains(frameText(f), "/usb/ZX81\n") {
+		t.Fatalf("on_resume did not reload configured root:\n%s", frameText(f))
 	}
 }

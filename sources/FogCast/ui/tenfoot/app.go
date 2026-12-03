@@ -270,9 +270,16 @@ type App struct {
 	settingsDraftTarget    string
 	settingsDraftTargets   []settingsTargetDraft
 	settingsTargetsDirty   bool
-	settingsDraftLibraries []hostclient.LibraryRoot
-	settingsLibrariesDirty bool
-	settingsRegionIndex    int
+	settingsDraftLibraries  []hostclient.LibraryRoot
+	settingsLibrariesDirty  bool
+	settingsFoldersFromRoom bool
+	settingsFoldersChanged  bool
+	settingsSuggestions     []hostclient.LibraryFolderSuggestion
+	settingsScan            hostclient.LibraryScanStatus
+	settingsScanInFlight    bool
+	settingsScanPollAt      time.Time
+	settingsFamilyOSKSystem string
+	settingsRegionIndex     int
 	settingsOSKKind        settingsOSKKind
 	settingsOSKIndex       int
 	settingsOSKIsAdd       bool

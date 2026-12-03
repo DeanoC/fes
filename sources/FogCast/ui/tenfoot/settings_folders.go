@@ -1,0 +1,418 @@
+package tenfoot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/DeanoC/FogCast/ui/shared"
+)
+
+const (
+	settingsFamilyFolderRowPrefix = "family-folder:"
+	settingsScanPollInterval      = 350 * time.Millisecond
+)
+
+var familyFolderSpecs = []struct {
+	id    string
+	label string
+}{
+	{id: "zx81", label: "Sinclair ZX81"},
+	{id: "spectrum", label: "ZX Spectrum"},
+	{id: "atari-st", label: "Atari ST"},
+	{id: "c64", label: "Commodore 64"},
+	{id: "pcxt", label: "PC / XT"},
+}
+
+func settingsFamilyFolderRowID(system string) string {
+	return settingsFamilyFolderRowPrefix + system
+}
+
+func parseSettingsFamilyFolderRowID(id string) (string, bool) {
+	sys, ok := strings.CutPrefix(id, settingsFamilyFolderRowPrefix)
+	if !ok || strings.TrimSpace(sys) == "" {
+		return "", false
+	}
+	return sys, true
+}
+
+func familyFolderLabel(system string) string {
+	for _, spec := range familyFolderSpecs {
+		if spec.id == system {
+			return spec.label
+		}
+	}
+	return ""
+}
+
+// openRoomGamesFoldersLocked is a room's games_folders action: Settings ›
+// Games folders, which closes straight back to the room and calls on_resume.
+func (a *App) openRoomGamesFoldersLocked() {
+	if a.settingsBlockedLocked() {
+		a.status = "Settings are unavailable during play."
+		return
+	}
+	if !a.settingsHostRowsLocked() {
+		a.status = "Games folders are managed on the host."
+		return
+	}
+	a.openSettingsLocked()
+	a.openSettingsSectionLocked(settingsSectionFolders)
+	a.settingsFoldersFromRoom = true
+}
+
+func (a *App) settingsFamilyFolderRowsLocked() []SettingsRow {
+	rows := make([]SettingsRow, 0, len(familyFolderSpecs)+1)
+	for _, spec := range familyFolderSpecs {
+		rows = append(rows, SettingsRow{
+			ID:    settingsFamilyFolderRowID(spec.id),
+			Label: spec.label,
+			Value: a.settingsFamilyFolderValueLocked(spec.id),
+		})
+	}
+	rescanVal := "Scan now"
+	if a.settingsScan.Running {
+		rescanVal = "Scanning…"
+	} else if msg := strings.TrimSpace(a.settingsScan.Error); msg != "" {
+		rescanVal = "Last scan: " + msg
+	}
+	rows = append(rows, SettingsRow{
+		ID:    "rescan-folders",
+		Label: "Rescan all folders",
+		Value: rescanVal,
+	})
+	return rows
+}
+
+func (a *App) settingsFamilyFolderValueLocked(sys string) string {
+	if !a.settingsHydrated && a.settingsLoading {
+		return "loading…"
+	}
+	roots := a.familyRootsLocked(sys)
+	scanState, checked, games, unrecognised, reason := a.familyScanSummaryLocked(sys)
+	if len(roots) > 0 {
+		rootText := roots[0]
+		if len(roots) > 1 {
+			rootText = fmt.Sprintf("%s (+%d)", rootText, len(roots)-1)
+		}
+		switch scanState {
+		case "scanning":
+			return fmt.Sprintf("%s · Scanning (%d checked)", rootText, checked)
+		case "waiting":
+			return rootText + " · Waiting"
+		case "error":
+			if reason != "" {
+				return rootText + " · " + reason
+			}
+			return rootText + " · Scan error"
+		case "done":
+			if unrecognised > 0 {
+				return fmt.Sprintf("%s · %s · %s", rootText, pluralCount(games, "game", "games"), pluralCount(unrecognised, "unrecognised", "unrecognised"))
+			}
+			return fmt.Sprintf("%s · %s", rootText, pluralCount(games, "game", "games"))
+		default:
+			if games > 0 || unrecognised > 0 {
+				return fmt.Sprintf("%s · %s", rootText, pluralCount(games, "game", "games"))
+			}
+			return rootText
+		}
+	}
+	if sug, ok := a.familySuggestionLocked(sys); ok {
+		name := firstNonEmptyTrimmed(sug.Label, sug.RelPath, sug.Path)
+		if sug.GameCount > 0 {
+			return fmt.Sprintf("Suggested · %s (%s) · A accept", name, pluralCount(sug.GameCount, "game", "games"))
+		}
+		return fmt.Sprintf("Suggested · %s · A accept", name)
+	}
+	return "Not set · A choose"
+}
+
+func (a *App) familyRootsLocked(sys string) []string {
+	var out []string
+	for _, lib := range a.settingsDraftLibraries {
+		if strings.EqualFold(strings.TrimSpace(lib.System), sys) {
+			if r := strings.TrimSpace(lib.Root); r != "" {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+func (a *App) familySuggestionLocked(sys string) (hostclient.LibraryFolderSuggestion, bool) {
+	for _, sug := range a.settingsSuggestions {
+		if strings.EqualFold(strings.TrimSpace(sug.System), sys) && strings.TrimSpace(sug.Path) != "" {
+			return sug, true
+		}
+	}
+	return hostclient.LibraryFolderSuggestion{}, false
+}
+
+func (a *App) familyScanSummaryLocked(sys string) (state string, checked, games, unrecognised int, reason string) {
+	rank := func(s string) int {
+		switch s {
+		case "scanning":
+			return 4
+		case "waiting":
+			return 3
+		case "error":
+			return 2
+		case "done":
+			return 1
+		default:
+			return 0
+		}
+	}
+	for _, sr := range a.settingsScan.Roots {
+		if !strings.EqualFold(strings.TrimSpace(sr.System), sys) {
+			continue
+		}
+		checked += sr.Checked
+		games += sr.Games
+		unrecognised += sr.Unrecognised
+		if sr.Reason != "" && reason == "" {
+			reason = sr.Reason
+		}
+		if rank(sr.State) >= rank(state) {
+			state = sr.State
+		}
+	}
+	return state, checked, games, unrecognised, reason
+}
+
+func pluralCount(n int, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}
+
+func firstNonEmptyTrimmed(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func (a *App) handleSettingsFamilyFolderRowLocked(cmd Command, sys string) {
+	if !a.settingsHydrated {
+		return
+	}
+	switch cmd {
+	case CmdSelect:
+		roots := a.familyRootsLocked(sys)
+		if len(roots) == 0 {
+			if sug, ok := a.familySuggestionLocked(sys); ok {
+				a.settingsDraftLibraries = append(a.settingsDraftLibraries, hostclient.LibraryRoot{
+					System: sys,
+					Root:   sug.Path,
+				})
+				a.settingsLibrariesDirty = true
+				a.settingsFoldersChanged = true
+				libs := cloneLibraryRoots(a.settingsDraftLibraries)
+				a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libs})
+				return
+			}
+		}
+		buf := ""
+		if len(roots) > 0 {
+			buf = roots[0]
+		}
+		a.openFamilyFolderOSKLocked(sys, buf)
+	case CmdSortCycle:
+		removed := false
+		kept := make([]hostclient.LibraryRoot, 0, len(a.settingsDraftLibraries))
+		for _, lib := range a.settingsDraftLibraries {
+			if strings.EqualFold(strings.TrimSpace(lib.System), sys) {
+				removed = true
+				continue
+			}
+			kept = append(kept, lib)
+		}
+		if !removed {
+			return
+		}
+		a.settingsDraftLibraries = kept
+		a.settingsLibrariesDirty = true
+		a.settingsFoldersChanged = true
+		libs := cloneLibraryRoots(a.settingsDraftLibraries)
+		a.patchSettingsLocked(hostclient.LibrarySettingsPatch{Libraries: &libs})
+	}
+}
+
+func (a *App) openFamilyFolderOSKLocked(sys, initial string) {
+	if !a.settingsHydrated {
+		return
+	}
+	a.settingsOSKKind = settingsOSKFamilyFolder
+	a.settingsFamilyOSKSystem = sys
+	a.settingsOSKIndex = 0
+	a.settingsOSKIsAdd = false
+	a.settingsOSKField = shared.TextField{Buffer: initial}
+	a.settingsOSKField.OSK.Reset()
+	a.settingsOSKField.OSK.CyclePage(1)
+}
+
+func (a *App) submitFamilyFolderOSKLocked() {
+	sys := strings.TrimSpace(a.settingsFamilyOSKSystem)
+	if sys == "" {
+		a.closeSettingsOSKLocked()
+		return
+	}
+	path := strings.TrimSpace(a.settingsOSKField.Buffer)
+	if path == "" {
+		a.settingsStatus = "folder path is required"
+		a.status = a.settingsStatus
+		return
+	}
+	replaced := false
+	for i := range a.settingsDraftLibraries {
+		if strings.EqualFold(strings.TrimSpace(a.settingsDraftLibraries[i].System), sys) {
+			a.settingsDraftLibraries[i].Root = path
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		a.settingsDraftLibraries = append(a.settingsDraftLibraries, hostclient.LibraryRoot{
+			System: sys,
+			Root:   path,
+		})
+	}
+	a.settingsLibrariesDirty = true
+	a.settingsFoldersChanged = true
+	a.closeSettingsOSKLocked()
+	a.settingsStatus = ""
+	libs := cloneLibraryRoots(a.settingsDraftLibraries)
+	a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libs})
+}
+
+func isFolderOptionalHTTPMissing(err error) bool {
+	var httpErr *hostclient.HTTPStatusError
+	if !errors.As(err, &httpErr) {
+		return false
+	}
+	switch httpErr.StatusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) fetchSettingsFoldersExtrasLocked() {
+	if !a.settingsOpen || !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
+		return
+	}
+	gen := a.settingsGen
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client := a.client
+	go func() {
+		suggestions, sugErr := client.LibrarySuggestions(ctx, "")
+		scan, scanErr := client.LibraryScanStatus(ctx)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if !a.settingsOpen || gen != a.settingsGen {
+			return
+		}
+		if sugErr == nil {
+			a.settingsSuggestions = suggestions
+		} else if isFolderOptionalHTTPMissing(sugErr) {
+			a.settingsSuggestions = nil
+		}
+		if scanErr == nil {
+			a.settingsScan = scan
+			if scan.Running {
+				a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+			}
+		} else if isFolderOptionalHTTPMissing(scanErr) {
+			a.settingsScan = hostclient.LibraryScanStatus{}
+		}
+	}()
+}
+
+func (a *App) startSettingsScanLocked() {
+	if !a.settingsOpen || !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
+		return
+	}
+	if a.settingsScanInFlight {
+		return
+	}
+	a.settingsScanInFlight = true
+	gen := a.settingsGen
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client := a.client
+	go func() {
+		status, err := client.StartLibraryScan(ctx)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.settingsScanInFlight = false
+		if !a.settingsOpen || gen != a.settingsGen {
+			return
+		}
+		if err != nil {
+			if !isFolderOptionalHTTPMissing(err) {
+				a.settingsStatus = settingsStatusError(err)
+				a.status = a.settingsStatus
+			}
+			return
+		}
+		a.settingsScan = status
+		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+		a.settingsFoldersChanged = true
+		if !status.Running {
+			a.reloadLocked()
+		}
+	}()
+}
+
+func (a *App) pollSettingsScanLocked(now time.Time) {
+	if !a.settingsOpen || a.settingsSection != settingsSectionFolders || !a.settingsHostRowsLocked() {
+		return
+	}
+	if !a.settingsScan.Running || a.settingsScanInFlight || now.Before(a.settingsScanPollAt) {
+		return
+	}
+	if a.client == nil || a.client.Client == nil {
+		return
+	}
+	a.settingsScanInFlight = true
+	gen := a.settingsGen
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client := a.client
+	go func() {
+		status, err := client.LibraryScanStatus(ctx)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.settingsScanInFlight = false
+		if !a.settingsOpen || gen != a.settingsGen {
+			return
+		}
+		if err != nil {
+			a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+			return
+		}
+		wasRunning := a.settingsScan.Running
+		a.settingsScan = status
+		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+		if wasRunning && !status.Running {
+			a.settingsFoldersChanged = true
+			a.reloadLocked()
+		}
+	}()
+}

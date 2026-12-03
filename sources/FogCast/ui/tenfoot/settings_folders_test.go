@@ -1,0 +1,342 @@
+package tenfoot
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/DeanoC/FogCast/ui/rooms"
+)
+
+type fakeFolderHostServer struct {
+	mu           sync.Mutex
+	settings     hostclient.LibrarySettings
+	suggestions  []hostclient.LibraryFolderSuggestion
+	scan         hostclient.LibraryScanStatus
+	nextScan     *hostclient.LibraryScanStatus
+	scanStarts   int
+	scanPolls    int
+	patchBodies  []string
+	sugRequests  int
+}
+
+func (f *fakeFolderHostServer) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/games":
+			_ = json.NewEncoder(w).Encode(map[string]any{"games": []hostclient.Game{}})
+		case r.URL.Path == "/api/v1/platforms":
+			_ = json.NewEncoder(w).Encode(map[string]any{"platforms": []hostclient.Platform{}})
+		case r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodGet:
+			f.mu.Lock()
+			_ = json.NewEncoder(w).Encode(f.settings)
+			f.mu.Unlock()
+		case r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch:
+			raw, _ := io.ReadAll(r.Body)
+			f.mu.Lock()
+			f.patchBodies = append(f.patchBodies, string(raw))
+			var body struct {
+				Libraries *[]hostclient.LibraryRoot `json:"libraries"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			if body.Libraries != nil {
+				out := make([]hostclient.LibraryRoot, len(*body.Libraries))
+				for i, lr := range *body.Libraries {
+					if lr.ID == "" {
+						lr.ID = "root-" + lr.System
+					}
+					out[i] = lr
+				}
+				f.settings.Libraries = out
+			}
+			_ = json.NewEncoder(w).Encode(f.settings)
+			f.mu.Unlock()
+		case r.URL.Path == "/api/v1/library/suggestions" && r.Method == http.MethodGet:
+			f.mu.Lock()
+			f.sugRequests++
+			_ = json.NewEncoder(w).Encode(map[string]any{"suggestions": f.suggestions})
+			f.mu.Unlock()
+		case r.URL.Path == "/api/v1/library/scan" && r.Method == http.MethodPost:
+			f.mu.Lock()
+			f.scanStarts++
+			if f.nextScan != nil {
+				f.scan = *f.nextScan
+			}
+			_ = json.NewEncoder(w).Encode(f.scan)
+			f.mu.Unlock()
+		case r.URL.Path == "/api/v1/library/scan" && r.Method == http.MethodGet:
+			f.mu.Lock()
+			f.scanPolls++
+			_ = json.NewEncoder(w).Encode(f.scan)
+			f.mu.Unlock()
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "zx81-1", System: "zx81", Root: "/media/fat/games/ZX81"},
+			},
+			Systems: []hostclient.LibrarySystem{{ID: "zx81", Label: "Sinclair ZX81"}},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 18},
+		},
+		nextScan: &hostclient.LibraryScanStatus{
+			Generation: 1,
+			Running:    true,
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "zx81", State: "done", Checked: 4, Games: 2, Unrecognised: 0},
+				{System: "spectrum", State: "scanning", Checked: 42, Games: 18, Unrecognised: 0},
+			},
+		},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && !s.Settings.Loading && s.Settings.LibraryCount == 1
+	})
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+
+	// Wait for suggestions & scan status extras to load.
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
+				return true
+			}
+		}
+		return false
+	})
+
+	if row := settingsRowByID(t, app, "family-folder:zx81"); row.Value != "/media/fat/games/ZX81" {
+		t.Fatalf("zx81 row = %#v", row)
+	}
+	if row := settingsRowByID(t, app, "family-folder:c64"); row.Value != "Not set · A choose" {
+		t.Fatalf("c64 row = %#v", row)
+	}
+	if row := settingsRowByID(t, app, "family-folder:spectrum"); !strings.Contains(row.Value, "18 games") || !strings.Contains(row.Value, "A accept") {
+		t.Fatalf("spectrum row = %#v", row)
+	}
+
+	// Accepting suggestion on Spectrum saves libraries and starts async scan.
+	focusSettingsRow(t, app, "family-folder:spectrum", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Scanning (42 checked)") {
+				return true
+			}
+		}
+		return false
+	})
+	if row := settingsRowByID(t, app, "family-folder:spectrum"); strings.Contains(row.Value, "%") {
+		t.Fatalf("scan progress must not contain %%: %#v", row)
+	}
+	if row := settingsRowByID(t, app, "rescan-folders"); row.Value != "Scanning…" {
+		t.Fatalf("rescan row = %#v, want Scanning…", row)
+	}
+
+	// Finish scan with unrecognised files and tick past poll interval.
+	fh.mu.Lock()
+	fh.scan = hostclient.LibraryScanStatus{
+		Generation: 1,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "zx81", State: "done", Checked: 4, Games: 2, Unrecognised: 0},
+			{System: "spectrum", State: "done", Checked: 60, Games: 18, Unrecognised: 3},
+		},
+	}
+	fh.mu.Unlock()
+	now = now.Add(settingsScanPollInterval + 50*time.Millisecond)
+	app.Tick(now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "18 games · 3 unrecognised") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Clear ZX81 root with X (CmdSortCycle).
+	focusSettingsRow(t, app, "family-folder:zx81", now)
+	app.HandleCommand(CmdSortCycle, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:zx81" && r.Value == "Not set · A choose" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Rescan all folders explicitly.
+	fh.mu.Lock()
+	startsBefore := fh.scanStarts
+	fh.mu.Unlock()
+	focusSettingsRow(t, app, "rescan-folders", now)
+	app.HandleCommand(CmdSelect, now)
+	waitFor(t, app, "rescan-folders start", func(s Snapshot) bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		return fh.scanStarts > startsBefore
+	})
+
+	// Configure PC / XT manually via OSK.
+	fh.mu.Lock()
+	fh.nextScan = &hostclient.LibraryScanStatus{Generation: 2, Running: false, Roots: []hostclient.LibraryScanRoot{{System: "pcxt", State: "done", Games: 5}}}
+	fh.mu.Unlock()
+	focusSettingsRow(t, app, "family-folder:pcxt", now)
+	app.HandleCommand(CmdSelect, now)
+	if !app.OSKOpen() || app.Snapshot().OSK.Prompt != "PC / XT games folder" {
+		t.Fatalf("unexpected family OSK = %#v", app.Snapshot().OSK)
+	}
+	app.TypeText("/media/fat/games/PCXT", now)
+	app.ConfirmSearch(now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:pcxt" && strings.Contains(r.Value, "/media/fat/games/PCXT") && strings.Contains(r.Value, "5 games") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+		},
+		suggestions: []hostclient.LibraryFolderSuggestion{
+			{System: "spectrum", Label: "USB drive / games/Spectrum", Path: "/media/fat/games/Spectrum", GameCount: 12},
+		},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+
+	dir := t.TempDir()
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRooms(true)
+	app.SetHomeRoom(installedCoresHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.SetFirstRun(true)
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+
+	// Welcome -> Controllers -> Folders.
+	waitRoom(t, app, "example.welcome")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "Folders suggestion loaded", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Scan 1 folder")
+	})
+
+	// Move right to "Choose folders" (action = games_folders) and open Settings › Games folders.
+	app.HandleCommand(CmdRight, time.Now())
+	snap := waitFor(t, app, "Choose folders focused", func(s Snapshot) bool {
+		return s.Room.Destination.Kind == rooms.KindAction && s.Room.Destination.LauncherAction == "games_folders"
+	})
+	_ = snap
+	app.HandleCommand(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		if !s.Settings.Open || s.Settings.Title != "Games folders" {
+			return false
+		}
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "Suggested") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Accept Spectrum suggestion inside Settings › Games folders.
+	focusSettingsRow(t, app, "family-folder:spectrum", time.Now())
+	app.HandleCommand(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "/media/fat/games/Spectrum") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Back closes Settings straight back to example.setup-folders and triggers on_resume() showing Set root.
+	app.HandleCommand(CmdBack, time.Now())
+	waitFor(t, app, "Returned to Folders with saved root", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
+	})
+}
+
+func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
+	fh := &fakeFolderHostServer{}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+
+	pairedClient := &Client{Client: hostclient.NewClient(server.URL, server.Client()), paired: true}
+	app := NewApp(pairedClient, 1280, 720, 4)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+	snap := app.Snapshot()
+	if snap.Settings.Title != "Games folders" {
+		t.Fatalf("section = %q", snap.Settings.Title)
+	}
+	for _, r := range snap.Settings.Rows {
+		if strings.HasPrefix(r.ID, settingsFamilyFolderRowPrefix) || r.ID == "rescan-folders" {
+			t.Fatalf("paired launcher exposed host row %#v", r)
+		}
+	}
+
+	app.mu.Lock()
+	app.runLauncherActionLocked("games_folders")
+	status := app.status
+	app.mu.Unlock()
+	if status != "Games folders are managed on the host." {
+		t.Fatalf("paired games_folders status = %q", status)
+	}
+
+	svc := roomServices{client: pairedClient}
+	if _, err := svc.LibrarySuggestions(t.Context()); !errors.Is(err, errNoHostClient) {
+		t.Fatalf("paired LibrarySuggestions err = %v, want errNoHostClient", err)
+	}
+	if _, err := svc.StartLibraryScan(t.Context()); !errors.Is(err, errNoHostClient) {
+		t.Fatalf("paired StartLibraryScan err = %v, want errNoHostClient", err)
+	}
+	if _, err := svc.LibraryScanStatus(t.Context()); !errors.Is(err, errNoHostClient) {
+		t.Fatalf("paired LibraryScanStatus err = %v, want errNoHostClient", err)
+	}
+	if _, err := svc.SaveLibraryRoots(t.Context(), nil); !errors.Is(err, errNoHostClient) {
+		t.Fatalf("paired SaveLibraryRoots err = %v, want errNoHostClient", err)
+	}
+}

@@ -53,6 +53,7 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"collections": r.libraryCollections,
 		"game":        r.libraryGame,
 	})
+	r.installFolderLibraryAPI(t)
 	return t
 }
 
