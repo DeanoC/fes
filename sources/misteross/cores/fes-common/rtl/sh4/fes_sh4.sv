@@ -95,7 +95,7 @@ module fes_sh4 #(
     logic dec_control_transfer, control_transfer, control_write, writes_sr, load_gpr;
     logic [31:0] control_read_value, control_write_value;
     logic [63:0] product, mac_result;
-    logic mac_second, mac_word;
+    logic mac_second, mac_word, mac_addr_capture;
     logic [31:0] mac_second_addr;
     logic [32:0] mac_low_sum, mac_high_sum, mac_addend_hi, mac_product_hi;
     logic [1:0] mac_word_signs;
@@ -1452,7 +1452,7 @@ module fes_sh4 #(
             {data_addr, data_addr_lane} <= effective_addr;
             data_index <= effective_addr[13:2];
             data_va25 <= effective_addr[25];
-        end else if (in_stage(stage, MAC_READ) && !mac_second) begin
+        end else if (mac_addr_capture) begin
             {data_addr, data_addr_lane} <= mac_second_addr;
             data_index <= mac_second_addr[13:2];
             data_va25 <= mac_second_addr[25];
@@ -1563,6 +1563,9 @@ module fes_sh4 #(
 
     always_ff @(posedge clk) begin
         retired <= 1'b0;
+        // The two entries into MAC_READ publish the second-address capture
+        // pulse with the state, before the wide data-address register bank.
+        mac_addr_capture <= 1'b0;
         expevt_pending <= 1'b0;
         if (expevt_pending)
             retained_expevt <= captured_expevt;
@@ -1884,6 +1887,7 @@ module fes_sh4 #(
                         stage <= access_commit_stage;
                     end else if (mmu_register || ccn_status_register || ccr_register) begin
                         wb_gpr <= op == LOAD && load_gpr;
+                        mac_addr_capture <= op == MAC && !mac_second;
                         stage <= op == MAC ? stage_code(MAC_READ) : access_commit_stage;
                     end else if (data_mapped || mmu_array) begin
                         if (mmu_ready)
@@ -1950,6 +1954,7 @@ module fes_sh4 #(
                     if (op == LOAD || op == MAC || (byte_access && data_wstrb == 0)) begin
                         wb_gpr <= op == LOAD && load_gpr;
                     end
+                    mac_addr_capture <= op == MAC && !mac_second && !(fp_mem && fp_pair && !fp_second);
                     stage <= fp_mem && fp_pair && !fp_second ? stage_code(FP_SECOND) :
                              op == MAC ? stage_code(MAC_READ) : byte_access && data_wstrb == 0 ? stage_code(BYTE_MODIFY) : access_commit_stage;
                 end
