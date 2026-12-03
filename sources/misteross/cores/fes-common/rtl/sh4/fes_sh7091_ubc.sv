@@ -167,14 +167,10 @@ module fes_sh7091_ubc (
             end
             if (|reported)
                 matched <= (write_control ? {wdata[14], wdata[15]} : matched) | set_flag;
-            if (!sequence_enable || (write_control && !wdata[3]))
-                sequence_armed <= 0;
-            else if (|reported) begin
-                if (set_flag[1])
-                    sequence_armed <= 0;
-                else if (reported[0])
-                    sequence_armed <= 1;
-            end
+            // While disarmed, A establishes the sequence. Once armed, B
+            // clears it even when A also matches on the same observation.
+            sequence_armed <= sequence_enable && (!write_control || wdata[3]) &&
+                              (sequence_armed ? !reported[1] : reported[0]);
         end
     end
 endmodule
