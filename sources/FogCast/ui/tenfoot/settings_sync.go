@@ -161,14 +161,18 @@ func (a *App) patchSettingsWithScanLocked(patch hostclient.LibrarySettingsPatch,
 	gen := a.settingsGen
 	seq := a.settingsPatchSeq
 	prevScanGen := a.settingsScan.Generation
+	var scanSeq uint64
+	if patch.Libraries != nil && scanAfter {
+		scanSeq = a.nextSettingsScanSeqLocked()
+	}
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go a.commitLibrarySettings(ctx, gen, seq, patch, scanAfter, prevScanGen)
+	go a.commitLibrarySettings(ctx, gen, seq, patch, scanAfter, prevScanGen, scanSeq)
 }
 
-func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch, scanAfter bool, prevScanGen int64) {
+func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch, scanAfter bool, prevScanGen int64, scanSeq uint64) {
 	settings, err := a.client.PatchLibrarySettings(ctx, patch)
 	var refreshed *hostclient.LibrarySettings
 	var refreshedScan *hostclient.LibraryScanStatus
@@ -198,14 +202,15 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 				a.refreshSettingsDraftsFromAppliedLocked(prev, seq)
 			}
 		}
-		if refreshedScan != nil && !a.settingsScanInFlight && shouldApplySettingsScan(a.settingsScan, *refreshedScan) {
+		if refreshedScan != nil && !a.settingsScanInFlight {
 			wasRunning := a.settingsScan.Running
-			a.settingsScan = *refreshedScan
-			if refreshedScan.Running {
-				a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-			} else if wasRunning && a.settingsScanQueued {
-				a.settingsScanQueued = false
-				a.startSettingsScanLocked()
+			if a.applySettingsScanLocked(scanSeq, *refreshedScan) {
+				if refreshedScan.Running {
+					a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+				} else if wasRunning && a.settingsScanQueued {
+					a.settingsScanQueued = false
+					a.startSettingsScanLocked()
+				}
 			}
 		}
 		if resumePending {
@@ -223,6 +228,7 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 		a.revertSettingsPatchDraftsLocked(patch)
 		return
 	}
+	deferredToScan := false
 	if seq > a.settingsAppliedSeq {
 		prev := a.hostSettings
 		a.settingsAppliedSeq = seq
@@ -251,10 +257,15 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 			a.refreshSettingsDraftsFromAppliedLocked(prev, seq)
 		}
 		if scanAfter {
+			if resumePending {
+				a.settingsPendingResumeSeq = 0
+				a.settingsPendingScanResume = true
+				deferredToScan = true
+			}
 			a.consumePatchScanOrStartLocked(prevScanGen)
 		}
 	}
-	if resumePending {
+	if resumePending && !deferredToScan {
 		a.settingsPendingResumeSeq = 0
 		if a.room != nil && !a.settingsOpen {
 			a.room.Resume()

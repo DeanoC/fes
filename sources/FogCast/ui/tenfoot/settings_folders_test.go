@@ -1076,3 +1076,219 @@ func TestSettingsFoldersRefetchesPersistedRootsAfterPatchScanError(t *testing.T)
 		t.Fatalf("final persisted libraries = %v, want 3 roots (zx81, spectrum, c64)", finalLibs)
 	}
 }
+
+func TestSettingsFoldersAcceptsRestartedHostLowerGeneration(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+			},
+		},
+		scan: hostclient.LibraryScanStatus{
+			Generation: 5,
+			Running:    true,
+			Roots: []hostclient.LibraryScanRoot{
+				{System: "spectrum", State: "scanning", Checked: 4},
+			},
+		},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
+	app.grid.SetCount(1)
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && !s.Settings.Loading && s.Settings.LibraryCount == 1
+	})
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "rescan-folders" && r.Value == "Scanning…" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Simulate host restart resetting its process-local scan generation from 5 to 0.
+	fh.mu.Lock()
+	fh.scan = hostclient.LibraryScanStatus{Generation: 0, Running: false}
+	fh.nextScan = &hostclient.LibraryScanStatus{
+		Generation: 1,
+		Running:    true,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "scanning", Checked: 3},
+		},
+	}
+	fh.mu.Unlock()
+
+	now = time.Now().Add(settingsScanPollInterval + 50*time.Millisecond)
+	app.Tick(now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "rescan-folders" && r.Value == "Scan now" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Explicit Rescan POST must accept the restarted host's lower generation (1 < previous 5).
+	focusSettingsRow(t, app, "rescan-folders", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		for _, r := range s.Settings.Rows {
+			if r.ID == "rescan-folders" && r.Value == "Scanning…" {
+				return true
+			}
+		}
+		return false
+	})
+
+	app.mu.Lock()
+	gen := app.settingsScan.Generation
+	running := app.settingsScan.Running
+	app.mu.Unlock()
+	if gen != 1 || !running {
+		t.Fatalf("app.settingsScan = {Gen:%d Running:%v}, want Gen:1 Running:true", gen, running)
+	}
+
+	fh.mu.Lock()
+	fh.scan = hostclient.LibraryScanStatus{
+		Generation: 1,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Checked: 21, Games: 21},
+		},
+	}
+	fh.mu.Unlock()
+
+	now = time.Now().Add(settingsScanPollInterval + 50*time.Millisecond)
+	app.Tick(now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		var spectrumOK, rescanOK bool
+		for _, r := range s.Settings.Rows {
+			if r.ID == "family-folder:spectrum" && strings.Contains(r.Value, "21 games") {
+				spectrumOK = true
+			}
+			if r.ID == "rescan-folders" && r.Value == "Scan now" {
+				rescanOK = true
+			}
+		}
+		return spectrumOK && rescanOK
+	})
+}
+
+func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "spec-1", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+			},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
+	}
+	patchStarted := make(chan struct{})
+	releasePatch := make(chan struct{})
+	scanStarted := make(chan struct{})
+	releaseScan := make(chan struct{})
+	var getsMu sync.Mutex
+	settingsGets := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodGet:
+			getsMu.Lock()
+			settingsGets++
+			getsMu.Unlock()
+		case r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch:
+			close(patchStarted)
+			<-releasePatch
+			// Unchanged path: fh.scan stays at Generation 1 so client must fall back to POST /scan.
+		case r.URL.Path == "/api/v1/library/scan" && r.Method == http.MethodPost:
+			close(scanStarted)
+			<-releaseScan
+			fh.mu.Lock()
+			fh.scan = hostclient.LibraryScanStatus{
+				Generation: 2,
+				Running:    false,
+				Roots: []hostclient.LibraryScanRoot{
+					{System: "spectrum", State: "done", Checked: 23, Games: 23},
+				},
+			}
+			fh.mu.Unlock()
+		}
+		fh.handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	dir := t.TempDir()
+	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRooms(true)
+	app.SetHomeRoom(installedCoresHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.SetFirstRun(true)
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+
+	waitRoom(t, app, "example.welcome")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-controllers")
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "Folders loaded", func(s Snapshot) bool {
+		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "/media/fat/games/Spectrum")
+	})
+
+	app.HandleCommand(CmdRight, time.Now())
+	waitFor(t, app, "Choose folders focused", func(s Snapshot) bool {
+		return s.Room.Destination.LauncherAction == "games_folders"
+	})
+	app.HandleCommand(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && s.Settings.Title == "Games folders" && !s.Settings.Loading
+	})
+
+	focusSettingsRow(t, app, "family-folder:spectrum", time.Now())
+	app.HandleCommand(CmdSelect, time.Now())
+	if !app.OSKOpen() {
+		t.Fatal("expected OSK to open for family-folder:spectrum")
+	}
+	app.ConfirmSearch(time.Now())
+	<-patchStarted
+
+	// Closing Settings during PATCH must defer room resume through the fallback POST /scan.
+	getsMu.Lock()
+	getsBeforeBack := settingsGets
+	getsMu.Unlock()
+	app.HandleCommand(CmdBack, time.Now())
+	close(releasePatch)
+	<-scanStarted
+
+	for i := 0; i < 5; i++ {
+		app.Tick(time.Now())
+		time.Sleep(5 * time.Millisecond)
+	}
+	getsMu.Lock()
+	getsWhileScanning := settingsGets
+	getsMu.Unlock()
+	if getsWhileScanning != getsBeforeBack {
+		t.Fatalf("setup-folders resumed before fallback scan POST completed: %d -> %d", getsBeforeBack, getsWhileScanning)
+	}
+
+	close(releaseScan)
+	waitFor(t, app, "setup-folders shows fallback scan results", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" &&
+			roomTextHas(s, "Scan results") && roomTextHas(s, "23 games")
+	})
+}

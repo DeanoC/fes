@@ -278,6 +278,8 @@ type App struct {
 	settingsPendingScanResume bool
 	settingsSuggestions     []hostclient.LibraryFolderSuggestion
 	settingsScan            hostclient.LibraryScanStatus
+	settingsScanReqSeq      uint64
+	settingsScanAppliedSeq  uint64
 	settingsScanInFlight    bool
 	settingsScanQueued      bool
 	settingsScanPollAt      time.Time
