@@ -292,33 +292,86 @@ chmod 700 "$BUNDLE_DIR"
 
 KEY_PATH="$BUNDLE_DIR/gcp-burst-waker.json"
 ROTATE_KEY="${ROTATE_KEY:-0}"
+FREE_KEY_SLOT="${FREE_KEY_SLOT:-0}"
 EXISTING_KEYS=$(gcloud iam service-accounts keys list \
   --iam-account="$SA_EMAIL" --project="$PROJECT_ID" \
-  --managed-by=user --format='value(name)' 2>/dev/null || true)
+  --managed-by=user --sort-by=validAfterTime \
+  --format='value(name)')
+EXISTING_KEY_IDS=()
+while IFS= read -r key_name; do
+  [ -n "$key_name" ] || continue
+  EXISTING_KEY_IDS+=("${key_name##*/}")
+done <<< "$EXISTING_KEYS"
 
 REUSE_KEY=0
-if [ "$ROTATE_KEY" != "1" ] && [ -s "$KEY_PATH" ]; then
+if [ "$ROTATE_KEY" != "1" ] && [ -s "$KEY_PATH" ] && [ "${#EXISTING_KEY_IDS[@]}" -gt 0 ]; then
   LOCAL_KEY_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("private_key_id",""))' "$KEY_PATH" 2>/dev/null || true)
-  if [ -n "$LOCAL_KEY_ID" ] && printf '%s\n' "$EXISTING_KEYS" | grep -q "/keys/${LOCAL_KEY_ID}$"; then
+  if [ -n "$LOCAL_KEY_ID" ] && printf '%s\n' "${EXISTING_KEY_IDS[@]}" | grep -Fxq "$LOCAL_KEY_ID"; then
     REUSE_KEY=1
     echo "==> Reusing existing active service-account key ($LOCAL_KEY_ID); set ROTATE_KEY=1 to rotate."
   fi
 fi
 
 if [ "$REUSE_KEY" -eq 0 ]; then
-  if [ -n "$EXISTING_KEYS" ]; then
-    echo "==> Rotating prior user-managed key(s) on $SA_EMAIL..."
-    while IFS= read -r key_name; do
-      [ -n "$key_name" ] || continue
-      key_id="${key_name##*/}"
-      gcloud iam service-accounts keys delete "$key_id" \
-        --iam-account="$SA_EMAIL" --project="$PROJECT_ID" --quiet
-    done <<< "$EXISTING_KEYS"
+  PRIOR_KEY_IDS=()
+  if [ "${#EXISTING_KEY_IDS[@]}" -gt 0 ]; then
+    PRIOR_KEY_IDS=("${EXISTING_KEY_IDS[@]}")
   fi
-  rm -f "$KEY_PATH"
-  echo "==> Generating service-account key..."
-  gcloud iam service-accounts keys create "$KEY_PATH" \
-    --iam-account="$SA_EMAIL" --project="$PROJECT_ID"
+
+  if [ "${#PRIOR_KEY_IDS[@]}" -ge 10 ]; then
+    if [ "$FREE_KEY_SLOT" != "1" ]; then
+      echo "ERROR: $SA_EMAIL already has ${#PRIOR_KEY_IDS[@]} user-managed keys (GCP limit is 10)." >&2
+      echo "Refusing to revoke active keys before creating a replacement." >&2
+      echo "Delete an unused key manually, or re-run with FREE_KEY_SLOT=1 to delete only the single oldest key (${PRIOR_KEY_IDS[0]}) to free a slot:" >&2
+      echo "  gcloud iam service-accounts keys list --iam-account=$SA_EMAIL --project=$PROJECT_ID --managed-by=user" >&2
+      exit 1
+    fi
+    OLDEST_KEY_ID="${PRIOR_KEY_IDS[0]}"
+    echo "==> Service account at 10-key limit; freeing one slot by deleting oldest key ($OLDEST_KEY_ID)..."
+    gcloud iam service-accounts keys delete "$OLDEST_KEY_ID" \
+      --iam-account="$SA_EMAIL" --project="$PROJECT_ID" --quiet
+    PRIOR_KEY_IDS=("${PRIOR_KEY_IDS[@]:1}")
+  fi
+
+  NEW_KEY_PATH="$BUNDLE_DIR/gcp-burst-waker.json.new"
+  rm -f "$NEW_KEY_PATH"
+  echo "==> Generating replacement service-account key..."
+  if ! (umask 077 && gcloud iam service-accounts keys create "$NEW_KEY_PATH" \
+    --iam-account="$SA_EMAIL" --project="$PROJECT_ID"); then
+    rm -f "$NEW_KEY_PATH"
+    exit 1
+  fi
+  chmod 600 "$NEW_KEY_PATH"
+
+  NEW_KEY_ID=$(python3 - "$NEW_KEY_PATH" "$SA_EMAIL" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    data = json.load(f)
+key_id = data.get("private_key_id", "")
+priv = data.get("private_key", "")
+email = data.get("client_email", "")
+if not key_id or "BEGIN PRIVATE KEY" not in priv or email != sys.argv[2]:
+    sys.exit(1)
+print(key_id)
+PY
+  ) || {
+    echo "ERROR: Generated service-account key failed validation; keeping existing keys intact." >&2
+    rm -f "$NEW_KEY_PATH"
+    exit 1
+  }
+
+  mv -f "$NEW_KEY_PATH" "$KEY_PATH"
+
+  if [ "${#PRIOR_KEY_IDS[@]}" -gt 0 ]; then
+    echo "==> Revoking prior user-managed key(s) on $SA_EMAIL..."
+    for key_id in "${PRIOR_KEY_IDS[@]}"; do
+      [ -n "$key_id" ] && [ "$key_id" != "$NEW_KEY_ID" ] || continue
+      if ! gcloud iam service-accounts keys delete "$key_id" \
+        --iam-account="$SA_EMAIL" --project="$PROJECT_ID" --quiet; then
+        echo "WARNING: Failed to revoke prior key $key_id; delete it manually." >&2
+      fi
+    done
+  fi
 fi
 chmod 600 "$KEY_PATH"
 
