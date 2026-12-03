@@ -60,7 +60,9 @@ SOURCES = {
 }
 GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': '2c2a0cf5a024d1282bd446cdcf86692c9649ebaa004dca6d2a6f81edd516e264',
-    'dreamcast/fes_de25_dreamcast_system.sv': '4ed0bfecb9064f62024dbcf49f76fe61053fbd7775a25bae0da4eb06881e6cdc',
+    # Channel 0 has a local AICA request. The other G2 inputs and every
+    # reviewed clock, reset and mailbox path are unchanged.
+    'dreamcast/fes_de25_dreamcast_system.sv': '3995ecdb22e17b3f9abb76ed234a71dafed1c049d87a1083b904a5db84b5b9a7',
 }
 
 LIVE_VIDEO_WRAPPERS = {
