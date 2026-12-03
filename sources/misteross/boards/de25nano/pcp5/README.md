@@ -113,6 +113,8 @@ Revision `b873b67a3a` separates x87 operand size from store exceptions and remov
 
 Revision `db470da143` registers the bounded x87 memory operand before its segment-limit check. At 61.438 MHz the seed-2 fit used 42,556.6 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−4.075 ns** setup and **+0.001 ns** hold, with one failed timing row and nine unreviewed Design Assistant rules. The 35-level setup path passes from the U/V PC through the ITLB and x87 store dispatch into the integer stop and next-PC logic. The restricted Fmax estimate was **49.14 MHz**. The same revision booted FreeCOM and echoed typed input. [Routed receipt and raw report hashes](measurements/boot-db470da1-bringup-seed2.json)
 
+Revision `1bf985b228` tests the signed integer conversion range before selecting the x87 store width. At 61.438 MHz the seed-2 fit used 42,641.8 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−4.089 ns** setup and **+0.001 ns** hold, with one failed timing row and eleven unreviewed Design Assistant rules. The ten worst setup paths now end at the same x87 arithmetic operand register. The worst passes through the ITLB, x87 format selection and operand normalization across 36 logic levels. The restricted Fmax estimate was **49.10 MHz**. The same revision booted FreeCOM and echoed typed input. [Routed receipt and raw report hashes](measurements/boot-1bf985b2-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
