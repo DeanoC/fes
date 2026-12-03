@@ -1179,6 +1179,15 @@ module fes_sh4 #(
         // stalls. Only translated ordinary operands replace the virtual
         // address. Cache-array and store-queue operations still consume it.
         if (in_stage(stage, EXECUTE)) begin
+            // Only retirement consumes these candidates. A fault or UBC
+            // trap stops retirement, and a retried execution captures again.
+            next_pc <= in_slot ? delay_target : control && taken && !delayed ? target : pc_plus_two;
+            start_slot <= control && delayed;
+            if (control && delayed)
+                delay_target <= taken ? target : pc_plus_four;
+            wb_pr <= write_pr;
+            link_value <= pc_plus_four;
+
             {data_addr, data_addr_lane} <= effective_addr;
             data_index <= effective_addr[13:2];
             data_va25 <= effective_addr[25];
@@ -1196,11 +1205,17 @@ module fes_sh4 #(
 
         // In RAM mode, entry bit 7 separates the cache and RAM halves.
         // Prepare the index in translation, before the cache can use it.
-        if (in_stage(stage, DATA_TRANSLATE))
+        if (in_stage(stage, DATA_TRANSLATE)) begin
             dc_index <= cache_array ? data_index :
                         {oc_index_mode ? data_va25 : data_index[13],
                          oc_ram_mode && oc_enable ? operand_ram : data_index[12], data_index[11:2]};
-        else if (in_stage(stage, FP_SECOND))
+            data_cacheable <= oc_enable && op != TAS && data_addr[31:29] != 3'b101 &&
+                              data_addr[31:29] != 3'b111;
+            data_copyback <= data_addr[31:29] == 3'b100 ? p1_copyback : !direct_write_through;
+        end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response) begin
+            data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
+            data_copyback <= !mmu_write_through;
+        end else if (in_stage(stage, FP_SECOND))
             dc_index[2] <= 1'b1;
 
         // A live request holds its address through DATA_WAIT. Capture its
@@ -1468,15 +1483,9 @@ module fes_sh4 #(
                     stage <= stage_code(EXECUTE);
                 end
                 in_stage(stage, EXECUTE): if (!ubc_wait) begin
-                    next_pc <= in_slot ? delay_target : control && taken && !delayed ? target : pc_plus_two;
-                    start_slot <= control && delayed;
-                    if (control && delayed)
-                        delay_target <= taken ? target : pc_plus_four;
                     wb_gpr <= write_gpr || (op == LDC && control_reg == CR_BANK);
                     wb_t <= write_t;
                     wb_t_value <= next_t;
-                    wb_pr <= write_pr;
-                    link_value <= pc_plus_four;
                     wb_base <= (op == STORE && pre) || (op == LOAD && post) || op == MAC;
                     mac_second <= 1'b0;
                     fp_second <= 1'b0;
@@ -1623,9 +1632,6 @@ module fes_sh4 #(
                         sq_line_addr <= {qacr[data_addr[5]], data_addr[25:5]};
                         stage <= stage_code(SQ_ACCESS);
                     end else begin
-                        data_cacheable <= oc_enable && op != TAS && data_addr[31:29] != 3'b101 &&
-                                          data_addr[31:29] != 3'b111;
-                        data_copyback <= data_addr[31:29] == 3'b100 ? p1_copyback : !direct_write_through;
                         stage <= stage_code(DATA_REQ);
                     end
                 end
@@ -1653,8 +1659,6 @@ module fes_sh4 #(
                         area7_virtual_addr <= data_addr;
                         stage <= stage_code(DATA_TRANSLATE);
                     end else begin
-                        data_cacheable <= oc_enable && op != TAS && mmu_cacheable;
-                        data_copyback <= !mmu_write_through;
                         stage <= stage_code(DATA_REQ);
                     end
                 end
