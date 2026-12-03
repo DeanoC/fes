@@ -46,6 +46,7 @@ module fes_sh4_fp_arithmetic (
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
     logic mac_product_sign, mac_product_first;
+    logic mac_sig_upper_greater, mac_sig_upper_equal, mac_sig_lower_ge;
     logic signed [12:0] mac_exponent, mac_delta;
     logic [55:0] mac_significand, addend_significand;
     logic [12:0] mac_distance;
@@ -121,7 +122,8 @@ module fes_sh4_fp_arithmetic (
     assign b_sign = (input_wide ? b_bits[63] : b_bits[31]) ^ subtract;
     assign addend_significand = {1'b1, addend[22:0], 32'b0};
     assign mac_product_sign = a_sign ^ b_sign;
-    assign mac_product_first = mac_delta > 0 || (mac_delta == 0 && mac_significand >= addend_significand);
+    assign mac_product_first = mac_delta > 0 || (mac_delta == 0 &&
+                               (mac_sig_upper_greater || (mac_sig_upper_equal && mac_sig_lower_ge)));
     assign integer_magnitude = a_bits[31] ? -a_bits[31:0] : a_bits[31:0];
     assign single_exponent = $signed({2'b0, a_exponent}) - 13'sd896;
     assign compare_equal = compare_a_sign == compare_b_sign && compare_a == compare_b;
@@ -322,6 +324,13 @@ module fes_sh4_fp_arithmetic (
                 mac_exponent <= normalized_product_exponent;
                 mac_significand <= product_significand;
                 mac_delta <= normalized_product_exponent - $signed({5'b0, addend[30:23]});
+                // The addend has no bits below its 24-bit significand, so
+                // an equal prefix favors the product regardless of its tail.
+                // Compare both slices here to keep carry propagation out of
+                // the following exponent and significand selection.
+                mac_sig_upper_greater <= product_significand[55:44] > addend_significand[55:44];
+                mac_sig_upper_equal <= product_significand[55:44] == addend_significand[55:44];
+                mac_sig_lower_ge <= product_significand[43:32] >= addend_significand[43:32];
                 state <= MAC_ORDER;
             end
             MAC_ORDER: begin
