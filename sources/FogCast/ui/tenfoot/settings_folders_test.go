@@ -195,22 +195,38 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 		return false
 	})
 
-	// Rescan all folders explicitly.
+	// Rescan all folders explicitly and let it settle before configuring PC / XT.
 	fh.mu.Lock()
 	startsBefore := fh.scanStarts
+	fh.nextScan = &hostclient.LibraryScanStatus{
+		Generation: 2,
+		Running:    false,
+		Roots: []hostclient.LibraryScanRoot{
+			{System: "spectrum", State: "done", Checked: 60, Games: 18, Unrecognised: 3},
+		},
+	}
 	fh.mu.Unlock()
 	focusSettingsRow(t, app, "rescan-folders", now)
 	app.HandleCommand(CmdSelect, now)
-	waitFor(t, app, "rescan-folders start", func(s Snapshot) bool {
+	waitSnapshot(t, app, func(s Snapshot) bool {
 		fh.mu.Lock()
-		defer fh.mu.Unlock()
-		return fh.scanStarts > startsBefore
+		started := fh.scanStarts > startsBefore
+		fh.mu.Unlock()
+		if !started {
+			return false
+		}
+		for _, r := range s.Settings.Rows {
+			if r.ID == "rescan-folders" && r.Value == "Scan now" {
+				return true
+			}
+		}
+		return false
 	})
 
 	// Configure PC / XT manually via OSK, including an offline root scan result.
 	fh.mu.Lock()
 	fh.nextScan = &hostclient.LibraryScanStatus{
-		Generation: 2,
+		Generation: 3,
 		Running:    false,
 		Roots: []hostclient.LibraryScanRoot{
 			{System: "pcxt", State: "offline", Offline: true, Reason: "drive disconnected"},
