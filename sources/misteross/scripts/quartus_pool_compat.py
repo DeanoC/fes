@@ -149,7 +149,11 @@ def _open_inode_users(stream) -> set[int]:
         fd_dir = process / "fd"
         try:
             descriptors = list(fd_dir.iterdir())
-        except (FileNotFoundError, ProcessLookupError):
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            # A non-dumpable process (ssh-agent) keeps /proc/<pid>/fd owned
+            # by root even when the process itself is this user. Its
+            # descriptors are not a Quartus slot, and this user cannot see
+            # them. A normal checkout is dumpable, so its fds stay visible.
             continue
         except OSError as error:
             raise quartus_tools.QuartusLeaseError(
@@ -159,8 +163,13 @@ def _open_inode_users(stream) -> set[int]:
                 descriptor = int(descriptor_path.name)
                 if pid == os.getpid() and descriptor == stream.fileno():
                     continue
+                # stat follows the descriptor to the open file. A same-user
+                # process can hold an fd we cannot stat (a privileged stdin,
+                # a pts). That fd is not this slot: the slot is a file we
+                # just locked and can stat. Skipping it keeps the install
+                # from aborting on an unrelated descriptor.
                 opened = descriptor_path.stat()
-            except (FileNotFoundError, ProcessLookupError, ValueError):
+            except (FileNotFoundError, ProcessLookupError, PermissionError, ValueError):
                 continue
             except OSError as error:
                 raise quartus_tools.QuartusLeaseError(
