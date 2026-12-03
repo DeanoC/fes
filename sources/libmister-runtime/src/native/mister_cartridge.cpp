@@ -165,7 +165,7 @@ void MisterCartridgeDriver::BeginSession()
 {
 	StopDisc();
 	std::lock_guard<std::mutex> lock(mutex_);
-	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
+	identified_ = quiesce_safe_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
 	disc_error_ = {};
 }
 
@@ -199,7 +199,7 @@ Error MisterCartridgeDriver::Status(bool reset, std::uint64_t deadline, std::uin
 CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	identified_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
+	identified_ = quiesce_safe_ = cartridge_loaded_ = transfer_failed_ = backup_mounted_ = pce_external_sdram_ = false;
 	Error error = spi_.SynchronizeCore(deadline);
 	std::vector<std::uint16_t> request(11), response;
 	request[0] = 0x14;
@@ -209,7 +209,7 @@ CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::
 	if (response.size() != request.size() || !std::equal(name.begin(), name.end(),
 		response.begin() + 1, [](unsigned char ch, std::uint16_t word) { return std::toupper(ch) == std::toupper(word & 255); }))
 		return {{ErrorCode::core_mismatch, "unexpected MiSTer configuration string"}, true, {}};
-	identified_ = true;
+	quiesce_safe_ = true;
 	// The standard TGFX16 build selects DDR3 when MiSTer advertises no SDRAM.
 	if (cartridge_ == MisterCartridge::pce || cartridge_ == MisterCartridge::gba)
 		error = spi_.Exchange(kUserIoTarget, {0x31, 0}, nullptr, deadline);
@@ -219,7 +219,7 @@ CoreDriverResult MisterCartridgeDriver::Identify(const CoreDriverContext&, std::
 	// PLL settings and enables scaler output. Audio powers up attenuated.
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x01, 0}, nullptr, deadline);
 	if (error.ok()) error = spi_.Exchange(kUserIoTarget, {0x26, 0}, nullptr, deadline);
-	if (!error.ok()) identified_ = false;
+	identified_ = error.ok();
 	return {error, true, CoreName(), true};
 }
 
@@ -229,7 +229,7 @@ CoreDriverResult MisterCartridgeDriver::Quiesce(const CoreDriverContext&, std::u
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (cartridge_loaded_) ObserveVideo(spi_, CoreName(), "stop", deadline);
 	cartridge_loaded_ = false;
-	if (!identified_) return {Unidentified(), false, {}};
+	if (!quiesce_safe_) return {Unidentified(), false, {}};
 	return {Status(true, deadline), true, {}};
 }
 
