@@ -363,6 +363,52 @@ func (s *Store) Read(ctx context.Context, packageID string) (Inspection, []byte,
 	return s.readOpened(ctx, root, packageID)
 }
 
+// Remove deletes one immutable content-addressed archive from the store and
+// clears its cached verification entry.
+func (s *Store) Remove(ctx context.Context, packageID string) error {
+	if ctx == nil {
+		return errors.New("core package: missing remove context")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !hex64RE.MatchString(packageID) {
+		return ErrInvalidPackageID
+	}
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, err := s.open()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	name := packageID + ".fcore"
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrPackageNotFound
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm() != 0o400 {
+		return errors.New("core package: installed archive must be an immutable regular file")
+	}
+	if err := root.Remove(name); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrPackageNotFound
+		}
+		return fmt.Errorf("core package: remove archive: %w", err)
+	}
+	if err := syncRoot(root); err != nil {
+		return err
+	}
+	s.verifyMu.Lock()
+	delete(s.verified, packageID)
+	s.verifyMu.Unlock()
+	return nil
+}
+
 func (s *Store) open() (*os.Root, error) {
 	info, err := os.Lstat(s.root)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() || !os.SameFile(s.rootInfo, info) {

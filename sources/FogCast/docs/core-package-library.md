@@ -27,39 +27,32 @@ Transport is never inferred from a core ID or descriptive system field.
 Beyond that guarantee, larger media and new roles need additional support; this is not a retail-media
 compatibility claim. Original catalog Pong and standalone FES Pong remain separate.
 
-## Browser management
+## Tenfoot and API management
 
-Open **Manage FPGA library** on the normal host browser listener. Import a
-sealed `.fcore` archive, select an installed version, and check its target
-compatibility. Installed inventory is not proof of compatibility; an offline
-or busy target remains unknown. Creating a title and replacing its package
-still require the existing host's authoritative compatibility checks.
+Use **Manage FPGA library** under Tenfoot (**Settings → Systems**) or the
+operator CLI (`fogcast`) / HTTP `/api/v1/*` endpoints. Import a sealed `.fcore`
+archive, select an installed version, and check its target compatibility.
+Installed inventory is not proof of compatibility; an offline or busy target
+remains unknown. Creating a title and replacing its package still require the
+existing host's authoritative compatibility checks.
 
-For a media-backed title, upload a ROM/media file explicitly. The panel shows
-its immutable digest and size beside the selected package's declared capacity.
-The host's 32 MiB import policy is separate from the core's supported media
-size. No file extension, core name or successful upload proves a ROM will run.
-This panel uploads and selects media; it does not add a media inventory browser.
+For a media-backed title, select or upload a ROM/media file explicitly via
+Tenfoot's pickers or the CLI/API. The host's 32 MiB import policy is separate
+from the core's supported media size. No file extension, core name or successful
+upload proves a ROM will run.
 
 Create a title with the selected package and optional media, or select an
-existing title to change its package or select/clear its media. These operations
-affect the next launch, not the running session. A conflicting selection must
-be refreshed and explicitly selected again; the browser never retries mutations
-automatically.
-
-Requests, including response reads, have a two-minute browser deadline. A
-timeout releases the panel controls but does not prove that an upload or
-selection was rejected: refresh to confirm the outcome before another explicit
-attempt.
+existing title to change its package or select/clear its media. These
+operations affect the next launch, not the running session. A conflicting
+selection must be refreshed and explicitly selected again; mutations never retry
+silently with stale `expected_package_id` or `expected_media_id` values.
 
 The title appears in the ordinary **FPGA cores** catalog. The Kit's existing
 catalog refresh (normally every 30 seconds while connected and not busy)
-discovers it, and its normal launch/Stop controls use the same
-host session API. The management panel does not launch or stop a core, expose
-target credentials, or add management routes to the paired Kit listener.
-Shipping this panel requires a host software update once; subsequent compatible
-package/media changes require neither a host rebuild/restart nor a kit-image
-rewrite. New runtime capabilities remain a separate software change.
+discovers it, and its normal launch/Stop controls use the same host session
+API. Library management endpoints do not launch or stop a core, expose target
+credentials, or add management routes to the paired Kit listener. New runtime
+capabilities remain a separate software change.
 
 ## Operator commands
 
@@ -503,10 +496,10 @@ or still on [bundled firmware](../../../docs/bundled-firmware.md), using the
 media ID as the compare-and-swap value. Other mismatched selections remain
 stale and block launch. A firmware-role title with no saved selection gets the
 current bundled image for its core, ROM ID and size, when the host has one.
-That default is recalculated after a bundle update; explicit selections stay
+that default is recalculated after a bundle update; explicit selections stay
 unchanged. Import alone does not select content. These endpoints
-use the existing host API and catalog; the browser management panel continues
-to manage ordinary media separately.
+use the existing host API and catalog, alongside Tenfoot's library controls for
+managing ordinary media separately.
 
 Library responses expose `rom_required`, `rom_ready`, `rom_id`, `rom_role`,
 `rom_source_size`, and `rom_media_id`. Missing, damaged, or contract-mismatched
@@ -523,8 +516,8 @@ These startup endpoints wait for a separate media upload and
 would leave the linked cartridge in reset. The host reports such combinations
 as not ready and rejects launch before contacting the target. Selecting a
 firmware-role ROM through the API or tenfoot picker refreshes the same
-`firmware_ready` field. The browser launch control requires `rom_ready`
-whenever `rom_required` is true.
+`firmware_ready` field; launch requires `rom_ready` whenever `rom_required` is
+true.
 
 The host sends a canonical `rom-link.json` source envelope containing the exact
 sealed package, selected ROM binary and optional selected expansion. It does
@@ -695,9 +688,9 @@ A different existing selection returns a conflict; explicit editing is required.
 Entry creation and named ROM saving are separate durable writes, so a failed
 later save may leave a Missing entry. It must not be treated as Ready.
 
-The browser retains catalog rows in memory when its source becomes unavailable,
-for browsing only; install and setup are disabled. This is not durable offline
-storage and does not enable offline launch. Core references include the publication `source_id`, `library_source_id` and
+Clients (including Tenfoot) keep catalog availability grounded in live source reads;
+when a source becomes unavailable, install and setup are disabled rather than serving
+stale offline state. Core references include the publication `source_id`, `library_source_id` and
 `core_id`/`package_id`. Created game references use the library id as `source_id`
 with `game_id`; the response also retains `publication_source_id`. Requests stay with the serving
 source and never switch the active coordinator or select an executor. This local
@@ -780,9 +773,8 @@ curl -X POST -H 'Content-Type: application/json' \
 ```
 
 `GET /api/v1/library/atari-st-disks` lists those layouts and their byte sizes.
-The browser FPGA library exposes the same action and binds immediately when a
-title is selected. Tenfoot makes blank disks on the Atari ST disk shelf
-instead, below.
+Tenfoot creates blank disks directly on the Atari ST disk shelf instead,
+below.
 GEMDOS writes then follow the durable drive-A path below; the stored base image
 is not overwritten.
 
@@ -938,6 +930,34 @@ before idle retirement or retain the machine and its binding in recovery.
 
 Current validation is host software and RTL simulation; hardware evidence is
 recorded separately.
+
+## PC Engine CD BIN/CUE and CHD
+
+On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine
+programming profile. Point a FogCast library at the disc directory and
+configure your own 256 KiB Japanese System Card:
+
+```toml
+[[libraries]]
+id = "pce-discs"
+system = "pcecd"
+root = "/path/to/PC Engine CD"
+
+[firmware]
+pce_cd_system_card = "/path/to/syscard3.pce"
+```
+
+Tenfoot lists a CUE or a standalone version 5 CD CHD as the game. Keep a
+CUE's BIN files alongside it or in subdirectories under the sheet. For CHD,
+install `chdman` and `prlimit` on the Linux FogCast host and expose both
+commands on the service's PATH. Debian provides them in `mame-tools` and
+`util-linux`. CHD preparation uses temporary host storage for the decoded
+disc, so allow up to 900 MiB of space per disc being prepared.
+Play stages the disc on the kit and boots the
+System Card. Press Run at its prompt. The adapter supports raw 2352-byte
+Mode 1 data tracks and stereo CD audio tracks, in one or several BIN files.
+Full-size discs use the kit's FESDATA3 storage and can take longer to launch
+than cartridges.
 
 ## Disk sets
 

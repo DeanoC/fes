@@ -337,6 +337,86 @@ func TestBootAndActivationAllowCoreLibraryVerificationBeforeHealthy(t *testing.T
 	}
 }
 
+// Issue #1469: after an image rollback is confirmed, the supervisor queues a
+// refresh of the selection so the agent reopens the now-bound durable library.
+// On Kit A that cold library verification held the agent's listener for about
+// a minute, so the refresh missed the former 60-second startup budget twice
+// (candidate, then its one recovery) and left the kit fenced with the selected
+// group healthy. This replays that timeline through the reconcile path.
+func TestPostRollbackReconcileWithDurableLibraryIsAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+		blocked  bool
+	}{
+		{name: "former 60s budget reproduces the fence", deadline: time.Minute, blocked: true},
+		{name: "current budget accepts the refresh", blocked: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := OpenRepository(filepath.Join(t.TempDir(), "state"), testFactoryID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { r.Close() })
+			now := time.Unix(100, 0)
+			startAt, firstHealthyAt := time.Time{}, time.Time{}
+			// The trial boot already runs the selection without durable storage.
+			control := &slowAgentStartControl{
+				fakeControl:    &fakeControl{fail: map[string]bool{}, active: testFactoryID},
+				now:            &now,
+				startAt:        &startAt,
+				firstHealthyAt: &firstHealthyAt,
+				// Kit A: restart at 00:01:41, storage bound at 00:01:46, the
+				// first attempt was still not ready when stopped at 00:02:48.
+				verifyDelay: 62 * time.Second,
+			}
+			admission := &fakeAdmission{}
+			refresh := Request{ID: strings.Repeat("c", 64), Candidate: testFactoryID, Requester: "host1"}
+			e := &Engine{
+				Repository:                 r,
+				Controller:                 control,
+				Admission:                  admission,
+				Deadline:                   tc.deadline,
+				TrialStorageRefreshRequest: refresh.ID,
+				Now:                        func() time.Time { return now },
+				Wait: func(ctx context.Context, d time.Duration) error {
+					now = now.Add(d)
+					return ctx.Err()
+				},
+			}
+			if err := Queue(r, refresh); err != nil {
+				t.Fatal(err)
+			}
+			runErr := e.Run(context.Background())
+			state, err := r.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.blocked {
+				if runErr == nil || !strings.Contains(runErr.Error(), "recovery failed") || state.Pending == nil || state.Pending.Phase != "blocked" || admission.releases != 0 {
+					t.Fatalf("former budget did not reproduce #1469: err=%v state=%+v releases=%d", runErr, state.Pending, admission.releases)
+				}
+				return
+			}
+			if runErr != nil {
+				t.Fatalf("post-rollback refresh failed: %v", runErr)
+			}
+			if state.Pending != nil || state.Unreleased != nil || state.Selected != testFactoryID || admission.releases != 1 {
+				t.Fatalf("refresh left the kit fenced: pending=%+v unreleased=%+v selected=%s releases=%d", state.Pending, state.Unreleased, state.Selected, admission.releases)
+			}
+			if receipt := state.Receipts[refresh.ID]; receipt.Result != "accepted" {
+				t.Fatalf("refresh receipt = %+v, want accepted without spending recovery", receipt)
+			}
+			if control.starts != 1 || e.TrialStorageRefreshRequest != "" {
+				t.Fatalf("starts=%d refresh=%q, want one start and a consumed refresh", control.starts, e.TrialStorageRefreshRequest)
+			}
+			if now.Sub(firstHealthyAt) < 10*time.Second {
+				t.Fatalf("readiness was not stable for 10 seconds: first health=%s return=%s", firstHealthyAt, now)
+			}
+		})
+	}
+}
+
 func TestQueuePersistenceAndCAS(t *testing.T) {
 	r, _, _, _ := setup(t)
 	if err := Queue(r, req()); err != nil {
@@ -1104,5 +1184,103 @@ func TestBootHoldsBackDE25ScanoutCohortInBothDirections(t *testing.T) {
 				t.Fatalf("active=%s state=%+v before=%+v held=%s reason=%s err=%v", fake.active, after, before, engine.HeldBack, engine.HeldBackReason, err)
 			}
 		})
+	}
+}
+
+type blockingAdmission struct {
+	*fakeAdmission
+	blockedReq    Request
+	blockedReason string
+	blocks        int
+	failBlocks    int
+}
+
+func (b *blockingAdmission) Block(_ context.Context, r Request, reason string) error {
+	b.blocks++
+	b.blockedReq = r
+	b.blockedReason = reason
+	if b.failBlocks > 0 {
+		b.failBlocks--
+		return ErrBusy
+	}
+	return nil
+}
+
+func TestExhaustedRecoveryBlocksMaintenanceReservation(t *testing.T) {
+	r, e, c, a := setup(t)
+	ba := &blockingAdmission{fakeAdmission: a, failBlocks: 1}
+	e.Admission = ba
+	c.fail[testCandidateID] = true
+	c.fail[testFactoryID] = true
+	request := req()
+	if err := Queue(r, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected recovery failure")
+	}
+	if ba.blocks != 1 || ba.blockedReq != request || !strings.Contains(ba.blockedReason, "recovery failed") {
+		t.Fatalf("first Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+	// A transient /block failure is retried on the next Run tick for the blocked op.
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected blocked operation error")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("retry Block calls=%d, want 2", ba.blocks)
+	}
+	// Once /block succeeds, subsequent ticks do not repeat it.
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("expected blocked operation error")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("post-success Block calls=%d, want 2", ba.blocks)
+	}
+}
+
+func TestBootInterruptedRecoveryBlocksMaintenanceAcrossRestart(t *testing.T) {
+	r, e, c, a := setup(t)
+	request := req()
+	if err := Queue(r, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Update(func(s *State) error { s.Pending.Phase = "recovering"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	ba := &blockingAdmission{fakeAdmission: a, failBlocks: 1}
+	e.Admission = ba
+	boot := Request{ID: strings.Repeat("b", 64), Candidate: testFactoryID, Requester: "kit-software-supervisor"}
+	if err := e.Boot(context.Background(), boot); err == nil || err.Error() != "software recovery exhausted; operator intervention required" {
+		t.Fatalf("interrupted recovery boot error = %v", err)
+	}
+	state, err := r.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Pending == nil || state.Pending.Phase != "blocked" || state.Pending.Reason != "recovery interrupted by reboot" {
+		t.Fatalf("interrupted recovery state = %+v", state.Pending)
+	}
+	if ba.blocks != 1 || ba.blockedReq != request || ba.blockedReason != state.Pending.Reason {
+		t.Fatalf("initial Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+
+	// A supervisor restart clears the in-memory success cache. Boot must retry
+	// /block for the already-blocked operation before returning to startup.
+	restarted := &Engine{Repository: r, Controller: c, Admission: ba}
+	if err := restarted.Boot(context.Background(), boot); err == nil || err.Error() != "software recovery exhausted; operator intervention required" {
+		t.Fatalf("blocked recovery restart error = %v", err)
+	}
+	if ba.blocks != 2 || ba.blockedReq != request || ba.blockedReason != state.Pending.Reason {
+		t.Fatalf("restart Block calls=%d req=%+v reason=%q", ba.blocks, ba.blockedReq, ba.blockedReason)
+	}
+	if err := restarted.Boot(context.Background(), boot); err == nil {
+		t.Fatal("blocked recovery boot unexpectedly succeeded")
+	}
+	if ba.blocks != 2 {
+		t.Fatalf("successful Block repeated on same supervisor: calls=%d", ba.blocks)
+	}
+	if c.starts != 0 {
+		t.Fatalf("blocked recovery started software %d times", c.starts)
 	}
 }

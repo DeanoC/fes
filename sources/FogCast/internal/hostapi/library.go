@@ -20,6 +20,10 @@ type libraryQueryService interface {
 	Platforms(context.Context) ([]catalog.PlatformInfo, error)
 }
 
+type libraryWindowService interface {
+	QueryWindow(context.Context, catalog.WindowQuery) (catalog.WindowPage, error)
+}
+
 type shelfNoticeService interface {
 	LocalShelfNotice(context.Context) string
 }
@@ -38,6 +42,64 @@ type attractService interface {
 	AttractIdleSeconds() int
 }
 
+func writeCatalogQueryError(w http.ResponseWriter, err error) {
+	if errors.Is(err, catalog.ErrInvalidQuery) {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "catalog query is invalid")
+		return
+	}
+	var apiErr *protocol.APIError
+	if errors.As(err, &apiErr) {
+		writeSessionError(w, err)
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
+}
+
+func enrichGameResults(ctx context.Context, service Service, query catalog.Query, rawGames []catalog.Game) ([]gameResult, error) {
+	games := make([]gameResult, 0, len(rawGames))
+	ids := make([]string, 0, len(rawGames))
+	for _, game := range rawGames {
+		ids = append(ids, game.ID)
+		games = append(games, publicGame(game))
+	}
+	states := map[string]libraryuser.State{}
+	if users, ok := service.(favoriteService); ok {
+		states, _ = users.LibraryStates(ctx, ids)
+	}
+	membership := map[string][]string{}
+	if collections, ok := service.(collectionService); ok {
+		membership, _ = collections.CollectionIDsByGame(ctx, ids)
+	}
+	presence, romKnown := romCachePresence(ctx, service)
+	for index, game := range games {
+		if state, ok := states[game.ID]; ok {
+			applyUserState(&games[index], state)
+		}
+		if owned, ok := membership[game.ID]; ok {
+			games[index].Collections = owned
+		}
+		if covers, ok := service.(coverService); ok {
+			games[index].Cover = covers.CoverHandle(ctx, game.ID)
+		}
+		games[index] = enrichLaunchable(ctx, service, games[index])
+		if index < len(rawGames) {
+			applyROMCached(&games[index], rawGames[index], presence, romKnown)
+		}
+	}
+	if err := enrichCompositions(ctx, service, games); err != nil {
+		return nil, err
+	}
+	applyMeshReadiness(ctx, service, games)
+	if query.CoreEntryKind != "" {
+		if err := attachFilteredCoreIdentities(ctx, service, games); err != nil {
+			return nil, err
+		}
+	} else {
+		attachCoreIdentities(ctx, service, games)
+	}
+	return games, nil
+}
+
 func handleGamesList(w http.ResponseWriter, r *http.Request, service Service) {
 	query, err := parseGameQuery(r)
 	if err != nil {
@@ -51,67 +113,131 @@ func handleGamesList(w http.ResponseWriter, r *http.Request, service Service) {
 		page, err = fallbackGamePage(r.Context(), service, query)
 	}
 	if err != nil {
-		if errors.Is(err, catalog.ErrInvalidQuery) {
-			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "catalog query is invalid")
-			return
-		}
-		var apiErr *protocol.APIError
-		if errors.As(err, &apiErr) {
-			writeSessionError(w, err)
-			return
-		}
+		writeCatalogQueryError(w, err)
+		return
+	}
+	enriched, err := enrichGameResults(r.Context(), service, query, page.Games)
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
 		return
 	}
-	result := gamesResult{Games: make([]gameResult, 0, len(page.Games)), NextCursor: page.NextCursor, CoreEntryKind: query.CoreEntryKind}
-	ids := make([]string, 0, len(page.Games))
-	for _, game := range page.Games {
-		ids = append(ids, game.ID)
-		result.Games = append(result.Games, publicGame(game))
-	}
-	states := map[string]libraryuser.State{}
-	if users, ok := service.(favoriteService); ok {
-		states, _ = users.LibraryStates(r.Context(), ids)
-	}
-	membership := map[string][]string{}
-	if collections, ok := service.(collectionService); ok {
-		membership, _ = collections.CollectionIDsByGame(r.Context(), ids)
-	}
-	presence, romKnown := romCachePresence(r.Context(), service)
-	for index, game := range result.Games {
-		if state, ok := states[game.ID]; ok {
-			applyUserState(&result.Games[index], state)
-		}
-		if owned, ok := membership[game.ID]; ok {
-			result.Games[index].Collections = owned
-		}
-		if covers, ok := service.(coverService); ok {
-			result.Games[index].Cover = covers.CoverHandle(r.Context(), game.ID)
-		}
-		result.Games[index] = enrichLaunchable(r.Context(), service, result.Games[index])
-		if index < len(page.Games) {
-			applyROMCached(&result.Games[index], page.Games[index], presence, romKnown)
-		}
-	}
-	if err := enrichCompositions(r.Context(), service, result.Games); err != nil {
-		writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
-		return
-	}
-	applyMeshReadiness(r.Context(), service, result.Games)
-	if query.CoreEntryKind != "" {
-		if err := attachFilteredCoreIdentities(r.Context(), service, result.Games); err != nil {
-			writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
-			return
-		}
-	} else {
-		attachCoreIdentities(r.Context(), service, result.Games)
-	}
+	result := gamesResult{Games: enriched, NextCursor: page.NextCursor, CoreEntryKind: query.CoreEntryKind}
 	if shelfNoticeApplies(query) {
 		if notice, ok := service.(shelfNoticeService); ok {
 			result.Notice = notice.LocalShelfNotice(r.Context())
 		}
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) {
+	query, err := parseGameQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "catalog query is invalid")
+		return
+	}
+	values := r.URL.Query()
+	offset := 0
+	if raw := strings.TrimSpace(values.Get("offset")); raw != "" {
+		offset, err = strconv.Atoi(raw)
+		if err != nil || offset < 0 {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "catalog offset is invalid")
+			return
+		}
+	}
+	if queryFlag(values.Get("has_save")) {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "has_save filter is unsupported")
+		return
+	}
+	if query.Collection == "" {
+		if queryFlag(values.Get("favorites_only")) {
+			query.Collection = "favorites"
+		} else if queryFlag(values.Get("played_only")) {
+			query.Collection = "played"
+		}
+	}
+	wq := catalog.WindowQuery{
+		Query:  query,
+		Offset: offset,
+		Letter: strings.TrimSpace(values.Get("letter")),
+	}
+	var page catalog.WindowPage
+	if windower, ok := service.(libraryWindowService); ok {
+		page, err = windower.QueryWindow(r.Context(), wq)
+	} else {
+		page, err = fallbackGameWindow(r.Context(), service, wq)
+	}
+	if err != nil {
+		writeCatalogQueryError(w, err)
+		return
+	}
+	enriched, err := enrichGameResults(r.Context(), service, query, page.Games)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
+		return
+	}
+	if page.LetterOffsets == nil {
+		page.LetterOffsets = map[string]int{}
+	}
+	writeJSON(w, http.StatusOK, gameWindowResult{
+		Games:         enriched,
+		Total:         page.Total,
+		Offset:        page.Offset,
+		LetterOffsets: page.LetterOffsets,
+	})
+}
+
+func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQuery) (catalog.WindowPage, error) {
+	page, err := fallbackGamePage(ctx, service, catalog.Query{
+		Text:           wq.Text,
+		Platform:       wq.Platform,
+		CoreIDs:        wq.CoreIDs,
+		Region:         wq.Region,
+		Genre:          wq.Genre,
+		Year:           wq.Year,
+		Availability:   wq.Availability,
+		HidePrerelease: wq.HidePrerelease,
+		HideHacks:      wq.HideHacks,
+	})
+	if err != nil {
+		return catalog.WindowPage{}, err
+	}
+	letterOffsets := make(map[string]int, 27)
+	for i, g := range page.Games {
+		b := catalog.LetterBucket(g.Title)
+		if _, ok := letterOffsets[b]; !ok {
+			letterOffsets[b] = i
+		}
+	}
+	offset := wq.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	if wq.Letter != "" {
+		if idx, ok := letterOffsets[catalog.LetterBucket(wq.Letter)]; ok {
+			offset = idx
+		} else {
+			offset = 0
+		}
+	}
+	limit := wq.Limit
+	if limit <= 0 {
+		limit = catalog.DefaultWindowLimit
+	}
+	total := len(page.Games)
+	if offset >= total {
+		return catalog.WindowPage{Games: []catalog.Game{}, Total: total, Offset: offset, LetterOffsets: letterOffsets}, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return catalog.WindowPage{
+		Games:         page.Games[offset:end],
+		Total:         total,
+		Offset:        offset,
+		LetterOffsets: letterOffsets,
+	}, nil
 }
 
 func shelfNoticeApplies(query catalog.Query) bool {

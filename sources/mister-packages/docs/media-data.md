@@ -231,3 +231,7 @@ The record uses magic `FESSNRM1` and layout `mister.snes.sram` 1.0.
 The MiSTer NES trial uses magic `FESNERM1` and layout `mister.nes.sram` 1.0
 for the complete 8 KiB MMC1 battery NVRAM, bound to the core, library game
 and immutable ROM digest.
+
+The PC Engine HuCard trial uses magic `FESPCBR1` and layout
+`mister.pce.bram` 1.0 for the internal 2 KiB backup memory. A record binds
+the core, library game ID and ROM digest. Memory Base 128 is disabled.

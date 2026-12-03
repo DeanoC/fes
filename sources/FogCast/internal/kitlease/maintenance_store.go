@@ -25,11 +25,41 @@ type maintenanceRecord struct {
 
 type maintenanceStore struct{ path, lockPath, bootID string }
 
+type expectedMaintenance struct {
+	request    ClaimRequest
+	credential string
+}
+
+func (e *expectedMaintenance) matches(r *maintenanceRecord, bootID string) bool {
+	if e == nil || r == nil {
+		return false
+	}
+	return r.State == "ready" &&
+		r.BootID == bootID &&
+		r.OperationID == e.request.RequestID &&
+		r.Owner == e.request.Owner &&
+		r.Purpose == e.request.Purpose &&
+		matchesCredential(e.credential, r.StartToken)
+}
+
 // WithMaintenanceFile enables target-side reservations. /run storage survives
 // agent replacement but is cleared by boot; BootID rejects copied stale records.
 // Loading happens inside startup reconciliation, before any claim is admitted.
 func WithMaintenanceFile(path, lockPath, bootID string) Option {
 	return func(m *Manager) { m.maintenanceStore = &maintenanceStore{path, lockPath, bootID} }
+}
+
+// WithExpectedMaintenance identifies a planned agent replacement started by the
+// software supervisor for the exact active maintenance operation. When the
+// on-disk marker is ready for this boot and matches the operation identity and
+// start credential, startup reconciliation keeps the lease in maintenance
+// rather than fencing it to recovery-required while activation finishes.
+func WithExpectedMaintenance(request ClaimRequest, credential string) Option {
+	return func(m *Manager) {
+		if valid(request) && hexIdentity(request.RequestID, len(request.RequestID)) && hexIdentity(credential, 64) {
+			m.expectedMaintenance = &expectedMaintenance{request: request, credential: credential}
+		}
+	}
 }
 
 func validBootID(s string) bool {
@@ -124,19 +154,29 @@ func (s *maintenanceStore) read() (*maintenanceRecord, error) {
 
 // reconcileStartup fences the on-disk reservation before cleanup begins. The
 // executor cannot observe ready between reading the marker and fencing it.
-func (s *maintenanceStore) reconcileStartup(ctx context.Context) (*maintenanceRecord, error) {
+// For a planned replacement matching an active ready reservation on this boot,
+// the marker moves to preparing until startup cleanup confirms idle; any other
+// surviving reservation is fenced to blocked.
+func (s *maintenanceStore) reconcileStartup(ctx context.Context, expected *expectedMaintenance) (*maintenanceRecord, bool, error) {
 	var r *maintenanceRecord
+	planned := false
 	err := s.locked(ctx, func() error {
 		var err error
 		r, err = s.read()
 		if err != nil || r == nil || r.State == "completed" {
 			return err
 		}
+		if expected.matches(r, s.bootID) {
+			planned = true
+			r.State = "preparing"
+			r.Reason = ""
+			return s.write(*r)
+		}
 		r.State = "blocked"
 		r.Reason = "agent restarted during maintenance; explicit finish required"
 		return s.write(*r)
 	})
-	return r, err
+	return r, planned, err
 }
 
 // save compares the previous generation under the lock. A late old process

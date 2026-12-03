@@ -524,5 +524,6 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		SessionDisplayRequired: a.needsSessionDisplayLocked(),
 		StorePath:              a.roomStorePathLocked(pack.ID),
 		Local:                  a.localCores,
+		Catalog:                a.catalogSvc,
 	})
 }

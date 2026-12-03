@@ -31,6 +31,18 @@ class Fixtures(unittest.TestCase):
         nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
         self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
 
+    def test_zx80_o_layout(self):
+        data = conf.zx80_o("FES TAPE OK")
+        vars_, e_line = struct.unpack_from("<HH", data, 0x08)
+        self.assertEqual(0x4000 + len(data), e_line)
+        self.assertEqual(vars_ + 1, e_line)
+        self.assertEqual(data[-1], 0x80)
+        self.assertEqual(struct.unpack_from("<H", data, 0x04)[0], e_line, "P_PTR is the edit line")
+        program = data[0x28:vars_ - 0x4000]
+        self.assertEqual(program, b"\x00\x01\xfe" + conf.zx81_text("FES TAPE OK") + b"\x76")
+        self.assertEqual(data[0], 0xFF, "no report pending")
+        self.assertEqual(struct.unpack_from("<H", data, 0x02)[0], 0xFFFE, "a command, not a running line")
+
     def test_zx81_text_rejects_unmapped(self):
         with self.assertRaises(ValueError):
             conf.zx81_text("OK!")
@@ -355,6 +367,9 @@ class Spec(unittest.TestCase):
         # What each sealed DE25 package declares (fes.media/mouse/audio only).
         declared = {
             "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.ts1000": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.ts1500": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.zx80": [audio, "fes.media.zx81-tape"],
             "fes.spectrum": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot"],
             "fes.spectrum128": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot",
                                 "fes.media.spectrum-snapshot-128"],
@@ -379,6 +394,31 @@ class Spec(unittest.TestCase):
                                                      spec[core].get("not_applicable")),
                              pending.get(core, []), core)
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
+        self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
+        # The Timex models run the ZX81's steps, SAVE round trip included.
+        self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
+        self.assertIs(spec["fes.ts1500"], spec["fes.zx81"])
+        # The ZX80 has no tape write or SAVE listing; its only API read gets
+        # the entry's current cassette so selecting it remains retryable.
+        zx80_api = [step["api"] for step in spec["fes.zx80"]["steps"] if "api" in step]
+        self.assertEqual(zx80_api, ["/api/v1/library/core-entries/{game}"])
+        self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(step.get("expect", {}))
+                             for step in spec["fes.zx80"]["steps"]))
+        # Live change-tape takes only a ZX81 .p: a ZX80 .o is the entry's
+        # cassette, selected before launch as the tenfoot shelf does.
+        zx80 = [step.get("cli", step.get("media", [""]))[0] for step in spec["fes.zx80"]["steps"]]
+        self.assertNotIn("change-tape", zx80)
+        self.assertIn("core-media-select", zx80)
+
+    def test_same_as_names_one_core_with_its_own_steps(self):
+        steps = [{"name": "a", "keys": ["p"]}]
+        spec = conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}}))
+        self.assertEqual(spec["cores"]["fes.y"]["steps"], steps)
+        for cores in ({"fes.y": {"same_as": "fes.missing"}},
+                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "steps": steps}},
+                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}, "fes.z": {"same_as": "fes.y"}}):
+            with self.subTest(cores=cores), self.assertRaisesRegex(ValueError, "same_as"):
+                conf.load_spec(self.write(cores))
 
     def test_api_step_shape(self):
         for step in ({"name": "a", "api": "http://x/api/v1/session"},
@@ -672,6 +712,32 @@ class Run(unittest.TestCase):
             report = self.run_steps(steps, FakeHost(), [])
         self.assertFalse(report["checks"]["made"]["ok"])
         self.assertIn("no such image", report["checks"]["made"]["detail"])
+
+    def test_zx80_tape_selection_is_idempotent(self):
+        spec = conf.load_spec()["cores"]["fes.zx80"]["steps"]
+        named = {step.get("name"): step for step in spec if step.get("name")}
+        steps = [named[name] for name in ("session_game", "tape_imported",
+                                          "tape_selection_read", "tape_selected")]
+        tape_id = "a" * 64
+        for entry, expected in (({}, "none"), ({"media_id": tape_id}, tape_id)):
+            with self.subTest(current_media=entry):
+                host = FakeHost()
+                host.replies = {"status": {"game_id": "g1"},
+                                "core-media-install": {"media_id": tape_id}}
+                reads = []
+
+                def req(path):
+                    reads.append(path)
+                    return dict(entry)
+
+                host.req = req
+                with mock.patch.dict(conf.FIXTURES,
+                                     {"zx80-fes-tape-ok.o": lambda: b"ZX80 tape fixture"}):
+                    report = self.run_steps(steps, host, [], package_id="pkg")
+                self.assertEqual(report["verdict"], "PASS", report)
+                self.assertEqual(reads, ["/api/v1/library/core-entries/g1"])
+                self.assertIn(("core-media-select", "g1", "pkg", expected, tape_id, "cassette"),
+                              host.calls)
 
     def test_fesbeep_com_plays_the_tone_then_exits(self):
         com = conf.fesbeep_com()

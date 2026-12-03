@@ -47,7 +47,7 @@ LOCK_SHA256 = {
     "fes.spectrum-plus3": "1f8c80da8c24be4dd30d61fa9769471b3e1e2d3cc7e7c237d440513e388a52df",
     "fes.pentagon": "1f8c80da8c24be4dd30d61fa9769471b3e1e2d3cc7e7c237d440513e388a52df",
     "fes.riscv": "392b03cc8c0cc6d8eeb457938be7f88302d272eb99044216c5ec5e677044b2df",
-    "fes.ramtest": "38951e28df82545ab5f226e275c74a7f9bb985f8fb39d8da154d88df9432fb00",
+    "fes.ramtest": "ebba12449dbf2caa784b82f6e55e8962d79204df70a74830d9a549354a2870e8",
     "fes.atari-st": "9f357c3fba257028c7ab703a8177778bd2609e63b14fad6b5c8b358f912a2189",
 }
 # Source-derived hashes of the complete CLI option-name sets from nextpnr's
@@ -56,6 +56,7 @@ SOURCE_OPTION_SET_SHA256 = {
     96: "e23f3850fe127f9694053f5d0c8700fff655ec1b9e3504cb3f9da779d0446432",
     105: "45926822f5e796342c3b60958db24c586273432fe6f07b9c319b4031745d784d",
     107: "05aa13ab70d4fa57a517b2df56f2aa45ac1d1de6a1a7f3e53dc1ba6080982e77",
+    134: "cc26b79b1a31383666436d97d98358fb027c8376ddd98f83c994f89e9f933f89",
 }
 SOURCE_OPTION_SETS = {
     len(option_names): option_names
@@ -69,6 +70,7 @@ FLAGS_SHA256 = {
     56: "6d60ed8e921f893f4fc3db7faf7c71473e493c99fee7f503c6f96cc38fd20c3f",
     65: "38d02f4b8db3804837214ed9227bbac0b2b92f4687a3bb31a9d88d48d30ba5e6",
     67: "1a6b1280f5a3303b8ac0447b56e9af53d606633ec29ae9c4004ca700bf9d82b2",
+    94: "f41b404f5bdb3aa86ec61c4012b8508ef6685c069f31ebd9e0b968bc263fa5a8",
 }
 ZX81_FLAGS_SHA256 = "0d8e2411d19f74c2af22177bb9c5836ab7cb0e7713e5931f0eca7b0b11914d7e"
 ZX81_FAMILY = {"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"}
@@ -82,6 +84,37 @@ ADDED_0A253257 = {
 }
 ADDED_BEC82E36 = {
     "phase_related_harmonic_clocks", "mistral_ff_reset_reference",
+}
+# nextpnr 4087c767's additions, from the add_options() declarations in
+# mistral/main.cc (DeanoC/nextpnr #301-#340).
+ADDED_4087C767 = {
+    "mistral_clock_edge_ranges",
+    "mistral_ff_core_reference",
+    "mistral_gpio_core_reference",
+    "mistral_lut_core_reference",
+    "mistral_lut_route_min_reference",
+    "mistral_routed_delay_ranges",
+    "post_route_final_lut_pins",
+    "post_route_lut_branch_plan",
+    "post_route_lut_input_nets",
+    "post_route_lut_moves",
+    "post_route_lut_pairs",
+    "post_route_net_trials",
+    "post_route_private_lut_pins",
+    "post_route_sole_lut_pins",
+    "post_route_static_ff_lut_pins",
+    "routed_placement_candidates",
+    "routed_placement_check_plan",
+    "routed_placement_group_moves",
+    "routed_placement_plan",
+    "routed_placement_preserve_branches",
+    "routed_placement_preserve_routes",
+    "routed_placement_propose",
+    "routed_placement_record",
+    "routed_placement_record_calibration",
+    "routed_placement_retarget_luts",
+    "routed_placement_routes",
+    "routed_placement_trials",
 }
 NO_PYTHON_GUI_OPTIONS = {
     "gui", "gui_no_aa", "on_failure", "post_route", "pre_pack", "pre_place",
@@ -113,7 +146,7 @@ GOLDENS = {
     "fes.spectrum-plus3": ("09c8a0e75e87113ac9cfd5a05071d62431ce8427b4d7b95c38897d5e95305c29", "df1e8572d39b1baa8febcd96bee550765c2d5451b27baea60682e52a5d87f21d"),
     "fes.pentagon": ("09c8a0e75e87113ac9cfd5a05071d62431ce8427b4d7b95c38897d5e95305c29", "df1e8572d39b1baa8febcd96bee550765c2d5451b27baea60682e52a5d87f21d"),
     "fes.riscv": ("c7be1fd18e5fea4deb93dc7247e759409c802db3073e11659ac591ddb68b589b", "213407fd4fd731c94a022df86b5460388dd691a54d5f7cb390cd2e5c0e80126a"),
-    "fes.ramtest": ("ede6474bf85ce45e0631d4edb375bc37ab9c1161aae0a265f3c5c34920947781", "ded346bda6c66889e7f08e994eb82964871784b747cbc24159782b25406da42e"),
+    "fes.ramtest": ("62b947223d9e20cb1af3487195fc7a6f48857bffe8db866c8f380a79526b05fb", "d8f137bf8876df73c2f88cc42f82f5f65219537ec8b413ff2178d3580d01b3da"),
     "fes.atari-st": ("024942708300607968eb887324d48912d50c96634fe7ea0cd1a74d16776dbfd0", "31597590be7e868a81521a62ceaa190e7af72dfffc106b9c5898646ea56e040a"),
 }
 
@@ -142,7 +175,7 @@ ARGV_MATRIX_GOLDENS = {
     "fes.spectrum-plus3": "e3836e041f0ebefcf4eeff1c8969849321ce5f9ada1ed30e499cc2064febe060",
     "fes.pentagon": "e3836e041f0ebefcf4eeff1c8969849321ce5f9ada1ed30e499cc2064febe060",
     "fes.riscv": "177f0476e55e89727fd172de68e2a08b4c684e2a0c99184e4330acfaa4efa85c",
-    "fes.ramtest": "159f755b9a023c72346c869160555cb102132b77c7ca714bd0b52980be3d4079",
+    "fes.ramtest": "8a235db200c3473b4952b729fef5e314dc556992ea1a9c42914893c6e3c3c9cc",
     "fes.atari-st": "36c86eaedd189ac95d79f18c08cd140d6def21d83613e863d6dae20567ab6d84",
 }
 
@@ -291,23 +324,27 @@ class PnrRecipeTests(unittest.TestCase):
                     pnr_recipe._registry()
 
     def test_source_option_sets_select_exact_schemas_and_shared_defaults(self):
-        self.assertEqual(set(SOURCE_OPTION_SETS), {96, 105, 107})
-        self.assertEqual(set(SCHEMAS_BY_OPTION_COUNT), {96, 105, 107})
+        self.assertEqual(set(SOURCE_OPTION_SETS), {96, 105, 107, 134})
+        self.assertEqual(set(SCHEMAS_BY_OPTION_COUNT), {96, 105, 107, 134})
         for count, option_names in SOURCE_OPTION_SETS.items():
             digest = hashlib.sha256(json.dumps(
                 sorted(option_names), separators=(",", ":")).encode()).hexdigest()
             self.assertEqual(digest, SOURCE_OPTION_SET_SHA256[count])
         old = SCHEMAS_BY_OPTION_COUNT[96]
         new = SCHEMAS_BY_OPTION_COUNT[105]
-        newest = SCHEMAS_BY_OPTION_COUNT[107]
+        newer = SCHEMAS_BY_OPTION_COUNT[107]
+        newest = SCHEMAS_BY_OPTION_COUNT[134]
         self.assertEqual(set(new) - set(old), ADDED_0A253257)
-        self.assertEqual(set(newest) - set(new), ADDED_BEC82E36)
+        self.assertEqual(set(newer) - set(new), ADDED_BEC82E36)
+        self.assertEqual(set(newest) - set(newer), ADDED_4087C767)
         self.assertEqual({name: new[name] for name in old}, dict(old))
-        self.assertEqual({name: newest[name] for name in new}, dict(new))
+        self.assertEqual({name: newer[name] for name in new}, dict(new))
+        self.assertEqual({name: newest[name] for name in newer}, dict(newer))
         self.assertEqual(len(old), 56)
         self.assertEqual(len(new), 65)
-        self.assertEqual(len(newest), 67)
-        for schema in (old, new, newest):
+        self.assertEqual(len(newer), 67)
+        self.assertEqual(len(newest), 94)
+        for schema in (old, new, newer, newest):
             self.assertEqual(hashlib.sha256(json.dumps(
                 dict(schema), sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
                 FLAGS_SHA256[len(schema)])
@@ -318,6 +355,7 @@ class PnrRecipeTests(unittest.TestCase):
             96: "9128800fa6e77c4138088a7107a95376ba47ff15",
             105: "f485b5857affc377199af1b5bfcd63d31330b50b",
             107: "bec82e36d436acec7cbeb248725acfde72b8f220",
+            134: "4087c767998ff8631a0b7eb8079c090f04af4765",
         }
         for count, classified_options in SOURCE_OPTION_SETS.items():
             with self.subTest(option_count=count), tempfile.TemporaryDirectory() as directory, \
@@ -337,6 +375,7 @@ class PnrRecipeTests(unittest.TestCase):
             96: "9128800fa6e77c4138088a7107a95376ba47ff15",
             105: "f485b5857affc377199af1b5bfcd63d31330b50b",
             107: "bec82e36d436acec7cbeb248725acfde72b8f220",
+            134: "4087c767998ff8631a0b7eb8079c090f04af4765",
         }
         for count, classified_options in SOURCE_OPTION_SETS.items():
             mismatches = {

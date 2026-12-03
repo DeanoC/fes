@@ -7,6 +7,7 @@ import (
 
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/DeanoC/fes/platform/embedded/tamago/network"
 	"github.com/DeanoC/fes/platform/embedded/tamago/rtc"
 	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
 )
@@ -46,6 +47,20 @@ type ClockDiagnosticsSnapshot struct {
 	LastSyncUTC   string `json:"last_sync_utc,omitempty"`
 	LastSyncAgeMS int64  `json:"last_sync_age_ms,omitempty"`
 	LastStepMS    int64  `json:"last_step_ms,omitempty"`
+}
+
+// SNTPDiagnosticsSnapshot summarizes periodic SNTPv4 synchronization telemetry
+// from *network.SNTPSyncer.
+type SNTPDiagnosticsSnapshot struct {
+	Synced           bool   `json:"synced"`
+	SyncCount        uint64 `json:"sync_count"`
+	ErrorCount       uint64 `json:"error_count"`
+	DroppedCallbacks uint64 `json:"dropped_callbacks,omitempty"`
+	LastSyncUTC      string `json:"last_sync_utc,omitempty"`
+	LastServer       string `json:"last_server,omitempty"`
+	LastStratum      uint8  `json:"last_stratum,omitempty"`
+	LastRTTMS        int64  `json:"last_rtt_ms,omitempty"`
+	LastError        string `json:"last_error,omitempty"`
 }
 
 // IRQLineSnapshot summarizes one active, handled, or previously observed GICv3 INTID.
@@ -124,6 +139,29 @@ func clockDiagnostics(clk *rtc.Clock) *ClockDiagnosticsSnapshot {
 		snap.LastSyncUTC = st.LastSyncWall.UTC().Format(time.RFC3339Nano)
 		snap.LastSyncAgeMS = st.LastSyncAge.Milliseconds()
 		snap.LastStepMS = st.LastStep.Milliseconds()
+	}
+	return snap
+}
+
+func sntpDiagnostics(syncer *network.SNTPSyncer) *SNTPDiagnosticsSnapshot {
+	if syncer == nil {
+		return nil
+	}
+	st := syncer.Status()
+	snap := &SNTPDiagnosticsSnapshot{
+		Synced:           st.Synced,
+		SyncCount:        st.SyncCount,
+		ErrorCount:       st.ErrorCount,
+		DroppedCallbacks: st.DroppedCallbacks,
+	}
+	if !st.LastSync.IsZero() {
+		snap.LastSyncUTC = st.LastSync.UTC().Format(time.RFC3339Nano)
+		snap.LastServer = st.LastResult.Server
+		snap.LastStratum = st.LastResult.Stratum
+		snap.LastRTTMS = st.LastResult.RTT.Milliseconds()
+	}
+	if st.LastErr != nil {
+		snap.LastError = st.LastErr.Error()
 	}
 	return snap
 }

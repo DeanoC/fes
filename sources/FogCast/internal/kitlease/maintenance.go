@@ -220,13 +220,17 @@ func (m *Manager) runMaintenanceCleanupLocked(finishing bool) {
 	}()
 }
 
-// A new process cannot infer whether a software transaction completed. Keep a
+// A new process cannot infer whether a software transaction completed unless
+// the supervisor started it for that exact active operation. Keep an unplanned
 // surviving reservation blocked after startup cleanup; its exact owner finishes
 // explicitly. A marker from a different boot can be retired only after idle.
-func (m *Manager) reconcileMaintenanceLocked(cleanupErr error) {
+func (m *Manager) reconcileMaintenanceLocked(cleanupErr error, planned bool) {
 	next := *m.maintenance
 	if next.BootID != m.maintenanceStore.bootID && cleanupErr == nil && !m.closed {
 		next.State = "completed"
+		next.Reason = ""
+	} else if planned && cleanupErr == nil && !m.closed {
+		next.State = "ready"
 		next.Reason = ""
 	} else {
 		next.State = "blocked"
@@ -247,6 +251,42 @@ func (m *Manager) reconcileMaintenanceLocked(cleanupErr error) {
 	} else {
 		m.maintenanceAdmissionLocked()
 	}
+}
+
+// BlockMaintenance explicitly fences an active maintenance reservation into
+// blocked/recovery-required when the owning supervisor exhausts recovery and
+// requires operator intervention.
+func (m *Manager) BlockMaintenance(token string, r contract.MaintenanceEndRequest, reason string) (contract.MaintenanceStatus, error) {
+	if !hexIdentity(r.ExpectedGeneration, 64) || !valid(ClaimRequest{RequestID: r.OperationID, Owner: "maintenance", Purpose: "block"}) || !hexIdentity(r.OperationID, len(r.OperationID)) {
+		return contract.MaintenanceStatus{}, ErrInvalid
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.maintenanceFault || m.maintenanceStore == nil {
+		return contract.MaintenanceStatus{}, ErrBlocked
+	}
+	record := m.maintenance
+	if record == nil || record.OperationID != r.OperationID || record.Generation != r.ExpectedGeneration || record.State == "completed" || !matchesCredential(token, record.Token) {
+		return contract.MaintenanceStatus{}, ErrLease
+	}
+	if m.status.State == "revoking" || record.State == "preparing" || record.State == "finishing" {
+		return record.MaintenanceStatus, ErrBusy
+	}
+	if record.State == "blocked" {
+		m.maintenanceAdmissionLocked()
+		return record.MaintenanceStatus, nil
+	}
+	if reason == "" {
+		reason = "software activation failed; explicit recovery required"
+	}
+	next := *record
+	next.State = "blocked"
+	next.Reason = reason
+	if err := m.persistMaintenanceLocked(next); err != nil {
+		return record.MaintenanceStatus, ErrBlocked
+	}
+	m.maintenanceAdmissionLocked()
+	return m.maintenance.MaintenanceStatus, nil
 }
 
 // ResumeMaintenance explicitly rechecks idle after a service restart or a

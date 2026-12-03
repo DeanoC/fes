@@ -108,6 +108,21 @@ func WithLibraryMedia(index *librarymedia.Index) ServiceOption {
 	return func(service *Service) { service.media = index }
 }
 
+// WithSuggestionRoots configures explicit search roots inspected by
+// SuggestLibraryFolders instead of inferring parents from configured libraries.
+func WithSuggestionRoots(roots ...string) ServiceOption {
+	return func(service *Service) {
+		cleaned := make([]string, 0, len(roots))
+		for _, root := range roots {
+			trimmed := strings.TrimSpace(root)
+			if trimmed != "" {
+				cleaned = append(cleaned, filepath.Clean(trimmed))
+			}
+		}
+		service.suggestionRoots = cleaned
+	}
+}
+
 type Service struct {
 	targetReset       func(string)
 	connectionMu      sync.Mutex
@@ -236,6 +251,12 @@ type Service struct {
 	scanMu                  sync.Mutex
 	scanWG                  sync.WaitGroup
 	closing                 bool
+	scanActive              bool
+	scanGeneration          int64
+	scanCancel              context.CancelFunc
+	scanStatusMu            sync.Mutex
+	scanStatus              LibraryScanStatus
+	suggestionRoots         []string
 	catalogCloseWait        time.Duration
 	activeExecution         string
 	boundKitTarget          string
@@ -265,6 +286,8 @@ type Service struct {
 	// bundledFirmware is the imported default firmware, by core and ROM.
 	bundledFirmwareMu sync.Mutex
 	bundledFirmware   []protocol.BundledFirmware
+	pceCDSystemCard   string
+	megaCDBIOS        string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
 	// kitHost is [core_packages] kit: this host drives only the kit's own
@@ -486,6 +509,8 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		folderWatchInterval:      config.FolderWatch.Interval,
 		folderWatchOff:           config.FolderWatch.Off,
 		kitHost:                  config.CorePackages.Kit,
+		pceCDSystemCard:          config.Firmware.PceCDSystemCard,
+		megaCDBIOS:               config.Firmware.MegaCDBIOS,
 		catalogAdmission:         make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {
@@ -530,7 +555,12 @@ func (s *Service) Close() error {
 		}
 		s.scanMu.Lock()
 		s.closing = true
+		cancelScan := s.scanCancel
+		s.scanCancel = nil
 		s.scanMu.Unlock()
+		if cancelScan != nil {
+			cancelScan()
+		}
 		var first error
 		if s.closeKitLeases != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

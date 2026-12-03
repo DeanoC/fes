@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sim_fes_pcxt as sim
+import verilator_config as lint
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,8 +19,8 @@ def main():
         'cores/fes-common/rtl/fes_computer_mailbox.v', sim.MEMORY_SOURCES[-1],
         'cores/fes-pcxt/sim/media_diag_top.sv', 'cores/fes-pcxt/sim/media_diag_tb.cpp')
     subprocess.run([os.environ.get('VERILATOR', 'verilator'), '--cc', '--exe', '--build', '-j', '4', '-Wall',
-        '--timescale-override', '1ns/1ps', str(ROOT / 'cores/fes-pcxt/sim/cpu.vlt'),
-        str(ROOT / 'cores/fes-pcxt/sim/chipset.vlt'), "-GWITH_FLOPPY=1'b1", "-GWITH_RUNTIME_MEDIA=1'b1",
+        '--timescale-override', '1ns/1ps', lint.config(os.environ.get('VERILATOR', 'verilator'), ROOT / 'cores/fes-pcxt/sim/cpu.vlt', build),
+        lint.config(os.environ.get('VERILATOR', 'verilator'), ROOT / 'cores/fes-pcxt/sim/chipset.vlt', build), "-GWITH_FLOPPY=1'b1", "-GWITH_RUNTIME_MEDIA=1'b1",
         '--top-module', 'media_diag_top', '--Mdir', str(build), '-I' + str(build),
         '-I' + str(ROOT / 'cores/fes-common/generated'),
         *('-I' + str(sim.vendor_dir(name)) for name in sim.CHIP_VENDORS),

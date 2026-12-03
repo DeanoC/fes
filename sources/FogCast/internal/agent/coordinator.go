@@ -106,6 +106,8 @@ func WithSessionDisplayIPC(launcherSocket, targetID string) CoordinatorOption {
 const defaultReadWaitTimeout = 2 * time.Second
 
 type Coordinator struct {
+	captureMu                sync.Mutex
+	capture                  *nativeCaptureSession
 	runtime                  Runtime
 	operationContext         context.Context
 	launchTimeout            time.Duration
@@ -279,6 +281,27 @@ func (c *Coordinator) Status() protocol.Status {
 
 type runtimeInputObserver interface {
 	ObserveRuntimeInput(context.Context) (*protocol.RuntimeInputIdentity, error)
+}
+
+type capabilitiesRuntime interface {
+	Capabilities(context.Context) (protocol.TargetCapabilities, *protocol.APIError)
+}
+
+// Capabilities queries the runtime's live board and contract capabilities under
+// a bounded read hold so concurrent core transitions cannot race it.
+func (c *Coordinator) Capabilities(ctx context.Context) (protocol.TargetCapabilities, *protocol.APIError) {
+	if !c.beginRead(ctx) {
+		if ctx != nil && ctx.Err() != nil {
+			return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "target status is unavailable"}
+		}
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeBusy, Message: "another launch or stop transition is running"}
+	}
+	defer c.endRead()
+	capRT, ok := c.runtime.(capabilitiesRuntime)
+	if !ok {
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "target capabilities are unavailable"}
+	}
+	return capRT.Capabilities(ctx)
 }
 
 // StatusWithRuntimeInput publishes the input identity only from a fresh,
@@ -610,8 +633,11 @@ func (c *Coordinator) stopLocked(parent context.Context) (protocol.Status, *prot
 	stopping.LastError = nil
 	c.set(stopping)
 	stopBudget := c.stopTimeout
-	if protocol.PersistentMediaBound(current.CorePackage) && stopBudget < 135*time.Second {
-		stopBudget = 135 * time.Second
+	if protocol.PersistentMediaBound(current.CorePackage) {
+		stopBudget = max(stopBudget, 135*time.Second)
+	} else if current.CorePackage != nil && current.CorePackage.ProgrammingProfile == protocol.MegaCDProfile {
+		// Stop reads the disc's internal backup RAM and then loads MENU.
+		stopBudget = max(stopBudget, 15*time.Second)
 	}
 	var observed string
 	var recovery string

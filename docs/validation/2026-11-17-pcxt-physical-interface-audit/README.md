@@ -101,7 +101,7 @@ fabric clock defects, or invent clocks/blanket exceptions to remove them.
 Historical [pad/board50 measurements](../../../sources/misteross/docs/validation/2026-10-22-pcxt-pad-pipeline/whole-board-pipeline.md)
 include conditional chip-pin and HPS feedback/OE studies. Their different
 profiles, routes, declared loads and assumed flight times do not qualify this
-100 MHz artifact. The [external SDRAM model](../../../sources/misteross/docs/architecture.md#sdram-external-timing-model)
+100 MHz artifact. The [external SDRAM model](../../../sources/misteross/docs/architecture/identity-and-lanes.md#sdram-external-timing-model)
 is useful methodology; its example board bounds cannot be adopted as measurements.
 
 ## Next bounded qualification slice

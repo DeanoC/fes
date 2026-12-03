@@ -66,7 +66,16 @@ class I486dxDeriveTest(unittest.TestCase):
         self.assertIn('    fes_i386_l1d l1d (\n', text)
         self.assertNotIn('fes_i386_l1i l1i', text)
         self.assertIn("d_out.ldfwd = 1'b0;", text)
-        self.assertEqual(len(record['changes']), len(dx.CPU_EDITS))
+        self.assertEqual(text.count(f'fes_i486dx_x87 #(.QUEUE_DEPTH({dx.QUEUE_DEPTH})) x87'), 1)
+        self.assertEqual(len(record['changes']), len(dx.CPU_EDITS) + 1)
+
+    def test_queue_depth_is_bound_for_each_benchmark(self):
+        source = (ROOT / dx.CPU_UPSTREAM).read_bytes()
+        for depth in (2, 4):
+            data, _ = dx.derive_cpu(source, rename=False, queue_depth=depth)
+            self.assertIn(f'fes_i486dx_x87 #(.QUEUE_DEPTH({depth})) x87'.encode(), data)
+        with self.assertRaisesRegex(ValueError, 'queue depth'):
+            dx.derive_cpu(source, queue_depth=3)
 
     def test_the_benches_form_keeps_the_upstream_name_and_every_other_edit(self):
         source = (ROOT / dx.CPU_UPSTREAM).read_bytes()
@@ -88,10 +97,10 @@ class I486dxDeriveTest(unittest.TestCase):
             self.assertEqual(re.findall(r'^module (\w+)', text, re.M), [name])
             self.assertIn(upstream, text)  # the header names its upstream
 
-    def test_the_source_list_replaces_only_the_cpu_and_l1i(self):
+    def test_the_source_list_replaces_only_the_cpu_l1i_and_x87(self):
         swapped = dx.cpu_sources(yosys_netlist.CPU_SOURCES, '/derived/fes_i486dx_cpu.sv')
         changed = {old: new for old, new in zip(yosys_netlist.CPU_SOURCES, swapped) if old != new}
-        self.assertEqual(set(changed), {dx.CPU_UPSTREAM, dx.I386 + 'fes_i386_l1i.sv'})
+        self.assertEqual(set(changed), {dx.CPU_UPSTREAM, dx.I386 + 'fes_i386_l1i.sv', dx.I386 + 'fes_i386_x87.sv'})
         self.assertEqual(changed[dx.CPU_UPSTREAM], '/derived/fes_i486dx_cpu.sv')
 
     def test_the_de10_cpu_closure_names_no_dx_file(self):
@@ -100,10 +109,16 @@ class I486dxDeriveTest(unittest.TestCase):
     def test_only_the_dx_system_instantiates_the_dx(self):
         sx, _ = board.retarget_system((ROOT / 'cores/fes-pc386/rtl/pc386_system.sv').read_bytes())
         self.assertIn(b'    fes_i386_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I486)) cpu (\n', sx)
-        data, _ = board.retarget_system_cpu(sx)
+        data, record = board.retarget_system_cpu(sx)
         self.assertIn(b'    fes_i486dx_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I486)) cpu (\n', data)
         self.assertNotIn(b'fes_i386_cpu #(', data)
-        self.assertEqual(data.replace(b'fes_i486dx_cpu #(', b'fes_i386_cpu #('), sx)
+        cache = b"fes_i486dx_read_cache #(.INDEX_BITS(13), .MAX_BURST(2), .BANK_HIGH_INDEX(1'b1)) read_cache ("
+        self.assertEqual(data.count(cache), 1)
+        self.assertEqual(data.count(b'.idle(read_cache_idle)'), 1)
+        self.assertEqual(data.count(b'.idle(rom_port_idle)'), 1)
+        for change in reversed(record["changes"]):
+            data = data.replace(change["after"].encode(), change["before"].encode(), 1)
+        self.assertEqual(data, sx)
 
     def test_loaded_rearm_matches_the_qualified_presenter(self):
         source = (ROOT / board.PRESENTER_UPSTREAM).read_bytes()
@@ -151,7 +166,9 @@ class DE25ModelsTest(unittest.TestCase):
     def test_the_models_differ_in_the_cpu_and_clock(self):
         sx, _, psx = self.model('486sx')
         dxf, _, pdx = self.model('486dx')
-        self.assertEqual(set(dxf), set(sx))
+        self.assertEqual(set(dxf) - set(sx), {self.build.DX_READ_CACHE})
+        self.assertTrue(set(sx) <= set(dxf))
+        self.assertNotIn(b"fes_i486dx_read_cache", sx["pc386_system.sv"])
         self.assertIn('pc386_presenter.sv', sx)
         for name in sx:
             if name != 'pc386_system.sv':

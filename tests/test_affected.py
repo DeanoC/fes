@@ -1,9 +1,11 @@
 import ast
+import json
 import subprocess
 import os
 import re
+import stat
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import unittest
 
 from scripts.affected import (changed_paths, plan, LANES, CORES, MODULE_ROOTS,
@@ -13,7 +15,160 @@ from scripts.affected import (changed_paths, plan, LANES, CORES, MODULE_ROOTS,
 from scripts.affected import native_compatibility_input
 
 
+SOURCE_VIEW_TOOL = 'sources/misteross/tools/source_view.py'
+SOURCE_VIEW_MANIFEST = 'sources/misteross/scripts/source_closures.json'
+SOURCE_VIEW_TOKEN = re.compile(r'(?<!\w)source_view(?!\w)')
+SOURCE_VIEW_EXEMPTIONS = {SOURCE_VIEW_TOOL, 'scripts/affected.py', 'scripts/hil_plan_rules.py'}
+
+
+def source_view_references(repo):
+    """Best-effort literal check, not proof against dynamic or external consumers."""
+    tool = repo / SOURCE_VIEW_TOOL
+    if tool.is_symlink() or not tool.is_file():
+        raise ValueError('diagnostic source-view tool must be a regular file')
+    paths = subprocess.check_output(
+        ['git', '-C', str(repo), 'ls-files', '--cached', '--others', '--exclude-standard', '-z']
+    ).split(b'\0')
+    references = []
+    for raw in paths:
+        if not raw:
+            continue
+        relative = os.fsdecode(raw)
+        path = PurePosixPath(relative)
+        if (relative in SOURCE_VIEW_EXEMPTIONS or
+                any(part.lower() in {'test', 'tests', 'testdata', 'fixtures', 'doc', 'docs'}
+                    for part in path.parts) or
+                path.name.startswith('test_') or '_test.' in path.name):
+            continue
+        candidate = repo / relative
+        try:
+            info = candidate.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                if SOURCE_VIEW_TOKEN.search(os.readlink(candidate)):
+                    references.append(relative)
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 4 * 1024 * 1024:
+                continue
+            if path.suffix.lower() in {'.md', '.markdown', '.rst'} and not info.st_mode & 0o111:
+                continue
+            # O_NOFOLLOW avoids opening a replaced final symlink. O_NONBLOCK
+            # prevents a replaced FIFO from stalling the always-run check.
+            fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, 'rb') as handle:
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    continue
+                data = handle.read(4 * 1024 * 1024 + 1)
+            if len(data) > 4 * 1024 * 1024 or b'\0' in data:
+                continue
+            try:
+                content = data.decode('utf-8')
+            except UnicodeDecodeError:
+                continue
+            if SOURCE_VIEW_TOKEN.search(content):
+                references.append(relative)
+        except FileNotFoundError:
+            # Tracked deletions are an ordinary working-tree state.
+            continue
+    return sorted(references)
+
+
+def source_view_covering_roots(manifest):
+    tool = 'tools/source_view.py'
+    return sorted((producer, root) for producer, roots in manifest.items() for root in roots
+                  if tool == root or tool.startswith(root.rstrip('/') + '/'))
+
+
+def _fixture_git(repo, *args):
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0')
+    subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, env=env)
+
+
+def _fixture_source_view_tool(repo):
+    tool = repo / SOURCE_VIEW_TOOL
+    tool.parent.mkdir(parents=True, exist_ok=True)
+    tool.write_text('# synthetic diagnostic\n')
+    return tool
+
+
 class AffectedTests(unittest.TestCase):
+    def test_diagnostic_source_view_selects_software_without_core_simulations(self):
+        tool = 'sources/misteross/tools/source_view.py'
+        result = plan([tool, 'sources/misteross/tests/test_source_view.py'])
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+        unknown = plan(['sources/misteross/tools/source_view_extra.py'])
+        self.assertEqual(set(unknown['cores']), set(CORES))
+        core = 'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'
+        self.assertEqual(plan([tool, core])['cores'], plan([core])['cores'])
+
+    def test_diagnostic_source_view_has_no_literal_or_manifest_consumer(self):
+        # Computed references, excluded artifacts and external symlink targets
+        # are outside this best-effort check and require review.
+        repo = Path(__file__).resolve().parents[1]
+        self.assertEqual(source_view_references(repo), [])
+        manifest = json.loads((repo / SOURCE_VIEW_MANIFEST).read_text())
+        self.assertEqual(source_view_covering_roots(manifest), [])
+
+    def test_source_view_literal_consumer_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _fixture_git(repo, 'init', '-q')
+            tool = _fixture_source_view_tool(repo)
+            producer = repo / 'cmd' / 'producer.py'
+            producer.parent.mkdir()
+            producer.write_text('retained_source_view = 1\n')
+            _fixture_git(repo, 'add', str(tool.relative_to(repo)), 'cmd/producer.py')
+            self.assertEqual(source_view_references(repo), [])
+            producer.write_text('from tools import source_view\n')
+            self.assertEqual(source_view_references(repo), ['cmd/producer.py'])
+            producer.write_text('retained_source_view = 1\n')
+            cli = repo / 'cmd' / 'launch.sh'
+            cli.write_text('python tools/source_view.py\n')
+            self.assertEqual(source_view_references(repo), ['cmd/launch.sh'])
+            cli.unlink()
+            producer.unlink()  # An unstaged deletion must not break the gate.
+            self.assertEqual(source_view_references(repo), [])
+            tool.unlink()
+            tool.symlink_to(producer)
+            with self.assertRaises(ValueError):
+                source_view_references(repo)
+
+    def test_source_view_guard_skips_unrelated_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _fixture_git(repo, 'init', '-q')
+            _fixture_source_view_tool(repo)
+            (repo / 'symlink').symlink_to('elsewhere')
+            (repo / 'binary.py').write_bytes(b'import source_view\n\0binary')
+            with (repo / 'large.py').open('wb') as handle:
+                handle.truncate(4 * 1024 * 1024 + 1)
+            os.mkfifo(repo / 'fifo')
+            self.assertEqual(source_view_references(repo), [])
+            (repo / 'direct-link').symlink_to('tools/source_view.py')
+            self.assertEqual(source_view_references(repo), ['direct-link'])
+            (repo / 'direct-link').unlink()
+            note = repo / 'script.md'
+            note.write_text('python tools/source_view.py\n')
+            self.assertEqual(source_view_references(repo), [])
+            note.chmod(0o755)
+            self.assertEqual(source_view_references(repo), ['script.md'])
+
+    def test_source_view_manifest_guard_detects_covering_roots(self):
+        manifest = {'producer': ['scripts', 'tools/source_view_extra.py']}
+        self.assertEqual(source_view_covering_roots(manifest), [])
+        self.assertEqual(source_view_covering_roots({'producer': ['tools']}), [('producer', 'tools')])
+        self.assertEqual(source_view_covering_roots({'producer': ['tools/source_view.py']}),
+                         [('producer', 'tools/source_view.py')])
+
+    def test_video_read_observer_selects_software_without_core_simulations(self):
+        result = plan(['sources/misteross/tools/audit_video_part_reads.py'])
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+        # Only this exact diagnostic is exempt; unknown tools stay broad.
+        unknown = plan(['sources/misteross/tools/audit_video_part_reads_extra.py'])
+        self.assertEqual(set(unknown['cores']), set(CORES))
+
     def test_identity_report_selects_software_without_core_simulations(self):
         result = plan(['sources/misteross/tools/identity.py'])
         self.assertTrue(result['lanes']['fpga'])
@@ -248,37 +403,46 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
 
-    def test_shared_sdram_controller_selects_only_its_simulation(self):
-        # No packaged core reads fes_sdram yet (#2451 S1): it must stay out of
-        # every producer's source closure, and its bench runs on its own.
+    def test_shared_sdram_controller_selects_its_bench_and_consumers(self):
+        # Since #2451 S2 the DE10 RAM tester compiles fes_sdram through its
+        # DE10 PHY, so a change runs both simulations, and only the files the
+        # tester's producer reads are in its source closure.
         import json
         closures = json.loads((Path(__file__).resolve().parents[1] /
                                'sources/misteross/scripts/source_closures.json').read_text())
         for path in ('cores/fes-common/rtl/sdram/fes_sdram.v',
+                     'cores/fes-common/rtl/sdram/fes_sdram_de10.v',
                      'cores/fes-common/rtl/sdram/parts.toml',
                      'cores/fes-common/sim/sdram/fes_sdram_chip.v',
-                     'cores/fes-common/sim/sdram/fes_sdram_tb.cpp',
-                     'scripts/sim_fes_sdram.py'):
+                     'cores/fes-common/sim/sdram/fes_sdram_tb.cpp'):
             with self.subTest(path=path):
-                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['sdram'])
-                for producer, roots in closures.items():
-                    self.assertFalse(any(path == root or path.startswith(root + '/') for root in roots),
-                                     producer)
-        # DE25 and Quartus producers bind literal roots plus the files their
-        # board builders name, so a consumer has to name the controller.
+                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['ramtest', 'sdram'])
+        self.assertEqual(plan(['sources/misteross/scripts/sim_fes_sdram.py'])['cores'], ['sdram'])
+        compiled = {'cores/fes-common/rtl/sdram/fes_sdram.v', 'cores/fes-common/rtl/sdram/fes_sdram_de10.v'}
+        for producer, roots in closures.items():
+            covered = {path for path in compiled | {'cores/fes-common/rtl/sdram/parts.toml',
+                                                     'cores/fes-common/rtl/sdram/README.md'}
+                       if any(path == root or path.startswith(root + '/') for root in roots)}
+            with self.subTest(producer=producer):
+                self.assertEqual(covered, compiled if producer == 'build_fes_ramtest' else set())
+        # No other tracked build file instantiates the controller or names its
+        # sources: a new consumer must add itself to the CI and HIL plans.
         misteross = Path(__file__).resolve().parents[1] / 'sources/misteross'
-        allowed = {'scripts/sim_fes_sdram.py'}
+        consumers = {'cores/fes-ramtest/rtl/top.v', 'scripts/build_fes_ramtest.py',
+                     'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
+                     'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py'}
         for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
             relative = path.decode()
-            if (not relative or relative in allowed or relative.startswith(('cores/fes-common/rtl/sdram/',
-                                                                           'cores/fes-common/sim/sdram/'))
+            if (not relative or relative in consumers or relative.startswith(('cores/fes-common/rtl/sdram/',
+                                                                             'cores/fes-common/sim/sdram/',
+                                                                             'cores/fes-ramtest/sim/', 'tests/'))
                     or Path(relative).suffix not in ('.py', '.tcl', '.qsf', '.sdc', '.toml', '.v', '.sv', '.vh',
                                                      '.lock', '.json', '.f', '.qip')):
                 continue
             text = (misteross / relative).read_text(errors='replace')
             with self.subTest(consumer=relative):
                 self.assertNotIn('fes-common/rtl/sdram', text)
-                self.assertNotRegex(text, r'\bfes_sdram\b')
+                self.assertNotRegex(text, r'\bfes_sdram(_de10)?\s*(#|\()')
 
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',
@@ -605,7 +769,8 @@ class AffectedTests(unittest.TestCase):
                      'scripts/rom_map.py', 'scripts/rom_map_oracle.py', 'tests/test_rom_map.py',
                      'tests/test_core_package_v3.py', 'scripts/build_fes_atari_st_oss.py',
                      'tests/test_atari_st_producer.py', 'tests/test_atari_st_slot_card.py',
-                     'scripts/synth_fes_pc386.py', 'scripts/build_fes_pcxt_quartus.py'):
+                     'scripts/synth_fes_pc386.py', 'scripts/build_fes_pcxt_quartus.py',
+                     'scripts/toolchain_cache_maintenance.py'):
             with self.subTest(path=path):
                 result = plan(['sources/misteross/' + path])
                 self.assertTrue(result['lanes']['fpga'])

@@ -13,6 +13,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AudioReferenceTests(unittest.TestCase):
+    def test_reviewed_audio_sources_match_whitelist_and_tree(self):
+        review_path = (ROOT.parents[1] / 'docs/validation/2026-11-29-de25-zx81-family-models/'
+                       'audio-reference-source.json')
+        reviewed = json.loads(review_path.read_text())['reviewed_audio_source_sha256']
+        overlap = set(audio.SOURCES) & set(reviewed)
+        self.assertEqual(overlap, set(reviewed))
+        for name in sorted(audio.SOURCES):
+            actual = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+            with self.subTest(source=name):
+                self.assertEqual(audio.SOURCES[name], actual, 'whitelist differs from file bytes')
+                if name in reviewed:
+                    self.assertEqual(reviewed[name], actual,
+                                     'dated source review differs from whitelist or file bytes')
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='de25-audio-reference-')
         self.addCleanup(temporary.cleanup)
@@ -61,6 +75,21 @@ class AudioReferenceTests(unittest.TestCase):
                 audio.eligible(self.fit)
             self.record = original
             self.write_record()
+
+    def test_zx81_family_models_are_eligible_only_with_their_own_model(self):
+        for core, model in audio.STANDARD_MODELS.items():
+            self.record['parameters'].update(core_id=core, model=model)
+            self.write_record()
+            with self.subTest(core=core):
+                self.assertIn('golden_top.v', audio.eligible(self.fit))
+        for core, model in (('fes.zx80', 'zx81'), ('fes.ts1000', 'ts1500'), ('fes.zx81', 'zx80'),
+                            ('fes.zx80', None), ('fes.ts1500', None)):
+            self.record['parameters'].update(core_id=core, model=model)
+            if model is None:
+                del self.record['parameters']['model']
+            self.write_record()
+            with self.subTest(core=core, model=model), self.assertRaises(audio.BuildError):
+                audio.eligible(self.fit)
 
     def test_machine_pll_cores_are_eligible_with_their_own_pll(self):
         wiring = '''wire [15:0] standard_audio_sample;

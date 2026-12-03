@@ -71,6 +71,8 @@ public:
  virtual VideoResult BringUpCustom(std::uint64_t, bool audio = false) = 0;
  virtual VideoResult BringUpSelected(CoreDriver&, std::uint64_t deadline, bool audio = false)
  { return BringUpCustom(deadline, audio); }
+ virtual VideoResult BringUpMister(std::uint64_t deadline)
+ { return BringUpCustom(deadline, true); }
  virtual VideoQuiesceResult Quiesce(std::uint64_t) = 0;
  // Reads the transmitter's live link, PLL lock and detected mode. Boards
  // that do not own the transmitter report unsupported_interface, and the
@@ -84,10 +86,13 @@ public:
 	FixedVideoBringup(I2c&, Clock&, LogSink&, const VideoRecipe&);
 	bool SupportsPlatform(NativePlatform p) const override { return p == NativePlatform::de10_nano; }
 	VideoResult BringUpCustom(std::uint64_t absolute_deadline_ms, bool audio = false) override;
+	VideoResult BringUpMister(std::uint64_t absolute_deadline_ms) override;
 	VideoQuiesceResult Quiesce(std::uint64_t absolute_deadline_ms) override;
 	Error ReadLinkHealth(std::uint64_t absolute_deadline_ms, VideoLinkHealth*) override;
 
 private:
+	enum class Audio { disabled, application, mister };
+	VideoResult BringUpCore(std::uint64_t, Audio);
 	VideoResult PhaseFailure(const char*, const Error&,
 		const VideoResult&) const;
 	I2c& i2c_;

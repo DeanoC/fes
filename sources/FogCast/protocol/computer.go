@@ -383,7 +383,7 @@ func (u MediaUnitStatus) Valid() bool {
 	if u.Interface.ID == Zx81TapeInterface().ID {
 		return u.Interface == Zx81TapeInterface() && u.Unit == Zx81TapeUnit &&
 			int64(u.MinBytes) == Zx81TapeMinBytes &&
-			(int64(u.MaxBytes) == Zx81TapeMaxBytes || u.MaxBytes == generated.FesDe25ComputerZx81TapeMaxBytes)
+			(int64(u.MaxBytes) == Zx81TapeMaxBytes || int64(u.MaxBytes) == Zx81TapeMaxBytes-1 || u.MaxBytes == generated.FesDe25ComputerZx81TapeMaxBytes)
 	}
 	if u.Interface.ID == SpectrumDiskInterface().ID {
 		return u.Interface == SpectrumDiskInterface() && u.Unit == SpectrumDiskUnit &&
@@ -529,9 +529,16 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 // Zx81TapeMaxBytesFor binds the declared limit to the known DE25 BRAM target;
 // other implementations retain the shared computer ABI's full-size window.
 func Zx81TapeMaxBytesFor(descriptor corepackage.Descriptor) int64 {
-	if descriptor.Target.Platform == "de25_nano" && descriptor.Target.Device == "A5EB013BB23BE4SCS" &&
-		descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" {
+	de25 := descriptor.Target.Platform == "de25_nano" && descriptor.Target.Device == "A5EB013BB23BE4SCS"
+	if de25 && descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" && descriptor.Core.ID == "fes.zx81" {
 		return int64(generated.FesDe25ComputerZx81TapeMaxBytes)
+	}
+	if de25 && descriptor.Target.ProgrammingProfile == "de25-linux-computer-v1" &&
+		(descriptor.Core.ID == "fes.zx81" || descriptor.Core.ID == "fes.ts1000" || descriptor.Core.ID == "fes.ts1500") {
+		return int64(generated.FesDe25ComputerZx81TapeMaxBytes)
+	}
+	if de25 && descriptor.Target.ProgrammingProfile == "de25-linux-computer-v1" && descriptor.Core.ID == "fes.zx80" {
+		return Zx81TapeMaxBytes - 1
 	}
 	return Zx81TapeMaxBytes
 }

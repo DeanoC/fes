@@ -39,7 +39,7 @@ def main():
                GOWORK='off', GOPROXY='off', GOSUMDB='off', GOMODCACHE=str(args.module_cache.resolve()),
                GOCACHE=str(ROOT/'out/embedded-base-tools/tamago/cache'))
     test_inputs = {p: sha(p.read_bytes()) for p in [Path(__file__), APP/'cpu_features.py',
-        APP/'host_support.py', APP/'run.py', APP/'cmd/probe/main.go', APP/'toolchain.lock.toml']}
+        APP/'host_support.py', APP/'run.py', APP/'run_args.py', APP/'run_suites.py', APP/'cmd/probe/main.go', APP/'toolchain.lock.toml']}
     base = (APP/'cmd/probe/main.go').read_text()
     assert base.count('fmt.Printf("FES_NATIVE_GO_PROBE PASS') == 1
     vectors = []

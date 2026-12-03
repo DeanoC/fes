@@ -44,14 +44,28 @@ func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 		name, profile string
 		max           uint32
 		size          int64
+		bound         bool
 		want          bool
 	}{
 		{name: "standard declared maximum", profile: "fes-gp-v1", max: 32768, size: 32768, want: true},
 		{name: "standard clamps larger runtime maximum", profile: "fes-gp-v1", max: 4 << 20, size: 32768, want: true},
 		{name: "standard rejects beyond declared maximum", profile: "fes-gp-v1", max: 32 << 20, size: 32769, want: false},
 		{name: "missing profile stays bounded", max: 4 << 20, size: 32769, want: false},
+		{name: "PC Engine HuCard maximum", profile: "mister-pce-v1", max: 32 << 20, size: 1 << 20, want: true},
+		{name: "PC Engine rejects above HuCard maximum", profile: "mister-pce-v1", max: 32 << 20, size: (1 << 20) + 1, want: false},
+		{name: "PC Engine full disc", profile: "mister-pce-v1", max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
+		{name: "PC Engine disc requires a content binding", profile: "mister-pce-v1", max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, want: false},
+		{name: "PC Engine disc respects advertised maximum", profile: "mister-pce-v1", max: 1 << 20, size: (1 << 20) + 1, bound: true, want: false},
+		{name: "Sega CD bound disc", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes, bound: true, want: true},
+		{name: "Sega CD requires a binding even for small media", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: 16 << 10, want: false},
+		{name: "Sega CD rejects oversized media", profile: MegaCDProfile, max: uint32(PceCDMaxBytes), size: PceCDMaxBytes + 1, bound: true, want: false},
 		{name: "NES cartridge maximum", profile: "mister-nes-v1", max: 32 << 20, size: 16 + 40*1024, want: true},
 		{name: "NES rejects above cartridge maximum", profile: "mister-nes-v1", max: 32 << 20, size: 17 + 40*1024, want: false},
+		{name: "GBA volatile diagnostic", profile: "mister-gba-v1", max: GbaRetailROMBytes, size: GbaDiagnosticROMBytes, want: true},
+		{name: "GBA bound retail SRAM", profile: "mister-gba-v1", max: GbaRetailROMBytes, size: GbaRetailROMBytes, bound: true, want: true},
+		{name: "GBA retail requires a binding", profile: "mister-gba-v1", max: GbaRetailROMBytes, size: GbaRetailROMBytes, want: false},
+		{name: "GBA rejects another retail size", profile: "mister-gba-v1", max: GbaRetailROMBytes, size: 4 << 20, bound: true, want: false},
+		{name: "GBA respects the runtime capacity", profile: "mister-gba-v1", max: GbaDiagnosticROMBytes, size: GbaRetailROMBytes, bound: true, want: false},
 		{name: "Mega Drive exception", profile: "mister-megadrive-v1", max: 32 << 20, size: 4 << 20, want: true},
 		{name: "Mega Drive above exception", profile: "mister-megadrive-v1", max: 32 << 20, size: (4 << 20) + 1, want: false},
 		{name: "Mega Drive respects smaller runtime maximum", profile: "mister-megadrive-v1", max: 32768, size: 32769, want: false},
@@ -71,6 +85,9 @@ func TestMediaStreamMaximumIsScopedToProgrammingProfile(t *testing.T) {
 			}
 			status := Status{State: StateActive, Development: true, CorePackage: p}
 			binding := DevelopmentMediaBinding{Stream: true, PackageID: packageID, Generation: 1}
+			if tc.bound {
+				binding.GameID, binding.BaseMediaID = "pcecd-disc", packageID
+			}
 			if !MediaStreamCapable(p) {
 				t.Fatal("valid runtime stream capability rejected")
 			}

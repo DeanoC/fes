@@ -101,11 +101,24 @@ constexpr std::array<De25StandardInterface, 7> kDe25StandardShell = {{
 	{"fes.fabric.video.display-plane", 1, 0},
 	{"fes.fabric.de25-scanout", 1, 3},
 }};
-constexpr std::array<De25StandardCore, 10> kDe25StandardCores = {{
+constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
+	// The ZX81 family runs the open ROM linked into its bitstream. Only the
+	// ZX81 has the static expansion profile; the ZX80 has no ZX81 SAVE path.
 	{"fes.zx81",
 		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
 		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
 		{{0, 0}}, "fes.expansion.zx81-bus", 0},
+	{"fes.zx80",
+		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}}},
+		{{0, 0}}, nullptr, 0},
+	{"fes.ts1000",
+		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
+		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
+		{{0, 0}}, nullptr, 0},
+	{"fes.ts1500",
+		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
+		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
+		{{0, 0}}, nullptr, 0},
 	{"fes.spectrum",
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,

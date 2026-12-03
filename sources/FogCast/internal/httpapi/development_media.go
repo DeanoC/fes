@@ -18,7 +18,6 @@ func developmentMediaHandler(controller DevelopmentController) http.Handler {
 		limit := protocol.MaxDevelopmentMediaBytes
 		binding.Stream = r.URL.Path == "/v1/development/media-stream"
 		if binding.Stream {
-			limit = protocol.MaxMediaStreamBytes
 			games, bases := r.Header.Values(protocol.MediaGameHeader), r.Header.Values(protocol.MediaBaseHeader)
 			if len(games) != 0 || len(bases) != 0 {
 				if len(games) != 1 || len(bases) != 1 || !protocol.ValidMediaGameID(games[0]) || protocol.ValidateDigest(bases[0]) != nil {
@@ -27,6 +26,7 @@ func developmentMediaHandler(controller DevelopmentController) http.Handler {
 					binding.GameID, binding.BaseMediaID = games[0], bases[0]
 				}
 			}
+			limit = binding.StreamTransportLimit()
 		}
 		if !valid || !exactContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > limit {
 			writeBadRequest(w, r, protocol.DevelopmentMediaRequestError().Message)

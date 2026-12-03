@@ -42,6 +42,19 @@ func (c *Client) InstalledCorePackages(ctx context.Context) (protocol.KitCorePac
 	return result, nil
 }
 
+// Capabilities reads the target runtime's live board, programming profiles, and ABI contracts.
+func (c *Client) Capabilities(ctx context.Context) (protocol.TargetCapabilities, error) {
+	var result protocol.TargetCapabilities
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/capabilities", nil, &result); err != nil {
+		return protocol.TargetCapabilities{}, err
+	}
+	if result.Platform == "" || result.ProgrammingProfiles == nil || result.ABIs == nil {
+		return protocol.TargetCapabilities{}, fmt.Errorf("incomplete target capabilities response")
+	}
+	return result, nil
+}
+
+// CoreSelections reads the target's durable per-core selections.
 func (c *Client) CoreSelections(ctx context.Context) ([]protocol.KitCoreSelection, error) {
 	var result []protocol.KitCoreSelection
 	if err := c.doJSON(ctx, http.MethodGet, "/v1/core-selections", nil, &result); err != nil {
@@ -93,14 +106,61 @@ func (c *Client) SelectCorePackage(ctx context.Context, coreID, expectedPackageI
 	return result, nil
 }
 
+// DeselectCorePackage removes a core's writable selection using CAS on expectedPackageID.
+func (c *Client) DeselectCorePackage(ctx context.Context, coreID, expectedPackageID string) (protocol.KitCoreDeselectResult, error) {
+	if !romStatusIDRE.MatchString(coreID) || (expectedPackageID != "" && !lowerHex(expectedPackageID, 64)) {
+		return protocol.KitCoreDeselectResult{}, fmt.Errorf("invalid core package deselection input")
+	}
+	body, err := json.Marshal(protocol.KitCoreDeselectRequest{ExpectedPackageID: expectedPackageID})
+	if err != nil {
+		return protocol.KitCoreDeselectResult{}, err
+	}
+	var result protocol.KitCoreDeselectResult
+	if err := c.corePackageRequest(ctx, http.MethodDelete, "/v1/core-selections/"+coreID, "application/json", int64(len(body)), bytes.NewReader(body), &result); err != nil {
+		return result, err
+	}
+	if result.CoreID != coreID {
+		return protocol.KitCoreDeselectResult{}, fmt.Errorf("deselected core identity does not match requested core")
+	}
+	return result, nil
+}
+
+// RemoveCorePackage removes an unselected, non-running durable core package.
+func (c *Client) RemoveCorePackage(ctx context.Context, packageID string) error {
+	if !lowerHex(packageID, 64) {
+		return fmt.Errorf("invalid core package identity")
+	}
+	return c.corePackageRequest(ctx, http.MethodDelete, "/v1/core-packages/"+packageID, "", 0, nil, nil)
+}
+
+// PruneCorePackages removes unselected, non-running durable core packages.
+func (c *Client) PruneCorePackages(ctx context.Context) (protocol.KitCorePruneResult, error) {
+	var result protocol.KitCorePruneResult
+	if err := c.corePackageRequest(ctx, http.MethodPost, "/v1/core-packages/prune", "", 0, nil, &result); err != nil {
+		return result, err
+	}
+	if result.RemovedPackageIDs == nil {
+		return protocol.KitCorePruneResult{}, fmt.Errorf("incomplete core prune response")
+	}
+	return result, nil
+}
+
 func (c *Client) corePackageRequest(ctx context.Context, method, path, contentType string, size int64, content io.Reader, result any) error {
-	request, err := http.NewRequestWithContext(ctx, method, c.endpoint(path, nil).String(), readOnlyReader{Reader: content})
+	var body io.Reader
+	if content != nil {
+		body = readOnlyReader{Reader: content}
+	}
+	request, err := http.NewRequestWithContext(ctx, method, c.endpoint(path, nil).String(), body)
 	if err != nil {
 		return fmt.Errorf("create package request: %w", err)
 	}
-	request.ContentLength = size
+	if content != nil {
+		request.ContentLength = size
+	}
 	request.Header.Set("Authorization", "Bearer "+c.token)
-	request.Header.Set("Content-Type", contentType)
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
 	response, err := c.httpClient.Do(request)
 	if err != nil {
 		if response != nil && response.Body != nil {

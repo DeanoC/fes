@@ -634,11 +634,11 @@ much they reuse (MSX, Amstrad CPC, BBC Micro, Amiga and Mega Drive on the
   every safety property that protects a kit or user data. Drop duplicated
   evidence requests on ordinary PRs.
 - **Bulk evidence out of Git.** Move large `docs/validation/` payloads
-  (captures, logs, archives; 142 MB today) to the artifact store, referenced
-  by hash from the record that stays. Records a merge rule requires in the PR
-  stay in Git as they are, including a timing campaign's `runs.jsonl` and
-  summary table. Changing any such rule is a separate, explicit change to
-  AGENTS.md, not a side effect of this move.
+  (captures, logs, archives, and timing-campaign `runs.jsonl`) to Wizball
+  (`/beast/archive/fes-validation/` via `scripts/archive_validation.py`),
+  referenced by hash from the summary/pointer record that stays in Git. A
+  timing-campaign PR commits the summary table and Wizball pointer under
+  `docs/validation/<date>-<core>-timing-playbook/`.
 - **Retire legacy as a tracked list**, since #871 is closed with nothing
   ticked: `internal/localcores`, the `fes.simple-computer` ABI, the firmware
   blob slot, `host_only` RetroArch, `mister_v1`, legacy `make media`, the

@@ -89,6 +89,19 @@ func writeSelections(root string, selections map[string]roomSelection) error {
 // and every Lua file are checked before the atomic selection changes. Runtime
 // callbacks are checked by the launcher with its actual services on opening.
 func Install(root, source string) (Pack, error) {
+	return installWithExpectedID(root, source, "")
+}
+
+// InstallExpected installs a room directory or portable ZIP only if its
+// room.toml manifest declares expectedID.
+func InstallExpected(root, source, expectedID string) (Pack, error) {
+	if !ValidRoomID(expectedID) {
+		return Pack{}, fmt.Errorf("invalid expected room id %q", expectedID)
+	}
+	return installWithExpectedID(root, source, expectedID)
+}
+
+func installWithExpectedID(root, source, expectedID string) (Pack, error) {
 	if strings.TrimSpace(root) == "" {
 		return Pack{}, errors.New("room directory is required")
 	}
@@ -105,7 +118,7 @@ func Install(root, source string) (Pack, error) {
 		return Pack{}, err
 	}
 	if info.Mode().IsRegular() {
-		return installArchive(root, source)
+		return installArchive(root, source, expectedID)
 	}
 	rel, err := filepath.Rel(source, root)
 	if err != nil || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
@@ -210,6 +223,9 @@ func Install(root, source string) (Pack, error) {
 	pack := LoadPackFS(os.DirFS(stage), stage)
 	if pack.Err != nil {
 		return Pack{}, pack.Err
+	}
+	if expectedID != "" && pack.ID != expectedID {
+		return Pack{}, fmt.Errorf("room archive declares id %q, expected %q", pack.ID, expectedID)
 	}
 	main, err := readPackFile(pack.FS, pack.Main, maxSourceBytes)
 	if err != nil {

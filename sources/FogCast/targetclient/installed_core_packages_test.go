@@ -186,3 +186,43 @@ func TestInstalledCorePackageClientBoundedReplyAndConflict(t *testing.T) {
 		}
 	}
 }
+
+func TestInstalledCorePackageClientDeselectRemoveAndPrune(t *testing.T) {
+	_, value := installedClientFixture(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "DELETE /v1/core-selections/fes.pong":
+			var req protocol.KitCoreDeselectRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ExpectedPackageID != value.PackageID {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(protocol.KitCoreDeselectResult{CoreID: "fes.pong", Removed: true})
+		case "DELETE /v1/core-packages/" + value.PackageID:
+			w.WriteHeader(http.StatusNoContent)
+		case "POST /v1/core-packages/prune":
+			_ = json.NewEncoder(w).Encode(protocol.KitCorePruneResult{RemovedPackageIDs: []string{value.PackageID}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(protocol.ErrorEnvelope{Error: protocol.APIError{Code: protocol.CodeCorePackageNotFound, Message: "missing"}})
+		}
+	}))
+	defer server.Close()
+	base, _ := url.Parse(server.URL)
+	client := NewClient(base, "test-token", server.Client())
+
+	desel, err := client.DeselectCorePackage(context.Background(), "fes.pong", value.PackageID)
+	if err != nil || !desel.Removed || desel.CoreID != "fes.pong" {
+		t.Fatalf("DeselectCorePackage = %+v %v", desel, err)
+	}
+	if err := client.RemoveCorePackage(context.Background(), value.PackageID); err != nil {
+		t.Fatalf("RemoveCorePackage: %v", err)
+	}
+	pruned, err := client.PruneCorePackages(context.Background())
+	if err != nil || len(pruned.RemovedPackageIDs) != 1 || pruned.RemovedPackageIDs[0] != value.PackageID {
+		t.Fatalf("PruneCorePackages = %+v %v", pruned, err)
+	}
+	if err := client.RemoveCorePackage(context.Background(), strings.Repeat("a", 64)); err == nil {
+		t.Fatal("expected error for missing package")
+	}
+}

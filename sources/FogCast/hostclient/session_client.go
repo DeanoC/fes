@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/DeanoC/FogCast/protocol"
 )
@@ -39,7 +40,13 @@ func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientS
 	if err != nil {
 		return SessionResult{}, err
 	}
-	return c.mutateSession(ctx, http.MethodPost, "/api/v1/session/launch", bytes.NewReader(payload), c.launchHTTP, stamp, "launch", "active")
+	client := c.launchHTTP
+	if strings.HasPrefix(gameID, string(protocol.PceCDPlatform)+"-") || strings.HasPrefix(gameID, string(protocol.MegaCDPlatform)+"-") {
+		discClient := *client
+		discClient.Timeout = max(discClient.Timeout, 5*time.Minute)
+		client = &discClient
+	}
+	return c.mutateSession(ctx, http.MethodPost, "/api/v1/session/launch", bytes.NewReader(payload), client, stamp, "launch", "active")
 }
 
 // LoadDevelopmentRBF posts a bounded application/octet-stream body to

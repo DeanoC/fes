@@ -629,7 +629,8 @@ no standard DE25 hardware acceptance.
 
 The standard contract is a per-core table. Every machine declares the shell
 (video, HID, controller ports, PCM, session display, the display plane and
-scanout1.3) and exactly its own media: the ZX81 cassette and SAVE; the
+scanout1.3) and exactly its own media: the ZX81, TS1000 and TS1500 cassette
+and SAVE; the ZX80 cassette without SAVE (no `fes.media.zx81-tape-write`); the
 Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0, and the +3 and Pentagon
 the same plus the disk unit and its optional format controller; every Spectrum
 model also lists the optional snapshot classes its cassette unit restores
@@ -689,6 +690,36 @@ observability contract; they do not start Main processes.
 The production archive contains only the sources in the Makefile manifest.
 Archive regeneration removes obsolete members; archive and active-tree guards
 verify construction and reject old mutation authority.
+
+## Native PC capture
+
+A sealed DE10-Nano `fes.pc386` package declares the optional interface
+`fes.capture.pc386-native` 1.0 to identify its native capture buffer format.
+On 32-bit ARM Linux the `fes-gp-v1` session reports this interface in its
+active capabilities. The runtime checks this capability, runtime instance,
+exact active package ID and core generation on every capture call.
+The runtime starts one sibling `pc386-native-capture-reader` beside its running
+executable. The reader streams strict 320×400 BGRX video and 48 kHz mono PCM
+to the trusted agent's private IPv4 receiver for up to 1,800 seconds. The
+receiver authenticates the connection using a single-use ticket. The worker
+inherits neither hardware handles nor client sockets.
+
+The four operations are `native_capture_start`, `native_capture_status`,
+`native_capture_stop` and `native_capture_abort`. Each takes `capture_id`,
+`package_id`, `runtime_instance` and `core_generation`. Start additionally takes `address`,
+`port` and `ticket`. The capture ID, package ID and ticket are 64 lowercase hexadecimal digits.
+The 32-digit runtime instance comes from the existing local status.
+Successful operations add `capture_id` and `capture_state` to the standard
+reply. A failed worker includes a `capture_error` string. A graceful stop may
+initially report `running` while queued records drain. Poll the same capture
+until it reports `complete` or `failed`. Only a clean worker exit reports
+`complete`. The host verifies the stream before publishing the encoded file.
+
+The lifecycle mutex binds worker creation to the current generation. Explicit
+abort, generation retirement, hardware fault recovery and runtime shutdown
+reap the worker before the framebuffer can be reused. A dedicated thread
+parents and waits for the worker. Linux parent-death signalling terminates
+it if the daemon dies abruptly.
 
 ## Menu presentation primitives
 
@@ -1481,6 +1512,10 @@ the boot-latched layout and matching live SDR controller mirrors. Package
 status reports the descriptor and observed core name. The upstream core has
 no FES ABI or build-ID registers. The driver serializes controller and
 cartridge transactions and releases reset after the slot-1 file transfer ends.
+The shared MiSTer cartridge driver authorizes bounded reset after verifying the
+configuration identity, even if later video or audio setup fails. Normal input
+and start operations remain unavailable until the complete setup succeeds; an
+unverified identity never authorizes a quiesce command.
 
 Tenfoot library cartridge streams can carry the library game ID and immutable
 ROM digest. The runtime verifies the digest against the uploaded bytes. A
@@ -1541,3 +1576,72 @@ The MMC1 cartridge requires a Tenfoot library binding. The NES 2.0 NVRAM
 field makes the core issue sixteen byte-wide sector requests during restore
 and backup. Stop requests backup before replacing the core with MENU. The
 runtime publishes the SRAM under the library game and ROM digest.
+
+### DE10-Nano MiSTer PC Engine
+
+The `mister-pce-v1` profile pins the upstream TurboGrafx16_20260603 RBF.
+The driver advertises zero external SDRAM and selects the core's DDR3
+setting while reset is held. It checks the TGFX16 identity, sends a
+headerless HuCard in multiples of 8 KiB up to 1 MiB through the first
+word-wide cartridge slot, and maps one standard two-button controller.
+For bound library launches, the runtime mounts an image bound to the selected
+game and the ROM or disc stream digest. A new 2 KiB image has a formatted
+header and a zero-length first directory entry for the System Card.
+The stock core requests internal BRAM and Memory Base 128 on load, so the
+runtime supplies the 2 KiB BRAM followed by an erased extension. Memory
+Base 128 is disabled. On Stop the core exports only the four internal
+BRAM sectors. The runtime publishes that record before reloading MENU.
+
+Bound library launches also accept a raw `FESPCD2` disc stream up to
+900 MiB, including its track table and local headerless 256 KiB Japanese
+System Card. The host builds that stream from the CUE and its BIN files.
+The runtime checks the track bounds and media digest, retains the staged
+file, selects external SDRAM for the raw-disc session, loads the System
+Card through the word-wide download slot and signals disc presence.
+
+The session worker answers the stock shell's CD requests, including directory,
+sense and subchannel queries. READ(6) extracts the 2048-byte payload from
+2352-byte Mode 1 sectors. The worker sends raw-disc data one sector at a
+time and waits for FIFO drain with a bounded final wait. Play and pause
+commands drive stereo CDDA and subcode delivery at 75 sectors per second.
+The driver requests low-priority real-time scheduling for raw discs and
+sets the worker's CPU affinity away from the DE10 device interrupts. The
+stock HDMI I²S settings feed the transmitter.
+
+The cooked `FESPCD1` diagnostic stream uses the same profile with onboard
+DDR3. Its envelope contains the local System Card and a single 2048-byte
+Mode 1 track within the 1 MiB limit. It uses up to two-sector bursts.
+Cartridge, pad, backup and CD traffic serialize on the same port. Stop
+joins the drive worker and releases the retained file before FPGA
+reconfiguration to MENU.
+
+### DE10-Nano MiSTer Sega CD
+
+The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
+bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
+track and optional CD audio. The shared raw-disc reader verifies and
+retains the staged file. The Mega-CD worker answers the core's drive
+commands and sends data and CDDA through its two file slots. It shares the
+cartridge driver's SPI lock with input and backup transfers.
+
+The core mounts a 16-sector virtual backup disk through file slot 5. The
+runtime restores internal backup RAM before releasing reset and reads it
+back on Stop. The persistent record binds the exact media digest to the
+library game. Stop joins the drive worker before native MENU replaces the
+core.
+
+### DE10-Nano MiSTer Game Boy Advance
+
+The experimental `mister-gba-v1` profile admits the pinned upstream
+`GBA_20260530.rbf`, unbound 32 KiB diagnostics, and 8 MiB library cartridges
+with an SRAM signature and a valid GBA header checksum. The stock core's cartridge slot reads from the reserved HPS DDR
+window at physical address `0x300c0000`. After MENU is retired, the runtime
+stages the exact ROM with a short window grant and revokes it to write back
+the CPU caches. Only then does the driver end the file transfer and release
+reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
+A bound SRAM cartridge checks the ROM digest and restores its 32 KiB save
+through the stock virtual SD commands while reset is held. The core asks
+for its entire 257-sector restore range, so the runtime pads the transfer
+with erased bytes beyond SRAM. Stop publishes the 64 SRAM sectors under
+the same game and ROM identity before replacing the core with MENU.
+External BIOS, Flash, EEPROM and RTC cartridges remain outside this profile.

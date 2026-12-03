@@ -155,160 +155,63 @@ module top #(
     assign sdram_fail = byte_fail || scan_fail;
     assign sdram_stopped = byte_stopped || scan_stopped;
     assign sdram_errors = byte_fail ? 32'd1 : scan_errors;
-    wire [15:0] dq_out, dq_rise, dq_fall;
-`ifndef RAM_OSS_HIGH_SPEED
-`ifndef RAM_100_ONLY
-    reg [15:0] dq_rise_q, dq_fall_q;
-`endif
-`endif
-`ifdef RAM_OSS_HIGH_SPEED
-`ifndef RAM_100_ONLY
-    // The shifted 130 MHz capture edge is too close to the next controller
-    // edge for a fabric-to-fabric transfer. Retiming on the following falling
-    // edge gives the controller a full half cycle to receive the word.
-    reg [15:0] dq_oss_hold;
-`endif
-`endif
-    wire dq_oe;
-`ifdef RAM_CAS3_CAPTURE
-    wire clk_forward, clk_handoff;
-    wire [15:0] legacy_sdram_rdata;
-    sdram_cas3_capture capture_pipeline (
-        .clk(mem_clk), .clk_handoff(clk_handoff), .reset(mem_reset_sync[1]),
-        .read_strobe(SDRAM_CKE && SDRAM_nRAS && !SDRAM_nCAS && SDRAM_nWE),
-        .captured(dq_fall), .rdata(sdram_rdata));
-`endif
     reg [1:0] stop_sync = 2'b00;
     reg [1:0] mem_reset_sync = 2'b00;
-    // OSS and Quartus builds select either 100 or 130 MHz directly from the
-    // PLL for a full-span hardware diagnostic. The behavioral simulation
-    // uses the reference clock without a memory PLL.
-`ifdef RAM_RATE_SWEEP
-    wire clk130, clk100, clk_cap, ram_locked, mem_clk, cap_clk;
-    ram_pll ram_clock (
-        .refclk(FPGA_CLK1_50),
-        .rst(1'b0),
-        .outclk_0(clk130),
-        .outclk_1(clk100),
-        .outclk_2(clk_cap),
-`ifdef RAM_CAS3_CAPTURE
-        .outclk_forward(clk_forward), .outclk_handoff(clk_handoff),
-`endif
-        .locked(ram_locked)
-    );
-`ifdef RAM_130_ONLY
-    // The 130 MHz diagnostic uses direct PLL outputs. Routing both through
-    // the sweep's clock muxes exceeds the board's available clock regions.
-    assign mem_clk = clk130;
-    assign cap_clk = clk_cap;
-    wire sdram_pin_clk = mem_clk;
-    wire [1:0] rate = 2'd1;
-    wire rate_reset = ~ram_locked;
-    wire stop_level = |app_buttons;
-    wire [7:0] sdram_mhz = 8'd130;
-`elsif RAM_100_ONLY
-    assign mem_clk = clk100;
-    assign cap_clk = clk_cap;
-`ifdef RAM_CAS3_CAPTURE
-    wire sdram_pin_clk = clk_forward;
-    wire [1:0] rate = 2'd1;
-`else
-    wire sdram_pin_clk = mem_clk;
-    wire [1:0] rate = 2'd2;
-`endif
-    wire rate_reset = ~ram_locked;
-    wire stop_level = |app_buttons;
-    wire [7:0] sdram_mhz = 8'd100;
-`else
-    reg [1:0] rate = 2'd1;
-    reg [15:0] rate_hold = 16'd0;
-    reg [1:0] up_sync = 2'b00;
-    reg [1:0] down_sync = 2'b00;
-    // Eight seconds on the 50 MHz reference, so a capture can read the count
-    // before the next rate re-inits the chip.
-    reg [28:0] dwell = 29'd0;
-    reg armed = 1'b1;
-    wire stop_level = |app_buttons[7:2];
-    wire scan_done = sdram_pass | sdram_fail;
-    wire [7:0] sdram_mhz = rate == 2'd0 ? 8'd50 : rate == 2'd1 ? 8'd130 : 8'd100;
-    // Clock-select inputs 0 and 1 are pin clocks. PLL clocks belong on 2 and 3.
-    wire [1:0] clkselect = rate == 2'd0 ? 2'b00 : rate == 2'd1 ? 2'b10 : 2'b11;
-    always @(posedge FPGA_CLK1_50) begin
-        up_sync <= {up_sync[0], app_buttons[0]};
-        down_sync <= {down_sync[0], app_buttons[1]};
-        if (up_sync == 2'b01 && rate != 2'd2) begin
-            rate <= rate + 2'd1;
-            rate_hold <= 16'hFFFF;
-            dwell <= 29'd0;
-            armed <= 1'b0;
-        end else if (down_sync == 2'b01 && rate != 2'd0) begin
-            rate <= rate - 2'd1;
-            rate_hold <= 16'hFFFF;
-            dwell <= 29'd0;
-            armed <= 1'b0;
-        end else if (rate_hold != 16'd0) begin
-            rate_hold <= rate_hold - 16'd1;
-        end else if (!scan_done) begin
-            armed <= 1'b1;
-            dwell <= 29'd0;
-        end else if (armed && rate != 2'd2 && !stop_level && (rate != 2'd0 || sdram_pass)) begin
-            if (dwell == 29'd400000000) begin
-                rate <= rate + 2'd1;
-                rate_hold <= 16'hFFFF;
-                dwell <= 29'd0;
-                armed <= 1'b0;
-            end else begin
-                dwell <= dwell + 29'd1;
-            end
-        end
-    end
-    altclkctrl #(
-        .clock_type("Global Clock"),
-        .number_of_clocks(4),
-        .width_clkselect(2),
-        .ena_register_mode("falling edge"),
-        .intended_device_family("Cyclone V"),
-        .use_glitch_free_switch_over_implementation("ON")
-    ) mem_clock (
-        .inclk({clk100, clk130, 1'b0, FPGA_CLK1_50}),
-        .clkselect(clkselect),
-        .ena(1'b1),
-        .outclk(mem_clk)
-    );
-    // The controller and the SDRAM pin share one phase-0 clock. At 100 MHz
-    // the read capture clock leads it by one VCO step.
-    wire sdram_pin_clk = mem_clk;
-    wire [1:0] capselect = rate == 2'd0 ? 2'b00 : rate == 2'd1 ? 2'b11 : 2'b10;
-    altclkctrl #(
-        .clock_type("Global Clock"),
-        .number_of_clocks(4),
-        .width_clkselect(2),
-        .ena_register_mode("falling edge"),
-        .intended_device_family("Cyclone V"),
-        .use_glitch_free_switch_over_implementation("ON")
-    ) cap_clock (
-        .inclk({clk_cap, clk100, 1'b0, FPGA_CLK1_50}),
-        .clkselect(capselect),
-        .ena(1'b1),
-        .outclk(cap_clk)
-    );
-    wire rate_reset = ~ram_locked | (rate_hold != 16'd0);
-`endif
-`else
-    wire mem_clk = FPGA_CLK1_50;
-    wire sdram_pin_clk = FPGA_CLK1_50;
-    wire cap_clk = FPGA_CLK1_50;
-    wire [1:0] rate = 2'd0;
-    wire rate_reset = 1'b0;
-    wire stop_level = |app_buttons;
-    wire [7:0] sdram_mhz = 8'd50;
-`endif
 
-    // Per-pattern counts stay on screen after the next rate re-inits the chip.
+    // One SDRAM rate per build. The controller's timing is fixed at
+    // elaboration, so a rate is a build input, not a run-time switch. The
+    // production package is 100 MHz; other rates are sweep diagnostics.
+    // Rates are named in whole MHz; CLK_PS is the period rounded down.
+    localparam integer RAM_RATE_MHZ = `RAM_MHZ;
+    localparam integer RAM_CLK_PS =
+        RAM_RATE_MHZ == 50 ? 20000 : RAM_RATE_MHZ == 100 ? 10000 :
+        RAM_RATE_MHZ == 120 ? 8333 : RAM_RATE_MHZ == 133 ? 7500 :
+        RAM_RATE_MHZ == 143 ? 7000 : RAM_RATE_MHZ == 167 ? 6000 : 0;
+    // CAS latency 2 needs a 10 ns period on every reviewed addon part.
+    localparam integer RAM_CAS = RAM_CLK_PS >= 10000 ? 2 : 3;
+    // 166.7 MHz is inside Etron EM63B165TS-6 only (parts.toml); the other
+    // rates use the de10-addon composite, the fes_sdram_de10 defaults.
+    localparam [0:0] RAM_ETRON_6 = RAM_RATE_MHZ == 167;
+    // Read capture: when the pad samples a word, after the chip edge that
+    // launches it (fes_sdram_de10). Timing analysis of the pins with every
+    // SDRAM register in its pad (docs/validation/2026-11-30-fes-sdram-pad-
+    // capture) puts a zero-flight sample inside the datasheet window at all
+    // four corners from 6.740 ns + tAC to the period + 1.518 ns + tOH. Each
+    // rate samples at that window's centre plus 0.8 ns, the centre of the
+    // declared 0.2-1.4 ns board round trip, snapped to the nearest phase the
+    // PLL can make: an eighth of a VCO period, with the VCO at 300 MHz for 50
+    // and 100 MHz (0.417 ns) and at three times the rate above that. Quartus
+    // refuses a phase off that grid. Only 50 and 100 MHz have a window: 120
+    // to 167 MHz are diagnostics that miss it at the corners.
+    // tests/test_fes_sdram_de10.py recomputes the table.
+    localparam integer RAM_READ_SAMPLE_PS =
+        RAM_RATE_MHZ == 50 ? 19167 : RAM_RATE_MHZ == 100 ? 14167 :
+        RAM_RATE_MHZ == 120 ? 13194 : RAM_RATE_MHZ == 133 ? 12812 :
+        RAM_RATE_MHZ == 143 ? 12542 : RAM_RATE_MHZ == 167 ? 12000 : 0;
+    localparam integer RAM_CAPTURE_PS =
+        (((2 * RAM_CAS + 1) * RAM_CLK_PS) / 2 + RAM_READ_SAMPLE_PS) % RAM_CLK_PS;
+    wire mem_clk, cap_clk, ram_locked;
+    ram_pll #(.MHZ(RAM_RATE_MHZ), .CAPTURE_PS(RAM_CAPTURE_PS)) ram_clock (
+        .refclk(FPGA_CLK1_50), .rst(1'b0),
+        .outclk_mem(mem_clk), .outclk_cap(cap_clk), .locked(ram_locked)
+    );
+    wire rate_reset = ~ram_locked;
+    wire stop_level = |app_buttons;
+    // The rate as three characters for the display, fixed at elaboration.
+    localparam integer RAM_MHZ_HUNDREDS = RAM_RATE_MHZ / 100;
+    localparam integer RAM_MHZ_TENS = (RAM_RATE_MHZ / 10) % 10;
+    localparam integer RAM_MHZ_ONES = RAM_RATE_MHZ % 10;
+    localparam [7:0] RAM_MHZ_CHAR2 = RAM_MHZ_HUNDREDS == 0 ? 8'h20 : 8'h30 + RAM_MHZ_HUNDREDS[7:0];
+    localparam [7:0] RAM_MHZ_CHAR1 = 8'h30 + RAM_MHZ_TENS[7:0];
+    localparam [7:0] RAM_MHZ_CHAR0 = 8'h30 + RAM_MHZ_ONES[7:0];
+    localparam [23:0] RAM_MHZ_TEXT = {RAM_MHZ_CHAR2, RAM_MHZ_CHAR1, RAM_MHZ_CHAR0};
+    wire [23:0] sdram_mhz = RAM_MHZ_TEXT;
+
+    // The pattern counts stay on screen once the scan has finished.
     // The copy waits one cycle so a mismatch on the final word is included.
     wire [191:0] sdram_patterns;
-    wire [191:0] pat50, pat75, pat100;
-    wire [2:0] pat_ok;
+    wire [191:0] pattern_table;
+    wire pattern_table_ok;
     always @(posedge mem_clk) begin
         stop_sync <= {stop_sync[0], stop_level};
         mem_reset_sync <= {mem_reset_sync[0], mailbox_reset | rate_reset};
@@ -316,9 +219,9 @@ module top #(
     // Follow the pattern scan. The combined status also rises when the
     // byte-lane preflight fails, before any pattern count exists.
     pattern_latch sdram_pattern_latch (
-        .clk(mem_clk), .reset(mem_reset_sync[1]), .rate(rate),
+        .clk(mem_clk), .reset(mem_reset_sync[1]),
         .pass(scan_pass), .fail(scan_fail), .counts(sdram_patterns),
-        .pat50(pat50), .pat75(pat75), .pat100(pat100), .pat_ok(pat_ok)
+        .latched(pattern_table), .ok(pattern_table_ok)
     );
 
     // Release the full-span scan only after the byte preflight passes.
@@ -328,8 +231,12 @@ module top #(
     always @(posedge mem_clk)
         scan_reset <= mem_reset_sync[1] || !byte_pass;
 
+    // The preflight issues nothing until the controller has finished the
+    // chip's power-up sequence (200 us); its acknowledgement timeout starts
+    // with each request.
+    wire sdram_ready;
     sdram_byte_lane byte_test (
-        .clk(mem_clk), .reset(mem_reset_sync[1]), .stop(stop_sync[1]),
+        .clk(mem_clk), .reset(mem_reset_sync[1]), .stop(stop_sync[1]), .ready(sdram_ready),
         .start(byte_start), .write(byte_write), .addr(byte_addr), .wdata(byte_wdata),
         .byte_enable(byte_enable), .done(sdram_done && !byte_pass), .rdata(sdram_rdata),
         .pass(byte_pass), .fail(byte_fail), .stopped(byte_stopped), .timed_out(byte_timeout),
@@ -351,134 +258,44 @@ module top #(
         .lat_first(lat_first[55:42]), .lat_last(lat_last[55:42])
     );
 
-`ifdef RAM_CAS3_CAPTURE
-`define RAM_SDRAM_IO_REGISTERS
-`endif
-`ifdef RAM_OSS_HIGH_SPEED
-`define RAM_SDRAM_IO_REGISTERS
-`endif
-`ifdef RAM_SDRAM_IO_REGISTERS
-    // Native builds put the command and address registers in the pads
-    // (constraints.qsf FAST_OUTPUT_REGISTER); see DeanoC/nextpnr#135. The
-    // simulation also defines RAM_SDRAM_IO_REGISTERS to cover this timing.
-    localparam SDRAM_IO_OUTPUT_REGISTERS = 1;
-`else
-    localparam SDRAM_IO_OUTPUT_REGISTERS = 0;
-`endif
-    sdram_addon_port #(.BYTE_MASK_ENABLED(1),
-`ifdef RAM_CAS3_CAPTURE
-                       .REFRESH_INTERVAL_CYCLES(12'd699),
-`endif
-                       .IO_OUTPUT_REGISTERS(SDRAM_IO_OUTPUT_REGISTERS)) sdram (
-        .refresh_window(1'b1), .refresh_pending(),
-        .clk(mem_clk),
-        .clk_pin(sdram_pin_clk),
-        .rate(rate),
-        .reset(mem_reset_sync[1]),
-        .start(sdram_start), .write(sdram_write), .addr(sdram_addr), .wdata(sdram_wdata),
-        .write_byte_enable(byte_pass ? 2'b11 : byte_enable), .initialized(),
-        .done(sdram_done),
-`ifdef RAM_CAS3_CAPTURE
-        .rdata(legacy_sdram_rdata),
-`else
-        .rdata(sdram_rdata),
-`endif
-        .sdram_clk(SDRAM_CLK), .sdram_cke(SDRAM_CKE),
-        .sdram_ncs(SDRAM_nCS), .sdram_nras(SDRAM_nRAS),
-        .sdram_ncas(SDRAM_nCAS), .sdram_nwe(SDRAM_nWE),
-        .sdram_dqml(SDRAM_DQML), .sdram_dqmh(SDRAM_DQMH),
-        .sdram_ba(SDRAM_BA), .sdram_a(SDRAM_A),
-        .dq_out(dq_out), .dq_oe(dq_oe),
-`ifdef RAM_CAS3_CAPTURE
-        .dq_rise(16'b0), .dq_fall(16'b0)
-`elsif RAM_OSS_HIGH_SPEED
-`ifndef RAM_100_ONLY
-        .dq_rise(dq_oss_hold), .dq_fall(dq_oss_hold)
-`else
-        .dq_rise(dq_rise), .dq_fall(dq_fall)
-`endif
-`else
-`ifndef RAM_100_ONLY
-        .dq_rise(dq_rise_q), .dq_fall(dq_fall_q)
-`else
-        .dq_rise(dq_rise), .dq_fall(dq_fall)
-`endif
-`endif
+    // The testers hold start until done. One request goes to the controller
+    // per start; done is its read data or its write's column command.
+    reg sdram_sent = 1'b0;
+    wire sdram_req_ready, sdram_rd_valid, sdram_wr_ack;
+    wire sdram_req_valid = sdram_start && !sdram_sent;
+    always @(posedge mem_clk)
+        if (mem_reset_sync[1] || !sdram_start)
+            sdram_sent <= 1'b0;
+        else if (sdram_req_valid && sdram_req_ready)
+            sdram_sent <= 1'b1;
+    assign sdram_done = sdram_rd_valid || sdram_wr_ack;
+
+    // Close-page: each access opens its row and auto-precharges. The
+    // open-row lookup (one stored row per bank, compared in one clock) does
+    // not meet 100 MHz on Cyclone V (Quartus 17.0.2: Fmax 84 MHz), and the
+    // tester issues one request at a time, so it gains little from it.
+    fes_sdram_de10 #(
+        .CLK_PS(RAM_CLK_PS), .CAS(RAM_CAS), .OPEN_ROW(0),
+        .T_RCD_PS(RAM_ETRON_6 ? 18000 : 21000), .T_RP_PS(RAM_ETRON_6 ? 18000 : 21000),
+        .T_RC_PS(RAM_ETRON_6 ? 60000 : 63000), .T_RRD_PS(RAM_ETRON_6 ? 12000 : 14000),
+        .T_WR_PS(RAM_ETRON_6 ? 12000 : 14000), .T_RFC_PS(RAM_ETRON_6 ? 60000 : 63000),
+        .T_MRD_PS(RAM_ETRON_6 ? 12000 : 14000),
+        .READ_SAMPLE_PS(RAM_READ_SAMPLE_PS), .CAPTURE_PS(RAM_CAPTURE_PS)
+    ) sdram (
+        .clk(mem_clk), .cap_clk(cap_clk), .reset(mem_reset_sync[1]), .ready(sdram_ready),
+        .req_valid(sdram_req_valid), .req_ready(sdram_req_ready), .req_write(sdram_write),
+        .req_addr(sdram_addr), .req_wdata(sdram_wdata),
+        .req_be(byte_pass ? 2'b11 : byte_enable),
+        .rd_valid(sdram_rd_valid), .rd_data(sdram_rdata), .wr_ack(sdram_wr_ack),
+        .stop(1'b0), .busy(),
+        .SDRAM_CLK(SDRAM_CLK), .SDRAM_CKE(SDRAM_CKE), .SDRAM_nCS(SDRAM_nCS),
+        .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS), .SDRAM_nWE(SDRAM_nWE),
+        .SDRAM_DQML(SDRAM_DQML), .SDRAM_DQMH(SDRAM_DQMH),
+        .SDRAM_BA(SDRAM_BA), .SDRAM_A(SDRAM_A), .SDRAM_DQ(SDRAM_DQ)
     );
 
-`ifdef RAM_OSS_HIGH_SPEED
-`ifndef RAM_100_ONLY
-    always @(negedge mem_clk)
-        dq_oss_hold <= dq_rise;
-`endif
-`endif
-
-`ifndef RAM_OSS_HIGH_SPEED
-`ifndef RAM_100_ONLY
-    // A fabric register next to the input DDIO cells removes the long
-    // 130 MHz route from the pins through rate selection into rdata.
-    always @(posedge mem_clk) begin
-        dq_rise_q <= dq_rise;
-        dq_fall_q <= dq_fall;
-    end
-`endif
-`endif
-
-    genvar dq_bit;
-    generate
-        for (dq_bit = 0; dq_bit < 16; dq_bit = dq_bit + 1) begin : dq_buf
-            wire dq_pin;
-            altiobuf_bidir #(
-                .number_of_channels(1),
-`ifdef QUARTUS
-                .enable_bus_hold("FALSE")
-`else
-                .enable_bus_hold("OFF")
-`endif
-            ) pad (
-                .dataio(SDRAM_DQ[dq_bit]),
-                .oe(dq_oe),
-                .datain(dq_out[dq_bit]),
-                .dataout(dq_pin)
-            );
-`ifdef RAM_CAS3_CAPTURE
-            reg dq_sample;
-            always @(posedge cap_clk) dq_sample <= dq_pin;
-            assign dq_rise[dq_bit] = dq_sample;
-            assign dq_fall[dq_bit] = dq_sample;
-`elsif RAM_OSS_HIGH_SPEED
-            // The OSS packer cannot attach DDR input capture to a
-            // bidirectional pad. Shift the PLL by the former falling-edge
-            // offset and sample the pad on the rising fabric clock instead.
-            reg dq_sample;
-            always @(posedge cap_clk)
-                dq_sample <= dq_pin;
-            assign dq_rise[dq_bit] = dq_sample;
-            assign dq_fall[dq_bit] = dq_sample;
-`else
-            // Both edges are taken in the IO cell, on the capture clock.
-            altddio_in #(
-                .width(1),
-                .intended_device_family("Cyclone V"),
-                .power_up_high("OFF"),
-                .invert_input_clocks("OFF")
-            ) dq_capture (
-                .datain(dq_pin),
-                .inclock(cap_clk),
-                .inclocken(1'b1),
-                .aset(1'b0),
-                .aclr(1'b0),
-                .sset(1'b0),
-                .sclr(1'b0),
-                .dataout_h(dq_rise[dq_bit]),
-                .dataout_l(dq_fall[dq_bit])
-            );
-`endif
-        end
-    endgenerate
-
     // HPS DDR: the three fes.memory.hps-ddr ports scan the window together
-    // on the memory clock. Execution hold and a memory PLL change hold them.
+    // on the memory clock. Execution hold and a memory PLL unlock hold them.
     wire ddr0_reset, ddr1_reset, ddr2_reset;
     wire [27:0] ddr0_address;
     wire [28:0] ddr1_address, ddr2_address;
@@ -504,13 +321,7 @@ module top #(
     wire [31:0] ddr0_errors /* verilator public_flat_rd */;
     wire [31:0] ddr1_errors /* verilator public_flat_rd */;
     wire [31:0] ddr2_errors /* verilator public_flat_rd */;
-`ifdef RAM_130_ONLY
-    localparam integer DDR_MHZ = 130;
-`elsif RAM_RATE_SWEEP
-    localparam integer DDR_MHZ = 100;
-`else
-    localparam integer DDR_MHZ = 50;
-`endif
+    localparam integer DDR_MHZ = RAM_RATE_MHZ;
     localparam [31:0] DDR_BASE = `FES_APPLICATION_HPS_DDR_WINDOW_BASE;
     localparam [31:0] DDR1_BASE = DDR_BASE + (`FES_APPLICATION_HPS_DDR_WINDOW_BYTES / 2);
     localparam [31:0] DDR2_BASE = DDR1_BASE + (`FES_APPLICATION_HPS_DDR_WINDOW_BYTES / 4);
@@ -627,7 +438,7 @@ module top #(
         .sdram_errors(sdram_errors), .sdram_expect(sdram_expect), .sdram_got(sdram_got),
         .sdram_mhz(sdram_mhz),
         .sdram_pass(sdram_pass), .sdram_fail(sdram_fail), .sdram_stopped(sdram_stopped),
-        .pat50(pat50), .pat75(pat75), .pat100(pat100), .pat_ok(pat_ok),
+        .pattern_table(pattern_table), .pattern_table_ok(pattern_table_ok),
         .ddr0(ddr0_status), .ddr1(ddr1_status), .ddr2(ddr2_status),
         .latency(lat_results),
         .red(play_red), .green(play_green), .blue(play_blue)

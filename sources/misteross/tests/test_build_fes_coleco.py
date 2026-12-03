@@ -605,7 +605,7 @@ class BuildFesColecoTests(unittest.TestCase):
 
     def test_docs_record_scope_builds_and_workarounds(self) -> None:
         readme = (ROOT / "cores/fes-coleco/README.md").read_text(encoding="utf-8")
-        architecture = (ROOT / "docs/architecture.md").read_text(encoding="utf-8")
+        architecture = (ROOT / "docs/architecture/cores-z80.md").read_text(encoding="utf-8")
         for text in (readme, architecture):
             self.assertIn("fes-coleco", text)
             self.assertIn("16 KiB", text)

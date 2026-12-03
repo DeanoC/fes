@@ -57,7 +57,12 @@ WINDOW = True
 # stage 1; pc386-clocks.sdc names the launch into each stage 0.
 ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "system|" + name) for name in (
     "machine_presenter_sequence_sync[*]", "machine_presenter_request_sync[*]",
-    "machine_presenter_loaded_sync[*]", "machine_pixel_reset_sync[*]"))
+    "machine_presenter_loaded_sync[*]", "machine_pixel_reset_sync[*]")) + (
+    # q16 samples the queue mode on a BIU reset, which also clears other
+    # state. Implement q16's hold in its data path, not a physical enable
+    # on the same reset net. This changes mapping, not the RTL or checks.
+    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),
+)
 # Qsys writes this peripheral subsystem for the component. Reviewed against the
 # Spectrum's (a08edf0b...): no SDRAM conduit; the window's master, control
 # slave and bridge (fes_win_cdc) added; one more reset controller, which
@@ -155,7 +160,8 @@ def model_clock(model=None):
             # machine clock, (VCO / 255 / 256) / (VCO / C0).
             "audio": Fraction(c0, CLOCKS.AUDIO_C * 256)}
 
-DX_FILES = ("derive.py", "fes_i486dx_l1i.sv")
+DX_READ_CACHE = "fes_i486dx_read_cache.sv"
+DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", DX_READ_CACHE)
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "spectrum/derive.py", BOARD + "zx81-hps/fes_de25_computer.v",
@@ -233,7 +239,8 @@ def record_parameters(root, model=None):
     derive = load(root / DERIVE.removeprefix(MISTEROSS), "de25_pc386_record_derive")
     parameters["loaded_rearm_cycles"] = derive.LOADED_REARM_CYCLES
     if model == DX_MODEL:
-        parameters.update(cpu=dx.TOP, x87_present=True)
+        selected_dx = load(root / dx.BOARD / "derive.py", "de25_pc386_record_i486dx")
+        parameters.update(cpu=selected_dx.TOP, x87_present=True, x87_queue_depth=selected_dx.QUEUE_DEPTH)
     return parameters
 
 
@@ -322,6 +329,7 @@ def elaboration(sources, model=None):
             if MISTEROSS + fork not in sources:
                 raise ValueError("an i486DX fork is not a captured source: " + fork)
         files["pc386_system.sv"], derived["pc386_system_486dx_cpu"] = derive.retarget_system_cpu(system)
+        files[DX_READ_CACHE] = sources[BOARD + "pc386/i486dx/" + DX_READ_CACHE]
         cpu, derived[i486dx.CPU_FILE] = i486dx.derive_cpu(sources[MISTEROSS + i486dx.CPU_UPSTREAM])
     presenter = Path(derive.PRESENTER_UPSTREAM).name
     files[presenter], derived[presenter] = derive.retarget_presenter_loaded(
