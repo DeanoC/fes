@@ -62,6 +62,8 @@ module fes_sh4_fp_arithmetic (
     logic normalize_more;
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
+    logic [55:0] aligned_sig, round_sig;
+    logic aligned_round, pack_discarded;
     logic [53:0] product_a, product_b;
     (* multstyle = "dsp" *) logic [35:0] partial [0:2][0:2];
     logic [36:0] diagonal_1, diagonal_2_first, diagonal_3;
@@ -190,10 +192,11 @@ module fes_sh4_fp_arithmetic (
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
 
-    assign guard_bit = result_wide ? norm_sig[2] : norm_sig[31];
-    assign rest = result_wide ? |norm_sig[1:0] : |norm_sig[30:0];
+    assign round_sig = aligned_round ? aligned_sig : norm_sig;
+    assign guard_bit = result_wide ? round_sig[2] : round_sig[31];
+    assign rest = result_wide ? |round_sig[1:0] : |round_sig[30:0];
     assign discarded = guard_bit || rest;
-    assign round_up = !toward_zero && guard_bit && (rest || (result_wide ? norm_sig[3] : norm_sig[32]));
+    assign round_up = !toward_zero && guard_bit && (rest || (result_wide ? round_sig[3] : round_sig[32]));
     assign carry = result_wide ? rounded[53] : rounded[24];
     assign tiny = exponent_one && !carry && !(result_wide ? rounded[52] : rounded[23]);
     assign overflow_result = exponent_limit || (carry && exponent_carry_limit);
@@ -201,6 +204,16 @@ module fes_sh4_fp_arithmetic (
     assign packed_fraction = result_wide ? (carry ? rounded[52:1] : rounded[51:0]) :
                                     {(carry ? rounded[23:1] : rounded[22:0]), 29'b0};
     assign done = state == DONE;
+
+    // Fine alignment publishes on its original edge. SUM uses that sample
+    // directly and a direct ROUND uses it instead of the normalize feedback.
+    // The coarse shifter no longer sees either consumer's write mux.
+    always_ff @(posedge clk) begin
+        aligned_sig <= fine_shifted;
+        aligned_round <= state == ALIGN_FINE;
+        if (state == ROUND)
+            pack_discarded <= discarded;
+    end
 
     // Prepare both exponent cases in parallel with the significand round.
     // Only its carry remains to select the exponent on the PACK edge.
@@ -482,16 +495,14 @@ module fes_sh4_fp_arithmetic (
                     state <= ALIGN_FINE;
             end
             ALIGN_FINE: begin
-                small_sig <= fine_shifted;
-                norm_sig <= fine_shifted;
                 if (multiply || divide || transfer == TO_SINGLE)
                     state <= ROUND;
                 else
                     state <= SUM;
             end
             SUM: begin
-                sum <= subtract_magnitude ? {1'b0, large_sig} - {1'b0, small_sig} :
-                                            {1'b0, large_sig} + {1'b0, small_sig};
+                sum <= subtract_magnitude ? {1'b0, large_sig} - {1'b0, aligned_sig} :
+                                            {1'b0, large_sig} + {1'b0, aligned_sig};
                 state <= SHIFT_CARRY;
             end
             PRODUCT: begin
@@ -619,7 +630,7 @@ module fes_sh4_fp_arithmetic (
                 state <= normalize_more ? NORMALIZE : ROUND;
             end
             ROUND: begin
-                rounded <= (result_wide ? {1'b0, norm_sig[55:3]} : {30'b0, norm_sig[55:32]}) +
+                rounded <= (result_wide ? {1'b0, round_sig[55:3]} : {30'b0, round_sig[55:32]}) +
                            {53'b0, round_up};
                 state <= PACK;
             end
@@ -633,7 +644,7 @@ module fes_sh4_fp_arithmetic (
                     causes[1:0] <= 2'b11;
                 end else begin
                     value <= pack(negative, packed_exponent, packed_fraction);
-                    causes[1:0] <= {tiny && discarded, discarded || reciprocal_root};
+                    causes[1:0] <= {tiny && pack_discarded, pack_discarded || reciprocal_root};
                 end
                 state <= DONE;
             end
