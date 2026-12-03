@@ -5,6 +5,7 @@ in a checkout toolchain.lock. These tests build a fake cache and a fake
 checkout; they do not copy a real toolchain tree.
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,57 @@ def write_ready(directory, tool, key, pin, sources=None):
 
 
 class PinnedCacheTests(unittest.TestCase):
+    def run_sync_with_remote_snapshot(self, mode):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            fake_home = root / "home"
+            fake_home.mkdir()
+            key = "a" * 64
+            ssh = fake_bin / "ssh"
+            ssh.write_text("""#!/usr/bin/env bash
+set -eu
+remote=${!#}
+case "$remote" in
+  true) exit 0 ;;
+  *"python3 -"*)
+    cat >/dev/null
+    printf 'tools/yosys/%s\\n' "$FAKE_CACHE_KEY"
+    ;;
+  *"tar --null"*)
+    tar --null -czf - -T /dev/null
+    ;;
+  *"ready.json"*)
+    if [ "$FAKE_SNAPSHOT_MODE" = "failed-listing" ]; then
+      printf 'tools/yosys/%s/ready.json\\n' "$FAKE_CACHE_KEY"
+      exit 23
+    fi
+    printf 'tools/yosys/%s/ready.json\\0' "$FAKE_CACHE_KEY"
+    ;;
+  *) exit 0 ;;
+esac
+""", encoding="utf-8")
+            ssh.chmod(0o755)
+            for name, body in {
+                "rsync": "#!/usr/bin/env bash\nexit 0\n",
+                "sha256sum": "#!/usr/bin/env bash\ncat >/dev/null\nexit 0\n",
+            }.items():
+                command = fake_bin / name
+                command.write_text(body, encoding="utf-8")
+                command.chmod(0o755)
+            env = os.environ.copy()
+            env.update({
+                "PATH": str(fake_bin) + os.pathsep + env.get("PATH", ""),
+                "HOME": str(fake_home),
+                "FES_DE25_VENDOR_ARCHIVE": str(root / "unused-vendor.zip"),
+                "FAKE_CACHE_KEY": key,
+                "FAKE_SNAPSHOT_MODE": mode,
+            })
+            return subprocess.run(
+                ["bash", str(SYNC), "--prune", "--dry-run"],
+                cwd=REPO, env=env, capture_output=True, text=True, timeout=30)
+
     def test_only_locked_pins_are_selected(self):
         lock_text = REAL_LOCK.read_text(encoding="utf-8")
         yosys = tool_pin(lock_text, "yosys")
@@ -158,6 +210,17 @@ class PinnedCacheTests(unittest.TestCase):
         self.assertIn("--delete", quartus_line)
         checked = subprocess.run(["bash", "-n", str(SYNC)], capture_output=True, text=True)
         self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_prune_stops_when_remote_ready_listing_fails(self):
+        result = self.run_sync_with_remote_snapshot("failed-listing")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("would remove:", result.stdout)
+
+    def test_prune_stops_when_ready_snapshot_is_partial(self):
+        result = self.run_sync_with_remote_snapshot("partial-snapshot")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("incomplete remote ready.json snapshot", result.stderr)
+        self.assertNotIn("would remove:", result.stdout)
 
 
 if __name__ == "__main__":

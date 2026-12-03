@@ -83,8 +83,21 @@ fi
 echo "==> Reading pinned toolchain installs and the DE25 vendor lock..."
 PINNED="$(mktemp)"
 UNPINNED="$(mktemp)"
+REMOTE_DIRS=""
+REMOTE_READY=""
+REMOTE_READY_FILES=""
+REMOTE_READY_EXPECTED=""
+REMOTE_READY_ACTUAL=""
 cleanup_local() {
-  rm -f "$PINNED" "$UNPINNED"
+  for path in "$PINNED" "$UNPINNED" "$REMOTE_DIRS" "$REMOTE_READY_FILES" \
+      "$REMOTE_READY_EXPECTED" "$REMOTE_READY_ACTUAL"; do
+    if [ -n "$path" ]; then
+      rm -f "$path"
+    fi
+  done
+  if [ -n "$REMOTE_READY" ]; then
+    rm -rf "$REMOTE_READY"
+  fi
 }
 trap cleanup_local EXIT
 
@@ -114,7 +127,7 @@ ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true
 
 cleanup_remote() {
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'rm -f /tmp/fes-keepawake' 2>/dev/null || true
-  rm -f "$PINNED" "$UNPINNED"
+  cleanup_local
 }
 trap cleanup_remote EXIT
 
@@ -152,6 +165,9 @@ if [ "$PRUNE" -eq 1 ]; then
   echo "==> Classifying unpinned toolchain installs on $HOST..."
   REMOTE_DIRS="$(mktemp)"
   REMOTE_READY="$(mktemp -d)"
+  REMOTE_READY_FILES="$(mktemp)"
+  REMOTE_READY_EXPECTED="$(mktemp)"
+  REMOTE_READY_ACTUAL="$(mktemp)"
   ssh -o BatchMode=yes "$HOST" 'python3 -' <<'PY' >"$REMOTE_DIRS"
 import os, re
 root = os.path.expanduser("~/fes-toolchain-cache/tools")
@@ -168,9 +184,25 @@ if os.path.isdir(root) and not os.path.islink(root):
                 continue
             print(f"tools/{tool}/{name}")
 PY
-  if [ -s "$REMOTE_DIRS" ] && [ -n "$(ssh -o BatchMode=yes "$HOST" 'find "$HOME/fes-toolchain-cache/tools" -mindepth 3 -maxdepth 3 -type f -name ready.json -print -quit')" ]; then
-    ssh -o BatchMode=yes "$HOST" 'cd "$HOME/fes-toolchain-cache" && find tools -mindepth 3 -maxdepth 3 -type f -name ready.json -print0 | tar --null -czf - -T -' \
-      | tar -C "$REMOTE_READY" -xzf -
+  if [ -s "$REMOTE_DIRS" ]; then
+    # Keep the remote listing outside a conditional: with set -e, a failed
+    # SSH/find must stop pruning instead of looking like an empty snapshot.
+    ssh -o BatchMode=yes "$HOST" 'cd "$HOME/fes-toolchain-cache" && find tools -mindepth 3 -maxdepth 3 -type f -name ready.json -print0' >"$REMOTE_READY_FILES"
+    if [ -s "$REMOTE_READY_FILES" ]; then
+      ssh -o BatchMode=yes "$HOST" 'cd "$HOME/fes-toolchain-cache" && tar --null -czf - -T -' \
+        <"$REMOTE_READY_FILES" | tar -C "$REMOTE_READY" -xzf -
+      sort -z "$REMOTE_READY_FILES" >"$REMOTE_READY_EXPECTED"
+      if [ -d "$REMOTE_READY/tools" ]; then
+        (cd "$REMOTE_READY" && find tools -mindepth 3 -maxdepth 3 -type f -name ready.json -print0) \
+          | sort -z >"$REMOTE_READY_ACTUAL"
+      else
+        : >"$REMOTE_READY_ACTUAL"
+      fi
+      if ! cmp -s "$REMOTE_READY_EXPECTED" "$REMOTE_READY_ACTUAL"; then
+        echo "sync-from-powerboat: incomplete remote ready.json snapshot; refusing to prune" >&2
+        exit 1
+      fi
+    fi
   fi
   python3 "$REPO_ROOT/scripts/gcp-burst/pinned_cache_paths.py" \
     --repo "$REPO_ROOT" --cache "$REMOTE_READY" --unpinned --dirs-from "$REMOTE_DIRS" >"$UNPINNED"
