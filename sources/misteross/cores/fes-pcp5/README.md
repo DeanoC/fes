@@ -47,9 +47,10 @@ The whole-board simulator defaults to the 61.437908 MHz bring-up clock. The lock
 
 The protected-mode stack fix passed a short original-game quit test on `baa64d4e3f`. The simulated P5 retired the original keyboard callback's PUSHAD, POPAD and IRETD and returned to the literal FreeCOM prompt `C:\MARKS\QUAKES>`. This did not repeat the full timedemo. [DOS-return evidence](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#protected-keyboard-callback-and-dos-return)
 
-1. Close executable-board timing at 61.437908 MHz under the normal DE25 constraints.
-2. Measure faster paged L1 hits and rerun timing at the same clock before trying a faster profile. Use the complete demo as the cycle baseline for pairing and cache work. The `--clock performance` profile targets 111.904762 MHz.
-3. Seal the executable board and run two fresh audible 969-frame demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
+The `3a7a771e3` executable-board fit meets TimeQuest at 61.437908 MHz. Its worst setup and hold slack are +0.157 ns and +0.001 ns. Design Assistant review and hardware qualification are still open. [Fixed-clock route](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#timing-at-the-fixed-bring-up-clock)
+
+1. Measure faster paged L1 hits and rerun timing at the same clock before trying a faster profile. Use the complete demo as the cycle baseline for pairing and cache work. The `--clock performance` profile targets 111.904762 MHz.
+2. Seal the executable board and run two fresh audible 969-frame demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
 
 ## What the shell costs
 

@@ -50,6 +50,14 @@ The `baa64d4e3f` simulation at 61,437,908 Hz matched the first 690 machine log l
 
 The 20 observed demo1 frame gates were in order. Sound Blaster DMA was active before the first menu key. The guest emitted the DOS, DPMI and EXIT markers and the simulator read the literal FreeCOM prompt `C:\MARKS\QUAKES>` from VGA text memory at clock 2,507,530,240. The runner exited successfully with the input disk unchanged and no CPU resets, stops or display underflows. This is a short original-game teardown check, not a second 969-frame score, a Quartus fit or a hardware test. [Return receipt](dos-return.json)
 
+## Timing at the fixed bring-up clock
+
+Quartus Pro 26.3 seed 2 routed revision `3a7a771e3` at 61,437,908 Hz with the existing board constraints. All 166 TimeQuest summary rows were nonnegative. Worst machine setup slack was +0.157 ns and worst machine hold slack was +0.001 ns. Design Assistant still reported nine unreviewed rules. This is diagnostic executable-board timing closure, not package admission or hardware acceptance. [Route receipt](route-61mhz.json)
+
+The teardown-fixed control `baa64d4e3f` missed setup by 3.152 ns. Registering the fast fetch packet removed the former fetch-to-issue path. The smaller scalar critical path still serially added relative branch alternatives before checking the CS limit. Selecting the displacement before the target add removed that chain without adding a scalar cycle. The pinned original 16-pixel renderer case still retires 173 instructions in 810 clocks with 47 paired groups, compared with 742 clocks before the fetch register. That is a span result, not a new game score.
+
+The first retimed whole-board replay (`ff696d662`) retired two original keyboard callback triplets before stopping at `0028:0E9F` on the previously unsupported protected-mode immediate far CALL. Both old and new native reference paths can reach the same callback, with or without this call. The directed paged AT regression reproduces the stop on the parent and passes on `67b8484ca` and later. It executes the original PUSHFD, `66 9A 00 00 EE 00 A4 00` and IRETD sequence and checks all frame dwords, EFLAGS and the return to `0028:0EA7`.
+
 ## Reproduce
 
 Run from a pinned FES checkout. The benchmark requires the locally provisioned licensed DOSBench media, mtools, Verilator, the locked PC firmware and Tesseract. The reference additionally uses the recorded QEMU 10 executable and matching plugin header, glib development files, and the pinned BIOS binaries.
