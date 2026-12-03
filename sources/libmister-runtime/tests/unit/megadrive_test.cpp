@@ -15,6 +15,8 @@ namespace {
 class Wire final : public Spi {
 public:
 	bool match = true, fail_data = false;
+	bool fail_synchronize = false;
+	int fail_command = -1;
 	bool narrow_backup = false;
 	std::string core_name = "MegaDrive;";
 	std::vector<std::vector<std::uint16_t>> requests;
@@ -23,12 +25,18 @@ public:
 	std::atomic<unsigned> cd_polls{0};
 	std::vector<std::uint16_t> cd_request = std::vector<std::uint16_t>(8);
 	unsigned wrong_lba_sector = ~0u, short_read_sector = ~0u;
-	Error SynchronizeCore(std::uint64_t) override { return {}; }
+	Error SynchronizeCore(std::uint64_t) override {
+		return fail_synchronize ? Error{ErrorCode::io_failed, "sync failed"} : Error{};
+	}
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& words,
 		std::vector<std::uint16_t>* response, std::uint64_t) override
 	{
 		requests.push_back(words);
 		assert(target == (words[0] >= 0x53 && words[0] <= 0x56 ? kFileIoTarget : kUserIoTarget));
+		if (words[0] == fail_command) {
+			fail_command = -1;
+			return {ErrorCode::io_failed, "injected setup failure"};
+		}
 		if (response && words[0] != 0x14) {
 			response->assign(words.size(), 0);
 		} else if (response) {
@@ -66,6 +74,62 @@ public:
 }
 
 namespace {
+void TestIdentifyFailureQuiesce()
+{
+	struct Variant { MisterCartridge cartridge; const char* name; };
+	const Variant variants[] = {
+		{MisterCartridge::megadrive, "MegaDrive;"},
+		{MisterCartridge::master_system, "SMS;"},
+		{MisterCartridge::gameboy, "GAMEBOY;"},
+		{MisterCartridge::snes, "SNES;"},
+		{MisterCartridge::nes, "NES;"},
+		{MisterCartridge::pce, "TGFX16;"},
+		{MisterCartridge::megacd, "MEGACD;"},
+		{MisterCartridge::gba, "GBA;"},
+	};
+	for (const auto& variant : variants) {
+		std::vector<int> failures = {0x1e, 0x20, 0x01, 0x26};
+		if (variant.cartridge == MisterCartridge::pce || variant.cartridge == MisterCartridge::gba)
+			failures.push_back(0x31);
+		for (const int command : failures) {
+			Wire wire;
+			wire.core_name = variant.name;
+			wire.fail_command = command;
+			MisterCartridgeDriver driver(wire, variant.cartridge);
+			const auto result = driver.Identify({}, 100);
+			assert(result.error.code == ErrorCode::io_failed && result.safe_to_quiesce);
+			const auto before = wire.requests.size();
+			assert(!driver.Start({}, 100).error.ok());
+			assert(!driver.SetButtons({}, 1, 100).error.ok());
+			assert(wire.requests.size() == before);
+			const auto quiesced = driver.Quiesce({}, 100);
+			assert(quiesced.error.ok() && quiesced.mutation_attempted);
+			assert(wire.requests.size() == before + 1);
+			assert(wire.requests.back()[0] == 0x1e && (wire.requests.back()[1] & 1));
+			driver.BeginSession();
+			const auto after = wire.requests.size();
+			assert(!driver.Quiesce({}, 100).error.ok());
+			assert(wire.requests.size() == after);
+		}
+	}
+
+	// An unverified or newly mismatched identity must not inherit cleanup
+	// authority from a previous successful session.
+	for (int failure = 0; failure != 3; ++failure) {
+		Wire wire;
+		MisterCartridgeDriver driver(wire, MisterCartridge::megadrive);
+		assert(driver.Identify({}, 100).error.ok());
+		if (failure == 0) wire.fail_synchronize = true;
+		if (failure == 1) wire.fail_command = 0x14;
+		if (failure == 2) wire.match = false;
+		const auto result = driver.Identify({}, 100);
+		assert(!result.error.ok() && !result.safe_to_quiesce);
+		const auto before = wire.requests.size();
+		assert(!driver.Quiesce({}, 100).error.ok());
+		assert(wire.requests.size() == before);
+	}
+}
+
 std::vector<std::uint8_t> PceCdImage()
 {
 	std::vector<std::uint8_t> image(kPceCdDiscOffset + 3 * kPceCdSectorBytes);
@@ -434,6 +498,7 @@ void TestPceCdLifecycle()
 
 int main()
 {
+	TestIdentifyFailureQuiesce();
 	TestPceCd();
 	TestPceCdLifecycle();
 	TestPceRawDisc();

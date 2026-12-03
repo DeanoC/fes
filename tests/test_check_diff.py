@@ -96,3 +96,51 @@ class ImportWhitespaceTests(unittest.TestCase):
         self.commit('tamper')
         with self.assertRaisesRegex(ValueError, 'import tree'):
             check_diff.check(self.root, self.base)
+
+    def test_validation_payload_guard_allows_small_docs_and_deletions_and_rejects_bulk(self):
+        baseline = self.git('rev-parse', 'HEAD')
+        summary = self.root / 'docs/validation/2026-12-01-sample/summary.md'
+        summary.parent.mkdir(parents=True)
+        summary.write_text('# Summary\n')
+        receipt = summary.with_name('receipt.json')
+        receipt.write_text('{"ok": true}\n')
+        old_png = summary.with_name('legacy.png')
+        old_png.write_bytes(b'oldpng')
+        self.commit('seed baseline validation')
+        base = self.git('rev-parse', 'HEAD')
+
+        # Deletion of bulk payload is allowed; small md/json additions are allowed.
+        old_png.unlink()
+        (summary.with_name('notes.md')).write_text('All checks ok.\n')
+        self.commit('delete legacy png and add small note')
+        check_diff.check(self.root, base)
+
+        # New forbidden bulk suffix fails.
+        bad_base = self.git('rev-parse', 'HEAD')
+        new_png = self.root / 'sources/misteross/docs/validation/2026-12-01-sample/frame.png'
+        new_png.parent.mkdir(parents=True)
+        new_png.write_bytes(b'pngdata')
+        self.commit('add forbidden png')
+        with self.assertRaisesRegex(ValueError, r'bulk validation payload \(\.png\).*archive_validation\.py'):
+            check_diff.check(self.root, bad_base)
+
+        # Reset branch tip to clean state and test oversize JSON fails.
+        self.git('reset', '--hard', bad_base)
+        big_json = summary.with_name('large.json')
+        big_json.write_text('{' + '"x": 1, ' * 15000 + '"end": 0}\n')
+        self.commit('add oversized json')
+        with self.assertRaisesRegex(ValueError, r'exceeds 102400 byte limit.*archive_validation\.py'):
+            check_diff.check(self.root, bad_base)
+
+        # Reset branch tip and verify renaming an existing binary into docs/validation fails.
+        self.git('reset', '--hard', bad_base)
+        outside_png = self.root / 'fixtures/captured.png'
+        outside_png.parent.mkdir(parents=True, exist_ok=True)
+        outside_png.write_bytes(b'pngbytes-not-trivial-size' * 10)
+        self.commit('seed png outside validation')
+        rename_base = self.git('rev-parse', 'HEAD')
+        self.git('mv', 'fixtures/captured.png', 'docs/validation/2026-12-01-sample/captured.png')
+        self.commit('move png into validation')
+        with self.assertRaisesRegex(ValueError, r'bulk validation payload \(\.png\).*archive_validation\.py'):
+            check_diff.check(self.root, rename_base)
+        _ = baseline

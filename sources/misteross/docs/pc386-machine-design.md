@@ -167,12 +167,12 @@ reads of the two ROM ranges itself ([`pc386_rom`](../cores/fes-pc386/rtl/pc386_r
 `machine_tb` serves them from the ROM images at those window offsets
 ([first memory slice](validation/2026-10-28-i386-memory-path.md)).
 
-On the DE25 486DX, a 32 KiB direct-mapped read cache sits between the ROM
+On the DE25 486DX, a 128 KiB direct-mapped read cache sits between the ROM
 and port 0. It serves aligned 32-byte reads from conventional and extended
 RAM, including instruction and data fills and page-table reads. The 640 KiB
-to 1 MiB region and single-beat DMA reads bypass it. The 2,048 × 128-bit
-data RAM fits the native depth of the DE25 M20K blocks. A tag becomes valid
-when both beats of its line have returned.
+to 1 MiB region and single-beat DMA reads bypass it. The 8,192 × 128-bit
+data RAM holds 4,096 lines. A tag becomes valid when both beats of its line
+have returned.
 
 CPU and DMA writes go to DDR. For writes within one cacheable line, the cache
 checks the physical tag before forwarding the first beat and updates the

@@ -11,7 +11,7 @@ and `corepackage` packages reused by the Linux-free TamaGo base under
 flowchart LR
   subgraph Clients["Clients (Loopback on Kit or LAN Desktop)"]
     TF["fogcast-tenfoot\n(ui/tenfoot + ui/gfx)"]
-    Web["Browser UI / CLI\n(cmd/fogcast)"]
+    CLI["fogcast CLI / HTTP API\n(cmd/fogcast)"]
   end
 
   subgraph Host["FogCast Host (fogcast-api / fogcast-kit host)"]
@@ -32,7 +32,7 @@ flowchart LR
 
   TF <-->|"HTTP"| HAPI
   TF -->|"ui/localfeed\n(/run/fogcast/local-input.sock)"| Input
-  Web <-->|"HTTP"| HAPI
+  CLI <-->|"HTTP"| HAPI
   HAPI --> Svc
   Svc --> Pkg
   Svc -->|"Index & fetch"| Source
@@ -117,8 +117,8 @@ and reports the missing part as an admission error. Library compositions report
 the current profile and its Direct fallback, verifies the selected stored part
 against the exact shell, and checks each part once per listing without composing
 the shell. Built-in Direct remains the final fallback for raster shells; an
-installed selected part that fails verification is not silently bypassed. The
-browser and kit block Play with the same missing-video reason. When the shell
+installed selected part that fails verification is not silently bypassed. Tenfoot
+blocks Play with the same missing-video reason. When the shell
 cannot be inspected, its requirements are unknown, so the row instead blocks
 Play with a missing-package reason. This is host
 catalog readiness, not proof of target readiness or of compatibility with every
@@ -274,7 +274,7 @@ preemptive behavior.
 ## Normal FPGA game launch
 
 ```text
-Browser UI, kit launcher, or `fogcast launch|status|stop`
+Tenfoot (`fogcast-tenfoot`), kit launcher, or `fogcast launch|status|stop`
   -> GET /api/v1/session, POST /api/v1/session/launch, POST /api/v1/session/stop
   -> host session service
   -> target described-package library endpoints
@@ -320,35 +320,27 @@ before asking the runtime to restore the bound revision and load the disk while
 the CPU is held. It accepts launch only after the runtime reports the requested ready,
 persistent game and base identity. Raw development inserts are volatile.
 
-The browser, kit launcher, and ordinary CLI send a game ID to the same
+Tenfoot, the kit launcher, and the CLI send a game ID to the same
 persistent host session. `hostclient` owns the UI-independent GET
 `/api/v1/session` response model and decoder, and catalog launch
 eligibility (`Game.LaunchEligible`) so `ListGames` variant selection and
-sofa and kit catalog admission share one predicate. Browser display and launch
-dispatch use the same catalog check, matched against the Go rule by
+sofa and kit catalog admission share one predicate, matched against the Go rule by
 `hostclient/testdata/launch-eligibility.json`. Available state and explicit
 `launchable` and `root_online` true are required; missing flags do not grant
 eligibility. Catalog eligibility does not replace session or target readiness
 gates, nor the host's authoritative launch validation. Tenfoot maps those block codes to
 sofa copy. Artwork handles use `hostclient.NormalizeHandle` so host
 transport, kit disk cache, and UI retain share one 64-hex rule.
-The browser play pane resolves every listed option before enabling Play. A
-malformed option in the selected title blocks Play. A backend picked in the
-current browser session stays authoritative across an older preference read;
-confirmed choices come only from preference reads or successful saves. Saves
-for one title run in selection order. A failed save restores the latest
-confirmed choice, or leaves the title needing a choice, and Play remains
-blocked until detail is retried. Preference reads cannot replace a locally
-confirmed choice with an older response.
+Tenfoot resolves required title options before enabling Play.
 
 Shared session decoding and Kit capability checks use
 `hostclient.SessionCoreInterface.IsKeyboard` for exact `fes.keyboard` 1.0
 recognition. Unsupported versions remain ineligible; input readiness,
 generation and session ownership checks still apply separately.
-Tenfoot and the kit launcher consume that package for session
-polling; the browser keeps its own `parseSession` and shares the common
-success/rejection matrix in `hostclient/testdata/session-contract.json`.
-That fixture is not a claim of full decoder equivalence. In paired tenfoot
+Tenfoot and the kit launcher consume `hostclient` for session
+polling against `hostclient/testdata/session-contract.json` (`fogcast-api` `/`
+serves only a minimal zero-JS status HTML page; the browser SPA has been retired).
+In paired tenfoot
 mode, launch and kit mutations require a known, non-foreign scoped kit lease;
 an unavailable status is shown as `Can't tell if this machine is free.` while room browsing
 continues. Launch, stop,
@@ -506,8 +498,7 @@ with two kits and no preference the first play after a host start may go to a ki
 target, and the last sink then keeps later placements there. An
 override that names no eligible node is the only unresolved result.
 A launch that names `target` is the caller's executor choice,
-so placement does not run for it. Sofa rooms, tenfoot, the browser
-UI, and the CLI launch without `target`.
+so placement does not run for it. Sofa rooms, tenfoot, and the CLI launch without `target`.
 
 Production placement does not need the ensure seam. When no mesh
 session is installed, the host projects the title itself
@@ -1543,7 +1534,7 @@ single-kit form (one top-level token for one target) is unchanged.
 Each enabled paired kit has its own foreground session, input binding, media
 handle, and scoped `POST /api/v1/session/stop`. Kit-menu launches replace only
 that kit's play; its launcher input stream claims that kit's per-target input
-bridge. Scoped Stop does not move the host foreground, and unscoped browser
+bridge. Scoped Stop does not move the host foreground, and unscoped
 Stop continues to use the active target, then the selected target. Paired
 session and status reads are target-scoped.
 On the paired listener, health, `rom_cached`, and `/api/v1/library/cache`
@@ -1862,8 +1853,7 @@ orphaned stop. Related events in that flight (launch through active through
 stop of that session) repeat the same id. User stop of an active session
 reuses the launch id. A failed launch leaves the previous id in place. The
 field is omitted until a flight has been allocated. Every event also carries
-host `ts_utc` and `mono_ms`. When tenfoot or the sofa browser stamps a
-launch/stop, the matching event repeats `client_ts_utc` and `client_mono_ms`.
+host `ts_utc` and `mono_ms`. When tenfoot stamps a launch/stop, the matching event repeats `client_ts_utc` and `client_mono_ms`.
 Invalid client clocks are ignored and do not fail the mutation. The current
 `flight_id` is also additive on `GET /api/v1/session` and on launch/stop
 responses. Focus and nav stamps, plus a copy of launch/stop actions, go to
@@ -2215,7 +2205,8 @@ the matching `*_bold` token is set. Incomplete files inherit those defaults.
 `tenfoot.json` `theme`, then `FOGCAST_THEME`). There is no scripted theme VM
 or font-family picker; derived colours stay in Go.
 
-The browser shell remains the default UI. Mac is the primary sofa target; Linux builds
+Tenfoot is the sole interactive UI (`fogcast-api` `/` serves only a minimal
+zero-JS status HTML page). Mac is the primary sofa target; Linux builds
 with the same `make build-fogcast-tenfoot` target (`CGO_ENABLED=1` and
 pkg-config `sdl3`). Build and run notes are in
 [native-tenfoot-launcher/README.md](native-tenfoot-launcher/README.md).
@@ -2736,7 +2727,7 @@ settings expose the ID without exposing the bearer credential. An explicit
 `PATCH /api/v1/library/settings` with `{"prepare_target":"dev"}` creates and
 atomically saves an ID only when that named target has none. Normal settings
 updates and target renames preserve it. Preparing an ID requires a writable
-private canonical config. The existing browser target settings provide this action.
+private canonical config via `PATCH /api/v1/library/settings` (`prepare_target`).
 
 The agent uses the configured identity, or persists one in
 `/media/fat/fogcast/target-id` when no identity is configured. Authenticated
@@ -3132,7 +3123,7 @@ kit. A launch aimed at a different target can still proceed. That named target
 is the client used for the load. The shell that holds the grant,
 including after Soft-stop, stays ready and keeps Phase 0 Play. Generation
 takeover remains `POST /v1/kit/takeover`.
-The browser and tenfoot target views show this state. Manual addresses remain
+Tenfoot target views show this state. Manual addresses remain
 usable where multicast is unavailable. This path has host/fake-peer regression
 coverage; physical reboot and DHCP acceptance belongs to the selected FES image.
 
@@ -3218,8 +3209,8 @@ that axis until it returns to centre. Logical codes are then remapped with the
 profile `tenfoot.json` saves under the pad's GUID (`ui/inputmap`).
 
 See [kit launcher](kit-launcher.md) and [host connection contract](launcher-host.md)
-for setup, controls, exact routes, timeouts and ownership. The existing browser
-listener remains loopback-only.
+for setup, controls, exact routes, timeouts and ownership. The loopback API
+listener (`:8787`) continues to serve `/api/v1/*` for Tenfoot and CLI callers.
 
 ## Remote library sources
 
@@ -3833,7 +3824,7 @@ general keyboard/mouse support. Shared controller ports are described below.
 An active `fes.computer` 1.0 or 1.1 generation with `fes.keyboard.hid` 1.0
 takes USB HID key state, not a machine-shaped matrix. Clients send physical keys as keyboard
 events whose code is `0x1000 + usage` (`internal/hidkeys`; usages 0x04..0x7f and
-the modifiers 0xe0..0xe7): the browser maps `KeyboardEvent.code`, tenfoot uses
+the modifiers 0xe0..0xe7): tenfoot uses
 SDL scancodes, and the kit maps evdev `KEY_*`. There is no per-core character
 map; the core owns characters, shifted symbols, repeat and reset chords. The host
 attaches input for these sessions even without controller ports and passes the
@@ -3856,11 +3847,6 @@ already-admitted key can still send its neutral release; new presses stay fenced
 The 1.1 ABI retains its 1.0 keyboard and relative-mouse capabilities; an active
 `fes.mouse.relative` 1.0 interface receives the same supported-generation
 binding.
-The browser's **Capture keyboard** session action forwards every key, including
-Escape and Backspace, until **Release keyboard**; Stop stays the Stop button.
-The browser posts these events one at a time in event order, so a release
-cannot overtake its press. A release the host does not confirm stays pending
-and is retried before the next event and on a short bounded timer.
 
 mister-agent observes `CoreObservation.KeyboardHID` (package and generation) and
 routes keyboard frames to `internal/input/keyboard_hid.go`. Host-stream and
@@ -3958,8 +3944,7 @@ merged port-0 behavior, including input from a surviving second physical pad:
 the agent's pad merge keeps each kit pad's holds separately and unions them, so
 one pad's release leaves the other's holds in place. A departure changes
 nothing there, because a keyboard shaped onto player 0 may still hold
-controls. Browser
-and SDL physical-device assignment are unchanged; clients can submit explicit
+controls. SDL physical-device assignment is unchanged; clients can submit explicit
 players through the shared API without room or renderer changes.
 
 The native target controller selects `controllerPortsSink` from a fresh runtime
@@ -4280,7 +4265,7 @@ storage/import and target delivery deliberately have different limits.
 It validates selection and snapshots bytes before package
 activation. One lifecycle admission spans package activation, media delivery,
 and any Stop/recovery cleanup. Delivery binds the confirmed package ID,
-generation, target and target ID; failure is not a usable launch. Kit, browser,
+generation, target and target ID; failure is not a usable launch. Kit, tenfoot,
 and CLI use the same session launch path, with no core-ID media registry.
 Launch target binding occurs only after lifecycle admission. After activation,
 media failure receives a separate bounded cleanup deadline, including when the
@@ -4431,7 +4416,7 @@ separate for exact shell, part, runtime and image artifacts.
 ## Library video preferences
 
 The household `[library].video_profile` setting accepts `direct` or `scanlines`
-and defaults to `direct`. The existing library settings API and browser Settings
+and defaults to `direct`. The existing library settings API and Tenfoot Settings
 save it through the atomic `library-settings.json` overlay. Changing it affects
 the next library launch; the running machine retains its selected parts and
 composition identity. **Manage FPGA library** imports a video-part archive for
@@ -4735,8 +4720,8 @@ ROM content supplies the primary slot only when no such media is selected.
 Incomplete ROM selections retain their package-backed browse row; normal launch
 validation still enforces required ROM inputs.
 
-The tenfoot `core_library.go` overlay consumes the same `hostclient` catalog/setup
-methods as the browser, reached through Settings → Systems. It keeps publication
+The tenfoot `core_library.go` overlay consumes `hostclient` catalog/setup
+methods, reached through Settings → Systems. It keeps publication
 and serving-library references intact without changing session placement. Existing
 file enumeration, OSK, overlay geometry and renderer are reused; selected file
 bytes stream to core-media after regular-file and descriptor size checks. BIOS
@@ -5117,10 +5102,8 @@ tenfoot restarts, enter those passwords again. Host-side SMB passwords remain
 in the host's private configuration directory. Disconnected saved drives
 remain listed; opening them again reconnects or reports an error.
 
-The browser's Settings has the host drive manager. **From host drive** in
-FPGA library setup and media import browses those same host drives. A browser
-cannot inspect a kit's locally attached USB devices; use the kit's tenfoot
-settings for those. Tenfoot's BIOS, Systems ROM/media, expansion, next-start
+Host drives are configured via `/api/v1/storage/drives` and Tenfoot Settings. **From host drive** in
+FPGA library setup and media import browses those same host drives (use the kit's tenfoot settings for the kit's locally attached USB devices). Tenfoot's BIOS, Systems ROM/media, expansion, next-start
 cassette and live tape/disk selectors all include saved local and host drives.
 USB discovery and mounting use Linux block-device tools and are available on
 Linux kits and hosts. Other Tenfoot platforms can use SMB shares but do not
@@ -5146,7 +5129,7 @@ an existing mount or desktop device permission.
 The host composes `storage.Manager` with `host-drives.json` beside its canonical
 configuration; tenfoot keeps its local `drives.json` beside `tenfoot.json` in
 its existing persistent configuration directory. Host drives are household
-resources shared by browser Settings and authenticated paired launchers; they
+resources shared by loopback host API callers and authenticated paired launchers; they
 are not private to one kit. Every paired operation still requires the
 configured bearer and matching target identity. The host atomically replaces a
 0600 file that includes credentials; inventory and save responses expose only
@@ -5166,7 +5149,7 @@ it cannot address another kit's private local storage. API
 reads cannot address arbitrary host paths: USB reads use `os.Root`, reject
 escaping paths and nonregular files, and ordinary reads are limited to 32 MiB.
 Expansion archive reads use their declared archive bound. SMB reads stay
-relative to the selected share. The browser's hard-disk picker requests the
+relative to the selected share. Hard-disk pickers request the
 explicit `purpose=hard-disk` file route: it admits only 1–128 MiB raw images
 in whole 512-byte sectors, with the bounded hard-disk transfer budget. That
 purpose cannot be combined with the caller-selected expansion-archive limit;

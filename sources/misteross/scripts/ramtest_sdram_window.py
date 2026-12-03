@@ -9,9 +9,10 @@ placing or routing. It applies the fork's registered-pad profile
 (DeanoC/nextpnr #340: the AD20 forwarder's early bound) to the forwarder and
 the 16 DQ pads, measures the forwarded clock at its pad, then times every
 read against the chip's guaranteed hold (tOH) at the declared flights. It
-gates read hold only. Read setup pairs the forwarder's 30 pF late bound with
-slow-corner capture and stays gated by the Quartus check build, as do the
-write and command windows (DeanoC/nextpnr#341).
+gates read hold only. Read setup is reported at the declared load, not gated:
+at 0 pF it is 0.48 ns more optimistic than the Quartus check build, which
+keeps gating it, as it does the write and command windows (DeanoC/nextpnr#341,
+docs/validation/2026-12-02-fes-sdram-zero-load).
 """
 from __future__ import annotations
 
@@ -32,9 +33,12 @@ DECLARED_FLIGHT_NS = (0.1, 0.7)
 
 PERIOD_NS = 10.0
 PROFILE = "QUARTUS_17_0_2_RAMTEST"
-# The profile's late bounds are the 30 pF ones at every declared load; the
-# early bound the gate uses is the same at every load.
-LOAD = "30P"
+# The addon's declared load, as Deano set it on 2 December 2026: 0 pF, as
+# the Quartus check build times the pins (no board model). Not measured. At
+# exactly 0 pF the profile takes the unloaded late bounds (DeanoC/nextpnr#343);
+# the early bound the gate uses is the same at every load. "0P", not "0":
+# nextpnr's JSON reader takes a bare "0" as a bit constant.
+LOAD = "0P"
 MEMORY = "ram_clock.clocks[0]"
 CAPTURE = "ram_clock.clocks[1]"
 DQ_PADS = 16

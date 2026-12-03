@@ -1505,6 +1505,10 @@ the boot-latched layout and matching live SDR controller mirrors. Package
 status reports the descriptor and observed core name. The upstream core has
 no FES ABI or build-ID registers. The driver serializes controller and
 cartridge transactions and releases reset after the slot-1 file transfer ends.
+The shared MiSTer cartridge driver authorizes bounded reset after verifying the
+configuration identity, even if later video or audio setup fails. Normal input
+and start operations remain unavailable until the complete setup succeeds; an
+unverified identity never authorizes a quiesce command.
 
 Tenfoot library cartridge streams can carry the library game ID and immutable
 ROM digest. The runtime verifies the digest against the uploaded bytes. A
