@@ -222,8 +222,10 @@ module fes_sh4 #(
         end
     end
     for (genvar port = 0; port < 2; ++port) begin : register_read
-        // The existing DECODE edge reads RAM in parallel with literal and
-        // control capture. It is never also a GPR architectural write edge.
+        // The DECODE edge reads RAM in parallel with literal capture. The
+        // read index and owner stay fixed during execute. A COMMIT write
+        // can affect the unused read output, but the next DECODE refreshes
+        // it before any operand is consumed.
         (* ramstyle = "M20K, no_rw_check" *) logic [31:0] from_base [0:23];
         (* ramstyle = "M20K, no_rw_check" *) logic [31:0] from_dst [0:23];
         logic [31:0] base_q, dst_q;
@@ -232,11 +234,9 @@ module fes_sh4 #(
         always_ff @(posedge clk) begin
             if (gpr_write_base) from_base[base_index] <= writeback_base;
             if (gpr_write_dst) from_dst[dst_index] <= wb_value;
-            if (in_stage(stage, DECODE)) begin
-                base_q <= from_base[read_index];
-                dst_q <= from_dst[read_index];
-                latest_base_q <= gpr_latest_base[read_index];
-            end
+            base_q <= from_base[read_index];
+            dst_q <= from_dst[read_index];
+            latest_base_q <= gpr_latest_base[read_index];
         end
         assign gpr_read_data[port] = latest_base_q ? base_q : dst_q;
     end
@@ -1068,6 +1068,14 @@ module fes_sh4 #(
         .post_break(ubc_commit_hit), .debug_vector(ubc_dbr)
     );
 
+    // Sample the original address before translation can replace it. A
+    // second DATA_TRANSLATE for an area-7 mapping still refers to the first
+    // virtual address. The UBC first consumes it after ubc_access qualifies.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, DATA_TRANSLATE) && !area7_access)
+            ubc_virtual_addr <= {data_addr, data_addr_lane};
+    end
+
     always_ff @(posedge clk) begin
         if (core_reset || in_stage(stage, EXCEPTION)) begin
             ubc_checked <= 0;
@@ -1090,10 +1098,6 @@ module fes_sh4 #(
             else
                 ubc_pending_matches <= ubc_pending_matches | ubc_matches;
 
-            if (in_stage(stage, EXECUTE) && !ubc_wait)
-                ubc_virtual_addr <= effective_addr;
-            if (in_stage(stage, MAC_READ) && !mac_second)
-                ubc_virtual_addr <= mac_second_addr;
             ubc_operand_valid <= ubc_enabled && ubc_access;
             if (ubc_access) begin
                 ubc_operand_size <= ubc_management ? 3'd3 : {1'b0, size} + 3'd1;
