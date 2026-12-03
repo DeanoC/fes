@@ -185,6 +185,17 @@ Runtime recovery also attempts to save bound cartridge SRAM after an input
 fault. A save visible after a directory sync failure can be retried. The
 hardware run below exercised ordinary Stop and relaunch.
 
+When a post-identify setup step fails in `MisterCartridgeDriver` (SDRAM
+advertisement, reset, scaler timing, `SET_CONFIG`, or audio setup), the driver
+blocks launch, input, and media loading while keeping the verified core
+identity quiesceable so `Stop` or core replacement can still assert safe reset.
+Software coverage in `tests/unit/megadrive_test.cpp`
+(`TestPostIdentifySetupFailureRemainsQuiesceable`) verifies pre-identify
+mismatch handling, Mega Drive and PCE post-identify setup failures, blocked
+`Start`/`SetButtons`/`LoadMedia`, safe `Quiesce` reset, and `BeginSession`
+resetting state; no new physical fault-injection hardware acceptance is claimed,
+and DE10 Kit A/B verification of the updated runtime remains pending.
+
 Kit A evidence includes the [run receipt](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/receipt.json),
 [Save confirmation](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/game-saved.jpg),
 [loaded position](../../../docs/validation/megadrive-sram-kit-a-2026-11-28/game-loaded.jpg)
