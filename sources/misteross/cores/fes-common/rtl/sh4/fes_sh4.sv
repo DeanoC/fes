@@ -107,7 +107,7 @@ module fes_sh4 #(
     logic expevt_pending;
     logic nmi_previous, nmi_pending, nmi_edge, nmi_ready, irq_ready, take_interrupt, interrupt_pending;
     logic irq_unmasked, sleep_interrupt_pending;
-    logic [7:0] tra, trap_imm;
+    logic [7:0] tra;
     logic [3:0] exception_cause, fetch_issue_cause;
     logic take_exception, address_exception, privileged_op, is_store;
     logic exception_from_trap, exception_from_debug;
@@ -1275,6 +1275,17 @@ module fes_sh4 #(
             offset_from_reg <= decoded inside {BRAF, BSRF};
             use_mac_a <= 1'b0;
             use_mac_b <= 1'b0;
+            size <= dec_size;
+            pre <= dec_pre;
+            post <= dec_post && (dec_sys_load || dec_control_transfer || dec_fp_mem || n != m);
+            sys_load <= dec_sys_load;
+            control_reg <= dec_control_reg;
+            control_transfer <= dec_control_transfer;
+            pc_relative <= dec_pc_relative;
+            dst <= decoded == MAC ? m :
+                   dec_control_transfer && dec_control_reg == CR_BANK && (decoded inside {LDC, LOAD}) ?
+                       {1'b0, ir[6:4]} : dest_r0 ? 4'd0 : n;
+            base_reg <= decoded == LOAD && !dec_sys_load && !dec_control_transfer ? m : n;
             pc_plus_two <= pc + 32'd2;
             pc_plus_four <= pc + 32'd4;
             arith_subtract <= decoded inside {SUB, SUBC};
@@ -1561,8 +1572,10 @@ module fes_sh4 #(
                 sgr <= r15;
                 sr[30:28] <= 3'b111;
                 bank_one <= 1'b1;
+                // TRAPA enters from EXECUTE and retains its instruction
+                // until this edge, so TRA can use the original immediate.
                 if (exception_from_trap)
-                    tra <= trap_imm;
+                    tra <= ir[7:0];
                 if (!exception_from_debug && in_slot && slot_wrote_pr)
                     pr <= pre_slot_pr;
                 in_slot <= 0;
@@ -1599,21 +1612,7 @@ module fes_sh4 #(
             end else unique case (1'b1)
                 in_stage(stage, ISSUE): if (fetch_consume)
                     stage <= stage_code(DECODE);
-                in_stage(stage, DECODE): begin
-                    trap_imm <= ir[7:0];
-                    size <= dec_size;
-                    pre <= dec_pre;
-                    post <= dec_post && (dec_sys_load || dec_control_transfer || dec_fp_mem || n != m);
-                    sys_load <= dec_sys_load;
-                    control_reg <= dec_control_reg;
-                    control_transfer <= dec_control_transfer;
-                    pc_relative <= dec_pc_relative;
-                    dst <= decoded == MAC ? m :
-                           dec_control_transfer && dec_control_reg == CR_BANK && (decoded inside {LDC, LOAD}) ?
-                               {1'b0, ir[6:4]} : dest_r0 ? 4'd0 : n;
-                    base_reg <= decoded == LOAD && !dec_sys_load && !dec_control_transfer ? m : n;
-                    stage <= stage_code(EXECUTE);
-                end
+                in_stage(stage, DECODE): stage <= stage_code(EXECUTE);
                 in_stage(stage, EXECUTE): if (!ubc_wait) begin
                     wb_gpr <= write_gpr || (op == LDC && control_reg == CR_BANK);
                     wb_t <= write_t;
