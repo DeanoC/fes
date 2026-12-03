@@ -115,6 +115,8 @@ Revision `db470da143` registers the bounded x87 memory operand before its segmen
 
 Revision `1bf985b228` tests the signed integer conversion range before selecting the x87 store width. At 61.438 MHz the seed-2 fit used 42,641.8 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−4.089 ns** setup and **+0.001 ns** hold, with one failed timing row and eleven unreviewed Design Assistant rules. The ten worst setup paths now end at the same x87 arithmetic operand register. The worst passes through the ITLB, x87 format selection and operand normalization across 36 logic levels. The restricted Fmax estimate was **49.10 MHz**. The same revision booted FreeCOM and echoed typed input. [Routed receipt and raw report hashes](measurements/boot-1bf985b2-bringup-seed2.json)
 
+Revision `25f311eebb` starts integer widening before x87 format selection and derives the format from the raw instruction bytes. The seed-2 fit at 61.438 MHz used 41,940.2 ALMs, 130 M20Ks and 29 DSPs. TimeQuest reported **−3.174 ns** setup and **0.000 ns** hold, with one failed timing row and ten unreviewed Design Assistant rules. The 35-level setup path passes through both U/V instruction lengths and the paired next-PC logic. The restricted Fmax estimate was **51.41 MHz**. Whole-board simulation reached FreeCOM, echoed typed input and recorded all ten mouse packets. The input diagnostic then stopped at its `ROL AX,4`. [Routed receipt and raw report hashes](measurements/boot-25f311ee-bringup-seed2.json)
+
 ## Reproduce a project
 
 From `sources/misteross`, prepare the locked
