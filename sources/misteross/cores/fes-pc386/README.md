@@ -79,8 +79,10 @@ Quartus 17.0.2.
 | [`sim/mousedef.asm`](sim/mousedef.asm) | MOUSEDEF.COM: the games disk's default CuteMouse event handler, run after `LH CTMOUSE` |
 | [`sim/game-drives.toml`](sim/game-drives.toml) | The game drives' titles: source zips and their SHA-256, folders, launch commands and keys |
 
-The 8254 is the shared KF8253 with `READ_BACK = 1`; the DMA controllers are the
-shared [`fes_dma8237.sv`](../fes-common/rtl/fes_dma8237.sv) with AT parameters.
+The 8254 is the shared KF8253 with `READ_BACK = 1`. DMA controller 1 is the
+shared [`fes_dma8237.sv`](../fes-common/rtl/fes_dma8237.sv) with AT parameters;
+controller 2 is [`rtl/pc386_dma2_registers.sv`](rtl/pc386_dma2_registers.sv),
+its register file with no transfer engine.
 
 ## Running
 
