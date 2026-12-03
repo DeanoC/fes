@@ -176,7 +176,6 @@ module fes_sh4 #(
     endfunction
 
     assign supervisor = sr[30];
-    assign bank_one = supervisor && sr[29];
     assign dst_index = gpr_index(dst, bank_one ^ (control_write && control_reg == CR_BANK));
     assign base_index = gpr_index(base_reg, bank_one);
     assign t = sr[0];
@@ -605,6 +604,7 @@ module fes_sh4 #(
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
             fp_transfer <= dec_fp_transfer;
+            fp_mem <= dec_fp_mem;
         end
     end
     // Capture transient FPU operands from their own stage. The FPU start
@@ -1180,6 +1180,7 @@ module fes_sh4 #(
             mach <= 32'b0;
             macl <= 32'b0;
             sr <= 32'h7000_00f0;
+            bank_one <= 1'b1;
             ssr <= '0;
             spc <= '0;
             sgr <= '0;
@@ -1249,7 +1250,11 @@ module fes_sh4 #(
                 end
                 if (control_write) begin
                     case (control_reg)
-                        CR_SR:  sr <= control_write_value & SR_MASK;
+                        CR_SR: begin
+                            // The bank selector changes on the same edge as SR.
+                            sr <= control_write_value & SR_MASK;
+                            bank_one <= &control_write_value[30:29];
+                        end
                         CR_GBR: gbr <= control_write_value;
                         CR_VBR: begin
                             // Only the upper bits change when adding a vector offset.
@@ -1266,7 +1271,10 @@ module fes_sh4 #(
                     endcase
                 end
                 case (op)
-                    RTE: sr <= ssr;
+                    RTE: begin
+                        sr <= ssr;
+                        bank_one <= &ssr[30:29];
+                    end
                     INTEGER: begin
                         if (alu_flag_mask[3]) sr[9] <= alu_flag_value[3];
                         if (alu_flag_mask[2]) sr[8] <= alu_flag_value[2];
@@ -1305,6 +1313,7 @@ module fes_sh4 #(
                        in_slot && !exception_from_debug ? delay_branch_pc : pc;
                 sgr <= gpr[15];
                 sr[30:28] <= 3'b111;
+                bank_one <= 1'b1;
                 if (exception_from_trap)
                     tra <= trap_imm;
                 if (!exception_from_debug && in_slot && slot_wrote_pr)
@@ -1348,7 +1357,6 @@ module fes_sh4 #(
                     size <= dec_size;
                     pre <= dec_pre;
                     post <= dec_post && (dec_sys_load || dec_control_transfer || dec_fp_mem || n != m);
-                    fp_mem <= dec_fp_mem;
                     sys_load <= dec_sys_load;
                     control_reg <= dec_control_reg;
                     control_transfer <= dec_control_transfer;
