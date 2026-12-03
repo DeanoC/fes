@@ -982,6 +982,16 @@ module fes_sh4 #(
     assign peripheral_restart = restart && peripheral_restart_pending;
     assign core_reset = reset || restart;
 
+    // Only an accepted TLB multiple hit drains peripheral DMA before reset.
+    // The core remains in STOP until that reset, so other exception types
+    // cannot overwrite this pending bit. No ordinary fault drives its enable.
+    always_ff @(posedge clk) begin
+        if (core_reset)
+            peripheral_restart_pending <= 1'b0;
+        else if (!STOP_ON_RESET_EXCEPTION && exception_tlb_multiple && !ubc_wait && !ubc_trap && !take_interrupt)
+            peripheral_restart_pending <= 1'b1;
+    end
+
     // Acknowledge between instructions, after any delayed branch slot and
     // after an outstanding instruction translation has supplied its result.
     assign sleeping = in_stage(stage, ASLEEP);
@@ -1504,7 +1514,6 @@ module fes_sh4 #(
             retained_expevt <= captured_expevt;
         if (core_reset) begin
             restart_pending <= 1'b0;
-            peripheral_restart_pending <= 1'b0;
             stage <= stage_code(ISSUE);
             qacr[0] <= '0;
             qacr[1] <= '0;
@@ -1681,7 +1690,6 @@ module fes_sh4 #(
                         fault_pc <= pc;
                     end else begin
                         restart_pending <= 1'b1;
-                        peripheral_restart_pending <= exception_tlb_multiple;
                     end
                     stage <= stage_code(STOP);
                 end
