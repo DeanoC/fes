@@ -74,7 +74,7 @@ module fes_sh4 #(
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
-    logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second;
+    logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
     logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
     logic [63:0] fp_read_value, fp_source, fp_result;
@@ -664,6 +664,10 @@ module fes_sh4 #(
             fp_pair <= dec_fp_pair;
             fp_transfer <= dec_fp_transfer;
             fp_mem <= dec_fp_mem;
+            fp_commit_register <= !fp_format_error &&
+                ((decoded == LOAD && dec_fp_mem) || decoded == FLOAT_TRIG ||
+                 (decoded == FLOAT_ARITH && !(dec_fp_transfer inside {3'd1, 3'd2, 3'd4, 3'd6})) ||
+                 (decoded == FLOAT_OP && !(ir[3:0] == 4'hd && (ir[7:4] inside {4'h1, 4'hf}))));
         end
     end
     // Capture transient FPU operands from their own stage. The FPU start
@@ -775,9 +779,7 @@ module fes_sh4 #(
                                (fp_decoded == FLOAT_OP && ir[3:0] == 4'hd &&
                                 ((ir[7:4] inside {4'h8, 4'h9, 4'hf}) ||
                                  ((ir[7:4] inside {4'h4, 4'h5}) && n[0])))));
-    assign fp_write_register = in_stage(stage, FP_VECTOR_WRITE) || (in_stage(stage, COMMIT) && ((op == LOAD && fp_mem) || op == FLOAT_TRIG ||
-                               (op == FLOAT_ARITH && !fp_compare && !fp_to_fpul) ||
-                               (op == FLOAT_OP && !(ir[3:0] == 4'hd && (ir[7:4] inside {4'h1, 4'hf})))));
+    assign fp_write_register = in_stage(stage, FP_VECTOR_WRITE) || (in_stage(stage, COMMIT) && fp_commit_register);
     assign fp_write_fpul = in_stage(stage, COMMIT) && (fp_to_fpul || (op == FLOAT_OP && ir[7:0] == 8'h1d) ||
                            (fp_system && ir[7:4] == 4'h5 && ((op == LDS) || (op == LOAD && sys_load))));
     assign fp_write_fpscr = in_stage(stage, COMMIT) && fp_system && ir[7:4] == 4'h6 &&
@@ -1295,6 +1297,27 @@ module fes_sh4 #(
         end
     end
 
+    // Store data becomes live only when the sequencer issues a checked
+    // request. Capture the ordinary and paired operands on their own edges.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, EXECUTE)) begin
+            data_wdata <= fp_mem ? (fp_pair ? fp_source[63:32] : fp_source[31:0]) :
+                          store_value << {effective_addr[1:0], 3'b000};
+            case (size)
+                BYTE: data_wstrb <= ordinary_store ? 4'b0001 << effective_addr[1:0] : 4'b0;
+                WORD: data_wstrb <= ordinary_store ? 4'b0011 << effective_addr[1:0] : 4'b0;
+                default: data_wstrb <= ordinary_store ? 4'b1111 : 4'b0;
+            endcase
+        end else if (in_stage(stage, FP_SECOND)) begin
+            data_wdata <= fp_source[31:0];
+        end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response && cache_assoc && mmu_fault == 0) begin
+            data_wdata[28:10] <= mmu_pa[28:10];
+        end else if (in_stage(stage, BYTE_MODIFY) && byte_writes) begin
+            data_wstrb <= operand_read_mask;
+            data_wdata <= {4{byte_result}};
+        end
+    end
+
     // These are candidate results. The sequencer still qualifies retirement
     // and decides whether a load, ALU instruction, or MAC may write back.
     always_ff @(posedge clk) begin
@@ -1551,13 +1574,6 @@ module fes_sh4 #(
                     fp_second <= 1'b0;
                     if (op == LOAD || op == MAC || byte_access || ordinary_store || cache_maintenance || op == PREF) begin
                         area7_access <= 0;
-                        data_wdata <= fp_mem ? (fp_pair ? fp_source[63:32] : fp_source[31:0]) :
-                                      store_value << {effective_addr[1:0], 3'b000};
-                        case (size)
-                            BYTE: data_wstrb <= ordinary_store ? 4'b0001 << effective_addr[1:0] : 4'b0;
-                            WORD: data_wstrb <= ordinary_store ? 4'b0011 << effective_addr[1:0] : 4'b0;
-                            default: data_wstrb <= ordinary_store ? 4'b1111 : 4'b0;
-                        endcase
                         stage <= stage_code(DATA_TRANSLATE);
                     end else if (op == FLOAT_OP) begin
                         stage <= stage_code(FP_RESULT);
@@ -1621,7 +1637,6 @@ module fes_sh4 #(
                 end
                 in_stage(stage, FP_RESULT): stage <= stage_code(COMMIT);
                 in_stage(stage, FP_SECOND): begin
-                    data_wdata <= fp_source[31:0];
                     fp_second <= 1'b1;
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
                 end
@@ -1700,7 +1715,6 @@ module fes_sh4 #(
                 in_stage(stage, DATA_TLB_WAIT): if (mmu_response) begin
                     if (cache_assoc) begin
                         if (mmu_fault == 0) begin
-                            data_wdata[28:10] <= mmu_pa[28:10];
                             stage <= stage_code(DATA_REQ);
                         end else
                             stage <= stage_code(COMMIT);
@@ -1760,8 +1774,6 @@ module fes_sh4 #(
                         wb_t_value <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
                     end
                     if (byte_writes) begin
-                        data_wstrb <= operand_read_mask;
-                        data_wdata <= {4{byte_result}};
                         stage <= stage_code(DATA_REQ);
                     end else
                         stage <= stage_code(COMMIT);
