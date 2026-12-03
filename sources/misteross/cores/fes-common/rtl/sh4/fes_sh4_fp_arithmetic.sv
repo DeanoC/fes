@@ -62,8 +62,8 @@ module fes_sh4_fp_arithmetic (
     logic normalize_more;
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
-    logic [55:0] aligned_sig, round_sig;
-    logic aligned_round, pack_discarded;
+    logic [55:0] aligned_sig, direct_round_sig, round_sig;
+    logic aligned_round, direct_round, pack_discarded;
     logic [53:0] product_a, product_b;
     (* multstyle = "dsp" *) logic [35:0] partial [0:2][0:2];
     logic [36:0] diagonal_1, diagonal_2_first, diagonal_3;
@@ -89,8 +89,9 @@ module fes_sh4_fp_arithmetic (
     logic [55:0] digit_significand;
     logic [56:0] sum;
     logic [3:0] leading, left_count;
-    logic guard_bit, rest, discarded, round_up;
-    logic [53:0] rounded;
+    logic guard_bit, rest, discarded, wide_increment, narrow_increment;
+    logic [53:0] wide_mantissa, wide_rounded, rounded;
+    logic [24:0] narrow_mantissa, narrow_rounded;
     logic carry, tiny, overflow_result;
     logic exponent_one, exponent_limit, exponent_carry_limit;
     logic [10:0] exponent_increment;
@@ -192,11 +193,35 @@ module fes_sh4_fp_arithmetic (
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
 
-    assign round_sig = aligned_round ? aligned_sig : norm_sig;
+    assign round_sig = aligned_round ? aligned_sig : direct_round ? direct_round_sig : norm_sig;
     assign guard_bit = result_wide ? round_sig[2] : round_sig[31];
     assign rest = result_wide ? |round_sig[1:0] : |round_sig[30:0];
     assign discarded = guard_bit || rest;
-    assign round_up = !toward_zero && guard_bit && (rest || (result_wide ? round_sig[3] : round_sig[32]));
+    assign wide_increment = !toward_zero && round_sig[2] && (|round_sig[1:0] || round_sig[3]);
+    assign narrow_increment = !toward_zero && round_sig[31] && (|round_sig[30:0] || round_sig[32]);
+    assign wide_mantissa = {1'b0, round_sig[55:3]};
+    assign narrow_mantissa = {1'b0, round_sig[55:32]};
+
+    // Rounding only adds one. Check the lower prefix for each group in
+    // parallel so rounding authority never drives a full-width carry chain.
+    for (genvar group = 0; group < 6; ++group) begin : round_wide_group
+        logic increment;
+        if (group == 0) begin : first
+            assign increment = wide_increment;
+        end else begin : later
+            assign increment = wide_increment && (&wide_mantissa[group*9-1:0]);
+        end
+        assign wide_rounded[group*9+:9] = wide_mantissa[group*9+:9] + {8'b0, increment};
+    end
+    for (genvar group = 0; group < 5; ++group) begin : round_narrow_group
+        logic increment;
+        if (group == 0) begin : first
+            assign increment = narrow_increment;
+        end else begin : later
+            assign increment = narrow_increment && (&narrow_mantissa[group*5-1:0]);
+        end
+        assign narrow_rounded[group*5+:5] = narrow_mantissa[group*5+:5] + {4'b0, increment};
+    end
     assign carry = result_wide ? rounded[53] : rounded[24];
     assign tiny = exponent_one && !carry && !(result_wide ? rounded[52] : rounded[23]);
     assign overflow_result = exponent_limit || (carry && exponent_carry_limit);
@@ -211,6 +236,14 @@ module fes_sh4_fp_arithmetic (
     always_ff @(posedge clk) begin
         aligned_sig <= fine_shifted;
         aligned_round <= state == ALIGN_FINE;
+        // Product, divide and carry-out results go directly to ROUND.
+        // They do not update the feedback used by iterative normalization.
+        direct_round <= state == DIGIT_RESULT || state == PRODUCT_NORMALIZE || (state == SHIFT_CARRY && sum[56]);
+        if (state == SHIFT_CARRY)
+            direct_round_sig <= {sum[56:2], sum[1] || sum[0]};
+        else if (state == DIGIT_RESULT || state == PRODUCT_NORMALIZE)
+            direct_round_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} :
+                                multiply ? product_significand : digit_significand;
         if (state == ROUND)
             pack_discarded <= discarded;
     end
@@ -600,20 +633,18 @@ module fes_sh4_fp_arithmetic (
                 end else begin
                     exp_result <= unrounded_exponent >= $signed({2'b0, max_exponent}) ?
                                   max_exponent : unrounded_exponent[10:0];
-                    norm_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} : multiply ? product_significand : digit_significand;
                     state <= ROUND;
                 end
             end
             SHIFT_CARRY: begin
+                norm_sig <= sum[55:0];
                 if (sum == 0) begin
                     value <= 0;
                     state <= DONE;
                 end else if (sum[56]) begin
-                    norm_sig <= {sum[56:2], sum[1] || sum[0]};
                     exp_result <= exp_result + 11'd1;
                     state <= ROUND;
                 end else begin
-                    norm_sig <= sum[55:0];
                     state <= NORMALIZE;
                 end
             end
@@ -634,8 +665,7 @@ module fes_sh4_fp_arithmetic (
                 state <= normalize_more ? NORMALIZE : ROUND;
             end
             ROUND: begin
-                rounded <= (result_wide ? {1'b0, round_sig[55:3]} : {30'b0, round_sig[55:32]}) +
-                           {53'b0, round_up};
+                rounded <= result_wide ? wide_rounded : {29'b0, narrow_rounded};
                 state <= PACK;
             end
             PACK: begin
