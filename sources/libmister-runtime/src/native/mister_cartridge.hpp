@@ -76,6 +76,8 @@ private:
 	std::atomic<bool> poll_disc_{false};
 	Error disc_error_;
 	bool identified_ = false;
+	// A verified MiSTer identity permits bounded reset even if setup fails.
+	bool quiesce_safe_ = false;
 	bool transfer_failed_ = false;
 	bool cartridge_loaded_ = false;
 	bool backup_mounted_ = false;
