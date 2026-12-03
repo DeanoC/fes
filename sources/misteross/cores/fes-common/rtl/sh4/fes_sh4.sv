@@ -8,7 +8,7 @@ module fes_sh4 #(
     input  logic        reset, manual_reset,
     input  logic        peripheral_restart_ready,
     output logic        peripheral_restart_pending, peripheral_restart,
-    input  logic [3:0]  irq_level,
+    input  logic [15:0] irq_above_mask,
     input  logic [11:0] irq_event,
     input  logic        nmi,
     input  logic        nmi_while_blocked,
@@ -1049,7 +1049,7 @@ module fes_sh4 #(
     assign standby_wake = standby && interrupt_pending;
     assign nmi_edge = nmi && !nmi_previous;
     assign nmi_ready = (nmi_pending || nmi_edge) && (!sr[28] || nmi_while_blocked || sleeping);
-    assign irq_unmasked = irq_level > sr[7:4];
+    assign irq_unmasked = irq_above_mask[sr[7:4]];
     assign irq_ready = (!sr[28] || standby) && irq_unmasked;
     assign interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_ready);
     assign fetch_issue_cause = pc[0] ? FETCH_ALIGN : bad_fetch_region ? ADDRESS_ERROR :

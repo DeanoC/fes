@@ -17,7 +17,7 @@ module fes_sh7091_intc (
     input  logic [2:0]  rtc_irq,
     input  logic [3:0]  sci_irq, scif_irq,
     input  logic        gpio_irq, watchdog_irq, cpu_ack,
-    output logic [3:0]  cpu_level,
+    output logic [15:0] cpu_above_mask,
     output logic [11:0] cpu_event,
     output logic        ext_ack
 );
@@ -30,9 +30,12 @@ module fes_sh7091_intc (
         logic [11:0] event_code;
         logic external_pin;
     } interrupt_t;
-    interrupt_t external_irq, gpio, dma, tmu0, tmu1, tmu2, rtc, sci, scif, watchdog, refresh, winner;
+    interrupt_t external_irq, gpio, dma, tmu0, tmu1, tmu2, rtc, sci, scif, watchdog, refresh;
     interrupt_t external_or_dma, tmu01, tmu2_or_rtc, serial, watchdog_or_refresh;
-    logic mask_interrupts, cpu_external, ack_external;
+    logic mask_interrupts, cpu_external, ack_external, winner_external_pin;
+    logic [3:0] unused_winner_level;
+    logic [11:0] winner_event_code;
+    logic [14:0] above_threshold;
 
     function automatic interrupt_t higher_priority(input interrupt_t first, second);
         return first.level >= second.level ? first : second;
@@ -61,8 +64,21 @@ module fes_sh7091_intc (
     assign tmu2_or_rtc = higher_priority(tmu2, rtc);
     assign watchdog_or_refresh = higher_priority(watchdog, refresh);
     assign serial = higher_priority(sci, scif);
-    assign winner = higher_priority(higher_priority(external_or_dma, tmu01),
-                                    higher_priority(tmu2_or_rtc, higher_priority(serial, watchdog_or_refresh)));
+    assign {unused_winner_level, winner_event_code, winner_external_pin} =
+        higher_priority(higher_priority(external_or_dma, tmu01),
+                        higher_priority(tmu2_or_rtc, higher_priority(serial, watchdog_or_refresh)));
+
+    // A group exceeding IMASK is sufficient for the maximum level to
+    // exceed it. Publish each threshold beside the event on the original
+    // controller edge, without going through the final winner mux.
+    for (genvar level = 0; level < 15; ++level) begin : interrupt_threshold
+        localparam logic [3:0] MASK = 4'(level);
+        always_ff @(posedge clk)
+            above_threshold[level] <= !reset && !mask_interrupts &&
+                (external_or_dma.level > MASK || tmu01.level > MASK || tmu2_or_rtc.level > MASK ||
+                 serial.level > MASK || watchdog_or_refresh.level > MASK);
+    end
+    assign cpu_above_mask = {1'b0, above_threshold};
 
     always_comb begin
         case (address[3:2])
@@ -125,7 +141,6 @@ module fes_sh7091_intc (
             ipra <= 0;
             iprb <= 0;
             iprc <= 0;
-            cpu_level <= 0;
             cpu_event <= 0;
             cpu_external <= 0;
             ack_external <= 0;
@@ -144,9 +159,8 @@ module fes_sh7091_intc (
             if (nmi_ack)
                 icr[9] <= 0;
 
-            cpu_level <= mask_interrupts ? 4'b0 : winner.level;
-            cpu_event <= mask_interrupts ? 12'b0 : winner.event_code;
-            cpu_external <= !mask_interrupts && winner.external_pin;
+            cpu_event <= mask_interrupts ? 12'b0 : winner_event_code;
+            cpu_external <= !mask_interrupts && winner_external_pin;
             ack_external <= cpu_external;
             rvalid <= request && selected && wstrb == 0;
             if (request && selected && wstrb == 0)
