@@ -65,8 +65,11 @@ module fes_sh4 #(
     function automatic logic in_stage(input stage_bits_t current, input stage_t value);
         return ONE_HOT_STAGE ? current[int'(value)] : current == stage_bits_t'(value);
     endfunction
-    logic [31:0] gpr [0:15];
-    logic [31:0] gpr_storage [0:23];
+    logic [23:0] gpr_latest_base;
+    logic gpr_write_base, gpr_write_dst;
+    logic [4:0] gpr_read_index [0:2];
+    logic [31:0] gpr_read_data [0:2];
+    logic [31:0] r0_low, r0_high, r0_active, r15;
     logic [31:0] pc, pc_plus_two, pc_plus_four, pr, delay_target, delay_branch_pc, pre_slot_pr;
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
@@ -184,9 +187,68 @@ module fes_sh4 #(
     assign t = sr[0];
     // RTE restores SR for executing its slot, but the fetch uses the old MD.
     assign fetch_supervisor = supervisor || rte_slot;
-    for (genvar r = 0; r < 16; r++) begin : visible_regs
+
+    assign gpr_write_base = !core_reset && in_stage(stage, COMMIT) && !ubc_trap && wb_base;
+    assign gpr_write_dst = !core_reset && in_stage(stage, COMMIT) && !ubc_trap && wb_gpr;
+    assign gpr_read_index[0] = gpr_index(a_register, bank_one);
+    assign gpr_read_index[1] = gpr_index(m, bank_one);
+    assign gpr_read_index[2] = gpr_index({1'b0, ir[6:4]}, !bank_one);
+    assign r0_active = bank_one ? r0_high : r0_low;
+
+    // Load/MAC can write the base and destination on the same COMMIT edge.
+    // Keep each writer in single-write memories, and select the most recent
+    // writer per physical register. Destination retains its overlap priority.
+    for (genvar r = 0; r < 24; ++r) begin : register_owner
+        always_ff @(posedge clk) begin
+            if (gpr_write_dst && dst_index == 5'(r))
+                gpr_latest_base[r] <= 1'b0;
+            else if (gpr_write_base && base_index == 5'(r))
+                gpr_latest_base[r] <= 1'b1;
+        end
+    end
+    for (genvar port = 0; port < 3; ++port) begin : register_read
+        // DECODE reads each port one edge or more after the COMMIT write.
+        (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] from_base [0:23];
+        (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] from_dst [0:23];
+        wire [4:0] read_index = gpr_read_index[port];
+        always_ff @(posedge clk) begin
+            if (gpr_write_base) from_base[base_index] <= writeback_base;
+            if (gpr_write_dst) from_dst[dst_index] <= wb_value;
+        end
+        assign gpr_read_data[port] = gpr_latest_base[read_index] ? from_base[read_index] : from_dst[read_index];
+    end
+
+    // These fixed-address reads avoid extra array ports for R0 and SGR.
+    always_ff @(posedge clk) begin
+        if (gpr_write_base) begin
+            case (base_index)
+                0: r0_low <= writeback_base;
+                16: r0_high <= writeback_base;
+                15: r15 <= writeback_base;
+                default: ;
+            endcase
+        end
+        if (gpr_write_dst) begin
+            case (dst_index)
+                0: r0_low <= wb_value;
+                16: r0_high <= wb_value;
+                15: r15 <= wb_value;
+                default: ;
+            endcase
+        end
+    end
+
+    // Simulation view for the architectural comparison and debug probes.
+    // synthesis translate_off
+    logic [31:0] gpr [0:15];
+    logic [31:0] gpr_storage [0:23];
+    for (genvar r = 0; r < 24; ++r) begin : physical_view
+        assign gpr_storage[r] = gpr_latest_base[r] ? register_read[0].from_base[r] : register_read[0].from_dst[r];
+    end
+    for (genvar r = 0; r < 16; ++r) begin : active_view
         assign gpr[r] = gpr_storage[gpr_index(4'(r), bank_one)];
     end
+    // synthesis translate_on
 
     fes_sh4_integer integer_extra (
         .clk, .capture(instruction_capture), .instruction(fetch_instruction), .recognized(alu_recognized), .use_r0(alu_r0),
@@ -228,7 +290,7 @@ module fes_sh4 #(
 
     assign n = ir[11:8];
     assign m = ir[7:4];
-    assign dec_a = a_from_gbr ? gbr : gpr[a_register];
+    assign dec_a = a_from_gbr ? gbr : gpr_read_data[0];
 
     always_comb begin
         case (ir[7:4])
@@ -260,7 +322,7 @@ module fes_sh4 #(
             CR_SPC:  control_read_value = spc;
             CR_SGR:  control_read_value = sgr;
             CR_DBR:  control_read_value = dbr;
-            CR_BANK: control_read_value = gpr_storage[gpr_index({1'b0, ir[6:4]}, !bank_one)];
+            CR_BANK: control_read_value = gpr_read_data[2];
         endcase
     end
 
@@ -274,7 +336,7 @@ module fes_sh4 #(
         dec_pre = 1'b0;
         dec_post = 1'b0;
         dec_pc_relative = 1'b0;
-        dec_b = gpr[m];
+        dec_b = gpr_read_data[1];
         dec_offset = 32'b0;
 
         casez (ir)
@@ -338,14 +400,14 @@ module fes_sh4 #(
                 dec_size = fpscr[20] ? QUADWORD : LONGWORD;
                 dec_post = ir[3:0] == 4'h9;
                 if (ir[3:0] == 4'h6)
-                    dec_offset = gpr[0];
+                    dec_offset = r0_active;
             end
             16'hf??7, 16'hf??a, 16'hf??b: begin
                 dec_fp_mem = 1'b1;
                 dec_size = fpscr[20] ? QUADWORD : LONGWORD;
                 dec_pre = ir[3:0] == 4'hb;
                 if (ir[3:0] == 4'h7)
-                    dec_offset = gpr[0];
+                    dec_offset = r0_active;
             end
             16'he???: begin decoded = MOV; dec_b = {{24{ir[7]}}, ir[7:0]}; end
             16'h7???: begin decoded = ADD; dec_b = {{24{ir[7]}}, ir[7:0]}; end
@@ -371,8 +433,8 @@ module fes_sh4 #(
 
             16'h4?2b: decoded = JMP;
             16'h4?0b: decoded = CALL;
-            16'h0?23: begin decoded = BRAF; dec_offset = gpr[n]; end
-            16'h0?03: begin decoded = BSRF; dec_offset = gpr[n]; end
+            16'h0?23: begin decoded = BRAF; dec_offset = gpr_read_data[0]; end
+            16'h0?03: begin decoded = BSRF; dec_offset = gpr_read_data[0]; end
             16'ha???, 16'hb???: begin
                 decoded = ir[12] ? BSR : BR;
                 dec_offset = {{19{ir[11]}}, ir[11:0], 1'b0};
@@ -400,7 +462,7 @@ module fes_sh4 #(
             16'h0??4, 16'h0??5, 16'h0??6, 16'h0??c, 16'h0??d, 16'h0??e: begin
                 decoded = ir[3] ? LOAD : STORE;
                 dec_size = size_t'(ir[1:0]);
-                dec_offset = gpr[0];
+                dec_offset = r0_active;
             end
             16'h0?83: decoded = PREF;
             16'h0?93: decoded = OCBI;
@@ -409,18 +471,18 @@ module fes_sh4 #(
             16'h0?c3: begin
                 decoded = MOVCA;
                 dec_size = LONGWORD;
-                dec_b = gpr[0];
+                dec_b = r0_active;
             end
             16'h4?1b: decoded = TAS;
             16'hcc??, 16'hcd??, 16'hce??, 16'hcf??: begin
                 decoded = MEMORY_BYTE;
-                dec_offset = gpr[0];
+                dec_offset = r0_active;
             end
             16'hc0??, 16'hc1??, 16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??: begin
                 decoded = ir[10] ? LOAD : STORE;
                 dec_size = size_t'(ir[9:8]);
                 dest_r0 = ir[10];
-                dec_b = gpr[0];
+                dec_b = r0_active;
                 dec_offset = {24'b0, ir[7:0]} << dec_size;
             end
             16'h1???, 16'h5???: begin
@@ -441,7 +503,7 @@ module fes_sh4 #(
                 decoded = ir[10] ? LOAD : STORE;
                 dest_r0 = ir[10];
                 dec_size = ir[8] ? WORD : BYTE;
-                dec_b = gpr[0];
+                dec_b = r0_active;
                 dec_offset = ir[8] ? {27'b0, ir[3:0], 1'b0} : {28'b0, ir[3:0]};
             end
             16'h9???, 16'hd???, 16'hc7??: begin
@@ -1351,10 +1413,6 @@ module fes_sh4 #(
             // are accepted between instructions. Decode retirement from
             // its stage and the debug trap check directly.
             if (in_stage(stage, COMMIT) && !ubc_trap) begin
-                if (wb_base)
-                    gpr_storage[base_index] <= writeback_base;
-                if (wb_gpr)
-                    gpr_storage[dst_index] <= wb_value;
                 if (fp_compare)
                     sr[0] <= fp_result[0];
                 else if (wb_t)
@@ -1426,7 +1484,7 @@ module fes_sh4 #(
                 ssr <= sr;
                 spc <= exception_from_trap ? pc + 32'd2 :
                        in_slot && !exception_from_debug ? delay_branch_pc : pc;
-                sgr <= gpr[15];
+                sgr <= r15;
                 sr[30:28] <= 3'b111;
                 bank_one <= 1'b1;
                 if (exception_from_trap)
