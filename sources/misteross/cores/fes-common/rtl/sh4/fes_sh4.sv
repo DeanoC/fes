@@ -1171,17 +1171,31 @@ module fes_sh4 #(
         endcase
     end
 
-    // Sample the selected address before BUS_SEND, independently of fetch
+    // Sample the selected payload before BUS_SEND, independently of fetch
     // cancellation. Only the sequencer may publish the candidate, and both
-    // a pending request and an unused locked address remain stable.
+    // a pending request and an unused locked payload remain stable.
     always_ff @(posedge clk) begin
         if (bus_state == BUS_IDLE && !core_reset && (!mem_lock || sq_request || data_bus_request)) begin
-            if (sq_request)
+            if (sq_request) begin
                 mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
-            else if (data_bus_request)
+                bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
+                mem_wstrb <= 4'b1111;
+                mem_wdata <= sq_wdata;
+            end else if (data_bus_request) begin
                 mem_addr <= data_bus_addr;
-            else
+                if (ic_index_mode && !data_bus_writeback)
+                    bus_ic_index <= {data_va25, data_index[11:5]};
+                else
+                    bus_ic_index <= {ic_index_mode ? data_bus_addr[25] : data_bus_addr[12], data_bus_addr[11:5]};
+                mem_wstrb <= data_bus_wstrb;
+                mem_rmask <= data_cacheable ? 4'b1111 : operand_read_mask;
+                mem_wdata <= data_bus_wdata;
+            end else begin
                 mem_addr <= fetch_read_addr;
+                mem_wstrb <= 4'b0;
+                mem_rmask <= 4'b1111;
+                mem_wdata <= 32'b0;
+            end
         end
     end
 
@@ -1195,29 +1209,16 @@ module fes_sh4 #(
                     if (sq_request) begin
                         bus_fetch <= 1'b0;
                         bus_sq <= 1'b1;
-                        bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
-                        mem_wstrb <= 4'b1111;
-                        mem_wdata <= sq_wdata;
                         bus_state <= BUS_SEND;
                     end else if (data_bus_request) begin
                         bus_fetch <= 1'b0;
                         bus_sq <= 1'b0;
-                        if (ic_index_mode && !data_bus_writeback)
-                            bus_ic_index <= {data_va25, data_index[11:5]};
-                        else
-                            bus_ic_index <= {ic_index_mode ? data_bus_addr[25] : data_bus_addr[12], data_bus_addr[11:5]};
-                        mem_wstrb <= data_bus_wstrb;
-                        mem_rmask <= data_cacheable ? 4'b1111 : operand_read_mask;
-                        mem_wdata <= data_bus_wdata;
                         if (op == TAS && !data_bus_writeback)
                             mem_lock <= 1'b1;
                         bus_state <= BUS_SEND;
                     end else if (fetch_read && fetch_read_ready) begin
                         bus_fetch <= 1'b1;
                         bus_sq <= 1'b0;
-                        mem_wstrb <= 4'b0;
-                        mem_rmask <= 4'b1111;
-                        mem_wdata <= 32'b0;
                         bus_state <= BUS_SEND;
                     end
                 end
