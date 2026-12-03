@@ -34,6 +34,8 @@ constexpr std::size_t kPceMaximumRomBytes = 1u << 20;
 constexpr std::size_t kPceBackupBytes = 2u << 10;
 
 constexpr std::size_t kGbaDiagnosticBytes = 32u << 10;
+constexpr std::size_t kGbaRetailRomBytes = 8u << 20;
+constexpr std::size_t kGbaBackupBytes = 32u << 10;
 
 class MisterCartridgeDriver final : public CoreDriver {
 public:
@@ -55,7 +57,8 @@ public:
 		Clock&, std::uint64_t deadline, std::vector<std::uint8_t>* bios, std::unique_ptr<MisterPceCd>*);
 	Error LoadRawPceCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<MisterPceCd>,
 		std::vector<std::uint8_t>* backup, std::uint64_t deadline);
-	Error LoadGba(const std::vector<std::uint8_t>&, const std::function<Error()>&, std::uint64_t deadline);
+	Error LoadGba(const std::vector<std::uint8_t>&, const std::function<Error()>&,
+		const std::vector<std::uint8_t>* backup, std::uint64_t deadline);
 	Error LoadMegaCd(const std::vector<std::uint8_t>& bios, std::unique_ptr<RawCdFile>,
 		std::vector<std::uint8_t>& backup, std::uint64_t deadline);
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline);
