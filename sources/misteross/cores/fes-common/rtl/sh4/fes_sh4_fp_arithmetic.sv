@@ -62,8 +62,8 @@ module fes_sh4_fp_arithmetic (
     logic normalize_more;
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
-    logic [55:0] aligned_sig, round_sig;
-    logic aligned_round, pack_discarded;
+    logic [55:0] aligned_sig, direct_round_sig, round_sig;
+    logic aligned_round, direct_round, pack_discarded;
     logic [53:0] product_a, product_b;
     (* multstyle = "dsp" *) logic [35:0] partial [0:2][0:2];
     logic [36:0] diagonal_1, diagonal_2_first, diagonal_3;
@@ -192,7 +192,7 @@ module fes_sh4_fp_arithmetic (
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
 
-    assign round_sig = aligned_round ? aligned_sig : norm_sig;
+    assign round_sig = aligned_round ? aligned_sig : direct_round ? direct_round_sig : norm_sig;
     assign guard_bit = result_wide ? round_sig[2] : round_sig[31];
     assign rest = result_wide ? |round_sig[1:0] : |round_sig[30:0];
     assign discarded = guard_bit || rest;
@@ -211,6 +211,14 @@ module fes_sh4_fp_arithmetic (
     always_ff @(posedge clk) begin
         aligned_sig <= fine_shifted;
         aligned_round <= state == ALIGN_FINE;
+        // Product, divide and carry-out results go directly to ROUND.
+        // They do not update the feedback used by iterative normalization.
+        direct_round <= state == DIGIT_RESULT || state == PRODUCT_NORMALIZE || (state == SHIFT_CARRY && sum[56]);
+        if (state == SHIFT_CARRY)
+            direct_round_sig <= {sum[56:2], sum[1] || sum[0]};
+        else if (state == DIGIT_RESULT || state == PRODUCT_NORMALIZE)
+            direct_round_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} :
+                                multiply ? product_significand : digit_significand;
         if (state == ROUND)
             pack_discarded <= discarded;
     end
@@ -600,20 +608,18 @@ module fes_sh4_fp_arithmetic (
                 end else begin
                     exp_result <= unrounded_exponent >= $signed({2'b0, max_exponent}) ?
                                   max_exponent : unrounded_exponent[10:0];
-                    norm_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} : multiply ? product_significand : digit_significand;
                     state <= ROUND;
                 end
             end
             SHIFT_CARRY: begin
+                norm_sig <= sum[55:0];
                 if (sum == 0) begin
                     value <= 0;
                     state <= DONE;
                 end else if (sum[56]) begin
-                    norm_sig <= {sum[56:2], sum[1] || sum[0]};
                     exp_result <= exp_result + 11'd1;
                     state <= ROUND;
                 end else begin
-                    norm_sig <= sum[55:0];
                     state <= NORMALIZE;
                 end
             end
