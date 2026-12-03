@@ -26,7 +26,7 @@
 ;                 granularity, separate write and read banks
 ;   vbe-virtual   VIRT WIDTH 1024, X and Y OFFSET: a 1024-byte pitch
 ;   vbe-state     (a check) 4F04h saves the DISPI state and restores VIRT
-;                 WIDTH and both offsets
+;                 WIDTH and both offsets, keeping VRAM
 ;   final         mode 03h with "DONE": the BIOS turns DISPI off
 
 bits 16
@@ -426,6 +426,12 @@ banked:
 
 ; ---- 4F04h: save and restore the DISPI state ---------------------------------------
     mov si, name_state
+    mov ax, 5
+    xor bx, bx
+    call dispi_write                    ; both banks 0
+    mov ax, 0xa000
+    mov es, ax
+    mov byte [es:0], 0x5a               ; a pixel the restore must keep
     push ds
     pop es
     mov ax, 0x4f04
@@ -459,6 +465,10 @@ banked:
     mov ax, 9
     call dispi_read
     cmp bx, 8
+    jne .state_fail
+    mov ax, 0xa000                      ; the restore put both banks back to 0
+    mov es, ax
+    cmp byte [es:0], 0x5a
     jne .state_fail
     call check_ok
     jmp .to_text

@@ -31,11 +31,11 @@
     "vgabios": {
       "file": "pc386-vgabios.bin",
       "bytes": 32768,
-      "sha256": "b7ab58f6021b1a627ca0b43a93d4b0be227fe7a1628b718736ad4ba08c6b0f52"
+      "sha256": "387b64350e011b794ee868edb8813383fbd7875ea4607b5b5d3f804d690be242"
     }
   },
   "rom_hex": {
     "file": "pc386-rom.hex",
-    "sha256": "9360da1d33354c6bd927522703e4955e3dc2c7a814cab87d3fd1fbfe7230bc95"
+    "sha256": "728b7bc803c0405da6e57a10b38827fbfab22a133cc9c81738d34336f1433a55"
   }
 }

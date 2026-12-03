@@ -2268,6 +2268,9 @@ vbe_restore_full_state:
   call dispi_set_bpp
   add  bx, #0x02
   pop  ax
+  ;; FES 2026-12-03: the saved ENABLE cannot carry NOCLEARMEM (DISPI does not read it
+  ;; back), and the state holds no video memory, so keep VRAM through the re-enable.
+  or   ax, #VBE_DISPI_NOCLEARMEM
   call dispi_set_enable
   call vga_compat_setup
   push cx
