@@ -807,44 +807,46 @@ tape_end:
         pop af
         jr tape_mode
 
+; A loaded image always replaces E_LINE, whose high byte is never 0, so a
+; zero there afterwards means nothing was loaded. (VERSN is whatever the
+; program saved: it need not be 0.)
 st_load:
         call tape_start
-        ld a,0xff
-        ld (VERSN),a
+        ld a,(E_LINE+1)
+        push af
+        ld (iy+E_LINE+1-0x4000),0
         ld hl,.done
         push hl
         jp load_entry
-.done:  ld a,(VERSN)
+.done:  ld a,(E_LINE+1)
         and a
-        jr z,after_load
-        xor a
-        ld (VERSN),a
+        jr nz,after_load
+        pop af
+        ld (E_LINE+1),a
         jr tape_end
 
-; A .p image replaced everything from VERSN to E_LINE. Rebuild the rest,
-; then run on from NXTLIN when it was saved by a running program.
+; A .p image replaced everything from VERSN to E_LINE. Rebuild the rest and
+; run on from NXTLIN as the ZX81 does: when the byte there starts a line
+; (a line number below $4000), wherever the program left it. Only system
+; variables the Sinclair ROM also rewrites change before that line runs,
+; and FRAMES counts one sync but no picture is drawn yet: programs run code
+; they saved in the others and in FRAMES, and may set D_FILE first.
 after_load:
         call reset_stack
         ld hl,(E_LINE)
         call eline_end
         ld (iy+Y_OFLAGS),0
-        ld (iy+Y_DF_SZ),2
-        ld a,(iy+Y_CDFLAG)
-        res 7,(iy+Y_CDFLAG)
-        push af
+        res 7,(iy+Y_CDFLAG)     ; no frames run while loading
         call check_dfile
-        pop af
-        add a,a                 ; the mode the program asked for: bit 6
-        call tape_mode
-        call wait_frame         ; refresh the key scan after tape mode resumes
-        call wait_frame         ; ignore the stale state from the transition frame
-        ld hl,(NXTLIN)          ; autostart: NXTLIN inside the program
-        ld de,PROG
-        call cp_hl_de
-        jr c,.stop
-        call at_dfile
-        jr c,run_loop
-.stop:  rst 8
+        bit 6,(iy+Y_CDFLAG)     ; the mode the program asked for
+        jr z,.run
+        call frame_tasks        ; going SLOW starts with the frame sync, as on
+        call slow               ; the ZX81: keys, FRAMES - 1, then the border
+.run:   ld hl,(NXTLIN)
+        ld a,(hl)
+        and 0xc0
+        jr z,run_loop
+        rst 8
         db R_OK
 
 ; Rebuild an expanded display file that is not exactly 24 full rows. (A

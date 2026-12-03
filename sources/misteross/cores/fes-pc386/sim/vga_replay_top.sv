@@ -54,7 +54,7 @@ module vga_replay_top (
     );
     wire [15:0] frame_sequence;
     pc386_vga vga (
-        .clk(clk), .reset(reset),
+        .clk(clk), .reset(reset), .system_clocks(64'd0),
         .io_valid(vga_valid), .io_write(cycle_write), .io_port(cycle_port), .io_wdata(cycle_wdata[7:0]),
         .io_done(vga_done), .io_rdata(vga_rdata),
         .mem_valid(mem_valid), .mem_write(mem_write), .mem_address(mem_address),

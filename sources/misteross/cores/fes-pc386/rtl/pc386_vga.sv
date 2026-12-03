@@ -24,12 +24,14 @@
 // Port addresses are 64-bit word addresses: VRAM_BASE is the word address of
 // window offset 00800000h, CAPTURE_BASE of 00A00000h.
 module pc386_vga #(
+    parameter bit NATIVE_CAPTURE = 0,
     parameter [28:0] VRAM_BASE = 29'h06100000,
     parameter [28:0] CAPTURE_BASE = 29'h06140000,
     parameter integer DOT0_N = 1007, DOT0_D = 4000,      // 25.175 MHz at 100 MHz
     parameter integer DOT1_N = 14161, DOT1_D = 50000     // 28.322 MHz at 100 MHz
 ) (
     input wire clk, reset,
+    input wire [63:0] system_clocks,
     // VGA ports: one byte per handshake, valid held until done
     input wire io_valid, io_write,
     input wire [15:0] io_port,
@@ -678,10 +680,10 @@ module pc386_vga #(
 
     // ---- Scanout, DAC and capture ---------------------------------------------
     pc386_vga_scanout #(
-        .CAPTURE_BASE(CAPTURE_BASE),
+        .NATIVE_CAPTURE(NATIVE_CAPTURE), .CAPTURE_BASE(CAPTURE_BASE),
         .DOT0_N(DOT0_N), .DOT0_D(DOT0_D), .DOT1_N(DOT1_N), .DOT1_D(DOT1_D)
     ) scanout (
-        .clk(clk), .reset(reset),
+        .clk(clk), .reset(reset), .system_clocks(system_clocks),
         .misc(misc), .video_enable(video_enable), .crtc_written(crtc_written), .seq_reset(seq_reset),
         .seq_clocking(seq_clocking),
         .char_map(char_map), .shift_mode(shift_mode), .graphics(graphics),

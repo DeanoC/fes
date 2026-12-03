@@ -316,6 +316,8 @@ class HilPlanTest(unittest.TestCase):
             self.assertEqual(row['class'], 'none', command)
         # Optional standalone tools are not installed by the image or bundle.
         self.assertEqual(plan.classify_path('sources/FogCast/cmd/fes-parts/main.go')['class'], 'none')
+        self.assertEqual(plan.classify_path('sources/FogCast/cmd/fes-catalog-publish/main.go')['class'], 'none')
+        self.assertEqual(plan.classify_path('sources/FogCast/internal/catalogpublish/publish.go')['class'], 'none')
 
     def test_de25_pcxt_video_lint_config_is_host_only(self):
         planner = hil_module()
@@ -1210,7 +1212,7 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['decision'], 'COMMAND_EVIDENCE_REQUIRED')
                 self.assertIn(name, {item['command'] for item in result['command_evidence']})
                 self.assertNotEqual(result['deployment_decision'], 'FULL_IMAGE')
-        for name in ('fes-parts', 'fes-spectrum-disk', 'fes-spectrum-restore'):
+        for name in ('fes-parts', 'fes-catalog-publish', 'fes-spectrum-disk', 'fes-spectrum-restore'):
             with self.subTest(command=name):
                 path = f'sources/FogCast/cmd/{name}/main.go'
                 result = planner.plan([path], texts={}, go_graph_changes=[])

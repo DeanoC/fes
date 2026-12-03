@@ -283,7 +283,7 @@ Confirmed present, with the line verified where noted:
    rather than from any agent's search.
 10. The design record's own citation lists drift with the files they name, and four more are wrong
     on this base. The docs-that-mention-the-macro list opens at line 1230 of
-    `M/docs/architecture.md` and gives four more numbers for a file whose macro lines are now `M/docs/architecture.md:2188,2190,2202-2203,2278,2292,2496,2559`
+    `M/docs/architecture/cores-z80.md` and gives four more numbers for a file whose macro lines are `M/docs/architecture/cores-z80.md:187,189,201-202,277,291,495,558`
     — seven, not five, since the content moved and grew; and
     the SG-1000 README's are `M/cores/fes-sg1000/README.md:181-183,207-208`, not lines 179-181 and 205. In the
     testbench list, `vdp_machine_tb.cpp` is cited at `M/cores/fes-coleco/sim/vdp_machine_tb.cpp:35`, which is the `#else`; its guard is

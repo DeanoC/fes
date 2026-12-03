@@ -59,8 +59,8 @@ printf 'RUNNING\n' > "$B/seal.result"
 trap 'kill "$HEARTBEAT" 2>/dev/null || true' EXIT
 cd "$W/sources/misteross"
 RESULTS=()
-while IFS=$'\t' read -r SLUG SRC MODEL CORE; do
-  [[ "$SLUG" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ && "$SRC" == boards/de25nano/producers/*.py && -f "$SRC" ]] || fail "invalid DE25 plan row: $SLUG $SRC"
+while IFS=$'\t' read -r SLUG SRC MODEL CORE PACKAGE_CORE; do
+  [[ "$SLUG" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ && "$SRC" == boards/de25nano/producers/*.py && -f "$SRC" && "$PACKAGE_CORE" =~ ^fes\.[a-z0-9][a-z0-9._-]*$ ]] || fail "invalid DE25 plan row: $SLUG $SRC $PACKAGE_CORE"
   OUT=$W/sources/misteross/build/hilq-de25/$SLUG
   PKG_OUT=$B/package-out/$SLUG
   L=$B/logs/de25-quartus-$SLUG.log
@@ -94,15 +94,20 @@ while IFS=$'\t' read -r SLUG SRC MODEL CORE; do
     fail "producer $SRC ($SLUG) exceeded ${PRODUCER_TIME_CAP}s time cap (rc=$rc)"
   fi
   # Admission is the producer's own summary and the exported package, not its exit code.
-  if ! python3 -I - "$OUT/build-summary.json" "$HEAD" "$MODEL" > "$B/logs/de25-admission-$SLUG.txt" 2>&1 <<'PY'
-import json, sys
-summary = json.load(open(sys.argv[1]))
-head, model = sys.argv[2], sys.argv[3]
+  if ! python3 -I - "$OUT/build-summary.json" "$OUT/manifest.toml" "$HEAD" "$MODEL" "$PACKAGE_CORE" > "$B/logs/de25-admission-$SLUG.txt" 2>&1 <<'PY'
+import json, sys, tomllib
+from pathlib import Path
+summary = json.loads(Path(sys.argv[1]).read_text())
+manifest = tomllib.loads(Path(sys.argv[2]).read_text())
+head, model, package_core = sys.argv[3], sys.argv[4], sys.argv[5]
 assert summary.get('revision') == head, 'summary revision differs from exact head'
 assert str(summary.get('classification', '')).endswith('-package-candidate'), 'not a package candidate'
 assert summary.get('package_timing_admission') is True, 'package timing not admitted'
 assert model == '-' or summary.get('model') == model, 'summary model differs from plan'
-print('admitted', summary['build_id'])
+if 'core_id' in summary:
+    assert summary.get('core_id') == package_core, 'summary core_id differs from plan'
+assert (manifest.get('core') or {}).get('id') == package_core, 'exported manifest core id differs from plan'
+print('admitted', summary['build_id'], package_core)
 PY
   then
     fail "producer $SRC ($SLUG) rc=$rc: $(tail -n 1 "$B/logs/de25-admission-$SLUG.txt")"
@@ -110,6 +115,19 @@ PY
   mapfile -t FCORES < <(find "$PKG_OUT" -maxdepth 1 -type f -name '*.fcore')
   [ "${#FCORES[@]}" -eq 1 ] || fail "producer $SRC ($SLUG) rc=$rc: expected one .fcore, found ${#FCORES[@]}"
   F=${FCORES[0]}
+  if ! python3 -I - "$F" "$PACKAGE_CORE" >> "$B/logs/de25-admission-$SLUG.txt" 2>&1 <<'PY'
+import sys, tarfile, tomllib
+package, expected = sys.argv[1], sys.argv[2]
+with tarfile.open(package, 'r') as archive:
+    member = archive.extractfile('manifest.toml')
+    assert member is not None, 'exported package has no manifest.toml'
+    manifest = tomllib.load(member)
+assert (manifest.get('core') or {}).get('id') == expected, 'exported package core id differs from plan'
+print('package core', expected)
+PY
+  then
+    fail "producer $SRC ($SLUG) exported package core id: $(tail -n 1 "$B/logs/de25-admission-$SLUG.txt")"
+  fi
   SHA=$(sha256sum "$F" | cut -d' ' -f1)
   RESULTS+=("DONE $F $SHA $SLUG")
   printf 'finished %s DONE %s %s %s (producer rc=%s)\n' "$(date -Is)" "$F" "$SHA" "$SLUG" "$rc" >> "$B/logs/de25-seal.log"

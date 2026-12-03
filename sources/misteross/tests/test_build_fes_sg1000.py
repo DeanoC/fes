@@ -432,7 +432,7 @@ class BuildFesSg1000Tests(unittest.TestCase):
 
     def test_docs_record_quartus_and_oss_recipes(self) -> None:
         readme = (ROOT / "cores/fes-sg1000/README.md").read_text(encoding="utf-8")
-        architecture = (ROOT / "docs/architecture.md").read_text(encoding="utf-8")
+        architecture = (ROOT / "docs/architecture/cores-z80.md").read_text(encoding="utf-8")
         root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
         for text in (readme, architecture, root_readme):
             self.assertIn("fes-sg1000", text)

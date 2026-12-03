@@ -135,10 +135,11 @@ enum { SC_ID, SC_VERSION, SC_BUILD0, SC_BUILD1, SC_BUILD2, SC_BUILD3, SC_SERIAL,
 #define SC_STOPPED_MASK (SC_RETIRED|SC_DRAINED|SC_DISPLAY_READY|SC_CONFIGURED|SC_DMA_REJECTED)
 static int scanout_identity(struct fes_nano_fabric_stop *s,struct fes_nano_fabric_snapshot *v)
 {
-    const uint32_t offsets[]={0x00,0x04,0x64,0x68,0x6c,0x70};
+    const uint32_t offsets[]={0x00,0x04,FES_NANO_SCANOUT_BUILD0,FES_NANO_SCANOUT_BUILD0+4,
+        FES_NANO_SCANOUT_BUILD0+8,FES_NANO_SCANOUT_BUILD0+12};
     for(unsigned i=0;i<sizeof(offsets)/sizeof(offsets[0]);i++)
         if(read_word(s,offsets[i],&v->words[i]))return s->first_error;
-    if(v->words[SC_ID]!=0x44325343U || v->words[SC_VERSION]!=0x00010003U ||
+    if(v->words[SC_ID]!=FES_NANO_SCANOUT_ID || v->words[SC_VERSION]!=FES_NANO_SCANOUT_VERSION ||
        memcmp(v->words+SC_BUILD0,s->build,sizeof(s->build)))return fail(s,-71);
     return 0;
 }

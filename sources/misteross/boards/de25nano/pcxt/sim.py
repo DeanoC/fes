@@ -18,6 +18,8 @@ ROOT = BOARD.parents[1]
 SHARED = BOARD / "shared-rtl"
 COMMON = ROOT / "cores/fes-common"
 PCXT = ROOT / "cores/fes-pcxt"
+sys.path.insert(0, str(ROOT / "scripts"))
+import verilator_config  # noqa: E402
 WAIVERS = ("WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
            "BLKANDNBLK", "CASEINCOMPLETE", "CASEOVERLAP", "PINCONNECTEMPTY", "DECLFILENAME",
            "UNUSEDSIGNAL", "UNUSEDPARAM", "SYNCASYNCNET", "IMPLICITSTATIC", "VARHIDDEN", "CASEX",
@@ -75,7 +77,9 @@ def sources(output):
             SHARED / "fes_firmware_upload.v", SHARED / "fes_computer_mailbox.v",
             SHARED / "fes_display_plane.v", SHARED / "fes_menu_control.v", SHARED / "fes_menu_video.v",
             BOARD / "scanout/fes_de25_session_display.v", BOARD / "scanout/fes_de25_scanout.v",
-            COMMON / "rtl/fes_display_cdc.v", PCXT / "sim/chipset.vlt", PCXT / "sim/cpu.vlt", HERE / "video.vlt",
+            COMMON / "rtl/fes_display_cdc.v",
+            *(verilator_config.config("verilator", lint, output)
+              for lint in (PCXT / "sim/chipset.vlt", PCXT / "sim/cpu.vlt", HERE / "video.vlt")),
             *(PCXT / name for name in build.MACHINE_FILES),
             *(COMMON / name for name in build.COMMON_FILES)]
 
@@ -98,7 +102,8 @@ def run_video():
         # The DE10 source trips WIDTHEXPAND on Verilator 5.020 as it does in its
         # own bench; the derived file keeps the module name pcxt_video.
         subprocess.run(["verilator", "--cc", "--exe", "--build", "-Wall", "-Wno-WIDTHEXPAND", "-Wno-DECLFILENAME", "--timescale-override", "1ns/1ps",
-                        str(PCXT / "sim/cpu.vlt"), str(HERE / "video.vlt"), *(["-GMDA=1'b1"] if mda else []),
+                        verilator_config.config("verilator", PCXT / "sim/cpu.vlt", output),
+                        verilator_config.config("verilator", HERE / "video.vlt", output), *(["-GMDA=1'b1"] if mda else []),
                         "--top-module", "video_top", "--Mdir", str(output), "-I" + str(COMMON / "generated"),
                         "-CFLAGS", "-std=c++17 -O2",
                         str(COMMON / "rtl/coleco_video_dpram.v"), str(COMMON / "rtl/fes_video_part_direct.v"),
@@ -116,7 +121,7 @@ def run(dos=False):
     (output / "firmware.bin").write_bytes(firmware_image())
     (output / "floppy.img").write_bytes(floppy())
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
-                    *["-Wno-" + name for name in WAIVERS],
+                    *["-Wno-" + name for name in WAIVERS if verilator_config.knows("verilator", name)],
                     "--top-module", "fes_de25_pcxt_standard", "--Mdir", str(output),
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
                     *["-I" + str(path) for path in includes(output)],

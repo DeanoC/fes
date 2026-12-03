@@ -7,6 +7,9 @@ module pc386_reset_hold_tb (
     input wire clk, machine_reset_n,
     input wire mailbox_exec_reset, machine_ddr_hold, grant_valid, cpu_request, verify_request,
     output wire reset_hold, system_reset, port_request, port_drained, verify_issued,
+    output wire arb_reset,
+    output wire [2:0] guard_resets,
+    output wire [4:0] restart_held,
     output wire [2:0] fault_port,
     output wire fault_no_grant, fault_outside
 );
@@ -22,12 +25,17 @@ module pc386_reset_hold_tb (
     wire [63:0] m1_writedata, m2_writedata;
     wire [7:0] m1_byteenable, m2_byteenable;
 
-    fes_de25_pc386_reset_hold restart_hold (
+    fes_de25_pc386_reset_hold #(.COPIES(5)) restart_hold (
         .clk(clk), .machine_reset_n(machine_reset_n),
         .grant_valid(grant_valid), .execution_held(mailbox_exec_reset),
-        .ports_held(machine_ddr_hold), .held(reset_hold)
+        .ports_held(machine_ddr_hold), .held(restart_held)
     );
-    assign system_reset = reset_hold || mailbox_exec_reset || p0_guard_reset;
+    fes_de25_pc386_reset_branch arb_reset_branch (
+        .clk(clk), .reset_n(machine_reset_n), .reset(arb_reset)
+    );
+    assign guard_resets = {p2_guard_reset, p1_guard_reset, p0_guard_reset};
+    assign reset_hold = restart_held[0];
+    assign system_reset = restart_held[1] || mailbox_exec_reset || p0_guard_reset;
     assign port_request = cpu_request && !system_reset;
     assign verify_issued = m2_read;
 
@@ -45,7 +53,7 @@ module pc386_reset_hold_tb (
         .p1_read(1'b0), .p1_writedata(64'd0), .p1_byteenable(8'hff), .p1_write(1'b0),
         .p2_clk(clk), .p2_reset(p2_guard_reset), .p2_drained(), .p2_address(29'h6000000),
         .p2_burstcount(8'd1), .p2_waitrequest(), .p2_readdata(p2_readdata), .p2_readdatavalid(p2_readdatavalid),
-        .p2_read(verify_request && !reset_hold && !p2_guard_reset),
+        .p2_read(verify_request && !restart_held[3] && !p2_guard_reset),
         .p2_writedata(64'd0), .p2_byteenable(8'hff), .p2_write(1'b0),
         .m0_address(m0_address), .m0_burstcount(m0_burstcount), .m0_read(m0_read), .m0_write(m0_write),
         .m0_writedata(m0_writedata), .m0_byteenable(m0_byteenable), .m0_waitrequest(1'b0),

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -70,10 +71,20 @@ def main():
     states = [line for line in result if line.startswith(("STORE ", "STATE "))]
     burst = next(line for line in result if line.startswith("BURST "))
     bypass = next(line for line in result if line.startswith("BYPASS "))
+    pop_overlaps = {}
+    for line in result:
+        match = re.fullmatch(r"POP-BYPASS mul=(\d) i=(\d) swaps=(\d+) pushes=(\d+)", line)
+        if match:
+            multiply, index, swaps, pushes = map(int, match.groups())
+            pop_overlaps[f"{multiply}:{index}"] = {"swaps": swaps, "pushes": pushes}
+            if args.depth and (not swaps or bool(pushes) != bool(index)):
+                raise RuntimeError(f"unexpected pop overlap: {line}")
+    if len(pop_overlaps) != 16:
+        raise RuntimeError("missing FADDP or FMULP register case")
     if not states:
         raise RuntimeError("no state comparisons")
     report = {"depth": args.depth, "directed": len(states), "burst": burst, "bypass": bypass,
-              "sources": sources, "verilator": tool.record(), "states_sha256":
+              "sources": sources, "pop_overlaps": pop_overlaps, "verilator": tool.record(), "states_sha256":
               hashlib.sha256("\n".join(states).encode()).hexdigest()}
     if args.control:
         control = json.loads(args.control.read_text())

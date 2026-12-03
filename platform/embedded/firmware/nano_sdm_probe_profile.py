@@ -63,7 +63,7 @@ def memory_source(text):
 '''
  return text.replace('    /DISCARD/ : {',fragment+'    /DISCARD/ : {')
 def service_source(data):
- if hashlib.sha256(data).hexdigest()!='2ecf7481fe799c84731e2a2837226bc855f807223cd497040e5aeb651de51bb9':
+ if hashlib.sha256(data).hexdigest()!='a1c86ef498b26f8b72e9871a3d669f0d1d7c5a2717a35d493a85b80074556375':
   raise ValueError('SDM arm probe requires the exact reviewed remap observer service')
  text=data.decode();edits=[]
  for before,after in [('#include <assert.h>','#include <assert.h>\n#include "nano_sdm_probe.h"'),
@@ -76,7 +76,7 @@ def service_source(data):
  return text.encode()
 def install(source,profile,start,mmu,ram):
  if checked(profile) is None:return None
- if not isinstance(mmu,dict) or not isinstance(start,dict) or start.get('generated_sha256')!='2ecf7481fe799c84731e2a2837226bc855f807223cd497040e5aeb651de51bb9':
+ if not isinstance(mmu,dict) or not isinstance(start,dict) or start.get('generated_sha256')!='a1c86ef498b26f8b72e9871a3d669f0d1d7c5a2717a35d493a85b80074556375':
   raise ValueError('complete MMU/remap source bindings required')
  source=Path(source);common=source/'plat/intel/soc/common';include=common/'include'
  for name in ('command_queue.c','probe_setup.c'):

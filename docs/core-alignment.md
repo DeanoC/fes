@@ -59,8 +59,9 @@ of the current tree.
    Atari ST and C64 (PAL + NTSC) pin nextpnr `5fe55f3d` (nextpnr #276, #910,
    #1007); Menu pins `1eecf877`; Pong pins `552ba246` (#887); RISC-V pins
    `8f453ebc` (#945); Spectrum (48K/128K/+3/Pentagon) pins nextpnr main
-   `bd7a1c0d` (#1001); and RAM Tester and Coleco pin nextpnr `bec82e36` (with
-   Coleco staying on Yosys `5391eeb1`). The ZX81 family, PC/XT and pc386
+   `bd7a1c0d` (#1001); RAM Tester pins `219c260e` (nextpnr #343, the AD20
+   forwarder's early bound and the 0 pF late bounds its read-hold gate uses); and Coleco pins
+   nextpnr `bec82e36` (staying on Yosys `5391eeb1`). The ZX81 family, PC/XT and pc386
    registered DE10 recipes select their per-core `quartus.lock` (Quartus Lite
    17.0.2), with ZX81's advisory nextpnr lock on `1eecf877`
    (`config/advisory-pnr-recipes.toml`), PC/XT's unregistered diagnostic on
@@ -187,7 +188,7 @@ Compared to the repository-level pin (Yosys `d273c1cb`, Mistral `8fcc4cb4`,
 nextpnr `9128800f`), only `fes-sg1000` and `fes-sms` match it today. The other
 registered OSS locks pin newer nextpnr commits: Menu (`1eecf877`), Pong
 (`552ba246`), RISC-V (`8f453ebc`), Apple II / Atari ST / C64 (`5fe55f3d`,
-#910/#1007), Spectrum (`bd7a1c0d`), and RAM Tester / Coleco (`bec82e36`).
+#910/#1007), Spectrum (`bd7a1c0d`), RAM Tester (`219c260e`) and Coleco (`bec82e36`).
 C64, PC/XT and the ZX81 family also stay on Yosys `3a5accbd`, and Coleco stays
 on Yosys `5391eeb1` (yosys#81 exclusions). Registered DE10 ZX81-family, PC/XT
 and pc386 recipes select their `quartus.lock` (Quartus Lite 17.0.2), with

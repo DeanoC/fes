@@ -29,12 +29,13 @@ func (r *mediaStopRuntime) StopOwned(_ context.Context, operation context.Contex
 func mediaStopPackage() *protocol.CorePackageStatus {
 	return &protocol.CorePackageStatus{PackageID: strings.Repeat("a", 64), Generation: 9, ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1}, ActiveInterfaces: []protocol.RuntimeInterface{{ID: protocol.AtariStFloppyInterface().ID, Major: 1}, {ID: protocol.AtariStFloppyWriteInterface().ID, Major: 1}}, MediaUnits: []protocol.MediaUnitStatus{{Interface: protocol.AtariStFloppyInterface(), MinBytes: 737280, MaxBytes: 737280, ChunkBytes: 512, State: protocol.MediaUnitReady, Persistence: &protocol.MediaDataStatus{Mode: "persistent", GameID: "st-desktop", BaseMediaID: strings.Repeat("b", 64), Revision: "absent"}}}}
 }
-func TestStopBudgetAllowsBoundDiskCaptureOnly(t *testing.T) {
+func TestStopBudgetAllowsPersistentMediaCapture(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		bound bool
-		ata   bool
-	}{{name: "volatile"}, {name: "bound ST", bound: true}, {name: "bound ATA", bound: true, ata: true}} {
+		name   string
+		bound  bool
+		ata    bool
+		segaCD bool
+	}{{name: "volatile"}, {name: "bound ST", bound: true}, {name: "bound ATA", bound: true, ata: true}, {name: "Sega CD", segaCD: true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := mediaStopPackage()
 			if tc.ata {
@@ -49,6 +50,10 @@ func TestStopBudgetAllowsBoundDiskCaptureOnly(t *testing.T) {
 			} else if !tc.bound {
 				p.MediaUnits[0].Persistence = nil
 			}
+			if tc.segaCD {
+				p = &protocol.CorePackageStatus{PackageID: p.PackageID, Generation: p.Generation,
+					ProgrammingProfile: protocol.MegaCDProfile}
+			}
 			r := &mediaStopRuntime{}
 			r.reconciled = protocol.Status{State: protocol.StateActive, Development: true, CorePackage: p}
 			c := agent.New(r, time.Second, 5*time.Millisecond)
@@ -56,6 +61,10 @@ func TestStopBudgetAllowsBoundDiskCaptureOnly(t *testing.T) {
 			status, err := c.Stop(context.Background())
 			if tc.bound {
 				if err != nil || status.State != protocol.StateIdle || r.budget < 134*time.Second || r.budget > 135*time.Second {
+					t.Fatalf("status=%+v err=%v budget=%v", status, err, r.budget)
+				}
+			} else if tc.segaCD {
+				if err != nil || status.State != protocol.StateIdle || r.budget < 14*time.Second || r.budget > 15*time.Second {
 					t.Fatalf("status=%+v err=%v budget=%v", status, err, r.budget)
 				}
 			} else if err == nil || r.budget > 5*time.Millisecond {

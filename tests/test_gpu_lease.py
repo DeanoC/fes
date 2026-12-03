@@ -858,12 +858,48 @@ class GpuLeaseTests(unittest.TestCase):
         self.assertEqual(bob.stdout.strip(), '1')
         self.assertTrue(any(item['pid'] == alice.pid for item in self.status(env)['queue']))
         self.assertFalse(marker.exists())
+        self.assertIsNone(holder.poll())
         os.kill(holder.pid, signal.SIGKILL)
         holder.wait(timeout=5)
         out, err = alice.communicate(timeout=30)
         self.assertEqual(alice.returncode, 0, err)
-        self.assertEqual(marker.read_text(), '0')
+        # After holder is killed and bob has already released GPU 1, alice may
+        # legitimately receive GPU 1 if lock_gpus probes GPU 0 moments before
+        # holder's flock drops and held_by_owner then observes GPU 0 released.
+        self.assertIn(marker.read_text(), ('0', '1'))
         self.assertEqual(out, '')
+        self.assertEqual(self.status(env)['queue'], [])
+
+    def test_owner_cap_interleaving_between_lock_and_cap_check(self):
+        gpu_lease.ensure_lease_dir(self.lease)
+        ids = ['0', '1']
+        held = gpu_lease.attempt(self.lease, ids, 1, 'amd', 'alice', '', [TRUE], 1, None, None)
+        self.assertEqual([gpu_id for gpu_id, _fd in held], ['0'])
+        granted = None
+        try:
+            denied = gpu_lease.attempt(self.lease, ids, 1, 'amd', 'alice', '', [TRUE], 1, None, None)
+            self.assertIsNone(denied)
+            self.assertIsNone(gpu_lease.read_holder(self.lease, '1'))
+
+            real_held_by_owner = gpu_lease._store_mod.held_by_owner
+
+            def release_holder_then_count(*args, **kwargs):
+                nonlocal held
+                if held is not None:
+                    gpu_lease.release(held)
+                    held = None
+                return real_held_by_owner(*args, **kwargs)
+
+            with patch.object(gpu_lease._store_mod, 'held_by_owner', side_effect=release_holder_then_count):
+                granted = gpu_lease.attempt(self.lease, ids, 1, 'amd', 'alice', '', [TRUE], 1, None, None)
+            self.assertEqual([gpu_id for gpu_id, _fd in granted], ['1'])
+            self.assertIsNone(gpu_lease.read_holder(self.lease, '0'))
+            self.assertEqual(gpu_lease.read_holder(self.lease, '1')['owner'], 'alice')
+        finally:
+            if granted is not None:
+                gpu_lease.release(granted)
+            if held is not None:
+                gpu_lease.release(held)
 
     def test_owner_cap_counts_holds_across_narrowed_gpu_inventories(self):
         gpu0 = self.env(GPU_LEASE_IDS='0', GPU_LEASE_MAX_PER_OWNER='1')
