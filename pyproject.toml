@@ -1,9 +1,5 @@
-[project]
-name = "fes"
-version = "0.0.0"
-description = "FPGA Entertainment System workspace tooling and hardware/host pipelines"
-readme = "README.md"
-requires-python = ">=3.11"
+# Workspace Python tool configuration.
+# [project] package metadata will be added alongside installable package discovery.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
