@@ -560,6 +560,12 @@ def main(argv=None):
     head = subprocess.check_output(['git', '-C', str(args.source), 'rev-parse', 'HEAD'], text=True).strip()
     if head != args.revision:
         parser.error(f'--source is at {head}, not {args.revision}')
+    # The gate builds the clients from --source and runs its restore helpers
+    # from it, so the receipt's revision must be all of the code in play.
+    dirty = subprocess.check_output(['git', '-C', str(args.source), 'status', '--porcelain',
+                                     '--untracked-files=all'], text=True)
+    if dirty.strip():
+        parser.error('--source has uncommitted or untracked changes')
     gate = Gate(args)
     try:
         return gate.run()

@@ -1,4 +1,7 @@
+import contextlib
 import importlib.util
+import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -128,6 +131,45 @@ class SnapshotSyncTests(unittest.TestCase):
         with mock.patch.object(gate_module, 'HOST_SYNC_SECONDS', 0):
             with self.assertRaisesRegex(gate_module.GateError, 'disagree on boot ID'):
                 gate.synced_snapshot('after.json')
+
+
+class SourceCheckoutTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.source = Path(self.directory.name) / 'source'
+        self.source.mkdir()
+        git = ['git', '-C', str(self.source), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+        subprocess.run(git[:3] + ['init', '-q'], check=True)
+        (self.source / 'tracked').write_text('one')
+        subprocess.run(git + ['add', 'tracked'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'one'], check=True)
+        self.revision = subprocess.check_output(git[:3] + ['rev-parse', 'HEAD'], text=True).strip()
+
+    def main(self):
+        argv = ['--release-b', '/nonexistent', '--source', str(self.source), '--revision', self.revision,
+                '--out', str(Path(self.directory.name) / 'out'), '--owner', 'test', '--pr', 'test']
+        with mock.patch.object(gate_module.Gate, 'run', return_value=0) as run:
+            with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                try:
+                    code = gate_module.main(argv)
+                except SystemExit as exit_:
+                    code = exit_.code
+        return code, run.called, stderr.getvalue()
+
+    def test_clean_checkout_runs(self):
+        self.assertEqual(self.main()[:2], (0, True))
+
+    def test_modified_or_untracked_checkout_is_refused(self):
+        for change in ('tracked', 'untracked'):
+            with self.subTest(change=change):
+                (self.source / change).write_text('changed')
+                code, ran, stderr = self.main()
+                self.assertEqual(code, 2)
+                self.assertFalse(ran)
+                self.assertIn('uncommitted or untracked', stderr)
+                subprocess.run(['git', '-C', str(self.source), 'checkout', '-q', '--', 'tracked'], check=True)
+                (self.source / 'untracked').unlink(missing_ok=True)
 
 
 if __name__ == '__main__':
