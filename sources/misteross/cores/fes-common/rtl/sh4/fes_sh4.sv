@@ -108,7 +108,10 @@ module fes_sh4 #(
     logic irq_unmasked, sleep_interrupt_pending;
     logic [7:0] tra;
     logic [3:0] exception_cause, fetch_issue_cause;
+    logic exception_present, exception_tlb_multiple;
     logic take_exception, address_exception, privileged_op, is_store;
+    logic execute_fpu_disabled, execute_illegal, execute_unaligned;
+    logic mac_unaligned, translate_address_error, tlb_wait_active, tlb_address_error;
     logic exception_from_trap, exception_from_debug;
     logic restart_pending, restart, core_reset;
     logic [31:0] fault_address;
@@ -884,6 +887,31 @@ module fes_sh4 #(
         endcase
     end
 
+    assign execute_fpu_disabled = fp_instruction && sr[15];
+    assign execute_illegal = op == BAD || (!supervisor && privileged_op) ||
+                             (in_slot && (control || pc_relative || writes_sr || op == TRAPA));
+    assign execute_unaligned = (op == LOAD || op == MAC || is_store) && !aligned;
+    assign mac_unaligned = !mac_second && (mac_second_addr[0] || (!mac_word && mac_second_addr[1]));
+    assign translate_address_error = !plain_prefetch && (bad_data_region ||
+        ((mmu_register || ccn_status_register || ccr_register || qacr_register || mmu_array || cache_array) && size != LONGWORD) ||
+        (sq_region && (!sq_store && op != PREF || (!mmu_enabled && !supervisor && sqmd))));
+    assign tlb_wait_active = mmu_response && !plain_prefetch;
+    assign tlb_address_error = sq_region && mmu_fault == 0 && !supervisor && sqmd;
+
+    // A flush or exception entry needs only to know that a fault occurred.
+    // Use the source predicates directly, in parallel with encoding and
+    // prioritizing the reason used for EXPEVT or the stopped-core status.
+    assign exception_present =
+        (in_stage(stage, ISSUE) && fetch_issue_cause != 0) ||
+        (in_stage(stage, EXECUTE) && (execute_fpu_disabled || execute_illegal || execute_unaligned || op == TRAPA)) ||
+        (in_stage(stage, FP_RETIRE) && fp_retire_trap) ||
+        (in_stage(stage, MAC_READ) && mac_unaligned) ||
+        (in_stage(stage, DATA_TRANSLATE) && translate_address_error) ||
+        (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active &&
+            ((!cache_assoc && mmu_fault != 0) || mmu_fault == TLB_MULTIPLE || tlb_address_error));
+    assign exception_tlb_multiple = (in_stage(stage, ISSUE) && fetch_issue_cause == TLB_MULTIPLE) ||
+                                   (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active && mmu_fault == TLB_MULTIPLE);
+
     always_comb begin
         exception_cause = 4'b0;
         address_exception = 1'b0;
@@ -893,12 +921,11 @@ module fes_sh4 #(
                 address_exception = pc[0] || bad_fetch_region;
             end
             in_stage(stage, EXECUTE): begin
-                if (fp_instruction && sr[15])
+                if (execute_fpu_disabled)
                     exception_cause = in_slot ? SLOT_FPU_DISABLED : FPU_DISABLED;
-                else if (op == BAD || (!supervisor && privileged_op) ||
-                    (in_slot && (control || pc_relative || writes_sr || op == TRAPA)))
+                else if (execute_illegal)
                     exception_cause = in_slot ? SLOT_ILLEGAL : ILLEGAL;
-                else if ((op == LOAD || op == MAC || is_store) && !aligned) begin
+                else if (execute_unaligned) begin
                     exception_cause = DATA_ALIGN;
                     address_exception = 1'b1;
                 end else if (op == TRAPA)
@@ -906,19 +933,17 @@ module fes_sh4 #(
             end
             in_stage(stage, FP_RETIRE): if (fp_retire_trap)
                 exception_cause = FPU_EXCEPTION;
-            in_stage(stage, MAC_READ): if (!mac_second && (mac_second_addr[0] || (!mac_word && mac_second_addr[1]))) begin
+            in_stage(stage, MAC_READ): if (mac_unaligned) begin
                 exception_cause = DATA_ALIGN;
                 address_exception = 1'b1;
             end
-            in_stage(stage, DATA_TRANSLATE): if (!plain_prefetch && (bad_data_region ||
-                ((mmu_register || ccn_status_register || ccr_register || qacr_register || mmu_array || cache_array) && size != LONGWORD) ||
-                (sq_region && (!sq_store && op != PREF || (!mmu_enabled && !supervisor && sqmd))))) begin
+            in_stage(stage, DATA_TRANSLATE): if (translate_address_error) begin
                 exception_cause = ADDRESS_ERROR;
                 address_exception = 1'b1;
             end
-            in_stage(stage, DATA_TLB_WAIT): if (mmu_response && !plain_prefetch) begin
+            in_stage(stage, DATA_TLB_WAIT): if (tlb_wait_active) begin
                 exception_cause = cache_assoc && mmu_fault != TLB_MULTIPLE ? 4'b0 : mmu_fault;
-                if (sq_region && mmu_fault == 0 && !supervisor && sqmd) begin
+                if (tlb_address_error) begin
                     exception_cause = ADDRESS_ERROR;
                     address_exception = 1'b1;
                 end
@@ -944,7 +969,7 @@ module fes_sh4 #(
         endcase
     end
 
-    assign take_exception = exception_cause != 0 && exception_cause != TLB_MULTIPLE && !sr[28] && !rte_slot;
+    assign take_exception = exception_present && !exception_tlb_multiple && !sr[28] && !rte_slot;
 
     // STOP suppresses new fetches while the accepted bus request drains.
     // A multiple hit also needs the SoC to finish its current DMA unit.
@@ -1016,7 +1041,7 @@ module fes_sh4 #(
     assign ubc_probe_slot = ubc_enabled && in_stage(stage, EXECUTE) && ubc_slot_eligible && !ubc_checked;
     assign ubc_wait = ubc_probe_pc || ubc_probe_slot;
     assign ubc_management = cache_maintenance || op == PREF;
-    assign ubc_access = (in_stage(stage, DATA_TRANSLATE) && ubc_management && exception_cause == 0) ||
+    assign ubc_access = (in_stage(stage, DATA_TRANSLATE) && ubc_management && !translate_address_error) ||
                         (in_stage(stage, DATA_WAIT) && data_complete && !data_wait_ic_array && !data_wait_ubc && !ubc_management);
     // Let the final operand comparison reach the pending register before
     // retirement. No architectural writes occur during that debug-only wait.
@@ -1049,14 +1074,14 @@ module fes_sh4 #(
         end else begin
             if (ubc_wait)
                 ubc_checked <= 1;
-            else if (!in_stage(stage, ISSUE) || fetch_consume || take_interrupt || exception_cause != 0)
+            else if (!in_stage(stage, ISSUE) || fetch_consume || take_interrupt || fetch_issue_cause != 0)
                 ubc_checked <= 0;
             ubc_before <= ubc_pre_hit;
             if (in_stage(stage, COMMIT))
                 ubc_after <= ubc_after || ubc_commit_hit;
             if (ubc_trap || (ubc_after && in_stage(stage, ISSUE) && !in_slot))
                 ubc_after <= 0;
-            if (exception_cause != 0 || take_interrupt || ubc_trap || in_stage(stage, COMMIT))
+            if (exception_present || take_interrupt || ubc_trap || in_stage(stage, COMMIT))
                 ubc_pending_matches <= 0;
             else
                 ubc_pending_matches <= ubc_pending_matches | ubc_matches;
@@ -1081,7 +1106,7 @@ module fes_sh4 #(
     assign fetch_lookup = !in_stage(stage, STOP) && !in_stage(stage, EXCEPTION) && !in_stage(stage, ASLEEP) && !fetch_pc[0] && !bad_fetch_region && !ic_array_active &&
                           (fetch_mapped ? fetch_tlb_valid : fetch_cacheable || in_stage(stage, ISSUE));
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
-                         privilege_write || exception_cause != 0 || take_interrupt || ubc_trap ||
+                         privilege_write || exception_present || take_interrupt || ubc_trap ||
                          (in_stage(stage, COMMIT) && op == SLEEP) || in_stage(stage, EXCEPTION) || in_stage(stage, STOP);
     assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((in_stage(stage, ISSUE) && fetch_issue_cause == 0 && !interrupt_pending) ||
                                            (in_stage(stage, COMMIT) && !ubc_enabled && !redirect && !serialize_fetch &&
@@ -1630,7 +1655,7 @@ module fes_sh4 #(
                 exception_from_debug <= 1;
                 vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
                 stage <= stage_code(EXCEPTION);
-            end else if (!ubc_wait && (exception_cause != 0 || take_interrupt)) begin
+            end else if (!ubc_wait && (exception_present || take_interrupt)) begin
                 if (take_interrupt)
                     intevt <= nmi_ready ? 12'h1c0 : irq_event;
                 else
@@ -1647,7 +1672,7 @@ module fes_sh4 #(
                         fault_pc <= pc;
                     end else begin
                         restart_pending <= 1'b1;
-                        peripheral_restart_pending <= exception_cause == TLB_MULTIPLE;
+                        peripheral_restart_pending <= exception_tlb_multiple;
                     end
                     stage <= stage_code(STOP);
                 end
