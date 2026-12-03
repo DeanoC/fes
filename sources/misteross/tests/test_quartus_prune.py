@@ -1,4 +1,5 @@
 """Hermetic policy tests for Quartus run retention and slimming."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -138,6 +139,12 @@ class QuartusPruneTests(unittest.TestCase):
 
     def test_slim_keeps_core_reports_logs_result_and_final_bitstreams(self):
         run = self.run_dir("kept", age=100)
+        package = run / "package"
+        package.mkdir()
+        (package / "manifest.toml").write_text("package metadata")
+        (package / "rom-map.json").write_text("companion metadata")
+        (package / "companion.bin").write_bytes(b"companion")
+        (package / "core.rbf").write_bytes(b"package rbf")
         build = run / "src" / "build" / "fit-managed"
         build.mkdir(parents=True)
         (build / "core.rbf").write_bytes(b"rbf")
@@ -153,6 +160,67 @@ class QuartusPruneTests(unittest.TestCase):
         self.assertTrue((artifacts / "core.rbf").exists())
         self.assertTrue((artifacts / "timing.rpt").exists())
         self.assertTrue((artifacts / "fit.summary").exists())
+        self.assertEqual((package / "manifest.toml").read_text(), "package metadata")
+        self.assertEqual((package / "rom-map.json").read_text(), "companion metadata")
+        self.assertEqual((package / "companion.bin").read_bytes(), b"companion")
+        self.assertEqual((package / "core.rbf").read_bytes(), b"package rbf")
+
+    def test_auto_slim_leaves_current_run_intact_until_remote_returns(self):
+        returned = self.run_dir("returned", age=0, pid="finished\n")
+        current = self.run_dir("current", age=100)
+        for run in (returned, current):
+            package = run / "package"
+            package.mkdir()
+            (package / "manifest.toml").write_text("package metadata")
+            (package / "rom-map.json").write_text("companion metadata")
+            (package / "core.rbf").write_bytes(b"rbf")
+            build = run / "src" / "build"
+            build.mkdir(parents=True)
+            (build / "intermediate.qdb").write_text("large intermediate")
+            (run / "job.json").write_text("job metadata")
+
+        pro_slot = Path(self.temp.name) / "missing-pro.lock"
+        lite_slot = Path(self.temp.name) / "missing-lite.lock"
+        slots = {"pro": (str(pro_slot),), "lite": (str(lite_slot),)}
+        with mock.patch.object(quartus_jobs, "_prune_settings", return_value=(True, 1, None)), \
+                mock.patch.object(quartus_jobs.quartus_tools, "lease_pool",
+                                  side_effect=lambda edition: slots[edition]), \
+                mock.patch.dict(os.environ, {
+                    "FES_QUARTUS_RUN_DIR": str(current),
+                    "FES_QUARTUS_RUNS_ROOT": str(self.root),
+                }):
+            quartus_jobs.auto_prune_best_effort()
+
+        self.assertFalse((returned / "src").exists())
+        self.assertTrue((returned / "package" / "manifest.toml").exists())
+        self.assertTrue((returned / "package" / "rom-map.json").exists())
+        self.assertEqual((returned / "package" / "core.rbf").read_bytes(), b"rbf")
+        self.assertTrue((current / "src").is_dir())
+        self.assertTrue((current / "job.json").exists())
+        self.assertTrue((current / "package" / "manifest.toml").exists())
+        self.assertEqual((current / "run.pid").read_text(), "finished\n")
+        self.assertFalse(pro_slot.exists())
+        self.assertFalse(lite_slot.exists())
+
+    def test_lease_probe_does_not_create_missing_slots_and_detects_a_held_slot(self):
+        pro_slot = Path(self.temp.name) / "missing-pro.lock"
+        lite_slot = Path(self.temp.name) / "missing-lite.lock"
+        slots = {"pro": (str(pro_slot),), "lite": (str(lite_slot),)}
+        with mock.patch.object(quartus_jobs.quartus_tools, "lease_pool",
+                              side_effect=lambda edition: slots[edition]):
+            self.assertTrue(quartus_jobs._leases_clear())
+            self.assertFalse(pro_slot.exists())
+            self.assertFalse(lite_slot.exists())
+
+            pro_slot.touch()
+            fd = os.open(pro_slot, os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertFalse(quartus_jobs._leases_clear())
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+        self.assertFalse(lite_slot.exists())
 
     def test_dry_run_reports_deletion_without_changing_tree(self):
         old = self.run_dir("old", age=10000)

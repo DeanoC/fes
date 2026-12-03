@@ -19,7 +19,9 @@ a free slot.
         /data/projects/fes-quartus on the chosen host and run COMMAND there
         from sources/misteross, under `run`. In COMMAND, `{run}` becomes a new run directory on /data and
         `{cache}` that host's toolchain cache. Output goes on /data, never to
-        /tmp (Powerboat's /tmp is a shared tmpfs).
+        /tmp (Powerboat's /tmp is a shared tmpfs). The current run stays intact
+        until returned to its caller; later automatic pruning preserves
+        `package/`, final bitstreams, logs and reports while slimming it.
 
 `run` holds the slot until every process of the job has exited, including any
 left in the background, prints a heartbeat every minute (also written to
@@ -628,7 +630,12 @@ def _leases_clear() -> bool:
     descriptors: list[int] = []
     try:
         for path in paths:
-            fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o666)
+            try:
+                fd = os.open(path, os.O_RDONLY)
+            except FileNotFoundError:
+                # Lease takers create their own lock files. A read-only probe
+                # must not create one just to discover that it is absent.
+                continue
             descriptors.append(fd)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -689,8 +696,9 @@ def _mkdir_beneath(root: Path, directory: Path) -> None:
 
 
 def _slim_run(run_dir: Path) -> int:
-    """Remove intermediates while retaining logs, reports and final bitstreams."""
+    """Remove intermediates while retaining package outputs and useful evidence."""
     removed = 0
+    package_tree = run_dir / "package"
     source_tree = run_dir / "src"
     if not source_tree.is_symlink() and source_tree.is_dir():
         # A remote run's src/ is a full worktree. Preserve useful outputs under
@@ -719,6 +727,8 @@ def _slim_run(run_dir: Path) -> int:
         here = Path(current)
         for name in files:
             path = here / name
+            if path == package_tree or package_tree in path.parents:
+                continue
             if path == run_dir / "result.json" or path.suffix.lower() in _PRESERVED_SUFFIXES:
                 continue
             # A symlink is unlinked as a link and is never followed.
@@ -730,6 +740,8 @@ def _slim_run(run_dir: Path) -> int:
                 pass
         for name in dirs:
             path = here / name
+            if path == package_tree or package_tree in path.parents:
+                continue
             if path.is_symlink():
                 path.unlink(missing_ok=True)
                 removed += 1
@@ -762,11 +774,13 @@ def _remove_run(run_dir: Path, runs_root: Path) -> None:
 def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
                max_age: float | None = PRUNE_MAX_AGE_SECONDS, dry_run: bool = False,
                slim: bool = False, now: float | None = None, lease_check=_leases_clear,
-               pid_check=_pid_is_live) -> dict:
+               pid_check=_pid_is_live, protect_run: Path | None = None) -> dict:
     """Prune completed run directories. Retention keeps the newest N OR recent runs."""
     if keep_last < 0 or (max_age is not None and max_age < 0):
         raise ValueError("retention thresholds must be non-negative")
     root, dirs = _safe_run_dirs(Path(runs_root))
+    protected_run = (Path(os.path.abspath(Path(protect_run).expanduser()))
+                     if protect_run is not None else None)
     completed: list[tuple[Path, float]] = []
     skipped: list[dict] = []
     for run_dir in dirs:
@@ -790,6 +804,11 @@ def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
     kept, deleted, slimmed = [], [], []
     lease_state: bool | None = None
     for run_dir, stamp in completed:
+        if run_dir == protected_run:
+            kept.append(str(run_dir))
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": "current run not yet returned to caller"})
+            continue
         recent = max_age is not None and now - stamp <= max_age
         should_keep = run_dir in newest or recent
         pid_state = _run_pid_state(run_dir, pid_check)
@@ -875,7 +894,10 @@ def auto_prune_best_effort() -> None:
         if run_dir:
             _best_effort_write(Path(run_dir, "run.pid"), "finished\n")
         runs_root = Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT))
-        result = prune_runs(runs_root, keep_last=keep_last, max_age=max_age, slim=True)
+        # remote() has not returned its run directory to the caller yet. Leave
+        # it intact now; a later automatic pass can slim it after handoff.
+        result = prune_runs(runs_root, keep_last=keep_last, max_age=max_age, slim=True,
+                            protect_run=Path(run_dir) if run_dir else None)
         print(f"quartus_jobs: automatic prune: {len(result['deleted'])} removed, "
               f"{len(result['slimmed'])} kept run(s) slimmed", file=sys.stderr, flush=True)
     except Exception as error:
