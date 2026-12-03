@@ -73,6 +73,8 @@ module fes_sh4 #(
     logic [31:0] pc, pc_plus_two, pc_plus_four, pr, delay_target, delay_branch_pc, pre_slot_pr;
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
+    logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram;
+    logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
@@ -912,9 +914,20 @@ module fes_sh4 #(
     assign privileged_op = (op inside {LDTLB, RTE, SLEEP}) ||
                            (control_transfer && control_reg != CR_GBR);
     assign control_write = control_transfer && (op == LDC || op == LOAD);
-    assign control_write_value = op == LDC ? a : wb_value;
+    // Neither control-write source needs the arithmetic or MOVA result mux.
+    assign control_write_value = op == LDC ? a : wb_common_value;
     assign writes_sr = control_write && control_reg == CR_SR;
     assign load_gpr = !fp_mem && !sys_load && (!control_transfer || control_reg == CR_BANK);
+
+    function automatic logic [23:0] vector_offset(input logic [23:0] base, input logic [2:0] delta);
+        logic [3:0] low;
+        low = {1'b0, base[2:0]} + {1'b0, delta};
+        // A high group only increments if every intervening bit is one.
+        // No upper group waits for the carry out of another upper group.
+        return {base[23:17] + {6'b0, low[3] && (&base[16:3])},
+                base[16:10] + {6'b0, low[3] && (&base[9:3])},
+                base[9:3] + {6'b0, low[3]}, low[2:0]};
+    endfunction
 
     // The address is a candidate until address_exception is asserted. Keep
     // validity out of the 32-bit address selection in the exception path.
@@ -1082,8 +1095,14 @@ module fes_sh4 #(
     assign redirect = in_stage(stage, COMMIT) && redirect_pending;
     assign privilege_write = in_stage(stage, COMMIT) && writes_sr;
     assign mmu_ldtlb = in_stage(stage, COMMIT) && op == LDTLB;
-    assign bad_fetch_region = (!fetch_supervisor && fetch_pc[31]) || fetch_pc[31:29] == 3'b111 ||
-                              (oc_enable && oc_ram_mode && fetch_pc[31:26] == 6'b011111);
+    // Hold only address classification with fetch_pc. Privilege and cache
+    // controls must still be applied live when checking that address.
+    function automatic logic [2:0] fetch_region(input logic [5:0] high_bits);
+        return {high_bits[5], high_bits[5:3] == 3'b111, high_bits == 6'b011111};
+    endfunction
+    assign stepped_fetch_region = fetch_pc[31:26] + {5'b0, &fetch_pc[25:1]};
+    assign bad_fetch_region = (!fetch_supervisor && fetch_region_high) || fetch_region_p4 ||
+                              (oc_enable && oc_ram_mode && fetch_region_operand_ram);
     assign sq_region = data_addr[31:26] == 6'b111000;
     assign plain_prefetch = op == PREF && !sq_region;
     assign sq_store = ordinary_store && (size inside {LONGWORD, QUADWORD});
@@ -1572,6 +1591,7 @@ module fes_sh4 #(
             {ic_index_mode, oc_index_mode, oc_ram_mode} <= {RESET_CCR[15], RESET_CCR[7], RESET_CCR[5]};
             pc <= RESET_PC;
             fetch_pc <= RESET_PC;
+            {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(RESET_PC[31:26]);
             pr <= 32'b0;
             gbr <= 32'b0;
             dbr <= 32'b0;
@@ -1613,10 +1633,13 @@ module fes_sh4 #(
                 {ic_index_mode, oc_index_mode, oc_ram_mode} <= {data_wdata[15], data_wdata[7], data_wdata[5]};
             end
 
-            if (redirect)
+            if (redirect) begin
                 fetch_pc <= next_pc;
-            else if (fetch_consume)
+                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(next_pc[31:26]);
+            end else if (fetch_consume) begin
                 fetch_pc <= fetch_pc + 32'd2;
+                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(stepped_fetch_region);
+            end
 
             if (fetch_flush || fetch_consume)
                 fetch_tlb_valid <= 1'b0;
@@ -1654,9 +1677,9 @@ module fes_sh4 #(
                             // Only the upper bits change when adding a vector offset.
                             // Capture the sums with VBR so entry only selects a vector.
                             vbr <= control_write_value;
-                            vector_general <= control_write_value[31:8] + 24'h1;
-                            vector_tlb_miss <= control_write_value[31:8] + 24'h4;
-                            vector_interrupt <= control_write_value[31:8] + 24'h6;
+                            vector_general <= vector_offset(control_write_value[31:8], 3'd1);
+                            vector_tlb_miss <= vector_offset(control_write_value[31:8], 3'd4);
+                            vector_interrupt <= vector_offset(control_write_value[31:8], 3'd6);
                         end
                         CR_SSR: ssr <= control_write_value & SR_MASK;
                         CR_SPC: spc <= control_write_value;
@@ -1717,6 +1740,7 @@ module fes_sh4 #(
                 in_slot <= 0;
                 pc <= vector_pc;
                 fetch_pc <= vector_pc;
+                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(vector_pc[31:26]);
                 stage <= stage_code(ISSUE);
             end else if (ubc_trap) begin
                 expevt_pending <= 1'b1;
