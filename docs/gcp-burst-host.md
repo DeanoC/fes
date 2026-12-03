@@ -124,11 +124,26 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
    If your Linux username on `fes-gcp-burst` differs from `powerboat`, add a
    `Host fes-gcp-burst` / `User <vm-user>` block in `~/.ssh/config`.
 3. From a FES checkout on `powerboat`, mirror the exact Quartus Pro 26.3 +
-   Lite 17.0.2 trees (preserving every `quartus.lock` and DE25 whole-tree
-   digest) and prebuild pinned Verilator 5.054 once:
+   Lite 17.0.2 trees and prebuild pinned Verilator 5.054 once. The misteross
+   toolchain copy is only the `tools/<tool>/<key>` installs whose pins are in
+   this checkout's `toolchain.lock` files, each with its `ready.json`. Legacy
+   `slots/` is never copied. The script also installs the DE25 Terasic
+   resource zip named by `vendor.lock.toml` at `/data/fes-vendor/de25/` and
+   checks its sha256 on the VM. A DE25 producer is not sent to
+   `fes-gcp-burst` until that file is present and matches the lock; the job
+   stays on a Powerboat slot and the reason is logged.
    ```sh
    bash scripts/gcp-burst/sync-from-powerboat.sh
+   bash scripts/gcp-burst/sync-from-powerboat.sh --dry-run
+   bash scripts/gcp-burst/sync-from-powerboat.sh --prune
    ```
+   `--prune` removes unpinned `tools/<tool>/<key>` directories on the VM. It
+   never deletes a pinned key or `slots/`. `--dry-run` previews rsync and
+   prune without deleting. `FES_DE25_VENDOR_ARCHIVE` or `--vendor-archive`
+   overrides the source zip; the default is
+   `/home/deano/hil-assets/de25-kit-software-base/build-20261121/cache/` plus
+   the filename from the lock. The digest is read from the lock, not typed
+   into the script.
 
 ---
 

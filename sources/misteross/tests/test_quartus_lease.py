@@ -1377,6 +1377,7 @@ class JobsTests(unittest.TestCase):
                       mock.patch.object(quartus_jobs, "ADMISSION_WAITERS", str(root / "waiting"))):
             patch.start()
             self.addCleanup(patch.stop)
+        self.jobs._VENDOR_BLOCK.clear()
 
     def test_run_holds_the_lease_for_the_job_and_records_its_peak(self):
         run_dir = Path(self.directory.name) / "run"
@@ -2216,6 +2217,194 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(code, 0)
         woke.assert_called_once()
         self.assertIn("fes-gcp-burst", launched.call_args.args[0])
+
+    def test_the_de25_vendor_pin_is_read_from_both_board_locks(self):
+        filename, digest = self.jobs.load_de25_vendor_archive()
+        self.assertEqual(filename, "DE25-Nano_revB_v.1.0.0_ResourcePackage.zip")
+        display = tomllib.loads((self.jobs.REPO / self.jobs.DE25_VENDOR_LOCKS[0]).read_text())
+        hps = tomllib.loads((self.jobs.REPO / self.jobs.DE25_VENDOR_LOCKS[1]).read_text())
+        self.assertEqual((filename, digest), (display["archive"]["file"], display["archive"]["sha256"]))
+        self.assertEqual((filename, digest), (hps["archive"]["file"], hps["archive"]["sha256"]))
+        root = Path(self.directory.name) / "vendor-repo"
+        for relative in self.jobs.DE25_VENDOR_LOCKS:
+            destination = root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text((self.jobs.REPO / relative).read_text())
+        disagreed = root / self.jobs.DE25_VENDOR_LOCKS[1]
+        disagreed.write_text(disagreed.read_text().replace(digest, "ab" * 32, 1))
+        with self.assertRaisesRegex(ValueError, "different resource archives"):
+            self.jobs.load_de25_vendor_archive(root)
+
+    def test_the_vendor_probe_compares_the_lock_digest_on_the_vm(self):
+        filename, digest = self.jobs.load_de25_vendor_archive()
+        remote = f"{self.jobs.DE25_VENDOR_DIR}/{filename}"
+        seen = {}
+
+        def fake_run(command, input=None, capture_output=None, text=None, timeout=None):
+            seen["command"] = command
+            seen["program"] = input
+            return subprocess.CompletedProcess(command, 0, "ok\n", "")
+
+        with mock.patch.object(self.jobs.subprocess, "run", side_effect=fake_run):
+            ok, reason = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "")
+        self.assertEqual(seen["command"][-3:], ["python3", "-", remote, digest][-3:])
+        self.assertEqual(seen["command"][-2:], [remote, digest])
+        self.assertIn("hashlib", seen["program"])
+        self.assertNotIn(digest, seen["program"])
+
+    def test_the_vendor_probe_reports_a_mismatch_or_a_missing_file(self):
+        filename, digest = self.jobs.load_de25_vendor_archive()
+        mismatch = f"sha256 {'cd' * 32} != lock {digest}"
+        with mock.patch.object(self.jobs.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 1, mismatch, "")):
+            ok, reason = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertFalse(ok)
+        self.assertIn(f"{self.jobs.DE25_VENDOR_DIR}/{filename}", reason)
+        self.assertIn("does not match vendor.lock.toml", reason)
+        self.assertNotIn("could not check", reason)
+        with mock.patch.object(self.jobs.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 1, "missing: no such file", "")):
+            ok, missing = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertFalse(ok)
+        self.assertIn("does not match vendor.lock.toml", missing)
+        with mock.patch.object(self.jobs.subprocess, "run", side_effect=subprocess.TimeoutExpired("ssh", 5)):
+            ok, offline = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertFalse(ok)
+        self.assertTrue(offline.startswith("could not check "))
+
+    def test_a_de25_producer_skips_burst_when_the_vendor_zip_does_not_match(self):
+        gib = 1024 ** 2
+        probed = []
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 20 * gib, "home": "/home/u"},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib, "home": "/home/u"},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib, "home": "/home/u"},
+        }
+
+        def fake_probe(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(table[host])
+
+        mismatch = (f"{self.jobs.DE25_VENDOR_DIR}/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip on fes-gcp-burst "
+                    "does not match vendor.lock.toml (sha256 aa != lock bb)")
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            host, _, ready = self.jobs.pick("pro", command=command)
+        self.assertEqual(host, "powerboat")
+        self.assertFalse(ready)
+        self.assertNotIn("fes-gcp-burst", probed)
+        self.assertIn("not picking fes-gcp-burst for this DE25 producer", logged.getvalue())
+        self.assertIn("falling back to Powerboat slots", logged.getvalue())
+
+    def test_a_de25_producer_uses_burst_when_the_vendor_zip_matches(self):
+        gib = 1024 ** 2
+        probed = []
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 20 * gib, "home": "/home/u"},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib, "home": "/home/u"},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib, "home": "/home/u"},
+        }
+
+        def fake_probe(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(table[host])
+
+        command = ["python3", "boards/de25-nano/build.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(True, "")) as checked:
+            host, _, ready = self.jobs.pick("pro", command=command)
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        self.assertIn("fes-gcp-burst", probed)
+        checked.assert_called()
+
+    def test_a_non_de25_job_does_not_check_the_vendor_zip(self):
+        gib = 1024 ** 2
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0, "available_kib": 20 * gib},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib},
+        }
+        with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: dict(table[host])), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor") as checked:
+            host, _, ready = self.jobs.pick("pro", command=["true"])
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        checked.assert_not_called()
+        self.assertFalse(self.jobs.command_needs_de25_vendor(["python3", "scripts/fit_i386_device.py"]))
+        self.assertTrue(self.jobs.command_needs_de25_vendor(["boards/de25_nano/build.py"]))
+
+    def test_a_named_burst_host_falls_back_to_powerboat_for_a_de25_producer(self):
+        gib = 1024 ** 2
+
+        def fake_probe(host, _edition, timeout=60):
+            free = 2 if host == "fes-gcp-burst" else 1 if host == "powerboat" else 0
+            return {"host": host, "free": free, "available_kib": 40 * gib, "home": "/home/u"}
+
+        mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (missing: absent)"
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            selected = self.jobs._select_host(
+                "pro", "fes-gcp-burst", time.monotonic() + 30, "menu", command, "e" * 40)
+        self.assertNotIsInstance(selected, int)
+        host, _probes = selected
+        self.assertEqual(host, "powerboat")
+        self.assertIn("falling back to Powerboat slots", logged.getvalue())
+
+    def test_remote_de25_mismatch_dispatches_on_powerboat(self):
+        gib = 1024 ** 2
+        visits = {"powerboat": 0}
+
+        def fake_probe(host, _edition, timeout=60):
+            if host == "powerboat":
+                visits["powerboat"] += 1
+            free = 1 if host == "powerboat" and visits["powerboat"] >= 2 else 0
+            if host == "fes-gcp-burst":
+                free = 2
+            return {"host": host, "free": free, "available_kib": 40 * gib, "home": "/home/u"}
+
+        mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (sha256 aa != lock bb)"
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
+                mock.patch.object(self.jobs, "REPROBE_SECONDS", 0), \
+                mock.patch.object(self.jobs, "resolve_pushed", return_value="e" * 40), \
+                mock.patch.object(self.jobs, "local_host", return_value="chip-30x0-ai-dev"), \
+                mock.patch.object(self.jobs.subprocess, "check_output",
+                                  return_value="https://github.com/DeanoC/fes\n"), \
+                mock.patch.object(self.jobs, "_dispatch",
+                                  side_effect=lambda target, script="": fake_dispatch(0)) as launched, \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            code = self.jobs.remote("pro", "auto", "HEAD", "", command)
+        self.assertEqual(code, 0)
+        self.assertIn("powerboat", launched.call_args.args[0])
+        self.assertNotIn("fes-gcp-burst", launched.call_args.args[0])
+        self.assertIn("falling back to Powerboat slots", logged.getvalue())
+
+    def test_a_de25_burst_script_exports_the_locked_vendor_archive(self):
+        filename, _digest = self.jobs.load_de25_vendor_archive()
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        script, _run = self.jobs.remote_script(
+            commit="a" * 40, host="fes-gcp-burst", home="/home/u", edition="pro", label="menu",
+            command=command, stamp="20261121T000000Z", origin="https://github.com/DeanoC/fes")
+        self.assertIn(f"export FES_DE25_VENDOR_ARCHIVE={self.jobs.DE25_VENDOR_DIR}/{filename}", script)
+        plain, _run = self.jobs.remote_script(
+            commit="a" * 40, host="fes-gcp-burst", home="/home/u", edition="pro", label="",
+            command=["true"], stamp="s", origin="https://github.com/DeanoC/fes")
+        self.assertNotIn("FES_DE25_VENDOR_ARCHIVE", plain)
+        local, _run = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro", label="",
+            command=command, stamp="s", origin="https://github.com/DeanoC/fes")
+        self.assertNotIn("FES_DE25_VENDOR_ARCHIVE", local)
 
 
 class PoolTests(unittest.TestCase):

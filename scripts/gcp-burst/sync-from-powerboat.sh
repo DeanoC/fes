@@ -1,37 +1,241 @@
 #!/usr/bin/env bash
 # Run on powerboat after fes-gcp-burst has joined Tailscale (`fes-burst-finish`).
-# Mirrors the exact Quartus Pro 26.3 + Lite 17.0.2 trees and toolchain cache so
-# all quartus.lock and whole-tree DE25 digests match powerboat byte for byte,
-# then builds pinned Verilator 5.054 once on fes-gcp-burst.
+# Mirrors the exact Quartus Pro 26.3 + Lite 17.0.2 trees, the misteross
+# toolchain installs pinned by this checkout's toolchain.lock files (never
+# legacy slots/), and the DE25 Terasic resource zip named by vendor.lock.toml.
+# Then builds pinned Verilator 5.054 once on fes-gcp-burst.
+#
+#   sync-from-powerboat.sh [--prune] [--dry-run] [--vendor-archive PATH] [HOST]
+#
+# --prune removes unpinned tools/<tool>/<key> directories on the VM. It is
+# off by default and never deletes a pinned key or slots/. --dry-run passes
+# --dry-run to rsync and only prints what --prune would remove.
+# FES_DE25_VENDOR_ARCHIVE overrides the source zip; --vendor-archive wins.
 set -euo pipefail
 
-HOST="${1:-fes-gcp-burst}"
+HOST="fes-gcp-burst"
+PRUNE=0
+DRY_RUN=0
+POSITIONALS=0
+VENDOR_SRC="${FES_DE25_VENDOR_ARCHIVE:-}"
+DEFAULT_VENDOR_DIR="/home/deano/hil-assets/de25-kit-software-base/build-20261121/cache"
+
+usage() {
+  echo "usage: sync-from-powerboat.sh [--prune] [--dry-run] [--vendor-archive PATH] [HOST]" >&2
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --prune) PRUNE=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --vendor-archive)
+      shift
+      if [ $# -eq 0 ]; then
+        echo "sync-from-powerboat: --vendor-archive needs a path" >&2
+        exit 2
+      fi
+      VENDOR_SRC=$1
+      shift
+      ;;
+    --help|-h) usage; exit 0 ;;
+    --) shift; break ;;
+    -*)
+      echo "sync-from-powerboat: unknown option: $1" >&2
+      usage
+      exit 2
+      ;;
+    *)
+      POSITIONALS=$((POSITIONALS + 1))
+      if [ "$POSITIONALS" -gt 1 ]; then
+        echo "sync-from-powerboat: only one host argument is accepted" >&2
+        usage
+        exit 2
+      fi
+      HOST=$1
+      shift
+      ;;
+  esac
+done
+if [ $# -gt 1 ]; then
+  echo "sync-from-powerboat: only one host argument is accepted" >&2
+  usage
+  exit 2
+elif [ $# -eq 1 ]; then
+  if [ "$POSITIONALS" -gt 0 ]; then
+    echo "sync-from-powerboat: only one host argument is accepted" >&2
+    usage
+    exit 2
+  fi
+  HOST=$1
+fi
+
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+CACHE="$HOME/fes/out/cache/misteross-toolchains"
 LITE_SHA="71035cc10a244002d1b07bef128c7cd429f34ccd69b417c0a80f47c639d8ab93"
 PRO_SHA="06c1bd805bc078d9636015c472e09a054160c405f3f06b7c555e7a4b6f7d3f14"
+RSYNC_QUARTUS=(rsync -aHAX --numeric-ids --delete)
+RSYNC_CACHE=(rsync -aHAX --info=progress2)
+if [ "$DRY_RUN" -eq 1 ]; then
+  RSYNC_QUARTUS+=(--dry-run)
+  RSYNC_CACHE+=(--dry-run)
+fi
+
+echo "==> Reading pinned toolchain installs and the DE25 vendor lock..."
+PINNED="$(mktemp)"
+UNPINNED="$(mktemp)"
+cleanup_local() {
+  rm -f "$PINNED" "$UNPINNED"
+}
+trap cleanup_local EXIT
+
+if ! python3 "$REPO_ROOT/scripts/gcp-burst/pinned_cache_paths.py" \
+    --repo "$REPO_ROOT" --cache "$CACHE" >"$PINNED"; then
+  echo "sync-from-powerboat: no toolchain pins; refusing to copy or prune" >&2
+  exit 1
+fi
+
+VENDOR_PIN="$(PYTHONPATH="$REPO_ROOT/sources/misteross${PYTHONPATH:+:$PYTHONPATH}" python3 - <<'PY'
+from scripts.quartus_jobs import load_de25_vendor_archive
+name, digest = load_de25_vendor_archive()
+print(name)
+print(digest)
+PY
+)"
+VENDOR_NAME="${VENDOR_PIN%%$'\n'*}"
+VENDOR_SHA="${VENDOR_PIN#*$'\n'}"
+if [ -z "$VENDOR_SRC" ]; then
+  VENDOR_SRC="$DEFAULT_VENDOR_DIR/$VENDOR_NAME"
+fi
+VENDOR_DEST="/data/fes-vendor/de25/$VENDOR_NAME"
+echo "$VENDOR_SHA  $VENDOR_SRC" | sha256sum -c -
 
 echo "==> Checking SSH connectivity to $HOST..."
 ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true
 
-cleanup() {
+cleanup_remote() {
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'rm -f /tmp/fes-keepawake' 2>/dev/null || true
+  rm -f "$PINNED" "$UNPINNED"
 }
-trap cleanup EXIT
+trap cleanup_remote EXIT
 
-ssh -o BatchMode=yes "$HOST" 'touch /tmp/fes-keepawake'
+if [ "$DRY_RUN" -eq 0 ]; then
+  ssh -o BatchMode=yes "$HOST" 'touch /tmp/fes-keepawake'
+fi
 
 echo "==> Syncing Quartus Pro 26.3 (/data/altera_pro/26.3/)..."
-rsync -aHAX --numeric-ids --delete --info=progress2 \
-  /data/altera_pro/26.3/ "$HOST:/data/altera_pro/26.3/"
+"${RSYNC_QUARTUS[@]}" /data/altera_pro/26.3/ "$HOST:/data/altera_pro/26.3/"
 
 echo "==> Syncing Quartus Lite 17.0.2 (~/intelFPGA_lite/17.0/)..."
-rsync -aHAX --numeric-ids --delete --info=progress2 \
-  "$HOME/intelFPGA_lite/17.0/" "$HOST:~/intelFPGA_lite/17.0/"
+"${RSYNC_QUARTUS[@]}" "$HOME/intelFPGA_lite/17.0/" "$HOST:~/intelFPGA_lite/17.0/"
 
-if [ -d "$HOME/fes/out/cache/misteross-toolchains" ]; then
-  echo "==> Syncing misteross toolchain cache..."
-  rsync -aHAX --info=progress2 \
-    "$HOME/fes/out/cache/misteross-toolchains/" "$HOST:~/fes-toolchain-cache/"
+if [ -s "$PINNED" ]; then
+  echo "==> Syncing pinned misteross toolchain installs (slots/ excluded)..."
+  "${RSYNC_CACHE[@]}" -r \
+    --files-from="$PINNED" \
+    --exclude '/slots/' --exclude 'slots/' --exclude 'slots/**' \
+    "$CACHE/" "$HOST:~/fes-toolchain-cache/"
+else
+  echo "==> No pinned toolchain directories in $CACHE; not copying the cache."
+fi
+
+echo "==> Syncing DE25 vendor archive to $VENDOR_DEST..."
+ssh -o BatchMode=yes "$HOST" "mkdir -p /data/fes-vendor/de25"
+"${RSYNC_CACHE[@]}" "$VENDOR_SRC" "$HOST:/data/fes-vendor/de25/$VENDOR_NAME"
+if [ "$DRY_RUN" -eq 0 ]; then
+  ssh -o BatchMode=yes "$HOST" "chmod 444 $(printf '%q' "$VENDOR_DEST")"
+  ssh -o BatchMode=yes "$HOST" "printf '%s  %s\n' $(printf '%q' "$VENDOR_SHA") $(printf '%q' "$VENDOR_DEST") | sha256sum -c -"
+else
+  echo "dry-run: would chmod 444 $VENDOR_DEST and check sha256 $VENDOR_SHA"
+fi
+
+if [ "$PRUNE" -eq 1 ]; then
+  echo "==> Classifying unpinned toolchain installs on $HOST..."
+  REMOTE_DIRS="$(mktemp)"
+  REMOTE_READY="$(mktemp -d)"
+  ssh -o BatchMode=yes "$HOST" 'python3 -' <<'PY' >"$REMOTE_DIRS"
+import os, re
+root = os.path.expanduser("~/fes-toolchain-cache/tools")
+key = re.compile(r"[0-9a-f]{64}")
+tools = {"yosys", "mistral", "nextpnr", "verilator", "openfpgaloader"}
+if os.path.isdir(root) and not os.path.islink(root):
+    for tool in sorted(os.listdir(root)):
+        parent = os.path.join(root, tool)
+        if tool not in tools or os.path.islink(parent) or not os.path.isdir(parent):
+            continue
+        for name in sorted(os.listdir(parent)):
+            path = os.path.join(parent, name)
+            if os.path.islink(path) or not os.path.isdir(path) or key.fullmatch(name) is None:
+                continue
+            print(f"tools/{tool}/{name}")
+PY
+  if [ -s "$REMOTE_DIRS" ] && [ -n "$(ssh -o BatchMode=yes "$HOST" 'find "$HOME/fes-toolchain-cache/tools" -mindepth 3 -maxdepth 3 -type f -name ready.json -print -quit')" ]; then
+    ssh -o BatchMode=yes "$HOST" 'cd "$HOME/fes-toolchain-cache" && find tools -mindepth 3 -maxdepth 3 -type f -name ready.json -print0 | tar --null -czf - -T -' \
+      | tar -C "$REMOTE_READY" -xzf -
+  fi
+  python3 "$REPO_ROOT/scripts/gcp-burst/pinned_cache_paths.py" \
+    --repo "$REPO_ROOT" --cache "$REMOTE_READY" --unpinned --dirs-from "$REMOTE_DIRS" >"$UNPINNED"
+  # A path that is also pinned must never be deleted.
+  if [ -s "$UNPINNED" ] && comm -12 <(sort "$PINNED") <(sort "$UNPINNED") | grep -q .; then
+    echo "sync-from-powerboat: refusing to prune a path that is also pinned" >&2
+    rm -rf "$REMOTE_READY"
+    rm -f "$REMOTE_DIRS"
+    exit 1
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    if [ -s "$UNPINNED" ]; then
+      while IFS= read -r rel; do
+        echo "would remove: $rel"
+      done <"$UNPINNED"
+    else
+      echo "dry-run: no unpinned toolchain directories to remove"
+    fi
+  elif [ -s "$UNPINNED" ]; then
+    {
+      cat <<'PY'
+import os, re, shutil, sys
+root = os.path.expanduser("~/fes-toolchain-cache")
+pattern = re.compile(r"tools/(?:yosys|mistral|nextpnr|verilator|openfpgaloader)/[0-9a-f]{64}")
+paths = """
+PY
+      cat "$UNPINNED"
+      cat <<'PY'
+"""
+def writable(path):
+    for current, directories, _files in os.walk(path, followlinks=False):
+        os.chmod(current, 0o700)
+        for name in directories:
+            child = os.path.join(current, name)
+            if not os.path.islink(child):
+                os.chmod(child, 0o700)
+for rel in paths.splitlines():
+    rel = rel.strip()
+    if not rel:
+        continue
+    if pattern.fullmatch(rel) is None or rel.startswith("/") or ".." in rel.split("/"):
+        sys.exit("refusing unexpected prune path: " + rel)
+    path = os.path.join(root, rel)
+    if os.path.islink(path):
+        sys.exit("refusing to prune a symlink: " + rel)
+    if not os.path.isdir(path):
+        continue
+    real_root = os.path.realpath(root)
+    real_path = os.path.realpath(path)
+    if os.path.commonpath((real_root, real_path)) != real_root:
+        sys.exit("refusing path outside the toolchain cache: " + rel)
+    writable(path)
+    shutil.rmtree(path)
+    print("removed: " + rel)
+PY
+    } | ssh -o BatchMode=yes "$HOST" python3 -
+  fi
+  rm -rf "$REMOTE_READY"
+  rm -f "$REMOTE_DIRS"
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "dry-run: skipped Quartus digest check and Verilator build"
+  echo "Dry run complete."
+  exit 0
 fi
 
 echo "==> Verifying locked tool SHA-256 digests on $HOST..."
