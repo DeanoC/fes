@@ -34,6 +34,7 @@ module fes_sh4_dcache (
     (* ramstyle = "M20K" *) logic [31:0] words [0:4095];
     (* ramstyle = "M20K" *) logic [21:0] tags [0:511];
     logic [511:0] valid_lines, dirty_lines;
+    logic write_valid, write_dirty, valid_value, dirty_value;
     logic [31:2] saved_addr;
     logic [13:2] saved_index;
     logic saved_array, saved_data_array, saved_assoc, array_tag_write;
@@ -108,11 +109,25 @@ module fes_sh4_dcache (
             tags[saved_index[13:5]] <= array_tag_write ? {3'b0, saved_wdata[28:10]} : saved_addr[31:10];
     end
 
+    // The following state applies a queued metadata update before the next
+    // lookup. saved_index remains the line's index through that edge.
     always_ff @(posedge clk) begin
         if (reset || invalidate_all) begin
-            state <= IDLE;
             valid_lines <= '0;
             dirty_lines <= '0;
+        end else begin
+            if (write_valid)
+                valid_lines[saved_index[13:5]] <= valid_value;
+            if (write_dirty)
+                dirty_lines[saved_index[13:5]] <= dirty_value;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        write_valid <= 1'b0;
+        write_dirty <= 1'b0;
+        if (reset || invalidate_all) begin
+            state <= IDLE;
         end else begin
             case (state)
                 IDLE: if (request) begin
@@ -151,8 +166,8 @@ module fes_sh4_dcache (
                             state <= WB_READ;
                         else begin
                             if (maintenance_hit && line_maintenance[0]) begin
-                                valid_lines[saved_index[13:5]] <= 1'b0;
-                                dirty_lines[saved_index[13:5]] <= 1'b0;
+                                {write_valid, valid_value} <= {1'b1, 1'b0};
+                                {write_dirty, dirty_value} <= {1'b1, 1'b0};
                             end
                             state <= DONE;
                         end
@@ -166,8 +181,8 @@ module fes_sh4_dcache (
                     else begin
                         store_hit <= use_cache && hit;
                         if (discard_line) begin
-                            valid_lines[saved_index[13:5]] <= 1'b0;
-                            dirty_lines[saved_index[13:5]] <= 1'b0;
+                            {write_valid, valid_value} <= {1'b1, 1'b0};
+                            {write_dirty, dirty_value} <= {1'b1, 1'b0};
                         end
                         state <= allocate ? ALLOCATE : REQUEST;
                     end
@@ -176,9 +191,9 @@ module fes_sh4_dcache (
                 WB_SEND: if (bus_ready) begin
                     line_word <= line_word + 3'd1;
                     if (line_word == 3'd7) begin
-                        dirty_lines[saved_index[13:5]] <= 1'b0;
+                        {write_dirty, dirty_value} <= {1'b1, 1'b0};
                         if (line_maintenance == 0 || line_maintenance[0])
-                            valid_lines[saved_index[13:5]] <= 1'b0;
+                            {write_valid, valid_value} <= {1'b1, 1'b0};
                         if (saved_array)
                             state <= ARRAY_WRITE;
                         else if (line_maintenance != 0)
@@ -195,7 +210,7 @@ module fes_sh4_dcache (
                         rdata <= bus_rdata;
                     if (!fills_line || last_refill) begin
                         if (last_refill)
-                            valid_lines[saved_index[13:5]] <= 1'b1;
+                            {write_valid, valid_value} <= {1'b1, 1'b1};
                         state <= write_access ? UPDATE : DONE;
                     end else begin
                         line_word <= line_word + 3'd1;
@@ -203,21 +218,21 @@ module fes_sh4_dcache (
                     end
                 end
                 UPDATE: begin
-                    dirty_lines[saved_index[13:5]] <= 1'b1;
+                    {write_dirty, dirty_value} <= {1'b1, 1'b1};
                     state <= DONE;
                 end
                 ALLOCATE: begin
                     line_word <= line_word + 3'd1;
                     if (last_allocate) begin
-                        valid_lines[saved_index[13:5]] <= 1'b1;
-                        dirty_lines[saved_index[13:5]] <= 1'b1;
+                        {write_valid, valid_value} <= {1'b1, 1'b1};
+                        {write_dirty, dirty_value} <= {1'b1, 1'b1};
                         state <= DONE;
                     end
                 end
                 ARRAY_WRITE: begin
                     if (!saved_data_array) begin
-                        valid_lines[saved_index[13:5]] <= saved_wdata[0];
-                        dirty_lines[saved_index[13:5]] <= saved_wdata[1];
+                        {write_valid, valid_value} <= {1'b1, saved_wdata[0]};
+                        {write_dirty, dirty_value} <= {1'b1, saved_wdata[1]};
                     end
                     state <= DONE;
                 end
