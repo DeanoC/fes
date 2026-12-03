@@ -112,6 +112,8 @@ module fes_sh4 #(
     logic [15:0] ir;
 
     logic [3:0] n, m, dst, base_reg;
+    logic [3:0] fetched_a_register, a_register;
+    logic fetched_a_from_gbr, a_from_gbr;
     logic [4:0] dst_index, base_index;
     op_t decoded, fetched_fp_op, fp_decoded, op;
     size_t dec_size, size;
@@ -225,6 +227,7 @@ module fes_sh4 #(
 
     assign n = ir[11:8];
     assign m = ir[7:4];
+    assign dec_a = a_from_gbr ? gbr : gpr[a_register];
 
     always_comb begin
         case (ir[7:4])
@@ -270,7 +273,6 @@ module fes_sh4 #(
         dec_pre = 1'b0;
         dec_post = 1'b0;
         dec_pc_relative = 1'b0;
-        dec_a = gpr[n];
         dec_b = gpr[m];
         dec_offset = 32'b0;
 
@@ -333,7 +335,6 @@ module fes_sh4 #(
             16'hf??6, 16'hf??8, 16'hf??9: begin
                 dec_fp_mem = 1'b1;
                 dec_size = fpscr[20] ? QUADWORD : LONGWORD;
-                dec_a = gpr[m];
                 dec_post = ir[3:0] == 4'h9;
                 if (ir[3:0] == 4'h6)
                     dec_offset = gpr[0];
@@ -362,7 +363,7 @@ module fes_sh4 #(
             16'h3??6: decoded = HI;
             16'h3??7: decoded = GT;
             16'h2??8: decoded = TST;
-            16'h88??: begin decoded = EQ; dec_a = gpr[0]; dec_b = {{24{ir[7]}}, ir[7:0]}; end
+            16'h88??: begin decoded = EQ; dec_b = {{24{ir[7]}}, ir[7:0]}; end
             16'h4?00, 16'h4?20: decoded = SHLL;
             16'h4?01: decoded = SHLR;
             16'h4?21: decoded = SHAR;
@@ -389,7 +390,6 @@ module fes_sh4 #(
                 decoded = LOAD;
                 dec_size = size_t'(ir[1:0]);
                 dec_post = ir[2];
-                dec_a = gpr[m];
             end
             16'h2??0, 16'h2??1, 16'h2??2, 16'h2??4, 16'h2??5, 16'h2??6: begin
                 decoded = STORE;
@@ -399,7 +399,6 @@ module fes_sh4 #(
             16'h0??4, 16'h0??5, 16'h0??6, 16'h0??c, 16'h0??d, 16'h0??e: begin
                 decoded = ir[3] ? LOAD : STORE;
                 dec_size = size_t'(ir[1:0]);
-                dec_a = ir[3] ? gpr[m] : gpr[n];
                 dec_offset = gpr[0];
             end
             16'h0?83: decoded = PREF;
@@ -414,28 +413,24 @@ module fes_sh4 #(
             16'h4?1b: decoded = TAS;
             16'hcc??, 16'hcd??, 16'hce??, 16'hcf??: begin
                 decoded = MEMORY_BYTE;
-                dec_a = gbr;
                 dec_offset = gpr[0];
             end
             16'hc0??, 16'hc1??, 16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??: begin
                 decoded = ir[10] ? LOAD : STORE;
                 dec_size = size_t'(ir[9:8]);
                 dest_r0 = ir[10];
-                dec_a = gbr;
                 dec_b = gpr[0];
                 dec_offset = {24'b0, ir[7:0]} << dec_size;
             end
             16'h1???, 16'h5???: begin
                 decoded = ir[14] ? LOAD : STORE;
                 dec_size = LONGWORD;
-                dec_a = ir[14] ? gpr[m] : gpr[n];
                 dec_offset = {26'b0, ir[3:0], 2'b00};
             end
             default: ;
         endcase
 
         if (alu_r0) begin
-            dec_a = gpr[0];
             dec_b = {24'b0, ir[7:0]};
         end
 
@@ -445,7 +440,6 @@ module fes_sh4 #(
                 decoded = ir[10] ? LOAD : STORE;
                 dest_r0 = ir[10];
                 dec_size = ir[8] ? WORD : BYTE;
-                dec_a = gpr[m];
                 dec_b = gpr[0];
                 dec_offset = ir[8] ? {27'b0, ir[3:0], 1'b0} : {28'b0, ir[3:0]};
             end
@@ -1096,6 +1090,25 @@ module fes_sh4 #(
         end
     end
 
+    // Select the register before the wide data read in DECODE. The active
+    // bank is still selected there, after any preceding SR write retires.
+    always_comb begin
+        fetched_a_register = fetch_instruction[11:8];
+        fetched_a_from_gbr = 1'b0;
+        casez (fetch_instruction)
+            16'hf??6, 16'hf??8, 16'hf??9, 16'h6??0, 16'h6??1, 16'h6??2,
+            16'h6??4, 16'h6??5, 16'h6??6, 16'h0??c, 16'h0??d, 16'h0??e,
+            16'h5???, 16'h80??, 16'h81??, 16'h84??, 16'h85??:
+                fetched_a_register = fetch_instruction[7:4];
+            16'h88??, 16'hc8??, 16'hc9??, 16'hca??, 16'hcb??:
+                fetched_a_register = 4'b0;
+            16'hcc??, 16'hcd??, 16'hce??, 16'hcf??, 16'hc0??, 16'hc1??,
+            16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??:
+                fetched_a_from_gbr = 1'b1;
+            default: ;
+        endcase
+    end
+
     // Capture the candidate instruction independently of the late acceptance
     // logic. Only an accepted fetch can advance to DECODE, and that edge
     // replaces the candidate and its static controls together.
@@ -1103,6 +1116,8 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (instruction_capture) begin
             ir <= fetch_instruction;
+            a_register <= fetched_a_register;
+            a_from_gbr <= fetched_a_from_gbr;
             fp_decoded <= fetched_fp_op;
             fp_decode_register <= fetch_instruction[3:0] == 4'hd ?
                                   fetch_instruction[11:8] : fetch_instruction[7:4];
