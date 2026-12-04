@@ -206,7 +206,8 @@ module fes_sh4 #(
     logic [13:2] data_index, dc_index;
     logic data_va25, operand_ram, area7_access;
     logic [31:0] operand_virtual_addr;
-    logic [7:0] bus_ic_index;
+    logic [3:0] bus_ic_bank;
+    logic [15:0] bus_ic_lines;
     logic cache_array, ic_array, cache_data_array, cache_assoc_addr, cache_assoc, ic_array_active, cache_array_barrier;
     logic ic_array_ready, ic_array_complete, data_wait_ic_array, data_wait_ubc;
     logic [31:0] ic_array_rdata;
@@ -1474,7 +1475,7 @@ module fes_sh4 #(
 
     fes_sh4_icache icache (
         .clk, .reset(core_reset), .flush(fetch_flush), .invalidate_all(ccr_write && data_wdata[11]),
-        .invalidate(store_accepted), .invalidate_index(bus_ic_index),
+        .invalidate(store_accepted), .invalidate_bank_index(bus_ic_bank), .invalidate_lines(bus_ic_lines),
         .lookup(fetch_lookup), .lookup_pc(fetch_mapped ? physical_fetch_pc : fetch_pc), .lookup_index({ic_index_mode ? fetch_pc[25] : fetch_pc[12], fetch_pc[11:5]}),
         .array_request(in_stage(stage, DATA_REQ) && ic_array), .array_data(cache_data_array),
         .array_assoc(cache_assoc), .array_write(is_store), .array_address(data_index[12:2]),
@@ -1526,6 +1527,12 @@ module fes_sh4 #(
         endcase
     end
 
+    // Carry the decoded line with the store. Only store_accepted can
+    // publish an invalidation, including when a bus request stalls.
+    function automatic logic [19:0] bus_invalidate_route(input logic [7:0] index);
+        return {index[7:4], 16'b1 << index[3:0]};
+    endfunction
+
     // Sample the selected payload before BUS_SEND, independently of fetch
     // cancellation. Only the sequencer may publish the candidate, and both
     // a pending request and an unused locked payload remain stable.
@@ -1533,15 +1540,17 @@ module fes_sh4 #(
         if (bus_state == BUS_IDLE && !core_reset && (!mem_lock || sq_request || data_bus_request)) begin
             if (sq_request) begin
                 mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
-                bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
+                {bus_ic_bank, bus_ic_lines} <= bus_invalidate_route({ic_index_mode ? sq_line_addr[25] : sq_line_addr[12],
+                                                                  sq_line_addr[11:5]});
                 mem_wstrb <= 4'b1111;
                 mem_wdata <= sq_wdata;
             end else if (data_bus_request) begin
                 mem_addr <= data_bus_addr;
                 if (ic_index_mode && !data_bus_writeback)
-                    bus_ic_index <= {data_va25, data_index[11:5]};
+                    {bus_ic_bank, bus_ic_lines} <= bus_invalidate_route({data_va25, data_index[11:5]});
                 else
-                    bus_ic_index <= {ic_index_mode ? data_bus_addr[25] : data_bus_addr[12], data_bus_addr[11:5]};
+                    {bus_ic_bank, bus_ic_lines} <= bus_invalidate_route({ic_index_mode ? data_bus_addr[25] : data_bus_addr[12],
+                                                                      data_bus_addr[11:5]});
                 mem_wstrb <= data_bus_wstrb;
                 mem_rmask <= data_cacheable ? 4'b1111 : operand_read_mask;
                 mem_wdata <= data_bus_wdata;

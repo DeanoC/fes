@@ -6,7 +6,8 @@ module fes_sh4_icache (
     input  logic        flush,
     input  logic        invalidate_all,
     input  logic        invalidate,
-    input  logic [7:0]  invalidate_index,
+    input  logic [3:0]  invalidate_bank_index,
+    input  logic [15:0] invalidate_lines,
     input  logic        lookup,
     input  logic [31:0] lookup_pc,
     input  logic [7:0]  lookup_index,
@@ -51,7 +52,7 @@ module fes_sh4_icache (
     logic line_valid_q, use_cache;
     logic valid_write, valid_value;
     logic [15:0] valid_write_bank, valid_write_line;
-    logic [15:0] invalidate_bank, invalidate_line;
+    logic [15:0] invalidate_bank;
     logic [2:0] fill_word;
     logic start_lookup, start_ram_read, fill, last_fill;
     logic [4:0] checked_operand_a [0:1], refill_operand_a [0:1];
@@ -98,8 +99,7 @@ module fes_sh4_icache (
     // The following CPU capture edge already consumes the selector. Keep
     // both lane decodes and both sources independent of this output mux.
     assign {a_from_gbr, a_register} = operand_a_from_refill ? refill_operand_a[pc[1]] : checked_operand_a[pc[1]];
-    assign invalidate_bank = invalidate ? 16'b1 << invalidate_index[7:4] : 16'b0;
-    assign invalidate_line = 16'b1 << invalidate_index[3:0];
+    assign invalidate_bank = invalidate ? 16'b1 << invalidate_bank_index : 16'b0;
 
     always_ff @(posedge clk) begin
         if (start_ram_read) begin
@@ -153,7 +153,7 @@ module fes_sh4_icache (
     for (genvar bank = 0; bank < 16; ++bank) begin : valid_writes
         for (genvar line = 0; line < 16; ++line) begin : line_bits
             always_ff @(posedge clk) begin
-                if (reset || invalidate_all || (invalidate_bank[bank] && invalidate_line[line]))
+                if (reset || invalidate_all || (invalidate_bank[bank] && invalidate_lines[line]))
                     valid_lines[16*bank+line] <= 1'b0;
                 else if (valid_write && valid_write_bank[bank] && valid_write_line[line])
                     valid_lines[16*bank+line] <= valid_value;
