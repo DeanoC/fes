@@ -35,7 +35,7 @@ def collect(lines, capture):
             raise ValueError(f"{capture}: discontinuous timeline")
         for b in row["bins"]:
             if (len(b) != 5 or any(type(v) is not int or v < 0 for v in b)
-                    or b[0] > 64 or b[1] > 256):
+                    or b[0] > 128 or b[1] > 384):
                 raise ValueError(f"{capture}: invalid queue bin")
             bins.append(b)
     if (len(bins) > 1808 or max(b[0] for b in bins) != profile["video_queue_peak"]

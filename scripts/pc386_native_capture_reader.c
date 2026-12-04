@@ -519,7 +519,11 @@ static int send_completion(int output, uint64_t video_count, uint64_t audio_coun
 // One producer and one sender. An in-flight write retains its buffer until the
 // entire header and payload reach stdout. Video copies straight into a free
 // buffer; audio has its own small buffers and keeps packet order with video.
-enum { VIDEO_QUEUE = 16, MAX_VIDEO_QUEUE = 64, AUDIO_QUEUE = 256, RECORD_QUEUE = MAX_VIDEO_QUEUE + AUDIO_QUEUE };
+enum {
+    VIDEO_QUEUE = 16, MAX_VIDEO_QUEUE = 128,
+    AUDIO_QUEUE = 256, MANAGED_AUDIO_QUEUE = 384,
+    RECORD_QUEUE = MAX_VIDEO_QUEUE + MANAGED_AUDIO_QUEUE,
+};
 struct video_layout {
     unsigned width, height, queue_frames;
     bool fixed;
@@ -552,10 +556,10 @@ struct sender {
     struct profile *profile;
     struct queue_timeline *timeline;
     struct packet records[RECORD_QUEUE];
-    uint32_t audio[AUDIO_QUEUE][AUDIO_SAMPLES / 2];
+    uint32_t audio[MANAGED_AUDIO_QUEUE][AUDIO_SAMPLES / 2];
     uint32_t *pixels;
     size_t pixels_per_frame;
-    unsigned video_capacity;
+    unsigned video_capacity, audio_capacity;
     unsigned video_next, audio_next, head, tail, count, videos, audios, drops, audio_overflows;
     unsigned video_peak, audio_peak;
     int output;
@@ -691,7 +695,7 @@ static bool enqueue(struct sender *s, struct packet p)
         if (++s->videos > s->video_peak)
             s->video_peak = s->videos;
     } else {
-        if (s->audios == AUDIO_QUEUE) {
+        if (s->audios == s->audio_capacity) {
             ++s->audio_overflows;
             if (s->timeline)
                 sample_queue(s, now_ns());
@@ -700,7 +704,7 @@ static bool enqueue(struct sender *s, struct packet p)
         }
         memcpy(s->audio[s->audio_next], p.payload, p.bytes);
         p.payload = s->audio[s->audio_next];
-        s->audio_next = (s->audio_next + 1) % AUDIO_QUEUE;
+        s->audio_next = (s->audio_next + 1) % s->audio_capacity;
         if (++s->audios > s->audio_peak)
             s->audio_peak = s->audios;
     }
@@ -1001,6 +1005,7 @@ static enum reader_result capture(const struct video_view *view, volatile const 
                        .profile = profile, .pixels = pixels, .output = output,
                        .timeline = profile && capture_id && managed ? &timeline : NULL,
                        .pixels_per_frame = pixels_per_frame, .video_capacity = layout->queue_frames,
+                       .audio_capacity = managed ? MANAGED_AUDIO_QUEUE : AUDIO_QUEUE,
                        .video_crc_on_receiver = video_crc_on_receiver,
                        .deadline = now_ns() + (seconds + 4) * second};
     enum reader_result result;
@@ -1299,7 +1304,7 @@ int main(int argc, char **argv)
               "       [--tcp-ticket HEX] (managed strict A/V connection)\n"
               "       [--capture-id HEX] (64 lowercase hex digits; enables typed failure exits)\n"
               "       [--split-cpus CAPTURE_CPU SENDER_CPU [--capture-rt]]\n"
-              "       [--video-size WIDTH HEIGHT] [--queue-frames 1..64]\n"
+              "       [--video-size WIDTH HEIGHT] [--queue-frames 1..128]\n"
               "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n", stderr);
         return 2;
     }
