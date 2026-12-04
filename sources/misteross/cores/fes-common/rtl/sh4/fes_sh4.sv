@@ -1231,6 +1231,16 @@ module fes_sh4 #(
     assign sq_store = ordinary_store && (size inside {LONGWORD, QUADWORD});
     assign sq_request = in_stage(stage, SQ_SEND);
     assign sq_word_accepted = mem_valid && mem_ready && bus_sq;
+
+    // The SQ state authorizes consumption. Keep global exception and
+    // request arbitration out of the scratch address capture. On an MMU
+    // stall the final response edge replaces the earlier candidate.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, DATA_TRANSLATE))
+            sq_line_addr <= {qacr[data_addr[5]], data_addr[25:5]};
+        else if (in_stage(stage, DATA_TLB_WAIT))
+            sq_line_addr <= mmu_pa[28:5];
+    end
     assign mem_sq = bus_sq;
     assign bad_data_region = !supervisor && data_region.high_address && !sq_region && !area7_access;
     logic ubc_enabled, ubc_selected, ubc_rvalid, ubc_dbr;
@@ -2084,7 +2094,6 @@ module fes_sh4 #(
                         if (mmu_ready)
                             stage <= stage_code(DATA_TLB_WAIT);
                     end else if (sq_region) begin
-                        sq_line_addr <= {qacr[data_addr[5]], data_addr[25:5]};
                         stage <= stage_code(SQ_ACCESS);
                     end else begin
                         stage <= stage_code(DATA_REQ);
@@ -2102,7 +2111,6 @@ module fes_sh4 #(
                         wb_gpr <= op == LOAD && load_gpr;
                         stage <= stage_code(COMMIT);
                     end else if (sq_region) begin
-                        sq_line_addr <= mmu_pa[28:5];
                         stage <= stage_code(SQ_ACCESS);
                     end else if (plain_prefetch && (!mmu_fault_free || !mmu_cacheable)) begin
                         stage <= stage_code(COMMIT);
