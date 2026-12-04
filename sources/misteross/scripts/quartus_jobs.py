@@ -161,7 +161,7 @@ def probe(host: str, edition: str, timeout: float = 60) -> dict:
     slots = list(quartus_tools.lease_pool(edition, host))
     peaks = {}
     for name in ("lite", "pro"):
-        peak_kib = quartus_tools.PEAK_RSS_GIB[name] * 1024 * 1024
+        peak_kib = quartus_tools.peak_rss_gib(name, host) * 1024 * 1024
         for path in quartus_tools.lease_pool(name, host):
             peaks[path] = max(peaks.get(path, 0), peak_kib)
     config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS}, separators=(",", ":"))
@@ -200,7 +200,7 @@ def not_ready_reason(p: dict, edition: str) -> str | None:
             " (held by " + ", ".join(f"pid {pid}" + (f" `{name}`" if name else "") for pid, name in holders) + ")"
             if holders else ""))
     gib = 1024 ** 2
-    need = quartus_tools.PEAK_RSS_GIB[quartus_tools.edition_class(edition)] * gib
+    need = quartus_tools.peak_rss_gib(edition, p["host"]) * gib
     if _admissible_kib(p) < need:
         reasons.append(f"not enough unreserved memory: {_admissible_kib(p) // gib} GiB unreserved "
                        f"({p['available_kib'] // gib} GiB available, {p.get('reserved_kib', 0) // gib} GiB "
@@ -489,14 +489,12 @@ def _start_time(pid: int) -> str:
         return ""
 
 
-def outstanding_kib(own_slot: str) -> int:
-    """Memory the other running Quartus jobs on this host may still grow into:
-    for each other held slot, its edition's peak less what its holder's
-    process tree already uses."""
+def _running_job_peaks_kib(own_slot: str) -> dict[int, int]:
+    """Peak memory committed by each other running Quartus job, in KiB."""
     peaks: dict[str, int] = {}
     for name in ("lite", "pro"):
         for path in quartus_tools.lease_pool(name):
-            peaks[path] = max(peaks.get(path, 0), quartus_tools.PEAK_RSS_GIB[name] * 1024 * 1024)
+            peaks[path] = max(peaks.get(path, 0), quartus_tools.peak_rss_gib(name) * 1024 * 1024)
     waiting = set()
     try:
         names = os.listdir(ADMISSION_WAITERS)
@@ -530,17 +528,31 @@ def outstanding_kib(own_slot: str) -> int:
             if ancestor in held:
                 top = ancestor
         groups[top] = groups.get(top, 0) + peak
-    return sum(max(0, peak - _tree_rss_kib(top)) for top, peak in groups.items())
+    return groups
+
+
+def _outstanding_from_peaks_kib(job_peaks: dict[int, int]) -> int:
+    """Memory the running jobs may still grow into, in KiB."""
+    return sum(max(0, peak - _tree_rss_kib(pid)) for pid, peak in job_peaks.items())
+
+
+def outstanding_kib(own_slot: str) -> int:
+    """Memory the other running Quartus jobs on this host may still grow into."""
+    return _outstanding_from_peaks_kib(_running_job_peaks_kib(own_slot))
 
 
 def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
-    """Wait, holding the slot, until this host has the memory for one more
-    job beyond what the other running jobs may still grow into. Checks are
-    serialised by a host-wide lock, so two callers cannot both pass on the
-    same free memory: the second sees the first as a holder still to grow.
-    False when deadline (time.monotonic) passes first: the wait for memory
-    counts against the job's time cap, since it holds a slot."""
-    need = quartus_tools.PEAK_RSS_GIB[quartus_tools.edition_class(edition)] * 1024 * 1024
+    """Wait for memory reserve and pool capacity before starting a job.
+
+    The host-wide lock serialises the check, so a new holder is included in
+    the next caller's committed peaks and outstanding growth. False when the
+    deadline passes first; the wait counts against the job's time cap."""
+    pool = quartus_tools.resolve_pool()
+    edition = quartus_tools.edition_class(edition)
+    gib_kib = 1024 * 1024
+    need = pool.peaks[edition] * gib_kib
+    reserve = (pool.reserve_gib or 0) * gib_kib
+    pool_cap = None if pool.ram_gib is None else (pool.ram_gib - (pool.reserve_gib or 0)) * gib_kib
     marker = Path(ADMISSION_WAITERS, str(os.getpid()))
     try:
         while True:
@@ -549,17 +561,27 @@ def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
                 # The cap first: a job is never started after it has expired.
                 if time.monotonic() >= deadline:
                     return False
-                available, reserved = _mem_available_kib(), outstanding_kib(slot)
-                if available - reserved >= need:
+                available = _mem_available_kib()
+                job_peaks = _running_job_peaks_kib(slot)
+                reserved = _outstanding_from_peaks_kib(job_peaks)
+                committed = sum(job_peaks.values())
+                memory_ready = available - reserved - need >= reserve
+                committed_after = committed + need
+                pool_ready = pool_cap is None or committed_after <= pool_cap
+                if memory_ready and pool_ready:
                     # Admitted: from here on others reserve this job's peak.
                     marker.unlink(missing_ok=True)
                     return True
                 # Waiting, under the lock: no other admission counts this one.
                 marker.parent.mkdir(mode=0o1777, exist_ok=True)
                 marker.write_text(_start_time(os.getpid()))
-            print(f"quartus_jobs: waiting for memory: {available / 1024 ** 2:.1f} GiB available, "
-              f"{reserved / 1024 ** 2:.1f} GiB reserved by running jobs, {need / 1024 ** 2:g} GiB needed",
-              file=sys.stderr, flush=True)
+            message = (f"quartus_jobs: waiting for memory: {available / gib_kib:.1f} GiB available, "
+                       f"{reserved / gib_kib:.1f} GiB reserved by running jobs, "
+                       f"{reserve / gib_kib:g} GiB host reserve, {need / gib_kib:g} GiB needed")
+            if not pool_ready and pool_cap is not None:
+                message += (f", committed peaks would be {committed_after / gib_kib:g} GiB, "
+                            f"above the {pool_cap / gib_kib:g} GiB pool cap")
+            print(message, file=sys.stderr, flush=True)
             time.sleep(max(0.0, min(ADMISSION_RETRY_SECONDS, deadline - time.monotonic())))
     finally:
         marker.unlink(missing_ok=True)
@@ -691,7 +713,8 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         peak, code, capped, killed_at = 0, None, False, None
         beat = time.monotonic()
         try:
-            process = subprocess.Popen(command, start_new_session=True,
+            lease_fd = quartus_tools.quartus_lease_fd(edition)
+            process = subprocess.Popen(command, start_new_session=True, pass_fds=(lease_fd,),
                                        env=dict(os.environ, **{JOB_TOKEN: token}))
             if pending_signal:
                 _signal_all([process.pid], pending_signal[0])
