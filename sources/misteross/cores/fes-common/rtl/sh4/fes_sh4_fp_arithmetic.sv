@@ -208,25 +208,44 @@ module fes_sh4_fp_arithmetic (
     assign wide_mantissa = {1'b0, round_sig[55:3]};
     assign narrow_mantissa = {1'b0, round_sig[55:32]};
 
-    // Rounding only adds one. Check the lower prefix for each group in
-    // parallel so rounding authority never drives a full-width carry chain.
+    // A bit toggles only when rounding increments and all lower bits
+    // are ones. Form the mantissa prefixes without the late sticky-bit
+    // decision so it can select the result without driving a carry chain.
     for (genvar group = 0; group < 6; ++group) begin : round_wide_group
-        logic increment;
+        logic lower_groups_full;
         if (group == 0) begin : first
-            assign increment = wide_increment;
+            assign lower_groups_full = 1'b1;
         end else begin : later
-            assign increment = wide_increment && (&wide_mantissa[group*9-1:0]);
+            assign lower_groups_full = &wide_mantissa[group*9-1:0];
         end
-        assign wide_rounded[group*9+:9] = wide_mantissa[group*9+:9] + {8'b0, increment};
+        for (genvar lane = 0; lane < 9; ++lane) begin : bits
+            logic lower_lanes_full;
+            if (lane == 0) begin : first
+                assign lower_lanes_full = 1'b1;
+            end else begin : later
+                assign lower_lanes_full = &wide_mantissa[group*9+lane-1:group*9];
+            end
+            assign wide_rounded[group*9+lane] = wide_mantissa[group*9+lane] ^
+                (wide_increment && lower_groups_full && lower_lanes_full);
+        end
     end
     for (genvar group = 0; group < 5; ++group) begin : round_narrow_group
-        logic increment;
+        logic lower_groups_full;
         if (group == 0) begin : first
-            assign increment = narrow_increment;
+            assign lower_groups_full = 1'b1;
         end else begin : later
-            assign increment = narrow_increment && (&narrow_mantissa[group*5-1:0]);
+            assign lower_groups_full = &narrow_mantissa[group*5-1:0];
         end
-        assign narrow_rounded[group*5+:5] = narrow_mantissa[group*5+:5] + {4'b0, increment};
+        for (genvar lane = 0; lane < 5; ++lane) begin : bits
+            logic lower_lanes_full;
+            if (lane == 0) begin : first
+                assign lower_lanes_full = 1'b1;
+            end else begin : later
+                assign lower_lanes_full = &narrow_mantissa[group*5+lane-1:group*5];
+            end
+            assign narrow_rounded[group*5+lane] = narrow_mantissa[group*5+lane] ^
+                (narrow_increment && lower_groups_full && lower_lanes_full);
+        end
     end
     assign carry = result_wide ? rounded[53] : rounded[24];
     assign tiny = exponent_one && !carry && !(result_wide ? rounded[52] : rounded[23]);
