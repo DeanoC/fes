@@ -83,19 +83,6 @@ module fes_sdram_de25 #(
     // registers and the controller's read input.
     localparam integer PHY_READ_EXTRA = 0;
     reg [15:0] dq_sample;
-    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg reset_release_meta;
-    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg controller_reset;
-    always @(posedge clk or posedge reset) begin
-        if (reset) begin
-            reset_release_meta <= 1'b1;
-            controller_reset <= 1'b1;
-        end else begin
-            reset_release_meta <= 1'b0;
-            controller_reset <= reset_release_meta;
-        end
-    end
 
     fes_sdram #(
         .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
@@ -106,7 +93,7 @@ module fes_sdram_de25 #(
         .INIT_CKE_LOW(0), .EMRS(1), .EMRS_BA(2'b10), .EMRS_VALUE(13'd0),
         .REFRESH_POSTPONE(REFRESH_POSTPONE)
     ) controller (
-        .clk(clk), .reset(controller_reset), .ready(ready),
+        .clk(clk), .reset(reset), .ready(ready),
         .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
         .req_addr(req_addr), .req_wdata(req_wdata), .req_be(req_be),
         .rd_valid(rd_valid), .rd_data(rd_data), .wr_ack(wr_ack),

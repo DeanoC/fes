@@ -84,7 +84,8 @@ module fes_sdram_bench #(
     output wire              pin_ras_n,
     output wire              pin_cas_n,
     output wire              pin_we_n,
-    output wire              pin_dq_oe
+    output wire              pin_dq_oe,
+    output wire [1:0]        pin_dqm
 );
     localparam integer DATA_W = 16 * BURST;
 
@@ -173,6 +174,7 @@ module fes_sdram_bench #(
     assign pin_cas_n = p_cas_n;
     assign pin_we_n = p_we_n;
     assign pin_dq_oe = p_dq_oe;
+    assign pin_dqm = p_dqm;
 
     wire [1:0] chip_cs_n;
     generate

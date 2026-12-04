@@ -154,9 +154,14 @@ static bool write_command_pending() {
 
 static bool reset_pins_safe() {
     return top->pin_cs_n == ((1u << CS_COUNT) - 1) && top->pin_ras_n &&
-           top->pin_cas_n && top->pin_we_n && !top->pin_dq_oe;
+           top->pin_cas_n && top->pin_we_n && !top->pin_dq_oe && top->pin_dqm == 3;
 }
 
+// Reset reaches fes_sdram as a synchronous input. Asserted in either half of
+// the clock with a WRITE on the pins, the chip samples that WRITE once, at its
+// own edge (it was issued before reset); the next rising clk deselects the
+// chips, releases DQ and masks any rest of the burst with DQM; and no further
+// column command reaches the chip until the controller comes out of reset.
 static bool reset_mid_write(const std::string &phase) {
 #if DE25_PHY
     uint16_t data[8] = {0x5a3c, 0x96e1, 0x17b4, 0xc802, 0, 0, 0, 0};
@@ -167,35 +172,43 @@ static bool reset_mid_write(const std::string &phase) {
         std::printf("FAIL reset test never reached a pending WRITE\n");
         return false;
     }
-
+    // tick() ends with clk high: the WRITE is on the pins and the chip
+    // samples it on the next falling clk edge.
     uint32_t columns_before = top->columns;
     if (phase == "low") {
-        // The WRITE has just reached the chip on this falling clk edge. Reset
-        // in the other half-cycle must still disable DQ before it can remain
-        // driven through the next chip edge.
         top->clk = 0;
         top->eval();
-        if (top->columns != columns_before + 1) {
-            std::printf("FAIL reset test WRITE was not sampled before low-phase reset\n");
-            return false;
-        }
+        top->reset = 1;
+        top->eval();
+    } else {
+        top->reset = 1;
+        top->eval();
+        top->clk = 0;
+        top->eval();
     }
-
-    top->reset = 1;
-    top->eval();
-    if (!reset_pins_safe()) {
-        std::printf("FAIL reset test pins were not safe immediately after assertion\n");
+    if (top->columns != columns_before + 1) {
+        std::printf("FAIL reset test the issued WRITE was not sampled once at its edge\n");
         return false;
     }
-    if (phase == "high") {
-        // The next inverted-clock rising edge must not sample the pending
-        // WRITE after reset has asserted.
-        top->clk = 0;
-        top->eval();
-        if (top->columns != columns_before) {
-            std::printf("FAIL reset test sampled a WRITE after high-phase reset\n");
+    top->clk = 1;
+    top->eval();
+    if (!reset_pins_safe()) {
+        std::printf("FAIL reset test pins not safe at the first rising clk after assertion\n");
+        return false;
+    }
+    for (int i = 0; i < 16; ++i) {
+        tick();
+        if (!reset_pins_safe() || top->columns != columns_before + 1) {
+            std::printf("FAIL reset test a command reached the chip during reset\n");
             return false;
         }
+    }
+    top->reset = 0;
+    uint64_t start = cycles;
+    while (!top->ready && cycles < start + 50000000) tick();
+    if (!top->ready) {
+        std::printf("FAIL reset test controller never became ready again\n");
+        return false;
     }
     std::printf("RESET PASS phase=%s pins_safe=1 columns=%u\n", phase.c_str(), top->columns);
     return true;
