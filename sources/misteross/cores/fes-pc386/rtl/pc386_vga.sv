@@ -194,7 +194,7 @@ module pc386_vga #(
     assign {read_dword, read_dword_inside} = translate({read_address[14:0], 2'b00}, memory_map, chain_four, !odd_even_disable);
 
     // ---- VBE: DISPI and linear memory --------------------------------------------
-    wire dispi_enabled, dispi_busy, dispi_clear, dispi_gran32, dispi_dac8;
+    wire dispi_enabled, dispi_busy, dispi_clear, dispi_gran32, dispi_dac8, dispi_lfb;
     wire [5:0] dispi_bpp;
     wire [11:0] dispi_xres, dispi_yres;
     wire [20:0] dispi_line_offset, dispi_start;
@@ -212,17 +212,19 @@ module pc386_vga #(
             .enabled(dispi_enabled), .bpp(dispi_bpp), .xres(dispi_xres), .yres(dispi_yres),
             .line_offset(dispi_line_offset), .virtual_start(dispi_start),
             .write_bank(dispi_write_bank), .read_bank(dispi_read_bank),
-            .granularity_32k(dispi_gran32), .dac_8bit(dispi_dac8), .clear(dispi_clear)
+            .granularity_32k(dispi_gran32), .dac_8bit(dispi_dac8), .lfb_enabled(dispi_lfb),
+            .clear(dispi_clear)
         );
     end else begin: no_dispi
-        assign {dispi_enabled, dispi_busy, dispi_clear, dispi_gran32, dispi_dac8} = 0;
+        assign {dispi_enabled, dispi_busy, dispi_clear, dispi_gran32, dispi_dac8, dispi_lfb} = 0;
         assign {dispi_bpp, dispi_xres, dispi_yres, dispi_line_offset, dispi_start} = 0;
         assign {dispi_write_bank, dispi_read_bank, dispi_rdata} = 0;
     end endgenerate
     wire linear = VBE && dispi_enabled && dispi_bpp != 6'd4;
+    wire lfb_active = linear && dispi_lfb;
     // An access's VRAM word in linear memory, and whether it has one: an LFB
     // offset is the byte; A0000h-AFFFFh goes through the bank; past the
-    // memory, B0000h-BFFFFh, or the LFB with DISPI off, it has none.
+    // memory, B0000h-BFFFFh, or an LFB access unless DISPI and ENABLE bit 6 are active, it has none.
     function automatic [19:0] linear_word(input lfb, input [18:0] address, input [8:0] bank, input gran32,
                                           input on);
         reg [24:0] byte_address;
@@ -234,8 +236,10 @@ module pc386_vga #(
     endfunction
     wire head_linear_ok, read_linear_ok;
     wire [18:0] head_linear_word, read_linear_word;
-    assign {head_linear_ok, head_linear_word} = linear_word(head_lfb, head_address, dispi_write_bank, dispi_gran32, linear);
-    assign {read_linear_ok, read_linear_word} = linear_word(read_lfb, read_address, dispi_read_bank, dispi_gran32, linear);
+    assign {head_linear_ok, head_linear_word} = linear_word(head_lfb, head_address, dispi_write_bank, dispi_gran32,
+                                                            head_lfb ? lfb_active : linear);
+    assign {read_linear_ok, read_linear_word} = linear_word(read_lfb, read_address, dispi_read_bank, dispi_gran32,
+                                                            read_lfb ? lfb_active : linear);
     wire head_linear = linear || head_lfb;   // past the planar engine
     wire read_linear = linear || read_lfb;
     reg [15:0] read_offset [0:3];
@@ -752,10 +756,11 @@ module pc386_vga #(
                 E_READ_DRAIN: if (coalescer_empty) begin
                     flush_all <= 0;
                     read_received <= 0;
-                    // Linear: no word (B0000h-BFFFFh, past memory) reads 0, Bochs's
-                    // vbe_mem_read; the LFB with DISPI off reads FFh.
+                    // A bank window hole (B0000h-BFFFFh) reads 0, Bochs's
+                    // vbe_mem_read. An absent LFB reads FFh, including when
+                    // DISPI is enabled without its LFB bit.
                     if (read_linear && !read_linear_ok) begin
-                        mem_rdata <= linear ? 32'h0 : 32'hffffffff;
+                        mem_rdata <= read_lfb || !linear ? 32'hffffffff : 32'h0;
                         mem_rvalid <= 1;
                         read_pending <= 0;
                         engine <= E_RUN;

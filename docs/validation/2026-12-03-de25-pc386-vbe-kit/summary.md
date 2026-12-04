@@ -1,7 +1,8 @@
 # DE25 pc386 VBE on Kit D25 (#2217, PR #2599), 3 December 2026
 
-Verdict: **PASS** on both models (run-12). Both the banked window (4F05h) and the linear framebuffer work on
-hardware, through Fractint and through Duke Nukem 3D.
+Verdict: **PASS for the named packages only.** Both the banked window (4F05h) and the linear framebuffer
+worked on hardware through Fractint and Duke Nukem 3D. This run does not qualify reviewed PR head
+`f9b66ca5`.
 
 ## What ran
 
@@ -13,8 +14,11 @@ hardware, through Fractint and through Duke Nukem 3D.
 | Hold | [kit/vbe_hold.py](kit/vbe_hold.py), run per package by [kit/vbe-hold.sh](kit/vbe-hold.sh) after the package smoke |
 | Drive | `vbe` game drive `fa02bcf6…` (260/16/63), built by `build_pc386_game_drive.py` at `ff5bd6a0` |
 
-The packages are those sealed at `df9197d7`. The later commits change only the game-drive manifest, its builder
-and its tests, none of them in pc386's design closure, so they move no BUILD_ID.
+The packages and runner are from `df9197d7`. Reviewed head `f9b66ca5` also includes the later compiled pc386
+inputs from #2592: `pc386_at_core.sv` changed and `pc386_dma2_registers.sv` moved into the core source closure.
+Those inputs were not in the sealed packages tested here, so run-12 remains hardware evidence for the named
+`df9197d7` artifacts only. Exact-head package acceptance remains pending a package build and Kit D25 run from
+`f9b66ca5`.
 
 ## Results (run-12)
 

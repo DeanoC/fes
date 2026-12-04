@@ -34,6 +34,7 @@ module pc386_dispi #(
     output reg [8:0] write_bank, read_bank,
     output reg granularity_32k,
     output reg dac_8bit,
+    output reg lfb_enabled,
     output wire clear
 );
     localparam integer MEMORY_BYTES = MEMORY_64K * 65536;
@@ -107,7 +108,8 @@ module pc386_dispi #(
     assign clear = write && !busy && data_port && index == {12'd0, INDEX_ENABLE} && enabling && !wdata[7];
     always @(posedge clk) begin
         if (reset) begin
-            index <= 0; id <= ID0; enabled <= 0; get_capabilities <= 0; granularity_32k <= 0; dac_8bit <= 0;
+            index <= 0; id <= ID0; enabled <= 0; get_capabilities <= 0; granularity_32k <= 0;
+            dac_8bit <= 0; lfb_enabled <= 0;
             xres <= 12'd640; yres <= 12'd480; bpp <= 6'd8; multiplier <= 3'd1;
             write_bank <= 0; read_bank <= 0; offset_x <= 0; offset_y <= 0;
             virtual_xres <= 16'd640; virtual_yres <= 16'd480; line_offset <= 0; virtual_start <= 0;
@@ -197,6 +199,7 @@ module pc386_dispi #(
                             write_bank <= 0; read_bank <= 0;
                         end
                         dac_8bit <= wdata[5];
+                        lfb_enabled <= wdata[6];
                     end
                     {12'd0, INDEX_VIRT_WIDTH}: begin
                         requested_width <= wdata == 0 ? {4'b0, xres} : wdata;
@@ -223,7 +226,8 @@ module pc386_dispi #(
             {12'd0, INDEX_XRES}: rdata = get_capabilities ? 16'(MAX_XRES) : {4'b0, xres};
             {12'd0, INDEX_YRES}: rdata = get_capabilities ? 16'(MAX_YRES) : {4'b0, yres};
             {12'd0, INDEX_BPP}: rdata = get_capabilities ? 16'(MAX_BPP) : {10'b0, bpp};
-            {12'd0, INDEX_ENABLE}: rdata = {10'b0, dac_8bit, granularity_32k, 2'b0, get_capabilities, enabled};
+            {12'd0, INDEX_ENABLE}: rdata = {9'b0, lfb_enabled, dac_8bit, granularity_32k,
+                                            2'b0, get_capabilities, enabled};
             {12'd0, INDEX_BANK}: rdata = get_capabilities ? 16'h1000 : {7'b0, write_bank};
             {12'd0, INDEX_X_OFFSET}: rdata = offset_x;
             {12'd0, INDEX_Y_OFFSET}: rdata = offset_y;

@@ -137,6 +137,79 @@ public:
     }
 };
 
+uint16_t io_access(Bench &bench, bool write, uint16_t port, uint16_t value = 0) {
+    unsigned clocks = 0;
+    while (bench.top.io_busy && clocks++ < 10000) bench.clock();
+    if (bench.top.io_busy) throw std::runtime_error("VGA I/O cycle did not become available");
+    bench.top.io_valid = 1;
+    bench.top.io_write = write;
+    bench.top.io_port = port;
+    bench.top.io_size = 1;  // 16-bit DISPI access
+    bench.top.io_wdata = value;
+    bench.clock();
+    bench.top.io_valid = 0;
+    clocks = 0;
+    while (!bench.top.io_done && clocks++ < 10000) bench.clock();
+    if (!bench.top.io_done) throw std::runtime_error("VGA I/O cycle did not complete");
+    uint16_t result = uint16_t(bench.top.io_rdata);
+    bench.clock();  // retire io_done before the next cycle
+    return result;
+}
+
+void dispi_write(Bench &bench, uint16_t index, uint16_t value) {
+    io_access(bench, true, 0x1ce, index);
+    io_access(bench, true, 0x1cf, value);
+}
+
+uint16_t dispi_read(Bench &bench, uint16_t index) {
+    io_access(bench, true, 0x1ce, index);
+    return io_access(bench, false, 0x1cf);
+}
+
+uint32_t memory_access(Bench &bench, bool write, bool lfb, uint32_t dword_address, uint32_t value = 0) {
+    bench.top.mem_valid = 1;
+    bench.top.mem_write = write;
+    bench.top.mem_lfb = lfb;
+    bench.top.mem_address = dword_address;
+    bench.top.mem_byteenable = 1;
+    bench.top.mem_wdata = value;
+    unsigned clocks = 0;
+    for (;;) {
+        bench.top.eval();
+        bool taken = bench.top.mem_ready;
+        bench.clock();
+        if (taken) break;
+        if (++clocks == 10000) throw std::runtime_error("VGA memory request was not accepted");
+    }
+    bench.top.mem_valid = 0;
+    if (write) return 0;
+    clocks = 0;
+    while (!bench.top.mem_rvalid && clocks++ < 10000) bench.clock();
+    if (!bench.top.mem_rvalid) throw std::runtime_error("VGA memory read did not complete");
+    return uint32_t(bench.top.mem_rdata);
+}
+
+void check_dispi_lfb_contract() {
+    Bench bench;
+    dispi_write(bench, 4, 0x0081);  // enabled, no-clear; banked, no LFB
+    if (dispi_read(bench, 4) != 0x0001) throw std::runtime_error("banked ENABLE readback has the wrong flags");
+    memory_access(bench, true, false, 0x28000, 0x0000005a);  // A0000h, bank 0
+    memory_access(bench, true, true, 0, 0x000000a5);         // disabled LFB must ignore writes
+    if ((memory_access(bench, false, false, 0x28000) & 0xff) != 0x5a)
+        throw std::runtime_error("disabled LFB write changed banked VRAM");
+    if (memory_access(bench, false, true, 0) != 0xffffffff)
+        throw std::runtime_error("disabled LFB read did not return FFh");
+
+    dispi_write(bench, 4, 0x0080);  // disable before changing the mode flags
+    dispi_write(bench, 4, 0x00c1);  // enabled, no-clear, LFB
+    if (dispi_read(bench, 4) != 0x0041) throw std::runtime_error("LFB ENABLE bit 6 was lost on readback");
+    memory_access(bench, true, true, 0, 0x000000a5);
+    if ((memory_access(bench, false, true, 0) & 0xff) != 0xa5)
+        throw std::runtime_error("enabled LFB write was not readable");
+    if ((memory_access(bench, false, false, 0x28000) & 0xff) != 0xa5)
+        throw std::runtime_error("LFB and banked window do not share VRAM");
+}
+
 struct Options {
     std::string trace, frames;
     unsigned dumps = 4;
@@ -168,6 +241,7 @@ int main(int argc, char **argv) {
         unsigned frame_index = 0;
         std::string marker;   // the last picture marker, while its picture holds
         std::map<std::string, unsigned> counts;
+        uint16_t dispi_index = 0;
         unsigned dumps = 0;
         unsigned long long read_mismatches = 0, replay_mismatches = 0, vram_mismatches = 0, frame_mismatches = 0;
 
@@ -290,15 +364,24 @@ int main(int argc, char **argv) {
                 bench.top.io_valid = 0;
                 while (!bench.top.io_done) { bench.clock(); observe(); }
                 uint16_t port = uint16_t(event.address);
-                if (write) reference->dispi_out(port, uint16_t(event.value));
+                if (write) {
+                    reference->dispi_out(port, uint16_t(event.value));
+                    if (port == 0x1ce) dispi_index = uint16_t(event.value);
+                }
                 else {
                     uint16_t rtl = uint16_t(bench.top.io_rdata), ref = reference->dispi_in(port);
                     if (rtl != uint16_t(event.value)) replay_mismatch("dispi", port, rtl, uint16_t(event.value));
                     if (rtl != ref) {
-                        ++read_mismatches;
-                        if (read_mismatches <= 20)
-                            std::printf("READ-MISMATCH dispi %03x rtl=%04x reference=%04x cycle=%llu\n", port, rtl,
-                                        ref, (unsigned long long)bench.cycles);
+                        // Bochs drops DISPI ENABLE bit 6 on readback; retain
+                        // the RTL/spec result and report only that difference.
+                        if (port == 0x1cf && dispi_index == 4 && rtl == uint16_t(ref | 0x40))
+                            ++counts["reads-divergence-dispi-enable-lfb"];
+                        else {
+                            ++read_mismatches;
+                            if (read_mismatches <= 20)
+                                std::printf("READ-MISMATCH dispi %03x rtl=%04x reference=%04x cycle=%llu\n", port, rtl,
+                                            ref, (unsigned long long)bench.cycles);
+                        }
                     }
                 }
             } else if (event.kind == 'I' || event.kind == 'O') {
@@ -368,11 +451,21 @@ int main(int argc, char **argv) {
         for (const auto &[name, count] : counts) std::printf("REPLAY %s %u\n", name.c_str(), count);
         std::printf("REPLAY scanout_underflows %u\nREPLAY capture_drops %u\n", bench.top.scanout_underflows,
                     bench.top.capture_drops);
-        bool ok = !read_mismatches && !replay_mismatches && !vram_mismatches && !frame_mismatches;
+        bool lfb_contract_ok = true;
+        if (VBE) {
+            try {
+                check_dispi_lfb_contract();
+                std::puts("LFB-CONTRACT PASS");
+            } catch (const std::exception &error) {
+                lfb_contract_ok = false;
+                std::printf("LFB-CONTRACT-MISMATCH %s\n", error.what());
+            }
+        }
+        bool ok = !read_mismatches && !replay_mismatches && !vram_mismatches && !frame_mismatches && lfb_contract_ok;
         std::printf("SUMMARY %s events=%zu replay_mismatches=%llu read_mismatches=%llu vram_mismatches=%llu "
-                    "frame_mismatches=%llu end_vram_bytes_differing=%u\n",
+                    "frame_mismatches=%llu lfb_contract=%s end_vram_bytes_differing=%u\n",
                     ok ? "match" : "mismatch", events.size(), replay_mismatches, read_mismatches, vram_mismatches,
-                    frame_mismatches, bad);
+                    frame_mismatches, lfb_contract_ok ? "pass" : "fail", bad);
         return ok ? 0 : 1;
     } catch (const std::exception &error) {
         std::fprintf(stderr, "vga_replay_tb: %s\n", error.what());
