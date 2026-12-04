@@ -28,6 +28,7 @@ import sys
 import fcntl
 import json
 import shutil
+import re
 
 HERE = Path(__file__).resolve().parent
 BOARD = "sources/misteross/boards/de25nano/"
@@ -36,9 +37,10 @@ NAME = "pc386"
 DIRECTORY = "pc386"
 CORE_ID = "fes.pc386"
 COMPONENT = "fes_de25_pc386_standard"
-# The 486s fill the device, so the memory path's response FIFOs are kept in block RAM, of which
-# half is free, instead of registers (machine/board.py, "Response FIFO storage").
+# The 486s fill the device, so this pc386-only policy keeps the memory path's
+# response FIFOs in block RAM, of which half is free, instead of registers.
 RESPONSE_FIFO_STORAGE = "response-fifo-memory-blocks-v1"
+RESPONSE_FIFO_RECEIPT = "pc386_response_fifo_storage"
 SDC = BOARD + "pc386/pc386-clocks.sdc"
 DERIVE = BOARD + "pc386/derive.py"
 MODELS = {"486sx": None, "486dx": None}
@@ -91,8 +93,98 @@ def load(path, name):
     return module
 
 
+RESPONSE_FIFO_SITES = (
+    # (generated tree, FIFO instance, parameters that define its tested shape)
+    ("qsys_top", "subsys_hps_f2sdram_adapter_axi4_sub_agent",
+     {"WRITE_ACCEPTANCE_CAPABILITY": "16", "READ_ACCEPTANCE_CAPABILITY": "16", "SYNC_RESET": "1"}),
+    ("peripheral_subsys", "fes_mem_cdc_s0_agent_rsp_fifo",
+     {"SYMBOLS_PER_BEAT": "1", "BITS_PER_SYMBOL": "274", "FIFO_DEPTH": "193", "USE_PACKETS": "1",
+      "EMPTY_LATENCY": "1", "USE_STORE_FORWARD": "0", "SYNC_RESET": "1"}),
+)
+
+
+def response_fifo_memory(text, instance, expected):
+    """Set memory-block storage only on a generated FIFO with the simulated shape."""
+    ends = [match.start() for match in re.finditer(r"\)\s+" + re.escape(instance) + r"\s+\(", text)]
+    if len(ends) != 1:
+        raise ValueError("generated response FIFO instance not found exactly once: " + instance)
+    start = text.rfind("#(", 0, ends[0])
+    parameters = text[start:ends[0]]
+    if start < 0 or ";" in parameters:
+        raise ValueError("generated response FIFO parameter list differs: " + instance)
+    actual = dict(re.findall(r"\.(\w+)\s*\(([^()]*)\)", parameters))
+    if actual.get("USE_MEMORY_BLOCKS") != "0" or any(actual.get(key) != value for key, value in expected.items()):
+        raise ValueError("generated response FIFO shape differs: " + instance)
+    changed, count = re.subn(r"(\.USE_MEMORY_BLOCKS\s*\()0(\))", r"\g<1>1\g<2>", parameters)
+    if count != 1:
+        raise ValueError("generated response FIFO storage switch differs: " + instance)
+    return text[:start] + changed + text[ends[0]:]
+
+
+def response_fifo_originals(project):
+    """Find each generated interconnect containing one of the selected FIFOs."""
+    found = {}
+    for tree, instance, _ in RESPONSE_FIFO_SITES:
+        holders = [path for path in sorted((project / tree).glob("**/altera_mm_interconnect_*/synth/*.v"))
+                   if re.search(r"\)\s+" + re.escape(instance) + r"\s+\(", path.read_text(errors="replace"))]
+        if len(holders) != 1 or holders[0].is_symlink():
+            raise ValueError("generated response FIFO interconnect not found exactly once: " + instance)
+        found[holders[0].relative_to(project).as_posix()] = holders[0].read_bytes()
+    if len(found) != len(RESPONSE_FIFO_SITES):
+        raise ValueError("generated response FIFOs share an interconnect file")
+    return found
+
+
+def response_fifo_derived(originals):
+    derived = {}
+    for (tree, instance, expected), name in zip(RESPONSE_FIFO_SITES, originals):
+        if not name.startswith(tree + "/"):
+            raise ValueError("retained response FIFO interconnect differs: " + name)
+        derived[name] = response_fifo_memory(originals[name].decode(), instance, expected).encode()
+    return derived
+
+
+def response_fifo_receipt(originals, derived):
+    return {"policy": RESPONSE_FIFO_STORAGE, "storage": "memory blocks; same depth, ports and latency",
+            "files": {name: {"before_sha256": board.sha(originals[name]),
+                             "after_sha256": board.sha(derived[name])} for name in originals}}
+
+
+def apply_response_fifo_storage(directory):
+    """Rewrite the generated response FIFOs and retain their original bytes."""
+    retained = directory / "response-fifo-originals"
+    retained.mkdir(exist_ok=False)
+    originals = response_fifo_originals(directory / "project")
+    derived = response_fifo_derived(originals)
+    for name, data in originals.items():
+        (retained / name).parent.mkdir(parents=True, exist_ok=True)
+        (retained / name).write_bytes(data)
+        (directory / "project" / name).write_bytes(derived[name])
+    receipt = response_fifo_receipt(originals, derived)
+    (directory / "response-fifo-storage.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    return verify_response_fifo_storage(directory)
+
+
+def verify_response_fifo_storage(directory):
+    """Verify the generated files still equal the recorded, narrowly rewritten originals."""
+    retained = directory / "response-fifo-originals"
+    receipt = json.loads((directory / "response-fifo-storage.json").read_text())
+    names = sorted(path.relative_to(retained).as_posix() for path in retained.rglob("*") if path.is_file())
+    if names != sorted(receipt.get("files", {})) or len(names) != len(RESPONSE_FIFO_SITES):
+        raise ValueError("retained response FIFO inventory differs")
+    originals = {name: (retained / name).read_bytes()
+                 for tree, _, _ in RESPONSE_FIFO_SITES for name in names if name.startswith(tree + "/")}
+    derived = response_fifo_derived(originals)
+    for name, data in derived.items():
+        if (directory / "project" / name).read_bytes() != data:
+            raise ValueError("derived response FIFO interconnect changed: " + name)
+    if receipt != response_fifo_receipt(originals, derived):
+        raise ValueError("response FIFO storage receipt differs")
+    return receipt
+
+
 class RegisteredBoard:
-    """Add pc386's model-specific check to the registered compile stage."""
+    """Apply pc386-only generated FIFO storage and model-specific fit checks."""
 
     def __init__(self, delegate):
         self.delegate = delegate
@@ -100,9 +192,27 @@ class RegisteredBoard:
     def __getattr__(self, name):
         return getattr(self.delegate, name)
 
+    def generate(self, spec, output, scanout, combined, hps, display, tool, version):
+        self.delegate.generate(spec, output, scanout, combined, hps, display, tool, version)
+        directory = output / "combined/hps"
+        receipt = apply_response_fifo_storage(directory)
+        path = directory / "generation.json"
+        generation = json.loads(path.read_text())
+        generation[RESPONSE_FIFO_RECEIPT] = receipt
+        path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
+
+    def verify_response_fifo_storage(self, output):
+        directory = output / "combined/hps"
+        receipt = verify_response_fifo_storage(directory)
+        generation = json.loads((directory / "generation.json").read_text())
+        if generation.get(RESPONSE_FIFO_RECEIPT) != receipt:
+            raise ValueError("pc386 response FIFO generation receipt differs")
+        return receipt
+
     def compile_board(self, spec, output, scanout, hps, display, tool):
         from boards.de25nano.scanout import machine_findings
 
+        self.verify_response_fifo_storage(output)
         directory = output / "combined/hps"
         record = output.parent / "build-inputs.json"
         try:
@@ -118,6 +228,7 @@ class RegisteredBoard:
 
         with quartus_lease("pro", label="DE25 pc386 registered fit"):
             artifact = self.delegate.compile_board(spec, output, scanout, hps, display, tool)
+            self.verify_response_fifo_storage(output)
             basis = load(HERE / "signoff_bases.py", "de25_pc386_signoff_bases")
             drc = (directory / "project/output_files/golden_top.tq.drc.signoff.rpt").read_text()
             proof = load(HERE / "retimed_tension.py", "de25_pc386_retimed_tension")

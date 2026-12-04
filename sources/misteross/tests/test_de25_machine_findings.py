@@ -64,6 +64,40 @@ def sdc_text():
     return '\n'.join({line for basis in TABLE.BASES for line in basis['sdc']}) + '\n'
 
 
+def generated_response_fifos(output):
+    project = output / 'combined/hps/project'
+    files = {
+        'qsys_top/altera_mm_interconnect_fixture/synth/qsys_fixture.v': (
+            'module fixture ();\n'
+            'qsys_top_axi_slave_ni #(\n'
+            '  .WRITE_ACCEPTANCE_CAPABILITY (16),\n'
+            '  .READ_ACCEPTANCE_CAPABILITY (16),\n'
+            '  .USE_MEMORY_BLOCKS (0),\n'
+            '  .SYNC_RESET (1)\n'
+            ') subsys_hps_f2sdram_adapter_axi4_sub_agent ();\n'
+            'endmodule\n'),
+        'peripheral_subsys/peripheral_subsys/altera_mm_interconnect_fixture/synth/peripheral_fixture.v': (
+            'module fixture ();\n'
+            'sc_fifo #(\n'
+            '  .SYMBOLS_PER_BEAT (1),\n'
+            '  .BITS_PER_SYMBOL (274),\n'
+            '  .FIFO_DEPTH (193),\n'
+            '  .USE_PACKETS (1),\n'
+            '  .EMPTY_LATENCY (1),\n'
+            '  .USE_MEMORY_BLOCKS (0),\n'
+            '  .USE_STORE_FORWARD (0),\n'
+            '  .SYNC_RESET (1)\n'
+            ') fes_mem_cdc_s0_agent_rsp_fifo ();\n'
+            'endmodule\n'),
+    }
+    for name, text in files.items():
+        path = project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    generation = output / 'combined/hps/generation.json'
+    generation.write_text(json.dumps({'fixture': True}))
+
+
 class PerRuleCoverageTests(unittest.TestCase):
     def test_several_entries_for_one_rule_cannot_hide_another_rule(self):
         rows = [('CDC-50001', 'High', '90', '0'), ('CDC-50002', 'High', '3', '0'), ('PAS-00001', 'Low', '0', '0')]
@@ -137,6 +171,9 @@ class RegisteredTensionTests(unittest.TestCase):
                 payload.write_bytes(b'fixture payload')
                 return payload
 
+            def generate_fixture(_, generated, *args):
+                generated_response_fifos(generated)
+
             def timing_fixture(*_, **__):
                 mf.review(report_path.read_text(), '', TABLE.BASES)
                 return {'package_timing_admission': not compile_only}
@@ -158,7 +195,8 @@ class RegisteredTensionTests(unittest.TestCase):
                 mock.patch.object(machine, 'spec', return_value=spec),
                 mock.patch.object(spec, 'authenticate_front_end', return_value=mock.Mock(identity='fixture')),
                 mock.patch.object(spec, 'load', side_effect=load_fixture),
-                mock.patch.multiple(spec.board.delegate, capture=mock.Mock(return_value={}), generate=mock.Mock(),
+                mock.patch.multiple(spec.board.delegate, capture=mock.Mock(return_value={}),
+                                    generate=mock.Mock(side_effect=generate_fixture),
                                     prepare=mock.Mock(side_effect=prepare_fixture)),
                 mock.patch.object(spec, 'quartus_lease', return_value=nullcontext()),
                 mock.patch.object(spec.board.delegate, 'compile_board', side_effect=fit_fixture) as fit,
