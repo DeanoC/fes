@@ -296,7 +296,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 	binding.Stream = media.stream
 	if media.stream && (status.CorePackage.CoreID == "mister.megadrive" || status.CorePackage.CoreID == "mister.gameboy" || status.CorePackage.CoreID == "mister.snes" || status.CorePackage.CoreID == "mister.nes" || status.CorePackage.CoreID == "mister.pce" || status.CorePackage.CoreID == "mister.megacd" ||
-		(status.CorePackage.CoreID == "mister.gba" && media.size == protocol.GbaRetailROMBytes)) {
+		(status.CorePackage.CoreID == "mister.gba" && (media.size == protocol.GbaRetailROMBytes || media.size == protocol.GbaFlashROMBytes))) {
 		binding.GameID, binding.BaseMediaID = entry.GameID, entry.MediaID
 	}
 	mediaCtx := ctx

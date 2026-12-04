@@ -4233,7 +4233,8 @@ bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 1..524288 bytes for Master System, 32768..65536 bytes for Game Boy,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
 8192..1048576 bytes for PC Engine HuCards. Game Boy Advance streams accept
-an unbound 32 KiB diagnostic or an 8 MiB library cartridge with SRAM.
+an unbound 32 KiB diagnostic, an 8 MiB library cartridge with SRAM, or an
+8 or 16 MiB library cartridge with 128 KiB Flash and no RTC.
 Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
 the ROM digest and game ID for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown
@@ -5286,7 +5287,23 @@ on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`).
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
+optional `rooms.FolderScanServices` powers `library.folders_state`,
+`library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
+the built-in first-run step 3 room `example.setup-folders` (`setupSteps` step 3
+in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The
+`library.save_folders` write is accepted only from that compiled-in example
+pack, identified by loader-set embedded provenance plus its room ID; a disk
+pack cannot gain that provenance from its ID, source string, or empty revision.
+Folder reads remain shared, and Tenfoot Settings › Games folders saves through
+its own host settings path. The allowlisted `"games_folders"` launcher action
+(`ui/rooms/destination.go`,
+`ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
+(`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
+`on_resume()` on close; Settings › Games folders lists per-family rows (`zx81`,
+`spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing, `X`
+removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
+out on paired kit launchers where `client.paired` is true).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)

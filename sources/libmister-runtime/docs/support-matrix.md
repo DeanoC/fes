@@ -267,7 +267,7 @@ backup RAM save/load on the identified development bundle.
 ### MiSTer Game Boy Advance
 
 The experimental DE10-Nano `mister-gba-v1` profile pins `GBA_20260530.rbf`.
-It stages an unbound 32 KiB diagnostic or a bound 8 MiB SRAM cartridge
-inside the reserved HPS DDR window. Bound cartridges use a 32 KiB save keyed
-by library game and ROM digest. The retail save and reload path requires
-Kit A validation.
+It stages an unbound 32 KiB diagnostic, a bound 8 MiB SRAM cartridge, or a
+bound 8 or 16 MiB cartridge with 128 KiB Flash and no RTC inside the reserved
+HPS DDR window. The save layout and size are checked against the cartridge
+and bound to the library game and ROM digest.

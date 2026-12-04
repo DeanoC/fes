@@ -1276,7 +1276,7 @@ Capabilities NativeHardware::capabilities() const
 					// The streaming ABI advertises its transport minimum.
 					// The cartridge size is enforced when loading the payload.
 					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
-					result.media_stream.max_bytes = gba ? kGbaRetailRomBytes : (pce || megacd) ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
+					result.media_stream.max_bytes = gba ? kGbaFlashRomBytes : (pce || megacd) ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
 						(sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
 					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
 				}
@@ -1499,8 +1499,8 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 	const MediaDataQuery& binding)
 {
 	const bool battery = !binding.game_id.empty();
-	if (!disk_window_ || size != (battery ? kGbaRetailRomBytes : kGbaDiagnosticBytes))
-		return {ErrorCode::invalid_request, "GBA requires an unbound diagnostic or a bound 8 MiB cartridge", "request"};
+	if (!disk_window_ || (battery ? (size != kGbaRetailRomBytes && size != kGbaFlashRomBytes) : size != kGbaDiagnosticBytes))
+		return {ErrorCode::invalid_request, "GBA requires an unbound diagnostic or a bound 8 or 16 MiB cartridge", "request"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	ComputerMediaSnapshot snapshot;
 	auto error = snapshot.Prepare(path, size, size, clock_, deadline);
@@ -1514,6 +1514,9 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 	std::unique_ptr<MediaDataFile> file;
 	MediaDiskRecord record;
 	if (battery) {
+		const auto backup_size = GbaBackupSize(bytes);
+		if (!backup_size) return {ErrorCode::invalid_request, "unsupported GBA save hardware", "request"};
+		const auto layout = backup_size == kGbaFlashBytes ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
 		Sha256 digest;
 		digest.Update(bytes.data(), bytes.size());
 		if (Sha256Hex(digest.Final()) != binding.base_media_id)
@@ -1523,14 +1526,19 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 		if (error.ok()) error = file->Read(&record);
 		if (error.ok()) error = file->CheckWritable();
 		if (!error.ok()) return error;
-		if (record.revision == "absent") record.bytes.assign(kGbaBackupBytes, 0xff);
+		if (record.revision == "absent") {
+			record.layout = layout;
+			record.bytes.assign(backup_size, 0xff);
+		} else if (record.layout != layout || record.bytes.size() != backup_size) {
+			return {ErrorCode::invalid_request, "GBA backup record does not match cartridge save hardware", "media_data"};
+		}
 	}
 
 	// The stock core's FS slot reads the HPS DDR at 0x300c0000.
 	// Revoke the grant to write back the CPU caches before file end.
 	constexpr std::uint32_t rom_offset = 0x000c0000;
 	constexpr std::size_t padding = 4096;
-	static_assert(rom_offset + kGbaRetailRomBytes + padding <= generated::FesApplicationHpsDdrWindowBytes,
+	static_assert(rom_offset + kGbaFlashRomBytes + padding <= generated::FesApplicationHpsDdrWindowBytes,
 		"GBA ROM must fit the reserved DDR window");
 	error = driver->LoadGba(bytes, [&] {
 		return disk_window_->Access(rom_offset, bytes.size() + padding, [&](unsigned char* memory) -> Error {

@@ -153,3 +153,62 @@ python3 scripts/sim_jobs.py remote -- sim-fes-pcxt-dos sim-fes-de25-x87
 
 When all jobs finish, `fes-gcp-burst` powers itself off automatically after
 ~15 minutes of inactivity.
+
+### Quartus run retention
+
+The Quartus wrapper automatically prunes completed directories under
+`/data/projects/fes-quartus/runs` after each host-side run. Defaults keep the
+newest 10 runs plus every run younger than 24 hours; older runs outside that
+retention window are removed. Kept runs are slimmed automatically: the full
+`src/` checkout and intermediate build trees are dropped, while `result.json`,
+logs, Quartus reports (`*.rpt`, `*.summary`) and final bitstreams such as
+`core.rbf` are preserved. Cleanup is best-effort and skips active or
+unverifiable jobs and any time a Quartus lease is held or cannot be checked.
+
+Callers that need build intermediates must pull them promptly after
+`result.json` appears, before host-side cleanup runs. Configure retention in
+the existing `~/.config/fes/quartus-pool.toml` or `/etc/fes/quartus-pool.toml`:
+
+```toml
+[runs]
+keep_last = 10
+max_age_hours = 24
+auto_prune = true
+```
+
+Environment overrides are `FES_QUARTUS_PRUNE_KEEP_LAST`,
+`FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h` or `off`), and
+`FES_QUARTUS_AUTO_PRUNE=0` to opt out. Inspect or manually invoke pruning with
+`python3 scripts/quartus_jobs.py prune --dry-run --json` and
+`python3 scripts/quartus_jobs.py prune --keep-last 10 --max-age 24h --slim`.
+
+## Quartus slot pool
+
+The VM's pool is two Pro slots and three Lite slots. A checkout that does not
+list `fes-gcp-burst` locks `/tmp/fes-quartus-pro-0.lock` instead, which is
+outside those slots. Install the host file (it lives on the disk and survives
+stop/start) and map slot 0 onto slot 1. `/tmp` is empty after boot, so the
+tmpfiles snippet has to recreate that symlink before the next job. The pool
+file format and the Powerboat example are in
+[Quartus hosts](design/quartus-hosts.md).
+
+```bash
+mkdir -p ~/.config/fes
+cat > ~/.config/fes/quartus-pool.toml <<'EOF'
+hostname = "fes-gcp-burst"
+ram_gib = 62
+reserve_gib = 8
+
+[peak_rss_gib]
+pro = 26
+lite = 6
+
+[slots]
+pro = 2
+lite = 3
+EOF
+cd sources/misteross
+python3 scripts/quartus_pool_compat.py install
+sudo python3 scripts/quartus_pool_compat.py install \
+    --write-tmpfiles /etc/tmpfiles.d/fes-quartus-pool.conf
+```

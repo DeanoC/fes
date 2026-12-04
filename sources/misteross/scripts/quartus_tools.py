@@ -253,6 +253,13 @@ def _version_line(quartus_sh: Path, lock: QuartusLock) -> str:
 #
 # Slot counts budget both editions against one host's RAM. Peak resident set
 # sizes are in docs/design/quartus-hosts.md, measured from leased runs.
+#
+# The pool for this machine is the host-owned file ($FES_QUARTUS_POOL_FILE,
+# else ~/.config/fes/quartus-pool.toml, else /etc/fes/quartus-pool.toml).
+# LEASE_POOLS below is only the fallback when that file is absent. A host
+# in neither is refused: nothing may lock a path outside the slot system.
+# FES_QUARTUS_ALLOW_UNLISTED=1 is the explicit one-off opt-in, and it takes
+# the canonical slot 1, which is also slot 1 of the build-host pools.
 # ---------------------------------------------------------------------------
 
 class QuartusLeaseError(RebuildError):
@@ -273,35 +280,290 @@ LICENSED_QUARTUS_SH = {
 }
 EDITION_CLASS = {"lite": "lite", "standard": "lite", "pro": "pro"}
 LEGACY_CHIP = "/tmp/lander-quartus-3090.lock"
+POOL_FILE_ENV = "FES_QUARTUS_POOL_FILE"
+ALLOW_UNLISTED_ENV = "FES_QUARTUS_ALLOW_UNLISTED"
+# Historical default-pool names from checkouts that predate the host file
+# (92bd7e20 locked /tmp/fes-quartus-pro-0.lock). Not a slot. The compat
+# script symlinks this path at the same inode as canonical slot 1.
+LEGACY_UNLISTED_INDEX = 0
+
+
+def _edition(edition: str) -> str:
+    """Edition class. Defined here because the pools are built at import, before ``edition_class``."""
+    try:
+        return EDITION_CLASS[edition]
+    except KeyError:
+        raise QuartusLeaseError(f"unknown Quartus edition {edition!r}") from None
+
+
+def canonical_slot(edition: str, index: int) -> str:
+    """Lock path every checkout uses for this edition's slot ``index``.
+
+    Indexes start at 1, under ``/tmp``, as ``fes-quartus-<edition>-<index>.lock``.
+    Slot 0 is the old default pool and is not a slot of any pool."""
+    edition = _edition(edition)
+    if isinstance(index, bool) or not isinstance(index, int) or index < 1:
+        raise QuartusLeaseError(f"Quartus slot indexes start at 1, not {index!r}")
+    return f"/tmp/fes-quartus-{edition}-{index}.lock"
+
+
+def legacy_unlisted_lock(edition: str) -> str:
+    """The slot-0 path an old checkout locks when the host is not in its table."""
+    return f"/tmp/fes-quartus-{_edition(edition)}-{LEGACY_UNLISTED_INDEX}.lock"
+
+
 # Per host: slot files per edition class, most-preferred first; the legacy
 # Lander lock is always last. chip's Lite and Pro pools share its legacy lock,
 # which Lander takes for both editions, so a Lander job there counts against
 # both. Budgets: chip 23 GB, Powerboat 62 GB shared with Deano's harness.
+# Paths are canonical_slot so the default pool and these pools name one inode.
 LEASE_POOLS = {
     "chip-30x0-ai-dev": {
         "pro": (LEGACY_CHIP,),
-        "lite": ("/tmp/fes-quartus-lite-1.lock", LEGACY_CHIP),
+        "lite": (canonical_slot("lite", 1), LEGACY_CHIP),
     },
     "powerboat": {
-        "pro": ("/tmp/fes-quartus-pro-1.lock", "/tmp/lander-quartus-powerboat-pro.lock"),
-        "lite": ("/tmp/fes-quartus-lite-1.lock", "/tmp/fes-quartus-lite-2.lock",
+        "pro": (canonical_slot("pro", 1), "/tmp/lander-quartus-powerboat-pro.lock"),
+        "lite": (canonical_slot("lite", 1), canonical_slot("lite", 2),
                  "/tmp/lander-quartus-lite.lock"),
     },
     # On-demand GCE c3d-standard-16 burst host (64 GB / ~62 GiB usable RAM).
     "fes-gcp-burst": {
-        "pro": ("/tmp/fes-quartus-pro-1.lock", "/tmp/fes-quartus-pro-2.lock"),
-        "lite": ("/tmp/fes-quartus-lite-1.lock", "/tmp/fes-quartus-lite-2.lock",
-                 "/tmp/fes-quartus-lite-3.lock"),
+        "pro": (canonical_slot("pro", 1), canonical_slot("pro", 2)),
+        "lite": (canonical_slot("lite", 1), canonical_slot("lite", 2), canonical_slot("lite", 3)),
     },
 }
-# Any other host (a workstation, CI) gets one slot per edition class.
-DEFAULT_POOL = {"pro": ("/tmp/fes-quartus-pro-0.lock",), "lite": ("/tmp/fes-quartus-lite-0.lock",)}
-# Measured peak resident set sizes (GiB, rounded up) of one job of each edition
-# class, and each host's RAM with what it keeps back for everything else; see
-# docs/design/quartus-hosts.md. tests/test_quartus_lease.py checks that every
-# pool fits.
+# The in-repo object. A process that assigns LEASE_POOLS (the lease tests and
+# embedded runners, which point slots at private files) is opting into its own
+# DEFAULT_POOL and does not read the host file. Production keeps this object.
+_BUILTIN_LEASE_POOLS = LEASE_POOLS
+# Opt-in pool for a machine that is not a build host. Slot 1, not slot 0, so
+# it is the same file as the first slot of every canonical build-host pool.
+DEFAULT_POOL = {"pro": (canonical_slot("pro", 1),), "lite": (canonical_slot("lite", 1),)}
+# Fallback peaks in GiB. Build hosts with larger measured jobs set them in
+# HOST_PEAK_RSS_GIB or their host pool file; an unlisted opt-in keeps this
+# conservative generic reservation.
 PEAK_RSS_GIB = {"pro": 9, "lite": 6}
+HOST_PEAK_RSS_GIB = {
+    "chip-30x0-ai-dev": {"pro": 9, "lite": 6},
+    "powerboat": {"pro": 26, "lite": 6},
+    "fes-gcp-burst": {"pro": 26, "lite": 6},
+}
+# Each host's RAM and what it keeps back for everything else. See
+# docs/design/quartus-hosts.md. tests/test_quartus_lease.py checks the pools.
 HOST_RAM_GIB = {"chip-30x0-ai-dev": (23, 8), "powerboat": (62, 24), "fes-gcp-burst": (62, 8)}
+
+
+@dataclass(frozen=True)
+class QuartusPool:
+    """One host's slots, per-edition resident peaks, and RAM budget."""
+
+    slots: dict[str, tuple[str, ...]]
+    peaks: dict[str, int]
+    ram_gib: int | None = None
+    reserve_gib: int | None = None
+    hostname: str | None = None
+    source: str = ""
+
+
+def pool_file_candidates() -> tuple[Path, ...]:
+    """Host pool files, first match wins.
+
+    ``FES_QUARTUS_POOL_FILE`` when set is the only candidate and must exist.
+    Otherwise ``~/.config/fes/quartus-pool.toml``, then ``/etc/fes/quartus-pool.toml``.
+    """
+    explicit = os.environ.get(POOL_FILE_ENV, "").strip()
+    if explicit:
+        return (Path(explicit).expanduser(),)
+    return (Path.home() / ".config" / "fes" / "quartus-pool.toml",
+            Path("/etc/fes/quartus-pool.toml"))
+
+
+def _gib(value: object, label: str, source: Path, *, allow_zero: bool = False) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise QuartusLeaseError(f"{source} {label} must be an integer number of GiB")
+    if value < 0 or (value == 0 and not allow_zero):
+        raise QuartusLeaseError(f"{source} {label} must be a positive number of GiB")
+    return value
+
+
+def _parse_slots(value: object, edition: str, source: Path) -> tuple[str, ...]:
+    """A slot count (canonical paths 1..N) or an explicit list of absolute paths."""
+    if isinstance(value, bool):
+        raise QuartusLeaseError(f"{source} slots.{edition} must be a count or a list of paths")
+    if isinstance(value, int):
+        if value < 1 or value > 16:
+            raise QuartusLeaseError(f"{source} slots.{edition} count must be from 1 to 16")
+        return tuple(canonical_slot(edition, index) for index in range(1, value + 1))
+    if not isinstance(value, list) or not value:
+        raise QuartusLeaseError(
+            f"{source} slots.{edition} must be a positive count or a non-empty list of absolute paths")
+    paths: list[str] = []
+    legacy = legacy_unlisted_lock(edition)
+    for item in value:
+        if not isinstance(item, str) or not item.startswith("/") or any(ch.isspace() for ch in item):
+            raise QuartusLeaseError(f"{source} slots.{edition} entries must be absolute paths")
+        if item == legacy:
+            raise QuartusLeaseError(
+                f"{source} slots.{edition} lists historical slot 0 ({legacy}). "
+                f"Use canonical slots from 1; quartus_pool_compat.py maps slot 0 onto slot 1")
+        paths.append(item)
+    if len(set(paths)) != len(paths):
+        raise QuartusLeaseError(f"{source} slots.{edition} lists a path twice")
+    return tuple(paths)
+
+
+def parse_host_pool(path: Path) -> QuartusPool:
+    """Parse one host's pool file.
+
+    The file describes the machine it is installed on (see
+    docs/design/quartus-hosts.md). ``hostname``, when set, must be this
+    machine. ``[slots]`` is a count or a list of lock paths per edition.
+    ``[peak_rss_gib]`` is the resident peak admit() reserves. ``ram_gib``
+    minus ``reserve_gib`` must fit one job, and one edition's slots at that
+    peak must fit in ``ram_gib``.
+    """
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise QuartusLeaseError(f"cannot read Quartus pool file {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise QuartusLeaseError(f"{path} must be a TOML table")
+    hostname = data.get("hostname")
+    if hostname is not None and (not isinstance(hostname, str) or not hostname
+                                 or any(ch.isspace() for ch in hostname)):
+        raise QuartusLeaseError(f"{path} hostname must be a hostname without spaces")
+    ram = _gib(data.get("ram_gib"), "ram_gib", path)
+    reserve = _gib(data.get("reserve_gib"), "reserve_gib", path, allow_zero=True)
+    if reserve >= ram:
+        raise QuartusLeaseError(f"{path} reserve_gib must be less than ram_gib")
+    peaks_table = data.get("peak_rss_gib")
+    if not isinstance(peaks_table, dict):
+        raise QuartusLeaseError(f"{path} must set [peak_rss_gib] with integer pro and lite")
+    peaks = {edition: _gib(peaks_table.get(edition), f"peak_rss_gib.{edition}", path)
+             for edition in ("pro", "lite")}
+    budget = ram - reserve
+    for edition, peak in peaks.items():
+        if peak > budget:
+            raise QuartusLeaseError(
+                f"{path} peak_rss_gib.{edition} is {peak} GiB, which does not fit in "
+                f"ram_gib {ram} minus reserve_gib {reserve}")
+    slots_table = data.get("slots")
+    if not isinstance(slots_table, dict):
+        raise QuartusLeaseError(f"{path} must set [slots] for pro and lite")
+    slots = {edition: _parse_slots(slots_table.get(edition), edition, path) for edition in ("pro", "lite")}
+    for edition, paths in slots.items():
+        if peaks[edition] * len(paths) > ram:
+            raise QuartusLeaseError(
+                f"{path} {edition} slots ({len(paths)} × {peaks[edition]} GiB) exceed ram_gib {ram}")
+    return QuartusPool(slots=slots, peaks=peaks, ram_gib=ram, reserve_gib=reserve,
+                       hostname=hostname, source=str(path))
+
+
+def read_host_pool() -> QuartusPool | None:
+    """The first host pool file that exists, or None when unconfigured.
+
+    A set ``FES_QUARTUS_POOL_FILE`` that is missing is an error: the operator
+    named a file and this process will not silently use another pool.
+    """
+    explicit = bool(os.environ.get(POOL_FILE_ENV, "").strip())
+    candidates = pool_file_candidates()
+    if explicit:
+        path = candidates[0]
+        if not path.is_file():
+            raise QuartusLeaseError(f"{POOL_FILE_ENV}={path} is not a Quartus pool file")
+        return parse_host_pool(path)
+    for path in candidates:
+        if path.is_file():
+            return parse_host_pool(path)
+    return None
+
+
+def _allow_unlisted() -> bool:
+    return os.environ.get(ALLOW_UNLISTED_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _pool_table_replaced() -> bool:
+    """True when this process assigned ``LEASE_POOLS``.
+
+    Unit tests and embedded runners replace the in-repo table with private
+    slot files. That replacement skips the host file. An unknown host then
+    uses their ``DEFAULT_POOL``. A process that still has the in-repo table
+    never does that silently.
+    """
+    return LEASE_POOLS is not _BUILTIN_LEASE_POOLS
+
+
+def _copy_slots(raw: dict) -> dict[str, tuple[str, ...]]:
+    try:
+        return {edition: tuple(raw[edition]) for edition in ("pro", "lite")}
+    except KeyError as error:
+        raise QuartusLeaseError(f"Quartus pool is missing edition {error}") from None
+
+
+def _file_for_local_host() -> QuartusPool | None:
+    """The host file when it describes this machine.
+
+    A replaced ``LEASE_POOLS`` skips it. A file whose ``hostname`` is some
+    other machine is an error, not a reason to ignore the file.
+    """
+    if _pool_table_replaced():
+        return None
+    loaded = read_host_pool()
+    if loaded is None or loaded.hostname is None:
+        return loaded
+    local = socket.gethostname()
+    if loaded.hostname != local:
+        raise QuartusLeaseError(
+            f"Quartus pool file {loaded.source} is for host {loaded.hostname!r}, "
+            f"but this machine is {local!r}")
+    return loaded
+
+
+def _peaks_for(host: str, loaded: QuartusPool | None) -> dict[str, int]:
+    if loaded is not None and host == socket.gethostname():
+        return dict(loaded.peaks)
+    found = HOST_PEAK_RSS_GIB.get(host)
+    if found is not None:
+        return dict(found)
+    return dict(PEAK_RSS_GIB)
+
+
+def _unlisted_message(host: str) -> str:
+    return (
+        f"no Quartus lease pool for host {host!r}. This process will not take a lock "
+        f"outside the slot system. Install a pool file ({POOL_FILE_ENV}, "
+        f"~/.config/fes/quartus-pool.toml, or /etc/fes/quartus-pool.toml; see "
+        f"docs/design/quartus-hosts.md) or add the host to LEASE_POOLS. For a one-off "
+        f"on a machine that is not a build host, set {ALLOW_UNLISTED_ENV}=1 to take "
+        f"the single canonical slot {DEFAULT_POOL['pro'][0]} / {DEFAULT_POOL['lite'][0]}.")
+
+
+def resolve_pool(host: str | None = None) -> QuartusPool:
+    """The pool ``host`` must use. The local host file wins over ``LEASE_POOLS``."""
+    host = host or socket.gethostname()
+    if _pool_table_replaced():
+        raw = LEASE_POOLS[host] if host in LEASE_POOLS else DEFAULT_POOL
+        return QuartusPool(slots=_copy_slots(raw), peaks=_peaks_for(host, None), source="replaced")
+    loaded = _file_for_local_host()
+    if loaded is not None and host == socket.gethostname():
+        return loaded
+    if host in LEASE_POOLS:
+        ram, reserve = HOST_RAM_GIB[host]
+        return QuartusPool(slots=_copy_slots(LEASE_POOLS[host]), peaks=_peaks_for(host, None),
+                           ram_gib=ram, reserve_gib=reserve, hostname=host, source=f"table:{host}")
+    if _allow_unlisted():
+        return QuartusPool(slots=_copy_slots(DEFAULT_POOL), peaks=dict(PEAK_RSS_GIB), source="unlisted")
+    raise QuartusLeaseError(_unlisted_message(host))
+
+
+def peak_rss_gib(edition: str, host: str | None = None) -> int:
+    """GiB admit() reserves for one job of ``edition`` on ``host``.
+
+    The local host file's ``[peak_rss_gib]`` wins. Otherwise the measured
+    per-host table, otherwise ``PEAK_RSS_GIB`` (the DE25 Pro peak)."""
+    host = host or socket.gethostname()
+    return _peaks_for(host, _file_for_local_host())[edition_class(edition)]
 # Leased programs. quartus_pfg, quartus_cpf and quartus_pgm convert or program
 # an existing bitstream in seconds and a few hundred MB; they take no slot.
 UNKNOWN_EDITION = "unknown"
@@ -332,16 +594,15 @@ def _thread_held() -> dict[str, tuple[str, object]]:
 
 
 def edition_class(edition: str) -> str:
-    try:
-        return EDITION_CLASS[edition]
-    except KeyError:
-        raise QuartusLeaseError(f"unknown Quartus edition {edition!r}") from None
+    return _edition(edition)
 
 
 def lease_pool(edition: str, host: str | None = None) -> tuple[str, ...]:
-    """The slot files of host's pool for edition, most-preferred first."""
-    host = host or socket.gethostname()
-    return LEASE_POOLS.get(host, DEFAULT_POOL)[edition_class(edition)]
+    """The slot files of host's pool for edition, most-preferred first.
+
+    The host file wins for this machine. ``LEASE_POOLS`` is the fallback.
+    A host in neither fails closed unless ``FES_QUARTUS_ALLOW_UNLISTED`` is set."""
+    return resolve_pool(host).slots[edition_class(edition)]
 
 
 def _ancestors() -> set[int]:
@@ -431,6 +692,45 @@ def held_quartus_lease(edition: str) -> str | None:
     return _outer_slot(edition)
 
 
+def quartus_lease_fd(edition: str) -> int:
+    """File descriptor for the held slot, suitable for inheritance by a job.
+
+    A run wrapper must pass this descriptor to its child so a killed wrapper
+    cannot release the slot while the child is still using Quartus.
+    """
+    cls = edition_class(edition)
+    held = _thread_held().get(cls) or _process_held.get(cls)
+    if held is None:
+        raise QuartusLeaseError(f"cannot pass {cls} Quartus lease: this process holds no slot")
+    path, stream = held
+    if stream is not None:
+        return stream.fileno()
+
+    key = _file_key(path)
+    if key is None:
+        raise QuartusLeaseError(f"cannot pass {cls} Quartus lease: slot {path} is missing")
+    with _descriptor_lock:
+        try:
+            descriptors = os.listdir("/proc/self/fd")
+        except OSError as error:
+            raise QuartusLeaseError(f"cannot inspect inherited {cls} Quartus lease: {error}") from error
+        for name in descriptors:
+            try:
+                descriptor = int(name)
+                if descriptor in _own_descriptors or not os.get_inheritable(descriptor):
+                    continue
+                if _file_key(f"/proc/self/fd/{name}") != key:
+                    continue
+                # This succeeds without changing the lock when the descriptor
+                # is the inherited open-file description that owns the lease.
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return descriptor
+            except (OSError, ValueError):
+                continue
+    raise QuartusLeaseError(
+        f"cannot pass {cls} Quartus lease for {path}: the ancestor holds the slot but did not pass its descriptor")
+
+
 def _outer_slot(edition: str) -> str | None:
     """A slot of edition's pool held through an inherited descriptor or by an
     ancestor process, or None."""
@@ -445,6 +745,47 @@ def _outer_slot(edition: str) -> str | None:
     return None
 
 
+def _names_inode(path: str, stream) -> bool:
+    """Whether path still resolves to the inode stream has open."""
+    try:
+        named = os.stat(path)
+    except OSError:
+        return False
+    opened = os.fstat(stream.fileno())
+    return (named.st_dev, named.st_ino) == (opened.st_dev, opened.st_ino)
+
+
+def _lock_slot(opened: list, index: int, path: str) -> bool:
+    """Lock the inode that slot path names now, through opened[index].
+
+    open(2) can resolve the path just before the file there is replaced or
+    removed (a /tmp cleaner, an rm, a symlink pointed elsewhere). The flock
+    then lands on an inode no pathname leads to, and a job holding it would
+    run beside the slot's real holder. No /proc scan can see an open(2)
+    that is still in flight, so the lock taker checks after flock instead:
+    when the descriptor no longer names the path's inode, it drops that
+    lock, reopens the path, and tries once more. A second change in the
+    same round counts as busy; the next round tries again."""
+    for _ in range(2):
+        stream = opened[index]
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        if _names_inode(path, stream):
+            return True
+        fcntl.flock(stream, fcntl.LOCK_UN)
+        with _descriptor_lock:
+            # Open before closing, both under the lock, so another thread's
+            # inherited-slot scan never sees an unmarked descriptor of ours.
+            fresh = open(path, "a")
+            _own_descriptors.add(fresh.fileno())
+            _own_descriptors.discard(stream.fileno())
+            stream.close()
+            opened[index] = fresh
+    return False
+
+
 def _take(edition: str, label: str, claim=None, deadline: float | None = None) -> tuple[str, object | None]:
     """Wait for a free slot of edition's pool. claim, when given, is tried on
     every round as well: it takes the ancestor's slot once no other thread of
@@ -457,12 +798,10 @@ def _take(edition: str, label: str, claim=None, deadline: float | None = None) -
     try:
         notice = time.monotonic() - LEASE_NOTICE_SECONDS
         while chosen is None:
-            for path, stream in zip(pool, opened):
-                try:
-                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
+            for index, path in enumerate(pool):
+                if not _lock_slot(opened, index, path):
                     continue
-                chosen = (path, stream)
+                chosen = (path, opened[index])
                 break
             else:
                 if claim is not None:
