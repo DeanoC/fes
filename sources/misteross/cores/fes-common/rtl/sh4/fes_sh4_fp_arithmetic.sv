@@ -41,6 +41,7 @@ module fes_sh4_fp_arithmetic (
     localparam logic [3:0] ZERO = 0, NORMAL = 1, SUBNORMAL = 2,
                            INFINITY = 3, QUIET_NAN = 4, SIGNALING_NAN = 5;
     logic [31:0] integer_source;
+    logic integer_zero;
     logic input_wide, result_wide;
     logic [10:0] input_max_exponent;
     logic [31:0] integer_magnitude, integer_truncated;
@@ -67,6 +68,7 @@ module fes_sh4_fp_arithmetic (
     logic normalize_more;
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
+    logic [55:0] norm_shifted;
     logic [55:0] aligned_sig;
     logic [55:3] direct_round_sig, round_sig;
     logic [55:0] overflow_sum_sig, product_or_digit_sig;
@@ -219,6 +221,12 @@ module fes_sh4_fp_arithmetic (
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
 
+    // The leading count is at most eight. The clamped subtraction can
+    // also produce 15 for exponent zero. Split those two fixed shifts
+    // from the low barrel so the unused shifts 9..14 cannot lengthen it.
+    assign norm_shifted = !normalize_shift[3] ? norm_sig << normalize_shift[2:0] :
+                          normalize_shift[0] ? {norm_sig[40:0], 15'b0} : {norm_sig[47:0], 8'b0};
+
     function automatic round_hint_t rounding_hint(
         input logic wide_guard, wide_sticky, wide_low,
         input logic narrow_guard, narrow_sticky, narrow_low
@@ -262,16 +270,28 @@ module fes_sh4_fp_arithmetic (
 
     // A bit toggles only when rounding increments and all lower bits
     // are ones. Reduce each source's lower groups before the source mux.
-    // The local lane reduction still shares the selected mantissa, but
-    // neither source selection nor sticky intent drives the long prefix.
+    // The normal source captures its prefix on the existing normalize
+    // edge. Fixed slices keep reduction out of both the barrel and the
+    // later source mux. Each local lane still uses the selected mantissa.
     for (genvar group = 0; group < 6; ++group) begin : round_wide_group
         logic lower_groups_full;
         if (group == 0) begin : first
             assign lower_groups_full = 1'b1;
         end else begin : later
+            logic [3:0] normal_prefix_at_shift;
+            logic normal_prefix;
+            for (genvar shift = 0; shift < 4; ++shift) begin : wide_prefix
+                assign normal_prefix_at_shift[shift] = &norm_sig[group*9+2-shift:3-shift];
+            end
+            always_ff @(posedge clk) begin
+                if (state == NORMALIZE)
+                    normal_prefix <= normal_prefix_at_shift[0];
+                else if (state == NORMALIZE_SHIFT)
+                    normal_prefix <= normalize_shift < 4 && normal_prefix_at_shift[normalize_shift[1:0]];
+            end
             assign lower_groups_full = aligned_round ? (&aligned_sig[group*9+2:3]) :
                                        direct_round ? (&direct_round_sig[group*9+2:3]) :
-                                                      (&norm_sig[group*9+2:3]);
+                                                      normal_prefix;
         end
         for (genvar lane = 0; lane < 9; ++lane) begin : bits
             logic lower_lanes_full;
@@ -289,9 +309,22 @@ module fes_sh4_fp_arithmetic (
         if (group == 0) begin : first
             assign lower_groups_full = 1'b1;
         end else begin : later
+            logic [7:0] normal_prefix_at_shift;
+            logic normal_prefix;
+            for (genvar shift = 0; shift < 8; ++shift) begin : narrow_prefix
+                assign normal_prefix_at_shift[shift] = &norm_sig[group*5+31-shift:32-shift];
+            end
+            always_ff @(posedge clk) begin
+                if (state == NORMALIZE)
+                    normal_prefix <= normal_prefix_at_shift[0];
+                else if (state == NORMALIZE_SHIFT)
+                    normal_prefix <= !normalize_shift[3] ? normal_prefix_at_shift[normalize_shift[2:0]] :
+                                     normalize_shift[0] ? (&norm_sig[group*5+16:17]) :
+                                                          (&norm_sig[group*5+23:24]);
+            end
             assign lower_groups_full = aligned_round ? (&aligned_sig[group*5+31:32]) :
                                        direct_round ? (&direct_round_sig[group*5+31:32]) :
-                                                      (&norm_sig[group*5+31:32]);
+                                                      normal_prefix;
         end
         for (genvar lane = 0; lane < 5; ++lane) begin : bits
             logic lower_lanes_full;
@@ -373,6 +406,7 @@ module fes_sh4_fp_arithmetic (
                 state <= CLASSIFY;
             end
             CLASSIFY: begin
+                integer_zero <= integer_source == 0;
                 single_exponent <= $signed({2'b0, a_exponent}) - 13'sd896;
                 a_class <= classify(a_exponent, input_max_exponent, a_sig[51:0]);
                 b_class <= classify(b_exponent, input_max_exponent, b_sig[51:0]);
@@ -546,7 +580,7 @@ module fes_sh4_fp_arithmetic (
                         end
                     end
                     FROM_INT: begin
-                        if (integer_magnitude == 0)
+                        if (integer_zero)
                             value <= 0;
                         else begin
                             negative <= integer_source[31];
@@ -747,7 +781,7 @@ module fes_sh4_fp_arithmetic (
                 end
             end
             NORMALIZE_SHIFT: begin
-                norm_sig <= norm_sig << normalize_shift;
+                norm_sig <= norm_shifted;
                 exp_result <= exp_result - {7'b0, normalize_shift};
                 state <= normalize_more ? NORMALIZE : ROUND;
             end
