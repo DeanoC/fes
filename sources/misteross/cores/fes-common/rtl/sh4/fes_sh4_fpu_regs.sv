@@ -17,7 +17,8 @@ module fes_sh4_fpu_regs (
     input  logic        change_size,
     input  logic        update_exceptions,
     input  logic [5:0]  causes,
-    input  logic [31:0] system_value,
+    input  logic [31:0] fpul_value,
+    input  logic [21:0] fpscr_value,
     output logic [31:0] fpul,
     output logic [31:0] fpscr
 );
@@ -42,9 +43,9 @@ module fes_sh4_fpu_regs (
                     fr_odd[write_index] <= write_value[31:0];
             end
             if (write_fpul)
-                fpul <= system_value;
+                fpul <= fpul_value;
             if (write_fpscr)
-                fpscr <= system_value & 32'h003f_ffff;
+                fpscr <= {10'b0, fpscr_value};
             else begin
                 if (change_bank)
                     fpscr[21] <= !fpscr[21];

@@ -89,7 +89,7 @@ module fes_sh4 #(
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
     logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
     logic [63:0] fp_read_value, fp_source, fp_result;
-    logic [31:0] fp_system_value, fp_addend;
+    logic [31:0] fp_control_load_value, fp_system_value, fp_addend;
     logic [63:0] fp_lhs, fp_arith_value, fp_trig_value;
     logic fp_arith_done, fp_normal_operands, fp_trig_done;
     logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes, fp_vector_causes;
@@ -913,7 +913,11 @@ module fes_sh4 #(
                            (fp_system && ir[7:4] == 4'h5 && ((op == LDS) || (op == LOAD && sys_load))));
     assign fp_write_fpscr = in_stage(stage, COMMIT) && fp_system && ir[7:4] == 4'h6 &&
                             ((op == LDS) || (op == LOAD && sys_load));
-    assign fp_system_value = fp_to_fpul ? fp_result[31:0] : op == FLOAT_OP ? fp_source[31:0] : op == LDS ? a : wb_value;
+    // LDS and LDS.L supply FPSCR directly. Conversion, FSTS/FLDS and
+    // integer ALU/MOVA writeback do not supply a live FPSCR value.
+    assign fp_control_load_value = op == LDS ? a : wb_common_value;
+    assign fp_system_value = fp_to_fpul ? fp_result[31:0] :
+                             op == FLOAT_OP ? fp_source[31:0] : fp_control_load_value;
 
     fes_sh4_fpu_regs fpu_regs (
         .clk, .reset(core_reset), .read_number(fp_read_number), .read_pair(in_stage(stage, DECODE) ? dec_fp_pair : fp_pair), .read_value(fp_read_value),
@@ -923,7 +927,7 @@ module fes_sh4 #(
         .change_bank(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hfbfd),
         .change_size(in_stage(stage, COMMIT) && op == FLOAT_OP && ir == 16'hf3fd),
         .update_exceptions(in_stage(stage, FP_RETIRE)), .causes(fp_retire_causes),
-        .system_value(fp_system_value), .fpul, .fpscr
+        .fpul_value(fp_system_value), .fpscr_value(fp_control_load_value[21:0]), .fpul, .fpscr
     );
 
     fes_sh4_fp_arithmetic fp_arithmetic (
