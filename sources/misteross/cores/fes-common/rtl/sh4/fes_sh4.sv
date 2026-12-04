@@ -51,6 +51,10 @@ module fes_sh4 #(
         logic [6:0] control_select;
         logic [8:0] literal;
     } direct_b_decode_t;
+    typedef struct packed {
+        logic from_r0, fp_predecrement;
+        logic [12:0] literal;
+    } direct_offset_decode_t;
     localparam logic [3:0] ILLEGAL = 4'd1, SLOT_ILLEGAL = 4'd2,
                            FETCH_ALIGN = 4'd3, DATA_ALIGN = 4'd4, TLB_MISS = 4'd5, TLB_MULTIPLE = 4'd6,
                            TLB_PROTECT = 4'd7, TLB_INITIAL_WRITE = 4'd8,
@@ -112,6 +116,7 @@ module fes_sh4 #(
     logic dec_control_transfer, control_transfer, dec_control_write, control_write, control_from_register, writes_sr, load_gpr;
     logic [31:0] control_write_value;
     direct_b_decode_t direct_b_decode;
+    direct_offset_decode_t direct_offset_decode;
     logic [63:0] product, mac_result;
     logic mac_second, mac_word, mac_addr_capture, mac_same_register;
     logic [31:0] mac_second_addr;
@@ -147,7 +152,7 @@ module fes_sh4 #(
     op_t decoded, fp_opcode_tail, fp_decoded, op;
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
-    logic [31:0] dec_b, dec_offset, a, b, offset;
+    logic [31:0] dec_b, a, b, offset;
     logic [31:0] direct_b, direct_offset, decode_direct_offset, system_store_value;
     logic [7:0] offset_upper_with_carry;
     logic [4:0] decode_stride, base_update_delta;
@@ -424,6 +429,35 @@ module fes_sh4 #(
         return result;
     endfunction
 
+    // Resolve fixed displacements and width-dependent integer predecrements
+    // beside IR. R0 and FPSCR still supply their current values at DECODE.
+    function automatic direct_offset_decode_t decode_offset(input logic [15:0] opcode);
+        direct_offset_decode_t result;
+        result = '0;
+        casez (opcode)
+            16'ha???, 16'hb???: result.literal = {opcode[11:0], 1'b0};
+            16'h89??, 16'h8b??, 16'h8d??, 16'h8f??: result.literal = {{4{opcode[7]}}, opcode[7:0], 1'b0};
+            16'h0??4, 16'h0??5, 16'h0??6, 16'h0??c, 16'h0??d, 16'h0??e,
+            16'hcc??, 16'hcd??, 16'hce??, 16'hcf??, 16'hf??6, 16'hf??7: result.from_r0 = 1'b1;
+            16'hc0??, 16'hc1??, 16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??:
+                result.literal = {5'b0, opcode[7:0]} << opcode[9:8];
+            16'h1???, 16'h5???: result.literal = {7'b0, opcode[3:0], 2'b00};
+            16'h80??, 16'h81??, 16'h84??, 16'h85??:
+                result.literal = opcode[8] ? {8'b0, opcode[3:0], 1'b0} : {9'b0, opcode[3:0]};
+            16'h9???: result.literal = {4'b0, opcode[7:0], 1'b0};
+            16'hd???, 16'hc7??: result.literal = {3'b0, opcode[7:0], 2'b00};
+            16'h4?03, 16'h4?13, 16'h4?23, 16'h4?33, 16'h4?43, 16'h4?32, 16'h4?f2,
+            16'b0100_????_1???_0011, 16'h4?02, 16'h4?12, 16'h4?22, 16'h4?52, 16'h4?62:
+                result.literal = -13'd4;
+            16'h2??4: result.literal = -13'd1;
+            16'h2??5: result.literal = -13'd2;
+            16'h2??6: result.literal = -13'd4;
+            16'hf??b: result.fp_predecrement = 1'b1;
+            default: ;
+        endcase
+        return result;
+    endfunction
+
     assign dec_control_reg = decode_control_reg({ir[15:12], ir[7:0]});
     // Decode the direct source beside the instruction word. Dynamic values
     // still come from the architectural registers on the DECODE edge.
@@ -450,7 +484,6 @@ module fes_sh4 #(
         dec_post = 1'b0;
         dec_pc_relative = 1'b0;
         dec_system_store = 1'b0;
-        dec_offset = 32'b0;
 
         casez (ir)
             16'h0009: decoded = NOP;
@@ -512,15 +545,11 @@ module fes_sh4 #(
                 dec_fp_mem = 1'b1;
                 dec_size = fpscr[20] ? QUADWORD : LONGWORD;
                 dec_post = ir[3:0] == 4'h9;
-                if (ir[3:0] == 4'h6)
-                    dec_offset = r0_active;
             end
             16'hf??7, 16'hf??a, 16'hf??b: begin
                 dec_fp_mem = 1'b1;
                 dec_size = fpscr[20] ? QUADWORD : LONGWORD;
                 dec_pre = ir[3:0] == 4'hb;
-                if (ir[3:0] == 4'h7)
-                    dec_offset = r0_active;
             end
             16'he???, 16'h7???: begin
                 decoded = ir[15] ? MOV : ADD;
@@ -553,7 +582,6 @@ module fes_sh4 #(
             16'h0?03: decoded = BSRF;
             16'ha???, 16'hb???: begin
                 decoded = ir[12] ? BSR : BR;
-                dec_offset = {{19{ir[11]}}, ir[11:0], 1'b0};
             end
             16'h89??, 16'h8b??, 16'h8d??, 16'h8f??: begin
                 case (ir[11:8])
@@ -562,7 +590,6 @@ module fes_sh4 #(
                     4'hd: decoded = BTS;
                     default: decoded = BFS;
                 endcase
-                dec_offset = {{23{ir[7]}}, ir[7:0], 1'b0};
             end
 
             16'h6??0, 16'h6??1, 16'h6??2, 16'h6??4, 16'h6??5, 16'h6??6: begin
@@ -578,7 +605,6 @@ module fes_sh4 #(
             16'h0??4, 16'h0??5, 16'h0??6, 16'h0??c, 16'h0??d, 16'h0??e: begin
                 decoded = ir[3] ? LOAD : STORE;
                 dec_size = size_t'(ir[1:0]);
-                dec_offset = r0_active;
             end
             16'h0?83: decoded = PREF;
             16'h0?93: decoded = OCBI;
@@ -591,17 +617,14 @@ module fes_sh4 #(
             16'h4?1b: decoded = TAS;
             16'hcc??, 16'hcd??, 16'hce??, 16'hcf??: begin
                 decoded = MEMORY_BYTE;
-                dec_offset = r0_active;
             end
             16'hc0??, 16'hc1??, 16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??: begin
                 decoded = ir[10] ? LOAD : STORE;
                 dec_size = size_t'(ir[9:8]);
-                dec_offset = {24'b0, ir[7:0]} << dec_size;
             end
             16'h1???, 16'h5???: begin
                 decoded = ir[14] ? LOAD : STORE;
                 dec_size = LONGWORD;
-                dec_offset = {26'b0, ir[3:0], 2'b00};
             end
             default: ;
         endcase
@@ -611,13 +634,11 @@ module fes_sh4 #(
             16'h80??, 16'h81??, 16'h84??, 16'h85??: begin
                 decoded = ir[10] ? LOAD : STORE;
                 dec_size = ir[8] ? WORD : BYTE;
-                dec_offset = ir[8] ? {27'b0, ir[3:0], 1'b0} : {28'b0, ir[3:0]};
             end
             16'h9???, 16'hd???, 16'hc7??: begin
                 decoded = ir[15:12] == 4'hc ? MOVA : LOAD;
                 dec_size = ir[15:12] == 4'h9 ? WORD : LONGWORD;
                 dec_pc_relative = 1'b1;
-                dec_offset = dec_size == WORD ? {23'b0, ir[7:0], 1'b0} : {22'b0, ir[7:0], 2'b00};
             end
             default: ;
         endcase
@@ -636,15 +657,16 @@ module fes_sh4 #(
     // EXECUTE only. The dynamic offset of BRAF/BSRF is not a memory offset.
     // Subtracting the access width for predecrement cannot change alignment.
     assign decode_align_mask = (3'b001 << dec_size) - 3'd1;
-    assign decode_align_base = -(dec_pre && !dec_pc_relative ? 3'b000 : dec_offset[2:0]) & decode_align_mask;
+    assign decode_align_base = -decode_direct_offset[2:0] & decode_align_mask;
     assign decode_pc_base = dec_size == WORD ? {~pc[2], pc[1:0]} : {~pc[2], 2'b00};
     assign aligned = align_register ? (gpr_read_data[0][2:0] & align_mask) == align_base : align_nonregister;
 
-    // Predecrement is a negative displacement. Resolve it before the
-    // register read so that address generation uses a single GPR adder.
-    // The base update uses the same signed width on its own result edge.
+    // A predecrement offset is a whole access width, so it leaves the
+    // alignment equation above unchanged modulo that width.
     assign decode_stride = 5'b00001 << dec_size;
-    assign decode_direct_offset = dec_pre && !dec_pc_relative ? 32'd0 - {27'b0, decode_stride} : dec_offset;
+    assign decode_direct_offset = direct_offset_decode.from_r0 ? r0_active :
+                                  direct_offset_decode.fp_predecrement ? (fpscr[20] ? -32'd8 : -32'd4) :
+                                  {{19{direct_offset_decode.literal[12]}}, direct_offset_decode.literal};
 
     function automatic operand_region_t classify_operand_region(input logic [7:2] page);
         operand_region_t region_bits;
@@ -1582,6 +1604,7 @@ module fes_sh4 #(
                 default: b_from_other_bank <= 1'b0;
             endcase
             direct_b_decode <= decode_direct_b(fetch_instruction);
+            direct_offset_decode <= decode_offset(fetch_instruction);
             fp_opcode_tail <= decode_fp_tail(fetch_instruction[11:0]);
             fp_decode_register <= fetch_instruction[3:0] == 4'hd ?
                                   fetch_instruction[11:8] : fetch_instruction[7:4];
