@@ -137,6 +137,7 @@ struct video_view {
     unsigned grant_count;
     int cache_device;
     enum video_mode mode;
+    bool de25;
 };
 
 static uint32_t crc_table[8][256];
@@ -338,12 +339,13 @@ static struct frame choose_frame(const struct video_view *view,
     return newest;
 }
 
-static void copy_uncached(struct frame frame, uint32_t *pixels)
+static void copy_uncached(const struct video_view *view, struct frame frame, uint32_t *pixels)
 {
     // Keep the loads aligned and ordered on the noncached ARM mapping. The
     // FPGA invalidates the slot before reusing it and commits its new token
     // only after the final pixel. A slow read can lose a frame without tying
     // up the FPGA or exposing a partial copy to the encoder.
+    (void)view;
     uint32_t *out = pixels;
     for (unsigned y = 0; y < frame.height; ++y) {
         volatile const uint32_t *row = frame.slot + y * (STRIDE / 4);
@@ -357,6 +359,17 @@ static void copy_uncached(struct frame frame, uint32_t *pixels)
                              : "+&r"(row), "+&r"(out) :
                              : "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "memory");
             words -= 8;
+        }
+#elif defined(__aarch64__)
+        if (view->de25) {
+            // The DE25 owner's DDR VMA is Normal non-cacheable, not MMIO.
+            // VGA rows and slot bases are 32-byte aligned. Pull two 16-byte
+            // vectors per load to avoid issuing one uncached load per pixel.
+            while (words >= 8) {
+                __asm__ volatile("ldp q0, q1, [%0], #32\n\tstp q0, q1, [%1], #32"
+                                 : "+&r"(row), "+&r"(out) : : "v0", "v1", "memory");
+                words -= 8;
+            }
         }
 #endif
         while (words--)
@@ -410,7 +423,7 @@ static enum reader_result copy_frame(const struct video_view *view, struct frame
             memcpy(out, source + y * STRIDE, row_bytes);
             out += row_bytes;
         }
-    } else copy_uncached(frame, pixels);
+    } else copy_uncached(view, frame, pixels);
     window_fence();
     bool token_matches = frame.trailer[0] == frame.sequence;
     if (profile) {
@@ -1378,7 +1391,7 @@ int main(int argc, char **argv)
         close(fd);
         goto report;
     }
-    struct video_view view = {.cache_device = -1};
+    struct video_view view = {.cache_device = -1, .de25 = de25};
     if (map_video(&view, fd, offset, mode) < 0) {
         perror("pc386 capture: map video");
         close(fd);
