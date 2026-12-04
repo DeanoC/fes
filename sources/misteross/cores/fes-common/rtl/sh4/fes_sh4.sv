@@ -161,6 +161,7 @@ module fes_sh4 #(
 
     logic [31:2] data_addr, translated_data_addr;
     operand_region_t effective_region, data_region;
+    logic ccn_page_offset, ubc_page_offset, ccn_register_page, ubc_register_page;
     logic [24:0] operand_low;
     logic [7:0] operand_high, operand_high_carry;
     logic [31:0] pc_operand_address;
@@ -596,6 +597,12 @@ module fes_sh4 #(
         region_bits.p1 = page[7:5] == 3'b100;
         region_bits.register_page = page == 8'hff;
         return region_bits;
+    endfunction
+
+    // The two register pages share the upper FF byte. Match their middle
+    // bits at address capture rather than in the UBC access and CPU stage paths.
+    function automatic logic [1:0] classify_p4_offset(input logic [23:6] address_middle);
+        return {address_middle == 18'h00000, address_middle == 18'h08000};
     endfunction
 
     // The dynamic BRAF/BSRF offset feeds only the branch target. Decode
@@ -1181,7 +1188,8 @@ module fes_sh4 #(
     fes_sh7091_ubc ubc (
         .clk, .reset(reset || peripheral_restart), .power_reset(reset && !manual_reset),
         .request(in_stage(stage, UBC_REG)),
-        .address(data_addr), .rmask(operand_read_mask), .wstrb(data_wstrb), .wdata(data_wdata),
+        .register_page(ubc_register_page), .asid_page(ccn_register_page),
+        .register_offset(data_addr[5:2]), .rmask(operand_read_mask), .wstrb(data_wstrb), .wdata(data_wdata),
         .selected(ubc_selected), .rvalid(ubc_rvalid), .rdata(ubc_rdata),
         .observed(ubc_wait || ubc_operand_valid), .allow_pre(!in_slot), .allow_post(!ubc_probe_slot),
         .operand(ubc_operand_valid),
@@ -1246,8 +1254,10 @@ module fes_sh4 #(
                                             !irq_ready && !nmi_ready));
     assign store_accepted = mem_valid && mem_ready && mem_wstrb != 0;
 
+    assign ccn_register_page = data_region.register_page && ccn_page_offset;
+    assign ubc_register_page = data_region.register_page && ubc_page_offset;
     assign mmu_register_index = data_addr[5:2];
-    assign mmu_register = data_region.register_page && data_addr[23:6] == 18'd0 &&
+    assign mmu_register = ccn_register_page &&
                           (mmu_register_index inside {4'd0, 4'd1, 4'd2, 4'd3, 4'd4, 4'd13});
     function automatic logic [3:0] classify_operand_array(input logic [7:0] page, input logic associative_selector);
         logic is_cache, is_mmu;
@@ -1261,12 +1271,12 @@ module fes_sh4 #(
     assign ic_array_active = ic_array && (in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_TLB_WAIT) || in_stage(stage, DATA_REQ) || in_stage(stage, DATA_WAIT));
     assign cache_array_barrier = in_stage(stage, DATA_TRANSLATE) && ic_array && !plain_prefetch;
     assign mmu_array_write = in_stage(stage, DATA_TLB_WAIT) && mmu_response && mmu_array && is_store;
-    assign qacr_register = data_region.register_page && data_addr[23:3] == 21'd7;
+    assign qacr_register = ccn_register_page && data_addr[5:3] == 3'd7;
     assign operand_ram = oc_enable && oc_ram_mode && data_region.ram_area;
-    assign ccr_register = data_region.register_page && data_addr[23:2] == 22'd7;
+    assign ccr_register = ccn_register_page && mmu_register_index == 4'd7;
     assign ccr_write = in_stage(stage, DATA_TRANSLATE) && !bad_data_region && ccr_register &&
                        longword_store;
-    assign ccn_status_register = data_region.register_page && data_addr[23:6] == 18'd0 &&
+    assign ccn_status_register = ccn_register_page &&
                             (mmu_register_index inside {4'd8, 4'd9, 4'd10, 4'd12});
     // These disjoint P4 addresses cannot enter the cache, SQ or MMU paths.
     // Their only DATA_TRANSLATE blocks are an address/size fault or debug.
@@ -1522,6 +1532,7 @@ module fes_sh4 #(
 
             {data_addr, data_addr_lane} <= effective_addr;
             data_region <= effective_region;
+            {ccn_page_offset, ubc_page_offset} <= classify_p4_offset(effective_addr[23:6]);
             // Sample the array selects alongside the address. Ranges do
             // not wait on the wide data-address update and decode path.
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
@@ -1531,6 +1542,7 @@ module fes_sh4 #(
         end else if (mac_addr_capture) begin
             {data_addr, data_addr_lane} <= mac_second_addr;
             data_region <= classify_operand_region(mac_second_addr[31:24]);
+            {ccn_page_offset, ubc_page_offset} <= classify_p4_offset(mac_second_addr[23:6]);
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
                 classify_operand_array(mac_second_addr[31:24], mac_second_addr[3]);
             data_index <= mac_second_addr[13:2];
@@ -1545,6 +1557,7 @@ module fes_sh4 #(
                      !cache_assoc && !mmu_array && !sq_region) begin
             data_addr <= translated_data_addr;
             data_region <= classify_operand_region(translated_data_addr[31:24]);
+            {ccn_page_offset, ubc_page_offset} <= classify_p4_offset(translated_data_addr[23:6]);
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
                 classify_operand_array(translated_data_addr[31:24], translated_data_addr[3]);
         end
