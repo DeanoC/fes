@@ -128,6 +128,15 @@ checkout of the pushed commit):
 
 A4 and A5 therefore cover this head's package payload unchanged.
 
+`000c3ffd` merges main after #2620, which gives `fes.ramtest` a machine clock
+per model. The only conflict was the managed tester's source list, which now
+holds both this PR's controller files and `model_clocks.py`. The merge moves
+the tester's BUILD_ID through its closure alone. #2620's M1 script
+(`ramtest_ident.py`) prints the same generated board top, clock spec, PLL IP
+bytes, component files and record parameters at `7727e17d` and `000c3ffd`.
+#2620's D12 showed that this move rebuilds main's RAM tester to a
+byte-identical `core.rbf`.
+
 Address order: the wrapper gives the controller `address[26:1]`, so bit 26
 picks the chip and the controller's `{row, bank, column}` order follows (the
 old controller used `{bank, row, column}`). The pin-model bench's address
