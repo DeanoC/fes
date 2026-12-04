@@ -181,6 +181,9 @@ module fes_sh4 #(
     logic ccn_register_page, ubc_register_page, p4_low_carry;
     logic [1:0] effective_p4_page, mac_p4_page;
     logic [25:0] ccn_base, ccn_base_carry, ubc_base, ubc_base_carry;
+    logic [14:0] p4_base_low, p4_base_low_carry;
+    logic [10:0] p4_ccn_high, p4_ccn_high_borrow, p4_ubc_high;
+    logic p4_low_borrow;
     logic [24:0] operand_low;
     logic [7:0] operand_high, operand_high_carry;
     logic [31:0] pc_operand_address;
@@ -644,6 +647,16 @@ module fes_sh4 #(
 
     // Check GPR register pages without the full effective address sum.
     // DECODE prepares the bases for both possible carries out of bits 5:0.
+    // The two page constants have low 15 bits zero and adjacent high
+    // prefixes. Share the low subtraction and prepare both upper words
+    // before applying a borrow, rather than chaining through all 26 bits.
+    assign p4_base_low = 15'd0 - decode_direct_offset[20:6];
+    assign p4_base_low_carry = ~decode_direct_offset[20:6];
+    assign p4_low_borrow = |decode_direct_offset[20:6];
+    assign p4_ccn_high = CCN_PAGE[25:15] - decode_direct_offset[31:21];
+    assign p4_ccn_high_borrow = (CCN_PAGE[25:15] - 11'd1) - decode_direct_offset[31:21];
+    assign p4_ubc_high = UBC_PAGE[25:15] - decode_direct_offset[31:21];
+
     assign p4_low_carry = ({1'b0, a[5:0]} + {1'b0, direct_offset[5:0]}) >= 7'd64;
     // PC-relative forms have at most ten displacement bits. Compare the
     // high part with both page prefixes in parallel with that short sum.
@@ -1528,10 +1541,10 @@ module fes_sh4 #(
             direct_offset <= decode_direct_offset;
             // The high-byte candidates run in parallel with the low carry.
             offset_upper_with_carry <= decode_direct_offset[31:24] + 8'd1;
-            ccn_base <= (CCN_PAGE + 26'd1) + ~decode_direct_offset[31:6];
-            ccn_base_carry <= CCN_PAGE + ~decode_direct_offset[31:6];
-            ubc_base <= (UBC_PAGE + 26'd1) + ~decode_direct_offset[31:6];
-            ubc_base_carry <= UBC_PAGE + ~decode_direct_offset[31:6];
+            ccn_base <= {p4_low_borrow ? p4_ccn_high_borrow : p4_ccn_high, p4_base_low};
+            ccn_base_carry <= {p4_ccn_high_borrow, p4_base_low_carry};
+            ubc_base <= {p4_low_borrow ? p4_ccn_high : p4_ubc_high, p4_base_low};
+            ubc_base_carry <= {p4_ccn_high, p4_base_low_carry};
             base_update_delta <= dec_pre ? -decode_stride : decode_stride;
             align_mask <= decode_align_mask;
             align_base <= decode_align_base;
