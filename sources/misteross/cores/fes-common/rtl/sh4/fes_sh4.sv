@@ -766,9 +766,11 @@ module fes_sh4 #(
         pc_operand_low[9:6] == UBC_PAGE[3:0] &&
             (pc_p4_carry ? pc_p4_high == UBC_PAGE[25:4] - 22'd1 : pc_p4_high == UBC_PAGE[25:4])
     };
-    assign effective_p4_page = pc_relative ? pc_p4_page :
-                               p4_low_carry ? {a[31:6] == ccn_base_carry, a[31:6] == ubc_base_carry} :
-                                              {a[31:6] == ccn_base, a[31:6] == ubc_base};
+    // Resolve the three disjoint routes alongside the page comparators.
+    // A selected match never needs to pass through two priority muxes.
+    assign effective_p4_page = ({2{pc_relative}} & pc_p4_page) |
+        ({2{!pc_relative && p4_low_carry}} & {a[31:6] == ccn_base_carry, a[31:6] == ubc_base_carry}) |
+        ({2{!pc_relative && !p4_low_carry}} & {a[31:6] == ccn_base, a[31:6] == ubc_base});
     assign mac_p4_page = mac_same_register ? classify_p4_page(writeback_base[31:6]) :
                                               classify_p4_page(gpr_read_data[1][31:6]);
 
