@@ -44,7 +44,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
-                                holly_clock_hz=100000000, seed=seed, optimization_mode=OPTIMIZATION_MODE)
+                                holly_clock_hz=100000000, seed=seed, optimization_mode=OPTIMIZATION_MODE,
+                                diagnostic_partition="fes_sh4_partition")
     if gdrom:
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     if live_video:
@@ -180,6 +181,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                   "foreach dc_reset_chain {dreamcast_guest|fabric_reset dreamcast_guest|calibration_reset}")
     (local / "clocks.sdc").write_text(clocks)
     assignments.append(f'set_global_assignment -name OPTIMIZATION_MODE "{OPTIMIZATION_MODE}"')
+    assignments.append('set_instance_assignment -name PARTITION -to "dreamcast_guest|console|machine|system_cpu|cpu" -entity golden_top fes_sh4_partition')
     assignments.append("set_global_assignment -name SDC_FILE dreamcast/clocks.sdc")
     if gdrom:
         shutil.copyfile(dreamcast.HERE / "gdrom-resets.sdc", local / "gdrom-resets.sdc")
