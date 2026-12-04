@@ -558,6 +558,7 @@ def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
     the next caller's committed peaks and outstanding growth. False when the
     deadline passes first; the wait counts against the job's time cap."""
     pool = quartus_tools.resolve_pool()
+    edition = quartus_tools.edition_class(edition)
     gib_kib = 1024 * 1024
     need = pool.peaks[edition] * gib_kib
     reserve = (pool.reserve_gib or 0) * gib_kib

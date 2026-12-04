@@ -1394,6 +1394,14 @@ class JobsTests(unittest.TestCase):
         self.assertGreater(record["peak_rss_kib"], 64 * 1024)
         self.assertIsNone(qt.held_quartus_lease("lite"))
 
+    def test_cli_run_accepts_standard_as_lite_alias(self):
+        marker = Path(self.directory.name) / "standard-started"
+        command = "from pathlib import Path; Path(%r).touch()" % str(marker)
+        self.assertEqual(self.jobs.main([
+            "run", "--edition", "standard", "--", sys.executable, "-c", command,
+        ]), 0)
+        self.assertTrue(marker.exists(), "standard alias was rejected before the command started")
+
     def test_the_job_keeps_the_lease_if_the_wrapper_is_killed(self):
         root = Path(self.directory.name)
         started = root / "abrupt-wrapper-child-started"
