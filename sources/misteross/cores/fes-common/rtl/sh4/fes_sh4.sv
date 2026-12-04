@@ -89,6 +89,7 @@ module fes_sh4 #(
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
     logic [1:0] vbr_carry_prefix;
     logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram, fetch_region_wrap;
+    logic fetch_region_mmu_allowed, fetch_region_uncached;
     logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
     logic [4:0] system_source;
@@ -1250,8 +1251,9 @@ module fes_sh4 #(
     assign mmu_ldtlb = in_stage(stage, COMMIT) && op == LDTLB;
     // Hold only address classification with fetch_pc. Privilege and cache
     // controls must still be applied live when checking that address.
-    function automatic logic [2:0] fetch_region(input logic [5:0] high_bits);
-        return {high_bits[5], high_bits[5:3] == 3'b111, high_bits == 6'b011111};
+    function automatic logic [4:0] fetch_region(input logic [5:0] high_bits);
+        return {high_bits[5], high_bits[5:3] == 3'b111, high_bits == 6'b011111,
+                !high_bits[5] || high_bits[5:3] == 3'b110, high_bits[5:3] == 3'b101};
     endfunction
     // Save the region carry with the current fetch PC. Sequential fetch
     // uses this predicate instead of rechecking the whole low word.
@@ -1359,9 +1361,9 @@ module fes_sh4 #(
         end
     end
 
-    assign fetch_mapped = mmu_enabled && (!fetch_pc[31] || fetch_pc[31:29] == 3'b110);
+    assign fetch_mapped = mmu_enabled && fetch_region_mmu_allowed;
     assign data_mapped = mmu_enabled && !operand_ram && data_region.mmu_allowed;
-    assign fetch_cacheable = ic_enable && (fetch_mapped ? fetch_page_cacheable : fetch_pc[31:29] != 3'b101);
+    assign fetch_cacheable = ic_enable && (fetch_mapped ? fetch_page_cacheable : !fetch_region_uncached);
     assign fetch_lookup = !in_stage(stage, STOP) && !in_stage(stage, EXCEPTION) && !sleeping && !fetch_pc[0] && !bad_fetch_region && !ic_array_active &&
                           (fetch_mapped ? fetch_tlb_valid : fetch_cacheable || in_stage(stage, ISSUE));
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
@@ -1878,7 +1880,8 @@ module fes_sh4 #(
             pc <= RESET_PC;
             fetch_pc <= RESET_PC;
             fetch_region_wrap <= &RESET_PC[25:1];
-            {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(RESET_PC[31:26]);
+            {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
+             fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(RESET_PC[31:26]);
             pr <= 32'b0;
             gbr <= 32'b0;
             dbr <= 32'b0;
@@ -1930,11 +1933,13 @@ module fes_sh4 #(
             if (redirect) begin
                 fetch_pc <= next_pc;
                 fetch_region_wrap <= &next_pc[25:1];
-                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(next_pc[31:26]);
+                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
+                 fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(next_pc[31:26]);
             end else if (fetch_consume) begin
                 fetch_pc <= fetch_pc + 32'd2;
                 fetch_region_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];
-                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(stepped_fetch_region);
+                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
+                 fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(stepped_fetch_region);
             end
 
             if (fetch_flush || fetch_consume)
@@ -2034,7 +2039,8 @@ module fes_sh4 #(
                 pc <= vector_pc;
                 fetch_pc <= vector_pc;
                 fetch_region_wrap <= &vector_pc[25:1];
-                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(vector_pc[31:26]);
+                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
+                 fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(vector_pc[31:26]);
                 stage <= stage_code(ISSUE);
             end else if (ubc_trap) begin
                 expevt_pending <= 1'b1;
