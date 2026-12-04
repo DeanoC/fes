@@ -140,6 +140,23 @@ a full-raster check of progressive RGB565, 238- and 239-line RGB565 fields, and
 both XRGB8888 fields with delayed memory responses, continuous guest
 read traffic, and framebuffer flips.
 
+For a boot comparison on one fitted package, run `gdrom-hps --disable-scanout-239`
+or `gdrom-hps --enable-scanout-239` on the leased HPS after loading the
+package and **before** releasing the guest. The setting is enabled after
+fabric reset, survives guest stop, and ignores writes while the guest runs.
+Only 239-line scanout eligibility changes. The PVR's display registers,
+guest VBlank interrupts and other scanout modes are unchanged.
+
+Run `gdrom-hps --video-boot-report` while the guest is running. It reports
+the first 16 applied writes to `FB_R_CTRL` and `FB_R_SIZE`, including repeated
+values, with both registers' resulting values, Holly ticks, and cumulative
+VBlank-in/out IRQ counts. The summary includes the last interrupt tick and
+whether any later writes were omitted. The write mask uses bit 0 for control
+and bit 1 for size. Counts wrap at 16 bits in the summary and 15 bits in
+each row. Ticks are 32-bit at 100 MHz. The trace resets on the next guest
+start and must be read without another trace-selector client running. The
+ordinary GD-ROM and AICA service can run concurrently.
+
 ## Headless GDI boot
 
 Set `MANAGED_GDROM=1` for an opt-in managed diagnostic with a read-only

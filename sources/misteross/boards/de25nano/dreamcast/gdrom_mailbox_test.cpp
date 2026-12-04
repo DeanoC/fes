@@ -63,6 +63,7 @@ public:
         dut_.maple_port = dut_.maple_tx_operation = dut_.maple_tx_data = 0;
         dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
         dut_.trace_render = dut_.scanout_latch = dut_.scanout_field = dut_.scanout_address = 0;
+        dut_.trace_video_events = dut_.trace_fb_control = dut_.trace_fb_size = 0;
         dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
         for (unsigned word = 0; word < 3; ++word)
             dut_.trace_c2dma[word] = 0;
@@ -294,6 +295,53 @@ public:
         assert(word(0x90) == 1 && word(0x96) == 2);
     }
 
+    void check_boot_video() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        assert(word(0xa0) == 0x56425431 && dut_.scanout_239_enable);
+        write(0x30, 0x56494400);
+        assert(dut_.scanout_239_enable); // Live writes are ignored.
+        dut_.running = 0;
+        tick();
+        write(0x30, 0x56494400);
+        assert(!dut_.scanout_239_enable && word(0xa1) == 0);
+        dut_.host_byteenable = 1;
+        write(0x30, 0x56494401);
+        dut_.host_byteenable = 15;
+        assert(!dut_.scanout_239_enable);
+        dut_.running = 1;
+        tick();
+        assert(!dut_.scanout_239_enable);
+        dut_.trace_video_events = 4;
+        tick();
+        dut_.trace_video_events = 1;
+        dut_.trace_fb_control = 5;
+        tick();
+        tick(); // Identical writes still occupy distinct slots.
+        dut_.trace_video_events = 8;
+        tick();
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413b93f;
+        tick();
+        dut_.trace_video_events = 0;
+        assert((word(0xa1) & 0x7f) == 3 && word(0xa2) == 0x00010001);
+        assert(word(0xa4) > word(0xa3));
+        const auto start = word(0xc0);
+        assert(word(0xc1) == 0x00020001 && word(0xc2) == 5 && word(0xc3) == 0);
+        assert(word(0xc4) == start + 1 && word(0xc6) == 5);
+        assert(word(0xc9) == 0x00020006 && word(0xcb) == 0x1413b93f && word(0xcf) == 0);
+        dut_.trace_video_events = 2;
+        for (unsigned i = 0; i < 15; ++i) tick();
+        dut_.trace_video_events = 0;
+        assert((word(0xa1) & 0x3f) == 0x30 && word(0xc0) == start);
+        dut_.running = 0;
+        tick();
+        assert((word(0xa1) & 0x3f) == 0x30); // Readable after guest stop.
+        write(0x30, 0x56494401);
+        dut_.running = 1;
+        tick();
+        assert(dut_.scanout_239_enable && word(0xa1) == 0xc0 && word(0xa2) == 0 && word(0xc3) == 0);
+    }
+
     void check_c2_trace() {
         assert(trace(17, 3) == 0x43324431);
         dut_.trace_c2dma[0] = 0x04400072;
@@ -447,6 +495,10 @@ int main(int argc, char** argv) {
     test.check_aica_trace();
     test.check_c2_trace();
     test.check_frame_profile();
+    {
+        Test boot;
+        boot.check_boot_video();
+    }
     test.check_menu_controller();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};
     for (bool dma : {false, true}) {

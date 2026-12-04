@@ -3,7 +3,7 @@ module fes_dreamcast_live_video_tb;
     initial forever #5 memory_clk = !memory_clk;
     initial forever #7 pixel_clk = !pixel_clk;
 
-    logic memory_reset = 1, fb_enable = 1;
+    logic memory_reset = 1, fb_enable = 1, scanout_239_enable = 0;
     logic [1:0] fb_depth = 2'b01;
     logic [29:0] fb_size = 30'h00177d3f;
     logic [23:0] fb_address = 24'h10;
@@ -52,7 +52,7 @@ module fes_dreamcast_live_video_tb;
 
     logic unused_scanout_latch;
     fes_dreamcast_scanout scanout (
-        .scanout_latch(unused_scanout_latch),
+        .scanout_latch(unused_scanout_latch), .scanout_239_enable,
         .memory_clk, .memory_reset, .fb_enable, .fb_depth, .fb_size, .fb_address,
         .memory_read(video_read), .memory_address(video_address),
         .memory_beats_after_first(video_beats_after_first), .memory_ready(video_ready),
@@ -195,6 +195,9 @@ module fes_dreamcast_live_video_tb;
         check_frame(1);
         check_frame(2);
         check_frame(3);
+        do @(negedge pixel_clk); while (h != 0 || v != 0);
+        assert (!video_select) else $fatal(1, "239-row mode ignored the disabled gate");
+        scanout_239_enable = 1;
         check_frame(4);
         fb_enable = 0;
         do @(negedge pixel_clk); while (h != 0 || v != 0);
@@ -208,7 +211,7 @@ module fes_dreamcast_live_video_tb;
         $finish;
     end
     initial begin
-        #155000000;
+        #190000000;
         $fatal(1, "live scanout test timed out");
     end
 endmodule

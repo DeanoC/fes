@@ -60,6 +60,7 @@ module fes_sh4_bram_system #(
     output logic        pvr_pixel_tick, pvr_hblank, pvr_vblank, pvr_hsync, pvr_vsync, pvr_field_number,
     output logic [9:0]  pvr_raster_x, pvr_raster_y, pvr_video_start_x, pvr_video_start_y,
     output logic [31:0] pvr_fb_read_control, pvr_fb_read_size, pvr_video_control, pvr_scaler_control,
+    output logic [3:0]  trace_video_events,
     output logic [23:0] pvr_fb_read_address, pvr_border_color,
     input  logic [21:0] holly_normal_event,
     input  logic [3:0]  holly_external_level,
@@ -154,6 +155,8 @@ module fes_sh4_bram_system #(
     logic [31:0] pvr_port_wdata;
     logic [31:0] pvr_pio_rdata, pvr_config_rdata, pvr_dma_mem_wdata, pvr_display_rdata;
     logic pvr_display_selected, pvr_display_rvalid, pvr_irq_vblank_in, pvr_irq_vblank_out, pvr_irq_hblank;
+    logic [1:0] pvr_fb_read_write;
+    assign trace_video_events = {pvr_irq_vblank_out, pvr_irq_vblank_in, pvr_fb_read_write};
     logic [1:0] unused_pvr_channel;
     logic [4:0] unused_pvr_pio_timeout, unused_pvr_dma_timeout;
     logic pvr_complete, pvr_illegal, pvr_overrun, internal_device, routed_device_ready;
@@ -358,6 +361,7 @@ module fes_sh4_bram_system #(
         .hblank(pvr_hblank), .vblank(pvr_vblank), .hsync(pvr_hsync), .vsync(pvr_vsync), .field_number(pvr_field_number),
         .raster_x(pvr_raster_x), .raster_y(pvr_raster_y), .irq_vblank_in(pvr_irq_vblank_in),
         .irq_vblank_out(pvr_irq_vblank_out), .irq_hblank(pvr_irq_hblank),
+        .fb_read_write(pvr_fb_read_write),
         .fb_read_control(pvr_fb_read_control), .fb_read_size(pvr_fb_read_size), .video_control(pvr_video_control),
         .scaler_control(pvr_scaler_control), .fb_read_address(pvr_fb_read_address), .border_color(pvr_border_color),
         .video_start_x(pvr_video_start_x), .video_start_y(pvr_video_start_y)

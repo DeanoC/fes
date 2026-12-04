@@ -2,6 +2,7 @@
 // The command and acknowledgement tokens own each line across the clocks.
 module fes_dreamcast_scanout (
     input  logic memory_clk, memory_reset,
+    input  logic scanout_239_enable,
     input  logic fb_enable,
     input  logic [1:0] fb_depth,
     input  logic [29:0] fb_size,
@@ -39,7 +40,8 @@ module fes_dreamcast_scanout (
 
     wire [1:0] requested_lines = {memory_line_sync1[1], memory_line_sync0[1]};
     wire [9:0] source_last_row = fb_size[19:10];
-    wire repeat_field = source_last_row >= 10'd237 && source_last_row <= 10'd239;
+    wire repeat_field = source_last_row == 10'd237 || source_last_row == 10'd239 ||
+                        (scanout_239_enable && source_last_row == 10'd238);
     wire rgb565_mode = fb_depth == 2'b01 && fb_size[9:0] == 10'd319 &&
         (repeat_field || source_last_row == 10'd479) &&
         (fb_size[29:20] == 10'd1 || (repeat_field && fb_size[29:20] == 10'd321)) &&

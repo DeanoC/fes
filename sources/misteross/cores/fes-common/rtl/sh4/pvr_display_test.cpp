@@ -19,8 +19,12 @@ int main() {
         display.reg_wstrb = 15;
         display.reg_valid = 1;
         tick();
+        assert(display.fb_read_write == 0);
         display.reg_valid = 0;
         tick();
+        assert(display.fb_read_write == (offset == 0x044 ? 1 : offset == 0x05c ? 2 : 0));
+        if (offset == 0x044) assert(display.fb_read_control == value);
+        if (offset == 0x05c) assert(display.fb_read_size == (value & 0x3fffffff));
     };
     const auto write_soft_reset = [&](unsigned previous, unsigned value) {
         display.reg_address = 0x005f8008 >> 2;
@@ -50,6 +54,7 @@ int main() {
     write_soft_reset(0, 1);
     write_soft_reset(1, 0);
     write(0x044, 0);
+    write(0x05c, 0xd413b93f);
     write(0x0d0, 0x00000150);
     write(0x0d8, 0x020c0359);
     write(0x0d4, 0x007e0345);

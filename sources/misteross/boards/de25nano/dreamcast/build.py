@@ -96,12 +96,16 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
-    exposed_core = {name: spec for name, spec in core.items() if name not in ("trace_c2dma", "trace_render", "framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane", "texture_line")}
+    exposed_core = {name: spec for name, spec in core.items() if name not in (
+        "trace_c2dma", "trace_render", "trace_video_events", "framebuffer_write", "framebuffer_pixels",
+        "framebuffer_last_lane", "texture_line")}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
+        extras["scanout_239_enable"] = ("output", "")
     text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
+    text += wire("trace_video_events" if board_gdrom else "unused_trace_video_events", core["trace_video_events"])
     for name in ("framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane", "texture_line"):
         text += wire(name, core[name])
     for name in sorted(OVERRIDE):
@@ -180,6 +184,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if not board_gdrom:
         machine_ports["trace_render"] = "unused_trace_render"
         machine_ports["trace_c2dma"] = "unused_trace_c2dma"
+        machine_ports["trace_video_events"] = "unused_trace_video_events"
     loader_ports = {name: "'0" for name in adapter if name.startswith("loader_") and adapter[name][0] == "input"}
     if board_loader:
         loader_memory = {"memory_valid": "loader_valid", "memory_write": "loader_write",
@@ -235,6 +240,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
             "trace_fault": "fault", "trace_bus_address": "ext_mem_addr", "trace_bus_rdata": "core_ext_mem_rdata",
             "trace_render": "trace_render", "scanout_latch": "scanout_latch",
+            "trace_video_events": "trace_video_events", "trace_fb_control": "pvr_fb_read_control",
+            "trace_fb_size": "pvr_fb_read_size", "scanout_239_enable": "scanout_239_enable",
             "scanout_address": "pvr_fb_read_address", "scanout_field": "pvr_field_number",
             "trace_c2dma": "trace_c2dma",
             "trace_bus_flags": "{" + ", ".join((
@@ -360,13 +367,14 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         console_ports.update(pvr_reference_tick="pvr_reference_tick", rtc_tick="rtc_tick",
                              gpio_in="gpio_in", gpio_out="gpio_out", gpio_oe="gpio_oe")
     if live_video:
-        text += "    wire scanout_latch;\n"
+        text += "    wire scanout_latch, scanout_239_enable;\n"
         for name in ("pvr_fb_read_control", "pvr_fb_read_size", "pvr_fb_read_address"):
             text += wire(name, core[name])
             console_ports[name] = name
     text += instance(SYSTEM, "console", {
         **console_ports,
-        **({"scanout_latch": "scanout_latch" if live_video else "1'b0"} if media else {}),
+        **({"scanout_latch": "scanout_latch" if live_video else "1'b0",
+            "scanout_239_enable": "scanout_239_enable" if live_video else ""} if media else {}),
         "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",
         "peripheral_tick": "peripheral_tick", "watchdog_tick": "peripheral_tick",
         "reset": "!fabric_reset_n",
@@ -431,6 +439,7 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         })
         text += instance(SCANOUT, "scanout", {
             "scanout_latch": "scanout_latch", "memory_clk": "clk", "memory_reset": "video_memory_reset",
+            "scanout_239_enable": "scanout_239_enable",
             "fb_enable": "pvr_fb_read_control[0]", "fb_depth": "pvr_fb_read_control[3:2]",
             "fb_size": "pvr_fb_read_size[29:0]", "fb_address": "pvr_fb_read_address",
             "memory_read": "video_read", "memory_address": "video_address",

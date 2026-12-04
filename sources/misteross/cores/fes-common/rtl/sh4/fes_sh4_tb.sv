@@ -138,6 +138,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [511:0] unused_fb_pixels;
     logic [4:0] unused_fb_last;
     logic [4:0] unused_trace_render;
+    logic [3:0] unused_trace_video_events;
     logic [95:0] unused_trace_c2dma;
     fes_sh4_bram_system #(.ONE_HOT_STAGE(ONE_HOT_STAGE)) bram (
         .ddt_valid(1'b0), .ddt_kind(2'b0), .ddt_command(64'b0), .ddt_ready(unused_ddt_ready),
@@ -158,6 +159,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .pvr_vsync(unused_pvr_vsync), .pvr_field_number, .pvr_raster_x, .pvr_raster_y,
         .pvr_video_start_x(unused_pvr_video_start_x), .pvr_video_start_y(unused_pvr_video_start_y),
         .pvr_fb_read_control(unused_pvr_fb_read_control), .pvr_fb_read_size(unused_pvr_fb_read_size),
+        .trace_video_events(unused_trace_video_events),
         .pvr_video_control(unused_pvr_video_control), .pvr_scaler_control(unused_pvr_scaler_control),
         .pvr_fb_read_address, .pvr_border_color(unused_pvr_border_color),
         .holly_normal_event, .holly_external_level, .holly_error_event('0),
