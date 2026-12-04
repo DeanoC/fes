@@ -19,6 +19,7 @@ module fes_sh4_mmu (
     output logic        cacheable,
     output logic        write_through,
     output logic [3:0]  fault,
+    output logic        fault_free,
     output logic        enabled,
     output logic [7:0]  active_asid,
     output logic        sqmd,
@@ -96,6 +97,7 @@ module fes_sh4_mmu (
     logic [1:0] iway, victim, selected_way;
     logic ihit, found, multiple, use_utlb;
     logic [3:0] result_fault;
+    logic permission_denied;
 
     function automatic logic page_matches(input logic [31:10] vpn, addr,
                                           input logic [1:0] page_size,
@@ -160,10 +162,9 @@ module fes_sh4_mmu (
     assign iindex = va[9:8];
     assign response = state == RESPOND;
     assign ihit = fetch && |imatch;
+    assign permission_denied = (!privileged && !selected.prot[1]) || (store && !selected.prot[0]);
     assign result_fault = multiple ? MULTIPLE : !found ? MISS : probing ? 4'b0 :
-                          (!privileged && !selected.prot[1]) ||
-                          (store && !selected.prot[0]) ? PROTECTION :
-                          store && !selected.dirty ? INITIAL_WRITE : 4'b0;
+                          permission_denied ? PROTECTION : store && !selected.dirty ? INITIAL_WRITE : 4'b0;
 
     // Only the match keys and dirty bits need parallel access. Reduce the
     // registered matches to an index for the payload RAMs on the SELECT
@@ -343,6 +344,9 @@ module fes_sh4_mmu (
                     cacheable <= selected.cached;
                     write_through <= selected.wt;
                     fault <= result_fault;
+                    // Sample the response predicate with its fault payload
+                    // so stage and write enables need no code reduction.
+                    fault_free <= !multiple && found && (probing || (!permission_denied && (!store || selected.dirty)));
                     if (use_utlb)
                         urc <= urb != 0 && urc + 6'd1 == urb ? 6'd0 : urc + 6'd1;
                     if (result_fault != 0 && (!suppress_fault_state || (probing && multiple))) begin
@@ -361,6 +365,7 @@ module fes_sh4_mmu (
                 end
                 ARRAY_RESULT: begin
                     fault <= 4'b0;
+                    fault_free <= !associative || !multiple;
                     if (associative) begin
                         if (multiple) begin
                             fault <= MULTIPLE;

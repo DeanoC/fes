@@ -2,6 +2,7 @@ module fes_sh4_mmu_tb(input logic clk, output logic done);
     logic reset = 1, request = 0, reg_write = 0, ldtlb = 0;
     logic instruction, write, supervisor, ready, response, cacheable, enabled;
     logic [3:0] fault, reg_select;
+    logic fault_free;
     logic [31:0] virtual_addr, physical_addr, reg_wdata, reg_rdata;
 
     logic unused_write_through, unused_sqmd;
@@ -9,6 +10,10 @@ module fes_sh4_mmu_tb(input logic clk, output logic done);
     logic [31:0] array_rdata;
     logic [7:0] unused_asid;
     fes_sh4_mmu dut (.preserve_fault(1'b0), .active_asid(unused_asid),.write_through(unused_write_through), .sqmd(unused_sqmd), .quiet(1'b0), .address_exception(1'b0), .fault_address(32'b0), .*);
+
+    always @(negedge clk) if (!reset && response)
+        assert (fault_free === (fault == 0))
+            else $fatal(1, "MMU response predicate disagrees with fault payload");
 
     task automatic config_write(input logic [3:0] sel, input logic [31:0] data);
         @(negedge clk);
