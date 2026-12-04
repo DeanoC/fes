@@ -179,6 +179,21 @@ auto_prune = true
 When `runs.auto_prune` is omitted, pruning defaults to enabled. Set it to the
 TOML boolean `false` or use `FES_QUARTUS_AUTO_PRUNE=0` to disable it.
 
+For current run sizes, use these starting limits:
+
+| Host | `keep_last` | `max_age_hours` |
+| --- | ---: | ---: |
+| Powerboat | 100 | 72 |
+| `fes-gcp-burst` | 12 | 24 |
+
+Before lowering a host's limits, protect run directories needed by every open
+FES PR. Match the PR head and any unpublished merge SHAs in its HIL metadata,
+seed manifests and seal evidence against run metadata, then dry-run the exact
+limits. The current pruner has no per-run pin marker: open-PR evidence must
+remain inside the configured newest-run or age window. Stop if any protected
+run appears in `would-delete`; re-evaluate the limits as evidence ages or new
+runs arrive. The lease and live/unknown-PID checks remain mandatory.
+
 Environment overrides are `FES_QUARTUS_PRUNE_KEEP_LAST`,
 `FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h` or `off`), and
 `FES_QUARTUS_AUTO_PRUNE=0` to opt out. Inspect or manually invoke pruning with
