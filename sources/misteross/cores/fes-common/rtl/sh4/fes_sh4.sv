@@ -257,7 +257,9 @@ module fes_sh4 #(
     endfunction
 
     assign supervisor = sr[30];
-    assign dec_control_write = !fp_format_error && dec_control_transfer && (decoded inside {LDC, LOAD});
+    // Control-register transfers are integer opcodes. An FPU format
+    // fault cannot qualify their write intent or the later SR check.
+    assign dec_control_write = dec_control_transfer && (decoded inside {LDC, LOAD});
     // Number and opposite-bank intent are static instruction fields.
     // The physical bank itself is selected after any older instruction
     // has retired, at the existing DECODE edge.
@@ -1290,6 +1292,25 @@ module fes_sh4 #(
     assign sq_request = in_stage(stage, SQ_SEND);
     assign sq_word_accepted = mem_valid && mem_ready && bus_sq;
 
+    // SQ_ACCESS/WORD/SEND cannot accept a synchronous fault or interrupt.
+    // Keep cancellation on reset and debug entry, but move the cursor and
+    // data updates out of the unrelated global exception priority logic.
+    always_ff @(posedge clk) begin
+        if (!core_reset && !ubc_trap) begin
+            if (in_stage(stage, SQ_ACCESS)) begin
+                if (op == PREF) begin
+                    sq_select <= data_addr[5];
+                    sq_word_index <= 3'b0;
+                end else
+                    sq_words[data_addr[5:2]] <= data_wdata;
+            end
+            if (in_stage(stage, SQ_WORD))
+                sq_wdata <= sq_words[{sq_select, sq_word_index}];
+            if (in_stage(stage, SQ_SEND) && sq_word_accepted)
+                sq_word_index <= sq_word_index + 3'd1;
+        end
+    end
+
     // The SQ state authorizes consumption. Keep global exception and
     // request arbitration out of the scratch address capture. On an MMU
     // stall the final response edge replaces the earlier candidate.
@@ -1649,7 +1670,7 @@ module fes_sh4 #(
             control_reg <= dec_control_reg;
             control_transfer <= dec_control_transfer;
             control_write <= dec_control_write;
-            control_from_register <= decoded == LDC && !fp_format_error;
+            control_from_register <= decoded == LDC;
             pc_relative <= dec_pc_relative;
             // Decode physical write routes on the operand-read edge.
             // Neither bank nor instruction changes before this COMMIT.
@@ -2231,24 +2252,12 @@ module fes_sh4 #(
                         stage <= stage_code(DATA_REQ);
                     end
                 end
-                in_stage(stage, SQ_ACCESS): begin
-                    if (op == PREF) begin
-                        sq_select <= data_addr[5];
-                        sq_word_index <= 3'b0;
-                        stage <= stage_code(SQ_WORD);
-                    end else begin
-                        sq_words[data_addr[5:2]] <= data_wdata;
-                        stage <= data_pair_pending ? stage_code(FP_SECOND) : stage_code(COMMIT);
-                    end
-                end
-                in_stage(stage, SQ_WORD): begin
-                    sq_wdata <= sq_words[{sq_select, sq_word_index}];
-                    stage <= stage_code(SQ_SEND);
-                end
-                in_stage(stage, SQ_SEND): if (sq_word_accepted) begin
-                    sq_word_index <= sq_word_index + 3'd1;
+                in_stage(stage, SQ_ACCESS):
+                    stage <= op == PREF ? stage_code(SQ_WORD) :
+                             data_pair_pending ? stage_code(FP_SECOND) : stage_code(COMMIT);
+                in_stage(stage, SQ_WORD): stage <= stage_code(SQ_SEND);
+                in_stage(stage, SQ_SEND): if (sq_word_accepted)
                     stage <= sq_word_index == 3'd7 ? stage_code(COMMIT) : stage_code(SQ_WORD);
-                end
                 in_stage(stage, DATA_REQ): if (data_request_accepted)
                     stage <= stage_code(DATA_WAIT);
                 in_stage(stage, DATA_WAIT): if (data_reply_valid) begin
