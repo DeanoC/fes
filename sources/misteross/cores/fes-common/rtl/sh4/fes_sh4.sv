@@ -175,7 +175,7 @@ module fes_sh4 #(
     logic [31:0] pc_operand_address;
     logic [13:2] data_index, dc_index;
     logic data_va25, operand_ram, area7_access;
-    logic [31:2] area7_virtual_addr;
+    logic [31:0] operand_virtual_addr;
     logic [7:0] bus_ic_index;
     logic cache_array, ic_array, cache_data_array, cache_assoc_addr, cache_assoc, ic_array_active, cache_array_barrier;
     logic ic_array_ready, ic_array_complete, data_wait_ic_array, data_wait_ubc;
@@ -980,7 +980,7 @@ module fes_sh4 #(
         unique case (1'b1)
             in_stage(stage, EXECUTE): fault_address = effective_addr;
             in_stage(stage, MAC_READ): fault_address = mac_second_addr;
-            in_stage(stage, DATA_TRANSLATE): fault_address = {area7_access ? area7_virtual_addr : data_addr, data_addr_lane};
+            in_stage(stage, DATA_TRANSLATE): fault_address = area7_access ? operand_virtual_addr : {data_addr, data_addr_lane};
             in_stage(stage, DATA_TLB_WAIT): fault_address = {data_addr, data_addr_lane};
             default: fault_address = pc;
         endcase
@@ -1178,7 +1178,7 @@ module fes_sh4 #(
     logic [2:0] ubc_operand_size;
     stage_bits_t access_commit_stage;
     logic [7:0] ubc_asid;
-    logic [31:0] ubc_rdata, ubc_virtual_addr, ubc_operand_data;
+    logic [31:0] ubc_rdata, ubc_operand_data;
 
     // Observe the architectural PC, never a speculative cache lookup.
     // Check a delayed branch's slot before the branch changes registers.
@@ -1204,18 +1204,18 @@ module fes_sh4 #(
         .operand(ubc_operand_valid),
         .written(ubc_operand_valid && ubc_operand_write), .data_present(ubc_operand_has_data),
         .operand_size(ubc_operand_valid ? ubc_operand_size : 3'd2), .observed_asid(ubc_asid),
-        .observed_address(ubc_operand_valid ? ubc_virtual_addr : ubc_probe_slot ? pc + 32'd2 : pc),
+        .observed_address(ubc_operand_valid ? operand_virtual_addr : ubc_probe_slot ? pc + 32'd2 : pc),
         .observed_data({2{ubc_operand_data}}), .retired_matches(ubc_retired_matches),
         .post_matches(ubc_matches), .enabled(ubc_enabled), .pre_break(ubc_pre_hit),
         .post_break(ubc_commit_hit), .debug_vector(ubc_dbr)
     );
 
-    // Sample the original address before translation can replace it. A
-    // second DATA_TRANSLATE for an area-7 mapping still refers to the first
-    // virtual address. The UBC first consumes it after ubc_access qualifies.
+    // Keep the original address for both the UBC and any address error
+    // on a translated area-7 access. Its second DATA_TRANSLATE must not
+    // overwrite the original with the decoded P4 address.
     always_ff @(posedge clk) begin
         if (in_stage(stage, DATA_TRANSLATE) && !area7_access)
-            ubc_virtual_addr <= {data_addr, data_addr_lane};
+            operand_virtual_addr <= {data_addr, data_addr_lane};
     end
 
     always_ff @(posedge clk) begin
@@ -2017,7 +2017,6 @@ module fes_sh4 #(
                         // An uncached mapping into area 7 can reach the P4
                         // control registers with the privileges of that page.
                         area7_access <= 1;
-                        area7_virtual_addr <= data_addr;
                         stage <= stage_code(DATA_TRANSLATE);
                     end else begin
                         stage <= stage_code(DATA_REQ);
