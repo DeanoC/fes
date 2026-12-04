@@ -351,6 +351,19 @@ module fes_sh4_fp_arithmetic (
         end
     end
 
+    // COMPARE is reached only from CONVERT with a non-NaN compare.
+    // Always replace this scratch on the CONVERT edge. A reset cancels
+    // the consumer, not the scratch write, and a new compare replaces
+    // both operands before it can read them.
+    always_ff @(posedge clk) begin
+        if (state == CONVERT) begin
+            compare_a <= a_class == ZERO ? 63'b0 : {a_exponent, a_fraction};
+            compare_b <= b_class == ZERO ? 63'b0 : {b_exponent, b_fraction};
+            compare_a_sign <= a_class != ZERO && a_sign;
+            compare_b_sign <= b_class != ZERO && b_sign;
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset)
             state <= IDLE;
@@ -538,10 +551,6 @@ module fes_sh4_fp_arithmetic (
                             causes[4] <= transfer == CMP_GT || a_class == SIGNALING_NAN ||
                                          b_class == SIGNALING_NAN;
                         end else begin
-                            compare_a <= a_class == ZERO ? 63'b0 : {a_exponent, a_sig[51:0]};
-                            compare_b <= b_class == ZERO ? 63'b0 : {b_exponent, b_sig[51:0]};
-                            compare_a_sign <= a_class != ZERO && a_sign;
-                            compare_b_sign <= b_class != ZERO && b_sign;
                             state <= COMPARE;
                         end
                     end
