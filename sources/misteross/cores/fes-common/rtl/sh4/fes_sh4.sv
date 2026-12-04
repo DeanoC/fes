@@ -816,8 +816,10 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (in_stage(stage, INTEGER_RESULT))
             wb_integer_t <= alu_flag_value[0];
+        // A byte access has received its operand into the load payload.
+        // Arithmetic and MOVA never consume this stage's byte flag.
         if (in_stage(stage, BYTE_MODIFY))
-            wb_byte_t <= !(|(wb_value[7:0] & byte_test_mask));
+            wb_byte_t <= !(|(wb_common_value[7:0] & byte_test_mask));
     end
     assign wb_cmp_unsigned_greater = wb_cmp_greater[3] ||
         (wb_cmp_equal[3] && wb_cmp_greater[2]) || (&wb_cmp_equal[3:2] && wb_cmp_greater[1]) ||
@@ -862,11 +864,11 @@ module fes_sh4 #(
 
     always_comb begin
         if (op == TAS)
-            byte_result = wb_value[7:0] | 8'h80;
+            byte_result = wb_common_value[7:0] | 8'h80;
         else case (ir[9:8])
-            0, 1: byte_result = wb_value[7:0] & ir[7:0];
-            2: byte_result = wb_value[7:0] ^ ir[7:0];
-            3: byte_result = wb_value[7:0] | ir[7:0];
+            0, 1: byte_result = wb_common_value[7:0] & ir[7:0];
+            2: byte_result = wb_common_value[7:0] ^ ir[7:0];
+            3: byte_result = wb_common_value[7:0] | ir[7:0];
         endcase
     end
     // The FPU sub-decode and the instruction's high nibble arrive from
