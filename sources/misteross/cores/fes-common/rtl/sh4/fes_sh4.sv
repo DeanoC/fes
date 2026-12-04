@@ -57,6 +57,8 @@ module fes_sh4 #(
     localparam int STAGE_DATA_WAIT_BIT = ONE_HOT_STAGE ? int'(DATA_WAIT) : 0;
     localparam int STAGE_BYTE_MODIFY_BIT = ONE_HOT_STAGE ? int'(BYTE_MODIFY) : 0;
     localparam int STAGE_COMMIT_BIT = ONE_HOT_STAGE ? int'(COMMIT) : 0;
+    localparam int STAGE_SQ_WORD_BIT = ONE_HOT_STAGE ? int'(SQ_WORD) : 0;
+    localparam int STAGE_SQ_SEND_BIT = ONE_HOT_STAGE ? int'(SQ_SEND) : 0;
     typedef logic [(ONE_HOT_STAGE ? STAGE_COUNT + 1 : $bits(stage_t))-1:0] stage_bits_t;
     stage_bits_t stage;
 
@@ -84,7 +86,7 @@ module fes_sh4 #(
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
     logic [1:0] vbr_carry_prefix;
-    logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram;
+    logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram, fetch_region_wrap;
     logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
     logic [4:0] system_source;
@@ -220,7 +222,7 @@ module fes_sh4 #(
     logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
     logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response;
-    logic data_request_accepted, data_reply_valid;
+    logic data_request_accepted, data_reply_valid, sq_word_accepted;
     logic execute_memory, execute_fault, tlb_reply_fault;
     logic translation_immediate, ccn_access, data_pair_pending, byte_modify_pending;
     logic [31:0] data_read_word, data_bus_addr, data_bus_wdata;
@@ -1219,13 +1221,16 @@ module fes_sh4 #(
     function automatic logic [2:0] fetch_region(input logic [5:0] high_bits);
         return {high_bits[5], high_bits[5:3] == 3'b111, high_bits == 6'b011111};
     endfunction
-    assign stepped_fetch_region = fetch_pc[31:26] + {5'b0, &fetch_pc[25:1]};
+    // Save the region carry with the current fetch PC. Sequential fetch
+    // uses this predicate instead of rechecking the whole low word.
+    assign stepped_fetch_region = fetch_pc[31:26] + {5'b0, fetch_region_wrap};
     assign bad_fetch_region = (!fetch_supervisor && fetch_region_high) || fetch_region_p4 ||
                               (oc_enable && oc_ram_mode && fetch_region_operand_ram);
     assign sq_region = data_region.store_queue;
     assign plain_prefetch = op == PREF && !sq_region;
     assign sq_store = ordinary_store && (size inside {LONGWORD, QUADWORD});
     assign sq_request = in_stage(stage, SQ_SEND);
+    assign sq_word_accepted = mem_valid && mem_ready && bus_sq;
     assign mem_sq = bus_sq;
     assign bad_data_region = !supervisor && data_region.high_address && !sq_region && !area7_access;
     logic ubc_enabled, ubc_selected, ubc_rvalid, ubc_dbr;
@@ -1772,6 +1777,7 @@ module fes_sh4 #(
             {ic_index_mode, oc_index_mode, oc_ram_mode} <= {RESET_CCR[15], RESET_CCR[7], RESET_CCR[5]};
             pc <= RESET_PC;
             fetch_pc <= RESET_PC;
+            fetch_region_wrap <= &RESET_PC[25:1];
             {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(RESET_PC[31:26]);
             pr <= 32'b0;
             gbr <= 32'b0;
@@ -1823,9 +1829,11 @@ module fes_sh4 #(
 
             if (redirect) begin
                 fetch_pc <= next_pc;
+                fetch_region_wrap <= &next_pc[25:1];
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(next_pc[31:26]);
             end else if (fetch_consume) begin
                 fetch_pc <= fetch_pc + 32'd2;
+                fetch_region_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(stepped_fetch_region);
             end
 
@@ -1925,6 +1933,7 @@ module fes_sh4 #(
                 in_slot <= 0;
                 pc <= vector_pc;
                 fetch_pc <= vector_pc;
+                fetch_region_wrap <= &vector_pc[25:1];
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram} <= fetch_region(vector_pc[31:26]);
                 stage <= stage_code(ISSUE);
             end else if (ubc_trap) begin
@@ -2120,7 +2129,7 @@ module fes_sh4 #(
                     sq_wdata <= sq_words[{sq_select, sq_word_index}];
                     stage <= stage_code(SQ_SEND);
                 end
-                in_stage(stage, SQ_SEND): if (mem_valid && mem_ready && bus_sq) begin
+                in_stage(stage, SQ_SEND): if (sq_word_accepted) begin
                     sq_word_index <= sq_word_index + 3'd1;
                     stage <= sq_word_index == 3'd7 ? stage_code(COMMIT) : stage_code(SQ_WORD);
                 end
@@ -2162,6 +2171,14 @@ module fes_sh4 #(
                  (in_stage(stage, UBC_REG) && !is_store) ||
                  (in_stage(stage, DATA_WAIT) && !data_reply_valid));
 
+            // The queue word/send loop cannot be gated by a fetch or
+            // translation fault from an unrelated stage.
+            stage[STAGE_SQ_WORD_BIT] <= !core_reset && !ubc_trap &&
+                ((in_stage(stage, SQ_ACCESS) && op == PREF) ||
+                 (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_word_index != 3'd7));
+            stage[STAGE_SQ_SEND_BIT] <= !core_reset && !ubc_trap &&
+                (in_stage(stage, SQ_WORD) || (in_stage(stage, SQ_SEND) && !sq_word_accepted));
+
             // Only a completed ordinary read can begin a byte modify.
             // Fetch or translation faults cannot veto this transition.
             stage[STAGE_BYTE_MODIFY_BIT] <= !core_reset && !ubc_trap &&
@@ -2184,7 +2201,7 @@ module fes_sh4 #(
                  (in_stage(stage, DATA_TLB_WAIT) && mmu_response && !tlb_reply_fault &&
                     (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
                  (in_stage(stage, SQ_ACCESS) && op != PREF && !data_pair_pending) ||
-                 (in_stage(stage, SQ_SEND) && mem_valid && mem_ready && bus_sq && sq_word_index == 3'd7) ||
+                 (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_word_index == 3'd7) ||
                  (in_stage(stage, DATA_WAIT) && data_reply_valid &&
                     (data_wait_ubc || (!data_pair_pending && op != MAC && !byte_modify_pending && !ubc_finish_access))) ||
                  (in_stage(stage, BYTE_MODIFY) && !byte_writes));
