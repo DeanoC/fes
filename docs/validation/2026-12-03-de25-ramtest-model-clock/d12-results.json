@@ -77,6 +77,9 @@
    ],
    "B": [
     "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
    ]
   },
   "inputs_differing": [
@@ -87,7 +90,8 @@
   "inputs_summary": "pc386486dx: 710 files A, 710 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 2",
   "rbf_sha256": {
    "A": "d569f1d3a2e095256aea494c64c238c06af390c5bb74e5b7f5e7e367c2868966",
-   "B": "618f50887509fba90b76b6afb45919fdceded81613aadd51ae48d962f6410425"
+   "B": "618f50887509fba90b76b6afb45919fdceded81613aadd51ae48d962f6410425",
+   "C": "d569f1d3a2e095256aea494c64c238c06af390c5bb74e5b7f5e7e367c2868966"
   }
  },
  "pc386486sx": {
@@ -173,6 +177,9 @@
    ],
    "B": [
     "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
    ]
   },
   "inputs_differing": [],
@@ -180,7 +187,8 @@
   "inputs_summary": "ramtest: 701 files A, 701 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
   "rbf_sha256": {
    "A": "b70a0f0d46d6f7af0888c338ff0df9c7f902780a5285c578e97b4d403fe20905",
-   "B": "cbb13dc58c682be92f2e54b00eae9cc80b3c3b0ee12ae9af45dee3addaa07f61"
+   "B": "cbb13dc58c682be92f2e54b00eae9cc80b3c3b0ee12ae9af45dee3addaa07f61",
+   "C": "b70a0f0d46d6f7af0888c338ff0df9c7f902780a5285c578e97b4d403fe20905"
   }
  },
  "spectrum128": {

@@ -106,7 +106,13 @@ count as touched. No rule was changed.
 
 **Deano's decision (4 December 2026):** the C64 `nativepal` and pc386
 differences below count as tool noise, not as touched cores. This decides
-these three packages on this evidence. M3's wording is unchanged. Base `729f95da9`, arm `92825f488`.
+these three packages on this evidence. M3's wording is unchanged.
+
+**M3 result:** pass on that decision for all 13 packages. Each package's
+inputs are identical apart from paths, `BUILD_ID` and the tool noise below.
+Each C `core.rbf` equals its A's, except PC/XT's, which is not measurable
+under #2182's rule. Every B admitted its package with no unreviewed failed
+rule. M4: no Kit D25 run is owed. Base `729f95da9`, arm `92825f488`.
 Figures: [d12-results.json](d12-results.json), by
 [d12_collect.py](d12_collect.py).
 
@@ -123,8 +129,8 @@ Figures: [d12-results.json](d12-results.json), by
 | C64 `nativepal` | **1 file differs** | yes | pass, True, 0 |
 | PC/XT `xt` | identical | not measurable: A2 ≠ A (#2182) | pass, True, 0 |
 | pc386 `486sx` | **2 files differ** | yes | pass, True, 0 |
-| pc386 `486dx` | **2 files differ** | rerun pending | pass, True, 0 |
-| RAM tester `sdram` | identical | rerun pending | pass, True, 0 |
+| pc386 `486dx` | **2 files differ** | yes (rerun) | pass, True, 0 |
+| RAM tester `sdram` | identical | yes (rerun) | pass, True, 0 |
 
 What differs:
 
@@ -142,9 +148,10 @@ What differs:
   under `wt-arm`, and the netlist's numbers depend on its paths. `486sx`'s
   C, elaborated under `wt-arm`, reproduces A's `core.rbf`.
 
-Two C steps ended without an RBF and are being rerun. These reruns are not
-retries of a failed condition, since neither produced the RBF the condition
-compares:
+Two C steps ended without an RBF and were rerun once each by
+[d12-rerun-c.sh](d12-rerun-c.sh) (4 December 2026, both exit 0). Each rerun's
+`core.rbf` equals its A's. These were not retries of a failed condition,
+since neither first run produced the RBF the condition compares:
 
 - **RAM tester:** `quartus_syn` crashed with a segment violation
   (`CDB_SGATE_OTERM`) a minute into synthesis. Its A and B builds of the
