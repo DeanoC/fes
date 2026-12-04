@@ -329,6 +329,10 @@ class MachineProducerTests(unittest.TestCase):
         spec = pc386.MACHINE.spec(ROOT)
         self.assertEqual(json.loads(parameters['guest_rates'])['AUDIO_D'], 32640)
         self.assertEqual(json.loads(parameters['guest_rates']), spec.guest_rates())
+        capture = json.loads(parameters['native_capture'])
+        self.assertEqual(capture, {'NATIVE_CAPTURE': 1, 'CAPTURE_AUDIO_N': 117, 'CAPTURE_AUDIO_D': 293750})
+        self.assertEqual(spec.model_clock('486sx')['clock'] * capture['CAPTURE_AUDIO_N'] /
+                         capture['CAPTURE_AUDIO_D'], 48000)
         self.assertEqual(json.loads(parameters['firmware']),
                          {**sealer.firmware_digests(ROOT), 'rom_hex': sealer.pinned_rom_digest(ROOT)})
         self.assertIs(parameters['x87_present'], False)
@@ -353,8 +357,10 @@ class MachineProducerTests(unittest.TestCase):
         self.assertNotIn('fes.media.pc-floppy', versions)
         shared_interfaces = set(sealer.INTERFACES) - {'fes.media.pc-floppy'}
         self.assertEqual(versions, {**{name: (1, 0) for name in shared_interfaces},
-                                    'fes.fabric.de25-hps-window': (1, 0), 'fes.fabric.de25-scanout': (1, 3)})
-        self.assertTrue(all(i['required'] for i in manifest['interfaces']))
+                                    'fes.fabric.de25-hps-window': (1, 0), 'fes.fabric.de25-scanout': (1, 3),
+                                    'fes.capture.pc386-native': (1, 0)})
+        self.assertEqual([i['id'] for i in manifest['interfaces'] if not i['required']],
+                         ['fes.capture.pc386-native'])
         # Format 2: no ROM map, and no ROM metadata.
         store = Path(tempfile.mkdtemp(prefix='de25-pc386-store-'))
         def discard():
@@ -428,6 +434,7 @@ class MachineProducerTests(unittest.TestCase):
                                                                self.captured[pc386], model=model))['parameters']
                    for model in ('486sx', '486dx')}
         dx = records['486dx']
+        self.assertNotIn('native_capture', dx)
         self.assertEqual((dx['model'], dx['machine_clock_hz'], dx['cpu'], dx['x87_present'], dx['i486']),
                          ('486dx', clock['hz'], 'fes_i486dx_cpu', True, 1))
         rates = json.loads(dx['guest_rates'])

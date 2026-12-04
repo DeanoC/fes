@@ -630,9 +630,7 @@ public:
  // and, with a blitter, its lists and heap.
  // Internal capture setup, never exported through the daemon API. The caller
  // owns the returned descriptor; it is for the trusted installed reader only.
- virtual Error DuplicateNativeCaptureWindow(int*) {
-  return {ErrorCode::unsupported_target,"DE25 capture window unavailable","capture"};
- }
+ virtual Error DuplicateNativeCaptureWindow(int*) = 0;
  virtual Error ShareMenuWindow(int*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }

@@ -20,6 +20,11 @@ namespace mister_test {
 
 class FakeHardware final : public mister::Hardware {
 public:
+	mister::Error DuplicateNativeCaptureWindow(int*) override
+	{
+		return {mister::ErrorCode::unsupported_target, "no DE25 capture window in fake hardware", "capture"};
+	}
+
 	FakeHardware();
 	void SetFaultSink(mister::HardwareFaultSink*) override;
 	mister::HardwareResult LoadIdle() override;
