@@ -113,7 +113,8 @@ module fes_sh4 #(
     logic [2:0] dec_fp_transfer, fp_transfer;
     logic fp_compare, fp_to_fpul, fp_completion_trap, fp_retire_trap;
     control_reg_t dec_control_reg, control_reg;
-    logic dec_control_transfer, control_transfer, dec_control_write, control_write, control_from_register, writes_sr, load_gpr;
+    logic dec_control_transfer, control_transfer, dec_control_write, control_write, control_from_register, load_gpr;
+    logic dec_writes_sr, writes_sr;
     logic [31:0] control_write_value;
     direct_b_decode_t direct_b_decode;
     direct_offset_decode_t direct_offset_decode;
@@ -1066,7 +1067,9 @@ module fes_sh4 #(
                            (control_transfer && control_reg != CR_GBR);
     // Neither control-write source needs the arithmetic or MOVA result mux.
     assign control_write_value = control_from_register ? a : wb_common_value;
-    assign writes_sr = control_write && control_reg == CR_SR;
+    // The slot and fetch barriers need only the two LDC-to-SR forms.
+    // Decode their intent directly without the general control/FPU decode.
+    assign dec_writes_sr = {ir[15:12], ir[7:0]} inside {12'h40e, 12'h407};
     assign load_gpr = !fp_mem && !sys_load && (!control_transfer || control_reg == CR_BANK);
 
     function automatic logic [1:0] vector_prefix(input logic [13:0] middle);
@@ -1649,6 +1652,7 @@ module fes_sh4 #(
             control_reg <= dec_control_reg;
             control_transfer <= dec_control_transfer;
             control_write <= dec_control_write;
+            writes_sr <= dec_writes_sr;
             control_from_register <= decoded == LDC && !fp_format_error;
             pc_relative <= dec_pc_relative;
             // Decode physical write routes on the operand-read edge.
