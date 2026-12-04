@@ -98,7 +98,8 @@ public:
     Error ReadChunk(const AtaDeltaChunk&, std::vector<unsigned char>*) const;
     // Writes and syncs one chunk file under its content name.
     Error WriteChunk(const unsigned char* bytes, std::size_t size, std::string* sha256);
-    // Removes an unreferenced staging chunk. ENOENT is already collected.
+    // Removes a staging chunk only if the current committed manifest does not
+    // name it. The check and unlink share the namespace's exclusive lock.
     Error RemoveChunk(const std::string& sha256);
     // Under the lock: compares the revision, syncs the directory so every
     // chunk file is durable, publishes the manifest by rename, syncs again,

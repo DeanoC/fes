@@ -318,6 +318,12 @@ Error AtaDeltaFile::RemoveChunk(const std::string& sha256)
     if (!Digest(sha256)) return Bad("invalid ATA disk delta chunk");
     Lock lock(directory_, LOCK_EX);
     if (!lock.ok()) return Io("cannot lock media-data namespace");
+    AtaDiskDelta current;
+    Error error = ReadLocked(&current);
+    if (!error.ok()) return error;
+    if (std::any_of(current.chunks.begin(), current.chunks.end(),
+            [&](const AtaDeltaChunk& chunk) { return chunk.sha256 == sha256; }))
+        return {};
     if (unlinkat(directory_, ("chunk-" + sha256).c_str(), 0) != 0 && errno != ENOENT)
         return Io("cannot remove an unreferenced ATA disk delta chunk");
     return {};

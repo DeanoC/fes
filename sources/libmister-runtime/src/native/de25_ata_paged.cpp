@@ -121,6 +121,7 @@ Error De25PagedAtaServer::Start(MenuWindowOperations& window, std::unique_ptr<At
 		std::lock_guard<std::mutex> lock(state_mutex_);
 		committed_chunks_.clear();
 		pending_chunks_.clear();
+		cleanup_chunks_.clear();
 		dirty_chunks_.clear();
 		has_cached_delta_chunk_ = false;
 		cached_delta_chunk_index_ = 0;
@@ -205,10 +206,12 @@ Error De25PagedAtaServer::StageDirtyChunkLocked(std::uint32_t chunk_index)
 		}
 		if (!referenced) {
 			const Error cleanup = delta_file_->RemoveChunk(superseded);
-			if (!cleanup.ok()) return cleanup;
+			if (cleanup.ok()) cleanup_chunks_.erase(superseded);
+			else cleanup_chunks_.insert(superseded);
 		}
 	}
 	pending_chunks_[chunk_index] = std::move(sha256);
+	cleanup_chunks_.erase(pending_chunks_[chunk_index]);
 	if (has_cached_delta_chunk_ && cached_delta_chunk_index_ == chunk_index) {
 		has_cached_delta_chunk_ = false;
 		cached_delta_chunk_index_ = 0;
@@ -350,6 +353,7 @@ void De25PagedAtaServer::CommitPublished(const AtaDiskDelta& published)
 	for (const auto& chunk : published.chunks)
 		committed_chunks_[chunk.index] = chunk.sha256;
 	pending_chunks_.clear();
+	cleanup_chunks_.clear();
 	dirty_chunks_.clear();
 	has_cached_delta_chunk_ = false;
 	cached_delta_chunk_index_ = 0;
@@ -382,8 +386,20 @@ Error De25PagedAtaServer::Stop()
 	}
 	{
 		std::lock_guard<std::mutex> lock(state_mutex_);
+		for (const auto& sha256 : cleanup_chunks_) {
+			bool referenced = false;
+			for (const auto& entry : pending_chunks_) {
+				if (entry.second == sha256) {
+					referenced = true;
+					break;
+				}
+			}
+			if (!referenced && delta_file_)
+				(void)delta_file_->RemoveChunk(sha256);
+		}
 		committed_chunks_.clear();
 		pending_chunks_.clear();
+		cleanup_chunks_.clear();
 		dirty_chunks_.clear();
 		has_cached_delta_chunk_ = false;
 		cached_delta_chunk_index_ = 0;

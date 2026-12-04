@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -84,6 +85,7 @@ private:
 	mutable std::mutex state_mutex_;
 	std::unordered_map<std::uint32_t, std::string> committed_chunks_;
 	std::map<std::uint32_t, std::string> pending_chunks_;
+	std::set<std::string> cleanup_chunks_;
 	std::map<std::uint32_t, std::vector<unsigned char>> dirty_chunks_;
 	bool has_cached_delta_chunk_ = false;
 	std::uint32_t cached_delta_chunk_index_ = 0;
