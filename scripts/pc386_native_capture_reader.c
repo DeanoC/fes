@@ -532,11 +532,25 @@ struct packet {
     uint32_t crc;
 };
 
+// Record one-second bins while holding the existing queue lock. Serialize them
+// only after the sender joins, so log I/O cannot backpressure live capture.
+enum { TIMELINE_SECONDS = MAX_CAPTURE_SECONDS + 8, TIMELINE_CHUNK = 24 };
+struct queue_sample {
+    uint32_t video_bytes, audio_blocks, sent_frames;
+    unsigned video_peak, audio_peak;
+};
+struct queue_timeline {
+    uint64_t start_ns;
+    unsigned count;
+    struct queue_sample bins[TIMELINE_SECONDS];
+};
+
 struct sender {
     pthread_mutex_t lock;
     pthread_cond_t wake;
     pthread_t thread;
     struct profile *profile;
+    struct queue_timeline *timeline;
     struct packet records[RECORD_QUEUE];
     uint32_t audio[AUDIO_QUEUE][AUDIO_SAMPLES / 2];
     uint32_t *pixels;
@@ -550,6 +564,42 @@ struct sender {
     atomic_int failure;
     uint64_t deadline;
 };
+
+static struct queue_sample *sample_queue(struct sender *s, uint64_t tick)
+{
+    struct queue_timeline *t = s->timeline;
+    uint64_t i = (tick - t->start_ns) / second;
+    if (i >= TIMELINE_SECONDS)
+        i = TIMELINE_SECONDS - 1;
+    if (i >= t->count)
+        t->count = (unsigned)i + 1;
+    struct queue_sample *sample = &t->bins[i];
+    if (s->videos > sample->video_peak)
+        sample->video_peak = s->videos;
+    if (s->audios > sample->audio_peak)
+        sample->audio_peak = s->audios;
+    return sample;
+}
+
+static void report_timeline(const struct queue_timeline *t, const char *id)
+{
+    for (unsigned i = 0; i < t->count; i += TIMELINE_CHUNK) {
+        char line[2048];
+        size_t used = (size_t)snprintf(line, sizeof(line),
+                "{\"profile\":\"pc386-queue-v1\",\"capture_id\":\"%s\","
+                "\"start_ns\":%" PRIu64 ",\"offset_s\":%u,\"bins\":[", id, t->start_ns, i);
+        for (unsigned j = i; j < t->count && j - i < TIMELINE_CHUNK; ++j) {
+            const struct queue_sample *b = &t->bins[j];
+            // [video queue peak, audio queue peak, completed video records,
+            //  completed video payload bytes, completed audio records].
+            used += (size_t)snprintf(line + used, sizeof(line) - used,
+                    "%s[%u,%u,%" PRIu32 ",%" PRIu32 ",%" PRIu32 "]", j == i ? "" : ",",
+                    b->video_peak, b->audio_peak, b->sent_frames, b->video_bytes, b->audio_blocks);
+        }
+        memcpy(line + used, "]}\n", 4);
+        fputs(line, stderr);
+    }
+}
 
 static void *send_loop(void *context)
 {
@@ -574,8 +624,8 @@ static void *send_loop(void *context)
         int result = send_record(s->output, p.height ? (crc ? "FVC2" : "FVC1") : "FAC1", crc, p.width, p.height,
                                  p.sequence, p.ticks, p.payload, p.bytes, limit, tcp_profile);
         int failure = result ? errno : 0;
+        uint64_t end = s->profile ? now_ns() : 0;
         if (s->profile) {
-            uint64_t end = now_ns();
             record_stage(p.height ? &s->profile->video_send : &s->profile->audio_send, end - start);
             if (tcp_profile && end >= next_tcp_sample) {
                 sample_tcp(s->output, tcp_profile);
@@ -587,6 +637,15 @@ static void *send_loop(void *context)
             }
         }
         pthread_mutex_lock(&s->lock);
+        if (s->timeline) {
+            struct queue_sample *sample = sample_queue(s, end);
+            if (!result && p.height) {
+                ++sample->sent_frames;
+                sample->video_bytes += (uint32_t)p.bytes;
+            } else if (!result) {
+                ++sample->audio_blocks;
+            }
+        }
         if (result) {
             atomic_store(&s->failure, failure ? failure : EIO);
             break;
@@ -614,8 +673,11 @@ static uint32_t *next_video(struct sender *s)
 {
     pthread_mutex_lock(&s->lock);
     uint32_t *pixels = s->videos < s->video_capacity ? s->pixels + s->video_next * s->pixels_per_frame : NULL;
-    if (!pixels)
+    if (!pixels) {
         ++s->drops;
+        if (s->timeline)
+            sample_queue(s, now_ns());
+    }
     pthread_mutex_unlock(&s->lock);
     return pixels;
 }
@@ -631,6 +693,8 @@ static bool enqueue(struct sender *s, struct packet p)
     } else {
         if (s->audios == AUDIO_QUEUE) {
             ++s->audio_overflows;
+            if (s->timeline)
+                sample_queue(s, now_ns());
             pthread_mutex_unlock(&s->lock);
             return false;
         }
@@ -643,6 +707,8 @@ static bool enqueue(struct sender *s, struct packet p)
     s->records[s->tail] = p;
     s->tail = (s->tail + 1) % RECORD_QUEUE;
     ++s->count;
+    if (s->timeline)
+        sample_queue(s, now_ns());
     pthread_cond_signal(&s->wake);
     pthread_mutex_unlock(&s->lock);
     return true;
@@ -916,7 +982,7 @@ static int start_sender(struct sender *s, int cpu)
 static enum reader_result capture(const struct video_view *view, volatile const uint32_t *audio, uint32_t *pixels,
                    const struct video_layout *layout, bool single, unsigned seconds, unsigned fps, bool source_rate, bool discard_video,
                    bool strict, int output, int sender_cpu, bool video_crc_on_receiver, bool capture_rt, bool managed,
-                   struct profile *profile)
+                   struct profile *profile, const char *capture_id)
 {
     // Fault the destination pages before sampling the first publication.
     // A newly used queue slot must not stall acquisition on hundreds of
@@ -930,8 +996,10 @@ static enum reader_result capture(const struct video_view *view, volatile const 
             storage[i] = 0;
         storage[bytes - 1] = 0;
     }
+    struct queue_timeline timeline = {.start_ns = now_ns()};
     struct sender s = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER,
                        .profile = profile, .pixels = pixels, .output = output,
+                       .timeline = profile && capture_id && managed ? &timeline : NULL,
                        .pixels_per_frame = pixels_per_frame, .video_capacity = layout->queue_frames,
                        .video_crc_on_receiver = video_crc_on_receiver,
                        .deadline = now_ns() + (seconds + 4) * second};
@@ -972,6 +1040,8 @@ static enum reader_result capture(const struct video_view *view, volatile const 
         perror("pc386 capture: send session completion");
         result = transport_result(failure);
     }
+    if (s.timeline)
+        report_timeline(s.timeline, capture_id);
     pthread_cond_destroy(&s.wake);
     pthread_mutex_destroy(&s.lock);
     return result;
@@ -1301,7 +1371,7 @@ int main(int argc, char **argv)
             stats.start = now_ns();
         result = capture(&view, audio, pixels, &layout, single, seconds, fps, source_rate,
                          discard_video, strict, output, sender_cpu, destination.sin_port != 0,
-                         capture_rt, ticket != NULL, profiling ? &stats : NULL);
+                         capture_rt, ticket != NULL, profiling ? &stats : NULL, capture_id);
         if (use_stdout && fcntl(output, F_SETFL, flags) < 0 && result == 0) {
             perror("pc386 capture: restore output flags");
             result = 1;
