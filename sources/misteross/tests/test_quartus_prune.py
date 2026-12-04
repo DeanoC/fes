@@ -137,6 +137,24 @@ class QuartusPruneTests(unittest.TestCase):
                 }, clear=True):
             self.assertEqual(quartus_jobs._prune_settings(), (False, 2, None))
 
+    def test_auto_prune_requires_toml_boolean_and_defaults_to_enabled(self):
+        config = Path(self.temp.name) / "quartus-pool.toml"
+        with mock.patch.object(quartus_jobs.quartus_tools, "pool_file_candidates", return_value=(config,)), \
+                mock.patch.dict(os.environ, {}, clear=True):
+            for value, expected in (("true", True), ("false", False)):
+                with self.subTest(value=value):
+                    config.write_text(f"[runs]\nauto_prune = {value}\n")
+                    self.assertEqual(quartus_jobs._prune_settings()[0], expected)
+
+            for value in ('"false"', "1"):
+                with self.subTest(value=value):
+                    config.write_text(f"[runs]\nauto_prune = {value}\n")
+                    with self.assertRaisesRegex(ValueError, r"runs\.auto_prune must be a boolean"):
+                        quartus_jobs._prune_settings()
+
+            config.write_text("[runs]\nkeep_last = 4\n")
+            self.assertTrue(quartus_jobs._prune_settings()[0])
+
     def test_slim_keeps_core_reports_logs_result_and_final_bitstreams(self):
         run = self.run_dir("kept", age=100)
         package = run / "package"

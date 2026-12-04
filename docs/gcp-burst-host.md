@@ -176,6 +176,9 @@ max_age_hours = 24
 auto_prune = true
 ```
 
+When `runs.auto_prune` is omitted, pruning defaults to enabled. Set it to the
+TOML boolean `false` or use `FES_QUARTUS_AUTO_PRUNE=0` to disable it.
+
 Environment overrides are `FES_QUARTUS_PRUNE_KEEP_LAST`,
 `FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h` or `off`), and
 `FES_QUARTUS_AUTO_PRUNE=0` to opt out. Inspect or manually invoke pruning with
