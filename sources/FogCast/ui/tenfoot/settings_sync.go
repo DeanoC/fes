@@ -143,6 +143,14 @@ func (a *App) applyHostSettingsLocked(settings hostclient.LibrarySettings) {
 }
 
 func (a *App) patchSettingsLocked(patch hostclient.LibrarySettingsPatch) {
+	a.patchSettingsWithScanLocked(patch, false)
+}
+
+func (a *App) patchSettingsAndScanLocked(patch hostclient.LibrarySettingsPatch) {
+	a.patchSettingsWithScanLocked(patch, true)
+}
+
+func (a *App) patchSettingsWithScanLocked(patch hostclient.LibrarySettingsPatch, scanAfter bool) {
 	if a.settingsBusy {
 		return
 	}
@@ -152,19 +160,79 @@ func (a *App) patchSettingsLocked(patch hostclient.LibrarySettingsPatch) {
 	a.settingsPatchSeq++
 	gen := a.settingsGen
 	seq := a.settingsPatchSeq
+	prevScanStamp := settingsScanStamp(a.settingsScan)
+	var scanSeq uint64
+	if patch.Libraries != nil && scanAfter {
+		scanSeq = a.nextSettingsScanSeqLocked()
+	}
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go a.commitLibrarySettings(ctx, gen, seq, patch)
+	go a.commitLibrarySettings(ctx, gen, seq, patch, scanAfter, prevScanStamp, scanSeq)
 }
 
-func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch) {
+func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hostclient.LibrarySettingsPatch, scanAfter bool, prevScanStamp string, scanSeq uint64) {
 	settings, err := a.client.PatchLibrarySettings(ctx, patch)
+	var refreshed *hostclient.LibrarySettings
+	var refreshedScan *hostclient.LibraryScanStatus
+	if err != nil && patch.Libraries != nil {
+		if currentSettings, getErr := a.client.LibrarySettings(ctx); getErr == nil {
+			refreshed = &currentSettings
+		}
+		if scanAfter {
+			if currentScan, scanErr := a.client.LibraryScanStatus(ctx); scanErr == nil {
+				refreshedScan = &currentScan
+			}
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	current := gen == a.settingsGen && seq == a.settingsPatchSeq
+	resumePending := a.settingsPendingResumeSeq > 0 && seq >= a.settingsPendingResumeSeq
 	if err != nil {
+		rootsPersisted := refreshed != nil && seq > a.settingsAppliedSeq && !sameLibraryRoots(a.hostSettings.Libraries, refreshed.Libraries)
+		if rootsPersisted {
+			prev := a.hostSettings
+			a.settingsAppliedSeq = seq
+			a.hostSettings = *refreshed
+			a.settingsWriteGen++
+			a.reloadLocked()
+			if !current {
+				a.settingsLoading = false
+				a.refreshSettingsDraftsFromAppliedLocked(prev, seq)
+			}
+		}
+		if !a.settingsScanInFlight && scanAfter {
+			if refreshedScan != nil {
+				curStamp := settingsScanStamp(*refreshedScan)
+				if curStamp != "" && curStamp != prevScanStamp {
+					wasRunning := a.settingsScan.Running
+					if a.applySettingsScanLocked(scanSeq, *refreshedScan) {
+						if refreshedScan.Running {
+							a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+						} else if wasRunning && a.settingsScanQueued {
+							a.settingsScanQueued = false
+							a.startSettingsScanLocked()
+						}
+					}
+				} else if rootsPersisted {
+					a.applySettingsScanLocked(scanSeq, hostclient.LibraryScanStatus{
+						Error: settingsStatusError(err),
+					})
+				}
+			} else if rootsPersisted {
+				a.applySettingsScanLocked(scanSeq, hostclient.LibraryScanStatus{
+					Error: settingsStatusError(err),
+				})
+			}
+		}
+		if resumePending {
+			a.settingsPendingResumeSeq = 0
+			if a.room != nil && !a.settingsOpen {
+				a.room.Resume()
+			}
+		}
 		if !current {
 			return
 		}
@@ -174,6 +242,7 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 		a.revertSettingsPatchDraftsLocked(patch)
 		return
 	}
+	deferredToScan := false
 	if seq > a.settingsAppliedSeq {
 		prev := a.hostSettings
 		a.settingsAppliedSeq = seq
@@ -200,6 +269,20 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 		if !current {
 			a.settingsLoading = false
 			a.refreshSettingsDraftsFromAppliedLocked(prev, seq)
+		}
+		if scanAfter {
+			if resumePending {
+				a.settingsPendingResumeSeq = 0
+				a.settingsPendingScanResume = true
+				deferredToScan = true
+			}
+			a.consumePatchScanOrStartLocked(prevScanStamp)
+		}
+	}
+	if resumePending && !deferredToScan {
+		a.settingsPendingResumeSeq = 0
+		if a.room != nil && !a.settingsOpen {
+			a.room.Resume()
 		}
 	}
 	if !current {
@@ -248,6 +331,18 @@ func cloneLibraryRoots(in []hostclient.LibraryRoot) []hostclient.LibraryRoot {
 		return []hostclient.LibraryRoot{}
 	}
 	return append([]hostclient.LibraryRoot(nil), in...)
+}
+
+func sameLibraryRoots(a, b []hostclient.LibraryRoot) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].System != b[i].System || a[i].Root != b[i].Root {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneSettingsTargetsFromHost(in []hostclient.LibraryTarget) []settingsTargetDraft {

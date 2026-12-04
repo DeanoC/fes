@@ -1,7 +1,7 @@
 # 0004. Treat Bare-Metal TamaGo as Primary DE25 OS Path with Linux Backup
 
-- **Status:** Proposed
-- **Date:** 2026-12-02
+- **Status:** Accepted
+- **Date:** 2026-12-02 (accepted 2026-12-04)
 - **Links:** [Embedded Architecture](../../platform/embedded/ARCHITECTURE.md), [DE25 Kit HIL](../de25-kit-hil.md)
 
 ## Context
@@ -19,3 +19,4 @@ DE25 Linux remains supported during transition for fallback recovery and hardwar
 - New DE25 runtime capabilities prioritize `platform/embedded/tamago/` once host/hardware prerequisites exist.
 - Retiring or reducing the DE25 Linux image path requires explicit parity verification (networking/control API, HDMI/audio scanout, HID input, core admission, and automated kit HIL).
 - Until that exit gate passes, both paths stay clearly labeled so contributors know which host and kit targets apply.
+- Accepted on 4 December 2026 with an explicit exit gate: once TamaGo passes the OS contract conformance test ([forward plan contract 5](../plans/forward-plan.md#contract-5-the-os-contract)) and automated Kit D25 HIL, DE25 Linux narrows to a recovery and hardware-validation path and gets no new product features. The target date for that gate is set on its milestone. In steady state FES then has two OS platforms per release: DE10 Linux and DE25 TamaGo.

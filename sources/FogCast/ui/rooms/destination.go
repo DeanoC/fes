@@ -79,6 +79,8 @@ var launcherActions = map[string]struct{}{
 	"settings": {},
 	// Settings › Controllers, which returns to the room when it closes.
 	"controllers": {},
+	// Settings › Games folders, which returns to the room when it closes.
+	"games_folders": {},
 	// First-run setup (ui/tenfoot/setup.go): the next step, the step
 	// before, Skip setup, Finish, and Home's Finish setup.
 	"setup_continue": {},

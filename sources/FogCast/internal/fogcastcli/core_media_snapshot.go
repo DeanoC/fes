@@ -42,7 +42,7 @@ func snapshotCoreMedia(ctx context.Context, path string) (*coreMediaSnapshot, er
 // snapshotHardDisk snapshots a raw hard-disk image: 1..128 MiB in whole
 // 512-byte sectors, the host's hard-disk route limit.
 func snapshotHardDisk(ctx context.Context, path string) (*coreMediaSnapshot, error) {
-	return snapshotMediaFile(ctx, path, catalog.MaxHardDiskMediaBytes, protocol.AdmitAtaDiskSize, invalidHardDiskSnapshot())
+	return snapshotMediaFile(ctx, path, catalog.MaxHardDiskMediaBytes, protocol.AdmitHardDiskImportSize, invalidHardDiskSnapshot())
 }
 
 func snapshotMediaFile(ctx context.Context, path string, limit int64, admit func(int64) bool, invalid error) (*coreMediaSnapshot, error) {

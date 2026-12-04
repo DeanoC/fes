@@ -259,6 +259,7 @@ class De25SystemBenchTest(unittest.TestCase):
             command = ['verilator', '--xml-only', '--xml-output', str(xml), '-Wno-fatal', '--top-module', call['top'],
                        *call['flags'],
                        *(f'-I{bench.sim.COMMON / path}' for path in ('vendor/kf8259', 'vendor/kf8253', 'generated')),
+                       *(f'-I{path}' for path in call['include']),
                        *(f'-G{name}={value}' for name, value in call['parameters'].items()),
                        *(f'-D{name}' for name in call['defines']), *map(str, call['rtl'])]
             result = subprocess.run(command, cwd=bench.ROOT, capture_output=True, text=True)

@@ -145,6 +145,12 @@ func (r *Instance) applyResult(res asyncResult) {
 		payload = r.catalogFoldersTable(*res.catalogFolders)
 	case res.catalogAck:
 		payload = lua.LTrue
+	case res.foldersState != nil:
+		payload = r.foldersStateTable(*res.foldersState)
+	case res.savedSettings != nil:
+		payload = r.savedFoldersTable(*res.savedSettings)
+	case res.scanStatus != nil:
+		payload = r.scanStatusTable(*res.scanStatus)
 	}
 	var errVal lua.LValue = lua.LNil
 	if res.err != nil {
