@@ -45,6 +45,12 @@ module fes_sh4 #(
     } op_t;
     typedef enum logic [1:0] {BYTE, WORD, LONGWORD, QUADWORD} size_t;
     typedef enum logic [2:0] {CR_SR, CR_GBR, CR_VBR, CR_SSR, CR_SPC, CR_SGR, CR_DBR, CR_BANK} control_reg_t;
+    typedef struct packed {
+        logic literal_valid;
+        logic from_r0;
+        logic [6:0] control_select;
+        logic [8:0] literal;
+    } direct_b_decode_t;
     localparam logic [3:0] ILLEGAL = 4'd1, SLOT_ILLEGAL = 4'd2,
                            FETCH_ALIGN = 4'd3, DATA_ALIGN = 4'd4, TLB_MISS = 4'd5, TLB_MULTIPLE = 4'd6,
                            TLB_PROTECT = 4'd7, TLB_INITIAL_WRITE = 4'd8,
@@ -107,7 +113,8 @@ module fes_sh4 #(
     logic fp_compare, fp_to_fpul, fp_completion_trap, fp_retire_trap;
     control_reg_t dec_control_reg, control_reg;
     logic dec_control_transfer, control_transfer, dec_control_write, control_write, control_from_register, writes_sr, load_gpr;
-    logic [31:0] control_read_value, control_write_value;
+    logic [31:0] control_write_value;
+    direct_b_decode_t direct_b_decode;
     logic [63:0] product, mac_result;
     logic mac_second, mac_word, mac_addr_capture, mac_same_register;
     logic [31:0] mac_second_addr;
@@ -339,10 +346,15 @@ module fes_sh4 #(
     assign mac_product_hi = mac_word ? {33{product[31]}} : {product[63], product[63:32]};
     assign mac_long_overflow = mac_high_sum[32:15] != {18{mac_high_sum[32]}};
 
-    // The low result is already available in MAC_HIGH. Resolve word
-    // saturation here, separately from the architectural COMMIT mux.
+    // The MAC stages capture these sums without unrelated exception gates.
+    // If the instruction is canceled, a new MAC overwrites both sums
+    // before COMMIT can publish them.
     always_ff @(posedge clk) begin
+        if (in_stage(stage, MAC_LOW))
+            mac_low_sum <= {1'b0, macl} + {1'b0, product[31:0]};
         if (in_stage(stage, MAC_HIGH)) begin
+            mac_high_sum <= mac_addend_hi + mac_product_hi + {32'b0, mac_low_sum[32]};
+            // Resolve word saturation before the architectural COMMIT mux.
             mac_word_negative <= product[31];
             mac_word_overflow <= macl[31] == product[31] && mac_low_sum[31] != product[31];
         end
@@ -377,29 +389,58 @@ module fes_sh4 #(
                        ({32{system_source[3]}} & fpscr) |
                        ({32{system_source[4]}} & pr);
 
-    always_comb begin
-        case (ir[7:4])
-            0: dec_control_reg = CR_SR;
-            1: dec_control_reg = CR_GBR;
-            2: dec_control_reg = CR_VBR;
-            3: dec_control_reg = (ir[15:12] == 4'h0 && ir[3:0] == 4'ha) ||
-                                 (ir[15:12] == 4'h4 && ir[3:0] == 4'h2) ? CR_SGR : CR_SSR;
-            4: dec_control_reg = CR_SPC;
-            15: dec_control_reg = ir[3:0] inside {4'ha, 4'h6} ||
-                                  (ir[15:12] == 4'h4 && ir[3:0] == 4'h2) ? CR_DBR : CR_BANK;
-            default: dec_control_reg = CR_BANK;
+    function automatic control_reg_t decode_control_reg(input logic [11:0] opcode);
+        case (opcode[7:4])
+            0: return CR_SR;
+            1: return CR_GBR;
+            2: return CR_VBR;
+            3: return (opcode[11:8] == 4'h0 && opcode[3:0] == 4'ha) ||
+                      (opcode[11:8] == 4'h4 && opcode[3:0] == 4'h2) ? CR_SGR : CR_SSR;
+            4: return CR_SPC;
+            15: return opcode[3:0] inside {4'ha, 4'h6} ||
+                       (opcode[11:8] == 4'h4 && opcode[3:0] == 4'h2) ? CR_DBR : CR_BANK;
+            default: return CR_BANK;
         endcase
-        case (dec_control_reg)
-            CR_SR:   control_read_value = sr;
-            CR_GBR:  control_read_value = gbr;
-            CR_VBR:  control_read_value = vbr;
-            CR_SSR:  control_read_value = ssr;
-            CR_SPC:  control_read_value = spc;
-            CR_SGR:  control_read_value = sgr;
-            CR_DBR:  control_read_value = dbr;
-            CR_BANK: control_read_value = '0;
+    endfunction
+
+    function automatic direct_b_decode_t decode_direct_b(input logic [15:0] opcode);
+        direct_b_decode_t result;
+        result = '0;
+        casez (opcode)
+            16'h0008, 16'h0018: begin
+                result.literal_valid = 1'b1;
+                result.literal = {8'b0, opcode[4]};
+            end
+            16'he???, 16'h7???, 16'h88??: begin
+                result.literal_valid = 1'b1;
+                result.literal = {opcode[7], opcode[7:0]};
+            end
+            16'h0?c3, 16'hc0??, 16'hc1??, 16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??,
+            16'h80??, 16'h81??, 16'h84??, 16'h85??: result.from_r0 = 1'b1;
+            16'h0?02, 16'h0?12, 16'h0?22, 16'h0?32, 16'h0?42, 16'h0?3a, 16'h0?fa,
+            16'b0000_????_1???_0010,
+            16'h4?03, 16'h4?13, 16'h4?23, 16'h4?33, 16'h4?43, 16'h4?32, 16'h4?f2,
+            16'b0100_????_1???_0011: result.control_select = 7'b1 << decode_control_reg({opcode[15:12], opcode[7:0]});
+            default: ;
         endcase
-    end
+        return result;
+    endfunction
+
+    assign dec_control_reg = decode_control_reg({ir[15:12], ir[7:0]});
+    // Decode the direct source beside the instruction word. Dynamic values
+    // still come from the architectural registers on the DECODE edge.
+    assign dec_b_is_direct = direct_b_decode.literal_valid || direct_b_decode.from_r0 ||
+                             (|direct_b_decode.control_select) || alu_r0;
+    assign dec_b = {{24{direct_b_decode.literal[8]}}, direct_b_decode.literal[7:0]} |
+                   ({32{alu_r0}} & {24'b0, ir[7:0]}) |
+                   ({32{direct_b_decode.from_r0}} & r0_active) |
+                   ({32{direct_b_decode.control_select[CR_SR]}} & sr) |
+                   ({32{direct_b_decode.control_select[CR_GBR]}} & gbr) |
+                   ({32{direct_b_decode.control_select[CR_VBR]}} & vbr) |
+                   ({32{direct_b_decode.control_select[CR_SSR]}} & ssr) |
+                   ({32{direct_b_decode.control_select[CR_SPC]}} & spc) |
+                   ({32{direct_b_decode.control_select[CR_SGR]}} & sgr) |
+                   ({32{direct_b_decode.control_select[CR_DBR]}} & dbr);
 
     always_comb begin
         decoded = alu_recognized ? INTEGER : BAD;
@@ -410,8 +451,6 @@ module fes_sh4 #(
         dec_pre = 1'b0;
         dec_post = 1'b0;
         dec_pc_relative = 1'b0;
-        dec_b = '0;
-        dec_b_is_direct = 1'b0;
         dec_system_store = 1'b0;
         dec_offset = 32'b0;
 
@@ -420,8 +459,6 @@ module fes_sh4 #(
             16'h001b: decoded = SLEEP;
             16'h0008, 16'h0018: begin
                 decoded = SET_T;
-                dec_b = {31'b0, ir[4]};
-                dec_b_is_direct = 1'b1;
             end
             16'h000b: decoded = RETURN_OP;
             16'h0038: decoded = LDTLB;
@@ -434,8 +471,6 @@ module fes_sh4 #(
             16'b0000_????_1???_0010: begin
                 decoded = MOV;
                 dec_control_transfer = 1'b1;
-                dec_b = control_read_value;
-                dec_b_is_direct = dec_control_reg != CR_BANK;
             end
             16'h4?07, 16'h4?17, 16'h4?27, 16'h4?37, 16'h4?47, 16'h4?f6,
             16'b0100_????_1???_0111: begin
@@ -450,8 +485,6 @@ module fes_sh4 #(
                 dec_control_transfer = 1'b1;
                 dec_size = LONGWORD;
                 dec_pre = 1'b1;
-                dec_b = control_read_value;
-                dec_b_is_direct = dec_control_reg != CR_BANK;
             end
             16'h002b: decoded = RTE;
             16'hc3??: decoded = TRAPA;
@@ -493,8 +526,6 @@ module fes_sh4 #(
             end
             16'he???, 16'h7???: begin
                 decoded = ir[15] ? MOV : ADD;
-                dec_b = {{24{ir[7]}}, ir[7:0]};
-                dec_b_is_direct = 1'b1;
             end
             16'h6??3: decoded = MOV;
             16'h3??c: decoded = ADD;
@@ -513,8 +544,6 @@ module fes_sh4 #(
             16'h2??8: decoded = TST;
             16'h88??: begin
                 decoded = EQ;
-                dec_b = {{24{ir[7]}}, ir[7:0]};
-                dec_b_is_direct = 1'b1;
             end
             16'h4?00, 16'h4?20: decoded = SHLL;
             16'h4?01: decoded = SHLR;
@@ -560,8 +589,6 @@ module fes_sh4 #(
             16'h0?c3: begin
                 decoded = MOVCA;
                 dec_size = LONGWORD;
-                dec_b = r0_active;
-                dec_b_is_direct = 1'b1;
             end
             16'h4?1b: decoded = TAS;
             16'hcc??, 16'hcd??, 16'hce??, 16'hcf??: begin
@@ -571,8 +598,6 @@ module fes_sh4 #(
             16'hc0??, 16'hc1??, 16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??: begin
                 decoded = ir[10] ? LOAD : STORE;
                 dec_size = size_t'(ir[9:8]);
-                dec_b = r0_active;
-                dec_b_is_direct = 1'b1;
                 dec_offset = {24'b0, ir[7:0]} << dec_size;
             end
             16'h1???, 16'h5???: begin
@@ -583,18 +608,11 @@ module fes_sh4 #(
             default: ;
         endcase
 
-        if (alu_r0) begin
-            dec_b = {24'b0, ir[7:0]};
-            dec_b_is_direct = 1'b1;
-        end
-
         // Byte and word displacement forms place the register in a different field.
         casez (ir)
             16'h80??, 16'h81??, 16'h84??, 16'h85??: begin
                 decoded = ir[10] ? LOAD : STORE;
                 dec_size = ir[8] ? WORD : BYTE;
-                dec_b = r0_active;
-                dec_b_is_direct = 1'b1;
                 dec_offset = ir[8] ? {27'b0, ir[3:0], 1'b0} : {28'b0, ir[3:0]};
             end
             16'h9???, 16'hd???, 16'hc7??: begin
@@ -1552,6 +1570,7 @@ module fes_sh4 #(
                 16'b0000_????_1???_0010, 16'b0100_????_1???_0011: b_from_other_bank <= 1'b1;
                 default: b_from_other_bank <= 1'b0;
             endcase
+            direct_b_decode <= decode_direct_b(fetch_instruction);
             fp_decoded <= fetched_fp_op;
             fp_decode_register <= fetch_instruction[3:0] == 4'hd ?
                                   fetch_instruction[11:8] : fetch_instruction[7:4];
@@ -2069,12 +2088,8 @@ module fes_sh4 #(
                         stage <= stage_code(MUL_PRODUCTS);
                     end
                 end
-                in_stage(stage, MAC_LOW): begin
-                    mac_low_sum <= {1'b0, macl} + {1'b0, product[31:0]};
-                    stage <= stage_code(MAC_HIGH);
-                end
+                in_stage(stage, MAC_LOW): stage <= stage_code(MAC_HIGH);
                 in_stage(stage, MAC_HIGH): begin
-                    mac_high_sum <= mac_addend_hi + mac_product_hi + {32'b0, mac_low_sum[32]};
                     if (!mac_same_register)
                         wb_gpr <= 1'b1;
                     stage <= stage_code(COMMIT);
