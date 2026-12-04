@@ -100,4 +100,52 @@ M2: passes ([m2-tests.txt](m2-tests.txt)). All 48 DE25 test modules exit 0
 (skips are environment ones, such as a missing Verilator feature), and every
 `boards/de25nano/*/test_build.py` passes.
 
-M3: running.
+M3: **stopped, reported to Deano** (4 December 2026). Three packages' project
+inputs differ beyond paths and `BUILD_ID`, so by M3 as written those cores
+count as touched. No rule was changed. Base `729f95da9`, arm `92825f488`.
+Figures: [d12-results.json](d12-results.json), by
+[d12_collect.py](d12_collect.py).
+
+| Package | Inputs A vs B | C `core.rbf` = A | B gates (timing, admission, unreviewed failed rules) |
+| --- | --- | --- | --- |
+| ZX81 | identical | yes | pass, True, 0 |
+| Spectrum 48 | identical | yes | pass, True, 0 |
+| Spectrum 128 | identical | yes | pass, True, 0 |
+| Spectrum `plus3` | identical | yes | pass, True, 0 |
+| Spectrum `pentagon` | identical | yes | pass, True, 0 |
+| Spectrum `native48` | identical | yes | pass, True, 0 |
+| ST `520st` | identical | yes | pass, True, 0 |
+| C64 `pal` | identical | yes | pass, True, 0 |
+| C64 `nativepal` | **1 file differs** | yes | pass, True, 0 |
+| PC/XT `xt` | identical | not measurable: A2 ≠ A (#2182) | pass, True, 0 |
+| pc386 `486sx` | **2 files differ** | yes | pass, True, 0 |
+| pc386 `486dx` | **2 files differ** | rerun pending | pass, True, 0 |
+| RAM tester `sdram` | identical | rerun pending | pass, True, 0 |
+
+What differs:
+
+- **C64 `nativepal`:** one line of `peripheral_subsys.qsys`, an address
+  map in which Platform Designer names the HPS slave
+  `f2sdram_adapter.axi4_sub` (A) or `f2sdram_adapter_axi4_sub` (B). Across
+  all 41 builds the form does not follow the checkout. Spectrum `native48`'s
+  A and B both have `.`, while its C, from the same arm checkout as B, has
+  `_`. Both C64 `nativepal`'s and Spectrum `native48`'s C `core.rbf`s
+  equal their A's. `d12-results.json` lists the form per build.
+- **pc386 `486sx` and `486dx`:** `pc386_system.v` (the Yosys netlist and
+  its copy under the scanout IP), where Yosys's autonumbered wire names
+  differ (`…_sv_3444_89555__result` in A, `…_88335__result` in B). This is
+  the path dependence of DeanoC/yosys#80. A elaborated under `wt-base`, B
+  under `wt-arm`, and the netlist's numbers depend on its paths. `486sx`'s
+  C, elaborated under `wt-arm`, reproduces A's `core.rbf`.
+
+Two C steps ended without an RBF and are being rerun. These reruns are not
+retries of a failed condition, since neither produced the RBF the condition
+compares:
+
+- **RAM tester:** `quartus_syn` crashed with a segment violation
+  (`CDB_SGATE_OTERM`) a minute into synthesis. Its A and B builds of the
+  same design compiled.
+- **pc386 `486dx`:** the async-input review recomputes the `BUILD_ID` for a
+  standard-shell package, and #2036's `d12_repro.py` did not force it there.
+  The repro now forces it in `scanout/async_inputs.py` too
+  ([d12-rerun-c.sh](d12-rerun-c.sh)). `486sx` takes the other profile.

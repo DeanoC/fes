@@ -9,7 +9,10 @@ args = sys.argv[sys.argv.index('--') + 1:]
 sys.path.insert(0, root)
 forced = lambda record: build_id
 for name in ('boards.de25nano.producers.build_machine_package', 'boards.de25nano.producers.build_menu_package',
-             'boards.de25nano.producers.build_zx81_package'):
+             'boards.de25nano.producers.build_zx81_package',
+             # The async-input review recomputes the ID for a standard-shell package (pc386 486dx); #2036's
+             # copy did not force it there, so that package's C step was refused before its RBF was written.
+             'boards.de25nano.scanout.async_inputs'):
     importlib.import_module(name).build_identity = forced
 producer = importlib.import_module(module_name)
 producer.build_identity = forced
