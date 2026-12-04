@@ -215,7 +215,7 @@ module fes_sh4 #(
     logic byte_access, byte_writes, ordinary_store, cache_maintenance;
     logic data_store, longword_store, translated_area7;
     logic [1:0] cache_command;
-    logic [7:0] byte_result;
+    logic [7:0] byte_result, byte_test_mask;
     logic [31:0] load_word, load_value, local_read_value;
     logic [1:0] data_addr_lane;
 
@@ -809,7 +809,7 @@ module fes_sh4 #(
         if (in_stage(stage, INTEGER_RESULT))
             wb_integer_t <= alu_flag_value[0];
         if (in_stage(stage, BYTE_MODIFY))
-            wb_byte_t <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
+            wb_byte_t <= !(|(wb_value[7:0] & byte_test_mask));
     end
     assign wb_cmp_unsigned_greater = wb_cmp_greater[3] ||
         (wb_cmp_equal[3] && wb_cmp_greater[2]) || (&wb_cmp_equal[3:2] && wb_cmp_greater[1]) ||
@@ -1587,6 +1587,10 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (instruction_capture) begin
             ir <= fetch_instruction;
+            // Only TAS.B and TST.B consume the byte flag. TAS.B has
+            // bit 15 clear and tests all bits of the original byte.
+            // TST.B has bit 15 set and tests its immediate mask.
+            byte_test_mask <= fetch_instruction[7:0] | {8{!fetch_instruction[15]}};
             {dst_other_bank, dst_register} <= write_destination(fetch_instruction);
             // Predecode the selector with IR, but read the system register
             // later so a preceding instruction can still commit its value.
