@@ -54,6 +54,8 @@ module fes_sh4_icache (
     logic [15:0] invalidate_bank, invalidate_line;
     logic [2:0] fill_word;
     logic start_lookup, start_ram_read, fill, last_fill;
+    logic [4:0] checked_operand_a [0:1], refill_operand_a [0:1];
+    logic operand_a_from_refill;
 
     // Static operand selection can run on both halfwords before choosing
     // the instruction lane. The CPU still resolves the live register bank.
@@ -93,6 +95,9 @@ module fes_sh4_icache (
     assign read_valid = state == REQUEST && !flush;
     assign read_addr = use_cache ? {pc[31:5], fill_word, 2'b00} : {pc[31:2], 2'b00};
     assign instruction_valid = state == PRESENT;
+    // The following CPU capture edge already consumes the selector. Keep
+    // both lane decodes and both sources independent of this output mux.
+    assign {a_from_gbr, a_register} = operand_a_from_refill ? refill_operand_a[pc[1]] : checked_operand_a[pc[1]];
     assign invalidate_bank = invalidate ? 16'b1 << invalidate_index[7:4] : 16'b0;
     assign invalidate_line = 16'b1 << invalidate_index[3:0];
 
@@ -118,10 +123,14 @@ module fes_sh4_icache (
         // not see a word-to-opcode mux. Only PRESENT publishes this value.
         if (state == CHECK) begin
             instruction <= pc[1] ? word_q[31:16] : word_q[15:0];
-            {a_from_gbr, a_register} <= pc[1] ? operand_a(word_q[31:16]) : operand_a(word_q[15:0]);
+            checked_operand_a[0] <= operand_a(word_q[15:0]);
+            checked_operand_a[1] <= operand_a(word_q[31:16]);
+            operand_a_from_refill <= 1'b0;
         end else if (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2])) begin
             instruction <= pc[1] ? response_data[31:16] : response_data[15:0];
-            {a_from_gbr, a_register} <= pc[1] ? operand_a(response_data[31:16]) : operand_a(response_data[15:0]);
+            refill_operand_a[0] <= operand_a(response_data[15:0]);
+            refill_operand_a[1] <= operand_a(response_data[31:16]);
+            operand_a_from_refill <= 1'b1;
         end
     end
 
