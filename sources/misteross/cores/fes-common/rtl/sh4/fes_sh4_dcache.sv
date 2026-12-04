@@ -60,8 +60,6 @@ module fes_sh4_dcache (
     // external memory. P4 device addresses retain their full tags.
     assign alias_hit = hit || (line_valid_q && tag_q[21:19] != 3'b111 &&
                                saved_addr[31:29] != 3'b111 && tag_q[18:0] == saved_addr[28:10]);
-    assign write_access = saved_wstrb != 0;
-    assign fills_line = use_cache && (!write_access || copyback);
     assign discard_line = !hit && fills_line ||
                           (!use_cache && (write_access || (alias_hit && purge))) ||
                           (use_cache && !hit && alias_hit);
@@ -152,9 +150,10 @@ module fes_sh4_dcache (
             rdata <= bus_rdata;
     end
 
-    // Sample the request alongside its tag lookup. Reset and invalidation
-    // still decide whether CHECK is entered, and a later request replaces
-    // the whole payload before CHECK can consume it.
+    // Sample the request and its line-fill choice beside the tag lookup.
+    // The bus address mux does not have to reconstruct this policy once
+    // CHECK has completed. Only the sequencer may publish a request, so
+    // reset or invalidation can still abandon these captures.
     always_ff @(posedge clk) begin
         if (lookup) begin
             saved_addr <= address;
@@ -164,6 +163,13 @@ module fes_sh4_dcache (
             saved_assoc <= array_assoc;
             saved_wstrb <= wstrb;
             saved_wdata <= wdata;
+            use_cache <= address_cacheable;
+            copyback <= address_copyback;
+            purge <= purge_before_read;
+            line_maintenance <= maintenance;
+            allocate <= allocate_without_read && address_cacheable && address_copyback;
+            write_access <= wstrb != 0;
+            fills_line <= address_cacheable && (wstrb == 0 || address_copyback);
         end
     end
 
@@ -175,11 +181,6 @@ module fes_sh4_dcache (
         end else begin
             case (state)
                 IDLE: if (request) begin
-                    use_cache <= address_cacheable;
-                    copyback <= address_copyback;
-                    purge <= purge_before_read;
-                    line_maintenance <= maintenance;
-                    allocate <= allocate_without_read && address_cacheable && address_copyback;
                     line_word <= 3'd0;
                     state <= CHECK;
                 end
