@@ -1335,8 +1335,24 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(error.ok())fprintf(stderr,"pc386 failure %u admitted\n",failure);
   assert(!error.ok()&&!CheckDe25StandardComputerContract(bad).ok());
  }
- // The window belongs to pc386: no other machine may declare it or drop its gamepad.
+ auto capture=d;
+ capture.interfaces.push_back({"fes.capture.pc386-native",1,0,false});
+ assert(CheckDe25StandardComputerContract(capture).ok());
+ assert(CheckCoreCompatibility(capture,NativePlatform::de25_nano).ok());
+ assert(registry.Resolve(capture,&profile,&driver).ok()&&driver==&shared);
+ for(unsigned fault=0;fault<5;++fault) {
+  auto bad=capture;
+  if(fault==0)bad.interfaces.back().required=true;
+  if(fault==1)bad.interfaces.back().major=2;
+  if(fault==2)bad.interfaces.back().minor=1;
+  if(fault==3)bad.interfaces.push_back(bad.interfaces.back());
+  if(fault==4)bad.interfaces.erase(bad.interfaces.begin()+window);
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
+ // The pc386 window and recording marker cannot be borrowed by another machine.
  auto st=mister_test::De25AtariStDescriptor();
+ auto with_capture=st;with_capture.interfaces.push_back(capture.interfaces.back());
+ assert(!CheckDe25StandardComputerContract(with_capture).ok());
  auto windowed=st;windowed.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
  assert(!CheckDe25StandardComputerContract(windowed).ok());
  auto padless=st;

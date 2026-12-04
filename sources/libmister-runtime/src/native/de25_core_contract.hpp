@@ -237,12 +237,23 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 	for (const auto& interface : kDe25StandardShell) if (in_shell(interface)) ++expected;
 	for (const auto& interface : core->interfaces) if (interface.id) ++expected;
 	if (static_profile) ++expected;
+	// Native recording is a runtime-negotiated add-on for the standard
+	// pc386. It is not part of the shell or the retained media contract.
+	constexpr char capture[] = "fes.capture.pc386-native";
+	const bool allow_capture = !static_profile && descriptor.core.id == "fes.pc386";
+	if (allow_capture)
+		for (const auto& interface : descriptor.interfaces)
+			if (interface.id == capture) { ++expected; break; }
 	const auto differ = [] {
 		return Error{ErrorCode::unsupported_interface, "DE25 standard computer interfaces differ", "compatibility"};
 	};
 	if (descriptor.interfaces.size() != expected) return differ();
 	// An exact count of registered declarations, none repeated, is the exact set.
 	for (const auto& interface : descriptor.interfaces) {
+		if (allow_capture && interface.id == capture) {
+			if (interface.required || interface.major != 1 || interface.minor != 0) return differ();
+			continue;
+		}
 		if (static_profile && interface.id == core->static_bus) {
 			if (interface.required || interface.major != 2 || interface.minor != 0) return differ();
 			continue;
