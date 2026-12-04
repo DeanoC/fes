@@ -152,6 +152,21 @@ module fes_sh4_dcache (
             rdata <= bus_rdata;
     end
 
+    // Sample the request alongside its tag lookup. Reset and invalidation
+    // still decide whether CHECK is entered, and a later request replaces
+    // the whole payload before CHECK can consume it.
+    always_ff @(posedge clk) begin
+        if (lookup) begin
+            saved_addr <= address;
+            saved_index <= index;
+            saved_array <= array_access;
+            saved_data_array <= array_data;
+            saved_assoc <= array_assoc;
+            saved_wstrb <= wstrb;
+            saved_wdata <= wdata;
+        end
+    end
+
     always_ff @(posedge clk) begin
         write_valid <= 1'b0;
         write_dirty <= 1'b0;
@@ -160,13 +175,6 @@ module fes_sh4_dcache (
         end else begin
             case (state)
                 IDLE: if (request) begin
-                    saved_addr <= address;
-                    saved_index <= index;
-                    saved_array <= array_access;
-                    saved_data_array <= array_data;
-                    saved_assoc <= array_assoc;
-                    saved_wstrb <= wstrb;
-                    saved_wdata <= wdata;
                     use_cache <= address_cacheable;
                     copyback <= address_copyback;
                     purge <= purge_before_read;
