@@ -41,7 +41,7 @@ REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv'}
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
-    'dreamcast/fes_de25_dreamcast_system.sv': '074305bd1e982e590ea8e2221dcedfef44592c89588a912ea8c3b13d32237cb9',
+    'dreamcast/fes_de25_dreamcast_system.sv': '8872fad6feb5013568f74d0ca525afac0ea19905164006ecc280db5758394502',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': '24293ea7049bcce43a06b4c011a4663d152dbac24936dd635ff8f0c73e57a0d4',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
@@ -59,14 +59,14 @@ SOURCES = {
         '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
 }
 GDROM_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '2c2a0cf5a024d1282bd446cdcf86692c9649ebaa004dca6d2a6f81edd516e264',
-    # Channel 0 has a local AICA request. The other G2 inputs and every
-    # reviewed clock, reset and mailbox path are unchanged.
-    'dreamcast/fes_de25_dreamcast_system.sv': '3995ecdb22e17b3f9abb76ed234a71dafed1c049d87a1083b904a5db84b5b9a7',
+    'dreamcast/de25nano_dreamcast.sv': 'ce59b6882316e3c6972402bc139e574eaea6377f54abc5457bca39d6cbe3e007',
+    # The boot trace and 239-line enable stay on the existing Holly clock.
+    # The reviewed resets, clock crossings and G2/AICA wiring are unchanged.
+    'dreamcast/fes_de25_dreamcast_system.sv': '1bb8b4aad95c266cd2adcc75d69b8bb340a890deef9ffb1b020444956d0fc8cf',
 }
 
 LIVE_VIDEO_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': 'a98044eba917430ce5422f45f3fdf74e919c9989af1206a536a5c99abc7192e0',
+    'dreamcast/de25nano_dreamcast.sv': 'fb4c773e32ffefd72c53bc1b05783d59ad0f0d190ac2e335a641573ba053001a',
 }
 
 ROWS = (
@@ -244,6 +244,22 @@ def review_findings(drc, loads):
     return findings
 
 
+def reviewed_sources(gdrom, live_video):
+    return SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {})
+
+
+def verify_reviewed_source(project, name, expected):
+    path = project / name
+    require(path.is_file() and not path.is_symlink() and a.sha(path) == expected,
+            'reviewed compiled source changed: ' + name)
+
+
+def verify_wrappers(project, *, gdrom, live_video):
+    sources = reviewed_sources(gdrom, live_video)
+    for name in ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv'):
+        verify_reviewed_source(project, name, sources[name])
+
+
 def bindings(directory):
     require(a.managed_dreamcast(directory), 'review requested outside the managed diagnostic recipe')
     directory = Path(directory)
@@ -251,11 +267,9 @@ def bindings(directory):
     record = json.loads((directory.parent / 'build-inputs.json').read_bytes())
     gdrom = record['parameters'].get('gdrom_transport') == 'de25-hps-readonly-v1'
     live_video = record['parameters'].get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2'
-    sources = SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {})
+    sources = reviewed_sources(gdrom, live_video)
     for name, expected in sources.items():
-        path = project / name
-        require(path.is_file() and not path.is_symlink() and a.sha(path) == expected,
-                'reviewed compiled source changed: ' + name)
+        verify_reviewed_source(project, name, expected)
     inputs = record['source_inputs']
     board_inputs = {
         'dreamcast/fes_de25_top_reset.v': 'boards/de25nano/hps/fes_de25_top_reset.v',
