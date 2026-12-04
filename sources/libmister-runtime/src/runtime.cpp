@@ -113,16 +113,26 @@ std::string NewRuntimeInstance()
 
 constexpr char PC386CaptureID[] = "fes.capture.pc386-native";
 
+bool IsDe25PC386CaptureTarget(const CoreDescriptor& descriptor)
+{
+	return descriptor.target.platform == "de25_nano" &&
+		descriptor.target.programming_profile == "de25-linux-computer-v1";
+}
+
 void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test_reader, SupportedABI& abi)
 {
-#if defined(__linux__) && defined(__arm__)
 	(void)test_reader;
-#else
-	if (test_reader.empty()) return;
+	bool de10 = descriptor.target.platform == "de10_nano" &&
+		descriptor.target.programming_profile == "fes-gp-v1";
+	bool de25 = IsDe25PC386CaptureTarget(descriptor);
+#if !defined(__linux__) || !defined(__arm__)
+	de10 = de10 && !test_reader.empty();
 #endif
-	if (abi.id != native::generated::FesComputerABIID || descriptor.abi.major != 1 ||
-		descriptor.abi.minor != 1 || descriptor.core.id != "fes.pc386" ||
-		descriptor.target.platform != "de10_nano" || descriptor.target.programming_profile != "fes-gp-v1") return;
+#if !defined(__linux__) || !defined(__aarch64__)
+	de25 = de25 && !test_reader.empty();
+#endif
+	if ((!de10 && !de25) || abi.id != native::generated::FesComputerABIID ||
+		descriptor.abi.major != 1 || descriptor.abi.minor != 1 || descriptor.core.id != "fes.pc386") return;
 	for (const auto& declared : descriptor.interfaces) {
 		if (declared.id != PC386CaptureID || declared.required || declared.major != 1 || declared.minor != 0) continue;
 		// The protocol projects the intersection of this ABI and the package
@@ -1301,7 +1311,8 @@ public:
 			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
 		})) return {ErrorCode::unsupported_target, "active package does not offer native capture", "capture"};
 		if (request.action == NativeCaptureAction::start && busy_) return Busy("core lifecycle mutation is busy");
-		return capture_.Command(request, result, test_capture_reader_);
+		return capture_.Command(request, result, test_capture_reader_,
+			IsDe25PC386CaptureTarget(status_.active_package.descriptor) ? &hardware_ : nullptr);
 	}
 
 	Error Stop()

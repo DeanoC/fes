@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Read completed native VGA frames from a running DE10 pc386 diagnostic.
+// Read completed native VGA and PCM from a running pc386.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <linux/tcp.h>
 #include <poll.h>
 #include <pthread.h>
@@ -21,6 +22,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
@@ -28,7 +30,7 @@
 #include "../image/kernel/fes-window/fes_window.h"
 
 #if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
-#error The DE10 capture window and native stream are little-endian.
+#error The pc386 capture window and native stream are little-endian.
 #endif
 
 enum {
@@ -46,6 +48,7 @@ enum {
     AUDIO_HEAD = AUDIO_SLOTS * AUDIO_SLOT_BYTES,
     AUDIO_VIEW_BYTES = AUDIO_HEAD + 4096,
     AUDIO_FIXTURE_OFFSET = 0x605000,
+    DE25_AUDIO_OFFSET = 0x01005000,
     MAX_CAPTURE_SECONDS = 1800,
 };
 
@@ -53,7 +56,8 @@ static const off_t window_base = 0x30a00000;
 static const off_t audio_base = 0x31005000;
 static const uint32_t magic = 0x31435646;  // FVC1
 static const uint32_t audio_magic = 0x314d4350;  // PCM1
-static const uint64_t clock_hz = 61440000;
+// Nanoseconds per tick as an exact rational. DE10 runs at 61.44 MHz.
+static uint32_t ns_numerator = 3125, ns_denominator = 192;
 static const uint64_t second = 1000000000;
 _Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "managed stop requires a lock-free signal flag");
 static atomic_bool stop_requested;
@@ -184,7 +188,8 @@ static uint64_t now_ns(void)
 
 static uint64_t ticks_to_ns(uint64_t ticks)
 {
-    return ticks / clock_hz * second + ticks % clock_hz * second / clock_hz;
+    return ticks / ns_denominator * ns_numerator +
+        ticks % ns_denominator * ns_numerator / ns_denominator;
 }
 
 static void record_stage(struct stage *stage, uint64_t elapsed)
@@ -281,7 +286,7 @@ static void report_profile(const struct profile *p, bool discard_video, enum rea
 
 static void window_fence(void)
 {
-#if defined(__arm__)
+#if defined(__arm__) || defined(__aarch64__)
     // Order reads against the FPGA through the SoC interconnect as well as
     // other CPU cores in the HPS.
     __asm__ volatile("dmb sy" ::: "memory");
@@ -1215,13 +1220,30 @@ static int map_video(struct video_view *view, int fd, off_t offset, enum video_m
     return 0;
 }
 
+static int seal_read_only(void *mapping, size_t length)
+{
+    // Linux 6.12's DE25 kernel exports the syscall. Older SDK headers may
+    // not yet name it. The seal blocks mprotect, but not WINDOW_REVOKE's
+    // kernel-side invalidation or releasing the VMA when the reader exits.
+#if defined(SYS_mseal)
+    return (int)syscall(SYS_mseal, mapping, length, 0UL);
+#elif defined(__aarch64__) || defined(__x86_64__)
+    return (int)syscall(462, mapping, length, 0UL);
+#else
+    (void)mapping;
+    (void)length;
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+
 int main(int argc, char **argv)
 {
     bool single = false, with_audio = false;
     bool profiling = false, discard_video = false, source_rate = false, strict = false;
     enum video_mode mode = VIDEO_UNCACHED;
     struct sockaddr_in destination = {.sin_family = AF_INET};
-    int capture_cpu = -1, sender_cpu = -1;
+    int capture_cpu = -1, sender_cpu = -1, de25_fd = -1;
     struct video_layout layout = {.width = MAX_WIDTH, .height = MAX_HEIGHT, .queue_frames = VIDEO_QUEUE};
     bool capture_rt = false;
     unsigned seconds = 10, fps = 75;
@@ -1285,6 +1307,12 @@ int main(int argc, char **argv)
             seconds = number(argv[++i], MAX_CAPTURE_SECONDS);
         } else if (!strcmp(argv[i], "--fps") && i + 1 < argc) {
             fps = number(argv[++i], 75);
+        } else if (!strcmp(argv[i], "--de25-window-fd") && de25_fd < 0 && i + 1 < argc) {
+            de25_fd = (int)number(argv[++i], INT_MAX);
+            if (de25_fd < 3) {
+                seconds = 0;
+                break;
+            }
         } else if (!strcmp(argv[i], "--memory-file") && i + 1 < argc) {
             path = argv[++i];
             offset = 0;
@@ -1293,7 +1321,10 @@ int main(int argc, char **argv)
             break;
         }
     }
+    const bool de25 = de25_fd >= 0;
     if (!seconds || !fps || !layout.width || !layout.height || !layout.queue_frames || (capture_rt && capture_cpu < 0) ||
+        (de25 && (!offset || mode != VIDEO_UNCACHED || !with_audio || !strict ||
+                  !layout.fixed || layout.width != 320 || layout.height != 400)) ||
         (capture_id && (strlen(capture_id) != 64 || strspn(capture_id, "0123456789abcdef") != 64)) ||
         (ticket && (!destination.sin_port || !strict || !with_audio ||
                     strlen(ticket) != 64 || strspn(ticket, "0123456789abcdef") != 64)) ||
@@ -1305,7 +1336,8 @@ int main(int argc, char **argv)
               "       [--capture-id HEX] (64 lowercase hex digits; enables typed failure exits)\n"
               "       [--split-cpus CAPTURE_CPU SENDER_CPU [--capture-rt]]\n"
               "       [--video-size WIDTH HEIGHT] [--queue-frames 1..128]\n"
-              "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n", stderr);
+              "       [--persistent-video nc|cached | --cached-video | --memory-file HOST_FIXTURE]\n"
+              "       [--de25-window-fd FD] (managed 320x400 strict A/V only)\n", stderr);
         return 2;
     }
     struct profile stats = {.video_crc_on_receiver = destination.sin_port != 0, .tcp_min_window_bytes = UINT32_MAX};
@@ -1322,13 +1354,23 @@ int main(int argc, char **argv)
         goto report;
     }
 
-    int fd = open(path, O_RDONLY | O_SYNC | O_CLOEXEC);
-    if (fd < 0) {
-        perror(path);
-        goto report;
+    int fd;
+    off_t audio_offset = offset ? audio_base : AUDIO_FIXTURE_OFFSET;
+    if (de25) {
+        fd = de25_fd;
+        offset = WINDOW_OFFSET;
+        audio_offset = DE25_AUDIO_OFFSET;
+        // The 486SX clock is 4,700,000,000/39 Hz, not rounded PLL MHz.
+        ns_numerator = 390;
+        ns_denominator = 47;
+    } else {
+        fd = open(path, O_RDONLY | O_SYNC | O_CLOEXEC);
+        if (fd < 0) {
+            perror(path);
+            goto report;
+        }
     }
     struct stat status;
-    off_t audio_offset = offset ? audio_base : AUDIO_FIXTURE_OFFSET;
     off_t fixture_size = with_audio ? audio_offset + AUDIO_VIEW_BYTES : VIEW_BYTES;
     if (offset == 0 && (fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) ||
                         status.st_size != fixture_size)) {
@@ -1350,6 +1392,12 @@ int main(int argc, char **argv)
     if (audio == MAP_FAILED) {
         perror("pc386 capture: mmap audio");
         close_video(&view);
+        goto report;
+    }
+    if (de25 && (seal_read_only((void *)view.uncached, VIEW_BYTES) < 0 ||
+                 seal_read_only(audio, AUDIO_VIEW_BYTES) < 0)) {
+        perror("pc386 capture: seal DE25 read-only mappings");
+        // Even a partially sealed view is released by process exit.
         goto report;
     }
     if (discard_video || single)
@@ -1388,9 +1436,13 @@ int main(int argc, char **argv)
         close(output);
     }
     free(pixels);
-    if (audio)
-        munmap(audio, AUDIO_VIEW_BYTES);
-    close_video(&view);
+    // Sealed DE25 mappings cannot be unmapped individually. Exiting this
+    // one-capture process drops both (including on SIGKILL or SIGBUS).
+    if (!de25) {
+        if (audio)
+            munmap(audio, AUDIO_VIEW_BYTES);
+        close_video(&view);
+    }
 report:
     exit_status = capture_id ? (int)result : result != READER_OK;
     if (profiling)

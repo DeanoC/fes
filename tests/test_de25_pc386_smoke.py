@@ -39,8 +39,18 @@ class Pc386SmokeTests(unittest.TestCase):
                     member = tarfile.TarInfo("manifest.toml")
                     member.size = len(content)
                     archive.addfile(member, io.BytesIO(content))
-                self.assertEqual(smoke.package_model(package, "head", f"fes.pc386-{model}"), model)
+                self.assertEqual(smoke.package_contract(package, "head", f"fes.pc386-{model}"), (model, False))
                 with self.assertRaisesRegex(RuntimeError, "disagrees"):
-                    smoke.package_model(package, "head", "fes.pc386-other")
+                    smoke.package_contract(package, "head", "fes.pc386-other")
                 with self.assertRaisesRegex(RuntimeError, "revision"):
-                    smoke.package_model(package, "base", f"fes.pc386-{model}")
+                    smoke.package_contract(package, "base", f"fes.pc386-{model}")
+
+    def test_only_fixed_read_only_capture_views_with_no_setup_fd(self):
+        maps = ("reader 22 456\n"
+                "00100000-00700000 r--s 00a00000 00:01 123 [anon_inode:fes-de25-window]\n"
+                "00800000-00811000 r--s 01005000 00:01 123 [anon_inode:fes-de25-window]\n")
+        self.assertEqual(smoke.capture_views(maps)["start_ticks"], 456)
+        for wrong in ("", maps.replace("r--s", "rw-s"), maps + "fd anon_inode:fes-de25-window\n",
+                      maps.replace("01005000", "00000000"), maps + "reader 30 543\n"):
+            with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
+                smoke.capture_views(wrong)

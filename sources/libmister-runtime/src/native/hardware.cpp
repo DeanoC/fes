@@ -374,6 +374,13 @@ void NativeHardware::SetHpsWindow(De25HpsWindow* window)
 	hps_window_ = window;
 }
 
+Error NativeHardware::DuplicateNativeCaptureWindow(int* fd)
+{
+ if (platform_ != NativePlatform::de25_nano || !hps_window_)
+  return {ErrorCode::unsupported_target, "no DE25 HPS capture window", "capture"};
+ return hps_window_->DuplicateForCapture(fd);
+}
+
 // Hand the window back before anything else may be programmed. Normally the
 // driver holds the machine first; where no driver is left (a failed quiesce
 // forgot it, or a load failed after the window opened) the owner's release

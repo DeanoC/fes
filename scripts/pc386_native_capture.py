@@ -22,12 +22,14 @@ CRC32 = struct.Struct("<I")
 NS = 1_000_000_000
 AUDIO_RATE = 48_000
 AUDIO_BLOCK = 256
-DE10_CLOCK = 61_440_000
+DE10_CLOCK = Fraction(61_440_000)
+SOURCE_CLOCKS = {"de10": DE10_CLOCK, "de25-486sx": Fraction(4_700_000_000, 39)}
 
 
-def de10_tick(pts_ns):
+def source_tick(pts_ns, clock):
     # The reader floors FPGA ticks to ns. Round back up to recover them.
-    return (pts_ns * DE10_CLOCK + NS - 1) // NS
+    divisor = NS * clock.denominator
+    return (pts_ns * clock.numerator + divisor - 1) // divisor
 
 
 @dataclass
@@ -40,10 +42,10 @@ class Frame:
 
 
 class PcmTrack:
-    def __init__(self, spool, max_seconds, strict_clock):
+    def __init__(self, spool, max_seconds, clock):
         self.spool = spool
         self.max_seconds = max_seconds
-        self.strict_clock = strict_clock
+        self.clock = clock
         self.first_pts = None
         self.last_pts = None
         self.last_sequence = None
@@ -58,9 +60,12 @@ class PcmTrack:
         if elapsed > self.max_seconds * NS:
             raise ValueError("audio timestamp span exceeds --max-seconds")
         index = (elapsed * AUDIO_RATE + NS // 2) // NS
-        if self.strict_clock:
-            ticks = de10_tick(pts_ns) - de10_tick(self.first_pts)
-            valid = ticks * AUDIO_RATE == self.samples * DE10_CLOCK
+        if self.clock:
+            # At the DE10 clock 48 kHz is integral; on the SX the exact
+            # fractional enable can vary elapsed time by less than one tick.
+            ticks = source_tick(pts_ns, self.clock) - source_tick(self.first_pts, self.clock)
+            period = self.clock / AUDIO_RATE
+            valid = abs(ticks * period.denominator - self.samples * period.numerator) < period.denominator
         else:
             valid = abs(index - self.samples) <= 1
         if not valid:
@@ -82,7 +87,7 @@ class PcmTrack:
         if use <= 0:
             raise ValueError("audio and video timelines do not overlap")
         trailing_silence = total - use - leading_silence
-        if self.strict_clock:
+        if self.clock:
             # Video and PCM are published at different points in their
             # respective frame/block. Do not mask a stalled audio stream
             # by filling a longer interval with silence.
@@ -218,8 +223,8 @@ def encode_video(args, records, destination):
                     "-c:v", "ffv1", "-pix_fmt", "bgr0", "-f", "matroska"])
     if args.native_rate:
         command.extend(["-fps_mode", "passthrough"])
-        first_tick = de10_tick(first.pts_ns)
-        period = DE10_CLOCK / args.native_rate
+        first_tick = source_tick(first.pts_ns, args.source_clock)
+        period = args.source_clock / args.native_rate
         max_phase = 0
     with pipe([*command, destination], writing=True) as encoder:
         source_count = 1
@@ -239,7 +244,7 @@ def encode_video(args, records, destination):
             if args.native_rate:
                 if incoming.sequence != current.sequence + 1:
                     raise ValueError(f"native sequence gap after frame {current.sequence}")
-                tick = de10_tick(incoming.pts_ns)
+                tick = source_tick(incoming.pts_ns, args.source_clock)
                 phase = (tick - first_tick) * period.denominator - source_count * period.numerator
                 if abs(phase) >= period.denominator:
                     raise ValueError(f"native cadence disagrees with {rate} Hz at frame {incoming.sequence}")
@@ -265,7 +270,8 @@ def encode_video(args, records, destination):
                "cfr_dropped": unused, "cfr_repeated": repeated, "output_frames": output_count + 1}
     if args.native_rate:
         summary.update(first_sequence=first.sequence, last_sequence=current.sequence,
-                       max_phase_error_ticks=str(Fraction(max_phase, period.denominator)))
+                       max_phase_error_ticks=str(Fraction(max_phase, period.denominator)),
+                       source_clock_hz=str(args.source_clock))
     return summary
 
 
@@ -294,7 +300,9 @@ def main():
     rate.add_argument("--fps", type=positive_int, default=60,
                       help="resample to this recording rate (default 60)")
     rate.add_argument("--native-rate", type=native_rate,
-                      help="require the exact DE10 source rate and save every frame once")
+                      help="require the exact native source rate and save every frame once")
+    parser.add_argument("--source-clock", choices=SOURCE_CLOCKS, default="de10",
+                        help="FPGA timestamp clock for strict recording (default de10)")
     parser.add_argument("--audio", action="store_true",
                         help="require and mux 48 kHz mono FAC1 audio for a recording")
     parser.add_argument("--require-fvc2", action="store_true", help="reject video records without FPGA checksums")
@@ -308,6 +316,7 @@ def main():
     source.add_argument("--source", nargs=argparse.REMAINDER,
                         help="run this producer, e.g. ssh KIT HELPER --single (place last)")
     args = parser.parse_args()
+    args.source_clock = SOURCE_CLOCKS[args.source_clock]
     if args.fps > 240:
         parser.error("--fps must be at most 240")
     if args.audio and args.action != "record":
@@ -326,7 +335,7 @@ def main():
         with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
             output = Path(directory) / ("frame.png" if args.action == "screenshot" else "clip.mkv")
             with input_stream(args) as stream, tempfile.TemporaryFile(dir=directory) as spool:
-                audio = PcmTrack(spool, args.max_seconds, args.native_rate is not None) if args.audio else None
+                audio = PcmTrack(spool, args.max_seconds, args.source_clock if args.native_rate else None) if args.audio else None
                 video = output.with_name("video.mkv") if audio else output
                 summary = encode_video(args, frames(stream, audio, args.require_fvc2, args.require_completion), video)
                 if audio:

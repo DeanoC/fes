@@ -281,7 +281,9 @@ src += '\n[firmware]\nbundled_dir = ' + quote(os.environ['FOGCAST_BUNDLED_DIR'])
 p=Path(sys.argv[1]); p.write_text(src); p.chmod(0o600)
 PY
 unset AGENT_TOKEN
-env HOME="$SWAP_HOME" XDG_CONFIG_HOME="$SWAP_HOME/.config" XDG_DATA_HOME="$SWAP_HOME/.local/share" \
+mkdir -p "$D/out/recordings"
+env FOGCAST_RECORDING_DIR="$D/out/recordings" FOGCAST_RECORDING_ENCODER="$FES_SOURCE/scripts/pc386_native_capture.py" \
+  HOME="$SWAP_HOME" XDG_CONFIG_HOME="$SWAP_HOME/.config" XDG_DATA_HOME="$SWAP_HOME/.local/share" \
   "$PRIVATE_API" --config "$SWAP_HOME/.config/fogcast/config.toml" --listen "$API" --headless >"$D/logs/private-host.log" 2>&1 & HOSTPID=$!
 for i in $(seq 1 60); do curl --noproxy '*' -fsS "http://$API/api/v1/health" -o "$D/out/host-health-before.json" 2>/dev/null && break; sleep 1; done
 if ! test -s "$D/out/host-health-before.json"; then fail "private D25 host did not become ready"; echo FAIL > "$D/verdict"; exit 1; fi
@@ -361,7 +363,7 @@ for i in "${!PKGS[@]}"; do
   elif [ "$CORE_ID" = fes.pc386 ]; then
     OMP_THREAD_LIMIT=1 timeout --kill-after=15s 1200 python3 "$PC386_SMOKE" --api "http://$API" --fogcast "$PRIVATE_FOGCAST" \
       --target-id "$TARGET_ID" --head "$HEAD" --package "$PKG" --slug "$SLUG" \
-      --drives "$PC386_DRIVES" --out "$OUT" >"$SMOKE_LOG" 2>&1
+      --drives "$PC386_DRIVES" --out "$OUT" --recordings "$D/out/recordings" >"$SMOKE_LOG" 2>&1
     SMOKE_RC=$?
   else
     C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT=D25 C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID=/dev/v4l/by-id/fes-ms2109-hil C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \

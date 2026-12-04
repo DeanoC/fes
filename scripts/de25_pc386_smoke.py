@@ -16,6 +16,19 @@ import tomllib
 from de25_conformance import Host, TEXT_KEYS, audio_windows, frame_delta, grab, judge_audio, rgb, tesseract
 from pcxt_game_audio_capture import AudioRecorder
 
+CAPTURE = {"id": "fes.capture.pc386-native", "major": 1, "minor": 0, "required": False}
+READERS = r"""
+for proc in /proc/[0-9]*; do
+    exe=$(readlink "$proc/exe") || continue
+    case "$exe" in
+      */pc386-native-capture-reader)
+        echo "reader ${proc##*/} $(awk '{print $22}' "$proc/stat")"
+        grep 'fes-de25-window' "$proc/maps" || :
+        for fd in "$proc"/fd/*; do readlink "$fd" || :; done | grep 'fes-de25-window' | sed 's/^/fd /' || :
+        ;;
+    esac
+done
+"""
 DISKS = {
     "pmode": ("b4be6e29297168abb31ca536829cbd8a42e9fb05093d16793932ea51d72814b3", 260),
     "bench": ("e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c", 80),
@@ -30,7 +43,7 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def package_model(package, head, slug):
+def package_contract(package, head, slug):
     with tarfile.open(package) as archive:
         descriptor = tomllib.loads(archive.extractfile("manifest.toml").read().decode())
     require(descriptor["build"]["revision"] == head, "pc386 package revision differs from the selected head")
@@ -40,7 +53,31 @@ def package_model(package, head, slug):
     require(len(models) == 1, "pc386 manifest must identify one supported CPU model")
     model = models.pop()
     require(slug in {"fes.pc386", f"fes.pc386-{model}"}, f"pc386 slug {slug} disagrees with manifest model {model}")
-    return model
+    markers = [entry for entry in descriptor.get("interfaces", []) if entry["id"] == CAPTURE["id"]]
+    require(not markers or (model == "486sx" and markers == [CAPTURE]),
+            "native capture marker requires the fixed DE25 486SX contract")
+    return model, bool(markers)
+
+
+def capture_views(output):
+    """Require the only capture process to have precisely the two read-only views."""
+    readers, ranges = [], []
+    for line in output.splitlines():
+        bits = line.split()
+        if not bits:
+            continue
+        if bits[0] == "reader":
+            require(len(bits) == 3 and all(value.isdecimal() for value in bits[1:]), "invalid reader identity")
+            readers.append(tuple(map(int, bits[1:])))
+        elif bits[0] == "fd":
+            raise RuntimeError("reader retained the full window descriptor")
+        else:
+            start, end = (int(value, 16) for value in bits[0].split("-"))
+            ranges.append((int(bits[2], 16), end - start, bits[1]))
+    require(len(readers) == 1 and sorted(ranges) == [
+        (0x00a00000, 0x600000, "r--s"), (0x01005000, 0x11000, "r--s")
+    ], f"unexpected DE25 capture process and mappings: {output}")
+    return {"pid": readers[0][0], "start_ticks": readers[0][1], "ranges": sorted(ranges)}
 
 
 def preflight(drives, model):
@@ -172,34 +209,100 @@ class Smoke:
         self.launched = False
         self.record(name, {"state": live["state"]})
 
-    def doom(self):
+    def readers(self, name):
+        reply = subprocess.run([self.args.kssh, "D25", READERS], text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=15)
+        (self.args.out / f"{name}-readers.txt").write_text(reply.stdout)
+        return reply.stdout
+
+    def start_capture(self, name):
+        value = self.cli("recording", "start")
+        capture = value.get("capture_id", "")
+        require(value.get("state") == "recording" and re.fullmatch(r"[a-f0-9]{64}", capture),
+                f"FogCast did not start native capture: {value}")
+        # Allow the exec child to map, seal, close its descriptor and connect.
+        time.sleep(2)
+        reader = capture_views(self.readers(name))
+        self.record(name, {"capture_id": capture, "generation": self.generation, **reader})
+        return capture
+
+    def stop_capture(self, name, capture):
+        stopped = self.cli("recording", "stop", capture)
+        require(stopped.get("capture_id") == capture, "recording Stop selected another capture")
+        deadline = time.monotonic() + 120
+        while True:
+            result = self.cli("recording", "status", capture)
+            require(result.get("capture_id") == capture and result.get("state") in
+                    {"recording", "stopping", "encoding", "complete"}, f"unexpected recording state: {result}")
+            if result["state"] == "complete":
+                break
+            require(time.monotonic() < deadline, "native recording did not publish")
+            time.sleep(1)
+        filename = f"pc386-{capture}.mkv"
+        require(result.get("filename") == filename, f"invalid published clip: {result}")
+        require(not self.readers(name + "-stopped").strip(), "reader still holds mappings after recording Stop")
+        path = self.args.recordings / filename
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        probe = json.loads(subprocess.check_output(
+            ["ffprobe", "-v", "error", "-count_frames", "-show_streams", "-of", "json", str(path)], timeout=25))
+        video, audio = probe["streams"]
+        require(video.get("codec_name") == "ffv1" and (video.get("width"), video.get("height")) == (320, 400)
+                and int(video.get("nb_read_frames", 0)) > 100, f"invalid captured video: {video}")
+        require(audio.get("codec_name") == "pcm_s16le" and audio.get("sample_rate") == "48000"
+                and audio.get("channels") == 1, f"invalid captured audio: {audio}")
+        wave = self.args.out / f"{name}-native.wav"
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:a:0", str(wave)],
+                       check=True, timeout=20)
+        audio_ok, note = judge_audio(audio_windows(wave), {"min_rms": 250})
+        require(audio_ok, f"native PCM was silent: {note}")
+        self.record(name + "_published", {"filename": filename, "sha256": digest, "audio": note,
+                    "frames": int(video["nb_read_frames"]), "width": 320, "height": 400, "sample_rate": 48000,
+                    "strict_fogcast_completion": True})
+
+    def doom(self, name, native=False):
         self.command("cd doom")
         self.command("doom")
         time.sleep(20)
-        self.frame("doom-title")
+        self.frame(f"{name}-title")
         for _ in range(4):
             self.keys("enter")
             time.sleep(1)
         time.sleep(5)
-        before = self.frame("doom-e1m1-before")
+        before = self.frame(f"{name}-e1m1-before")
         hud = read_region(before, "crop=iw*0.11:ih*0.041:iw*0.245:ih*0.945,format=gray,scale=750:-1:flags=neighbor", 7)
-        (self.args.out / "doom-e1m1-ocr.txt").write_text(hud)
+        (self.args.out / f"{name}-e1m1-ocr.txt").write_text(hud)
         require(re.search(r"\bhealth\b", hud, re.I), "Doom gameplay HUD not detected")
 
         # Start capture after gameplay is visible. Fire in the level so
         # title music and menu sound effects cannot satisfy this check.
-        recorder = AudioRecorder(self.args.out, "D25")
+        capture = self.start_capture(name + "_native") if native else None
+        audio_out = self.args.out if name == "doom" else self.args.out / f"{name}-audio"
+        audio_out.mkdir(exist_ok=True)
+        recorder = AudioRecorder(audio_out, "D25")
         recorder.start()
         try:
             self.keys("up", "up", "up", "left", "left", "leftctrl", "leftctrl")
-            after = self.frame("doom-e1m1-after")
+            after = self.frame(f"{name}-e1m1-after")
         finally:
             recorder.stop()
         delta = frame_delta(rgb(before), rgb(after))
         require(delta is not None and delta >= 0.008, f"Doom movement not visible: {delta}")
         audio_ok, audio_note = judge_audio(audio_windows(recorder.path), {"min_rms": 450})
         require(audio_ok, f"Doom HDMI audio not detected: {audio_note}")
-        self.record("doom_e1m1", {"before": before.name, "after": after.name, "frame_delta": delta, "audio": audio_note})
+        self.record(name + "_e1m1", {"before": before.name, "after": after.name,
+                    "frame_delta": delta, "audio": audio_note, "native_capture_running": native})
+        if native:
+            self.stop_capture(name + "_native", capture)
+            self.keys("right", "right", "up")
+            running = self.host.req("/api/v1/session")
+            require(running.get("state") == "active" and
+                    (running.get("core_package") or {}).get("generation") == self.generation,
+                    "recording Stop changed the running core")
+            responsive = self.frame(f"{name}-e1m1-after-recording-stop")
+            motion = frame_delta(rgb(after), rgb(responsive))
+            require(motion is not None and motion >= 0.008, "HDMI stopped responding after recording Stop")
+            self.record(name + "_hdmi_after_recording_stop", {"frame": responsive.name, "frame_delta": motion})
 
     def quake(self):
         game = self.entry("bench")
@@ -241,15 +344,21 @@ class Smoke:
         self.record("quake_demo1", {**score, "command": QUAKE_COMMAND})
         self.stop("quake_stop")
 
-    def run(self, model):
+    def run(self, model, native=False):
         installed = self.cli("core-install", str(self.args.package))
         require(installed.get("package_id") == self.package, "installed pc386 package ID mismatch")
         game = self.entry("pmode")
         self.boot(game, "freedos")
         marker = str(secrets.randbelow(89999999) + 10000000)
         self.command(f"echo {marker} > feshil.txt")
-        self.doom()
+        self.doom("doom", native)
+        abandoned = self.start_capture("live_at_core_stop") if native else None
         self.stop("doom_stop")
+        if native:
+            require(not self.readers("after-core-stop").strip(), "reader still holds mappings after core Stop")
+            require(not (self.args.recordings / f"pc386-{abandoned}.mkv").exists(),
+                    "interrupted generation published a recording")
+            self.record("capture_retired_by_core_stop", {"capture_id": abandoned, "generation": self.generation})
         self.boot(game, "freedos_relaunch")
         self.command("type feshil.txt")
 
@@ -258,6 +367,12 @@ class Smoke:
             return {"value": marker} if marker in {line.strip() for line in content.splitlines()} else None
 
         self.record("save_relaunch", self.wait_for("save-relaunch", read_marker, 30))
+        if native:
+            rc, stale, reply = self.host.cli("recording", "status", abandoned)
+            require(rc != 0 and not stale.get("filename") and not self.readers("after-relaunch").strip(),
+                    f"new generation admitted the old capture or retained its mappings: {reply}")
+            self.record("relaunch_rejected_old_capture", {"old_capture_id": abandoned, "generation": self.generation})
+            self.doom("doom_relaunch", native)
         self.stop("freedos_stop")
         if model == "486dx":
             self.quake()
@@ -275,19 +390,25 @@ def main():
     parser.add_argument("--target-id")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--video", default="/dev/v4l/by-id/fes-ms2109-hil")
+    parser.add_argument("--recordings", type=Path)
+    parser.add_argument("--kssh", default="/home/deano/lander-hilq/kits/kssh")
     args = parser.parse_args()
-    model = package_model(args.package, args.head, args.slug)
+    model, native = package_contract(args.package, args.head, args.slug)
     if args.preflight:
         preflight(args.drives, model)
+        if native:
+            require(shutil.which("ffprobe"), "native capture requires ffprobe")
         print(f"pinned DE25 {model} fixtures verified")
         return 0
     if not (args.api and args.fogcast and args.out and args.target_id):
         parser.error("execution requires --api, --fogcast, --target-id and --out")
+    if native and (not args.recordings or not args.recordings.is_dir()):
+        parser.error("native capture requires this run's private FogCast recording directory")
     receipt = {"kit": "D25", "head": args.head, "package_id": args.package.stem,
                "model": model, "checks": {}, "pass": False}
     smoke = Smoke(args, receipt)
     try:
-        smoke.run(model)
+        smoke.run(model, native)
         receipt["pass"] = True
     except Exception as exc:
         receipt["error"] = str(exc)

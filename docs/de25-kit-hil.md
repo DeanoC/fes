@@ -103,6 +103,14 @@ identities, gameplay checks, and Quake frame count, elapsed time and FPS go in
 the package's `result.json`. HDMI captures and the restore receipt stay in the
 run directory.
 
+When the 486SX package declares native capture, the smoke also records native
+320×400 VGA with 48 kHz mono PCM through the private FogCast host. It checks
+HDMI motion and audio during recording and gameplay after recording Stop.
+It verifies the reader has only read-only VGA and PCM mappings and no setup
+descriptor, then checks that recording Stop and core Stop remove the reader.
+It rejects the retired capture after relaunch and makes another verified
+recording on the new generation. Nothing in that test changes the boot image.
+
 For packages other than MENU and pc386 the D25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its
 output to `boot-screen.json`; a recognised boot screen is a `boot_screen` check,

@@ -1,5 +1,20 @@
 # Architecture
 
+### Native pc386 recording
+
+The active package can negotiate the optional `fes.capture.pc386-native` 1.0
+interface. On DE25 this is the standard Linux 486SX only. Start binds to the
+current runtime instance, package and core generation. The DE25 worker gets
+one temporary duplicate of the kernel owner's checked window descriptor. It
+maps only the three VGA slots and PCM ring as shared, read-only views. It
+closes the descriptor and seals the mapping permissions before opening the
+network stream. It does not open physical memory or drive HDMI.
+
+Recording Stop reaps the reader and releases its views without stopping the
+core. Core Stop, fault or replacement retires the reader before releasing the
+owner's grant under the existing held/drained window rule. The kernel revokes
+the released window and the next launch allocates a different grant.
+
 ## Overview and board delegation
 
 `mister-runtime` is the C++14 local daemon that owns physical FPGA

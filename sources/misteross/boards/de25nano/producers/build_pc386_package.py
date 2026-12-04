@@ -31,6 +31,7 @@ MACHINE = Machine(
                            '8 KiB two-way L1I, 16 KiB four-way L1D, no load forwarding), the Bochs BIOS and LGPL VGABios, all memory '
                            'in a window in HPS DDR. Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy'),
+    model_interfaces={'486sx': (('fes.capture.pc386-native', 1, 0, False),)},
     shell=(), abi_minor=1)
 
 
