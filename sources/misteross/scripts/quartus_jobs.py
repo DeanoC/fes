@@ -87,7 +87,7 @@ DE25_VENDOR_LOCKS = (
     "sources/misteross/boards/de25nano/display/vendor.lock.toml",
     "sources/misteross/boards/de25nano/hps/vendor.lock.toml",
 )
-# Burst hosts whose vendor zip was checked and does not match the lock.
+# Hosts whose vendor zip was checked and does not match the lock.
 # An unreachable host is not recorded: the wake path may still reach it.
 _VENDOR_BLOCK: dict[str, str] = {}
 PROJECTS = "/data/projects/fes-quartus"
@@ -385,7 +385,7 @@ def burst_has_de25_vendor(host: str, timeout: float = 60) -> tuple[bool, str]:
     """Whether *host* has the lock's Terasic zip at ``DE25_VENDOR_DIR``.
 
     A false result does not raise: the caller logs it and leaves the host out.
-    ``could not check`` means the host did not answer,
+    This check is used for local and burst hosts. ``could not check`` means the host did not answer,
     which is distinct from a present file with the wrong digest.
     """
     try:
@@ -459,9 +459,8 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
     is ready: a free slot and the unreserved memory for one job. Local hosts
     are always preferred when ready; configured burst hosts are probed only
     when no local host can admit the job. A job that declares
-    ``--needs-vendor de25`` runs only on a burst host whose Terasic resource
-    zip matches vendor.lock.toml. The locked archive is synced only to those
-    hosts, so local hosts cannot admit vendor-declaring jobs."""
+    ``--needs-vendor de25`` runs only on a host whose Terasic resource zip
+    matches vendor.lock.toml."""
     needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
     probes = [probe(host, edition, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS]
 
@@ -477,6 +476,30 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
         return False, is_local, 0, _admissible_kib(p)
 
     ready_local = [] if needs_de25 else [p for p in probes if ready(p)]
+    eligible_local = []
+    if needs_de25:
+        for p in probes:
+            host = p["host"]
+            if host not in LOCAL_HOSTS or "error" in p:
+                continue
+            blocked = _VENDOR_BLOCK.get(host)
+            if blocked is not None:
+                print(f"quartus_jobs: not picking {host} for this DE25 producer: {blocked}",
+                      file=sys.stderr, flush=True)
+                continue
+            ok, reason = burst_has_de25_vendor(host, timeout=min(30.0, max(timeout, 1.0)))
+            if ok:
+                p["vendor_archive_ok"] = True
+                eligible_local.append(p)
+                continue
+            if not reason.startswith("could not check "):
+                _VENDOR_BLOCK[host] = reason
+            print(f"quartus_jobs: not picking {host} for this DE25 producer: {reason}",
+                  file=sys.stderr, flush=True)
+        ready_eligible_local = [p for p in eligible_local if ready(p)]
+        if ready_eligible_local:
+            best = max(ready_eligible_local, key=rank)
+            return best["host"], probes, True
     if ready_local:
         best = max(ready_local, key=rank)
         return best["host"], probes, True
@@ -489,6 +512,10 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
 
     if needs_de25:
         eligible = [p for p in probes if p["host"] in BURST_HOSTS and "error" not in p]
+        eligible = [p for p in eligible if p["host"] not in _VENDOR_BLOCK]
+        for p in eligible:
+            p["vendor_archive_ok"] = True
+        eligible = eligible_local + eligible
         if not eligible:
             return None, probes, False
         best = max(eligible, key=rank)
@@ -1394,7 +1421,7 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
         f"export QUARTUS_ROOTDIR={q(expand(QUARTUS_ROOTS[quartus_tools.edition_class(edition)]))}",
         f"export FES_TOOLCHAIN_CACHE_ROOT={q(cache)}",
         *([f"export FES_DE25_VENDOR_ARCHIVE={q(DE25_VENDOR_DIR + '/' + load_de25_vendor_archive()[0])}"]
-          if host in BURST_HOSTS and resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME else []),
+          if resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME else []),
         f"export FES_QUARTUS_RUN_DIR={q(run_dir)}",
         *[f"export {name}={q(os.environ[name])}" for name in
           (PRUNE_ENV, PRUNE_KEEP_LAST_ENV, PRUNE_MAX_AGE_ENV) if name in os.environ],
@@ -1423,16 +1450,19 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
     burst_allowed = allow_burst
     needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
     requirement = _VENDOR_NAME if needs_de25 else ""
-    if needs_de25 and asked in LOCAL_HOSTS:
-        print(f"quartus_jobs: refusing local host {asked} for this DE25 producer; "
-              "the locked vendor archive is installed only on verified burst hosts",
-              file=sys.stderr, flush=True)
-        return 2
     while True:
         left = max(deadline - time.monotonic(), 1)
         if asked == "auto":
             host, probes, ready = pick(edition, timeout=min(60, left), allow_burst=burst_allowed,
                                         command=command, needs_vendor=requirement)
+            can_wake_for_vendor = (burst_allowed and any(
+                bhost not in _VENDOR_BLOCK for bhost in active_burst_hosts()))
+            if (needs_de25 and host is None and
+                    not any(p.get("vendor_archive_ok") for p in probes) and not can_wake_for_vendor):
+                print("quartus_jobs: no build host has the locked DE25 vendor archive; "
+                      f"install it at {DE25_VENDOR_DIR} on a local host or configure an eligible burst host",
+                      file=sys.stderr, flush=True)
+                return 2
             if not ready and burst_allowed:
                 for bhost in active_burst_hosts():
                     if bhost in woke or (needs_de25 and bhost in _VENDOR_BLOCK):
@@ -1483,6 +1513,14 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                           "waiting for an eligible burst host", file=sys.stderr, flush=True)
                     asked, burst_allowed = "auto", False
                     continue
+            if asked in LOCAL_HOSTS and needs_de25:
+                ok, reason = burst_has_de25_vendor(
+                    asked, timeout=min(30, max(deadline - time.monotonic(), 1)))
+                if not ok:
+                    print(f"quartus_jobs: refusing {asked} for this DE25 producer: {reason}; "
+                          f"the locked archive must be installed at {DE25_VENDOR_DIR}",
+                          file=sys.stderr, flush=True)
+                    return 2
             ready = is_ready(probes[0], edition)
         if all("error" in p for p in probes):
             print("quartus_jobs: no build host answered: " + "; ".join(p["error"] for p in probes),

@@ -4,9 +4,11 @@
 16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 200 GB balanced SSD) in **Frankfurt
 (`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy.
 
-- **Local hosts always win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
+- **Local hosts usually win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
   and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat` and `chip-30x0-ai-dev`
-  first. `fes-gcp-burst` is never probed or woken while a local slot is free.
+  first. Quartus DE25 jobs that declare the vendor archive also check that each
+  candidate host has the lock-matched archive installed. They use a ready local
+  slot with that archive; if none is ready, an eligible burst host may be probed.
 - **Auto-wake on overflow:** When all local hosts are full and
   `~/.config/fes/gcp-burst.toml` exists on the caller, the dispatcher wakes
   `fes-gcp-burst` through the Compute Engine REST API using a wake-only service
@@ -134,9 +136,12 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
    unsealed producers that unpack it set `QUARTUS_NEEDS_VENDOR = "de25"`, and
    hash-sealed entrypoints are listed in the central registry in
    `scripts/quartus_jobs.py`.
-   Until the file is on `fes-gcp-burst` and matches the lock, that job stays
-   on a Powerboat slot and the reason is logged. A fit that does not declare
-   the zip is not held back.
+   A DE25 vendor job can run on a local or burst host only when the file on that
+   host matches the lock. The selected host exports its locked archive path as
+   `FES_DE25_VENDOR_ARCHIVE`; hosts without a matching archive are skipped, and
+   the job fails clearly if no configured host is eligible. Install the same
+   locked file at `/data/fes-vendor/de25/` on local build hosts that should run
+   these jobs. A fit that does not declare the zip is not held back.
    ```sh
    bash scripts/gcp-burst/sync-from-powerboat.sh
    bash scripts/gcp-burst/sync-from-powerboat.sh --dry-run
