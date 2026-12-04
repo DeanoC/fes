@@ -180,7 +180,11 @@ def pipe(command, *, writing):
             process.kill()
         process.wait()
         if not stream.closed:
-            stream.close()
+            try:
+                stream.close()
+            except BrokenPipeError:
+                # The child has been stopped; keep the original capture error.
+                pass
 
 
 @contextmanager
