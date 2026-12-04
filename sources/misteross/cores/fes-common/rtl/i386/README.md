@@ -1762,6 +1762,14 @@ what it reads correctly:
   `for (int k = 0; k < N; k++) if (index == 3'(k)) gpr[k] <= value;`, inside
   `begin`/`end` where an `else` follows. A variable-index read is a select
   and is fine.
+- A registered read of an array, `if (rd) q <= mem[a]`, reaches Quartus as
+  an unclocked read with a register after it. When `a` is itself a bare
+  register, Quartus takes that register as the RAM's address register and
+  then builds the previous cycle's write around the RAM in logic
+  ("pass-through logic", warning 276020): 115 registers and a 32-bit select
+  for each of the L1D's odd-bank arrays. With logic in the address
+  (`od_ra = rd ? addr[11:3] : 9'd0`) the register after the read becomes the
+  RAM's own and nothing is added.
 
 `dist` is a SystemVerilog keyword (the constraint operator); Verilator rejects
 it as a signal name, so the forwarding modules spell the distance `dist_a` or
