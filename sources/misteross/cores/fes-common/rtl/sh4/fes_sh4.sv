@@ -53,13 +53,20 @@ module fes_sh4 #(
     localparam logic [31:0] SR_MASK = 32'h7000_83f3;
 
     localparam int STAGE_COUNT = int'(STOP) + 1;
-    typedef logic [(ONE_HOT_STAGE ? STAGE_COUNT : $bits(stage_t))-1:0] stage_bits_t;
+    localparam int STAGE_CAPTURE_BIT = ONE_HOT_STAGE ? STAGE_COUNT : 0;
+    typedef logic [(ONE_HOT_STAGE ? STAGE_COUNT + 1 : $bits(stage_t))-1:0] stage_bits_t;
     stage_bits_t stage;
 
     // The board can use registered stage selects on the feedback and
     // write-enable paths. Both encodings advance on the same clock edge.
     function automatic stage_bits_t stage_code(input stage_t value);
-        return ONE_HOT_STAGE ? stage_bits_t'(1) << value : stage_bits_t'(value);
+        stage_bits_t code;
+        code = ONE_HOT_STAGE ? stage_bits_t'(1) << value : stage_bits_t'(value);
+        // Keep the high-fanout instruction enable local to its own
+        // registered selector. The original state bits do not change.
+        if (ONE_HOT_STAGE)
+            code[STAGE_CAPTURE_BIT] = value inside {ISSUE, COMMIT};
+        return code;
     endfunction
 
     function automatic logic in_stage(input stage_bits_t current, input stage_t value);
@@ -112,6 +119,7 @@ module fes_sh4 #(
     logic irq_unmasked, sleep_interrupt_pending;
     logic [7:0] tra;
     logic [3:0] exception_cause, fetch_issue_cause;
+    logic fetch_issue_fault;
     logic exception_present, exception_tlb_multiple;
     logic take_exception, address_exception, privileged_op, is_store;
     logic execute_fpu_disabled, execute_illegal, execute_unaligned;
@@ -200,6 +208,7 @@ module fes_sh4 #(
     logic mmu_ready, mmu_response, mmu_enabled, mmu_cacheable, mmu_request;
     logic [31:0] mmu_va, mmu_pa, mmu_reg_rdata, mmu_array_rdata;
     logic [3:0] mmu_fault, mmu_register_index;
+    logic mmu_fault_free;
     logic mmu_array, mmu_array_write, mmu_register, ccn_status_register, mmu_reg_write, mmu_ldtlb, privilege_write;
     logic ccn_status_write;
     logic ccr_register, ccr_write, mmu_write_through, data_copyback, data_bus_writeback;
@@ -988,19 +997,19 @@ module fes_sh4 #(
         ((mmu_register || ccn_status_register || ccr_register || qacr_register || mmu_array || cache_array) && size != LONGWORD) ||
         (sq_region && (!sq_store && op != PREF || (!mmu_enabled && !supervisor && sqmd))));
     assign tlb_wait_active = mmu_response && !plain_prefetch;
-    assign tlb_address_error = sq_region && mmu_fault == 0 && !supervisor && sqmd;
+    assign tlb_address_error = sq_region && mmu_fault_free && !supervisor && sqmd;
 
     // A flush or exception entry needs only to know that a fault occurred.
     // Use the source predicates directly, in parallel with encoding and
     // prioritizing the reason used for EXPEVT or the stopped-core status.
     assign exception_present =
-        (in_stage(stage, ISSUE) && fetch_issue_cause != 0) ||
+        (in_stage(stage, ISSUE) && fetch_issue_fault) ||
         (in_stage(stage, EXECUTE) && (execute_fpu_disabled || execute_illegal || execute_unaligned || op == TRAPA)) ||
         (in_stage(stage, FP_RETIRE) && fp_retire_trap) ||
         (in_stage(stage, MAC_READ) && mac_unaligned) ||
         (in_stage(stage, DATA_TRANSLATE) && translate_address_error) ||
         (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active &&
-            ((!cache_assoc && mmu_fault != 0) || mmu_fault == TLB_MULTIPLE || tlb_address_error));
+            ((!cache_assoc && !mmu_fault_free) || mmu_fault == TLB_MULTIPLE || tlb_address_error));
     assign exception_tlb_multiple = (in_stage(stage, ISSUE) && fetch_issue_cause == TLB_MULTIPLE) ||
                                    (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active && mmu_fault == TLB_MULTIPLE);
     assign exception_tlb_miss = (in_stage(stage, ISSUE) && fetch_issue_cause == TLB_MISS) ||
@@ -1119,11 +1128,13 @@ module fes_sh4 #(
     assign interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_ready);
     assign fetch_issue_cause = pc[0] ? FETCH_ALIGN : bad_fetch_region ? ADDRESS_ERROR :
                                fetch_tlb_pending && mmu_response ? mmu_fault : 4'b0;
+    assign fetch_issue_fault = pc[0] || bad_fetch_region ||
+                               (fetch_tlb_pending && mmu_response && !mmu_fault_free);
     // Sleep accepts a wake interrupt with BL set, while still applying IMASK.
     assign sleep_interrupt_pending = !in_slot && !fetch_tlb_pending && (nmi_ready || irq_unmasked);
     assign take_interrupt = !ubc_wait && !ubc_trap &&
                             ((sleeping && sleep_interrupt_pending && (!standby || standby_ready)) ||
-                             (in_stage(stage, ISSUE) && interrupt_pending && fetch_issue_cause == 0));
+                             (in_stage(stage, ISSUE) && interrupt_pending && !fetch_issue_fault));
 
     // These instructions serialize fetch at retirement. Decode them before
     // entering the execution and memory stages.
@@ -1219,7 +1230,7 @@ module fes_sh4 #(
         end else begin
             if (ubc_wait)
                 ubc_checked <= 1;
-            else if (!in_stage(stage, ISSUE) || fetch_consume || take_interrupt || fetch_issue_cause != 0)
+            else if (!in_stage(stage, ISSUE) || fetch_consume || take_interrupt || fetch_issue_fault)
                 ubc_checked <= 0;
             ubc_before <= ubc_pre_hit;
             if (in_stage(stage, COMMIT))
@@ -1249,7 +1260,7 @@ module fes_sh4 #(
     assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
                          privilege_write || exception_present || take_interrupt || ubc_trap ||
                          (in_stage(stage, COMMIT) && op == SLEEP) || in_stage(stage, EXCEPTION) || in_stage(stage, STOP);
-    assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((in_stage(stage, ISSUE) && fetch_issue_cause == 0 && !interrupt_pending) ||
+    assign fetch_consume = fetch_valid && !ubc_trap && !ubc_wait && ((in_stage(stage, ISSUE) && !fetch_issue_fault && !interrupt_pending) ||
                                            (in_stage(stage, COMMIT) && !ubc_enabled && !redirect && !serialize_fetch &&
                                             !irq_ready && !nmi_ready));
     assign store_accepted = mem_valid && mem_ready && mem_wstrb != 0;
@@ -1302,7 +1313,8 @@ module fes_sh4 #(
         .quiet(in_stage(stage, DATA_TRANSLATE) && (plain_prefetch || cache_assoc)), .sqmd,
         .supervisor(in_stage(stage, ISSUE) ? fetch_supervisor : supervisor),
         .address_exception, .fault_address, .virtual_addr(mmu_va), .response(mmu_response), .physical_addr(mmu_pa),
-        .cacheable(mmu_cacheable), .write_through(mmu_write_through), .fault(mmu_fault), .enabled(mmu_enabled),
+        .cacheable(mmu_cacheable), .write_through(mmu_write_through), .fault(mmu_fault),
+        .fault_free(mmu_fault_free), .enabled(mmu_enabled),
         .reg_select(mmu_register_index), .reg_write(mmu_reg_write), .reg_wdata(data_wdata),
         .active_asid(ubc_asid), .reg_rdata(mmu_reg_rdata), .array_rdata(mmu_array_rdata), .ldtlb(mmu_ldtlb)
     );
@@ -1427,7 +1439,8 @@ module fes_sh4 #(
     // Capture the candidate instruction independently of the late acceptance
     // logic. Only an accepted fetch can advance to DECODE, and that edge
     // replaces the candidate and its static controls together.
-    assign instruction_capture = in_stage(stage, ISSUE) || in_stage(stage, COMMIT);
+    assign instruction_capture = ONE_HOT_STAGE ? stage[STAGE_CAPTURE_BIT] :
+                                 in_stage(stage, ISSUE) || in_stage(stage, COMMIT);
     always_ff @(posedge clk) begin
         if (instruction_capture) begin
             ir <= fetch_instruction;
@@ -1602,7 +1615,7 @@ module fes_sh4 #(
             endcase
         end else if (in_stage(stage, FP_SECOND)) begin
             data_wdata <= fp_source[31:0];
-        end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response && cache_assoc && mmu_fault == 0) begin
+        end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response && cache_assoc && mmu_fault_free) begin
             data_wdata[28:10] <= mmu_pa[28:10];
         end else if (in_stage(stage, BYTE_MODIFY) && byte_writes) begin
             data_wstrb <= operand_read_mask;
@@ -1736,7 +1749,7 @@ module fes_sh4 #(
 
             if (fetch_flush || fetch_consume)
                 fetch_tlb_valid <= 1'b0;
-            else if (in_stage(stage, ISSUE) && fetch_tlb_pending && mmu_response && mmu_fault == 0) begin
+            else if (in_stage(stage, ISSUE) && fetch_tlb_pending && mmu_response && mmu_fault_free) begin
                 fetch_tlb_valid <= 1'b1;
             end
             if (in_stage(stage, ISSUE)) begin
@@ -1995,7 +2008,7 @@ module fes_sh4 #(
                 in_stage(stage, UBC_FINISH): stage <= stage_code(COMMIT);
                 in_stage(stage, DATA_TLB_WAIT): if (mmu_response) begin
                     if (cache_assoc) begin
-                        if (mmu_fault == 0) begin
+                        if (mmu_fault_free) begin
                             stage <= stage_code(DATA_REQ);
                         end else
                             stage <= stage_code(COMMIT);
@@ -2005,7 +2018,7 @@ module fes_sh4 #(
                     end else if (sq_region) begin
                         sq_line_addr <= mmu_pa[28:5];
                         stage <= stage_code(SQ_ACCESS);
-                    end else if (plain_prefetch && (mmu_fault != 0 || !mmu_cacheable)) begin
+                    end else if (plain_prefetch && (!mmu_fault_free || !mmu_cacheable)) begin
                         stage <= stage_code(COMMIT);
                     end else if (translated_area7) begin
                         // An uncached mapping into area 7 can reach the P4
