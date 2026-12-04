@@ -64,6 +64,7 @@ module fes_sh4_fp_arithmetic (
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
     logic [55:0] aligned_sig, direct_round_sig, round_sig;
+    logic [7:0] fine_jam;
     logic aligned_round, direct_round, pack_discarded;
     logic [53:0] product_a, product_b;
     (* multstyle = "dsp" *) logic [35:0] partial [0:2][0:2];
@@ -135,8 +136,12 @@ module fes_sh4_fp_arithmetic (
 
     assign b_larger = b_exponent_greater || (exponents_equal && b_fraction_greater);
     assign exp_distance = b_larger ? b_exponent - a_exponent : a_exponent - b_exponent;
-    assign fine_shifted = distance == 0 ? small_sig : (small_sig >> distance[2:0]) |
-                          {55'b0, |(small_sig[7:0] & (8'hff >> (4'd8 - {1'b0, distance[2:0]})))};
+    // Bit zero holds the shifted bit plus the discarded tail. Prepare
+    // the eight possible reductions in parallel with the upper shift.
+    for (genvar n = 0; n < 8; n++) begin : fine_jam_options
+        assign fine_jam[n] = |small_sig[n:0];
+    end
+    assign fine_shifted = {small_sig[55:1] >> distance[2:0], fine_jam[distance[2:0]]};
 
     // Classification already gives both operands two edges to reach the
     // product pipeline before any diagonal reads it. Use those edges for
