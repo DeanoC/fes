@@ -63,6 +63,12 @@ module fes_sh4_fp_dot (
     assign done = state == DONE;
 
     always_ff @(posedge clk) begin
+        // An accepted launch always overwrites both operands before
+        // CLASSIFY. Reset cancels the state, not this unread scratch.
+        if (state == IDLE && start) begin
+            a <= lhs;
+            b <= rhs;
+        end
         if (state == MULTIPLY)
             raw_product <= a_sig * b_sig;
 
@@ -80,8 +86,6 @@ module fes_sh4_fp_dot (
             state <= IDLE;
         else case (state)
             IDLE: if (start) begin
-                a <= lhs;
-                b <= rhs;
                 if (lane == 0) begin
                     seen_invalid <= 0;
                     seen_nan <= 0;

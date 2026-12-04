@@ -164,6 +164,18 @@ module fes_sh4_fp_arithmetic (
                 partial[i][j] <= product_a[18*i +: 18] * product_b[18*j +: 18];
         end
     end
+    // A canceled product cannot reach its columns. Each new product
+    // overwrites the diagonal scratch on the original producer edges.
+    always_ff @(posedge clk) begin
+        if (state == DIAGONALS) begin
+            incremented_product_exponent <= product_exponent + 13'sd1;
+            diagonal_1 <= {1'b0, partial[0][1]} + {1'b0, partial[1][0]};
+            diagonal_2_first <= {1'b0, partial[0][2]} + {1'b0, partial[1][1]};
+            diagonal_3 <= {1'b0, partial[1][2]} + {1'b0, partial[2][1]};
+        end
+        if (state == MIDDLE)
+            diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial[2][0]};
+    end
     assign column_1 = {1'b0, diagonal_1} + {20'b0, partial[0][0][35:18]};
     assign column_2 = diagonal_2 + {18'b0, column_carry};
     assign column_3 = {1'b0, diagonal_3} + {18'b0, column_carry};
@@ -627,17 +639,8 @@ module fes_sh4_fp_arithmetic (
                                     (wide ? 13'sd1023 : 13'sd127);
                 state <= DIAGONALS;
             end
-            DIAGONALS: begin
-                incremented_product_exponent <= product_exponent + 13'sd1;
-                diagonal_1 <= {1'b0, partial[0][1]} + {1'b0, partial[1][0]};
-                diagonal_2_first <= {1'b0, partial[0][2]} + {1'b0, partial[1][1]};
-                diagonal_3 <= {1'b0, partial[1][2]} + {1'b0, partial[2][1]};
-                state <= MIDDLE;
-            end
-            MIDDLE: begin
-                diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial[2][0]};
-                state <= COLUMN_1;
-            end
+            DIAGONALS: state <= MIDDLE;
+            MIDDLE: state <= COLUMN_1;
             COLUMN_1: begin
                 product_result[35:0] <= {column_1[17:0], partial[0][0][17:0]};
                 column_carry <= column_1[37:18];
