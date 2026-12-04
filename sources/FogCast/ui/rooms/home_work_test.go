@@ -14,6 +14,7 @@ import (
 
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/localcores"
+	lua "github.com/yuin/gopher-lua"
 )
 
 // homeWorkOptions is a kit Home showing all cores: eight kit cores, their
@@ -151,6 +152,7 @@ func homeCallbackWorkCeiling(t *testing.T, withRecent bool) {
 	storePath := filepath.Join(t.TempDir(), "home.state.json")
 	w := &workMeter{}
 	var r *Instance
+	recentPending := false
 	open := func() {
 		options := homeWorkOptions(storePath)
 		if !withRecent {
@@ -158,6 +160,30 @@ func homeCallbackWorkCeiling(t *testing.T, withRecent bool) {
 		}
 		r = newRoom(t, examplePack(t, "example.fes-cores"), options)
 		r.work = w
+		// Observe when the actual recents callback runs on the UI thread.
+		// A successful family refresh can leave the old recents visible
+		// until this independent query returns.
+		library := r.L.GetGlobal("library").(*lua.LTable)
+		query := library.RawGetString("query")
+		library.RawSetString("query", r.L.NewFunction(func(l *lua.LState) int {
+			options, callback := l.CheckTable(1), l.CheckFunction(2)
+			var result lua.LValue = callback
+			if options.RawGetString("collection") == lua.LString("recents") {
+				recentPending = true
+				result = l.NewFunction(func(l *lua.LState) int {
+					args := l.GetTop()
+					l.Insert(callback, 1)
+					l.Call(args, 0)
+					recentPending = false
+					return 0
+				})
+			}
+			l.Push(query)
+			l.Push(options)
+			l.Push(result)
+			l.Call(2, 1)
+			return 1
+		}))
 		if err := r.Load(); err != nil {
 			t.Fatal(err)
 		}
@@ -180,8 +206,23 @@ func homeCallbackWorkCeiling(t *testing.T, withRecent bool) {
 	}
 	settle := func() {
 		phase = "paint"
-		homeSettledFully(t, r)
-		take()
+		families := r.modules["families"].(*lua.LTable)
+		stepUntil(t, r, func(Frame) bool {
+			last := w.calls[len(w.calls)-1]
+			take()
+			if recentPending || last.kind != "draw" || last.ops != 0 ||
+				last.instructions > idleInstructions || !homeSettled(r) {
+				return false
+			}
+			// The previous frame and a recent destination can still look
+			// settled while a new family load is pending after Resume.
+			if err := r.L.CallByParam(lua.P{Fn: families.RawGetString("settled"), NRet: 1, Protect: true}); err != nil {
+				t.Fatal(err)
+			}
+			settled := lua.LVAsBool(r.L.Get(-1))
+			r.L.Pop(1)
+			return settled
+		})
 	}
 	idle := func(what string) {
 		t.Helper()

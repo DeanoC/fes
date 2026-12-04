@@ -2,6 +2,11 @@
 
 Hardware-supported package paths: 0.
 
+DE10 native PC capture is opt-in for the single sealed package identified in
+[Native PC capture](../ARCHITECTURE.md#native-pc-capture). Host tests exercise
+managed start, graceful stop, failure, abort and worker retirement on a core
+change or fault. The managed command path awaits exact-bundle kit qualification.
+
 Selected-MENU startup and its DE10 splash fallback have host unit coverage.
 When MENU fails and splash loads successfully, the runtime remains idle without
 a MENU display. DE25 rejects the Cyclone V splash before programming. Failure
@@ -55,7 +60,7 @@ waived only as an ordinary development-milestone blocker.
 | Internal DE25 kernel FPGA programmer: matched running-kernel receipt, retained artifact staging on writable `/run`, exclusive temporary firmware search override with exact path and stale-fallback refusal, configfs close/completion ordering, preserved uncertainty and refusal of unverified inherited overlays | native filesystem/configfs-operation tests, including override cleanup and retention on uncertainty; [explicit DE25 package/profile proof](../../../docs/validation/2026-10-31-de25-package-profile/README.md); production factory requires matched ABI3 kernel; hardware acceptance pending | [2026-10-31 known-core programmer diagnostic](../../../docs/validation/2026-10-31-de25-runtime-programmer/README.md): two loads and BASIC7; production admission, restart adoption, whole-load failure bounds and DMA fencing remain open |
 | DE25 fes.memory.hps-ddr through the kernel owner's window (window ABI 1): one-time ABI probe, allocation per session after identity, range maps at window offsets ended by a barrier and unmap, `WINDOW_REVOKE` release before reprogramming, the allocated overlay's window child for window machines only, and a fault check before and after a disk save's chunk reads; a window machine lost with its daemon is refused in place, with its own error and nothing touched (its window may still run and its disk is unsaved), and needs a power cycle | kernel calls scripted after `de25_dma_window.c` (ABI/state refusals, range bounds, release ordering), parsed window-overlay FDT and dispatch, native lifecycle with window programming per session and fault-refused saves; kernel side KUnit (#2126) | [Slice 4g J8G 486SX validation](../../../docs/validation/2026-11-27-de25-pc386-s4g/summary.md) at main `0902997a89` (`ce472a1a` 486SX, bundle `4abfc6d2`, reserved pool on `6.12.11-fes-de25-owner`): zero `arm-smmu` faults across all three launches, verified FreeDOS boot, HID input, DOOM E1M1 video + HDMI audio, dirty ATA chunk save/relaunch persistence (`C:\S4G.TXT`), and verified baseline restore across the two visually observed runs (`s4g` Launch 1 and `s4g-pass2` relaunch; `s4g` Launch 2 captured black frames before Stop); lost-daemon power-cycle refusal, 486DX, and horizontal scanline dropouts in VGA text / E1M1 captures remain open |
 | Explicit DE25 allocated-scanout overlay selection in the same programmer; permanent-owner marker only, unchanged default firmware overlay | native parsed-FDT, replacement/refusal and retained-uncertainty tests; production factory requires matched ABI3 kernel; hardware acceptance pending | [exact-artifact kernel DMA display diagnostic](../../../docs/validation/2026-11-01-de25-read-ahead/README.md): three captured patterns, full allocation unmap, ordinary software reboot and fresh reload/repeat pass; broader security/reset/timing and normal MENU integration remain open |
-| DE25 Spectrum 48K, Spectrum 128K and Atari ST on the standard computer profile: per-core admission table, format-3 `gp-firmware-upload-v1` package, `firmware_path` ROM load, launch-time `fes.fabric.firmware-upload` 1.0 before release, per-machine lost-process guard | admission and refusal matrix for all three machines; sealed-map check on the shared fixtures; driver upload, skip-when-ready, wrong-size, missing-interface, CRC and no-replay cases over the DE25 register transport against a port of `fes_firmware_upload.v`; Runtime launch that programs the unpatched payload, uploads, then releases once; size, SHA-256, link and map refusals before programming; ZX81 and MENU cases unchanged. `misteross/boards/de25nano/machine/driver_proof.py` links this driver and transport into the Verilated Spectrum 48K, Spectrum 128K and Atari ST standard tops: identity from the admitted descriptor, both release refusals, the upload to the RTL's own ready state, then the release | none; host-only. The Spectrum 128K exact-artifact compatibility and launch HIL remains pending; current HIL reached package install but failed entry compatibility |
+| DE25 Spectrum 48K, Spectrum 128K, +3, Pentagon and Atari ST on the standard computer profile: per-core admission table with the optional Spectrum snapshot interfaces (48K on every model, 128K on the paged models, +3 on the +3) kept optional by the retained-session guard, format-3 `gp-firmware-upload-v1` package, `firmware_path` ROM load, launch-time `fes.fabric.firmware-upload` 1.0 before release, per-machine lost-process guard | admission and refusal matrix for all three machines; sealed-map check on the shared fixtures; driver upload, skip-when-ready, wrong-size, missing-interface, CRC and no-replay cases over the DE25 register transport against a port of `fes_firmware_upload.v`; Runtime launch that programs the unpatched payload, uploads, then releases once; size, SHA-256, link and map refusals before programming; ZX81 and MENU cases unchanged. `misteross/boards/de25nano/machine/driver_proof.py` links this driver and transport into the Verilated Spectrum 48K, Spectrum 128K and Atari ST standard tops: identity from the admitted descriptor, both release refusals, the upload to the RTL's own ready state, then the release; snapshot admission and the required-flag refusals for each Spectrum model | Kit D25 exact-head run of #2434 at `20d23201` (K3, after the #2481 HDMI clock fix): 48K, 128K, +3 and Pentagon install, launch and pass every check, including the PZX/TZX tape loads and every snapshot restore, and the Pentagon lists its TR-DOS disk; none of the 204 frame grabs is black. Earlier runs at `b2ee2df1` (K1 and K2) lost the Pentagon's tape checks to the kit display fault fixed in #2481 (#2453). These runs do not cover the Atari ST |
 | DE25 production restart after a lost process: exact applied allocated overlay and staged RBF matched to an admitted outgoing package, live computer identity/SAVE guard, irreversible completed kernel revocation and last-peer proof, then verified release and ordinary MENU programming | actual programmer/allocation regressions cover MENU and standard ZX81, distinct incoming payload, normal agent publication names, stale/foreign/uncertain or still-exposed state, no repeated REAP, pinned references and post-drain changes; actual DE25 command tests cover retained loaded media and SAVE refusal; diagnostic contexts remain rejecting | [Current stock-tuple proof](../../../docs/validation/2026-11-08-de25-ordinary-dev-kit/README.md#stock-firmware-runtime-loss-recovery): one idle/active runtime exit each recovers the selected group, fresh MENU and BASIC7/9/Stop in the same boot. [Earlier source 7688e7301 proof](../../../docs/validation/2026-11-04-de25-standard-zx81/README.md#native-lost-process-recovery): idle/active runtime exits recover without reboot; one agent exit has a retained HTTP-recorder failure followed by independently verified recovery/fresh UI, without another crash. No lost-session resumption or uncertain/dirty-SAVE recovery claim |
 | DE25 clean idle daemon shutdown: TERM/INT stops socket workers, proves MENU drain and no peer mappings, then releases only that context's verified overlay and firmware | real process-signal tests, retirement ordering and inherited/changed/uncertain configuration refusal tests; DE10 behavior unchanged | [2026-11-03 isolated production-daemon diagnostic](../../../docs/validation/2026-11-03-de25-watchdog/README.md#exact-normal-menu-package-and-clean-daemon-replacement): two fresh contexts in one boot, 180 frames, zero underflows, clean stops below36ms; later normal immutable software replacement and ordinary active-session reboot pass in the managed diagnostic; current bounded runtime-loss recovery is recorded above, with broader failure cases open |
 | Internal DE25 computer CoreDriver: exact BRAM descriptor/build identity, shared lifecycle, HID and unit tape limits/state/insert/eject, fabric1.1 video-readiness-gated Start, no reset for live replace, sticky protocol faults | [native/AArch64 unit-media proof](../../../docs/validation/2026-10-31-de25-unit-media/README.md), scripted registers and selected-driver dispatch; explicit DE25 registry binding; production factory requires matched ABI3 kernel; hardware acceptance pending | [2026-11-01 shared-lifecycle diagnostic](../../../docs/validation/2026-11-01-de25-shared-lifecycle/README.md): two actual package loads and BASIC7; native factory/MENU acceptance and tape save pending |
@@ -63,6 +68,7 @@ waived only as an ordinary development-milestone blocker.
 | DE25 PR-control diagnostic: selected-base identity, freeze/drain, injected configuration and identity-probed resume | native/AArch64 protocol tests and actual-endpoint RTL co-simulation; production constructor remains closed | none; physical configuration and MMIO binding are unimplemented |
 | DE25 atomic computer-register client: selected build/exact ABI 1.0/capability and tape-limit validation, one full-word submission, held-payload/fault/ACK checks, bounded polling, no replay after uncertainty, HID and CRC/chunked tape operations | scripted-register C++ tests and native/AArch64 client against actual endpoint/machine RTL | [2026-10-30 maintenance diagnostic](../../../docs/validation/2026-10-30-de25-linux-zx81/README.md) on one identified board; production construction remains closed |
 | Explicit `de25-computer` maintenance CLI for an already configured image, selected boot/build and audited CPU resource | native build and early-refusal checks; existing protocol/MMIO consumers reused | source 24fc445a2 on TRWU8J8G with corrected FES rootfs source 24fc445a2: direct CPU probe, HOLD/RUN and observed BASIC LOAD/run/edit/reload/run pass; no production package or daemon admission |
+| DE10 `fes.pc386` native capture through optional `fes.capture.pc386-native` 1.0 | runtime negotiation and package/generation-bound worker lifecycle covered by host tests | [earlier DE10 recording evidence](../../../docs/validation/2026-12-02-pc386-fogcast-e2e.md); exact-artifact HIL for the negotiated interface pending |
 | FES described package admission and GP activation | covered | pending for exact current artifacts |
 | GP acknowledged-response settling guard, bounded full-word sampling, fail-closed ACK/signature/MMIO handling and no command replay | covered by host fault-injection tests | none |
 | Shared standard FES driver over the DE25 atomic-register transport: bridge validation, one-write submission, HID, live cassette and SAVE acknowledgement | injected register/independent computer-model tests; sticky uncertainty and no session/realignment reset | none; production factory and standard DE25 package admission remain unconnected |
@@ -201,7 +207,67 @@ The baseline was restored and the kit was released.
 [Native Pong](../../../docs/validation/mister-sms-kit-a-2026-11-29/native-pong.jpg)
 
 The experimental DE10-Nano profile `mister-gameboy-v1` selects the pinned
-upstream Gameboy_20260603 release. It accepts a 32 KiB monochrome ROM-only
-cartridge and one gamepad through Tenfoot. The MBC1 battery path accepts the
+upstream Gameboy_20260603 release. It accepts 32 KiB DMG and CGB-only
+ROM-only cartridges and one gamepad through Tenfoot. The MBC1 battery path accepts the
 64 KiB monochrome ROM geometry with 8 KiB RAM for bound library launches.
 It restores the ROM-bound battery RAM on launch and persists changes on Stop.
+
+The experimental DE10-Nano `mister-snes-v1` profile selects the pinned
+SNES_20260823 upstream RBF. Its bounded cartridge path accepts headerless
+NTSC LoROM with plain ROM or 8 KiB of battery RAM. Kit A verified the
+two 32 KiB LoROM diagnostics, including HDMI color, sound, twelve controls,
+MENU-to-Pong and battery save/reload.
+[Kit A evidence](../../../docs/validation/mister-snes-kit-a-2026-11-29/README.md)
+
+The experimental DE10-Nano `mister-nes-v1` profile pins NES_20260823.
+The adapter accepts a bounded NTSC NROM and NES 2.0 MMC1 battery path.
+Kit A verified HDMI color and stereo audio, all eight controller inputs,
+Stop to MENU and native Pong on one bundle, and an 8 KiB MMC1 save and reload
+using the two 40 KiB PRG-plus-CHR diagnostics on source `b548c0ca5`.
+[Kit A evidence](../../../docs/validation/mister-nes-kit-a-2026-11-29/README.md)
+
+The experimental DE10-Nano `mister-pce-v1` profile selects
+TurboGrafx16_20260603. It accepts headerless PC Engine HuCards through
+Tenfoot and uses the kit's onboard DDR3. Kit A verified HDMI color and stereo
+audio, all eight standard pad inputs, Stop to native MENU and native Pong on
+the same bundle. The separate 32 KiB HuCard backup diagnostic verified Stop,
+fresh Tenfoot launch and 2 KiB internal BRAM readback on source `485f05c0b`.
+Both cycles preserved byte-identical persisted BRAM and the kit returned to
+its baseline image and software bundle.
+
+[Kit A evidence](../../../docs/validation/mister-pce-kit-a-2026-11-30/README.md)
+
+The CD diagnostic uses the same stock RBF and an explicitly assembled
+library blob containing one Mode 1 data track and local Japanese System
+Card firmware. Kit A verified System Card boot, RGB video, stereo sound, pad
+inputs, Stop to MENU, and native Pong on the same bundle.
+[Kit A CD evidence](../../../docs/validation/mister-pce-cd-kit-a-2026-11-30/README.md)
+
+The same profile launches raw PC Engine CD BIN/CUE discs from Tenfoot with
+external SDRAM and a local Japanese System Card. It supports raw 2352-byte
+Mode 1 and stereo CD audio tracks from one or more BIN files. The bound
+disc stream limit is 900 MiB, including the track table and System Card.
+Full-size streams require mounted FESDATA3 storage. Disc launches bind
+internal 2 KiB backup RAM to the game ID and disc stream digest. A fresh
+image has a valid empty System Card backup directory. Kit A booted the
+37-track Doraemon disc, drained 166 data sectors, matched three CD audio
+tracks over HDMI and returned to native MENU on Stop.
+[Kit A BIN/CUE evidence](../../../docs/validation/mister-pce-cue-kit-a-2026-12-01.md)
+
+### MiSTer Sega CD
+
+The experimental DE10-Nano `mister-megacd-v1` profile pins
+`MegaCD_20260603.rbf`. The library path delivers a local 128 KiB BIOS and
+a content-bound disc with a raw Mode 1 boot track. The driver implements
+drive status, data sectors, CDDA, one gamepad and internal backup RAM.
+[Kit A Lunar evidence](../../../docs/validation/mister-megacd-kit-a-2026-12-02/README.md)
+records BIN/CUE, CHD, controls, HDMI CD audio, MENU, Pong and internal
+backup RAM save/load on the identified development bundle.
+
+### MiSTer Game Boy Advance
+
+The experimental DE10-Nano `mister-gba-v1` profile pins `GBA_20260530.rbf`.
+It stages an unbound 32 KiB diagnostic or a bound 8 MiB SRAM cartridge
+inside the reserved HPS DDR window. Bound cartridges use a 32 KiB save keyed
+by library game and ROM digest. The retail save and reload path requires
+Kit A validation.

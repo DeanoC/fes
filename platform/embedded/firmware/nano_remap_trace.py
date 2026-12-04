@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 
 SOURCE = Path('plat/intel/soc/common/socfpga_sip_svc.c')
-INPUT_SHA256 = '7daf7776717dab43e0d5887ba440fa8dbc45bad55d8d764e8abf344ef403ef1a'
+INPUT_SHA256 = '33610c3fd2196aee124314318082dfa0ffa3bc2b961468c9c0103aee23fddf78'
 CONTRACT = dict(format=1, scope='nano-first-start-write-submit-remap-v1',
                 remapper_calls=2, register_reads=25, lines=6, attempts=1,
                 register_writes=False, SDM_route_authority=False,

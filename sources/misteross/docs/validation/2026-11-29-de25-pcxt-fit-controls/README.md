@@ -35,6 +35,18 @@ Pro lease (`scripts/quartus_jobs.py run --edition pro`), from A6-pcxt's
 synthesized project (`signoff/combined/hps/project`), as in the earlier
 record.
 
+The scripts now acquire the Pro lease themselves for each fit, through
+`quartus_jobs.py run`, including its disk check, heartbeat and time cap. A
+per-output-directory lock covers setup and report collection, and a failed fit
+stops without interpreting its reports. The original scripts used for the runs in this record remain available at FES
+commit `2d871d6562dab610023de0fd5470b24536034088`. Their SHA-256 values are
+`91859b84564c8233f1a9ad52847d537bd55882e1c520b9e8d18e3008620319d0`
+(`fes2182-detfit.sh`) and
+`fe1d197f55aa76c051d33263306d055cfc25153d50a3a955f327af17d02f9329`
+(`fes2182-planonce3.sh`). The added wrapper does not change the recorded
+results. Run the updated scripts directly rather than wrapping the whole script
+in another `quartus_jobs.py run`.
+
 - [`fes2182-detfit.sh`](fes2182-detfit.sh) copies the project fresh with
   `cp -a` to one fixed path and sets `NUM_PARALLEL_PROCESSORS` (and `SEED`
   when it's given). It resets the QSF's mtime to the source's and runs

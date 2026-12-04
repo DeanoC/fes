@@ -78,6 +78,15 @@ class CombinedBuildTests(unittest.TestCase):
         self.assertNotIn("base_revision", inputs)
         self.assertEqual(inputs["functional_snapshot_sha256"][B.HPS + "fes_de25_ddr_probe.v"], B.sha(original))
 
+    def test_hps_first_splash_uses_split_configuration_order(self):
+        with mock.patch.object(B, "capture", return_value=self.sources):
+            output, _, _ = B.prepare(self.archive, "idle", self.root / "split", hps_first=True)
+        qsf = (output / "hps/project/golden_top.qsf").read_text()
+        self.assertEqual(qsf.count('set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"'), 1)
+        inputs = json.loads((output / "hps/inputs.json").read_text())
+        self.assertTrue(inputs["combined_display"]["hps_first"])
+        self.assertEqual(inputs["prepared_combined_qsf_sha256"], B.sha(qsf.encode()))
+
     def test_pin_change_fails_closed(self):
         self.files["golden_top.qsf"] = self.files["golden_top.qsf"].replace(b"PIN_TEST0", b"PIN_WRONG")
         # Build another archive with this changed GHRD while retaining display pins.

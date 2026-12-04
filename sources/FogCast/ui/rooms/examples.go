@@ -17,5 +17,9 @@ func Examples() []Pack {
 	if err != nil {
 		return nil
 	}
-	return LoadEmbedded(sub, ExamplePrefix)
+	packs := LoadEmbedded(sub, ExamplePrefix)
+	for i := range packs {
+		packs[i].embeddedExample = true
+	}
+	return packs
 }

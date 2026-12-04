@@ -17,6 +17,7 @@ type setupStep struct {
 var setupSteps = []setupStep{
 	{id: "welcome", room: "example.welcome"},
 	{id: "controllers", room: "example.setup-controllers"},
+	{id: "folders", room: "example.setup-folders"},
 	{id: "ready", room: "example.setup-ready"},
 }
 

@@ -11,12 +11,6 @@ display opcodes out to the board in place of into the machine.
 The DE25 package exposes only the ATA disk. Keep its unit-zero storage
 endpoint and hard-disk boot, with no floppy drives fitted.
 
-Controller 2 of the AT core's DMA is its register file only
-(pc386_dma2_registers.sv): it reads back as fes_dma8237 does, but runs no
-cycle, so a software request on channels 4-7 does not count down or set TC.
-Nothing in the machine raises a controller-2 DREQ. The DE10 keeps the full
-controller.
-
 For the 486DX model, retarget_system_cpu then points pc386_system's CPU at the
 DE25's i486DX, fes_i486dx_cpu (i486dx/derive.py); the 486SX keeps fes_i386_cpu.
 Both models space presenter LOADED reports by at least eight machine clocks
@@ -121,30 +115,6 @@ SYSTEM = ((SYSTEM_WIRES_BEFORE, b"", 1), (SYSTEM_PORTS_BEFORE, SYSTEM_PORTS_AFTE
           (b"        ddr_hold <= drained && !verifying && !(|floppy_verify);\n",
            b"        ddr_hold <= drained && !verifying;\n", 1))
 
-AT_DMA2_BEFORE = (
-    b"    fes_dma8237 #(.ADDRESS_BITS(24), .AT_PAGES(1), .REFRESH(0), .WORD_ADDRESS(1)) dma2 (\n"
-    b"        .clk(clk), .reset(reset), .guest_ce(dma_tick),\n"
-    b"        .reg_read(access && !cycle_write && select_dma2), .reg_write(access && cycle_write && select_dma2),\n"
-    b"        .page_write(page_write && page_second),\n"
-    b"        .reg_address(select_page ? {2'b00, page_channel} : port[4:1]), .reg_wdata(cycle_wdata[7:0]),\n"
-    b"        .reg_rdata(dma2_data),\n"
-    b"        .drq(3'b000), .refresh_clock(1'b0), .hold_request(dma2_hold), .granted(dma2_hold),\n"
-    b"        .cpu_waiting(1'b0), .cpu_done(1'b0),\n"
-    b"        .cycle_valid(dma2_valid), .cycle_ready(1'b1), .cycle_done(dma2_done),\n"
-    b"        .cycle_address(), .cycle_wdata(), .cycle_kind(), .cycle_channel(), .cycle_write(), .cycle_tc(),\n"
-    b"        .cycle_rdata(8'hff), .cycle_fault(2'b00), .fault(), .refresh_done()\n"
-    b"    );\n")
-AT_DMA2_AFTER = (
-    b"    // DE25: controller 2 is its register file only (pc386_dma2_registers).\n"
-    b"    pc386_dma2_registers dma2 (\n"
-    b"        .clk(clk), .reset(reset),\n"
-    b"        .reg_read(access && !cycle_write && select_dma2), .reg_write(access && cycle_write && select_dma2),\n"
-    b"        .reg_address(port[4:1]), .reg_wdata(cycle_wdata[7:0]), .reg_rdata(dma2_data)\n"
-    b"    );\n"
-    b"    assign dma2_hold = 1'b0;\n"
-    b"    assign dma2_valid = 1'b0;\n")
-AT_CORE = ((AT_DMA2_BEFORE, AT_DMA2_AFTER, 1),)
-
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
@@ -188,17 +158,6 @@ def retarget_system(source):
     changes.append({"removed_sha256": SYSTEM_STORAGE_SHA256, "removed_bytes": len(removed),
                     "after": SYSTEM_STORAGE_AFTER.decode()})
     return result, _record(source, result, changes)
-
-
-def retarget_at_core(source):
-    """pc386_at_core with DMA controller 2 as its register file only."""
-    result = source
-    for before, after, count in AT_CORE:
-        if result.count(before) != count:
-            raise ValueError("pc386 AT core DMA controller 2 instance changed")
-        result = result.replace(before, after)
-    return result, _record(source, result, [{"before": b.decode(), "after": a.decode(), "count": n}
-                                            for b, a, n in AT_CORE])
 
 
 def retarget_window_guard(source):
@@ -246,13 +205,44 @@ SYSTEM_CPU_BEFORE = b"    fes_i386_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I48
 SYSTEM_CPU_AFTER = b"    fes_i486dx_cpu #(.GOV_N(GOV_N), .GOV_D(GOV_D), .I486(I486)) cpu (\n"
 
 
+# The physical read cache sits after the firmware ROM and before the guarded
+# DDR window. Both the ROM and cache must have delivered their final response
+# before the machine may be held.
+ROM_PORT = b"""        .m_address(p0_address), .m_burstcount(p0_burstcount), .m_read(p0_read), .m_write(p0_write),
+        .m_writedata(p0_writedata), .m_byteenable(p0_byteenable), .m_waitrequest(p0_waitrequest),
+        .m_readdata(p0_readdata), .m_readdatavalid(p0_readdatavalid), .idle(rom_idle)
+    );"""
+READ_CACHE_WIRES = b"""    wire [27:0] ram_address;
+    wire [7:0] ram_burstcount;
+    wire ram_read, ram_write, ram_waitrequest, ram_readdatavalid;
+    wire [127:0] ram_writedata, ram_readdata;
+    wire [15:0] ram_byteenable;
+    wire rom_port_idle, read_cache_idle;
+    assign rom_idle = rom_port_idle && read_cache_idle;
+
+"""
+READ_CACHE_PORT = b"""
+    fes_i486dx_read_cache #(.INDEX_BITS(13), .MAX_BURST(2), .BANK_HIGH_INDEX(1'b1)) read_cache (
+        .clk(clk), .reset(p0_reset), .invalidate(cpu_reset || flush_done),
+        .address(ram_address), .burstcount(ram_burstcount), .read(ram_read), .write(ram_write),
+        .writedata(ram_writedata), .byteenable(ram_byteenable), .waitrequest(ram_waitrequest),
+        .readdata(ram_readdata), .readdatavalid(ram_readdatavalid),
+""" + ROM_PORT.replace(b".idle(rom_idle)", b".idle(read_cache_idle)")
+
+
 def retarget_system_cpu(source):
-    """The 486DX model's pc386_system: retarget_system's, with its CPU the DE25's i486DX."""
-    if source.count(SYSTEM_CPU_BEFORE) != 1:
-        raise ValueError("pc386 system CPU instance changed")
-    result = source.replace(SYSTEM_CPU_BEFORE, SYSTEM_CPU_AFTER)
-    return result, _record(source, result, [{"before": SYSTEM_CPU_BEFORE.decode(), "after": SYSTEM_CPU_AFTER.decode(),
-                                             "count": 1}])
+    """Use the private 486DX CPU and its guest RAM read cache."""
+    rom = b"    pc386_rom #(.ROM_HEX(ROM_HEX)) rom ("
+    changes = [(SYSTEM_CPU_BEFORE, SYSTEM_CPU_AFTER), (rom, READ_CACHE_WIRES + rom),
+               (ROM_PORT, ROM_PORT.replace(b"(p0_", b"(ram_").replace(b".idle(rom_idle)", b".idle(rom_port_idle)")
+                + READ_CACHE_PORT)]
+    result = source
+    for before, after in changes:
+        if result.count(before) != 1:
+            raise ValueError("DE25 DX system anchor changed: " + before.decode())
+        result = result.replace(before, after)
+    return result, _record(source, result, [{"before": b.decode(), "after": a.decode(), "count": 1}
+                                          for b, a in changes])
 
 
 PRESENTER_UPSTREAM = "cores/fes-pc386/rtl/pc386_presenter.sv"

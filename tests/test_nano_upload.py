@@ -270,6 +270,14 @@ class NanoUploadTests(unittest.TestCase):
         self.assertFalse(session.retired)
         self.assertEqual(sum(c.startswith('setenv fes_upload_session ') for c in model.commands),1)
 
+    def test_boot_seed_requires_exact_record_size(self):
+        self.payload = bytes(range(32))
+        model, receipt = self.run_upload(purpose='boot-seed')
+        self.assertEqual(model.files['FES/BOOTSEED.BIN'], self.payload)
+        self.assertTrue(receipt['sd_readback_verified'])
+        for length in (0, 31, 33):
+            self.assertFalse(upload.valid_payload_length('boot-seed', length))
+
     def test_selected_program_files_use_fixed_destinations_and_smaller_bounds(self):
         for purpose,target,limit in (('metadata','FES/PROGRAM.JSN',16<<10),('selection','FES/CORESEL.JSN',8192),
                                     ('ui-catalog','FES/UI.JSON',8192),
@@ -475,6 +483,8 @@ class NanoUploadTests(unittest.TestCase):
             with self.subTest(purpose=purpose),patch('builtins.print'):
                 model,session=self.session()
                 payload=b'f'*4096 if purpose.startswith('firmware') else b'known exact file'
+                if purpose == 'boot-seed':
+                    payload = bytes(range(32))
                 model.payload=payload
                 session.upload(payload,{'commands':[]},purpose=purpose)
                 model.files[upload.destination(purpose)]=b'x'*len(payload)

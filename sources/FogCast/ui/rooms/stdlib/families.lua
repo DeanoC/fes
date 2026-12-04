@@ -28,6 +28,20 @@ M.colors = {
   on_accent = "#FCFCF3",
   dark = "#22342E",
 }
+local rt = room.theme
+if rt.name ~= "" and rt.name ~= "default" then
+  if rt.background ~= "" then M.colors.background = rt.background end
+  if rt.surface ~= "" then M.colors.surface = rt.surface end
+  if rt.raised ~= "" then M.colors.raised = rt.raised end
+  if rt.text ~= "" then
+    M.colors.text = rt.text
+    M.colors.dark = rt.text
+  end
+  if rt.secondary ~= "" then M.colors.secondary = rt.secondary end
+  if rt.divider ~= "" then M.colors.divider = rt.divider end
+  if rt.accent ~= "" then M.colors.accent = rt.accent end
+  if rt.on_accent ~= "" then M.colors.on_accent = rt.on_accent end
+end
 local C = M.colors
 
 -- Muted motif grounds. A family without its own art picks one by id.
@@ -59,6 +73,14 @@ local function room_for(core_id)
   return WORKBENCH[core_id] or SYSTEM_SETUP
 end
 
+function M.room_for(core_id, core_class)
+  if core_class == "arcade" then return "example.arcade" end
+  if core_class == "console" or core_class == "handheld" or string.sub(core_id or "", 1, 7) == "mister." then
+    return "example.console"
+  end
+  return room_for(core_id)
+end
+
 function M.hash(s)
   local h = 7
   for i = 1, #(s or "") do
@@ -76,6 +98,7 @@ do
       if family.id == art.id then
         list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
         placed[family.id] = true
+        break
       end
     end
   end
@@ -282,6 +305,43 @@ function M.on_kit()
     if state ~= "missing" and state ~= "checking" then n = n + 1 end
   end
   return n
+end
+
+-- Dynamic console/arcade cores from kit.cores outside systems.family_by_core.
+function M.extra_cores()
+  local consoles, arcades = {}, {}
+  if not kit_rows then return consoles, arcades end
+  local fb = systems.family_by_core
+  for core_id, r in pairs(kit_rows) do
+    if not fb[core_id] then
+      local is_arcade = string.find(core_id, "arcade", 1, true) ~= nil
+      local label = (r.name and r.name ~= "") and r.name or core_id
+      local short = string.sub(label, 1, 14)
+      local mark = string.upper(string.sub(string.gsub(core_id, "^[%a]+%.", ""), 1, 4))
+      local item = {
+        core_id = core_id,
+        label = label,
+        package_id = r.package_id or "",
+        launchable = r.launchable == true,
+        needs = r.needs or "",
+        block = r.block or "",
+        room_id = is_arcade and "example.arcade" or "example.console",
+        art = {
+          mark = mark ~= "" and mark or "CORE",
+          short = short,
+          ground = GROUNDS[(M.hash(core_id) % #GROUNDS) + 1],
+        },
+      }
+      if is_arcade then
+        arcades[#arcades + 1] = item
+      else
+        consoles[#consoles + 1] = item
+      end
+    end
+  end
+  if #consoles > 1 then table.sort(consoles, function(a, b) return a.core_id < b.core_id end) end
+  if #arcades > 1 then table.sort(arcades, function(a, b) return a.core_id < b.core_id end) end
+  return consoles, arcades
 end
 
 -- The family's motif ground for a core, for title art.

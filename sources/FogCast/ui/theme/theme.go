@@ -11,6 +11,7 @@ import (
 
 const (
 	NameDefault = "default"
+	NamePaper   = "paper"
 	NameArcade  = "arcade"
 	NameNight   = "night"
 )
@@ -32,6 +33,13 @@ type Theme struct {
 	Header            gfx.Color
 	HeaderBar         gfx.Color
 	FooterBar         gfx.Color
+	Surface           gfx.Color
+	Raised            gfx.Color
+	Text              gfx.Color
+	Secondary         gfx.Color
+	Divider           gfx.Color
+	Accent            gfx.Color
+	OnAccent          gfx.Color
 	CoverFrame        gfx.Color
 	CoverFrameWidth   int
 	// Vignette is the edge-darken colour. VignetteA is peak alpha at the
@@ -107,6 +115,13 @@ func Default() Theme {
 		Header:            gfx.RGB(236, 240, 248),
 		HeaderBar:         gfx.RGB(16, 16, 24),
 		FooterBar:         gfx.RGB(16, 16, 24),
+		Surface:           gfx.RGB(255, 252, 245),
+		Raised:            gfx.RGB(233, 230, 220),
+		Text:              gfx.RGB(36, 54, 49),
+		Secondary:         gfx.RGB(83, 98, 90),
+		Divider:           gfx.RGB(206, 207, 192),
+		Accent:            gfx.RGB(35, 90, 70),
+		OnAccent:          gfx.RGB(252, 252, 243),
 		CoverFrame:        gfx.Color{},
 		CoverFrameWidth:   0,
 		Vignette:          gfx.RGB(0, 0, 0),
@@ -158,6 +173,13 @@ func Arcade() Theme {
 		Header:            gfx.RGB(255, 240, 220),
 		HeaderBar:         gfx.RGB(255, 51, 0),
 		FooterBar:         gfx.RGB(255, 34, 0),
+		Surface:           gfx.RGB(42, 0, 16),
+		Raised:            gfx.RGB(64, 0, 24),
+		Text:              gfx.RGB(255, 240, 220),
+		Secondary:         gfx.RGB(255, 196, 176),
+		Divider:           gfx.RGB(128, 0, 64),
+		Accent:            gfx.RGB(255, 0, 170),
+		OnAccent:          gfx.RGB(255, 255, 255),
 		CoverFrame:        gfx.RGB(255, 230, 0),
 		CoverFrameWidth:   3,
 		Vignette:          gfx.RGB(0, 0, 0),
@@ -213,6 +235,13 @@ func Night() Theme {
 		Header:            gfx.RGB(220, 230, 240),
 		HeaderBar:         gfx.RGB(10, 32, 64),
 		FooterBar:         gfx.RGB(10, 32, 64),
+		Surface:           gfx.RGB(10, 16, 24),
+		Raised:            gfx.RGB(18, 28, 42),
+		Text:              gfx.RGB(220, 230, 240),
+		Secondary:         gfx.RGB(148, 170, 192),
+		Divider:           gfx.RGB(36, 56, 84),
+		Accent:            gfx.RGB(61, 184, 255),
+		OnAccent:          gfx.RGB(8, 16, 24),
 		CoverFrame:        gfx.RGB(61, 184, 255),
 		CoverFrameWidth:   2,
 		Vignette:          gfx.RGB(0, 0, 0),
@@ -252,6 +281,25 @@ func Night() Theme {
 	}
 }
 
+// Paper is the warm-paper FES look shared with modern Lua rooms.
+func Paper() Theme {
+	t := Default()
+	t.Name = NamePaper
+	t.Background = gfx.RGB(244, 240, 232)
+	t.SofaBackground = gfx.RGB(244, 240, 232)
+	t.AttractBackground = gfx.RGB(233, 230, 220)
+	t.Highlight = gfx.RGB(35, 90, 70)
+	t.Flash = gfx.RGB(252, 252, 243)
+	t.LabelBar = gfx.RGB(255, 252, 245)
+	t.Label = gfx.RGB(36, 54, 49)
+	t.Status = gfx.RGB(36, 54, 49)
+	t.Header = gfx.RGB(36, 54, 49)
+	t.HeaderBar = gfx.RGB(233, 230, 220)
+	t.FooterBar = gfx.RGB(233, 230, 220)
+	t.Bezel = gfx.RGB(35, 90, 70)
+	return t
+}
+
 func defaultSystems() map[string]gfx.Color {
 	return map[string]gfx.Color{
 		"pong":      gfx.RGB(196, 148, 36),
@@ -268,6 +316,8 @@ func Builtin(name string) (Theme, bool) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "", NameDefault, PackClassic:
 		return Default(), true
+	case NamePaper, "paper-light":
+		return Paper(), true
 	case NameArcade, PackNeon:
 		return Arcade(), true
 	case NameNight, PackSofaDim, "sofa", "sofadim":
@@ -297,6 +347,13 @@ func (t Theme) Complete() Theme {
 	t.Header = completeColor(t.Header, d.Header)
 	t.HeaderBar = completeColor(t.HeaderBar, d.HeaderBar)
 	t.FooterBar = completeColor(t.FooterBar, d.FooterBar)
+	t.Surface = completeColor(t.Surface, d.Surface)
+	t.Raised = completeColor(t.Raised, d.Raised)
+	t.Text = completeColor(t.Text, d.Text)
+	t.Secondary = completeColor(t.Secondary, d.Secondary)
+	t.Divider = completeColor(t.Divider, d.Divider)
+	t.Accent = completeColor(t.Accent, d.Accent)
+	t.OnAccent = completeColor(t.OnAccent, d.OnAccent)
 	t.CoverFrame = completeColor(t.CoverFrame, d.CoverFrame)
 	if t.CoverFrameWidth < 0 {
 		t.CoverFrameWidth = d.CoverFrameWidth
@@ -497,6 +554,13 @@ func (t Theme) Equal(o Theme) bool {
 		t.Header != o.Header ||
 		t.HeaderBar != o.HeaderBar ||
 		t.FooterBar != o.FooterBar ||
+		t.Surface != o.Surface ||
+		t.Raised != o.Raised ||
+		t.Text != o.Text ||
+		t.Secondary != o.Secondary ||
+		t.Divider != o.Divider ||
+		t.Accent != o.Accent ||
+		t.OnAccent != o.OnAccent ||
 		t.CoverFrame != o.CoverFrame ||
 		t.CoverFrameWidth != o.CoverFrameWidth ||
 		t.Vignette != o.Vignette ||

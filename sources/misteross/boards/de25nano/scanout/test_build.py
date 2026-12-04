@@ -43,12 +43,13 @@ class ScanoutBuildTests(unittest.TestCase):
             self.assertIn(signal + " <=", board)
             self.assertNotIn("assign " + signal + " =", board)
         sdc = sources[prefix + "clocks.sdc"].decode()
+        self.assertIn("assign HDMI_TX_CLK = ~pixel_clk;", board)
         self.assertIn("create_generated_clock -name HDMI_TX_CLK", sdc)
-        self.assertIn("-master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1", sdc)
+        self.assertIn("-master_clock {fes_video_inst|video_clock|iopll_0_outclk0} -divide_by 1 -invert", sdc)
         self.assertIn("if {[get_collection_size $hdmi_pixel_clock_source] != 1}", sdc)
-        self.assertIn("set_output_delay -clock HDMI_TX_CLK -max 1.000", sdc)
-        self.assertIn("set_output_delay -clock HDMI_TX_CLK -min -0.700", sdc)
-        self.assertIn("setup tVSU >= 1.0 ns and hold tVHLD >= 0.7 ns", sdc)
+        self.assertIn("set_output_delay -clock HDMI_TX_CLK -max 1.800", sdc)
+        self.assertIn("set_output_delay -clock HDMI_TX_CLK -min -1.300", sdc)
+        self.assertIn("setup tVSU >= 1.8 ns and hold tVHLD >= 1.3 ns", sdc)
 
     def test_output_reset_release_cannot_bypass_the_pixel_synchronizer(self):
         output, _, _, _ = self.prepare()

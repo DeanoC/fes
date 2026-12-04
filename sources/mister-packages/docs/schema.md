@@ -610,5 +610,18 @@ hardware checks belong to libmister-runtime.
 The DE10-Nano `mister-gameboy-v1` profile pairs with the runtime's
 `fes.application` 1 adapter for the pinned Game Boy 20260603 upstream RBF.
 The adapter uses the profile's MiSTer bridge sequence and supports 32 KiB
-monochrome ROM-only cartridges and stream delivery for 64 KiB MBC1 battery
+DMG and CGB-only ROM-only cartridges and stream delivery for 64 KiB MBC1 battery
 cartridges with 8 KiB RAM.
+
+The DE10-Nano `mister-snes-v1` profile pairs with the runtime's
+`fes.application` 1 adapter for the pinned SNES 20260823 upstream RBF. It
+uses word-wide streaming for headerless NTSC LoROM and binds 8 KiB of
+cartridge battery RAM to the library game and ROM digest.
+
+The DE10-Nano `mister-nes-v1` profile pairs with the runtime's
+`fes.application` 1 adapter for the pinned NES 20260823 upstream RBF.
+The adapter streams NTSC iNES NROM and NES 2.0 MMC1 cartridge images.
+
+The DE10-Nano `mister-pce-v1` profile pairs with `fes.application` 1.0
+for the pinned TurboGrafx16 upstream RBF. The runtime supplies the
+HuCard media stream, fixed video, stereo audio and standard gamepad.

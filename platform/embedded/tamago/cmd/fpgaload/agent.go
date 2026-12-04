@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
@@ -27,9 +28,10 @@ func startProgramAgent(
 	g *gic.Controller,
 	wdtSup *wdt.Supervisor,
 	hdmiCtrl *adv7513.HDMIController,
+	sntpSyncer *network.SNTPSyncer,
 	storageMetrics *block.Metrics,
 	vol fs.FS,
-	otaFS ota.FileSystem,
+	writableFS agentapi.PackageFS,
 ) (func(), error) {
 	spec, enabled, err := parseProgramAgentSpec()
 	if err != nil {
@@ -52,24 +54,40 @@ func startProgramAgent(
 
 	var otaMgr *ota.Manager
 	if spec.OTA {
-		if otaFS == nil {
+		if writableFS == nil {
 			return func() {}, errors.New("native agentapi OTA requires writable storage")
 		}
-		otaCfg := ota.Config{Board: board.Name}
-		if _, ok := de25nano.WallTime(); ok {
-			otaCfg.Now = func() time.Time {
-				t, _ := de25nano.WallTime()
-				return t
-			}
+		otaCfg := ota.Config{
+			Board: board.Name,
+			Now: func() time.Time {
+				if t, ok := de25nano.WallTime(); ok {
+					return t
+				}
+				return time.Unix(0, 0).UTC()
+			},
 		}
 		otaCtx, otaCancel := context.WithTimeout(ctx, 5*time.Second)
-		otaMgr, err = ota.Open(otaCtx, otaFS, otaCfg)
+		otaMgr, err = ota.Open(otaCtx, writableFS, otaCfg)
 		otaCancel()
 		if err != nil {
 			return func() {}, fmt.Errorf("open native OTA manager: %w", err)
 		}
 		st := otaMgr.Status()
 		fmt.Printf("FES_NATIVE_OTA_READY active_slot=%s phase=%s generation=%d\n", st.ActiveSlot, st.Phase, st.Generation)
+	}
+
+	var pkgStore targethttp.PackageStore
+	if spec.Packages {
+		if writableFS == nil {
+			return func() {}, errors.New("native agentapi package store requires writable storage")
+		}
+		openedStore, err := agentapi.OpenFATPackageStore(ctx, writableFS, agentapi.FATPackageStoreConfig{})
+		if err != nil {
+			return func() {}, fmt.Errorf("open native core package store: %w", err)
+		}
+		pkgStats := openedStore.Stats()
+		fmt.Printf("FES_NATIVE_PACKAGES_READY packages=%d selections=%d\n", pkgStats.Packages, pkgStats.Selections)
+		pkgStore = openedStore
 	}
 
 	ctrl := agentapi.NewStateController(agentapi.StateControllerConfig{
@@ -86,11 +104,13 @@ func startProgramAgent(
 		MDNSInstance:         spec.MDNSInstance,
 		MDNSHost:             spec.MDNSHost,
 		Controller:           ctrl,
+		Packages:             pkgStore,
 		OTA:                  otaMgr,
 		HDMI:                 hdmiCtrl,
 		Storage:              storageMetrics,
 		Watchdog:             wdtSup,
 		Clock:                de25nano.WallClock(),
+		SNTP:                 sntpSyncer,
 		GIC:                  g,
 		OnError: func(err error) {
 			fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
@@ -102,7 +122,7 @@ func startProgramAgent(
 	if err := svc.Start(ctx); err != nil {
 		return func() {}, err
 	}
-	fmt.Printf("FES_NATIVE_AGENT_READY addr=%s target_id=%s mdns=%t ota=%t\n", svc.Addr(), spec.TargetID, spec.MDNS, spec.OTA)
+	fmt.Printf("FES_NATIVE_AGENT_READY addr=%s target_id=%s mdns=%t ota=%t packages=%t\n", svc.Addr(), spec.TargetID, spec.MDNS, spec.OTA, spec.Packages)
 	return func() {
 		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()

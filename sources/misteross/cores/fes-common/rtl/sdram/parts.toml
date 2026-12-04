@@ -1,6 +1,8 @@
 # fes_sdram part tables.
 # Times are datasheet minimums in picoseconds unless named _max. tck_min_ps
-# gives the minimum clock period for each CAS latency. refi_ps is the
+# gives the minimum clock period for each CAS latency. t_ac_ps (access time
+# from CLK, per CAS latency) is a maximum and t_oh_ps (output data hold) a
+# minimum; they bound when a read word is valid at the chip's pins. refi_ps is the
 # controller's refresh interval, at or below refresh_period_ps /
 # refresh_count. A composite takes the most demanding value of the parts
 # it lists. These are device requirements only: board flight times,
@@ -94,6 +96,8 @@ emrs = { ba = 2, value = 0, meaning = "full drive strength, all-bank PASR" }
 document = "etron-em63b165ts"
 geometry = { row_w = 13, col_w = 10, bank_w = 2 }
 tck_min_ps = { "2" = 10000, "3" = 6000 }
+t_ac_ps = { "2" = 6000, "3" = 5400 }
+t_oh_ps = 2500
 t_rcd_ps = 18000
 t_rp_ps = 18000
 t_ras_ps = 42000
@@ -115,6 +119,8 @@ init_order = 1
 document = "etron-em63b165ts"
 geometry = { row_w = 13, col_w = 10, bank_w = 2 }
 tck_min_ps = { "2" = 10000, "3" = 7000 }
+t_ac_ps = { "2" = 6000, "3" = 6000 }
+t_oh_ps = 2500
 t_rcd_ps = 21000
 t_rp_ps = 21000
 t_ras_ps = 42000
@@ -136,6 +142,8 @@ init_order = 1
 document = "alliance-as4c32m16sb"
 geometry = { row_w = 13, col_w = 10, bank_w = 2 }
 tck_min_ps = { "2" = 10000, "3" = 6000 }
+t_ac_ps = { "2" = 6000, "3" = 5000 }
+t_oh_ps = 2500
 t_rcd_ps = 18000
 t_rp_ps = 18000
 t_ras_ps = 42000
@@ -157,6 +165,8 @@ init_order = 1
 document = "alliance-as4c32m16sb"
 geometry = { row_w = 13, col_w = 10, bank_w = 2 }
 tck_min_ps = { "2" = 10000, "3" = 7000 }
+t_ac_ps = { "2" = 6000, "3" = 5400 }
+t_oh_ps = 2500
 t_rcd_ps = 21000
 t_rp_ps = 21000
 t_ras_ps = 42000

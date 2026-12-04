@@ -84,6 +84,21 @@ class CheckDocLinksTests(unittest.TestCase):
             main()
         run.assert_called_once_with(expected, check=False)
 
+    def test_validation_archived_non_md_payload_links_are_allowed_but_md_and_external_still_fail(self):
+        root = self.repo({
+            'docs/validation/2026-12-01-sample/summary.md': (
+                '[capture](2026-12-01-sample/boot.png)\n'
+                '[sibling-doc](missing.md)\n'
+                '[escape](../../missing.png)\n'
+            ),
+            'docs/guide.md': '[archived](validation/2026-12-01-sample/boot.png)\n',
+        })
+        self.assertEqual(broken_links(root), [
+            'docs/guide.md:1: validation/2026-12-01-sample/boot.png',
+            'docs/validation/2026-12-01-sample/summary.md:2: missing.md',
+            'docs/validation/2026-12-01-sample/summary.md:3: ../../missing.png',
+        ])
+
 
 class HilBaselineDocsTests(unittest.TestCase):
     def test_promotion_uses_timer_and_cumulative_unchecked_range(self):
@@ -93,7 +108,8 @@ class HilBaselineDocsTests(unittest.TestCase):
         self.assertIn("lander-baseline-nightly.timer", section)
         self.assertIn("02:30 Europe/Sofia", section)
         self.assertIn("baseline-auto.py", section)
-        self.assertIn("--since <last_checked>", section)
+        self.assertIn("from the published baseline commit to `origin/main`", section)
+        self.assertIn("verify adoption on Powerboat", section)
         self.assertIn("AUTO_WAIT", section)
         self.assertIn("do not run a manual promote after each qualifying merge", section)
         self.assertNotIn("run it by hand after such merges", section)

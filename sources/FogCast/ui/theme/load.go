@@ -31,6 +31,13 @@ type fileTheme struct {
 	Header            string            `json:"header" toml:"header"`
 	HeaderBar         string            `json:"header_bar" toml:"header_bar"`
 	FooterBar         string            `json:"footer_bar" toml:"footer_bar"`
+	Surface           string            `json:"surface" toml:"surface"`
+	Raised            string            `json:"raised" toml:"raised"`
+	Text              string            `json:"text" toml:"text"`
+	Secondary         string            `json:"secondary" toml:"secondary"`
+	Divider           string            `json:"divider" toml:"divider"`
+	Accent            string            `json:"accent" toml:"accent"`
+	OnAccent          string            `json:"on_accent" toml:"on_accent"`
 	CoverFrame        string            `json:"cover_frame" toml:"cover_frame"`
 	CoverFrameWidth   int               `json:"cover_frame_width" toml:"cover_frame_width"`
 	Vignette          string            `json:"vignette" toml:"vignette"`
@@ -205,6 +212,27 @@ func (raw fileTheme) theme() (Theme, error) {
 		return Theme{}, err
 	}
 	if t.FooterBar, err = parseHex(raw.FooterBar); err != nil {
+		return Theme{}, err
+	}
+	if t.Surface, err = parseHex(raw.Surface); err != nil {
+		return Theme{}, err
+	}
+	if t.Raised, err = parseHex(raw.Raised); err != nil {
+		return Theme{}, err
+	}
+	if t.Text, err = parseHex(raw.Text); err != nil {
+		return Theme{}, err
+	}
+	if t.Secondary, err = parseHex(raw.Secondary); err != nil {
+		return Theme{}, err
+	}
+	if t.Divider, err = parseHex(raw.Divider); err != nil {
+		return Theme{}, err
+	}
+	if t.Accent, err = parseHex(raw.Accent); err != nil {
+		return Theme{}, err
+	}
+	if t.OnAccent, err = parseHex(raw.OnAccent); err != nil {
 		return Theme{}, err
 	}
 	if t.CoverFrame, err = parseHex(raw.CoverFrame); err != nil {

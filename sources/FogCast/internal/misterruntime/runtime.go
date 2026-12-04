@@ -36,6 +36,7 @@ type Runtime struct {
 	developmentRBFPath     string
 	corePackageRoot        string
 	diskImageRoot          string
+	discStaging            func(context.Context) (string, error)
 	recoveryReboot         func(context.Context) error
 	packageMu              sync.Mutex
 	activePackage          *corepackage.Staged
@@ -84,6 +85,12 @@ func WithCoreReplacementBarrier(barrier CoreReplacementBarrier) RuntimeOption {
 // before the runtime is published to the coordinator.
 func (r *Runtime) ConfigureCoreReplacementBarrier(barrier CoreReplacementBarrier) {
 	r.coreBarrier = barrier
+}
+
+// WithDiscStaging supplies an absolute directory on verified kit storage
+// for full-size optical-disc delivery.
+func WithDiscStaging(directory func(context.Context) (string, error)) RuntimeOption {
+	return func(runtime *Runtime) { runtime.discStaging = directory }
 }
 
 func NewRuntime(control Control, bootIDFile string, pollInterval, healthTimeout time.Duration, options ...RuntimeOption) *Runtime {
@@ -457,4 +464,53 @@ func (r *Runtime) reconcileActiveCore(response Protocol2Response, recovery bool)
 
 type protocol2CompositionControl interface {
 	LoadComposedCore(context.Context, string, string, string, string, expansion.Composition) (Protocol2Response, error)
+}
+
+// Capabilities queries the runtime's Protocol 2 status and derives the board
+// platform, programming profiles, ABIs, and supported interfaces.
+func (r *Runtime) Capabilities(ctx context.Context) (protocol.TargetCapabilities, *protocol.APIError) {
+	response, err := r.boundedStatus(ctx)
+	if err != nil || !validProtocol2Response(response) {
+		return protocol.TargetCapabilities{}, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: unavailableMessage}
+	}
+	var hasDE25, hasDE10 bool
+	for _, p := range response.Capabilities.ProgrammingProfiles {
+		switch {
+		case strings.HasPrefix(p, "de25-"):
+			hasDE25 = true
+		case p == "fes-gp-v1" || strings.HasPrefix(p, "mister-"):
+			hasDE10 = true
+		}
+	}
+	var platform string
+	switch {
+	case hasDE25 && !hasDE10:
+		platform = "de25_nano"
+	case hasDE10 && !hasDE25:
+		platform = "de10_nano"
+	default:
+		return protocol.TargetCapabilities{}, &protocol.APIError{
+			Code:    protocol.CodeMiSTerUnavailable,
+			Message: "runtime capabilities do not identify a supported board platform",
+		}
+	}
+	profiles := append([]string{}, response.Capabilities.ProgrammingProfiles...)
+	abis := make([]protocol.RuntimeABI, len(response.Capabilities.ABIs))
+	for i, a := range response.Capabilities.ABIs {
+		ifaces := make([]protocol.RuntimeInterface, len(a.Interfaces))
+		for j, iface := range a.Interfaces {
+			ifaces[j] = protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor}
+		}
+		abis[i] = protocol.RuntimeABI{
+			ID:         a.ID,
+			Major:      a.Major,
+			Minor:      a.Minor,
+			Interfaces: ifaces,
+		}
+	}
+	return protocol.TargetCapabilities{
+		Platform:            platform,
+		ProgrammingProfiles: profiles,
+		ABIs:                abis,
+	}, nil
 }

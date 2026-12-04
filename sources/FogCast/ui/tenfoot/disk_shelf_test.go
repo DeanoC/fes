@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/DeanoC/FogCast/hostclient"
@@ -18,6 +19,7 @@ import (
 // Atari ST's, or with core set the PC/XT's.
 type shelfHost struct {
 	t         *testing.T
+	mu        sync.Mutex
 	core      string // the shelf's core; empty is the Atari ST
 	freeDOS   bool   // the host bundles a FreeDOS disk
 	pkg       string
@@ -33,6 +35,8 @@ type shelfHost struct {
 }
 
 func (h *shelfHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	core, format := "fes.atari-st", "atari-st-floppy"
 	if h.core != "" {
@@ -104,7 +108,10 @@ func (h *shelfHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.hold != nil {
-		<-h.hold
+		hold := h.hold
+		h.mu.Unlock()
+		<-hold
+		h.mu.Lock()
 	}
 	h.calls = append(h.calls, strings.TrimPrefix(r.URL.Path, base)+" "+string(raw))
 	if h.refuse != 0 && (h.refuseOn == "" || strings.HasSuffix(r.URL.Path, h.refuseOn)) {
@@ -150,6 +157,12 @@ func (h *shelfHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.disks = append(h.disks[:i], h.disks[i+1:]...)
 		json.NewEncoder(w).Encode(map[string]string{"game_id": parts[0]})
 	}
+}
+
+func (h *shelfHost) snapshotCalls() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.calls...)
 }
 
 func newShelfApp(t *testing.T) (*App, *shelfHost) {
@@ -237,8 +250,9 @@ func TestDiskShelfMakesANamedDiskOfAChosenSize(t *testing.T) {
 	}
 	// Making a disk needs a name first; nothing is sent without one.
 	shelfPick(t, a, "shelf-make")
-	if len(h.calls) != 1 || !strings.Contains(shelfSnap(a).Status, "name first") {
-		t.Fatalf("unnamed disk: calls %v status %q", h.calls, shelfSnap(a).Status)
+	calls := h.snapshotCalls()
+	if len(calls) != 1 || !strings.Contains(shelfSnap(a).Status, "name first") {
+		t.Fatalf("unnamed disk: calls %v status %q", calls, shelfSnap(a).Status)
 	}
 	shelfPick(t, a, "shelf-name")
 	shelfType(t, a, "  Work disk 2 ")
@@ -248,8 +262,8 @@ func TestDiskShelfMakesANamedDiskOfAChosenSize(t *testing.T) {
 	}
 	shelfPick(t, a, "shelf-make")
 	want := ` {"heads":1,"package_id":"` + h.pkg + `","sectors":9,"title":"Work disk 2","tracks":80}`
-	if h.calls[1] != want {
-		t.Fatalf("new disk request %q", h.calls[1])
+	if got := h.snapshotCalls()[1]; got != want {
+		t.Fatalf("new disk request %q", got)
 	}
 	snap := shelfSnap(a)
 	if snap.Title != "Your disks" || len(snap.Rows) != 2 || snap.Rows[1].Name != "Work disk 2 · 360K" || snap.Status != "Made Work disk 2." {
@@ -259,7 +273,9 @@ func TestDiskShelfMakesANamedDiskOfAChosenSize(t *testing.T) {
 
 func TestDiskShelfOffersOnlyTheSizesThePackageTakes(t *testing.T) {
 	a, h := newShelfApp(t)
+	h.mu.Lock()
 	h.sizes = [2]int64{737280, 737280}
+	h.mu.Unlock()
 	a.mu.Lock()
 	a.loadDiskShelfLocked("", "")
 	a.mu.Unlock()
@@ -270,7 +286,9 @@ func TestDiskShelfOffersOnlyTheSizesThePackageTakes(t *testing.T) {
 		t.Fatalf("a 720K-only package offered %q", got)
 	}
 	// A package with no ST floppy offers no new disk.
+	h.mu.Lock()
 	h.sizes = [2]int64{1, 2}
+	h.mu.Unlock()
 	a.mu.Lock()
 	a.loadDiskShelfLocked("", "")
 	a.mu.Unlock()
@@ -283,11 +301,13 @@ func TestDiskShelfOffersOnlyTheSizesThePackageTakes(t *testing.T) {
 func TestDiskShelfDiskActionsFollowWhatTheDiskIs(t *testing.T) {
 	a, h := newShelfApp(t)
 	rev := strings.Repeat("e", 64)
+	h.mu.Lock()
 	h.disks = []hostclient.ShelfDisk{
 		{GameID: "fpga-dungeon", Title: "Dungeon", PackageID: h.pkg, MediaID: strings.Repeat("4", 64), Size: 737280, Kept: hostclient.ShelfKeptChanges, KeptRevision: rev},
 		{GameID: "fpga-work", Title: "Work", PackageID: h.pkg, MediaID: strings.Repeat("5", 64), Size: 737280, Made: true, Kept: hostclient.ShelfKeptNone, InDrive: true},
 		{GameID: "fpga-bad", Title: "Bad", PackageID: h.pkg, MediaID: strings.Repeat("6", 64), Size: 737280, Made: true, Kept: hostclient.ShelfKeptDamaged, KeptRevision: rev},
 	}
+	h.mu.Unlock()
 	reload := func() {
 		a.mu.Lock()
 		a.loadDiskShelfLocked("", "")
@@ -315,7 +335,9 @@ func TestDiskShelfDiskActionsFollowWhatTheDiskIs(t *testing.T) {
 	}
 	// A kit that can't be asked lists made disks only, and offers nothing
 	// that depends on what is saved.
+	h.mu.Lock()
 	h.keptKnown = false
+	h.mu.Unlock()
 	reload()
 	snap := shelfSnap(a)
 	if len(snap.Rows) != 3 || !strings.Contains(snap.Status, "Can't check for saved changes") {
@@ -330,7 +352,9 @@ func TestDiskShelfDiskActionsFollowWhatTheDiskIs(t *testing.T) {
 func TestDiskShelfGoingBackAsksFirstAndOffersACopy(t *testing.T) {
 	a, h := newShelfApp(t)
 	rev := strings.Repeat("e", 64)
+	h.mu.Lock()
 	h.disks = []hostclient.ShelfDisk{{GameID: "fpga-dungeon", Title: "Dungeon", PackageID: h.pkg, MediaID: strings.Repeat("4", 64), Size: 737280, Kept: hostclient.ShelfKeptChanges, KeptRevision: rev}}
+	h.mu.Unlock()
 	a.mu.Lock()
 	a.loadDiskShelfLocked("", "")
 	a.mu.Unlock()
@@ -342,10 +366,10 @@ func TestDiskShelfGoingBackAsksFirstAndOffersACopy(t *testing.T) {
 	if snap.Title != "Go back to the original?" || shelfKinds(a) != "shelf-cancel,shelf-copy-revert,shelf-confirm" || snap.Index != 0 {
 		t.Fatalf("confirmation %+v", snap)
 	}
-	before := len(h.calls)
+	before := len(h.snapshotCalls())
 	shelfPick(t, a, "shelf-cancel")
-	if len(h.calls) != before || shelfSnap(a).Title != "Dungeon" {
-		t.Fatalf("keeping the changes sent %v", h.calls[before:])
+	if calls := h.snapshotCalls(); len(calls) != before || shelfSnap(a).Title != "Dungeon" {
+		t.Fatalf("keeping the changes sent %v", calls[before:])
 	}
 	// Back steps out one level at a time before it closes the shelf.
 	shelfPick(t, a, "shelf-revert")
@@ -362,7 +386,8 @@ func TestDiskShelfGoingBackAsksFirstAndOffersACopy(t *testing.T) {
 	shelfPick(t, a, "shelf-revert")
 	shelfPick(t, a, "shelf-copy-revert")
 	shelfType(t, a, "Dungeon save")
-	got := h.calls[len(h.calls)-3:]
+	calls := h.snapshotCalls()
+	got := calls[len(calls)-3:]
 	if got[0] != `/fpga-dungeon/copy {"title":"Dungeon save"}` || got[1] != `/fpga-dungeon/revert {"expected_revision":"`+rev+`"}` || got[2] != "list" {
 		t.Fatalf("copy then go back sent %v", got)
 	}
@@ -375,18 +400,20 @@ func TestDiskShelfGoingBackAsksFirstAndOffersACopy(t *testing.T) {
 func TestDiskShelfRenameDeleteAndRefusals(t *testing.T) {
 	a, h := newShelfApp(t)
 	rev := strings.Repeat("e", 64)
+	h.mu.Lock()
 	h.disks = []hostclient.ShelfDisk{{GameID: "fpga-work", Title: "Work", PackageID: h.pkg, MediaID: strings.Repeat("5", 64), Size: 737280, Made: true, Kept: hostclient.ShelfKeptNone, KeptRevision: rev}}
+	h.mu.Unlock()
 	a.mu.Lock()
 	a.loadDiskShelfLocked("", "")
 	a.mu.Unlock()
 	waitCoreLibrary(t, a)
 	shelfPick(t, a, "shelf-disk:fpga-work")
 	// The same name changes nothing.
-	before := len(h.calls)
+	before := len(h.snapshotCalls())
 	shelfPick(t, a, "shelf-rename")
 	shelfType(t, a, "Work")
-	if len(h.calls) != before {
-		t.Fatalf("renaming to the same name sent %v", h.calls[before:])
+	if calls := h.snapshotCalls(); len(calls) != before {
+		t.Fatalf("renaming to the same name sent %v", calls[before:])
 	}
 	// A refusal says what to do and leaves the disk's actions up.
 	for _, tc := range []struct {
@@ -398,19 +425,25 @@ func TestDiskShelfRenameDeleteAndRefusals(t *testing.T) {
 		{http.StatusBadRequest, "BAD_REQUEST", "name is taken"},
 		{http.StatusServiceUnavailable, "MISTER_UNAVAILABLE", "Can't check the kit"},
 	} {
+		h.mu.Lock()
 		h.refuse, h.code = tc.status, tc.code
+		h.mu.Unlock()
 		shelfPick(t, a, "shelf-rename")
 		shelfType(t, a, "Letters")
 		// The shelf is read again, so a retry starts from what the kit holds.
 		snap := shelfSnap(a)
-		if !strings.Contains(snap.Status, tc.want) || snap.Title != "Your disks" || len(h.disks) != 1 || h.calls[len(h.calls)-1] != "list" {
-			t.Fatalf("%s: status %q title %q calls %v", tc.code, snap.Status, snap.Title, h.calls)
+		h.mu.Lock()
+		nDisks, calls := len(h.disks), append([]string(nil), h.calls...)
+		h.mu.Unlock()
+		if !strings.Contains(snap.Status, tc.want) || snap.Title != "Your disks" || nDisks != 1 || calls[len(calls)-1] != "list" {
+			t.Fatalf("%s: status %q title %q calls %v", tc.code, snap.Status, snap.Title, calls)
 		}
 		shelfPick(t, a, "shelf-disk:fpga-work")
 	}
 	shelfPick(t, a, "shelf-rename")
 	shelfType(t, a, "Letters")
-	if last := h.calls[len(h.calls)-2]; last != `/fpga-work/rename {"expected_revision":"`+rev+`","title":"Letters"}` {
+	calls := h.snapshotCalls()
+	if last := calls[len(calls)-2]; last != `/fpga-work/rename {"expected_revision":"`+rev+`","title":"Letters"}` {
 		t.Fatalf("rename request %q", last)
 	}
 	if snap := shelfSnap(a); snap.Rows[1].Name != "Letters · 720K" || snap.Status != "Renamed to Letters." {
@@ -422,7 +455,8 @@ func TestDiskShelfRenameDeleteAndRefusals(t *testing.T) {
 		t.Fatalf("delete confirmation %+v", snap)
 	}
 	shelfPick(t, a, "shelf-confirm")
-	if last := h.calls[len(h.calls)-2]; last != `/fpga-letters/delete {"expected_revision":""}` {
+	calls = h.snapshotCalls()
+	if last := calls[len(calls)-2]; last != `/fpga-letters/delete {"expected_revision":""}` {
 		t.Fatalf("delete request %q", last)
 	}
 	if snap := shelfSnap(a); len(snap.Rows) != 1 || snap.Status != "Deleted Letters." {
@@ -439,7 +473,9 @@ func TestDiskShelfSaysWhatItIsDoingWhileAChangeRuns(t *testing.T) {
 	shelfPick(t, a, "shelf-new")
 	shelfPick(t, a, "shelf-name")
 	shelfType(t, a, "Work")
+	h.mu.Lock()
 	h.hold = make(chan struct{})
+	h.mu.Unlock()
 	a.mu.Lock()
 	for i, row := range a.coreLibraryRowsLocked() {
 		if row.Kind == "shelf-make" {
@@ -478,7 +514,9 @@ func TestDiskShelfWaitsForAChangeInFlight(t *testing.T) {
 func TestDiskShelfHalfDoneCopyThenGoBackShowsBoth(t *testing.T) {
 	a, h := newShelfApp(t)
 	rev := strings.Repeat("e", 64)
+	h.mu.Lock()
 	h.disks = []hostclient.ShelfDisk{{GameID: "fpga-dungeon", Title: "Dungeon", PackageID: h.pkg, MediaID: strings.Repeat("4", 64), Size: 737280, Kept: hostclient.ShelfKeptChanges, KeptRevision: rev}}
+	h.mu.Unlock()
 	a.mu.Lock()
 	a.loadDiskShelfLocked("", "")
 	a.mu.Unlock()
@@ -486,7 +524,9 @@ func TestDiskShelfHalfDoneCopyThenGoBackShowsBoth(t *testing.T) {
 	shelfPick(t, a, "shelf-disk:fpga-dungeon")
 	shelfPick(t, a, "shelf-revert")
 	shelfPick(t, a, "shelf-copy-revert")
+	h.mu.Lock()
 	h.refuse, h.code, h.refuseOn = http.StatusConflict, "BUSY", "/revert"
+	h.mu.Unlock()
 	shelfType(t, a, "Dungeon save")
 	snap := shelfSnap(a)
 	if snap.Title != "Your disks" || len(snap.Rows) != 3 || !strings.Contains(snap.Status, "Copied to Dungeon save, but Dungeon still has its changes. Stop the computer first") {
@@ -496,7 +536,9 @@ func TestDiskShelfHalfDoneCopyThenGoBackShowsBoth(t *testing.T) {
 
 func TestDiskShelfStartsTheComputerWithTheDiskAsItIs(t *testing.T) {
 	a, h := newShelfApp(t)
+	h.mu.Lock()
 	h.disks = []hostclient.ShelfDisk{{GameID: "fpga-work", Title: "Work", PackageID: h.pkg, MediaID: strings.Repeat("5", 64), Size: 737280, Made: true, Kept: hostclient.ShelfKeptNone}}
+	h.mu.Unlock()
 	a.mu.Lock()
 	a.room = &rooms.Instance{}
 	a.loadDiskShelfLocked("", "")
@@ -511,9 +553,10 @@ func TestDiskShelfStartsTheComputerWithTheDiskAsItIs(t *testing.T) {
 		t.Fatalf("start: picker open=%v launch %q package %q/%q", open, game, pkg, expected)
 	}
 	// The entry's package is left as it is: no package change rides along.
-	for _, c := range h.calls {
+	calls := h.snapshotCalls()
+	for _, c := range calls {
 		if strings.Contains(c, "core-entries") {
-			t.Fatalf("starting a shelf disk changed its entry: %v", h.calls)
+			t.Fatalf("starting a shelf disk changed its entry: %v", calls)
 		}
 	}
 }
@@ -553,7 +596,8 @@ func TestPcxtShelfMakesAFreeDOSOrABlankDisk(t *testing.T) {
 	shelfType(t, a, "FreeDOS boot disk")
 	shelfPick(t, a, "shelf-make")
 	want := `{"contents":"freedos","package_id":"` + h.pkg + `","title":"FreeDOS boot disk"}`
-	if got := h.calls[len(h.calls)-2]; got != " "+want {
+	calls := h.snapshotCalls()
+	if got := calls[len(calls)-2]; got != " "+want {
 		t.Fatalf("FreeDOS disk request %q", got)
 	}
 	if snap := shelfSnap(a); len(snap.Rows) != 2 || snap.Rows[1].Name != "FreeDOS boot disk · 360K" {
@@ -567,7 +611,8 @@ func TestPcxtShelfMakesAFreeDOSOrABlankDisk(t *testing.T) {
 	shelfPick(t, a, "shelf-name")
 	shelfType(t, a, "Work disk")
 	shelfPick(t, a, "shelf-make")
-	if got := h.calls[len(h.calls)-2]; !strings.Contains(got, `"contents":"blank"`) || strings.Contains(got, "tracks") {
+	calls = h.snapshotCalls()
+	if got := calls[len(calls)-2]; !strings.Contains(got, `"contents":"blank"`) || strings.Contains(got, "tracks") {
 		t.Fatalf("blank disk request %q", got)
 	}
 }

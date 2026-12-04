@@ -239,6 +239,7 @@ FPGA_PRODUCER_HELPERS = {
     'fes_build_common.py', 'fes_de10nano_evidence.py', 'compiler_read_audit.py',
     'source_repository.py', 'source_provenance.py', 'functional_execution.py',
     'input_identity.py', 'source_closure.py', 'source_closures.json', 'build_fes_menu_package.py',
+    'toolchain_cache_maintenance.py',
     'core_package.py', 'export_core_package.py', 'search_placer_qor.py', 'pnr_recipe.py',
 }
 # Directory ownership includes cross-core consumers: RISC-V imports Pong
@@ -319,6 +320,10 @@ def fpga_cores(path):
     parts = relative.parts
     if relative.as_posix() == 'tools/identity.py':
         return (), 'read-only build record report; no compiler or RTL consumer'
+    if relative.as_posix() == 'tools/audit_video_part_reads.py':
+        return (), 'standalone video-part read observer; no RTL consumer'
+    if relative.as_posix() == 'tools/source_view.py':
+        return (), 'standalone diagnostic source view; no producer or RTL consumer'
     if path in EMBEDDED_CONTROL_INPUTS or embedded_producer_input(path) or embedded_board_control_input(path):
         return (), 'standalone embedded-control endpoint; no shipped core consumer'
     if len(parts) >= 3 and parts[:2] == ('boards', 'de25nano') and '..' not in parts:
@@ -455,7 +460,9 @@ def fpga_cores(path):
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
-            return ('sdram',), 'shared SDRAM controller and its bench; no core consumer yet'
+            # The RAM tester's simulation also runs the controller against
+            # the timing-checking chip model.
+            return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
         if len(parts) >= 4 and parts[1:3] == ('fes-common', 'vendor'):
             return ('pcxt', 'pc386'), 'shared PIC and PIT imports'
         if len(parts) >= 5 and parts[1:4] == ('fes-common', 'sim', 'i386'):

@@ -1394,6 +1394,79 @@ class JobsTests(unittest.TestCase):
         self.assertGreater(record["peak_rss_kib"], 64 * 1024)
         self.assertIsNone(qt.held_quartus_lease("lite"))
 
+    def test_cli_run_accepts_standard_as_lite_alias(self):
+        marker = Path(self.directory.name) / "standard-started"
+        command = "from pathlib import Path; Path(%r).touch()" % str(marker)
+        self.assertEqual(self.jobs.main([
+            "run", "--edition", "standard", "--", sys.executable, "-c", command,
+        ]), 0)
+        self.assertTrue(marker.exists(), "standard alias was rejected before the command started")
+
+    def test_the_job_keeps_the_lease_if_the_wrapper_is_killed(self):
+        root = Path(self.directory.name)
+        started = root / "abrupt-wrapper-child-started"
+        finished = root / "abrupt-wrapper-child-finished"
+        child_script = root / "abrupt-wrapper-child.py"
+        child_script.write_text(
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            "Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+            "time.sleep(2)\n"
+            "Path(sys.argv[2]).touch()\n"
+        )
+        wrapper_script = root / "abrupt-wrapper.py"
+        wrapper_script.write_text(
+            "import shutil, sys\n"
+            f"sys.path.insert(0, {str(MISTEROSS)!r})\n"
+            "from scripts import quartus_jobs, quartus_tools\n"
+            f"pools = {{'pro': ({self.pools['pro'][0]!r},), 'lite': ({self.pools['lite'][0]!r},)}}\n"
+            "quartus_tools.LEASE_POOLS = {}\n"
+            "quartus_tools.DEFAULT_POOL = pools\n"
+            "quartus_jobs.ADMISSION_LOCK = " + repr(str(root / "abrupt-admission.lock")) + "\n"
+            "quartus_jobs.ADMISSION_WAITERS = " + repr(str(root / "abrupt-waiters")) + "\n"
+            "plenty = shutil.disk_usage('/')._replace(free=500 * 1024 ** 3)\n"
+            "quartus_jobs.shutil.disk_usage = lambda _path: plenty\n"
+            "quartus_jobs._mem_available_kib = lambda: 500 * 1024 ** 2\n"
+            f"command = [sys.executable, {str(child_script)!r}, {str(started)!r}, {str(finished)!r}]\n"
+            "raise SystemExit(quartus_jobs.run('lite', 'abrupt-wrapper-test', command, sample_seconds=0.05))\n"
+        )
+        wrapper = subprocess.Popen([sys.executable, str(wrapper_script)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        child_pid = None
+        try:
+            deadline = time.monotonic() + 10
+            while not started.exists() and time.monotonic() < deadline:
+                if wrapper.poll() is not None:
+                    self.fail("run wrapper exited before starting its child")
+                time.sleep(0.02)
+            self.assertTrue(started.exists(), "run wrapper did not start its child")
+            child_pid = int(started.read_text())
+            wrapper.kill()
+            wrapper.wait(timeout=5)
+
+            busy = subprocess.run(["flock", "-n", self.pools["lite"][0], "true"], check=False)
+            self.assertNotEqual(busy.returncode, 0, "the child lost the slot when its wrapper died")
+            deadline = time.monotonic() + 10
+            while not finished.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(finished.exists(), "the child did not finish after its wrapper died")
+            deadline = time.monotonic() + 5
+            while True:
+                free = subprocess.run(["flock", "-n", self.pools["lite"][0], "true"], check=False)
+                if free.returncode == 0 or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(free.returncode, 0, "the child left its inherited lease locked after exit")
+        finally:
+            if wrapper.poll() is None:
+                wrapper.kill()
+                wrapper.wait(timeout=5)
+            if child_pid is not None and not finished.exists():
+                try:
+                    os.kill(child_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_the_peak_counts_descendants_in_their_own_sessions(self):
         # The counterexample for a process-group sum: the memory is held by a
         # grandchild in a new session, as a producer's Quartus stage is.
@@ -1535,8 +1608,8 @@ class JobsTests(unittest.TestCase):
         while not qt.flock_holders(other) and time.monotonic() < deadline:
             time.sleep(0.05)
         gib = 1024 ** 2
-        # 12 GiB available, a Pro holder that has not grown yet (reserves ~9),
-        # and a Lite job needing 6: not admitted until memory frees up.
+        # 12 GiB available, a Pro holder that has not grown yet (reserves its
+        # peak), and a Lite job needing 6: not admitted until memory frees up.
         memory = iter([12 * gib, 12 * gib, 40 * gib])
         with mock.patch.object(self.jobs, "_mem_available_kib", lambda: next(memory)), \
                 mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0):
@@ -1794,10 +1867,10 @@ class JobsTests(unittest.TestCase):
 
     def test_pick_subtracts_other_jobs_memory_reservations(self):
         gib = 1024 ** 2
-        probes = self.probes(1, 16 * gib, 1, 14 * gib)
+        probes = self.probes(1, 40 * gib, 1, 30 * gib)
         # Chip has more raw free memory, but its existing Pro job reserves
         # enough that it cannot admit another Pro job. Powerboat can.
-        probes["chip-30x0-ai-dev"]["reserved_kib"] = 8 * gib
+        probes["chip-30x0-ai-dev"]["reserved_kib"] = 32 * gib
         self.assertEqual(self.pick("pro", probes), "powerboat")
 
     def test_probe_reports_reservations_from_the_other_edition_pool(self):
@@ -1870,12 +1943,13 @@ class JobsTests(unittest.TestCase):
         probes = self.probes(1, 30 * gib, 1, 36 * gib)
         probes["chip-30x0-ai-dev"]["reserved_kib"] = 25 * gib
         probes["powerboat"]["reserved_kib"] = 30 * gib
-        need = qt.PEAK_RSS_GIB["pro"]
+        need_chip = qt.peak_rss_gib("pro", "chip-30x0-ai-dev")
+        need_boat = qt.peak_rss_gib("pro", "powerboat")
         line = self.wait_message("pro", probes)
         self.assertIn("chip-30x0-ai-dev: not enough unreserved memory: 5 GiB unreserved "
-                      f"(30 GiB available, 25 GiB reserved), {need} GiB needed", line)
+                      f"(30 GiB available, 25 GiB reserved), {need_chip} GiB needed", line)
         self.assertIn("powerboat: not enough unreserved memory: 6 GiB unreserved "
-                      f"(36 GiB available, 30 GiB reserved), {need} GiB needed", line)
+                      f"(36 GiB available, 30 GiB reserved), {need_boat} GiB needed", line)
         self.assertNotIn("slot", line)
 
     def test_the_wait_message_names_a_probe_error(self):
@@ -2153,6 +2227,70 @@ class JobsTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.jobs.resolve_pushed("HEAD")
 
+    def test_pick_keeps_local_first_and_spills_to_configured_burst_host(self):
+        gib = 1024 ** 2
+        probed = []
+        table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 1, "available_kib": 15 * gib},
+            "powerboat": {"host": "powerboat", "free": 0, "available_kib": 40 * gib},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 2, "available_kib": 54 * gib},
+        }
+
+        def fake_probe(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(table[host])
+
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro")
+        self.assertEqual(host, "chip-30x0-ai-dev")
+        self.assertTrue(ready)
+        self.assertNotIn("fes-gcp-burst", probed, "burst host must not be probed while a local slot is free")
+
+        probed.clear()
+        table["chip-30x0-ai-dev"]["free"] = 0
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro")
+        self.assertEqual(host, "fes-gcp-burst")
+        self.assertTrue(ready)
+
+        probed.clear()
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
+            host, _, ready = self.jobs.pick("pro", allow_burst=False)
+        self.assertEqual(host, "powerboat")
+        self.assertFalse(ready)
+        self.assertNotIn("fes-gcp-burst", probed)
+
+    def test_remote_wakes_burst_host_when_local_hosts_are_full(self):
+        gib = 1024 ** 2
+        awake = {"flag": False}
+
+        def fake_probe(host, _edition, timeout=60):
+            if host in ("powerboat", "chip-30x0-ai-dev"):
+                return {"host": host, "free": 0, "available_kib": 30 * gib, "home": "/home/u"}
+            if awake["flag"]:
+                return {"host": host, "free": 2, "available_kib": 54 * gib, "home": "/home/u"}
+            return {"host": host, "error": "probe failed: offline"}
+
+        def fake_wake(host, deadline):
+            awake["flag"] = True
+            return True
+
+        with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "_wake_burst_host", side_effect=fake_wake) as woke, \
+                mock.patch.object(self.jobs, "REPROBE_SECONDS", 0), \
+                mock.patch.object(self.jobs, "resolve_pushed", return_value="e" * 40), \
+                mock.patch.object(self.jobs, "local_host", return_value="powerboat"), \
+                mock.patch.object(self.jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                mock.patch.object(self.jobs, "_dispatch", side_effect=lambda target, script="": fake_dispatch(0)) as launched:
+            code = self.jobs.remote("pro", "auto", "HEAD", "", ["true"])
+        self.assertEqual(code, 0)
+        woke.assert_called_once()
+        self.assertIn("fes-gcp-burst", launched.call_args.args[0])
+
 
 class PoolTests(unittest.TestCase):
     def test_every_committed_quartus_lock_names_a_licensed_digest(self):
@@ -2166,18 +2304,41 @@ class PoolTests(unittest.TestCase):
     def test_each_host_pool_fits_its_ram_budget(self):
         for host, pools in qt.LEASE_POOLS.items():
             ram, reserve = qt.HOST_RAM_GIB[host]
+            budget = ram - reserve
             # A slot shared by both editions (chip's legacy lock) is one job.
             peak = {}
             for edition in ("lite", "pro"):
                 for path in pools[edition]:
-                    peak[path] = max(peak.get(path, 0), qt.PEAK_RSS_GIB[edition])
-            self.assertLessEqual(sum(peak.values()), ram - reserve, host)
+                    peak[path] = max(peak.get(path, 0), qt.HOST_PEAK_RSS_GIB[host][edition])
+            for path, gib in peak.items():
+                self.assertLessEqual(gib, budget, f"{host} {path} does not fit beside the reserve")
+            pro_sum = sum(peak[path] for path in pools["pro"])
+            # Every Pro slot at the measured peak fits in physical RAM.
+            self.assertLessEqual(pro_sum, ram, host)
+            full = sum(peak.values())
+            if host == "chip-30x0-ai-dev":
+                self.assertLessEqual(full, budget, host)
+            elif host == "fes-gcp-burst":
+                # Two DE25 Pro jobs (26 GiB each) fit beside the 8 GiB reserve.
+                # The full mix with every Lite slot does not; admit() refuses it.
+                self.assertLessEqual(pro_sum, budget, host)
+                self.assertGreater(full, budget, host)
+            elif host == "powerboat":
+                # Two DE25 Pro jobs fit in RAM (checked above) and not beside
+                # the 24 GiB harness reserve. admit() uses live MemAvailable,
+                # so the second waits while that reserve is actually in use.
+                self.assertGreater(pro_sum, budget, host)
+                self.assertGreater(full, budget, host)
 
     def test_every_pool_ends_with_its_legacy_lander_lock(self):
         self.assertEqual(qt.LEASE_POOLS["chip-30x0-ai-dev"]["pro"][-1], "/tmp/lander-quartus-3090.lock")
         self.assertEqual(qt.LEASE_POOLS["chip-30x0-ai-dev"]["lite"][-1], "/tmp/lander-quartus-3090.lock")
         self.assertEqual(qt.LEASE_POOLS["powerboat"]["pro"][-1], "/tmp/lander-quartus-powerboat-pro.lock")
         self.assertEqual(qt.LEASE_POOLS["powerboat"]["lite"][-1], "/tmp/lander-quartus-lite.lock")
+
+    def test_burst_host_is_protected_by_ssh_audit_hook(self):
+        with self.assertRaises(qt.QuartusLeaseError):
+            qt._check_remote_quartus(["ssh", "fes-gcp-burst", "/data/altera_pro/26.3/quartus/bin/quartus_fit", "top"])
 
 
 if __name__ == "__main__":

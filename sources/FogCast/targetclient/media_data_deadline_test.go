@@ -30,6 +30,10 @@ func (t *diskDeadlineTransport) RoundTrip(r *http.Request) (*http.Response, erro
 func TestMediaSaveTransportsOwnBoundedDeadlineWithoutReplay(t *testing.T) {
 	b := protocol.MediaUnitBinding{PackageID: strings.Repeat("a", 64), Generation: 7}
 	library := protocol.LibraryMediaBinding{MediaUnitBinding: b, GameID: "st-desktop", BaseMediaID: strings.Repeat("b", 64)}
+	cue := protocol.DevelopmentMediaBinding{
+		PackageID: b.PackageID, Generation: b.Generation, Stream: true,
+		GameID: "pcecd-disc", BaseMediaID: strings.Repeat("b", 64),
+	}
 	for _, tc := range []struct {
 		name    string
 		seconds int
@@ -40,6 +44,14 @@ func TestMediaSaveTransportsOwnBoundedDeadlineWithoutReplay(t *testing.T) {
 			return e
 		}},
 		{"ordinary eject", 1, func(c *Client) error { _, e := c.EjectMedia(context.Background(), b); return e }},
+		{"ordinary stream", 1, func(c *Client) error {
+			_, e := c.LoadDevelopmentMedia(context.Background(), 256<<10, strings.NewReader("media"), cue)
+			return e
+		}},
+		{"full CD", 300, func(c *Client) error {
+			_, e := c.LoadDevelopmentMedia(context.Background(), 420<<20, strings.NewReader("disc"), cue)
+			return e
+		}},
 		{"bound replacement", 450, func(c *Client) error {
 			_, e := c.InsertMediaWithSave(context.Background(), 737280, strings.NewReader("disk"), b)
 			return e

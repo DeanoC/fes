@@ -38,14 +38,14 @@ and content selection; the MiSTer is a small, directly controlled target.
 - **Settings → BIOS & media drives** remembers USB volumes and SMB shares on
   either the kit/launcher device or the FogCast host, with separate BIOS and
   media folders. Saved drives appear in BIOS, core setup and live-media
-  pickers and reconnect when opened. Browser Settings manages host drives;
+  pickers and reconnect when opened. Tenfoot Settings manages drives, and
   **From host drive** imports their files in FPGA library setup. See
   [BIOS and media drives](docs/ARCHITECTURE.md#bios-and-media-drives). USB
   discovery and mounting require Linux; non-Linux Tenfoot builds can still use
   SMB shares.
 
 - Household video preference selects **Direct** or **Scanlines** for the next
-  library launch. Browser Settings saves the preference; **Manage FPGA library**
+  library launch. Tenfoot Settings (via the library settings API) saves the preference; **Manage FPGA library** (Tenfoot Settings → Systems)
   imports video parts and shows the resolved choice for the exact package.
   `fogcast video-part-install direct|scanlines PATH` snapshots a raster
   (`fes.fabric.video.raster-rgb888`) or native-pixel
@@ -131,7 +131,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   for their drive (`eject-disk` does not eject it). A stored media ID follows
   the active unit's size. See
   [removable disks](docs/ARCHITECTURE.md#removable-disks-fescomputer-media-units).
-  Its keyboard is `fes.keyboard.hid`: the browser (**Capture keyboard**),
+  Its keyboard is `fes.keyboard.hid`:
   tenfoot and the kit forward physical keys as USB HID usages through
   `set_keyboard_hid`, including Esc and Backspace; controllers use
   `set_controller` ports 0/1. See
@@ -150,9 +150,9 @@ and content selection; the MiSTer is a small, directly controlled target.
 
 - [Installed FPGA core packages](docs/core-package-library.md) with explicit
   version and immutable media selection in the normal library, with multiple
-  titles per core. The browser's **Manage FPGA library** panel imports packages
-  and media, creates titles, and explicitly changes their selections through
-  the same host API as the CLI. Package/media changes need no rebuild or host restart. Import and
+  titles per core. Tenfoot's **Manage FPGA library** view (Settings → Systems) and the CLI import packages
+  and media, create titles, and explicitly change their selections through
+  the same host API. Package/media changes need no rebuild or host restart. Import and
   selection do not replace a running core. Library media imports stream into
   bounded storage up to the host's 32 MiB policy; package capability queries
   report the separately enforced declared core limit: 16 KiB for legacy blob
@@ -229,12 +229,11 @@ and content selection; the MiSTer is a small, directly controlled target.
   play at the same time; `GET /api/v1/sessions` lists live plays. `GET
   /api/v1/session` is the foreground session. `selected_target` is the default
   session binding, not a process identity: it can change while idle even when
-  remote input or media is enabled. In browser target
-  settings, choose **Prepare identity**
-  before assembling new media; the existing settings API accepts
+  remote input or media is enabled. To prepare a target identity
+  before assembling new media, the existing settings API accepts
   `PATCH /api/v1/library/settings` with `{"prepare_target":"dev"}`. An already
   running agent can bind its identity through authenticated health at the
-  configured address. The browser and tenfoot distinguish connection state
+  configured address. Tenfoot distinguishes connection state
   from game state. See [target reconnection](docs/ARCHITECTURE.md#target-identity-and-reconnection).
 - Opt-in mesh placement (`[mesh] placement = true`) can claim another
   configured FPGA kit with the existing kit lease and rebind the session to
@@ -251,10 +250,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   no reboot was started. Managed software updates wait for a released kit lease
   and restart through the base supervisor; successful releases remain installed.
   See [kit software releases](../../docs/kit-software-releases.md).
-- Browser UI and local media previews.
-- Linux hosts can provide the optional local session preview from a V4L2
-  capture device through FFmpeg; configure the absolute device path in the
-  private `media.capture_device` setting.
+- Minimal zero-JS host API status page at `/` (Tenfoot is the sole interactive UI); optional local media previews via FFmpeg (`media.capture_device` on Linux hosts).
 - Native SDL3 10-foot launcher (`cmd/fogcast-tenfoot`) with cover-grid, shelf,
   and list layouts plus scriptable [rooms](docs/rooms.md) (sandboxed Lua
   menu screens: overworld maps, single-console rooms, tag-driven
@@ -267,7 +263,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   shared by two kits, or equal to any target's agent token, is refused at
   startup. Every paired kit browses the catalogue and launches on itself; the
   host keeps per-kit play sessions. Launcher requests are scoped to the paired
-  kit; unscoped browser Stop, status, and input follow the active kit, then the
+  kit; unscoped Stop, status, and input follow the active kit, then the
   selected kit. Launches without a target preserve FogCast placement selection.
   USB keyboard is first-class browse/nav (arrows/Enter/Esc/Tab; no gamepad
   required); USB mouse/pointer hover moves focus and primary click activates
@@ -367,11 +363,36 @@ Hardware acceptance of this new boot path is tracked separately from game tests.
 
 The normal FPGA launch path is:
 
-1. The browser sends a game ID to `POST /api/v1/session/launch`.
+1. Tenfoot or the CLI (`fogcast launch`) sends a game ID to `POST /api/v1/session/launch`.
 2. The host resolves an installed described FES package and its library context.
 3. The target agent coordinates transfer and the active session.
 4. libmister-runtime validates and programs the package through local protocol 2.
 5. Stop captures declared persistent data and restores the locked idle artifact.
+
+## Opt-in pc386 LAN recording
+
+On the host process, set `FOGCAST_RECORDING_DIR` to an absolute output
+directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's
+`scripts/pc386_native_capture.py`. The host needs Python 3 and FFmpeg. Use
+the DE10 kit software bundle that includes the native capture reader and
+a DE10 pc386 package that declares the optional `fes.capture.pc386-native` 1.0
+interface. The runtime must report it active. Start the game through FogCast normally,
+then run these commands against that host while the game stays active.
+
+```sh
+fogcast recording start
+fogcast recording status
+fogcast recording stop CAPTURE_ID
+fogcast recording status CAPTURE_ID
+```
+
+Start reports the capture ID to pass to Stop. Stop stops the **recording**,
+not the game or HDMI output. Status reports when encoding has finished and
+gives the MKV filename, or reports why no file was published. The pilot is
+limited to 320×400 native VGA at 70.0863 Hz with 48 kHz mono PCM over the
+private kit LAN. It writes the raw stream at about 36 MB/s while capturing,
+with a 30-minute cap. The host checks a complete strict capture before
+publishing any file.
 
 ## Source boundaries
 
@@ -430,7 +451,7 @@ events by `layer`/`severity`, and join to host session events only when a
 `flight_id` is actually present. It should preserve `run_id` and `lease_gen`
 as opaque join fields, label vault results diagnostic, and continue to use the
 host events endpoint at `:8787` when available; launcher `:8789` is not a
-target-event join source. Tenfoot and the sofa browser stamp launch, stop,
+target-event join source. Tenfoot stamps launch, stop,
 focus, and nav with client wall + monotonic clocks. Host session events repeat
 those client clocks next to host `ts_utc`/`mono_ms`; focus/nav, a rejected
 launcher action, and a home-room fallback also land on
@@ -571,8 +592,8 @@ smoke runner requires that concrete lock via `NATIVE_RUNTIME_INPUT_LOCK`.
 `TARGET_IMAGE_LOCK_BIN` remains an
 explicit verifier override.
 
-The Atari ST interaction path supports relative mouse from host browser,
-SDL and local evdev, with per-source button merging and no motion replay.
+The Atari ST interaction path supports relative mouse from SDL
+and local evdev, with per-source button merging and no motion replay.
 Writable disks use explicit library bindings and runtime-owned complete-image
 saves. Format-3 Play can select firmware, an ST Direct/Scanlines video archive
 and the optional slot-1 CPU expansion together; every part binds the exact

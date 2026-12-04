@@ -259,6 +259,12 @@ func decodeSingleJSON(w http.ResponseWriter, r *http.Request, value any) error {
 }
 
 func rejectBody(w http.ResponseWriter, r *http.Request) error {
+	if r.Body == nil {
+		if r.ContentLength > 0 || len(r.TransferEncoding) != 0 {
+			return errors.New("non-empty body")
+		}
+		return nil
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1)
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) != 0 {

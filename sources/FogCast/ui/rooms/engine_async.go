@@ -21,10 +21,10 @@ func (r *Instance) drainResults() {
 	converted := false
 	var deferred []asyncResult
 	for _, res := range queued {
+		if res.cancelled != nil && res.cancelled.Load() {
+			continue
+		}
 		if res.homeFamily && res.err == nil && res.games != nil {
-			if res.cancelled != nil && res.cancelled.Load() {
-				continue
-			}
 			if converted {
 				deferred = append(deferred, res)
 				continue
@@ -126,6 +126,8 @@ func (r *Instance) applyResult(res asyncResult) {
 		} else {
 			payload = r.gamesTable(res.games)
 		}
+	case res.windowPage != nil:
+		payload = r.windowPageTable(*res.windowPage)
 	case res.platforms != nil:
 		payload = r.platformsTable(res.platforms)
 	case res.collections != nil:
@@ -135,6 +137,20 @@ func (r *Instance) applyResult(res asyncResult) {
 		payload = r.gameTable(*res.game)
 	case res.cores != nil:
 		payload = r.coresTable(res.cores)
+	case res.catalogSnap != nil:
+		payload = r.catalogSnapshotTable(*res.catalogSnap)
+	case res.catalogJob != nil:
+		payload = r.catalogJobTable(*res.catalogJob)
+	case res.catalogFolders != nil:
+		payload = r.catalogFoldersTable(*res.catalogFolders)
+	case res.catalogAck:
+		payload = lua.LTrue
+	case res.foldersState != nil:
+		payload = r.foldersStateTable(*res.foldersState)
+	case res.savedSettings != nil:
+		payload = r.savedFoldersTable(*res.savedSettings)
+	case res.scanStatus != nil:
+		payload = r.scanStatusTable(*res.scanStatus)
 	}
 	var errVal lua.LValue = lua.LNil
 	if res.err != nil {

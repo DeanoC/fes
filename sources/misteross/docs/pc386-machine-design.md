@@ -110,7 +110,7 @@ controller, not its bus.
 | --- | --- | --- |
 | KF8259 (MIT import) | Master at 20h and slave at A0h in cascade, slave INT on master IR2 | None to the import. New wrapper: the CPU's INTA request runs both acknowledge cycles inside the machine and returns the vector; the slave supplies it for IR2. |
 | KF8253 (MIT import) | 8254 at 40h | Add the 8254 read-back command (control word bits 7:6 = 11) and the status byte as a recorded local change, with an equivalence test of the unchanged paths, as the existing counter change has. Channel 0 drives IRQ0, channel 1 the refresh toggle on port 61h bit 4, channel 2 the speaker. |
-| [`fes_dma8237.sv`](../cores/fes-common/rtl/fes_dma8237.sv) (was `pcxt_dma.sv`) | Two 8237s: 8-bit channels 0–3 at 00h, 16-bit channels 4–7 at C0h | Keep the register model, priority, modes and auto-init. Replace the ISA memory half with the CPU's DMA port and the ISA peripheral half with direct on-board DREQ/DACK. Add AT page registers (81h–8Fh, eight bits, 24-bit addresses) and cascade on channel 4. The second controller keeps its registers, status and word-count semantics but no data path: no device in this scope uses channels 5–7. DMA0 refresh service goes away. |
+| [`fes_dma8237.sv`](../cores/fes-common/rtl/fes_dma8237.sv) (was `pcxt_dma.sv`) | Two 8237s: 8-bit channels 0–3 at 00h, 16-bit channels 4–7 at C0h | Keep the register model, priority, modes and auto-init. Replace the ISA memory half with the CPU's DMA port and the ISA peripheral half with direct on-board DREQ/DACK. Add AT page registers (81h–8Fh, eight bits, 24-bit addresses) and cascade on channel 4. The second controller is not this module: it is [`pc386_dma2_registers.sv`](../cores/fes-pc386/rtl/pc386_dma2_registers.sv), its register file with no transfer engine, since no device in this scope uses channels 5–7 (see [Interrupts and DMA](#interrupts-and-dma)). DMA0 refresh service goes away. |
 | [`pcxt_speaker.sv`](../cores/fes-pcxt/rtl/pcxt_speaker.sv) | PC speaker source in the mixer | Its 48 kHz window becomes a rational enable of the sealed clock instead of fixed 100 MHz constants. |
 | KF8255 PPI | Not used | The AT has no 8255. Port 61h is a small register (below). |
 | XT keyboard transport | Not used | The 8042 replaces it. |
@@ -162,11 +162,33 @@ L2 fills in the two ROM ranges and the reset alias to the ROM M10K; everything
 else goes to DDR port 0 at window offset `0x04000000 + physical`. The ROM
 ranges are read-only, so their lines are never dirty and never written back.
 The CPU maps the reset alias onto F0000h itself, so its fills there name
-F0000h-FFFFFh. Until the L2 lands its L1s fill straight from port 0, so the
-ROM M10K sits in front of port 0 and answers the L1s' reads of the two ROM
-ranges itself ([`pc386_rom`](../cores/fes-pc386/rtl/pc386_rom.sv), M5);
+F0000h-FFFFFh. The ROM M10K sits in front of port 0 and answers the L1s'
+reads of the two ROM ranges itself ([`pc386_rom`](../cores/fes-pc386/rtl/pc386_rom.sv), M5);
 `machine_tb` serves them from the ROM images at those window offsets
 ([first memory slice](validation/2026-10-28-i386-memory-path.md)).
+
+On the DE25 486DX, a 256 KiB direct-mapped read cache sits between the ROM
+and port 0. It serves aligned 32-byte reads from conventional and extended
+RAM, including instruction and data fills and page-table reads. The 640 KiB
+to 1 MiB region and single-beat DMA reads bypass it. The 16,384 × 128-bit
+data RAM holds 8,192 lines in two physical banks selected by the high index
+bit. The banks preserve direct mapping and the latency of a cache hit.
+A tag becomes valid when both beats of its line have returned.
+
+CPU and DMA writes go to DDR. For writes within one cacheable line, the cache
+checks the physical tag before forwarding the first beat and updates the
+enabled bytes as DDR accepts each beat. Write misses leave the cache alone.
+Writes that cross lines, port reset, CPU reset and completed flushes clear the
+tags. Reads during the tag sweep use DDR.
+
+The DE25 DDR guards and arbiter take separate registered branches of the
+shell machine reset. They assert even with the machine clock stopped and
+release on its first rising edge after the shell reset releases. The guards
+therefore see reset on that edge. The window-control state and the HPS
+bridge still take the original shell reset.
+The post-HPS restart hold has separate copies for the hold handshake, each
+port and the arbiter. They assert together and release under the same fresh
+grant, execution-hold and port-hold condition.
 
 **Upper RAM** is on by default, so a UMB driver can load DOS drivers high
 without V86, which the Ultima VII games forbid. UMBM from the Jemm package
@@ -206,7 +228,7 @@ Unclaimed ports read FFh and drop writes, like a floating ISA bus.
 | 081–08F | DMA page registers | |
 | 092 | System control port A | Bit 0 fast CPU reset, bit 1 A20 |
 | 0A0–0A1 | PIC 2 | |
-| 0C0–0DF | DMA controller 2 | 16-bit channels; channel 4 is the cascade |
+| 0C0–0DF | DMA controller 2 | 16-bit channels; channel 4 is the cascade. Registers only: it runs no transfer |
 | 0F0–0FF | x87 | Reads FFh until the x87 milestone |
 | 1F0–1F7, 3F6 | ATA primary channel | IRQ14 |
 | 3F2, 3F4, 3F5, 3F7 | [Floppy controller](../../../docs/design/pc386-removable-media.md#controller) (`pc386_fdc`) | IRQ6, DMA channel 2. 3F0h, 3F1h and 3F3h read FFh. No drive is fitted until slice F3 commits disks |
@@ -242,6 +264,21 @@ count 18, so bit 4 changes every 15.09 µs
 
 DMA channel 1 is the Sound Blaster's and channel 2 the floppy controller's
 ([removable media](../../../docs/design/pc386-removable-media.md)). No other device uses DMA.
+
+Controller 2 (channels 4–7) is its register file only
+(`pc386_dma2_registers.sv`), on the DE10 386 and on both DE25 models. Base
+addresses and counts read back through the byte flip-flop, the status
+register shows software request bits, the temporary register reads 0, and
+mode, mask and page writes are accepted. It never runs a cycle. This differs
+from `fes_dma8237` in one guest-visible way. The full controller serves a
+block-mode software request (request register D2h) on an unmasked channel,
+and every unmasked channel once command bit 6 inverts the DREQ sense. Here
+such a request is latched and readable but never served, so the channel's
+address and count do not move, no terminal-count status bit is set, and the
+request bit stays set until the guest clears it. No device raises a
+controller-2 DREQ, so nothing else can start a transfer there. The DE10
+carried the full controller until #2590; those transfers ran there (with no
+data path) and no longer do.
 
 ### Sound Blaster setting
 
@@ -297,7 +334,8 @@ it; for SB 2.0 it accepts only 1.
 | `0x00800000` | 256 KiB | VRAM | 1 |
 | `0x00A00000` | 3 × 2 MiB | Capture frame buffers | 2 |
 | `0x01000000` | 20 KiB | Status ring: the head, then 256 records of 64 bytes | 2 |
-| `0x01005000` | 4 MiB − 20 KiB | Unused | — |
+| `0x01005000` | 68 KiB | Native capture PCM ring and head (DE10) | 2 |
+| `0x01016000` | 4 MiB − 88 KiB | Unused | — |
 | `0x01400000` | 4 MiB | [EMS board](#ems-board) memory (2 MiB used by default) | 2 |
 | `0x01800000` | 4 MiB | Floppy A: image (`pc386_fdc`; [removable media](../../../docs/design/pc386-removable-media.md#window-layout)) | 2 |
 | `0x01C00000` | 4 MiB | Floppy B: image | 2 |
@@ -859,6 +897,36 @@ picture goes through DDR.
 There is no video-part socket in Phase 3. A CRAM-linked socket needs a reserved
 rectangle; Direct or Scanlines can join after the first sealed package, as on
 Coleco.
+
+#### Native capture diagnostics
+
+The registered DE10 configuration exports native pixels and mixer samples to a
+read-only diagnostic reader. It publishes these structures in little-endian
+order within the existing core window. The diagnostic remains bound to one
+running session and ends before Stop, reprogramming or a change of package.
+
+| Region | Layout |
+| --- | --- |
+| Tail 64 bytes of each 2 MiB VGA slot | At byte 0, a nonzero 32-bit publication sequence. At 4, two 16-bit values for active width and height. At 8, the 64-bit CRTC frame-start clock. At 16, `FVC1`. At 20, IEEE CRC32 over the packed active BGRX rows. The pixel row stride in DDR is 3200 bytes. |
+| PCM ring at offset `0x01005000` | 64 slots of 1024 bytes. Block sequence *n* lives in slot `(n − 1) mod 64`. At byte 0, a nonzero 32-bit publication sequence. At 4, `PCM1`. At 8, the 64-bit clock of the first sample. At 16, cumulative dropped blocks. At 20, sample rate 48000. At 24, IEEE CRC32. At 64, 256 signed 16-bit mono samples. |
+| PCM head at offset `0x01015000` | Latest committed block sequence and `PCM1`, one 32-bit value each. |
+
+Both timestamps use the DE10 system clock at 61.44 MHz. The writers submit
+invalidation before payload and publish a new token after the payload and
+metadata. The Cyclone V SDRAM controller can reorder transactions to different
+pages. The reader uses a noncached mapping, loads a token, copies the indicated
+active pixels or samples, reloads the token and checks the copied payload's
+CRC. A changed token, incomplete write or invalid CRC causes a retry. The
+reader waits for a new publication after startup because DDR retains bytes
+across reconfiguration. The reader owns no DDR slots, and network or encoder
+backpressure never reaches the FPGA. The HPS still competes for DDR access.
+
+The wire stream uses a 24-byte little-endian header per record. The first four
+bytes are `FVC1` for video or `FAC1` for PCM, followed by two 16-bit dimensions,
+a 64-bit sequence and a 64-bit timestamp in nanoseconds. Video carries tightly
+packed BGRX rows. PCM uses a sample count and a zero second dimension, followed
+by signed 16-bit mono samples at 48 kHz. Each track advances independently on
+the common clock. See the [operator commands](../cores/fes-pc386/README.md#native-capture-on-de10).
 
 ### Modes the acceptance games need
 
@@ -1656,6 +1724,12 @@ It declares, all required:
 | `fes.persistence.words` 1.0 | 17 | New on `fes.computer` |
 | `fes.rtc.wall-clock` 1.0 | 18 | New |
 | `fes.pc386.machine` 1.0 layout | 19 | New |
+
+The registered DE10 package also declares the optional `fes.capture.pc386-native`
+interface at 1.0. It identifies the native VGA publication and 48 kHz mono PCM
+ring in DDR. The runtime exposes this interface for the active DE10 package,
+and the recorder binds to that package and core generation. The interface is
+manifest metadata for the capture reader's DDR layout.
 
 **The capability word is full.** `fes.computer` 1.0 uses bits 0–15 of its
 single 16-bit capability word (bit 15 is the Spectrum disk), and identity has

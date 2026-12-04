@@ -175,6 +175,11 @@ class RamtestScreenTests(unittest.TestCase):
 
 FRAMES = {
     "fes.zx81": "zx81-k-cursor",
+    # The open ZX80 ROM keeps the original's edit-line place: on J8G its
+    # frame matches the ZX81's. The TS1500 frame matches the TS1000's.
+    "fes.zx80": "zx81-k-cursor",
+    "fes.ts1000": "ts1000-k-cursor",
+    "fes.ts1500": "ts1000-k-cursor",
     "fes.spectrum": "spectrum-48k",
     "fes.spectrum128": "spectrum-128k-menu",
     "fes.c64": "c64-basic-ready",
@@ -195,7 +200,8 @@ class BootScreenTests(unittest.TestCase):
             for other, raw in frames.items():
                 with self.subTest(core=core, frame=other):
                     ok, detail = check(raw)
-                    self.assertEqual(ok, other == core, detail)
+                    # The ZX81-family models share one check and one screen.
+                    self.assertEqual(ok, boot.CHECKS.get(other) is check, detail)
 
     def test_a_smaller_centred_picture_is_still_recognised(self):
         # The picture scaled about the frame centre on black, area-averaged as

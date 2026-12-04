@@ -6,11 +6,14 @@
 package scanout
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
+	"math/bits"
 	"runtime"
 	"sync"
+	"time"
 )
 
 // Memory must be dedicated, pinned, CPU-writable Normal noncacheable memory
@@ -39,6 +42,7 @@ type Surface struct {
 	memory                Memory
 	width, height, stride int
 	scratch               []byte
+	rowsPerWrite          int
 	fault                 error
 	stats                 SurfaceStats
 }
@@ -56,10 +60,14 @@ func (s *Surface) CheckFrame(frame *image.RGBA) error {
 // admit those before constructing the memory window, and must keep it pinned
 // on every failure, including a failure before this function returns.
 func New(width, height, stride int, memory Memory) (*Surface, error) {
+	return newSurface(width, height, stride, memory, 4)
+}
+
+func newSurface(width, height, stride int, memory Memory, rowsPerWrite int) (*Surface, error) {
 	if memory == nil || width < 1 || width > 4096 || height < 1 || height > 2160 || stride < width*4 || stride > 16384 || stride%4 != 0 || uint64(stride)*uint64(height) > memory.Size() {
 		return nil, errors.New("scanout: invalid geometry or reserved window")
 	}
-	return &Surface{memory: memory, width: width, height: height, stride: stride, scratch: make([]byte, width*4*4)}, nil
+	return &Surface{memory: memory, width: width, height: height, stride: stride, rowsPerWrite: rowsPerWrite, scratch: make([]byte, width*4*rowsPerWrite)}, nil
 }
 
 // Stats returns a snapshot of cumulative presentation counters and fault state.
@@ -124,17 +132,22 @@ func (s *Surface) presentRegionLocked(frame *image.RGBA, rect image.Rectangle) e
 	w := rect.Dx()
 	rowBytes := w * 4
 	contiguous := w == s.width && s.stride == s.width*4
-	for y := rect.Min.Y; y < rect.Max.Y; y += 4 {
-		runtime.Gosched()
-		rows := min(4, rect.Max.Y-y)
+	// The scratch buffer bounds every write. Schedule other runnable workers by
+	// elapsed time so an idle network poller cannot take a turn per write.
+	nextYield := time.Now()
+	for y := rect.Min.Y; y < rect.Max.Y; y += s.rowsPerWrite {
+		if !time.Now().Before(nextYield) {
+			runtime.Gosched()
+			nextYield = time.Now().Add(time.Millisecond * 8)
+		}
+		rows := min(s.rowsPerWrite, rect.Max.Y-y)
 		for row := 0; row < rows; row++ {
 			src := frame.Pix[(y+row)*frame.Stride+rect.Min.X*4:]
 			dest := s.scratch[row*rowBytes:]
 			for x := 0; x < rowBytes; x += 4 {
-				dest[x] = src[x+2]
-				dest[x+1] = src[x+1]
-				dest[x+2] = src[x]
-				dest[x+3] = 0xff
+				rgba := binary.LittleEndian.Uint32(src[x:])
+				xrgb := bits.ReverseBytes32(rgba)>>8 | 0xff000000
+				binary.LittleEndian.PutUint32(dest[x:], xrgb)
 			}
 		}
 		// Contiguous full-width writes publish in one bounded chunk; partial-width

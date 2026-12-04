@@ -606,6 +606,24 @@ def recorded_image_fingerprint(info):
     return fingerprint
 
 
+def recorded_verification_inputs(output):
+    """Read package choices only after their image receipt binds the inputs."""
+    output = Path(output)
+    try:
+        prior = json.loads((output / 'inputs.json').read_text())
+        receipt = json.loads((output / 'image.json').read_text())
+        files = receipt['files']
+        if not isinstance(files, dict) or 'inputs.json' not in files:
+            raise ValueError('image receipt does not bind inputs.json')
+        recorded_fp = recorded_image_fingerprint(prior)
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        raise ValueError('recorded image inputs are missing or invalid; run make build') from None
+    hit, reason = reuse_status(output, 'image', recorded_fp)
+    if not hit:
+        raise ValueError('recorded image receipt is invalid: ' + reason)
+    return prior
+
+
 def _validate_package_input_records(packages):
     identities = set()
     for package in packages:
@@ -1681,11 +1699,15 @@ def image_pass_cache_reason(output, requested):
     return ""
 
 
-def resolve_selected_package(revisions, selection_path, env, force=False, recipe=None, source=None):
+def resolve_selected_package(revisions, selection_path, env, force=False, recipe=None, source=None,
+                             expected_inputs=None):
     recipe_source = source_checkout("misteross", revisions["misteross"]) if source is None else source
+    expected_core = ({key: value for key, value in expected_inputs.items() if key != 'video_parts'}
+                     if expected_inputs is not None else None)
+    verify_args = {'expected_inputs': expected_core} if expected_core is not None else {}
     package = core_bundle.resolve_core_package(
         recipe_source, revisions["mister-packages"], selection_path,
-        force=force, env=env, recipe=recipe)
+        force=force, env=env, recipe=recipe, **verify_args)
     recipe = recipe_for('fes.pong') if recipe is None else recipe
     if recipe.video_profiles:
         from factory_video_parts import resolve_video_parts, MissingVideoShell
@@ -1703,17 +1725,21 @@ def resolve_selected_package(revisions, selection_path, env, force=False, recipe
                 f"video part producer failed with status {error.returncode}") from error
         package['video_parts'] = video
         package['inputs']['video_parts'] = video['inputs']
+    if expected_inputs is not None and package['inputs'] != expected_inputs:
+        raise ValueError('recorded package inputs differ from verified selection')
     return package
 
 
-def resolve_package_for_action(revisions, output, env, action, recipe):
+def resolve_package_for_action(revisions, output, env, action, recipe, expected_inputs=None):
     """Resolve the selected package, rebuilding it for an explicit rebuild."""
+    verify_args = {'expected_inputs': expected_inputs} if expected_inputs is not None else {}
     return resolve_selected_package(
         revisions, Path(output) / recipe.selection_filename, env,
-        force=action == 'rebuild', recipe=recipe)
+        force=action == 'rebuild', recipe=recipe, **verify_args)
 
 
-def resolve_packages_for_action(revisions, output, env, action, package_ids, *, board="de10-nano"):
+def resolve_packages_for_action(revisions, output, env, action, package_ids, *, board="de10-nano",
+                                recorded_inputs=None):
     """Resolve every selected format-2 recipe in profile order.
 
     Optional cores that miss timing, fail their producer or video parts, or are
@@ -1728,6 +1754,18 @@ def resolve_packages_for_action(revisions, output, env, action, package_ids, *, 
     recorded = optional_cores.recorded_cores(output) if action == "verify" else {}
     packages = []
     unavailable = []
+    expected = {}
+    if recorded_inputs is not None:
+        if action != 'verify':
+            raise ValueError('recorded package inputs require verify')
+        try:
+            entries = recorded_inputs['fpga_packages']
+            _validate_package_input_records(entries)
+            expected = {entry['selection']['core_id']: entry for entry in entries}
+        except (KeyError, TypeError, ValueError):
+            raise ValueError('recorded package inputs are malformed') from None
+        if len(expected) != len(entries) or set(expected) != set(package_ids) - set(recorded):
+            raise ValueError('recorded package selection differs from the profile')
     for recipe in recipes:
         if action == "verify" and recipe.core_id in recorded:
             if optional_cores.require_all(env):
@@ -1739,8 +1777,9 @@ def resolve_packages_for_action(revisions, output, env, action, package_ids, *, 
             unavailable.append(optional_cores.unavailable_record(recipe.core_id, "skipped"))
             continue
         try:
+            verify_args = {'expected_inputs': expected[recipe.core_id]} if recorded_inputs is not None else {}
             packages.append(resolve_package_for_action(
-                revisions, output, env, action, recipe))
+                revisions, output, env, action, recipe, **verify_args))
         except optional_cores.OptionalBuildFailure as error:
             if not recipe.optional or optional_cores.require_all(env):
                 raise
@@ -1876,8 +1915,11 @@ def main():
             if artifacts:
                 packages = artifact_packages
             else:
+                verify_args = {}
+                if args.action == 'verify':
+                    verify_args['recorded_inputs'] = recorded_verification_inputs(output)
                 packages, unavailable = resolve_packages_for_action(
-                    revisions, output, env, args.action, package_ids)
+                    revisions, output, env, args.action, package_ids, **verify_args)
             image_fp, image_info = image_fingerprint(fp, info, packages, unavailable)
             if unavailable:
                 optional_cores.warn(unavailable)

@@ -97,7 +97,8 @@ def validate_project(project, expected, core_id, *, standard_core=False):
                             for n, v in expected['pins'].items()},
             'actual fitted pin locations/I/O standards differ from Terasic')
     require(type(standard_core) is bool and
-            (not standard_core or core_id in ('fes.zx81', 'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3',
+            (not standard_core or core_id in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500',
+                                               'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3',
                                                'fes.pentagon', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386',
                                                'fes.ramtest')),
             'unsupported standard-core reference selection')
@@ -115,7 +116,8 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             'vendor pixel PLL parameters changed')
     board = project / 'fes_mailbox' / board_name
     text = board.read_text()
-    require(len(re.findall(r'assign\s+HDMI_TX_CLK\s*=\s*' + pixel + r'\s*;', text)) == 1 and
+    clock_expr = (r'~\s*' + pixel) if board_name == 'fes_de25_scanout_board.v' else pixel
+    require(len(re.findall(r'assign\s+HDMI_TX_CLK\s*=\s*' + clock_expr + r'\s*;', text)) == 1 and
             len(re.findall(r'\.refclk\s*\(CLOCK0_50\)', text)) == 1 and
             len(re.findall(r'\.outclk_0\s*\(' + pixel + r'\)', text)) == 1,
             'forwarded clock/source differs from the selected vendor profile')

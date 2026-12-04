@@ -79,12 +79,34 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		setRequestState(r, status)
 		writeJSON(w, http.StatusOK, status)
 	})))
+	mux.Handle("GET /v1/capabilities", authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		provider, ok := controller.(interface {
+			Capabilities(context.Context) (protocol.TargetCapabilities, *protocol.APIError)
+		})
+		if !ok {
+			writeAPIError(w, http.StatusNotImplemented, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "target capabilities are unavailable"})
+			return
+		}
+		caps, apiErr := provider.Capabilities(r.Context())
+		if apiErr != nil {
+			writeAPIError(w, statusForError(apiErr.Code), apiErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, caps)
+	})))
 	mux.Handle("POST /v1/stop", authenticate(token, stopHandler(controller)))
 	if settings.launcherPairingPath != "" && settings.targetID != "" && settings.kitLease != nil {
 		mux.Handle("POST /v1/launcher/pairing", authenticate(token, launcherPairingHandler(controller, token, settings)))
 	}
 	if settings.corePackagesEnabled {
-		registerCorePackageRoutes(mux, token, settings.corePackages, settings.corePackageInspect)
+		protected := func() map[string]struct{} {
+			st := controller.Status()
+			if st.CorePackage != nil && st.CorePackage.PackageID != "" {
+				return map[string]struct{}{st.CorePackage.PackageID: {}}
+			}
+			return nil
+		}
+		registerCorePackageRoutes(mux, token, settings.corePackages, settings.corePackageInspect, protected)
 	}
 	if settings.content != nil {
 		registerContentRoutes(mux, token, settings.content)
@@ -110,6 +132,7 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		handler = guardUpdateAdmission(handler, token, settings.update)
 	}
 	if settings.kitLease != nil {
+		mux.Handle("POST /v1/session/recording", authenticate(token, nativeCaptureHandler(controller)))
 		registerKitLeaseRoutes(mux, token, settings.kitLease)
 		handler = guardKitLease(handler, token, settings.kitLease)
 	}

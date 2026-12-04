@@ -96,13 +96,16 @@ module fes_de25_pc386_standard #(
 
     // The mailbox can retain Running across HPS reset. Keep the ports in
     // reset until a new grant arrives while the normal machine hold is active.
-    wire ddr_hold, hps_reset_hold, window_hold, grant_valid;
-    fes_de25_pc386_reset_hold reset_hold (
+    wire ddr_hold, window_hold, grant_valid;
+    wire [4:0] restart_held;
+    // The restart state is identical in each copy. Give the hold handshake,
+    // the three PC386 port resets and the arbiter separate physical drivers.
+    fes_de25_pc386_reset_hold #(.COPIES(5)) reset_hold (
         .clk(machine_clk), .machine_reset_n(machine_reset_n),
         .grant_valid(grant_valid), .execution_held(exec_reset),
-        .ports_held(ddr_hold), .held(hps_reset_hold)
+        .ports_held(ddr_hold), .held(restart_held)
     );
-    assign window_hold = ddr_hold || hps_reset_hold;
+    assign window_hold = ddr_hold || restart_held[0];
 
     wire fault_clear, fault_no_grant, fault_outside, window_idle;
     wire [31:0] grant_base;
@@ -129,9 +132,9 @@ module fes_de25_pc386_standard #(
     wire [7:0] p2_burstcount, p2_byteenable;
     wire [63:0] p2_writedata, p2_readdata;
 
-    assign p0_reset = p0_guard_reset || hps_reset_hold;
-    assign p1_reset = p1_guard_reset || hps_reset_hold;
-    assign p2_reset = p2_guard_reset || hps_reset_hold;
+    assign p0_reset = p0_guard_reset || restart_held[1];
+    assign p1_reset = p1_guard_reset || restart_held[2];
+    assign p2_reset = p2_guard_reset || restart_held[3];
     wire [27:0] machine_video;
     wire display_request, response_valid, response_error;
     wire [6:0] display_opcode;
@@ -186,8 +189,14 @@ module fes_de25_pc386_standard #(
         .m2_readdata(w2_readdata), .m2_readdatavalid(w2_readdatavalid)
     );
     wire unused = ^{win_response};
+    // Keep the arbiter's replicated state out of the shell synchronizer's
+    // cone. Release at the same edge as the window's three reset branches.
+    wire arb_reset;
+    fes_de25_pc386_reset_branch arb_reset_branch (
+        .clk(machine_clk), .reset_n(machine_reset_n), .reset(arb_reset)
+    );
     fes_de25_window_arbiter arbiter (
-        .clk(machine_clk), .reset(!machine_reset_n || hps_reset_hold),
+        .clk(machine_clk), .reset(arb_reset || restart_held[4]),
         .s0_address(w0_address), .s0_burstcount(w0_burstcount), .s0_read(w0_read), .s0_write(w0_write),
         .s0_writedata(w0_writedata), .s0_byteenable(w0_byteenable), .s0_waitrequest(w0_waitrequest),
         .s0_readdata(w0_readdata), .s0_readdatavalid(w0_readdatavalid),
@@ -239,12 +248,28 @@ endmodule
 // it back to the machine once the control block has synchronized a fresh
 // grant and execution and the ports are already held. The normal machine
 // hold can then open port 2 for ATA verification before Execution Release.
-module fes_de25_pc386_reset_hold (
+module fes_de25_pc386_reset_hold #(
+    parameter integer COPIES = 1
+) (
     input wire clk, machine_reset_n,
     input wire grant_valid, execution_held, ports_held,
-    output reg held = 1'b1
+    output wire [COPIES-1:0] held
 );
-    always @(posedge clk or negedge machine_reset_n)
-        if (!machine_reset_n) held <= 1'b1;
-        else if (grant_valid && execution_held && ports_held) held <= 1'b0;
+    for (genvar n = 0; n < COPIES; n = n + 1) begin : local_hold
+        (* preserve, dont_merge *) reg held_reg = 1'b1;
+        always @(posedge clk or negedge machine_reset_n)
+            if (!machine_reset_n) held_reg <= 1'b1;
+            else if (grant_valid && execution_held && ports_held) held_reg <= 1'b0;
+        assign held[n] = held_reg;
+    end
+endmodule
+
+// Asynchronous assertion retains a reset pulse while the machine clock stops.
+module fes_de25_pc386_reset_branch (
+    input wire clk, reset_n,
+    (* preserve, dont_merge *) output reg reset = 1'b1
+);
+    always @(posedge clk or negedge reset_n)
+        if (!reset_n) reset <= 1'b1;
+        else reset <= 1'b0;
 endmodule

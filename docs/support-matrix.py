@@ -490,10 +490,27 @@ def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
     """Registered DE25 recipe IDs, and each machine producer's base and model IDs."""
     recipes = tomllib.loads((root / ROOT_FILES['recipes']).read_text())['recipes']
     registered = {r['core_id'] for r in recipes if r.get('board') == 'de25-nano'}
+    scripts = {r.get('producer_script'): r['core_id'] for r in recipes if r.get('board') == 'de25-nano'}
     producers: dict[str, set[str]] = {}
     for path in (root / DE25 / 'producers').glob('build_*_package.py'):
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in tree.body:
+            # A producer without a Machine names each model's core ID in a
+            # literal MODEL_CORE_IDS; its base is the recipe that runs it.
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == 'MODEL_CORE_IDS' for target in node.targets
+            ):
+                try:
+                    models = ast.literal_eval(node.value)
+                except ValueError as error:
+                    raise ValueError(f'{path}: producer core IDs must be literal') from error
+                base = scripts.get(path.relative_to(root / 'sources/misteross').as_posix())
+                if base is None or not isinstance(models, dict) or not all(
+                    isinstance(name, str) and isinstance(core, str) for name, core in models.items()
+                ) or base not in models.values():
+                    raise ValueError(f'{path}: malformed producer core IDs')
+                producers.setdefault(base, set()).update(models.values())
+                continue
             if not isinstance(node, ast.Assign) or not any(
                 isinstance(target, ast.Name) and target.id == 'MACHINE' for target in node.targets
             ):

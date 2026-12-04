@@ -57,15 +57,19 @@ REPO = ROOT.parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts import quartus_tools  # noqa: E402
+from scripts import gcp_burst, quartus_tools  # noqa: E402
 
 # Build hosts: the SSH name that reaches each (its hostname is the same), and
-# each edition's QUARTUS_ROOTDIR there. Both carry the same two installations.
-HOSTS = ("powerboat", "chip-30x0-ai-dev")
+# each edition's QUARTUS_ROOTDIR there. Local hosts are always tried before an
+# on-demand cloud burst host so free local slots never spend cloud credits.
+LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev")
+BURST_HOSTS = ("fes-gcp-burst",)
+HOSTS = LOCAL_HOSTS + BURST_HOSTS
 QUARTUS_ROOTS = {"lite": "~/intelFPGA_lite/17.0/quartus", "pro": "/data/altera_pro/26.3/quartus"}
 # Each host's shared toolchain cache (FES_TOOLCHAIN_CACHE_ROOT there).
 TOOLCHAIN_CACHES = {"powerboat": "~/fes/out/cache/misteross-toolchains",
-                    "chip-30x0-ai-dev": "~/fes-toolchain-cache"}
+                    "chip-30x0-ai-dev": "~/fes-toolchain-cache",
+                    "fes-gcp-burst": "~/fes-toolchain-cache"}
 PROJECTS = "/data/projects/fes-quartus"
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30")
 
@@ -157,7 +161,7 @@ def probe(host: str, edition: str, timeout: float = 60) -> dict:
     slots = list(quartus_tools.lease_pool(edition, host))
     peaks = {}
     for name in ("lite", "pro"):
-        peak_kib = quartus_tools.PEAK_RSS_GIB[name] * 1024 * 1024
+        peak_kib = quartus_tools.peak_rss_gib(name, host) * 1024 * 1024
         for path in quartus_tools.lease_pool(name, host):
             peaks[path] = max(peaks.get(path, 0), peak_kib)
     config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS}, separators=(",", ":"))
@@ -196,7 +200,7 @@ def not_ready_reason(p: dict, edition: str) -> str | None:
             " (held by " + ", ".join(f"pid {pid}" + (f" `{name}`" if name else "") for pid, name in holders) + ")"
             if holders else ""))
     gib = 1024 ** 2
-    need = quartus_tools.PEAK_RSS_GIB[quartus_tools.edition_class(edition)] * gib
+    need = quartus_tools.peak_rss_gib(edition, p["host"]) * gib
     if _admissible_kib(p) < need:
         reasons.append(f"not enough unreserved memory: {_admissible_kib(p) // gib} GiB unreserved "
                        f"({p['available_kib'] // gib} GiB available, {p.get('reserved_kib', 0) // gib} GiB "
@@ -213,23 +217,60 @@ def _admissible_kib(p: dict) -> int:
     return p["available_kib"] - p.get("reserved_kib", 0)
 
 
-def pick(edition: str, timeout: float = 60) -> tuple[str | None, list[dict], bool]:
+def active_burst_hosts() -> tuple[str, ...]:
+    """Burst hosts configured on this caller (via gcp-burst.toml or FES_QUARTUS_BURST=1)."""
+    env_enabled = os.environ.get("FES_QUARTUS_BURST", "").strip().lower() in ("1", "true", "yes")
+    return tuple(host for host in BURST_HOSTS if env_enabled or gcp_burst.configured_for_host(host) is not None)
+
+
+def _wake_burst_host(host: str, deadline: float) -> bool:
+    """Wake a configured GCE burst host if stopped; return True when SSH is ready."""
+    config = gcp_burst.configured_for_host(host)
+    if config is None:
+        return False
+    try:
+        outcome = gcp_burst.ensure_awake(config, deadline=deadline)
+    except gcp_burst.BurstError as error:
+        print(f"quartus_jobs: could not wake burst host {host}: {error}", file=sys.stderr, flush=True)
+        return False
+    verb = "woke" if outcome.get("started") else "reached"
+    print(f"quartus_jobs: {verb} burst host {host} in {outcome['elapsed_seconds']}s",
+          file=sys.stderr, flush=True)
+    return True
+
+
+def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True) -> tuple[str | None, list[dict], bool]:
     """The host to run an edition job on, every probe, and whether that host
-    is ready: a free slot and the unreserved memory for one job. When none is
-    ready, the host has the most unreserved memory for a caller that waits there."""
-    probes = [probe(host, edition, timeout=timeout / len(HOSTS)) for host in HOSTS]
-    usable = [p for p in probes if "error" not in p]
-    if not usable:
-        return None, probes, False
+    is ready: a free slot and the unreserved memory for one job. Local hosts
+    are always preferred when ready; configured burst hosts are probed only
+    when no local host can admit the job."""
+    probes = [probe(host, edition, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS]
 
     def ready(p):
         return is_ready(p, edition)
 
     def rank(p):
         # A free slot below the memory threshold counts for nothing.
+        # Local hosts always outrank burst hosts when both are ready.
+        is_local = p["host"] in LOCAL_HOSTS
         if ready(p):
-            return True, p["free"], _admissible_kib(p)
-        return False, 0, _admissible_kib(p)
+            return True, is_local, p["free"], _admissible_kib(p)
+        return False, is_local, 0, _admissible_kib(p)
+
+    ready_local = [p for p in probes if ready(p)]
+    if ready_local:
+        best = max(ready_local, key=rank)
+        return best["host"], probes, True
+
+    if allow_burst:
+        burst = active_burst_hosts()
+        if burst:
+            burst_timeout = min(10.0, max(timeout / len(burst), 1.0))
+            probes.extend(probe(host, edition, timeout=burst_timeout) for host in burst)
+
+    usable = [p for p in probes if "error" not in p]
+    if not usable:
+        return None, probes, False
 
     best = max(usable, key=rank)
     return best["host"], probes, ready(best)
@@ -448,14 +489,12 @@ def _start_time(pid: int) -> str:
         return ""
 
 
-def outstanding_kib(own_slot: str) -> int:
-    """Memory the other running Quartus jobs on this host may still grow into:
-    for each other held slot, its edition's peak less what its holder's
-    process tree already uses."""
+def _running_job_peaks_kib(own_slot: str) -> dict[int, int]:
+    """Peak memory committed by each other running Quartus job, in KiB."""
     peaks: dict[str, int] = {}
     for name in ("lite", "pro"):
         for path in quartus_tools.lease_pool(name):
-            peaks[path] = max(peaks.get(path, 0), quartus_tools.PEAK_RSS_GIB[name] * 1024 * 1024)
+            peaks[path] = max(peaks.get(path, 0), quartus_tools.peak_rss_gib(name) * 1024 * 1024)
     waiting = set()
     try:
         names = os.listdir(ADMISSION_WAITERS)
@@ -489,17 +528,31 @@ def outstanding_kib(own_slot: str) -> int:
             if ancestor in held:
                 top = ancestor
         groups[top] = groups.get(top, 0) + peak
-    return sum(max(0, peak - _tree_rss_kib(top)) for top, peak in groups.items())
+    return groups
+
+
+def _outstanding_from_peaks_kib(job_peaks: dict[int, int]) -> int:
+    """Memory the running jobs may still grow into, in KiB."""
+    return sum(max(0, peak - _tree_rss_kib(pid)) for pid, peak in job_peaks.items())
+
+
+def outstanding_kib(own_slot: str) -> int:
+    """Memory the other running Quartus jobs on this host may still grow into."""
+    return _outstanding_from_peaks_kib(_running_job_peaks_kib(own_slot))
 
 
 def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
-    """Wait, holding the slot, until this host has the memory for one more
-    job beyond what the other running jobs may still grow into. Checks are
-    serialised by a host-wide lock, so two callers cannot both pass on the
-    same free memory: the second sees the first as a holder still to grow.
-    False when deadline (time.monotonic) passes first: the wait for memory
-    counts against the job's time cap, since it holds a slot."""
-    need = quartus_tools.PEAK_RSS_GIB[quartus_tools.edition_class(edition)] * 1024 * 1024
+    """Wait for memory reserve and pool capacity before starting a job.
+
+    The host-wide lock serialises the check, so a new holder is included in
+    the next caller's committed peaks and outstanding growth. False when the
+    deadline passes first; the wait counts against the job's time cap."""
+    pool = quartus_tools.resolve_pool()
+    edition = quartus_tools.edition_class(edition)
+    gib_kib = 1024 * 1024
+    need = pool.peaks[edition] * gib_kib
+    reserve = (pool.reserve_gib or 0) * gib_kib
+    pool_cap = None if pool.ram_gib is None else (pool.ram_gib - (pool.reserve_gib or 0)) * gib_kib
     marker = Path(ADMISSION_WAITERS, str(os.getpid()))
     try:
         while True:
@@ -508,17 +561,27 @@ def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
                 # The cap first: a job is never started after it has expired.
                 if time.monotonic() >= deadline:
                     return False
-                available, reserved = _mem_available_kib(), outstanding_kib(slot)
-                if available - reserved >= need:
+                available = _mem_available_kib()
+                job_peaks = _running_job_peaks_kib(slot)
+                reserved = _outstanding_from_peaks_kib(job_peaks)
+                committed = sum(job_peaks.values())
+                memory_ready = available - reserved - need >= reserve
+                committed_after = committed + need
+                pool_ready = pool_cap is None or committed_after <= pool_cap
+                if memory_ready and pool_ready:
                     # Admitted: from here on others reserve this job's peak.
                     marker.unlink(missing_ok=True)
                     return True
                 # Waiting, under the lock: no other admission counts this one.
                 marker.parent.mkdir(mode=0o1777, exist_ok=True)
                 marker.write_text(_start_time(os.getpid()))
-            print(f"quartus_jobs: waiting for memory: {available / 1024 ** 2:.1f} GiB available, "
-              f"{reserved / 1024 ** 2:.1f} GiB reserved by running jobs, {need / 1024 ** 2:g} GiB needed",
-              file=sys.stderr, flush=True)
+            message = (f"quartus_jobs: waiting for memory: {available / gib_kib:.1f} GiB available, "
+                       f"{reserved / gib_kib:.1f} GiB reserved by running jobs, "
+                       f"{reserve / gib_kib:g} GiB host reserve, {need / gib_kib:g} GiB needed")
+            if not pool_ready and pool_cap is not None:
+                message += (f", committed peaks would be {committed_after / gib_kib:g} GiB, "
+                            f"above the {pool_cap / gib_kib:g} GiB pool cap")
+            print(message, file=sys.stderr, flush=True)
             time.sleep(max(0.0, min(ADMISSION_RETRY_SECONDS, deadline - time.monotonic())))
     finally:
         marker.unlink(missing_ok=True)
@@ -650,7 +713,8 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         peak, code, capped, killed_at = 0, None, False, None
         beat = time.monotonic()
         try:
-            process = subprocess.Popen(command, start_new_session=True,
+            lease_fd = quartus_tools.quartus_lease_fd(edition)
+            process = subprocess.Popen(command, start_new_session=True, pass_fds=(lease_fd,),
                                        env=dict(os.environ, **{JOB_TOKEN: token}))
             if pending_signal:
                 _signal_all([process.pid], pending_signal[0])
@@ -806,16 +870,35 @@ def url_has_credentials(url: str) -> bool:
 
 
 def _select_host(edition: str, asked: str, deadline: float, label: str, command: list[str],
-                 commit: str):
+                 commit: str, *, allow_burst: bool = True):
     """(host, probes) once a host is ready, or the exit code when the cap ran
     out or no host answered (both notified)."""
     host = asked
+    woke: set[str] = set()
     while True:
         left = max(deadline - time.monotonic(), 1)
         if asked == "auto":
-            host, probes, ready = pick(edition, timeout=min(60, left))
+            host, probes, ready = pick(edition, timeout=min(60, left), allow_burst=allow_burst)
+            if not ready and allow_burst:
+                for bhost in active_burst_hosts():
+                    if bhost in woke:
+                        continue
+                    bprobe = next((p for p in probes if p["host"] == bhost), None)
+                    if bprobe is not None and "error" not in bprobe:
+                        continue
+                    woke.add(bhost)
+                    if _wake_burst_host(bhost, deadline):
+                        refreshed = probe(bhost, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))
+                        probes = [p for p in probes if p["host"] != bhost] + [refreshed]
+                        if is_ready(refreshed, edition):
+                            host, ready = bhost, True
+                            break
         else:
             probes = [probe(asked, edition, timeout=min(60, left))]
+            if "error" in probes[0] and asked in BURST_HOSTS and asked not in woke:
+                woke.add(asked)
+                if _wake_burst_host(asked, deadline):
+                    probes = [probe(asked, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))]
             ready = is_ready(probes[0], edition)
         if all("error" in p for p in probes):
             print("quartus_jobs: no build host answered: " + "; ".join(p["error"] for p in probes),
@@ -861,7 +944,7 @@ def _dispatch(target: list[str], script: str = "") -> subprocess.Popen:
 
 
 def remote(edition: str, host: str, revision: str, label: str, command: list[str],
-           cap_minutes: float = DEFAULT_CAP_MINUTES) -> int:
+           cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = True) -> int:
     if not command:
         raise SystemExit("remote needs a command after --")
     commit = resolve_pushed(revision)
@@ -883,7 +966,7 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     # A signal while choosing a host ends the call as a notified cancellation.
     choosing = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
-        selected = _select_host(edition, asked, deadline, label, command, commit)
+        selected = _select_host(edition, asked, deadline, label, command, commit, allow_burst=allow_burst)
     except Cancelled as cancelled:
         notify({"host": None, "edition": edition, "label": label, "command": command, "commit": commit,
                 "finished_utc": datetime.now(timezone.utc).isoformat(), "status": "cancelled",
@@ -982,6 +1065,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = commands.add_parser("pick")
     sub.add_argument("--edition", choices=editions, required=True)
     sub.add_argument("--json", action="store_true")
+    sub.add_argument("--no-burst", action="store_true", help="probe local build hosts only")
     for name in ("run", "remote"):
         sub = commands.add_parser(name)
         sub.add_argument("--edition", choices=editions, required=True)
@@ -994,6 +1078,8 @@ def main(argv: list[str] | None = None) -> int:
         if name == "remote":
             sub.add_argument("--host", default="auto")
             sub.add_argument("--commit", default="HEAD")
+            sub.add_argument("--no-burst", action="store_true",
+                             help="wait for local build hosts instead of spilling to a cloud burst host")
         sub.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     command = getattr(args, "command", [])
@@ -1002,7 +1088,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "status":
         return status(args.edition)
     if args.action == "pick":
-        host, probes, ready = pick(args.edition)
+        host, probes, ready = pick(args.edition, allow_burst=not args.no_burst)
         if host is None and not args.json:
             raise SystemExit("no build host answered: " + "; ".join(p["error"] for p in probes))
         print(json.dumps({"host": host, "ready": ready, "probes": probes}, indent=2) if args.json
@@ -1011,7 +1097,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "run":
         return run(args.edition, args.label, command, cap_seconds=args.cap_minutes * 60,
                    deadline_epoch=args.deadline_epoch)
-    return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes)
+    return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
+                  allow_burst=not args.no_burst)
 
 
 if __name__ == "__main__":

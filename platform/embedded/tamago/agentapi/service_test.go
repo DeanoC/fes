@@ -34,6 +34,11 @@ import (
 
 func setupTestLinkPair(t *testing.T) (linkSrv, linkCli *network.Link, macSrv string, macCli [6]byte, cleanup func()) {
 	t.Helper()
+	return setupTestLinkPairAt(t, "192.0.2.10/24")
+}
+
+func setupTestLinkPairAt(t *testing.T, targetPrefix string) (linkSrv, linkCli *network.Link, macSrv string, macCli [6]byte, cleanup func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 
 	sToC := make(chan []byte, 256)
@@ -42,7 +47,7 @@ func setupTestLinkPair(t *testing.T) (linkSrv, linkCli *network.Link, macSrv str
 	macCli = [6]byte{0x02, 0xaa, 0x00, 0x00, 0x01, 0x02}
 
 	var err error
-	linkSrv, err = network.NewLink(nil, wireDev{in: cToS, out: sToC}, "192.0.2.10/24", macSrv, "")
+	linkSrv, err = network.NewLink(nil, wireDev{in: cToS, out: sToC}, targetPrefix, macSrv, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +143,7 @@ func TestServiceHTTPAndMDNSDiscoveryOverLneto(t *testing.T) {
 	var health protocol.Health
 	err = json.NewDecoder(healthResp.Body).Decode(&health)
 	_ = healthResp.Body.Close()
-	if err != nil || healthResp.StatusCode != http.StatusOK || !health.Ready || health.TargetID != targetID {
+	if err != nil || healthResp.StatusCode != http.StatusOK || !health.Ready || health.APIVersion != "v1" || health.TargetID != targetID || health.BootID != "" {
 		t.Fatalf("/v1/health = status:%d err:%v body:%+v", healthResp.StatusCode, err, health)
 	}
 
@@ -341,6 +346,18 @@ func TestServiceDefaultMDNSNamesDerivedFromTargetID(t *testing.T) {
 	}
 }
 
+func TestStateControllerBootIdentity(t *testing.T) {
+	a := agentapi.NewStateController(agentapi.StateControllerConfig{}).Health("test")
+	b := agentapi.NewStateController(agentapi.StateControllerConfig{}).Health("test")
+	if a.BootID == "" || a.BootID != b.BootID || a.BootID != agentapi.BootID() || a.APIVersion != "v1" {
+		t.Fatal("default boot identity differs across services")
+	}
+	explicit := agentapi.NewStateController(agentapi.StateControllerConfig{BootID: "firmware-handoff"}).Health("test")
+	if explicit.BootID != "firmware-handoff" {
+		t.Fatal("platform boot identity lost")
+	}
+}
+
 type memFATDisk struct {
 	mu      sync.Mutex
 	sectors uint64
@@ -456,6 +473,7 @@ func TestServiceOTAHTTPLifecycleOverLneto(t *testing.T) {
 		TargetID:       "33333333-4444-4555-8666-777777777777",
 		Token:          secret,
 		Controller:     agentapi.NewStateController(agentapi.StateControllerConfig{Board: "de25-nano", Address: linkSrv.Prefix().String()}),
+		ReadOnly:       true,
 		OTA:            mgr,
 		MaxUploadBytes: 8192,
 	})
@@ -731,7 +749,7 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"storage"`, `"watchdog"`, `"clock"`, `"irq"`} {
+	for _, field := range []string{`"storage"`, `"watchdog"`, `"clock"`, `"sntp"`, `"irq"`} {
 		if bytes.Contains(rawBase, []byte(field)) {
 			t.Fatalf("baseline diagnostics should omit %s: %s", field, rawBase)
 		}
@@ -785,6 +803,26 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 	clk := rtc.NewClock(time.Unix(1_700_000_000, 0).UTC(), func() int64 { return monoNs })
 	monoNs += int64(250 * time.Millisecond)
 
+	sntpSyncer, err := network.NewSNTPSyncer(nil, network.SNTPSyncConfig{
+		Sink:         clk,
+		MinValidTime: time.Unix(1_690_000_000, 0).UTC(),
+		Query: func(_ context.Context, _ network.SNTPConfig) (network.SNTPResult, error) {
+			return network.SNTPResult{
+				Time:    time.Unix(1_700_000_000, 0).UTC().Add(400 * time.Millisecond),
+				Stratum: 2,
+				RTT:     12 * time.Millisecond,
+				Server:  "192.0.2.1",
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sntpSyncer.SyncOnce(context.Background()); err != nil {
+		t.Fatalf("SyncOnce: %v", err)
+	}
+	sntpSyncer.Stop()
+
 	diagSvc, err := agentapi.NewService(agentapi.ServiceConfig{
 		Endpoint:             agentapi.NewLinkEndpoint(linkSrv, macSrv),
 		Port:                 19095,
@@ -793,6 +831,7 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 		Storage:              metrics,
 		Watchdog:             sup,
 		Clock:                clk,
+		SNTP:                 sntpSyncer,
 		GIC:                  ctrl,
 	})
 	if err != nil {
@@ -808,8 +847,12 @@ func TestDiagnosticsIncludesDriverTelemetry(t *testing.T) {
 	if snap.Watchdog == nil || !snap.Watchdog.Started || !snap.Watchdog.Running || snap.Watchdog.PeriodMS != 300 {
 		t.Fatalf("unexpected watchdog telemetry: %+v", snap.Watchdog)
 	}
-	if snap.Clock == nil || !snap.Clock.Synced || snap.Clock.SyncCount != 1 || snap.Clock.LastSyncAgeMS != 250 {
+	if snap.Clock == nil || !snap.Clock.Synced || snap.Clock.SyncCount != 2 {
 		t.Fatalf("unexpected clock telemetry: %+v", snap.Clock)
+	}
+	if snap.SNTP == nil || !snap.SNTP.Synced || snap.SNTP.SyncCount != 1 || snap.SNTP.ErrorCount != 0 ||
+		snap.SNTP.LastServer != "192.0.2.1" || snap.SNTP.LastStratum != 2 || snap.SNTP.LastRTTMS != 12 || snap.SNTP.LastSyncUTC == "" {
+		t.Fatalf("unexpected sntp telemetry: %+v", snap.SNTP)
 	}
 	if snap.IRQ == nil || snap.IRQ.Lines != 128 || snap.IRQ.Handled != 1 || len(snap.IRQ.ActiveLines) != 1 ||
 		snap.IRQ.ActiveLines[0].ID != testSPI || snap.IRQ.ActiveLines[0].Count != 1 ||

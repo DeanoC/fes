@@ -257,7 +257,7 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 		pairedLaunch := r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/launch"
 		pairedMedia := launcherLiveMutation(r.Method, r.URL.Path)
 		pairedStorage := storageOperation(r.Method, r.URL.Path)
-		pairedImport := r.Method == http.MethodPost && (r.URL.Path == "/api/v1/core-media" || r.URL.Path == "/api/v1/core-expansions" || r.URL.Path == "/api/v1/library/atari-st-disks" || launcherTapeImportPath(r.URL.Path))
+		pairedImport := r.Method == http.MethodPost && (r.URL.Path == "/api/v1/core-media" || r.URL.Path == "/api/v1/core-expansions" || r.URL.Path == "/api/v1/library/atari-st-disks" || r.URL.Path == "/api/v1/core-packages" || r.URL.Path == "/api/v1/core-packages/with-video-parts" || launcherTapeImportPath(r.URL.Path))
 		if !pairedRead && !pairedStop && !pairedLaunch && !pairedMedia && !pairedImport && !pairedStorage {
 			a.targetMu.Lock()
 			defer a.targetMu.Unlock()
@@ -299,8 +299,11 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			return
 		}
 		if pairedRead {
-			if r.URL.Path == "/api/v1/health" || r.URL.Path == "/api/v1/status" || r.URL.Path == "/api/v1/session/input" || r.URL.Path == "/api/v1/games" || launcherGamePath(r.URL.Path) || launcherCoreEntryPath(r.URL.Path) || r.URL.Path == "/api/v1/library/cache" || r.URL.Path == "/api/v1/kit/software/releases" {
+			if r.URL.Path == "/api/v1/health" || r.URL.Path == "/api/v1/status" || r.URL.Path == "/api/v1/session/input" || r.URL.Path == "/api/v1/games" || launcherGamePath(r.URL.Path) || launcherCoreEntryPath(r.URL.Path) || r.URL.Path == "/api/v1/library/cache" || r.URL.Path == "/api/v1/kit/software/releases" || r.URL.Path == "/api/v1/target/capabilities" || r.URL.Path == "/api/v1/target/core-packages" || r.URL.Path == "/api/v1/target/core-selections" {
 				r = r.WithContext(fogcast.WithPairedTarget(r.Context(), headerID))
+			}
+			if (r.URL.Path == "/api/v1/target/capabilities" || r.URL.Path == "/api/v1/target/core-packages" || r.URL.Path == "/api/v1/target/core-selections") && name != "" {
+				r = r.WithContext(fogcast.WithSessionTarget(r.Context(), name))
 			}
 			r = r.WithContext(withLauncherTarget(r.Context(), name))
 			a.routes.ServeHTTP(w, r)
@@ -350,6 +353,16 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			// remains foreground.
 			r = r.WithContext(fogcast.WithSessionTarget(r.Context(), name))
 			a.routes.ServeHTTP(w, r)
+			return
+		}
+		if ((r.Method == http.MethodPut || r.Method == http.MethodDelete) && launcherTargetCoreSelectionPath(r.URL.Path)) ||
+			(r.Method == http.MethodDelete && launcherTargetCorePackagePath(r.URL.Path)) ||
+			(r.Method == http.MethodPost && r.URL.Path == "/api/v1/target/core-packages/prune") {
+			ctx := fogcast.WithPairedTarget(r.Context(), headerID)
+			if name != "" {
+				ctx = fogcast.WithSessionTarget(ctx, name)
+			}
+			a.routes.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		if r.Method == http.MethodDelete && launcherCoreEntryPath(r.URL.Path) {

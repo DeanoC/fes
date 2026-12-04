@@ -18,6 +18,7 @@ ROOT = APP.parents[2]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from experiment import require_experiment
+from nano import c64_scope, launcher_ethernet
 
 
 def validate_native_elf(data, start, size, link_address):
@@ -349,13 +350,7 @@ def network_runtime_options(
     allow_100m=False,
     recover_link_flap=False,
 ):
-    """Validate the opt-in fpgaload DHCP/SNTP/link flags; dormant on every shipped profile.
-
-    fpgaload builds only from the byte-exact nano/sd-profile.json (network: null),
-    and profile_constants refuses a network block beside sd_control, so every
-    opt-in is refused here or by that pin. tests/test_tamago_build_network.py
-    pins this; see network/README.md.
-    """
+    """Validate addressing and link options for an explicitly selected launcher MAC."""
     if dhcp is None:
         dhcp = False
     if hostname is None:
@@ -385,9 +380,7 @@ def network_runtime_options(
     if program != 'fpgaload' or selected is not True or tenfoot is not True:
         raise ValueError('--network-* opt-in flags require Nano fpgaload with --selected-programs and --tenfoot-serial')
     if not isinstance(profile, dict) or profile.get('network') is None:
-        raise ValueError('--network-* opt-in flags are dormant: they need a network-enabled firmware profile, '
-                         'but fpgaload builds only from nano/sd-profile.json (network: null), whose closed-bridge '
-                         'SD ownership excludes Ethernet')
+        raise ValueError('--network-* flags are dormant without an explicit Ethernet selection')
     if hostname:
         if not dhcp:
             raise ValueError('--network-dhcp-hostname requires --network-dhcp')
@@ -427,8 +420,9 @@ def agent_runtime_options(
     instance="",
     host="",
     ota=False,
+    packages=False,
 ):
-    """Validate opt-in fpgaload agentapi/mDNS/OTA flags; dormant on every shipped profile.
+    """Validate opt-in fpgaload agentapi/mDNS/OTA/package flags; dormant on every shipped profile.
 
     fpgaload builds only from the byte-exact nano/sd-profile.json (network: null),
     and profile_constants refuses a network block beside sd_control, so every
@@ -449,17 +443,19 @@ def agent_runtime_options(
         host = ""
     if ota is None:
         ota = False
+    if packages is None:
+        packages = False
     if type(port) is not int:
         raise ValueError('--agent-port must be an integer')
-    if any(type(v) is not bool for v in (allow_unauthenticated, mdns, ota)):
+    if any(type(v) is not bool for v in (allow_unauthenticated, mdns, ota, packages)):
         raise ValueError('agentapi boolean options must be booleans')
     if any(not isinstance(v, str) for v in (target_id, instance, host)):
         raise ValueError('agentapi string options must be strings')
     target_id = target_id.strip()
     instance = instance.strip()
     host = host.strip()
-    if port == 0 and not target_id and not allow_unauthenticated and not mdns and not instance and not host and not ota:
-        return 0, "", False, False, "", "", False
+    if port == 0 and not target_id and not allow_unauthenticated and not mdns and not instance and not host and not ota and not packages:
+        return 0, "", False, False, "", "", False, False
     if program != 'fpgaload' or selected is not True or tenfoot is not True:
         raise ValueError('--agent-* opt-in flags require Nano fpgaload with --selected-programs and --tenfoot-serial')
     if not isinstance(profile, dict) or profile.get('network') is None:
@@ -480,7 +476,9 @@ def agent_runtime_options(
         _validate_agent_mdns_name('--agent-host', host, 253)
     if ota and writable_storage_plan is None:
         raise ValueError('--agent-ota requires --writable-storage-plan')
-    return port, target_id, allow_unauthenticated, mdns, instance, host, ota
+    if packages and writable_storage_plan is None:
+        raise ValueError('--agent-packages requires --writable-storage-plan')
+    return port, target_id, allow_unauthenticated, mdns, instance, host, ota, packages
 
 
 def writable_storage_option(program,path,profile,selected,tenfoot):
@@ -546,16 +544,14 @@ def sd_adma2_option(program, requested, profile):
     return requested
 
 
-def sd_dma_layout(sd_adma2, start, size, profile, configuration_map=None, cpu_map=None, tape_memory=None, net=None, display=None, fpga=None):
-    if not sd_adma2:
+def device_dma_layout(sd_adma2, start, size, profile, configuration_map=None, cpu_map=None, tape_memory=None, net=None, display=None, fpga=None):
+    """Check selected DMA windows against the firmware and compiled launcher maps."""
+    launcher_network = net is not None and configuration_map is not None
+    if not (sd_adma2 or launcher_network):
         return 0, 0
-    base, amount = SD_DMA_BASE, SD_DMA_BYTES
-    if (base < 0x80000000 or amount < (256 << 10) or base % (2 << 20) or amount % (2 << 20) or
-            base + amount > 0xc0000000 or base >> 30 != start >> 30):
-        raise ValueError('SD ADMA2 DMA window must be 2 MiB aligned inside the Go L1 section')
     exclusions = [
         (start, start + size),
-        (0x94000000, 0x94800000),
+        (0x94000000, 0x94010000),  # BL31 SDM stream tables and queues
         (0x96080000, 0x96080000 + (32 << 20)),
         (0x99000000, 0x9a000000),
     ]
@@ -566,12 +562,25 @@ def sd_dma_layout(sd_adma2, start, size, profile, configuration_map=None, cpu_ma
         exclusions.append((cpu_map['reader_base'], cpu_map['reader_base'] + cpu_map['reader_bytes']))
     if tape_memory is not None:
         exclusions.append((tape_memory['base'], tape_memory['base'] + tape_memory['bytes']))
-    if net is not None:
-        exclusions.append((net['dma_start'], net['dma_start'] + net['dma_size']))
     if display is not None:
         exclusions.append((display['base'], display['base'] + display['size']))
     if fpga is not None:
         exclusions.append((fpga['base'], fpga['base'] + fpga['size']))
+    if net is not None:
+        net_start = net['dma_start']
+        net_end = net_start + net['dma_size']
+        if launcher_network and any(net_start < end and begin < net_end for begin, end in exclusions):
+            raise ValueError('Ethernet DMA window overlaps a compiled launcher or firmware reservation')
+        exclusions.append((net_start, net_end))
+
+    if not sd_adma2:
+        return 0, 0
+    base, amount = SD_DMA_BASE, SD_DMA_BYTES
+    if (base < 0x80000000 or amount < (256 << 10) or base % (2 << 20) or amount % (2 << 20) or
+            base + amount > 0xc0000000 or base >> 30 != start >> 30):
+        raise ValueError('SD ADMA2 DMA window must be 2 MiB aligned inside the Go L1 section')
+    # The SD ADMA2 profile excludes the entire interval up to configuration DMA.
+    exclusions.append((0x94010000, 0x94800000))
     if any(base < end and begin < base + amount for begin, end in exclusions):
         raise ValueError('SD ADMA2 DMA window overlaps Go RAM, firmware, or device arena')
     return base, amount
@@ -779,23 +788,26 @@ def build(args):
         args.program, selected_programs, tenfoot_serial,
         getattr(args, 'watchdog_timeout', 0), getattr(args, 'watchdog_clock_hz', 0),
     )
+    paired_mac = launcher_ethernet.selection(args, raw, (APP.parent/'nano/sd-profile.json').read_bytes())
+    if paired_mac:
+        net = launcher_ethernet.board_network()
     hdmi_bus, hdmi_clock_hz, hdmi_addr, hdmi_audio = hdmi_option(
         args.program, profile, selected_programs, tenfoot_serial,
         getattr(args, 'hdmi_bus', None), getattr(args, 'hdmi_clock_hz', 0),
         getattr(args, 'hdmi_addr', ''), getattr(args, 'hdmi_audio', False),
     )
     network_dhcp, network_dhcp_hostname, network_sntp_server, network_sntp_port, network_allow_100m, network_recover_link_flap = network_runtime_options(
-        args.program, profile, selected_programs, tenfoot_serial,
+        args.program, dict(profile, network=net), selected_programs, tenfoot_serial,
         getattr(args, 'network_dhcp', False), getattr(args, 'network_dhcp_hostname', ''),
         getattr(args, 'network_sntp_server', ''), getattr(args, 'network_sntp_port', 0),
         getattr(args, 'network_allow_100m', False), getattr(args, 'network_recover_link_flap', False),
     )
-    agent_port, agent_target_id, agent_allow_unauthenticated, agent_mdns, agent_instance, agent_host, agent_ota = agent_runtime_options(
+    agent_port, agent_target_id, agent_allow_unauthenticated, agent_mdns, agent_instance, agent_host, agent_ota, agent_packages = agent_runtime_options(
         args.program, profile, selected_programs, tenfoot_serial, writable_storage_plan,
         getattr(args, 'agent_port', 0), getattr(args, 'agent_target_id', ''),
         getattr(args, 'agent_allow_unauthenticated', False), getattr(args, 'agent_mdns', False),
         getattr(args, 'agent_instance', ''), getattr(args, 'agent_host', ''),
-        getattr(args, 'agent_ota', False),
+        getattr(args, 'agent_ota', False), getattr(args, 'agent_packages', False),
     )
     configuration_retained=getattr(args,'retain_configuration',False)
     if type(configuration_retained) is not bool or (configuration_retained and not (selected_programs and tenfoot_serial)):
@@ -869,7 +881,7 @@ def build(args):
     tape_memory = hps.initial_tape.staging_layout(cpu_map, profile['reserved'],
         dict(base=0x96080000, bytes=16 << 20)) if args.initial_tape else None
     tape_memory_sha = hps.initial_tape.memory_digest(tape_memory) if tape_memory else None
-    sd_dma_base, sd_dma_bytes = sd_dma_layout(sd_adma2, start, size, profile, configuration_map, cpu_map, tape_memory, net, display, fpga)
+    sd_dma_base, sd_dma_bytes = device_dma_layout(sd_adma2, start, size, profile, configuration_map, cpu_map, tape_memory, net, display, fpga)
     initial_tape = hps.initial_tape.checked(dict(vars(args), hps_context=context,
         cpu_mapping=cpu_map,
         initial_tape_memory=tape_memory, initial_tape_memory_sha256=tape_memory_sha,
@@ -951,6 +963,14 @@ def build(args):
         companion_entries.append(stage_c64(hps.spectrum48, c64_proof, c64_archive, c64_rom, c64_disk,
                                            rom_host_go, output / 'c64', context, program_platform,
                                            configuration_map))
+    scope_marker=''
+    if getattr(args,'c64_network_scope',False):
+        if not paired_mac or not c64_proof:
+            raise ValueError('--c64-network-scope requires a fitted C64 in the paired launcher')
+        c64_record=json.loads((output/'c64/export/FES/C64.JSN').read_bytes())
+        identity=c64_scope.identity_from_proof(c64_proof,c64_record)
+        scope_marker=launcher_ethernet.c64_marker(identity)
+        paired_mac.update(c64_scope=identity,network_scope='published-menu-and-matched-c64')
     (output / "handoff.json").write_bytes(raw)
     if context is not None:(output/'hps-context.json').write_bytes(hps.encode(context))
     if io_map is not None:(output/'hps-io.json').write_bytes(hps.encode(io_map))
@@ -1002,6 +1022,11 @@ def build(args):
         stream.write('const (\nprofileReaderMemoryBase = '+str(cpu_map['reader_base'] if cpu_map else 0)+'\nprofileReaderMemoryArenaBytes = '+str(cpu_map['reader_bytes'] if cpu_map else 0)+'\n)\n')
         stream.write('const (\nprofileSDDMABase = '+str(sd_dma_base)+'\nprofileSDDMABytes = '+str(sd_dma_bytes)+'\n)\n')
     network_constants = {"profileNetworkEnabled": net is not None,
+                         "profileNetworkAdapter": paired_mac["adapter"] if paired_mac else "",
+                         "profileNetworkInMenuOnly": bool(paired_mac),
+                         "profileC64NetworkScope": scope_marker,
+                         "profileNetworkMACVersion": paired_mac["mac_version"] if paired_mac else 0,
+                         "profileNetworkPoolBytes": paired_mac["dma_bytes"] if paired_mac else (net["dma_size"] if net else 0),
                          "profileNetworkBase": 0x10810000 + (net["mac_index"] * 0x10000) if net else 0,
                          "profileNetworkPHY": net["phy_address"] if net else 0,
                          "profileNetworkPHYID": net["phy_id"] if net else 0,
@@ -1040,6 +1065,18 @@ def build(args):
                GOTOOLCHAIN="local", GOENV="off", GOWORK="off", GOPROXY="off", GOSUMDB="off",
                GOMODCACHE=str(args.module_cache.resolve()), GOCACHE=str(ROOT / "out/embedded-base-tools/tamago/cache"))
     compiler = args.compiler.resolve()
+    # IRQ relay may wake a sleeping goroutine after its timer left the heap.
+    # Bound the pinned runtime's reverse scan by the backing slice base.
+    goroot = Path(subprocess.check_output([str(compiler), "env", "GOROOT"], env=env, text=True).strip())
+    timer_source = goroot / "src/runtime/sys_tamago_arm64.s"
+    timer_bytes = timer_source.read_bytes()
+    if hashlib.sha256(timer_bytes).hexdigest() != "af9b4bd13957be13af569cb72cd31f2ce55c1e3c10d304b49169c2bb3eaccace":
+        raise ValueError("review ARM64 timer lookup against the selected TamaGo runtime")
+    timer_overlay = output / "sys_tamago_arm64.s"
+    timer_overlay.write_bytes(timer_bytes.replace(
+        b"ADD\tR2, R0, R0\n\tB\tcheck\nprev:\n\tSUB\t$(timerWhen__size), R0\n\tCMP\t$0, R0\n\tBEQ\tfail",
+        b"ADD\tR2, R0, R0\n\tB\tcheck\nprev:\n\tCBZ\tR2, fail\n\tSUB\t$(timerWhen__size), R2\n\tSUB\t$(timerWhen__size), R0"))
+    replacements[str(timer_source)] = str(timer_overlay)
     cpu_feature_overlay = None
     feature_sources = {}
     if arm64_features:
@@ -1059,7 +1096,11 @@ def build(args):
     forbidden_files = {"virtio.go", "xhci_tamago.go", "xhci_tamago.s", "ramfb.go", "nic_tamago.go"}
     if any(forbidden_files.intersection(p.get("GoFiles", []) + p.get("SFiles", [])) for p in packages):
         raise ValueError("Nano selected a QEMU controller implementation")
-    files = {APP.parent / "experiment.py", APP / "go.mod", APP / "go.sum", APP / "build.py", APP / "run.py", APP / "toolchain.lock.toml", APP.parent/'nano/smmu-profile.json'}
+    files = {APP.parent / "experiment.py", APP / "go.mod", APP / "go.sum", APP / "build.py", APP / "run.py", APP / "run_args.py", APP / "toolchain.lock.toml", APP.parent/'nano/smmu-profile.json'}
+    files.add(Path(launcher_ethernet.__file__))
+    if scope_marker:files.add(Path(c64_scope.__file__))
+    if paired_mac:
+        files.add(generated)
     if arm64_features:
         files.update({APP/'cpu_features.py', overlay})
         files.update(p for p in feature_sources if p.is_relative_to(ROOT))
@@ -1135,6 +1176,8 @@ def build(args):
             link_flags += f' -X main.expectedAgentHost={agent_host}'
         if agent_ota:
             link_flags += ' -X main.expectedAgentOTA=1'
+        if agent_packages:
+            link_flags += ' -X main.expectedAgentPackages=1'
     if initial_tape:link_flags+=' -X main.expectedInitialTape=1'
     if computer_map is not None:link_flags+=' -X main.expectedComputerMap='+base64.b64encode(hps.encode(computer_map)).decode()
     if context is not None and context['programming_profile']==hps.COMPUTER_PROFILE:link_flags+=' -X main.expectedNativeComputer=1'
@@ -1228,11 +1271,12 @@ def build(args):
             raise ValueError('selected agentapi mDNS instance was not linked')
         if agent_host and agent_host.encode() not in data:
             raise ValueError('selected agentapi mDNS host was not linked')
-        if (agent_allow_unauthenticated or agent_mdns or agent_ota) and b'1' not in data:
-            raise ValueError('selected agentapi mDNS/OTA/auth setting was not linked')
+        if (agent_allow_unauthenticated or agent_mdns or agent_ota or agent_packages) and b'1' not in data:
+            raise ValueError('selected agentapi mDNS/OTA/packages/auth setting was not linked')
     if writable_storage_plan is not None and (writable_storage_option(args.program,args.writable_storage_plan,profile,args.selected_programs,args.tenfoot_serial)!=writable_storage_plan or writable_storage_encoded.encode() not in data):
         raise ValueError('writable storage plan changed or was not linked')
-    report = {"status": "cross-built", "board": "de25-nano", "program": args.program,
+    report = {**({"launcher_ethernet": paired_mac} if paired_mac else {}),
+              "status": "cross-built", "board": "de25-nano", "program": args.program,
               "sd_write_plan":sd_write_plan,"sd_write_plan_sha256":hashlib.sha256(base64.b64decode(sd_write_encoded)).hexdigest() if sd_write_encoded else None,
               "sd_transfer_clock_hz":sd_transfer_clock,
               "sd_bus_width":sd_bus_width,
@@ -1248,6 +1292,7 @@ def build(args):
               "agent_port":agent_port,"agent_target_id":agent_target_id,
               "agent_allow_unauthenticated":agent_allow_unauthenticated,"agent_mdns":agent_mdns,
               "agent_instance":agent_instance,"agent_host":agent_host,"agent_ota":agent_ota,
+              "agent_packages":agent_packages,
               "writable_storage_plan":writable_storage_plan,
               "sd_scratch_inspect":sd_scratch_inspect,
               "arm64_features":arm64_features,"cpu_feature_overlay":cpu_feature_overlay,
@@ -1284,9 +1329,10 @@ def build(args):
               "classification": "host-only cross-build; not boot or hardware acceptance",
               "firmware_profile_sha256": hashlib.sha256(raw).hexdigest(), "source_sha256": sources,
               "generated_profile_sha256": sha(generated), "generated_serial_profile_sha256": sha(serial_generated), "environment": {k: env[k] for k in ("GOOS", "GOARCH", "GOOSPKG", "GOTOOLCHAIN", "GOMODCACHE", "GOCACHE")},
-              "compiler_sha256": sha(compiler), "elf_sha256": sha(elf), "command": command,
+              "timer_runtime_overlay_sha256": sha(timer_overlay), "compiler_sha256": sha(compiler), "elf_sha256": sha(elf), "command": command,
               "imports": [p["ImportPath"] for p in packages],
               "limitations": ["firmware must supply SD/USB PHY and input clocks plus verified resource reservations",
                               "native installer writes only on the trusted card/partition; hardware installation and power-loss acceptance pending" if writable_storage_plan else ("FAT create/update only with explicit card/file plan; no appliance install or power-loss qualification" if args.program=='sdfile' else "SD scratch writes only with the explicit card plan; no FAT or appliance write qualification") if sd_write_plan else "SD cold card initialization, read-only PIO; SoC PHY setup remains firmware-owned", "USB direct low/full-speed boot keyboard only; Ethernet XGMAC 2.10 static IPv4/1000-full prototype; display is boot-firmware scanout only, no drain or FPGA replacement; physical activation unavailable", "SDM probe is read-only TF-A mailbox v1; no programming, live package identity or containment; SMC bounded return is a firmware obligation"]}
+    launcher_ethernet.checked(report, data)
     (output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"Cross-built {elf}; hardware not executed")

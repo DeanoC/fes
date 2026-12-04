@@ -77,9 +77,13 @@ func TestEmbeddedExamplesLoadAndDraw(t *testing.T) {
 		"example.core":              true,
 		"example.hardware":          true,
 		"example.coleco-arcade":     true,
+		"example.catalog":           true,
+		"example.console":           true,
+		"example.arcade":            true,
 		"example.welcome":           true,
 		"example.setup-ready":       true,
 		"example.setup-controllers": true,
+		"example.setup-folders":     true,
 	}
 	if len(packs) != len(want) {
 		t.Fatalf("got %d built-in rooms, want %d", len(packs), len(want))

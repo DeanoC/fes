@@ -466,11 +466,13 @@ edit_copy:
         ld a,(hl)
         inc hl
         dec bc
+        cp C_NL                 ; (machine code in a REM): the edit line has
+        jr z,.q                 ; one NEWLINE, its end, where the workspace starts
         cp C_NUMBER
         jr nz,.app
         call skip_num
         jr nc,.t
-        ld a,C_QUERY            ; a stray marker: "?", as the tokenizer makes it
+.q:     ld a,C_QUERY            ; a stray marker: "?", as the tokenizer makes it
 .app:   push hl
         push bc
         call edit_append

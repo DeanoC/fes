@@ -326,8 +326,9 @@ break_1:
         ret
 
 ; DECODE: BC = KEYBOARD result. Returns HL -> the key's character in
-; key_plain or key_shift; carry set if exactly one key (and perhaps SHIFT)
-; is down. Two rows or two columns down: carry clear.
+; key_plain or key_shift, and A = HL - $007D as the ZX81's DECODE does
+; (programs test that index); carry set if exactly one key (and perhaps
+; SHIFT) is down. Two rows or two columns down: carry clear.
 decode: ld a,c
         cpl
         ld e,a
@@ -373,6 +374,8 @@ decode: ld a,c
         jr nz,.plain
         ld l,key_shift & 0xff   ; same page
 .plain: add hl,de
+        ld a,l
+        sub 0x7d
         scf                     ; a key was decoded successfully
         ret
 

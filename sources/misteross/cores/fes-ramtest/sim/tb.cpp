@@ -17,25 +17,11 @@ static void require(bool ok, const char* message) {
 }
 
 static void tick(Vbench& top) {
-#ifdef RAM_CAS3_CAPTURE
-    for (unsigned phase = 0; phase < 80; ++phase) {
-        top.FPGA_CLK1_50 = phase < 40;
-        top.CAS3_FORWARD = ((phase + 70) % 80) < 40;
-        top.CAS3_HANDOFF = ((phase + 5) % 80) < 40;
-        top.eval();
-    }
-#else
+    // One memory-clock period. The capture clock is its inverse (board_models.v).
     top.FPGA_CLK1_50 = 1;
-    top.eval();
-    top.CAP_CLK = 0;
     top.eval();
     top.FPGA_CLK1_50 = 0;
     top.eval();
-    // The 130 MHz OSS capture edge follows the memory falling edge; the
-    // retiming register must see the old sample on that falling edge.
-    top.CAP_CLK = 1;
-    top.eval();
-#endif
     require(!top.ddr_violation, "HPS DDR model saw a protocol or address violation");
 }
 
@@ -217,7 +203,6 @@ static void negative_ddr_latency_cases() {
         for (bool scan_fault : {true, false}) {
             Vbench top;
             top.FPGA_CLK1_50 = 0;
-            top.CAP_CLK = 0;
             top.mask_fault = 0;
             top.peek_slot = 0;
             top.ddr_fault = scan_fault ? (1u << port) : 0;
@@ -266,7 +251,6 @@ static void ddr_latency_stop_cases() {
         for (bool corrupt : {true, false}) {
             Vbench top;
             top.FPGA_CLK1_50 = 0;
-            top.CAP_CLK = 0;
             top.mask_fault = 0;
             top.peek_slot = 0;
             top.ddr_fault = 0;
@@ -310,7 +294,6 @@ static void ddr_latency_stop_cases() {
 int main() {
     Vbench top;
     top.FPGA_CLK1_50 = 0;
-    top.CAP_CLK = 0;
     top.peek_slot = 0;
     top.mask_fault = 0;
     top.ddr_fault = 0;
@@ -334,12 +317,14 @@ int main() {
     if (!both) {
         const uint32_t expected = byte_field(top, 16, 16);
         const uint32_t actual = byte_field(top, 0, 16);
-        if (top.bench->dut->byte_fail && !byte_field(top, 103, 1) &&
-            expected == 0xa55a && actual != expected)
-            std::cerr << "RAMTEST_BYTE_PREFLIGHT_READ_MISMATCH\n";
+        if (top.bench->dut->byte_fail && !byte_field(top, 103, 1) && actual != expected)
+            std::cerr << "RAMTEST_BYTE_PREFLIGHT_READ_MISMATCH addr=" << std::hex
+                      << byte_field(top, 53, 26) << " step=" << byte_field(top, 50, 3)
+                      << " expected=" << expected << " got=" << actual << std::dec << '\n';
         report(top);
     }
     require(both, "memory scan did not pass");
+    require(top.sdram_violations == 0, "the SDRAM chip model saw a timing or protocol violation");
     require(byte_field(top, 95, 8) == 128 && byte_field(top, 79, 16) == 512,
             "byte test did not complete both orders and every readback");
     require(top.byte_coverage == 0xfff, "byte test omitted a bank, row or column");
@@ -423,6 +408,7 @@ int main() {
         stopped = dut->sdram_stopped && dut->ddr0_stopped && dut->ddr1_stopped && dut->ddr2_stopped;
     }
     require(stopped, "button did not stop the scan");
+    require(top.sdram_violations == 0, "the SDRAM chip model saw a timing or protocol violation");
     std::cout << "PASS: SDRAM and three HPS DDR port scans, signatures, latency windows, holds, status text, button stop\n";
     negative_byte_cases();
     // The runner selects the shipped OSS-100 configuration for the DDR

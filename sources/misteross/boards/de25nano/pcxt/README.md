@@ -99,7 +99,11 @@ passes every reported timing check: 0.347 ns of setup and 0.550 ns of hold at
 the consumed edge. It also passes the input and audio reviews and Design
 Assistant with only the reviewed rules. Hardware acceptance follows that
 package's exact bytes, because the fitter does not repeat this design's RBF
-(#2182). The remaining tier 1 work is on DeanoC/fes#2068 and #2042: the board
-SDRAM at 100 MHz under sustained load (and the mobile SDRAM's extended mode
-register, which the DE10 controller does not program), the game corpus, and
-bundled GLaBIOS/font firmware.
+(#2182). The package sealed at `3f0965af` is kit-accepted on Kit D25
+([record](../../../../../docs/validation/2026-11-30-de25-pcxt-closure/summary.md)):
+conformance, the DE10 qualification corpus with speed and pitch against MAME,
+and a 40-minute `FESMEM` memory test through this SDRAM at 100 MHz with no
+errors. Still open: power loss and cold power cycle, memory-bound speed
+against DE10 (the kit runs `FESMEM` 1.68 times slower than MAME), the mobile
+SDRAM's extended mode register (which the DE10 controller does not program),
+and bundled GLaBIOS/font firmware.

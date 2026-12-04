@@ -96,7 +96,7 @@ registered VDP source at its fractional raster cadence. Its optional
 `FES_COLECO_NATIVE_VIDEO_PART_DEV` to seal the source adapter, clock crossing and
 vacant physical socket. The shell needs one native video part to produce HDMI.
 `make sim-fes-native-socket` tests Direct and Scanlines through that socket.
-See [the architecture](architecture.md#video-parts) for that boundary and the
+See [the architecture](architecture/identity-and-lanes.md#video-parts) for that boundary and the
 new native contract. `make synth-fes-native-video CACHE_ROOT=/absolute/cache`
 checks Direct and Scanlines RAM mapping with the locked compiler and writes
 diagnostics beneath `build/synth/fes-native-video/`; it accepts working-tree
@@ -128,7 +128,7 @@ both raster and native parts use `build_video_part.py`. The standalone
 `make build-fes-coleco` default still
 builds the CPU-only socket.
 The [fabric contract](../../mister-packages/docs/video-parts.md) describes
-the public RTL ports; [the architecture](architecture.md#video-parts)
+the public RTL ports; [the architecture](architecture/identity-and-lanes.md#video-parts)
 describes physical containment and composition.
 
 From a clean committed `sources/misteross` tree:
@@ -434,3 +434,13 @@ Compiler source-read auditing retains bounded traces: 128 MiB per process and
 RAM-heavy Atari ST synthesis and its ABC partitions. Overflow cancels the
 private compiler process group; excluded-source and completion checks remain
 required before package qualification.
+
+The experimental DE10 Sega CD profile wraps the pinned upstream Mega-CD RBF
+in a format-2 package with `scripts/package_mister_megacd.py`. The recipe
+verifies the published bytes and records upstream provenance without
+building or repacking the RBF itself.
+
+The experimental DE10 Game Boy Advance profile wraps
+`GBA_20260530.rbf` with `scripts/package_mister_gba.py` without modifying
+the upstream payload. The original 32 KiB diagnostic source is
+`tests/fixtures/gba/diagnostic.S`. It targets the built-in homebrew BIOS.

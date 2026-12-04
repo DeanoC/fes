@@ -57,7 +57,12 @@ WINDOW = True
 # stage 1; pc386-clocks.sdc names the launch into each stage 0.
 ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "system|" + name) for name in (
     "machine_presenter_sequence_sync[*]", "machine_presenter_request_sync[*]",
-    "machine_presenter_loaded_sync[*]", "machine_pixel_reset_sync[*]"))
+    "machine_presenter_loaded_sync[*]", "machine_pixel_reset_sync[*]")) + (
+    # q16 samples the queue mode on a BIU reset, which also clears other
+    # state. Implement q16's hold in its data path, not a physical enable
+    # on the same reset net. This changes mapping, not the RTL or checks.
+    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "system|cpu_q16"),
+)
 # Qsys writes this peripheral subsystem for the component. Reviewed against the
 # Spectrum's (a08edf0b...): no SDRAM conduit; the window's master, control
 # slave and bridge (fes_win_cdc) added; one more reset controller, which
@@ -70,8 +75,7 @@ ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "s
 # the parent is this file with only that interconnect's module name changed.
 LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "pc386-clocks.sdc", "fes_de25_pc386_standard.v",
                "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v", "fes_de25_hps_window_control.v",
-               "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v", "generated/fes_de25_hps_window.vh",
-               "pc386_dma2_registers.sv")
+               "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v", "generated/fes_de25_hps_window.vh")
 REVIEW_FILES = ("retimed_tension.py", "retimed_tension.tcl", "retimed_structure.tcl")
 SHARED_FILES = ("fes_computer_mailbox.v",)
 
@@ -155,7 +159,8 @@ def model_clock(model=None):
             # machine clock, (VCO / 255 / 256) / (VCO / C0).
             "audio": Fraction(c0, CLOCKS.AUDIO_C * 256)}
 
-DX_FILES = ("derive.py", "fes_i486dx_l1i.sv")
+DX_READ_CACHE = "fes_i486dx_read_cache.sv"
+DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", DX_READ_CACHE)
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "spectrum/derive.py", BOARD + "zx81-hps/fes_de25_computer.v",
@@ -233,7 +238,8 @@ def record_parameters(root, model=None):
     derive = load(root / DERIVE.removeprefix(MISTEROSS), "de25_pc386_record_derive")
     parameters["loaded_rearm_cycles"] = derive.LOADED_REARM_CYCLES
     if model == DX_MODEL:
-        parameters.update(cpu=dx.TOP, x87_present=True)
+        selected_dx = load(root / dx.BOARD / "derive.py", "de25_pc386_record_i486dx")
+        parameters.update(cpu=selected_dx.TOP, x87_present=True, x87_queue_depth=selected_dx.QUEUE_DEPTH)
     return parameters
 
 
@@ -265,7 +271,7 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
         for name, data in derived_files.items():
             (work / name).write_bytes(data)
             swap["cores/fes-pc386/rtl/" + name] = str(work / name)
-        # A derived file that is not a DE10 source (pc386_dma2_registers.sv) is added to them.
+        # A derived file that is not a DE10 source (the 486DX's read cache) is added to them.
         added = tuple(str(work / name) for name in derived_files
                       if "cores/fes-pc386/rtl/" + name not in sealer.MACHINE_SOURCES)
         if cpu is not None:
@@ -300,9 +306,7 @@ def elaboration(sources, model=None):
     derived = {}
     machine, derived["pc386_machine.sv"] = derive.retarget_machine(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"])
     system, derived["pc386_system.sv"] = derive.retarget_system(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
-    at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
-    files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
-             "pc386_dma2_registers.sv": sources[BOARD + "pc386/pc386_dma2_registers.sv"]}
+    files = {"pc386_machine.sv": machine, "pc386_system.sv": system}
     cpu = None
     if model == DX_MODEL:
         i486dx = board.module(sources, BOARD + "pc386/i486dx/derive.py", "pc386_selected_i486dx")
@@ -312,6 +316,7 @@ def elaboration(sources, model=None):
             if MISTEROSS + fork not in sources:
                 raise ValueError("an i486DX fork is not a captured source: " + fork)
         files["pc386_system.sv"], derived["pc386_system_486dx_cpu"] = derive.retarget_system_cpu(system)
+        files[DX_READ_CACHE] = sources[BOARD + "pc386/i486dx/" + DX_READ_CACHE]
         cpu, derived[i486dx.CPU_FILE] = i486dx.derive_cpu(sources[MISTEROSS + i486dx.CPU_UPSTREAM])
     presenter = Path(derive.PRESENTER_UPSTREAM).name
     files[presenter], derived[presenter] = derive.retarget_presenter_loaded(

@@ -7,7 +7,10 @@ check recognises the screen a core shows after reset by its layout, not by a
 stored image or OCR, so it holds for any position or scale of the machine's
 picture:
 
-- `fes.zx81`: white paper, empty but for the inverse K cursor at the bottom left.
+- `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`: white paper, empty but
+  for the inverse K cursor at the bottom left. The DE25 Timex packages run the
+  open ZX81 ROM, and the open ZX80 ROM keeps the original's edit-line place,
+  so on J8G the ZX80 frame matches the ZX81's.
 - `fes.spectrum`: 48K grey paper with only the copyright line at the bottom.
 - `fes.spectrum128`: the 128K menu, a cyan highlight bar under the rainbow title.
 - `fes.c64`: the READY screen, a dark blue field in a light blue border with
@@ -18,8 +21,8 @@ picture:
 - `fes.ramtest`: the board SDRAM PASS markers. The runner also checks the
   RUNNING-to-PASS sequence against the active session.
 
-Cores without a check (Spectrum +2A/+3, Pentagon, pc386 and the ZX81 family's
-other models) exit 3 and add no check. OCR cannot read the Atari ST desktop:
+Cores without a check (Spectrum +2A/+3, Pentagon and pc386) exit 3 and add
+no check. OCR cannot read the Atari ST desktop:
 its menu text is large and pixelated and the desktop is a dithered fill.
 
 The Atari ST check recognises a GEM desktop by its layout, not by a stored
@@ -429,6 +432,9 @@ CHECKS = {
     "fes.atari-st": gem_desktop,
     "fes.ramtest": ramtest_screen,
     "fes.zx81": zx81_k_cursor,
+    "fes.zx80": zx81_k_cursor,
+    "fes.ts1000": zx81_k_cursor,
+    "fes.ts1500": zx81_k_cursor,
     "fes.spectrum": spectrum_48k,
     "fes.spectrum128": spectrum_128k_menu,
     "fes.c64": c64_basic_ready,

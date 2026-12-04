@@ -69,6 +69,39 @@ class HpsZX81BuildTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "reachable firmware window"):
                 B.prepare_standard_component(self.root / "wrong-window")
 
+    def test_zx80_component_links_the_4k_open_rom(self):
+        output = B.prepare_standard_component(self.root / "component", model="zx80")
+        audit = B.load(B.HERE.parent / "link-proof/zx81-ram/audit.py", "standard_firmware_audit")
+        rom = (output.parent / "firmware/assembled/zx80-openrom.bin").read_bytes()
+        self.assertEqual(len(rom), 4096)
+        linked = audit.mif_bytes((output / "zx8x.mif").read_text())
+        self.assertEqual(linked[:4096], rom)
+        self.assertEqual(set(linked[4096:]), {0xff})
+        self.assertEqual(json.loads((output.parent / "component-inputs.json").read_text())["model"], "zx80")
+        with self.assertRaisesRegex(ValueError, "unknown standard ZX81-family model"):
+            B.prepare_standard_component(self.root / "other", model="zx82")
+
+    def test_model_selection_refuses_before_preparation(self):
+        with self.assertRaisesRegex(ValueError, "unknown standard ZX81-family model"):
+            B.prepare_standard_board(None, self.root / "output", model="zx82")
+        with self.assertRaisesRegex(ValueError, "ZX81 only"):
+            B.prepare_standard_board(None, self.root / "output", expansion_socket=True, model="ts1000")
+        self.assertFalse((self.root / "output").exists())
+
+    def test_standard_admission_requires_the_recipe_model_define(self):
+        directory = self.root / "combined/hps"
+        (directory / "project").mkdir(parents=True)
+        macro = "set_global_assignment -name VERILOG_MACRO {}=1\n"
+        for model, qsf in (("zx80", ""), ("zx81", macro.format("ZX81_MODEL_ZX80")),
+                           ("ts1000", macro.format("ZX81_MODEL_TS1500")),
+                           ("ts1500", macro.format("ZX81_MODEL_TS1500") * 2), ("zx82", "")):
+            with self.subTest(model=model):
+                (directory / "inputs.json").write_text(json.dumps(
+                    {"standard_zx81": {"expansion_socket": False, "model": model}}))
+                (directory / "project/golden_top.qsf").write_text(qsf)
+                with self.assertRaisesRegex(ValueError, "model selection differs"):
+                    B.verify_standard_board(self.root, None, None, None)
+
     def test_capture_selects_only_the_owned_board_renderer(self):
         sources = B.capture()
         self.assertIn(B.BOARD + "zx81-hps/video.v", sources)

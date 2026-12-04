@@ -1172,8 +1172,7 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
  using namespace mister;using namespace mister::native;
  ContainedCoreDriver shared,contained,bram;
  CoreDriverRegistry registry(&shared,contained,&bram,NativePlatform::de25_nano);
- auto spectrum128=mister_test::De25SpectrumDescriptor(32768);
- spectrum128.core.id="fes.spectrum128";
+ auto spectrum128=mister_test::De25SpectrumDescriptor(32768,"fes.spectrum128");
  const CoreDescriptor machines[]={mister_test::De25SpectrumDescriptor(16384),
   mister_test::De25SpectrumDescriptor(32768),spectrum128,
   mister_test::De25SpectrumDiskDescriptor("fes.spectrum-plus3",65536),
@@ -1183,7 +1182,10 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   const bool st=d.core.id=="fes.atari-st", pcxt=d.core.id=="fes.pcxt-dos";
   const bool disk=d.core.id=="fes.spectrum-plus3"||d.core.id=="fes.pentagon";
   const bool c64=d.core.id=="fes.c64";
-  assert(d.interfaces.size()==(st||pcxt?12u:disk?11u:9u));
+  const bool spectrum=d.core.id.rfind("fes.spectrum",0)==0||d.core.id=="fes.pentagon";
+  const bool plus3=d.core.id=="fes.spectrum-plus3", paged=spectrum&&d.core.id!="fes.spectrum";
+  const unsigned snapshots=spectrum?1u+paged+plus3:0u;
+  assert(d.interfaces.size()==(st||pcxt?12u:disk?11u:9u)+snapshots);
   assert(CheckDe25StandardComputerContract(d).ok());
   assert(CheckCoreCompatibility(d,NativePlatform::de25_nano).ok());
   // Neither machine exists for the Cyclone V runtime under this target.
@@ -1191,7 +1193,7 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   ProgrammingProfile profile;CoreDriver* driver=nullptr;
   assert(registry.Resolve(d,&profile,&driver).ok()&&
    profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
-  for(unsigned failure=0;failure<19;++failure) {
+  for(unsigned failure=0;failure<21;++failure) {
    auto bad=d;
    if(failure==0)bad.interfaces.pop_back();                       // no firmware interface
    if(failure==1)bad.interfaces.back().required=false;
@@ -1231,6 +1233,16 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
      bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-plus3",1,0,false});
     }
    }
+   // The snapshot formats stay optional and belong to their models: the
+   // first follows the cassette, and only the +3 restores +2A/+3 snapshots.
+   if(failure==19) {
+    if(spectrum)bad.interfaces[8].required=true;
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot",1,0,false});
+   }
+   if(failure==20) {
+    if(plus3)bad.interfaces.erase(bad.interfaces.begin()+10);
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot-plus3",1,0,false});
+   }
    const Error error=CheckCoreCompatibility(bad,NativePlatform::de25_nano);
    if(error.ok())fprintf(stderr,"%s failure %u admitted\n",d.core.id.c_str(),failure);
    assert(!error.ok()&&!CheckDe25StandardComputerContract(bad).ok());
@@ -1243,6 +1255,26 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
  assert(!CheckCoreCompatibility(with_upload,NativePlatform::de25_nano).ok());
  auto format3=zx81;format3.format=3;format3.rom=with_upload.rom;
  assert(!CheckCoreCompatibility(format3,NativePlatform::de25_nano).ok());
+ // Its models share the shell and cassette; only the ZX81 has the static bus,
+ // and the ZX80 has no tape write.
+ for(const char* id:{"fes.zx80","fes.ts1000","fes.ts1500"}) {
+  const bool zx80=std::string(id)=="fes.zx80";
+  auto model=mister_test::De25StandardDescriptor(id);
+  assert(model.interfaces.size()==(zx80?8u:9u));
+  assert(CheckDe25StandardComputerContract(model).ok());
+  assert(CheckCoreCompatibility(model,NativePlatform::de25_nano).ok());
+  ProgrammingProfile profile;CoreDriver* driver=nullptr;
+  assert(registry.Resolve(model,&profile,&driver).ok()&&
+   profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
+  auto other=mister_test::De25StandardDescriptor(zx80?"fes.zx81":"fes.zx80");other.core.id=id;
+  assert(!CheckDe25StandardComputerContract(other).ok());
+  auto upload=model;mister_test::De25FirmwareRequirement(&upload,zx80?4096:8192);
+  assert(!CheckDe25StandardComputerContract(upload).ok());
+  auto static_model=model;static_model.format=5;
+  static_model.target.programming_profile="de25-linux-static-computer-v1";
+  static_model.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
+  assert(!CheckDe25StandardComputerContract(static_model).ok());
+ }
 }
 
 std::string MapDigest(const std::string& bytes)

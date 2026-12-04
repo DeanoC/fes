@@ -388,3 +388,55 @@ The initial and reviewed host binaries in the evidence directory were superseded
 by `fogcast-api-final`; `host-final.json` identifies the tested source snapshot.
 The previous installed executable is preserved as
 `out/kit-lease-diagnostic/previous-installed-fogcast-api`.
+
+## Baseline promoter source and adoption
+
+The Powerboat timers run `~/lander-hilq/baseline-auto.py`. Its tracked source is
+[`scripts/hil/baseline-auto.py`](../scripts/hil/baseline-auto.py); the service
+continues to import the existing `baseline` and `hil_paths` modules from
+`~/lander-hilq`. Merging the source does not install it or restart the service.
+The poller uses the published `current.json` host commit as the comparison
+boundary. Failed and interrupted heads remain latched, while a later head is
+compared against the complete unpromoted range even when an older cursor was
+advanced by a failed run.
+
+After the source has merged and its exact bytes have been reviewed, an operator
+can adopt it using `scripts/hil/install-baseline-auto.py`. First check that the
+tracked worktree file equals the reviewed merged Git blob; check the current
+installed script and compare it with the version reviewed for replacement. At
+this change's preparation the installed script's SHA-256 was
+`383aa8df7207d6cc5df0ea6db4cefa7a4df54541b7dc989605f28e25b8a0df4b`.
+If it differs, inspect and reconcile the intervening change before proceeding;
+do not assume the installer should overwrite it.
+
+Use a coordinated exclusive operator window: prohibit new manual starts of the
+promoter, including direct Python invocations, until the cutover finishes.
+Check for already-running direct invocations (including processes started
+outside systemd) and wait for them to finish; never kill them. Wait for any
+already-running `lander-baseline-promote.service` invocation to finish on its
+own; do not stop or kill it. If another service trigger is configured, stop and
+review the cutover.
+
+Run the tracked single-shell wrapper, passing the full reviewed source and
+installed SHA-256 values in that order:
+
+```sh
+scripts/hil/adopt-baseline-auto.sh REVIEWED_SOURCE_SHA256 REVIEWED_INSTALLED_SHA256
+```
+
+The wrapper takes the Powerboat-local `~/fes-hil/hilq-state/baseline-auto-adopt.lock`
+for the whole cutover, records both timer states, stops only timers that were active,
+runs a dry-run and then applies the same hash-bound install, and restores each
+previously active timer on exit, interruption or termination. It reports a
+failure if restoration fails. A timer that was inactive stays inactive. If a
+service or timer is active, a job is pending, or a direct poller is found once
+the timers are stopped, the installer refuses immediately; it never waits for
+or stops an active promotion. The installer repeats those checks under the
+non-blocking operation lock immediately before atomic replacement, preserves a
+timestamped verified backup, and refuses changed source or installed hashes.
+The exclusive window remains necessary because it cannot prevent a manual
+start after the final check. Neither script changes `baseline-auto.json`, clears
+failure latches, or contacts a kit. Existing timer runs use the new script on
+their next invocation. Inspect the next timer's log and current
+baseline receipt; a successful installation is not itself a promotion or a kit
+smoke pass. Retain the backup and existing candidate logs for recovery.

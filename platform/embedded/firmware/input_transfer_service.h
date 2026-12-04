@@ -18,6 +18,10 @@ int fes_nano_sdm_transfer_begin(uint32_t,uint32_t,uint32_t);
 int fes_nano_sdm_transfer_accept(uint64_t,uint64_t);
 int fes_nano_sdm_transfer_before(uint32_t,uint32_t,uint32_t,uint32_t);
 int fes_nano_sdm_transfer_posted(int,uint32_t);
+#ifdef FES_NANO_TRNG_AFTER_MENU
+int fes_nano_sdm_entropy_begin(unsigned capacity);
+int fes_nano_sdm_entropy_finish(unsigned submitted);
+#endif
 int fes_nano_sdm_transfer_peek_header(uint32_t);
 /* A distinct synchronous CONFIG_STATUS transaction after native completion.
  * These entry points never reopen DATA, release storage or reset the transfer.
@@ -30,6 +34,11 @@ int fes_nano_sdm_transfer_control_begin(void);
 int fes_nano_sdm_transfer_control_finish(int status,unsigned words);
 /* Live immutable transfer state, no copied receipt or mutation. */
 int fes_nano_sdm_transfer_reader_ready(void);
+/* Optional strong supplier, called only in the selected translated MENU trial. */
+int fes_nano_mac_window_progress(void);
+int fes_nano_menu_mac_admit(void);
+int fes_nano_c64_mac_reserved(void);
+int fes_nano_c64_mac_scope(uint64_t,uint64_t,uint64_t);
 /* Consume the actual completed source once, under the owned call lock.
  * The strong supplier must prove retained translation and real session/device
  * return. A diagnostic copy cannot release source or reopen DATA. */
