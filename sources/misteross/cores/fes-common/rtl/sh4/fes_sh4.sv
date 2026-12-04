@@ -151,7 +151,11 @@ module fes_sh4 #(
     logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
     logic [1:0] pc_relative_lane;
     logic [4:0] pc_p4_low_page;
-    logic [5:0] unused_pc_p4_lane;
+    logic [1:0] unused_pc_p4_lane_high;
+    logic [2:0] unused_pc_p4_lane_low;
+    logic pc_operand_bit3, pc_operand_page_carry;
+    logic [7:0] pc_operand_page_next;
+    logic [3:0] effective_array;
     logic [21:0] pc_p4_high;
     logic [1:0] pc_p4_page;
     logic [2:0] align_mask, align_base;
@@ -661,7 +665,8 @@ module fes_sh4 #(
     // PC-relative forms have at most ten displacement bits. Compare the
     // high part with both page prefixes in parallel with that short sum.
     // The full PC-relative address still uses its original adder.
-    assign {pc_p4_low_page, unused_pc_p4_lane} = {1'b0, pc_plus_four[9:2], pc_relative_lane} + {1'b0, direct_offset[9:0]};
+    assign {pc_p4_low_page, unused_pc_p4_lane_high, pc_operand_bit3, unused_pc_p4_lane_low} =
+        {1'b0, pc_plus_four[9:2], pc_relative_lane} + {1'b0, direct_offset[9:0]};
     assign pc_p4_high = pc_plus_four[31:10];
     assign pc_p4_page = {
         pc_p4_low_page[3:0] == CCN_PAGE[3:0] &&
@@ -1330,6 +1335,17 @@ module fes_sh4 #(
         return {is_cache, is_cache && !page[2], is_cache && !page[0] && associative_selector, is_mmu};
     endfunction
 
+    // Prepare page classes before selecting the upper address byte. A
+    // PC-relative displacement carries beyond bit 23 only when the ten
+    // low bits carry and the unchanged middle bits are all ones.
+    assign pc_operand_page_carry = pc_p4_low_page[4] && (&pc_plus_four[23:10]);
+    assign pc_operand_page_next = pc_plus_four[31:24] + 8'd1;
+    assign effective_array = pc_relative ?
+        (pc_operand_page_carry ? classify_operand_array(pc_operand_page_next, pc_operand_bit3) :
+                                 classify_operand_array(pc_plus_four[31:24], pc_operand_bit3)) :
+        (operand_low[24] ? classify_operand_array(operand_high_carry, operand_low[3]) :
+                           classify_operand_array(operand_high, operand_low[3]));
+
     assign cache_data_array = data_addr[24];
     assign cache_assoc = cache_assoc_addr && data_store;
     assign ic_array_active = ic_array && (in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_TLB_WAIT) || in_stage(stage, DATA_REQ) || in_stage(stage, DATA_WAIT));
@@ -1607,8 +1623,7 @@ module fes_sh4 #(
             {ccn_register_page, ubc_register_page} <= effective_p4_page;
             // Sample the array selects alongside the address. Ranges do
             // not wait on the wide data-address update and decode path.
-            {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
-                classify_operand_array(effective_addr[31:24], effective_addr[3]);
+            {cache_array, ic_array, cache_assoc_addr, mmu_array} <= effective_array;
             data_index <= effective_addr[13:2];
             data_va25 <= effective_addr[25];
         end else if (mac_addr_capture) begin
