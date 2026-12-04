@@ -47,14 +47,22 @@ module fes_sh4_fsca (
     assign done = state == DONE;
 
     always_ff @(posedge clk) begin
+        if (state == FOLD)
+            pos <= phase[14] ? 15'd16384 - {1'b0, phase[13:0]} : {1'b0, phase[13:0]};
         if (state == LOOKUP)
             coefficient <= coefficients[pos[13:4]];
-        // PRODUCT refreshes both scratch words before INTERPOLATE.
-        // Reset still cancels the consumers through the state machine.
-        if (state == PRODUCT) begin
-            interpolation <= slope * pos[3:0];
-            curvature_product <= curve_amplitude * curve_factor;
-        end
+        // The coefficient and folded angle hold through CORRECT. Both
+        // product stages can run without enables: PRODUCT_INPUT still
+        // provides the new operands and PRODUCT still supplies the result
+        // before any consumer. Only the sequencer may publish that result.
+        slope <= coefficient[16:0];
+        curve_amplitude <= coefficient[42:35];
+        curve_factor <= CURVE[pos[3:0]];
+        interpolation <= slope * pos[3:0];
+        curvature_product <= curve_amplitude * curve_factor;
+    end
+
+    always_ff @(posedge clk) begin
         if (reset)
             state <= IDLE;
         else case (state)
@@ -65,16 +73,10 @@ module fes_sh4_fsca (
             end
             FOLD: begin
                 negative <= phase[15];
-                pos <= phase[14] ? 15'd16384 - {1'b0, phase[13:0]} : {1'b0, phase[13:0]};
                 state <= LOOKUP;
             end
             LOOKUP: state <= PRODUCT_INPUT;
-            PRODUCT_INPUT: begin
-                slope <= coefficient[16:0];
-                curve_amplitude <= coefficient[42:35];
-                curve_factor <= CURVE[pos[3:0]];
-                state <= PRODUCT;
-            end
+            PRODUCT_INPUT: state <= PRODUCT;
             PRODUCT: state <= INTERPOLATE;
             INTERPOLATE: begin
                 significand <= pos[14] ? 27'h400_0000 :
