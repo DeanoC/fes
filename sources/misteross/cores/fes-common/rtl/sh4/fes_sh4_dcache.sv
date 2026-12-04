@@ -18,7 +18,7 @@ module fes_sh4_dcache (
     input  logic [3:0]  wstrb,
     input  logic [31:0] wdata,
     output logic        complete,
-    output logic [31:0] rdata,
+    output logic [31:0] rdata, // Valid for a completed read.
     output logic        bus_request,
     output logic        bus_writeback,
     input  logic        bus_ready,
@@ -140,6 +140,18 @@ module fes_sh4_dcache (
         end
     end
 
+    // Capture the CHECK candidate before hit/maintenance chooses the next
+    // state. Only DONE publishes a read, and a miss replaces the candidate
+    // with its requested reply word before reaching DONE. A canceled
+    // request cannot publish its scratch value.
+    always_ff @(posedge clk) begin
+        if (state == CHECK)
+            rdata <= saved_array && !saved_data_array ?
+                     {3'b0, tag_q[18:0], 8'b0, line_dirty_q, line_valid_q} : word_q;
+        else if (state == REPLY && bus_response && (!fills_line || line_word == saved_addr[4:2]))
+            rdata <= bus_rdata;
+    end
+
     always_ff @(posedge clk) begin
         write_valid <= 1'b0;
         write_dirty <= 1'b0;
@@ -166,8 +178,6 @@ module fes_sh4_dcache (
                 CHECK: begin
                     if (saved_array) begin
                         if (!write_access) begin
-                            rdata <= saved_data_array ? word_q : {3'b0, tag_q[18:0], 8'b0,
-                                                                 line_dirty_q, line_valid_q};
                             state <= DONE;
                         end else if (saved_data_array)
                             state <= ARRAY_WRITE;
@@ -188,7 +198,6 @@ module fes_sh4_dcache (
                             state <= DONE;
                         end
                     end else if (use_cache && hit && !write_access) begin
-                        rdata <= word_q;
                         state <= DONE;
                     end else if (use_cache && hit && copyback) begin
                         state <= UPDATE;
@@ -221,8 +230,6 @@ module fes_sh4_dcache (
                 REQUEST: if (bus_ready)
                     state <= bus_wstrb == 0 ? REPLY : DONE;
                 REPLY: if (bus_response) begin
-                    if (!fills_line || line_word == saved_addr[4:2])
-                        rdata <= bus_rdata;
                     if (!fills_line || last_refill) begin
                         if (last_refill)
                             {write_valid, valid_value} <= {1'b1, 1'b1};
