@@ -7,7 +7,6 @@
 #include <cctype>
 #include <system_error>
 #include <algorithm>
-#include <string_view>
 #include <pthread.h>
 #include <sched.h>
 
@@ -75,7 +74,7 @@ std::vector<std::uint16_t> SnesUploadHeader(std::size_t size, bool battery)
 
 std::size_t GbaBackupSize(const std::vector<std::uint8_t>& rom)
 {
-	const auto contains = [&rom](std::string_view marker) {
+	const auto contains = [&rom](const std::string& marker) {
 		return std::search(rom.begin(), rom.end(), marker.begin(), marker.end()) != rom.end();
 	};
 	if ((rom.size() != kGbaRetailRomBytes && rom.size() != kGbaFlashRomBytes) ||
