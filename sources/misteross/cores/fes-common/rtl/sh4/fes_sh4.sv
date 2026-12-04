@@ -44,6 +44,10 @@ module fes_sh4 #(
         RTE, TRAPA, INTEGER, MULTIPLY, CLRMAC, LDS, STS, BRAF, BSRF, MAC, SLEEP, MEMORY_BYTE, TAS, OCBI, OCBWB, OCBP, MOVCA, PREF, FLOAT_OP, FLOAT_ARITH, FLOAT_VECTOR, FLOAT_TRIG
     } op_t;
     typedef enum logic [1:0] {BYTE, WORD, LONGWORD, QUADWORD} size_t;
+    typedef struct packed {
+        logic clear_pair, accumulate, product_hi, product_lo;
+        logic load_hi, load_lo, load_from_gpr;
+    } mac_commit_decode_t;
     typedef enum logic [2:0] {CR_SR, CR_GBR, CR_VBR, CR_SSR, CR_SPC, CR_SGR, CR_DBR, CR_BANK} control_reg_t;
     typedef struct packed {
         logic literal_valid;
@@ -96,6 +100,8 @@ module fes_sh4 #(
     logic fetch_region_mmu_allowed, fetch_region_uncached;
     logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
+    logic [31:0] mac_load_value;
+    mac_commit_decode_t mac_commit_decode;
     logic [4:0] system_source;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
@@ -258,6 +264,27 @@ module fes_sh4 #(
     // R8–R15 are shared. R0–R7 select the second bank only in privileged mode with RB set.
     function automatic logic [4:0] gpr_index(input logic [3:0] number, input logic bank);
         return bank && !number[3] ? {2'b10, number[2:0]} : {1'b0, number};
+    endfunction
+
+    // These are prospective destinations only. COMMIT still authorizes
+    // publication after all faults, reset and debugger entry are resolved.
+    function automatic mac_commit_decode_t decode_mac_commit(input logic [15:0] opcode);
+        mac_commit_decode_t cmd;
+        cmd = '0;
+        casez (opcode)
+            16'h0028: cmd.clear_pair = 1'b1;
+            16'h0??f, 16'h4??f: cmd.accumulate = 1'b1;
+            16'h3??5, 16'h3??d: begin
+                cmd.product_hi = 1'b1;
+                cmd.product_lo = 1'b1;
+            end
+            16'h0??7, 16'h2??e, 16'h2??f: cmd.product_lo = 1'b1;
+            16'h4?0a, 16'h4?06: cmd.load_hi = 1'b1;
+            16'h4?1a, 16'h4?16: cmd.load_lo = 1'b1;
+            default: ;
+        endcase
+        cmd.load_from_gpr = opcode[3:0] == 4'ha;
+        return cmd;
     endfunction
 
     assign supervisor = sr[30];
@@ -1632,6 +1659,7 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (instruction_capture) begin
             ir <= fetch_instruction;
+            mac_commit_decode <= decode_mac_commit(fetch_instruction);
             // Decode scalar subfunctions beside IR. Arithmetic holds the
             // accepted instruction until FP_RETIRE, so no live result
             // depends on re-decoding the retained IR through the ALU.
@@ -1855,6 +1883,7 @@ module fes_sh4 #(
     // and decides whether a load, ALU instruction, or MAC may write back.
     // Keep the carry chain out of the result mux before the EXECUTE edge.
     // MOVA also has its complete address in the existing address latch.
+    assign mac_load_value = mac_commit_decode.load_from_gpr ? a : wb_value;
     assign wb_value = wb_is_arith ? wb_arith_value :
                       wb_is_mova ? {data_addr, data_addr_lane} : wb_common_value;
     always_ff @(posedge clk) begin
@@ -2096,22 +2125,20 @@ module fes_sh4 #(
                         if (alu_flag_mask[2]) sr[8] <= alu_flag_value[2];
                         if (alu_flag_mask[1]) sr[1] <= alu_flag_value[1];
                     end
-                    CLRMAC: {mach, macl} <= 64'b0;
-                    MAC: {mach, macl} <= mac_result;
-                    MULTIPLY: begin
-                        macl <= product[31:0];
-                        if (ir[15:12] == 4'h3)
-                            mach <= product[63:32];
-                    end
-                    LDS, LOAD: if ((op == LDS || sys_load) && !fp_system) begin
-                        case (ir[5:4])
-                            0: mach <= op == LDS ? a : wb_value;
-                            1: macl <= op == LDS ? a : wb_value;
-                            default: pr <= op == LDS ? a : wb_value;
-                        endcase
-                    end
+                    LDS, LOAD: if ((op == LDS || sys_load) && !fp_system && ir[5])
+                        pr <= op == LDS ? a : wb_value;
                     default: ;
                 endcase
+                if (mac_commit_decode.clear_pair || mac_commit_decode.accumulate ||
+                    mac_commit_decode.product_hi || mac_commit_decode.load_hi)
+                    mach <= ({32{mac_commit_decode.accumulate}} & mac_result[63:32]) |
+                            ({32{mac_commit_decode.product_hi}} & product[63:32]) |
+                            ({32{mac_commit_decode.load_hi}} & mac_load_value);
+                if (mac_commit_decode.clear_pair || mac_commit_decode.accumulate ||
+                    mac_commit_decode.product_lo || mac_commit_decode.load_lo)
+                    macl <= ({32{mac_commit_decode.accumulate}} & mac_result[31:0]) |
+                            ({32{mac_commit_decode.product_lo}} & product[31:0]) |
+                            ({32{mac_commit_decode.load_lo}} & mac_load_value);
                 if (start_slot)
                     delay_branch_pc <= pc;
                 slot_wrote_pr <= wb_pr;
