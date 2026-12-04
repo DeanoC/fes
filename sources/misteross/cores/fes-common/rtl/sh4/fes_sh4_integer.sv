@@ -82,11 +82,15 @@ module fes_sh4_integer (
             kind <= decoded;
             recognized <= decoded != ILLEGAL;
             use_r0 <= instruction[15:10] == 6'b110010; // C8xx through CBxx
-            divide_step <= decoded == DIV1;
-            negate <= decoded inside {NEG_OP, NEGC};
-            negate_with_carry <= decoded == NEGC;
-            decrement <= decoded == DT;
-            fixed_subtract <= decoded inside {SUBV, NEG_OP, NEGC, DT};
+            // The carry setup needs only these opcode fragments, not the
+            // encoded kind used by the result mux.
+            divide_step <= (instruction & 16'hf00f) == 16'h3004;
+            negate <= (instruction & 16'hf00e) == 16'h600a;
+            negate_with_carry <= (instruction & 16'hf00f) == 16'h600a;
+            decrement <= (instruction & 16'hf0ff) == 16'h4010;
+            fixed_subtract <= (instruction & 16'hf00f) == 16'h300b ||
+                              (instruction & 16'hf00e) == 16'h600a ||
+                              (instruction & 16'hf0ff) == 16'h4010;
         end
 
     assign is_m = flags[2];

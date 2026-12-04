@@ -147,6 +147,10 @@ module fes_sh4 #(
     logic b_from_other_bank, dec_b_is_direct, b_is_direct, dec_system_store, system_store;
     logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
     logic [1:0] pc_relative_lane;
+    logic [4:0] pc_p4_low_page;
+    logic [5:0] unused_pc_p4_lane;
+    logic [21:0] pc_p4_high;
+    logic [1:0] pc_p4_page;
     logic [2:0] align_mask, align_base;
     logic align_register, align_nonregister;
 
@@ -634,7 +638,18 @@ module fes_sh4 #(
     // Check GPR register pages without the full effective address sum.
     // DECODE prepares the bases for both possible carries out of bits 5:0.
     assign p4_low_carry = ({1'b0, a[5:0]} + {1'b0, direct_offset[5:0]}) >= 7'd64;
-    assign effective_p4_page = pc_relative ? classify_p4_page(pc_operand_address[31:6]) :
+    // PC-relative forms have at most ten displacement bits. Compare the
+    // high part with both page prefixes in parallel with that short sum.
+    // The full PC-relative address still uses its original adder.
+    assign {pc_p4_low_page, unused_pc_p4_lane} = {1'b0, pc_plus_four[9:2], pc_relative_lane} + {1'b0, direct_offset[9:0]};
+    assign pc_p4_high = pc_plus_four[31:10];
+    assign pc_p4_page = {
+        pc_p4_low_page[3:0] == CCN_PAGE[3:0] &&
+            (pc_p4_low_page[4] ? pc_p4_high == CCN_PAGE[25:4] - 22'd1 : pc_p4_high == CCN_PAGE[25:4]),
+        pc_p4_low_page[3:0] == UBC_PAGE[3:0] &&
+            (pc_p4_low_page[4] ? pc_p4_high == UBC_PAGE[25:4] - 22'd1 : pc_p4_high == UBC_PAGE[25:4])
+    };
+    assign effective_p4_page = pc_relative ? pc_p4_page :
                                p4_low_carry ? {a[31:6] == ccn_base_carry, a[31:6] == ubc_base_carry} :
                                               {a[31:6] == ccn_base, a[31:6] == ubc_base};
     assign mac_p4_page = mac_same_register ? classify_p4_page(writeback_base[31:6]) :
