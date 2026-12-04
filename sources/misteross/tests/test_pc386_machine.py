@@ -98,6 +98,19 @@ class FirmwareTest(unittest.TestCase):
             self.assertRegex(lock['images'][name]['sha256'], r'^[0-9a-f]{64}$')
         self.assertEqual(lock['dev86']['mirror'], firmware.DEV86_MIRROR)
 
+    def test_ata_writes_wait_for_not_bsy_before_reading_status(self):
+        text = (firmware.FIRMWARE / 'rombios/rombios.c').read_text()
+        fn_start = text.index('Bit16u ata_cmd_data_io(ioflag,')
+        tail_start = text.index('write_word_DS(&EbdaData->ata.trsfsectors,current);', fn_start)
+        fn_end = text.index('// Enable interrupts', tail_start)
+        tail = text[tail_start:fn_end]
+        wait = 'await_ide(NOT_BSY, iobase1, IDE_TIMEOUT);'
+        stat = 'status = inb(iobase1 + ATA_CB_STAT);'
+        prefix = tail[:tail.index(stat)]
+        self.assertIn('\n    ' + wait + '\n', prefix)
+        self.assertNotIn('if(ioflag == 0)', prefix)
+        self.assertNotIn('if (ioflag == 0)', prefix)
+
     @staticmethod
     def _dev86_source(root, name, content):
         """A one-commit repository and a mirror archive of it; return (commit, mirror)."""
