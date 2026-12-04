@@ -162,13 +162,11 @@ module fes_sh4 #(
     logic b_from_other_bank, dec_b_is_direct, b_is_direct, dec_system_store, system_store;
     logic [2:0] decode_align_mask, decode_align_base, decode_pc_base;
     logic [1:0] pc_relative_lane;
-    logic [4:0] pc_p4_low_page;
-    logic [1:0] unused_pc_p4_lane_high;
-    logic [2:0] unused_pc_p4_lane_low;
-    logic pc_operand_bit3, pc_operand_page_carry;
-    logic [7:0] pc_operand_page_next;
-    logic [3:0] effective_array;
-    logic [21:0] pc_p4_high;
+    logic [9:0] pc_operand_low;
+    logic pc_p4_base_wrap, pc_p4_low_wrap, pc_p4_carry;
+    logic pc_array_middle_full;
+    logic [3:0] effective_array, pc_array_base, pc_array_next, pc_array_class;
+    logic [21:0] pc_p4_high, pc_p4_high_next;
     logic [1:0] pc_p4_page;
     logic [2:0] align_mask, align_base;
     logic align_register, align_nonregister;
@@ -700,7 +698,7 @@ module fes_sh4 #(
     assign operand_low = {1'b0, a[23:0]} + {1'b0, direct_offset[23:0]};
     assign operand_high = a[31:24] + direct_offset[31:24];
     assign operand_high_carry = a[31:24] + offset_upper_with_carry;
-    assign pc_operand_address = {pc_plus_four[31:2], pc_relative_lane} + direct_offset;
+    assign pc_operand_address = {pc_p4_carry ? pc_p4_high_next : pc_p4_high, pc_operand_low};
     assign effective_addr = pc_relative ? pc_operand_address :
                             {operand_low[24] ? operand_high_carry : operand_high, operand_low[23:0]};
     assign effective_region = pc_relative ? classify_operand_region(pc_operand_address[31:26]) :
@@ -730,17 +728,17 @@ module fes_sh4 #(
     end
 
     assign p4_low_carry = ({1'b0, a[5:0]} + {1'b0, direct_offset[5:0]}) >= 7'd64;
-    // PC-relative forms have at most ten displacement bits. Compare the
-    // high part with both page prefixes in parallel with that short sum.
-    // The full PC-relative address still uses its original adder.
-    assign {pc_p4_low_page, unused_pc_p4_lane_high, pc_operand_bit3, unused_pc_p4_lane_low} =
+    // Both PC+4 and the unsigned literal can cross bit 10, but not on
+    // the same instruction: after a PC+4 wrap the low base is 0..3.
+    // Select the prepared high part and page classes with the short sum.
+    assign {pc_p4_low_wrap, pc_operand_low} =
         {1'b0, pc_plus_four[9:2], pc_relative_lane} + {1'b0, direct_offset[9:0]};
-    assign pc_p4_high = pc_plus_four[31:10];
+    assign pc_p4_carry = pc_p4_base_wrap || pc_p4_low_wrap;
     assign pc_p4_page = {
-        pc_p4_low_page[3:0] == CCN_PAGE[3:0] &&
-            (pc_p4_low_page[4] ? pc_p4_high == CCN_PAGE[25:4] - 22'd1 : pc_p4_high == CCN_PAGE[25:4]),
-        pc_p4_low_page[3:0] == UBC_PAGE[3:0] &&
-            (pc_p4_low_page[4] ? pc_p4_high == UBC_PAGE[25:4] - 22'd1 : pc_p4_high == UBC_PAGE[25:4])
+        pc_operand_low[9:6] == CCN_PAGE[3:0] &&
+            (pc_p4_carry ? pc_p4_high == CCN_PAGE[25:4] - 22'd1 : pc_p4_high == CCN_PAGE[25:4]),
+        pc_operand_low[9:6] == UBC_PAGE[3:0] &&
+            (pc_p4_carry ? pc_p4_high == UBC_PAGE[25:4] - 22'd1 : pc_p4_high == UBC_PAGE[25:4])
     };
     assign effective_p4_page = pc_relative ? pc_p4_page :
                                p4_low_carry ? {a[31:6] == ccn_base_carry, a[31:6] == ubc_base_carry} :
@@ -1421,14 +1419,16 @@ module fes_sh4 #(
         return {is_cache, is_cache && !page[2], is_cache && !page[0] && associative_selector, is_mmu};
     endfunction
 
-    // Prepare page classes before selecting the upper address byte. A
-    // PC-relative displacement carries beyond bit 23 only when the ten
-    // low bits carry and the unchanged middle bits are all ones.
-    assign pc_operand_page_carry = pc_p4_low_page[4] && (&pc_plus_four[23:10]);
-    assign pc_operand_page_next = pc_plus_four[31:24] + 8'd1;
+    // These are operand-array classes for the following page, decoded
+    // from the unincremented PC byte without a wide PC+4 carry chain.
+    function automatic logic [3:0] classify_next_pc_array(input logic [7:0] page);
+        return {page inside {8'hef, 8'hf0, 8'hf3, 8'hf4}, page inside {8'hef, 8'hf0},
+                page inside {8'hef, 8'hf3}, page inside {8'hf1, 8'hf2, 8'hf5, 8'hf6}};
+    endfunction
+
+    assign pc_array_class = pc_p4_carry && pc_array_middle_full ? pc_array_next : pc_array_base;
     assign effective_array = pc_relative ?
-        (pc_operand_page_carry ? classify_operand_array(pc_operand_page_next, pc_operand_bit3) :
-                                 classify_operand_array(pc_plus_four[31:24], pc_operand_bit3)) :
+        (pc_array_class & {2'b11, pc_operand_low[3], 1'b1}) :
         (operand_low[24] ? classify_operand_array(operand_high_carry, operand_low[3]) :
                            classify_operand_array(operand_high, operand_low[3]));
 
@@ -1697,6 +1697,12 @@ module fes_sh4 #(
             // PC+4 keeps the low two bits. Reuse the already aligned
             // decode value so transfer size cannot feed the carry chain.
             pc_relative_lane <= decode_pc_base[1:0];
+            pc_p4_base_wrap <= &pc[9:2];
+            pc_p4_high <= pc[31:10];
+            pc_p4_high_next <= pc[31:10] + 22'd1;
+            pc_array_middle_full <= &pc[23:10];
+            pc_array_base <= classify_operand_array(pc[31:24], 1'b1);
+            pc_array_next <= classify_next_pc_array(pc[31:24]);
             arith_subtract <= decoded inside {SUB, SUBC};
             arith_carry <= (decoded inside {SUB, SUBC}) ^ ((decoded inside {ADDC, SUBC}) && t);
             wb_is_arith <= decoded inside {ADD, SUB, ADDC, SUBC};
