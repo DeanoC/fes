@@ -395,6 +395,21 @@ module fes_sh4_fp_arithmetic (
         endcase
     end
 
+    // An alignment consumer always follows a complete producer. Sample
+    // the product/digit candidate before the exponent selects alignment or
+    // direct rounding. Direct rounding reads its own payload, not small_sig.
+    always_ff @(posedge clk) begin
+        unique case (state)
+            MAC_ALIGN: small_sig <= ({56{mac_small_product}} & mac_significand) |
+                                    ({56{mac_small_addend}} & addend_significand);
+            ORDER: small_sig <= {b_larger ? a_sig : b_sig, 3'b0};
+            ALIGN_COARSE: if (distance >= 8)
+                small_sig <= {8'b0, small_sig[55:9], |small_sig[8:0]};
+            DIGIT_RESULT, PRODUCT_NORMALIZE: small_sig <= product_or_digit_sig;
+            default: ;
+        endcase
+    end
+
     // Both entrances to NORMALIZE replace the entire significand.
     // A reset cancels the state and result, not these scratch writes.
     always_ff @(posedge clk) begin
@@ -563,7 +578,6 @@ module fes_sh4_fp_arithmetic (
                 exp_result <= ({11{mac_large_product}} & mac_exponent[10:0]) |
                               ({11{mac_large_addend}} & {3'b0, addend[30:23]}) | {10'b0, mac_min_exponent};
                 large_sig <= ({56{mac_large_product}} & mac_significand) | ({56{mac_large_addend}} & addend_significand);
-                small_sig <= ({56{mac_small_product}} & mac_significand) | ({56{mac_small_addend}} & addend_significand);
                 distance <= mac_distance >= 13'd56 ? 6'd56 : mac_distance[5:0];
                 state <= ALIGN_COARSE;
             end
@@ -649,14 +663,12 @@ module fes_sh4_fp_arithmetic (
                 subtract_magnitude <= a_sign != b_sign;
                 exp_result <= b_larger ? b_exponent : a_exponent;
                 large_sig <= {b_larger ? b_sig : a_sig, 3'b0};
-                small_sig <= {b_larger ? a_sig : b_sig, 3'b0};
                 distance <= exp_distance >= 11'd56 ? 6'd56 : exp_distance[5:0];
                 state <= ALIGN_COARSE;
             end
             ALIGN_COARSE: begin
                 // Iterative eight-bit shifts fold each group into sticky.
                 if (distance >= 8) begin
-                    small_sig <= {8'b0, small_sig[55:9], |small_sig[8:0]};
                     distance <= distance - 6'd8;
                 end else
                     state <= ALIGN_FINE;
@@ -730,7 +742,6 @@ module fes_sh4_fp_arithmetic (
                 if (unrounded_exponent <= 0) begin
                     exp_result <= 11'd1;
                     distance <= tiny_shift >= 13'd56 ? 6'd56 : tiny_shift[5:0];
-                    small_sig <= product_or_digit_sig;
                     state <= ALIGN_COARSE;
                 end else begin
                     exp_result <= unrounded_exponent >= $signed({2'b0, max_exponent}) ?
