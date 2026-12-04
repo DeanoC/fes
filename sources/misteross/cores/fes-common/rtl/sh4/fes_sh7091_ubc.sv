@@ -22,6 +22,7 @@ module fes_sh7091_ubc (
     logic [7:0] break_asid [0:1];
     logic [3:0] break_mask [0:1];
     logic [6:0] break_bus [0:1];
+    logic [1:0] channel_enabled;
     logic [31:0] break_data, data_mask;
     logic [1:0] matched;
     logic pc_after_a, pc_after_b, data_enable, sequence_enable, sequence_armed;
@@ -95,8 +96,9 @@ module fes_sh7091_ubc (
               (channel == 0 || !operand || !data_enable || compare_data);
     end
 
-    assign enabled = ((|break_bus[0][5:4]) && (|break_bus[0][3:2])) ||
-                     ((|break_bus[1][5:4]) && (|break_bus[1][3:2]));
+    // Publish the probe-enable decision on the same MMIO edge as the
+    // mode. It is also held across the resets that retain the mode bits.
+    assign enabled = |channel_enabled;
     // A post-execution match is a candidate until the CPU commits the
     // instruction. An exception or abandoned operation can discard it.
     assign before_matches = observed && allow_pre && !operand ? match_channel & ~{pc_after_b, pc_after_a} : 2'b00;
@@ -120,6 +122,7 @@ module fes_sh7091_ubc (
             if (power_reset) begin
                 break_bus[0] <= 0;
                 break_bus[1] <= 0;
+                channel_enabled <= 0;
                 matched <= 0;
                 debug_vector <= 0;
             end
@@ -147,10 +150,16 @@ module fes_sh7091_ubc (
             if (request && selected && wstrb == lanes) case (index)
                 0: break_address[0] <= wdata;
                 1: break_mask[0] <= wdata[3:0];
-                2: break_bus[0] <= wdata[6:0];
+                2: begin
+                    break_bus[0] <= wdata[6:0];
+                    channel_enabled[0] <= (|wdata[5:4]) && (|wdata[3:2]);
+                end
                 3: break_address[1] <= wdata;
                 4: break_mask[1] <= wdata[3:0];
-                5: break_bus[1] <= wdata[6:0];
+                5: begin
+                    break_bus[1] <= wdata[6:0];
+                    channel_enabled[1] <= (|wdata[5:4]) && (|wdata[3:2]);
+                end
                 6: break_data <= wdata;
                 7: data_mask <= wdata;
                 BASRA: break_asid[0] <= wdata[7:0];

@@ -86,6 +86,8 @@ module fes_sh7091_ubc_tb (input logic clk, output logic finished);
         write_reg('hff20_0000, 'h1234_5670, 4'hf);
         write_reg('hff20_0004, 0, 4'h1);
         write_reg('hff00_0014, 'h17, 4'h1);
+        write_reg('hff20_0008, 'h16, 4'h1); // Incorrect lane width.
+        assert (!enabled);
         write_reg('hff20_0008, 'h16, 4'h3); // Fetch, read, word.
         reject_reg_alias(30'h3fc8_0040); // FF20_0100, not BARA.
         reject_reg_alias(30'h3fc0_0045); // FF00_0114, not BASRA.
@@ -115,6 +117,17 @@ module fes_sh7091_ubc_tb (input logic clk, output logic finished);
         observe('h0c00_0184, 0, 1, 1, 1, 4, 'h1122_3300_5566_7788, 0, 1);
         observe('h0c00_0184, 0, 1, 1, 1, 4, 'h1122_3300_5566_7788, 0, 0);
         read_reg('hff20_0020, 'h4088, 4'h3);
+        write_reg('hff20_0008, 0, 4'h1); // Incorrect width must not disable A.
+        read_reg('hff20_0008, 'h16, 4'h3);
+        @(negedge clk);
+        reset = 1; // Mode bits and channel-enable probes survive a soft reset.
+        @(negedge clk);
+        reset = 0;
+        assert (enabled);
+        write_reg('hff20_0008, 0, 4'h3);
+        assert (enabled); // B still enables a probe.
+        write_reg('hff20_0014, 0, 4'h3);
+        assert (!enabled);
         finished = 1;
     end
 endmodule
