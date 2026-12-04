@@ -157,7 +157,17 @@ host cannot build the firmware) and the CUDA Yosys slot.
 The nightly store on the build host
 (`~/.local/share/fes-qualification/store/state.json`) holds 33 cells at main
 `809966c92`, which reads as the first baseline the rule asks for; under that
-reading the cells above are pending nightly. Lander should confirm the
-baseline before relying on it: if it does not count, these cells owe
-pre-merge exact-head kit HIL instead. `fes.pc386` on the DE10 owes its reseal
-in either case, because this PR changes its RTL.
+reading, shared consumer cells are pending nightly. Lander should confirm the
+baseline before relying on it: if it does not count, those cells owe pre-merge
+exact-head kit HIL instead. That shared-RTL deferral does not waive the
+product-specific pc386 gates because this PR changes pc386's RTL:
+
+- **DE10:** the Yosys elaboration above is not a product build. A Quartus Lite
+  reseal with its normal timing and seal gates, followed by exact-head DE10
+  HIL, remains outstanding.
+- **DE25:** the synthesis rows are not final board fits. The required `486sx`
+  and `486dx` product builds and board-fit/timing/seal results remain
+  outstanding; in particular, the `486dx` 97% synthesis estimate does not
+  establish that it fits. Exact-head Kit D25 HIL also remains outstanding.
+
+This record therefore does not sign off `fes.pc386` on either board.
