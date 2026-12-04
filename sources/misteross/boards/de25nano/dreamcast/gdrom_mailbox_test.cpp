@@ -204,6 +204,28 @@ public:
         assert(g2(0x008000f8, false) == 0xa7);
     }
 
+    void check_arm_catchup() {
+        // Increment a wave RAM word continuously as a measure of ARM time.
+        const std::array<uint32_t, 4> driver{0xe3a000f8, 0xe2811001, 0xe5801000, 0xeafffffc};
+        g2(0x00702c00, true, 1);
+        for (unsigned i = 0; i < driver.size(); ++i)
+            g2(0x00800000 + 4 * i, true, driver[i]);
+        g2(0x00702c00, true, 0);
+
+        // The helper was off-CPU for 10 ms. Serve the pending GD-ROM access
+        // without processing all 441 overdue AICA ticks in one host poll.
+        cycle_ += 2'000'000;
+        assert(access(0x8c, 1) == 0x81);
+        const auto first = g2(0x008000f8, false);
+        assert(first > 0 && first < 4'000);
+
+        // Repay the debt on later polls rather than skipping timer/ARM ticks.
+        for (unsigned i = 0; i < 80; ++i)
+            poll();
+        const auto final = g2(0x008000f8, false);
+        assert(final > 37'000 && final < 38'000);
+    }
+
     void check_aica_trace() {
         assert(read(0x34) == 0 && read(0x38) == 0xa1ca0000);
         g2(0x00702c00, true, 0x301);
@@ -416,6 +438,11 @@ int main(int argc, char** argv) {
     {
         Test arm;
         arm.check_arm_boot();
+    }
+    {
+        Test arm;
+        arm.mount(argv[1]);
+        arm.check_arm_catchup();
     }
     test.check_aica_trace();
     test.check_c2_trace();

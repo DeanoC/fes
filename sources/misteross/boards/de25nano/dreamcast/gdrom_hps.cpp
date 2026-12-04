@@ -76,6 +76,8 @@ int main(int argc, char* argv[]) {
         return 2;
     }
     try {
+        // Preserve the last completed drive command when the guest stalls.
+        std::setvbuf(stdout, nullptr, _IOLBF, 0);
         MediaRegisters registers;
         if (image == "--frame-profile") {
             frame_profile(registers);

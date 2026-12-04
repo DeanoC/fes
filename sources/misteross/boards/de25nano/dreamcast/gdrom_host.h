@@ -54,7 +54,10 @@ public:
             return true;
 
         drive_.tick(cycle);
-        while (sample_ < sample) {
+        // Keep servicing the shared mailbox if the HPS falls behind. Pay
+        // off ARM/timer debt in small slices without skipping sample ticks.
+        constexpr unsigned samples_per_poll = 8;
+        for (unsigned budget = samples_per_poll; budget && sample_ < sample; --budget) {
             aica_.tick();
             ++sample_;
         }
