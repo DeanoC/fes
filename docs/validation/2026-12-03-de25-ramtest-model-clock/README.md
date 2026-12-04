@@ -102,7 +102,11 @@ M2: passes ([m2-tests.txt](m2-tests.txt)). All 48 DE25 test modules exit 0
 
 M3: **stopped, reported to Deano** (4 December 2026). Three packages' project
 inputs differ beyond paths and `BUILD_ID`, so by M3 as written those cores
-count as touched. No rule was changed. Base `729f95da9`, arm `92825f488`.
+count as touched. No rule was changed.
+
+**Deano's decision (4 December 2026):** the C64 `nativepal` and pc386
+differences below count as tool noise, not as touched cores. This decides
+these three packages on this evidence. M3's wording is unchanged. Base `729f95da9`, arm `92825f488`.
 Figures: [d12-results.json](d12-results.json), by
 [d12_collect.py](d12_collect.py).
 
