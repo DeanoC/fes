@@ -7,6 +7,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 BOARD = "sources/misteross/boards/de25nano/"
 ROOT = "sources/misteross/"
+COMMON = ROOT + "cores/fes-common/rtl/sdram/"
 NAME = "RAM Tester"
 DIRECTORY = "ramtest_managed"
 CORE_ID = "fes.ramtest"
@@ -17,7 +18,8 @@ ASSIGNMENTS = ()
 LOCAL = ("fes_de25_ramtest_standard.v", "fes_de25_ramtest_standard_hw.tcl",
          "scan_control.v", "hold_guard.v", "status_video.v", "ramtest-clocks.sdc")
 SOURCES = ({BOARD + "ramtest/managed/" + name for name in LOCAL} |
-           {BOARD + "ramtest/" + name for name in ("scan.v", "sdram.v")} |
+           {BOARD + "ramtest/scan.v"} |
+           {COMMON + name for name in ("fes_sdram.v", "fes_sdram_de25.v", "fes_sdram_de25_avalon.v")} |
            {BOARD + "ramtest_managed/" + name for name in ("build.py", "model_clocks.py")} |
            {BOARD + "spectrum/derive.py",
             ROOT + "cores/fes-ramtest/rtl/ram_font.v", ROOT + "cores/fes-common/rtl/fes_video_720p.v"})
@@ -68,7 +70,9 @@ def component_files(sources, model=None):
         "fes_de25_ramtest_hold_guard.v": local + "hold_guard.v",
         "fes_de25_ramtest_video.v": local + "status_video.v",
         "fes_de25_ram_scan.v": BOARD + "ramtest/scan.v",
-        "fes_de25_sdram.v": BOARD + "ramtest/sdram.v",
+        "fes_sdram.v": COMMON + "fes_sdram.v",
+        "fes_sdram_de25.v": COMMON + "fes_sdram_de25.v",
+        "fes_sdram_de25_avalon.v": COMMON + "fes_sdram_de25_avalon.v",
         "ram_font.v": ROOT + "cores/fes-ramtest/rtl/ram_font.v",
         "fes_video_720p.v": ROOT + "cores/fes-common/rtl/fes_video_720p.v",
     }.items():

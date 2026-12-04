@@ -405,13 +405,19 @@ class AffectedTests(unittest.TestCase):
 
     def test_shared_sdram_controller_selects_its_bench_and_consumers(self):
         # Since #2451 S2 the DE10 RAM tester compiles fes_sdram through its
-        # DE10 PHY, so a change runs both simulations, and only the files the
-        # tester's producer reads are in its source closure.
+        # DE10 PHY, and since S3 the managed DE25 tester through its DE25
+        # PHY, so a change runs the bench and each tester that compiles it,
+        # and only the files the DE10 producer reads are in its source closure.
         import json
         closures = json.loads((Path(__file__).resolve().parents[1] /
                                'sources/misteross/scripts/source_closures.json').read_text())
-        for path in ('cores/fes-common/rtl/sdram/fes_sdram.v',
-                     'cores/fes-common/rtl/sdram/fes_sdram_de10.v',
+        self.assertEqual(plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'])['cores'],
+                         ['de25-ramtest', 'ramtest', 'sdram'])
+        for path in ('cores/fes-common/rtl/sdram/fes_sdram_de25.v',
+                     'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v'):
+            with self.subTest(path=path):
+                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['de25-ramtest', 'sdram'])
+        for path in ('cores/fes-common/rtl/sdram/fes_sdram_de10.v',
                      'cores/fes-common/rtl/sdram/parts.toml',
                      'cores/fes-common/sim/sdram/fes_sdram_chip.v',
                      'cores/fes-common/sim/sdram/fes_sdram_tb.cpp'):
@@ -430,7 +436,10 @@ class AffectedTests(unittest.TestCase):
         misteross = Path(__file__).resolve().parents[1] / 'sources/misteross'
         consumers = {'cores/fes-ramtest/rtl/top.v', 'scripts/build_fes_ramtest.py',
                      'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
-                     'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py'}
+                     'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
+                     'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',
+                     'boards/de25nano/ramtest/sim.py', 'boards/de25nano/ramtest_managed/build.py',
+                     'boards/de25nano/ramtest_managed/test_build.py'}
         for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
             relative = path.decode()
             if (not relative or relative in consumers or relative.startswith(('cores/fes-common/rtl/sdram/',
