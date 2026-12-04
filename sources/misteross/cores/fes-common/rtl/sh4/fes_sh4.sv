@@ -144,7 +144,7 @@ module fes_sh4 #(
     logic t, in_slot, supervisor, fetch_supervisor, bank_one, rte_slot, slot_wrote_pr;
     logic [15:0] ir;
 
-    logic [3:0] n, m, dst_register, dec_write_base_reg;
+    logic [3:0] n, m, dst_register, base_register;
     logic [3:0] fetched_a_register, a_register;
     logic fetched_a_from_gbr, a_from_gbr;
     logic [23:0] gpr_dst_select, gpr_base_select;
@@ -272,7 +272,15 @@ module fes_sh4 #(
         endcase
     endfunction
 
-    assign dec_write_base_reg = decoded == LOAD && !dec_sys_load && !dec_control_transfer ? m : n;
+    // A live base update names Rm only for the ordinary and floating
+    // postincrement loads. System loads, predecrement stores and MAC
+    // use Rn here. Physical bank and retirement authority remain live.
+    function automatic logic [3:0] write_base_register(input logic [15:0] opcode);
+        casez (opcode)
+            16'h6??4, 16'h6??5, 16'h6??6, 16'hf??9: return opcode[7:4];
+            default: return opcode[11:8];
+        endcase
+    endfunction
     assign t = sr[0];
     // RTE restores SR for executing its slot, but the fetch uses the old MD.
     assign fetch_supervisor = supervisor || rte_slot;
@@ -1592,6 +1600,7 @@ module fes_sh4 #(
             // TST.B has bit 15 set and tests its immediate mask.
             byte_test_mask <= fetch_instruction[7:0] | {8{!fetch_instruction[15]}};
             {dst_other_bank, dst_register} <= write_destination(fetch_instruction);
+            base_register <= write_base_register(fetch_instruction);
             // Predecode the selector with IR, but read the system register
             // later so a preceding instruction can still commit its value.
             case (fetch_instruction[7:4])
@@ -1662,7 +1671,7 @@ module fes_sh4 #(
             // The opposite-bank cases are integer LDC/LDC.L, so a
             // floating-point format fault cannot qualify this selector.
             gpr_dst_select <= 24'b1 << gpr_index(dst_register, bank_one ^ dst_other_bank);
-            gpr_base_select <= 24'b1 << gpr_index(dec_write_base_reg, bank_one);
+            gpr_base_select <= 24'b1 << gpr_index(base_register, bank_one);
             pc_plus_two <= pc + 32'd2;
             pc_plus_four <= pc + 32'd4;
             // PC+4 keeps the low two bits. Reuse the already aligned
