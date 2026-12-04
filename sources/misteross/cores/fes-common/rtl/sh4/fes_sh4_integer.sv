@@ -5,7 +5,6 @@ module fes_sh4_integer (
     input  logic        capture,
     input  logic [15:0] instruction,
     output logic        recognized,
-    output logic        use_r0,
     input  logic        execute,
     input  logic [31:0] lhs, rhs,
     input  logic [2:0]  flags,       // M, Q, T
@@ -23,6 +22,7 @@ module fes_sh4_integer (
     } kind_t;
 
     kind_t decoded, kind;
+    logic [7:0] immediate;
     logic is_m, is_q, is_t;
     logic divide_step, negate, negate_with_carry, decrement, fixed_subtract;
     logic subtract, carry_in;
@@ -81,7 +81,7 @@ module fes_sh4_integer (
         if (capture) begin
             kind <= decoded;
             recognized <= decoded != ILLEGAL;
-            use_r0 <= instruction[15:10] == 6'b110010; // C8xx through CBxx
+            immediate <= instruction[7:0];
             // The carry setup needs only these opcode fragments, not the
             // encoded kind used by the result mux.
             divide_step <= (instruction & 16'hf00f) == 16'h3004;
@@ -145,7 +145,7 @@ module fes_sh4_integer (
                     CMP_STR: flag_value[0] = lhs[31:24] == rhs[31:24] ||
                                              lhs[23:16] == rhs[23:16] ||
                                              lhs[15:8] == rhs[15:8] || lhs[7:0] == rhs[7:0];
-                    default: flag_value[0] = (lhs & rhs) == 0;
+                    default: flag_value[0] = (lhs[7:0] & immediate) == 0;
                 endcase
             end
             DIV0U, DIV0S: begin
@@ -171,9 +171,9 @@ module fes_sh4_integer (
             SWAPB: result = {rhs[31:16], rhs[7:0], rhs[15:8]};
             SWAPW: result = {rhs[15:0], rhs[31:16]};
             XTRCT: result = {rhs[15:0], lhs[31:16]};
-            ANDI: result = lhs & rhs;
-            XORI: result = lhs ^ rhs;
-            ORI: result = lhs | rhs;
+            ANDI: result = {24'b0, lhs[7:0] & immediate};
+            XORI: result = {lhs[31:8], lhs[7:0] ^ immediate};
+            ORI: result = {lhs[31:8], lhs[7:0] | immediate};
             ROTL, ROTCL: begin
                 result = {lhs[30:0], kind == ROTCL ? is_t : lhs[31]};
                 flag_mask[0] = 1'b1;

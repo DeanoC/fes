@@ -132,7 +132,7 @@ module fes_sh4 #(
     logic mac_word_negative;
     logic mac_word_overflow, mac_long_overflow;
     logic dec_sys_load, sys_load;
-    logic alu_recognized, alu_r0, alu_write;
+    logic alu_recognized, alu_write;
     logic [31:0] alu_result;
     logic [3:0] alu_flag_mask, alu_flag_value;
     logic [11:0] expevt, retained_expevt, captured_expevt, intevt, exception_event;
@@ -370,9 +370,11 @@ module fes_sh4 #(
     // synthesis translate_on
 
     fes_sh4_integer integer_extra (
-        .clk, .capture(instruction_capture), .instruction(fetch_instruction), .recognized(alu_recognized), .use_r0(alu_r0),
+        .clk, .capture(instruction_capture), .instruction(fetch_instruction), .recognized(alu_recognized),
         .execute(in_stage(stage, EXECUTE)),
-        .lhs(a), .rhs(b), .flags({sr[9:8], sr[0]}),
+        // This ALU captures its immediate from the opcode. All its other
+        // right operands are GPR reads and bypass the generic direct mux.
+        .lhs(a), .rhs(gpr_read_data[1]), .flags({sr[9:8], sr[0]}),
         .result(alu_result), .write_gpr(alu_write), .flag_mask(alu_flag_mask), .flag_value(alu_flag_value)
     );
 
@@ -380,7 +382,7 @@ module fes_sh4 #(
         .clk, .launch(in_stage(stage, MUL_PRODUCTS)), .sum_products(in_stage(stage, MUL_SUM)), .finish(in_stage(stage, MUL_RESULT)),
         .word_operands(ir[15:12] == 4'h2 || (op == MAC && mac_word)),
         .signed_operands(ir[3:0] == 4'hd || ir[3:0] == 4'hf),
-        .lhs(op == MAC ? mac_a_operand : a), .rhs(op == MAC ? mac_b_operand : b), .product
+        .lhs(op == MAC ? mac_a_operand : a), .rhs(op == MAC ? mac_b_operand : gpr_read_data[1]), .product
     );
 
     assign mac_word = size == WORD;
@@ -504,9 +506,8 @@ module fes_sh4 #(
     // Decode the direct source beside the instruction word. Dynamic values
     // still come from the architectural registers on the DECODE edge.
     assign dec_b_is_direct = direct_b_decode.literal_valid || direct_b_decode.from_r0 ||
-                             (|direct_b_decode.control_select) || alu_r0;
+                             (|direct_b_decode.control_select);
     assign dec_b = {{24{direct_b_decode.literal[8]}}, direct_b_decode.literal[7:0]} |
-                   ({32{alu_r0}} & {24'b0, ir[7:0]}) |
                    ({32{direct_b_decode.from_r0}} & r0_active) |
                    ({32{direct_b_decode.control_select[CR_SR]}} & sr) |
                    ({32{direct_b_decode.control_select[CR_GBR]}} & gbr) |
