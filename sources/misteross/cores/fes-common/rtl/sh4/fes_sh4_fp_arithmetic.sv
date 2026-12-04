@@ -361,6 +361,42 @@ module fes_sh4_fp_arithmetic (
         end
     end
 
+    // Reset cancels the digit sequence through state alone. Every new
+    // divide or root prepares its live operands before DIGIT_TEST, and
+    // DIGIT_NEXT only consumes a trial captured by that fresh sequence.
+    always_ff @(posedge clk) begin
+        case (state)
+            DIVIDE_PREP: begin
+                divisor <= b_sig;
+                remainder <= b_fraction_greater ? {3'b0, a_sig, 1'b0} : {4'b0, a_sig};
+                digit_value <= 0;
+            end
+            ROOT_PREP: begin
+                radicand <= a_exponent[0] ? {1'b0, a_sig, 56'b0} : {a_sig, 57'b0};
+                remainder <= 0;
+                digit_value <= 0;
+            end
+            DIGIT_TEST: begin
+                trial_difference <= {1'b0, trial_dividend} - {1'b0, trial_subtrahend};
+                trial_original <= trial_dividend;
+            end
+            DIGIT_NEXT: begin
+                digit_value <= {digit_value[53:0], digit};
+                if (digit_root) begin
+                    remainder <= digit_remainder;
+                    radicand <= {radicand[107:0], 2'b0};
+                end else
+                    remainder <= {digit_remainder[55:0], 1'b0};
+            end
+            RECIPROCAL_PREP: begin
+                divisor <= {digit_value[29:0], 23'b0};
+                remainder <= reciprocal_scaled ? 57'h20_0000_0000_0000 : 57'h10_0000_0000_0000;
+                digit_value <= 0;
+            end
+            default: ;
+        endcase
+    end
+
     always_ff @(posedge clk) begin
         if (reset)
             state <= IDLE;
@@ -658,33 +694,17 @@ module fes_sh4_fp_arithmetic (
             DIVIDE_PREP: begin
                 negative <= a_sign ^ b_sign;
                 product_exponent <= quotient_exponent;
-                divisor <= b_sig;
-                remainder <= b_fraction_greater ? {3'b0, a_sig, 1'b0} : {4'b0, a_sig};
-                digit_value <= 0;
                 digits_left <= wide ? 6'd55 : 6'd26;
                 state <= DIGIT_TEST;
             end
             ROOT_PREP: begin
                 negative <= 0;
                 product_exponent <= $signed({2'b0, root_biased_exponent});
-                radicand <= a_exponent[0] ? {1'b0, a_sig, 56'b0} : {a_sig, 57'b0};
-                remainder <= 0;
-                digit_value <= 0;
                 digits_left <= wide ? 6'd55 : reciprocal_root ? 6'd30 : 6'd26;
                 state <= DIGIT_TEST;
             end
-            DIGIT_TEST: begin
-                trial_difference <= {1'b0, trial_dividend} - {1'b0, trial_subtrahend};
-                trial_original <= trial_dividend;
-                state <= DIGIT_NEXT;
-            end
+            DIGIT_TEST: state <= DIGIT_NEXT;
             DIGIT_NEXT: begin
-                digit_value <= {digit_value[53:0], digit};
-                if (digit_root) begin
-                    remainder <= digit_remainder;
-                    radicand <= {radicand[107:0], 2'b0};
-                end else
-                    remainder <= {digit_remainder[55:0], 1'b0};
                 digits_left <= digits_left - 6'd1;
                 if (digits_left == 6'd1)
                     state <= reciprocal_root && digit_root ? RECIPROCAL_PREP : DIGIT_RESULT;
@@ -693,11 +713,8 @@ module fes_sh4_fp_arithmetic (
             end
             RECIPROCAL_PREP: begin
                 // Retain thirty root digits and divide before binary32 rounding.
-                divisor <= {digit_value[29:0], 23'b0};
-                remainder <= reciprocal_scaled ? 57'h20_0000_0000_0000 : 57'h10_0000_0000_0000;
                 product_exponent <= 13'sd254 - product_exponent - $signed({12'b0, reciprocal_scaled});
                 digit_root <= 0;
-                digit_value <= 0;
                 digits_left <= 6'd26;
                 state <= DIGIT_TEST;
             end
