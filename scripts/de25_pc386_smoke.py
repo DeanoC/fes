@@ -252,8 +252,10 @@ class Smoke:
         require(audio.get("codec_name") == "pcm_s16le" and audio.get("sample_rate") == "48000"
                 and audio.get("channels") == 1, f"invalid captured audio: {audio}")
         wave = self.args.out / f"{name}-native.wav"
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:a:0", str(wave)],
-                       check=True, timeout=20)
+        # The HDMI levels helper takes stereo. Duplicate the already verified
+        # mono track without applying FFmpeg's automatic channel gain.
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-map", "0:a:0",
+                        "-af", "pan=stereo|c0=c0|c1=c0", str(wave)], check=True, timeout=20)
         audio_ok, note = judge_audio(audio_windows(wave), {"min_rms": 250})
         require(audio_ok, f"native PCM was silent: {note}")
         self.record(name + "_published", {"filename": filename, "sha256": digest, "audio": note,
