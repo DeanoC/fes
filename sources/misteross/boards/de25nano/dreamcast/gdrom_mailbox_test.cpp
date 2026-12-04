@@ -340,6 +340,22 @@ public:
         dut_.running = 1;
         tick();
         assert(dut_.scanout_239_enable && word(0xa1) == 0xc0 && word(0xa2) == 0 && word(0xc3) == 0);
+
+        // A reset coincident with an event invalidates the history even if
+        // the resetless RAM write port accepts the word on that edge.
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413b93f;
+        dut_.reset = 1;
+        tick();
+        dut_.trace_video_events = 0;
+        dut_.reset = 0;
+        tick();
+        assert(word(0xa1) == 0xc0 && word(0xc3) == 0);
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413b53f;
+        tick();
+        dut_.trace_video_events = 0;
+        assert(word(0xa1) == 0xc1 && word(0xc3) == 0x1413b53f && word(0xc7) == 0);
     }
 
     void check_c2_trace() {

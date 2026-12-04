@@ -132,7 +132,10 @@ module fes_dreamcast_gdrom (
     logic [127:0] boot_history [0:15];
     logic [31:0] boot_history_read;
     logic [4:0][31:0] boot_snapshot;
-    wire boot_history_write = !reset && running && was_running && (|trace_video_events[1:0]) && !boot_length[4];
+    // Reset invalidates every history slot via boot_length. Do not feed the
+    // fabric reset into the RAM write logic: any write on the reset edge can
+    // only hit an unpublished slot and is unreachable after reset.
+    wire boot_history_write = running && was_running && (|trace_video_events[1:0]) && !boot_length[4];
     always_ff @(posedge clk) begin
         if (reset) scanout_239_enable <= 1;
         else if (!running && host_full_write && host_address == 'h30 &&
