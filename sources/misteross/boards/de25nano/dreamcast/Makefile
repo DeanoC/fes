@@ -14,7 +14,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-gdrom-mailbox test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -46,6 +46,12 @@ test-live-video:
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_live_video_tb \
 		--Mdir "$(BUILD)/live-video" fes_dreamcast_scanout.sv fes_dreamcast_video_read.sv fes_dreamcast_live_video_tb.sv
 	"$(BUILD)/live-video/Vfes_dreamcast_live_video_tb"
+
+test-wram-clear:
+	mkdir -p "$(BUILD)/wram-clear"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_wram_clear_tb \
+		--Mdir "$(BUILD)/wram-clear" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_loader.sv fes_dreamcast_wram_clear_tb.sv
+	"$(BUILD)/wram-clear/Vfes_dreamcast_wram_clear_tb"
 
 test-gdrom-mailbox:
 	mkdir -p "$(BUILD)/gdrom-mailbox"

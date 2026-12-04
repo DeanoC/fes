@@ -42,6 +42,25 @@ proc de25dreamcast::await_word {master address expected timeout_ms} {
     }
 }
 
+# Clear while the loader holds the CPU in reset. Do not reset or reconfigure
+# the board after this call, as DDR initialization need not preserve data.
+proc de25dreamcast::clear_work_ram {master {timeout_ms 15000}} {
+    set ready 1
+    if {[read_word $master 4] != $ready || ([read_word $master 24] & 0xfffffffc) != 0x57524100} {
+        error "work RAM clear requires a ready loader and a held guest"
+    }
+    master_write_32 $master 8 {0x434c5221}
+    set deadline [expr {[clock milliseconds] + $timeout_ms}]
+    while {1} {
+        if {[read_word $master 4] != $ready} {error "work RAM clear lost memory readiness or guest reset"}
+        set status [read_word $master 24]
+        if {$status == 0x57524102} {return}
+        if {$status != 0x57524101} {error [format "work RAM clear failed: 0x%08x" $status]}
+        if {[clock milliseconds] >= $deadline} {error "work RAM clear timed out"}
+        after 10
+    }
+}
+
 proc de25dreamcast::capture_field {service path} {
     set master [claim_service master $service de25dreamcast-video]
     try {

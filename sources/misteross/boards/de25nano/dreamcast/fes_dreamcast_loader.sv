@@ -1,4 +1,4 @@
-// The board JTAG master can stage BIOS and flash while the SH-4 is held in reset.
+// The board JTAG master can stage firmware and clear WRAM with the SH-4 in reset.
 // After launch the host can read the guest's work RAM and VRAM.
 module fes_dreamcast_loader (
     input  logic clk, reset, memory_reset, memory_ready, memory_fault, memory_idle,
@@ -18,12 +18,16 @@ module fes_dreamcast_loader (
     input  logic memory_started, memory_done,
     input  logic [31:0] memory_rdata
 );
-    localparam logic [31:0] ID = 32'h44434c31, START = 32'h52554e21;
-    logic firmware, work_ram, video_ram, memory_access, host_request, launch;
+    localparam logic [31:0] ID = 32'h44434c31, START = 32'h52554e21, CLEAR = 32'h434c5221;
+    logic firmware, work_ram, video_ram, memory_access, host_request, launch, clear_command;
     logic [31:0] sampled_fb_size;
     logic [24:0] sampled_fb_address;
     typedef enum logic [1:0] {IDLE, TRANSFER, DRAIN} transfer_t;
     transfer_t transfer;
+    typedef enum logic [1:0] {NOT_CLEARED, CLEARING, CLEARED, CLEAR_FAILED} clear_t;
+    clear_t clear_status;
+    logic [21:0] clear_offset;
+    wire clear_active = clear_status == CLEARING;
 
     assign firmware = host_address >= 32'h0080_0000 && host_address < 32'h00a2_0000;
     assign work_ram = host_address >= 32'h0100_0000 && host_address < 32'h0200_0000;
@@ -34,16 +38,43 @@ module fes_dreamcast_loader (
                             (host_write && !running && (firmware || host_address == 32'h0104_0000)));
     assign launch = host_write && host_address == 8 && host_byteenable == 4'hf &&
                     host_writedata == START;
-    assign memory_valid = !reset && !memory_reset && memory_ready && transfer == IDLE && memory_access;
-    assign memory_write = host_write;
+    assign clear_command = host_write && host_address == 8 && host_byteenable == 4'hf &&
+                           host_writedata == CLEAR;
+    assign memory_valid = !reset && !memory_reset && memory_ready && transfer == IDLE &&
+                          (clear_active ? !memory_fault : memory_access);
+    assign memory_write = clear_active || host_write;
     // Expose the linear framebuffer view of VRAM. LPDDR4 interleaves the
     // two Dreamcast banks in four-byte units.
-    assign memory_word = video_ram ? {2'b0, host_address[21:2], host_address[22]} : host_address[24:2];
-    assign memory_mask = host_byteenable;
-    assign memory_wdata = host_writedata;
-    assign host_waitrequest = reset ||
+    assign memory_word = clear_active ? {1'b1, clear_offset} :
+                         video_ram ? {2'b0, host_address[21:2], host_address[22]} : host_address[24:2];
+    assign memory_mask = clear_active ? 4'hf : host_byteenable;
+    assign memory_wdata = clear_active ? '0 : host_writedata;
+    // Let JTAG poll registers while the clear owns the adapter. RAM and
+    // firmware accesses wait, and a START written during a clear is ignored.
+    assign host_waitrequest = reset || (clear_active ? memory_access :
                               (transfer != IDLE && !(transfer == TRANSFER && memory_done && memory_ready)) ||
-                              (transfer == IDLE && (memory_access || (launch && memory_ready && !memory_idle)));
+                              (transfer == IDLE && (memory_access || (launch && memory_ready && !memory_idle))));
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            clear_status <= NOT_CLEARED;
+            clear_offset <= 0;
+        end else if (!running && (clear_active || clear_status == CLEARED) &&
+                     (memory_reset || !memory_ready || memory_fault)) begin
+            clear_status <= CLEAR_FAILED;
+        end else if (clear_active) begin
+            // Count successful responses, including the final word at
+            // 0x01fffffc. Never wrap into another memory region.
+            if (transfer == TRANSFER && memory_done) begin
+                if (&clear_offset) clear_status <= CLEARED;
+                else clear_offset <= clear_offset + 1'b1;
+            end
+        end else if (clear_command && !running && !host_waitrequest && !memory_reset && memory_ready &&
+                     !memory_fault && memory_idle && transfer == IDLE) begin
+            clear_status <= CLEARING;
+            clear_offset <= 0;
+        end
+    end
 
     // The adapter owns the AXI request after granting it. A reset Avalon
     // master can withdraw its request while AXI is still returning a reply.
@@ -58,7 +89,7 @@ module fes_dreamcast_loader (
                     transfer <= TRANSFER;
                 TRANSFER: if (memory_done)
                     transfer <= IDLE;
-                else if (!host_request || !memory_ready)
+                else if ((!clear_active && !host_request) || !memory_ready || (clear_active && memory_fault))
                     transfer <= DRAIN;
                 DRAIN: if (memory_done)
                     transfer <= IDLE;
@@ -77,7 +108,7 @@ module fes_dreamcast_loader (
         end else begin
             if (memory_reset || !memory_ready)
                 running <= 0;
-            else if (launch && !host_waitrequest && !memory_fault)
+            else if (launch && !host_waitrequest && !memory_fault && !clear_active && clear_status != CLEAR_FAILED)
                 running <= 1;
 
             host_readdatavalid <= host_read && !host_waitrequest;
@@ -93,6 +124,7 @@ module fes_dreamcast_loader (
                     end
                     16: host_readdata <= sampled_fb_size;
                     20: host_readdata <= {7'b0, sampled_fb_address};
+                    24: host_readdata <= {24'h575241, 6'b0, clear_status};
                     default: host_readdata <= transfer == TRANSFER && !memory_fault ? memory_rdata : '1;
                 endcase
             end

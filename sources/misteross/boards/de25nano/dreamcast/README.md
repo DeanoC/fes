@@ -68,6 +68,18 @@ both images and the cleared result word. After launch, JTAG can read firmware
 and work RAM. The readback guest writes `0x44435244` to SH-4 address
 `0xac040000` after its RAM, flash, VRAM and PVR table checks pass.
 
+For a clean stock boot, call `de25dreamcast::clear_work_ram` on the claimed
+master before launch. The full-word `CLR!` command at offset `0x08` clears
+only bank B `0x01000000–0x01ffffff`. Offset `0x18` reports `0x57524100` plus
+the clear state (`0` idle, `1` busy, `2` complete, `3` failed). The loader
+waits for the last DDR write response, ignores launch during the clear and
+rejects launch after a failed clear. A new successful clear can recover
+from an interruption once DDR is ready again. Do not reconfigure the FPGA
+between clearing or verifying work RAM and starting the stock guest.
+
+Use `make test-wram-clear` to check the full range through the board's AXI
+adapter, including launch fencing, interruption and retry.
+
 Use `make test-loader` to exercise staging, reset release, and the guest result
 through the board loader and the simulated LPDDR4 interface. It withdraws
 Avalon requests after AXI accepts a write or read address, checks that the next
