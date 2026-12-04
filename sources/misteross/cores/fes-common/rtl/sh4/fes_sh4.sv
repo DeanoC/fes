@@ -171,7 +171,7 @@ module fes_sh4 #(
     operand_region_t effective_region, data_region;
     localparam logic [25:0] CCN_PAGE = 26'h3fc0000, UBC_PAGE = 26'h3fc8000;
     logic ccn_register_page, ubc_register_page, p4_low_carry;
-    logic [1:0] effective_p4_page;
+    logic [1:0] effective_p4_page, mac_p4_page;
     logic [25:0] ccn_base, ccn_base_carry, ubc_base, ubc_base_carry;
     logic [24:0] operand_low;
     logic [7:0] operand_high, operand_high_carry;
@@ -299,7 +299,9 @@ module fes_sh4 #(
     );
 
     assign mac_word = size == WORD;
-    assign mac_second_addr = mac_same_register ? writeback_base : b;
+    // A MAC's second operand always uses a GPR or its own first
+    // postincrement. The generic B-source immediate mux cannot supply it.
+    assign mac_second_addr = mac_same_register ? writeback_base : gpr_read_data[1];
     assign mac_addend_hi = sr[1] && !mac_word ? {{17{mach[15]}}, mach[15:0]} : {mach[31], mach};
     assign mac_product_hi = mac_word ? {33{product[31]}} : {product[63], product[63:32]};
     assign mac_long_overflow = mac_high_sum[32:15] != {18{mac_high_sum[32]}};
@@ -633,6 +635,8 @@ module fes_sh4 #(
     assign effective_p4_page = pc_relative ? classify_p4_page(pc_operand_address[31:6]) :
                                p4_low_carry ? {a[31:6] == ccn_base_carry, a[31:6] == ubc_base_carry} :
                                               {a[31:6] == ccn_base, a[31:6] == ubc_base};
+    assign mac_p4_page = mac_same_register ? classify_p4_page(writeback_base[31:6]) :
+                                              classify_p4_page(gpr_read_data[1][31:6]);
 
     always_comb begin
         value = 32'b0;
@@ -1566,7 +1570,7 @@ module fes_sh4 #(
         end else if (mac_addr_capture) begin
             {data_addr, data_addr_lane} <= mac_second_addr;
             data_region <= classify_operand_region(mac_second_addr[31:26]);
-            {ccn_register_page, ubc_register_page} <= classify_p4_page(mac_second_addr[31:6]);
+            {ccn_register_page, ubc_register_page} <= mac_p4_page;
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
                 classify_operand_array(mac_second_addr[31:24], mac_second_addr[3]);
             data_index <= mac_second_addr[13:2];
