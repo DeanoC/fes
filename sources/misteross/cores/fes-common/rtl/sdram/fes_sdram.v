@@ -337,7 +337,40 @@ module fes_sdram #(
     // issue NOP/deselect and release DQ. Callers must synchronize deassertion
     // to clk.
     always @(posedge clk or posedge reset) begin
-        if (!reset) begin
+        if (reset) begin
+            ready <= 1'b0;
+            init_step <= I_WAIT;
+            init_timer <= 0;
+            init_rep <= 4'd0;
+            init_cs <= 0;
+            cke_raised <= 1'b0;
+            sd_cke <= 1'b0;
+            sd_cs_n <= {CS_COUNT{1'b1}};
+            {sd_ras_n, sd_cas_n, sd_we_n} <= CMD_NOP;
+            sd_dq_oe <= 1'b0;
+            sd_dqm <= 2'b11;
+            q0_v <= 1'b0;
+            q1_v <= 1'b0;
+            open_v <= {NB{1'b0}};
+            col_wait <= 0;
+            pre_wait <= 0;
+            act_wait <= {NB*CW{1'b0}};
+            rrd_wait <= 0;
+            rd_wait <= 0;
+            wr_wait <= 0;
+            rd_x_wait <= 0;
+            dqm_wait <= 0;
+            refi_count <= 0;
+            owed <= 4'd0;
+            ref_active <= 1'b0;
+            ref_cs <= 0;
+            rd_pipe <= {RD_APPLY{1'b0}};
+            rd_beat <= 4'd0;
+            wr_left <= 4'd0;
+            wr_tail <= 4'd0;
+            rd_valid <= 1'b0;
+            wr_ack <= 1'b0;
+        end else begin
         // Counters run down every clock.
         for (b = 0; b < NB; b = b + 1) begin
             act_n[b*CW +: CW] = act_wait[b*CW +: CW] == 0 ? 0 : act_wait[b*CW +: CW] - 1'b1;
@@ -636,41 +669,6 @@ module fes_sdram #(
         open_row <= row_n;
         for (b = 0; b < NB; b = b + 1)
             q0_eq[b] <= q0_row_n == row_n[b*ROW_W +: ROW_W];
-        end
-
-        if (reset) begin
-            ready <= 1'b0;
-            init_step <= I_WAIT;
-            init_timer <= 0;
-            init_rep <= 4'd0;
-            init_cs <= 0;
-            cke_raised <= 1'b0;
-            sd_cke <= 1'b0;
-            sd_cs_n <= {CS_COUNT{1'b1}};
-            {sd_ras_n, sd_cas_n, sd_we_n} <= CMD_NOP;
-            sd_dq_oe <= 1'b0;
-            sd_dqm <= 2'b11;
-            q0_v <= 1'b0;
-            q1_v <= 1'b0;
-            open_v <= {NB{1'b0}};
-            col_wait <= 0;
-            pre_wait <= 0;
-            act_wait <= {NB*CW{1'b0}};
-            rrd_wait <= 0;
-            rd_wait <= 0;
-            wr_wait <= 0;
-            rd_x_wait <= 0;
-            dqm_wait <= 0;
-            refi_count <= 0;
-            owed <= 4'd0;
-            ref_active <= 1'b0;
-            ref_cs <= 0;
-            rd_pipe <= {RD_APPLY{1'b0}};
-            rd_beat <= 4'd0;
-            wr_left <= 4'd0;
-            wr_tail <= 4'd0;
-            rd_valid <= 1'b0;
-            wr_ack <= 1'b0;
         end
     end
 endmodule
