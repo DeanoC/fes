@@ -2,7 +2,8 @@
 module fes_sh7091_ubc (
     input  logic        clk, reset, power_reset,
     input  logic        request,
-    input  logic [31:2] address,
+    input  logic        register_page, asid_page,
+    input  logic [3:0]  register_offset,
     input  logic [3:0]  rmask, wstrb,
     input  logic [31:0] wdata,
     output logic        selected, rvalid,
@@ -43,15 +44,15 @@ module fes_sh7091_ubc (
         endcase
     endfunction
 
-    assign index = asid_bank ? {3'b100, address[2]} : address[5:2];
-    assign reg_bank = address[31:6] == 26'h3fc8000 && address[5:2] <= 8;
-    assign asid_bank = address[31:6] == 26'h3fc0000 && address[5:2] inside {4'd5, 4'd6};
+    assign index = asid_bank ? {3'b100, register_offset[0]} : register_offset;
+    assign reg_bank = register_page && register_offset <= 4'd8;
+    assign asid_bank = asid_page && register_offset inside {4'd5, 4'd6};
     assign selected = reg_bank || asid_bank;
-    assign byte_access = asid_bank || (reg_bank && address[5:2] inside {4'd1, 4'd4});
-    assign word_access = reg_bank && address[5:2] inside {4'd2, 4'd5, 4'd8};
+    assign byte_access = asid_bank || (reg_bank && register_offset inside {4'd1, 4'd4});
+    assign word_access = reg_bank && register_offset inside {4'd2, 4'd5, 4'd8};
     assign wide_access = reg_bank && !byte_access && !word_access;
     assign lanes = { {2{wide_access}}, wide_access || word_access, 1'b1};
-    assign write_control = request && reg_bank && address[5:2] == 8 && wstrb == 4'h3;
+    assign write_control = request && reg_bank && register_offset == 8 && wstrb == 4'h3;
 
     always_comb begin
         case (operand_size)
