@@ -104,7 +104,7 @@ module fes_sh4 #(
     logic [2:0] dec_fp_transfer, fp_transfer;
     logic fp_compare, fp_to_fpul, fp_completion_trap, fp_retire_trap;
     control_reg_t dec_control_reg, control_reg;
-    logic dec_control_transfer, control_transfer, control_write, control_from_register, writes_sr, load_gpr;
+    logic dec_control_transfer, control_transfer, dec_control_write, control_write, control_from_register, writes_sr, load_gpr;
     logic [31:0] control_read_value, control_write_value;
     logic [63:0] product, mac_result;
     logic mac_second, mac_word, mac_addr_capture, mac_same_register;
@@ -133,10 +133,11 @@ module fes_sh4 #(
     logic t, in_slot, supervisor, fetch_supervisor, bank_one, rte_slot, slot_wrote_pr;
     logic [15:0] ir;
 
-    logic [3:0] n, m, dst, base_reg;
+    logic [3:0] n, m, dec_dst, dec_write_base_reg;
     logic [3:0] fetched_a_register, a_register;
     logic fetched_a_from_gbr, a_from_gbr;
-    logic [4:0] dst_index, base_index;
+    logic [23:0] gpr_dst_select, gpr_base_select;
+    logic dec_bank_dst;
     op_t decoded, fetched_fp_op, fp_decoded, op;
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
@@ -237,8 +238,10 @@ module fes_sh4 #(
     endfunction
 
     assign supervisor = sr[30];
-    assign dst_index = gpr_index(dst, bank_one ^ (control_write && control_reg == CR_BANK));
-    assign base_index = gpr_index(base_reg, bank_one);
+    assign dec_control_write = !fp_format_error && dec_control_transfer && (decoded inside {LDC, LOAD});
+    assign dec_bank_dst = dec_control_transfer && dec_control_reg == CR_BANK && (decoded inside {LDC, LOAD});
+    assign dec_dst = decoded == MAC ? m : dec_bank_dst ? {1'b0, ir[6:4]} : dest_r0 ? 4'd0 : n;
+    assign dec_write_base_reg = decoded == LOAD && !dec_sys_load && !dec_control_transfer ? m : n;
     assign t = sr[0];
     // RTE restores SR for executing its slot, but the fetch uses the old MD.
     assign fetch_supervisor = supervisor || rte_slot;
@@ -264,9 +267,9 @@ module fes_sh4 #(
     // unchanged and use the local fabric for the banked data path.
     for (genvar r = 0; r < 24; ++r) begin : register_write
         always_ff @(posedge clk) begin
-            if (gpr_write_dst && dst_index == 5'(r))
+            if (gpr_write_dst && gpr_dst_select[r])
                 gpr_storage[r] <= wb_value;
-            else if (gpr_write_base && base_index == 5'(r))
+            else if (gpr_write_base && gpr_base_select[r])
                 gpr_storage[r] <= writeback_base;
         end
     end
@@ -984,7 +987,6 @@ module fes_sh4 #(
 
     assign privileged_op = (op inside {LDTLB, RTE, SLEEP}) ||
                            (control_transfer && control_reg != CR_GBR);
-    assign control_write = control_transfer && (op == LDC || op == LOAD);
     // Neither control-write source needs the arithmetic or MOVA result mux.
     assign control_write_value = control_from_register ? a : wb_common_value;
     assign writes_sr = control_write && control_reg == CR_SR;
@@ -1541,12 +1543,14 @@ module fes_sh4 #(
             sys_load <= dec_sys_load;
             control_reg <= dec_control_reg;
             control_transfer <= dec_control_transfer;
+            control_write <= dec_control_write;
             control_from_register <= decoded == LDC && !fp_format_error;
             pc_relative <= dec_pc_relative;
-            dst <= decoded == MAC ? m :
-                   dec_control_transfer && dec_control_reg == CR_BANK && (decoded inside {LDC, LOAD}) ?
-                       {1'b0, ir[6:4]} : dest_r0 ? 4'd0 : n;
-            base_reg <= decoded == LOAD && !dec_sys_load && !dec_control_transfer ? m : n;
+            // Decode physical write routes on the operand-read edge.
+            // Neither bank nor instruction changes before this COMMIT.
+            // Retirement still authorizes each writer and resolves overlap.
+            gpr_dst_select <= 24'b1 << gpr_index(dec_dst, bank_one ^ (dec_bank_dst && !fp_format_error));
+            gpr_base_select <= 24'b1 << gpr_index(dec_write_base_reg, bank_one);
             pc_plus_two <= pc + 32'd2;
             pc_plus_four <= pc + 32'd4;
             // PC+4 keeps the low two bits. Reuse the already aligned
