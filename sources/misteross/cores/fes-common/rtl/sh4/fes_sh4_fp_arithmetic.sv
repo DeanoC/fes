@@ -53,7 +53,8 @@ module fes_sh4_fp_arithmetic (
     logic mac_product_sign, mac_product_first, mac_tiny_exponent;
     logic mac_large_product, mac_large_addend, mac_small_product, mac_small_addend, mac_min_exponent;
     logic mac_sig_upper_greater, mac_sig_upper_equal, mac_sig_lower_ge;
-    logic signed [12:0] mac_exponent, mac_delta;
+    logic [10:0] mac_biased_exponent;
+    logic signed [12:0] mac_delta;
     logic [55:0] mac_significand, addend_significand;
     logic signed [12:0] mac_addend_exponent;
     logic [12:0] mac_reverse_delta, mac_tiny_distance, mac_distance;
@@ -392,7 +393,7 @@ module fes_sh4_fp_arithmetic (
     // banks. Prepare both signed distances before selecting the source.
     always_ff @(posedge clk) begin
         if (state == MAC_PRODUCT) begin
-            mac_exponent <= normalized_product_exponent;
+            mac_biased_exponent <= normalized_product_exponent[10:0];
             mac_tiny_exponent <= product_result[105] ? (incremented_product_exponent <= 13'sd0) :
                                                       (product_exponent <= 13'sd0);
             mac_significand <= product_significand;
@@ -558,7 +559,7 @@ module fes_sh4_fp_arithmetic (
                 state <= MAC_ALIGN;
             end
             MAC_ALIGN: begin
-                exp_result <= ({11{mac_large_product}} & mac_exponent[10:0]) |
+                exp_result <= ({11{mac_large_product}} & mac_biased_exponent) |
                               ({11{mac_large_addend}} & {3'b0, addend[30:23]}) | {10'b0, mac_min_exponent};
                 large_sig <= ({56{mac_large_product}} & mac_significand) | ({56{mac_large_addend}} & addend_significand);
                 small_sig <= ({56{mac_small_product}} & mac_significand) | ({56{mac_small_addend}} & addend_significand);
