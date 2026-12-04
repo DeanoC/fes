@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -128,6 +129,9 @@ func recordingBusy() error {
 	return &protocol.APIError{Code: protocol.CodeBusy, Message: "another capture is active or the capture identity changed"}
 }
 func recordingInternal(msg string) error {
+	// These are local, fixed diagnostics. Do not copy a remote error body to
+	// the log (or expose the callback ticket).
+	slog.Warn("native recording setup failed", "reason", msg)
 	return &protocol.APIError{Code: protocol.CodeInternal, Message: msg}
 }
 
@@ -149,6 +153,8 @@ func recordingTargetFailure(reason, fallback string) string {
 		return "native video clock moved backwards"
 	case "audio_ring":
 		return "native PCM ring was interrupted"
+	case "capture_window":
+		return "kit could not map or seal the native DDR views"
 	case "video_queue_overflow":
 		return "target video sender queue overflowed"
 	case "audio_queue_overflow":
@@ -218,6 +224,10 @@ func (m *recordingManager) start(ctx context.Context, session string, b protocol
 		}
 	}
 	if err != nil {
+		var apiErr *protocol.APIError
+		if errors.As(err, &apiErr) {
+			slog.Warn("kit rejected native recording start", "code", apiErr.Code)
+		}
 		listener.Close()
 		raw.Close()
 		r.abort()

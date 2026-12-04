@@ -1311,8 +1311,11 @@ public:
 			return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
 		})) return {ErrorCode::unsupported_target, "active package does not offer native capture", "capture"};
 		if (request.action == NativeCaptureAction::start && busy_) return Busy("core lifecycle mutation is busy");
-		return capture_.Command(request, result, test_capture_reader_,
+		const auto error = capture_.Command(request, result, test_capture_reader_,
 			IsDe25PC386CaptureTarget(status_.active_package.descriptor) ? &hardware_ : nullptr);
+		if (request.action == NativeCaptureAction::start && !error.ok())
+			log_.Write({"capture", status_.system, status_.core, "start", error});
+		return error;
 	}
 
 	Error Stop()

@@ -68,6 +68,7 @@ enum reader_result {
     READER_OK = 0, READER_ERROR = 1,
     VIDEO_NO_PUBLICATION = 10, VIDEO_SEQUENCE_GAP = 11, VIDEO_TOKEN_CHANGED = 12,
     VIDEO_CRC_MISMATCH = 13, VIDEO_GEOMETRY = 14, VIDEO_CLOCK = 15, AUDIO_RING = 16,
+    CAPTURE_WINDOW = 17,
     VIDEO_QUEUE_OVERFLOW = 20, AUDIO_QUEUE_OVERFLOW = 21,
     TRANSPORT_SEND = 30, TRANSPORT_TIMEOUT = 31, TRANSPORT_CONNECT = 32,
 };
@@ -77,6 +78,7 @@ static const char *const failure_reason[] = {
     [VIDEO_NO_PUBLICATION] = "video_no_publication", [VIDEO_SEQUENCE_GAP] = "video_sequence_gap",
     [VIDEO_TOKEN_CHANGED] = "video_token_changed", [VIDEO_CRC_MISMATCH] = "video_crc_mismatch",
     [VIDEO_GEOMETRY] = "video_geometry", [VIDEO_CLOCK] = "video_clock", [AUDIO_RING] = "audio_ring",
+    [CAPTURE_WINDOW] = "capture_window",
     [VIDEO_QUEUE_OVERFLOW] = "video_queue_overflow", [AUDIO_QUEUE_OVERFLOW] = "audio_queue_overflow",
     [TRANSPORT_SEND] = "transport_send", [TRANSPORT_TIMEOUT] = "transport_timeout",
     [TRANSPORT_CONNECT] = "transport_connect",
@@ -1394,6 +1396,7 @@ int main(int argc, char **argv)
     struct video_view view = {.cache_device = -1, .de25 = de25};
     if (map_video(&view, fd, offset, mode) < 0) {
         perror("pc386 capture: map video");
+        if (de25) result = CAPTURE_WINDOW;
         close(fd);
         close_video(&view);
         goto report;
@@ -1404,12 +1407,14 @@ int main(int argc, char **argv)
     close(fd);
     if (audio == MAP_FAILED) {
         perror("pc386 capture: mmap audio");
+        if (de25) result = CAPTURE_WINDOW;
         close_video(&view);
         goto report;
     }
     if (de25 && (seal_read_only((void *)view.uncached, VIEW_BYTES) < 0 ||
                  seal_read_only(audio, AUDIO_VIEW_BYTES) < 0)) {
         perror("pc386 capture: seal DE25 read-only mappings");
+        if (de25) result = CAPTURE_WINDOW;
         // Even a partially sealed view is released by process exit.
         goto report;
     }

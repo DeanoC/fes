@@ -45,6 +45,7 @@ std::string CaptureReaderError(int exit_status)
 	case 14: return "video_geometry";
 	case 15: return "video_clock";
 	case 16: return "audio_ring";
+	case 17: return "capture_window";
 	case 20: return "video_queue_overflow";
 	case 21: return "audio_queue_overflow";
 	case 30: return "transport_send";

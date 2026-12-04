@@ -254,7 +254,14 @@ if ! /home/deano/lander-hilq/kits/kssh D25 "test \"\$(cat /sys/class/net/eth0/ad
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).
 mkdir -p "$SWAP_HOME/.config/fogcast" "$SWAP_HOME/.local/share" "$SWAP_HOME/bin"
-cp -a /home/deano/.local/share/fogcast "$SWAP_HOME/.local/share/"
+# The disk-bearing pc386 smoke imports all of its own fixtures. A fresh
+# catalog keeps exact-head hosts independent of newer shared schemas.
+for core in "${CORE_IDS[@]}"; do
+  if [ "$core" != fes.pc386 ]; then
+    cp -a /home/deano/.local/share/fogcast "$SWAP_HOME/.local/share/"
+    break
+  fi
+done
 CHECKED_OUT_HEAD=$(git -C "$FES_SOURCE" rev-parse HEAD)
 [ "$CHECKED_OUT_HEAD" = "$HEAD" ] || { fail "private host source is not exact head ($CHECKED_OUT_HEAD)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 if ! (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast-api" ./cmd/fogcast-api && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast" ./cmd/fogcast) >"$D/logs/private-host-build.log" 2>&1; then

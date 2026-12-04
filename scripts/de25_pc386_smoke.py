@@ -415,6 +415,15 @@ def main():
     except Exception as exc:
         receipt["error"] = str(exc)
         print(f"pc386 HIL failed: {exc}", flush=True)
+        if native and smoke.launched:
+            try:
+                reply = subprocess.run(
+                    [args.kssh, "D25", 'grep -E "/v1/session/recording|pc386-capture-v1|pc386 capture:|operation=capture" '
+                     '/run/fogcast/software/supervisor.log | tail -n 50'],
+                    text=True, capture_output=True, timeout=15, check=True)
+                (args.out / "capture-failure-target.txt").write_text(reply.stdout)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"could not retain capture diagnostics: {error}", flush=True)
     finally:
         if smoke.launched:
             try:
