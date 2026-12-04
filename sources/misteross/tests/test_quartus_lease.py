@@ -2440,7 +2440,7 @@ class JobsTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(offline.startswith("could not check "))
 
-    def test_a_de25_producer_skips_burst_when_the_vendor_zip_does_not_match(self):
+    def test_a_de25_producer_does_not_select_local_hosts_when_the_vendor_zip_does_not_match(self):
         gib = 1024 ** 2
         probed = []
         table = {
@@ -2461,11 +2461,36 @@ class JobsTests(unittest.TestCase):
                 mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
                 contextlib.redirect_stderr(io.StringIO()) as logged:
             host, _, ready = self.jobs.pick("pro", command=command)
-        self.assertEqual(host, "powerboat")
+        self.assertIsNone(host)
         self.assertFalse(ready)
         self.assertNotIn("fes-gcp-burst", probed)
+        self.assertEqual(set(probed), {"chip-30x0-ai-dev", "powerboat"})
         self.assertIn("not picking fes-gcp-burst for this DE25 producer", logged.getvalue())
-        self.assertIn("falling back to Powerboat slots", logged.getvalue())
+        self.assertIn("waiting for an eligible burst host", logged.getvalue())
+
+    def test_a_ready_local_3090_is_not_selected_for_a_de25_job(self):
+        gib = 1024 ** 2
+        process_table = {
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 1,
+                                 "available_kib": 54 * gib, "home": "/home/u"},
+            "powerboat": {"host": "powerboat", "free": 1,
+                          "available_kib": 54 * gib, "home": "/home/u"},
+            "fes-gcp-burst": {"host": "fes-gcp-burst", "free": 1,
+                              "available_kib": 54 * gib, "home": "/home/u"},
+        }
+        probed = []
+
+        def injected_process_table(host, _edition, timeout=60):
+            probed.append(host)
+            return dict(process_table[host])
+
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe", side_effect=injected_process_table), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(True, "")):
+            host, _, ready = self.jobs.pick("pro", command=command)
+        self.assertEqual((host, ready), ("fes-gcp-burst", True))
+        self.assertEqual(set(probed), set(process_table))
 
     def test_a_de25_producer_uses_burst_when_the_vendor_zip_matches(self):
         gib = 1024 ** 2
@@ -2583,7 +2608,7 @@ class JobsTests(unittest.TestCase):
             "build_spectrum_package.py",
         }.issubset(found), found)
 
-    def test_a_named_burst_host_falls_back_to_powerboat_for_a_de25_producer(self):
+    def test_a_named_burst_host_mismatch_does_not_fall_back_to_a_local_slot(self):
         gib = 1024 ** 2
 
         def fake_probe(host, _edition, timeout=60):
@@ -2597,22 +2622,24 @@ class JobsTests(unittest.TestCase):
                 mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
                 contextlib.redirect_stderr(io.StringIO()) as logged:
             selected = self.jobs._select_host(
-                "pro", "fes-gcp-burst", time.monotonic() + 30, "menu", command, "e" * 40)
-        self.assertNotIsInstance(selected, int)
-        host, _probes = selected
-        self.assertEqual(host, "powerboat")
-        self.assertIn("falling back to Powerboat slots", logged.getvalue())
+                "pro", "fes-gcp-burst", time.monotonic() + .01, "menu", command, "e" * 40)
+        self.assertEqual(selected, 124)
+        self.assertIn("waiting for an eligible burst host", logged.getvalue())
 
-    def test_remote_de25_mismatch_dispatches_on_powerboat(self):
+    def test_an_explicit_local_host_is_refused_for_a_de25_producer(self):
+        command = ["python3", "boards/de25nano/producers/build_menu_package.py"]
+        with mock.patch.object(self.jobs, "probe") as probed, \
+                contextlib.redirect_stderr(io.StringIO()) as logged:
+            selected = self.jobs._select_host(
+                "pro", "chip-30x0-ai-dev", time.monotonic() + 30, "menu", command, "e" * 40)
+        self.assertEqual(selected, 2)
+        probed.assert_not_called()
+        self.assertIn("refusing local host chip-30x0-ai-dev", logged.getvalue())
+
+    def test_remote_de25_mismatch_waits_without_dispatching_locally(self):
         gib = 1024 ** 2
-        visits = {"powerboat": 0}
-
         def fake_probe(host, _edition, timeout=60):
-            if host == "powerboat":
-                visits["powerboat"] += 1
-            free = 1 if host == "powerboat" and visits["powerboat"] >= 2 else 0
-            if host == "fes-gcp-burst":
-                free = 2
+            free = 1 if host in ("powerboat", "chip-30x0-ai-dev") else 2
             return {"host": host, "free": free, "available_kib": 40 * gib, "home": "/home/u"}
 
         mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (sha256 aa != lock bb)"
@@ -2628,11 +2655,10 @@ class JobsTests(unittest.TestCase):
                 mock.patch.object(self.jobs, "_dispatch",
                                   side_effect=lambda target, script="": fake_dispatch(0)) as launched, \
                 contextlib.redirect_stderr(io.StringIO()) as logged:
-            code = self.jobs.remote("pro", "auto", "HEAD", "", command)
-        self.assertEqual(code, 0)
-        self.assertIn("powerboat", launched.call_args.args[0])
-        self.assertNotIn("fes-gcp-burst", launched.call_args.args[0])
-        self.assertIn("falling back to Powerboat slots", logged.getvalue())
+            code = self.jobs.remote("pro", "auto", "HEAD", "", command, cap_minutes=.001)
+        self.assertEqual(code, 124)
+        launched.assert_not_called()
+        self.assertIn("nothing was started", logged.getvalue())
 
     def test_a_de25_burst_script_exports_the_locked_vendor_archive(self):
         filename, _digest = self.jobs.load_de25_vendor_archive()
@@ -2696,17 +2722,18 @@ class JobsTests(unittest.TestCase):
         self.assertNotIn("falling back", logged)
 
         host, ready, checked, logged = pick_with(needs_vendor="de25")
-        self.assertEqual(host, "powerboat")
+        self.assertIsNone(host)
         self.assertFalse(ready)
         checked.assert_called()
-        self.assertIn("falling back to Powerboat slots", logged)
+        self.assertIn("waiting for an eligible burst host", logged)
 
         self.jobs._VENDOR_BLOCK.clear()
         with mock.patch.dict(os.environ, {"FES_QUARTUS_NEEDS_VENDOR": "de25"}, clear=False):
             host, ready, checked, logged = pick_with()
-        self.assertEqual(host, "powerboat")
+        self.assertIsNone(host)
         self.assertFalse(ready)
         checked.assert_called()
+        self.assertIn("waiting for an eligible burst host", logged)
 
     def test_pick_honours_needs_vendor_de25(self):
         with mock.patch.object(self.jobs, "pick", return_value=("powerboat", [], False)) as picked:
@@ -2720,9 +2747,9 @@ class JobsTests(unittest.TestCase):
                 mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
                 contextlib.redirect_stderr(io.StringIO()) as logged:
             host, _, ready = self.jobs.pick("pro", needs_vendor="de25")
-        self.assertEqual(host, "powerboat")
+        self.assertIsNone(host)
         self.assertFalse(ready)
-        self.assertIn("falling back to Powerboat slots", logged.getvalue())
+        self.assertIn("waiting for an eligible burst host", logged.getvalue())
 
 
 class PoolTests(unittest.TestCase):

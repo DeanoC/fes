@@ -384,8 +384,8 @@ print("ok")
 def burst_has_de25_vendor(host: str, timeout: float = 60) -> tuple[bool, str]:
     """Whether *host* has the lock's Terasic zip at ``DE25_VENDOR_DIR``.
 
-    A false result does not raise: the caller logs it and keeps the job on
-    a local Powerboat slot. ``could not check`` means the host did not answer,
+    A false result does not raise: the caller logs it and leaves the host out.
+    ``could not check`` means the host did not answer,
     which is distinct from a present file with the wrong digest.
     """
     try:
@@ -412,9 +412,10 @@ def _burst_candidate_hosts(needs_de25: bool, timeout: float) -> tuple[str, ...]:
 
     A job that declares the DE25 vendor zip is eligible only when the VM
     already holds the file named by vendor.lock.toml. A mismatch is logged
-    and the host is left out so pick falls through to local Powerboat slots.
-    An unreachable host is also left out here; the wake path may try it once
-    the VM answers.
+    and the host is left out. An unreachable host is also left out here; the
+    wake path may try it once the VM answers. Local hosts are not candidates
+    for vendor jobs because the locked archive sync installs it only on burst
+    hosts.
     """
     hosts = active_burst_hosts()
     if not needs_de25:
@@ -432,7 +433,7 @@ def _burst_candidate_hosts(needs_de25: bool, timeout: float) -> tuple[str, ...]:
             continue
         _VENDOR_BLOCK[host] = reason
         print(f"quartus_jobs: not picking {host} for this DE25 producer: {reason}; "
-              "falling back to Powerboat slots", file=sys.stderr, flush=True)
+              "waiting for an eligible burst host", file=sys.stderr, flush=True)
     return tuple(chosen)
 
 
@@ -458,9 +459,10 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
     is ready: a free slot and the unreserved memory for one job. Local hosts
     are always preferred when ready; configured burst hosts are probed only
     when no local host can admit the job. A job that declares
-    ``--needs-vendor de25`` is not sent to a burst host whose Terasic resource
-    zip is missing or does not match vendor.lock.toml; that job stays on a
-    local slot."""
+    ``--needs-vendor de25`` runs only on a burst host whose Terasic resource
+    zip matches vendor.lock.toml. The locked archive is synced only to those
+    hosts, so local hosts cannot admit vendor-declaring jobs."""
+    needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
     probes = [probe(host, edition, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS]
 
     def ready(p):
@@ -474,17 +476,23 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
             return True, is_local, p["free"], _admissible_kib(p)
         return False, is_local, 0, _admissible_kib(p)
 
-    ready_local = [p for p in probes if ready(p)]
+    ready_local = [] if needs_de25 else [p for p in probes if ready(p)]
     if ready_local:
         best = max(ready_local, key=rank)
         return best["host"], probes, True
 
     if allow_burst:
-        needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
         burst = _burst_candidate_hosts(needs_de25, timeout=min(30.0, max(timeout, 1.0)))
         if burst:
             burst_timeout = min(10.0, max(timeout / len(burst), 1.0))
             probes.extend(probe(host, edition, timeout=burst_timeout) for host in burst)
+
+    if needs_de25:
+        eligible = [p for p in probes if p["host"] in BURST_HOSTS and "error" not in p]
+        if not eligible:
+            return None, probes, False
+        best = max(eligible, key=rank)
+        return best["host"], probes, ready(best)
 
     usable = [p for p in probes if "error" not in p]
     if not usable:
@@ -1415,6 +1423,11 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
     burst_allowed = allow_burst
     needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
     requirement = _VENDOR_NAME if needs_de25 else ""
+    if needs_de25 and asked in LOCAL_HOSTS:
+        print(f"quartus_jobs: refusing local host {asked} for this DE25 producer; "
+              "the locked vendor archive is installed only on verified burst hosts",
+              file=sys.stderr, flush=True)
+        return 2
     while True:
         left = max(deadline - time.monotonic(), 1)
         if asked == "auto":
@@ -1437,7 +1450,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                             if not reason.startswith("could not check "):
                                 _VENDOR_BLOCK[bhost] = reason
                             print(f"quartus_jobs: not picking {bhost} for this DE25 producer: {reason}; "
-                                  "falling back to Powerboat slots", file=sys.stderr, flush=True)
+                                  "waiting for an eligible burst host", file=sys.stderr, flush=True)
                             continue
                     refreshed = probe(bhost, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))
                     probes = [p for p in probes if p["host"] != bhost] + [refreshed]
@@ -1447,7 +1460,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
         else:
             if asked in _VENDOR_BLOCK and needs_de25:
                 print(f"quartus_jobs: not picking {asked} for this DE25 producer: {_VENDOR_BLOCK[asked]}; "
-                      "falling back to Powerboat slots", file=sys.stderr, flush=True)
+                      "waiting for an eligible burst host", file=sys.stderr, flush=True)
                 asked, burst_allowed = "auto", False
                 continue
             probes = [probe(asked, edition, timeout=min(60, left))]
@@ -1458,7 +1471,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
             if asked in BURST_HOSTS and needs_de25:
                 if "error" in probes[0]:
                     print(f"quartus_jobs: not picking {asked} for this DE25 producer: {probes[0]['error']}; "
-                          "falling back to Powerboat slots", file=sys.stderr, flush=True)
+                          "waiting for an eligible burst host", file=sys.stderr, flush=True)
                     asked, burst_allowed = "auto", False
                     continue
                 ok, reason = burst_has_de25_vendor(
@@ -1467,7 +1480,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                     if not reason.startswith("could not check "):
                         _VENDOR_BLOCK[asked] = reason
                     print(f"quartus_jobs: not picking {asked} for this DE25 producer: {reason}; "
-                          "falling back to Powerboat slots", file=sys.stderr, flush=True)
+                          "waiting for an eligible burst host", file=sys.stderr, flush=True)
                     asked, burst_allowed = "auto", False
                     continue
             ready = is_ready(probes[0], edition)
@@ -1683,7 +1696,8 @@ def main(argv: list[str] | None = None) -> int:
         host, probes, ready = pick(args.edition, allow_burst=not args.no_burst,
                                    needs_vendor=args.needs_vendor)
         if host is None and not args.json:
-            raise SystemExit("no build host answered: " + "; ".join(p["error"] for p in probes))
+            errors = "; ".join(p["error"] for p in probes if "error" in p)
+            raise SystemExit("no eligible build host" + (f": {errors}" if errors else ""))
         print(json.dumps({"host": host, "ready": ready, "probes": probes}, indent=2) if args.json
               else host + ("" if ready else " (no host ready: a remote job would wait)"))
         return 0
