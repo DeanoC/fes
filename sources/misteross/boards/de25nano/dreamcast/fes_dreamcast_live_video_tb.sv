@@ -140,18 +140,22 @@ module fes_dreamcast_live_video_tb;
 
     task automatic check_frame(input int picture);
         logic [23:0] expected;
-        int pixels;
+        bit xrgb, repeat_565;
+        int pixels, picture_bottom;
         pixels = 0;
+        xrgb = picture == 2 || picture == 3;
+        repeat_565 = picture == 1 || picture == 4;
+        picture_bottom = picture == 1 ? 596 : picture == 4 ? 598 : 600;
         do @(negedge pixel_clk); while (h != 0 || v != 0 || !video_select);
         do begin
             assert (video_select && video_de == (h < 1280 && v < 720))
                 else $fatal(1, "HDMI raster disagrees at %0d,%0d", h, v);
-            if (h >= 320 && h < 960 && v >= 120 && v < (picture == 1 ? 596 : 600)) begin
-                if (picture >= 2)
+            if (h >= 320 && h < 960 && v >= 120 && int'(v) < picture_bottom) begin
+                if (xrgb)
                     expected = pattern32(int'(h) - 320, ((int'(v) - 120) / 2) * 2 + picture - 2);
                 else
-                    expected = expand(pattern(picture, int'(h) - 320,
-                        picture == 1 ? (int'(v) - 120) / 2 : int'(v) - 120));
+                    expected = expand(pattern(int'(repeat_565), int'(h) - 320,
+                        repeat_565 ? (int'(v) - 120) / 2 : int'(v) - 120));
                 pixels++;
             end else expected = 0;
             assert (video_rgb == expected)
@@ -169,12 +173,18 @@ module fes_dreamcast_live_video_tb;
                         fb_size = 30'h2813be7f;
                     end
                     2: fb_address = 24'h200a00;
+                    3: begin
+                        // The stock game requests a 239-row RGB565 field.
+                        fb_depth = 2'b01;
+                        fb_address = 24'h600030;
+                        fb_size = 30'h1413b93f;
+                    end
                     default: ;
                 endcase
             end
             @(negedge pixel_clk);
         end while (h != 0 || v != 720);
-        assert (pixels == (picture == 1 ? 304640 : 307200))
+        assert (pixels == (picture_bottom - 120) * 640)
             else $fatal(1, "frame completed with %0d pixels", pixels);
     endtask
 
@@ -185,6 +195,7 @@ module fes_dreamcast_live_video_tb;
         check_frame(1);
         check_frame(2);
         check_frame(3);
+        check_frame(4);
         fb_enable = 0;
         do @(negedge pixel_clk); while (h != 0 || v != 0);
         assert (!video_select && video_rgb == 0) else $fatal(1, "disabled framebuffer still owned HDMI");
@@ -197,7 +208,7 @@ module fes_dreamcast_live_video_tb;
         $finish;
     end
     initial begin
-        #135000000;
+        #155000000;
         $fatal(1, "live scanout test timed out");
     end
 endmodule

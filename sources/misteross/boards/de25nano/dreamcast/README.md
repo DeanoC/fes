@@ -122,7 +122,7 @@ Changed rows and unreviewed findings block package export.
 Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable
 the Dreamcast viewport in the managed 720p HDMI raster. The guest framebuffer
 appears at its native 640-pixel width. The 480-line progressive RGB565 layout
-is displayed directly. The 238- or 240-line RGB565 and XRGB8888 field layouts
+is displayed directly. The 238- to 240-line RGB565 and XRGB8888 field layouts
 repeat each selected field line vertically, with unused lines left black.
 XRGB8888 retains all eight bits of each color channel. The viewport samples
 the guest scanout base and format once per HDMI frame and uses two line
@@ -136,7 +136,7 @@ the guest. It fetches up to eight 32-byte beats per turn and alternates
 with waiting guest reads between bursts. Each burst stays within a
 256-byte block and decodes each beat into the selected linear VRAM bank.
 Guest writes retain their original path. Run `make test-live-video` for
-a full-raster check of progressive RGB565, the doubled RGB565 field, and
+a full-raster check of progressive RGB565, 238- and 239-line RGB565 fields, and
 both XRGB8888 fields with delayed memory responses, continuous guest
 read traffic, and framebuffer flips.
 
