@@ -64,6 +64,7 @@ module fes_sh4 #(
 
     localparam int STAGE_COUNT = int'(STOP) + 1;
     localparam int STAGE_CAPTURE_BIT = ONE_HOT_STAGE ? STAGE_COUNT : 0;
+    localparam int STAGE_DATA_REQ_BIT = ONE_HOT_STAGE ? int'(DATA_REQ) : 0;
     localparam int STAGE_DATA_WAIT_BIT = ONE_HOT_STAGE ? int'(DATA_WAIT) : 0;
     localparam int STAGE_DATA_TLB_WAIT_BIT = ONE_HOT_STAGE ? int'(DATA_TLB_WAIT) : 0;
     localparam int STAGE_UBC_REG_BIT = ONE_HOT_STAGE ? int'(UBC_REG) : 0;
@@ -1162,6 +1163,11 @@ module fes_sh4 #(
                           !ubc_trap && take_interrupt,
                           !ubc_trap && !take_interrupt && exception_tlb_miss,
                           ubc_trap ? !ubc_dbr : !take_interrupt && !exception_tlb_miss};
+        // Only EXCEPTION consumes these prospective tags. TRAPA is
+        // neither a privileged, memory nor FP opcode. In a delay slot
+        // it produces SLOT_ILLEGAL instead of a TRAPA return address.
+        exception_from_trap <= in_stage(stage, EXECUTE) && op == TRAPA && !in_slot && !ubc_trap;
+        exception_from_debug <= ubc_trap;
     end
     assign vector_pc = ({32{vector_select[0]}} & vector_candidate[0]) |
                        ({32{vector_select[1]}} & vector_candidate[1]) |
@@ -2119,8 +2125,6 @@ module fes_sh4 #(
                 stage <= stage_code(ISSUE);
             end else if (ubc_trap) begin
                 expevt_pending <= 1'b1;
-                exception_from_trap <= 0;
-                exception_from_debug <= 1;
                 stage <= stage_code(EXCEPTION);
             end else if (!ubc_wait && (exception_present || take_interrupt)) begin
                 if (take_interrupt)
@@ -2128,8 +2132,6 @@ module fes_sh4 #(
                 else
                     expevt_pending <= 1'b1;
                 if (take_exception || take_interrupt) begin
-                    exception_from_trap <= exception_cause == TRAP;
-                    exception_from_debug <= 0;
                     stage <= stage_code(EXCEPTION);
                 end else begin
                     if (STOP_ON_RESET_EXCEPTION) begin
@@ -2315,6 +2317,19 @@ module fes_sh4 #(
         // in those three stages. Keep the one-hot selector local while
         // retaining the reset and UBC trap priority.
         if (ONE_HOT_STAGE) begin
+            // Only memory stages can launch or retain a request. Separate
+            // the normal request bit from unrelated arithmetic retirement.
+            stage[STAGE_DATA_REQ_BIT] <= !core_reset && !ubc_trap &&
+                ((in_stage(stage, DATA_REQ) && !data_request_accepted) ||
+                 (in_stage(stage, FP_SECOND) && !sq_region) ||
+                 (in_stage(stage, BYTE_MODIFY) && byte_writes) ||
+                 (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !translation_immediate &&
+                  (cache_array ? !cache_assoc || !mmu_enabled :
+                   !(ubc_selected || qacr_register || ccn_access || data_mapped || mmu_array || sq_region))) ||
+                 (in_stage(stage, DATA_TLB_WAIT) && mmu_response && !tlb_reply_fault &&
+                  (cache_assoc ? mmu_fault_free :
+                   !(mmu_array || sq_region || translated_area7 ||
+                     (plain_prefetch && (!mmu_fault_free || !mmu_cacheable))))));
             stage[STAGE_DATA_WAIT_BIT] <= !core_reset && !ubc_trap &&
                 ((in_stage(stage, DATA_REQ) && data_request_accepted) ||
                  (in_stage(stage, UBC_REG) && !is_store) ||
