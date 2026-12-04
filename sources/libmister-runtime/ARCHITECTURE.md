@@ -38,7 +38,7 @@ flowchart TD
 | Area | Primary files (`src/native/`) | Responsibility |
 | --- | --- | --- |
 | Lifecycle & admission | `hardware.cpp`, `core_package.cpp`, `core_composition.cpp`, `menu_admission.hpp` | Format-2/3/4/5 package verification, static/ROM/part composition, `.fes_menu_interfaces` export, and serialized load/stop/recovery. |
-| Shared GP & media drivers | `fes_gp.cpp`, `core_driver.cpp`, `input.cpp`, `media_data.cpp`, `ata_disk.cpp`, `core_data.cpp` | `fes.computer` / `fes.application` / `fes.simple-*` mailbox transport, HID/controller matrix, tape/disk/ATA media, and persistence. |
+| Shared GP & media drivers | `fes_gp.cpp`, `core_driver.cpp`, `input.cpp`, `media_data.cpp`, `ata_disk.cpp`, `de25_ata_paged.cpp`, `core_data.cpp` | `fes.computer` / `fes.application` / `fes.simple-*` mailbox transport, HID/controller matrix, tape/disk/ATA media (including DE25 demand-paged ATA), and persistence. |
 | Display & video | `menu_display.cpp`, `video.cpp`, `video_recipe.cpp`, `adv7513.hpp`, `menu_underflow.hpp` | Idle MENU scanout, in-session display planes, video recipes, and DE10 ADV7513 control. |
 | DE25-Nano adapters | `de25_computer.cpp`, `de25_core_driver.cpp`, `de25_core_contract.hpp`, `de25_hps_window.cpp`, `de25_pr_control.cpp` | Resource-relative Avalon MMIO (`0x20010300`), per-core DE25 contracts, kernel-owned HPS DDR window (`WINDOW_REVOKE`), and PR diagnostics. |
 | Generated contracts | `generated/` | C++14 headers generated from `sources/mister-packages/` via `make generate`. |
@@ -687,6 +687,12 @@ inspection and failures always serialize protocol 2, including rejection of
 retired protocol versions. Existing diagnostic event labels remain the shared
 observability contract; they do not start Main processes.
 
+The pinned DE10 MiSTer GBA cartridge driver stages ROM data through reserved
+HPS DDR. A library-bound cartridge identifies its admitted save hardware from
+the ROM bytes. SRAM and 128 KiB Flash use distinct, digest-bound record
+layouts. The driver restores the full stock-core request range before release
+and reads the selected save size on Stop. RTC and EEPROM remain unsupported.
+
 The production archive contains only the sources in the Makefile manifest.
 Archive regeneration removes obsolete members; archive and active-tree guards
 verify construction and reject old mutation authority.
@@ -710,10 +716,22 @@ The four operations are `native_capture_start`, `native_capture_status`,
 `port` and `ticket`. The capture ID, package ID and ticket are 64 lowercase hexadecimal digits.
 The 32-digit runtime instance comes from the existing local status.
 Successful operations add `capture_id` and `capture_state` to the standard
-reply. A failed worker includes a `capture_error` string. A graceful stop may
-initially report `running` while queued records drain. Poll the same capture
-until it reports `complete` or `failed`. Only a clean worker exit reports
-`complete`. The host verifies the stream before publishing the encoded file.
+reply. A failed worker includes a `capture_error` string. Managed reader
+exits distinguish video publication, integrity and geometry failures, PCM
+continuity, video or audio queue overflow, and transport connection, send or
+timeout failures. The reader writes a single terminal `pc386-capture-v1`
+profile to the runtime supervisor log with the capture ID, acquisition and
+transmission counters, and stage timing. The managed sender has a bounded
+128-frame queue (62.5 MiB at 320 by 400) and a 384-block PCM queue for transient
+backpressure. Acquisition still fails closed rather than waiting on the socket.
+Per-second peak depths and completed sends are retained in a bounded in-memory
+timeline and logged after the sender joins. TCP profiles distinguish writes from
+waiting for a writable socket and report sender CPU time, retransmissions, and
+the socket's window and send-buffer pressure. The record carries no connection
+ticket. A graceful stop may initially report `running` while queued records
+drain. Poll the same capture until it reports `complete` or `failed`. Only a
+clean worker exit reports `complete`. The host verifies the stream before
+publishing the encoded file.
 
 The lifecycle mutex binds worker creation to the current generation. Explicit
 abort, generation retirement, hardware fault recovery and runtime shutdown
@@ -1011,11 +1029,24 @@ takes the kit's local time from the hardware clock while held, after the
 record restore and before Start; an unsynced kit clock (before 2026) sends the
 record's last valid clock or noon on 2026-01-01. A `fes.pc386.machine` launch with
 `fes.memory.hps-ddr` zeroes guest RAM and VRAM in the window before the record
-restore. `fes.media.ata-disk` 1.0 is written into
+restore. `fes.media.ata-disk` 1.0 on DE10 is written into
 the DDR window through short fes-window grants (`DiskWindow`) from the staged
 base image and the game's `fes.ata-disk.delta` chunks, committed with the CRC
 the core recomputes, and saved at Stop as content-addressed dirty chunks under
-a merged manifest. Host coverage only.
+a merged manifest. On DE25 cores that also declare `fes.fabric.de25-ata-paged`
+1.0, `De25PagedAtaServer` maps the 8 KiB shared control and sector region at
+window offset `0x08000000` and serves single-sector READ/WRITE RPCs on demand
+against the staged base image (up to 2 GiB) and a bounded in-memory 64 KiB
+copy-on-write chunk overlay. Older dirty chunks spill to content-addressed
+staging files until Stop freezes the guest and publishes the merged manifest;
+when a pending spill is replaced, its old file is removed once no pending or
+committed chunk references its content hash. A per-digest shared staging lease
+keeps an unpublished spill alive across concurrent manifest collection; a
+successful publication or explicit removal releases the writer's lease.
+The server verifies the staged base image against its media identity before
+granting the window. It passes optional BIOS CMOS `39h` translation mode in
+`DiskCommit` word 7; execution hold stops the server and revokes its 8 KiB
+range before releasing the HPS DDR window. Host coverage only.
 
 Compatibility admission requires `fes.persistence.words` to pair with exactly
 one registered layout before programming, including volatile developer loads

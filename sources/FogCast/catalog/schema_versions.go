@@ -318,3 +318,10 @@ WHEN NEW.media_id <> OLD.media_id OR NEW.media_role <> OLD.media_role BEGIN
 END;
 PRAGMA user_version = 27;
 `
+
+// Schema 28 adds optional BIOS CMOS 39h translation mode (0=none, 1=lba,
+// 2=large, 3=rechs) to core_entries for DE25 paged ATA hard disks up to 2 GiB.
+const schemaV28 = `
+ALTER TABLE core_entries ADD COLUMN disk_translation INTEGER NOT NULL DEFAULT 0 CHECK (disk_translation BETWEEN 0 AND 3);
+PRAGMA user_version = 28;
+`

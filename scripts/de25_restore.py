@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
-"""Compare a captured DE25 restore state with its serial-bound baseline."""
+"""Compare a captured DE25 restore state with its serial-bound baseline.
+
+A boot-ID change is accepted only with a receipt that binds the before and
+after boots to the same target: a J8G serial SysRq reboot, or the B1 image
+gate (scripts/powerboat/de25-image-gate.py), whose reboots go through the
+supported update, rollback and trial-watchdog paths and end on the baseline
+image.
+"""
 
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import sys
+
+
+IMAGE_GATE_COMMAND = 'de25-image-gate'
 
 
 def read_json(path):
@@ -52,12 +62,10 @@ def verify(baseline, before, after, recovery=None):
         raise ValueError('invalid DE25 restore baseline')
     checks = {}
     serial_reboot = recovery is not None
+    gate = recovery is not None and recovery.get('command') == IMAGE_GATE_COMMAND
     if serial_reboot:
-        serial_reboot = (
+        bound = (
             recovery.get('schema') == 1 and recovery.get('serial') == baseline['serial'] and
-            recovery.get('device') == '/dev/serial/by-id/usb-TERASIC_DE25-Nano_TRWU8J8G-if02-port0' and
-            recovery.get('command') == 'serial-sysrq-break-b' and
-            recovery.get('linux_boot_seen') is True and
             isinstance(before.get('boot_id'), str) and bool(before['boot_id']) and
             isinstance(after.get('boot_id'), str) and bool(after['boot_id']) and
             recovery.get('before_boot_id') == before['boot_id'] and
@@ -65,6 +73,15 @@ def verify(baseline, before, after, recovery=None):
             recovery.get('after_boot_id') != recovery.get('before_boot_id') and
             recovery.get('target_id') == baseline['target_id']
         )
+        if gate:
+            serial_reboot = bound and recovery.get('final_image_sha256') == baseline['image_sha256']
+        else:
+            serial_reboot = (
+                bound and
+                recovery.get('device') == '/dev/serial/by-id/usb-TERASIC_DE25-Nano_TRWU8J8G-if02-port0' and
+                recovery.get('command') == 'serial-sysrq-break-b' and
+                recovery.get('linux_boot_seen') is True
+            )
     for label, state in (('before', before), ('after', after)):
         checks[f'{label}_kit'] = state.get('kit') == baseline['kit_id']
         checks[f'{label}_serial'] = state.get('serial') == baseline['serial']
@@ -84,7 +101,7 @@ def verify(baseline, before, after, recovery=None):
         checks['native_state_matches_baseline'] = (
             _baseline_native_hash(before, baseline['boot_id']) == baseline['baseline_state_sha256']
         )
-        checks['serial_recovery_receipt'] = serial_reboot
+        checks['image_gate_receipt' if gate else 'serial_recovery_receipt'] = serial_reboot
         stable_before = _stable_native(before)
         stable_after = _stable_native(after)
         checks['native_state_unchanged'] = stable_before is not None and stable_before == stable_after
@@ -105,7 +122,7 @@ def main(argv=None):
     parser.add_argument('--baseline', required=True)
     parser.add_argument('--before', required=True)
     parser.add_argument('--after', required=True)
-    parser.add_argument('--serial-recovery', help='receipt from a verified J8G serial SysRq reboot')
+    parser.add_argument('--serial-recovery', help='receipt from a verified J8G serial SysRq reboot or the B1 image gate')
     args = parser.parse_args(argv)
     try:
         result = verify(read_json(args.baseline), read_json(args.before), read_json(args.after),

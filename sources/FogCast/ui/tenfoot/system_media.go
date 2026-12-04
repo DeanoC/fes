@@ -25,7 +25,7 @@ func admitSetupMedia(cap protocol.CoreMediaCapability, name string, size int64) 
 	if size < cap.MinBytes || size > cap.MaxBytes {
 		return false
 	}
-	if cap.Role == protocol.HardDiskRole && !protocol.AdmitAtaDiskSize(size) {
+	if cap.Role == protocol.HardDiskRole && !protocol.AdmitAtaDiskSizeFor(size, cap.MaxBytes) {
 		return false
 	}
 	if cap.Role == protocol.FloppyRole && !protocol.AdmitPcFloppySize(size) {

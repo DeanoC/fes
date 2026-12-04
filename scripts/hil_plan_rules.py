@@ -83,6 +83,8 @@ RULES = [
     ('config/core-library.toml', 'none', None),
     # Checked-in development inventory; it is not a deployed image input.
     ('config/hil-go-consumers.json', 'none', None),
+    # Python workspace metadata and linter/test tool configuration only.
+    ('pyproject.toml', 'none', None),
     ('config/**', 'full', 'config'), ('Makefile', 'full', 'build-system'),
     ('scripts/build.py', 'full', 'build-system'),
     ('scripts/environment.py', 'full', 'build-system'),

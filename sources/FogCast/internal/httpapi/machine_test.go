@@ -142,3 +142,47 @@ func TestMachineRoutesCarryGameDiskAndSettings(t *testing.T) {
 		}
 	}
 }
+
+type diskUploadDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	readDeadlines  []time.Time
+	writeDeadlines []time.Time
+}
+
+func (r *diskUploadDeadlineRecorder) SetReadDeadline(t time.Time) error {
+	r.readDeadlines = append(r.readDeadlines, t)
+	return nil
+}
+
+func (r *diskUploadDeadlineRecorder) SetWriteDeadline(t time.Time) error {
+	r.writeDeadlines = append(r.writeDeadlines, t)
+	return nil
+}
+
+func TestDiskImageUploadExtendsAndClearsConnectionDeadlines(t *testing.T) {
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
+	c := &machineController{}
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithDevelopment(c), httpapi.WithKitLease(manager))
+	sha := strings.Repeat("b", 64)
+	body := strings.Repeat("y", 1<<20)
+	req := httptest.NewRequest(http.MethodPost, "/v1/library/disk-images", strings.NewReader(body))
+	req.ContentLength = 1 << 20
+	req.Header.Set("Authorization", "Bearer bearer")
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set(httpapi.KitLeaseHeader, grant.Token)
+	req.Header.Set(protocol.DiskImageHeader, sha)
+	rec := &diskUploadDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	start := time.Now()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("upload %d %s", rec.Code, rec.Body)
+	}
+	if len(rec.readDeadlines) != 2 || rec.readDeadlines[0].Sub(start) < 5*time.Minute+50*time.Second || !rec.readDeadlines[1].IsZero() {
+		t.Fatalf("read deadlines = %v, want >=6m then cleared", rec.readDeadlines)
+	}
+	if len(rec.writeDeadlines) != 2 || rec.writeDeadlines[0].Sub(start) < 5*time.Minute+50*time.Second || !rec.writeDeadlines[1].IsZero() {
+		t.Fatalf("write deadlines = %v, want >=6m then cleared", rec.writeDeadlines)
+	}
+}

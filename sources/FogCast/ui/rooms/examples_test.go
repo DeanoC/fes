@@ -83,6 +83,7 @@ func TestEmbeddedExamplesLoadAndDraw(t *testing.T) {
 		"example.welcome":           true,
 		"example.setup-ready":       true,
 		"example.setup-controllers": true,
+		"example.setup-folders":     true,
 	}
 	if len(packs) != len(want) {
 		t.Fatalf("got %d built-in rooms, want %d", len(packs), len(want))

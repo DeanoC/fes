@@ -2273,15 +2273,17 @@ static int CaptureTestReader(int argc, char** argv)
 	const std::vector<std::string> args(argv + 1, argv + argc);
 	const std::vector<std::string> fixed = {"--persistent-video", "cached", "--seconds", "1800",
 		"--source-rate", "--audio", "--profile", "--split-cpus", "1", "0", "--video-size", "320", "400",
-		"--queue-frames", "64", "--capture-rt", "--strict", "--tcp-output", "192.168.1.2"};
-	if (args.size() != fixed.size() + 3 || !std::equal(fixed.begin(), fixed.end(), args.begin()) ||
-		args[args.size() - 2] != "--tcp-ticket" || args.back() != std::string(64, 'e')) return 90;
+		"--queue-frames", "128", "--capture-rt", "--strict", "--tcp-output", "192.168.1.2"};
+	if (args.size() != fixed.size() + 5 || !std::equal(fixed.begin(), fixed.end(), args.begin()) ||
+		args[fixed.size() + 1] != "--tcp-ticket" || args[fixed.size() + 2] != std::string(64, 'e') ||
+		args[fixed.size() + 3] != "--capture-id" || args.back().size() != 64) return 90;
 	sigset_t mask;
 	if (sigprocmask(SIG_BLOCK, nullptr, &mask) != 0 || sigismember(&mask, SIGUSR1) != 1) return 91;
 	{ std::ofstream marker(std::getenv("FES_TEST_CAPTURE_PID")); marker << getpid(); }
 	const auto& port = args[fixed.size()];
 	if (port == "12346") return 19;
 	if (port == "12347") return 0;
+	if (port == "12348") return args.back() == std::string(64, '0') ? 20 : 97;
 	if (port != "12345") return 92;
 	sigemptyset(&mask);
 	sigaddset(&mask, SIGUSR1);
@@ -2427,6 +2429,11 @@ static void TestNativeCaptureLifecycle()
 	assert(command(Action::start).ok());
 	terminal();
 	assert(result.state == "failed" && result.error.find("19") != std::string::npos);
+	request.id.assign(64,'0');
+	request.port = 12348;
+	assert(command(Action::start).ok());
+	terminal();
+	assert(result.state == "failed" && result.error == "video_queue_overflow");
 	request.id.assign(64,'c');
 	request.port = 12347;
 	assert(command(Action::start).ok());
