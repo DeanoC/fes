@@ -71,6 +71,7 @@ type settingsOSKKind int
 const (
 	settingsOSKNone settingsOSKKind = iota
 	settingsOSKLibraryPath
+	settingsOSKFamilyFolder
 	settingsOSKTargetName
 	settingsOSKTargetAddress
 	settingsOSKTargetAgent
@@ -170,6 +171,10 @@ func (a *App) openSettingsLocked() {
 	a.closeDetailLocked()
 	a.settingsOpen = true
 	a.settingsScopeChanged = false
+	a.settingsFoldersFromRoom = false
+	a.settingsFoldersChanged = false
+	a.settingsPendingResumeSeq = 0
+	a.settingsPendingScanResume = false
 	a.settingsSection = settingsSectionList
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
@@ -204,7 +209,11 @@ func (a *App) closeSettingsLocked() {
 		return
 	}
 	refreshHome := a.settingsScopeChanged
+	wasBusy := a.settingsBusy
+	resumeRoom := (a.settingsFoldersFromRoom || a.settingsFoldersChanged) && a.room != nil && !refreshHome
 	a.settingsScopeChanged = false
+	a.settingsFoldersFromRoom = false
+	a.settingsFoldersChanged = false
 	a.settingsOpen = false
 	a.closeControllersLocked()
 	// A firmware card still loading for Settings › Firmware is dropped.
@@ -222,6 +231,19 @@ func (a *App) closeSettingsLocked() {
 		a.closeAllRoomsLocked()
 		a.discardLibraryOriginLocked()
 		a.goHomeNowLocked()
+		return
+	}
+	if resumeRoom && a.room != nil {
+		switch {
+		case wasBusy:
+			a.settingsPendingResumeSeq = a.settingsPatchSeq
+		case a.settingsScanInFlight:
+			a.settingsPendingScanResume = true
+		default:
+			a.settingsPendingResumeSeq = 0
+			a.settingsPendingScanResume = false
+			a.room.Resume()
+		}
 	}
 }
 
@@ -271,7 +293,7 @@ func (a *App) revertSettingsPatchDraftsLocked(patch hostclient.LibrarySettingsPa
 	if patch.Libraries != nil {
 		a.settingsLibrariesDirty = false
 		a.settingsDraftLibraries = cloneLibraryRoots(a.hostSettings.Libraries)
-		if a.settingsOSKKind == settingsOSKLibraryPath {
+		if a.settingsOSKKind == settingsOSKLibraryPath || a.settingsOSKKind == settingsOSKFamilyFolder {
 			a.closeSettingsOSKLocked()
 		}
 	}
@@ -320,7 +342,10 @@ func (a *App) handleSettingsLocked(cmd Command) {
 func settingsRowWaitsOnHost(id string) bool {
 	switch id {
 	case "idle", "regions", "target", "prepare-target", "add-target", "save-targets",
-		"add-library", "save-libraries", "development-rbf", "systems", "release-kit":
+		"add-library", "save-libraries", "rescan-folders", "development-rbf", "systems", "release-kit":
+		return true
+	}
+	if _, ok := parseSettingsFamilyFolderRowID(id); ok {
 		return true
 	}
 	if _, _, ok := parseSettingsTargetRowID(id); ok {
@@ -344,6 +369,9 @@ func (a *App) openSettingsSectionLocked(id string) {
 	a.settingsIndex = 0
 	a.settingsConfirm = ""
 	a.settingsStatus = ""
+	if id == settingsSectionFolders && a.settingsHostRowsLocked() {
+		a.fetchSettingsFoldersExtrasLocked()
+	}
 	if id == settingsSectionNetwork {
 		a.refreshSettingsWiredLocked()
 	}
@@ -356,6 +384,10 @@ func (a *App) openSettingsSectionLocked(id string) {
 // closes Settings from the section list.
 func (a *App) settingsBackLocked() {
 	if a.settingsSection == settingsSectionList {
+		a.closeSettingsLocked()
+		return
+	}
+	if a.settingsSection == settingsSectionFolders && a.settingsFoldersFromRoom {
 		a.closeSettingsLocked()
 		return
 	}
@@ -578,6 +610,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.saveSettingsLibrariesLocked()
 		}
+	case "rescan-folders":
+		if cmd == CmdSelect {
+			a.startSettingsScanLocked()
+		}
 	case "development-rbf":
 		if cmd == CmdSelect {
 			a.openDevelopmentPathOSKLocked()
@@ -632,6 +668,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.handleCatalogSourceRowLocked(cmd, id, sourceID)
 		} else if index, field, ok := parseSettingsTargetRowID(id); ok {
 			a.handleSettingsTargetEntryLocked(cmd, index, field)
+		} else if sysID, ok := parseSettingsFamilyFolderRowID(id); ok {
+			a.handleSettingsFamilyFolderRowLocked(cmd, sysID)
 		} else if index, ok := parseSettingsLibraryRowID(id); ok {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {

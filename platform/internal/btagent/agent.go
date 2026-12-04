@@ -120,6 +120,7 @@ func RunWithControl(ctx context.Context, raw io.ReadWriteCloser, ctrl *ControlSe
 		pairDone:                 make(chan pairResult, maxPairs),
 		activePairAdapters:       map[string]struct{}{},
 		deviceGeneration:         map[string]uint64{},
+		pairDisconnected:         map[string]bool{},
 		forgotten:                map[string]struct{}{},
 		controlCh:                make(chan controlRequest, 8),
 	}
@@ -162,6 +163,7 @@ type agent struct {
 	pairingCtx               context.Context
 	pairingCancel            context.CancelFunc
 	deviceGeneration         map[string]uint64
+	pairDisconnected         map[string]bool
 
 	pairingUntil           time.Time
 	pairingTimer           *time.Timer

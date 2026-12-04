@@ -76,7 +76,7 @@ Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and m
 - The scripts live in `~/lander-hilq` on Powerboat.
 
 ### Toolchains
-- Quartus is primary for DE25 (`Pro 26.3`, Kit D25), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease; remote/burst builds use `quartus_jobs.py remote` and `scripts/sim_jobs.py remote`. Full lease, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
+- Quartus is primary for DE25 (`Pro 26.3`, Kit D25), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set); remote/burst builds use `quartus_jobs.py remote` and `scripts/sim_jobs.py remote`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
 
 ### Shared RTL under D12
 - Shared RTL edits identify every affected core/board/lane from transitive compiled inputs and pass affected simulations + synthesis on the reviewed head (with pre-merge exact-head kit HIL until the protected main nightly qualification baseline exists). Nightly candidate promotion and release selection rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#shared-rtl-under-d12).

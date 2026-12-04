@@ -64,6 +64,10 @@ type Pack struct {
 	Source string
 	FS     fs.FS
 	Err    error
+
+	// embeddedExample is set only for packs loaded by Examples from examplesFS.
+	// Source and manifest fields are descriptive and do not establish trust.
+	embeddedExample bool
 }
 
 // Valid reports whether the pack loaded without error.

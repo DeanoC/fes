@@ -241,6 +241,58 @@ as image compatibility requires, boot and identify J8G, and rerun
 action and needs Deano's explicit OK first (see `AGENTS.md`), even though J8G
 is a disposable dev kit. Never touch TRWU8CBL or its ttyUSB0/ttyUSB1 ports.
 
+## B1 image update, rollback and watchdog gate
+
+`scripts/powerboat/de25-image-gate.py` is the board-tier release gate for the
+DE25 image (forward plan phase 4). It changes the image and the boot
+selection, so every run needs Deano's explicit OK. It needs a second image B
+release (`release.json` and `rootfs.img`, exported with
+`make release APPLIANCE_BOARD=de25-nano`) whose software base accepts the
+baseline bundle, and a clean FES checkout at the revision under test:
+
+```sh
+python3 scripts/powerboat/de25-image-gate.py --release-b /absolute/release-b \
+  --source /absolute/fes-checkout --revision FULL_SHA --out /absolute/evidence \
+  --owner NAME --pr PR
+```
+
+Under the D25 claim and both ledger locks it runs, all through `fes-update`:
+
+1. G1: update from baseline image A to B, through reboot, trial and confirm.
+2. G2: rollback from B to A, through trial and confirm. The post-confirm
+   software refresh must settle without `fes-kit-software acknowledge`
+   ([#1469](https://github.com/DeanoC/fes/issues/1469)). A blocked operation or
+   a `recovery-required` lease fails the step at once.
+3. G3: update to B again, but the client is stopped once activation is
+   accepted, so the trial is never confirmed. This is the hung-boot case: the
+   bootstrap guard runs out, the hardware watchdog resets the board and the
+   next boot is the Good image A. The UART is read receive-only and must show
+   `Reset state: Cold`.
+
+After each step the kit must be on the expected Good image with the baseline
+bundle active, the agent ready and the lease free. The restore is verified by
+`scripts/de25_restore.py` with an image-gate receipt, which binds the changed
+boot ID to the same target and to the baseline image, and by the HDMI MENU
+check. The baseline record's `boot_id` and state hash are then moved to the new
+boot; the previous record is kept beside it as `before-b1-image-gate-*`.
+Before the restore check, the kit must settle on the baseline image and
+bundle and stay on the same boot with nothing staged for 90 s, so a failed step
+cannot leave an accepted activation that reboots after release. After the G3 cold reset the private host can lag the kernel's boot ID, so the
+restore snapshot waits up to 180 s for the two to agree.
+`gate-receipt.json` in the evidence directory records each step and its
+timings. A failed restore leaves the ledger `RESTORE_INCOMPLETE` and the claim
+held.
+
+Both baseline image A and bundle must already carry the post-confirm refresh
+fix ([#2541](https://github.com/DeanoC/fes/pull/2541)): it lives partly in the
+image (`fes-kit-software`) and partly in the bundle (`mister-agent`). The
+first pass is recorded in
+[validation/2026-12-03-de25-b1-image-gate](validation/2026-12-03-de25-b1-image-gate/summary.md).
+
+Nothing on DE25 watches a runtime that hangs after its image is confirmed;
+the trial guard covers boot only
+([#2535](https://github.com/DeanoC/fes/issues/2535)).
+
 ## Add the second DE25 board later
 
 On TRWU8CBL, first wait for Deano's physical reset and explicit release of the

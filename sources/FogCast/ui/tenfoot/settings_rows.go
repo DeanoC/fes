@@ -170,6 +170,7 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 	if !a.settingsHostRowsLocked() {
 		return rows
 	}
+	rows = append(rows, a.settingsFamilyFolderRowsLocked()...)
 	for i, library := range a.settingsDraftLibraries {
 		root := strings.TrimSpace(library.Root)
 		if root == "" {
@@ -555,6 +556,15 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsRemoveHint(kind, "set agent", "Left/Right clear", leave)
 		}
 	}
+	if sysID, ok := parseSettingsFamilyFolderRowID(id); ok {
+		if len(a.familyRootsLocked(sysID)) > 0 {
+			return settingsRemoveHint(kind, "edit path", "", leave)
+		}
+		if _, hasSug := a.familySuggestionLocked(sysID); hasSug {
+			return settingsActionHint(kind, "accept suggestion", "", leave)
+		}
+		return settingsActionHint(kind, "choose path", "", leave)
+	}
 	if _, ok := parseSettingsLibraryRowID(id); ok {
 		return settingsRemoveHint(kind, "path", "Left/Right system", leave)
 	}
@@ -622,6 +632,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "add library", "", leave)
 	case "save-libraries":
 		return settingsActionHint(kind, "save libraries", "", leave)
+	case "rescan-folders":
+		return settingsActionHint(kind, "rescan all folders", "", leave)
 	case "development-rbf":
 		return settingsActionHint(kind, "type path", "", leave) + " · not a game session · HDMI/input may be down"
 	case "release-kit":

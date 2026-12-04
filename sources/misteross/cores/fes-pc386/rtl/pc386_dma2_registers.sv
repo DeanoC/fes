@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// DE25 pc386: DMA controller 2 as its register file only, without the
-// fes_dma8237 transfer engine (derive.py retarget_at_core puts it in
-// pc386_at_core's dma2). The DE10 keeps the full controller.
+// pc386: DMA controller 2 (C0h-DFh, channels 4-7) as its register file only,
+// without the fes_dma8237 transfer engine. Every pc386 machine uses it.
 //
 // Nothing in the machine raises a controller-2 DREQ, so with no software
 // request this reads back exactly as fes_dma8237 does: base addresses and
 // counts through the byte flip-flop, the status register's request bits, 0
 // from the temporary register and FFh elsewhere.
 //
-// The limit: it never runs a cycle. A software request on channels 4-7 (or
-// command bit 6 inverting the DREQ sense, which on the full controller turns
-// every unmasked channel into a request) starts no service, so that
-// channel's current address and count do not count down, no TC status bit is
-// set, and no terminal count clears the request bit. Mode, mask and page
+// The limit: it never runs a cycle. fes_dma8237 serves a block-mode software
+// request on an unmasked channel, and with command bit 6 (DREQ sense
+// inverted) every unmasked channel; here neither starts service on channels
+// 4-7, so the current address and count do not count down, no TC status bit
+// is set, and no terminal count clears the request bit. Mode, mask and page
 // writes are accepted and change no read. No title or test depends on
-// controller-2 transfers; devices_tb checks readback only.
+// controller-2 transfers; devices_tb checks the readback and that such a
+// request is held unserved.
 module pc386_dma2_registers (
     input wire clk, reset,
     input wire reg_read, reg_write,
