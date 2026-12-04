@@ -53,11 +53,11 @@ void video_boot_control(MediaRegisters& regs, std::string_view command) {
     if (command != "--video-boot-report") {
         if (status & 0x80)
             throw std::runtime_error("select the 239-line mode before releasing the Dreamcast guest");
-        const bool enable = command == "--enable-scanout-239";
-        regs.write(DreamcastGdromHost::TraceData, 0x56494400 | unsigned(enable));
-        if (bool(regs.trace(0xa1) & 0x40) != enable)
+        const unsigned mode = command == "--demand-scanout-239" ? 2 : command == "--enable-scanout-239" ? 1 : 0;
+        regs.write(DreamcastGdromHost::TraceData, 0x56494400 | mode);
+        if ((regs.trace(0xa6) & 0x13) != (mode | (mode == 1 ? 0x10 : 0)))
             throw std::runtime_error("239-line scanout control did not take effect");
-        std::printf("scanout_239=%u\n", unsigned(enable));
+        std::printf("scanout_239_mode=%u\n", mode);
         return;
     }
     const uint32_t counts = regs.trace(0xa2);
@@ -68,6 +68,9 @@ void video_boot_control(MediaRegisters& regs, std::string_view command) {
     std::printf("tick=%u scanout_239=%u running=%u overflow=%u vblank_in=%u vblank_out=%u "
                 "last_vblank_in=%u last_vblank_out=%u\n", tick, (status >> 6) & 1, (status >> 7) & 1,
                 (status >> 5) & 1, counts >> 16, counts & 0xffff, last_in, last_out);
+    const uint32_t demand = regs.trace(0xa6), demand_vblanks = regs.trace(0xa7);
+    std::printf("scanout_239_mode=%u requested=%u latched=%u first_request_vblank=%u first_latch_vblank=%u\n",
+                demand & 3, (demand >> 2) & 1, (demand >> 3) & 1, demand_vblanks >> 16, demand_vblanks & 0xffff);
     std::puts("tick,writes,vblank_in,vblank_out,fb_r_ctrl,fb_r_size");
     for (unsigned i = 0; i < length; ++i) {
         const unsigned base = 0xc0 + i * 4;
@@ -105,11 +108,12 @@ int main(int argc, char* argv[]) {
     const std::string_view image = argc == 2 ? argv[1] : "";
     const bool empty_drive = image == "--no-disc";
     const bool video_boot = image == "--video-boot-report" ||
-                            image == "--disable-scanout-239" || image == "--enable-scanout-239";
+                            image == "--disable-scanout-239" || image == "--enable-scanout-239" ||
+                            image == "--demand-scanout-239";
     if (image != "--frame-profile" && !video_boot && !empty_drive &&
         (image.size() < 4 || image.substr(image.size() - 4) != ".gdi")) {
         std::fprintf(stderr, "usage: gdrom-hps <read-only .gdi | --no-disc | --frame-profile | --video-boot-report | "
-                            "--disable-scanout-239 | --enable-scanout-239>\n");
+                            "--disable-scanout-239 | --enable-scanout-239 | --demand-scanout-239>\n");
         return 2;
     }
     try {

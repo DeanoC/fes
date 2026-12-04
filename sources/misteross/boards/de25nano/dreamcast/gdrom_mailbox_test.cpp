@@ -297,9 +297,9 @@ public:
 
     void check_boot_video() {
         auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
-        assert(word(0xa0) == 0x56425431 && dut_.scanout_239_enable);
+        assert(word(0xa0) == 0x56425431 && !dut_.scanout_239_enable && word(0xa6) == 2);
         write(0x30, 0x56494400);
-        assert(dut_.scanout_239_enable); // Live writes are ignored.
+        assert(word(0xa6) == 2); // Live writes are ignored.
         dut_.running = 0;
         tick();
         write(0x30, 0x56494400);
@@ -355,7 +355,39 @@ public:
         dut_.trace_fb_size = 0x1413b53f;
         tick();
         dut_.trace_video_events = 0;
-        assert(word(0xa1) == 0xc1 && word(0xc3) == 0x1413b53f && word(0xc7) == 0);
+        assert(word(0xa1) == 0x81 && word(0xc3) == 0x1413b53f && word(0xc7) == 0);
+    }
+
+    void check_on_demand_scanout() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        dut_.running = 0;
+        tick();
+        write(0x30, 0x56494402);
+        write(0x30, 0x56494403); // Reserved command does not change policy.
+        assert((word(0xa6) & 0x13) == 2);
+        dut_.trace_fb_control = 4;
+        dut_.trace_fb_size = 0x1413b93f;
+        dut_.running = 1;
+        tick();
+        assert(word(0xa6) == 2 && !dut_.scanout_239_enable);
+        dut_.trace_video_events = 4;
+        tick();
+        dut_.trace_video_events = 0;
+        dut_.trace_fb_control = 5;
+        dut_.trace_fb_size = 0x1413b53f; // 238 lines do not arm the 239-line path.
+        tick();
+        assert(word(0xa6) == 2 && !dut_.scanout_239_enable);
+        dut_.trace_fb_size = 0x1413b93f;
+        tick();
+        assert(word(0xa6) == 0x16 && dut_.scanout_239_enable);
+        assert(word(0xa7) == 0x00010000);
+        dut_.scanout_latch = 1;
+        tick();
+        dut_.scanout_latch = 0;
+        assert(word(0xa6) == 0x1e && word(0xa7) == 0x00010001);
+        dut_.trace_fb_size = 0x1413bd3f; // A switch back to 240 lines disarms the gate.
+        tick();
+        assert(word(0xa6) == 0x0e && !dut_.scanout_239_enable);
     }
 
     void check_c2_trace() {
@@ -514,6 +546,7 @@ int main(int argc, char** argv) {
     {
         Test boot;
         boot.check_boot_video();
+        boot.check_on_demand_scanout();
     }
     test.check_menu_controller();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};

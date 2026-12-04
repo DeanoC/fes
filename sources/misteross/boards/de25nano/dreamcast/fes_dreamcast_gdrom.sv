@@ -136,15 +136,41 @@ module fes_dreamcast_gdrom (
     (* preserve *) logic [3:0] boot_pending_slot;
     (* preserve *) logic [127:0] boot_pending_value;
     logic [4:0][31:0] boot_snapshot;
+    localparam logic [1:0] SCANOUT_239_ON_DEMAND = 2'd2;
+    logic [1:0] scanout_239_mode;
+    logic guest_239_active, saw_239_request, saw_239_latch;
+    logic [15:0] first_239_request_vblank, first_239_latch_vblank;
+    wire guest_239_request = running && trace_fb_control[0] && trace_fb_size[19:10] == 10'd238;
+    assign scanout_239_enable = scanout_239_mode == 2'd1 ||
+                                (scanout_239_mode == SCANOUT_239_ON_DEMAND && guest_239_active);
     // Reset invalidates every history slot via boot_length. Do not feed the
     // fabric reset into the RAM write logic: any write on the reset edge can
     // only hit an unpublished slot and is unreachable after reset.
     wire boot_history_write = running && was_running && (|trace_video_events[1:0]) && !boot_length[4];
     always_ff @(posedge clk) begin
-        if (reset) scanout_239_enable <= 1;
+        if (reset) scanout_239_mode <= SCANOUT_239_ON_DEMAND;
         else if (!running && host_full_write && host_address == 'h30 &&
-                 (host_writedata & 32'hffff_fffe) == 32'h5649_4400)
-            scanout_239_enable <= host_writedata[0];
+                 (host_writedata & 32'hffff_fffc) == 32'h5649_4400 && host_writedata[1:0] != 2'd3)
+            scanout_239_mode <= host_writedata[1:0];
+
+        // The PVR descriptor and scanout reader are in the same clock domain.
+        // Register the guest's request before it reaches framebuffer fetch.
+        guest_239_active <= !reset && guest_239_request;
+        if (reset || (running && !was_running)) begin
+            saw_239_request <= 0;
+            saw_239_latch <= 0;
+            first_239_request_vblank <= 0;
+            first_239_latch_vblank <= 0;
+        end else begin
+            if (guest_239_request && !saw_239_request) begin
+                saw_239_request <= 1;
+                first_239_request_vblank <= vblank_in_count;
+            end
+            if (guest_239_request && scanout_latch && !saw_239_latch) begin
+                saw_239_latch <= 1;
+                first_239_latch_vblank <= vblank_in_count;
+            end
+        end
 
         if (reset || (running && !was_running)) begin
             vblank_in_count <= 0;
@@ -201,6 +227,8 @@ module fes_dreamcast_gdrom (
             8'ha0: selected_trace = 32'h56425431; // VBT1
             8'ha1, 8'ha2, 8'ha3, 8'ha4, 8'ha5:
                 selected_trace = boot_snapshot[trace_index[2:0] - 3'd1];
+            8'ha6: selected_trace = {27'b0, scanout_239_enable, saw_239_latch, saw_239_request, scanout_239_mode};
+            8'ha7: selected_trace = {first_239_request_vblank, first_239_latch_vblank};
             8'b11??????: selected_trace = {1'b0, trace_index[5:2]} < boot_committed_length
                 ? boot_history[trace_index[5:2]][{trace_index[1:0],5'b0} +: 32] : '0;
             default: selected_trace = trace_data;
