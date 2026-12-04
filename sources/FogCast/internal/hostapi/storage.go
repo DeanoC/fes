@@ -150,7 +150,7 @@ func registerStorage(mux *http.ServeMux, m *storage.Manager) {
 		return nil
 	}
 	regularRead := run(readFile)
-	hardDiskRead := runFor(fogcast.HardDiskImportBudget(protocol.AtaDiskMaxBytes), readFile)
+	hardDiskRead := runFor(fogcast.HardDiskImportBudget(protocol.AtaDiskPagedMaxBytes), readFile)
 	mux.HandleFunc("GET /api/v1/storage/drives/{id}/file", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("purpose") == "hard-disk" {
 			hardDiskRead(w, r)

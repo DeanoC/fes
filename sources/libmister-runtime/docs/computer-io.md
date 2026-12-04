@@ -141,14 +141,28 @@ game's disk; it requires `game_id`:
 The base image path must name a regular file. Non-regular paths such as FIFOs
 are rejected without waiting for a writer.
 
-The image is 1..128 MiB in whole sectors and its geometry must fit it as
-DiskCommit requires. Before programming the runtime opens the image (no
-symlinks; its size must equal `size`), opens the `fes.ata-disk.delta`
-namespace of core, game and base digest under `ata_disk.data_root`, reads
-the manifest and checks that the namespace is writable. A pc386 package
-without `ata_disk` launches with its drive empty.
+The image is 1..128 MiB in whole sectors on DE10 (`fes.media.ata-disk` only),
+or 1..2048 MiB in whole sectors on DE25 cores that also declare
+`fes.fabric.de25-ata-paged` 1.0. Optional `"translation"` (`0` none, `1` LBA,
+`2` LARGE, `3` R-ECHS) is accepted on DE25 paged ATA and passed in `DiskCommit`
+word 7 bits `1:0` to populate CMOS `39h`; DE10 requires `translation == 0`.
+Its geometry must fit the image as DiskCommit requires. Before programming the
+runtime opens the image (no symlinks; its size must equal `size`), opens the
+`fes.ata-disk.delta` namespace of core, game and base digest under
+`ata_disk.data_root`, reads the manifest and checks that the namespace is
+writable. A pc386 package without `ata_disk` launches with its drive empty.
 
-After identity and the record restore, while held, the runtime sends
+On DE25 cores declaring `fes.fabric.de25-ata-paged` 1.0, the runtime does not
+copy the disk into DDR at launch. Instead it grants and maps the 8 KiB shared
+control and sector buffer at window offset `0x08000000`, publishes the magic
+word, starts `De25PagedAtaServer`, sends Prepare and DiskCommit (with `crc=0`
+and word 7 carrying the 2-bit CMOS translation mode), and serves guest sector
+reads and copy-on-write 64 KiB chunk updates on demand. At Stop, Freeze drains
+any in-flight RPC before dirty 64 KiB chunks are written and published to
+`fes.ata-disk.delta`, and execution hold stops the server and revokes its 8 KiB
+range before releasing the HPS DDR window.
+
+On DE10, after identity and the record restore, while held, the runtime sends
 Prepare and writes the image into the DDR window from `0x08000000` through
 fes-window grants of 4 MiB in turn: each 64 KiB chunk is the base's bytes, or
 the delta's chunk file when the manifest names it. It hashes the base as it

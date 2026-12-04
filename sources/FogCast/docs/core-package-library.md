@@ -1122,4 +1122,6 @@ fogcast --api http://127.0.0.1:8787 --json insert-floppy B GAME_ID BASE_MEDIA_ID
 fogcast --api http://127.0.0.1:8787 --json eject-floppy A
 ```
 
-Catalog schema 27 admits the `floppy` role.
+Catalog schema 27 admits the `floppy` role. Catalog schema 28 adds
+`disk_translation` (`0` none, `1` LBA, `2` LARGE, `3` R-ECHS) on `core_entries`
+for DE25 paged ATA hard disks up to 2 GiB (`fes.fabric.de25-ata-paged` 1.0).

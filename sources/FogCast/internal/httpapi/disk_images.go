@@ -4,9 +4,21 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/DeanoC/FogCast/protocol"
 )
+
+// diskImageUploadBudget allows at least mister-agent's default 6-minute
+// request timeout and scales at 128 KiB/s plus one minute so staging up to
+// 2 GiB onto kit SD storage is not cut off by Server.ReadTimeout.
+func diskImageUploadBudget(size int64) time.Duration {
+	budget := time.Minute + time.Duration(size/(128*1024))*time.Second
+	if budget < 6*time.Minute {
+		return 6 * time.Minute
+	}
+	return budget
+}
 
 // diskImageController stages hard-disk base images on the kit by digest.
 type diskImageController interface {
@@ -34,8 +46,16 @@ func registerDiskImageRoutes(mux *http.ServeMux, token string, controller Develo
 			var apiErr *protocol.APIError
 			if upload {
 				if !exactContentType(r, "application/octet-stream") || !protocol.AdmitStagedDiskImageSize(r.ContentLength) {
-					writeBadRequest(w, r, "disk image upload requires a raw image of 1 to 128 MiB in whole sectors")
+					writeBadRequest(w, r, "disk image upload requires a raw image of 1 to 2048 MiB in whole sectors")
 					return
+				}
+				deadline := time.Now().Add(diskImageUploadBudget(r.ContentLength))
+				controller := http.NewResponseController(w)
+				if controller.SetReadDeadline(deadline) == nil {
+					defer controller.SetReadDeadline(time.Time{})
+				}
+				if controller.SetWriteDeadline(deadline) == nil {
+					defer controller.SetWriteDeadline(time.Time{})
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, r.ContentLength)
 				result, apiErr = c.StageDiskImage(r.Context(), images[0], r.ContentLength, r.Body)

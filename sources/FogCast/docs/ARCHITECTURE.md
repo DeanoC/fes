@@ -1421,8 +1421,12 @@ and transitions reserve admission first and wait up to 2 s (bounded by caller
 context) for any single in-flight read to finish so shelf polling does not
 reject a concurrent Stop or Launch with `BUSY`.
 
-The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed 1..128 MiB
-unit with 65,536-byte chunks and always reports `saveable:false`. Its package
+The `fes.computer` 1.1 pc386 `fes.media.ata-disk` unit is a fixed unit with
+65,536-byte chunks and always reports `saveable:false`: 1..128 MiB in DDR on
+DE10, or 1..2048 MiB (2 GiB) on DE25 cores that also declare
+`fes.fabric.de25-ata-paged` 1.0 (served on demand over an 8 KiB shared window
+region, with optional BIOS CMOS `39h` LBA/LARGE/RECHS translation carried in
+`DiskGeometry.Translation` and `X-FogCast-Disk-Geometry`). Its package
 remains persistent when the unit is empty, and a loaded disk keeps its
 game/base/revision binding in status. FogCast validates that binding and gives
 Stop the persistent-data deadline, while keeping the unit outside the Atari ST

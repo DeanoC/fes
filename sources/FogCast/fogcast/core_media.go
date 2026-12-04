@@ -266,8 +266,8 @@ func (s *Service) readCoreEntryMedia(ctx context.Context, descriptor corepackage
 	if capability.Interface == protocol.AtaDiskInterface() {
 		// The fixed disk travels through kit staging at launch (readHardDisk),
 		// never as a media-unit insert; selection only checks its size.
-		if !protocol.AdmitAtaDiskSize(media.Size) {
-			return nil, protocol.HardDiskRequestError()
+		if !protocol.AdmitAtaDiskSizeFor(media.Size, capability.MaxBytes) {
+			return nil, protocol.HardDiskRequestErrorFor(capability.MaxBytes)
 		}
 		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), size: media.Size}, nil
 	}
