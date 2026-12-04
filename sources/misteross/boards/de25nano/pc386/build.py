@@ -113,9 +113,14 @@ class RegisteredBoard:
             basis = load(HERE / "signoff_bases.py", "de25_pc386_signoff_bases")
             drc = (directory / "project/output_files/golden_top.tq.drc.signoff.rpt").read_text()
             proof = load(HERE / "retimed_tension.py", "de25_pc386_retimed_tension")
-            subjects = proof.reviewed_targets(drc, basis.CPU_CONTROL_TENSION, basis.RETIMED_CONTROL_TENSION)
+            subjects = proof.fit_targets(drc, basis.CPU_CONTROL_TENSION, basis.RETIMED_CONTROL_TENSION,
+                                         basis.BIU_RESET_FIT_PROOF)
             if subjects:
                 proof.collect(output, tool.with_name("quartus_sta"), subjects)
+            aliases = proof.reviewed_biu_reset_targets(drc, basis.BIU_RESET_FIT_PROOF)
+            if aliases:
+                proved = proof.retained_targets(output)
+                proof.require_biu_reset_fit_proof(drc, proved, basis.BIU_RESET_FIT_PROOF)
             return artifact
 
 
