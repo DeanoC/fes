@@ -213,7 +213,8 @@ RETIMED_ENABLE_CLEAR = r'(?:cpu_[a-z0-9_]+|_[0-9]+_)(?:\[[0-9]+\])?~(?:DUPLICATE
 # The C28 DX fits reported indexed and unindexed mixed duplicate spellings
 # for CPU controls and decoder state. Both forms require live fitted proof.
 RETIMED_TENSION_NODES = S + ('(?:' + RETIMED_STEM + RETIMED_LOCATION + '|' + RETIMED_ENABLE_CLEAR
-                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE_Duplicate(?:_[0-9]+)?)')
+                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE_Duplicate(?:_[0-9]+)?'
+                             + '|' + CPU_CONTROL_STEM + r'~DUPLICATE\.rtm_bwd_[0-9]+)')
 RETIMED_TENSION = ('Fitter-placement advisory, both models (#2263). A located name must agree with its reported '
                    'register X/Y location. Every reported register needs exact unique '
                    'TimeQuest ownership on the machine clock and only machine-clock data keepers '

@@ -641,6 +641,26 @@ class MachineFindingsTests(unittest.TestCase):
                 with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
                     mf.review(drc, '', bases[:1])
 
+    def test_x87_retimed_duplicate_matches_only_the_live_proof_basis(self):
+        target = S + 'cpu_x87_started~DUPLICATE.rtm_bwd_1'
+        row = [target, '(23, 28)', '4290', '(28, 28)', '23', '101426', '']
+        bases = TABLE.CPU_CONTROL_TENSION, TABLE.RETIMED_CONTROL_TENSION
+        drc = report({'TMC-20602': (TENSION, [row])}, severity='Low')
+
+        [entry] = mf.review(drc, '', bases)
+        self.assertEqual({group['name']: group['rows'] for group in entry['groups']},
+                         {'cpu-control-tension': 0, 'retimed-machine-control-tension': 1})
+        self.assertEqual(retimed_tension.reviewed_targets(drc, *bases), (target,))
+
+        for name in ('machine_presenter_loaded_flag~DUPLICATE.rtm_bwd_1',
+                     'cpu_x87_started~DUPLICATE.rtm_fwd_1',
+                     'cpu_x87_started~DUPLICATE.rtm_bwd_x'):
+            with self.subTest(name=name):
+                candidate = [[S + name, *row[1:]]]
+                rejected = report({'TMC-20602': (TENSION, candidate)}, severity='Low')
+                with self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+                    mf.review(rejected, '', bases)
+
     def test_retimed_tension_rejects_names_without_verified_placement_shapes(self):
         names = (
             S + 'machine_presenter_loaded_flag',
