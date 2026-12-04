@@ -687,6 +687,12 @@ inspection and failures always serialize protocol 2, including rejection of
 retired protocol versions. Existing diagnostic event labels remain the shared
 observability contract; they do not start Main processes.
 
+The pinned DE10 MiSTer GBA cartridge driver stages ROM data through reserved
+HPS DDR. A library-bound cartridge identifies its admitted save hardware from
+the ROM bytes. SRAM and 128 KiB Flash use distinct, digest-bound record
+layouts. The driver restores the full stock-core request range before release
+and reads the selected save size on Stop. RTC and EEPROM remain unsupported.
+
 The production archive contains only the sources in the Makefile manifest.
 Archive regeneration removes obsolete members; archive and active-tree guards
 verify construction and reject old mutation authority.
