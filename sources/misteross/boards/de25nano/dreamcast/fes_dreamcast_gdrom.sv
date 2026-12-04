@@ -127,10 +127,14 @@ module fes_dreamcast_gdrom (
     // so the host cannot miss a transient mode between polls.
     logic [15:0] vblank_in_count, vblank_out_count;
     logic [31:0] vblank_in_tick, vblank_out_tick;
-    logic [4:0] boot_length;
+    logic [4:0] boot_length, boot_committed_length;
     logic boot_full;
-    logic [127:0] boot_history [0:15];
-    logic [31:0] boot_history_read;
+    // Keep this small diagnostic bank in logic. The slot/value/strobe stage
+    // separates reset-sensitive capture state from the bank's write inputs.
+    (* ramstyle = "logic" *) logic [127:0] boot_history [0:15];
+    (* preserve *) logic boot_pending;
+    (* preserve *) logic [3:0] boot_pending_slot;
+    (* preserve *) logic [127:0] boot_pending_value;
     logic [4:0][31:0] boot_snapshot;
     // Reset invalidates every history slot via boot_length. Do not feed the
     // fabric reset into the RAM write logic: any write on the reset edge can
@@ -148,21 +152,27 @@ module fes_dreamcast_gdrom (
             vblank_in_tick <= 0;
             vblank_out_tick <= 0;
             boot_length <= 0;
+            boot_committed_length <= 0;
             boot_full <= 0;
-        end else if (running) begin
-            if (trace_video_events[2]) begin
-                vblank_in_count <= vblank_in_count + 1'b1;
-                vblank_in_tick <= ticks;
-            end
-            if (trace_video_events[3]) begin
-                vblank_out_count <= vblank_out_count + 1'b1;
-                vblank_out_tick <= ticks;
-            end
-            if (|trace_video_events[1:0]) begin
-                if (boot_history_write) boot_length <= boot_length + 1'b1;
-                else boot_full <= 1;
+        end else begin
+            boot_committed_length <= boot_length;
+            if (running) begin
+                if (trace_video_events[2]) begin
+                    vblank_in_count <= vblank_in_count + 1'b1;
+                    vblank_in_tick <= ticks;
+                end
+                if (trace_video_events[3]) begin
+                    vblank_out_count <= vblank_out_count + 1'b1;
+                    vblank_out_tick <= ticks;
+                end
+                if (|trace_video_events[1:0]) begin
+                    if (boot_history_write) boot_length <= boot_length + 1'b1;
+                    else boot_full <= 1;
+                end
             end
         end
+        // The last counted event commits on this snapshot edge, before
+        // the host can read any of its words.
         if (reset) boot_snapshot <= '0;
         else if (select_trace && host_writedata[7:0] == 8'ha1)
             boot_snapshot <= {ticks, vblank_out_tick, vblank_in_tick, vblank_in_count, vblank_out_count,
@@ -170,14 +180,13 @@ module fes_dreamcast_gdrom (
     end
 
     always_ff @(posedge clk) begin
-        if (boot_history_write)
-            boot_history[boot_length[3:0]] <= {trace_fb_size, trace_fb_control,
+        boot_pending <= boot_history_write;
+        if (boot_history_write) begin
+            boot_pending_slot <= boot_length[3:0];
+            boot_pending_value <= {trace_fb_size, trace_fb_control,
                 vblank_in_count[14:0], vblank_out_count[14:0], trace_video_events[1:0], ticks};
-        if (select_trace && host_writedata[7:6] == 2'b11) begin
-            if ({1'b0, host_writedata[5:2]} < boot_length)
-                boot_history_read <= boot_history[host_writedata[5:2]][{host_writedata[1:0],5'b0} +: 32];
-            else boot_history_read <= 0;
         end
+        if (boot_pending) boot_history[boot_pending_slot] <= boot_pending_value;
     end
 
     always_comb
@@ -192,7 +201,8 @@ module fes_dreamcast_gdrom (
             8'ha0: selected_trace = 32'h56425431; // VBT1
             8'ha1, 8'ha2, 8'ha3, 8'ha4, 8'ha5:
                 selected_trace = boot_snapshot[trace_index[2:0] - 3'd1];
-            8'b11??????: selected_trace = boot_history_read;
+            8'b11??????: selected_trace = {1'b0, trace_index[5:2]} < boot_committed_length
+                ? boot_history[trace_index[5:2]][{trace_index[1:0],5'b0} +: 32] : '0;
             default: selected_trace = trace_data;
         endcase
 
