@@ -69,6 +69,7 @@ module fes_sh4 #(
     localparam int STAGE_UBC_REG_BIT = ONE_HOT_STAGE ? int'(UBC_REG) : 0;
     localparam int STAGE_MAC_READ_BIT = ONE_HOT_STAGE ? int'(MAC_READ) : 0;
     localparam int STAGE_FP_SECOND_BIT = ONE_HOT_STAGE ? int'(FP_SECOND) : 0;
+    localparam int STAGE_STOP_BIT = ONE_HOT_STAGE ? int'(STOP) : 0;
     localparam int STAGE_BYTE_MODIFY_BIT = ONE_HOT_STAGE ? int'(BYTE_MODIFY) : 0;
     localparam int STAGE_COMMIT_BIT = ONE_HOT_STAGE ? int'(COMMIT) : 0;
     localparam int STAGE_SQ_WORD_BIT = ONE_HOT_STAGE ? int'(SQ_WORD) : 0;
@@ -2314,6 +2315,13 @@ module fes_sh4 #(
                   (cache_array ? cache_assoc && mmu_enabled :
                    !ubc_selected && !qacr_register && !ccn_access && (data_mapped || mmu_array))) ||
                  (in_stage(stage, DATA_TLB_WAIT) && !mmu_response));
+
+            // STOP does not depend on normal fetch acceptance. A fault
+            // and an accepted interrupt are mutually exclusive in ISSUE.
+            // Keep the all-zero fallback and allow reset or debug to leave.
+            stage[STAGE_STOP_BIT] <= !core_reset && !ubc_trap &&
+                (in_stage(stage, STOP) || !(|stage[STAGE_COUNT-1:0]) ||
+                 (!ubc_wait && exception_present && (exception_tlb_multiple || sr[28] || rte_slot)));
 
             // The queue word/send loop cannot be gated by a fetch or
             // translation fault from an unrelated stage.
