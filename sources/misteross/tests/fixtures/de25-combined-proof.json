@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "11e2a6253d9e9debf55d1a605744173cfeca95a5",
+  "source_revision": "fdbb4e8c7e3072cf784c01d023391b83e9717d94",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -70,9 +70,9 @@
     "sources/misteross/cores/fes-zx81/openrom/expr.asm": "4d1740e704bed0d944dfabe06498a900b2b5660e572c421528c494bfbb5a3bbf",
     "sources/misteross/cores/fes-zx81/openrom/font.txt": "46cbee620d56e93edb4517fb0759f8e992d8d8428e4cc5007f17386575090df5",
     "sources/misteross/cores/fes-zx81/openrom/fp.asm": "1fcd274a98cd8fac7f0bac5b1b89895db799a3723a055760189524ed6b88bb81",
-    "sources/misteross/cores/fes-zx81/openrom/hw.asm": "76fa378fb8dc26a17d28ec1ab1edecb35998961994b34c7b95027d8635133bd4",
+    "sources/misteross/cores/fes-zx81/openrom/hw.asm": "546ec03a167c7ab9bebd34bc9299f8ae92d09877c54521628d9918ec31a72d73",
     "sources/misteross/cores/fes-zx81/openrom/init.asm": "d2c26c2b7dd94153810fd4643ffcb70d9beb3526d14b3c9cbc3ae3df553aaf7a",
-    "sources/misteross/cores/fes-zx81/openrom/openrom.asm": "27f504172e37587a279759a6406cfcb0164aad45537b61ae37485fe5035b05e4",
+    "sources/misteross/cores/fes-zx81/openrom/openrom.asm": "4cfdd350c8e9be5da630a8f099e1cd294a1338163d6a8fcf8f42915aaa457d33",
     "sources/misteross/cores/fes-zx81/openrom/print.asm": "ab9d985f47d19037512a5499a4ffe129f526b070065d788ff5cfa3450015db2b",
     "sources/misteross/cores/fes-zx81/openrom/stmt.asm": "bd0b1cc3bcf50eac39151fb314926d184f3487034a59241b38a13238b65d1c3e",
     "sources/misteross/cores/fes-zx81/openrom/sysvars.inc": "dad494db7b688161ec8b236c4cf9fc45926a249cccbb4aae251464ab5fb93d5e",
@@ -359,7 +359,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "0a9a932d1a090a8b21e6c59a87ecd23dd3e56fbd95a1a52e4ca2793aa109da26",
-    "Vfes_de25_combined_sim": "1536e6805ea57aeb2b74f908e16bb8e5adc90188db6d2d906c8b475bb536aba1",
+    "Vfes_de25_combined_sim": "8ed84cc0464a58fded074a9af2b1c47c1fe0cf61f160810161a6af75647d7605",
     "client-aarch64": "c8ef7d821aba8080787b549ee897e36d7995d63e6d1c025621f111b4b8c4d82c"
   },
   "physical_PR": "selection-mux-model-only",
