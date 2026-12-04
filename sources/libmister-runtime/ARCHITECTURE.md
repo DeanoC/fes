@@ -721,7 +721,11 @@ exits distinguish video publication, integrity and geometry failures, PCM
 continuity, video or audio queue overflow, and transport connection, send or
 timeout failures. The reader writes a single terminal `pc386-capture-v1`
 profile to the runtime supervisor log with the capture ID, acquisition and
-transmission counters, and stage timing. TCP profiles distinguish writes from
+transmission counters, and stage timing. The managed sender has a bounded
+128-frame queue (62.5 MiB at 320 by 400) and a 384-block PCM queue for transient
+backpressure. Acquisition still fails closed rather than waiting on the socket.
+Per-second peak depths and completed sends are retained in a bounded in-memory
+timeline and logged after the sender joins. TCP profiles distinguish writes from
 waiting for a writable socket and report sender CPU time, retransmissions, and
 the socket's window and send-buffer pressure. The record carries no connection
 ticket. A graceful stop may initially report `running` while queued records

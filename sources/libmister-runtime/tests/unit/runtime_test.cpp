@@ -2273,7 +2273,7 @@ static int CaptureTestReader(int argc, char** argv)
 	const std::vector<std::string> args(argv + 1, argv + argc);
 	const std::vector<std::string> fixed = {"--persistent-video", "cached", "--seconds", "1800",
 		"--source-rate", "--audio", "--profile", "--split-cpus", "1", "0", "--video-size", "320", "400",
-		"--queue-frames", "64", "--capture-rt", "--strict", "--tcp-output", "192.168.1.2"};
+		"--queue-frames", "128", "--capture-rt", "--strict", "--tcp-output", "192.168.1.2"};
 	if (args.size() != fixed.size() + 5 || !std::equal(fixed.begin(), fixed.end(), args.begin()) ||
 		args[fixed.size() + 1] != "--tcp-ticket" || args[fixed.size() + 2] != std::string(64, 'e') ||
 		args[fixed.size() + 3] != "--capture-id" || args.back().size() != 64) return 90;

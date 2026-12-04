@@ -139,9 +139,11 @@ void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request)
 {
 #if defined(__linux__)
 	const std::string port = std::to_string(request.port);
+	// At 70 Hz, 128 native VGA frames use 62.5 MiB and cover 1.83 s
+	// of transient sender backlog. Acquisition still never waits for TCP.
 	const char* const arguments[] = { reader.c_str(), "--persistent-video", "cached", "--seconds", "1800",
 		"--source-rate", "--audio", "--profile", "--split-cpus", "1", "0", "--video-size", "320", "400",
-		"--queue-frames", "64", "--capture-rt", "--strict", "--tcp-output", request.address.c_str(),
+		"--queue-frames", "128", "--capture-rt", "--strict", "--tcp-output", request.address.c_str(),
 		port.c_str(), "--tcp-ticket", request.ticket.c_str(), "--capture-id", request.id.c_str(), nullptr };
 	const auto parent = getpid();
 	const long maxfd = sysconf(_SC_OPEN_MAX);
