@@ -73,10 +73,6 @@ module fes_sh4 #(
     function automatic stage_bits_t stage_code(input stage_t value);
         stage_bits_t code;
         code = ONE_HOT_STAGE ? stage_bits_t'(1) << value : stage_bits_t'(value);
-        // Keep the high-fanout instruction enable local to its own
-        // registered selector. The original state bits do not change.
-        if (ONE_HOT_STAGE)
-            code[STAGE_CAPTURE_BIT] = value inside {ISSUE, COMMIT};
         return code;
     endfunction
 
@@ -179,6 +175,7 @@ module fes_sh4 #(
     logic [31:0] wb_common_value, wb_arith_value;
     logic wb_is_arith, wb_is_mova;
     logic wb_gpr, wb_t, wb_t_value, wb_pr, wb_base, start_slot;
+    logic commit_next, issue_capture_next;
     logic wb_arith_t, wb_shift_left_t, wb_shift_right_t, wb_integer_t, wb_byte_t;
     logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
     logic wb_cmp_lhs_negative, wb_cmp_rhs_negative, wb_cmp_unsigned_greater, wb_cmp_signed_greater;
@@ -1803,6 +1800,60 @@ module fes_sh4 #(
     assign data_pair_pending = fp_mem && fp_pair && !fp_second;
     assign byte_modify_pending = byte_access && data_wstrb == 0;
 
+    // Combine the legal COMMIT predecessors in parallel. Each
+    // predecessor retains its own exception/handshake authority
+    // without gating a store-queue or ALU result by fetch faults.
+    assign commit_next = !core_reset && !ubc_trap &&
+        ((in_stage(stage, EXECUTE) && !ubc_wait && !execute_fault && !execute_memory &&
+            !(op inside {FLOAT_OP, FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, INTEGER, MULTIPLY})) ||
+         (in_stage(stage, FP_RETIRE) && !fp_retire_trap && op != FLOAT_VECTOR) ||
+         (in_stage(stage, FP_VECTOR_WRITE) && (!fp_vector_matrix || fp_vector_row == 3)) ||
+         in_stage(stage, FP_RESULT) || in_stage(stage, INTEGER_RESULT) ||
+         (in_stage(stage, MUL_RESULT) && op != MAC) || in_stage(stage, MAC_HIGH) ||
+         (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !ubc_finish_access &&
+            (translation_immediate || (!cache_array && !ubc_selected && (qacr_register || (ccn_access && op != MAC))))) ||
+         (in_stage(stage, UBC_REG) && is_store) || in_stage(stage, UBC_FINISH) ||
+         (in_stage(stage, DATA_TLB_WAIT) && mmu_response && !tlb_reply_fault &&
+            (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
+         (in_stage(stage, SQ_ACCESS) && op != PREF && !data_pair_pending) ||
+         (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_word_index == 3'd7) ||
+         (in_stage(stage, DATA_WAIT) && data_reply_valid &&
+            (data_wait_ubc || (!data_pair_pending && op != MAC && !byte_modify_pending && !ubc_finish_access))) ||
+         (in_stage(stage, BYTE_MODIFY) && !byte_writes));
+
+    assign issue_capture_next = core_reset || in_stage(stage, EXCEPTION) || (!ubc_trap &&
+        ((in_stage(stage, ISSUE) && !fetch_consume && (ubc_wait || !(fetch_issue_fault || take_interrupt))) ||
+         (in_stage(stage, COMMIT) && (op != SLEEP || ubc_commit_hit) && !fetch_consume)));
+
+    // These are prospective write enables, not authority to write the
+    // architectural state. A canceled operation cannot reach COMMIT and a
+    // new EXECUTE overwrites both, without gating them on unrelated faults.
+    always_ff @(posedge clk) begin
+        unique case (1'b1)
+            in_stage(stage, EXECUTE): if (!ubc_wait) begin
+                wb_gpr <= write_gpr || (op == LDC && control_reg == CR_BANK);
+                wb_t <= write_t;
+            end
+            in_stage(stage, INTEGER_RESULT): begin
+                wb_gpr <= alu_write;
+                wb_t <= alu_flag_mask[0];
+            end
+            in_stage(stage, MAC_HIGH): if (!mac_same_register)
+                wb_gpr <= 1'b1;
+            in_stage(stage, DATA_TRANSLATE):
+                if (!translation_immediate && !cache_array && !ubc_selected && (qacr_register || ccn_access))
+                    wb_gpr <= op == LOAD && load_gpr;
+            in_stage(stage, DATA_TLB_WAIT): if (mmu_response && !cache_assoc && mmu_array)
+                wb_gpr <= op == LOAD && load_gpr;
+            in_stage(stage, DATA_WAIT):
+                if (data_reply_valid && (data_wait_ubc || op inside {LOAD, MAC} || byte_modify_pending))
+                    wb_gpr <= op == LOAD && load_gpr;
+            in_stage(stage, BYTE_MODIFY): if (op == TAS || !byte_writes)
+                wb_t <= 1'b1;
+            default: ;
+        endcase
+    end
+
     // Exception acceptance publishes the candidate event immediately. Keep
     // the authorization on one bit and retain the payload on the next edge.
     assign expevt = expevt_pending ? captured_expevt : retained_expevt;
@@ -2013,8 +2064,6 @@ module fes_sh4 #(
                     stage <= stage_code(DECODE);
                 in_stage(stage, DECODE): stage <= stage_code(EXECUTE);
                 in_stage(stage, EXECUTE): if (!ubc_wait) begin
-                    wb_gpr <= write_gpr || (op == LDC && control_reg == CR_BANK);
-                    wb_t <= write_t;
                     wb_base <= (op == STORE && pre) || (op == LOAD && post) || op == MAC;
                     mac_second <= 1'b0;
                     fp_second <= 1'b0;
@@ -2082,8 +2131,6 @@ module fes_sh4 #(
                     stage <= sq_region ? stage_code(SQ_ACCESS) : stage_code(DATA_REQ);
                 end
                 in_stage(stage, INTEGER_RESULT): begin
-                    wb_gpr <= alu_write;
-                    wb_t <= alu_flag_mask[0];
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, MUL_PRODUCTS): stage <= stage_code(MUL_SUM);
@@ -2100,8 +2147,6 @@ module fes_sh4 #(
                 end
                 in_stage(stage, MAC_LOW): stage <= stage_code(MAC_HIGH);
                 in_stage(stage, MAC_HIGH): begin
-                    if (!mac_same_register)
-                        wb_gpr <= 1'b1;
                     stage <= stage_code(COMMIT);
                 end
                 in_stage(stage, DATA_TRANSLATE): begin
@@ -2119,10 +2164,8 @@ module fes_sh4 #(
                     end else if (qacr_register) begin
                         if (ordinary_store)
                             qacr[data_addr[2]] <= data_wdata[4:2];
-                        wb_gpr <= op == LOAD && load_gpr;
                         stage <= access_commit_stage;
                     end else if (ccn_access) begin
-                        wb_gpr <= op == LOAD && load_gpr;
                         mac_addr_capture <= op == MAC && !mac_second;
                         stage <= op == MAC ? stage_code(MAC_READ) : access_commit_stage;
                     end else if (data_mapped || mmu_array) begin
@@ -2143,7 +2186,6 @@ module fes_sh4 #(
                         end else
                             stage <= stage_code(COMMIT);
                     end else if (mmu_array) begin
-                        wb_gpr <= op == LOAD && load_gpr;
                         stage <= stage_code(COMMIT);
                     end else if (sq_region) begin
                         stage <= stage_code(SQ_ACCESS);
@@ -2180,11 +2222,8 @@ module fes_sh4 #(
                     stage <= stage_code(DATA_WAIT);
                 in_stage(stage, DATA_WAIT): if (data_reply_valid) begin
                     if (data_wait_ubc) begin
-                        wb_gpr <= op == LOAD && load_gpr;
                         stage <= stage_code(COMMIT);
                     end else begin
-                        if (op == LOAD || op == MAC || byte_modify_pending)
-                            wb_gpr <= op == LOAD && load_gpr;
                         mac_addr_capture <= op == MAC && !mac_second && !data_pair_pending;
                         stage <= data_pair_pending ? stage_code(FP_SECOND) :
                                  op == MAC ? stage_code(MAC_READ) :
@@ -2192,8 +2231,6 @@ module fes_sh4 #(
                     end
                 end
                 in_stage(stage, BYTE_MODIFY): begin
-                    if (op == TAS || !byte_writes)
-                        wb_t <= 1'b1;
                     if (byte_writes) begin
                         stage <= stage_code(DATA_REQ);
                     end else
@@ -2228,26 +2265,10 @@ module fes_sh4 #(
                 in_stage(stage, DATA_WAIT) && data_reply_valid && !data_wait_ubc &&
                 !data_pair_pending && op != MAC && byte_modify_pending;
 
-            // Combine the legal COMMIT predecessors in parallel. Each
-            // predecessor retains its own exception/handshake authority
-            // without gating a store-queue or ALU result by fetch faults.
-            stage[STAGE_COMMIT_BIT] <= !core_reset && !ubc_trap &&
-                ((in_stage(stage, EXECUTE) && !ubc_wait && !execute_fault && !execute_memory &&
-                    !(op inside {FLOAT_OP, FLOAT_VECTOR, FLOAT_TRIG, FLOAT_ARITH, INTEGER, MULTIPLY})) ||
-                 (in_stage(stage, FP_RETIRE) && !fp_retire_trap && op != FLOAT_VECTOR) ||
-                 (in_stage(stage, FP_VECTOR_WRITE) && (!fp_vector_matrix || fp_vector_row == 3)) ||
-                 in_stage(stage, FP_RESULT) || in_stage(stage, INTEGER_RESULT) ||
-                 (in_stage(stage, MUL_RESULT) && op != MAC) || in_stage(stage, MAC_HIGH) ||
-                 (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !ubc_finish_access &&
-                    (translation_immediate || (!cache_array && !ubc_selected && (qacr_register || (ccn_access && op != MAC))))) ||
-                 (in_stage(stage, UBC_REG) && is_store) || in_stage(stage, UBC_FINISH) ||
-                 (in_stage(stage, DATA_TLB_WAIT) && mmu_response && !tlb_reply_fault &&
-                    (cache_assoc ? !mmu_fault_free : mmu_array || (!sq_region && plain_prefetch && (!mmu_fault_free || !mmu_cacheable)))) ||
-                 (in_stage(stage, SQ_ACCESS) && op != PREF && !data_pair_pending) ||
-                 (in_stage(stage, SQ_SEND) && sq_word_accepted && sq_word_index == 3'd7) ||
-                 (in_stage(stage, DATA_WAIT) && data_reply_valid &&
-                    (data_wait_ubc || (!data_pair_pending && op != MAC && !byte_modify_pending && !ubc_finish_access))) ||
-                 (in_stage(stage, BYTE_MODIFY) && !byte_writes));
+            // The instruction capture strobe follows only ISSUE/COMMIT.
+            // Reuse the local COMMIT equation rather than the global mux.
+            stage[STAGE_COMMIT_BIT] <= commit_next;
+            stage[STAGE_CAPTURE_BIT] <= commit_next || issue_capture_next;
         end
     end
 endmodule
