@@ -30,6 +30,7 @@ class MenuDisplay;
 class MenuMemory;
 class DiskWindow;
 class De25HpsWindow;
+class De25PagedAtaServer;
 class FesGpCoreDriver;
 
 class Clock {
@@ -295,7 +296,9 @@ private:
 	Error LoadAtaDisk(FesGpCoreDriver&, PreparedAtaDisk&);
 	Error ClearPc386GuestMemory();
 	Error FlushAtaDiskSave();
+	Error StopPagedAtaServer();
 	void ForgetAtaDisk();
+	std::unique_ptr<De25PagedAtaServer> ata_paged_server_;
 	std::unique_ptr<AtaDeltaFile> ata_delta_file_;
 	AtaDiskDelta ata_delta_;
 	MediaDataIdentity ata_identity_;

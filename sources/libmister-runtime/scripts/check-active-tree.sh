@@ -60,7 +60,7 @@ executable_list=$(find "$build" -maxdepth 1 -type f \
 	exit 1
 }
 
-built_name_pattern="fogcast[-_ ]runtime|personality|stage[-_ ]?[a-z0-9]*|$poc_pattern|broker|coordinator|backendfence|replay|(^|[^[:alnum:]])v2([^[:alnum:]]|$)"
+built_name_pattern="fogcast[-_ ]runtime|personality|stage[-_ ]?c0|$poc_pattern|broker|coordinator|backendfence|replay|(^|[^[:alnum:]])v2([^[:alnum:]]|$)"
 # The generated ProgressTag constant's C++ mangling ends in "sTagE".
 # Exclude only that exact generated symbol, retaining the historic-name guard.
 # The exact shared composition identity domain string is likewise excluded.

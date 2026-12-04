@@ -423,11 +423,21 @@ void TestPc386CoreDataProtocol()
 	const std::string load = "{\"protocol\":2,\"operation\":\"load_library_core\"," + fields;
 	assert(Parse(load + disk + "}}", &request).ok() && request.has_ata_disk);
 	assert(request.ata_disk.size == 2098688 && request.ata_disk.cylinders == 4 && request.ata_disk.heads == 16 &&
-		request.ata_disk.sectors_per_track == 63 && request.ata_disk.base_media_id == std::string(64, 'c') &&
+		request.ata_disk.sectors_per_track == 63 && request.ata_disk.translation == 0 &&
+		request.ata_disk.base_media_id == std::string(64, 'c') &&
 		request.ata_disk.data_root == "/media/fat/fogcast/core-data/media");
+	// 2 GiB DE25 paged ATA disk with BIOS LARGE translation (2).
+	const std::string disk_2g = ",\"game_id\":\"doom-2g\",\"ata_disk\":{\"path\":\"/media/fat/fogcast/disk-images/b.img\","
+		"\"size\":2147483648,\"base_media_id\":\"" + std::string(64, 'c') + "\",\"data_root\":"
+		"\"/media/fat/fogcast/core-data/media\",\"cylinders\":4161,\"heads\":16,\"sectors_per_track\":63,"
+		"\"translation\":2";
+	assert(Parse(load + disk_2g + "}}", &request).ok() && request.has_ata_disk);
+	assert(request.ata_disk.size == 0x80000000u && request.ata_disk.cylinders == 4161 &&
+		request.ata_disk.heads == 16 && request.ata_disk.sectors_per_track == 63 &&
+		request.ata_disk.translation == 2);
 	for (const auto& bad : {std::string("\"cylinders\":5"), std::string("\"heads\":17"),
 		std::string("\"sectors_per_track\":0"), std::string("\"size\":2098689"), std::string("\"size\":524288"),
-		std::string("\"extra\":1")}) {
+		std::string("\"size\":2147484160"), std::string("\"translation\":4"), std::string("\"extra\":1")}) {
 		std::string changed = disk;
 		const auto key = bad.substr(0, bad.find(':') + 1);
 		const auto at = changed.find(key);

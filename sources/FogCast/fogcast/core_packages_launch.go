@@ -154,7 +154,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if entry.MediaRole == protocol.FloppyRole && protocol.DeclaresPcFloppy(inspection.Descriptor) {
 				floppy, err = s.readLaunchFloppy(ctx, entry)
 			} else if protocol.DeclaresAtaDisk(inspection.Descriptor) {
-				hardDisk, err = s.readHardDisk(ctx, entry)
+				hardDisk, err = s.readHardDisk(ctx, entry, protocol.AtaDiskMaxBytesFor(inspection.Descriptor))
 			} else if entry.MediaID != "" {
 				err = protocol.HardDiskRequestError()
 			}
@@ -162,14 +162,16 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				return coreLoadSource{}, err
 			}
 			machine := &protocol.LibraryMachineBinding{GameID: entry.GameID}
+			budget := hardDiskActivationBudget
 			if hardDisk != nil {
 				disk := hardDisk.disk
 				machine.Disk = &disk
+				budget = max(budget, HardDiskImportBudget(disk.Size))
 			}
 			if floppy != nil {
 				machine.Floppies = []protocol.StagedFloppy{floppy.floppy}
 			}
-			return coreLoadSource{activationBudget: hardDiskActivationBudget, size: int64(len(data)), body: bytes.NewReader(data),
+			return coreLoadSource{activationBudget: budget, size: int64(len(data)), body: bytes.NewReader(data),
 				entry: &entry, machine: machine, hardDisk: hardDisk, floppy: floppy}, nil
 		}
 		disk := s.pcxtStartDisk(inspection.Descriptor, entry)
