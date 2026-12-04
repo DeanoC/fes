@@ -22,6 +22,7 @@ make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--kernel
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--fp32
 make -C cores/fes-pcp5 bochs-lockstep BOCHS_ARGS=--compare
 make -C cores/fes-pcp5 quake-span quake-at-span QUAKE_EXE=/path/to/QUAKE.EXE
+make -C cores/fes-pcp5 quake-at-span16 quake-at-span16-flat QUAKE_EXE=/path/to/QUAKE.EXE
 python3 cores/fes-pcp5/sim/at_system.py --build-only
 python3 cores/fes-pcp5/sim/at_system.py --clock bringup --download
 ```
@@ -36,6 +37,8 @@ The `quake-at-span` target includes the AT address translation and RAM arbitrati
 | --- | ---: | ---: |
 | Two wait clocks per seven | 801 / 744 | 742 / 716 |
 | One wait clock per five | 765 / 722 | 706 / 668 |
+
+`quake-at-span16` runs one captured iteration of the original demo1 renderer through 4 KiB paging at the bring-up clock, with a direct protected-mode setup stub instead of BIOS, DOS or DPMI boot. It checks the original 173 retirements, 67 operand reads, 30 writes, pixels, integer and x87 state in U-only and U/V configurations. `quake-at-span16-flat` is the matched unpaged control. Set `SPAN_REPLAY_FLAGS=--no-wait` to remove Avalon backpressure while keeping the three-clock read return.
 
 At `e909c70714`, the VGA bridge sends a 32-bit aligned write as one request. Byte and word writes retain their lane enables, and accesses spanning two words preserve byte order. A mode 13h host simulation compared mixed-width transfers against byte-sequenced Bochs VGA. All 256 KiB of video RAM and all pixels of the logical 320×200 image matched. Scanout recorded one underflow during mode programming, then zero additional underflows and zero dropped frames during the comparison.
 
@@ -55,7 +58,7 @@ The combined `a62a995bbc` build ran original Quake's short quit control through 
 
 The full timedemo on `a62a995bbc` scored 5.0 FPS in 195.0 guest seconds with Sound Blaster audio and returned to the FreeCOM prompt. Over the same 969 frame intervals it used 15.86% more clocks than `0ff834ef`. The `--clock performance` profile targets 111.904762 MHz and was not used for this measurement. [Full fixed-clock comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#full-timedemo-and-dos-return-on-the-combined-build)
 
-1. Isolate the lost cycles at 61.437908 MHz. Use `quake-at-span16` to test U/V and x87 changes without booting the guest, and the paged AT memory test for cache changes. The existing original-renderer replay is unpaged, so it cannot measure the paged L1 gain or serve as a full FPS score.
+1. Recover steady-state fetch throughput at 61.437908 MHz. The paged 16-pixel replay places the slowdown at fetch-packet staging. Keep the timing register and measure whether an independently staged sequential packet can remove the bubbles. This replay is a cycle check, not a full FPS score. [Paged span comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#paged-16-pixel-replay)
 2. Seal the executable board and run two fresh audible 969-frame demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
 
 ## What the shell costs

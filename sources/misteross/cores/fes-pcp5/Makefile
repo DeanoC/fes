@@ -70,15 +70,15 @@ $(OUT)/scalar-fetch/Vscalar_fetch_tb: $(FP_SOURCES) $(RTL) rtl/pcp5_divide.sv rt
 	$(VERILATOR) --binary --timing -j $(JOBS) -O2 --top-module scalar_fetch_tb \
 	    --Mdir $(OUT)/scalar-fetch $(filter %.sv,$^)
 
-.PHONY: quake-at-span quake-at-span16
-quake-at-span quake-at-span16: $(OUT)/at-span/Vat_span_probe
+.PHONY: quake-at-span quake-at-span16 quake-at-span16-flat
+quake-at-span quake-at-span16 quake-at-span16-flat: $(OUT)/at-span/Vat_span_probe
 	@test -n "$(QUAKE_EXE)" || { echo 'Set QUAKE_EXE to the DOS benchmark pack QUAKE.EXE'; exit 1; }
 	@printf '%s  %s\n' 7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb "$(QUAKE_EXE)" | sha256sum -c -
-	$< "$(QUAKE_EXE)" $(if $(filter quake-at-span16,$@),--span16)
+	$< "$(QUAKE_EXE)" $(patsubst quake-at-%,--%,$(filter quake-at-span16 quake-at-span16-flat,$@)) $(SPAN_REPLAY_FLAGS)
 
 $(OUT)/at-span/Vat_span_probe: $(PAGING_RTL) $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide.sv descriptor.sv gate32.sv task32.sv boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv) $(addprefix ../fes-pc386/rtl/pc386_,rate.sv hid_keyboard.sv kbc.sv sysctl.sv ram.sv io.sv ata.sv vga_scanout.sv vga.sv) sim/pcp5_boot_probe.sv sim/at_span_probe.sv sim/at_span_tb.cpp sim/span_fixture.h sim/span16_fixture.h Makefile
 	mkdir -p $(OUT)/at-span
-	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 --top-module at_span_probe \
+	$(VERILATOR) --cc --exe --build -j $(JOBS) -O2 $(SPAN_PROBE_FLAGS) --top-module at_span_probe \
 	    --Mdir $(OUT)/at-span $(filter %.sv,$^) $(abspath sim/at_span_tb.cpp)
 
 .PHONY: page-walk

@@ -142,6 +142,25 @@ The exact cache candidate also meets the 61,437,908 Hz constraints in Quartus Pr
 
 In a separate native 969-frame read trace, a 128 KiB write-through L2 with 16-byte fills catches 38.41% of the 16 KiB L1's misses, which is 1.71% of all read-line requests. Modeled DDR reads fall from 41.89 million to 25.80 million beats. The same capacity with 32-byte fills generates 32.30 million beats despite more L2 hits, because this P5 interface transfers one 16-byte beat at a time. L2 remains an option for miss latency and bandwidth. This change only shortens selected L1 hits.
 
+### Paged 16-pixel replay
+
+`quake-at-span16` runs the original first demo-frame renderer iteration without booting DOS. A small protected-mode stub installs 4 KiB page tables at CR3 `00036000h`, sets CR0.PG, and uses the observed `10000000h` segment base. The physical page placement is synthetic and preserves the flat fixture's backing addresses. A/D bits are preset, but the replay verifies live translation and observes one instruction and three data walks. Both issue modes match the original 173 retirements, 67 operand reads, 30 writes, pixels and guards, registers, flags and x87 state. The paired mode still issues 47 pairs. The reference clock is unchanged at 61,437,908 Hz.
+
+Six archived RTL revisions ran under the same test overlay and Verilator 5.032. Backpressure blocks two of every seven clocks, aligned at the entry to the measured span across revisions. The no-backpressure control keeps the same three-clock DDR response.
+
+| RTL revision | Paged U/V, backpressure | Paged U/V, no backpressure | Flat U/V, backpressure | Paged U/V packet gaps |
+| --- | ---: | ---: | ---: | ---: |
+| `0ff834ef`, original full score | 830 | 773 | 740 | 0 |
+| `7969dfa57`, before fetch staging | 830 | 773 | 740 | 0 |
+| `ff696d662`, fetch staging | 894 | 849 | 812 | 129 |
+| `3a7a771e3`, scalar retiming and far-call fixes | 894 | 849 | 812 | 129 |
+| `e548a8a23`, faster paged L1 reads | 894 | 845 | 812 | 129 |
+| `a62a995bbc`, combined full score | 894 | 845 | 812 | 129 |
+
+Fetch staging added 129 clocks at 126 distinct instruction offsets where the AT fetch window had bytes but the fast decoder did not have its packet. The register drops the packet when the current issue group completes, then captures the next architectural PC on a later edge. Other cycle buckets offset 65 of those gaps in the paired backpressure arm, giving a net increase of 64 clocks (+7.71%). Removing Avalon backpressure still shows a net 76-clock increase at the same revision boundary. The scalar retiming and subsequent teardown fix did not change span latency.
+
+The faster paged L1 path did engage. It took three grant-edge hits with backpressure and four without. With backpressure the two fewer clocks classified under data reads shifted to missing fetch bytes with zero net gain. Without backpressure the four hits saved four net clocks. The cycle buckets classify the observed activity on non-retiring edges, so a change in one bucket is not necessarily a change in the intrinsic request latency. The replay isolates a front-end penalty on this renderer iteration and does not apportion the full timedemo's 15.86% clock increase. No full guest boot, new fit or kit run was needed for this comparison. [Paged span receipt](span16-paged.json)
+
 ## What counts
 
 The frame probe observes two original instructions in CL_GetDemoMessage. It matches their bytes in the protected guest fetch window and requires retirement at the matching instruction address, on either integer pipe. The first confirmed event records the guest control registers and selects the expected privilege level for the installed DOS extender. The store of EDX to td_lastframe begins at EIP 3AADh, file offset 32ADh. The successful-message return begins at EIP 3BA2h, file offset 33A2h. Their linear addresses are 10003AADh and 10003BA2h in both original DPMI hosts. The QEMU plugin independently matches the same execution addresses and instruction bytes.
@@ -154,6 +173,6 @@ Across the full 969-frame native run, original linear addresses 100110FBh throug
 
 ### Original 16-pixel renderer case
 
-Run `make -C sources/misteross/cores/fes-pcp5 quake-at-span16 QUAKE_EXE=/path/to/QUAKE.EXE` from the FES root. The target checks the executable digest and uses the first 16-pixel iteration from original demo frame zero. In the AT model, U-only execution took 778 clocks and paired U/V took 742 clocks with 47 paired retirements. Both matched the same 173-instruction reference sequence, all eight integer registers and EFLAGS, x87 control, status, tags and four live 80-bit values. Every modified RAM byte matched, including all 16 pixels and their untouched neighbors. The case uses flat segments, the original guest offsets and the AT harness's cache-span Avalon waits. The full disk timedemo measures paging and the rest of the machine.
+Run `make -C sources/misteross/cores/fes-pcp5 quake-at-span16 quake-at-span16-flat QUAKE_EXE=/path/to/QUAKE.EXE` from the FES root. Both targets check the executable digest and replay the first 16-pixel iteration from original demo frame zero. The initial unpaged version took 778 clocks U-only or 742 paired with 47 pairs, using the Avalon phase inherited from its setup. Use the current phase-aligned controls for comparisons across revisions. The optional `SPAN_REPLAY_FLAGS=--no-wait` control removes Avalon backpressure.
 
 To inspect the reference, start the locked ring-0 disk on the QEMU Pentium with a private disk snapshot and guest debugger attached. Break at linear 100110FBh during frame zero, capture the registers and the input ranges listed in `span16_fixture.h`, then step through branch 100113BFh to 100113C5h. The 714 bytes at the entry match file offsets 108FBh through 10BC4h of the pinned executable. The receipt includes hashes of the before/after registers and guarded pixels, the original instruction bytes, and the ordered instruction and memory-access log.

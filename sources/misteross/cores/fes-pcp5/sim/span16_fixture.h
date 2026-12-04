@@ -8,8 +8,8 @@
 #include <vector>
 
 // First 16-pixel iteration on the locked DOS demo1 reference, 00A4:110FB.
-// DS and CS share base 10000000h. The AT fixture uses their original offsets
-// in a flat guest so the instruction bytes and every effective address survive.
+// DS and CS share base 10000000h. Both AT controls keep the original EIP and
+// effective offsets; the paged arm also uses the original linear base.
 namespace span16 {
 constexpr uint32_t begin = 0x110fb, end = 0x113c5;
 constexpr uint32_t pixels = 0xed87fc, environment = 0x1100, fp_image = 0x1140;
@@ -89,13 +89,18 @@ template<class M>
 SpanResult run(const std::vector<uint8_t>& exe, bool paired) {
     M m(paired,begin,16u<<20);
     set_up(m,exe);
-    for (unsigned i=0;i<10000 && m.rtl.pc!=begin && !m.rtl.stopped;++i) m.step();
-    check(m.rtl.pc==begin,"could not enter the original 16-pixel loop");
+    for (unsigned i=0;i<10000 && (m.rtl.guest_eip!=begin || !m.rtl.flat_active) && !m.rtl.stopped;++i) m.step();
+    if (m.rtl.guest_eip!=begin || !m.rtl.flat_active) {
+        std::cerr<<std::hex<<"entry: linear=0x"<<m.rtl.pc<<" EIP=0x"<<m.rtl.guest_eip
+                 <<" CR0=0x"<<m.rtl.cr0<<" CR3=0x"<<m.rtl.cr3
+                 <<" stop="<<unsigned(m.rtl.stop_reason)<<std::dec<<'\n';
+        throw std::runtime_error("could not enter the original 16-pixel loop");
+    }
     check_state(m,entry_gpr,0x3206);
     auto expected=m.mem; apply_native_writes(expected);
     const unsigned start=m.tick, previous_pairs=m.pairs;
-    for (unsigned i=0;i<10000 && m.rtl.pc!=end && !m.rtl.stopped;++i) m.step();
-    check(m.rtl.pc==end && !m.rtl.fp_busy,"incorrect 16-pixel branch or pending arithmetic");
+    for (unsigned i=0;i<10000 && m.rtl.guest_eip!=end && !m.rtl.stopped;++i) m.step();
+    check(m.rtl.guest_eip==end && m.rtl.flat_active && !m.rtl.fp_busy,"incorrect 16-pixel branch or pending arithmetic");
     check_state(m,final_gpr,0x3283);
     check(m.mem==expected,"16-pixel writes, pixels or guards differ from Pentium");
     uint64_t stream=0xcbf29ce484222325ULL;
@@ -104,6 +109,7 @@ SpanResult run(const std::vector<uint8_t>& exe, bool paired) {
     check(m.record.retired.size()==173 && stream==0xe3485aabfc0cce6aULL,
           "16-pixel retirement sequence differs from Pentium");
     SpanResult result{m.tick-start,unsigned(m.record.retired.size()),m.pairs-previous_pairs,m.integer_during_fp};
+    m.measuring=false;
     m.run();
     check((m.word(result_environment+8)&0xffff)==0x00ff,"16-pixel x87 tags differ from Pentium");
     for (unsigned i=0;i<4;++i) {
