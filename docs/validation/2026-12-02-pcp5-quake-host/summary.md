@@ -4,6 +4,7 @@ The 61,437,908 Hz P5 motherboard test starts at reset with an ATA disk and its B
 
 | Evidence | Result |
 | --- | --- |
+| **P5 whole-board RTL, original Quake v1.06, revision a62a995bbc** | **969 frames in 195.0 seconds, 5.0 FPS** at 61.438 MHz with Sound Blaster audio. Gates 1–970 spanned 195.041 seconds. Quake exited to the literal FreeCOM prompt. |
 | **P5 whole-board RTL, original Quake v1.06, revision 0ff834ef** | **969 frames in 168.3 seconds, 5.8 FPS** at 61.438 MHz. Gates 1–970 independently spanned 168.339 seconds. The guest wrote its score before a protected-mode CPU stop during teardown. |
 | QEMU Pentium, ISA VGA, Sound Blaster 2, locked simple FreeDOS disk and shipped ring-0 DPMI host | 969 frames in 18.8 seconds, 51.7 **host-reference FPS**. BIOS video mode 13h, 320×200, DMA1 at 11,025 Hz. |
 | QEMU Pentium, same FreeDOS and game files with original standard CWSDPMI r1 | 969 frames in 11.8 seconds, 82.2 **host-reference FPS**. CPL3, IOPL3, CR0 E0000011h, CR3 0007E000h and CR4 zero. The same gate/message sequence and audible SB2 measurement passed. |
@@ -65,6 +66,14 @@ Revision `a62a995bbc` includes the shorter paged L1 read path and the last two p
 The `67b8484ca` precursor had passed its previous far-call stop but reached a new unsupported address-size LODS at `0028:0EB0`. The combined revision's directed paged AT regression also checks the dispatcher epilogue independently through LODSD and LODSW, the ES-relative stores and 25-word copy, and the task jump to `00023EEE`. The final whole-board replay crossed both previous stop boundaries.
 
 Quartus Pro 26.3 seed 2 routed the same source at 61,437,908 Hz. All 166 TimeQuest rows were nonnegative, with +0.191 ns setup and +0.002 ns hold margin on the machine clock. The same source still completes 256 warm, same-line paged reads in 768 clocks. Nine Design Assistant rules remain unreviewed, and there is no sealed package or hardware acceptance in this record. [Combined receipt](combined-61mhz.json)
+
+### Full timedemo and DOS return on the combined build
+
+The same `a62a995bbc` simulator executable booted the locked CWSDPR0 disk at 61,437,908 Hz with DDR wait seed 0. The independent FAT readback found one original score, `969 frames 195.0 seconds   5.0 fps`. All 971 original frame gates and 975 successful reads matched the reference, including their EDX values. All 1,952 complete audio windows were in BIOS mode 13h. Of those, 1,696 met the RMS 450 threshold with active Sound Blaster DMA.
+
+The 969 matched intervals between gates 1 and 970 took 11,982,921,503 board clocks, or **4.96818 FPS**, versus **5.75623 FPS** on `0ff834ef` using the same clock, disk and wait seed. That is 15.86% more clocks and 13.69% lower FPS. The conservative first-gate-to-score bound was 195.431 seconds, against a 48.45-second budget for 20 FPS. The combined comparison does not isolate the effect of fetch retiming, the shorter paged L1 path, or the CPU fixes.
+
+After observing the score, the host issued the ordinary Quake quit command. A host-only controller change used the simulator's existing `FINISH_DOS` command to wait beyond the EXIT marker for the literal `C:\MARKS\QUAKES>` prompt. It also checked the prompt in the final VGA text row. The prompt appeared at clock 14,402,646,016, with no CPU stop, reset or display underflow. The runner finished in about 15 hours 21 minutes of host time and verified the original boot disk was unchanged. This is a whole-board simulation result, with no package seal or kit run. [Full-run receipt](full-61mhz.json)
 
 ## Reproduce
 

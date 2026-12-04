@@ -53,7 +53,9 @@ The `e548a8a23` cache revision reduces warm, same-line, aligned paged L1 reads f
 
 The combined `a62a995bbc` build ran original Quake's short quit control through CWSDPR0 back to `C:\MARKS\QUAKES>`. It still takes three clocks for warm same-line paged reads and meets the same 61.437908 MHz constraints. Its worst setup and hold slack are +0.191 ns and +0.002 ns. [Combined fixed-clock result](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#combined-fixed-clock-result)
 
-1. Measure the complete timedemo on the combined source at the bring-up clock. The `--clock performance` profile targets 111.904762 MHz and was not used for this milestone.
+The full timedemo on `a62a995bbc` scored 5.0 FPS in 195.0 guest seconds with Sound Blaster audio and returned to the FreeCOM prompt. Over the same 969 frame intervals it used 15.86% more clocks than `0ff834ef`. The `--clock performance` profile targets 111.904762 MHz and was not used for this measurement. [Full fixed-clock comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#full-timedemo-and-dos-return-on-the-combined-build)
+
+1. Isolate the lost cycles at 61.437908 MHz. Use `quake-at-span16` to test U/V and x87 changes without booting the guest, and the paged AT memory test for cache changes. The existing original-renderer replay is unpaged, so it cannot measure the paged L1 gain or serve as a full FPS score.
 2. Seal the executable board and run two fresh audible 969-frame demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)
 
 ## What the shell costs
