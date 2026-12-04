@@ -2420,6 +2420,42 @@ class JobsTests(unittest.TestCase):
         self.assertIn("hashlib", seen["program"])
         self.assertNotIn(digest, seen["program"])
 
+    def test_the_vendor_probe_checks_the_current_host_archive_without_ssh(self):
+        root = Path(self.directory.name) / "local-vendor"
+        root.mkdir()
+        archive = root / "fixture.zip"
+        archive.write_bytes(b"hermetic DE25 vendor archive")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        with mock.patch.object(self.jobs, "local_host", return_value="injected-local-host"), \
+                mock.patch.object(self.jobs, "DE25_VENDOR_DIR", str(root)), \
+                mock.patch.object(self.jobs, "load_de25_vendor_archive", return_value=(archive.name, digest)), \
+                mock.patch.object(self.jobs.subprocess, "run") as ssh:
+            ok, reason = self.jobs.burst_has_de25_vendor("injected-local-host", timeout=5)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "")
+        ssh.assert_not_called()
+
+    def test_the_local_vendor_probe_rejects_mismatched_and_missing_archives_without_ssh(self):
+        root = Path(self.directory.name) / "local-vendor"
+        root.mkdir()
+        archive = root / "fixture.zip"
+        archive.write_bytes(b"wrong archive")
+        digest = hashlib.sha256(b"locked archive").hexdigest()
+        with mock.patch.object(self.jobs, "local_host", return_value="injected-local-host"), \
+                mock.patch.object(self.jobs, "DE25_VENDOR_DIR", str(root)), \
+                mock.patch.object(self.jobs, "load_de25_vendor_archive", return_value=(archive.name, digest)), \
+                mock.patch.object(self.jobs.subprocess, "run") as ssh:
+            ok, mismatch = self.jobs.burst_has_de25_vendor("injected-local-host", timeout=5)
+            archive.unlink()
+            ok_missing, missing = self.jobs.burst_has_de25_vendor("injected-local-host", timeout=5)
+        self.assertFalse(ok)
+        self.assertIn("sha256 ", mismatch)
+        self.assertIn("does not match vendor.lock.toml", mismatch)
+        self.assertFalse(ok_missing)
+        self.assertIn("missing:", missing)
+        self.assertIn("does not match vendor.lock.toml", missing)
+        ssh.assert_not_called()
+
     def test_the_vendor_probe_reports_a_mismatch_or_a_missing_file(self):
         filename, digest = self.jobs.load_de25_vendor_archive()
         mismatch = f"sha256 {'cd' * 32} != lock {digest}"

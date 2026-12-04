@@ -47,6 +47,7 @@ import argparse
 import contextlib
 import fcntl
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 import os
@@ -393,6 +394,21 @@ def burst_has_de25_vendor(host: str, timeout: float = 60) -> tuple[bool, str]:
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         return False, f"cannot read vendor.lock.toml: {error}"
     remote = f"{DE25_VENDOR_DIR}/{filename}"
+    if host == local_host():
+        try:
+            hashed = hashlib.sha256()
+            with open(remote, "rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    hashed.update(block)
+        except OSError as error:
+            detail = f"missing: {error}"
+            return False, f"{remote} on {host} does not match vendor.lock.toml ({detail})"
+        got = hashed.hexdigest()
+        if got != digest:
+            detail = f"sha256 {got} != lock {digest}"
+            return False, f"{remote} on {host} does not match vendor.lock.toml ({detail})"
+        return True, ""
+
     command = [*SSH, host, "python3", "-", remote, digest]
     try:
         result = subprocess.run(command, input=_VENDOR_CHECK, capture_output=True, text=True,
