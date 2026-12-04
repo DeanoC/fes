@@ -260,50 +260,25 @@ module fes_sh4_fp_arithmetic (
     assign wide_mantissa = {1'b0, round_sig[55:3]};
     assign narrow_mantissa = {1'b0, round_sig[55:32]};
 
-    // A bit toggles only when rounding increments and all lower bits
-    // are ones. Reduce each source's lower groups before the source mux.
-    // The local lane reduction still shares the selected mantissa, but
-    // neither source selection nor sticky intent drives the long prefix.
-    for (genvar group = 0; group < 6; ++group) begin : round_wide_group
-        logic lower_groups_full;
-        if (group == 0) begin : first
-            assign lower_groups_full = 1'b1;
-        end else begin : later
-            assign lower_groups_full = aligned_round ? (&aligned_sig[group*9+2:3]) :
-                                       direct_round ? (&direct_round_sig[group*9+2:3]) :
-                                                      (&norm_sig[group*9+2:3]);
-        end
-        for (genvar lane = 0; lane < 9; ++lane) begin : bits
-            logic lower_lanes_full;
-            if (lane == 0) begin : first
-                assign lower_lanes_full = 1'b1;
-            end else begin : later
-                assign lower_lanes_full = &wide_mantissa[group*9+lane-1:group*9];
-            end
-            assign wide_rounded[group*9+lane] = wide_mantissa[group*9+lane] ^
-                (wide_increment && lower_groups_full && lower_lanes_full);
-        end
+    // Select a single carry candidate after each source has reduced all
+    // lower bits. The operand mux itself does not feed any lane reduction.
+    assign wide_rounded[0] = wide_mantissa[0] ^ wide_increment;
+    for (genvar n = 1; n < 54; ++n) begin : round_wide_bit
+        logic prefix_full;
+        assign prefix_full = aligned_round ? (&aligned_sig[n+2:3]) :
+                             direct_round ? (&direct_round_sig[n+2:3]) :
+                                            (&norm_sig[n+2:3]);
+        assign wide_rounded[n] = wide_mantissa[n] ^ (wide_increment && prefix_full);
     end
-    for (genvar group = 0; group < 5; ++group) begin : round_narrow_group
-        logic lower_groups_full;
-        if (group == 0) begin : first
-            assign lower_groups_full = 1'b1;
-        end else begin : later
-            assign lower_groups_full = aligned_round ? (&aligned_sig[group*5+31:32]) :
-                                       direct_round ? (&direct_round_sig[group*5+31:32]) :
-                                                      (&norm_sig[group*5+31:32]);
-        end
-        for (genvar lane = 0; lane < 5; ++lane) begin : bits
-            logic lower_lanes_full;
-            if (lane == 0) begin : first
-                assign lower_lanes_full = 1'b1;
-            end else begin : later
-                assign lower_lanes_full = &narrow_mantissa[group*5+lane-1:group*5];
-            end
-            assign narrow_rounded[group*5+lane] = narrow_mantissa[group*5+lane] ^
-                (narrow_increment && lower_groups_full && lower_lanes_full);
-        end
+    assign narrow_rounded[0] = narrow_mantissa[0] ^ narrow_increment;
+    for (genvar n = 1; n < 25; ++n) begin : round_narrow_bit
+        logic prefix_full;
+        assign prefix_full = aligned_round ? (&aligned_sig[n+31:32]) :
+                             direct_round ? (&direct_round_sig[n+31:32]) :
+                                            (&norm_sig[n+31:32]);
+        assign narrow_rounded[n] = narrow_mantissa[n] ^ (narrow_increment && prefix_full);
     end
+
     assign carry = result_wide ? rounded[53] : rounded[24];
     assign tiny = exponent_one && !carry && !(result_wide ? rounded[52] : rounded[23]);
     assign overflow_result = exponent_limit || (carry && exponent_carry_limit);
