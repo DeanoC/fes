@@ -73,7 +73,7 @@ module fes_sh4_fp_arithmetic (
     round_hint_t aligned_hint_options [0:7];
     round_hint_t aligned_hint, direct_hint, normal_hint, round_hint;
     logic [7:0] fine_jam;
-    logic aligned_round, direct_round, pack_discarded;
+    logic aligned_round, direct_round, pack_discarded, direct_to_single;
     logic [53:0] product_a, product_b;
     (* multstyle = "dsp" *) logic [35:0] partial [0:2][0:2];
     logic [36:0] diagonal_1, diagonal_2_first, diagonal_3;
@@ -196,7 +196,7 @@ module fes_sh4_fp_arithmetic (
     assign reciprocal_scaled = digit_value[28:0] != 0;
     assign digit_significand = wide ? {digit_value, digit_sticky} :
                                      {digit_value[25:0], 29'b0, digit_sticky};
-    assign unrounded_exponent = transfer == TO_SINGLE ? single_exponent : multiply ? normalized_product_exponent : product_exponent;
+    assign unrounded_exponent = direct_to_single ? single_exponent : multiply ? normalized_product_exponent : product_exponent;
     assign tiny_shift = $unsigned(13'sd1 - unrounded_exponent);
     assign product_significand = product_result[105] ?
                                  {product_result[105:51], |product_result[50:0]} :
@@ -287,7 +287,7 @@ module fes_sh4_fp_arithmetic (
                                     {(carry ? rounded[23:1] : rounded[22:0]), 29'b0};
     assign done = state == DONE;
     assign overflow_sum_sig = {sum[56:2], sum[1] || sum[0]};
-    assign product_or_digit_sig = transfer == TO_SINGLE ? {a_sig, 3'b0} :
+    assign product_or_digit_sig = direct_to_single ? {a_sig, 3'b0} :
                                   multiply ? product_significand : digit_significand;
 
     // Fine alignment publishes on its original edge. SUM uses that sample
@@ -366,6 +366,7 @@ module fes_sh4_fp_arithmetic (
             state <= IDLE;
         else case (state)
             IDLE: if (start) begin
+                direct_to_single <= transfer == TO_SINGLE;
                 // Format both operands on their capture edge so precision
                 // selection is outside the DSP and alignment paths.
                 integer_source <= lhs[31:0];

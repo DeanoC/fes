@@ -104,6 +104,7 @@ module fes_sh4 #(
     logic [31:0] fp_control_load_value, fp_system_value, fp_addend;
     logic [63:0] fp_lhs, fp_arith_value, fp_trig_value;
     logic fp_arith_done, fp_normal_operands, fp_trig_done;
+    logic [4:0] fp_scalar_command;
     logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes, fp_vector_causes;
     logic [5:0] fp_retire_causes;
     logic [1:0] fp_vector_lane, fp_vector_row;
@@ -1055,9 +1056,9 @@ module fes_sh4 #(
     );
 
     fes_sh4_fp_arithmetic fp_arithmetic (
-        .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_ARITH), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
-        .multiply(ir[3:0] == 4'h2), .divide(ir[3:0] == 4'h3), .square_root(ir[7:0] == 8'h6d),
-        .reciprocal_root(ir[7:0] == 8'h7d), .transfer(fp_transfer),
+        .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_ARITH), .wide(fp_pair), .subtract(fp_scalar_command[0]),
+        .multiply(fp_scalar_command[1]), .divide(fp_scalar_command[2]), .square_root(fp_scalar_command[3]),
+        .reciprocal_root(fp_scalar_command[4]), .transfer(fp_transfer),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]), .lhs(fp_lhs), .rhs(fp_source), .addend(fp_addend),
         .done(fp_arith_done), .value(fp_arith_value), .causes(fp_scalar_causes), .normal_operands(fp_normal_operands)
     );
@@ -1606,6 +1607,14 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (instruction_capture) begin
             ir <= fetch_instruction;
+            // Decode scalar subfunctions beside IR. Arithmetic holds the
+            // accepted instruction until FP_RETIRE, so no live result
+            // depends on re-decoding the retained IR through the ALU.
+            fp_scalar_command <= {fetch_instruction[7:0] == 8'h7d,
+                                  fetch_instruction[7:0] == 8'h6d,
+                                  fetch_instruction[3:0] == 4'h3,
+                                  fetch_instruction[3:0] == 4'h2,
+                                  fetch_instruction[3:0] == 4'h1};
             // Only TAS.B and TST.B consume the byte flag. TAS.B has
             // bit 15 clear and tests all bits of the original byte.
             // TST.B has bit 15 set and tests its immediate mask.
