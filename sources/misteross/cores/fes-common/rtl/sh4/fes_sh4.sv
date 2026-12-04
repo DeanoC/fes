@@ -80,7 +80,7 @@ module fes_sh4 #(
     logic [31:0] pc, pc_plus_two, pc_plus_four, pr, delay_target, delay_branch_pc, pre_slot_pr;
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
-    logic [23:0] vector_write [0:2];
+    logic [1:0] vbr_carry_prefix;
     logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram;
     logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
@@ -954,27 +954,25 @@ module fes_sh4 #(
     assign writes_sr = control_write && control_reg == CR_SR;
     assign load_gpr = !fp_mem && !sys_load && (!control_transfer || control_reg == CR_BANK);
 
-    function automatic logic [2:0] vector_carries(input logic [16:0] base, input logic [2:0] delta);
-        logic low_carry;
-        low_carry = ({1'b0, base[2:0]} + {1'b0, delta}) >= 4'd8;
-        return {low_carry && (&base[16:3]), low_carry && (&base[9:3]), low_carry};
+    function automatic logic [1:0] vector_prefix(input logic [13:0] middle);
+        return {&middle, &middle[6:0]};
     endfunction
 
-    function automatic logic [23:0] vector_offset(input logic [23:0] base, input logic [2:0] delta,
-                                                   input logic [2:0] carry);
-        return {base[23:17] + {6'b0, carry[2]}, base[16:10] + {6'b0, carry[1]},
-                base[9:3] + {6'b0, carry[0]}, base[2:0] + delta};
+    function automatic logic [23:0] vector_offset(input logic [23:0] base,
+                                                   input logic [2:0] delta,
+                                                   input logic [1:0] prefix);
+        logic [3:0] low;
+        low = {1'b0, base[2:0]} + {1'b0, delta};
+        return {base[23:17] + {6'b0, prefix[1] && low[3]},
+                base[16:10] + {6'b0, prefix[0] && low[3]},
+                base[9:3] + {6'b0, low[3]}, low[2:0]};
     endfunction
 
-    for (genvar vector_kind = 0; vector_kind < 3; vector_kind++) begin : vector_writeback
-        localparam logic [2:0] DELTA = vector_kind == 0 ? 3'd1 : vector_kind == 1 ? 3'd4 : 3'd6;
-        // Reduce both source prefixes before the COMMIT mux. This keeps
-        // selection out of the carry lookahead for the upper vector bits.
-        wire [2:0] register_carry = vector_carries(a[24:8], DELTA);
-        wire [2:0] memory_carry = vector_carries(wb_common_value[24:8], DELTA);
-        assign vector_write[vector_kind] = vector_offset(control_write_value[31:8], DELTA,
-            control_from_register ? register_carry : memory_carry);
-    end
+    // The exception entry edge already reads VBR. Its saved prefixes let
+    // it select an offset without a full carry from the retiring load.
+    assign vector_general = vector_offset(vbr[31:8], 3'd1, vbr_carry_prefix);
+    assign vector_tlb_miss = vector_offset(vbr[31:8], 3'd4, vbr_carry_prefix);
+    assign vector_interrupt = vector_offset(vbr[31:8], 3'd6, vbr_carry_prefix);
 
     // The address is a candidate until address_exception is asserted. Keep
     // validity out of the 32-bit address selection in the exception path.
@@ -1700,9 +1698,7 @@ module fes_sh4 #(
             spc <= '0;
             sgr <= '0;
             vbr <= '0;
-            vector_general <= 24'h1;
-            vector_tlb_miss <= 24'h4;
-            vector_interrupt <= 24'h6;
+            vbr_carry_prefix <= 2'b0;
             if (reset || !peripheral_restart)
                 retained_expevt <= manual_reset || restart ? 12'h020 : 12'b0;
             intevt <= '0;
@@ -1780,12 +1776,9 @@ module fes_sh4 #(
                         end
                         CR_GBR: gbr <= control_write_value;
                         CR_VBR: begin
-                            // Only the upper bits change when adding a vector offset.
-                            // Capture the sums with VBR so entry only selects a vector.
                             vbr <= control_write_value;
-                            vector_general <= vector_write[0];
-                            vector_tlb_miss <= vector_write[1];
-                            vector_interrupt <= vector_write[2];
+                            vbr_carry_prefix <= control_from_register ? vector_prefix(a[24:11]) :
+                                                                      vector_prefix(wb_common_value[24:11]);
                         end
                         CR_SSR: ssr <= control_write_value & SR_MASK;
                         CR_SPC: spc <= control_write_value;
