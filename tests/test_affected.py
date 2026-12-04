@@ -1126,6 +1126,38 @@ class AffectedTests(unittest.TestCase):
         self.assertFalse(plan(['sources/libmister-runtime/tests/unit/basic.cpp'])['lanes']['tamago'])
         self.assertFalse(plan(['image/Makefile'])['lanes']['tamago'])
 
+    def test_tamago_fogcast_closure_skips_unimported_packages_and_tests_but_fails_closed(self):
+        for path, expected_lanes in (
+            # Host-only binaries and packages not imported by tamago or fogcast-embedded-host.
+            ('sources/FogCast/cmd/mister-agent/main.go', {'parent', 'host'}),
+            ('sources/FogCast/cmd/fogcast-api/main.go', {'parent', 'host'}),
+            ('sources/FogCast/internal/input/local.go', {'parent', 'host'}),
+            ('sources/FogCast/internal/targetcache/manager.go', {'parent', 'host'}),
+            ('sources/FogCast/launcherconfig/config.go', {'parent', 'host'}),
+            # FogCast unit tests are never compiled by tamago or go build ./cmd/fogcast-embedded-host.
+            ('sources/FogCast/ui/tenfoot/app_test.go', {'parent', 'host'}),
+            ('sources/FogCast/corepackage/archive_test.go', {'parent', 'host'}),
+            ('sources/FogCast/fogcast/service_test.go', {'parent', 'host'}),
+            # Imported packages, fogcast-embedded-host, embedded assets, module files, and unknown paths select tamago.
+            ('sources/FogCast/cmd/fogcast-embedded-host/main.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/fogcast/service.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/ui/tenfoot/tape.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/ui/rooms/examples/setup-folders/main.lua', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/blockprobe/probe.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/go.mod', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/go.sum', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/go.mod', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/go.sum', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/Makefile', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/unknown_pkg/foo.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/cmd/mister-agent/../../corepackage/archive.go', {'parent', 'host', 'tamago'}),
+        ):
+            with self.subTest(path=path):
+                result = plan([path])
+                self.assertEqual({k for k, v in result['lanes'].items() if v}, expected_lanes)
+                self.assertEqual(result['cores'], [])
+
 
 
 

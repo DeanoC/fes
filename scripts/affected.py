@@ -3,7 +3,10 @@ import argparse
 from functools import lru_cache
 import json
 from pathlib import Path
+import re
 import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
 
 try:
     from scripts.hil_plan import GO_SOURCE_SUFFIXES
@@ -23,7 +26,6 @@ TAMAGO_CI_ROOTS = (
     'platform/embedded/tamago',
     'platform/embedded/nano',
     'platform/embedded/runtime',
-    'sources/FogCast',
     'sources/misteross/expansion',
     'sources/libmister-runtime/include',
     'sources/libmister-runtime/src/native',
@@ -34,17 +36,107 @@ TAMAGO_CI_INPUTS = frozenset({
     'scripts/ci_tamago.sh',
     'scripts/tamago_ci.py',
     'tests/test_tamago_ci.py',
+    'sources/FogCast/go.mod',
+    'sources/FogCast/go.sum',
+    'sources/FogCast/appliance/go.mod',
+    'sources/FogCast/appliance/go.sum',
     'sources/misteross/scripts/core_package.py',
     'sources/misteross/scripts/rfc3986_validator.py',
     'sources/libmister-runtime/src/daemon/json.hpp',
     'sources/libmister-runtime/src/runtime.cpp',
 })
+FOGCAST_MODULE_PREFIX = 'github.com/DeanoC/FogCast'
+_FOGCAST_IMPORT_RE = re.compile(r'"(github\.com/DeanoC/FogCast(?:/[A-Za-z0-9._-]+)*)"')
+
+
+def _rel_dir(path, base):
+    rel = path.relative_to(base).as_posix()
+    return '' if rel == '.' else rel
+
+
+@lru_cache(maxsize=1)
+def tamago_fogcast_packages(root=ROOT):
+    """Return (imported_pkgs, known_pkgs) under sources/FogCast, or None on error."""
+    tamago_dir = root / 'platform/embedded/tamago'
+    fg_root = root / 'sources/FogCast'
+    embedded_host = fg_root / 'cmd/fogcast-embedded-host'
+    if not tamago_dir.is_dir() or not embedded_host.is_dir():
+        return None
+    known_pkgs = set()
+    for go_file in fg_root.rglob('*.go'):
+        rel_dir = go_file.parent.relative_to(fg_root)
+        if 'testdata' in rel_dir.parts:
+            continue
+        known_pkgs.add('' if rel_dir.as_posix() == '.' else rel_dir.as_posix())
+    if not known_pkgs:
+        return None
+
+    queue = {'cmd/fogcast-embedded-host'}
+    for src in tamago_dir.rglob('*.go'):
+        text = src.read_text(encoding='utf-8', errors='ignore')
+        for imp in _FOGCAST_IMPORT_RE.findall(text):
+            rel = imp.removeprefix(FOGCAST_MODULE_PREFIX).lstrip('/')
+            queue.add(rel)
+    for src in embedded_host.glob('*.go'):
+        if src.name.endswith('_test.go'):
+            continue
+        text = src.read_text(encoding='utf-8', errors='ignore')
+        for imp in _FOGCAST_IMPORT_RE.findall(text):
+            rel = imp.removeprefix(FOGCAST_MODULE_PREFIX).lstrip('/')
+            queue.add(rel)
+
+    imported = set()
+    while queue:
+        pkg = queue.pop()
+        if pkg in imported:
+            continue
+        imported.add(pkg)
+        pkg_dir = fg_root / pkg if pkg else fg_root
+        if not pkg_dir.is_dir():
+            continue
+        for src in pkg_dir.glob('*.go'):
+            if src.name.endswith('_test.go'):
+                continue
+            text = src.read_text(encoding='utf-8', errors='ignore')
+            for imp in _FOGCAST_IMPORT_RE.findall(text):
+                rel = imp.removeprefix(FOGCAST_MODULE_PREFIX).lstrip('/')
+                if rel not in imported:
+                    queue.add(rel)
+    return frozenset(imported), frozenset(known_pkgs)
+
+
+def tamago_fogcast_input(path):
+    """True if a sources/FogCast path reaches TamaGo or fogcast-embedded-host, failing closed."""
+    if path == 'sources/FogCast':
+        return True
+    if not path.startswith('sources/FogCast/'):
+        return False
+    rel = path.removeprefix('sources/FogCast/')
+    parts = Path(rel).parts
+    if not rel or '..' in parts or Path(rel).as_posix() != rel:
+        return True
+    closure = tamago_fogcast_packages()
+    if closure is None:
+        return True
+    imported_pkgs, known_pkgs = closure
+    parent = _rel_dir(Path(rel).parent, Path('.'))
+    if rel.endswith('_test.go') and 'testdata' not in parts and parent in known_pkgs:
+        return False
+    cur = Path(rel).parent
+    while True:
+        cur_rel = _rel_dir(cur, Path('.'))
+        if cur_rel in known_pkgs:
+            return cur_rel in imported_pkgs
+        if cur == cur.parent:
+            return True
+        cur = cur.parent
 
 
 def tamago_input(path):
     """True when path is in the TamaGo CI runner or local Go/Python dependency closure."""
     return (any(path == root or path.startswith(root + '/') for root in TAMAGO_CI_ROOTS) or
-            path in TAMAGO_CI_INPUTS)
+            path in TAMAGO_CI_INPUTS or
+            tamago_fogcast_input(path))
 # Application, z80, pc386 and the DE25 x87 backend are simulation-only
 # families; PC/XT also has a package producer.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
