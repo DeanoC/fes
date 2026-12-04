@@ -110,3 +110,19 @@ only covers the unconfirmed trial. That gap is
 - First attempt and its restore: `/data/claude-b1-gate-ecd1d566/run-20261201T140222`,
   `/data/claude-b1-gate-ecd1d566/restore-20261201T140718`
 - Gate head `e6bbdd65`; restore finished with `6f7842e2`
+
+## Evidence addendum — 4 December 2026
+
+The PASSed Kit D25 run is now recorded against the unpublished merge head
+`6f7abf6891ea02cd65b78427e0ba0e4b7351f29d` (main
+`632775aee1ca99d3ae9726f6aa79dee5a50b26ae` + PR head
+`364c49d9fb0b3d2e2c8ee42a27028360d2388c66`). G1 update, G2 rollback, G3
+watchdog fallback and restore verification all passed. See the corrected
+[merge-head gate receipt](receipts/gate-receipt.json) and the preserved
+[3 December receipt](receipts/2026-12-03-pre-merge-head-gate-receipt.json).
+
+The main-delta check covers all 69 changed paths through `4d994ec78f445747a287c4baf3d7c9fd80cfa29c`.
+It found no overlap with the gate script, `fes-update` or appliance update
+handlers, the DE25 image recipe, or boot/kernel/initramfs inputs, so this delta
+does not change the A→B update, B→A rollback, or watchdog-fallback result.
+Details: [closure check](closure-check.json).
