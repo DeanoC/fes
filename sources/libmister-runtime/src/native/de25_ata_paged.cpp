@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/de25_ata_paged.hpp"
 #include "native/generated/fes_de25_ata_paged.hpp"
+#include "native/sha256.hpp"
 #include <chrono>
 #include <cstring>
 
@@ -14,6 +15,32 @@ static_assert(FesDe25AtaPagedSectorBytes == FesComputerAtaDiskSectorBytes, "sect
 static_assert(FesDe25AtaPagedChunkBytes == FesComputerAtaDiskChunkBytes, "chunk size matches ATA disk");
 static_assert(FesDe25AtaPagedDataOffset + FesDe25AtaPagedSectorBytes <= FesDe25AtaPagedWindowBytes,
 	"sector buffer fits inside the paged ATA window");
+
+constexpr std::size_t kMaxResidentDirtyChunks = 16;
+
+bool ValidSha256(const std::string& value)
+{
+	if (value.size() != 64) return false;
+	for (char c : value)
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+	return true;
+}
+
+Error VerifyBaseIdentity(AtaBaseImage& base, std::uint32_t base_size, const std::string& expected_sha256)
+{
+	Sha256 hash;
+	std::vector<unsigned char> chunk(FesDe25AtaPagedChunkBytes);
+	for (std::uint32_t index = 0; index < AtaDiskChunkCount(base_size); ++index) {
+		const std::uint32_t length = AtaDiskChunkLength(base_size, index);
+		const std::uint64_t offset = std::uint64_t(index) * FesDe25AtaPagedChunkBytes;
+		const Error error = base.Read(offset, chunk.data(), length);
+		if (!error.ok()) return error;
+		hash.Update(chunk.data(), length);
+	}
+	if (Sha256Hex(hash.Final()) != expected_sha256)
+		return {ErrorCode::corrupt_data, "ATA disk image differs from its base identity", "identity"};
+	return {};
+}
 
 void FullMemoryBarrier()
 {
@@ -59,15 +86,19 @@ De25PagedAtaServer::~De25PagedAtaServer()
 }
 
 Error De25PagedAtaServer::Start(MenuWindowOperations& window, std::unique_ptr<AtaBaseImage> base,
-	AtaDeltaFile* delta_file, const AtaDiskDelta& initial_delta, std::uint32_t base_size)
+	AtaDeltaFile* delta_file, const AtaDiskDelta& initial_delta, std::uint32_t base_size,
+	const std::string& base_sha256)
 {
-	if (!base || !delta_file || !ValidAtaDiskSize(base_size, FesDe25AtaPagedMaxBytes))
+	if (!base || !delta_file || !ValidAtaDiskSize(base_size, FesDe25AtaPagedMaxBytes) ||
+		!ValidSha256(base_sha256))
 		return {ErrorCode::invalid_request, "invalid DE25 paged ATA server arguments", "input"};
 	if (worker_.joinable() || grant_ >= 0)
 		return {ErrorCode::busy, "DE25 paged ATA server is already active", "input"};
+	Error error = VerifyBaseIdentity(*base, base_size, base_sha256);
+	if (!error.ok()) return error;
 
 	int grant = -1;
-	Error error = window.Grant(FesDe25AtaPagedWindowOffset, FesDe25AtaPagedWindowBytes, &grant);
+	error = window.Grant(FesDe25AtaPagedWindowOffset, FesDe25AtaPagedWindowBytes, &grant);
 	if (!error.ok()) return error;
 
 	void* mapped = nullptr;
@@ -89,9 +120,11 @@ Error De25PagedAtaServer::Start(MenuWindowOperations& window, std::unique_ptr<At
 	{
 		std::lock_guard<std::mutex> lock(state_mutex_);
 		committed_chunks_.clear();
+		pending_chunks_.clear();
 		dirty_chunks_.clear();
 		has_cached_delta_chunk_ = false;
 		cached_delta_chunk_index_ = 0;
+		cached_delta_chunk_sha256_.clear();
 		cached_delta_chunk_.clear();
 		io_error_ = {};
 		for (const auto& chunk : initial_delta.chunks)
@@ -115,17 +148,21 @@ Error De25PagedAtaServer::LoadChunkLocked(std::uint32_t chunk_index, std::vector
 {
 	const std::uint32_t length = AtaDiskChunkLength(base_size_, chunk_index);
 	if (!length) return {ErrorCode::io_failed, "paged ATA chunk out of range", "media_data"};
+	const auto pending = pending_chunks_.find(chunk_index);
 	const auto committed = committed_chunks_.find(chunk_index);
-	if (committed != committed_chunks_.end()) {
+	const std::string* delta_sha256 = pending != pending_chunks_.end() ? &pending->second :
+		committed != committed_chunks_.end() ? &committed->second : nullptr;
+	if (delta_sha256) {
 		if (has_cached_delta_chunk_ && cached_delta_chunk_index_ == chunk_index &&
-			cached_delta_chunk_.size() == length) {
+			cached_delta_chunk_sha256_ == *delta_sha256 && cached_delta_chunk_.size() == length) {
 			*out = cached_delta_chunk_;
 			return {};
 		}
 		std::vector<unsigned char> chunk;
-		const Error error = delta_file_->ReadChunk({chunk_index, committed->second}, &chunk);
+		const Error error = delta_file_->ReadChunk({chunk_index, *delta_sha256}, &chunk);
 		if (!error.ok()) return error;
 		cached_delta_chunk_index_ = chunk_index;
+		cached_delta_chunk_sha256_ = *delta_sha256;
 		cached_delta_chunk_ = chunk;
 		has_cached_delta_chunk_ = true;
 		*out = std::move(chunk);
@@ -136,6 +173,26 @@ Error De25PagedAtaServer::LoadChunkLocked(std::uint32_t chunk_index, std::vector
 	const Error error = base_->Read(offset, chunk.data(), length);
 	if (!error.ok()) return error;
 	*out = std::move(chunk);
+	return {};
+}
+
+Error De25PagedAtaServer::StageDirtyChunkLocked(std::uint32_t chunk_index)
+{
+	const auto dirty = dirty_chunks_.find(chunk_index);
+	if (dirty == dirty_chunks_.end()) return {};
+	if (!delta_file_)
+		return {ErrorCode::save_failed, "paged ATA delta file is unavailable", "media_data"};
+	std::string sha256;
+	const Error error = delta_file_->WriteChunk(dirty->second.data(), dirty->second.size(), &sha256);
+	if (!error.ok()) return error;
+	pending_chunks_[chunk_index] = std::move(sha256);
+	if (has_cached_delta_chunk_ && cached_delta_chunk_index_ == chunk_index) {
+		has_cached_delta_chunk_ = false;
+		cached_delta_chunk_index_ = 0;
+		cached_delta_chunk_sha256_.clear();
+		cached_delta_chunk_.clear();
+	}
+	dirty_chunks_.erase(dirty);
 	return {};
 }
 
@@ -157,17 +214,22 @@ std::uint32_t De25PagedAtaServer::HandleRequest(std::uint32_t op, std::uint32_t 
 			CopyToShared(data, dirty->second.data() + sector_offset, FesDe25AtaPagedSectorBytes);
 			return FesDe25AtaPagedStatusOk;
 		}
+		const auto pending = pending_chunks_.find(chunk_index);
 		const auto committed = committed_chunks_.find(chunk_index);
-		if (committed != committed_chunks_.end()) {
-			if (!has_cached_delta_chunk_ || cached_delta_chunk_index_ != chunk_index) {
+		const std::string* delta_sha256 = pending != pending_chunks_.end() ? &pending->second :
+			committed != committed_chunks_.end() ? &committed->second : nullptr;
+		if (delta_sha256) {
+			if (!has_cached_delta_chunk_ || cached_delta_chunk_index_ != chunk_index ||
+				cached_delta_chunk_sha256_ != *delta_sha256) {
 				std::vector<unsigned char> chunk;
-				const Error error = delta_file_->ReadChunk({chunk_index, committed->second}, &chunk);
+				const Error error = delta_file_->ReadChunk({chunk_index, *delta_sha256}, &chunk);
 				if (!error.ok()) {
 					if (io_error_.ok()) io_error_ = error;
 					ZeroShared(data, FesDe25AtaPagedSectorBytes);
 					return FesDe25AtaPagedStatusIoError;
 				}
 				cached_delta_chunk_index_ = chunk_index;
+				cached_delta_chunk_sha256_ = *delta_sha256;
 				cached_delta_chunk_ = std::move(chunk);
 				has_cached_delta_chunk_ = true;
 			}
@@ -190,6 +252,13 @@ std::uint32_t De25PagedAtaServer::HandleRequest(std::uint32_t op, std::uint32_t 
 	CopyFromShared(sector, data, sizeof(sector));
 	auto dirty = dirty_chunks_.find(chunk_index);
 	if (dirty == dirty_chunks_.end()) {
+		if (dirty_chunks_.size() >= kMaxResidentDirtyChunks) {
+			const Error staged = StageDirtyChunkLocked(dirty_chunks_.begin()->first);
+			if (!staged.ok()) {
+				if (io_error_.ok()) io_error_ = staged;
+				return FesDe25AtaPagedStatusIoError;
+			}
+		}
 		std::vector<unsigned char> chunk;
 		const Error error = LoadChunkLocked(chunk_index, &chunk);
 		if (!error.ok()) {
@@ -240,12 +309,14 @@ Error De25PagedAtaServer::FlushDirty(std::vector<AtaDeltaChunk>* changed)
 	std::lock_guard<std::mutex> lock(state_mutex_);
 	if (!io_error_.ok()) return io_error_;
 	if (!delta_file_) return {ErrorCode::save_failed, "paged ATA delta file is unavailable", "media_data"};
+	std::map<std::uint32_t, std::string> hashes = pending_chunks_;
 	for (const auto& entry : dirty_chunks_) {
 		std::string sha256;
 		const Error error = delta_file_->WriteChunk(entry.second.data(), entry.second.size(), &sha256);
 		if (!error.ok()) return error;
-		changed->push_back({entry.first, sha256});
+		hashes[entry.first] = std::move(sha256);
 	}
+	for (const auto& entry : hashes) changed->push_back({entry.first, entry.second});
 	return {};
 }
 
@@ -255,9 +326,11 @@ void De25PagedAtaServer::CommitPublished(const AtaDiskDelta& published)
 	committed_chunks_.clear();
 	for (const auto& chunk : published.chunks)
 		committed_chunks_[chunk.index] = chunk.sha256;
+	pending_chunks_.clear();
 	dirty_chunks_.clear();
 	has_cached_delta_chunk_ = false;
 	cached_delta_chunk_index_ = 0;
+	cached_delta_chunk_sha256_.clear();
 	cached_delta_chunk_.clear();
 }
 
@@ -283,6 +356,16 @@ Error De25PagedAtaServer::Stop()
 			grant_ = -1;
 		}
 		window_ = nullptr;
+	}
+	{
+		std::lock_guard<std::mutex> lock(state_mutex_);
+		committed_chunks_.clear();
+		pending_chunks_.clear();
+		dirty_chunks_.clear();
+		has_cached_delta_chunk_ = false;
+		cached_delta_chunk_index_ = 0;
+		cached_delta_chunk_sha256_.clear();
+		cached_delta_chunk_.clear();
 	}
 	base_.reset();
 	delta_file_ = nullptr;

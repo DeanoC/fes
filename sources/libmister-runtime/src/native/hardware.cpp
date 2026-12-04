@@ -1785,7 +1785,8 @@ Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk
 		if (!hps_window_)
 			return {ErrorCode::unsupported_interface, "DE25 HPS window is unavailable for paged ATA", "input"};
 		std::unique_ptr<De25PagedAtaServer> server(new De25PagedAtaServer);
-		error = server->Start(*hps_window_, std::move(disk.base), disk.file.get(), ata_delta_, disk.image.size);
+		error = server->Start(*hps_window_, std::move(disk.base), disk.file.get(), ata_delta_,
+			disk.image.size, disk.identity.base_media_id);
 		if (error.ok()) error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
 		if (error.ok())
 			error = driver.CommitAtaDisk(disk.image.size / generated::FesComputerAtaDiskSectorBytes,
