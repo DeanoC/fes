@@ -1028,7 +1028,9 @@ a merged manifest. On DE25 cores that also declare `fes.fabric.de25-ata-paged`
 window offset `0x08000000` and serves single-sector READ/WRITE RPCs on demand
 against the staged base image (up to 2 GiB) and a bounded in-memory 64 KiB
 copy-on-write chunk overlay. Older dirty chunks spill to content-addressed
-staging files until Stop freezes the guest and publishes the merged manifest.
+staging files until Stop freezes the guest and publishes the merged manifest;
+when a pending spill is replaced, its old file is removed once no pending or
+committed chunk references its content hash.
 The server verifies the staged base image against its media identity before
 granting the window. It passes optional BIOS CMOS `39h` translation mode in
 `DiskCommit` word 7; execution hold stops the server and revokes its 8 KiB

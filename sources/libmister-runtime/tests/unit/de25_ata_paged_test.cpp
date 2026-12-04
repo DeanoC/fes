@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <string>
@@ -122,6 +123,30 @@ void RemoveDirectory(const std::string& path)
 {
 	const std::string cmd = "rm -rf -- \"" + path + "\"";
 	(void)cmd;
+}
+
+std::string HashChunk(const std::vector<unsigned char>& chunk)
+{
+	Sha256 hash;
+	hash.Update(chunk.data(), chunk.size());
+	return Sha256Hex(hash.Final());
+}
+
+std::string ChunkPath(const std::string& data_root, const MediaDataIdentity& id, const std::string& sha256)
+{
+	return data_root + "/" + MediaDataNamespace(id) + "/chunk-" + sha256;
+}
+
+std::size_t ChunkFileCount(const std::string& data_root, const MediaDataIdentity& id)
+{
+	const std::string path = data_root + "/" + MediaDataNamespace(id);
+	DIR* dir = opendir(path.c_str());
+	assert(dir != nullptr);
+	std::size_t count = 0;
+	while (const dirent* entry = readdir(dir))
+		if (std::string(entry->d_name).compare(0, 6, "chunk-") == 0) ++count;
+	assert(closedir(dir) == 0);
+	return count;
 }
 
 } // namespace
@@ -241,19 +266,102 @@ int main()
 	}
 	Sha256 chunk_zero_hash;
 	chunk_zero_hash.Update(chunk_zero.data(), chunk_zero.size());
-	const std::string chunk_zero_path = data_root + "/" + MediaDataNamespace(id) + "/chunk-" +
-		Sha256Hex(chunk_zero_hash.Final());
+	const std::string chunk_zero_path = ChunkPath(data_root, id, Sha256Hex(chunk_zero_hash.Final()));
 	assert(access(chunk_zero_path.c_str(), F_OK) == 0);
+	assert(ChunkFileCount(data_root, id) == 2);
 	std::memset(window.backing.data() + FesDe25AtaPagedDataOffset, 0, 512);
 	rsp = SendRpc(window, FesDe25AtaPagedOpRead, 0, seq++);
 	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
 	assert(std::memcmp(window.backing.data() + FesDe25AtaPagedDataOffset, chunk_zero.data(), 512) == 0);
 
+	// Re-spilling chunk 0 replaces its old content-addressed file. Each new
+	// unique chunk adds one live spill; successive versions of chunk 0 do not.
+	constexpr unsigned repeated_spills = 8;
+	unsigned char latest_zero_sector[512];
+	for (unsigned version = 0; version < repeated_spills; ++version) {
+		for (unsigned byte = 0; byte < sizeof(latest_zero_sector); ++byte)
+			latest_zero_sector[byte] = static_cast<unsigned char>(0xc3u + version * 17u + byte * 5u);
+		std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, latest_zero_sector,
+			sizeof(latest_zero_sector));
+		rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 0, seq++);
+		assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+
+		unsigned char other_sector[512];
+		for (unsigned byte = 0; byte < sizeof(other_sector); ++byte)
+			other_sector[byte] = static_cast<unsigned char>(0x31u + version * 11u + byte * 7u);
+		std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, other_sector, sizeof(other_sector));
+		rsp = SendRpc(window, FesDe25AtaPagedOpWrite,
+			(17u + version) * FesDe25AtaPagedChunkSectors, seq++);
+		assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+		assert(ChunkFileCount(data_root, id) == 2u + version + 1u);
+	}
+	std::memset(window.backing.data() + FesDe25AtaPagedDataOffset, 0, 512);
+	rsp = SendRpc(window, FesDe25AtaPagedOpRead, 0, seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(std::memcmp(window.backing.data() + FesDe25AtaPagedDataOffset, latest_zero_sector, 512) == 0);
+
+	// Two pending chunks with identical bytes share one content file. Replacing
+	// the first keeps it for the second; replacing the last removes it.
+	std::vector<unsigned char> shared_chunk(FesDe25AtaPagedChunkBytes);
+	for (std::uint32_t sector_index = 0; sector_index < FesDe25AtaPagedChunkSectors; ++sector_index) {
+		unsigned char sector[512];
+		for (unsigned byte = 0; byte < sizeof(sector); ++byte)
+			sector[byte] = static_cast<unsigned char>(0x53u + sector_index * 13u + byte * 3u);
+		std::memcpy(shared_chunk.data() + sector_index * sizeof(sector), sector, sizeof(sector));
+		for (std::uint32_t chunk_index = 25; chunk_index <= 26; ++chunk_index) {
+			std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, sector, sizeof(sector));
+			rsp = SendRpc(window, FesDe25AtaPagedOpWrite,
+				chunk_index * FesDe25AtaPagedChunkSectors + sector_index, seq++);
+			assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+		}
+	}
+	const std::string shared_hash = HashChunk(shared_chunk);
+	const std::string shared_path = ChunkPath(data_root, id, shared_hash);
+	for (std::uint32_t chunk_index = 27; chunk_index <= 41; ++chunk_index) {
+		unsigned char sector[512];
+		for (unsigned byte = 0; byte < sizeof(sector); ++byte)
+			sector[byte] = static_cast<unsigned char>(chunk_index * 9u + byte * 5u);
+		std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, sector, sizeof(sector));
+		rsp = SendRpc(window, FesDe25AtaPagedOpWrite,
+			chunk_index * FesDe25AtaPagedChunkSectors, seq++);
+		assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	}
+	assert(access(shared_path.c_str(), F_OK) == 0);
+
+	std::vector<unsigned char> expected25 = shared_chunk;
+	unsigned char updated25[512];
+	for (unsigned byte = 0; byte < sizeof(updated25); ++byte)
+		updated25[byte] = static_cast<unsigned char>(0x81u + byte * 7u);
+	std::memcpy(expected25.data(), updated25, sizeof(updated25));
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, updated25, sizeof(updated25));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 25u * FesDe25AtaPagedChunkSectors, seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	unsigned char extra_sector[512];
+	for (unsigned byte = 0; byte < sizeof(extra_sector); ++byte)
+		extra_sector[byte] = static_cast<unsigned char>(0x42u + byte * 11u);
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, extra_sector, sizeof(extra_sector));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 42u * FesDe25AtaPagedChunkSectors, seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(access(shared_path.c_str(), F_OK) == 0);
+
+	std::vector<unsigned char> expected26 = shared_chunk;
+	unsigned char updated26[512];
+	for (unsigned byte = 0; byte < sizeof(updated26); ++byte)
+		updated26[byte] = static_cast<unsigned char>(0x27u + byte * 19u);
+	std::memcpy(expected26.data(), updated26, sizeof(updated26));
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, updated26, sizeof(updated26));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 26u * FesDe25AtaPagedChunkSectors, seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, extra_sector, sizeof(extra_sector));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 43u * FesDe25AtaPagedChunkSectors, seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(access(shared_path.c_str(), F_OK) != 0);
+
 	// Flush dirty chunks and publish delta manifest.
 	std::vector<AtaDeltaChunk> changed;
 	assert(server.FlushDirty(&changed).ok());
-	assert(changed.size() == 18);
-	for (std::uint32_t index = 0; index < 17; ++index) assert(changed[index].index == index);
+	assert(changed.size() == 45);
+	for (std::uint32_t index = 0; index < 44; ++index) assert(changed[index].index == index);
 	assert(changed.back().index == FesDe25AtaPagedMaxChunks - 1u);
 	AtaDiskDelta published;
 	assert(delta_file->Publish(MergeAtaDelta(initial, changed), initial.revision, &published).ok());
@@ -267,15 +375,111 @@ int main()
 	assert(AtaBaseImage::Open(img_path, disk_size, &base2, FesDe25AtaPagedMaxBytes).ok());
 	AtaDiskDelta reloaded;
 	assert(delta_file->Read(&reloaded).ok());
-	assert(reloaded.chunks.size() == 18 &&
+	assert(reloaded.chunks.size() == 45 &&
 		reloaded.chunks.back().index == FesDe25AtaPagedMaxChunks - 1u);
+	std::vector<unsigned char> persisted_chunk;
+	assert(delta_file->ReadChunk(reloaded.chunks[0], &persisted_chunk).ok());
+	assert(std::memcmp(persisted_chunk.data(), latest_zero_sector, sizeof(latest_zero_sector)) == 0);
+	assert(delta_file->ReadChunk(reloaded.chunks[25], &persisted_chunk).ok());
+	assert(persisted_chunk == expected25);
+	assert(delta_file->ReadChunk(reloaded.chunks[26], &persisted_chunk).ok());
+	assert(persisted_chunk == expected26);
 
 	De25PagedAtaServer server2;
 	assert(server2.Start(window, std::move(base2), delta_file.get(), reloaded, disk_size, base_sha256).ok());
 	rsp = SendRpc(window, FesDe25AtaPagedOpRead, last_lba, 1);
 	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
 	assert(std::memcmp(window.backing.data() + FesDe25AtaPagedDataOffset, updated, 512) == 0);
+	rsp = SendRpc(window, FesDe25AtaPagedOpRead, 25u * FesDe25AtaPagedChunkSectors, 2);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(std::memcmp(window.backing.data() + FesDe25AtaPagedDataOffset, updated25, 512) == 0);
+	rsp = SendRpc(window, FesDe25AtaPagedOpRead, 26u * FesDe25AtaPagedChunkSectors, 3);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(std::memcmp(window.backing.data() + FesDe25AtaPagedDataOffset, updated26, 512) == 0);
+
+	// A pending chunk that shares a committed hash must not remove the file
+	// when its pending version is replaced.
+	std::vector<unsigned char> committed_chunk;
+	assert(delta_file->ReadChunk(reloaded.chunks[0], &committed_chunk).ok());
+	const std::string committed_path = ChunkPath(data_root, id, HashChunk(committed_chunk));
+	std::uint32_t persisted_seq = 4;
+	for (std::uint32_t sector_index = 0; sector_index < FesDe25AtaPagedChunkSectors; ++sector_index) {
+		const unsigned char* const sector = committed_chunk.data() + sector_index * 512u;
+		std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, sector, 512);
+		rsp = SendRpc(window, FesDe25AtaPagedOpWrite,
+			100u * FesDe25AtaPagedChunkSectors + sector_index, persisted_seq++);
+		assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	}
+	for (std::uint32_t chunk_index = 101; chunk_index <= 115; ++chunk_index) {
+		unsigned char sector[512];
+		std::memset(sector, static_cast<int>(chunk_index), sizeof(sector));
+		std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, sector, sizeof(sector));
+		rsp = SendRpc(window, FesDe25AtaPagedOpWrite,
+			chunk_index * FesDe25AtaPagedChunkSectors, persisted_seq++);
+		assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	}
+	unsigned char spill_trigger[512];
+	std::memset(spill_trigger, 0xe7, sizeof(spill_trigger));
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, spill_trigger, sizeof(spill_trigger));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 116u * FesDe25AtaPagedChunkSectors, persisted_seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(access(committed_path.c_str(), F_OK) == 0);
+	unsigned char committed_replacement[512];
+	std::memset(committed_replacement, 0xa6, sizeof(committed_replacement));
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset,
+		committed_replacement, sizeof(committed_replacement));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 100u * FesDe25AtaPagedChunkSectors, persisted_seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, spill_trigger, sizeof(spill_trigger));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 117u * FesDe25AtaPagedChunkSectors, persisted_seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(access(committed_path.c_str(), F_OK) == 0);
+
+	// If cleanup fails, the server keeps the old pending reference and the new
+	// dirty bytes readable, then reports the I/O failure instead of corrupting
+	// the pending index or losing the latest chunk contents.
+	unsigned char old_failure_sector[512];
+	std::memset(old_failure_sector, 0x4d, sizeof(old_failure_sector));
+	std::vector<unsigned char> failure_chunk(FesDe25AtaPagedChunkBytes, 0);
+	std::memcpy(failure_chunk.data(), old_failure_sector, sizeof(old_failure_sector));
+	for (std::uint32_t chunk_index = 200; chunk_index <= 216; ++chunk_index) {
+		unsigned char sector[512];
+		std::memset(sector, chunk_index == 200 ? 0x4d : static_cast<int>(chunk_index), sizeof(sector));
+		if (chunk_index == 200) std::memcpy(failure_chunk.data(), sector, sizeof(sector));
+		std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, sector, sizeof(sector));
+		rsp = SendRpc(window, FesDe25AtaPagedOpWrite,
+			chunk_index * FesDe25AtaPagedChunkSectors, persisted_seq++);
+		assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	}
+	const std::string failure_hash = HashChunk(failure_chunk);
+	const std::string failure_path = ChunkPath(data_root, id, failure_hash);
+	const std::string failure_backup = failure_path + ".saved";
+	assert(access(failure_path.c_str(), F_OK) == 0);
+	unsigned char latest_failure_sector[512];
+	std::memset(latest_failure_sector, 0xb9, sizeof(latest_failure_sector));
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset,
+		latest_failure_sector, sizeof(latest_failure_sector));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 200u * FesDe25AtaPagedChunkSectors, persisted_seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(rename(failure_path.c_str(), failure_backup.c_str()) == 0);
+	assert(mkdir(failure_path.c_str(), 0700) == 0);
+	std::memcpy(window.backing.data() + FesDe25AtaPagedDataOffset, spill_trigger, sizeof(spill_trigger));
+	rsp = SendRpc(window, FesDe25AtaPagedOpWrite, 217u * FesDe25AtaPagedChunkSectors, persisted_seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusIoError);
+	assert(!server2.CheckError().ok());
+	std::memset(window.backing.data() + FesDe25AtaPagedDataOffset, 0, sizeof(latest_failure_sector));
+	rsp = SendRpc(window, FesDe25AtaPagedOpRead, 200u * FesDe25AtaPagedChunkSectors, persisted_seq++);
+	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
+	assert(std::memcmp(window.backing.data() + FesDe25AtaPagedDataOffset,
+		latest_failure_sector, sizeof(latest_failure_sector)) == 0);
+	std::vector<AtaDeltaChunk> failed_flush;
+	assert(!server2.FlushDirty(&failed_flush).ok());
+	assert(rmdir(failure_path.c_str()) == 0);
+	assert(rename(failure_backup.c_str(), failure_path.c_str()) == 0);
 	assert(server2.Stop().ok());
+	AtaDiskDelta collected;
+	assert(delta_file->Publish(reloaded, reloaded.revision, &collected).ok());
+	assert(collected.chunks.size() == reloaded.chunks.size());
 
 	(void)unlink(img_path.c_str());
 	RemoveDirectory(root);

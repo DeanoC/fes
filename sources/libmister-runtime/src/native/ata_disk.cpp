@@ -313,6 +313,15 @@ Error AtaDeltaFile::WriteChunk(const unsigned char* bytes, std::size_t size, std
     if (error.ok()) *sha256 = digest;
     return error;
 }
+Error AtaDeltaFile::RemoveChunk(const std::string& sha256)
+{
+    if (!Digest(sha256)) return Bad("invalid ATA disk delta chunk");
+    Lock lock(directory_, LOCK_EX);
+    if (!lock.ok()) return Io("cannot lock media-data namespace");
+    if (unlinkat(directory_, ("chunk-" + sha256).c_str(), 0) != 0 && errno != ENOENT)
+        return Io("cannot remove an unreferenced ATA disk delta chunk");
+    return {};
+}
 Error AtaDeltaFile::CollectLocked(const AtaDiskDelta& published)
 {
     const int copy = openat(directory_, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);

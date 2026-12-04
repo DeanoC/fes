@@ -185,6 +185,29 @@ Error De25PagedAtaServer::StageDirtyChunkLocked(std::uint32_t chunk_index)
 	std::string sha256;
 	const Error error = delta_file_->WriteChunk(dirty->second.data(), dirty->second.size(), &sha256);
 	if (!error.ok()) return error;
+	const auto previous = pending_chunks_.find(chunk_index);
+	if (previous != pending_chunks_.end() && previous->second != sha256) {
+		const std::string superseded = previous->second;
+		bool referenced = false;
+		for (const auto& entry : committed_chunks_) {
+			if (entry.second == superseded) {
+				referenced = true;
+				break;
+			}
+		}
+		if (!referenced) {
+			for (const auto& entry : pending_chunks_) {
+				if (entry.first != chunk_index && entry.second == superseded) {
+					referenced = true;
+					break;
+				}
+			}
+		}
+		if (!referenced) {
+			const Error cleanup = delta_file_->RemoveChunk(superseded);
+			if (!cleanup.ok()) return cleanup;
+		}
+	}
 	pending_chunks_[chunk_index] = std::move(sha256);
 	if (has_cached_delta_chunk_ && cached_delta_chunk_index_ == chunk_index) {
 		has_cached_delta_chunk_ = false;
