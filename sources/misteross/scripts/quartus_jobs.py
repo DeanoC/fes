@@ -751,7 +751,8 @@ def _slim_run(run_dir: Path) -> int:
             path = here / name
             if path == package_tree or package_tree in path.parents:
                 continue
-            if path == run_dir / "result.json" or path.suffix.lower() in _PRESERVED_SUFFIXES:
+            if (path == run_dir / "result.json" or path == run_dir / "run.pid"
+                    or path.suffix.lower() in _PRESERVED_SUFFIXES):
                 continue
             # A symlink is unlinked as a link and is never followed.
             try:
@@ -882,7 +883,10 @@ def _prune_settings() -> tuple[bool, int, float | None]:
                                           or age_hours < 0):
                 raise ValueError(f"{candidate} runs.max_age_hours must be non-negative")
             max_age = None if age_hours is None else float(age_hours) * 3600
-            enabled = options.get("auto_prune", enabled)
+            auto_prune = options.get("auto_prune", enabled)
+            if not isinstance(auto_prune, bool):
+                raise ValueError(f"{candidate} runs.auto_prune must be a boolean")
+            enabled = auto_prune
             break
     if PRUNE_KEEP_LAST_ENV in os.environ:
         keep_last = int(os.environ[PRUNE_KEEP_LAST_ENV])
