@@ -1030,7 +1030,9 @@ against the staged base image (up to 2 GiB) and a bounded in-memory 64 KiB
 copy-on-write chunk overlay. Older dirty chunks spill to content-addressed
 staging files until Stop freezes the guest and publishes the merged manifest;
 when a pending spill is replaced, its old file is removed once no pending or
-committed chunk references its content hash.
+committed chunk references its content hash. A per-digest shared staging lease
+keeps an unpublished spill alive across concurrent manifest collection; a
+successful publication or explicit removal releases the writer's lease.
 The server verifies the staged base image against its media identity before
 granting the window. It passes optional BIOS CMOS `39h` translation mode in
 `DiskCommit` word 7; execution hold stops the server and revokes its 8 KiB

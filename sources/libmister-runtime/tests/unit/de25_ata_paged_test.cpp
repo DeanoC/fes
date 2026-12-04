@@ -17,6 +17,7 @@
 #include <set>
 #include <string>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -123,8 +124,15 @@ std::string HashBase(AtaBaseImage& base, std::uint32_t size)
 
 void RemoveDirectory(const std::string& path)
 {
-	const std::string cmd = "rm -rf -- \"" + path + "\"";
-	(void)cmd;
+	const pid_t child = fork();
+	assert(child >= 0);
+	if (child == 0) {
+		execlp("rm", "rm", "-rf", "--", path.c_str(), static_cast<char*>(nullptr));
+		_exit(127);
+	}
+	int status = 0;
+	assert(waitpid(child, &status, 0) == child);
+	assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
 std::string HashChunk(const std::vector<unsigned char>& chunk)
@@ -523,7 +531,16 @@ int main()
 		concurrent_chunk[i] = static_cast<unsigned char>((i * 13u + 0x37u) & 0xffu);
 	std::string concurrent_hash;
 	assert(concurrent_peer->WriteChunk(concurrent_chunk.data(), concurrent_chunk.size(), &concurrent_hash).ok());
+	const std::string concurrent_path = ChunkPath(data_root, concurrent_id, concurrent_hash);
+	assert(access(concurrent_path.c_str(), F_OK) == 0);
 	AtaDiskDelta concurrent_current;
+	assert(concurrent_file->Read(&concurrent_current).ok());
+	AtaDiskDelta collector_publish;
+	assert(concurrent_file->Publish(MergeAtaDelta(concurrent_current, {}), concurrent_current.revision,
+		&collector_publish).ok());
+	// This publication collected unreferenced chunks while the peer's spill
+	// remained staged; the lease must keep its only copy available to publish.
+	assert(access(concurrent_path.c_str(), F_OK) == 0);
 	assert(concurrent_peer->Read(&concurrent_current).ok());
 	AtaDiskDelta external_publish;
 	assert(concurrent_peer->Publish(MergeAtaDelta(concurrent_current, {{300u, concurrent_hash}}),
@@ -563,7 +580,6 @@ int main()
 	rsp = SendRpc(concurrent_window, FesDe25AtaPagedOpWrite,
 		217u * FesDe25AtaPagedChunkSectors, concurrent_seq++);
 	assert((rsp >> 32) == FesDe25AtaPagedStatusOk);
-	const std::string concurrent_path = ChunkPath(data_root, concurrent_id, concurrent_hash);
 	assert(access(concurrent_path.c_str(), F_OK) == 0);
 	assert(concurrent_peer->Read(&concurrent_current).ok());
 	const auto externally_referenced = std::find_if(concurrent_current.chunks.begin(), concurrent_current.chunks.end(),
@@ -582,8 +598,8 @@ int main()
 	concurrent_server.CommitPublished(concurrent_saved);
 	assert(concurrent_server.Stop().ok());
 
-	(void)unlink(img_path.c_str());
 	RemoveDirectory(root);
+	assert(access(root.c_str(), F_OK) != 0);
 	std::puts("de25_ata_paged_test: passed");
 	return 0;
 }
