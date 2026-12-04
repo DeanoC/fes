@@ -260,8 +260,8 @@ BIU_RESET = ('fes_i386_cpu\'s BIU reset, a machine-clock register: it drives syn
              'for 486DX seed 1 at b840b088, cpu_biu_reset~_Duplicate_2.comb is a bypassed FF. Its '
              'non-inverting input comes from a copy of the BIU reset register with the same data and clock '
              'as the original. Its output drives the reported cache clear and fetch-prediction enable.')
-# Only this measured passthrough spelling is covered. Other .comb nodes may be actual logic.
-BIU_RESET_DRIVER = r'cpu_biu_reset(?:' + COPY + r'|~_Duplicate_2\.comb)'
+# Only these measured passthrough spellings are covered. Other .comb nodes may be actual logic.
+BIU_RESET_DRIVER = r'cpu_biu_reset(?:' + COPY + r'|~_Duplicate\.comb|~_Duplicate_2\.comb)'
 MACHINE_RESET = ('pc386_system\'s machine reset, a machine-clock register fed by the board\'s reset '
                  'synchroniser: it drives asynchronous clears (8259 masks), synchronous clears and, '
                  'through the netlist, RTC clock enables. Its recovery and removal are timed in the '

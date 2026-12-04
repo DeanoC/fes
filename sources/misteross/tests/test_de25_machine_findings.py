@@ -659,12 +659,28 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertEqual([g['rows'] for g in entry['groups']], [7, 3])
         for driver in ('machine_at_decoder_state[1]~DUPLICATE', 'cpu_biu_reset~_Duplicate_', 'cpu_md_busy~DUPLICATE',
                        'reset_n~DUPLICATE', 'cpu_biu_reset_q', 'reset~_Duplicate~DUPLICATE',
-                       'cpu_biu_reset.comb', 'cpu_biu_reset~_Duplicate_3.comb', 'reset~_Duplicate_2.comb',
+                       'cpu_biu_reset.comb', 'cpu_biu_reset~_Duplicate_3.comb', 'cpu_md_busy~_Duplicate.comb',
+                       'reset~_Duplicate_2.comb',
                        'cpu_biu_reset~_Duplicate_2Xcomb',
                        'cpu_biu_reset~_Duplicate1_', 'reset~DUPLICATE2', 'cpu_biu_reset~_Duplicate1DUPLICATE~DUPLICATE',
                        'reset~DUPLICATE~_Duplicate_1', 'reset~DUPLICATE~_Duplicate_2DUPLICATE', 'reset~DUPLICATE~_Duplicate', 'reset~DUPLICATE~_DuplicateDUPLICATE', 'cpu_biu_reset~DUPLICATE~_Duplicate1', 'reset~DUPLICATE~_Duplicate_3'):
             with self.subTest(driver), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
                 mf.review(report({'LNT-30010': (header, [row(driver)])}), '', bases)
+
+    def test_dx_s2_exact_lnt_row_selects_the_biu_reset_basis(self):
+        header = ['Driver', 'Asynchronous Reset Signal', 'Synchronous Reset Signal', 'Clock Enable Signal',
+                  'Number of Asynchronous Reset Signals', 'Number of Synchronous Reset Signals',
+                  'Number of Clock Enable Signals', 'Waived']
+        # Exact LNT-30010 row from DIAG.md / the 486dx-s2 producer log:
+        # soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu_biu_reset~_Duplicate.comb ; -- ; soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu_int_take|SCLR ; soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu_frontend_fetch_pred_en|ENA ; 0 ; 477 ; 2 ;
+        exact_row = [S + 'cpu_biu_reset~_Duplicate.comb', '--', S + 'cpu_int_take|SCLR',
+                     S + 'cpu_frontend_fetch_pred_en|ENA', '0', '477', '2', '']
+        [entry] = mf.review(report({'LNT-30010': (header, [exact_row])}), '',
+                            self.bases('biu-reset', 'machine-reset'))
+        groups = {group['name']: group for group in entry['groups']}
+        self.assertEqual(groups['biu-reset']['rows'], 1)
+        self.assertEqual(groups['biu-reset']['qualifier'], TABLE.BIU_RESET)
+        self.assertEqual(groups['machine-reset']['rows'], 0)
 
     def test_the_toggle_basis_needs_its_direction_and_the_board_assignments(self):
         rows = [cdc('machine_frame_sequence[0]', 'machine_presenter_sequence_sync[0]'),
