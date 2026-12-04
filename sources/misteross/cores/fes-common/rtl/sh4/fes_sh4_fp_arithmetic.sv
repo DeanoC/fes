@@ -261,14 +261,17 @@ module fes_sh4_fp_arithmetic (
     assign narrow_mantissa = {1'b0, round_sig[55:32]};
 
     // A bit toggles only when rounding increments and all lower bits
-    // are ones. Form the mantissa prefixes without the late sticky-bit
-    // decision so it can select the result without driving a carry chain.
+    // are ones. Reduce each source's lower groups before the source mux.
+    // The local lane reduction still shares the selected mantissa, but
+    // neither source selection nor sticky intent drives the long prefix.
     for (genvar group = 0; group < 6; ++group) begin : round_wide_group
         logic lower_groups_full;
         if (group == 0) begin : first
             assign lower_groups_full = 1'b1;
         end else begin : later
-            assign lower_groups_full = &wide_mantissa[group*9-1:0];
+            assign lower_groups_full = aligned_round ? (&aligned_sig[group*9+2:3]) :
+                                       direct_round ? (&direct_round_sig[group*9+2:3]) :
+                                                      (&norm_sig[group*9+2:3]);
         end
         for (genvar lane = 0; lane < 9; ++lane) begin : bits
             logic lower_lanes_full;
@@ -286,7 +289,9 @@ module fes_sh4_fp_arithmetic (
         if (group == 0) begin : first
             assign lower_groups_full = 1'b1;
         end else begin : later
-            assign lower_groups_full = &narrow_mantissa[group*5-1:0];
+            assign lower_groups_full = aligned_round ? (&aligned_sig[group*5+31:32]) :
+                                       direct_round ? (&direct_round_sig[group*5+31:32]) :
+                                                      (&norm_sig[group*5+31:32]);
         end
         for (genvar lane = 0; lane < 5; ++lane) begin : bits
             logic lower_lanes_full;
