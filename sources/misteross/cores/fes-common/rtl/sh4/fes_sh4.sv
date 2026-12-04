@@ -114,7 +114,7 @@ module fes_sh4 #(
     logic [32:0] mac_low_sum, mac_high_sum, mac_addend_hi, mac_product_hi;
     logic mac_word_negative;
     logic mac_word_overflow, mac_long_overflow;
-    logic dec_sys_load, sys_load, dest_r0;
+    logic dec_sys_load, sys_load;
     logic alu_recognized, alu_r0, alu_write;
     logic [31:0] alu_result;
     logic [3:0] alu_flag_mask, alu_flag_value;
@@ -135,11 +135,11 @@ module fes_sh4 #(
     logic t, in_slot, supervisor, fetch_supervisor, bank_one, rte_slot, slot_wrote_pr;
     logic [15:0] ir;
 
-    logic [3:0] n, m, dec_dst, dec_write_base_reg;
+    logic [3:0] n, m, dst_register, dec_write_base_reg;
     logic [3:0] fetched_a_register, a_register;
     logic fetched_a_from_gbr, a_from_gbr;
     logic [23:0] gpr_dst_select, gpr_base_select;
-    logic dec_bank_dst;
+    logic dst_other_bank;
     op_t decoded, fetched_fp_op, fp_decoded, op;
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
@@ -248,8 +248,19 @@ module fes_sh4 #(
 
     assign supervisor = sr[30];
     assign dec_control_write = !fp_format_error && dec_control_transfer && (decoded inside {LDC, LOAD});
-    assign dec_bank_dst = dec_control_transfer && dec_control_reg == CR_BANK && (decoded inside {LDC, LOAD});
-    assign dec_dst = decoded == MAC ? m : dec_bank_dst ? {1'b0, ir[6:4]} : dest_r0 ? 4'd0 : n;
+    // Number and opposite-bank intent are static instruction fields.
+    // The physical bank itself is selected after any older instruction
+    // has retired, at the existing DECODE edge.
+    function automatic logic [4:0] write_destination(input logic [15:0] opcode);
+        casez (opcode)
+            16'h0??f, 16'h4??f: return {1'b0, opcode[7:4]};
+            16'b0100_????_1???_1110, 16'b0100_????_1???_0111: return {2'b10, opcode[6:4]};
+            16'h84??, 16'h85??, 16'hc4??, 16'hc5??, 16'hc6??, 16'hc7??,
+            16'hc8??, 16'hc9??, 16'hca??, 16'hcb??: return 5'b0;
+            default: return {1'b0, opcode[11:8]};
+        endcase
+    endfunction
+
     assign dec_write_base_reg = decoded == LOAD && !dec_sys_load && !dec_control_transfer ? m : n;
     assign t = sr[0];
     // RTE restores SR for executing its slot, but the fetch uses the old MD.
@@ -392,7 +403,6 @@ module fes_sh4 #(
 
     always_comb begin
         decoded = alu_recognized ? INTEGER : BAD;
-        dest_r0 = alu_r0;
         dec_sys_load = 1'b0;
         dec_fp_mem = 1'b0;
         dec_control_transfer = 1'b0;
@@ -561,7 +571,6 @@ module fes_sh4 #(
             16'hc0??, 16'hc1??, 16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??: begin
                 decoded = ir[10] ? LOAD : STORE;
                 dec_size = size_t'(ir[9:8]);
-                dest_r0 = ir[10];
                 dec_b = r0_active;
                 dec_b_is_direct = 1'b1;
                 dec_offset = {24'b0, ir[7:0]} << dec_size;
@@ -583,15 +592,13 @@ module fes_sh4 #(
         casez (ir)
             16'h80??, 16'h81??, 16'h84??, 16'h85??: begin
                 decoded = ir[10] ? LOAD : STORE;
-                dest_r0 = ir[10];
                 dec_size = ir[8] ? WORD : BYTE;
                 dec_b = r0_active;
                 dec_b_is_direct = 1'b1;
                 dec_offset = ir[8] ? {27'b0, ir[3:0], 1'b0} : {28'b0, ir[3:0]};
             end
             16'h9???, 16'hd???, 16'hc7??: begin
-                dest_r0 = ir[15:12] == 4'hc;
-                decoded = dest_r0 ? MOVA : LOAD;
+                decoded = ir[15:12] == 4'hc ? MOVA : LOAD;
                 dec_size = ir[15:12] == 4'h9 ? WORD : LONGWORD;
                 dec_pc_relative = 1'b1;
                 dec_offset = dec_size == WORD ? {23'b0, ir[7:0], 1'b0} : {22'b0, ir[7:0], 2'b00};
@@ -1528,6 +1535,7 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (instruction_capture) begin
             ir <= fetch_instruction;
+            {dst_other_bank, dst_register} <= write_destination(fetch_instruction);
             // Predecode the selector with IR, but read the system register
             // later so a preceding instruction can still commit its value.
             case (fetch_instruction[7:4])
@@ -1593,7 +1601,9 @@ module fes_sh4 #(
             // Decode physical write routes on the operand-read edge.
             // Neither bank nor instruction changes before this COMMIT.
             // Retirement still authorizes each writer and resolves overlap.
-            gpr_dst_select <= 24'b1 << gpr_index(dec_dst, bank_one ^ (dec_bank_dst && !fp_format_error));
+            // The opposite-bank cases are integer LDC/LDC.L, so a
+            // floating-point format fault cannot qualify this selector.
+            gpr_dst_select <= 24'b1 << gpr_index(dst_register, bank_one ^ dst_other_bank);
             gpr_base_select <= 24'b1 << gpr_index(dec_write_base_reg, bank_one);
             pc_plus_two <= pc + 32'd2;
             pc_plus_four <= pc + 32'd4;

@@ -118,19 +118,22 @@ module fes_sh4_icache (
             index <= lookup_index;
             use_cache <= cacheable;
         end
+        // A hit keeps word_q stable from CHECK through PRESENT. These
+        // candidates need no CHECK enable, including during a discarded
+        // lookup. Only PRESENT exposes the selected result.
+        checked_operand_a[0] <= operand_a(word_q[15:0]);
+        checked_operand_a[1] <= operand_a(word_q[31:16]);
+        operand_a_from_refill <= state == REPLY || (state == PRESENT && operand_a_from_refill);
+
         // The request PC is fixed during CHECK and REPLY. Select the opcode
         // lane on the existing capture edge so the next CPU decode does
         // not see a word-to-opcode mux. Only PRESENT publishes this value.
         if (state == CHECK) begin
             instruction <= pc[1] ? word_q[31:16] : word_q[15:0];
-            checked_operand_a[0] <= operand_a(word_q[15:0]);
-            checked_operand_a[1] <= operand_a(word_q[31:16]);
-            operand_a_from_refill <= 1'b0;
         end else if (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2])) begin
             instruction <= pc[1] ? response_data[31:16] : response_data[15:0];
             refill_operand_a[0] <= operand_a(response_data[15:0]);
             refill_operand_a[1] <= operand_a(response_data[31:16]);
-            operand_a_from_refill <= 1'b1;
         end
     end
 

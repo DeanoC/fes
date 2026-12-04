@@ -26,7 +26,7 @@ module fes_sh7091_ubc (
     logic [31:0] break_data, data_mask;
     logic [1:0] matched;
     logic pc_after_a, pc_after_b, data_enable, sequence_enable, sequence_armed;
-    logic [1:0] compare_address, match_channel, before_matches, reported, set_flag;
+    logic [1:0] compare_address, bus_match, match_channel, before_matches, reported, set_flag;
     logic reg_bank, asid_bank, byte_access, word_access, wide_access;
     logic [3:0] index, lanes;
     logic [31:0] align_bits;
@@ -89,17 +89,20 @@ module fes_sh7091_ubc (
         assign address_bits = unmasked_address({break_mask[channel][3], break_mask[channel][1:0]}) &
                               (operand ? align_bits : 32'hffff_ffff);
         assign compare_address[channel] = ((observed_address ^ break_address[channel]) & address_bits) == 0;
-        assign match_channel[channel] = compare_address[channel] &&
+        assign bus_match[channel] = compare_address[channel] &&
               (break_mask[channel][2] || observed_asid == break_asid[channel]) &&
               (operand ? break_bus[channel][5] : break_bus[channel][4] && !break_address[channel][0]) &&
               (written ? break_bus[channel][3] : break_bus[channel][2]) &&
-              (size == 0 || size == operand_size) &&
+              (size == 0 || size == operand_size);
+        assign match_channel[channel] = bus_match[channel] &&
               (channel == 0 || !operand || !data_enable || compare_data);
     end
 
     // A post-execution match is a candidate until the CPU commits the
     // instruction. An exception or abandoned operation can discard it.
-    assign before_matches = observed && allow_pre && !operand ? match_channel & ~{pc_after_b, pc_after_a} : 2'b00;
+    // A pre-execution observation is an instruction address, never an
+    // operand watchpoint. Its flags and sequence state need no data compare.
+    assign before_matches = observed && allow_pre && !operand ? bus_match & ~{pc_after_b, pc_after_a} : 2'b00;
     assign post_matches = observed && allow_post ? match_channel & {operand || pc_after_b, operand || pc_after_a} : 2'b00;
     assign reported = before_matches | retired_matches;
     assign set_flag = {reported[1] && (!sequence_enable || sequence_armed),
