@@ -114,7 +114,8 @@ module fes_sh4 #(
     logic [2:0] dec_fp_transfer, fp_transfer;
     logic fp_compare, fp_to_fpul, fp_completion_trap, fp_retire_trap;
     control_reg_t dec_control_reg, control_reg;
-    logic dec_control_transfer, control_transfer, dec_control_write, control_write, control_from_register, writes_sr, load_gpr;
+    logic dec_control_transfer, control_transfer, dec_control_write, control_write, control_from_register, load_gpr;
+    logic dec_writes_sr, writes_sr;
     logic [31:0] control_write_value;
     direct_b_decode_t direct_b_decode;
     direct_offset_decode_t direct_offset_decode;
@@ -260,8 +261,10 @@ module fes_sh4 #(
     endfunction
 
     assign supervisor = sr[30];
-    // Only integer control-transfer opcodes reach this write intent.
-    assign dec_control_write = dec_control_transfer && (decoded inside {LDC, LOAD});
+    // LDC to SR and LDC.L to SR share the delay-slot and privilege rules.
+    // Capture that intent without routing the general op or control-reg decode
+    // through the execute fault and fetch-flush logic.
+    assign dec_writes_sr = {ir[15:12], ir[7:0]} inside {12'h40e, 12'h407};
     // Number and opposite-bank intent are static instruction fields.
     // The physical bank itself is selected after any older instruction
     // has retired, at the existing DECODE edge.
@@ -491,6 +494,7 @@ module fes_sh4 #(
         dec_sys_load = 1'b0;
         dec_fp_mem = 1'b0;
         dec_control_transfer = 1'b0;
+        dec_control_write = 1'b0;
         dec_size = BYTE;
         dec_pre = 1'b0;
         dec_post = 1'b0;
@@ -509,6 +513,7 @@ module fes_sh4 #(
             16'b0100_????_1???_1110: begin
                 decoded = LDC;
                 dec_control_transfer = 1'b1;
+                dec_control_write = 1'b1;
             end
             16'h0?02, 16'h0?12, 16'h0?22, 16'h0?32, 16'h0?42, 16'h0?3a, 16'h0?fa,
             16'b0000_????_1???_0010: begin
@@ -519,6 +524,7 @@ module fes_sh4 #(
             16'b0100_????_1???_0111: begin
                 decoded = LOAD;
                 dec_control_transfer = 1'b1;
+                dec_control_write = 1'b1;
                 dec_size = LONGWORD;
                 dec_post = 1'b1;
             end
@@ -1097,7 +1103,6 @@ module fes_sh4 #(
                            (control_transfer && control_reg != CR_GBR);
     // Neither control-write source needs the arithmetic or MOVA result mux.
     assign control_write_value = control_from_register ? a : wb_common_value;
-    assign writes_sr = control_write && control_reg == CR_SR;
     assign load_gpr = !fp_mem && !sys_load && (!control_transfer || control_reg == CR_BANK);
 
     function automatic logic [1:0] vector_prefix(input logic [13:0] middle);
@@ -1705,6 +1710,7 @@ module fes_sh4 #(
             control_reg <= dec_control_reg;
             control_transfer <= dec_control_transfer;
             control_write <= dec_control_write;
+            writes_sr <= dec_writes_sr;
             control_from_register <= decoded == LDC;
             pc_relative <= dec_pc_relative;
             // Decode physical write routes on the operand-read edge.
