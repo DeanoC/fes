@@ -97,6 +97,10 @@ module fes_sh4 #(
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
     logic [1:0] vbr_carry_prefix;
+    logic [31:0] vector_address [0:3], vector_candidate [0:3];
+    logic [4:0] vector_candidate_region [0:3], vector_region;
+    logic [3:0] vector_select, vector_candidate_wrap;
+    logic vector_region_wrap;
     logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram, fetch_region_wrap;
     logic fetch_region_mmu_allowed, fetch_region_uncached;
     logic [5:0] stepped_fetch_region;
@@ -1138,16 +1142,36 @@ module fes_sh4 #(
                                (in_stage(stage, DATA_TLB_WAIT) && tlb_wait_active &&
                                 !cache_assoc && mmu_fault == TLB_MISS);
 
-    // EXCEPTION consumes the candidate from its accepted entry edge. Keep
-    // the late fault and debug authority in the sequencer, not the wide
-    // address enable. Other stages never read this scratch register.
-    always_ff @(posedge clk) begin
-        if (ubc_trap)
-            vector_pc <= ubc_dbr ? dbr : {vector_general, vbr[7:0]};
-        else
-            vector_pc <= {take_interrupt ? vector_interrupt :
-                          exception_tlb_miss ? vector_tlb_miss : vector_general, vbr[7:0]};
+    // Sample the late fault and IRQ choice beside the vector addresses.
+    // The existing EXCEPTION redirect consumes both samples together.
+    // Keep fetch metadata beside each address so the redirect does not
+    // have to decode the result of the wide vector mux.
+    assign vector_address[0] = {vector_general, vbr[7:0]};
+    assign vector_address[1] = {vector_tlb_miss, vbr[7:0]};
+    assign vector_address[2] = {vector_interrupt, vbr[7:0]};
+    assign vector_address[3] = dbr;
+    for (genvar slot = 0; slot < 4; slot++) begin : vector_sample
+        always_ff @(posedge clk) begin
+            vector_candidate[slot] <= vector_address[slot];
+            vector_candidate_region[slot] <= fetch_region(vector_address[slot][31:26]);
+            vector_candidate_wrap[slot] <= &vector_address[slot][25:1];
+        end
     end
+    always_ff @(posedge clk) begin
+        vector_select <= {ubc_trap && ubc_dbr,
+                          !ubc_trap && take_interrupt,
+                          !ubc_trap && !take_interrupt && exception_tlb_miss,
+                          ubc_trap ? !ubc_dbr : !take_interrupt && !exception_tlb_miss};
+    end
+    assign vector_pc = ({32{vector_select[0]}} & vector_candidate[0]) |
+                       ({32{vector_select[1]}} & vector_candidate[1]) |
+                       ({32{vector_select[2]}} & vector_candidate[2]) |
+                       ({32{vector_select[3]}} & vector_candidate[3]);
+    assign vector_region = ({5{vector_select[0]}} & vector_candidate_region[0]) |
+                           ({5{vector_select[1]}} & vector_candidate_region[1]) |
+                           ({5{vector_select[2]}} & vector_candidate_region[2]) |
+                           ({5{vector_select[3]}} & vector_candidate_region[3]);
+    assign vector_region_wrap = |(vector_select & vector_candidate_wrap);
 
     always_comb begin
         exception_cause = 4'b0;
@@ -2089,9 +2113,9 @@ module fes_sh4 #(
                 in_slot <= 0;
                 pc <= vector_pc;
                 fetch_pc <= vector_pc;
-                fetch_region_wrap <= &vector_pc[25:1];
+                fetch_region_wrap <= vector_region_wrap;
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-                 fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(vector_pc[31:26]);
+                 fetch_region_mmu_allowed, fetch_region_uncached} <= vector_region;
                 stage <= stage_code(ISSUE);
             end else if (ubc_trap) begin
                 expevt_pending <= 1'b1;
