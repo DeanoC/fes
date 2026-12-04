@@ -187,8 +187,9 @@ The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
 disconnected modem registers. The HPS diagnostic interprets ARM-state sound
 code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
 request while the mailbox acknowledges each G2 word separately. The host
-advances overdue ARM and timer work in short slices so it can still service
-the GD-ROM mailbox between slices. This path does not synthesize sound. The
+advances at most one overdue ARM/timer tick per mailbox poll during a
+GD-ROM DMA read, or up to eight between reads. It retains any remaining
+sample debt instead of skipping ticks. This path does not synthesize sound. The
 board supplies the headless PVR and RTC ticks.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same

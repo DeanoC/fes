@@ -54,9 +54,10 @@ public:
             return true;
 
         drive_.tick(cycle);
-        // Keep servicing the shared mailbox if the HPS falls behind. Pay
-        // off ARM/timer debt in small slices without skipping sample ticks.
-        constexpr unsigned samples_per_poll = 8;
+        // A poll can submit only one GD-ROM DMA word. Service the mailbox
+        // between individual AICA ticks during a read; retain the larger
+        // catch-up slice otherwise. Only executed ticks advance sample_.
+        const unsigned samples_per_poll = drive_.dma_valid() ? 1 : 8;
         for (unsigned budget = samples_per_poll; budget && sample_ < sample; --budget) {
             aica_.tick();
             ++sample_;

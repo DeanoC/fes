@@ -227,6 +227,31 @@ public:
         assert(final > 37'000 && final < 38'000);
     }
 
+    void check_dma_aica_slice() {
+        const std::array<uint8_t, 12> read_sector{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 1};
+        constexpr unsigned timer_a = 0x00702890, timer_b = 0x00702894;
+        const auto due_at = [](uint64_t cycle) { return cycle * 44'100 / 200'000'000; };
+        send(true, read_sector);
+        g2(timer_b, true, 0x100); // Prescale by two to distinguish wrap from dropped ticks.
+        const auto initial_cycle = cycle_ + 1; // g2() polls after one clock.
+        const auto initial = g2(timer_a, false) & 0xff;
+
+        cycle_ += 2'000'000; // 441 audio ticks become due while the host is off-CPU.
+        poll();
+        assert(dut_.dma_valid); // An overdue tick must not defer the first DMA word.
+        assert((g2(timer_a, false) & 0xff) == ((initial + 2) & 0xff));
+        check_word(true, 0x65, 0);
+
+        // The next DMA word remains staged while polling repays the debt.
+        for (unsigned i = 0; i < 500; ++i)
+            poll();
+        const auto recovered_cycle = cycle_ + 1;
+        const auto recovered = g2(timer_a, false) & 0xff;
+        assert(recovered == ((initial + due_at(recovered_cycle) - due_at(initial_cycle)) & 0xff));
+        assert((g2(timer_b, false) & 0xff) == 220);
+        check_word(true, 0x65, 4);
+    }
+
     void check_aica_trace() {
         assert(read(0x34) == 0 && read(0x38) == 0xa1ca0000);
         g2(0x00702c00, true, 0x301);
@@ -539,6 +564,11 @@ int main(int argc, char** argv) {
         Test arm;
         arm.mount(argv[1]);
         arm.check_arm_catchup();
+    }
+    {
+        Test arm_dma;
+        arm_dma.mount(argv[1]);
+        arm_dma.check_dma_aica_slice();
     }
     test.check_aica_trace();
     test.check_c2_trace();
