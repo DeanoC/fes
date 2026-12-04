@@ -183,6 +183,28 @@ class QuartusPruneTests(unittest.TestCase):
         self.assertEqual((package / "companion.bin").read_bytes(), b"companion")
         self.assertEqual((package / "core.rbf").read_bytes(), b"package rbf")
 
+    def test_slim_preserves_run_pid_for_injected_process_table(self):
+        run = self.run_dir("pid-preserved", age=100, pid="4321 987\n")
+        intermediate = run / "src" / "build" / "intermediate.qdb"
+        intermediate.parent.mkdir(parents=True)
+        intermediate.write_text("remove this")
+        process_table = {(4321, "987"): False}
+
+        def process_is_live(pid, start):
+            return process_table.get((pid, start))
+
+        with mock.patch.object(quartus_jobs, "_start_time", side_effect=AssertionError("unexpected /proc lookup")), \
+                mock.patch.object(quartus_jobs.os, "kill", side_effect=AssertionError("unexpected process probe")):
+            result = quartus_jobs.prune_runs(
+                self.root, keep_last=1, max_age=None, now=self.now,
+                lease_check=self.clear_leases, pid_check=process_is_live, slim=True)
+
+            self.assertTrue(run.exists())
+            self.assertFalse(intermediate.exists())
+            self.assertEqual((run / "run.pid").read_text(encoding="ascii"), "4321 987\n")
+            self.assertEqual(quartus_jobs._run_pid_state(run, process_is_live), "idle")
+            self.assertEqual(result["slimmed"][0]["path"], str(run))
+
     def test_auto_slim_leaves_current_run_intact_until_remote_returns(self):
         returned = self.run_dir("returned", age=0, pid="finished\n")
         current = self.run_dir("current", age=100)
