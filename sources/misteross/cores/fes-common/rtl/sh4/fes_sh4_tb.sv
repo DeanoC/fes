@@ -348,6 +348,23 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     endtask
 
     initial begin
+        // A UBC register access must accept a longword and reject a word
+        // on the translation edge, before enabling the register file.
+        image = '{default:32'h0009_0009};
+        literal('h00, 1, 'h80);
+        literal('h02, 2, 'h84);
+        emit('h04, 'h2122); // MOV.L R2,@R1
+        emit('h06, 'h6312); // MOV.L @R1,R3
+        emit('h08, 'h2121); // MOV.W R2,@R1
+        image['h80 >> 2] = 32'hff20_0000; // UBC BARA
+        image['h84 >> 2] = 32'h1234_5678;
+        start_bus();
+        wait (retired && retired_pc == 'h06);
+        @(negedge clk);
+        assert (dut.gpr[3] == 32'h1234_5678) else $fatal(1, "UBC BARA readback changed");
+        expect_stop(4'd9, 'h08);
+        reset = 1;
+
         image = '{default:32'hfffd_fffd};
         emit('h00, 'hd61d); // MOV.L @(0x74,PC),R6 (literal 0x78)
         emit('h02, 'he180); // MOV #-128,R1

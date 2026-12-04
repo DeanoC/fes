@@ -65,6 +65,10 @@ module fes_sh4 #(
     localparam int STAGE_COUNT = int'(STOP) + 1;
     localparam int STAGE_CAPTURE_BIT = ONE_HOT_STAGE ? STAGE_COUNT : 0;
     localparam int STAGE_DATA_WAIT_BIT = ONE_HOT_STAGE ? int'(DATA_WAIT) : 0;
+    localparam int STAGE_DATA_TLB_WAIT_BIT = ONE_HOT_STAGE ? int'(DATA_TLB_WAIT) : 0;
+    localparam int STAGE_UBC_REG_BIT = ONE_HOT_STAGE ? int'(UBC_REG) : 0;
+    localparam int STAGE_MAC_READ_BIT = ONE_HOT_STAGE ? int'(MAC_READ) : 0;
+    localparam int STAGE_FP_SECOND_BIT = ONE_HOT_STAGE ? int'(FP_SECOND) : 0;
     localparam int STAGE_BYTE_MODIFY_BIT = ONE_HOT_STAGE ? int'(BYTE_MODIFY) : 0;
     localparam int STAGE_COMMIT_BIT = ONE_HOT_STAGE ? int'(COMMIT) : 0;
     localparam int STAGE_SQ_WORD_BIT = ONE_HOT_STAGE ? int'(SQ_WORD) : 0;
@@ -2290,6 +2294,26 @@ module fes_sh4 #(
                 ((in_stage(stage, DATA_REQ) && data_request_accepted) ||
                  (in_stage(stage, UBC_REG) && !is_store) ||
                  (in_stage(stage, DATA_WAIT) && !data_reply_valid));
+
+            // These continuations are authorized only by a translated
+            // access, a completed normal read or the SQ access itself.
+            // Keep reset, debug cancellation and the translation fault,
+            // without gating them on faults in unrelated stages.
+            stage[STAGE_MAC_READ_BIT] <= !core_reset && !ubc_trap && op == MAC &&
+                ((in_stage(stage, DATA_WAIT) && data_reply_valid && !data_wait_ubc && !data_pair_pending) ||
+                 (in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !translation_immediate &&
+                  !cache_array && !ubc_selected && !qacr_register && ccn_access));
+            stage[STAGE_FP_SECOND_BIT] <= !core_reset && !ubc_trap && data_pair_pending &&
+                ((in_stage(stage, DATA_WAIT) && data_reply_valid && !data_wait_ubc) ||
+                 (in_stage(stage, SQ_ACCESS) && op != PREF));
+            stage[STAGE_UBC_REG_BIT] <= !core_reset && !ubc_trap &&
+                in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !translation_immediate &&
+                !cache_array && ubc_selected;
+            stage[STAGE_DATA_TLB_WAIT_BIT] <= !core_reset && !ubc_trap &&
+                ((in_stage(stage, DATA_TRANSLATE) && !translate_address_error && !translation_immediate && mmu_ready &&
+                  (cache_array ? cache_assoc && mmu_enabled :
+                   !ubc_selected && !qacr_register && !ccn_access && (data_mapped || mmu_array))) ||
+                 (in_stage(stage, DATA_TLB_WAIT) && !mmu_response));
 
             // The queue word/send loop cannot be gated by a fetch or
             // translation fault from an unrelated stage.
