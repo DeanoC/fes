@@ -2320,7 +2320,7 @@ module fes_sh4 #(
             // and an accepted interrupt are mutually exclusive in ISSUE.
             // Keep the all-zero fallback and allow reset or debug to leave.
             stage[STAGE_STOP_BIT] <= !core_reset && !ubc_trap &&
-                (in_stage(stage, STOP) || !(|stage[STAGE_COUNT-1:0]) ||
+                (in_stage(stage, STOP) || !(|STAGE_COUNT'(stage)) ||
                  (!ubc_wait && exception_present && (exception_tlb_multiple || sr[28] || rte_slot)));
 
             // The queue word/send loop cannot be gated by a fetch or
