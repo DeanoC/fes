@@ -16,6 +16,7 @@ const MegaCDProfile = "mister-megacd-v1"
 const (
 	GbaDiagnosticROMBytes = 32 << 10
 	GbaRetailROMBytes     = 8 << 20
+	GbaFlashROMBytes      = 16 << 20
 )
 
 func IsDirectCDPlatform(system System) bool {
@@ -77,11 +78,11 @@ func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
 		return false
 	}
 	if s.CorePackage.ProgrammingProfile == "mister-gba-v1" {
-		required := int64(GbaDiagnosticROMBytes)
-		if b.GameID != "" {
-			required = GbaRetailROMBytes
-		}
-		if size != required {
+		if b.GameID == "" {
+			if size != GbaDiagnosticROMBytes {
+				return false
+			}
+		} else if size != GbaRetailROMBytes && size != GbaFlashROMBytes {
 			return false
 		}
 	}
@@ -118,7 +119,7 @@ func mediaStreamProfileMaximum(profile string) int64 {
 		return 16 + 40*1024
 	}
 	if profile == "mister-gba-v1" {
-		return GbaRetailROMBytes
+		return GbaFlashROMBytes
 	}
 	if profile == "mister-sms-v1" {
 		return 512 << 10
