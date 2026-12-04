@@ -31,7 +31,7 @@ module fes_sh7091_ubc (
     logic [3:0] index, lanes;
     logic [31:0] align_bits;
     logic [31:0] data_care_mask, data_low;
-    logic compare_data, write_control;
+    logic compare_data, write_control, write_channel_enabled;
 
     function automatic logic [31:0] unmasked_address(input logic [2:0] mode);
         case (mode)
@@ -54,6 +54,7 @@ module fes_sh7091_ubc (
     assign wide_access = reg_bank && !byte_access && !word_access;
     assign lanes = { {2{wide_access}}, wide_access || word_access, 1'b1};
     assign write_control = request && reg_bank && register_offset == 8 && wstrb == 4'h3;
+    assign write_channel_enabled = (|wdata[5:4]) && (|wdata[3:2]);
 
     always_comb begin
         case (operand_size)
@@ -96,9 +97,6 @@ module fes_sh7091_ubc (
               (channel == 0 || !operand || !data_enable || compare_data);
     end
 
-    // Publish the probe-enable decision on the same MMIO edge as the
-    // mode. It is also held across the resets that retain the mode bits.
-    assign enabled = |channel_enabled;
     // A post-execution match is a candidate until the CPU commits the
     // instruction. An exception or abandoned operation can discard it.
     assign before_matches = observed && allow_pre && !operand ? match_channel & ~{pc_after_b, pc_after_a} : 2'b00;
@@ -123,6 +121,7 @@ module fes_sh7091_ubc (
                 break_bus[0] <= 0;
                 break_bus[1] <= 0;
                 channel_enabled <= 0;
+                enabled <= 1'b0;
                 matched <= 0;
                 debug_vector <= 0;
             end
@@ -150,15 +149,19 @@ module fes_sh7091_ubc (
             if (request && selected && wstrb == lanes) case (index)
                 0: break_address[0] <= wdata;
                 1: break_mask[0] <= wdata[3:0];
+                // Publish the aggregate on the BBR write edge. Fetch and
+                // interrupt arbitration do not have to combine channels.
                 2: begin
                     break_bus[0] <= wdata[6:0];
-                    channel_enabled[0] <= (|wdata[5:4]) && (|wdata[3:2]);
+                    channel_enabled[0] <= write_channel_enabled;
+                    enabled <= write_channel_enabled || channel_enabled[1];
                 end
                 3: break_address[1] <= wdata;
                 4: break_mask[1] <= wdata[3:0];
                 5: begin
                     break_bus[1] <= wdata[6:0];
-                    channel_enabled[1] <= (|wdata[5:4]) && (|wdata[3:2]);
+                    channel_enabled[1] <= write_channel_enabled;
+                    enabled <= write_channel_enabled || channel_enabled[0];
                 end
                 6: break_data <= wdata;
                 7: data_mask <= wdata;
