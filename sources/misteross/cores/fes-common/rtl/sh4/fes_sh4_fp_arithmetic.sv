@@ -364,6 +364,28 @@ module fes_sh4_fp_arithmetic (
         end
     end
 
+    // Reset cancels MAC_ORDER and MAC_ALIGN in the sequencer. Every
+    // new FMAC refreshes this scratch before either stage can use it.
+    always_ff @(posedge clk) begin
+        if (state == MAC_PRODUCT) begin
+            // Preserve the full 48-bit product before aligning the addend.
+            mac_exponent <= normalized_product_exponent;
+            // Classify both exponent inputs before selecting normalization.
+            // MAC_ORDER can then choose the significand without a range comparison.
+            mac_tiny_exponent <= product_result[105] ? (incremented_product_exponent <= 13'sd0) :
+                                                      (product_exponent <= 13'sd0);
+            mac_significand <= product_significand;
+            mac_delta <= normalized_product_exponent - $signed({5'b0, addend[30:23]});
+            // The addend has no bits below its 24-bit significand, so
+            // an equal prefix favors the product regardless of its tail.
+            // Compare both slices here to keep carry propagation out of
+            // the following exponent and significand selection.
+            mac_sig_upper_greater <= product_significand[55:44] > addend_significand[55:44];
+            mac_sig_upper_equal <= product_significand[55:44] == addend_significand[55:44];
+            mac_sig_lower_ge <= product_significand[43:32] >= addend_significand[43:32];
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset)
             state <= IDLE;
@@ -491,24 +513,7 @@ module fes_sh4_fp_arithmetic (
                 else
                     state <= PRODUCT;
             end
-            MAC_PRODUCT: begin
-                // Preserve the full 48-bit product before aligning the addend.
-                mac_exponent <= normalized_product_exponent;
-                // Classify both exponent inputs before selecting normalization.
-                // MAC_ORDER can then choose the significand without a range comparison.
-                mac_tiny_exponent <= product_result[105] ? (incremented_product_exponent <= 13'sd0) :
-                                                          (product_exponent <= 13'sd0);
-                mac_significand <= product_significand;
-                mac_delta <= normalized_product_exponent - $signed({5'b0, addend[30:23]});
-                // The addend has no bits below its 24-bit significand, so
-                // an equal prefix favors the product regardless of its tail.
-                // Compare both slices here to keep carry propagation out of
-                // the following exponent and significand selection.
-                mac_sig_upper_greater <= product_significand[55:44] > addend_significand[55:44];
-                mac_sig_upper_equal <= product_significand[55:44] == addend_significand[55:44];
-                mac_sig_lower_ge <= product_significand[43:32] >= addend_significand[43:32];
-                state <= MAC_ORDER;
-            end
+            MAC_PRODUCT: state <= MAC_ORDER;
             MAC_ORDER: begin
                 // Decide the source beside distance, before the next edge
                 // loads the wide operands. The operands are held through
