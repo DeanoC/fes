@@ -55,7 +55,8 @@ module fes_sh4_fp_arithmetic (
     logic mac_sig_upper_greater, mac_sig_upper_equal, mac_sig_lower_ge;
     logic signed [12:0] mac_exponent, mac_delta;
     logic [55:0] mac_significand, addend_significand;
-    logic [12:0] mac_distance;
+    logic signed [12:0] mac_addend_exponent;
+    logic [12:0] mac_reverse_delta, mac_tiny_distance, mac_distance;
     logic [10:0] a_exponent, b_exponent, max_exponent;
     logic [51:0] a_fraction, b_fraction;
     logic [52:0] a_sig, b_sig;
@@ -384,6 +385,43 @@ module fes_sh4_fp_arithmetic (
         end
     end
 
+    assign mac_addend_exponent = $signed({5'b0, addend[30:23]});
+
+    // Product and order scratch is consumed only by the next live FMAC
+    // stage. Reset cancels sequencing but does not need to hold these
+    // banks. Prepare both signed distances before selecting the source.
+    always_ff @(posedge clk) begin
+        if (state == MAC_PRODUCT) begin
+            mac_exponent <= normalized_product_exponent;
+            mac_tiny_exponent <= product_result[105] ? (incremented_product_exponent <= 13'sd0) :
+                                                      (product_exponent <= 13'sd0);
+            mac_significand <= product_significand;
+            mac_delta <= normalized_product_exponent - mac_addend_exponent;
+            mac_reverse_delta <= $unsigned(mac_addend_exponent - normalized_product_exponent);
+            mac_tiny_distance <= $unsigned(13'sd1 - normalized_product_exponent);
+            // The addend has no bits below its 24-bit significand.
+            mac_sig_upper_greater <= product_significand[55:44] > addend_significand[55:44];
+            mac_sig_upper_equal <= product_significand[55:44] == addend_significand[55:44];
+            mac_sig_lower_ge <= product_significand[43:32] >= addend_significand[43:32];
+        end else if (state == MAC_ORDER) begin
+            if (addend_class == ZERO) begin
+                mac_large_product <= !mac_tiny_exponent;
+                mac_large_addend <= 1'b0;
+                mac_small_product <= mac_tiny_exponent;
+                mac_small_addend <= 1'b0;
+                mac_min_exponent <= mac_tiny_exponent;
+                mac_distance <= mac_tiny_exponent ? mac_tiny_distance : 13'd0;
+            end else begin
+                mac_large_product <= mac_product_first;
+                mac_large_addend <= !mac_product_first;
+                mac_small_product <= !mac_product_first;
+                mac_small_addend <= mac_product_first;
+                mac_min_exponent <= 1'b0;
+                mac_distance <= mac_product_first ? $unsigned(mac_delta) : mac_reverse_delta;
+            end
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset)
             state <= IDLE;
@@ -512,46 +550,11 @@ module fes_sh4_fp_arithmetic (
                 else
                     state <= PRODUCT;
             end
-            MAC_PRODUCT: begin
-                // Preserve the full 48-bit product before aligning the addend.
-                mac_exponent <= normalized_product_exponent;
-                // Classify both exponent inputs before selecting normalization.
-                // MAC_ORDER can then choose the significand without a range comparison.
-                mac_tiny_exponent <= product_result[105] ? (incremented_product_exponent <= 13'sd0) :
-                                                          (product_exponent <= 13'sd0);
-                mac_significand <= product_significand;
-                mac_delta <= normalized_product_exponent - $signed({5'b0, addend[30:23]});
-                // The addend has no bits below its 24-bit significand, so
-                // an equal prefix favors the product regardless of its tail.
-                // Compare both slices here to keep carry propagation out of
-                // the following exponent and significand selection.
-                mac_sig_upper_greater <= product_significand[55:44] > addend_significand[55:44];
-                mac_sig_upper_equal <= product_significand[55:44] == addend_significand[55:44];
-                mac_sig_lower_ge <= product_significand[43:32] >= addend_significand[43:32];
-                state <= MAC_ORDER;
-            end
+            MAC_PRODUCT: state <= MAC_ORDER;
             MAC_ORDER: begin
-                // Decide the source beside distance, before the next edge
-                // loads the wide operands. The operands are held through
-                // MAC_ALIGN and ALIGN_COARSE still consumes them as before.
-                if (addend_class == ZERO) begin
-                    subtract_magnitude <= 0;
-                    mac_large_product <= !mac_tiny_exponent;
-                    mac_large_addend <= 1'b0;
-                    mac_small_product <= mac_tiny_exponent;
-                    mac_small_addend <= 1'b0;
-                    mac_min_exponent <= mac_tiny_exponent;
-                    mac_distance <= mac_tiny_exponent ? $unsigned(13'sd1 - mac_exponent) : 13'd0;
-                end else begin
-                    subtract_magnitude <= mac_product_sign != addend[31];
+                subtract_magnitude <= addend_class != ZERO && mac_product_sign != addend[31];
+                if (addend_class != ZERO)
                     negative <= mac_product_first ? mac_product_sign : addend[31];
-                    mac_large_product <= mac_product_first;
-                    mac_large_addend <= !mac_product_first;
-                    mac_small_product <= !mac_product_first;
-                    mac_small_addend <= mac_product_first;
-                    mac_min_exponent <= 1'b0;
-                    mac_distance <= $unsigned(mac_product_first ? mac_delta : -mac_delta);
-                end
                 state <= MAC_ALIGN;
             end
             MAC_ALIGN: begin
