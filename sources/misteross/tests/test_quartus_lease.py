@@ -1439,6 +1439,23 @@ class JobsTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         root = Path(self.directory.name)
+        # Don't let an agent's real host config change which mocked hosts the
+        # jobs tests discover. This valid config names a different instance,
+        # so fes-gcp-burst remains disabled unless a test explicitly enables
+        # it through its existing mocks.
+        burst_config = root / "gcp-burst.toml"
+        burst_config.write_text(
+            'project = "fes-test-project"\n'
+            'zone = "europe-west3-a"\n'
+            'instance = "fes-test-burst-disabled"\n'
+            'key_file = "unused-test-key.json"\n',
+            encoding="utf-8",
+        )
+        isolated_burst_config = mock.patch.dict(
+            os.environ, {"FES_GCP_BURST_CONFIG": str(burst_config)}, clear=False,
+        )
+        isolated_burst_config.start()
+        self.addCleanup(isolated_burst_config.stop)
         self.pools = {"pro": (str(root / "pro.lock"),), "lite": (str(root / "lite.lock"),)}
         # The temp directories live on /tmp, which a build host may keep under
         # the 30 GiB run refuses; the disk rule has its own test.
