@@ -56,6 +56,18 @@ func (s *Store) ensureSpace(ctx context.Context, size int64) error {
 }
 
 func (s *Store) protectedImages() (map[string]struct{}, error) {
+	reasons, err := s.protectedImageReasons()
+	if err != nil {
+		return nil, err
+	}
+	keep := make(map[string]struct{}, len(reasons))
+	for hash := range reasons {
+		keep[hash] = struct{}{}
+	}
+	return keep, nil
+}
+
+func (s *Store) protectedImageReasons() (map[string][]string, error) {
 	st, corrupt, err := s.readState()
 	if err != nil {
 		return nil, err
@@ -63,27 +75,43 @@ func (s *Store) protectedImages() (map[string]struct{}, error) {
 	if corrupt {
 		return nil, ErrCorruptState
 	}
-	keep := map[string]struct{}{}
-	add := func(hash string) {
-		if release.ValidHash(hash) {
-			keep[hash] = struct{}{}
+	reasons := map[string][]string{}
+	addReason := func(hash, reason string) {
+		if !release.ValidHash(hash) {
+			return
 		}
+		for _, existing := range reasons[hash] {
+			if existing == reason {
+				return
+			}
+		}
+		reasons[hash] = append(reasons[hash], reason)
 	}
-	add(st.Good)
-	add(st.Previous)
-	add(st.Pending)
-	add(st.TrialImage)
-	add(st.ConfirmedImage)
+	addReason(st.Good, "good")
+	addReason(st.Previous, "previous")
+	addReason(st.Pending, "pending")
+	addReason(st.TrialImage, "trial")
+	addReason(st.ConfirmedImage, "confirmed")
 	ticket, ticketErr := s.readBootTicket()
 	if ticketErr != nil && !errors.Is(ticketErr, os.ErrNotExist) {
 		return nil, ticketErr
 	}
 	if ticketErr == nil {
-		add(ticket.ImageSHA256)
-		add(ticket.FallbackImageSHA256)
+		addReason(ticket.ImageSHA256, "boot")
+		addReason(ticket.FallbackImageSHA256, "boot_fallback")
 	}
 	// Keep the factory image as the final recovery path even when Previous is usable.
-	add(s.factory.ImageSHA256)
+	addReason(s.factory.ImageSHA256, "factory")
+	kept, keptCorrupt, keptErr := s.readKeptImages()
+	if keptErr != nil {
+		return nil, keptErr
+	}
+	if keptCorrupt {
+		return nil, ErrCorruptKeptImages
+	}
+	for _, hash := range kept {
+		addReason(hash, "kept")
+	}
 	paths, err := s.loopBackings()
 	if err != nil {
 		return nil, fmt.Errorf("refusing to prune releases: %w", err)
@@ -91,10 +119,10 @@ func (s *Store) protectedImages() (map[string]struct{}, error) {
 	imagesDir := filepath.Join(s.root, "images")
 	for _, path := range paths {
 		if hash, ok := imageHashFromBacking(imagesDir, path); ok {
-			add(hash)
+			addReason(hash, "mounted")
 		}
 	}
-	return keep, nil
+	return reasons, nil
 }
 
 // enforceRetention keeps the selected good image and one usable fallback.
@@ -168,36 +196,41 @@ func (s *Store) removeOldestUnreferenced(keep map[string]struct{}) (bool, error)
 		return stale[i].hash < stale[j].hash
 	})
 	hash := stale[0].hash
+	if err = s.removePublishedImage(hash); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Store) removePublishedImage(hash string) error {
+	dir := filepath.Join(s.root, "images")
 	// Drop the staged splash first. A failure leaves the image in place so the
 	// next prune retries; removing the image first would leak the splash.
-	if err = s.removeImageSplash(hash); err != nil {
-		return false, err
+	if err := s.removeImageSplash(hash); err != nil {
+		return err
 	}
-	if err = os.Remove(filepath.Join(dir, hash+".img")); err != nil {
-		return false, err
+	if err := os.Remove(filepath.Join(dir, hash+".img")); err != nil {
+		return err
 	}
-	if err = s.syncDirectory(dir); err != nil {
-		return false, err
+	if err := s.syncDirectory(dir); err != nil {
+		return err
 	}
 	manifestDir := filepath.Join(s.root, "manifests")
 	manifest := filepath.Join(manifestDir, hash+".json")
 	info, err := os.Lstat(manifest)
 	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
+		return nil
 	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	if !info.Mode().IsRegular() {
-		return false, errors.New("release manifest is not a regular file")
+		return errors.New("release manifest is not a regular file")
 	}
 	if err = os.Remove(manifest); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
+		return err
 	}
-	if err = s.syncDirectory(manifestDir); err != nil {
-		return false, err
-	}
-	return true, nil
+	return s.syncDirectory(manifestDir)
 }
 
 func (s *Store) removeImageSplash(hash string) error {

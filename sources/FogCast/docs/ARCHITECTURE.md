@@ -2407,7 +2407,9 @@ removal of unreferenced images after an upload has been verified. When the
 release volume is short, the upload is verified on the mounted FESDATA3
 volume, or a directory bind-mounted from it, before any image is deleted.
 tmpfs and ramfs are not used. Factory, known-good, previous, pending, trial,
-the `boot.json` image, and loop-backed images in the release store stay. A
+confirmed, the `boot.json` image and its fallback sidecar, images pinned in the
+checksummed `kept.json` sidecar, and loop-backed images in the release store stay;
+`POST /v1/update/delete` only removes unprotected stored images. A
 volume that is still too small, or that has nowhere outside itself to verify
 the upload, fails the stage with HTTP 507 `UPDATE_NO_SPACE`
 (`insufficient release storage`). Without a qualifying spill no images are

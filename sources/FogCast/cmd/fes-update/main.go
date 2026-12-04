@@ -44,15 +44,16 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 	flags.SetOutput(log)
 	configPath := flags.String("config", paths.Config, "existing private FogCast host configuration")
 	targetName := flags.String("target", "", "named target (defaults to selected_target)")
-	action := flags.String("action", "status", "status, update, rollback or confirm")
+	action := flags.String("action", "status", "status, images, update, rollback, confirm, keep, unkeep or delete")
 	releaseDir := flags.String("release", "", "release directory (release.json; rootfs.img required for update)")
 	board := flags.String("board", appliance.Board, "release board: de10-nano or de25-nano")
-	imageSHA := flags.String("image-sha256", "", "expected image SHA-256 for confirm")
+	imageSHA := flags.String("image-sha256", "", "image SHA-256 for confirm, keep, unkeep or delete")
+	keepSHA := flags.String("keep", "", "optional image SHA-256 to pin before staging an update")
 	timeout := flags.Duration("timeout", 0, "explicit total deadline (default depends on action and image size)")
 	if err = flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || (*action != "status" && *action != "update" && *action != "rollback" && *action != "confirm") {
+	if flags.NArg() != 0 || (*action != "status" && *action != "images" && *action != "update" && *action != "rollback" && *action != "confirm" && *action != "keep" && *action != "unkeep" && *action != "delete") {
 		return errors.New("invalid action, deadline or extra arguments")
 	}
 	explicitTimeout := false
@@ -64,7 +65,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 	if explicitTimeout && *timeout <= 0 {
 		return errors.New("--timeout must be greater than zero")
 	}
-	if err := validateActionFlags(*action, *releaseDir, *imageSHA); err != nil {
+	if err := validateActionFlags(*action, *releaseDir, *imageSHA, *keepSHA); err != nil {
 		return err
 	}
 	if *board != appliance.Board && *board != appliance.BoardDE25 {
@@ -85,7 +86,7 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 		if *board == appliance.BoardDE25 && (imageBase.Board != *board || imageBase.Architecture != "aarch64") {
 			return errors.New("release image software base differs from selected DE25 AArch64 target")
 		}
-	} else if *action == "confirm" && *releaseDir != "" {
+	} else if (*action == "confirm" || *action == "keep" || *action == "unkeep" || *action == "delete") && *releaseDir != "" {
 		manifest, err = readReleaseManifestForBoard(*releaseDir, log, *board)
 		if err != nil {
 			return err
@@ -130,21 +131,39 @@ func run(ctx context.Context, args []string, out, log io.Writer) error {
 	}()
 	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
+	if *action == "images" {
+		images, err := client.InspectApplianceImages(ctx, target.TargetID, discovery.Resolve)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(images)
+	}
 	var result targetclient.ApplianceStatus
 	switch *action {
 	case "status":
 		result, err = client.InspectAppliance(ctx, target.TargetID, discovery.Resolve)
 	case "update":
 		if err = requireSelectedSoftware(ctx, client, target.TargetID, imageBase, log); err == nil {
-			result, err = client.UpdateApplianceForBoard(ctx, target.TargetID, manifest, image, discovery.Resolve, *board)
+			if *keepSHA != "" {
+				_, err = client.KeepApplianceImage(ctx, target.TargetID, *keepSHA, discovery.Resolve)
+			}
+			if err == nil {
+				result, err = client.UpdateApplianceForBoard(ctx, target.TargetID, manifest, image, discovery.Resolve, *board)
+			}
 		}
 	case "rollback":
 		result, err = client.RollbackAppliance(ctx, target.TargetID, discovery.Resolve)
 	case "confirm":
 		result, err = client.ConfirmApplianceTrial(ctx, target.TargetID, *imageSHA, discovery.Resolve)
+	case "keep":
+		result, err = client.KeepApplianceImage(ctx, target.TargetID, *imageSHA, discovery.Resolve)
+	case "unkeep":
+		result, err = client.UnkeepApplianceImage(ctx, target.TargetID, *imageSHA, discovery.Resolve)
+	case "delete":
+		result, err = client.DeleteApplianceImage(ctx, target.TargetID, *imageSHA, discovery.Resolve)
 	}
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && (*action == "update" || *action == "rollback" || *action == "confirm") {
 			fmt.Fprintf(log, "%s deadline expired; last phase: %s; run fes-update --action confirm with --release or --image-sha256\n", time.Now().Local().Format(time.RFC3339), lastPhase)
 		}
 		return err
@@ -217,19 +236,27 @@ func selectedSoftwareRuns(base software.Compatibility, status softwarecontrol.St
 	return "", fmt.Errorf("selected kit software %s is not in the kit's release inventory", status.Selected)
 }
 
-func validateActionFlags(action, releaseDir, imageSHA string) error {
-	if action == "confirm" {
+func validateActionFlags(action, releaseDir, imageSHA, keepSHA string) error {
+	if action == "confirm" || action == "keep" || action == "unkeep" || action == "delete" {
 		if (releaseDir == "") == (imageSHA == "") {
-			return errors.New("confirm requires exactly one of --release or --image-sha256")
+			return fmt.Errorf("%s requires exactly one of --release or --image-sha256", action)
 		}
 		if imageSHA != "" && !appliance.ValidHash(imageSHA) {
 			return errors.New("--image-sha256 must be 64 lowercase hex characters")
 		}
 	} else if imageSHA != "" {
-		return errors.New("--image-sha256 requires --action confirm")
+		return errors.New("--image-sha256 requires --action confirm, keep, unkeep or delete")
 	}
 	if action == "update" && releaseDir == "" {
 		return errors.New("update requires --release directory")
+	}
+	if keepSHA != "" {
+		if action != "update" {
+			return errors.New("--keep requires --action update")
+		}
+		if !appliance.ValidHash(keepSHA) {
+			return errors.New("--keep must be 64 lowercase hex characters")
+		}
 	}
 	return nil
 }
@@ -246,6 +273,8 @@ func chooseDeadline(action string, explicit bool, timeout time.Duration, imageSi
 		return 10 * time.Minute, "rollback default"
 	case "confirm":
 		return 15 * time.Minute, "confirm default"
+	case "images", "keep", "unkeep", "delete":
+		return time.Minute, action + " default"
 	default:
 		return time.Minute, "status default"
 	}
