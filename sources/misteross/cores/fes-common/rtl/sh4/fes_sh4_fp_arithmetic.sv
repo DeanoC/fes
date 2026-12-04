@@ -31,6 +31,10 @@ module fes_sh4_fp_arithmetic (
         NORMALIZE_SHIFT
     } state_t;
     state_t state;
+    typedef struct packed {
+        logic wide_discarded, narrow_discarded;
+        logic wide_nearest, narrow_nearest;
+    } round_hint_t;
     localparam logic [2:0] ARITHMETIC = 0, CMP_EQ = 1, CMP_GT = 2, FROM_INT = 3,
                            TO_INT = 4, TO_DOUBLE = 5, TO_SINGLE = 6, MAC = 7;
 
@@ -63,7 +67,11 @@ module fes_sh4_fp_arithmetic (
     logic normalize_more;
     logic [10:0] exp_distance;
     logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
-    logic [55:0] aligned_sig, direct_round_sig, round_sig;
+    logic [55:0] aligned_sig;
+    logic [55:3] direct_round_sig, round_sig;
+    logic [55:0] overflow_sum_sig, product_or_digit_sig;
+    round_hint_t aligned_hint_options [0:7];
+    round_hint_t aligned_hint, direct_hint, normal_hint, round_hint;
     logic [7:0] fine_jam;
     logic aligned_round, direct_round, pack_discarded;
     logic [53:0] product_a, product_b;
@@ -91,7 +99,7 @@ module fes_sh4_fp_arithmetic (
     logic [55:0] digit_significand;
     logic [56:0] sum;
     logic [3:0] leading, left_count;
-    logic guard_bit, rest, discarded, wide_increment, narrow_increment;
+    logic discarded, wide_increment, narrow_increment;
     logic [53:0] wide_mantissa, wide_rounded, rounded;
     logic [24:0] narrow_mantissa, narrow_rounded;
     logic carry, tiny, overflow_result;
@@ -199,12 +207,44 @@ module fes_sh4_fp_arithmetic (
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
 
-    assign round_sig = aligned_round ? aligned_sig : direct_round ? direct_round_sig : norm_sig;
-    assign guard_bit = result_wide ? round_sig[2] : round_sig[31];
-    assign rest = result_wide ? |round_sig[1:0] : |round_sig[30:0];
-    assign discarded = guard_bit || rest;
-    assign wide_increment = !toward_zero && round_sig[2] && (|round_sig[1:0] || round_sig[3]);
-    assign narrow_increment = !toward_zero && round_sig[31] && (|round_sig[30:0] || round_sig[32]);
+    function automatic round_hint_t rounding_hint(
+        input logic wide_guard, wide_sticky, wide_low,
+        input logic narrow_guard, narrow_sticky, narrow_low
+    );
+        return {wide_guard || wide_sticky, narrow_guard || narrow_sticky,
+                wide_guard && (wide_sticky || wide_low), narrow_guard && (narrow_sticky || narrow_low)};
+    endfunction
+
+    function automatic round_hint_t unshifted_hint(input logic [32:0] sig);
+        return rounding_hint(sig[2], |sig[1:0], sig[3], sig[31], |sig[30:0], sig[32]);
+    endfunction
+
+    // Each ROUND source uses its original producer edge. Compute guard,
+    // sticky and nearest-even intent beside the significand, not behind
+    // the wide source mux. A left shift inserts zeros, so only the input
+    // bits below each shifted cutoff contribute to sticky.
+    function automatic round_hint_t left_shift_hint(input logic [32:0] sig, input logic [3:0] shift);
+        logic [3:0] wide_low;
+        logic [1:0] narrow_top;
+        wide_low = sig[3:0] << shift;
+        narrow_top = 2'(sig >> (6'd31 - {2'b0, shift}));
+        return rounding_hint(wide_low[2], |wide_low[1:0], wide_low[3], narrow_top[0],
+                             |(sig[30:0] & (31'h7fff_ffff >> shift)), narrow_top[1]);
+    endfunction
+
+    for (genvar n = 0; n < 8; n++) begin : align_round_hint
+        // The aligned bit zero includes shifted bit zero and the jam. A
+        // reduction over the original prefix accounts for both at once.
+        assign aligned_hint_options[n] = rounding_hint(
+            small_sig[n+2], |small_sig[n+1:0], small_sig[n+3],
+            small_sig[n+31], |small_sig[n+30:0], small_sig[n+32]);
+    end
+
+    assign round_sig = aligned_round ? aligned_sig[55:3] : direct_round ? direct_round_sig : norm_sig[55:3];
+    assign round_hint = aligned_round ? aligned_hint : direct_round ? direct_hint : normal_hint;
+    assign discarded = result_wide ? round_hint.wide_discarded : round_hint.narrow_discarded;
+    assign wide_increment = !toward_zero && round_hint.wide_nearest;
+    assign narrow_increment = !toward_zero && round_hint.narrow_nearest;
     assign wide_mantissa = {1'b0, round_sig[55:3]};
     assign narrow_mantissa = {1'b0, round_sig[55:32]};
 
@@ -254,21 +294,31 @@ module fes_sh4_fp_arithmetic (
     assign packed_fraction = result_wide ? (carry ? rounded[52:1] : rounded[51:0]) :
                                     {(carry ? rounded[23:1] : rounded[22:0]), 29'b0};
     assign done = state == DONE;
+    assign overflow_sum_sig = {sum[56:2], sum[1] || sum[0]};
+    assign product_or_digit_sig = transfer == TO_SINGLE ? {a_sig, 3'b0} :
+                                  multiply ? product_significand : digit_significand;
 
     // Fine alignment publishes on its original edge. SUM uses that sample
     // directly and a direct ROUND uses it instead of the normalize feedback.
     // The coarse shifter no longer sees either consumer's write mux.
     always_ff @(posedge clk) begin
         aligned_sig <= fine_shifted;
+        aligned_hint <= aligned_hint_options[distance[2:0]];
         aligned_round <= state == ALIGN_FINE;
         // Product, divide and carry-out results go directly to ROUND.
         // They do not update the feedback used by iterative normalization.
         direct_round <= state == DIGIT_RESULT || state == PRODUCT_NORMALIZE || (state == SHIFT_CARRY && sum[56]);
-        if (state == SHIFT_CARRY)
-            direct_round_sig <= {sum[56:2], sum[1] || sum[0]};
-        else if (state == DIGIT_RESULT || state == PRODUCT_NORMALIZE)
-            direct_round_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} :
-                                multiply ? product_significand : digit_significand;
+        if (state == SHIFT_CARRY) begin
+            direct_round_sig <= overflow_sum_sig[55:3];
+            direct_hint <= unshifted_hint(overflow_sum_sig[32:0]);
+        end else if (state == DIGIT_RESULT || state == PRODUCT_NORMALIZE) begin
+            direct_round_sig <= product_or_digit_sig[55:3];
+            direct_hint <= unshifted_hint(product_or_digit_sig[32:0]);
+        end
+        if (state == NORMALIZE)
+            normal_hint <= unshifted_hint(norm_sig[32:0]);
+        else if (state == NORMALIZE_SHIFT)
+            normal_hint <= left_shift_hint(norm_sig[32:0], normalize_shift);
         if (state == ROUND)
             pack_discarded <= discarded;
     end
@@ -657,7 +707,7 @@ module fes_sh4_fp_arithmetic (
                 if (unrounded_exponent <= 0) begin
                     exp_result <= 11'd1;
                     distance <= tiny_shift >= 13'd56 ? 6'd56 : tiny_shift[5:0];
-                    small_sig <= transfer == TO_SINGLE ? {a_sig, 3'b0} : multiply ? product_significand : digit_significand;
+                    small_sig <= product_or_digit_sig;
                     state <= ALIGN_COARSE;
                 end else begin
                     exp_result <= unrounded_exponent >= $signed({2'b0, max_exponent}) ?
