@@ -115,6 +115,19 @@ both phases on every passing DE25 PHY case.
   safe at the first rising clk after assertion").
 - The full tier passes: 72 cases.
 
+The registered producer reproduces A4 on `1ee25ed8`, the commit that merged main
+`02761606` (Pro lease on chip-30x0-ai-dev, `quartus_jobs.py remote`, clean
+checkout of the pushed commit):
+
+- Its BUILD_ID is A4's `dd3dd47f9525216bb33e00cf14e16392`, and its `core.rbf`
+  is byte-identical to A4's (`2a24cef3…`).
+- Timing passes and package timing is admitted. The three failed rules are
+  A4's reviewed set, and none is unreviewed.
+- Its `signoff-timing.json` differs from A4's only in two receipt hashes and
+  the hash of the Design Assistant report (`a4-head/`).
+
+A4 and A5 therefore cover this head's package payload unchanged.
+
 Address order: the wrapper gives the controller `address[26:1]`, so bit 26
 picks the chip and the controller's `{row, bank, column}` order follows (the
 old controller used `{bank, row, column}`). The pin-model bench's address
