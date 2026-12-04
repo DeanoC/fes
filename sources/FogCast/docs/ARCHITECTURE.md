@@ -5282,7 +5282,23 @@ on `Service.Close`), and `SuggestLibraryFolders`, wired to the host-local
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
-(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`).
+(`StartLibraryScan`, `LibraryScanStatus`, `LibrarySuggestions`). In `ui/rooms`,
+optional `rooms.FolderScanServices` powers `library.folders_state`,
+`library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
+the built-in first-run step 3 room `example.setup-folders` (`setupSteps` step 3
+in `ui/tenfoot/setup.go`, between `controllers` and `ready`). The
+`library.save_folders` write is accepted only from that compiled-in example
+pack, identified by loader-set embedded provenance plus its room ID; a disk
+pack cannot gain that provenance from its ID, source string, or empty revision.
+Folder reads remain shared, and Tenfoot Settings › Games folders saves through
+its own host settings path. The allowlisted `"games_folders"` launcher action
+(`ui/rooms/destination.go`,
+`ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
+(`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
+`on_resume()` on close; Settings › Games folders lists per-family rows (`zx81`,
+`spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing, `X`
+removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
+out on paired kit launchers where `client.paired` is true).
 
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
@@ -5320,3 +5336,13 @@ The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute outp
 `POST /api/v1/session/recording` accepts `{"action":"start"}`, `{"action":"status"}`, and `{"action":"stop","capture_id":"…"}`. Use the same session, target, optional target ID, package and generation headers as the session display endpoint. Status can also bind a capture ID. The paired listener requires its existing launcher bearer and matching target ID. Stop may return while the host is still receiving or encoding. Poll status until it reports `complete` with a filename or `failed` with an error.
 
 The host creates a private IPv4 LAN listener, verifies the kit's address and a single-use random ticket, and buffers up to 256 MiB between the socket and a temporary capture file. The reader limits capture to 30 minutes. A successful target receipt and a complete FVC2 stream with PCM, a matching count footer, per-frame CRCs, and exact source cadence are required before the host atomically publishes the lossless MKV. Temporary data lives under the configured directory and is removed after each attempt. An abrupt host process exit can leave a hidden temporary directory.
+
+Use the capture ID to correlate the host's structured `native recording spool`
+log with the reader's `pc386-capture-v1` supervisor profile on the kit. The
+host measures authenticated socket reads, file writes and buffer waits and
+logs the totals, longest intervals and queue peaks at the end of the transfer.
+The reader profile covers source acquisition and transmission, including queue
+pressure and a fixed terminal failure reason. The host can report recognized
+target failures through recording status. The capture ticket stays out of the
+logs. These diagnostics do not change the stream, the recording checks or the
+FPGA HDMI path.

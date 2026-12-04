@@ -463,7 +463,7 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 		a.openLibraryFromRoomLocked(rooms.Action{Kind: rooms.ActionOpenLibrary})
 		return true
 	case rooms.ConfirmLauncherAction:
-		a.runLauncherActionLocked(dest.LauncherAction)
+		a.runLauncherActionForDestinationLocked(dest.LauncherAction, dest.System)
 		return true
 	case rooms.ConfirmLaunchCore:
 		if !a.kitHost {
@@ -492,6 +492,10 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 // The id is checked again here so a destination that skipped the Lua
 // boundary still cannot name an arbitrary command.
 func (a *App) runLauncherActionLocked(id string) {
+	a.runLauncherActionForDestinationLocked(id, "")
+}
+
+func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 	id = strings.TrimSpace(id)
 	if !rooms.LauncherActionAllowed(id) {
 		a.rejectLauncherActionLocked(id)
@@ -504,6 +508,8 @@ func (a *App) runLauncherActionLocked(id string) {
 		a.setupSwapABLocked()
 	case "controllers":
 		a.openRoomControllersLocked()
+	case "games_folders":
+		a.openRoomGamesFoldersLocked(system)
 	case "settings":
 		if a.settingsBlockedLocked() {
 			a.status = "Settings are unavailable during play."

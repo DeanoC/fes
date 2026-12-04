@@ -380,7 +380,7 @@ func (a *App) saveSettingsLibrariesLocked() {
 		}
 	}
 	libraries := cloneLibraryRoots(a.settingsDraftLibraries)
-	a.patchSettingsLocked(hostclient.LibrarySettingsPatch{Libraries: &libraries})
+	a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libraries})
 }
 
 func (a *App) settingsOSKOpenLocked() bool {
@@ -431,6 +431,7 @@ func (a *App) openTargetOSKLocked(index int, kind settingsOSKKind, isAdd bool) {
 
 func (a *App) closeSettingsOSKLocked() {
 	a.settingsOSKKind = settingsOSKNone
+	a.settingsFamilyOSKSystem = ""
 	a.settingsOSKIndex = 0
 	a.settingsOSKIsAdd = false
 	a.settingsOSKField = shared.TextField{}
@@ -478,6 +479,8 @@ func (a *App) submitSettingsOSKLocked() {
 		a.submitDiskShelfNameLocked()
 	case settingsOSKLibraryPath:
 		a.submitLibraryPathOSKLocked()
+	case settingsOSKFamilyFolder:
+		a.submitFamilyFolderOSKLocked()
 	case settingsOSKTargetName:
 		a.submitTargetNameOSKLocked()
 	case settingsOSKTargetAddress:

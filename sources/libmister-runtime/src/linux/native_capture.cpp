@@ -32,6 +32,27 @@ bool PrivateAddress(const std::string& value)
 	return (ip >> 24) == 10 || (ip >> 20) == 0xac1 || (ip >> 16) == 0xc0a8;
 }
 
+// These managed exit codes are emitted by scripts/pc386_native_capture_reader.c.
+// This fixed vocabulary crosses the local runtime and paired agent protocols.
+std::string CaptureReaderError(int exit_status)
+{
+	switch (exit_status) {
+	case 10: return "video_no_publication";
+	case 11: return "video_sequence_gap";
+	case 12: return "video_token_changed";
+	case 13: return "video_crc_mismatch";
+	case 14: return "video_geometry";
+	case 15: return "video_clock";
+	case 16: return "audio_ring";
+	case 20: return "video_queue_overflow";
+	case 21: return "audio_queue_overflow";
+	case 30: return "transport_send";
+	case 31: return "transport_timeout";
+	case 32: return "transport_connect";
+	default: return "capture reader exited " + std::to_string(exit_status);
+	}
+}
+
 std::string InstalledReader()
 {
 	char path[PATH_MAX];
@@ -121,7 +142,7 @@ void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request)
 	const char* const arguments[] = { reader.c_str(), "--persistent-video", "cached", "--seconds", "1800",
 		"--source-rate", "--audio", "--profile", "--split-cpus", "1", "0", "--video-size", "320", "400",
 		"--queue-frames", "64", "--capture-rt", "--strict", "--tcp-output", request.address.c_str(),
-		port.c_str(), "--tcp-ticket", request.ticket.c_str(), nullptr };
+		port.c_str(), "--tcp-ticket", request.ticket.c_str(), "--capture-id", request.id.c_str(), nullptr };
 	const auto parent = getpid();
 	const long maxfd = sysconf(_SC_OPEN_MAX);
 	sigset_t blocked;
@@ -169,7 +190,7 @@ void NativeCaptureWorker::Run(std::string reader, NativeCaptureRequest request)
 	result_.state = success ? "complete" : "failed";
 	if (!success) {
 		if (cancelled_) result_.error = "capture aborted";
-		else if (reaped == child && WIFEXITED(status)) result_.error = "capture reader exited " + std::to_string(WEXITSTATUS(status));
+		else if (reaped == child && WIFEXITED(status)) result_.error = CaptureReaderError(WEXITSTATUS(status));
 		else result_.error = "capture reader terminated unexpectedly";
 	}
 	changed_.notify_all();

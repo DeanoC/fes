@@ -25,6 +25,9 @@ a free slot.
         FES_QUARTUS_NEEDS_VENDOR=de25, or with QUARTUS_NEEDS_VENDOR = "de25"
         in the producer file the command names. Hash-sealed entrypoints are
         listed in the central registry below. The command path is not guessed.
+        The current run stays intact
+        until returned to its caller; later automatic pruning preserves
+        `package/`, final bitstreams, logs and reports while slimming it.
 
 `run` holds the slot until every process of the job has exited, including any
 left in the background, prints a heartbeat every minute (also written to
@@ -53,6 +56,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -87,6 +91,12 @@ DE25_VENDOR_LOCKS = (
 # An unreachable host is not recorded: the wake path may still reach it.
 _VENDOR_BLOCK: dict[str, str] = {}
 PROJECTS = "/data/projects/fes-quartus"
+RUNS_ROOT = Path(PROJECTS) / "runs"
+PRUNE_KEEP_LAST = 10
+PRUNE_MAX_AGE_SECONDS = 24 * 60 * 60
+PRUNE_ENV = "FES_QUARTUS_AUTO_PRUNE"
+PRUNE_KEEP_LAST_ENV = "FES_QUARTUS_PRUNE_KEEP_LAST"
+PRUNE_MAX_AGE_ENV = "FES_QUARTUS_PRUNE_MAX_AGE"
 SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30")
 
 # Run on the probed host, with the slot paths as arguments: which are held and
@@ -177,7 +187,7 @@ def probe(host: str, edition: str, timeout: float = 60) -> dict:
     slots = list(quartus_tools.lease_pool(edition, host))
     peaks = {}
     for name in ("lite", "pro"):
-        peak_kib = quartus_tools.PEAK_RSS_GIB[name] * 1024 * 1024
+        peak_kib = quartus_tools.peak_rss_gib(name, host) * 1024 * 1024
         for path in quartus_tools.lease_pool(name, host):
             peaks[path] = max(peaks.get(path, 0), peak_kib)
     config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS}, separators=(",", ":"))
@@ -216,7 +226,7 @@ def not_ready_reason(p: dict, edition: str) -> str | None:
             " (held by " + ", ".join(f"pid {pid}" + (f" `{name}`" if name else "") for pid, name in holders) + ")"
             if holders else ""))
     gib = 1024 ** 2
-    need = quartus_tools.PEAK_RSS_GIB[quartus_tools.edition_class(edition)] * gib
+    need = quartus_tools.peak_rss_gib(edition, p["host"]) * gib
     if _admissible_kib(p) < need:
         reasons.append(f"not enough unreserved memory: {_admissible_kib(p) // gib} GiB unreserved "
                        f"({p['available_kib'] // gib} GiB available, {p.get('reserved_kib', 0) // gib} GiB "
@@ -697,14 +707,12 @@ def _start_time(pid: int) -> str:
         return ""
 
 
-def outstanding_kib(own_slot: str) -> int:
-    """Memory the other running Quartus jobs on this host may still grow into:
-    for each other held slot, its edition's peak less what its holder's
-    process tree already uses."""
+def _running_job_peaks_kib(own_slot: str) -> dict[int, int]:
+    """Peak memory committed by each other running Quartus job, in KiB."""
     peaks: dict[str, int] = {}
     for name in ("lite", "pro"):
         for path in quartus_tools.lease_pool(name):
-            peaks[path] = max(peaks.get(path, 0), quartus_tools.PEAK_RSS_GIB[name] * 1024 * 1024)
+            peaks[path] = max(peaks.get(path, 0), quartus_tools.peak_rss_gib(name) * 1024 * 1024)
     waiting = set()
     try:
         names = os.listdir(ADMISSION_WAITERS)
@@ -738,17 +746,31 @@ def outstanding_kib(own_slot: str) -> int:
             if ancestor in held:
                 top = ancestor
         groups[top] = groups.get(top, 0) + peak
-    return sum(max(0, peak - _tree_rss_kib(top)) for top, peak in groups.items())
+    return groups
+
+
+def _outstanding_from_peaks_kib(job_peaks: dict[int, int]) -> int:
+    """Memory the running jobs may still grow into, in KiB."""
+    return sum(max(0, peak - _tree_rss_kib(pid)) for pid, peak in job_peaks.items())
+
+
+def outstanding_kib(own_slot: str) -> int:
+    """Memory the other running Quartus jobs on this host may still grow into."""
+    return _outstanding_from_peaks_kib(_running_job_peaks_kib(own_slot))
 
 
 def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
-    """Wait, holding the slot, until this host has the memory for one more
-    job beyond what the other running jobs may still grow into. Checks are
-    serialised by a host-wide lock, so two callers cannot both pass on the
-    same free memory: the second sees the first as a holder still to grow.
-    False when deadline (time.monotonic) passes first: the wait for memory
-    counts against the job's time cap, since it holds a slot."""
-    need = quartus_tools.PEAK_RSS_GIB[quartus_tools.edition_class(edition)] * 1024 * 1024
+    """Wait for memory reserve and pool capacity before starting a job.
+
+    The host-wide lock serialises the check, so a new holder is included in
+    the next caller's committed peaks and outstanding growth. False when the
+    deadline passes first; the wait counts against the job's time cap."""
+    pool = quartus_tools.resolve_pool()
+    edition = quartus_tools.edition_class(edition)
+    gib_kib = 1024 * 1024
+    need = pool.peaks[edition] * gib_kib
+    reserve = (pool.reserve_gib or 0) * gib_kib
+    pool_cap = None if pool.ram_gib is None else (pool.ram_gib - (pool.reserve_gib or 0)) * gib_kib
     marker = Path(ADMISSION_WAITERS, str(os.getpid()))
     try:
         while True:
@@ -757,17 +779,27 @@ def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
                 # The cap first: a job is never started after it has expired.
                 if time.monotonic() >= deadline:
                     return False
-                available, reserved = _mem_available_kib(), outstanding_kib(slot)
-                if available - reserved >= need:
+                available = _mem_available_kib()
+                job_peaks = _running_job_peaks_kib(slot)
+                reserved = _outstanding_from_peaks_kib(job_peaks)
+                committed = sum(job_peaks.values())
+                memory_ready = available - reserved - need >= reserve
+                committed_after = committed + need
+                pool_ready = pool_cap is None or committed_after <= pool_cap
+                if memory_ready and pool_ready:
                     # Admitted: from here on others reserve this job's peak.
                     marker.unlink(missing_ok=True)
                     return True
                 # Waiting, under the lock: no other admission counts this one.
                 marker.parent.mkdir(mode=0o1777, exist_ok=True)
                 marker.write_text(_start_time(os.getpid()))
-            print(f"quartus_jobs: waiting for memory: {available / 1024 ** 2:.1f} GiB available, "
-              f"{reserved / 1024 ** 2:.1f} GiB reserved by running jobs, {need / 1024 ** 2:g} GiB needed",
-              file=sys.stderr, flush=True)
+            message = (f"quartus_jobs: waiting for memory: {available / gib_kib:.1f} GiB available, "
+                       f"{reserved / gib_kib:.1f} GiB reserved by running jobs, "
+                       f"{reserve / gib_kib:g} GiB host reserve, {need / gib_kib:g} GiB needed")
+            if not pool_ready and pool_cap is not None:
+                message += (f", committed peaks would be {committed_after / gib_kib:g} GiB, "
+                            f"above the {pool_cap / gib_kib:g} GiB pool cap")
+            print(message, file=sys.stderr, flush=True)
             time.sleep(max(0.0, min(ADMISSION_RETRY_SECONDS, deadline - time.monotonic())))
     finally:
         marker.unlink(missing_ok=True)
@@ -787,6 +819,320 @@ def notify(summary: dict) -> None:
             subprocess.run(["sh", "-c", hook], input=text, text=True, timeout=60, check=False)
         except (OSError, subprocess.SubprocessError) as error:
             print(f"quartus_jobs: notify hook failed: {error}", file=sys.stderr, flush=True)
+
+
+_FINAL_BITSTREAM_SUFFIXES = {".rbf", ".sof", ".pof", ".jic", ".svf"}
+_PRESERVED_SUFFIXES = _FINAL_BITSTREAM_SUFFIXES | {".log", ".rpt", ".summary"}
+
+
+def _pid_is_live(pid: int, start: str) -> bool | None:
+    """True for the recorded process, False when it is gone/reused, None if unknown."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return None
+    current = _start_time(pid)
+    if not current:
+        return None
+    return current == start
+
+
+def _run_pid_state(run_dir: Path, pid_check=_pid_is_live) -> str:
+    """Return live, idle, or unknown. A missing/malformed record fails closed."""
+    try:
+        record = (run_dir / "run.pid").read_text(encoding="ascii").strip()
+    except OSError:
+        return "unknown"
+    if record == "finished":
+        return "idle"
+    parts = record.split()
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return "unknown"
+    live = pid_check(int(parts[0]), parts[1])
+    return "unknown" if live is None else "live" if live else "idle"
+
+
+def _leases_clear() -> bool:
+    """Probe every configured slot without waiting; errors fail closed."""
+    paths = sorted(set(quartus_tools.lease_pool("pro") + quartus_tools.lease_pool("lite")))
+    descriptors: list[int] = []
+    try:
+        for path in paths:
+            try:
+                fd = os.open(path, os.O_RDONLY)
+            except FileNotFoundError:
+                # Lease takers create their own lock files. A read-only probe
+                # must not create one just to discover that it is absent.
+                continue
+            descriptors.append(fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+        return True
+    finally:
+        for fd in descriptors:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
+def _safe_run_dirs(runs_root: Path) -> tuple[Path, list[Path]]:
+    root = runs_root.expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError(f"runs root is not a directory: {root}")
+    dirs: list[Path] = []
+    for candidate in root.iterdir():
+        try:
+            candidate.lstat()
+        except OSError:
+            continue
+        # A run must be a real direct child. Never traverse a run-root symlink.
+        if candidate.is_symlink() or not candidate.is_dir():
+            continue
+        resolved = candidate.resolve(strict=True)
+        if resolved.parent != root:
+            raise ValueError(f"refusing run path outside runs root: {candidate}")
+        dirs.append(candidate)
+    return root, dirs
+
+
+def _make_writable(path: Path) -> None:
+    try:
+        mode = path.lstat().st_mode
+        if not path.is_symlink():
+            path.chmod(mode | 0o200)
+    except FileNotFoundError:
+        pass
+
+
+def _mkdir_beneath(root: Path, directory: Path) -> None:
+    """Create a directory path without traversing any existing symlink."""
+    relative = directory.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            current.unlink()
+        if current.exists():
+            if not current.is_dir():
+                current.unlink()
+                current.mkdir()
+        else:
+            current.mkdir()
+
+
+def _slim_run(run_dir: Path) -> int:
+    """Remove intermediates while retaining package outputs and useful evidence."""
+    removed = 0
+    package_tree = run_dir / "package"
+    source_tree = run_dir / "src"
+    if not source_tree.is_symlink() and source_tree.is_dir():
+        # A remote run's src/ is a full worktree. Preserve useful outputs under
+        # artifacts/src/ before dropping that checkout wholesale.
+        for current, dirs, files in os.walk(source_tree, followlinks=False):
+            here = Path(current)
+            for name in list(dirs):
+                link = here / name
+                if link.is_symlink():
+                    link.unlink(missing_ok=True)
+                    dirs.remove(name)
+                    removed += 1
+            for name in files:
+                original = here / name
+                if original.is_symlink() or original.suffix.lower() not in _PRESERVED_SUFFIXES:
+                    continue
+                relative = original.relative_to(source_tree)
+                destination = run_dir / "artifacts" / "src" / relative
+                _mkdir_beneath(run_dir, destination.parent)
+                if destination.is_symlink():
+                    destination.unlink()
+                shutil.move(str(original), str(destination))
+        shutil.rmtree(source_tree, onerror=lambda fn, path, _exc: (os.chmod(path, 0o700), fn(path)))
+        removed += 1
+    for current, dirs, files in os.walk(run_dir, topdown=False, followlinks=False):
+        here = Path(current)
+        for name in files:
+            path = here / name
+            if path == package_tree or package_tree in path.parents:
+                continue
+            if path == run_dir / "result.json" or path.suffix.lower() in _PRESERVED_SUFFIXES:
+                continue
+            # A symlink is unlinked as a link and is never followed.
+            try:
+                _make_writable(path)
+                path.unlink()
+                removed += 1
+            except FileNotFoundError:
+                pass
+        for name in dirs:
+            path = here / name
+            if path == package_tree or package_tree in path.parents:
+                continue
+            if path.is_symlink():
+                path.unlink(missing_ok=True)
+                removed += 1
+                continue
+            try:
+                path.rmdir()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def _remove_run(run_dir: Path, runs_root: Path) -> None:
+    resolved = run_dir.resolve(strict=True)
+    if resolved.parent != runs_root or run_dir.is_symlink():
+        raise ValueError(f"refusing path outside runs root: {run_dir}")
+    for current, dirs, files in os.walk(run_dir, topdown=True, followlinks=False):
+        here = Path(current)
+        for name in files:
+            _make_writable(here / name)
+        for name in dirs:
+            child = here / name
+            if child.is_symlink():
+                continue
+            _make_writable(child)
+    _make_writable(run_dir)
+    shutil.rmtree(run_dir)
+
+
+def prune_runs(runs_root: Path = RUNS_ROOT, *, keep_last: int = PRUNE_KEEP_LAST,
+               max_age: float | None = PRUNE_MAX_AGE_SECONDS, dry_run: bool = False,
+               slim: bool = False, now: float | None = None, lease_check=_leases_clear,
+               pid_check=_pid_is_live, protect_run: Path | None = None) -> dict:
+    """Prune completed run directories. Retention keeps the newest N OR recent runs."""
+    if keep_last < 0 or (max_age is not None and max_age < 0):
+        raise ValueError("retention thresholds must be non-negative")
+    root, dirs = _safe_run_dirs(Path(runs_root))
+    protected_run = (Path(os.path.abspath(Path(protect_run).expanduser()))
+                     if protect_run is not None else None)
+    completed: list[tuple[Path, float]] = []
+    skipped: list[dict] = []
+    for run_dir in dirs:
+        result = run_dir / "result.json"
+        try:
+            result_mode = result.lstat().st_mode
+        except OSError:
+            result_mode = 0
+        if not stat.S_ISREG(result_mode):
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "missing result.json"})
+            continue
+        try:
+            stamp = result.stat().st_mtime
+        except OSError as error:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": f"result stat failed: {error}"})
+            continue
+        completed.append((run_dir, stamp))
+    completed.sort(key=lambda item: (item[1], item[0].name), reverse=True)
+    now = time.time() if now is None else now
+    newest = {path for path, _ in completed[:keep_last]} if keep_last else set()
+    kept, deleted, slimmed = [], [], []
+    lease_state: bool | None = None
+    for run_dir, stamp in completed:
+        if run_dir == protected_run:
+            kept.append(str(run_dir))
+            skipped.append({"path": str(run_dir), "action": "skip",
+                            "reason": "current run not yet returned to caller"})
+            continue
+        recent = max_age is not None and now - stamp <= max_age
+        should_keep = run_dir in newest or recent
+        pid_state = _run_pid_state(run_dir, pid_check)
+        if pid_state != "idle":
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": f"run pid {pid_state}"})
+            continue
+        if lease_state is None:
+            try:
+                lease_state = bool(lease_check())
+            except Exception as error:
+                lease_state = False
+                skipped.append({"path": str(run_dir), "action": "skip", "reason": f"lease state unknown: {error}"})
+                continue
+        if not lease_state:
+            skipped.append({"path": str(run_dir), "action": "skip", "reason": "Quartus lease held or unknown"})
+            continue
+        if should_keep:
+            kept.append(str(run_dir))
+            if slim:
+                if dry_run:
+                    slimmed.append({"path": str(run_dir), "action": "would-slim"})
+                else:
+                    count = _slim_run(run_dir)
+                    slimmed.append({"path": str(run_dir), "action": "slim", "removed": count})
+        elif dry_run:
+            deleted.append({"path": str(run_dir), "action": "would-delete"})
+        else:
+            _remove_run(run_dir, root)
+            deleted.append({"path": str(run_dir), "action": "delete"})
+    return {"runs_root": str(root), "keep_last": keep_last, "max_age_seconds": max_age,
+            "dry_run": dry_run, "kept": kept, "deleted": deleted, "slimmed": slimmed, "skipped": skipped}
+
+
+def _prune_settings() -> tuple[bool, int, float | None]:
+    enabled = os.environ.get(PRUNE_ENV, "").strip().lower() not in {"0", "false", "no", "off"}
+    keep_last, max_age = PRUNE_KEEP_LAST, PRUNE_MAX_AGE_SECONDS
+    # Existing host pool TOML can add a [runs] section without changing pool semantics.
+    for candidate in quartus_tools.pool_file_candidates():
+        if candidate.is_file():
+            data = tomllib.loads(candidate.read_text(encoding="utf-8"))
+            options = data.get("runs", {})
+            if not isinstance(options, dict):
+                raise ValueError(f"{candidate} [runs] must be a table")
+            keep_last = options.get("keep_last", keep_last)
+            age_hours = options.get("max_age_hours", max_age / 3600 if max_age is not None else None)
+            if isinstance(keep_last, bool) or not isinstance(keep_last, int) or keep_last < 0:
+                raise ValueError(f"{candidate} runs.keep_last must be a non-negative integer")
+            if age_hours is not None and (isinstance(age_hours, bool) or not isinstance(age_hours, (int, float))
+                                          or age_hours < 0):
+                raise ValueError(f"{candidate} runs.max_age_hours must be non-negative")
+            max_age = None if age_hours is None else float(age_hours) * 3600
+            enabled = options.get("auto_prune", enabled)
+            break
+    if PRUNE_KEEP_LAST_ENV in os.environ:
+        keep_last = int(os.environ[PRUNE_KEEP_LAST_ENV])
+    if PRUNE_MAX_AGE_ENV in os.environ:
+        max_age = parse_age(os.environ[PRUNE_MAX_AGE_ENV])
+    if PRUNE_ENV in os.environ:
+        enabled = os.environ[PRUNE_ENV].strip().lower() in {"1", "true", "yes", "on"}
+    return bool(enabled), keep_last, max_age
+
+
+def parse_age(value: str) -> float | None:
+    text = value.strip().lower()
+    if text in {"none", "off", "disabled"}:
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", text)
+    if not match:
+        raise ValueError(f"invalid max age {value!r}; use a number with s, m, h, or d")
+    amount = float(match.group(1))
+    return amount * {"": 3600, "s": 1, "m": 60, "h": 3600, "d": 86400}[match.group(2)]
+
+
+def auto_prune_best_effort() -> None:
+    """Automatic cleanup is advisory: never change the job's exit status."""
+    try:
+        enabled, keep_last, max_age = _prune_settings()
+        if not enabled:
+            return
+        # This wrapper has finished the build and reaped every child. Mark the
+        # run complete before pruning so its own still-live CLI PID is harmless.
+        run_dir = os.environ.get("FES_QUARTUS_RUN_DIR")
+        if run_dir:
+            _best_effort_write(Path(run_dir, "run.pid"), "finished\n")
+        runs_root = Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT))
+        # remote() has not returned its run directory to the caller yet. Leave
+        # it intact now; a later automatic pass can slim it after handoff.
+        result = prune_runs(runs_root, keep_last=keep_last, max_age=max_age, slim=True,
+                            protect_run=Path(run_dir) if run_dir else None)
+        print(f"quartus_jobs: automatic prune: {len(result['deleted'])} removed, "
+              f"{len(result['slimmed'])} kept run(s) slimmed", file=sys.stderr, flush=True)
+    except Exception as error:
+        print(f"quartus_jobs: automatic prune failed (job result unchanged): {error}",
+              file=sys.stderr, flush=True)
 
 
 def run(edition: str, label: str, command: list[str], sample_seconds: float = 5.0,
@@ -899,7 +1245,8 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         peak, code, capped, killed_at = 0, None, False, None
         beat = time.monotonic()
         try:
-            process = subprocess.Popen(command, start_new_session=True,
+            lease_fd = quartus_tools.quartus_lease_fd(edition)
+            process = subprocess.Popen(command, start_new_session=True, pass_fds=(lease_fd,),
                                        env=dict(os.environ, **{JOB_TOKEN: token}))
             if pending_signal:
                 _signal_all([process.pid], pending_signal[0])
@@ -1041,6 +1388,8 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
         *([f"export FES_DE25_VENDOR_ARCHIVE={q(DE25_VENDOR_DIR + '/' + load_de25_vendor_archive()[0])}"]
           if host in BURST_HOSTS and resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME else []),
         f"export FES_QUARTUS_RUN_DIR={q(run_dir)}",
+        *[f"export {name}={q(os.environ[name])}" for name in
+          (PRUNE_ENV, PRUNE_KEEP_LAST_ENV, PRUNE_MAX_AGE_ENV) if name in os.environ],
         f"printf '%s\\n' {q(json.dumps(job))} > {q(run_dir)}/job.json",
         f"exec python3 scripts/quartus_jobs.py run --edition {q(edition)} --label {q(tag)} "
         f"--cap-minutes {cap_minutes:g} "
@@ -1296,6 +1645,15 @@ def main(argv: list[str] | None = None) -> int:
                      help="require this vendor archive on a burst host "
                           "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
                           "QUARTUS_NEEDS_VENDOR = \"de25\", sealed entrypoints are registered)")
+    sub = commands.add_parser("prune", help="prune or slim completed Quartus run directories")
+    sub.add_argument("--runs-root", type=Path, default=Path(os.environ.get("FES_QUARTUS_RUNS_ROOT", RUNS_ROOT)))
+    sub.add_argument("--keep-last", type=int, default=PRUNE_KEEP_LAST,
+                     help="keep this many newest completed runs (default %(default)s)")
+    sub.add_argument("--max-age", type=parse_age, default=PRUNE_MAX_AGE_SECONDS,
+                     help="also keep runs newer than this age, e.g. 24h or 2d; use off to disable")
+    sub.add_argument("--dry-run", action="store_true", help="report actions without changing files")
+    sub.add_argument("--slim", action="store_true", help="remove intermediates from retained completed runs")
+    sub.add_argument("--json", action="store_true", help="print a JSON action report")
     for name in ("run", "remote"):
         sub = commands.add_parser(name)
         sub.add_argument("--edition", choices=editions, required=True)
@@ -1330,8 +1688,21 @@ def main(argv: list[str] | None = None) -> int:
               else host + ("" if ready else " (no host ready: a remote job would wait)"))
         return 0
     if args.action == "run":
-        return run(args.edition, args.label, command, cap_seconds=args.cap_minutes * 60,
+        code = run(args.edition, args.label, command, cap_seconds=args.cap_minutes * 60,
                    deadline_epoch=args.deadline_epoch)
+        auto_prune_best_effort()
+        return code
+    if args.action == "prune":
+        result = prune_runs(args.runs_root, keep_last=args.keep_last, max_age=args.max_age,
+                            dry_run=args.dry_run, slim=args.slim)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(f"quartus_jobs: {len(result['deleted'])} removed, {len(result['kept'])} retained, "
+                  f"{len(result['slimmed'])} slimmed, {len(result['skipped'])} skipped")
+            for entry in result["skipped"]:
+                print(f"quartus_jobs: skipped {entry['path']}: {entry['reason']}")
+        return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
                   allow_burst=not args.no_burst, needs_vendor=getattr(args, "needs_vendor", None))
 

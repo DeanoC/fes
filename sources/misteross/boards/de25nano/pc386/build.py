@@ -77,8 +77,7 @@ ASSIGNMENTS = tuple(("SYNCHRONIZER_IDENTIFICATION", "FORCED_IF_ASYNCHRONOUS", "s
 # the parent is this file with only that interconnect's module name changed.
 LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "pc386-clocks.sdc", "fes_de25_pc386_standard.v",
                "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v", "fes_de25_hps_window_control.v",
-               "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v", "generated/fes_de25_hps_window.vh",
-               "pc386_dma2_registers.sv")
+               "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v", "generated/fes_de25_hps_window.vh")
 REVIEW_FILES = ("retimed_tension.py", "retimed_tension.tcl", "retimed_structure.tcl")
 SHARED_FILES = ("fes_computer_mailbox.v",)
 
@@ -274,7 +273,7 @@ def machine_netlist(sources, derived_files, model=None, cpu=None):
         for name, data in derived_files.items():
             (work / name).write_bytes(data)
             swap["cores/fes-pc386/rtl/" + name] = str(work / name)
-        # A derived file that is not a DE10 source (pc386_dma2_registers.sv) is added to them.
+        # A derived file that is not a DE10 source (the 486DX's read cache) is added to them.
         added = tuple(str(work / name) for name in derived_files
                       if "cores/fes-pc386/rtl/" + name not in sealer.MACHINE_SOURCES)
         if cpu is not None:
@@ -309,9 +308,7 @@ def elaboration(sources, model=None):
     derived = {}
     machine, derived["pc386_machine.sv"] = derive.retarget_machine(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_machine.sv"])
     system, derived["pc386_system.sv"] = derive.retarget_system(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_system.sv"])
-    at_core, derived["pc386_at_core.sv"] = derive.retarget_at_core(sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_at_core.sv"])
-    files = {"pc386_machine.sv": machine, "pc386_system.sv": system, "pc386_at_core.sv": at_core,
-             "pc386_dma2_registers.sv": sources[BOARD + "pc386/pc386_dma2_registers.sv"]}
+    files = {"pc386_machine.sv": machine, "pc386_system.sv": system}
     cpu = None
     if model == DX_MODEL:
         i486dx = board.module(sources, BOARD + "pc386/i486dx/derive.py", "pc386_selected_i486dx")

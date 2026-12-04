@@ -83,7 +83,11 @@ func (a *agent) finishReconnect(ctx context.Context, result reconnectResult) {
 			a.releaseStaleBondRemoval(result.dev.Path)
 			a.logf("remove-stale-bond:"+result.dev.Path, "bluetooth: remove stale bond %s: %v", result.dev.Path, err)
 		} else {
+			a.invalidateDevice(result.dev.Path)
+			delete(a.devices, result.dev.Path)
+			delete(a.pairDisconnected, result.dev.Path)
 			a.attempts.AllowPairAfterBondRemoval(result.dev.Path)
+			a.publishSnapshot()
 		}
 		return
 	}
@@ -117,13 +121,15 @@ func (a *agent) handlePairResult(ctx context.Context, result pairResult) error {
 	if err := a.handleSignals(ctx); err != nil {
 		return err
 	}
-	a.finishPair(result)
+	a.finishPair(ctx, result)
 	return nil
 }
 
-func (a *agent) finishPair(result pairResult) {
+func (a *agent) finishPair(ctx context.Context, result pairResult) {
 	a.pairs--
 	delete(a.activePairAdapters, path.Dir(result.dev.Path))
+	disconnected := a.pairDisconnected[result.dev.Path]
+	delete(a.pairDisconnected, result.dev.Path)
 	if result.owner != a.bluezOwner || result.generation != a.deviceGeneration[result.dev.Path] {
 		a.attempts.Finish(result.dev.Path, false, time.Now())
 		return
@@ -135,6 +141,7 @@ func (a *agent) finishPair(result pairResult) {
 		a.logf("pair:"+result.dev.Path, "bluetooth: pair %s: %v", result.dev.Path, result.pairErr)
 		return
 	}
+	a.attempts.ForgetConnect(result.dev.Path)
 	a.resetStaleBondRemoval(result.dev.Path)
 	dev := result.dev
 	if existing, ok := a.devices[result.dev.Path]; ok {
@@ -148,11 +155,19 @@ func (a *agent) finishPair(result pairResult) {
 		a.devices[dev.Path] = dev
 		a.publishSnapshot()
 		a.logf("connect:"+dev.Path, "bluetooth: connect %s: %v", dev.Path, result.connectErr)
+		if disconnected && !dev.Connected {
+			a.act(ctx, dev)
+		}
 		return
 	}
-	dev.Connected = true
+	if !disconnected {
+		dev.Connected = true
+	}
 	a.devices[dev.Path] = dev
 	a.publishSnapshot()
+	if !dev.Connected {
+		a.act(ctx, dev)
+	}
 }
 
 func (a *agent) applyPairOutcome(result pairResult) {
