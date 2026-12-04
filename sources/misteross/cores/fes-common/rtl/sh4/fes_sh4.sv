@@ -54,6 +54,7 @@ module fes_sh4 #(
 
     localparam int STAGE_COUNT = int'(STOP) + 1;
     localparam int STAGE_CAPTURE_BIT = ONE_HOT_STAGE ? STAGE_COUNT : 0;
+    localparam int STAGE_DATA_WAIT_BIT = ONE_HOT_STAGE ? int'(DATA_WAIT) : 0;
     typedef logic [(ONE_HOT_STAGE ? STAGE_COUNT + 1 : $bits(stage_t))-1:0] stage_bits_t;
     stage_bits_t stage;
 
@@ -205,6 +206,7 @@ module fes_sh4 #(
     logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
     logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response;
+    logic data_request_accepted, data_reply_valid;
     logic [31:0] data_read_word, data_bus_addr, data_bus_wdata;
     logic [3:0] data_bus_wstrb;
 
@@ -1680,6 +1682,10 @@ module fes_sh4 #(
         endcase
     end
 
+    assign data_request_accepted = ic_array ? ic_array_ready : data_ready;
+    assign data_reply_valid = data_wait_ubc ? ubc_rvalid :
+                              data_wait_ic_array ? ic_array_complete : data_complete;
+
     // Exception acceptance publishes the candidate event immediately. Keep
     // the authorization on one bit and retain the payload on the next edge.
     assign expevt = expevt_pending ? captured_expevt : retained_expevt;
@@ -2057,20 +2063,20 @@ module fes_sh4 #(
                     sq_word_index <= sq_word_index + 3'd1;
                     stage <= sq_word_index == 3'd7 ? stage_code(COMMIT) : stage_code(SQ_WORD);
                 end
-                in_stage(stage, DATA_REQ): if (ic_array ? ic_array_ready : data_ready)
+                in_stage(stage, DATA_REQ): if (data_request_accepted)
                     stage <= stage_code(DATA_WAIT);
-                in_stage(stage, DATA_WAIT): if (data_wait_ubc) begin
-                    if (ubc_rvalid) begin
+                in_stage(stage, DATA_WAIT): if (data_reply_valid) begin
+                    if (data_wait_ubc) begin
                         wb_gpr <= op == LOAD && load_gpr;
                         stage <= stage_code(COMMIT);
+                    end else begin
+                        if (op == LOAD || op == MAC || (byte_access && data_wstrb == 0))
+                            wb_gpr <= op == LOAD && load_gpr;
+                        mac_addr_capture <= op == MAC && !mac_second && !(fp_mem && fp_pair && !fp_second);
+                        stage <= fp_mem && fp_pair && !fp_second ? stage_code(FP_SECOND) :
+                                 op == MAC ? stage_code(MAC_READ) :
+                                 byte_access && data_wstrb == 0 ? stage_code(BYTE_MODIFY) : access_commit_stage;
                     end
-                end else if (data_wait_ic_array ? ic_array_complete : data_complete) begin
-                    if (op == LOAD || op == MAC || (byte_access && data_wstrb == 0)) begin
-                        wb_gpr <= op == LOAD && load_gpr;
-                    end
-                    mac_addr_capture <= op == MAC && !mac_second && !(fp_mem && fp_pair && !fp_second);
-                    stage <= fp_mem && fp_pair && !fp_second ? stage_code(FP_SECOND) :
-                             op == MAC ? stage_code(MAC_READ) : byte_access && data_wstrb == 0 ? stage_code(BYTE_MODIFY) : access_commit_stage;
                 end
                 in_stage(stage, BYTE_MODIFY): begin
                     if (op == TAS || !byte_writes)
@@ -2084,5 +2090,15 @@ module fes_sh4 #(
                 default: stage <= stage_code(STOP);
             endcase
         end
+
+        // DATA_WAIT only receives normal cache/UBC requests or holds for
+        // their reply. No synchronous exception or interrupt is accepted
+        // in those three stages. Keep the one-hot selector local while
+        // retaining the reset and UBC trap priority.
+        if (ONE_HOT_STAGE)
+            stage[STAGE_DATA_WAIT_BIT] <= !core_reset && !ubc_trap &&
+                ((in_stage(stage, DATA_REQ) && data_request_accepted) ||
+                 (in_stage(stage, UBC_REG) && !is_store) ||
+                 (in_stage(stage, DATA_WAIT) && !data_reply_valid));
     end
 endmodule
