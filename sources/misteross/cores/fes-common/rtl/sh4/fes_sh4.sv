@@ -257,7 +257,8 @@ module fes_sh4 #(
     endfunction
 
     assign supervisor = sr[30];
-    assign dec_control_write = !fp_format_error && dec_control_transfer && (decoded inside {LDC, LOAD});
+    // Only integer control-transfer opcodes reach this write intent.
+    assign dec_control_write = dec_control_transfer && (decoded inside {LDC, LOAD});
     // Number and opposite-bank intent are static instruction fields.
     // The physical bank itself is selected after any older instruction
     // has retired, at the existing DECODE edge.
@@ -1649,7 +1650,7 @@ module fes_sh4 #(
             control_reg <= dec_control_reg;
             control_transfer <= dec_control_transfer;
             control_write <= dec_control_write;
-            control_from_register <= decoded == LDC && !fp_format_error;
+            control_from_register <= decoded == LDC;
             pc_relative <= dec_pc_relative;
             // Decode physical write routes on the operand-read edge.
             // Neither bank nor instruction changes before this COMMIT.
