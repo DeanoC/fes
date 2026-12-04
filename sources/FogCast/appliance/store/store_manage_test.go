@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -300,5 +299,4 @@ func TestKeepAndDeleteFailClosedAndValidateInputs(t *testing.T) {
 	if err := s.DeleteImageContext(context.Background(), unused.ImageSHA256); err == nil {
 		t.Fatal("delete succeeded when kept.json was unreadable")
 	}
-	_ = fmt.Sprintf("done")
 }
