@@ -144,7 +144,7 @@ module fes_sh4 #(
     logic fetched_a_from_gbr, a_from_gbr;
     logic [23:0] gpr_dst_select, gpr_base_select;
     logic dst_other_bank;
-    op_t decoded, fetched_fp_op, fp_decoded, op;
+    op_t decoded, fp_opcode_tail, fp_decoded, op;
     size_t dec_size, size;
     logic dec_pre, dec_post, dec_pc_relative, pre, post, pc_relative;
     logic [31:0] dec_b, dec_offset, a, b, offset;
@@ -838,22 +838,24 @@ module fes_sh4 #(
             3: byte_result = wb_value[7:0] | ir[7:0];
         endcase
     end
-    // Capture the opcode class with the instruction so the FPR read path
-    // only combines that class with the current FPSCR format bits.
-    always_comb begin
-        casez (fetch_instruction)
-            16'hf??6, 16'hf??8, 16'hf??9: fetched_fp_op = LOAD;
-            16'hf??7, 16'hf??a, 16'hf??b: fetched_fp_op = STORE;
-            16'hf??0, 16'hf??1, 16'hf??2, 16'hf??3, 16'hf??4, 16'hf??5, 16'hf??e,
-            16'hf?2d, 16'hf?3d, 16'hf?6d, 16'hf?7d, 16'hf?ad, 16'hf?bd: fetched_fp_op = FLOAT_ARITH;
-            16'hf0fd, 16'hf2fd, 16'hf4fd, 16'hf6fd,
-            16'hf8fd, 16'hfafd, 16'hfcfd, 16'hfefd: fetched_fp_op = FLOAT_TRIG;
-            16'hf?ed, 16'hf1fd, 16'hf5fd, 16'hf9fd, 16'hfdfd: fetched_fp_op = FLOAT_VECTOR;
-            16'hf??c, 16'hf?0d, 16'hf?1d, 16'hf?4d, 16'hf?5d, 16'hf?8d, 16'hf?9d,
-            16'hf3fd, 16'hfbfd: fetched_fp_op = FLOAT_OP;
-            default: fetched_fp_op = BAD;
+    // The FPU sub-decode and the instruction's high nibble arrive from
+    // the cache together. Capture only the sub-decode and apply the high
+    // nibble at DECODE, after the instruction word has been registered.
+    function automatic op_t decode_fp_tail(input logic [11:0] tail_bits);
+        casez (tail_bits)
+            12'h??6, 12'h??8, 12'h??9: return LOAD;
+            12'h??7, 12'h??a, 12'h??b: return STORE;
+            12'h??0, 12'h??1, 12'h??2, 12'h??3, 12'h??4, 12'h??5, 12'h??e,
+            12'h?2d, 12'h?3d, 12'h?6d, 12'h?7d, 12'h?ad, 12'h?bd: return FLOAT_ARITH;
+            12'h0fd, 12'h2fd, 12'h4fd, 12'h6fd,
+            12'h8fd, 12'hafd, 12'hcfd, 12'hefd: return FLOAT_TRIG;
+            12'h?ed, 12'h1fd, 12'h5fd, 12'h9fd, 12'hdfd: return FLOAT_VECTOR;
+            12'h??c, 12'h?0d, 12'h?1d, 12'h?4d, 12'h?5d, 12'h?8d, 12'h?9d,
+            12'h3fd, 12'hbfd: return FLOAT_OP;
+            default: return BAD;
         endcase
-    end
+    endfunction
+    assign fp_decoded = ir[15:12] == 4'hf ? fp_opcode_tail : BAD;
     assign dec_fp_pair = fp_decoded == FLOAT_TRIG ? 1'b1 :
                          fp_decoded == FLOAT_ARITH ? fpscr[19] :
                          ir[3:0] == 4'hd ? (ir[7:4] inside {4'h4, 4'h5}) && fpscr[19] : fpscr[20];
@@ -1580,7 +1582,7 @@ module fes_sh4 #(
                 default: b_from_other_bank <= 1'b0;
             endcase
             direct_b_decode <= decode_direct_b(fetch_instruction);
-            fp_decoded <= fetched_fp_op;
+            fp_opcode_tail <= decode_fp_tail(fetch_instruction[11:0]);
             fp_decode_register <= fetch_instruction[3:0] == 4'hd ?
                                   fetch_instruction[11:8] : fetch_instruction[7:4];
             fp_lhs_register <= fetch_instruction[3:0] == 4'he ? 4'b0 : fetch_instruction[11:8];
