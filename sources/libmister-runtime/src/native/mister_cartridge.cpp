@@ -78,11 +78,13 @@ std::size_t GbaBackupSize(const std::vector<std::uint8_t>& rom)
 		return std::search(rom.begin(), rom.end(), marker.begin(), marker.end()) != rom.end();
 	};
 	if ((rom.size() != kGbaRetailRomBytes && rom.size() != kGbaFlashRomBytes) ||
-		contains("EEPROM_V") || contains("FLASH_V") || contains("FLASH512_V") || contains("SIIRTC_V"))
+		contains("FLASH_V") || contains("FLASH512_V") || contains("SIIRTC_V"))
 		return 0;
 	const bool sram = contains("SRAM_V");
 	const bool flash = contains("FLASH1M_V");
-	if (sram == flash) return 0;
+	const bool eeprom = contains("EEPROM_V");
+	if (int(sram) + int(flash) + int(eeprom) != 1) return 0;
+	if (eeprom) return kGbaEepromBytes;
 	if (flash) return kGbaFlashBytes;
 	return rom.size() == kGbaRetailRomBytes ? kGbaBackupBytes : 0;
 }
@@ -373,7 +375,7 @@ Error MisterCartridgeDriver::LoadGba(const std::vector<std::uint8_t>& bytes,
 		return {ErrorCode::invalid_request, "expected a GBA diagnostic or a bound cartridge"};
 	const auto backup_size = backup ? GbaBackupSize(bytes) : 0;
 	if (backup && (!backup_size || backup->size() != backup_size))
-		return {ErrorCode::invalid_request, "GBA backup does not match an admitted SRAM or 128 KiB Flash cartridge"};
+		return {ErrorCode::invalid_request, "GBA backup does not match an admitted SRAM, Flash or EEPROM cartridge"};
 	std::uint8_t checksum = 0xe7;
 	for (std::size_t i = 0xa0; i < 0xbd; ++i) checksum -= bytes[i];
 	if (checksum != bytes[0xbd])

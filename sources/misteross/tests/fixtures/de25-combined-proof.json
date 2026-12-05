@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "7ab84d5e45cc99af6eb2206819680637dac90b80",
+  "source_revision": "637458a097266f4e64e3db392ba4c63c3e74abb8",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -113,13 +113,13 @@
     "sources/libmister-runtime/src/native/core_package.hpp": "723dee801de2a3574927d24ef8e0a68b471f344f83cb94d3b09997ad3ac87949",
     "sources/libmister-runtime/src/native/platform.hpp": "2b49e4ee2cce88c0505a3e092f7100ad4d453f2167efbd17d1adabb6b574c359",
     "sources/libmister-runtime/src/native/features.hpp": "69919cde790bf10ec44cf78bc9b2e2e853949567be806e697766c8fe613a9605",
-    "sources/libmister-runtime/src/native/media_data.hpp": "b292d56b9da5a9f8e3d2956457a867d4de6719649067f75de7ffc86aeb35cc02",
+    "sources/libmister-runtime/src/native/media_data.hpp": "298383946af7a9a399df7f3f7dcb1058cd96ae6e5775cc6ef7899eaea4f90e00",
     "sources/libmister-runtime/src/native/artifacts.hpp": "1d1abad2c4bdbf02fe39e115b0b88cbc1c9ba7a66370d09a581d24955fcefeab",
     "sources/libmister-runtime/src/native/de25_ata_paged.hpp": "09969ced1b77a538eb85e29c919b4197f0c30075364ae05ea6a069c9642ad488",
     "sources/libmister-runtime/src/native/atari_st_geometry.hpp": "a00dedc42dd1bef6f9aeeeaf8557ddb6fd264e9a2670839c370d89a8c119c6cb",
     "sources/libmister-runtime/src/native/raw_cd_file.hpp": "6ed5e3fac1790a81d2f09feff0a19a11f8f602db95b78a9414a01338eb83a3ff",
     "sources/libmister-runtime/src/native/menu_underflow.hpp": "cc841db02aa3d5798e0a6470b6d23edcc4b2c0bc1ad9a9e4133ed7587b47cb1c",
-    "sources/libmister-runtime/src/native/mister_cartridge.hpp": "9cd8909bfb1b92fae0f9bbe35b1def7b0b8e7a255c76d95928ecd8c6eec2aaba",
+    "sources/libmister-runtime/src/native/mister_cartridge.hpp": "fa7bcb5ced05e0aaef20fcdd87f4b95096900b0dbcf473d998a895e6d9077b95",
     "sources/libmister-runtime/src/native/de25_core_contract.hpp": "c70463c66663853686aa842559d3fd899e473cdea7c3a26e1465787c7b3d1c69",
     "sources/libmister-runtime/src/native/core_composition.hpp": "3f2df836517ed9cfdf2eaa484df3fba6fdabaf80212427b36e44ae4c0a6d8984",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "30105690b55e9a26383a746dcdec3c126fd5391970de3fadbc23078cba6bcc1d",
@@ -348,8 +348,8 @@
   "tools": {
     "verilator": "Verilator 5.032 2025-01-01 rev (Debian 5.032-1+b2)",
     "cxx": "c++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
-    "builder_image": "sha256:f813b63f015b734284330a09d6a49b4e3ed7c18cfc7db8bf6ffb0cd072c2b463",
-    "sdk_volume": "fes-gba-flash-sdk-20261204",
+    "builder_image": "fes-build-base:12.11-pinned",
+    "sdk_volume": "fes-gba-eeprom-sdk-20261205",
     "sdk_before": "e82814dae98497c53ce9488ee7ca92491020acfc8b1f2fa53853e4548b2261e0  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
     "qemu_sha256": "73cc2584f119f9e74c85c0a8549dbb6fd104ae3897a06a7500797f9e5b4d0943",
     "qemu_version": "qemu-aarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)\nCopyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers\n",
@@ -361,7 +361,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "f76a7dc3a56817aaf7c36c27be7b643572c37f6e79391227b017ba0136ba9656",
-    "Vfes_de25_combined_sim": "4bb9319127cc2abf198d303a8cdb30254bebeff4232fd15ffdea68a0faa5e446",
+    "Vfes_de25_combined_sim": "ef69b3b67be971ee9740319699d11b83a53c587bb2ce667e249e73dc4e77c640",
     "client-aarch64": "160163909fb297e2a1ab2aafcb475e03388d4292964dbea510b5146a5a0c43f6"
   },
   "physical_PR": "selection-mux-model-only",
