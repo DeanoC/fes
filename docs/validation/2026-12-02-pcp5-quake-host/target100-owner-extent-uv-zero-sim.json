@@ -1,0 +1,79 @@
+{
+  "classification": "Exact focused P5 control and U/V simulation, not physical timing or hardware acceptance",
+  "primary_source_revision": "20c99362a78116cd50fd0c9721d45dbbe1622989",
+  "changes": {
+    "fe39ed171": "Owner-qualified scalar reclaim, source-backed induction and equivalent ordinary enables",
+    "e7a7d7a26": "Prospective accepted-fetch PC and privilege at the idle walker, response equivalence by induction",
+    "e99698300": "Parallel scalar address-mode lengths, SAT for seven length families",
+    "dcdd30b74": "Exclusive U/V owner selected before late x87 permission, equivalent retirement and side effects under the AT byte contract",
+    "20c99362a": "Direct shift and ALU zero flags with no barrel input on the JE/ZF path"
+  },
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "at-irq",
+      "at-fetch-timing",
+      "scalar-fetch",
+      "page-walk",
+      "28,736 paired shift cases and 14,112 arithmetic/width cases per profile"
+    ],
+    "result": "pass"
+  },
+  "primary_exact_replay": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "isolated_three_cone_source": "725cd3518218c0f2b061d6e96ab7745b3188e49e",
+  "isolated_three_cone_base": "24587deede69088b73b83e9a44c3174295512ddc",
+  "isolated_three_cone_exact_replay": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/scalar-owner-partition.c8qQrm/owner-sat.log": "76a9487e566dad46b732454ecba6b2c588125e83c9707eb3ee687ef00829f68e",
+    "/home/deano/fes/out/cache/pcp5-100/walk-fetch-tag-exact.OuOTi8/walk-tag-sat.log": "2aa6c52f257445d142a094d904921a10c5f355c27d4b7af96c30f4316a7f7bf5",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-extent-parallel.1rg7tj/length-sat.log": "85ae2d8d6294f668b6c92d7d4c0fc81901d7a3d66d479bdbe23bbcfb43c142d5",
+    "/home/deano/fes/out/cache/pcp5-100/early-integer-owner.khYZi7/owner-proof.log": "e611beee3eef533336a5b562c6b91f9d8641bdb4dc2532d518800812593776d2",
+    "/data/projects/fes-pcp5-shift-zf-isolated-x8DMzh/shared-high-sat.log": "62b46c86568679f0efad739ea6a84938b61eef14a5ce8dab1e034b5c8989e749",
+    "/data/projects/fes-pcp5-shift-zf-isolated-x8DMzh/shared-default-sat.log": "deb0be92dc23ed7aca27ffdbedbf7796f6d1f2c960f178b3921eea2a3206b5f1",
+    "/data/projects/fes-pcp5-shift-zf-isolated-x8DMzh/structural.result": "0cc8197d2940603e2fcdf8693c3980ba11755c761d4d38f2645223eff80a5177",
+    "/data/projects/fes-pcp5-shift-zf-isolated-x8DMzh/high-staged.result": "0d2d52c1483537246694ed53247cda40aa242765d4f2f6572662187e13a4a3f2",
+    "/data/projects/fes-pcp5-shift-zf-isolated-x8DMzh/low-direct.result": "0d2d52c1483537246694ed53247cda40aa242765d4f2f6572662187e13a4a3f2",
+    "/home/deano/fes/out/cache/pcp5-100/uv-zf-exact.YjK0zl/focused-target100.log": "3c379b4e7212fd61a8d1094d734458ae50e4ad6572146e1945c3e7d7dd687e57",
+    "/home/deano/fes/out/cache/pcp5-100/uv-zf-exact.YjK0zl/focused-bringup.log": "aad301ace48140982cf99234785177e731979d3b9580fc4528af8e67fb6e1297",
+    "/home/deano/fes/out/cache/pcp5-100/uv-zf-exact.YjK0zl/matches.log": "43809ef9d05b23a11c3a3da8637223da00d8e95b8324b5fef0d7028e89192596",
+    "/home/deano/fes/out/cache/pcp5-100/head-span-three-cone-control.ZDwfeb/matches.log": "43809ef9d05b23a11c3a3da8637223da00d8e95b8324b5fef0d7028e89192596"
+  }
+}
