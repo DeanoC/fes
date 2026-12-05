@@ -9,6 +9,8 @@ TOP := fes_sh4_bram_system
 BIOS_HOLLY ?= 0
 BIOS_RTC_POWER_ON_SECONDS ?= 0
 BIOS_BOARD_GDROM ?= 0
+BIOS_NATIVE_AICA ?= 0
+BIOS_AICA_SDRAM ?= 0
 BIOS_BOARD_LOADER ?= $(BIOS_BOARD_GDROM)
 BIOS_MENU_CONTROLLER ?= 0
 TEST_ONE_HOT_STAGE ?= 0
@@ -32,12 +34,14 @@ bios-lpddr4-model:
 	mkdir -p "$(BUILD)/bios-lpddr4"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
 	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" \
-		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader) $(if $(filter 1,$(BIOS_BOARD_GDROM)),--board-gdrom) $(if $(filter 1,$(BIOS_MENU_CONTROLLER)),--menu-controller)
+		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader) $(if $(filter 1,$(BIOS_BOARD_GDROM)),--board-gdrom) $(if $(filter 1,$(BIOS_MENU_CONTROLLER)),--menu-controller) $(if $(filter 1,$(BIOS_NATIVE_AICA)),--native-aica) $(if $(filter 1,$(BIOS_AICA_SDRAM)),--aica-sdram)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --savable -Wall --top-module $(LPDDR4_TOP) \
-		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -I$(RUNTIME_SRC) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -DFES_BIOS_NATIVE_AICA=$(BIOS_NATIVE_AICA) -DFES_BIOS_AICA_SDRAM=$(BIOS_AICA_SDRAM) -I$(RUNTIME_SRC) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
 		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" \
 		$(if $(filter 1,$(BIOS_BOARD_LOADER)),"$(LPDDR4_BOARD)/fes_dreamcast_loader.sv" "$(LPDDR4_BOARD)/fes_dreamcast_pvr_tables.sv") $(if $(filter 1,$(BIOS_BOARD_GDROM)),"$(LPDDR4_BOARD)/fes_dreamcast_gdrom.sv" "$(LPDDR4_BOARD)/fes_dreamcast_aica_trace.sv" "$(LPDDR4_BOARD)/fes_dreamcast_menu_controller.sv") \
+		$(if $(filter 1,$(BIOS_NATIVE_AICA)),fes_aica_boot.sv fes_aica_boot_io.sv fes_aica_arm_boot.sv) \
+		$(if $(filter 1,$(BIOS_AICA_SDRAM)),"$(LPDDR4_BOARD)/fes_dreamcast_wave_sdram.sv") \
 		"$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
 
 bios: bios-model

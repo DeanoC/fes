@@ -34,7 +34,8 @@ def load_sibling(module_name, package=None):
 # Files with an explicit rule that more than one packaged core compiles: the
 # rule names one, and these are the others.
 SHARED_CONSUMERS = {
-    'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v': ('core:de25-ramtest',),
+    'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v': ('core:de25-ramtest', 'core:de25-dreamcast'),
+    'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v': ('core:de25-dreamcast',),
 }
 
 RULES = [

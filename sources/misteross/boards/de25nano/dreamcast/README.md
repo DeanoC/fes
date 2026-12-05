@@ -187,14 +187,57 @@ The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
 disconnected modem registers. The HPS diagnostic interprets ARM-state sound
 code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
 request while the mailbox acknowledges each G2 word separately. The host
-advances overdue ARM and timer work in short slices so it can still service
-the GD-ROM mailbox between slices. This path does not synthesize sound. The
-board supplies the headless PVR and RTC ticks.
+advances at most one overdue ARM/timer tick per mailbox poll during a
+GD-ROM DMA read, or up to eight between reads. It retains any remaining
+sample debt instead of skipping timer ticks. On ARM reset release, only new
+sample periods execute the newly released program. This path does not synthesize
+sound. The board supplies the headless PVR and RTC ticks.
+
+Set `MANAGED_GDROM=1 MANAGED_NATIVE_AICA=1` for the experimental
+fabric sound-boot path. The FPGA serves AICA G2 register and wave RAM
+requests and runs an ARM-state boot subset with banked FIQ handling. Its
+44.1 kHz timers run from the 100 MHz fabric clock. The 2 MiB wave RAM is
+shared with the ARM at physical Bank B offsets `0x00c00000–0x00dfffff`.
+The shared AXI adapter holds sixteen 32-byte wave RAM read lines. Hits can
+return while SH-4 or Holly traffic occupies the controller. G2, ARM and
+loader writes still go through the shared arbiter and invalidate that index
+before acknowledging the write.
+The loader's existing clear command clears this range after main RAM, before
+releasing the guest. The HPS still services GD-ROM media and non-AICA G2
+devices, but its AICA interpreter and timer loop are disabled in this mode.
+This path does not implement Thumb, synthesis, mixing or the AICA effects DSP.
+`--boot-trace` reads the fabric ARM PC, fault and wave mailbox for this profile.
+
+For the separate board-SDRAM comparison, add `MANAGED_AICA_SDRAM=1`, or
+`--aica-sdram` to the managed producer with `--native-aica`. Only the 2 MiB
+AICA wave aperture moves. SH-4 main RAM, firmware and Holly VRAM remain on
+FPGA LPDDR4 Bank B. AICA and G2 still share one ordered wave-memory port.
+The loader clears main RAM and then clears wave RAM on its new bus before
+releasing the guest. The SDRAM path retains the same 16-line wave read cache.
+Each miss fills one line in two BL8 commands using the shared DE25 PHY at
+50 MHz. Word writes carry four byte strobes and acknowledge after the
+controller drains the burst. The request, response, and output-pin timing
+remain checked at all fitted corners.
+
+`make test-aica-sdram` drives that path through the real shared controller
+and SDRAM pin models. `BIOS_AICA_SDRAM=1` selects the same bridge with the
+controller's command port modeled in the complete DE25 BIOS simulation.
+This option is a private comparison build, not a catalog or compatibility
+change.
+
+`make test-aica-boot-io` checks timer counts and both interrupt interfaces
+against the corrected headless model, including reset, IRQ latch/acknowledge
+and a host-service gap. `make test-aica-boot` runs a synthetic ARM driver
+through G2 with wave-traffic backpressure. Optionally set `AICA_WAVE_IMAGE` to
+an operator-supplied 2 MiB replay image that posts `EXEC` at wave offset
+`0xf8`. For the complete DE25 AXI simulation, set
+`BIOS_BOARD_GDROM=1 BIOS_NATIVE_AICA=1` on the SH-4 `bios-lpddr4-model` target.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
-reads after an interrupted transfer and ARM reset and restart through the
-mailbox. Use `make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
+reads after interrupting a transfer by either device reset path. It also checks
+ARM reset release with timer debt through the mailbox. Use
+`make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
 with the DE25 SDK to build the static Linux service. Pass `--no-disc` to
 serve the BIOS menu with an empty drive while still servicing AICA and G2.
 
@@ -223,6 +266,12 @@ The board model keeps its external Maple interface by default. Set
 `bios-lpddr4-model` target to select the same endpoint as the managed kit.
 
 ### AICA startup trace
+
+Run the HPS service as `gdrom-hps --boot-trace image.gdi` to timestamp GD-ROM
+commands and DMA transitions alongside AICA reset, sound mailbox changes, ARM
+PC and sample debt. The trace omits bulk wave RAM and GD-ROM payload writes so
+the boot handoff stays visible even during a large upload. This works with the
+same diagnostic bitstream and does not use either HDMI or the FPGA trace selector.
 
 The mailbox records the latest completed G2 PIO word write of `0x300` to
 `0x00702c00`. Read offset `0x38` for the `0xa1ca` identifier and request token.
@@ -306,6 +355,13 @@ MANAGED_SEED=4`) exports `fes.dreamcast` with the
 signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
 `fes.menu` nor adds a catalog entry. Diagnostic builds retain their JTAG boot
 path. The WIP package stages firmware through the HPS and does not use JTAG.
+
+For the board-SDRAM WIP variant, add
+`MANAGED_NATIVE_AICA=1 MANAGED_AICA_SDRAM=1` to the managed build, or pass
+`--wip --native-aica --aica-sdram` together with `--gdrom --live-video` to
+the producer. The HPS still boots the firmware and services disc requests.
+The FPGA runs the AICA ARM boot subset and uses the board SDRAM for its
+2 MiB wave RAM. This variant does not add a catalog entry.
 
 On the managed Linux DE25 kit, use kit software built from the same revision.
 Stage the sealed core package under the runtime's existing package root (for
