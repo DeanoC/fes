@@ -342,7 +342,7 @@ module pcp5_system_exec (
         .reclaim_exception,.reclaim_vector,.reclaim_fp_unavailable,.reclaim_fp_error,.fetch_exception,
         .fault_linear(flat_fault_pending ? flat_fault_linear : fault_linear),
         .fault_code(flat_fault_pending ? flat_fault_code : bounded_code_fault ? 4'd0 : fault_code),
-        .data_a(operand_a),.data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
+        .scalar_owner(!flat_active),.raw_data_a(operand_a),.raw_data_b(operand_b),.eflags,.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
         .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),

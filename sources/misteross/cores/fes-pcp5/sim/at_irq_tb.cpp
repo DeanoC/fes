@@ -451,6 +451,18 @@ void scalar_same_linear_mode_switch() {
           "same-linear scalar packet lost code width after descriptor change");
 }
 
+void scalar_source_refresh() {
+    Guest m({0xb8,0x20,0,0x40,0x40,0x89,0xc3,0xf4}); // MOV AX,20h; INC AX twice; MOV BX,AX; HLT
+    m.at(0);
+    unsigned retired=0;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!m.cpu.stopped);
+    check(retired==4 && m.cpu.pc==bios+7 && m.reg(0)==0x22 && m.reg(3)==0x22,
+          "scalar register reuse read a stale value after writeback");
+}
+
 void expect_cr0_commit(Guest& m, unsigned head, unsigned next, unsigned value) {
     const unsigned before=m.cpu.cr0;
     const unsigned deadline=m.clocks+256;
@@ -1572,6 +1584,7 @@ int main() {
         }
         paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
         scalar_same_linear_mode_switch();
+        scalar_source_refresh();
         real_mode_lmsw_commit(); paging_control_commit();
         protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
         protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();

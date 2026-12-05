@@ -189,7 +189,7 @@ endpackage
 // when CS, DS and SS share a base and the data and stack segments cover the
 // full address range. The scalar path retains the protected-mode caches.
 module pcp5_boot16 (
-    input wire clk, reset, irq_enter,
+    input wire clk, reset, irq_enter, scalar_owner,
     input wire [7:0] irq_vector,
     input wire reclaim, reclaim_shadow, reclaim_exception, reclaim_fp_unavailable, reclaim_fp_error, fetch_exception,
     input wire [7:0] reclaim_vector,
@@ -205,7 +205,7 @@ module pcp5_boot16 (
     output logic [2:0] reg_a, reg_b,
     input wire [2:0] packet_read_a, packet_read_b,
     output logic code32,
-    input wire [31:0] data_a, data_b, eflags,
+    input wire [31:0] raw_data_a, raw_data_b, eflags,
     output logic scalar_gpr_we, scalar_flags_we,
     output logic [2:0] scalar_gpr_addr,
     output logic [31:0] scalar_gpr_data, scalar_flags_data,
@@ -244,6 +244,32 @@ module pcp5_boot16 (
                               MOVS_READ, MOVS_WRITE, MOVS_INDEX, STRING_COUNT, STRING_BOUNDARY, STRING_READ_DST, STRING_COMPARE, INS_PORT, OUTS_PORT,
                               DIV_EA, DIV_READ, DIV_START, DIV_WAIT, DIV_REMAINDER, EXT_READ, EXT_WRITE, FRAME_SP, FRAME_BP, PTR_EA, PTR_SELECTOR, PTR_OFFSET, RET_NEAR, XCHG_WRITE, POP_MEM_READ, PUSH_MEM_READ, PM_EVENT, CPUID_WRITE, LEA_WRITE, BIT_DISPLACEMENT} phase_t;
     phase_t phase;
+    logic needs_gpr;
+    logic [31:0] data_a, data_b;
+`ifdef PCP5_HIGH_CLOCK
+    logic operands_valid;
+    logic [2:0] operand_tag_a, operand_tag_b;
+    wire operands_ready = !needs_gpr || (operands_valid && operand_tag_a==reg_a && operand_tag_b==reg_b);
+    wire writes_source = scalar_gpr_we && (scalar_gpr_addr==operand_tag_a || scalar_gpr_addr==operand_tag_b);
+    always_ff @(posedge clk) begin
+        // The snapshot is a read, not a bus claim or an instruction boundary.
+        // Invalidate instead of forwarding an unretired GPR write to it.
+        if (reset || !scalar_owner || reclaim || handoff || ((irq_enter || fetch_exception) && boundary) ||
+            (operands_valid && writes_source)) begin
+            operands_valid <= 0;
+        end else if (!operands_ready && !stopped && (phase!=RUN || insn_count!=0)) begin
+            data_a <= raw_data_a;
+            data_b <= raw_data_b;
+            operand_tag_a <= reg_a;
+            operand_tag_b <= reg_b;
+            operands_valid <= 1;
+        end
+    end
+`else
+    wire operands_ready = 1'b1;
+    assign data_a = raw_data_a;
+    assign data_b = raw_data_b;
+`endif
     localparam logic [31:0] P5_SIGNATURE=32'h00000543;
     logic cpuid_signature;
     logic [1:0] cpuid_register;
@@ -286,7 +312,7 @@ module pcp5_boot16 (
         .cpl(current_cpl),.gdtr_base(gdt_base),.gdtr_limit(gdt_limit),.old_tr(tr_sel),.target_tr(selector),
         .old_tr_valid(tr_valid),.old_tr_is_32(tr_is_32),.old_base(tr_base),.old_limit(tr_limit),
         .target_descriptor(task_descriptor),.return_eip(pending_ip),.old_flags(eflags & ~32'h00010000),
-        .old_segments({gs_sel,fs_sel,ds_sel,ss_sel,cs,es_sel}),.save_reg(task_save_reg),.save_value(data_a),
+        .old_segments({gs_sel,fs_sel,ds_sel,ss_sel,cs,es_sel}),.save_reg(task_save_reg),.save_value(raw_data_a),
         .restore_reg(task_index),.restore_value(task_gpr),.new_base(task_base),.new_limit(task_limit),
         .new_cr3(task_cr3),.new_eip(task_eip),.new_flags(task_flags),.new_segments(task_segments),
         .trap_after_switch(task_trap),.mem_valid(task_mem_valid),.mem_write(task_mem_write),.mem_lock(task_mem_lock),
@@ -344,7 +370,7 @@ module pcp5_boot16 (
         .vector(int_vector),.software(!hardware_interrupt && !processor_exception),.external_event(hardware_interrupt),
         // Both faults and external interrupts between REP iterations stack RF.
         .fault_event(processor_exception || (hardware_interrupt && interrupt_during_rep)),.push_error(page_exception || (processor_exception && (int_vector==8'd11 || int_vector==8'd12 || int_vector==8'd13))),.error_code({16'd0,exception_code}),.cpl(current_cpl),
-        .eip(pending_ip),.esp(data_a),.eflags,.cs,
+        .eip(pending_ip),.esp(raw_data_a),.eflags,.cs,
         .ss(ss_sel),.tr(tr_sel),.tr_valid,.tr_is_32,.tr_base,.tr_limit,
         .ss_base,.ss_limit,.ss_big(ss_ar[14]),.ss_expand_down(ss_ar[2]),
         .idtr_base(idt_base),.gdtr_base(gdt_base),.ldtr_base(ldt_base),.ldtr_limit(ldt_limit),
@@ -633,7 +659,7 @@ module pcp5_boot16 (
                                {data_b,data_a} : {32'd0,data_b[15:0],data_a[15:0]};
     wire div_done, div_fault;
     wire [31:0] div_quotient, div_remainder;
-    pcp5_divide divider(.clk,.reset,.start(phase==DIV_START),.signed_op(div_signed),
+    pcp5_divide divider(.clk,.reset,.start(phase==DIV_START && operands_ready),.signed_op(div_signed),
                         .width(div_width),.dividend(div_dividend),.divisor(saved),.busy(),
                         .done(div_done),.fault(div_fault),.quotient(div_quotient),.remainder(div_remainder));
     logic [2:0] mem_alu_dest, mem_alu_op;
@@ -741,7 +767,7 @@ module pcp5_boot16 (
     // Indices depend only on decode/state; RAM data and I/O responses must
     // never form a combinational loop back through the register-file addresses.
     always_comb begin
-        reg_a=0; reg_b=0;
+        reg_a=0; reg_b=0; needs_gpr=1;
         case (phase)
             ALU_EA,DIV_EA,PTR_EA: begin
                 case (mem_alu_rm)
@@ -757,8 +783,12 @@ module pcp5_boot16 (
             MUL_WRITE_LOW: reg_a=mul_dest;
             MUL_WRITE_HIGH: reg_a=2;
             PUSH_ALL,POP_ALL_WRITE: reg_a=all_reg;
-            TASK_IMAGE: reg_a=task_save_reg;
-            PM_EVENT,IRQ_STACK,PUSH_STACK,NEAR_TRANSFER,PUSH_ALL_SP,INT_VECTOR,IRET_FLAGS,CALL_IP,RET_CS,RET_NEAR: reg_a=4;
+            // The nested task/gate engines own their raw read port, including
+            // changes of save index while the outer sequencer stays in place.
+            TASK_IMAGE: begin reg_a=task_save_reg; needs_gpr=0; end
+            PM_EVENT: begin reg_a=4; needs_gpr=0; end
+            NEAR_TRANSFER: begin reg_a=4; needs_gpr=branch_call; end
+            IRQ_STACK,PUSH_STACK,PUSH_ALL_SP,INT_VECTOR,IRET_FLAGS,CALL_IP,RET_CS,RET_NEAR: reg_a=4;
             MOVS_WRITE,STRING_READ_DST,STRING_COMPARE: reg_b=7;
             LODS_READ,LODS_INDEX,MOVS_READ,MOVS_INDEX: reg_b=6;
             STRING_COUNT,DOUBLE_COUNT: reg_a=1;
@@ -771,7 +801,7 @@ module pcp5_boot16 (
             XCHG_WRITE: reg_a=mem_alu_dest;
             POP_WRITE,LEA_WRITE: reg_a=segment;
             RUN: begin reg_a=packet_read_a; reg_b=packet_read_b; end
-            default: ;
+            default: needs_gpr=0;
         endcase
     end
 
@@ -1603,7 +1633,7 @@ module pcp5_boot16 (
                 range_error=1;
         end
         if (phase==RUN && bounded_x87 && prefixed_d9) length=3;
-        valid=!reset && !stopped && !handoff && (phase!=RUN || insn_count>=length) &&
+        valid=!reset && !stopped && !handoff && operands_ready && (phase!=RUN || insn_count>=length) &&
               (phase!=STRING_BOUNDARY || insn_count!=0);
         if (phase==RUN && lock_prefix && !memory_bts) supported=0;
         if (phase==RUN && user_privileged) supported=0;
