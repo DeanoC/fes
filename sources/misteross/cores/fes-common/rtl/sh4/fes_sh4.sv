@@ -659,7 +659,10 @@ module fes_sh4 #(
     // Subtracting the access width for predecrement cannot change alignment.
     assign decode_align_mask = (3'b001 << dec_size) - 3'd1;
     assign decode_align_base = -decode_direct_offset[2:0] & decode_align_mask;
-    assign decode_pc_base = dec_size == WORD ? {~pc[2], pc[1:0]} : {~pc[2], 2'b00};
+    // The PC-relative byte lane is preserved only by MOV.W. The
+    // other PC-relative forms align down. Keep the general size decode
+    // out of the byte-lane path into the address carry chain.
+    assign decode_pc_base = {~pc[2], pc[1:0] & {2{ir[15:12] == 4'h9}}};
     assign aligned = align_register ? (gpr_read_data[0][2:0] & align_mask) == align_base : align_nonregister;
 
     // A predecrement offset is a whole access width, so it leaves the
