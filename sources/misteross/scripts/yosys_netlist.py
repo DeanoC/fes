@@ -56,7 +56,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Quartus oracle (#1581 D2).
 LOCK = 'cores/fes-pc386/toolchain.lock'
 TOOLCHAIN_ROOT = 'build/toolchain/fes-pc386'
-GPU_ROUTERS = ('HIP', 'CUDA')
+GPU_ROUTERS = ('OFF', 'HIP', 'CUDA')
 I386 = 'cores/fes-common/rtl/i386'
 # fes_i386_cpu, in read order. The pc386 machine reads these first.
 CPU_SOURCES = tuple(f'{I386}/{name}.sv' for name in (
@@ -276,6 +276,8 @@ def cpu_source_sha256(root: Path = ROOT, sources: tuple[str, ...] = CPU_SOURCES)
 def gpu_choice(gpu_router: str) -> tuple[str, str]:
     """The HIP architectures and nextpnr configuration of the slot gpu_router selects."""
     from scripts import fes_build_common as board
+    if gpu_router == 'OFF':
+        return 'unused', 'gpu-router=OFF; hip-architectures=unused'
     if gpu_router == 'HIP':
         return board.FES_GPU_ARCHITECTURES, board.FES_TOOLCHAIN_CONFIGURATION
     if gpu_router == 'CUDA':
