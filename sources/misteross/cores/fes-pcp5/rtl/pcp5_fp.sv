@@ -421,18 +421,51 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // FIST(P) m32/m64 round once, then test the signed destination range.
     wire qword_integer_store = action == STORE_INT && format == INT64;
     logic [63:0] integer_magnitude;
-    logic [63:0] discarded;
     logic [5:0] int_flags;
     logic [63:0] int_result;
     logic int_increment, round_increment, guard_bit, lower_bits;
     logic [6:0] distance;
-    always_comb begin
-        distance = arg0[78:64] < 15'd16382 ? 7'd65 :
+    assign distance = arg0[78:64] < 15'd16382 ? 7'd65 :
                    arg0[78:64] >= 15'd16446 ? 7'd0 : 7'(15'd16446 - arg0[78:64]);
-        integer_magnitude = arg0[63:0] >> distance;
+    assign integer_magnitude = arg0[63:0] >> distance;
+`ifdef PCP5_HIGH_CLOCK
+    // Determine the guard at distance-1 and sticky below it without
+    // building a shifter just to reduce its output. Split the discarded
+    // region at byte boundaries and decode the intra-byte masks once.
+    wire [3:0] discard_byte = distance[6:3];
+    wire [2:0] discard_bit = distance[2:0];
+    wire [6:0] guard_pick;
+    wire [5:0] sticky_mask;
+    wire [7:0] byte_guard, byte_sticky;
+    for (genvar b = 0; b < 7; b++) begin : discard_bit_masks
+        assign guard_pick[b] = discard_bit == 3'(b+1);
+        if (b < 6) assign sticky_mask[b] = discard_bit > 3'(b+1);
+    end
+    for (genvar n = 0; n < 8; n++) begin : discard_bytes
+        wire here = discard_byte == 4'(n);
+        wire below = discard_byte > 4'(n);
+        wire next_byte = discard_byte == 4'(n+1);
+        wire boundary_msb = arg0[8*n+7];
+        wire [6:0] byte_low = arg0[8*n+:7];
+        // At an exact byte boundary the preceding byte supplies its
+        // top bit to guard. Beyond bit 63, all significand bits are sticky.
+        assign byte_guard[n] = (here && |(byte_low & guard_pick)) ||
+                               (next_byte && discard_bit == 0 && boundary_msb);
+        assign byte_sticky[n] = (here && |(byte_low[5:0] & sticky_mask)) ||
+                                (below && |byte_low) ||
+                                ((discard_byte > 4'(n+1) || (next_byte && discard_bit != 0)) && boundary_msb);
+    end
+    assign guard_bit = |byte_guard;
+    assign lower_bits = |byte_sticky;
+`else
+    logic [63:0] discarded;
+`endif
+    always_comb begin
+`ifndef PCP5_HIGH_CLOCK
         discarded = distance >= 64 ? arg0[63:0] : arg0[63:0] << (7'd64 - distance);
         guard_bit = distance <= 64 && discarded[63];
         lower_bits = distance > 64 ? |discarded : |discarded[62:0];
+`endif
         case (control_word[11:10])
             0: round_increment = guard_bit && (lower_bits || integer_magnitude[0]);
             1: round_increment = arg0[79] && (guard_bit || lower_bits);
