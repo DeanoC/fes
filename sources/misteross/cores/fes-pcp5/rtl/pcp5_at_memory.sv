@@ -121,9 +121,11 @@ module pcp5_at_memory #(
         // Register TLB results at page granularity. Offset bits still follow
         // the current PC, so a warm page needs no edge per instruction or
         // line. At a boundary, the former ahead page can be the new head.
-        logic [1:0][19:0] linear_page, physical_page;
+        logic [1:0][19:0] linear_page, preceding_page, physical_page;
         logic [1:0] translated, denied, mmio_page;
         logic stage_paging, stage_user;
+        wire ahead_crosses_page = &pc[11:4];
+        wire [19:0] page_before_pc = pc[31:12] - 20'd1;
         // A PE/CR3 change with paging disabled does not change the
         // identity map or device class. Keep an already classified head
         // visible to interrupt admission on that edge. A20 always matters.
@@ -132,6 +134,7 @@ module pcp5_at_memory #(
             if (reset || stage_flush) translated <= 0;
             else begin
                 linear_page <= {fetch_linear[1][31:12],fetch_linear[0][31:12]};
+                preceding_page <= {ahead_crosses_page ? pc[31:12] : page_before_pc,page_before_pc};
                 physical_page <= {live_ahead[31:12],live_head[31:12]};
                 translated <= fetch_hit;
                 denied <= fetch_denied;
@@ -144,8 +147,10 @@ module pcp5_at_memory #(
                             !stage_flush && !reset;
         wire head_first = translated[0] && linear_page[0] == fetch_linear[0][31:12];
         wire head_second = translated[1] && linear_page[1] == fetch_linear[0][31:12];
-        wire ahead_first = translated[0] && linear_page[0] == fetch_linear[1][31:12];
-        wire ahead_second = translated[1] && linear_page[1] == fetch_linear[1][31:12];
+        // If the next line crosses a page, compare its saved predecessor to
+        // this page. The live next-line adder does not feed window admission.
+        wire ahead_first = ahead_crosses_page ? translated[0] && preceding_page[0] == pc[31:12] : head_first;
+        wire ahead_second = ahead_crosses_page ? translated[1] && preceding_page[1] == pc[31:12] : head_second;
         assign head_classified = same_context && (head_first || head_second);
         assign head_denied = head_classified && (head_first ? denied[0] : denied[1]);
         assign ahead_denied = same_context && (ahead_first || ahead_second) &&

@@ -116,6 +116,20 @@ void physical_tags() {
     m.expect_word(0x30510266);
 }
 
+void linear_address_wrap() {
+    Fetch m(0xfffffffc);
+    m.put(0xffffc,0x44332211); // Top-of-address-space ROM alias.
+    m.put(0,0x88776655);
+    m.rtl.fetch_required = 8;
+    m.until([&]{return m.rtl.insn_count>=8;});
+    check(m.rtl.insn_bytes[0]==0x44332211 && m.rtl.insn_bytes[1]==0x88776655,
+          "lookahead did not wrap from the last linear page to page zero");
+    m.position(0);
+    m.evaluate();
+    check(m.rtl.fetch_executable && m.rtl.insn_count>=4 && m.rtl.insn_bytes[0]==0x88776655,
+          "wrapped ahead page was not promoted without a bubble");
+}
+
 void permissions_and_demand() {
     Fetch m(0x10000000);
     m.put(0x4100,0x5027); // PDE for 10000000h
@@ -201,6 +215,7 @@ void permissions_and_demand() {
 int main() {
     try {
         physical_tags();
+        linear_address_wrap();
         permissions_and_demand();
         std::cout << "PASS staged P5 fetch pages, MMIO, A20, CPL and CS:EIP-tagged faults\n";
     } catch (const std::exception& error) {
