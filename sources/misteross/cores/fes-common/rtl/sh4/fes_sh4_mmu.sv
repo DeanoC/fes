@@ -19,6 +19,7 @@ module fes_sh4_mmu (
     output logic        cacheable,
     output logic        write_through,
     output logic [3:0]  fault,
+    output logic        fault_free,
     output logic        enabled,
     output logic [7:0]  active_asid,
     output logic        sqmd,
@@ -38,11 +39,27 @@ module fes_sh4_mmu (
         logic shared_page, cached, dirty, wt;
         logic [3:0] attributes;
     } entry_t;
+    typedef struct packed {
+        logic [31:10] vpn;
+        logic [7:0] asid;
+        logic [1:0] size;
+        logic shared_page;
+    } utlb_key_t;
+    typedef struct packed {
+        logic [28:10] ppn;
+        logic [1:0] prot;
+        logic cached, wt;
+    } utlb_data_t;
     typedef enum logic [2:0] {IDLE, MATCH, GROUP, SELECT, RESULT, ARRAY_RESULT, RESPOND} state_t;
     localparam logic [3:0] MISS = 4'd5, MULTIPLE = 4'd6, PROTECTION = 4'd7, INITIAL_WRITE = 4'd8;
 
     state_t state;
-    entry_t utlb [0:63];
+    utlb_key_t utlb_key [0:63];
+    (* ramstyle = "M20K" *) logic [29:0] utlb_key_address_ram [0:63];
+    (* ramstyle = "M20K" *) logic [2:0] utlb_key_flags_ram [0:63];
+    (* ramstyle = "M20K" *) utlb_data_t utlb_data [0:63];
+    (* ramstyle = "M20K" *) logic [3:0] utlb_attributes [0:63];
+    logic [63:0] utlb_dirty;
     entry_t itlb [0:3];
     logic [63:0] utlb_valid, umatch;
     logic [3:0] itlb_valid, imatch;
@@ -51,7 +68,8 @@ module fes_sh4_mmu (
     assign active_asid = asid;
     logic [28:0] ptel;
     logic [3:0] ptea;
-    logic [31:0] ttb, tea;
+    logic [31:0] ttb, tea, tea_candidate, tea_retained;
+    logic tea_pending;
     logic [5:0] urc, urb, lrui;
     logic sv;
 
@@ -62,11 +80,24 @@ module fes_sh4_mmu (
     logic [1:0] iindex;
     logic fetch, store, privileged, suppress_fault_state, probing;
     logic [7:0] group_hit, group_multi;
-    entry_t group_entry [0:7];
-    entry_t ientry, uentry, selected;
+    logic [2:0] group_way [0:7];
+    logic [5:0] uway;
+    logic load_utlb, write_utlb_array, write_key_address;
+    logic [5:0] queued_utlb_index;
+    logic queued_address_write, queued_data_write, queued_attribute_write;
+    logic [29:0] queued_key_address;
+    logic [2:0] queued_key_flags;
+    utlb_data_t queued_data;
+    logic [3:0] queued_attributes;
+    logic selected_utlb, selected_utlb_hit, selected_dirty;
+    utlb_key_t selected_key;
+    utlb_data_t selected_data;
+    logic [3:0] selected_attributes;
+    entry_t ientry, selected_i, selected_u, selected;
     logic [1:0] iway, victim, selected_way;
     logic ihit, found, multiple, use_utlb;
     logic [3:0] result_fault;
+    logic permission_denied;
 
     function automatic logic page_matches(input logic [31:10] vpn, addr,
                                           input logic [1:0] page_size,
@@ -103,9 +134,11 @@ module fes_sh4_mmu (
                 iway |= 2'(i);
             end
         end
-        uentry = '0;
+        // If more than one entry matches, the multiple-hit check discards the payload.
+        uway = '0;
         for (int i = 0; i < 8; i++)
-            uentry |= group_entry[i];
+            if (group_hit[i])
+                uway |= {3'(i), group_way[i]};
     end
 
     always_comb begin
@@ -129,31 +162,104 @@ module fes_sh4_mmu (
     assign iindex = va[9:8];
     assign response = state == RESPOND;
     assign ihit = fetch && |imatch;
+    assign permission_denied = (!privileged && !selected.prot[1]) || (store && !selected.prot[0]);
     assign result_fault = multiple ? MULTIPLE : !found ? MISS : probing ? 4'b0 :
-                          (!privileged && !selected.prot[1]) ||
-                          (store && !selected.prot[0]) ? PROTECTION :
-                          store && !selected.dirty ? INITIAL_WRITE : 4'b0;
+                          permission_denied ? PROTECTION : store && !selected.dirty ? INITIAL_WRITE : 4'b0;
 
-    // Register the match vector, then reduce it in eight parallel banks.
-    // The selected entry and its permissions are checked in a separate stage.
+    // Only the match keys and dirty bits need parallel access. Reduce the
+    // registered matches to an index for the payload RAMs on the SELECT
+    // edge. RESULT still checks permissions on the original cycle.
+    assign load_utlb = state == IDLE && !reg_write && ldtlb;
+    assign write_utlb_array = state == ARRAY_RESULT && !associative && store && unified && data_array;
+    assign write_key_address = state == ARRAY_RESULT && !associative && store && unified && !data_array;
+    assign selected_u = selected_utlb_hit ? {
+        selected_key.vpn, selected_data.ppn, selected_key.asid, selected_key.size,
+        selected_data.prot, selected_key.shared_page, selected_data.cached,
+        selected_dirty, selected_data.wt, selected_attributes
+    } : '0;
+    assign selected = selected_utlb ? selected_u : selected_i;
+
+    // Publish the CPU fault address on the original edge without using the
+    // late exception decision to enable a 32-bit register. A newer MMU or
+    // register write still wins on the same edge.
+    assign tea = tea_pending ? tea_candidate : tea_retained;
+    always_ff @(posedge clk)
+        tea_candidate <= fault_address;
+
+    always_ff @(posedge clk) begin
+        // After LDTLB, a new request must pass through IDLE before MATCH.
+        // An indexed write has a RESPOND edge before another request. In
+        // both cases the queued write reaches the arrays before any reader.
+        // Finish a previously accepted write even if reset now invalidates
+        // the entries, since indexed reads may still return invalid payloads.
+        queued_address_write <= !reset && (load_utlb || write_key_address);
+        queued_data_write <= !reset && (load_utlb || (write_utlb_array && !data_array_two));
+        queued_attribute_write <= !reset && (load_utlb || (write_utlb_array && data_array_two));
+        // The write masks alone carry the late CPU qualification. IDLE is
+        // sufficient to choose the LDTLB data source for a live write.
+        queued_utlb_index <= ready ? urc : uindex;
+        queued_key_address <= ready ? {pteh_vpn, asid} : {array_wdata[31:10], array_wdata[7:0]};
+        queued_key_flags <= ready ? {ptel[7], ptel[4], ptel[1]} : {array_wdata[7], array_wdata[4], array_wdata[1]};
+        queued_data <= ready ? {ptel[28:10], ptel[6:5], ptel[3], ptel[0]} :
+                               {array_wdata[28:10], array_wdata[6:5], array_wdata[3], array_wdata[0]};
+        queued_attributes <= ready ? ptea : array_wdata[3:0];
+
+        if (queued_address_write) begin
+            {utlb_key[queued_utlb_index].vpn, utlb_key[queued_utlb_index].asid} <= queued_key_address;
+            utlb_key_address_ram[queued_utlb_index] <= queued_key_address;
+        end
+        if (queued_data_write) begin
+            {utlb_key[queued_utlb_index].size, utlb_key[queued_utlb_index].shared_page} <= queued_key_flags;
+            utlb_key_flags_ram[queued_utlb_index] <= queued_key_flags;
+            utlb_data[queued_utlb_index] <= queued_data;
+        end
+        if (queued_attribute_write)
+            utlb_attributes[queued_utlb_index] <= queued_attributes;
+        if (state == SELECT) begin
+            selected_data <= utlb_data[uway];
+            selected_attributes <= utlb_attributes[uway];
+            selected_key <= {utlb_key_address_ram[uway], utlb_key_flags_ram[uway]};
+            selected_dirty <= utlb_dirty[uway];
+        end
+    end
     for (genvar bank = 0; bank < 8; bank++) begin : banks
         logic [7:0] mask;
-        entry_t reduced;
+        logic [2:0] way;
         assign mask = umatch[bank * 8 +: 8];
         always_comb begin
-            reduced = '0;
+            way = '0;
             for (int i = 0; i < 8; i++)
                 if (mask[i])
-                    reduced |= utlb[bank * 8 + i];
+                    way |= 3'(i);
         end
         always_ff @(posedge clk) if (state == GROUP) begin
-            group_entry[bank] <= reduced;
+            group_way[bank] <= way;
             group_hit[bank] <= |mask;
             group_multi[bank] <= |(mask & (mask - 8'd1));
         end
     end
 
     always_ff @(posedge clk) begin
+        // IDLE is the only edge that can enter MATCH. Capture the request
+        // payload there without distributing reset or the CPU's request
+        // qualification to these registers. The state transition below
+        // remains the authority, and all later states retain the payload.
+        if (state == IDLE) begin
+            va <= virtual_addr;
+            comparison_vpn <= array_access ? reg_wdata[31:10] : virtual_addr[31:10];
+            array_wdata <= reg_wdata;
+            array_active <= array_access;
+            associative <= array_access && write && virtual_addr[26] &&
+                           !virtual_addr[24] && virtual_addr[7];
+            fetch <= instruction;
+            probing <= tag_probe;
+            store <= write;
+            suppress_fault_state <= quiet;
+            privileged <= supervisor;
+        end
+        tea_pending <= !reset && address_exception;
+        if (tea_pending)
+            tea_retained <= tea_candidate;
         if (reset) begin
             state <= IDLE;
             utlb_valid <= '0;
@@ -161,7 +267,7 @@ module fes_sh4_mmu (
             if (!preserve_fault) begin
                 pteh_vpn <= '0;
                 asid <= '0;
-                tea <= '0;
+                tea_retained <= '0;
             end
             ptel <= '0;
             ptea <= '0;
@@ -173,8 +279,6 @@ module fes_sh4_mmu (
             sqmd <= 1'b0;
             enabled <= 1'b0;
         end else begin
-            if (address_exception)
-                tea <= fault_address;
             case (state)
                 IDLE: begin
                     if (reg_write) begin
@@ -182,7 +286,10 @@ module fes_sh4_mmu (
                             0: {pteh_vpn, asid} <= {reg_wdata[31:10], reg_wdata[7:0]};
                             1: ptel <= {reg_wdata[28:10], 1'b0, reg_wdata[8:0]};
                             2: ttb <= reg_wdata;
-                            3: tea <= reg_wdata;
+                            3: begin
+                                tea_pending <= 1'b0;
+                                tea_retained <= reg_wdata;
+                            end
                             4: begin
                                 {lrui, urb, urc} <= {reg_wdata[31:26], reg_wdata[23:18], reg_wdata[15:10]};
                                 {sqmd, sv, enabled} <= {reg_wdata[9:8], reg_wdata[0]};
@@ -195,31 +302,22 @@ module fes_sh4_mmu (
                             default: ;
                         endcase
                     end else if (ldtlb) begin
-                        utlb[urc] <= {pteh_vpn, ptel[28:10], asid, ptel[7], ptel[4],
-                                       ptel[6:5], ptel[1], ptel[3], ptel[2], ptel[0], ptea};
+                        utlb_dirty[urc] <= ptel[2];
                         utlb_valid[urc] <= ptel[8];
                     end else if (request) begin
-                        va <= virtual_addr;
-                        comparison_vpn <= array_access ? reg_wdata[31:10] : virtual_addr[31:10];
-                        array_wdata <= reg_wdata;
-                        array_active <= array_access;
-                        associative <= array_access && write && virtual_addr[26] &&
-                                       !virtual_addr[24] && virtual_addr[7];
-                        array_valid <= virtual_addr[26] ? utlb_valid[virtual_addr[13:8]] :
-                                                        itlb_valid[virtual_addr[9:8]];
-                        fetch <= instruction;
-                        probing <= tag_probe;
-                        store <= write;
-                        suppress_fault_state <= quiet;
-                        privileged <= supervisor;
                         state <= MATCH;
                     end
                 end
                 MATCH: begin
+                    // The array cannot change between acceptance and MATCH.
+                    // Use the registered address instead of fanning out the
+                    // incoming address into a second indexed lookup.
+                    if (array_active)
+                        array_valid <= unified ? utlb_valid[uindex] : itlb_valid[iindex];
                     for (int i = 0; i < 64; i++)
                         umatch[i] <= indexed ? unified && uindex == 6'(i) :
-                                     utlb_valid[i] && page_matches(utlb[i].vpn, comparison_vpn, utlb[i].size,
-                                                 utlb[i].asid, asid, utlb[i].shared_page || (sv && privileged));
+                                     utlb_valid[i] && page_matches(utlb_key[i].vpn, comparison_vpn, utlb_key[i].size,
+                                                 utlb_key[i].asid, asid, utlb_key[i].shared_page || (sv && privileged));
                     for (int i = 0; i < 4; i++)
                         imatch[i] <= indexed ? !unified && iindex == 2'(i) :
                                      itlb_valid[i] && page_matches(itlb[i].vpn, comparison_vpn, itlb[i].size,
@@ -229,7 +327,9 @@ module fes_sh4_mmu (
                 GROUP: state <= SELECT;
                 SELECT: begin
                     use_utlb <= !ihit && !(probing && fetch);
-                    selected <= ihit || (indexed && !unified) ? ientry : uentry;
+                    selected_utlb <= !ihit && !(indexed && !unified);
+                    selected_utlb_hit <= |group_hit;
+                    selected_i <= ientry;
                     selected_way <= ihit ? iway : victim;
                     found <= ihit || (!(probing && fetch) && |group_hit);
                     multiple <= (ihit || (probing && fetch)) ? |(imatch & (imatch - 4'd1)) :
@@ -244,10 +344,14 @@ module fes_sh4_mmu (
                     cacheable <= selected.cached;
                     write_through <= selected.wt;
                     fault <= result_fault;
+                    // Sample the response predicate with its fault payload
+                    // so stage and write enables need no code reduction.
+                    fault_free <= !multiple && found && (probing || (!permission_denied && (!store || selected.dirty)));
                     if (use_utlb)
                         urc <= urb != 0 && urc + 6'd1 == urb ? 6'd0 : urc + 6'd1;
                     if (result_fault != 0 && (!suppress_fault_state || (probing && multiple))) begin
-                        tea <= va;
+                        tea_pending <= 1'b0;
+                        tea_retained <= va;
                         pteh_vpn <= va[31:10];
                     end
                     if (fetch && found && !multiple && !probing) begin
@@ -261,15 +365,17 @@ module fes_sh4_mmu (
                 end
                 ARRAY_RESULT: begin
                     fault <= 4'b0;
+                    fault_free <= !associative || !multiple;
                     if (associative) begin
                         if (multiple) begin
                             fault <= MULTIPLE;
-                            tea <= va;
+                            tea_pending <= 1'b0;
+                            tea_retained <= va;
                             pteh_vpn <= comparison_vpn;
                         end else begin
                             for (int i = 0; i < 64; i++) begin
                                 if (umatch[i]) begin
-                                    utlb[i].dirty <= array_wdata[9];
+                                    utlb_dirty[i] <= array_wdata[9];
                                     utlb_valid[i] <= array_wdata[8];
                                 end
                             end
@@ -284,22 +390,16 @@ module fes_sh4_mmu (
                     end else if (store) begin
                         if (!data_array) begin
                             if (unified) begin
-                                {utlb[uindex].vpn, utlb[uindex].asid} <= {array_wdata[31:10], array_wdata[7:0]};
-                                {utlb[uindex].dirty, utlb_valid[uindex]} <= array_wdata[9:8];
+                                {utlb_dirty[uindex], utlb_valid[uindex]} <= array_wdata[9:8];
                             end else begin
                                 {itlb[iindex].vpn, itlb[iindex].asid} <= {array_wdata[31:10], array_wdata[7:0]};
                                 itlb_valid[iindex] <= array_wdata[8];
                             end
                         end else if (data_array_two) begin
-                            if (unified)
-                                utlb[uindex].attributes <= array_wdata[3:0];
-                            else
+                            if (!unified)
                                 itlb[iindex].attributes <= array_wdata[3:0];
                         end else if (unified) begin
-                            {utlb[uindex].ppn, utlb_valid[uindex], utlb[uindex].size, utlb[uindex].prot,
-                             utlb[uindex].cached, utlb[uindex].dirty, utlb[uindex].shared_page, utlb[uindex].wt} <=
-                                {array_wdata[28:10], array_wdata[8:7], array_wdata[4], array_wdata[6:5],
-                                 array_wdata[3:0]};
+                            {utlb_valid[uindex], utlb_dirty[uindex]} <= {array_wdata[8], array_wdata[2]};
                         end else begin
                             {itlb[iindex].ppn, itlb_valid[iindex], itlb[iindex].size,
                              itlb[iindex].prot[1], itlb[iindex].cached, itlb[iindex].shared_page} <=

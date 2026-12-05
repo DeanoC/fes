@@ -2,6 +2,7 @@ module fes_sh4_mmu_tb(input logic clk, output logic done);
     logic reset = 1, request = 0, reg_write = 0, ldtlb = 0;
     logic instruction, write, supervisor, ready, response, cacheable, enabled;
     logic [3:0] fault, reg_select;
+    logic fault_free;
     logic [31:0] virtual_addr, physical_addr, reg_wdata, reg_rdata;
 
     logic unused_write_through, unused_sqmd;
@@ -9,6 +10,10 @@ module fes_sh4_mmu_tb(input logic clk, output logic done);
     logic [31:0] array_rdata;
     logic [7:0] unused_asid;
     fes_sh4_mmu dut (.preserve_fault(1'b0), .active_asid(unused_asid),.write_through(unused_write_through), .sqmd(unused_sqmd), .quiet(1'b0), .address_exception(1'b0), .fault_address(32'b0), .*);
+
+    always @(negedge clk) if (!reset && response)
+        assert (fault_free === (fault == 0))
+            else $fatal(1, "MMU response predicate disagrees with fault payload");
 
     task automatic config_write(input logic [3:0] sel, input logic [31:0] data);
         @(negedge clk);
@@ -181,6 +186,59 @@ module fes_sh4_mmu_tb(input logic clk, output logic done);
         translate('h3000_0010, 'h0000_3010, 1, 0, 1, 1, 0); // Architectural fetch fills ITLB.
         tag_probe = 1;
         translate('h3000_0010, 'h0000_3010, 1, 0, 1, 1, 0);
+
+        // Request a lookup on the first possible edge after LDTLB.
+        tag_probe = 0;
+        install(31, 'h21ab_0000, 'h0d00_0000, 'h44, 9'h17c);
+        virtual_addr = 'h21ab_0050;
+        instruction = 0;
+        write = 0;
+        supervisor = 1;
+        request = 1;
+        @(negedge clk);
+        request = 0;
+        wait (response);
+        @(negedge clk);
+        assert (fault == 0 && physical_addr == 'h0d00_0050)
+            else $fatal(1, "Immediate lookup after LDTLB missed the installed entry");
+
+        // Reset on the edge after acceptance. The entry becomes invalid,
+        // but the indexed view still returns the accepted payload.
+        wait (ready);
+        config_write(13, 'hd);
+        install(31, 'h31b1_0000, 'h0c80_0000, 'h2a, 9'h17c);
+        reset = 1;
+        @(negedge clk);
+        reset = 0;
+        array_transfer('hf600_1f00, 'h31b1_022a, 0, 0);
+        array_transfer('hf700_1f00, 'h0c80_007c, 0, 0);
+        array_transfer('hf780_1f00, 'hd, 0, 0);
+
+        // A payload present in IDLE cannot start a walk when the register
+        // write owns the edge. A later accepted walk can still be aborted
+        // by reset before it changes the indexed TLB array.
+        wait (ready);
+        @(negedge clk);
+        virtual_addr = 'hf600_1f00;
+        write = 1;
+        array_access = 1;
+        request = 1;
+        reg_select = 2;
+        reg_wdata = 'h7654_3000;
+        reg_write = 1;
+        @(negedge clk);
+        assert (ready && !response && reg_rdata == 'h7654_3000)
+            else $fatal(1, "MMU request displaced a register write");
+        reg_write = 0;
+        @(negedge clk);
+        assert (!ready && !response) else $fatal(1, "MMU request not in flight");
+        reset = 1;
+        request = 0;
+        array_access = 0;
+        @(negedge clk);
+        assert (ready && !response) else $fatal(1, "Reset did not abort MMU request");
+        reset = 0;
+        array_transfer('hf600_1f00, 'h31b1_022a, 0, 0);
         done = 1;
     end
 endmodule

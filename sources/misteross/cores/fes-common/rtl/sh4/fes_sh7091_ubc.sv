@@ -2,7 +2,8 @@
 module fes_sh7091_ubc (
     input  logic        clk, reset, power_reset,
     input  logic        request,
-    input  logic [31:2] address,
+    input  logic        register_page, asid_page,
+    input  logic [3:0]  register_offset,
     input  logic [3:0]  rmask, wstrb,
     input  logic [31:0] wdata,
     output logic        selected, rvalid,
@@ -21,15 +22,16 @@ module fes_sh7091_ubc (
     logic [7:0] break_asid [0:1];
     logic [3:0] break_mask [0:1];
     logic [6:0] break_bus [0:1];
+    logic [1:0] channel_enabled;
     logic [31:0] break_data, data_mask;
     logic [1:0] matched;
     logic pc_after_a, pc_after_b, data_enable, sequence_enable, sequence_armed;
-    logic [1:0] compare_address, match_channel, before_matches, reported, set_flag;
+    logic [1:0] compare_address, bus_match, match_channel, before_matches, reported, set_flag;
     logic reg_bank, asid_bank, byte_access, word_access, wide_access;
     logic [3:0] index, lanes;
     logic [31:0] align_bits;
     logic [31:0] data_care_mask, data_low;
-    logic compare_data, write_control;
+    logic compare_data, write_control, write_channel_enabled;
 
     function automatic logic [31:0] unmasked_address(input logic [2:0] mode);
         case (mode)
@@ -43,15 +45,16 @@ module fes_sh7091_ubc (
         endcase
     endfunction
 
-    assign index = asid_bank ? {3'b100, address[2]} : address[5:2];
-    assign reg_bank = address[31:6] == 26'h3fc8000 && address[5:2] <= 8;
-    assign asid_bank = address[31:6] == 26'h3fc0000 && address[5:2] inside {4'd5, 4'd6};
+    assign index = asid_bank ? {3'b100, register_offset[0]} : register_offset;
+    assign reg_bank = register_page && register_offset <= 4'd8;
+    assign asid_bank = asid_page && register_offset inside {4'd5, 4'd6};
     assign selected = reg_bank || asid_bank;
-    assign byte_access = asid_bank || (reg_bank && address[5:2] inside {4'd1, 4'd4});
-    assign word_access = reg_bank && address[5:2] inside {4'd2, 4'd5, 4'd8};
+    assign byte_access = asid_bank || (reg_bank && register_offset inside {4'd1, 4'd4});
+    assign word_access = reg_bank && register_offset inside {4'd2, 4'd5, 4'd8};
     assign wide_access = reg_bank && !byte_access && !word_access;
     assign lanes = { {2{wide_access}}, wide_access || word_access, 1'b1};
-    assign write_control = request && reg_bank && address[5:2] == 8 && wstrb == 4'h3;
+    assign write_control = request && reg_bank && register_offset == 8 && wstrb == 4'h3;
+    assign write_channel_enabled = (|wdata[5:4]) && (|wdata[3:2]);
 
     always_comb begin
         case (operand_size)
@@ -86,19 +89,20 @@ module fes_sh7091_ubc (
         assign address_bits = unmasked_address({break_mask[channel][3], break_mask[channel][1:0]}) &
                               (operand ? align_bits : 32'hffff_ffff);
         assign compare_address[channel] = ((observed_address ^ break_address[channel]) & address_bits) == 0;
-        assign match_channel[channel] = compare_address[channel] &&
+        assign bus_match[channel] = compare_address[channel] &&
               (break_mask[channel][2] || observed_asid == break_asid[channel]) &&
               (operand ? break_bus[channel][5] : break_bus[channel][4] && !break_address[channel][0]) &&
               (written ? break_bus[channel][3] : break_bus[channel][2]) &&
-              (size == 0 || size == operand_size) &&
+              (size == 0 || size == operand_size);
+        assign match_channel[channel] = bus_match[channel] &&
               (channel == 0 || !operand || !data_enable || compare_data);
     end
 
-    assign enabled = ((|break_bus[0][5:4]) && (|break_bus[0][3:2])) ||
-                     ((|break_bus[1][5:4]) && (|break_bus[1][3:2]));
     // A post-execution match is a candidate until the CPU commits the
     // instruction. An exception or abandoned operation can discard it.
-    assign before_matches = observed && allow_pre && !operand ? match_channel & ~{pc_after_b, pc_after_a} : 2'b00;
+    // A pre-execution observation is an instruction address, never an
+    // operand watchpoint. Its flags and sequence state need no data compare.
+    assign before_matches = observed && allow_pre && !operand ? bus_match & ~{pc_after_b, pc_after_a} : 2'b00;
     assign post_matches = observed && allow_post ? match_channel & {operand || pc_after_b, operand || pc_after_a} : 2'b00;
     assign reported = before_matches | retired_matches;
     assign set_flag = {reported[1] && (!sequence_enable || sequence_armed),
@@ -119,6 +123,8 @@ module fes_sh7091_ubc (
             if (power_reset) begin
                 break_bus[0] <= 0;
                 break_bus[1] <= 0;
+                channel_enabled <= 0;
+                enabled <= 1'b0;
                 matched <= 0;
                 debug_vector <= 0;
             end
@@ -146,10 +152,20 @@ module fes_sh7091_ubc (
             if (request && selected && wstrb == lanes) case (index)
                 0: break_address[0] <= wdata;
                 1: break_mask[0] <= wdata[3:0];
-                2: break_bus[0] <= wdata[6:0];
+                // Publish the aggregate on the BBR write edge. Fetch and
+                // interrupt arbitration do not have to combine channels.
+                2: begin
+                    break_bus[0] <= wdata[6:0];
+                    channel_enabled[0] <= write_channel_enabled;
+                    enabled <= write_channel_enabled || channel_enabled[1];
+                end
                 3: break_address[1] <= wdata;
                 4: break_mask[1] <= wdata[3:0];
-                5: break_bus[1] <= wdata[6:0];
+                5: begin
+                    break_bus[1] <= wdata[6:0];
+                    channel_enabled[1] <= write_channel_enabled;
+                    enabled <= write_channel_enabled || channel_enabled[0];
+                end
                 6: break_data <= wdata;
                 7: data_mask <= wdata;
                 BASRA: break_asid[0] <= wdata[7:0];
@@ -167,14 +183,10 @@ module fes_sh7091_ubc (
             end
             if (|reported)
                 matched <= (write_control ? {wdata[14], wdata[15]} : matched) | set_flag;
-            if (!sequence_enable || (write_control && !wdata[3]))
-                sequence_armed <= 0;
-            else if (|reported) begin
-                if (set_flag[1])
-                    sequence_armed <= 0;
-                else if (reported[0])
-                    sequence_armed <= 1;
-            end
+            // While disarmed, A establishes the sequence. Once armed, B
+            // clears it even when A also matches on the same observation.
+            sequence_armed <= sequence_enable && (!write_control || wdata[3]) &&
+                              (sequence_armed ? !reported[1] : reported[0]);
         end
     end
 endmodule

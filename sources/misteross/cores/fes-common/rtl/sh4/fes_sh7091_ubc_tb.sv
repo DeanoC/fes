@@ -10,7 +10,11 @@ module fes_sh7091_ubc_tb (input logic clk, output logic finished);
     logic enabled, pre_break, post_break, debug_vector;
     logic [1:0] post_matches, retired_matches = 0;
 
-    fes_sh7091_ubc dut (.allow_pre(1'b1), .allow_post(1'b1), .*);
+    fes_sh7091_ubc dut (
+        .allow_pre(1'b1), .allow_post(1'b1),
+        .register_page(address[31:6] == 26'h3fc8000), .asid_page(address[31:6] == 26'h3fc0000),
+        .register_offset(address[5:2]), .*
+    );
 
     task automatic write_reg(input logic [31:0] addr, value, input logic [3:0] lanes);
         @(negedge clk);
@@ -34,6 +38,17 @@ module fes_sh7091_ubc_tb (input logic clk, output logic finished);
         @(negedge clk);
         assert (selected && rvalid && rdata == expected)
             else $fatal(1, "UBC register %h returned %h, expected %h", addr, rdata, expected);
+        request = 0;
+    endtask
+
+    task automatic reject_reg_alias(input logic [31:2] addr);
+        @(negedge clk);
+        address = addr;
+        wstrb = 4'hf;
+        wdata = 32'hdead_beef;
+        request = 1;
+        @(negedge clk);
+        assert (!selected && !rvalid) else $fatal(1, "UBC accepted a different register page");
         request = 0;
     endtask
 
@@ -71,7 +86,13 @@ module fes_sh7091_ubc_tb (input logic clk, output logic finished);
         write_reg('hff20_0000, 'h1234_5670, 4'hf);
         write_reg('hff20_0004, 0, 4'h1);
         write_reg('hff00_0014, 'h17, 4'h1);
+        write_reg('hff20_0008, 'h16, 4'h1); // Incorrect lane width.
+        assert (!enabled);
         write_reg('hff20_0008, 'h16, 4'h3); // Fetch, read, word.
+        reject_reg_alias(30'h3fc8_0040); // FF20_0100, not BARA.
+        reject_reg_alias(30'h3fc0_0045); // FF00_0114, not BASRA.
+        read_reg('hff20_0000, 'h1234_5670, 4'hf);
+        read_reg('hff00_0014, 'h17, 4'h1);
         assert (enabled);
         observe('h1234_5670, 'h18, 0, 0, 1, 2, 0, 0, 0);
         observe('h1234_5670, 'h17, 0, 0, 1, 2, 0, 1, 0);
@@ -96,6 +117,17 @@ module fes_sh7091_ubc_tb (input logic clk, output logic finished);
         observe('h0c00_0184, 0, 1, 1, 1, 4, 'h1122_3300_5566_7788, 0, 1);
         observe('h0c00_0184, 0, 1, 1, 1, 4, 'h1122_3300_5566_7788, 0, 0);
         read_reg('hff20_0020, 'h4088, 4'h3);
+        write_reg('hff20_0008, 0, 4'h1); // Incorrect width must not disable A.
+        read_reg('hff20_0008, 'h16, 4'h3);
+        @(negedge clk);
+        reset = 1; // Mode bits and channel-enable probes survive a soft reset.
+        @(negedge clk);
+        reset = 0;
+        assert (enabled);
+        write_reg('hff20_0008, 0, 4'h3);
+        assert (enabled); // B still enables a probe.
+        write_reg('hff20_0014, 0, 4'h3);
+        assert (!enabled);
         finished = 1;
     end
 endmodule

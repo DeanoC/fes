@@ -6,6 +6,7 @@ module fes_sh4_integer (
     input  logic [15:0] instruction,
     output logic        recognized,
     output logic        use_r0,
+    input  logic        execute,
     input  logic [31:0] lhs, rhs,
     input  logic [2:0]  flags,       // M, Q, T
     output logic [31:0] result,
@@ -26,8 +27,10 @@ module fes_sh4_integer (
     logic divide_step, negate, negate_with_carry, decrement, fixed_subtract;
     logic subtract, carry_in;
     logic [31:0] left_add, right_add;
-    logic unused_adder_low_bit;
-    logic [32:0] adder, sum;
+    logic unused_low_bit, unused_high_bit;
+    logic [16:0] low_add, low_saved, high_add;
+    logic [15:0] high_left, high_right;
+    logic [32:0] sum;
     logic divide_q;
     logic [4:0] shift_right;
     logic signed [32:0] right_operand;
@@ -79,11 +82,15 @@ module fes_sh4_integer (
             kind <= decoded;
             recognized <= decoded != ILLEGAL;
             use_r0 <= instruction[15:10] == 6'b110010; // C8xx through CBxx
-            divide_step <= decoded == DIV1;
-            negate <= decoded inside {NEG_OP, NEGC};
-            negate_with_carry <= decoded == NEGC;
-            decrement <= decoded == DT;
-            fixed_subtract <= decoded inside {SUBV, NEG_OP, NEGC, DT};
+            // The carry setup needs only these opcode fragments, not the
+            // encoded kind used by the result mux.
+            divide_step <= (instruction & 16'hf00f) == 16'h3004;
+            negate <= (instruction & 16'hf00e) == 16'h600a;
+            negate_with_carry <= (instruction & 16'hf00f) == 16'h600a;
+            decrement <= (instruction & 16'hf0ff) == 16'h4010;
+            fixed_subtract <= (instruction & 16'hf00f) == 16'h300b ||
+                              (instruction & 16'hf00e) == 16'h600a ||
+                              (instruction & 16'hf0ff) == 16'h4010;
         end
 
     assign is_m = flags[2];
@@ -93,14 +100,23 @@ module fes_sh4_integer (
     assign carry_in = subtract && !(negate_with_carry && is_t);
     assign left_add = divide_step ? {lhs[30:0], is_t} : negate ? 32'b0 : lhs;
     assign right_add = (decrement ? 32'd1 : rhs) ^ {32{subtract}};
-    // The low extra bit supplies carry-in to one carry chain. For subtraction
-    // the SH-4 consumes a borrow rather than the two's-complement carry-out.
-    assign {adder, unused_adder_low_bit} = {1'b0, left_add, carry_in} + {1'b0, right_add, 1'b1};
-    assign sum = {adder[32] ^ subtract, adder[31:0]};
+    // Share the existing EXECUTE and INTEGER_RESULT clocks between the two
+    // carry halves. The low extra bit injects carry without a second adder.
+    assign {low_add, unused_low_bit} = {1'b0, left_add[15:0], carry_in} + {1'b0, right_add[15:0], 1'b1};
+    always_ff @(posedge clk) begin
+        if (execute) begin
+            low_saved <= low_add;
+            high_left <= left_add[31:16];
+            high_right <= right_add[31:16];
+            shift_right <= 5'b0 - rhs[4:0];
+        end
+    end
+    assign {high_add, unused_high_bit} = {1'b0, high_left, low_saved[16]} + {1'b0, high_right, 1'b1};
+    // The SH-4 subtraction flag indicates borrow, not the adder carry-out.
+    assign sum = {high_add[16] ^ subtract, high_add[15:0], low_saved[15:0]};
     // DIV1 chooses addition/subtraction using the old Q and M, then derives
     // the new Q using the dividend sign and the carry or borrow of that step.
     assign divide_q = lhs[31] ^ sum[32] ^ is_m;
-    assign shift_right = 5'b0 - rhs[4:0];
     assign right_operand = $signed({kind == SHAD && lhs[31], lhs});
 
     always_comb begin
