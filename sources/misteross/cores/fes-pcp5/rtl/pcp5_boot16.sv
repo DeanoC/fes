@@ -529,6 +529,20 @@ module pcp5_boot16 (
         // An instruction may end exactly at the boundary, but not cross it.
         return (&origin[15:5]) && tail_sum[5] && (|tail_sum[4:0]);
     endfunction
+
+    function automatic logic loop_target_out16(input logic [31:0] origin, input logic [7:0] rel8,
+                                                 input logic [2:0] prefixes);
+        logic signed [8:0] delta;
+        logic signed [9:0] low_sum;
+        // A wide LOOP advances the full IP by two instruction bytes plus prefixes,
+        // then by rel8. Only a carry or borrow from the low half can change
+        // whether its high half is zero. Keep the low-byte sum signed at 10 bits.
+        delta=$signed({rel8[7],rel8})+$signed({6'd0,prefixes})+9'sd2;
+        low_sum=$signed({2'd0,origin[7:0]})+$signed({delta[8],delta});
+        if (low_sum[9] && origin[15:8]==8'h00) return origin[31:16]!=16'd1;
+        if (!low_sum[9] && low_sum[8] && origin[15:8]==8'hff) return origin[31:16]!=16'hffff;
+        return |origin[31:16];
+    endfunction
 `endif
 
     wire pcp5_scalar_decode::header_t run_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], code32);
@@ -1759,7 +1773,7 @@ module pcp5_boot16 (
 `ifdef PCP5_HIGH_CLOCK
         // LOOP/JCXZ and near Jcc never request memory or I/O in RUN. Keep
         // their target checks off bus admission while still blocking retirement.
-        if (phase==RUN && ((loop_taken && wide && n_ip[31:16]!=0) ||
+        if (phase==RUN && ((loop_taken && wide && loop_target_out16(ip,mr,prefix_count)) ||
             (cr0[0] && near_cc_taken && near_cc_limit_fault(near_cc_full,cs_limit,wide))))
             range_error=1;
 `endif
