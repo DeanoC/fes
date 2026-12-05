@@ -98,9 +98,9 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 		CanRemoveCore:     a.RemoveCoreByID != nil,
 		CanOnboardFolders: a.DetectFolders != nil && a.AddFolder != nil,
 		Sources:           make([]rooms.CatalogSourceItem, 0, len(states)),
-		Cores:             make([]rooms.CatalogCoreItem, 0),
-		Rooms:             make([]rooms.CatalogPackItem, 0),
-		Themes:            make([]rooms.CatalogPackItem, 0),
+		Cores:         make([]rooms.CatalogCoreItem, 0),
+		Rooms:         make([]rooms.CatalogPackItem, 0),
+		Themes:        make([]rooms.CatalogPackItem, 0),
 	}
 
 	for _, st := range states {

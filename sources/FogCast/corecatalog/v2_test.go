@@ -56,18 +56,18 @@ func sampleIndexV2JSON(t *testing.T) ([]byte, []byte) {
 					SHA256: hex.EncodeToString(iconSum[:]),
 					Size:   128,
 				},
-				Compatibility: CompatibilityV2{
-					Platform:           "de10_nano",
-					ProgrammingProfile: "mister-gameboy-v1",
-					ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []InterfaceContract{
-						{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0},
-						{ID: "fes.gamepad", Major: 1, Minor: 0},
-						{ID: "fes.media.blob", Major: 1, Minor: 0},
-						{ID: "fes.media.blob-stream", Major: 1, Minor: 0},
-						{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
+					Compatibility: CompatibilityV2{
+						Platform:           "de10_nano",
+						ProgrammingProfile: "mister-gameboy-v1",
+						ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+						RequiredInterfaces: []InterfaceContract{
+							{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0},
+							{ID: "fes.gamepad", Major: 1, Minor: 0},
+							{ID: "fes.media.blob", Major: 1, Minor: 0},
+							{ID: "fes.media.blob-stream", Major: 1, Minor: 0},
+							{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
+						},
 					},
-				},
 				MediaProfile: MediaProfileV2{
 					Extensions:       []string{".gb", ".gbc"},
 					RequiresMedia:    true,
@@ -95,12 +95,12 @@ func sampleIndexV2JSON(t *testing.T) ([]byte, []byte) {
 				Standing:  StandingExperimental,
 				Version:   "2026.11.0",
 				License:   "GPL-2.0-or-later",
-				Compatibility: CompatibilityV2{
-					Platform:           "de10_nano",
-					ProgrammingProfile: "mister-saturn-v1",
-					ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
-					RequiredInterfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
-				},
+					Compatibility: CompatibilityV2{
+						Platform:           "de10_nano",
+						ProgrammingProfile: "mister-saturn-v1",
+						ABI:                ABIContract{ID: "fes.application", Major: 1, Minor: 0},
+						RequiredInterfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
+					},
 				MediaProfile: MediaProfileV2{
 					Extensions:       []string{".chd", ".cue"},
 					RequiresMedia:    false,
@@ -127,12 +127,12 @@ func sampleIndexV2JSON(t *testing.T) ([]byte, []byte) {
 				Standing:  StandingTier1,
 				Version:   "1.2.0",
 				License:   "GPL-3.0-only",
-				Compatibility: CompatibilityV2{
-					Platform:           "de25_nano",
-					ProgrammingProfile: "fes-de25-v1",
-					ABI:                ABIContract{ID: "fes.computer", Major: 1, Minor: 0},
-					RequiredInterfaces: []InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}},
-				},
+					Compatibility: CompatibilityV2{
+						Platform:           "de25_nano",
+						ProgrammingProfile: "fes-de25-v1",
+						ABI:                ABIContract{ID: "fes.computer", Major: 1, Minor: 0},
+						RequiredInterfaces: []InterfaceContract{{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0}},
+					},
 				MediaProfile: MediaProfileV2{
 					Extensions:       []string{".p"},
 					RequiresMedia:    false,
@@ -158,12 +158,12 @@ func sampleIndexV2JSON(t *testing.T) ([]byte, []byte) {
 				Standing:    StandingExperimental,
 				Version:     "0.9.1",
 				License:     "GPL-2.0-only",
-				Compatibility: CompatibilityV2{
-					Platform:           "de10_nano",
-					ProgrammingProfile: "mister-arcade-v1",
-					ABI:                ABIContract{ID: "fes.application", Major: 2, Minor: 0},
-					RequiredInterfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
-				},
+					Compatibility: CompatibilityV2{
+						Platform:           "de10_nano",
+						ProgrammingProfile: "mister-arcade-v1",
+						ABI:                ABIContract{ID: "fes.application", Major: 2, Minor: 0},
+						RequiredInterfaces: []InterfaceContract{{ID: "fes.gamepad", Major: 1, Minor: 0}},
+					},
 				MediaProfile: MediaProfileV2{
 					Extensions:    []string{".mra"},
 					RequiresMedia: true,

@@ -720,7 +720,7 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 		Compatibility: corecatalog.CompatibilityV2{
 			Platform:           staged.Descriptor.Target.Platform,
 			ProgrammingProfile: staged.Descriptor.Target.ProgrammingProfile,
-			ABI:                corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
+			ABI: corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
 			RequiredInterfaces: []corecatalog.InterfaceContract{
 				{ID: "fes.gamepad", Major: 1, Minor: 0},
 				{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
