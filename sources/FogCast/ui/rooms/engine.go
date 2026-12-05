@@ -243,30 +243,30 @@ type Instance struct {
 }
 
 type asyncResult struct {
-	cb           *lua.LFunction
-	err          error
-	libraryQuery bool
-	transient    bool
-	more         bool
-	games        []hostclient.Game
-	homeFamily   bool
-	cancelled    *atomic.Bool
-	gameTable    *lua.LTable
-	gameIndex    int
-	partialGame  *lua.LTable
-	partialList  *lua.LTable
-	variantIndex int
-	queryEpoch   uint64
-	variants     []hostclient.Game
-	windowPage   *GameWindowPage
-	platforms    []hostclient.Platform
-	collections  []hostclient.Collection
-	game         *hostclient.Game
-	imageKey     string
-	img          *image.RGBA
-	hardware     *hostclient.HardwareSnapshot
-	selection    *hostclient.CoreEntryExpansion
-	cores        []localcores.Core
+	cb             *lua.LFunction
+	err            error
+	libraryQuery   bool
+	transient      bool
+	more           bool
+	games          []hostclient.Game
+	homeFamily     bool
+	cancelled      *atomic.Bool
+	gameTable      *lua.LTable
+	gameIndex      int
+	partialGame    *lua.LTable
+	partialList    *lua.LTable
+	variantIndex   int
+	queryEpoch     uint64
+	variants       []hostclient.Game
+	windowPage     *GameWindowPage
+	platforms      []hostclient.Platform
+	collections    []hostclient.Collection
+	game           *hostclient.Game
+	imageKey       string
+	img            *image.RGBA
+	hardware       *hostclient.HardwareSnapshot
+	selection      *hostclient.CoreEntryExpansion
+	cores          []localcores.Core
 	catalogSnap    *CatalogSnapshot
 	catalogJob     *CatalogJobItem
 	catalogFolders *[]CatalogFolderMatch
@@ -275,7 +275,7 @@ type asyncResult struct {
 	savedSettings  *hostclient.LibrarySettings
 	scanStatus     *hostclient.LibraryScanStatus
 	hardwareRead   bool
-	hardwareSave bool
+	hardwareSave   bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.
 	api string
