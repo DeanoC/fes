@@ -275,6 +275,8 @@ ledger's "owner HILQ" is that script's fixed text. Each package's install,
 launch, session, video, stop and idle checks pass. J8G was restored and
 released FREE (baseline verified) at 2026-12-05T11:42:59+02:00
 ([b4/ledger.txt](b4/ledger.txt), [b4/restore-verification.json](b4/restore-verification.json)).
+Each package's first core frame and first RAM tester frame are archived on
+Wizball ([b4/ARCHIVE.md](b4/ARCHIVE.md), manifest digest `7e101c06…`).
 A first attempt stopped before claiming the kit, because the runner refuses a
 package slug that does not start with `fes.`.
 
