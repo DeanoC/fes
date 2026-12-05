@@ -39,6 +39,12 @@ constexpr std::size_t kGbaFlashRomBytes = 16u << 20;
 constexpr std::size_t kGbaBackupBytes = 32u << 10;
 constexpr std::size_t kGbaFlashBytes = 128u << 10;
 constexpr std::size_t kGbaEepromBytes = 8u << 10;
+constexpr std::size_t kGbaFlashRtcBytes = kGbaFlashBytes + 512;
+inline bool HasGbaRtcFooter(const std::vector<std::uint8_t>& image)
+{
+	return image.size() == kGbaFlashRtcBytes &&
+		image[kGbaFlashBytes] == 'T' && image[kGbaFlashBytes + 1] == 'R';
+}
 std::size_t GbaBackupSize(const std::vector<std::uint8_t>& rom);
 
 class MisterCartridgeDriver final : public CoreDriver {
