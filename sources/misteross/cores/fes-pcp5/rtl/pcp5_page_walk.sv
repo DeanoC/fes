@@ -43,12 +43,24 @@ module pcp5_page_walk (
     assign mem_addr = state == READ_PTE || (state == WRITE_LEAF && !leaf_large) ? pte_addr : pde_addr;
     assign mem_wdata = state == WRITE_PDE ? pde | 32'h20 : leaf | (write_q ? 32'h60 : 32'h20);
 
+`ifdef PCP5_HIGH_CLOCK
+    // Sample the prospective PDE address while idle. The arbiter's live
+    // request still controls when the walk starts, but no longer enables
+    // this address bank. Idle samples are not visible as memory accesses.
+    // The address sampled on the start edge stays put through A/D writes.
+    always_ff @(posedge clk)
+        if (!reset && state == IDLE)
+            pde_addr <= {directory,linear[31:22],2'b00};
+`endif
+
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
         end else case (state)
             IDLE: if (request) begin
+`ifndef PCP5_HIGH_CLOCK
                 pde_addr <= {directory,linear[31:22],2'b00};
+`endif
                 resolved_linear <= linear;
                 user_q <= user_access;
                 write_q <= write_access;

@@ -9,6 +9,7 @@ module page_walk_tb;
     logic response, page_fault, allow_user, allow_write, dirty;
     logic [3:0] fault_code;
     logic [31:0] resolved_linear, physical, mem_addr, mem_wdata, mem_rdata;
+    logic [31:0] accepted_linear;
     logic mem_valid, mem_write, mem_ready = 0;
 
     pcp5_page_walk walk(.*);
@@ -23,6 +24,7 @@ module page_walk_tb;
         write_access = wr;
         write_protect = wp;
         page_size_extensions = pse;
+        accepted_linear = linear;
         request = 1;
         @(negedge clk);
         request = 0;
@@ -42,14 +44,14 @@ module page_walk_tb;
     endtask
 
     task automatic fault(input logic [3:0] code);
-        assert (response && page_fault && fault_code == code && !mem_valid && resolved_linear == linear)
+        assert (response && page_fault && fault_code == code && !mem_valid && resolved_linear == accepted_linear)
             else $fatal(1, "page fault %h expected %h", fault_code, code);
         @(negedge clk);
     endtask
 
     task automatic complete(input logic [31:0] addr, input bit usr, wr, d);
         assert (response && !page_fault && physical == addr && allow_user == usr &&
-                allow_write == wr && dirty == d && !mem_valid && resolved_linear == linear)
+                allow_write == wr && dirty == d && !mem_valid && resolved_linear == accepted_linear)
             else $fatal(1, "translation %h expected %h", physical, addr);
         @(negedge clk);
     endtask
@@ -59,11 +61,17 @@ module page_walk_tb;
         reset = 0;
         #0.1;
         access(1, 0, 0, 0);
+        // The live directory and linear address may already name another
+        // walk. The active walker still owes the original PDE A-bit write.
+        directory = 20'h01002;
+        linear = 32'h4000_4000;
         transfer(0, PDE, TABLE | 7);
         transfer(0, PTE, FRAME | 7);
         transfer(1, PDE, TABLE | 'h27);
         transfer(1, PTE, FRAME | 'h27);
         complete(FRAME | 'h234, 1, 1, 0);
+        directory = 20'h0007d;
+        linear = 32'h1003_8234;
         access(1, 1, 1, 0);
         transfer(0, PDE, TABLE | 'h27);
         transfer(0, PTE, FRAME | 'h27);
@@ -104,7 +112,19 @@ module page_walk_tb;
         transfer(0, PDE, TABLE | 'ha7);
         transfer(0, PTE, FRAME | 'h67);
         complete(FRAME | 'h234, 1, 1, 1);
-        $display("PASS Pentium legacy page walks, permission faults, A/D updates and held memory");
+
+        access(1, 1, 1, 0);
+        reset = 1; // Cancel before any PDE data is returned.
+        @(negedge clk);
+        assert (!mem_valid && !response) else $fatal(1, "cancel exposed a stale request");
+        reset = 0;
+        repeat (2) @(negedge clk); // Allow old idle samples before arming.
+        directory = 20'h00099;
+        linear = 32'h4000_1234;
+        access(0, 0, 0, 1);
+        transfer(0, 32'h0009_9400, 32'h00c0_00a1);
+        complete(32'h00c0_1234, 0, 0, 0);
+        $display("PASS Pentium legacy page walks, permission faults, A/D updates, held memory and restart");
         $finish;
     end
 endmodule
