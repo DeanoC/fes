@@ -376,13 +376,36 @@ module pcp5_fp (
     end
 
     wire [63:0] rounded_magnitude = integer_magnitude + 64'(round_increment);
-    // Check each destination range before selecting the decoded store width.
     wire invalid_integer_operand = !valid[src0] || is_unsupported(arg0);
+`ifdef PCP5_HIGH_CLOCK
+    // Test the same signed bounds in the unshifted extended-real value.
+    // Only the two exponents adjacent to each limit can depend on rounding.
+    // Nearest-even rejects MAX+1/2, but rounds MIN-1/2 back to MIN.
+    wire [14:0] int_exponent = arg0[78:64];
+    wire [63:0] int_significand = arg0[63:0];
+    wire [1:0] int_rc = control_word[11:10];
+    wire int_negative = arg0[79];
+    wire pos_int32_rounds_out = int_rc == 0 ? int_significand >= 64'hffff_ffff_0000_0000 :
+                                int_rc == 2 && int_significand > 64'hffff_fffe_0000_0000;
+    wire neg_int32_rounds_out = int_rc == 0 ? int_significand > 64'h8000_0000_8000_0000 :
+                                int_rc == 1 ? int_significand > 64'h8000_0000_0000_0000 :
+                                              int_significand >= 64'h8000_0001_0000_0000;
+    wire invalid_int32 = invalid_integer_operand || int_exponent > 15'd16414 ||
+                         (int_exponent == 15'd16414 && (!int_negative || neg_int32_rounds_out)) ||
+                         (int_exponent == 15'd16413 && !int_negative && pos_int32_rounds_out);
+    // At |x| >= 2^63 the extended significand is already integral.
+    // Just below +2^63 the only value that can round out is +2^63-1/2.
+    wire invalid_int64 = invalid_integer_operand || int_exponent > 15'd16446 ||
+                         (int_exponent == 15'd16446 && (!int_negative || (|int_significand[62:0]))) ||
+                         (int_exponent == 15'd16445 && !int_negative && (&int_significand) &&
+                          (int_rc == 0 || int_rc == 2));
+`else
     wire invalid_int32 = invalid_integer_operand || arg0[78:64] > 15'd16414 ||
                          |rounded_magnitude[63:32] ||
                          (rounded_magnitude[31] && (!arg0[79] || |rounded_magnitude[30:0]));
     wire invalid_int64 = invalid_integer_operand || arg0[78:64] > 15'd16446 ||
                          (rounded_magnitude[63] && (!arg0[79] || |rounded_magnitude[62:0]));
+`endif
     wire invalid_integer = qword_integer_store ? invalid_int64 : invalid_int32;
 
     always_comb begin
