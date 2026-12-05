@@ -98,6 +98,7 @@ module fes_sh4_fp_arithmetic (
     logic digit, digit_sticky, digit_root, reciprocal_scaled;
     logic [55:0] digit_significand;
     logic [56:0] sum;
+    logic sum_zero;
     logic [3:0] leading, left_count;
     logic discarded, wide_increment, narrow_increment;
     logic [53:0] wide_mantissa, wide_rounded, rounded;
@@ -646,6 +647,11 @@ module fes_sh4_fp_arithmetic (
             SUM: begin
                 sum <= subtract_magnitude ? {1'b0, large_sig} - {1'b0, aligned_sig} :
                                             {1'b0, large_sig} + {1'b0, aligned_sig};
+                // Cancellation is equality; the widened unsigned add is
+                // zero only when both inputs are zero. Decide on the SUM
+                // edge rather than reducing the captured result a cycle later.
+                sum_zero <= subtract_magnitude ? large_sig == aligned_sig :
+                            (large_sig == 56'b0 && aligned_sig == 56'b0);
                 state <= SHIFT_CARRY;
             end
             PRODUCT: begin
@@ -734,7 +740,7 @@ module fes_sh4_fp_arithmetic (
                 end
             end
             SHIFT_CARRY: begin
-                if (sum == 0) begin
+                if (sum_zero) begin
                     value <= 0;
                     state <= DONE;
                 end else if (sum[56]) begin
