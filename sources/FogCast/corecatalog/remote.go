@@ -558,7 +558,7 @@ func verifyFCoreDescriptor(ins corepackage.Inspection, entry CoreV2) error {
 	if entry.Version != "" && d.Core.Version != entry.Version {
 		return fmt.Errorf("catalog v2: downloaded fcore version %q does not match catalog %q", d.Core.Version, entry.Version)
 	}
-	if entry.System != "" && d.Core.System != entry.System {
+	if entry.System != "" && d.Core.System != "" && d.Core.System != entry.System {
 		return fmt.Errorf("catalog v2: downloaded fcore system %q does not match catalog %q", d.Core.System, entry.System)
 	}
 	if entry.Compatibility.Platform != "" && d.Target.Platform != entry.Compatibility.Platform {

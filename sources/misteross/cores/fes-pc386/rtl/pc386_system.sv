@@ -41,6 +41,7 @@
 // time base is a rational enable of clk; the producer sets each N/D pair
 // from the sealed frequency.
 module pc386_system #(
+    parameter bit NATIVE_CAPTURE = 0,
     parameter integer ISA_N = 1, ISA_D = 12,
     parameter integer PIT_N = 21, PIT_D = 880,
     parameter integer RTC_N = 256, RTC_D = 781250,
@@ -293,6 +294,7 @@ module pc386_system #(
     wire [63:0] disk_wdata, disk_rdata;
     wire frame_start, frame_done, start_latched;
     wire [15:0] frame_count;
+    wire [63:0] system_clocks;
     wire [1:0] frame_buffer;
     wire [9:0] frame_width, frame_height;
     wire [31:0] scanout_underflows, capture_drops, present_underflows, plane_underflows, frames_shown;
@@ -319,11 +321,13 @@ module pc386_system #(
     // AT core turns into a CPU reset, as an AT does.
     wire cpu_shutdown;
     pc386_machine #(
+        .NATIVE_CAPTURE(NATIVE_CAPTURE),
         .ISA_N(ISA_N), .ISA_D(ISA_D), .PIT_N(PIT_N), .PIT_D(PIT_D), .RTC_N(RTC_N), .RTC_D(RTC_D),
         .US_N(US_N), .US_D(US_D), .DMA_N(DMA_N), .DMA_D(DMA_D), .DOT0_N(DOT0_N), .DOT0_D(DOT0_D),
         .DOT1_N(DOT1_N), .DOT1_D(DOT1_D), .ATA_RESET_CLOCKS(ATA_RESET_CLOCKS)
     ) machine (
-        .clk(clk), .reset(reset), .port2_reset(p2_reset), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
+        .clk(clk), .reset(reset), .system_clocks(system_clocks),
+        .port2_reset(p2_reset), .pixel_clk(pixel_clk), .pixel_locked(pixel_locked),
         .io_valid(io_valid), .io_write(io_write), .io_port(io_port), .io_size(io_size), .io_wdata(io_wdata),
         .inta_valid(inta_valid), .io_busy(io_busy), .io_done(io_done), .inta_done(inta_done),
         .io_rdata(io_rdata), .inta_vector(inta_vector), .intr(intr), .a20m(a20m),
@@ -603,17 +607,44 @@ module pc386_system #(
     wire [7:0] disk_aux_burstcount, disk_aux_byteenable;
     wire disk_aux_read, disk_aux_write, disk_aux_waitrequest, disk_aux_readdatavalid;
     wire [63:0] disk_aux_writedata;
+    wire [28:0] disk_master_address;
+    wire [7:0] disk_master_burstcount, disk_master_byteenable;
+    wire disk_master_read, disk_master_write, disk_master_waitrequest, disk_master_readdatavalid;
+    wire [63:0] disk_master_writedata;
     pc386_disk disk (
         .clk(clk), .reset(p2_reset), .verify(verifying), .sectors(disk_sectors), .crc(disk_crc),
         .verify_done(disk_verify_done), .verify_match(disk_verify_match),
         .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(disk_wdata),
         .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),
-        .aux_address(disk_aux_address), .aux_burstcount(disk_aux_burstcount), .aux_read(disk_aux_read),
-        .aux_write(disk_aux_write), .aux_writedata(disk_aux_writedata), .aux_byteenable(disk_aux_byteenable),
-        .aux_waitrequest(disk_aux_waitrequest), .aux_readdatavalid(disk_aux_readdatavalid), .readdata(p2_readdata)
+        .aux_address(disk_master_address), .aux_burstcount(disk_master_burstcount), .aux_read(disk_master_read),
+        .aux_write(disk_master_write), .aux_writedata(disk_master_writedata), .aux_byteenable(disk_master_byteenable),
+        .aux_waitrequest(disk_master_waitrequest), .aux_readdatavalid(disk_master_readdatavalid), .readdata(p2_readdata)
     );
+    generate if (NATIVE_CAPTURE) begin : capture_pcm
+        pc386_native_pcm pcm (
+            .clk(clk), .reset(p2_reset), .system_clocks(system_clocks),
+            .sample_valid(sample_valid && !reset), .sample(mixed),
+            .s_address(disk_master_address), .s_burstcount(disk_master_burstcount),
+            .s_read(disk_master_read), .s_write(disk_master_write), .s_writedata(disk_master_writedata),
+            .s_byteenable(disk_master_byteenable), .s_waitrequest(disk_master_waitrequest),
+            .s_readdatavalid(disk_master_readdatavalid),
+            .m_address(disk_aux_address), .m_burstcount(disk_aux_burstcount),
+            .m_read(disk_aux_read), .m_write(disk_aux_write), .m_writedata(disk_aux_writedata),
+            .m_byteenable(disk_aux_byteenable), .m_waitrequest(disk_aux_waitrequest),
+            .m_readdatavalid(disk_aux_readdatavalid)
+        );
+    end else begin : direct_disk
+        assign disk_aux_address = disk_master_address;
+        assign disk_aux_burstcount = disk_master_burstcount;
+        assign disk_aux_read = disk_master_read;
+        assign disk_aux_write = disk_master_write;
+        assign disk_aux_writedata = disk_master_writedata;
+        assign disk_aux_byteenable = disk_master_byteenable;
+        assign disk_master_waitrequest = disk_aux_waitrequest;
+        assign disk_master_readdatavalid = disk_aux_readdatavalid;
+    end endgenerate
     pc386_status status_ring (
-        .clk(clk), .reset(p2_reset), .status(status),
+        .clk(clk), .reset(p2_reset), .clocks(system_clocks), .status(status),
         .s_address(disk_aux_address), .s_burstcount(disk_aux_burstcount), .s_read(disk_aux_read),
         .s_write(disk_aux_write), .s_writedata(disk_aux_writedata), .s_byteenable(disk_aux_byteenable),
         .s_waitrequest(disk_aux_waitrequest), .s_readdatavalid(disk_aux_readdatavalid),

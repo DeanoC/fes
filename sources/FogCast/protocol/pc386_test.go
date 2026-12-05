@@ -50,22 +50,22 @@ func TestInferDiskGeometry(t *testing.T) {
 		size int64
 		want DiskGeometry
 	}{
-		{"dos-fdisk-cylinder-aligned", mbr(partition{63, 130*16*63 - 1, 16, 63}), 64 * mib, DiskGeometry{130, 16, 63}},
+		{"dos-fdisk-cylinder-aligned", mbr(partition{63, 130*16*63 - 1, 16, 63}), 64 * mib, DiskGeometry{Cylinders: 130, Heads: 16, SectorsPerTrack: 63}},
 		// 204800 sectors are 203 cylinders and 176 sectors: the end is
 		// mid-cylinder, and its end CHS alone would read 3 heads, 50 sectors.
-		{"end-at-last-lba", mbr(partition{63, 100*mib/512 - 1, 16, 63}), 100 * mib, DiskGeometry{203, 16, 63}},
+		{"end-at-last-lba", mbr(partition{63, 100*mib/512 - 1, 16, 63}), 100 * mib, DiskGeometry{Cylinders: 203, Heads: 16, SectorsPerTrack: 63}},
 		// Its CHS fields also fit 18..28 heads; only 16 can be reported.
-		{"mib-aligned-16-63", mbr(partition{2048, 32*mib/512 - 1, 16, 63}), 32 * mib, DiskGeometry{65, 16, 63}},
-		{"small-geometry", mbr(partition{17, 30*4*17 - 1, 4, 17}), 1 * mib, DiskGeometry{30, 4, 17}},
-		{"two-partitions", mbr(partition{63, 50*16*63 - 1, 16, 63}, partition{50 * 16 * 63, 130*16*63 - 1, 16, 63}), 64 * mib, DiskGeometry{130, 16, 63}},
+		{"mib-aligned-16-63", mbr(partition{2048, 32*mib/512 - 1, 16, 63}), 32 * mib, DiskGeometry{Cylinders: 65, Heads: 16, SectorsPerTrack: 63}},
+		{"small-geometry", mbr(partition{17, 30*4*17 - 1, 4, 17}), 1 * mib, DiskGeometry{Cylinders: 30, Heads: 4, SectorsPerTrack: 17}},
+		{"two-partitions", mbr(partition{63, 50*16*63 - 1, 16, 63}, partition{50 * 16 * 63, 130*16*63 - 1, 16, 63}), 64 * mib, DiskGeometry{Cylinders: 130, Heads: 16, SectorsPerTrack: 63}},
 		// Past cylinder 1023 every CHS reads 1023; 2..7 heads fit, and the
 		// end's own heads and sectors pick 4/32.
-		{"cylinder-overflow", mbr(partition{32, 128*mib/512 - 1, 4, 32}), 128 * mib, DiskGeometry{2048, 4, 32}},
-		{"lba-only-entry", lbaOnly, 64 * mib, DiskGeometry{130, 16, 63}},
-		{"no-signature", make([]byte, 512), 32 * mib, DiskGeometry{65, 16, 63}},
-		{"empty-table", mbr(), 2 * mib, DiskGeometry{4, 16, 63}},
+		{"cylinder-overflow", mbr(partition{32, 128*mib/512 - 1, 4, 32}), 128 * mib, DiskGeometry{Cylinders: 2048, Heads: 4, SectorsPerTrack: 32}},
+		{"lba-only-entry", lbaOnly, 64 * mib, DiskGeometry{Cylinders: 130, Heads: 16, SectorsPerTrack: 63}},
+		{"no-signature", make([]byte, 512), 32 * mib, DiskGeometry{Cylinders: 65, Heads: 16, SectorsPerTrack: 63}},
+		{"empty-table", mbr(), 2 * mib, DiskGeometry{Cylinders: 4, Heads: 16, SectorsPerTrack: 63}},
 		// The cylinder count is capped at 16383 and never exceeds the image.
-		{"cylinder-cap", mbr(partition{1, 128*mib/512 - 1, 1, 1}), 128 * mib, DiskGeometry{16383, 1, 1}},
+		{"cylinder-cap", mbr(partition{1, 128*mib/512 - 1, 1, 1}), 128 * mib, DiskGeometry{Cylinders: 16383, Heads: 1, SectorsPerTrack: 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := InferDiskGeometry(tc.mbr, tc.size)
@@ -114,10 +114,51 @@ func TestDiskGeometryHeaderAndLimits(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	for _, bad := range []DiskGeometry{{16384, 1, 1}, {1, 17, 1}, {1, 1, 64}, {1000, 16, 63}} {
+	for _, bad := range []DiskGeometry{{Cylinders: 16384, Heads: 1, SectorsPerTrack: 1}, {Cylinders: 1, Heads: 17, SectorsPerTrack: 1}, {Cylinders: 1, Heads: 1, SectorsPerTrack: 64}, {Cylinders: 1000, Heads: 16, SectorsPerTrack: 63}} {
 		if bad.Valid(64 << 20) {
 			t.Errorf("%+v accepted", bad)
 		}
+	}
+	// DE25 paged ATA translation suffix round-trips and 2 GiB limits.
+	g2 := DiskGeometry{Cylinders: 4161, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLBA}
+	if g2.String() != "4161/16/63/lba" {
+		t.Fatalf("unexpected header %q", g2.String())
+	}
+	if parsed, ok := ParseDiskGeometry(g2.String()); !ok || parsed != g2 || !g2.ValidFor(AtaDiskPagedMaxBytes, AtaDiskPagedMaxBytes) || g2.Valid(64<<20) {
+		t.Fatalf("2 GiB LBA round trip failed: %+v %v", parsed, ok)
+	}
+	gLarge := DiskGeometry{Cylinders: 2080, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLarge}
+	if parsed, ok := ParseDiskGeometry(gLarge.String()); !ok || parsed != gLarge || gLarge.String() != "2080/16/63/large" {
+		t.Fatalf("1 GiB LARGE round trip failed: %+v %v", parsed, ok)
+	}
+}
+
+func TestInferDiskGeometryPaged2GiB(t *testing.T) {
+	const mib = 1 << 20
+	for _, tc := range []struct {
+		name string
+		mbr  []byte
+		size int64
+		want DiskGeometry
+	}{
+		{"unpartitioned-504mib-none", mbr(), 504 * mib, DiskGeometry{Cylinders: 1024, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationNone}},
+		{"unpartitioned-512mib-large", mbr(), 512 * mib, DiskGeometry{Cylinders: 1040, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLarge}},
+		{"unpartitioned-1gib-large", mbr(), 1024 * mib, DiskGeometry{Cylinders: 2080, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLarge}},
+		{"unpartitioned-1536mib-lba", mbr(), 1536 * mib, DiskGeometry{Cylinders: 3120, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLBA}},
+		{"unpartitioned-2gib-lba", mbr(), 2048 * mib, DiskGeometry{Cylinders: 4161, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLBA}},
+		{"mbr-512mib-32-63-large", mbr(partition{63, 520*32*63 - 1, 32, 63}), 512 * mib, DiskGeometry{Cylinders: 1040, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLarge}},
+		{"mbr-1gib-64-63-large", mbr(partition{63, 520*64*63 - 1, 64, 63}), 1024 * mib, DiskGeometry{Cylinders: 2080, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLarge}},
+		{"mbr-2gib-128-63-lba", mbr(partition{63, 520*128*63 - 1, 128, 63}), 2048 * mib, DiskGeometry{Cylinders: 4161, Heads: 16, SectorsPerTrack: 63, Translation: AtaDiskTranslationLBA}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := InferDiskGeometryFor(tc.mbr, tc.size, AtaDiskPagedMaxBytes)
+			if err != nil || got != tc.want || !got.ValidFor(tc.size, AtaDiskPagedMaxBytes) {
+				t.Fatalf("got %+v %v, want %+v", got, err, tc.want)
+			}
+		})
+	}
+	if _, err := InferDiskGeometryFor(mbr(), AtaDiskPagedMaxBytes+512, AtaDiskPagedMaxBytes); err == nil {
+		t.Fatal("accepted > 2 GiB disk")
 	}
 }
 
@@ -164,7 +205,7 @@ func TestLibraryMachineHeaders(t *testing.T) {
 		t.Fatal("absent binding")
 	}
 	disk := &StagedDisk{SHA256: "ab" + "cd0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab", Size: 64 << 20,
-		Geometry: DiskGeometry{130, 16, 63}}
+		Geometry: DiskGeometry{Cylinders: 130, Heads: 16, SectorsPerTrack: 63}}
 	LibraryMachineBinding{GameID: "ultima-vi", Disk: disk}.SetHeaders(h)
 	b, ok := LibraryMachineHeaders(h)
 	if !ok || b == nil || b.GameID != "ultima-vi" || b.Disk == nil || b.Disk.SHA256 != disk.SHA256 || b.Disk.Geometry != disk.Geometry || b.Disk.Size != 0 {

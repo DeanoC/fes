@@ -163,8 +163,14 @@ func (p *menuProbe) Size() uint64 { return MenuArenaBytes }
 func (p *menuProbe) Write(offset uint64, data []byte) error {
 	p.copies++
 	p.slot = uint32(offset / menuSlotBytes)
-	if _, err := p.call("memory %x %s", offset, hex.EncodeToString(data)); err != nil {
-		return err
+	// The RTL model accepts up to four rows per text RPC.
+	for len(data) > 0 {
+		n := min(len(data), 4*5120)
+		if _, err := p.call("memory %x %s", offset, hex.EncodeToString(data[:n])); err != nil {
+			return err
+		}
+		offset += uint64(n)
+		data = data[n:]
 	}
 	if p.onCopy != nil {
 		return p.onCopy()
@@ -227,9 +233,9 @@ func TestMenuActualRTL(t *testing.T) {
 	t.Run("slow_publication_preserves_full_hardware_budget", func(t *testing.T) {
 		p := newMenuProbe(t)
 		m := p.open(t)
-		// 180 bounded writes (0.9s) plus publication/integrity (1.6s)
+		// 45 bounded writes (0.9s) plus publication/integrity (1.6s)
 		// reproduce the physical CPU cost without waiting on the host clock.
-		p.onCopy = func() error { p.now = p.now.Add(5 * time.Millisecond); return nil }
+		p.onCopy = func() error { p.now = p.now.Add(20 * time.Millisecond); return nil }
 		p.onPublish = func() error { p.now = p.now.Add(1600 * time.Millisecond); return nil }
 		p.onWrite = func(offset, value uint32) error {
 			if offset == menuCommand && (value == 1 || value == 2) {
@@ -251,10 +257,10 @@ func TestMenuActualRTL(t *testing.T) {
 		t.Run(stage+"_deadline_cannot_be_extended", func(t *testing.T) {
 			p := newMenuProbe(t)
 			m := p.open(t)
-			p.onCopy = func() error { p.now = p.now.Add(20 * time.Millisecond); return nil }
+			p.onCopy = func() error { p.now = p.now.Add(80 * time.Millisecond); return nil }
 			p.onPublish = func() error { p.now = p.now.Add(500 * time.Millisecond); return nil }
 			if stage == "copy" {
-				p.onCopy = func() error { p.now = p.now.Add(25 * time.Millisecond); return nil }
+				p.onCopy = func() error { p.now = p.now.Add(100 * time.Millisecond); return nil }
 			}
 			if stage == "command" {
 				p.onPublish = func() error { return nil }

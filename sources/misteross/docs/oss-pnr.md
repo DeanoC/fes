@@ -141,7 +141,7 @@ The 890/891/892 trio is the older INIT-only M10K overlay
 (`overlay_mode = "m10k_ram"`). Use 901 when the cart is unknown at shell
 place-and-route time. The mechanism, including `link_static_rbf.py init` and
 the ZX81 BASIC splice, is in the architecture
-[freeze-scaffold section](architecture.md#freeze-scaffold-cartridges).
+[freeze-scaffold section](architecture/identity-and-lanes.md#freeze-scaffold-cartridges).
 
 ### Build a composed RBF
 

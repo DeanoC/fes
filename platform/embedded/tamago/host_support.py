@@ -138,9 +138,7 @@ class Guest:
             self.serial = self.connect(self.serial_path)
             self.serial.setblocking(False)
             self.qmp = self.connect(self.qmp_path)
-            self.qmp.settimeout(5)
-            self._read_qmp_greeting(timeout=10)
-            self.execute("qmp_capabilities")
+            self.negotiate_qmp()
             self.qmp_ready = True
         except BaseException:
             self.close()
@@ -164,66 +162,70 @@ class Guest:
     def text(self):
         return self.log.decode(errors="replace")
 
-    def _read_qmp_greeting(self, timeout=10):
+    def negotiate_qmp(self, timeout=5):
         deadline = time.monotonic() + timeout
         while True:
-            while b"\n" in self.qmp_buffer:
-                line, _, remaining = self.qmp_buffer.partition(b"\n")
-                self.qmp_buffer = bytearray(remaining)
-                message = json.loads(line)
-                if "QMP" in message:
-                    return message
-                if "event" in message:
-                    continue
-                raise RuntimeError(f"unexpected QMP greeting message: {message!r}")
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise RuntimeError(f"QMP greeting timed out after {timeout} seconds")
-            with selectors.DefaultSelector() as selector:
-                selector.register(self.qmp, selectors.EVENT_READ, "qmp")
-                selector.register(self.serial, selectors.EVENT_READ, "serial")
-                ready = selector.select(remaining)
-            for key, _ in ready:
-                if key.data == "serial":
-                    self.pump(0)
-                else:
-                    data = self.qmp.recv(65536)
-                    if not data:
-                        raise RuntimeError("QMP disconnected before greeting")
-                    self.qmp_buffer.extend(data)
+            message = self.read_qmp(deadline, "greeting", limit=65536)
+            greeting = message.get("QMP")
+            if (isinstance(greeting, dict) and isinstance(greeting.get("version"), dict)
+                    and isinstance(greeting.get("capabilities"), list)
+                    and message.keys().isdisjoint(("event", "return", "error"))):
+                break
+            # QEMU can enqueue an event as its monitor socket is opening.
+            # Never treat a command response or an error as the greeting.
+            if (isinstance(message.get("event"), str) and message["event"]
+                    and message.keys().isdisjoint(("QMP", "return", "error"))):
+                continue
+            raise RuntimeError(f"unexpected QMP greeting: {str(message)[:256]}")
+        self.execute("qmp_capabilities", deadline=deadline)
 
-    def execute(self, command, arguments=None):
+    def read_qmp(self, deadline, phase, *, limit=None):
+        # Commands and the greeting share one buffer. A recv can contain a
+        # partial line or several complete records. Drain UART concurrently so
+        # a chatty guest can make progress while the monitor is starting.
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.qmp, selectors.EVENT_READ, "qmp")
+            selector.register(self.serial, selectors.EVENT_READ, "serial")
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError(f"QMP {phase} timed out")
+                end = self.qmp_buffer.find(b"\n")
+                if limit is not None and (end if end >= 0 else len(self.qmp_buffer)) > limit:
+                    raise RuntimeError(f"QMP {phase} record exceeds {limit} bytes")
+                if end >= 0:
+                    line = self.qmp_buffer[:end]
+                    del self.qmp_buffer[:end + 1]
+                    response = json.loads(line)
+                    if not isinstance(response, dict):
+                        raise RuntimeError(f"unexpected QMP {phase}: {line[:256]!r}")
+                    return response
+                for key, _ in selector.select(remaining):
+                    if key.data == "serial":
+                        self.pump(0)
+                    else:
+                        data = self.qmp.recv(65536)
+                        if not data:
+                            raise RuntimeError(f"QMP disconnected during {phase}")
+                        self.qmp_buffer.extend(data)
+
+    def execute(self, command, arguments=None, *, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + 5
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"QMP {command} timed out")
+        self.qmp.settimeout(remaining)
         request = {"execute": command}
         if arguments is not None:
             request["arguments"] = arguments
         self.qmp.sendall(json.dumps(request).encode() + b"\n")
-        deadline = time.monotonic() + 5
         while True:
-            while b"\n" in self.qmp_buffer:
-                line, _, remaining = self.qmp_buffer.partition(b"\n")
-                self.qmp_buffer = bytearray(remaining)
-                response = json.loads(line)
-                if "error" in response:
-                    raise RuntimeError(f"QMP {command}: {response['error']}")
-                if "return" in response:
-                    return response["return"]
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise RuntimeError(f"QMP {command} timed out after 5 seconds")
-            # A chatty guest may block in UART output. Keep its serial channel
-            # flowing while QEMU services screenshots or injected USB keys.
-            with selectors.DefaultSelector() as selector:
-                selector.register(self.qmp, selectors.EVENT_READ, "qmp")
-                selector.register(self.serial, selectors.EVENT_READ, "serial")
-                ready = selector.select(remaining)
-            for key, _ in ready:
-                if key.data == "serial":
-                    self.pump(0)
-                else:
-                    data = self.qmp.recv(65536)
-                    if not data:
-                        raise RuntimeError("QMP disconnected")
-                    self.qmp_buffer.extend(data)
+            response = self.read_qmp(deadline, command, limit=65536 if command == "qmp_capabilities" else None)
+            if "error" in response:
+                raise RuntimeError(f"QMP {command}: {response['error']}")
+            if "return" in response:
+                return response["return"]
 
     def pump(self, timeout=0.1, echo=False):
         with selectors.DefaultSelector() as selector:

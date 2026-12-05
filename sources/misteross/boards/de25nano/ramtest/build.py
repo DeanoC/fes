@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Build a DE25 three-memory diagnostic from frozen FES and Terasic inputs."""
+
+QUARTUS_NEEDS_VENDOR = "de25"
 from pathlib import Path
 import argparse
 import ast

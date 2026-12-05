@@ -286,6 +286,10 @@ prefix=/work/build/software/sdk/host/bin/arm-buildroot-linux-gnueabihf
 /work/scripts/build-fes-window.sh /work/build/software/kernel-source /work/build/software/fes-window-build \\
  /work/build/software/fes-window "$prefix-" /work/build/software/sdk/host ''' + driver['kernel_release'] + '\n'
         board_identity = ''
+        capture_reader = '''"$prefix-gcc" -std=c11 -O2 -Wall -Wextra -Werror -pthread -static -s \\
+ /work/build/software/capture/scripts/pc386_native_capture_reader.c \\
+ -o /work/build/software/pc386-native-capture-reader
+'''
     elif board == 'de25-nano':
         if driver is not None or not isinstance(sdk_sha, str) or not re.fullmatch('[0-9a-f]{64}', sdk_sha):
             raise ValueError('DE25 requires its verified SDK and no window driver')
@@ -295,6 +299,7 @@ tar -xzf /work/build/software/aarch64-sdk.tar.gz --strip-components=1 -C /work/b
 prefix=/work/build/software/sdk/host/bin/aarch64-buildroot-linux-gnu
 '''
         board_identity = "debugfs -R 'dump /etc/fes-board /work/build/software/base/etc/fes-board' /work/build/software/base.img\n"
+        capture_reader = ''
     else:
         raise ValueError('unsupported software board')
     return '''set -eu
@@ -304,7 +309,7 @@ export SOURCE_DATE_EPOCH=1751459412
  CXX="$prefix-g++" AR="$prefix-ar" NM="$prefix-nm" CXXFILT="$prefix-c++filt" \\
  MISTER_RUNTIME_VERSION=git-''' + revision + ' ' + ' '.join(f'{k}={v}' for k, v in variables.items()) + '''
 "$prefix-strip" --strip-unneeded /work/build/software/runtime/build/mister-runtime
-mkdir -p /work/build/software/base/etc /work/build/software/base/usr/share/fes /work/build/software/base/usr
+''' + capture_reader + '''mkdir -p /work/build/software/base/etc /work/build/software/base/usr/share/fes /work/build/software/base/usr
 # Only base ABI and immutable factory trees are required. Avoid device inodes.
 debugfs -R 'rdump /lib /work/build/software/base' /work/build/software/base.img
 debugfs -R 'rdump /usr/lib /work/build/software/base/usr' /work/build/software/base.img
@@ -345,6 +350,13 @@ def build_runtime(snapshot, cache, revision, env, driver, board='de10-nano', *,
         shutil.copyfile(cache / 'receipt.json', local / 'receipt.json')
         if sdk.validated_sha(local, sdk_key) != sdk_sha:
             raise ValueError('cached SDK changed while copying')
+        # Preserve the helper's include path to the authoritative driver ABI
+        # inside the container's private view of this committed snapshot.
+        capture = work / 'capture'
+        for path in ('scripts/pc386_native_capture_reader.c', 'image/kernel/fes-window/fes_window.h'):
+            target = capture / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(snapshot / path, target)
     # DE25 consumes the SDK producer's immutable environment, as its managed
     # factory does. A newer userspace Dockerfile must not select a different
     # builder and then reject the otherwise authenticated SDK.
@@ -483,6 +495,9 @@ def publish(root, base, base_sha, version, output, *, board='de10-nano', de25_im
         for name in ('mister-agent', 'fogcast-kit', 'fogcast-tenfoot'):
             shutil.copyfile(fogcast / ('bin/' + name + '-linux-' + TARGETS[board][0]), payload / 'bin' / name)
         shutil.copyfile(image / 'build/software/runtime/build/mister-runtime', payload / 'bin/mister-runtime')
+        if board == 'de10-nano':
+            shutil.copyfile(image / 'build/software/pc386-native-capture-reader',
+                            payload / 'bin/pc386-native-capture-reader')
         shutil.copytree(image / 'buildroot/board/fogcast-target/native-rootfs-overlay/usr/share/fogcast',
                         payload / 'share/fogcast')
         # Bundled firmware ships as separate objects beside the cores; the

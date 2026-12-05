@@ -59,6 +59,19 @@ held.
   (finished, failed, capped, refused, wrapper error) goes to
   `result.json` in the run directory and, when `FES_QUARTUS_NOTIFY` is set,
   to that shell command as JSON on stdin.
+- Admission is provided by `quartus_jobs.py run` (and `remote`, which starts
+  `run` on the selected host). A producer that calls `locate_quartus` directly
+  takes a slot but does not wait for memory or reserve its peak. Starting two
+  Powerboat Pro producers directly can therefore consume 52 GiB and breach
+  the documented 24 GiB host reserve. Run producer commands through `run` to
+  honor the host reserve; a direct producer invocation is limited by slot
+  count only. The producer inherits the wrapper's lease and does not take a
+  second slot. For example, from `sources/misteross`:
+
+  ```bash
+  python3 scripts/quartus_jobs.py run --edition lite -- \
+      make build-fes-zx81-quartus QUARTUS_ROOTDIR=/path/to/quartus
+  ```
 - `tests/test_quartus_lease.py` fails on any tracked script that could run a
   leased Quartus program unleased. Out of scope are tests (stand-in programs)
   and `docs/validation/` (frozen evidence of past runs).
@@ -74,7 +87,8 @@ slots to run an 8-thread DE25 fit concurrently.
 |---|---|---|---|---|
 | chip-30x0-ai-dev (fes-build-3090) | 23 GB | 8 GB | `/tmp/lander-quartus-3090.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/lander-quartus-3090.lock` |
 | powerboat | 62 GB | 24 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/lander-quartus-powerboat-pro.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/lander-quartus-lite.lock` |
-| any other host | | | `/tmp/fes-quartus-pro-0.lock` | `/tmp/fes-quartus-lite-0.lock` |
+| fes-gcp-burst (optional GCE `c3d-standard-16`) | 62 GB | 8 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/fes-quartus-pro-2.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/fes-quartus-lite-3.lock` |
+| any other host | | | refused. `FES_QUARTUS_ALLOW_UNLISTED=1` takes `/tmp/fes-quartus-pro-1.lock` | the same opt-in takes `/tmp/fes-quartus-lite-1.lock` |
 
 - Slots are tried in order. Each pool's last slot is the lock Lander's
   automation already takes as a whole-job mutex (`seal-remote.sh`,
@@ -89,12 +103,126 @@ slots to run an 8-thread DE25 fit concurrently.
 - Slot files are opened with `"a"`. They are never unlinked or replaced,
   because unlinking a held lock file would let a second job lock a new inode
   at the same path.
+- Lock paths are canonical: `/tmp/fes-quartus-<edition>-<index>.lock` with
+  indexes starting at 1. The opt-in pool for an unlisted machine is that
+  slot 1, so it is the same file as the first slot of the Powerboat and
+  fes-gcp-burst pools. Slot 0 (`/tmp/fes-quartus-<edition>-0.lock`) is not a
+  slot. It is the path checkouts from before this scheme lock when the host
+  is missing from their table.
+
+### Host pool file
+
+The in-repo `LEASE_POOLS` table is the fallback. On a build host the pool
+that wins is a file owned by the machine, so a checkout whose table is stale
+still takes the host's slots:
+
+1. `$FES_QUARTUS_POOL_FILE` when it is set (that path must exist; a missing
+   path is an error and does not fall through)
+2. `~/.config/fes/quartus-pool.toml`
+3. `/etc/fes/quartus-pool.toml`
+
+A host that is in neither the file nor `LEASE_POOLS` is refused. Quartus does
+not start, and the error names `FES_QUARTUS_ALLOW_UNLISTED=1`, the opt-in for
+a one-off on a machine that is not a build host. That opt-in takes canonical
+slot 1. It does not bypass a pool file that is present.
+
+The file describes the machine it is installed on. `hostname`, when set, must
+match `socket.gethostname()` or the file is refused. A dispatcher asking
+about a different host still uses `LEASE_POOLS` for that host. `[slots]` is
+either a count, which expands to canonical paths 1..N, or a list of absolute
+paths (Powerboat's list keeps Lander's lock last). `[peak_rss_gib]` is what
+`admit()` reserves. One job's peak must fit in `ram_gib - reserve_gib`, and
+one edition's slots at that peak must fit in `ram_gib`. Historical slot 0 is
+rejected in the list: it is not a pool slot.
+
+fes-gcp-burst, two Pro slots and three Lite slots:
+
+```toml
+hostname = "fes-gcp-burst"
+ram_gib = 62
+reserve_gib = 8
+
+[peak_rss_gib]
+pro = 26
+lite = 6
+
+[slots]
+pro = 2
+lite = 3
+```
+
+Powerboat. The last path of each edition is the lock Lander already takes:
+
+```toml
+hostname = "powerboat"
+ram_gib = 62
+reserve_gib = 24
+
+[peak_rss_gib]
+pro = 26
+lite = 6
+
+[slots]
+pro = ["/tmp/fes-quartus-pro-1.lock", "/tmp/lander-quartus-powerboat-pro.lock"]
+lite = [
+  "/tmp/fes-quartus-lite-1.lock",
+  "/tmp/fes-quartus-lite-2.lock",
+  "/tmp/lander-quartus-lite.lock",
+]
+```
+
+chip-30x0-ai-dev keeps the in-repo Pro reservation of 9 GiB (its measured
+fits, and a 26 GiB reservation cannot be admitted on 23 GB). Its pool file,
+when one is installed, lists Lander's lock as the Pro slot and canonical
+Lite slot 1 ahead of that same lock.
+
+### Checkouts that predate the host file
+
+A checkout that contains this change reads the host file, then `LEASE_POOLS`.
+On fes-gcp-burst that is Pro slots 1 and 2. It never opens slot 0.
+
+A checkout from after #2568 and before this change already has
+`fes-gcp-burst` in `LEASE_POOLS` with those same paths. It does not read the
+host file. It still contends, because the paths match.
+
+A checkout like 92bd7e20 (before #2568) has no `fes-gcp-burst` entry. Its
+default pool is `/tmp/fes-quartus-pro-0.lock`. It does not read the host
+file, and its `admit()` still reserves 9 GiB. The host-side step is a
+symlink so slot 0 and slot 1 are one inode. The old process takes one real
+slot. A new process looking at slot 1 sees that holder. The old process
+cannot open slot 2, so it cannot add a third Pro job beside the two real
+slots. Its 9 GiB reservation is unchanged: the symlink closes the extra-slot
+hole, and only a checkout that contains this change reserves 26 GiB.
+
+`/tmp` is not durable. Run the installer once (it replaces an unheld regular
+file at slot 0, and refuses while that file is held) and install the
+tmpfiles snippet so the symlink comes back when `/tmp` is empty at boot.
+The `L` line does not replace an existing file.
+
+```bash
+cd sources/misteross
+python3 scripts/quartus_pool_compat.py install --dry-run
+python3 scripts/quartus_pool_compat.py install
+sudo python3 scripts/quartus_pool_compat.py install \
+    --write-tmpfiles /etc/tmpfiles.d/fes-quartus-pool.conf
+```
+
+On chip, slot 0 for Pro points at `/tmp/lander-quartus-3090.lock`, which is
+that host's only Pro slot. Lite slot 0 points at canonical Lite slot 1 on
+every host.
 
 ### Sizing
 
-The budget for each host is: the sum of its distinct slots, each at the peak
-of the largest edition using it, is at most RAM minus what is kept back.
-`PoolTests` checks this.
+`admit()` reserves one job's measured resident peak before it starts Quartus.
+The host file's `[peak_rss_gib]` is that number on the machine where the file
+is installed; otherwise `HOST_PEAK_RSS_GIB` in `quartus_tools.py`. An idle
+host must still be able to admit every individual slot (the peak fits in RAM
+minus the reserve), and every Pro slot at that peak fits in physical RAM.
+`PoolTests` checks this. The sum of every Pro slot and every Lite slot at the
+DE25 Pro peak is larger than the reserve budget on Powerboat and on
+fes-gcp-burst. `admit()` will not start that mix: it waits until
+`MemAvailable`, less what the other running jobs may still grow into, covers
+the new job.
 
 | Job | Peak | Source |
 |---|---|---|
@@ -104,23 +232,29 @@ of the largest edition using it, is at most RAM minus what is kept back.
 | DE10 pc386 Lite seal, Quartus Lite 17.0.2 | 5.65 GB virtual (largest of 18 seals since 17 Nov) | `Peak virtual memory` in `top.*.rpt` under `/data/projects/fes-pc386` on chip |
 | pc386 machine fit on Agilex 5, leased run (`fit_i386_device.py --device de25 --design machine`) | **5.93 GiB RSS**; Quartus reports 7.79 GB virtual | `quartus_jobs.py run` on Powerboat, 21 Nov, commit 2290d767a |
 | DE10 ZX81 Lite seal, leased run (`build_fes_zx81_quartus.py`) | **2.20 GiB RSS**; Quartus reports 2.74 GB virtual | the same |
+| DE25 Quartus Pro on Powerboat and fes-gcp-burst | **about 26 GiB RSS** | `peak-rss.json` from leased runs on those hosts, 3 Dec 2026 |
 
 Powerboat keeps 24 GB back because it also carries Deano's harness, the
 kits, GPU routes and other sessions' simulations. On 21 Nov its baseline with
 no Quartus job ran 14–23 GB used, of which the harness processes were about
-1.3 GiB resident; 24 GB covers the top of that range. Its pools then use at
-most 36 GB (two Pro and three Lite jobs at their peaks), leaving 2 GB spare.
+1.3 GiB resident; 24 GB covers the top of that range.
 
 Quartus reports peak *virtual* memory per stage, which bounds resident memory
-from above. In the two leased runs, resident memory over the whole job, summed
-across every descendant process, peaked at 76–80% of Quartus's reported
-virtual peak. The DE25 pc386 board fit (8.3 GB virtual; its shell is not on
-main yet) and the pc386 Lite seal (5.65 GB virtual) therefore come to about
-6.6 and 4.5 GiB resident. `PEAK_RSS_GIB` is 9 for Pro and 6 for Lite: the
-virtual peaks rounded up, which leaves room for what a 5-second sample misses.
-chip's pool then fits one Pro job, or one Lander job, beside one Lite job
-(9 + 6 = 15 of 15 GB). Powerboat fits two Pro and three Lite (36 of 38 GB),
-leaving the rest for Deano's harness, the kits and GPU routes.
+from above for the smaller fits in the table. Those figures are not the
+DE25 Pro jobs that ran on Powerboat and fes-gcp-burst on 3 Dec 2026: their
+`peak-rss.json` resident peak was about 26 GiB. Reserving 9 GiB admitted a
+second and a third job while each one still had room to grow into that 26.
+`PEAK_RSS_GIB` for Pro is 26, and Lite stays 6. chip overrides Pro to 9: its
+measured fits are the smaller rows above, it has 23 GB, and a 26 GiB
+reservation could never be admitted there.
+
+chip's pool still fits one Pro job beside one Lite job at those figures
+(9 + 6 = 15 of 15 GB). fes-gcp-burst fits two Pro jobs at 26 GiB (52 of the
+54 GB left after the 8 GB reserve) and does not fit those two plus every
+Lite slot; `admit()` holds the extra job. Powerboat's two Pro slots at 26 GiB
+are 52 GB, which fits in 62 GB and does not fit beside the 24 GB harness
+reserve. The second Pro job waits while that memory is actually in use. A
+host file can set a different peak without editing the checkout.
 
 ## Running on whichever host is free
 
@@ -132,14 +266,18 @@ python3 scripts/quartus_jobs.py remote --edition lite -- \
     python3 scripts/build_fes_zx81_quartus.py --cache-root {cache} --package-output {run}/package
 ```
 
-`pick` probes both hosts over SSH. It reads `/proc/locks` and `MemAvailable`,
-so the probe contends for nothing. It chooses a host with a free slot and the
+`pick` probes the local hosts (`powerboat`, `chip-30x0-ai-dev`) first over SSH. It reads `/proc/locks` and `MemAvailable`,
+so the probe contends for nothing. It chooses a local host with a free slot and the
 memory for one job, then the most free slots and memory. It chooses freely
 for both editions: Deano allowed Quartus Pro on Powerboat as well as chip on
 21 Nov 2026, replacing the 31 Oct rule "never run Quartus Pro locally on
 Powerboat" (Lander's fixjob note and seal-remote.sh still carry the old rule;
 they are Lander's to update). A free slot on a host without
-the memory for one job does not count. When no host is ready (or the host
+the memory for one job does not count. When neither local host is ready and
+`~/.config/fes/gcp-burst.toml` (or `/etc/fes/gcp-burst.toml`) is present,
+`pick` probes `fes-gcp-burst` and `remote` automatically wakes it via
+`scripts/gcp_burst.py` (pass `--no-burst` to stay local-only; see
+[GCP burst host setup](../gcp-burst-host.md)). When no host is ready (or the host
 named by `--host` is not), `remote` waits and probes again every minute; it
 never dispatches onto a host below the memory threshold. A host that does not
 answer, or answers garbage, counts as one failed probe. `remote` takes only a commit on an `origin`
@@ -155,8 +293,28 @@ ask git for their tree and revision. The command runs there from
 `FES_TOOLCHAIN_CACHE_ROOT` set for that host. `{run}` becomes the run
 directory, which also holds `job.json`, `job.log` and `peak-rss.json`, and
 `{cache}` becomes that host's toolchain cache. Output never goes to `/tmp`:
-Powerboat's `/tmp` is a shared 32 GB tmpfs. Run directories are not deleted
-automatically; prune old ones by hand.
+Powerboat's `/tmp` is a shared 32 GB tmpfs. After each host-side `run`, the
+wrapper best-effort prunes `/data/projects/fes-quartus/runs`. The default
+policy keeps the newest 10 completed runs and every completed run younger than
+24 hours; a run outside both limits is deleted. Kept runs are slimmed
+automatically: the full `src/` checkout and intermediate build products are
+removed, while `result.json`, logs, reports (`*.rpt`, `*.summary`) and final
+bitstreams such as `core.rbf` remain. Preserved outputs found under `src/` move
+to the matching path under `artifacts/src/`.
+Pruning skips runs without `result.json`, recorded live or unverifiable job
+PIDs, and all cleanup while a configured Quartus slot is held or cannot be
+checked. A failure to prune never changes the build result.
+
+Run `python3 scripts/quartus_jobs.py prune --dry-run --json` to inspect the
+policy, or pass `--keep-last N`, `--max-age 24h` (also accepts `s`, `m`, and
+`d`; use `off` to disable the age limit), and `--slim` to tune a manual run.
+The host's existing `~/.config/fes/quartus-pool.toml` or
+`/etc/fes/quartus-pool.toml` can add `[runs]` with `keep_last = 10`,
+`max_age_hours = 24`, and `auto_prune = true`. Environment overrides are
+`FES_QUARTUS_PRUNE_KEEP_LAST`, `FES_QUARTUS_PRUNE_MAX_AGE` (for example `24h`
+or `off`), and `FES_QUARTUS_AUTO_PRUNE=0` to opt out. Callers that need an
+untrimmed artifact must pull it promptly after `result.json` appears; automatic
+slimming may remove intermediates as soon as the wrapper exits.
 
 ## Identity
 

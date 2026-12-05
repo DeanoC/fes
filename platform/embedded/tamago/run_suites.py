@@ -7,6 +7,7 @@ import http.server
 import json
 from pathlib import Path
 import re
+import secrets
 import threading
 import time
 from urllib.error import HTTPError
@@ -394,7 +395,7 @@ def run_packages_or_admission_program(ctx):
     record["termination"] = "runner quit QEMU after package diagnostic; no FPGA programming"
 
 
-def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
+def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id, agent_token):
     args, record = ctx.args, ctx.record
     if "FES_AGENT_READY " not in guest.text:
         raise RuntimeError("missing tenfoot agent startup marker: FES_AGENT_READY")
@@ -403,26 +404,41 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
     if "FES_PACKAGES_READY " not in guest.text:
         raise RuntimeError("missing tenfoot package-store startup marker: FES_PACKAGES_READY")
     agent_base = f"http://127.0.0.1:{agent_host_port}"
+    def read_agent(path, port=agent_host_port):
+        req = Request(f"http://127.0.0.1:{port}" + path,
+                      headers={"Authorization": "Bearer " + agent_token})
+        with urlopen(req, timeout=args.timeout) as response:
+            return json.load(response)
     with urlopen(f"{agent_base}/v1/health", timeout=args.timeout) as resp:
-        agent_health = json.load(resp)
-    if not agent_health.get("ready") or agent_health.get("target_id") != agent_target_id:
+        public_health = json.load(resp)
+    if public_health.get("target_id") or public_health.get("boot_id"):
+        raise RuntimeError("public health exposed the target or boot identity")
+    try:
+        with urlopen(f"{agent_base}/v1/kit/lease", timeout=args.timeout):
+            raise RuntimeError("guest agent accepted an anonymous lease read")
+    except HTTPError as err:
+        if err.code != 401:
+            raise
+    agent_health = read_agent("/v1/health")
+    if (not agent_health.get("ready") or agent_health.get("target_id") != agent_target_id or
+            agent_health.get("api_version") != "v1" or not agent_health.get("boot_id")):
         raise RuntimeError(f"unexpected guest agent /v1/health: {agent_health}")
-    with urlopen(f"{agent_base}/v1/status", timeout=args.timeout) as resp:
-        agent_status = json.load(resp)
+    lease_status = read_agent("/v1/kit/lease")
+    if lease_status.get("state") != "blocked" or not lease_status.get("reason"):
+        raise RuntimeError("network-only frontend must report local execution unavailable")
+    agent_status = read_agent("/v1/status")
     if agent_status.get("state") != "idle":
         raise RuntimeError(f"unexpected guest agent /v1/status: {agent_status}")
     diag_deadline = time.monotonic() + min(5.0, args.timeout)
     agent_diag = {}
     while True:
-        with urlopen(f"{agent_base}/v1/diagnostics", timeout=args.timeout) as resp:
-            agent_diag = json.load(resp)
+        agent_diag = read_agent("/v1/diagnostics")
         if agent_diag.get("mdns", {}).get("announcements", 0) >= 1:
             break
         if time.monotonic() >= diag_deadline:
             raise RuntimeError(f"guest agent did not emit mDNS announcement: {agent_diag}")
         time.sleep(0.1)
-    with urlopen(f"{agent_base}/v1/ota", timeout=args.timeout) as resp:
-        ota_initial = json.load(resp)
+    ota_initial = read_agent("/v1/ota")
     initial_slot = ota_initial.get("active_slot")
     if ota_initial.get("phase") != "idle" or initial_slot not in ("A", "B"):
         raise RuntimeError(f"unexpected guest /v1/ota initial state: {ota_initial}")
@@ -442,6 +458,7 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
         data=ota_payload,
         method="POST",
         headers={
+            "Authorization": "Bearer " + agent_token,
             "Content-Type": "application/octet-stream",
             "X-OTA-Version": "2.0.0-qemu",
             "X-OTA-Target": "qemu",
@@ -453,7 +470,8 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
     if (ota_staged.get("state", {}).get("phase") != "staged" or
             ota_staged.get("state", {}).get("pending_slot") != target_slot):
         raise RuntimeError(f"unexpected guest /v1/ota/stage response: {ota_staged}")
-    activate_req = Request(f"{agent_base}/v1/ota/activate", data=b"", method="POST")
+    activate_req = Request(f"{agent_base}/v1/ota/activate", data=b"", method="POST",
+                           headers={"Authorization": "Bearer " + agent_token})
     with urlopen(activate_req, timeout=args.timeout) as resp:
         ota_activated = json.load(resp)
     if (ota_activated.get("phase") != "pending" or
@@ -461,7 +479,8 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
             ota_activated.get("tries_remaining") != 3):
         raise RuntimeError(f"unexpected guest /v1/ota/activate response: {ota_activated}")
     (_, pkg_a_id, pkg_a_bytes), (_, pkg_b_id, pkg_b_bytes) = ctx.tenfoot_package_archives
-    with urlopen(f"{agent_base}/v1/core-packages", timeout=args.timeout) as resp:
+    with urlopen(Request(f"{agent_base}/v1/core-packages",
+                         headers={"Authorization": "Bearer " + agent_token}), timeout=args.timeout) as resp:
         pkgs_initial = json.load(resp)
     existing_pkg_ids = {p["package_id"] for p in pkgs_initial.get("packages", [])}
     current_pkg_sel = next(
@@ -472,7 +491,8 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
         f"{agent_base}/v1/core-packages",
         data=pkg_a_bytes,
         method="POST",
-        headers={"Content-Type": "application/octet-stream"},
+        headers={"Authorization": "Bearer " + agent_token,
+                 "Content-Type": "application/octet-stream"},
     )
     with urlopen(pkg_a_req, timeout=args.timeout) as resp:
         pkg_a_status = resp.status
@@ -490,7 +510,8 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
         f"{agent_base}/v1/core-packages",
         data=pkg_b_bytes,
         method="POST",
-        headers={"Content-Type": "application/octet-stream"},
+        headers={"Authorization": "Bearer " + agent_token,
+                 "Content-Type": "application/octet-stream"},
     )
     with urlopen(pkg_b_req, timeout=args.timeout) as resp:
         pkg_b_install = json.load(resp)
@@ -504,7 +525,8 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
         f"{agent_base}/v1/core-selections/fes.pong",
         data=json.dumps({"expected_package_id": stale_expected, "package_id": target_pkg_id}).encode(),
         method="PUT",
-        headers={"Content-Type": "application/json"},
+        headers={"Authorization": "Bearer " + agent_token,
+                 "Content-Type": "application/json"},
     )
     try:
         with urlopen(stale_sel_req, timeout=args.timeout):
@@ -517,14 +539,14 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
         f"{agent_base}/v1/core-selections/fes.pong",
         data=json.dumps({"expected_package_id": current_pkg_sel, "package_id": target_pkg_id}).encode(),
         method="PUT",
-        headers={"Content-Type": "application/json"},
+        headers={"Authorization": "Bearer " + agent_token,
+                 "Content-Type": "application/json"},
     )
     with urlopen(cas_sel_req, timeout=args.timeout) as resp:
         sel_updated = json.load(resp)
     if sel_updated != {"core_id": "fes.pong", "package_id": target_pkg_id}:
         raise RuntimeError(f"unexpected PUT /v1/core-selections response: {sel_updated}")
-    with urlopen(f"{agent_base}/v1/diagnostics", timeout=args.timeout) as resp:
-        pkg_diag = json.load(resp)
+    pkg_diag = read_agent("/v1/diagnostics")
     pkg_stats = pkg_diag.get("packages") or {}
     if (pkg_stats.get("packages", 0) < 2 or
             pkg_stats.get("selections", 0) < 1 or
@@ -532,6 +554,7 @@ def _exercise_tenfoot_agent(ctx, guest, agent_host_port, agent_target_id):
         raise RuntimeError(f"unexpected package-store telemetry in /v1/diagnostics: {pkg_diag}")
     record["agent_http"] = {
         "health": agent_health,
+        "lease": lease_status,
         "status": agent_status,
         "diagnostics": agent_diag,
     }
@@ -553,10 +576,11 @@ def run_tenfoot_program(ctx):
     args, output, disk, record = ctx.args, ctx.output, ctx.disk, ctx.record
     ctx.lock_disk()
     agent_target_id = "11111111-2222-4333-8444-555555555555"
+    agent_token = secrets.token_urlsafe(32)
     agent_boot = {
         "agent_port": 8080,
         "agent_target_id": agent_target_id,
-        "agent_allow_unauthenticated": True,
+        "agent_token": agent_token,
         "agent_mdns": True,
         "agent_instance": "FES-QEMU",
         "agent_host": "fes-qemu.local",
@@ -570,6 +594,11 @@ def run_tenfoot_program(ctx):
     screenshots = record["screenshots"] = []
     boot_started = datetime.now(timezone.utc)
     agent_host_port = ctx.free_tcp_port()
+    def read_agent(path, port=agent_host_port):
+        req = Request(f"http://127.0.0.1:{port}" + path,
+                      headers={"Authorization": "Bearer " + agent_token})
+        with urlopen(req, timeout=args.timeout) as response:
+            return json.load(response)
     initial_slot = "A"
     target_slot = "B"
     ota_sha = ""
@@ -585,7 +614,7 @@ def run_tenfoot_program(ctx):
             screenshots.append(guest.screenshot("final"))
         else:
             initial_slot, target_slot, ota_sha, pkg_a_id, pkg_b_id, target_pkg_id, target_pkg_sha = _exercise_tenfoot_agent(
-                ctx, guest, agent_host_port, agent_target_id)
+                ctx, guest, agent_host_port, agent_target_id, agent_token)
             guest.press("right")
             record["input_events"] = [{"source": args.input, "key": "right"}]
             guest.wait(lambda text: any(f["seq"] > first["seq"] and f["focus"] != first["focus"]
@@ -645,12 +674,14 @@ def run_tenfoot_program(ctx):
             ctx.ready(guest, expected)
             if "FES_PACKAGES_READY " not in guest.text:
                 raise RuntimeError("boot-2 missing FES_PACKAGES_READY startup marker")
-            with urlopen(f"http://127.0.0.1:{boot2_port}/v1/core-packages", timeout=args.timeout) as resp:
+            with urlopen(Request(f"http://127.0.0.1:{boot2_port}/v1/core-packages",
+                                 headers={"Authorization": "Bearer " + agent_token}), timeout=args.timeout) as resp:
                 boot2_pkgs = json.load(resp)
             boot2_pkg_ids = {p["package_id"] for p in boot2_pkgs.get("packages", [])}
             if not {pkg_a_id, pkg_b_id}.issubset(boot2_pkg_ids):
                 raise RuntimeError(f"boot-2 did not retain uploaded core packages: {boot2_pkgs}")
-            with urlopen(f"http://127.0.0.1:{boot2_port}/v1/core-selections", timeout=args.timeout) as resp:
+            with urlopen(Request(f"http://127.0.0.1:{boot2_port}/v1/core-selections",
+                                 headers={"Authorization": "Bearer " + agent_token}), timeout=args.timeout) as resp:
                 boot2_sels = json.load(resp)
             if {"core_id": "fes.pong", "package_id": target_pkg_id} not in boot2_sels:
                 raise RuntimeError(f"boot-2 did not retain selected core package {target_pkg_id}: {boot2_sels}")
@@ -661,8 +692,12 @@ def run_tenfoot_program(ctx):
             }
             if f"FES_OTA_READY active_slot={initial_slot} phase=pending " not in guest.text:
                 raise RuntimeError(f"boot-2 did not retain pending OTA state on {initial_slot}")
-            with urlopen(f"http://127.0.0.1:{boot2_port}/v1/ota", timeout=args.timeout) as resp:
-                ota_pending = json.load(resp)
+            reboot_health = read_agent("/v1/health", boot2_port)
+            if (reboot_health.get("target_id") != agent_target_id or not reboot_health.get("boot_id") or
+                    reboot_health["boot_id"] == record["agent_http"]["health"]["boot_id"]):
+                raise RuntimeError("guest agent identity did not distinguish the fresh boot of this target")
+            record["agent_http"]["reboot_health"] = reboot_health
+            ota_pending = read_agent("/v1/ota", boot2_port)
             slot_key = "slot_b" if target_slot == "B" else "slot_a"
             slot_rec = ota_pending.get(slot_key) or {}
             if (ota_pending.get("active_slot") != initial_slot or
@@ -672,7 +707,8 @@ def run_tenfoot_program(ctx):
                     slot_rec.get("healthy") is not False or
                     slot_rec.get("version") != "2.0.0-qemu"):
                 raise RuntimeError(f"unexpected guest /v1/ota pending state across reboot: {ota_pending}")
-            cancel_req = Request(f"http://127.0.0.1:{boot2_port}/v1/ota/cancel", data=b"", method="POST")
+            cancel_req = Request(f"http://127.0.0.1:{boot2_port}/v1/ota/cancel", data=b"", method="POST",
+                                 headers={"Authorization": "Bearer " + agent_token})
             with urlopen(cancel_req, timeout=args.timeout) as resp:
                 ota_canceled = json.load(resp)
             if ota_canceled.get("phase") != "idle" or ota_canceled.get("active_slot") != initial_slot:

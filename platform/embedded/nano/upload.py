@@ -29,7 +29,7 @@ from upload_memory import ScratchMemory
 ROOT = Path(__file__).resolve().parents[3]
 BOARD = 'TRWU8CBL'
 LIMIT = MAX_FIT_SIZE
-DESTINATIONS = {'boot':EXPERIMENTAL_FILE, 'package':'FES/PKGTEST.BIN',
+DESTINATIONS = {'boot':EXPERIMENTAL_FILE, 'boot-seed':'FES/BOOTSEED.BIN', 'package':'FES/PKGTEST.BIN',
                 'metadata':'FES/PROGRAM.JSN', 'selection':'FES/CORESEL.JSN',
                 'package-alt':'FES/PKGALT.BIN', 'metadata-alt':'FES/PROGALT.JSN',
                 'menu-package':'FES/MENU.FCP', 'menu-metadata':'FES/MENU.JSN',
@@ -87,7 +87,7 @@ def destination(purpose):
 
 def payload_limit(purpose):
     destination(purpose)
-    return {'boot': LIMIT, 'package': PACKAGE_MAX_BYTES, 'metadata': 16<<10, 'selection': 8192,
+    return {'boot': LIMIT, 'boot-seed':32, 'package': PACKAGE_MAX_BYTES, 'metadata': 16<<10, 'selection': 8192,
             'package-alt': PACKAGE_MAX_BYTES, 'metadata-alt': 16<<10, 'ui-catalog': 8192, 'firmware':8192, 'firmware-alt':8192,
             'menu-package': PACKAGE_MAX_BYTES, 'menu-metadata': 16<<10, 'menu-selection': 8192,
             'install-manifest': 8192, 'preferences': 65536,
@@ -95,7 +95,7 @@ def payload_limit(purpose):
 
 
 def valid_payload_length(purpose, size):
-    return 0 < size <= payload_limit(purpose) and (purpose not in ('firmware','firmware-alt') or size in (4096, 8192))
+    return 0 < size <= payload_limit(purpose) and (purpose != 'boot-seed' or size == 32) and (purpose not in ('firmware','firmware-alt') or size in (4096, 8192))
 
 
 class UploadSession:

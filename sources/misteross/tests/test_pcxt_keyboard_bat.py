@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from scripts import verilator_config
+
 ROOT = Path(__file__).resolve().parents[1]
 VERILATOR = shutil.which(os.environ.get('VERILATOR', 'verilator'))
 
@@ -21,7 +23,7 @@ class KeyboardBatTest(unittest.TestCase):
                     ('keyboard_bat_top.sv', 'keyboard_bat_tb.cpp')]
         with tempfile.TemporaryDirectory(prefix='pcxt-bat-') as directory:
             result = subprocess.run([VERILATOR, '--cc', '--exe', '--build', '-j', '2', '-Wall',
-                str(ROOT / 'cores/fes-pcxt/sim/chipset.vlt'),
+                verilator_config.config(VERILATOR, ROOT / 'cores/fes-pcxt/sim/chipset.vlt', Path(directory)),
                 '--top-module', 'keyboard_bat_top', '--Mdir', directory, '-I' + str(vendor),
                 '-CFLAGS', '-std=c++17 -O2', *map(str, sources)],
                 capture_output=True, text=True, timeout=90)

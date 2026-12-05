@@ -496,8 +496,47 @@ Error ParseClearMedia(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseNativeCapture(const json::Value& root, NativeCaptureAction action, Request* parsed)
+{
+	const bool start = action == NativeCaptureAction::start;
+	const char* const fields[] = {"protocol", "operation", "capture_id", "package_id", "core_generation", "runtime_instance",
+		"address", "port", "ticket"};
+	Error error;
+	const std::string *id, *package, *instance;
+	auto& capture = parsed->capture;
+	if (!HasOnly(root, fields, start ? 9 : 6, &error) ||
+		!StringMember(root, "capture_id", &id, &error) || !StringMember(root, "package_id", &package, &error) ||
+		!StringMember(root, "runtime_instance", &instance, &error))
+		return error;
+	if (!HexID32(*instance) || !PackageID(*id) || !PackageID(*package) ||
+		!Generation(Find(root, "core_generation"), &capture.generation))
+		return Invalid("invalid native capture binding");
+	if (start) {
+		const std::string *address, *ticket;
+		if (!StringMember(root, "address", &address, &error) || !StringMember(root, "ticket", &ticket, &error))
+			return error;
+		const auto* port = Find(root, "port");
+		if (!PackageID(*ticket) || !port || port->type != json::Type::integer ||
+			port->integer_value < 1 || port->integer_value > 65535)
+			return Invalid("invalid native capture endpoint");
+		capture.address = *address;
+		capture.ticket = *ticket;
+		capture.port = static_cast<std::uint16_t>(port->integer_value);
+	}
+	capture.instance = *instance;
+	capture.id = *id;
+	capture.package_id = *package;
+	capture.action = action;
+	parsed->operation = Operation::native_capture;
+	return {};
+}
+
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
+	if (operation == "native_capture_start") return ParseNativeCapture(root, NativeCaptureAction::start, parsed);
+	if (operation == "native_capture_status") return ParseNativeCapture(root, NativeCaptureAction::status, parsed);
+	if (operation == "native_capture_stop") return ParseNativeCapture(root, NativeCaptureAction::stop, parsed);
+	if (operation == "native_capture_abort") return ParseNativeCapture(root, NativeCaptureAction::abort, parsed);
 	if (operation == "configure_menu")
 		return ParseConfigureMenu(root, parsed);
 	if (operation == "session_display")

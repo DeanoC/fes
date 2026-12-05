@@ -18,6 +18,7 @@ func (a *App) HandleCommand(cmd Command, now time.Time) {
 }
 
 func (a *App) handleCommandLocked(cmd Command, now time.Time) {
+	a.lastTickAt = now
 	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
 		return
 	}
@@ -156,6 +157,16 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 	if a.settingsOSKOpenLocked() {
 		a.handleSettingsOSKLocked(cmd)
 		return
+	}
+	if a.themeRevertActive {
+		if cmd == CmdBack {
+			a.revertThemeLocked()
+			return
+		}
+		if !a.settingsOpen && cmd == CmdSelect {
+			a.confirmThemeLocked()
+			return
+		}
 	}
 	// Settings › Firmware opens a family's card over Settings.
 	if a.firmwareCard.Open {
@@ -312,6 +323,8 @@ func (a *App) Tick(now time.Time) Command {
 	a.drainResults()
 	a.drainAttractResults()
 	a.mu.Lock()
+	a.lastTickAt = now
+	a.tickThemeRevertLocked(now)
 	a.flushPendingPlayKeyReleasesLocked()
 	a.frameLua = rooms.StepTiming{}
 	a.flushSearchLocked(now)
@@ -319,6 +332,7 @@ func (a *App) Tick(now time.Time) Command {
 	a.syncPreviewLocked()
 	a.tickSessionPadLocked(now)
 	a.tickLearnLocked(now)
+	a.pollSettingsScanLocked(now)
 	a.syncSurroundLocked()
 	// Stop drains a shown plane, so its frames fail without a display fault.
 	if a.sessionDisplay.Visible && !a.sessionDisplayBusy && a.stopPhase != "stopping" && a.menuDisplay != nil {

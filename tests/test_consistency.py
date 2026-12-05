@@ -96,6 +96,7 @@ class ConsistencyTest(unittest.TestCase):
             ('emit-go', 'packages/abi/fes_computer.yaml', 'FogCast',
              'corepackage/internal/generated/fes_computer.go'), self.module.GENERATED)
         self.assertEqual({source for command, source in self.calls if command == 'validate'}, {
+            'packages/fabric/fes_fabric_embedded_c64_scope.yaml',
             'packages/fabric/fes_fabric_embedded_mac.yaml',
             'packages/fabric/fes_fabric_embedded_bridges.yaml',
             'packages/fabric/fes_fabric_embedded_sd.yaml',
@@ -109,6 +110,7 @@ class ConsistencyTest(unittest.TestCase):
             'packages/fabric/fes_fabric_de25_computer.yaml',
             'packages/fabric/fes_fabric_de25_ddr_probe.yaml',
             'packages/fabric/fes_fabric_de25_scanout.yaml', 'packages/fabric/fes_fabric_de25_hps_window.yaml',
+            'packages/fabric/fes_fabric_de25_ata_paged.yaml',
             'packages/fabric/fes_fabric_de25_computer.yaml',
             'packages/fabric/fes_fabric_de25_ramtest.yaml',
             'packages/fabric/fes_fabric_de25_pr_control.yaml',

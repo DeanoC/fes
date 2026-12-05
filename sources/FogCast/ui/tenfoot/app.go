@@ -172,14 +172,20 @@ type App struct {
 	padStateGen       uint64 // room.pads() changes: attach, leave, press, release, save
 	controllers       controllersState
 	repeat            Repeater
-	theme             theme.Theme
-	themeSpec         string
-	themesDir         string
-	updateChannel     string
-	catalogSvc        rooms.CatalogService
-	catalogClose      func() error
-	catalogSetChannel func(string)
-	thumbCache        ArtworkThumbCache
+	theme                theme.Theme
+	themeSpec            string
+	themesDir            string
+	themeRevertActive    bool
+	themeRevertDeadline  time.Time
+	themeRevertPrevTheme theme.Theme
+	themeRevertPrevSpec  string
+	lastTickAt           time.Time
+	updateChannel        string
+	catalogSvc           rooms.CatalogService
+	catalogSourcesSvc    CatalogSourcesService
+	catalogClose         func() error
+	catalogSetChannel    func(string)
+	thumbCache           ArtworkThumbCache
 	jobs              chan workItem
 	results           chan workResult
 	maxGames          int
@@ -264,9 +270,21 @@ type App struct {
 	settingsDraftTarget    string
 	settingsDraftTargets   []settingsTargetDraft
 	settingsTargetsDirty   bool
-	settingsDraftLibraries []hostclient.LibraryRoot
-	settingsLibrariesDirty bool
-	settingsRegionIndex    int
+	settingsDraftLibraries  []hostclient.LibraryRoot
+	settingsLibrariesDirty  bool
+	settingsFoldersFromRoom   bool
+	settingsFoldersChanged    bool
+	settingsPendingResumeSeq  int
+	settingsPendingScanResume bool
+	settingsSuggestions     []hostclient.LibraryFolderSuggestion
+	settingsScan            hostclient.LibraryScanStatus
+	settingsScanReqSeq      uint64
+	settingsScanAppliedSeq  uint64
+	settingsScanInFlight    bool
+	settingsScanQueued      bool
+	settingsScanPollAt      time.Time
+	settingsFamilyOSKSystem string
+	settingsRegionIndex     int
 	settingsOSKKind        settingsOSKKind
 	settingsOSKIndex       int
 	settingsOSKIsAdd       bool
@@ -579,6 +597,16 @@ type App struct {
 	settingsWired string
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
+	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.
+	updatesSnap             rooms.CatalogSnapshot
+	updatesHaveSnap         bool
+	updatesLoading          bool
+	updatesRefreshDone      chan struct{}
+	updatesErr              string
+	updatesGen              int
+	updatesBulkBusy         bool
+	catalogSourceDraftLabel string
+	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
@@ -632,6 +660,26 @@ func (a *App) thumbCacheValue() ArtworkThumbCache {
 	return a.thumbCache
 }
 
+// CatalogSourceInfo describes a configured Catalog v2 feed without importing corecatalog.
+type CatalogSourceInfo struct {
+	ID           string
+	Label        string
+	BaseURL      string
+	Channel      string
+	PublicKeyHex string
+	Official     bool
+	Enabled      bool
+	Error        string
+}
+
+// CatalogSourcesService manages configured Catalog v2 sources at runtime.
+type CatalogSourcesService interface {
+	ListSources() []CatalogSourceInfo
+	AddSource(src CatalogSourceInfo) error
+	SetSourceEnabled(id string, enabled bool) error
+	RemoveSource(id string) error
+}
+
 func (a *App) SetCatalogService(svc rooms.CatalogService) {
 	if a == nil {
 		return
@@ -639,6 +687,15 @@ func (a *App) SetCatalogService(svc rooms.CatalogService) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.catalogSvc = svc
+}
+
+func (a *App) SetCatalogSourcesService(svc CatalogSourcesService) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.catalogSourcesSvc = svc
 }
 
 func (a *App) SetUpdateChannel(ch string) {

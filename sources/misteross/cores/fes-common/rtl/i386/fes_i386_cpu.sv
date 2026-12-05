@@ -509,17 +509,14 @@ module fes_i386_cpu #(
         tss_chk = {limit - (ar[3] ? 32'd7 : 32'd3), limit < (ar[3] ? 32'd7 : 32'd3), limit - 32'd1, limit == 32'd0,
                    ar[3] && !ar[2] && ar[0] && limit >= 32'd103};
     endfunction
-    // Each segment's access check, so the check in M1 is one compare or two
-    // (fes_i386_pkg::seg_chk): the limit less 0, 1 and 3 for 1-, 2- and
-    // 4-byte accesses, or an expand-down segment's upper bound so less, and
-    // whether that is below zero (lim, tiny); an expand-down segment's limit
-    // (low, expd); and whether it refuses reads (not present, or execute-only
-    // code) or writes (not present, code, or read-only data) (rbad, wbad).
+    // Each segment's access check (fes_i386_pkg::seg_chk), beside its limit:
+    // whether it is expand-down, when offsets up to the limit fault and the
+    // bound above is FFFFh or FFFFFFFFh by its B bit (expd, big;
+    // fes_i386_pkg::seg_bound); and whether it refuses reads (not present,
+    // or execute-only code) or writes (not present, code, or read-only data)
+    // (rbad, wbad). D takes the bound less 1 or 3 for a 2- or 4-byte access.
     // A real-mode load keeps a segment's limit and type, setting P and S.
-    logic [5:0][2:0][31:0] seg_lim;
-    logic [5:0][2:0]       seg_tiny;
-    logic [5:0][31:0]      seg_low;
-    logic [5:0]            seg_expd, seg_rbad, seg_wbad;
+    logic [5:0]            seg_big, seg_expd, seg_rbad, seg_wbad;
     fes_i386_pkg::seg_chk_t [5:0] init_chk;  // reset's, from init_limit and init_ar
     // D's fetch check of CS's limit (see D): the limit plus one's bits 32:4,
     // those less 1, and its bits 3:0, as CS is written.
@@ -530,7 +527,7 @@ module fes_i386_cpu #(
         end15 = {1'b0, limit} - 33'd15;
         fetch_lim = {end1[32:4], end15[32:4], end1[3:0]};
     endfunction
-    always_comb for (int k = 0; k < 6; k++) init_chk[k] = fes_i386_pkg::seg_chk(init_limit[k], init_ar[k]);
+    always_comb for (int k = 0; k < 6; k++) init_chk[k] = fes_i386_pkg::seg_chk(init_ar[k]);
     logic             code32;
     assign code32 = seg_ar[SEG_CS][14];
     // EX's running EFLAGS (see EX), which D reads for a string's DF.
@@ -681,20 +678,25 @@ module fes_i386_cpu #(
     assign mem_load = fe_mem_load && !halted && !wb_stop;
 
     // ---- DC ---------------------------------------------------------------------
-    // Q's output register is decoded into a two-entry buffer: dc holds the
-    // instruction D issues, and dc_skid takes Q's instruction when dc cannot.
-    // Q may load its output whenever dc_skid is empty, so D's stall stays out
-    // of Q's loop, and everything D's issue waits on starts from a register.
-    decoded_t dc, dc_skid, dc_q;
+    // Q's output register feeds a two-entry buffer: dc holds the decoded
+    // instruction D issues, and q_skid takes Q's instruction, as fetched,
+    // when dc cannot; the decoder reads q_skid when it holds one, else Q
+    // (qd), so there is one decoded copy. Q may load its output whenever
+    // q_skid is empty, so D's stall stays out of Q's loop, and everything
+    // D's issue waits on starts from a register.
+    decoded_t dc, dc_q;
+    fetched_t q_skid, qd;
     logic     dc_valid, dc_skid_valid;
+    logic     dc_skid_exc;  // q_skid's place holds an exception's entry (dc_xs), not an instruction
+    assign qd = dc_skid_valid ? q_skid : q;
     logic     d_stop;   // D issued a uop nothing after which can retire
     logic     issue;
     logic     dc_load;  // dc takes the next instruction
     logic     dc_branch, dc_stack;  // dc_branch: not used yet
     logic     q_two;                // a two-byte opcode: the ModRM is byte 2
-    assign q_two = q.bytes[0] == 8'h0f;
+    assign q_two = qd.bytes[0] == 8'h0f;
     logic [7:0] q_modrm;
-    assign q_modrm = q_two ? q.bytes[2] : q.bytes[1];
+    assign q_modrm = q_two ? qd.bytes[2] : qd.bytes[1];
     logic [2:0] q_stk;              // dc_q.stk and .seq, apart so no field of dc_q reads another
     logic [4:0] q_seq;
     logic       q_direct, q_xlat;   // no base or index (a moffs, the vector's entry); XLAT's [BX + AL]
@@ -706,7 +708,7 @@ module fes_i386_cpu #(
     logic        q_b_sys;
     logic [3:0]  q_slot;
     fes_i386_decode #(.I486(I486)) decode (
-        .q, .code32, .stack(dc_stack), .wait_nm(cr0_mp && cr0_ts), .esc_nm(cr0_em || cr0_ts), .x87(x87_present),
+        .q(qd), .code32, .stack(dc_stack), .wait_nm(cr0_mp && cr0_ts), .esc_nm(cr0_em || cr0_ts), .x87(x87_present),
         .x87_insn(dc_q.x87), .x87_wait(dc_q.x87_wait), .x87_fmt(dc_q.x87_fmt), .x87_op(dc_q.x87_op), .x87_part(dc_q.x87_part), .pe(cr0_pe), .vm(eflags[17]), .cpl, .iopl(eflags[13:12]), .nt(eflags[14]), .dr_gd(dr7[13]), .uop(q_uop), .opsize32(q_opsize32), .lea(q_lea), .lea_early(dc_q.lea_early),
         .lea_disp(q_lea_disp), .branch(dc_branch), .consumes(dc_q.consumes), .reads_seg(dc_q.reads_seg),
         .seg_index(dc_q.seg_index), .stop(dc_q.stop), .stk(q_stk), .push_eip(dc_q.push_eip),
@@ -721,7 +723,7 @@ module fes_i386_cpu #(
     logic [2:0] am_base, am_index;
     logic [1:0] am_scale;
     fes_i386_amode amode (
-        .modrm(q_modrm), .sib(q_two ? q.bytes[3] : q.bytes[2]), .addr32(q_uop.mem.addr32), .has_base(am_has_base),
+        .modrm(q_modrm), .sib(q_two ? qd.bytes[3] : qd.bytes[2]), .addr32(q_uop.mem.addr32), .has_base(am_has_base),
         .base(am_base), .has_index(am_has_index), .index(am_index), .scale(am_scale), .stack(dc_stack)
     );
     assign dc_q.uop = q_uop;
@@ -780,22 +782,22 @@ module fes_i386_cpu #(
     assign dc_q.m_scale = am_scale;
     assign dc_q.esp_adj = 6'd0;
     assign dc_q.esp_wrap = 4'd0;
-    assign dc_q.length = q.length;
+    assign dc_q.length = qd.length;
     // The governor's fields; ea3 is an address of base, index and an 8- or
     // 16/32-bit displacement (ModRM mod 1 or 2).
-    assign dc_q.gov = '{two: q_two, op: q_two ? q.bytes[1] : q.bytes[0], mreg: q_modrm[5:3],
-                        rm_reg: q_modrm[7:6] == 2'b11, o32: q_opsize32, rep: q.prefixes.rep != 2'b00,
-                        ref_rep_f3: GOV_REFERENCE_DIAGNOSTIC && q.prefixes.rep == fes_i386_pkg::REP_E,
+    assign dc_q.gov = '{two: q_two, op: q_two ? qd.bytes[1] : qd.bytes[0], mreg: q_modrm[5:3],
+                        rm_reg: q_modrm[7:6] == 2'b11, o32: q_opsize32, rep: qd.prefixes.rep != 2'b00,
+                        ref_rep_f3: GOV_REFERENCE_DIAGNOSTIC && qd.prefixes.rep == fes_i386_pkg::REP_E,
                         ea3: am_has_base && am_has_index && q_modrm[7] != q_modrm[6] && !q_direct,
-                        ref_test_excluded: GOV_REFERENCE_DIAGNOSTIC && (code32 || q.prefix_count != 4'd0),
+                        ref_test_excluded: GOV_REFERENCE_DIAGNOSTIC && (code32 || qd.prefix_count != 4'd0),
                         ref_real_mode: 1'b0,
                         ref_shift_nonzero: 1'b0,
-                        ref_enter_level: GOV_REFERENCE_DIAGNOSTIC ? q.bytes[3][4:0] : 5'd0,
-                        ref_enter_valid: GOV_REFERENCE_DIAGNOSTIC && q.bytes[3][7:5] == 3'd0,
+                        ref_enter_level: GOV_REFERENCE_DIAGNOSTIC ? qd.bytes[3][4:0] : 5'd0,
+                        ref_enter_valid: GOV_REFERENCE_DIAGNOSTIC && qd.bytes[3][7:5] == 3'd0,
                         ref_stack32: 1'b0,
-                        ref_zero_unsafe: GOV_REFERENCE_DIAGNOSTIC && (code32 || q.ref_bad_zero_prefix),
-                        ref_prefix_count: GOV_REFERENCE_DIAGNOSTIC ? q.prefix_count : 4'd0,
-                        prefix286: q.prefix286};
+                        ref_zero_unsafe: GOV_REFERENCE_DIAGNOSTIC && (code32 || qd.ref_bad_zero_prefix),
+                        ref_prefix_count: GOV_REFERENCE_DIAGNOSTIC ? qd.prefix_count : 4'd0,
+                        prefix286: qd.prefix286};
     assign dc_q.seq = q_seq;
     assign dc_q.step = 3'd0;
     assign dc_q.more = q_seq != fes_i386_pkg::SEQ_NONE;
@@ -840,19 +842,19 @@ module fes_i386_cpu #(
     assign dc_q.b_fp = 1'b0;
     assign dc_q.x_prev = 1'b0;
     assign dc_q.fetched = 1'b1;
-    assign dc_q.lin = q.linear;
-    assign dc_q.bm = q.bm;
-    assign dc_q.bway = q.bway;
-    assign dc_q.bctr = q.bctr;
-    assign dc_q.tk = q.tk;
-    assign dc_q.xbad = q.xbad;
-    assign dc_q.ptgt = q.ptgt;
-    assign dc_q.pp0 = q.pp0;
-    assign dc_q.pp1 = q.pp1;
-    assign dc_q.tm0 = q.tm0;
-    assign dc_q.tm1 = q.tm1;
-    assign dc_q.ts0 = q.ts0;
-    assign dc_q.ts1 = q.ts1;
+    assign dc_q.lin = qd.linear;
+    assign dc_q.bm = qd.bm;
+    assign dc_q.bway = qd.bway;
+    assign dc_q.bctr = qd.bctr;
+    assign dc_q.tk = qd.tk;
+    assign dc_q.xbad = qd.xbad;
+    assign dc_q.ptgt = qd.ptgt;
+    assign dc_q.pp0 = qd.pp0;
+    assign dc_q.pp1 = qd.pp1;
+    assign dc_q.tm0 = qd.tm0;
+    assign dc_q.tm1 = qd.tm1;
+    assign dc_q.ts0 = qd.ts0;
+    assign dc_q.ts1 = qd.ts1;
     assign d_ready = !dc_skid_valid;
     // A fixed sequence's uops issue from dc in turn: as each but the last
     // issues, dc takes the next (fes_i386_seq), whose rewritten fields come
@@ -932,7 +934,7 @@ module fes_i386_cpu #(
                       .n(dc_next));
     // An exception's entry: a NOP that starts the ROM's vector routine with
     // the fault's vector, at length 0, so the routine pushes D's EIP, the
-    // faulting instruction's. It goes in through dc_skid the cycle after the
+    // faulting instruction's. It goes in through the skid's place the cycle after the
     // fault's flush, which has emptied DC and Q. In protected mode the
     // routine is the delivery through the IDT, from V86 mode its own (VM
     // changes only at a far jump, which flushes, so EFLAGS has the faulting
@@ -951,6 +953,17 @@ module fes_i386_cpu #(
         dc_exc.more = 1'b1;
         dc_exc.tsw = tsw_inj;
         dc_exc.gov.op = 8'hcd;  // the governor charges a delivery as INT
+    end
+    // The entry as it waits in the skid's place: its fields that vary.
+    decoded_t    dc_xs;
+    logic [15:0] xs_far_sel;
+    logic [8:0]  xs_upc;
+    logic        xs_tsw;
+    always_comb begin
+        dc_xs = dc_exc;
+        dc_xs.far_sel = xs_far_sel;
+        dc_xs.upc = xs_upc;
+        dc_xs.tsw = xs_tsw;
     end
     // A string's first element ends the instruction when its count is 0 or 1
     // (s_end1, see the string engine), which seq does not know when it
@@ -972,10 +985,17 @@ module fes_i386_cpu #(
                 dc_skid_valid <= 1'b1;
             end
         end
-        if (!dc_valid || issue) dc <= dc_valid && dc_more ? dc_next : dc_skid_valid ? dc_skid : dc_q;
-        if (dc_load) dc0 <= dc_skid_valid ? dc_skid : dc_q;
-        if (exc_inject) dc_skid <= dc_exc;
-        else if (!dc_skid_valid) dc_skid <= dc_q;
+        if (!dc_valid || issue) dc <= dc_valid && dc_more ? dc_next : dc_skid_valid && dc_skid_exc ? dc_xs : dc_q;
+        if (dc_load) dc0 <= dc_skid_valid && dc_skid_exc ? dc_xs : dc_q;
+        if (exc_inject) begin
+            dc_skid_exc <= 1'b1;
+            xs_far_sel <= dc_exc.far_sel;
+            xs_upc <= dc_exc.upc;
+            xs_tsw <= dc_exc.tsw;
+        end else if (!dc_skid_valid) begin
+            dc_skid_exc <= 1'b0;
+            q_skid <= q;
+        end
     end
 
     // ---- D ------------------------------------------------------------------------
@@ -1540,9 +1560,9 @@ module fes_i386_cpu #(
     logic [31:0] str_doff;
     assign str_doff = a_addr32 ? r_dst : {16'b0, r_dst[15:0]};
     assign str_daddr = seg_base[str_dseg] + str_doff;
-    assign str_dlim = seg_lim[str_dseg][msize];
-    assign str_dbad = str_doff > str_dlim || seg_tiny[str_dseg][msize] || seg_wbad[str_dseg]
-                   || str_expd && str_doff <= seg_low[str_dseg];
+    assign str_dlim = fes_i386_pkg::seg_lim_at(fes_i386_pkg::seg_bound(seg_limit[str_dseg], seg_expd[str_dseg], seg_big[str_dseg]), msize);
+    assign str_dbad = str_doff > str_dlim || fes_i386_pkg::seg_tiny_at(fes_i386_pkg::seg_bound(seg_limit[str_dseg], seg_expd[str_dseg], seg_big[str_dseg]), msize) || seg_wbad[str_dseg]
+                   || str_expd && str_doff <= seg_limit[str_dseg];
     // The count, for fes_i386_seq, from registers: whether the copy is 0, 1
     // or 2 (r_c0, r_c1, r_c2, kept with it), or at ENTER's first uop its
     // level. A string's first element is built without it: when the string's
@@ -1951,21 +1971,21 @@ module fes_i386_cpu #(
         // on from it in a 386 TSS, 3 in a 286 TSS), its read of SS not.
         d_out.mlimit = dc.uop.desc == 4'(fes_i386_pkg::DESC_LO) ? (t0[2] ? ldt_lim7 : {16'b0, gdt_lim7})
                      : dc.uop.desc == 4'(fes_i386_pkg::DESC_IDT_LO) ? {16'b0, idt_lim7}
-                     : d_nstk ? ds_chk.lim[msize]
+                     : d_nstk ? fes_i386_pkg::seg_lim_at(fes_i386_pkg::seg_bound(ds_limit, ds_chk.expd, ds_chk.big), msize)
                      : dc.tss == 3'(fes_i386_pkg::TSS_ESP) ? tss_lim_sp
                      : dc.tss == 3'(fes_i386_pkg::TSS_BITMAP) ? tss_lim_bm
                      : dc.uop.mem.system && dc.uop.desc == 4'd0 && !dc.sel_part && dc.tss == 3'd0
-                       ? {16'b0, idt_lim3} : dc.uop.mem.system || dc.nochk ? 32'hffff_ffff : seg_lim[mseg][msize];
+                       ? {16'b0, idt_lim3} : dc.uop.mem.system || dc.nochk ? 32'hffff_ffff : fes_i386_pkg::seg_lim_at(fes_i386_pkg::seg_bound(seg_limit[mseg], seg_expd[mseg], seg_big[mseg]), msize);
         d_out.mtiny = dc.uop.desc == 4'(fes_i386_pkg::DESC_LO) ? (t0[2] ? ldt_tiny7 || !ldtr_valid : gdt_tiny7)
                     : dc.uop.desc == 4'(fes_i386_pkg::DESC_IDT_LO) ? idt_tiny7
-                    : d_nstk ? ds_chk.tiny[msize] || mem_reads && ds_chk.rbad || mem_writes && ds_chk.wbad
+                    : d_nstk ? fes_i386_pkg::seg_tiny_at(fes_i386_pkg::seg_bound(ds_limit, ds_chk.expd, ds_chk.big), msize) || mem_reads && ds_chk.rbad || mem_writes && ds_chk.wbad
                     : dc.tss == 3'(fes_i386_pkg::TSS_ESP) ? tss_tiny_sp
                     : dc.tss == 3'(fes_i386_pkg::TSS_BITMAP) ? tss_tiny_bm
                     : dc.uop.mem.system && dc.uop.desc == 4'd0 && !dc.sel_part && dc.tss == 3'd0
                       ? idt_tiny3 : !dc.uop.mem.system && !dc.nochk
-                        && (seg_tiny[mseg][msize] || mem_reads && seg_rbad[mseg]
+                        && (fes_i386_pkg::seg_tiny_at(fes_i386_pkg::seg_bound(seg_limit[mseg], seg_expd[mseg], seg_big[mseg]), msize) || mem_reads && seg_rbad[mseg]
                             || (mem_writes || xchg_ld || d_x87_probe && dc.x87_op[4]) && seg_wbad[mseg]);
-        d_out.mlow = d_nstk ? ds_chk.low : seg_low[mseg];
+        d_out.mlow = d_nstk ? ds_limit : seg_limit[mseg];
         d_out.mexpd = d_nstk ? ds_chk.expd : !dc.uop.mem.system && !dc.nochk && seg_expd[mseg];
         // Loads whose data nothing uses: probes, ENTER's last check, POP m's
         // pop into nothing, and the multiply and divide unit's LOAD and HI.
@@ -2586,35 +2606,49 @@ module fes_i386_cpu #(
     // alias, which M1 cannot see: a load whose byte has a store's offset in
     // the page in another linear page goes to the walker as the oldest uop
     // (m1_alias), so nothing older is in flight to meet.
-    function automatic logic same_page(input logic [31:0] l, input logic [31:0] st, input logic pg_in, input logic a20m_in);
-        same_page = pg_in ? l[31:12] == st[31:12]
-                          : fes_i386_pkg::phys({l[31:12], 12'd0}, a20m_in) == fes_i386_pkg::phys({st[31:12], 12'd0}, a20m_in);
+    // One store against the load, {al, hit} with [4 * i + k] for the load's byte
+    // i and the store's byte k. The two bytes share a page offset when the
+    // offsets' difference is k - i, and each is in its address's page, or in
+    // the next when its offset wraps: so one 12-bit difference, each page plus
+    // one, and the four page compares, in place of every pair's addresses.
+    // With paging off the pages compare as fes_i386_pkg::phys maps them (A20M
+    // and the reset shadow), which is not one to one, so all four are compared.
+    function automatic logic [31:0] overlap(input logic [31:0] l, input logic [31:0] st, input logic pg_in,
+                                            input logic a20m_in);
+        logic [11:0] dl;
+        logic [6:0]  near;    // dl is -3 .. 3
+        logic [3:0]  lw, sw;  // the byte's offset wraps into the next page
+        logic [19:0] lp1, sp1;
+        logic [3:0]  same;    // [2 * the load's byte wraps + the store's]
+        logic        s;
+        dl = l[11:0] - st[11:0];
+        lp1 = l[31:12] + 20'd1;
+        sp1 = st[31:12] + 20'd1;
+        for (int d = 0; d < 7; d++) near[d] = dl == 12'(d - 3);
+        for (int i = 0; i < 4; i++) begin
+            lw[i] = &l[11:2] && {1'b0, l[1:0]} + 3'(i) > 3'd3;
+            sw[i] = &st[11:2] && {1'b0, st[1:0]} + 3'(i) > 3'd3;
+        end
+        same[0] = pg_in ? l[31:12] == st[31:12] : ppage(l[31:12], a20m_in) == ppage(st[31:12], a20m_in);
+        same[1] = pg_in ? l[31:12] == sp1 : ppage(l[31:12], a20m_in) == ppage(sp1, a20m_in);
+        same[2] = pg_in ? lp1 == st[31:12] : ppage(lp1, a20m_in) == ppage(st[31:12], a20m_in);
+        same[3] = pg_in ? l[31:12] == st[31:12] : ppage(lp1, a20m_in) == ppage(sp1, a20m_in);
+        for (int i = 0; i < 4; i++)
+            for (int k = 0; k < 4; k++) begin
+                s = lw[i] ? (sw[k] ? same[3] : same[2]) : (sw[k] ? same[1] : same[0]);
+                overlap[4 * i + k] = near[k - i + 3] && s;
+                overlap[16 + 4 * i + k] = pg_in && near[k - i + 3] && !s;
+            end
     endfunction
     logic [3:0][3:0] al_e, al_w, al_r;
     logic [3:0]      m1_lb, ex_sb, wb_sb, m2_sb;  // the load's bytes, and each store's
-    logic [31:0]     ld_a, st_ea, st_wa, st_ra;
-    logic            pe, pw, pr;
     function automatic logic [3:0] lanes(input logic [3:0] bytes);
         lanes = {{2{bytes[2]}}, |bytes[2:1], 1'b1};
     endfunction
     always_comb begin
-        for (int i = 0; i < 4; i++) begin
-            for (int k = 0; k < 4; k++) begin
-                ld_a = m1_s.maddr + 32'(i);
-                st_ea = m2_s.target + 32'(k);
-                st_wa = saddr(ex_s) + 32'(k);
-                st_ra = saddr(wb_s) + 32'(k);
-                pe = same_page(ld_a, st_ea, pg, a20m);
-                pw = same_page(ld_a, st_wa, pg, a20m);
-                pr = same_page(ld_a, st_ra, pg, a20m);
-                hit_e[i][k] = ld_a[11:0] == st_ea[11:0] && pe;
-                hit_w[i][k] = ld_a[11:0] == st_wa[11:0] && pw;
-                hit_r[i][k] = ld_a[11:0] == st_ra[11:0] && pr;
-                al_e[i][k] = pg && ld_a[11:0] == st_ea[11:0] && !pe;
-                al_w[i][k] = pg && ld_a[11:0] == st_wa[11:0] && !pw;
-                al_r[i][k] = pg && ld_a[11:0] == st_ra[11:0] && !pr;
-            end
-        end
+        {al_e, hit_e} = overlap(m1_s.maddr, m2_s.target, pg, a20m);
+        {al_w, hit_w} = overlap(m1_s.maddr, saddr(ex_s), pg, a20m);
+        {al_r, hit_r} = overlap(m1_s.maddr, saddr(wb_s), pg, a20m);
         m1_lb = lanes(m1_s.uop.mem.bytes);
         m2_sb = m2_s.valid && m2_s.uop.st2 ? lanes(m2_s.uop.mem.bytes) : 4'd0;
         ex_sb = ex_s.valid && writes_mem(ex_s) ? lanes(ex_s.uop.mem.bytes) : 4'd0;
@@ -3343,8 +3377,8 @@ module fes_i386_cpu #(
         function automatic logic canonical_data(input logic [2:0] n);
             canonical_data = seg_base[n] == {12'd0, seg_sel[n], 4'd0} &&
                 seg_limit[n] == 32'h0000ffff && seg_ar[n] == 16'h0093 &&
-                seg_lim[n][1] == 32'h0000fffe && seg_low[n] == 32'h0000ffff &&
-                !seg_tiny[n][1] && !seg_expd[n] && !seg_rbad[n] && !seg_wbad[n];
+                seg_limit[n] == 32'h0000ffff &&
+                !seg_expd[n] && !seg_rbad[n] && !seg_wbad[n];
         endfunction
         function automatic logic canonical_cs();
             canonical_cs = seg_base[SEG_CS] == {12'd0, seg_sel[SEG_CS], 4'd0} &&
@@ -3551,9 +3585,7 @@ module fes_i386_cpu #(
             seg_ss_rm <= ss_rm(init_limit[SEG_SS], init_ar[SEG_SS]);
             seg_ss_big <= ss_big(init_limit[SEG_SS], init_ar[SEG_SS]);
             for (int k = 0; k < 6; k++) begin
-                seg_lim[k] <= init_chk[k].lim;
-                seg_tiny[k] <= init_chk[k].tiny;
-                seg_low[k] <= init_chk[k].low;
+                seg_big[k] <= init_chk[k].big;
                 seg_expd[k] <= init_chk[k].expd;
                 seg_rbad[k] <= init_chk[k].rbad;
                 seg_wbad[k] <= init_chk[k].wbad;
@@ -3669,7 +3701,9 @@ module fes_i386_cpu #(
                 if (wb_s.uop.sp_add)
                     gpr[4] <= ss32 ? gpr[4] + wb_s.sp_new : {gpr[4][31:16], gpr[4][15:0] + wb_s.sp_new[15:0]};
                 if (wb_s.uop.dst.valid && wb_s.uop.dst.space == fes_i386_pkg::RS_GPR)
-                    gpr[wb_s.uop.dst.index[2:0]] <= wb_s.uop.io == 2'(fes_i386_pkg::IO_IN) ? wb_in : wb_s.result;
+                    // A write at a variable index is one compare per entry (wk), not a shift
+                    // of the whole array (README, Synthesis notes), here and below.
+                    begin for (int wk = 0; wk < 8; wk++) if (wb_s.uop.dst.index[2:0] == 3'(wk)) gpr[wk] <= wb_s.uop.io == 2'(fes_i386_pkg::IO_IN) ? wb_in : wb_s.result; end
                 // A string element's steps of ESI, EDI and ECX (CX by
                 // address size).
                 if (wb_s.uop.str_si) gpr[6] <= str_wb_step(gpr[6], wb_str_by, wb_s.uop.mem.addr32);
@@ -3794,10 +3828,10 @@ module fes_i386_cpu #(
                         // TR7): the whole register.
                         5'(fes_i386_pkg::SYSOP_DR): begin
                             if (I486 && wb_s.uop.imm[3] && !wb_s.uop.imm[2]) tr3 <= t1;
-                            else if (wb_s.uop.imm[3]) trn[wb_s.uop.imm[1:0]] <= t1;
+                            else if (wb_s.uop.imm[3]) begin for (int wk = 0; wk < 4; wk++) if (wb_s.uop.imm[1:0] == 2'(wk)) trn[wk] <= t1; end
                             else
                                 case (wb_s.uop.imm[2:0])
-                                    3'd0, 3'd1, 3'd2, 3'd3: dr[wb_s.uop.imm[1:0]] <= t1;
+                                    3'd0, 3'd1, 3'd2, 3'd3: begin for (int wk = 0; wk < 4; wk++) if (wb_s.uop.imm[1:0] == 2'(wk)) dr[wk] <= t1; end
                                     3'd4, 3'd6: {dr6_hi, dr6_lo} <= {t1[15:12], t1[3:0]};
                                     default: dr7 <= t1 | 32'h0000_0400;
                                 endcase
@@ -3849,36 +3883,32 @@ module fes_i386_cpu #(
                     // base is selector * 16; the limit and type stay (unreal
                     // mode) with P and S set, but CS's are the 386's (rm_ar).
                     if (wb_s.uop.seg2_pm) begin
-                        seg_sel[seg_w_idx] <= seg_w_idx == 3'(SEG_CS) ? {t0[15:2], wb_cpl} : t0;
-                        seg_base[seg_w_idx] <= ds_base;
-                        seg_hi1[seg_w_idx] <= ds_hi1;
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_sel[wk] <= seg_w_idx == 3'(SEG_CS) ? {t0[15:2], wb_cpl} : t0; end
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_base[wk] <= ds_base; end
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_hi1[wk] <= ds_hi1; end
                         // One target per statement: DeanoC/yosys#73.
-                        seg_lim[seg_w_idx] <= ds_chk.lim;
-                        seg_tiny[seg_w_idx] <= ds_chk.tiny;
-                        seg_low[seg_w_idx] <= ds_chk.low;
-                        seg_expd[seg_w_idx] <= ds_chk.expd;
-                        seg_rbad[seg_w_idx] <= ds_chk.rbad;
-                        seg_wbad[seg_w_idx] <= ds_chk.wbad;
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_big[wk] <= ds_chk.big; end
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_expd[wk] <= ds_chk.expd; end
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_rbad[wk] <= ds_chk.rbad; end
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_wbad[wk] <= ds_chk.wbad; end
                     end else begin
-                        seg_sel[seg_w_idx] <= seg_w_sel;
-                        seg_base[seg_w_idx] <= {12'd0, seg_w_sel, 4'd0};
-                        seg_hi1[seg_w_idx] <= {11'd0, 5'(seg_w_sel[15:12]) + (* no_carry *) 5'd1};
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_sel[wk] <= seg_w_sel; end
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_base[wk] <= {12'd0, seg_w_sel, 4'd0}; end
+                        begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_hi1[wk] <= {11'd0, 5'(seg_w_sel[15:12]) + (* no_carry *) 5'd1}; end
                         if (seg_fixed) begin
                             // seg_chk of limit FFFFh and access rights 93h
                             // or F3h.
-                            seg_lim[seg_w_idx] <= {32'h0000_fffc, 32'h0000_fffe, 32'h0000_ffff};
-                            seg_tiny[seg_w_idx] <= 3'b000;
-                            seg_low[seg_w_idx] <= 32'h0000_ffff;
-                            seg_expd[seg_w_idx] <= 1'b0;
-                            seg_rbad[seg_w_idx] <= 1'b0;
-                            seg_wbad[seg_w_idx] <= 1'b0;
+                            begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_big[wk] <= 1'b0; end
+                            begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_expd[wk] <= 1'b0; end
+                            begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_rbad[wk] <= 1'b0; end
+                            begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_wbad[wk] <= 1'b0; end
                         end else begin
-                            seg_rbad[seg_w_idx] <= rm_ar[3] && !rm_ar[1];
-                            seg_wbad[seg_w_idx] <= rm_ar[3] || !rm_ar[1];
+                            begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_rbad[wk] <= rm_ar[3] && !rm_ar[1]; end
+                            begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_wbad[wk] <= rm_ar[3] || !rm_ar[1]; end
                         end
                     end
-                    seg_limit[seg_w_idx] <= seg_w_limit;
-                    seg_ar[seg_w_idx] <= seg_w_ar;
+                    begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_limit[wk] <= seg_w_limit; end
+                    begin for (int wk = 0; wk < 6; wk++) if (seg_w_idx == 3'(wk)) seg_ar[wk] <= seg_w_ar; end
                     if (seg_w_idx == 3'(SEG_CS)) begin
                         cs_fl <= wb_s.uop.seg2_pm ? fetch_lim(ds_limit) : fetch_lim(32'h0000_ffff);
                         if (wb_s.uop.seg2_pm) cpl <= wb_cpl;
@@ -3939,9 +3969,7 @@ module fes_i386_cpu #(
                     seg_sel[SEG_CS] <= {hs_sel[15:2], hs_cpl};
                     seg_base[SEG_CS] <= hs_base;
                     seg_hi1[SEG_CS] <= hs_hi1;
-                    seg_lim[SEG_CS] <= hs_chk.lim;
-                    seg_tiny[SEG_CS] <= hs_chk.tiny;
-                    seg_low[SEG_CS] <= hs_chk.low;
+                    seg_big[SEG_CS] <= hs_chk.big;
                     seg_expd[SEG_CS] <= hs_chk.expd;
                     seg_rbad[SEG_CS] <= hs_chk.rbad;
                     seg_wbad[SEG_CS] <= hs_chk.wbad;
@@ -3953,9 +3981,7 @@ module fes_i386_cpu #(
                         seg_sel[SEG_SS] <= t0;
                         seg_base[SEG_SS] <= ds_base;
                         seg_hi1[SEG_SS] <= ds_hi1;
-                        seg_lim[SEG_SS] <= ds_chk.lim;
-                        seg_tiny[SEG_SS] <= ds_chk.tiny;
-                        seg_low[SEG_SS] <= ds_chk.low;
+                        seg_big[SEG_SS] <= ds_chk.big;
                         seg_expd[SEG_SS] <= ds_chk.expd;
                         seg_rbad[SEG_SS] <= ds_chk.rbad;
                         seg_wbad[SEG_SS] <= ds_chk.wbad;
@@ -3987,9 +4013,9 @@ module fes_i386_cpu #(
                 // access refused until tsload loads it, as Bochs's
                 // task_switch leaves the cache not valid.
                 if (seg_tsel) begin
-                    seg_sel[wb_s.uop.dst.index[2:0]] <= wb_s.result[15:0];
-                    seg_rbad[wb_s.uop.dst.index[2:0]] <= 1'b1;
-                    seg_wbad[wb_s.uop.dst.index[2:0]] <= 1'b1;
+                    begin for (int wk = 0; wk < 6; wk++) if (wb_s.uop.dst.index[2:0] == 3'(wk)) seg_sel[wk] <= wb_s.result[15:0]; end
+                    begin for (int wk = 0; wk < 6; wk++) if (wb_s.uop.dst.index[2:0] == 3'(wk)) seg_rbad[wk] <= 1'b1; end
+                    begin for (int wk = 0; wk < 6; wk++) if (wb_s.uop.dst.index[2:0] == 3'(wk)) seg_wbad[wk] <= 1'b1; end
                 end
                 // The commit (see Task switches): CS's selector from T0, its
                 // cache kept until tsload loads it; CPL 3 until the new
@@ -4203,7 +4229,7 @@ module fes_i386_cpu #(
         ds_limit <= dd_null ? 32'd0 : dd_limit;
         ds_ar <= dd_null ? 16'h0010 : dd_ar;
         ds_hi1 <= (dd_null ? 16'd0 : dd_base[31:16]) + 16'd1;
-        ds_chk <= fes_i386_pkg::seg_chk(dd_null ? 32'd0 : dd_limit, dd_null ? 16'h0010 : dd_ar);
+        ds_chk <= fes_i386_pkg::seg_chk(dd_null ? 16'h0010 : dd_ar);
         ds_fault_data <= dd_null ? fes_i386_pkg::FAULT_NONE
                        : !dd_s || dd_code && !dd_rw || (!dd_code || !dd_conf) && !dd_priv ? fes_i386_pkg::FAULT_GP_SEL
                        : !dd_p ? fes_i386_pkg::FAULT_NP_SEL : fes_i386_pkg::FAULT_NONE;
@@ -4557,11 +4583,11 @@ module fes_i386_cpu #(
     logic [6:0][31:0] smc_ilin;
     logic [6:0][7:0]  smc_ipp0, smc_ipp1;
     logic [6:0]       smc_iv;
-    assign smc_ilin = {q.linear, dc_skid.lin, dc.lin, ag_s.lin, m1_s.lin, m2_s.lin, ex_s.lin};
-    assign smc_ipp0 = {q.pp0, dc_skid.pp0, dc.pp0, ag_s.ipp0, m1_s.ipp0, m2_s.ipp0, ex_s.ipp0};
-    assign smc_ipp1 = {q.pp1, dc_skid.pp1, dc.pp1, ag_s.ipp1, m1_s.ipp1, m2_s.ipp1, ex_s.ipp1};
+    assign smc_ilin = {q.linear, q_skid.linear, dc.lin, ag_s.lin, m1_s.lin, m2_s.lin, ex_s.lin};
+    assign smc_ipp0 = {q.pp0, q_skid.pp0, dc.pp0, ag_s.ipp0, m1_s.ipp0, m2_s.ipp0, ex_s.ipp0};
+    assign smc_ipp1 = {q.pp1, q_skid.pp1, dc.pp1, ag_s.ipp1, m1_s.ipp1, m2_s.ipp1, ex_s.ipp1};
     // An exception's entry's uops, at length 0, fetched nothing.
-    assign smc_iv = {q_valid, dc_skid_valid && dc_skid.fetched, dc_valid && dc.fetched, ag_s.valid && ag_s.ilen != 4'd0,
+    assign smc_iv = {q_valid, dc_skid_valid && !dc_skid_exc, dc_valid && dc.fetched, ag_s.valid && ag_s.ilen != 4'd0,
                      m1_s.valid && m1_s.ilen != 4'd0, m2_s.valid && m2_s.ilen != 4'd0, ex_s.valid && ex_s.ilen != 4'd0};
     assign smc_store = wb_store && !(q16 && wb_q16)
                     && (smc_held(wb_p0[19:5], fe_block, fe_valid, fe_pp, fe_pk, pg, smc_ilin, smc_ipp0, smc_ipp1, smc_iv)

@@ -1154,3 +1154,114 @@ func TestGenerateKeyPairConcurrentNoForceMatchesPair(t *testing.T) {
 		t.Fatal("private and public keys do not match after concurrent keygen")
 	}
 }
+
+func TestPublishAcceptsFCoreWithoutManifestSystemWhenSpecDeclaresIt(t *testing.T) {
+	ctx := context.Background()
+	work := t.TempDir()
+	privPath := filepath.Join(work, "priv.pem")
+	pubPath := filepath.Join(work, "pub.hex")
+	if _, err := GenerateKeyPair(privPath, pubPath, false); err != nil {
+		t.Fatal(err)
+	}
+	priv, err := LoadPrivateKey(privPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload := []byte("sealed-zx81-payload")
+	payloadSum := sha256.Sum256(payload)
+	payloadHex := hex.EncodeToString(payloadSum[:])
+	recipeSum := sha256.Sum256([]byte("fes.zx81"))
+	desc := corepackage.Descriptor{
+		Format: 2,
+		Core: corepackage.Core{
+			ID:          "fes.zx81",
+			Name:        "ZX81",
+			Description: "Sealed DE25 ZX81 omitting core.system per runtime contract",
+			Version:     "2.0.0",
+		},
+		Target: corepackage.Target{
+			Platform:           "de25_nano",
+			Device:             "A5EB013BB23BE4SCS",
+			ProgrammingProfile: "de25-linux-computer-v1",
+		},
+		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: payloadHex},
+		ABI:     corepackage.Contract{ID: "fes.computer", Major: 1, Minor: 0},
+		Interfaces: []corepackage.Interface{
+			{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0, Required: true},
+		},
+		Build: corepackage.Build{
+			ID:           payloadHex[:32],
+			Repository:   "https://github.com/DeanoC/fes",
+			Revision:     strings.Repeat("a", 40),
+			RecipeSHA256: hex.EncodeToString(recipeSum[:]),
+			Toolchain:    "test-toolchain",
+		},
+	}
+	fcoreBytes, ins, err := corepackage.BuildFormat2Archive(desc, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts := filepath.Join(work, "artifacts")
+	if err := os.MkdirAll(artifacts, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifacts, "zx81.fcore"), fcoreBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	specMissingSystem := filepath.Join(work, "spec-missing.toml")
+	if err := os.WriteFile(specMissingSystem, []byte(`publisher_id = "org.fes.official"
+channel = "stable"
+
+[[cores]]
+core_class = "computer"
+standing = "tier1"
+license = "GPL-2.0-or-later"
+archive = "artifacts/zx81.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+  programming_profile = "de25-linux-computer-v1"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Publish(ctx, PublishOptions{
+		SpecPath:   specMissingSystem,
+		BaseDir:    work,
+		OutputDir:  filepath.Join(work, "feed-missing"),
+		PrivateKey: priv,
+	}); err == nil {
+		t.Fatal("expected publish to fail when both spec and fcore omit system")
+	}
+
+	specWithSystem := filepath.Join(work, "spec-valid.toml")
+	if err := os.WriteFile(specWithSystem, []byte(`publisher_id = "org.fes.official"
+channel = "stable"
+
+[[cores]]
+system = "zx81"
+core_class = "computer"
+standing = "tier1"
+license = "GPL-2.0-or-later"
+archive = "artifacts/zx81.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+  programming_profile = "de25-linux-computer-v1"
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Publish(ctx, PublishOptions{
+		SpecPath:   specWithSystem,
+		BaseDir:    work,
+		OutputDir:  filepath.Join(work, "feed-valid"),
+		PrivateKey: priv,
+	})
+	if err != nil {
+		t.Fatalf("Publish with spec system on core.system-less fcore: %v", err)
+	}
+	if len(res.Index.Cores) != 1 || res.Index.Cores[0].System != "zx81" || res.Index.Cores[0].Artifact.PackageID != ins.PackageID {
+		t.Fatalf("unexpected published core: %+v", res.Index.Cores)
+	}
+}

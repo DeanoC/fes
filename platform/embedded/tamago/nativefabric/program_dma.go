@@ -34,16 +34,14 @@ func (s *ProgramService) pollDMAReject(ctx context.Context) (uint64, bool, error
 	if port.retired || port.closing {
 		return 0, false, ErrProgramRetired
 	}
-	before, err := port.bridges.ObserveBridges()
-	if err != nil || before != port.want {
+	if err := port.observeAperture(); err != nil {
 		return 0, false, errors.Join(errors.New("native fabric: scanout fault poll lost control ownership"), err)
 	}
 	status, err := port.cpu.ReadPhysical32(uploadShellScanoutCPUBase + uint64(cg.FesDe25ScanoutStatusOffset))
 	if err != nil {
 		return 0, false, err
 	}
-	after, err := port.bridges.ObserveBridges()
-	if err != nil || after != before {
+	if err := port.observeAperture(); err != nil {
 		return 0, false, errors.Join(errors.New("native fabric: scanout fault poll ownership changed"), err)
 	}
 	return view.Generation, status&scanoutDMARejected != 0, nil

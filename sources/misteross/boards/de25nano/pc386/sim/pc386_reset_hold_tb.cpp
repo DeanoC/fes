@@ -11,6 +11,10 @@ static int failures = 0;
 static void tick() {
     t->clk = 0; t->eval();
     t->clk = 1; t->eval();
+    if (t->restart_held != (t->reset_hold ? 31 : 0)) {
+        std::puts("FAIL reset copies disagree after a machine edge");
+        ++failures;
+    }
 }
 
 static void expect(bool condition, const char *message) {
@@ -46,13 +50,18 @@ int main() {
     t->grant_valid = 0;
     t->machine_reset_n = 0;
     t->eval();
-    expect(t->reset_hold && t->system_reset && !t->port_request,
+    expect(t->reset_hold && t->system_reset && !t->port_request && t->arb_reset && t->guard_resets == 7 && t->restart_held == 31,
            "HPS reset asynchronously holds execution and DDR requests");
     // The PLL can stop for the whole reset pulse. Resume the clock only
     // after the reset input has deasserted, with no old read replies.
     t->machine_reset_n = 1;
     t->eval();
-    for (int i = 0; i < 8; ++i) tick();
+    expect(t->arb_reset && t->guard_resets == 7,
+           "all DDR branches retain a reset that arrived while the clock stopped");
+    tick();
+    expect(!t->arb_reset && t->guard_resets == 7 && t->port_drained,
+           "the first resumed edge resets the outstanding read before releasing the arbiter");
+    for (int i = 0; i < 7; ++i) tick();
     expect(t->reset_hold && t->system_reset && !t->port_request,
            "released HPS reset leaves the formerly running machine held");
     expect(t->port_drained && t->fault_port == 0 && !t->fault_no_grant && !t->fault_outside,

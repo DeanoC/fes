@@ -360,7 +360,16 @@ func parseDiskGeometryCommand(args []string) (diskGeometryCommand, error) {
 	cmd := diskGeometryCommand{GameID: args[0], PackageID: args[1], MediaID: args[2]}
 	if args[3] != "infer" {
 		geometry, ok := protocol.ParseDiskGeometry(args[3])
-		if !ok || !geometry.Valid(protocol.AtaDiskMaxBytes) {
+		if !ok {
+			return diskGeometryCommand{}, bad
+		}
+		// A translation is DE25-only and selects that target's larger disk
+		// ceiling. Untranslated geometry keeps the legacy DE10 limit.
+		maxBytes := protocol.AtaDiskMaxBytes
+		if geometry.Translation != protocol.AtaDiskTranslationNone {
+			maxBytes = protocol.AtaDiskPagedMaxBytes
+		}
+		if !geometry.ValidFor(maxBytes, maxBytes) {
 			return diskGeometryCommand{}, bad
 		}
 		cmd.Geometry = &geometry

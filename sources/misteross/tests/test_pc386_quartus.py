@@ -78,6 +78,7 @@ class SourcesTest(unittest.TestCase):
 
     def test_machine_program_elaborates_at_the_sealed_rates(self):
         program = quartus.machine_program(Path("out/pc386_system.v"))
+        self.assertRegex(program, r"-chparam NATIVE_CAPTURE 1[ ;]")
         for name, value in quartus.guest_rates().items():
             self.assertRegex(program, rf"-chparam {name} {value}[ ;]")
         self.assertIn(f"hierarchy -top {quartus.MACHINE_TOP} ", program)
