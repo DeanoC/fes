@@ -1523,7 +1523,8 @@ Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
 	if (battery) {
 		const auto backup_size = GbaBackupSize(bytes);
 		if (!backup_size) return {ErrorCode::invalid_request, "unsupported GBA save hardware", "request"};
-		const auto layout = backup_size == kGbaFlashBytes ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
+		const auto layout = backup_size == kGbaEepromBytes ? MediaDataLayout::gba_eeprom :
+			backup_size == kGbaFlashBytes ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
 		Sha256 digest;
 		digest.Update(bytes.data(), bytes.size());
 		if (Sha256Hex(digest.Final()) != binding.base_media_id)

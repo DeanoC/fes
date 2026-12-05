@@ -4234,7 +4234,7 @@ bytes. The pinned MiSTer profiles declare 1..4194304 bytes for Mega Drive,
 32768..4194304 bytes for SNES, 24592..40976 bytes for NES, and
 8192..1048576 bytes for PC Engine HuCards. Game Boy Advance streams accept
 an unbound 32 KiB diagnostic, an 8 MiB library cartridge with SRAM, or an
-8 or 16 MiB library cartridge with 128 KiB Flash and no RTC.
+8 or 16 MiB library cartridge with 128 KiB Flash or EEPROM, without RTC.
 Game Boy, Game Boy Advance, SNES, NES, and PC Engine library launches bind
 the ROM digest and game ID for persistent cartridge or console backup memory.
 The runtime checks the exact cartridge header and ROM length. Unknown

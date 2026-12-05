@@ -7,9 +7,11 @@ import stat
 import tempfile
 from pathlib import Path, PurePosixPath
 import unittest
+from unittest.mock import patch
 
 from scripts.affected import (changed_paths, plan, LANES, CORES, MODULE_ROOTS,
-                               FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS)
+                               FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
+                               tamago_fogcast_input, tamago_fogcast_packages)
 
 
 from scripts.affected import native_compatibility_input
@@ -1135,8 +1137,93 @@ class AffectedTests(unittest.TestCase):
         self.assertFalse(plan(['sources/libmister-runtime/tests/unit/basic.cpp'])['lanes']['tamago'])
         self.assertFalse(plan(['image/Makefile'])['lanes']['tamago'])
 
+    def test_tamago_fogcast_closure_skips_unimported_packages_and_tests_but_fails_closed(self):
+        for path, expected_lanes in (
+            # Host-only binaries and packages not imported by tamago or fogcast-embedded-host.
+            ('sources/FogCast/cmd/mister-agent/main.go', {'parent', 'host'}),
+            ('sources/FogCast/cmd/fogcast-api/main.go', {'parent', 'host'}),
+            ('sources/FogCast/internal/input/local.go', {'parent', 'host'}),
+            ('sources/FogCast/internal/targetcache/manager.go', {'parent', 'host'}),
+            ('sources/FogCast/launcherconfig/config.go', {'parent', 'host'}),
+            # FogCast unit tests are never compiled by tamago or go build ./cmd/fogcast-embedded-host.
+            ('sources/FogCast/ui/tenfoot/app_test.go', {'parent', 'host'}),
+            ('sources/FogCast/corepackage/archive_test.go', {'parent', 'host'}),
+            ('sources/FogCast/fogcast/service_test.go', {'parent', 'host'}),
+            # Imported packages, fogcast-embedded-host, embedded assets, module files, and unknown paths select tamago.
+            ('sources/FogCast/cmd/fogcast-embedded-host/main.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/fogcast/service.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/ui/tenfoot/tape.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/ui/rooms/examples/setup-folders/main.lua', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/blockprobe/probe.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/go.mod', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/go.sum', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/go.mod', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/appliance/go.sum', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/Makefile', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/unknown_pkg/foo.go', {'parent', 'host', 'tamago'}),
+            ('sources/FogCast/cmd/mister-agent/../../corepackage/archive.go', {'parent', 'host', 'tamago'}),
+        ):
+            with self.subTest(path=path):
+                result = plan([path])
+                self.assertEqual({k for k, v in result['lanes'].items() if v}, expected_lanes)
+                self.assertEqual(result['cores'], [])
 
 
+
+
+    def test_tamago_fogcast_closure_parses_go_import_literals_and_specs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tamago = root / 'platform/embedded/tamago'
+            embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
+            tamago.mkdir(parents=True)
+            embedded_host.mkdir(parents=True)
+            (embedded_host / 'main.go').write_text('package main\n')
+            (tamago / 'imports.go').write_text(
+                'package main\n'
+                'import `github.com/DeanoC/FogCast/rawpkg`\n'
+                'import "github.com/DeanoC/FogCast/escaped\\x50kg"\n'
+                'import (\n'
+                '    // The alias is part of this import spec.\n'
+                '    alias "github.com/DeanoC/FogCast/grouped"\n'
+                '    /* A comment between grouped specs. */\n'
+                '    . "github.com/DeanoC/FogCast/dotpkg"\n'
+                '    _ `github.com/DeanoC/FogCast/blankpkg`\n'
+                ')\n'
+                '// import "github.com/DeanoC/FogCast/commented"\n'
+                '/* import "github.com/DeanoC/FogCast/block-commented" */\n'
+                'var _ = "import \\"github.com/DeanoC/FogCast/quoted-text\\""\n')
+            packages = ('rawpkg', 'escapedPkg', 'grouped', 'dotpkg', 'blankpkg',
+                        'commented', 'block-commented', 'quoted-text')
+            for package in packages:
+                package_dir = root / 'sources/FogCast' / package
+                package_dir.mkdir(parents=True)
+                (package_dir / 'fixture.go').write_text('package fixture\n')
+
+            closure = tamago_fogcast_packages(root)
+            self.assertIsNotNone(closure)
+            imported, _ = closure
+            self.assertTrue({'cmd/fogcast-embedded-host', 'rawpkg', 'escapedPkg',
+                             'grouped', 'dotpkg', 'blankpkg'} <= imported)
+            self.assertNotIn('commented', imported)
+            self.assertNotIn('block-commented', imported)
+            self.assertNotIn('quoted-text', imported)
+
+    def test_tamago_fogcast_import_parse_errors_widen_to_tamago(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tamago = root / 'platform/embedded/tamago'
+            embedded_host = root / 'sources/FogCast/cmd/fogcast-embedded-host'
+            tamago.mkdir(parents=True)
+            embedded_host.mkdir(parents=True)
+            (embedded_host / 'main.go').write_text('package main\n')
+            (tamago / 'bad_import.go').write_text(
+                'package main\nimport (\n alias "github.com/DeanoC/FogCast/known"\n broken\n)\n')
+            self.assertIsNone(tamago_fogcast_packages(root))
+
+        with patch('scripts.affected.tamago_fogcast_packages', return_value=None):
+            self.assertTrue(tamago_fogcast_input('sources/FogCast/internal/input/local.go'))
 
     def test_de25_combined_proof_captured_inputs_select_the_lane_that_checks_them(self):
         """Every captured input of the receipt must select the fpga lane.
