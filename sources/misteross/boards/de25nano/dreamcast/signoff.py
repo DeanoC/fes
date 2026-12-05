@@ -365,7 +365,7 @@ def sdram_timing(reports):
     require(all(seen == dq if phase == 'sdram_input' else
                 seen == outputs if phase == 'sdram_output' else seen
                 for (_, phase, _), seen in expected.items()), 'incomplete AICA SDRAM pin or bridge timing')
-    return {f'{phase}_{kind}': value for (phase, kind), value in minimum.items()}
+    return {f'{phase}_{kind}': str(value) for (phase, kind), value in minimum.items()}
 
 
 def collect(directory, review, quartus_sta):
