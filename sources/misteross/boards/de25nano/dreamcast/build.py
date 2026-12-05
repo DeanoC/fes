@@ -514,7 +514,10 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         for name, spec in SDRAM_PHY.items():
             text += wire("sdram_" + name, spec)
         text += instance("fes_sdram_de25", "wave_phy", {
-            "clk": "CLOCK0_50", "reset": "!wave_reset_n", "ready": "sdram_phy_initialized",
+            # The shared PHY now takes a separate capture clock. At 50 MHz
+            # use the same falling edge, also driven out to the SDRAM chips.
+            "clk": "CLOCK0_50", "cap_clk": "~CLOCK0_50", "reset": "!wave_reset_n",
+            "ready": "sdram_phy_initialized",
             **{name: "sdram_" + name for name in SDRAM_PHY if name not in ("phy_initialized", "phy_busy")},
             "stop": "1'b0", "busy": "sdram_phy_busy",
             **{role: "DRAM_" + pin for role, pin in (
@@ -522,7 +525,7 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
                 ("dram_cs_n", "CS_n"), ("dram_ras_n", "RAS_n"), ("dram_cas_n", "CAS_n"), ("dram_we_n", "WE_n"))},
             "dram_addr": "wave_dram_address", "dram_dqm": "{DRAM_UDQM, DRAM_LDQM}",
             "dq_i": "DRAM_DQ", "dq_o": "dram_dq_o", "dq_oe": "dram_dq_oe",
-        }, " #(.CLK_PS(20000), .BURST(8))")
+        }, " #(.CLK_PS(20000), .BURST(8), .READ_SAMPLE_PS(20000), .CAPTURE_PS(10000))")
     for name, spec in extras.items():
         if name.startswith(("axi_", "host_")):
             text += wire(name, spec)

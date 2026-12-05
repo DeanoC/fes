@@ -72,7 +72,7 @@ NATIVE_AICA_WRAPPERS = {
 }
 NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv')
 SDRAM_WRAPPERS = {
-    'dreamcast/de25nano_dreamcast.sv': '6d814b4b5ed1e424eb9d0a2784bc540127f2885c79c56bafdbc535d9ef079ec6',
+    'dreamcast/de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
     'dreamcast/fes_de25_dreamcast_system.sv': '2a549c6dc7369ecb50a3b00cddd36934df0cefda9f25856e3647140082f9ff2a',
 }
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'

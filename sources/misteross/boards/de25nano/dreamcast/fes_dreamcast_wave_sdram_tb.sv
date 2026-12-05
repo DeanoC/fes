@@ -22,7 +22,10 @@ module fes_dreamcast_wave_sdram_tb;
         .M_T_RCD_PS(22500), .M_T_RP_PS(22500), .M_T_RAS_PS(45000),
         .M_T_RC_PS(67500), .M_T_RRD_PS(15000), .M_T_INIT_PS(100000000), .M_INIT_ORDER(2)
     ) board (
-        .clk(sdram_clk), .reset(sdram_reset), .ready(phy_initialized),
+        // The clock toggles twice per SDRAM period, matching the
+        // bench's default two-step grid and the board's falling-edge capture.
+        .clk(sdram_clk), .cap_clk(~sdram_clk), .step_clk(sdram_clk),
+        .reset(sdram_reset), .ready(phy_initialized),
         .req_valid, .req_ready, .req_write, .req_addr({9'b0, req_addr}), .req_wdata, .req_be,
         .rd_valid, .rd_data, .wr_ack, .stop(1'b0), .busy(phy_busy),
         .fault('0), .fault_chip('0), .violations, .refreshes,
