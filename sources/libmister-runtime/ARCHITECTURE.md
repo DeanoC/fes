@@ -1665,13 +1665,15 @@ window at physical address `0x300c0000`. After MENU is retired, the runtime
 stages the exact ROM with a short window grant and revokes it to write back
 the CPU caches. Only then does the driver end the file transfer and release
 reset. One pad supplies the ten GBA inputs. The built-in BIOS is used.
-A bound SRAM cartridge checks the ROM digest and restores its 32 KiB save
-through the stock virtual SD commands while reset is held. The core asks
-for its entire 257-sector restore range, so the runtime pads the transfer
-with erased bytes beyond SRAM. Stop publishes the 64 SRAM sectors under
-the same game and ROM identity before replacing the core with MENU.
+For bound cartridges, the runtime checks the ROM digest and restores the save
+through stock virtual SD commands while reset is held. The core requests its
+entire 257-sector range, so shorter records are padded with erased bytes. On
+Stop, the runtime publishes the cartridge's selected save size under the same
+game and ROM identity before replacing the core with MENU.
 
-This SRAM path does not admit external BIOS, Flash, EEPROM or RTC cartridges.
+The admitted SRAM profile uses a 32 KiB save and publishes 64 SRAM sectors.
+External BIOS, Flash, EEPROM and RTC cartridges are outside this SRAM profile.
+
 Separately, for admitted 16 MiB Pokémon Ruby, Sapphire and Emerald cartridges
 with 128 KiB Flash and the RTC signature, the Flash record includes the stock
 core's final 512-byte RTC sector. The runtime samples the kit wall clock before
