@@ -29,6 +29,94 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         wait (!done);
     endtask
 
+    task automatic reset_sweep(
+        input logic [3:0] mode,
+        input logic [63:0] a, b, expected,
+        input logic [5:0] expected_causes
+    );
+        logic [6:0] operation;
+        logic [63:0] before_value;
+        logic [5:0] before_causes;
+        logic before_normal;
+        int latency, elapsed;
+        operation = {multiply, divide, square_root, reciprocal_root, transfer};
+        @(negedge clk);
+        {wide, subtract, toward_zero, flush_denormals} = mode;
+        lhs = a;
+        rhs = b;
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        latency = 1;
+        while (!done && latency < 160) begin
+            @(negedge clk);
+            latency++;
+        end
+        assert (done && causes == expected_causes && (expected_causes[5] || value == expected))
+            else $fatal(1, "FP reset sweep baseline transfer=%0d result %h/%h expected %h/%h",
+                        transfer, value, causes, expected, expected_causes);
+        @(negedge clk);
+
+        // Reset on every edge from launch through DONE. Prime a distinct
+        // result before each cancellation so an escaped data write is visible.
+        for (int cut = 0; cut <= latency; ++cut) begin
+            {multiply, divide, square_root, reciprocal_root, transfer} = '0;
+            check(0, 64'h3f80_0000, 64'h4000_0000, 64'h4040_0000, 0);
+            @(negedge clk);
+            {multiply, divide, square_root, reciprocal_root, transfer} = operation;
+            {wide, subtract, toward_zero, flush_denormals} = mode;
+            lhs = a;
+            rhs = b;
+            start = 1;
+            if (cut != 0) begin
+                @(negedge clk);
+                start = 0;
+                repeat (cut - 1) @(negedge clk);
+            end
+            assert (done == (cut == latency))
+                else $fatal(1, "FP completion shifted before reset at edge %0d/%0d", cut, latency);
+            if (cut != latency || expected_causes[5])
+                assert (value == 64'h4040_0000)
+                    else $fatal(1, "FP value escaped before a successful completion");
+            before_value = value;
+            before_causes = causes;
+            before_normal = unused_normal_operands;
+            reset = 1;
+            @(negedge clk);
+            assert (!done && value == before_value && causes == before_causes &&
+                    unused_normal_operands == before_normal)
+                else $fatal(1, "FP reset changed the published state at edge %0d/%0d", cut, latency);
+            start = 0;
+            reset = 0;
+            repeat (2) begin
+                @(negedge clk);
+                assert (!done && value == before_value)
+                    else $fatal(1, "Canceled FP operation completed after reset release");
+            end
+            // Retry the same operation at regular offsets and either side
+            // of completion. A short independent add checks the other cuts.
+            if (cut % 8 == 0 || cut >= latency - 1) begin
+                start = 1;
+                @(negedge clk);
+                start = 0;
+                elapsed = 1;
+                while (!done && elapsed <= latency) begin
+                    @(negedge clk);
+                    elapsed++;
+                end
+                assert (done && elapsed == latency && causes == expected_causes &&
+                        value == (expected_causes[5] ? before_value : expected))
+                    else $fatal(1, "FP result or completion edge changed after reset at edge %0d/%0d", cut, latency);
+                @(negedge clk);
+            end else begin
+                {multiply, divide, square_root, reciprocal_root, transfer} = '0;
+                check(0, 64'h3f80_0000, 64'h4040_0000, 64'h4080_0000, 0);
+            end
+        end
+        $display("PASS FP reset edges=%0d transfer=%0d mul/div/sqrt/rsqrt=%b",
+                 latency + 1, transfer, operation[6:3]);
+    endtask
+
     initial begin
         finished = 0;
         @(negedge clk);
@@ -200,6 +288,25 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         check(0, 64'hbf80_0000, 0, 64'h7fbf_ffff, 16);
         check(0, 64'h0000_0001, 0, 0, 32);
         check(1, 64'h0000_0001, 0, 64'h7f80_0000, 8);
+        reset_sweep(0, 64'h4080_0000, 0, 64'h3f00_0000, 1);
+        reciprocal_root = 0;
+        square_root = 1;
+        reset_sweep(8, 64'h4000_0000_0000_0000, 0, 64'h3ff6_a09e_667f_3bcd, 1);
+        square_root = 0;
+        divide = 1;
+        reset_sweep(0, 64'h3f80_0000, 64'h4040_0000, 64'h3eaa_aaab, 1);
+        divide = 0;
+        multiply = 1;
+        reset_sweep(8, 64'h3ff8_0000_0000_0000, 64'h4002_0000_0000_0000, 64'h400b_0000_0000_0000, 0);
+        multiply = 0;
+        transfer = 7;
+        addend = 32'hbf80_0000;
+        reset_sweep(0, 64'h3f80_0001, 64'h3f80_0000, 64'h3400_0000, 0);
+        transfer = 4;
+        reset_sweep(8, 64'h41d0_0000_0070_0000, 0, 64'h4000_0001, 0);
+        transfer = 0;
+        reset_sweep(0, 64'h0000_0001, 64'h3f80_0000, 0, 32);
+        reset_sweep(0, 64'h3f80_0000, 64'h3f80_0000, 64'h4000_0000, 0);
         finished = 1;
     end
 endmodule
