@@ -474,10 +474,21 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 `endif
     wire invalid_integer = qword_integer_store ? invalid_int64 : invalid_int32;
 
+`ifdef PCP5_HIGH_CLOCK
+    // Form the incremented signed base in parallel with guard/sticky.
+    // For a negative result, -(m+r) is ~m+1 when r=0 and ~m when r=1.
+    wire [63:0] signed_base = integer_magnitude ^ {64{arg0[79]}};
+    wire [63:0] signed_plus_one = signed_base + 64'd1;
+    wire signed_increment = arg0[79] ^ round_increment;
+`endif
     always_comb begin
         int_increment = round_increment;
         int_flags = {guard_bit || lower_bits,5'b0};
+`ifdef PCP5_HIGH_CLOCK
+        int_result = signed_increment ? signed_plus_one : signed_base;
+`else
         int_result = arg0[79] ? -rounded_magnitude : rounded_magnitude;
+`endif
         if (invalid_integer) begin
             int_result = qword_integer_store ? 64'h8000000000000000 : 64'h80000000;
             int_flags = 6'd1;

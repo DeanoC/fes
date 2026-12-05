@@ -189,6 +189,28 @@ static void check_integer_store_precision_mask() {
     }
 }
 
+static void check_signed_integer_store() {
+    struct Case { uint32_t src; uint16_t cw; uint64_t expected; uint16_t status; };
+    constexpr Case cases[] = {
+        {0xc0200000,0x037f,0xfffffffffffffffe,0x020}, // nearest-even -2.5 -> -2
+        {0xc0200000,0x077f,0xfffffffffffffffd,0x220}, // round down -2.5 -> -3
+        {0xbf000000,0x0f7f,0,0x020}, // truncate -0.5 -> 0
+        {0x5f000000,0x037f,0x8000000000000000,0x001}, // +2^63 overflow returns the indefinite
+    };
+    for (const auto& test : cases) {
+        Machine m;
+        m.word(0x800,test.src); m.word(0x810,test.cw);
+        m.fld(0x800);
+        m.bytes({0xd9,0x2d}); m.imm(0x810); // FLDCW
+        m.bytes({0xdf,0x3d}); m.imm(0x900); // FISTP m64
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        check(m.word(0x900)==uint32_t(test.expected) && m.word(0x904)==uint32_t(test.expected>>32) &&
+              (m.rtl.fp_status&0x023f)==test.status && !m.rtl.fp_st0_valid && m.rtl.pc==m.cursor-2,
+              "signed m64 FISTP result, C1, flags or pop");
+    }
+}
+
 static void check_trig_snapshot() {
     unsigned clocks=0;
     for (bool reset_first : {false,true}) {
@@ -368,6 +390,7 @@ int main(int argc, char** argv) {
         check_integer_load_magnitude();
         check_frndint();
         check_integer_store_precision_mask();
+        check_signed_integer_store();
         check_trig_snapshot();
         check_store_forwarding();
         check_compare_and_stack();
