@@ -351,6 +351,17 @@ module fes_sh4_fp_arithmetic (
         end
     end
 
+    // Every live NORMALIZE entry replaces the entire scratch value.
+    // Reset cancels the state and result, not these private samples.
+    always_ff @(posedge clk) begin
+        unique case (state)
+            CONVERT: norm_sig <= {integer_magnitude, 24'b0};
+            SHIFT_CARRY: norm_sig <= sum[55:0];
+            NORMALIZE_SHIFT: norm_sig <= norm_sig << normalize_shift;
+            default: ;
+        endcase
+    end
+
     always_ff @(posedge clk) begin
         if (reset)
             state <= IDLE;
@@ -550,7 +561,6 @@ module fes_sh4_fp_arithmetic (
                             value <= 0;
                         else begin
                             negative <= integer_source[31];
-                            norm_sig <= {integer_magnitude, 24'b0};
                             exp_result <= bias + 11'd31;
                             state <= NORMALIZE;
                         end
@@ -724,7 +734,6 @@ module fes_sh4_fp_arithmetic (
                 end
             end
             SHIFT_CARRY: begin
-                norm_sig <= sum[55:0];
                 if (sum == 0) begin
                     value <= 0;
                     state <= DONE;
@@ -747,7 +756,6 @@ module fes_sh4_fp_arithmetic (
                 end
             end
             NORMALIZE_SHIFT: begin
-                norm_sig <= norm_sig << normalize_shift;
                 exp_result <= exp_result - {7'b0, normalize_shift};
                 state <= normalize_more ? NORMALIZE : ROUND;
             end
