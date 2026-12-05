@@ -1875,19 +1875,29 @@ module pcp5_boot16 (
             idt_base<=0; idt_limit<=16'h03ff; idt_loaded<=0;
             pending_ip<=0; pending_addr<=0; saved<=0; target_ip<=0; selector<=0; segment<=0; pref32<=0;
             first_ea_offset<=0;
+`ifdef PCP5_HIGH_CLOCK
+        end else if (!scalar_owner) begin
+            // Fast owns execution until reclaim. Keep its late arbitration
+            // out of the enable for ordinary scalar state updates.
+            if (reclaim) begin
+`else
         end else if (reclaim) begin
-            // The fast path stopped on the system instruction itself. The
-            // scalar sequencer still owns its descriptor caches and mode.
-            ip<=reclaim_ip;
-            sti_shadow<=0; ss_shadow<=reclaim_shadow;
-            handoff<=0; reclaimed<=1;
-            if (irq_enter && protected_irq_enable) begin
-                pending_ip<=reclaim_ip; int_vector<=irq_vector;
-                interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
-                protected_iret<=0; phase<=PM_EVENT;
-            end else if (reclaim_exception) enter_exception(reclaim_ip,reclaim_vector,fault_linear,fault_code);
-            else if (reclaim_fp_unavailable) enter_exception(reclaim_ip,8'd7,32'd0,4'd0);
-            else if (reclaim_fp_error) enter_exception(reclaim_ip,8'd16,32'd0,4'd0);
+`endif
+                // The fast path stopped on the system instruction itself. The
+                // scalar sequencer still owns its descriptor caches and mode.
+                ip<=reclaim_ip;
+                sti_shadow<=0; ss_shadow<=reclaim_shadow;
+                handoff<=0; reclaimed<=1;
+                if (irq_enter && protected_irq_enable) begin
+                    pending_ip<=reclaim_ip; int_vector<=irq_vector;
+                    interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
+                    protected_iret<=0; phase<=PM_EVENT;
+                end else if (reclaim_exception) enter_exception(reclaim_ip,reclaim_vector,fault_linear,fault_code);
+                else if (reclaim_fp_unavailable) enter_exception(reclaim_ip,8'd7,32'd0,4'd0);
+                else if (reclaim_fp_error) enter_exception(reclaim_ip,8'd16,32'd0,4'd0);
+`ifdef PCP5_HIGH_CLOCK
+            end
+`endif
         end else if (reclaimed && retired && boundary && cr0[0] && accelerate) begin
             handoff<=1; reclaimed<=0;
         end else if (irq_enter && boundary) begin
