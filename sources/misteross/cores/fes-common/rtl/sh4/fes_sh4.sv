@@ -196,7 +196,7 @@ module fes_sh4 #(
     operand_region_t effective_region, data_region;
     localparam logic [25:0] CCN_PAGE = 26'h3fc0000, UBC_PAGE = 26'h3fc8000;
     logic ccn_register_page, ubc_register_page, p4_low_carry;
-    logic [1:0] effective_p4_page, mac_p4_page;
+    logic [1:0] effective_p4_page, mac_base_p4_page, mac_p4_page;
     logic [25:0] ccn_base, ccn_base_carry, ubc_base, ubc_base_carry;
     localparam logic [25:0] P4_BASE_PAGES [4] = '{CCN_PAGE, CCN_PAGE - 26'd1, UBC_PAGE, UBC_PAGE - 26'd1};
     logic [25:0] p4_displacement;
@@ -687,6 +687,17 @@ module fes_sh4 #(
         return {page == CCN_PAGE, page == UBC_PAGE};
     endfunction
 
+    function automatic logic [1:0] classify_mac_postincrement_page(
+        input logic [31:1] base, input logic word_width
+    );
+        logic crosses;
+        // A MAC's first base update is +2 or +4. Check the original
+        // and preceding pages without waiting for the base adder.
+        crosses = (&base[5:2]) && (!word_width || base[1]);
+        return crosses ? {base[31:6] == CCN_PAGE - 26'd1, base[31:6] == UBC_PAGE - 26'd1} :
+                         classify_p4_page(base[31:6]);
+    endfunction
+
     // The dynamic BRAF/BSRF offset feeds only the branch target. Decode
     // both possible GPR regions in parallel with the low carry so the
     // carry selects flags, rather than selecting a page and then decoding it.
@@ -738,7 +749,7 @@ module fes_sh4 #(
     assign effective_p4_page = pc_relative ? pc_p4_page :
                                p4_low_carry ? {a[31:6] == ccn_base_carry, a[31:6] == ubc_base_carry} :
                                               {a[31:6] == ccn_base, a[31:6] == ubc_base};
-    assign mac_p4_page = mac_same_register ? classify_p4_page(writeback_base[31:6]) :
+    assign mac_p4_page = mac_same_register ? mac_base_p4_page :
                                               classify_p4_page(gpr_read_data[1][31:6]);
 
     always_comb begin
@@ -1803,6 +1814,13 @@ module fes_sh4 #(
     // MOVA also has its complete address in the existing address latch.
     assign wb_value = wb_is_arith ? wb_arith_value :
                       wb_is_mova ? {data_addr, data_addr_lane} : wb_common_value;
+    // The second same-register MAC capture uses the first postincrement.
+    // Capture its page with the original EXECUTE edge. MAC_HIGH updates
+    // the architectural base only after both operands have been read.
+    always_ff @(posedge clk)
+        if (in_stage(stage, EXECUTE))
+            mac_base_p4_page <= classify_mac_postincrement_page(a[31:1], mac_word);
+
     always_ff @(posedge clk) begin
         unique case (1'b1)
             in_stage(stage, EXECUTE): begin
