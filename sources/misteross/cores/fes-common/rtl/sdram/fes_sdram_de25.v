@@ -9,21 +9,29 @@
 // mode register (BA=2) is programmed for full drive strength and all-bank
 // self-refresh after the mode register.
 //
-// Clocking is the scheme the managed RAM tester has used at its 52.222 MHz
-// machine clock: the SDRAM clock pin is the inverted controller clock, so the
+// Clocking. The SDRAM clock pin is the inverted controller clock, so the
 // chips sample each command half a clock after the controller's command
-// registers launch it, and read data is captured on the controller clock's
-// falling edge, at the chip edge that ends the word. The controller's
-// command registers drive the pins directly; the shell owns the DQ
-// tristate (dq_o, dq_oe in, dq_i out).
+// registers launch it; those registers drive the pins directly, and the shell
+// owns the DQ tristate (dq_o, dq_oe in, dq_i out). Read data is captured on
+// cap_clk, a clock at the controller's rate whose phase the board PLL sets
+// (CAPTURE_PS after clk), and handed to the controller clock.
 //
 // Read timing. Counting clk edges from the one that registers a READ in the
 // controller (edge 0), the chip samples it at 0.5, launches the CAS-latency
 // word tAC after chip edge CAS - 0.5 and holds it until tOH after chip edge
-// CAS + 0.5. The falling-edge register samples at CAS + 0.5, and the
-// controller takes it at edge CAS + 1: no extra PHY stage. The pin budget
-// (tAC + output/board/input delays inside one clock, tOH against the clock's
-// own delay) is the shell's timing constraint, not this file's.
+// CAS + 0.5. READ_SAMPLE_PS is when cap_clk samples it, after that launch
+// edge; the rule that sets it from timing analysis of the pins is the
+// tester's, not this file's (docs/validation/2026-12-03-fes-sdram-s3b).
+// CAPTURE_PS must equal the sample time modulo a clock; elaboration fails
+// otherwise.
+//
+// The controller takes the captured word at the first clk edge at least
+// HOP_PS after the capture edge. When that is not the next clk edge (the
+// capture is less than HOP_PS before it), a register on clk's falling edge
+// holds the word for one more half clock, so every hop is at least HOP_PS.
+// The capture at CAS + 0.5 on the inverted clock (READ_SAMPLE_PS = CLK_PS,
+// CAPTURE_PS = CLK_PS / 2) is the controller taking the word at edge CAS + 1
+// with no extra stage.
 //
 // Timing defaults are the de25-board composite in parts.toml: the most
 // demanding of the locked -5, -6 and -75 grades, until Kit D25's fitted
@@ -46,6 +54,13 @@ module fes_sdram_de25 #(
     parameter integer T_MRD_CK = 2,
     parameter integer T_REFI_PS = 7800000,
     parameter integer T_INIT_PS = 100000000,
+    // When cap_clk samples a read word, after the chip edge that launches it,
+    // and cap_clk's phase after clk, in ps. The defaults sample on the
+    // inverted clock, at the chip edge after the launch.
+    parameter integer READ_SAMPLE_PS = CLK_PS,
+    parameter integer CAPTURE_PS = CLK_PS / 2,
+    // The shortest capture-to-controller hop.
+    parameter integer HOP_PS = 3000,
     // Derived widths; do not override.
     parameter integer BURST_W = BURST == 8 ? 3 : BURST == 4 ? 2 : BURST == 2 ? 1 : 0,
     parameter integer ADDR_W = 1 + 13 + 2 + 10 - BURST_W,
@@ -53,6 +68,7 @@ module fes_sdram_de25 #(
     parameter integer BE_W = 2 * BURST
 ) (
     input  wire              clk,
+    input  wire              cap_clk,
     input  wire              reset,
     output wire              ready,
     input  wire              req_valid,
@@ -79,10 +95,27 @@ module fes_sdram_de25 #(
     output wire [15:0]       dq_o,
     output wire              dq_oe
 );
-    // The falling-edge capture is the only stage between the command
-    // registers and the controller's read input.
-    localparam integer PHY_READ_EXTRA = 0;
-    reg [15:0] dq_sample;
+    // The capture time after edge 0, its phase, the clk edge at or after it,
+    // and the clocks the controller adds to CAS + 1.
+    localparam integer CAPTURE_AT_PS = ((2 * CAS - 1) * CLK_PS) / 2 + READ_SAMPLE_PS;
+    localparam integer CAPTURE_PHASE_PS = CAPTURE_AT_PS % CLK_PS;
+    localparam integer NEXT_EDGE = (CAPTURE_AT_PS + CLK_PS - 1) / CLK_PS;
+    localparam integer GAP_PS = NEXT_EDGE * CLK_PS - CAPTURE_AT_PS;
+    localparam [0:0] FALL_STAGE = GAP_PS < HOP_PS;
+    localparam integer PHY_READ_EXTRA = NEXT_EDGE + (FALL_STAGE ? 1 : 0) - CAS - 1;
+    generate
+        if (CAPTURE_PS != CAPTURE_PHASE_PS) begin : capture_phase_mismatch
+            fes_sdram_de25_capture_phase_mismatch mismatch ();
+        end
+        if (2 * HOP_PS > CLK_PS) begin : hop_too_long
+            fes_sdram_de25_hop_too_long mismatch ();
+        end
+        if (PHY_READ_EXTRA < 0) begin : capture_before_read
+            fes_sdram_de25_capture_before_read mismatch ();
+        end
+    endgenerate
+    reg [15:0] dq_capture;
+    wire [15:0] dq_sample;
 
     fes_sdram #(
         .CLK_PS(CLK_PS), .CAS(CAS), .BURST(BURST), .OPEN_ROW(OPEN_ROW), .BANK_LOW(BANK_LOW),
@@ -104,6 +137,16 @@ module fes_sdram_de25 #(
     );
 
     assign dram_clk = ~clk;
-    always @(negedge clk)
-        dq_sample <= dq_i;
+    always @(posedge cap_clk)
+        dq_capture <= dq_i;
+    generate
+        if (FALL_STAGE) begin : sample_on_clk_fall
+            reg [15:0] dq_hold;
+            always @(negedge clk)
+                dq_hold <= dq_capture;
+            assign dq_sample = dq_hold;
+        end else begin : sample_on_capture
+            assign dq_sample = dq_capture;
+        end
+    endgenerate
 endmodule

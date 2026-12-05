@@ -1,31 +1,62 @@
-"""Each DE25 RAM tester model's machine clock, and the reviewed pins that go with it.
+"""Each DE25 RAM tester model's clocks, its SDRAM read timing, and the reviewed pins that go with them.
 
-The tester owns its machine PLL per model, so a model can test the board SDRAM
-at another rate (#2451 S3). Today's one model, sdram, runs the board's shared
-machine clock: its PLL IP is machine/machine_pll.ip byte for byte, and its
-board top, generated parent and design are the shared PLL's.
+The tester owns its machine PLL per model, and each model tests the board SDRAM
+at one rate (#2451 S3 Stage B, docs/validation/2026-12-03-fes-sdram-s3b). The
+whole tester runs at that rate. One PLL on CLOCK1_50 makes, per model:
+
+- output 0, the machine clock, which also leaves inverted on DRAM_CLK;
+- output 1, the audio master clock, on the same VCO;
+- output 2, the SDRAM read-capture clock: the machine clock's rate,
+  capture_ps after it.
 
 For each model:
-- hz and mhz: output 0, the machine clock, in Hz and to six decimals.
+- hz, mhz and clk_ps: output 0 in Hz, to six decimals, and its period in
+  whole ps (the controller's CLK_PS).
+- cas: the CAS latency the controller programs.
+- read_sample_ps: when the capture clock samples a read word, after the chip
+  edge that launches it (fes_sdram_de25's READ_SAMPLE_PS); capture_ps is that
+  sample's phase after the machine clock (CAPTURE_PS, output 2's phase).
+  Stage B's capture phase rule sets them from one check fit per model.
 - audio_mhz: output 1, the audio master clock.
 - pll_ip and pll_ip_sha256: the model's PLL IP (ramtest_managed/<pll_ip>).
   scanout/audio_reference.py reviews the audio master against this digest.
 - pll_outputs: the PLL outputs the board top wires beside the audio, as
-  machine/board.py writes them; empty while the model takes no SDRAM clock.
+  machine/board.py writes them.
 - parent_sha256: the reviewed digest of the Qsys peripheral-subsystem parent
   the model generates. The shared FIFO reset derivation checks it.
 
-ramtest_managed/build.py and scanout/audio_reference.py both read this file,
-which is in the RAM tester's source closure only. It holds data alone, so
-either can load it by path.
+ramtest_managed/build.py, scanout/audio_reference.py and
+scripts/sim_fes_sdram.py read this file, which is in the RAM tester's source
+closure only. It holds data alone, so each can load it by path.
 """
 
+# The capture clock leaves the PLL as output 2, the SDRAM conduit's cap_clk.
+CAPTURE_OUTPUT = 2
+PLL_OUTPUTS = ".outclk_2(machine_sdram_cap_clk),"
+
 MODEL_CLOCKS = {
-    # The shared machine clock: 50 MHz x 188/15 / 12 and / 51.
-    "sdram": {"hz": 52222222, "mhz": "52.222222", "audio_mhz": "12.287582",
-              "pll_ip": "machine_pll_sdram.ip",
-              "pll_ip_sha256": "52890ca22dea5743d009dc5a10035918b54565cd9886c0c201a8022019a8d4b4",
-              "pll_outputs": "",
-              # Same clock, ports, bridges and reset graph as the Spectrum component.
-              "parent_sha256": "a08edf0b098e0ddb583a98963efa6bcce1735fc41a0a28c4a9019e2eb27f1ca8"},
+    # R52, the shipped tester: 50 MHz x 188/3, then /60 and /255.
+    "sdram": {"hz": 52222222, "mhz": "52.222222", "clk_ps": 19148, "cas": 2,
+              "read_sample_ps": 19148, "capture_ps": 9574,
+              "audio_mhz": "12.287582",
+              "pll_ip": "machine_pll_sdram.ip", "pll_ip_sha256": None,
+              "pll_outputs": PLL_OUTPUTS, "parent_sha256": None},
+    # R100c2: 50 MHz x 60, then /30 and /244 (the PC/XT's audio master).
+    "sdram100c2": {"hz": 100000000, "mhz": "100.0", "clk_ps": 10000, "cas": 2,
+                   "read_sample_ps": 17500, "capture_ps": 2500,
+                   "audio_mhz": "12.295082",
+                   "pll_ip": "machine_pll_sdram100c2.ip", "pll_ip_sha256": None,
+                   "pll_outputs": PLL_OUTPUTS, "parent_sha256": None},
+    # R100c3: the same PLL as R100c2 apart from the capture phase.
+    "sdram100c3": {"hz": 100000000, "mhz": "100.0", "clk_ps": 10000, "cas": 3,
+                   "read_sample_ps": 15500, "capture_ps": 500,
+                   "audio_mhz": "12.295082",
+                   "pll_ip": "machine_pll_sdram100c3.ip", "pll_ip_sha256": None,
+                   "pll_outputs": PLL_OUTPUTS, "parent_sha256": None},
+    # R133c3: 50 MHz x 56, then /21 and /228.
+    "sdram133c3": {"hz": 133333333, "mhz": "133.333333", "clk_ps": 7500, "cas": 3,
+                   "read_sample_ps": 15500, "capture_ps": 4250,
+                   "audio_mhz": "12.280702",
+                   "pll_ip": "machine_pll_sdram133c3.ip", "pll_ip_sha256": None,
+                   "pll_outputs": PLL_OUTPUTS, "parent_sha256": None},
 }
